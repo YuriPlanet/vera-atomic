@@ -13,7 +13,7 @@ flowchart TB
     end
 
     Math["engine-math<br/>Q32.32 定点数"] --> Sim
-    Rules -->|受支持的规则| Sim["engine-sim<br/>实体与组件、命令阶段、事件阶段"]
+    Rules -->|受支持的规则| Sim["engine-sim<br/>实体与组件、命令阶段<br/>事件桶、串联阶段与伤害结算"]
     Log["版本化录像 · 初始场景<br/>规则和地图摘要 · 逐帧指令与哈希"] --> Net["engine-net<br/>离线录制与校验"]
     Net --> Sim
     Sim --> Hash["逐帧 state_hash<br/>Windows / Linux 共用回放基准"]

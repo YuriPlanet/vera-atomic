@@ -209,13 +209,13 @@ pub struct Sim {
     map: Option<Arc<StaticMap>>,
     map_fingerprint: Option<u64>,
     movement: movement::Movement,
-    house_tag_index: Vec<Option<usize>>,
     house_counter_index: Vec<Option<usize>>,
     roots: Vec<Event>,
     chain: Vec<Event>,
     diagnostics: Vec<Diagnostic>,
     event_rules: events::EventRules,
     event_writes: Vec<events::PendingWrite>,
+    sequences: events::Sequences,
     timers: timers::Timers,
     elapsed_timers: Vec<timers::TimerOccurrence>,
     damage: damage::Damage,
@@ -287,43 +287,6 @@ impl Sim {
         let counter_count = rules.counters().len();
         let mut timers = timers::Timers::default();
         event_rules.arm_global(&mut timers);
-        let mut house_tag_index = vec![None; tag_count];
-        for rule in rules.rules() {
-            for condition in &rule.conditions {
-                if let Condition::HasTag {
-                    actor: ActorSelector::OwnerHouse,
-                    tag,
-                    ..
-                } = condition
-                {
-                    house_tag_index[tag.0 as usize] = Some(0);
-                }
-            }
-            for effect in &rule.effects {
-                let mut budget = effects::MAX_REFERENCE_NODES;
-                if let Ok(Effect::SetTag {
-                    actor: ActorSelector::OwnerHouse,
-                    tag,
-                    ..
-                }) = effects::resolve_leaf(&rules, *effect, &mut budget)
-                {
-                    house_tag_index[tag.0 as usize] = Some(0);
-                }
-            }
-        }
-        for condition in &rules.conditions {
-            if let Some(Condition::HasTag {
-                actor: ActorSelector::OwnerHouse,
-                tag,
-                ..
-            }) = condition.op
-            {
-                house_tag_index[tag.0 as usize] = Some(0);
-            }
-        }
-        for (next, index) in house_tag_index.iter_mut().flatten().enumerate() {
-            *index = next;
-        }
         let mut house_counter_index = vec![None; counter_count];
         let mut initials = Vec::new();
         for (id, def) in rules.counters().iter().enumerate() {
@@ -359,13 +322,13 @@ impl Sim {
             map,
             map_fingerprint,
             movement,
-            house_tag_index,
             house_counter_index,
             roots: Vec::new(),
             chain: Vec::new(),
             diagnostics: Vec::new(),
             event_rules,
             event_writes: Vec::new(),
+            sequences: events::Sequences::default(),
             timers,
             elapsed_timers: Vec::new(),
             damage: damage::Damage::default(),
@@ -474,16 +437,9 @@ impl Sim {
                         .is_some_and(|s| s.contains(e.slot as usize))
             }
             SlotTarget::House(h) => self
-                .house_tag_index
-                .get(i)
-                .copied()
-                .flatten()
-                .and_then(|index| {
-                    self.houses
-                        .get(h.0 as usize)
-                        .map(|house| house.tags.contains(index))
-                })
-                .unwrap_or(false),
+                .houses
+                .get(h.0 as usize)
+                .is_some_and(|house| house.tags.contains(i)),
             target => self
                 .group(target)
                 .is_some_and(|group| group.tags.contains(tag.0 as usize)),
@@ -682,12 +638,13 @@ impl Sim {
         self.advance_movement();
         self.advance_projectiles(&mut frame_derived, &mut frame_fused);
         self.advance_tile_effects(&mut frame_derived, &mut frame_fused);
-        self.resolve_damage(&mut frame_derived, &mut frame_fused);
+        self.settle_effects(&mut frame_derived, &mut frame_fused);
         if !frame_fused {
             self.auto_weapons(&mut frame_derived, &mut frame_fused);
-            self.resolve_damage(&mut frame_derived, &mut frame_fused);
+            self.settle_effects(&mut frame_derived, &mut frame_fused);
         }
-        self.drain_due_events(frame_derived, frame_fused);
+        self.drain_due_events(&mut frame_derived, &mut frame_fused);
+        self.settle_effects(&mut frame_derived, &mut frame_fused);
         Ok(self.frame)
     }
     fn despawn_entity(&mut self, entity: SlotHandle) {
@@ -725,7 +682,7 @@ impl Sim {
             SlotTarget::House(h) => {
                 let house = &mut self.houses[h.0 as usize];
                 house.counters[self.house_counter_index[id.0 as usize].unwrap()] = value;
-                track(&mut house.components.counters, id.0, nondefault);
+                track(&mut house.changed_counters, id.0, nondefault);
             }
             target => {
                 if let SlotTarget::Ally(AllianceId(group)) = target {

@@ -3,7 +3,12 @@
 
 use super::*;
 use damage::{ChainProgress, Hit, Phase};
-use engine_schema::{RuleDef, TileEffectId, WarheadId};
+use engine_schema::{EffectId, RuleDef};
+use writes::DerivedBudget;
+pub(super) use writes::PendingWrite;
+mod sequence;
+mod writes;
+pub(super) use sequence::Sequences;
 use timers::{TimerKind, TimerOccurrence, TimerTarget};
 
 /// Rule names are IDs, never priorities within a commit.
@@ -157,31 +162,12 @@ impl Event {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Field {
-    Tag(TagId),
-    Counter(CounterId),
-    Signal(EventId),
-    Damage(Option<WarheadId>),
-    TileEffect(TileEffectId),
-    PreventDeath,
-    Destroy,
-    Modifier(engine_schema::ModifierKind, SlotHandle),
-}
-
+type BucketResult<T = ()> = Result<T, (EventId, DiagnosticKind)>;
 #[derive(Clone, Copy)]
-pub(super) struct PendingWrite {
-    target: SlotTarget,
-    field: Field,
-    value: i128,
+struct EventContext {
+    event: Event,
     firepower: Option<i64>,
-    intercept: bool,
-    rule: EventId,
-    timer_reset: Option<i128>,
-    timer_add: i128,
-    timer_cancel: bool,
 }
-
 struct WriteBudget {
     splash: usize,
     tile_placements: usize,
@@ -272,13 +258,7 @@ impl Sim {
         }
     }
 
-    fn collect_writes(
-        &self,
-        event: Event,
-        indexes: &[usize],
-        writes: &mut Vec<PendingWrite>,
-        budget: &mut WriteBudget,
-    ) -> Result<(), (EventId, DiagnosticKind)> {
+    fn event_context(&self, event: Event) -> EventContext {
         let firepower = if event.bucket == Some(Bucket::ReachTarget) {
             event
                 .entity()
@@ -286,137 +266,45 @@ impl Sim {
         } else {
             None
         };
+        EventContext { event, firepower }
+    }
+    fn collect_writes(
+        &self,
+        event: Event,
+        indexes: &[usize],
+        writes: &mut Vec<PendingWrite>,
+        lanes: &mut Vec<sequence::Lane>,
+        budget: &mut WriteBudget,
+    ) -> BucketResult {
         for &index in indexes {
             let rule: &RuleDef = &self.rules.rules()[index];
             if !rule.conditions.iter().all(|&c| self.matches(event, c)) {
                 continue;
             }
-            for effect in &rule.effects {
-                let effect = effects::resolve_leaf(&self.rules, *effect, &mut budget.effects)
-                    .map_err(|()| (EventId(index as u32), DiagnosticKind::EffectWorkLimit))?;
-                if let Effect::DealDamage(actor, damage, Some(warhead)) = effect
-                    && self.rules.warheads[warhead.0 as usize].cell_spread > 0
+            let rule_id = EventId(index as u32);
+            for &effect in &rule.effects {
+                match effects::resolve_event(&self.rules, effect, &mut budget.effects)
+                    .map_err(|()| (rule_id, DiagnosticKind::EffectWorkLimit))?
                 {
-                    let Some(SlotTarget::Entity(center)) = self.actor_target(event, actor) else {
-                        continue;
-                    };
-                    let Some(position) = self.position_slot(center) else {
-                        continue;
-                    };
-                    let contacts = self
-                        .splash_contacts(position, warhead, &mut budget.splash)
-                        .map_err(|()| (EventId(index as u32), DiagnosticKind::SplashWorkLimit))?;
-                    for (entity, factor) in contacts {
-                        writes.push(PendingWrite {
-                            target: SlotTarget::Entity(entity),
-                            field: Field::Damage(Some(warhead)),
-                            value: i128::from(damage) * i128::from(factor) / (1_i128 << 32),
-                            firepower,
-                            intercept: false,
-                            rule: EventId(index as u32),
-                            timer_reset: None,
-                            timer_add: 0,
-                            timer_cancel: false,
-                        });
+                    effects::ResolvedEffect::Leaf(effect) => {
+                        self.collect_leaf(event, rule_id, effect, writes, budget)?
                     }
-                    continue;
-                }
-                let (actor, field, value, timer_mode) = match effect {
-                    Effect::SetTag {
-                        actor,
-                        tag,
-                        present,
-                    } => (actor, Field::Tag(tag), i128::from(present), 0),
-                    Effect::AddCounter {
-                        actor,
-                        counter,
-                        delta,
-                    } => (actor, Field::Counter(counter), i128::from(delta), 0),
-                    Effect::InterceptDamageToCounter(actor, counter) => {
-                        (actor, Field::Counter(counter), 0, 0)
+                    effects::ResolvedEffect::Sequence(id) => {
+                        lanes.push(sequence::Lane::new(id, rule_id))
                     }
-                    Effect::DealDamage(actor, damage, warhead) => {
-                        (actor, Field::Damage(warhead), i128::from(damage), 0)
-                    }
-                    Effect::ApplyTileEffect(actor, id) => (actor, Field::TileEffect(id), 0, 0),
-                    Effect::PreventDeath => (ActorSelector::Self_, Field::PreventDeath, 0, 0),
-                    Effect::DestroySelf => (ActorSelector::Self_, Field::Destroy, 0, 0),
-                    Effect::SignalAfter(actor, signal, delay) => {
-                        (actor, Field::Signal(signal), i128::from(delay), 1)
-                    }
-                    Effect::SignalAfterIf(actor, signal, delay, condition) => {
-                        let Some(subject) = self.actor_target(event, actor) else {
-                            continue;
-                        };
-                        if !self.matches(Event { subject, ..event }, Condition::Ref(condition)) {
-                            continue;
-                        }
-                        (actor, Field::Signal(signal), i128::from(delay), 1)
-                    }
-                    Effect::ResetTimer(actor, signal, delay) => {
-                        (actor, Field::Signal(signal), i128::from(delay), 1)
-                    }
-                    Effect::CancelTimer(actor, signal) => (actor, Field::Signal(signal), 0, 2),
-                    Effect::AddTimerDuration(actor, signal, delay) => {
-                        (actor, Field::Signal(signal), i128::from(delay), 3)
-                    }
-                    Effect::SetModifier(actor, source, kind, factor) => {
-                        let Some(SlotTarget::Entity(source)) = self.actor_target(event, source)
-                        else {
-                            continue;
-                        };
-                        (actor, Field::Modifier(kind, source), i128::from(factor), 0)
-                    }
-                    Effect::RemoveModifier(actor, source, kind) => {
-                        let Some(SlotTarget::Entity(source)) = self.actor_target(event, source)
-                        else {
-                            continue;
-                        };
-                        (actor, Field::Modifier(kind, source), -1, 0)
-                    }
-                    _ => unreachable!("unsupported attached effect rejected by try_new"),
-                };
-                if let Some(target) = self.actor_target(event, actor) {
-                    if matches!(field, Field::TileEffect(_)) {
-                        budget.tile_placements = budget
-                            .tile_placements
-                            .checked_sub(1)
-                            .ok_or((EventId(index as u32), DiagnosticKind::TilePlacementLimit))?;
-                    }
-                    if let Field::Signal(signal) = field {
-                        let template = match target {
-                            SlotTarget::Entity(entity) => self.template_slot(entity),
-                            SlotTarget::Global => None,
-                            _ => unreachable!("unsupported timer target rejected by try_new"),
-                        };
-                        if !self.event_rules.accepts_signal(template, signal) {
-                            continue;
-                        }
-                    }
-                    writes.push(PendingWrite {
-                        target,
-                        field,
-                        value,
-                        firepower,
-                        intercept: matches!(effect, Effect::InterceptDamageToCounter(..)),
-                        rule: EventId(index as u32),
-                        timer_reset: (timer_mode == 1).then_some(value),
-                        timer_cancel: timer_mode == 2,
-                        timer_add: if timer_mode == 3 { value } else { 0 },
-                    });
                 }
             }
         }
         Ok(())
     }
-
     fn event_writes(
         &self,
         event: Event,
         elapsed: &[TimerOccurrence],
         writes: &mut Vec<PendingWrite>,
+        lanes: &mut Vec<sequence::Lane>,
         budget: &mut WriteBudget,
-    ) -> Result<(), (EventId, DiagnosticKind)> {
+    ) -> BucketResult {
         let template = event
             .entity()
             .and_then(|entity| self.template_slot(entity))
@@ -426,9 +314,15 @@ impl Sim {
                 Bucket::TilePulse(id) => Bucket::Timer(TimerKind::Signal(id)),
                 bucket => bucket,
             };
-            self.collect_writes(event, self.event_rules.global.get(bucket), writes, budget)?;
+            self.collect_writes(
+                event,
+                self.event_rules.global.get(bucket),
+                writes,
+                lanes,
+                budget,
+            )?;
             if let Some(template) = template {
-                self.collect_writes(event, template.get(bucket), writes, budget)?;
+                self.collect_writes(event, template.get(bucket), writes, lanes, budget)?;
             }
         } else {
             let buckets = template.unwrap_or(&self.event_rules.global);
@@ -437,236 +331,65 @@ impl Sim {
                     event,
                     buckets.get(Bucket::Timer(occurrence.kind)),
                     writes,
+                    lanes,
                     budget,
                 )?;
             }
         }
         Ok(())
     }
-
-    fn prepare_writes(
-        &self,
-        writes: &mut Vec<PendingWrite>,
-        depth: u8,
-        derived: usize,
-        frame_derived: usize,
-    ) -> Result<(usize, i64), (EventId, DiagnosticKind)> {
-        writes.sort_unstable_by_key(|write| (write.target, write.field));
-        let mut read = 0;
-        let mut kept = 0;
-        let mut new_events = 0;
-        let mut remaining = self.damage.remaining;
-        let mut intercepting = false;
-        while read < writes.len() {
-            let mut merged = writes[read];
-            read += 1;
-            while let Some(next) = writes.get(read)
-                && (next.target, next.field) == (merged.target, merged.field)
-            {
-                match merged.field {
-                    Field::Tag(_) | Field::Modifier(_, _) => {
-                        merged.value = merged.value.min(next.value)
-                    }
-                    Field::Signal(_) => {
-                        merged.timer_reset = match (merged.timer_reset, next.timer_reset) {
-                            (Some(a), Some(b)) => Some(a.min(b)),
-                            (a, b) => a.or(b),
-                        };
-                        merged.timer_add = merged.timer_add.saturating_add(next.timer_add);
-                        merged.timer_cancel |= next.timer_cancel;
-                    }
-                    Field::Counter(_) | Field::Damage(_) => merged.value += next.value,
-                    Field::PreventDeath | Field::Destroy | Field::TileEffect(_) => {}
-                }
-                merged.intercept |= next.intercept;
-                merged.rule = merged.rule.min(next.rule);
-                read += 1;
-            }
-            if let Field::Counter(id) = merged.field {
-                if merged.intercept && self.damage.remaining > 0 {
-                    if intercepting {
-                        return Err((merged.rule, DiagnosticKind::AmbiguousInterception));
-                    }
-                    intercepting = true;
-                }
-                if merged.intercept && remaining > 0 {
-                    let old = self
-                        .counter_slot(merged.target, id)
-                        .expect("valid counter target");
-                    let floor = self.rules.counters()[id.0 as usize].min;
-                    let absorbed =
-                        (i128::from(old) - i128::from(floor)).min(i128::from(remaining)) as i64;
-                    remaining -= absorbed;
-                    merged.value -= i128::from(absorbed);
-                }
-                let Some(value) = self.counter_candidate(merged.target, id, merged.value) else {
-                    continue;
-                };
-                merged.value = i128::from(value);
-            }
-            if let Field::Damage(_) = merged.field {
-                let SlotTarget::Entity(entity) = merged.target else {
-                    unreachable!("damage target must be an entity");
-                };
-                if merged.value == 0 || self.entities.health.get(entity.slot).is_none() {
-                    continue;
-                }
-            }
-            if matches!(merged.field, Field::Counter(_) | Field::Damage(_)) {
-                let limit = if depth >= MAX_EVENT_DEPTH {
-                    Some(DiagnosticKind::DepthLimit)
-                } else if derived + new_events >= MAX_DERIVED_EVENTS {
-                    Some(DiagnosticKind::EventLimit)
-                } else if frame_derived + new_events >= MAX_FRAME_DERIVED_EVENTS {
-                    Some(DiagnosticKind::FrameEventLimit)
-                } else {
-                    None
-                };
-                if let Some(kind) = limit {
-                    return Err((merged.rule, kind));
-                }
-                new_events += 1;
-            }
-            writes[kept] = merged;
-            kept += 1;
+    fn write_budget(&self) -> WriteBudget {
+        WriteBudget {
+            splash: self.splash_work_remaining,
+            tile_placements: self.tile_placements_remaining,
+            effects: self.effect_work_remaining,
         }
-        writes.truncate(kept);
-        self.reserve_tile_capacity(writes)?;
-        Ok((new_events, remaining))
     }
-
-    fn reserve_tile_capacity(
-        &self,
-        writes: &[PendingWrite],
-    ) -> Result<(), (EventId, DiagnosticKind)> {
-        let available = MAX_ACTIVE_TILE_EFFECTS - self.active_tile_effects();
-        if writes.len() <= available {
-            return Ok(());
+    fn save_write_budget(&mut self, budget: WriteBudget) {
+        self.splash_work_remaining = budget.splash;
+        self.tile_placements_remaining = budget.tile_placements;
+        self.effect_work_remaining = budget.effects;
+    }
+    fn fail_bucket(
+        &mut self,
+        error: (EventId, DiagnosticKind),
+        chain: &mut ChainProgress,
+        fused: &mut bool,
+    ) {
+        chain.status.stopped = true;
+        *fused |= error.1 == DiagnosticKind::FrameEventLimit;
+        self.diagnostics.push(Diagnostic {
+            frame: self.frame,
+            rule: error.0,
+            kind: error.1,
+        });
+    }
+    fn commit_bucket(
+        &mut self,
+        context: EventContext,
+        writes: &mut Vec<PendingWrite>,
+        lanes: Vec<sequence::Lane>,
+        queue: &mut Vec<Event>,
+        chain: &mut ChainProgress,
+        frame_derived: &mut usize,
+    ) -> BucketResult {
+        let mut budget =
+            DerivedBudget::new(context.event.depth, chain.status.derived, *frame_derived);
+        if let Some(lane) = lanes.first() {
+            budget.reserve(lane.rule)?;
         }
-        let mut pending = Vec::new();
-        let mut rule = None;
-        for write in writes {
-            if let (Field::TileEffect(id), SlotTarget::Entity(target)) = (write.field, write.target)
-                && let Some(position) = self.position_slot(target)
-                && let Some(pair) = self.tile_effects.new_pair(position.cell_floor(), id)
-            {
-                pending.push(pair);
-                rule = Some(rule.map_or(write.rule, |previous: EventId| previous.min(write.rule)));
-            }
-        }
-        if let Some(rule) = rule {
-            pending.sort_unstable();
-            pending.dedup();
-            if pending.len() > available {
-                return Err((rule, DiagnosticKind::TileCapacityLimit));
-            }
+        let remaining = self.prepare_writes(writes, &mut budget)?;
+        chain.status.derived += budget.reserved;
+        *frame_derived += budget.reserved;
+        self.damage.remaining = remaining;
+        self.commit_writes(writes, context, queue, chain);
+        if !lanes.is_empty() {
+            let token = chain.token(&mut self.damage);
+            self.sequences
+                .push(sequence::Group::new(context, lanes, token));
         }
         Ok(())
     }
-
-    fn commit_write(
-        &mut self,
-        write: PendingWrite,
-        event: Event,
-        queue: &mut Vec<Event>,
-        chain: &mut ChainProgress,
-    ) {
-        match write.field {
-            Field::Tag(tag) => {
-                let present = write.value != 0;
-                match write.target {
-                    SlotTarget::Entity(entity) => self.set_entity_tag(entity.slot, tag, present),
-                    SlotTarget::House(id) => {
-                        let house = &mut self.houses[id.0 as usize];
-                        house
-                            .tags
-                            .set(self.house_tag_index[tag.0 as usize].unwrap(), present);
-                        track(&mut house.components.tags, tag.0, present);
-                    }
-                    target => self.set_group_tag(target, tag, present),
-                }
-            }
-            Field::Counter(id) => {
-                self.set_counter(write.target, id, write.value as i64);
-                queue.push(Event::counter(write.target, id, event.depth + 1));
-            }
-            Field::Signal(id) => {
-                let target = TimerTarget::from_subject(write.target).expect("valid timer target");
-                let kind = TimerKind::Signal(id);
-                if write.timer_cancel {
-                    self.timers.cancel(target, kind);
-                } else {
-                    let base = write
-                        .timer_reset
-                        .map(|delay| self.frame.saturating_add(delay as u64))
-                        .or_else(|| self.timers.due(target, kind));
-                    if let Some(due) = base.map(|base| {
-                        base.saturating_add(u64::try_from(write.timer_add).unwrap_or(u64::MAX))
-                    }) {
-                        self.timers.set(target, kind, due);
-                    }
-                }
-            }
-            Field::Modifier(kind, source) => {
-                if let SlotTarget::Entity(target) = write.target {
-                    self.entities.modifiers.set(
-                        target,
-                        source,
-                        kind,
-                        (write.value >= 0).then_some(write.value as i64),
-                    );
-                }
-            }
-            Field::Damage(warhead) => {
-                let SlotTarget::Entity(target) = write.target else {
-                    unreachable!("damage target must be an entity");
-                };
-                let token = *chain.token.get_or_insert_with(|| {
-                    let token = self.damage.chains.len();
-                    self.damage.chains.push(chain.status);
-                    token
-                });
-                self.damage.pending.push(Hit {
-                    source: if matches!(
-                        event.bucket,
-                        Some(Bucket::ReachTarget | Bucket::TilePulse(_))
-                    ) {
-                        event.source
-                    } else {
-                        event.entity()
-                    },
-                    target,
-                    firepower: write.firepower,
-                    damage: write
-                        .value
-                        .clamp(i128::from(i64::MIN), i128::from(i64::MAX))
-                        as i64,
-                    warhead,
-                    depth: event.depth + 1,
-                    chain: Some(token),
-                });
-            }
-            Field::TileEffect(id) => {
-                if let SlotTarget::Entity(target) = write.target
-                    && let Some(position) = self.position_slot(target)
-                {
-                    let source = event.source.or_else(|| event.entity());
-                    let def = &self.rules.tile_effects[id.0 as usize];
-                    self.tile_effects
-                        .apply(position.cell_floor(), id, source, self.frame, def);
-                }
-            }
-            Field::PreventDeath => self.damage.prevent_death = true,
-            Field::Destroy => {
-                if let SlotTarget::Entity(entity) = write.target
-                    && self.is_alive_slot(entity)
-                {
-                    self.despawn_entity(entity);
-                }
-            }
-        }
-    }
-
     pub(super) fn drain(
         &mut self,
         root: Event,
@@ -681,8 +404,10 @@ impl Sim {
             frame_fused,
             &mut ChainProgress::default(),
         );
+        if !self.sequences.is_empty() {
+            self.settle_effects(frame_derived, frame_fused);
+        }
     }
-
     pub(super) fn drain_chain(
         &mut self,
         root: Event,
@@ -691,17 +416,23 @@ impl Sim {
         frame_fused: &mut bool,
         chain: &mut ChainProgress,
     ) {
-        if root
-            .entity()
-            .is_some_and(|entity| !self.is_alive_slot(entity))
-        {
-            return;
-        }
         let mut queue = std::mem::take(&mut self.chain);
-        let mut writes = std::mem::take(&mut self.event_writes);
         queue.push(root);
+        self.drain_queue(&mut queue, elapsed, frame_derived, frame_fused, chain);
+        queue.clear();
+        self.chain = queue;
+    }
+    fn drain_queue(
+        &mut self,
+        queue: &mut Vec<Event>,
+        elapsed: &[TimerOccurrence],
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+        chain: &mut ChainProgress,
+    ) {
+        let mut writes = std::mem::take(&mut self.event_writes);
         let mut cursor = 0;
-        while cursor < queue.len() {
+        while cursor < queue.len() && !*frame_fused && !chain.status.stopped {
             let event = queue[cursor];
             cursor += 1;
             if event
@@ -711,70 +442,36 @@ impl Sim {
                 continue;
             }
             writes.clear();
-            let mut budget = WriteBudget {
-                splash: self.splash_work_remaining,
-                tile_placements: self.tile_placements_remaining,
-                effects: self.effect_work_remaining,
-            };
-            let collected = self.event_writes(event, elapsed, &mut writes, &mut budget);
-            self.splash_work_remaining = budget.splash;
-            self.tile_placements_remaining = budget.tile_placements;
-            self.effect_work_remaining = budget.effects;
-            if let Err((rule, kind)) = collected {
-                chain.status.stopped = true;
-                self.diagnostics.push(Diagnostic {
-                    frame: self.frame,
-                    rule,
-                    kind,
-                });
-                break;
-            }
-            // Reserve all derived slots before publishing any write from this bucket.
-            match self.prepare_writes(
-                &mut writes,
-                event.depth,
-                chain.status.derived,
-                *frame_derived,
-            ) {
-                Ok((count, remaining)) => {
-                    chain.status.derived += count;
-                    *frame_derived += count;
-                    self.damage.remaining = remaining;
-                    for &write in writes.iter().filter(|write| write.field != Field::Destroy) {
-                        self.commit_write(write, event, &mut queue, chain);
-                    }
-                    // Destruction follows all writes in this bucket, so the
-                    // entity's lifecycle cleanup also removes newly set links.
-                    for &write in writes.iter().filter(|write| write.field == Field::Destroy) {
-                        self.commit_write(write, event, &mut queue, chain);
-                    }
-                }
-                Err((rule, kind)) => {
-                    chain.status.stopped = true;
-                    *frame_fused = kind == DiagnosticKind::FrameEventLimit;
-                    self.diagnostics.push(Diagnostic {
-                        frame: self.frame,
-                        rule,
-                        kind,
-                    });
-                    break;
-                }
+            let mut lanes = Vec::new();
+            let mut budget = self.write_budget();
+            let collected = self.event_writes(event, elapsed, &mut writes, &mut lanes, &mut budget);
+            self.save_write_budget(budget);
+            let result = collected.and_then(|()| {
+                self.commit_bucket(
+                    self.event_context(event),
+                    &mut writes,
+                    lanes,
+                    queue,
+                    chain,
+                    frame_derived,
+                )
+            });
+            if let Err(error) = result {
+                self.fail_bucket(error, chain, frame_fused);
             }
         }
-        queue.clear();
         writes.clear();
-        self.chain = queue;
         self.event_writes = writes;
         if let Some(token) = chain.token {
             self.damage.chains[token] = chain.status;
         }
     }
 
-    pub(super) fn drain_due_events(&mut self, mut frame_derived: usize, mut frame_fused: bool) {
+    pub(super) fn drain_due_events(&mut self, frame_derived: &mut usize, frame_fused: &mut bool) {
         let mut elapsed = std::mem::take(&mut self.elapsed_timers);
         self.timers.take_due(self.frame, &mut elapsed);
         for occurrences in elapsed.chunk_by(|first, next| first.target == next.target) {
-            if frame_fused {
+            if *frame_fused {
                 break;
             }
             let root = Event {
@@ -795,7 +492,7 @@ impl Sim {
                     self.timers.record_dispatch(occurrence.target, id);
                 }
             }
-            self.drain(root, occurrences, &mut frame_derived, &mut frame_fused);
+            self.drain(root, occurrences, frame_derived, frame_fused);
         }
         elapsed.clear();
         self.elapsed_timers = elapsed;

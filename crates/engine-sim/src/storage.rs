@@ -347,7 +347,7 @@ pub(super) struct Components {
 }
 #[derive(Default)]
 pub(super) struct House {
-    pub(super) tags: BitSet,
+    pub(super) tags: ScopedTags,
     pub(super) counters: Vec<i64>,
-    pub(super) components: Components,
+    pub(super) changed_counters: Vec<u32>,
 }

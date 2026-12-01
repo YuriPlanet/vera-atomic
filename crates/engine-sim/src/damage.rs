@@ -39,6 +39,16 @@ pub(super) struct ChainProgress {
     pub(super) status: ChainStatus,
 }
 
+impl ChainProgress {
+    pub(super) fn token(&mut self, damage: &mut Damage) -> usize {
+        *self.token.get_or_insert_with(|| {
+            let token = damage.chains.len();
+            damage.chains.push(self.status);
+            token
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Damage {
     pub(super) pending: Vec<Hit>,
@@ -120,8 +130,6 @@ impl Sim {
         }
         queue.clear();
         self.damage.pending = queue;
-        // Timer roots run after this stage and can create chains for next frame.
-        self.damage.chains.clear();
     }
 
     fn apply_hit(&mut self, hit: Hit, frame_derived: &mut usize, fused: &mut bool) {
@@ -131,9 +139,6 @@ impl Sim {
                 .chain
                 .map_or_else(ChainStatus::default, |id| self.damage.chains[id]),
         };
-        if chain.status.stopped {
-            return;
-        }
         let Some(template) = self.template_slot(hit.target) else {
             return;
         };
