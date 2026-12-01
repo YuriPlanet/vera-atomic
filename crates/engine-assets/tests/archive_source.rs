@@ -138,6 +138,7 @@ fn skips_links_and_rejects_replaced_components() {
     let dir = TempDir::new();
     let outside = TempDir::new();
     fs::write(outside.0.join("secret"), b"secret").unwrap();
+    fs::write(outside.0.join("item"), b"outside").unwrap();
     fs::create_dir(dir.0.join("inner")).unwrap();
     fs::write(dir.0.join("inner/item"), b"safe").unwrap();
     symlink(&outside.0, dir.0.join("link")).unwrap();
@@ -158,6 +159,7 @@ fn skips_junctions_and_rejects_replaced_components() {
     let dir = TempDir::new();
     let outside = TempDir::new();
     fs::write(outside.0.join("secret"), b"secret").unwrap();
+    fs::write(outside.0.join("item"), b"outside").unwrap();
     fs::create_dir(dir.0.join("inner")).unwrap();
     fs::write(dir.0.join("inner/item"), b"safe").unwrap();
     let make_junction = |name: &str| {

@@ -9,7 +9,13 @@ use crate::{AssetError, SharedBytes};
 
 /// A source of named assets. `None` means that the name is not indexed.
 pub trait ArchiveSource {
-    /// Read an asset within the caller's byte budget.
+    /// Read a named asset using ASCII case-insensitive matching.
+    ///
+    /// Names are relative `/`-separated paths with no empty, `.` or `..`
+    /// segments, backslashes, colons, or NUL bytes. Missing names return
+    /// `None`; invalid names, corrupt entries and I/O failures return errors.
+    /// The byte limit is inclusive, so an empty asset succeeds at limit zero.
+    /// Returned bytes own shared storage and can outlive the source.
     fn read(&self, name: &str, max_bytes: usize) -> Result<Option<SharedBytes>, AssetError>;
 }
 
