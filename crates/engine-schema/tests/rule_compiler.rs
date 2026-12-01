@@ -222,22 +222,36 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
     )));
 
     let c = compile(FIXTURES[5].0, FIXTURES[5].1);
-    let trigger = &c.rules.entities[id(&c, RuleKind::Entity, "E1")];
-    let notify = &c.rules.events[trigger.events[0].0 as usize];
-    let increment = id(&c, RuleKind::Event, "GAAIRC_IncrementCount") as u32;
-    assert!(notify.effects.iter().any(
-        |op| matches!(op, E::NotifyHouseEntitiesWithTag(A::OwnerHouse, _, e) if e.0 == increment)
-    ));
-    let factory = &c.rules.entities[id(&c, RuleKind::Entity, "GAWEAP")];
-    let free = &c.rules.events[factory.events[0].0 as usize];
-    let reward = id(&c, RuleKind::Ability, "GAAIRC_RewardAbility") as u32;
-    assert!(free.effects.contains(&E::EnqueueFreeProduction(
-        A::Self_,
-        engine_schema::AbilityId(reward)
-    )));
+    let trigger = &c.rules.entities[id(&c, RuleKind::Entity, "E2")];
+    let notify_id = engine_schema::EventId(id(&c, RuleKind::Event, "NARADR_ProducedNotify") as u32);
+    assert!(trigger.events.contains(&notify_id));
+    let notify = &c.rules.events[notify_id.0 as usize];
+    assert_eq!(notify.event, EventOp::ProducedFromFactory);
+    assert!(
+        notify
+            .conditions
+            .contains(&C::OwnerHasEntityWithTag(engine_schema::TagId(id(
+                &c,
+                RuleKind::Tag,
+                "Tech_Radar"
+            )
+                as u32)))
+    );
+    let counter =
+        engine_schema::CounterId(id(&c, RuleKind::Counter, "NARADR_ProducedCount") as u32);
     assert_eq!(
-        c.rules.abilities[reward as usize].produce_entity.unwrap().0 as usize,
-        id(&c, RuleKind::Entity, "MTNK")
+        c.rules.counters[counter.0 as usize].scope,
+        engine_schema::Scope::House
+    );
+    assert!(notify.effects.contains(&E::AddCounter {
+        actor: A::OwnerHouse,
+        counter,
+        delta: 1,
+    }));
+    let reward = id(&c, RuleKind::Ability, "NARADR_RewardAbility");
+    assert_eq!(
+        c.rules.abilities[reward].produce_entity.unwrap().0 as usize,
+        id(&c, RuleKind::Entity, "HTNK")
     );
 }
 #[test]
@@ -260,7 +274,7 @@ fn shield_preset_legacy_and_explicit_atoms_are_byte_identical() {
 
 #[test]
 fn milestone_preset_and_explicit_atoms_are_byte_identical() {
-    let preset = "[Tag:E1]\n[Tag:Tech_Radar]\n[Tag:BuildingTypes]\n[Tag:Factory_War]\n[Entity:E1]\nTags=E1\n[Entity:GAAIRC]\nTags=BuildingTypes,Tech_Radar\n@Preset=ProductionMilestoneReward(TriggerTag=E1,Count=10,TargetFactoryTag=Factory_War,RewardUnit=MTNK,RadarTag=Tech_Radar)\n[Entity:GAWEAP]\nTags=BuildingTypes,Factory_War\n[Entity:MTNK]\n";
+    let preset = "[Tag:Tech_Radar]\n[Tag:BuildingTypes]\n[Tag:Factory_War]\n[Entity:E2]\n[Entity:NARADR]\nTags=BuildingTypes,Tech_Radar\n@Preset=ProductionMilestoneReward(TriggerTag=E2,Count=10,TargetFactoryTag=Factory_War,RewardUnit=HTNK,RadarTag=Tech_Radar)\n[Entity:NAWEAP]\nTags=BuildingTypes,Factory_War\n[Entity:HTNK]\n";
     assert_eq!(
         compile(FIXTURES[5].0, FIXTURES[5].1).rules.to_bytes(),
         compile("preset.ini", preset).rules.to_bytes()
@@ -274,23 +288,18 @@ fn milestone_preset_and_explicit_atoms_are_byte_identical() {
 #[test]
 fn multiple_presets_expand_in_authored_order_and_allow_other_compatibility_fields() {
     let shield = "StandardShield(300)";
-    let milestone = "ProductionMilestoneReward(TriggerTag=E1,Count=10,TargetFactoryTag=Factory_War,RewardUnit=MTNK)";
+    let milestone = "ProductionMilestoneReward(TriggerTag=E2,Count=10,TargetFactoryTag=Factory_War,RewardUnit=HTNK)";
     let input = format!(
-        "[Tag:E1]\n[Tag:Factory_War]\n[Entity:E1]\n[Entity:Factory]\nTags=Factory_War\n[Entity:MTNK]\n[Entity:HQ]\n@Preset={shield},{milestone}\n"
+        "[Tag:Factory_War]\n[Entity:E2]\n[Entity:Factory]\nTags=Factory_War\n[Entity:HTNK]\n[Entity:HQ]\n@Preset={shield},{milestone}\n"
     );
     let compiled = compile("combined.ini", &input);
     let entity = &compiled.rules.entities[id(&compiled, RuleKind::Entity, "HQ")];
-    let events: Vec<_> = [
-        "HQ_ShieldAbsorb",
-        "HQ_ShieldRegen",
-        "HQ_IncrementCount",
-        "HQ_CheckCount",
-    ]
-    .iter()
-    .map(|name| engine_schema::EventId(id(&compiled, RuleKind::Event, name) as u32))
-    .collect();
+    let events: Vec<_> = ["HQ_ShieldAbsorb", "HQ_ShieldRegen"]
+        .iter()
+        .map(|name| engine_schema::EventId(id(&compiled, RuleKind::Event, name) as u32))
+        .collect();
     assert_eq!(entity.events, events);
-    assert_eq!(entity.counters.len(), 2);
+    assert_eq!(entity.counters.len(), 1);
     assert_eq!(entity.ui_bindings.len(), 1);
 
     let reversed = input.replace(
@@ -299,15 +308,10 @@ fn multiple_presets_expand_in_authored_order_and_allow_other_compatibility_field
     );
     let reversed = compile("reversed.ini", &reversed);
     let entity = &reversed.rules.entities[id(&reversed, RuleKind::Entity, "HQ")];
-    let events: Vec<_> = [
-        "HQ_IncrementCount",
-        "HQ_CheckCount",
-        "HQ_ShieldAbsorb",
-        "HQ_ShieldRegen",
-    ]
-    .iter()
-    .map(|name| engine_schema::EventId(id(&reversed, RuleKind::Event, name) as u32))
-    .collect();
+    let events: Vec<_> = ["HQ_ShieldAbsorb", "HQ_ShieldRegen"]
+        .iter()
+        .map(|name| engine_schema::EventId(id(&reversed, RuleKind::Event, name) as u32))
+        .collect();
     assert_eq!(entity.events, events);
 
     let mixed = input.replace(
@@ -341,7 +345,7 @@ fn multiple_presets_expand_in_authored_order_and_allow_other_compatibility_field
     assert!(
         errors.iter().any(|e| e.source == "conflict.ini"
             && e.section == "Entity:HQ"
-            && e.line == 8
+            && e.line == 7
             && e.message == "cannot combine preset StandardShield with compatibility fields"),
         "{errors:?}"
     );

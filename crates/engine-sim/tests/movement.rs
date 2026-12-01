@@ -66,6 +66,17 @@ fn sim() -> Sim {
 }
 
 #[test]
+fn runtime_accepts_compiler_default_speed() {
+    let setup = vec![HouseSetup {
+        side: 0,
+        alliance: 0,
+    }];
+    let default = compile_ini("move.ini", "[Locomotor:T]\nMode=GroundTrack\n[Entity:Tank]\nLocomotor=T\nComponents=Transform,Locomotor_Track,CommandQueue\n").unwrap().rules;
+    assert_eq!(default.locomotors[0].speed, Some(1i64 << 32));
+    assert!(Sim::try_new_on_map(default, setup, map()).is_ok());
+}
+
+#[test]
 fn fixed_speed_patrol_and_handle_reuse() {
     let mut sim = sim();
     sim.step(&[spawn(0, 0, 0)]).unwrap();

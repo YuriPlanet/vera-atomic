@@ -229,6 +229,7 @@ pub fn compile(
         }
         r.finish();
     }
+    check_entity_components(&mut tables, &ordered, &mut errors);
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -239,7 +240,7 @@ pub fn compile(
                 .push(TemplateId(template as u32));
         }
     }
-    check_cycles(&tables, &symbols, &sections, &mut errors);
+    super::cycles::check(&tables, &symbols, &sections, &mut errors);
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -247,89 +248,100 @@ pub fn compile(
     Ok(Compilation { rules, symbols })
 }
 
-fn check_cycles(
-    t: &TypedTables,
-    symbols: &Symbols,
-    sections: &BTreeMap<Key, Section>,
+fn check_entity_components(
+    t: &mut TypedTables,
+    ordered: &[&Section],
     errors: &mut Vec<Diagnostic>,
 ) {
-    let mut edges: BTreeMap<(Kind, u32), Vec<(Kind, u32)>> = BTreeMap::new();
-    for (id, c) in t.conditions.iter().enumerate() {
-        let mut targets: Vec<_> = c.all.iter().chain(&c.any).copied().collect();
-        targets.extend(c.not);
-        if let Some(ConditionOp::Ref(x)) = c.op {
-            targets.push(x);
+    for (entity, section) in t
+        .entities
+        .iter_mut()
+        .zip(ordered.iter().filter(|s| s.kind == "Entity"))
+    {
+        let locomotor = entity
+            .locomotor
+            .and_then(|id| t.locomotors.get(id.0 as usize));
+        let locomotor_component = locomotor.and_then(|locomotor| match locomotor.mode? {
+            LocomotorMode::GroundTrack => Some(Component::LocomotorTrack),
+            LocomotorMode::Ballistic => Some(Component::LocomotorBallistic),
+            _ => None,
+        });
+        if locomotor.is_some() {
+            for (component, name) in [
+                (Component::LocomotorTrack, "Locomotor_Track"),
+                (Component::LocomotorBallistic, "Locomotor_Ballistic"),
+            ] {
+                if entity.components.contains(&component) && locomotor_component != Some(component)
+                {
+                    let field = &section.fields["Components"];
+                    errors.push(error(
+                        &field.location.source,
+                        &field.location.section,
+                        field.location.line,
+                        format!("component {name} conflicts with Locomotor mode"),
+                    ));
+                }
+            }
+        } else if entity.components.contains(&Component::LocomotorTrack)
+            && entity.components.contains(&Component::LocomotorBallistic)
+        {
+            let field = &section.fields["Components"];
+            errors.push(error(
+                &field.location.source,
+                &field.location.section,
+                field.location.line,
+                "Locomotor_Track and Locomotor_Ballistic are mutually exclusive",
+            ));
         }
-        edges.insert(
-            (Kind::Condition, id as u32),
-            targets
-                .into_iter()
-                .map(|x| (Kind::Condition, x.0))
-                .collect(),
-        );
-    }
-    for (id, e) in t.effects.iter().enumerate() {
-        let mut targets = e.sequence.clone();
-        if let Some(EffectOp::Ref(x)) = e.op {
-            targets.push(x);
-        }
-        edges.insert(
-            (Kind::Effect, id as u32),
-            targets.into_iter().map(|x| (Kind::Effect, x.0)).collect(),
-        );
-    }
-    let by_id: BTreeMap<_, _> = symbols
-        .entries
-        .iter()
-        .map(|s| ((s.kind, s.id), s))
-        .collect();
-    let mut state = BTreeMap::new();
-    for &root in edges.keys() {
-        if state.get(&root) == Some(&2) {
-            continue;
-        }
-        state.insert(root, 1);
-        let mut stack = vec![(root, 0usize)];
-        while let Some((node, next)) = stack.last_mut() {
-            if *next == edges[node].len() {
-                state.insert(*node, 2);
-                stack.pop();
+        let required = [
+            ("Vitality.MaxHP", entity.max_hp.map(|_| Component::Vitality)),
+            ("Locomotor", locomotor_component),
+            (
+                "Weapons.Slots",
+                (!entity.weapon_slots.is_empty()).then_some(Component::Weapons),
+            ),
+            (
+                "Counters",
+                (!entity.counters.is_empty()).then_some(Component::Counters),
+            ),
+            (
+                "Abilities",
+                (!entity.abilities.is_empty()).then_some(Component::Abilities),
+            ),
+            (
+                "UiBindings",
+                (!entity.ui_bindings.is_empty()).then_some(Component::UiBindings),
+            ),
+            (
+                "Appearance.Alpha",
+                entity.alpha.map(|_| Component::Appearance),
+            ),
+            (
+                "Collider.Enabled",
+                entity.collider_enabled.map(|_| Component::Collider),
+            ),
+        ];
+        let explicit = section.fields.contains_key("Components");
+        for (key, component) in required {
+            let Some(component) = component else { continue };
+            if entity.components.contains(&component) {
                 continue;
             }
-            let target = edges[node][*next];
-            *next += 1;
-            match state.get(&target) {
-                Some(1) => {
-                    let symbol = by_id[node];
-                    let section = &sections[&(format!("{:?}", symbol.kind), symbol.name.clone())];
-                    let field = section
-                        .fields
-                        .values()
-                        .find(|f| {
-                            super::parse::list(&f.value)
-                                .is_ok_and(|items| items.contains(&by_id[&target].name.as_str()))
-                        })
-                        .map(|f| &f.location)
-                        .unwrap_or(&section.location);
-                    let start = stack.iter().position(|(n, _)| *n == target).unwrap_or(0);
-                    let mut path: Vec<_> = stack[start..]
-                        .iter()
-                        .map(|(n, _)| by_id[n].location.section.as_str())
-                        .collect();
-                    path.push(by_id[&target].location.section.as_str());
-                    errors.push(error(
-                        &field.source,
-                        &field.section,
-                        field.line,
-                        format!("eager composition cycle: {}", path.join(" -> ")),
-                    ));
-                    return;
-                }
-                Some(2) => {}
-                _ => {
-                    state.insert(target, 1);
-                    stack.push((target, 0));
-                }
+            if explicit {
+                let field = &section.fields[key];
+                let name = match component {
+                    Component::LocomotorTrack => "Locomotor_Track".to_owned(),
+                    Component::LocomotorBallistic => "Locomotor_Ballistic".to_owned(),
+                    _ => format!("{component:?}"),
+                };
+                errors.push(error(
+                    &field.location.source,
+                    &field.location.section,
+                    field.location.line,
+                    format!("{key} requires component {name} in Components"),
+                ));
+            } else {
+                entity.components.push(component);
             }
         }
     }

@@ -22,6 +22,14 @@ fn waits_for_first_order(recording: bool, ticks: u64, has_order: bool) -> bool {
     recording && ticks == 0 && !has_order
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TitleState {
+    frame: u64,
+    selected: usize,
+    patrol_points: Option<usize>,
+    order_rejected: bool,
+}
+
 struct App {
     session: DemoSession,
     frame: RenderFramePacket,
@@ -40,6 +48,7 @@ struct App {
     ticks: u64,
     error: Option<String>,
     order_rejected: bool,
+    shown_title: Option<TitleState>,
 }
 
 impl App {
@@ -66,9 +75,22 @@ impl App {
         )
     }
 
-    fn update_title(&self) {
-        if let Some(gpu) = &self.gpu {
+    fn title_state(&self) -> TitleState {
+        TitleState {
+            frame: self.frame.frame,
+            selected: self.selected.len(),
+            patrol_points: self.patrol.as_ref().map(Vec::len),
+            order_rejected: self.order_rejected,
+        }
+    }
+
+    fn update_title(&mut self) {
+        let state = self.title_state();
+        if self.shown_title != Some(state)
+            && let Some(gpu) = &self.gpu
+        {
             gpu.window.set_title(&self.title());
+            self.shown_title = Some(state);
         }
     }
 
@@ -188,6 +210,7 @@ impl ApplicationHandler for App {
             Ok(gpu) => {
                 gpu.window.request_redraw();
                 self.gpu = Some(gpu);
+                self.shown_title = Some(self.title_state());
                 self.next_tick = Instant::now() + TICK;
             }
             Err(e) => self.fail(event_loop, e),
@@ -212,12 +235,21 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let next = [position.x as f32, position.y as f32];
+                if next == self.cursor {
+                    return;
+                }
                 if let (Some(old), Some(camera)) = (&mut self.pan, &mut self.camera) {
                     camera.center[0] -= (next[0] - old[0]) / camera.zoom;
                     camera.center[1] -= (next[1] - old[1]) / camera.zoom;
                     *old = next;
                 }
                 self.cursor = next;
+                if (self.drag.is_some() || self.pan.is_some())
+                    && let Some(gpu) = &self.gpu
+                {
+                    gpu.window.request_redraw();
+                }
+                return;
             }
             WindowEvent::MouseInput { button, state, .. } => self.click(button, state),
             WindowEvent::MouseWheel { delta, .. } => {
@@ -266,6 +298,10 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Windows can dispatch one more AboutToWait while the loop is exiting.
+        if event_loop.exiting() {
+            return;
+        }
         // Start the recording with an actual order, regardless of how long the
         // player spends arranging the view and selection before that order.
         if waits_for_first_order(self.recording, self.ticks, !self.orders.is_empty()) {
@@ -368,6 +404,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ticks: 0,
         error: None,
         order_rejected: false,
+        shown_title: None,
     };
     EventLoop::new()?.run_app(&mut app)?;
     if let Some(error) = app.error {

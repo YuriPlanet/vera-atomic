@@ -17,7 +17,7 @@ use engine_schema::{
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct HouseId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AllianceId(pub u32);
@@ -28,7 +28,7 @@ pub struct EntityHandle {
     pub slot: u32,
     pub generation: u32,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ScopeTarget {
     Entity(EntityHandle),
     House(HouseId),
@@ -115,11 +115,13 @@ pub const MAX_ENTITIES: usize = 20_000;
 pub const MAX_WAYPOINTS: usize = 8;
 pub const MAX_EVENT_DEPTH: u8 = 16;
 pub const MAX_DERIVED_EVENTS: usize = 256;
+pub const MAX_FRAME_DERIVED_EVENTS: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagnosticKind {
     DepthLimit,
     EventLimit,
+    FrameEventLimit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +177,8 @@ pub struct Sim {
     diagnostics: Vec<Diagnostic>,
     spawn_rules: Vec<usize>,
     counter_rules: Vec<Vec<usize>>,
+    template_rules: Vec<Vec<(Option<u32>, Vec<usize>)>>,
+    event_writes: Vec<events::PendingWrite>,
 }
 
 impl Sim {
@@ -224,11 +228,33 @@ impl Sim {
         let counter_count = rules.counters().len();
         let mut spawn_rules = Vec::new();
         let mut counter_rules = vec![Vec::new(); counter_count];
+        let mut template_rules: Vec<Vec<(Option<u32>, Vec<usize>)>> =
+            vec![Vec::new(); rules.templates().len()];
         for (i, rule) in rules.rules().iter().enumerate() {
-            match &rule.event {
-                EventKind::Spawn => spawn_rules.push(i),
-                EventKind::CounterChanged(id) => counter_rules[id.0 as usize].push(i),
-                _ => {} // Static, unattached operations are permitted but cannot fire.
+            let counter = match rule.event {
+                EventKind::Spawn => None,
+                EventKind::CounterChanged(id) => Some(id.0),
+                _ => continue,
+            };
+            if rule.global {
+                match counter {
+                    None => spawn_rules.push(i),
+                    Some(id) => counter_rules[id as usize].push(i),
+                }
+            } else {
+                for template in &rule.templates {
+                    let buckets = &mut template_rules[template.0 as usize];
+                    let position = buckets
+                        .binary_search_by_key(&counter, |(event, _)| *event)
+                        .unwrap_or_else(|position| {
+                            buckets.insert(position, (counter, Vec::new()));
+                            position
+                        });
+                    let entries = &mut buckets[position].1;
+                    if entries.last() != Some(&i) {
+                        entries.push(i);
+                    }
+                }
             }
         }
         let mut house_tag_index = vec![None; tag_count];
@@ -302,6 +328,8 @@ impl Sim {
             diagnostics: Vec::new(),
             spawn_rules,
             counter_rules,
+            template_rules,
+            event_writes: Vec::new(),
         })
     }
     pub fn entities(&self) -> impl Iterator<Item = EntityHandle> + '_ {
@@ -577,8 +605,12 @@ impl Sim {
             }
         }
         let mut roots = std::mem::take(&mut self.roots);
+        let mut frame_derived = 0;
+        let mut frame_fused = false;
         for root in roots.drain(..) {
-            self.drain(root);
+            if !frame_fused {
+                self.drain(root, &mut frame_derived, &mut frame_fused);
+            }
         }
         self.roots = roots;
         self.advance_movement();

@@ -8,17 +8,17 @@
 
 标签条件使用 `Cond_HasTag(Actor,Harvester)`，第三个可选布尔参数可指定是否存在。计数器比较使用 `Cond_CounterGT(Actor,Cnt_OreLoad,0)`、`Cond_CounterGTE` 或 `Cond_CounterLT`，均显式指定选择器。标签和计数器效果分别使用 `Eff_SetTag(Child,Upgrade_A1,true)` 和 `Eff_AddCounter(Self,Cnt_OreLoad,1)`；选择器会保留在类型化规则中。
 
-`Counter.Scope` 支持 `Entity`、`House`、`Ally`、`Global`，且初值须在 `Min` 与 `Max` 的闭区间内。编译器为每个实体声明并附带同名标签。`Condition` 的 `All`、`Any`、`Not` 和 `Effect` 的 `Sequence` 等同步组合引用做静态环检查，异步事件链受仿真运行时的深度和分支预算约束。
+`Counter.Scope` 支持 `Entity`、`House`、`Ally`、`Global`，初值须在 `Min` 与 `Max` 的闭区间内。编译器为每个实体声明同名标签，显式同名 `Tag` 会报错。省略 `Components` 时从受支持的实体字段推断组件，显式配置时校验与字段一致。`Condition` 的 `All`、`Any`、`Not` 和 `Effect` 的 `Sequence` 等同步引用按循环组报错，每组列出所有构环引用。异步事件链受运行时深度、单根和整帧预算约束。
 
 ## 数据驱动预设
 
-内置的 [presets.ini](../crates/engine-schema/src/rule_compiler/presets.ini) 使用与用户层相同的元节定义 `Primary`、`StandardShield`、`ProductionMilestoneReward` 及旧字段映射。用户 INI 可声明新的 `Preset`、`PresetSection`、`PresetBinding`、`PresetCompat`，也可按通常的分层规则覆盖内置定义的单个字段；这些元节只参与展开，不进入数值程序。实体使用一个 `@Preset` 键调用一个或多个预设，例如 `@Preset=StandardShield(300),ProductionMilestoneReward(TriggerTag=E1,Count=10,TargetFactoryTag=Factory_War,RewardUnit=MTNK)`；调用按书写顺序展开，括号内的逗号属于参数。生成的节按普通规则验证并参与链接。同一层重复声明 `@Preset` 键会报错。
+内置的 [presets.ini](../crates/engine-schema/src/rule_compiler/presets.ini) 使用与用户层相同的元节定义 `Primary`、`StandardShield`、`ProductionMilestoneReward` 及旧字段映射。用户 INI 可声明新的 `Preset`、`PresetSection`、`PresetBinding`、`PresetCompat`，也可按通常的分层规则覆盖内置定义的单个字段；这些元节只参与展开，不进入数值程序。实体使用一个 `@Preset` 键调用一个或多个预设，例如 `@Preset=StandardShield(300),ProductionMilestoneReward(TriggerTag=E2,Count=10,TargetFactoryTag=Factory_War,RewardUnit=HTNK)`；调用按书写顺序展开，括号内的逗号属于参数。生成的节按普通规则验证并参与链接。同一层重复声明 `@Preset` 键会报错。
 
 `Preset.Arguments` 列出允许的参数，`Required` 列出必填参数，`Positional` 按顺序指定可用的位置参数，位置参数须在具名参数之前。`Default.参数` 提供默认值，`Type.参数=Int` 及可选的 `Min.参数`、`Max.参数` 验证整数范围；未指定类型为合法名称。`${Entity}` 和 `${参数}` 可用于默认值、节名、字段值及绑定。默认值按 `Arguments` 顺序求值，引用应先声明。`Templates` 按顺序列出 `PresetSection`，后者通过 `Kind` 和 `Name` 指定生成的节，其他字段原样展开；`Ensure=yes` 允许已有节且要求生成字段一致。`Bindings` 列出 `PresetBinding`：`Select=Self` 或 `Select=Tag:标签` 选择宿主或带标签的实体模板，`Field` 与 `Value` 将值追加到实体的列表字段。标签选择发生在编译展开时，未匹配报错，不随运行时标签变化。`PresetCompat` 的 `Preset` 和 `Map.参数=旧字段` 把宿主旧字段映射为参数，同一实体不得同时使用同一预设和其兼容字段。
 
 例如 `Primary=Cannon` 展开为武器槽；`Shield.Strength` 等旧字段与 `@Preset=StandardShield(300)` 展开为同一护盾。护盾受到伤害时安排或重置一次恢复信号，恢复后仅在仍未满时继续安排：`Eff_SignalAfterIf` 在执行时判断条件，同一实体和事件的待执行信号被新计划覆盖。`IdleDelay` 和默认恢复间隔 15 的时间单位以及效果顺序尚待运行时实现验证。该规则没有所有空闲实体的周期计时器。两种预设及其手写原子规则通过数值字节与类型结构等价测试；不代表游戏行为已实现。
 
-`ProductionMilestoneReward` 根据触发与工厂标签静态挂载事件，`RadarTag` 默认为宿主名称标签。生成节名冲突会报错。科技树示例使用 `OwnerFactory(Factory_War)`，其参数引用声明的工厂标签。
+`ProductionMilestoneReward` 目前只展开静态片段：在带触发标签的实体上挂接出厂事件，以雷达存在条件更新 House 计数，并生成独立门槛、工厂存在条件和奖励技能。`RadarTag` 默认为宿主名称标签；这些定义尚未实现奖励结算，工厂存在也不代表队列有容量。生成节名冲突会报错。[生产奖励夹具](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) 与预设通过静态等价测试；按门槛原子扣减、选择一个可用工厂、余量和待发奖励属于 M3 运行时门禁。科技树示例使用 `OwnerFactory(Factory_War)`，其参数引用声明的工厂标签。
 
 ## 数值序列版本 4
 
@@ -41,3 +41,5 @@
 ## 仿真入口
 
 `compile_ini` 将单份 INI 交给 `compile_layers`。仿真直接读取共用的 `Rules`，执行生成和计数变更事件，以及受支持的标签和计数器操作。`OwnerAlliance`、`OwnerSide` 和 `Global` 选择相应分组数据。地图仿真执行 GroundTrack 的移动和巡逻指令。仿真初始化以类型化 ID 报告不支持的已挂载能力，调用方可从符号表查询来源。六套示例中的战斗、生产和 UI 以静态编译验收。[仿真入口](../crates/engine-sim/src/lib.rs)
+
+同一事件的匹配规则读取同一前态。对同一目标的同名标签同时增删时清除优先，同一计数器的增量先合并再按范围限幅。实际变化按目标和计数器 ID 入队，按广度优先分事件处理。后续事件读取已提交的状态，分步依赖可通过后续事件表达。[运行时事件行为](../crates/engine-sim/tests/simulation.rs)

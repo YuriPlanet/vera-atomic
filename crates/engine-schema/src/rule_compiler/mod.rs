@@ -1,5 +1,6 @@
 //! Layered loader and typed rule compilation.
 mod compile;
+mod cycles;
 mod encode;
 mod ops;
 mod parse;
@@ -175,6 +176,17 @@ pub fn compile_layers(layers: &[IniLayer<'_>]) -> Result<Compilation, Vec<Diagno
             .map(|s| (s.name.clone(), s.location.clone()))
             .collect();
         for (name, location) in entities {
+            if let Some(tag) = sections.get(&("Tag".into(), name.clone())) {
+                errors.push(error(
+                    &tag.location.source,
+                    &tag.location.section,
+                    tag.location.line,
+                    format!(
+                        "explicit Tag:{name} conflicts with implicit tag for Entity:{name} ({}:{})",
+                        location.source, location.line
+                    ),
+                ));
+            }
             sections
                 .entry(("Tag".into(), name.clone()))
                 .or_insert_with(|| Section {
