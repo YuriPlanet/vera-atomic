@@ -25,6 +25,8 @@ pub(super) struct Hit {
     pub(super) warhead: Option<WarheadId>,
     pub(super) depth: u8,
     pub(super) chain: Option<usize>,
+    // Wave-local scheduler scratch: drained within the step before state_hash.
+    pub(super) sequence_parent: Option<usize>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -37,6 +39,16 @@ pub(super) struct ChainStatus {
 pub(super) struct ChainProgress {
     pub(super) token: Option<usize>,
     pub(super) status: ChainStatus,
+}
+
+impl ChainProgress {
+    pub(super) fn token(&mut self, damage: &mut Damage) -> usize {
+        *self.token.get_or_insert_with(|| {
+            let token = damage.chains.len();
+            damage.chains.push(self.status);
+            token
+        })
+    }
 }
 
 #[derive(Default)]
@@ -120,8 +132,6 @@ impl Sim {
         }
         queue.clear();
         self.damage.pending = queue;
-        // Timer roots run after this stage and can create chains for next frame.
-        self.damage.chains.clear();
     }
 
     fn apply_hit(&mut self, hit: Hit, frame_derived: &mut usize, fused: &mut bool) {
@@ -131,9 +141,6 @@ impl Sim {
                 .chain
                 .map_or_else(ChainStatus::default, |id| self.damage.chains[id]),
         };
-        if chain.status.stopped {
-            return;
-        }
         let Some(template) = self.template_slot(hit.target) else {
             return;
         };
@@ -197,6 +204,7 @@ impl Sim {
                 source: hit.source,
                 target: Some(hit.target),
                 depth: hit.depth,
+                sequence_parent: hit.sequence_parent,
             },
             &[],
             frame_derived,

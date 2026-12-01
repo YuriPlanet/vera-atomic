@@ -79,6 +79,7 @@ pub(crate) fn compute_unsupported(
             )
         })
     };
+    let mut effect_validation = effects::EventValidation::default();
     for (id, e) in rules.rules().iter().enumerate() {
         if !e.global && e.templates.is_empty() {
             continue;
@@ -147,81 +148,76 @@ pub(crate) fn compute_unsupported(
                     _ => false,
                 }
         };
-        let effects_ok = e.effects.iter().all(|&effect| {
-            let mut budget = effects::MAX_REFERENCE_NODES;
-            let Ok(effect) = effects::resolve_leaf(rules, effect, &mut budget) else {
-                return false;
-            };
-            match effect {
-                Effect::SetTag { actor, .. } => actor_ok(actor),
-                Effect::AddCounter { actor, counter, .. } => {
-                    actor_ok(actor) && scope_ok(actor, counter)
-                }
-                Effect::ApplyTileEffect(actor, id) => {
-                    has_map
-                        && actor_ok(actor)
-                        && (actor != ActorSelector::Self_ || entity_subject)
-                        && matches!(
-                            actor,
-                            ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
-                        )
-                        && rules.tile_effects.get(id.0 as usize).is_some_and(|def| {
-                            def.duration > 0
-                                && def.interval > 0
-                                && (event_rules.accepts_signal(None, def.signal)
-                                    || event_rules.templates.iter().any(|buckets| {
-                                        !buckets
-                                            .get(Bucket::Timer(TimerKind::Signal(def.signal)))
-                                            .is_empty()
-                                    }))
-                        })
-                }
-                Effect::DealDamage(actor, _, warhead) => {
-                    actor_ok(actor)
-                        && matches!(
-                            actor,
-                            ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
-                        )
-                        && warhead.is_none_or(|id| {
-                            rules.warheads.get(id.0 as usize).is_some_and(|warhead| {
-                                (0..=(16_i64 << 32)).contains(&warhead.cell_spread)
-                                    && (0..=(1_i64 << 32)).contains(&warhead.percent_at_max)
-                                    && (has_map || warhead.cell_spread == 0)
-                            })
-                        })
-                }
-                Effect::InterceptDamageToCounter(ActorSelector::Self_, counter) => {
-                    e.event == EventKind::PreTakeDamage && scope_ok(ActorSelector::Self_, counter)
-                }
-                Effect::PreventDeath => e.event == EventKind::PreFatalDamage,
-                Effect::DestroySelf => e.event == EventKind::ReachTarget && !e.global,
-                Effect::SignalAfter(actor, signal, delay) => timer_ok(actor, signal, delay),
-                Effect::SignalAfterIf(actor, signal, delay, id) => {
-                    timer_ok(actor, signal, delay) && supported_condition(Condition::Ref(id))
-                }
-                Effect::ResetTimer(actor, signal, delay)
-                | Effect::AddTimerDuration(actor, signal, delay) => timer_ok(actor, signal, delay),
-                Effect::CancelTimer(actor, signal) => timer_ok(actor, signal, 1),
-                Effect::SetModifier(actor, source, _, factor) => {
-                    factor >= 0
-                        && [actor, source].into_iter().all(|a| {
-                            matches!(
-                                a,
-                                ActorSelector::Self_
-                                    | ActorSelector::Source
-                                    | ActorSelector::Target
-                            )
-                        })
-                }
-                Effect::RemoveModifier(actor, source, _) => [actor, source].into_iter().all(|a| {
-                    matches!(
-                        a,
+        let supported_effect = |effect, staged: bool| match effect {
+            Effect::SetTag { actor, .. } => actor_ok(actor),
+            Effect::AddCounter { actor, counter, .. } => {
+                actor_ok(actor) && scope_ok(actor, counter)
+            }
+            Effect::ApplyTileEffect(actor, id) => {
+                has_map
+                    && actor_ok(actor)
+                    && (actor != ActorSelector::Self_ || entity_subject)
+                    && matches!(
+                        actor,
                         ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
                     )
-                }),
-                _ => false,
+                    && rules.tile_effects.get(id.0 as usize).is_some_and(|def| {
+                        def.duration > 0
+                            && def.interval > 0
+                            && (event_rules.accepts_signal(None, def.signal)
+                                || event_rules.templates.iter().any(|buckets| {
+                                    !buckets
+                                        .get(Bucket::Timer(TimerKind::Signal(def.signal)))
+                                        .is_empty()
+                                }))
+                    })
             }
-        });
+            Effect::DealDamage(actor, _, warhead) => {
+                actor_ok(actor)
+                    && matches!(
+                        actor,
+                        ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                    )
+                    && warhead.is_none_or(|id| {
+                        rules.warheads.get(id.0 as usize).is_some_and(|warhead| {
+                            (0..=(16_i64 << 32)).contains(&warhead.cell_spread)
+                                && (0..=(1_i64 << 32)).contains(&warhead.percent_at_max)
+                                && (has_map || warhead.cell_spread == 0)
+                        })
+                    })
+            }
+            Effect::InterceptDamageToCounter(ActorSelector::Self_, counter) => {
+                !staged
+                    && e.event == EventKind::PreTakeDamage
+                    && scope_ok(ActorSelector::Self_, counter)
+            }
+            Effect::PreventDeath => !staged && e.event == EventKind::PreFatalDamage,
+            Effect::DestroySelf => e.event == EventKind::ReachTarget && !e.global,
+            Effect::SignalAfter(actor, signal, delay) => timer_ok(actor, signal, delay),
+            Effect::SignalAfterIf(actor, signal, delay, id) => {
+                timer_ok(actor, signal, delay) && supported_condition(Condition::Ref(id))
+            }
+            Effect::ResetTimer(actor, signal, delay)
+            | Effect::AddTimerDuration(actor, signal, delay) => timer_ok(actor, signal, delay),
+            Effect::CancelTimer(actor, signal) => timer_ok(actor, signal, 1),
+            Effect::SetModifier(actor, source, _, factor) => {
+                factor >= 0
+                    && [actor, source].into_iter().all(|a| {
+                        matches!(
+                            a,
+                            ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                        )
+                    })
+            }
+            Effect::RemoveModifier(actor, source, _) => [actor, source].into_iter().all(|a| {
+                matches!(
+                    a,
+                    ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                )
+            }),
+            _ => false,
+        };
+        let effects_ok = effect_validation.event_supported(rules, &e.effects, &supported_effect);
         if !(event_ok && conditions_ok && effects_ok) {
             unsupported.push(RuntimeUnsupported::Event(EventId(id as u32)));
         }

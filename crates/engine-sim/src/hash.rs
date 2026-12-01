@@ -7,7 +7,7 @@ impl Sim {
     /// FNV-1a over explicit little-endian fields in canonical slot/ID order.
     pub fn state_hash(&self) -> u64 {
         let mut h = Fnv(0xcbf29ce484222325);
-        h.bytes(b"VERA-SIM-STATE\x0c");
+        h.bytes(b"VERA-SIM-STATE\x0d");
         h.u64(self.rules_fingerprint);
         match self.map_fingerprint {
             Some(fingerprint) => {
@@ -63,12 +63,12 @@ impl Sim {
         for (house, setup) in self.houses.iter().zip(&self.house_setup) {
             h.u32(setup.side);
             h.u32(setup.alliance);
-            h.u64(house.components.tags.len() as u64);
-            for &id in &house.components.tags {
-                h.u32(id);
+            h.u64(house.tags.len() as u64);
+            for id in house.tags.iter() {
+                h.u32(id as u32);
             }
-            h.u64(house.components.counters.len() as u64);
-            for &id in &house.components.counters {
+            h.u64(house.changed_counters.len() as u64);
+            for &id in &house.changed_counters {
                 h.u32(id);
                 h.i64(house.counters[self.house_counter_index[id as usize].unwrap()]);
             }

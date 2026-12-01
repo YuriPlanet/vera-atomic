@@ -226,6 +226,7 @@ impl Sim {
                     source: Some(shooter),
                     target: Some(target),
                     depth: 0,
+                    sequence_parent: None,
                 };
                 if slot.target_filter.is_none()
                     && ability.target_filter.is_none()
@@ -440,6 +441,7 @@ impl Sim {
                                 firepower: Some(intent.firepower),
                                 warhead,
                                 depth: 0,
+                                sequence_parent: None,
                                 chain: Some(token),
                             });
                         }
@@ -452,6 +454,7 @@ impl Sim {
                         firepower: Some(intent.firepower),
                         warhead,
                         depth: 0,
+                        sequence_parent: None,
                         chain: None,
                     });
                 }

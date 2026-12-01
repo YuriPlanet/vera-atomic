@@ -114,8 +114,9 @@ fn splash_contacts_share_the_damage_chain_budget() {
         Some(0)
     );
     assert_eq!(sim.health(ids[1]), Some((80, 100)));
-    assert_eq!(sim.health(ids[2]), Some((100, 100)));
-    assert_eq!(sim.health(ids[3]), Some((100, 100)));
+    // Already accepted splash hits still settle after the hook chain fuses.
+    assert_eq!(sim.health(ids[2]), Some((85, 100)));
+    assert_eq!(sim.health(ids[3]), Some((90, 100)));
 }
 
 #[test]

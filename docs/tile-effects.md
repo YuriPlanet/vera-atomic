@@ -30,4 +30,4 @@ cargo run -p engine-client --no-default-features --features app --bin vera-headl
 cargo run -p engine-client --no-default-features --features app --bin vera-headless --locked -- verify-synthetic m2-combat-500 combat.vreplay
 ```
 
-即时武器使目标生命从 100 降到 75。投射物飞行时另一目标仍有 100 点生命，到达后为 55，投射物释放。护盾实体初始生命 250、地格脉冲后为 230，录像第 200 帧再次命中后生命 200 且护盾为 0。500 帧时护盾恢复至 150，免疫实体保持 300 点生命，两个地格效果按期消失。新进程逐帧比较 [500 个哈希](../crates/engine-client/tests/fixtures/m2-combat-500-hashes.txt)。回归把第 200 帧的计数增量改为 0，要求前 199 帧一致，第 200 帧首次分歧。
+即时武器使目标生命从 100 降到 75。投射物飞行时另一目标仍有 100 点生命。到达后，串联阶段依次结算命中、释放投射物、用原事件的 `Source` 标记发射者，目标剩 55 点生命。护盾实体初始生命 250、地格脉冲后为 230，录像第 200 帧再次命中后生命 200 且护盾为 0。500 帧时护盾恢复至 150，免疫实体保持 300 点生命，两个地格效果按期消失。新进程逐帧比较 [500 个哈希](../crates/engine-client/tests/fixtures/m2-combat-500-hashes.txt)。回归把第 200 帧的计数增量改为 0，要求前 199 帧一致，第 200 帧首次分歧。

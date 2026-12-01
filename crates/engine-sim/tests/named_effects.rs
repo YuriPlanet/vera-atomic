@@ -193,28 +193,6 @@ fn reference_work_is_bounded_and_failed_bucket_is_atomic() {
 }
 
 #[test]
-fn sequence_is_explicitly_rejected_until_serial_commit_is_supported() {
-    let ini = "[Entity:Unit]\nEvents=Start\n[Event:Start]\nEvent=OnSpawn\nEffect=Sequence\n[Effect:Sequence]\nSequence=Mark\n[Effect:Mark]\nOp=Eff_SetTag(Self,Unit,true)\n";
-    let c = compile_ini("sequence.ini", ini).unwrap();
-    let event = c
-        .symbols
-        .iter()
-        .find(|symbol| symbol.kind == engine_schema::RuleKind::Event && symbol.name == "Start")
-        .unwrap()
-        .id;
-    let error = match Sim::try_new(c.rules, 1) {
-        Ok(_) => panic!("sequence must be rejected"),
-        Err(error) => error,
-    };
-    assert_eq!(
-        error.unsupported_operations,
-        vec![engine_sim::RuntimeUnsupported::Event(
-            engine_schema::EventId(event)
-        )]
-    );
-}
-
-#[test]
 fn automatic_reference_limit_reserves_minimum_selection_work() {
     fn input(nodes: usize) -> String {
         let mut ini = String::from(
@@ -257,6 +235,23 @@ fn automatic_reference_limit_reserves_minimum_selection_work() {
         Ok(_) => panic!("unexecutable reference must be rejected"),
         Err(error) => error,
     };
+    assert!(
+        error
+            .unsupported_operations
+            .contains(&engine_sim::RuntimeUnsupported::Entity(shooter))
+    );
+}
+
+#[test]
+fn automatic_weapon_sequence_is_rejected_as_entity_capability() {
+    let ini = "[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\n\
+[WeaponSlot:Gun]\nRange=1\nAbility=Fire\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Shot\n\
+[Effect:Shot]\nSequence=Hit\n[Effect:Hit]\nOp=Eff_DealDamage(Target,20)\n";
+    let c = compile_ini("weapon-sequence.ini", ini).unwrap();
+    let shooter = c.symbols.template("Shooter").unwrap();
+    let error = Sim::try_new_on_map(c.rules, houses(), map())
+        .err()
+        .expect("weapon sequences require a staged fire intent");
     assert!(
         error
             .unsupported_operations

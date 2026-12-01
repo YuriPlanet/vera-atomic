@@ -61,6 +61,7 @@ pub struct Observations {
     pub shell_seen_in_flight: bool,
     pub flight_target_health_after_arrival: i64,
     pub shell_cleared_after_arrival: bool,
+    pub shooter_confirmed_after_shell_release: bool,
     pub initial_fields: usize,
     pub pulse_fields: usize,
     pub pulse_health: i64,
@@ -80,6 +81,7 @@ fn expected() -> Observations {
         shell_seen_in_flight: true,
         flight_target_health_after_arrival: 55,
         shell_cleared_after_arrival: true,
+        shooter_confirmed_after_shell_release: true,
         initial_fields: 2,
         pulse_fields: 2,
         pulse_health: 230,
@@ -139,6 +141,11 @@ pub fn record() -> io::Result<(Replay, Observations)> {
     let direct = template("InstantTarget")?;
     let flight = template("FlightTarget")?;
     let shell = template("CombatShell")?;
+    let shooter = template("CombatShooter")?;
+    let confirmation = compiled
+        .symbols
+        .tag("CombatConfirmed")
+        .ok_or_else(|| io::Error::other("missing CombatConfirmed"))?;
     let setup = vec![
         Command::Spawn {
             template: defender,
@@ -151,7 +158,7 @@ pub fn record() -> io::Result<(Replay, Observations)> {
             position: position(3, 0),
         },
         Command::Spawn {
-            template: template("CombatShooter")?,
+            template: shooter,
             house: HouseId(0),
             position: position(0, 4),
         },
@@ -225,6 +232,10 @@ pub fn record() -> io::Result<(Replay, Observations)> {
             6 => {
                 observed.flight_target_health_after_arrival = target_health(&sim, flight)?;
                 observed.shell_cleared_after_arrival = !shell_present(&sim);
+                observed.shooter_confirmed_after_shell_release = sim.entities().any(|id| {
+                    sim.template(id) == Some(shooter)
+                        && sim.has_tag(ScopeTarget::Entity(id), confirmation)
+                });
             }
             90 => {
                 observed.pulse_health = hp(&sim)?;

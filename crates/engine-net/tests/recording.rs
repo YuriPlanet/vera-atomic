@@ -10,7 +10,7 @@ static NEXT_PATH: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
 fn unsupported_versions_are_rejected_using_only_the_header() {
-    for version in [1, 2, 3, 4, 5, 6, 7, 8, 9, 11] {
+    for version in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12] {
         let path = std::env::temp_dir().join(format!(
             "vera-format-rejected-{}-{}",
             std::process::id(),
@@ -99,7 +99,7 @@ fn same_frame_slot_reuse_targets_replacement_and_detects_mutation() {
     assert!(!sim.has_tag(ScopeTarget::Entity(replacement), ready));
     recorder.step(&mut sim, &[]).unwrap();
     assert!(sim.has_tag(ScopeTarget::Entity(replacement), ready));
-    assert_eq!(sim.health(replacement), Some((10, 10)));
+    assert_eq!(sim.health(replacement), Some((8, 10)));
     recorder.step(&mut sim, &[]).unwrap();
     assert_eq!(sim.health(replacement), Some((8, 10)));
     let replay = recorder.finish().unwrap();
