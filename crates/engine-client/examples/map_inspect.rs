@@ -1,11 +1,15 @@
-use engine_map::{CellCoord, retail::load_retail_map};
+#[allow(dead_code)]
+#[path = "../src/bin/support/retail.rs"]
+mod retail;
+use engine_map::CellCoord;
+use retail::load_retail_map;
 use std::collections::{BTreeSet, VecDeque};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().collect();
     if args.len() != 4 {
         return Err("usage: map_inspect ASSET_DIR MIX_FILE MAP_ENTRY".into());
     }
-    let loaded = load_retail_map(&args[1], &args[2], &args[3])?;
+    let loaded = load_retail_map(std::path::Path::new(&args[1]), &args[2], &args[3])?;
     let map = &loaded.map;
     let mut seen = BTreeSet::new();
     let mut largest = 0usize;

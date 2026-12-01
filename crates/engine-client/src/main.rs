@@ -1,5 +1,7 @@
 use engine_client::{Camera, geometry, gpu::Gpu, select};
-use engine_net::{DemoSession, MAX_RECORDING_FRAMES, MAX_WAYPOINTS, Order};
+#[path = "bin/support/mod.rs"]
+mod support;
+use engine_net::{MAX_RECORDING_FRAMES, MAX_WAYPOINTS};
 use engine_render_proto::{Handle, RenderFramePacket};
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -8,6 +10,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use support::demo::{DemoSession, Order};
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},

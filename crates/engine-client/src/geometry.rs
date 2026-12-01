@@ -1,11 +1,13 @@
 //! CPU-generated colored geometry, batched into a single GPU draw.
 use crate::{Camera, HALF_HEIGHT, HALF_WIDTH, entity_xy, facing_direction, project, project_cell};
+#[cfg(feature = "window")]
 use bytemuck::{Pod, Zeroable};
 use engine_render_proto::{Handle, RenderFramePacket, TerrainPacket};
 use std::collections::{BTreeSet, HashMap};
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "window", derive(Pod, Zeroable))]
 pub struct Vertex {
     pub position: [f32; 2],
     pub color: [f32; 4],

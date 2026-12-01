@@ -12,7 +12,8 @@ use engine_render_proto::{Cell, Entity, Handle, RenderFramePacket, TerrainPacket
 use engine_schema::{Rules, compile_ini};
 use engine_sim::{Command, EntityHandle, HouseId, HouseSetup, MAX_ENTITIES, Position, Sim};
 
-use crate::{Replay, ReplayError, ReplayWorld, recording};
+use super::retail;
+use engine_net::{MAX_RECORDING_FRAMES, Recorder, Replay, ReplayError};
 
 const DEMO_RULES: &str = include_str!("demo.ini");
 const NEIGHBORS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
@@ -86,14 +87,7 @@ pub struct DemoSession {
     pub(crate) houses: Vec<HouseSetup>,
     terrain: TerrainPacket,
     waypoints: [(i32, i32); 3],
-    capture: Option<Capture>,
-}
-
-#[derive(Default)]
-struct Capture {
-    frames: Vec<Vec<Command>>,
-    hashes: Vec<u64>,
-    bytes: u64,
+    capture: Option<Recorder>,
 }
 
 impl DemoSession {
@@ -103,7 +97,7 @@ impl DemoSession {
         entry: &str,
         count: usize,
     ) -> Result<Self, Box<dyn Error>> {
-        let imported = engine_map::retail::load_retail_map(root, archive, entry)?;
+        let imported = retail::load_retail_map(root, archive, entry)?;
         Self::from_map(imported.map, count)
     }
 
@@ -196,25 +190,12 @@ impl DemoSession {
 
     pub(crate) fn step_command(&mut self, command: Option<Command>) -> Result<(), Box<dyn Error>> {
         let commands = command.as_slice();
-        let new_recording_size = if let Some(capture) = &self.capture {
-            if capture.frames.len() == recording::MAX_FRAMES {
-                return Err(io::Error::other("recording has reached its frame limit").into());
-            }
-            let bytes = capture.bytes + recording::frame_bytes(commands)?;
-            if bytes > recording::MAX_BYTES {
-                return Err(io::Error::other("recording has reached its byte limit").into());
-            }
-            bytes
-        } else {
-            0
-        };
-        self.sim
-            .step(commands)
-            .map_err(|error| io::Error::other(format!("frame {}: {error:?}", self.sim.frame())))?;
         if let Some(capture) = &mut self.capture {
-            capture.bytes = new_recording_size;
-            capture.frames.push(command.into_iter().collect());
-            capture.hashes.push(self.sim.state_hash());
+            capture.step(&mut self.sim, commands)?;
+        } else {
+            self.sim.step(commands).map_err(|error| {
+                io::Error::other(format!("frame {}: {error:?}", self.sim.frame()))
+            })?;
         }
         Ok(())
     }
@@ -225,36 +206,24 @@ impl DemoSession {
                 "recording must start immediately after scenario setup",
             ));
         }
-        self.capture = Some(Capture {
-            bytes: recording::setup_bytes(self.houses.len(), &self.setup)?,
-            ..Capture::default()
-        });
+        self.capture = Some(Recorder::new(
+            &self.rules,
+            Arc::clone(&self.map),
+            self.houses.clone(),
+            self.setup.clone(),
+        )?);
         Ok(())
     }
 
     pub fn finish_recording(&mut self) -> io::Result<Replay> {
-        let capture = self
-            .capture
+        self.capture
             .take()
-            .ok_or_else(|| io::Error::other("no active recording"))?;
-        if capture.frames.is_empty() {
-            return Err(io::Error::other("no frames in recording"));
-        }
-        Ok(Replay {
-            rules_fingerprint: self.rules.fingerprint(),
-            house_count: self.houses.len() as u32,
-            setup: self.setup.clone(),
-            frames: capture.frames,
-            world: Some(ReplayWorld {
-                map_fingerprint: self.map.fingerprint(),
-                houses: self.houses.clone(),
-                expected: capture.hashes,
-            }),
-        })
+            .ok_or_else(|| io::Error::other("no active recording"))?
+            .finish()
     }
 
     pub fn record_scripted(&mut self, frames: usize) -> Result<Replay, Box<dyn Error>> {
-        if frames == 0 || frames > recording::MAX_FRAMES {
+        if frames == 0 || frames > MAX_RECORDING_FRAMES {
             return Err(io::Error::other("invalid frame count").into());
         }
         self.start_recording()?;
@@ -274,7 +243,7 @@ impl DemoSession {
         entry: &str,
         replay: &Replay,
     ) -> Result<Vec<u64>, Box<dyn Error>> {
-        let imported = engine_map::retail::load_retail_map(root, archive, entry)?;
+        let imported = retail::load_retail_map(root, archive, entry)?;
         let rules = compile_ini("demo.ini", DEMO_RULES)
             .map_err(|errors| io::Error::other(format!("{errors:?}")))?
             .rules;

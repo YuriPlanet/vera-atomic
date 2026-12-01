@@ -5,9 +5,9 @@ use std::sync::Arc;
 use engine_map::StaticMap;
 use engine_sim::{Command, HouseSetup, InitError, Rules, Sim, StepError};
 
-mod demo;
-pub use demo::{DemoProgress, DemoSession, Order};
 pub use engine_sim::MAX_WAYPOINTS;
+mod recorder;
+pub use recorder::Recorder;
 mod recording;
 pub use recording::MAX_FRAMES as MAX_RECORDING_FRAMES;
 
@@ -75,6 +75,11 @@ impl Replay {
 
     pub fn frame_count(&self) -> usize {
         self.frames.len()
+    }
+
+    /// Access a recorded frame for editing or comparison. The index is zero-based.
+    pub fn frame_commands_mut(&mut self, index: usize) -> Option<&mut Vec<Command>> {
+        self.frames.get_mut(index)
     }
 
     /// Run from a fresh simulation and return one hash per recorded frame.

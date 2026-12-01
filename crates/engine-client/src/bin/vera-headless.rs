@@ -3,7 +3,15 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use engine_net::{DemoSession, Replay};
+#[path = "support/m2.rs"]
+mod m2;
+mod support;
+use engine_net::Replay;
+use support::demo::DemoSession;
+
+#[cfg(test)]
+#[path = "support/m1_tests.rs"]
+mod m1_tests;
 
 fn main() -> ExitCode {
     match run() {
@@ -22,6 +30,50 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("vera-headless run ASSET_ROOT ARCHIVE ENTRY [ENTITY_COUNT] [FRAMES]");
         println!("vera-headless record ASSET_ROOT ARCHIVE ENTRY OUTPUT [ENTITY_COUNT] [FRAMES]");
         println!("vera-headless verify ASSET_ROOT ARCHIVE ENTRY INPUT");
+        println!("vera-headless record-synthetic m2-500 OUTPUT");
+        println!("vera-headless verify-synthetic m2-500 INPUT");
+        return Ok(());
+    }
+    if operation == "record-synthetic" || operation == "verify-synthetic" {
+        let scenario = args
+            .next()
+            .ok_or_else(|| io::Error::other("missing scenario"))?;
+        if scenario != "m2-500" {
+            return Err(io::Error::other("unknown synthetic scenario").into());
+        }
+        let path = PathBuf::from(
+            args.next()
+                .ok_or_else(|| io::Error::other("missing recording path"))?,
+        );
+        if args.next().is_some() {
+            return Err(io::Error::other("unexpected trailing argument").into());
+        }
+        if operation == "record-synthetic" {
+            let (replay, observations) = m2::record()?;
+            replay.write_file(path)?;
+            println!(
+                "recorded_frames={} congested={} slot_reused={}",
+                replay.frame_count(),
+                observations.congested,
+                observations.reused
+            );
+        } else {
+            let replay = Replay::read_file(path)?;
+            if replay.frame_count() != 500 {
+                return Err(io::Error::other("expected exactly 500 frames").into());
+            }
+            let hashes = m2::verify(&replay).map_err(|e| io::Error::other(format!("{e:?}")))?;
+            if !m2::matches_golden(&hashes) {
+                return Err(
+                    io::Error::other("recording does not match the m2-500 golden hashes").into(),
+                );
+            }
+            println!(
+                "verified_frames={} final_hash={:016x}",
+                hashes.len(),
+                hashes.last().copied().unwrap_or(0)
+            );
+        }
         return Ok(());
     }
     if operation != "run" && operation != "record" && operation != "verify" {
