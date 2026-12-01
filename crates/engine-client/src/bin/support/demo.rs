@@ -10,7 +10,7 @@ use engine_map::{CellCoord, StaticMap};
 use engine_math::SimFixed;
 use engine_render_proto::{Cell, Entity, Handle, RenderFramePacket, TerrainPacket};
 use engine_schema::{Rules, compile_ini};
-use engine_sim::{Command, EntityHandle, HouseId, HouseSetup, MAX_ENTITIES, Position, Sim};
+use engine_sim::{Command, EntityId, HouseId, HouseSetup, MAX_ENTITIES, Position, Sim};
 
 use super::retail;
 use engine_net::{MAX_RECORDING_FRAMES, Recorder, Replay, ReplayError};
@@ -33,25 +33,25 @@ pub enum Order {
 }
 
 impl Order {
-    fn command(self) -> Command {
+    fn command(self) -> io::Result<Command> {
         let house = HouseId(0);
-        let handles = |values: Vec<Handle>| {
+        let handles = |values: Vec<Handle>| -> io::Result<Vec<EntityId>> {
             values
                 .into_iter()
-                .map(|handle| EntityHandle {
-                    slot: handle.slot,
-                    generation: handle.generation,
+                .map(|handle| {
+                    EntityId::from_wire(handle.0)
+                        .ok_or_else(|| io::Error::other("invalid entity ID"))
                 })
                 .collect()
         };
-        match self {
+        Ok(match self {
             Self::Move {
                 entities,
                 target: (x, y),
                 append,
             } => Command::Move {
                 house,
-                entities: handles(entities),
+                entities: handles(entities)?,
                 target: CellCoord { x, y },
                 append,
             },
@@ -61,14 +61,14 @@ impl Order {
                 append,
             } => Command::Patrol {
                 house,
-                entities: handles(entities),
+                entities: handles(entities)?,
                 points: points
                     .into_iter()
                     .map(|(x, y)| CellCoord { x, y })
                     .collect(),
                 append,
             },
-        }
+        })
     }
 }
 
@@ -166,10 +166,7 @@ impl DemoSession {
             .filter_map(|handle| {
                 let position = self.sim.position(handle)?;
                 Some(Entity {
-                    handle: Handle {
-                        slot: handle.slot,
-                        generation: handle.generation,
-                    },
+                    handle: Handle(handle.to_wire()),
                     x: position.x.to_bits(),
                     y: position.y.to_bits(),
                     facing: self.sim.facing(handle).unwrap_or(0),
@@ -185,7 +182,7 @@ impl DemoSession {
     }
 
     pub fn step(&mut self, order: Option<Order>) -> Result<(), Box<dyn Error>> {
-        self.step_command(order.map(Order::command))
+        self.step_command(order.map(Order::command).transpose()?)
     }
 
     pub(crate) fn step_command(&mut self, command: Option<Command>) -> Result<(), Box<dyn Error>> {
@@ -295,14 +292,7 @@ impl DemoSession {
         if frame != 1 && frame != 2 {
             return None;
         }
-        let entities = self
-            .sim
-            .entities()
-            .map(|e| Handle {
-                slot: e.slot,
-                generation: e.generation,
-            })
-            .collect();
+        let entities = self.sim.entities().map(|e| Handle(e.to_wire())).collect();
         let [a, b, c] = self.waypoints;
         if frame == 1 {
             Some(Order::Move {

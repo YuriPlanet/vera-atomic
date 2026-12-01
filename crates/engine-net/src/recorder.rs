@@ -5,10 +5,12 @@ use std::{io, sync::Arc};
 use engine_map::StaticMap;
 use engine_sim::{Command, HouseSetup, Rules, Sim};
 
-use crate::{Replay, ReplayWorld, recording};
+use crate::{InputLog, InputVersion, Replay, ReplayWorld, recording};
 
 pub struct Recorder {
-    replay: Replay,
+    rules_fingerprint: u64,
+    input: InputLog<Command>,
+    world: ReplayWorld,
     bytes: u64,
     expected_frame: u64,
     expected_hash: u64,
@@ -36,16 +38,15 @@ impl Recorder {
             .step(&setup)
             .map_err(|error| io::Error::other(format!("recording setup: {error:?}")))?;
         Ok(Self {
-            replay: Replay {
-                rules_fingerprint: rules.fingerprint(),
-                house_count: houses.len() as u32,
+            rules_fingerprint: rules.fingerprint(),
+            input: InputLog {
                 setup,
                 frames: Vec::new(),
-                world: Some(ReplayWorld {
-                    map_fingerprint: map.fingerprint(),
-                    houses,
-                    expected: Vec::new(),
-                }),
+            },
+            world: ReplayWorld {
+                map_fingerprint: map.fingerprint(),
+                houses,
+                expected: Vec::new(),
             },
             bytes,
             expected_frame: initial.frame(),
@@ -63,7 +64,7 @@ impl Recorder {
                 "simulation does not match the recorded state",
             ));
         }
-        if self.replay.frames.len() == recording::MAX_FRAMES {
+        if self.input.frames.len() == recording::MAX_FRAMES {
             return Err(io::Error::other("recording has reached its frame limit"));
         }
         let bytes = self.bytes + recording::frame_bytes(commands)?;
@@ -73,22 +74,22 @@ impl Recorder {
         sim.step(commands)
             .map_err(|error| io::Error::other(format!("frame {}: {error:?}", sim.frame())))?;
         self.bytes = bytes;
-        self.replay.frames.push(commands.to_vec());
+        self.input.frames.push(commands.to_vec());
         self.expected_frame = sim.frame();
         self.expected_hash = sim.state_hash();
-        self.replay
-            .world
-            .as_mut()
-            .expect("on-map recorder")
-            .expected
-            .push(self.expected_hash);
+        self.world.expected.push(self.expected_hash);
         Ok(())
     }
 
     pub fn finish(self) -> io::Result<Replay> {
-        if self.replay.frames.is_empty() {
+        if self.input.frames.is_empty() {
             return Err(io::Error::other("no frames in recording"));
         }
-        Ok(self.replay)
+        Ok(Replay {
+            rules_fingerprint: self.rules_fingerprint,
+            house_count: self.world.houses.len() as u32,
+            input: InputVersion::Opaque(self.input),
+            world: Some(self.world),
+        })
     }
 }

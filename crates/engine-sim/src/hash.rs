@@ -4,6 +4,15 @@ impl Sim {
     /// FNV-1a over explicit little-endian fields in canonical slot/ID order.
     pub fn state_hash(&self) -> u64 {
         let mut h = Fnv(0xcbf29ce484222325);
+        h.bytes(b"VERA-SIM-STATE\x04");
+        h.u64(self.legacy_state_hash());
+        self.registry.hash(&mut h);
+        h.0
+    }
+
+    /// Historical v1 hash used for verification of recordings made before external IDs.
+    pub fn legacy_state_hash(&self) -> u64 {
+        let mut h = Fnv(0xcbf29ce484222325);
         h.bytes(b"VERA-SIM-STATE\x03");
         h.u64(self.rules_fingerprint);
         match self.map_fingerprint {
@@ -15,16 +24,16 @@ impl Sim {
         }
         h.u64(self.frame);
         h.u8(self.halted as u8);
-        h.u64(self.generations.len() as u64);
-        for (i, &generation) in self.generations.iter().enumerate() {
+        h.u64(self.entities.generations.len() as u64);
+        for (i, &generation) in self.entities.generations.iter().enumerate() {
             h.u32(generation);
-            h.u8(self.live[i] as u8);
-            if self.live[i] {
-                h.u32(self.owners[i].0);
-                h.u32(self.templates[i].0);
-                h.i64(self.positions[i].x.to_bits());
-                h.i64(self.positions[i].y.to_bits());
-                let components = &self.entity_components[i];
+            h.u8(self.entities.live[i] as u8);
+            if self.entities.live[i] {
+                h.u32(self.entities.owners[i].0);
+                h.u32(self.entities.templates[i].0);
+                h.i64(self.entities.positions[i].x.to_bits());
+                h.i64(self.entities.positions[i].y.to_bits());
+                let components = &self.entities.entity_components[i];
                 h.u64(components.tags.len() as u64);
                 for &id in &components.tags {
                     h.u32(id);
@@ -33,7 +42,7 @@ impl Sim {
                 for &id in &components.counters {
                     h.u32(id);
                     h.i64(
-                        *self.entity_counters[id as usize]
+                        *self.entities.entity_counters[id as usize]
                             .as_ref()
                             .unwrap()
                             .get(i as u32)
@@ -42,8 +51,8 @@ impl Sim {
                 }
             }
         }
-        h.u64(self.free.len() as u64);
-        for &slot in &self.free {
+        h.u64(self.entities.free.len() as u64);
+        for &slot in &self.entities.free {
             h.u32(slot);
         }
         h.u64(self.houses.len() as u64);
@@ -77,8 +86,8 @@ impl Sim {
 }
 fn hash_group(h: &mut Fnv, group: &Group) {
     h.u64(group.tags.len() as u64);
-    for tag in &group.tags {
-        h.u32(tag.0);
+    for tag in group.tags.iter() {
+        h.u32(tag as u32);
     }
     h.u64(group.counters.len() as u64);
     for (id, value) in &group.counters {

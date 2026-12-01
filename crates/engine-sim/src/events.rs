@@ -3,7 +3,7 @@ use super::*;
 // Canonical commit order uses the target and operation ID, never the event name.
 #[derive(Clone, Copy)]
 pub(super) struct PendingWrite {
-    target: ScopeTarget,
+    target: SlotTarget,
     id: u32,
     kind: u8,
     value: i128,
@@ -11,13 +11,13 @@ pub(super) struct PendingWrite {
 }
 
 impl Sim {
-    fn target(&self, event: Event, scope: Scope) -> Option<ScopeTarget> {
+    fn target(&self, event: Event, scope: Scope) -> Option<SlotTarget> {
         match scope {
             Scope::Entity => event
                 .entity
-                .filter(|e| self.is_alive(*e))
-                .map(ScopeTarget::Entity),
-            Scope::House => event.house.map(ScopeTarget::House),
+                .filter(|e| self.is_alive_slot(*e))
+                .map(SlotTarget::Entity),
+            Scope::House => event.house.map(SlotTarget::House),
             Scope::Ally => event
                 .house
                 .and_then(|house| {
@@ -26,11 +26,11 @@ impl Sim {
                         .map(|h| AllianceId(h.alliance))
                 })
                 .or(event.alliance)
-                .map(ScopeTarget::Ally),
-            Scope::Global => Some(ScopeTarget::Global),
+                .map(SlotTarget::Ally),
+            Scope::Global => Some(SlotTarget::Global),
         }
     }
-    fn actor_target(&self, event: Event, actor: ActorSelector) -> Option<ScopeTarget> {
+    fn actor_target(&self, event: Event, actor: ActorSelector) -> Option<SlotTarget> {
         match actor {
             ActorSelector::Self_ => self.target(event, Scope::Entity),
             ActorSelector::OwnerHouse => self.target(event, Scope::House),
@@ -38,7 +38,7 @@ impl Sim {
             ActorSelector::OwnerSide => event
                 .house
                 .and_then(|house| self.house_setup.get(house.0 as usize))
-                .map(|h| ScopeTarget::Side(SideId(h.side))),
+                .map(|h| SlotTarget::Side(SideId(h.side))),
             ActorSelector::Global => self.target(event, Scope::Global),
             _ => None,
         }
@@ -51,7 +51,7 @@ impl Sim {
                 present,
             } => self
                 .actor_target(event, actor)
-                .is_some_and(|target| self.has_tag(target, tag) == present),
+                .is_some_and(|target| self.has_tag_slot(target, tag) == present),
             Condition::CompareCounter {
                 actor,
                 counter,
@@ -59,7 +59,7 @@ impl Sim {
                 value,
             } => self
                 .actor_target(event, actor)
-                .and_then(|target| self.counter(target, counter))
+                .and_then(|target| self.counter_slot(target, counter))
                 .is_some_and(|actual| match comparison {
                     CounterComparison::Greater => actual > value,
                     CounterComparison::GreaterOrEqual => actual >= value,
@@ -70,7 +70,10 @@ impl Sim {
         }
     }
     pub(super) fn drain(&mut self, root: Event, frame_derived: &mut usize, frame_fused: &mut bool) {
-        if root.entity.is_some_and(|entity| !self.is_alive(entity)) {
+        if root
+            .entity
+            .is_some_and(|entity| !self.is_alive_slot(entity))
+        {
             return;
         }
         let mut queue = std::mem::take(&mut self.chain);
@@ -88,7 +91,8 @@ impl Sim {
                 Some(id) => &self.counter_rules[id.0 as usize],
             };
             let template = event.entity.and_then(|entity| {
-                let buckets = &self.template_rules[self.templates[entity.slot as usize].0 as usize];
+                let buckets =
+                    &self.template_rules[self.entities.templates[entity.slot as usize].0 as usize];
                 buckets
                     .binary_search_by_key(&event.counter.map(|id| id.0), |(event, _)| *event)
                     .ok()
@@ -150,8 +154,8 @@ impl Sim {
                     let tag = TagId(first.id);
                     let present = value != 0;
                     match first.target {
-                        ScopeTarget::Entity(e) => self.set_entity_tag(e.slot, tag, present),
-                        ScopeTarget::House(h) => {
+                        SlotTarget::Entity(e) => self.set_entity_tag(e.slot, tag, present),
+                        SlotTarget::House(h) => {
                             let house = &mut self.houses[h.0 as usize];
                             house
                                 .tags
@@ -163,7 +167,7 @@ impl Sim {
                 } else {
                     let counter = CounterId(first.id);
                     let old = self
-                        .counter(first.target, counter)
+                        .counter_slot(first.target, counter)
                         .expect("valid counter target");
                     let def = &self.rules.counters()[counter.0 as usize];
                     let value = (i128::from(old) + value)

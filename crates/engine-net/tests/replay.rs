@@ -1,7 +1,10 @@
 use engine_math::SimFixed;
 use engine_net::{Replay, ReplayError};
 use engine_schema::{Compilation, IniLayer, compile_ini, compile_layers};
-use engine_sim::{Command, EntityHandle, HouseId, Position, ScopeTarget, StepError};
+use engine_sim::{
+    HouseId, LegacyCommand as Command, LegacyEntityRef, LegacyScopeTarget as ScopeTarget, Position,
+    StepError,
+};
 
 const RULES: &str = "\
 [Tag:Ready]
@@ -50,7 +53,7 @@ fn scenario(compiled: &Compilation, changed: bool) -> Replay {
     for frame in 1..=1000 {
         if frame % 10 == 0 {
             frames[frame - 1].push(Command::AddCounter {
-                target: ScopeTarget::Entity(EntityHandle {
+                target: ScopeTarget::Entity(LegacyEntityRef {
                     slot: 0,
                     generation: 0,
                 }),
@@ -68,19 +71,19 @@ fn scenario(compiled: &Compilation, changed: bool) -> Replay {
     }
     frames[99].push(spawn(0, 9));
     frames[129].push(Command::Despawn {
-        entity: EntityHandle {
+        entity: LegacyEntityRef {
             slot: 2,
             generation: 0,
         },
     });
     frames[299].push(spawn(1, 13));
     frames[699].push(Command::Despawn {
-        entity: EntityHandle {
+        entity: LegacyEntityRef {
             slot: 2,
             generation: 1,
         },
     });
-    Replay::new(&compiled.rules, 2, setup, frames)
+    Replay::new_legacy(&compiled.rules, 2, setup, frames)
 }
 
 #[test]
@@ -132,22 +135,22 @@ fn reports_rule_mismatch_and_step_location() {
         Err(ReplayError::RulesMismatch { .. })
     ));
     let invalid = Command::Despawn {
-        entity: EntityHandle {
+        entity: LegacyEntityRef {
             slot: 42,
             generation: 0,
         },
     };
-    let replay = Replay::new(&compiled.rules, 2, vec![invalid.clone()], vec![]);
+    let replay = Replay::new_legacy(&compiled.rules, 2, vec![invalid.clone()], vec![]);
     assert!(matches!(
         replay.run(compiled.rules.clone()),
-        Err(ReplayError::Setup(StepError::InvalidEntity(_)))
+        Err(ReplayError::Setup(StepError::InvalidLegacyEntity(_)))
     ));
-    let replay = Replay::new(&compiled.rules, 2, vec![], vec![vec![], vec![invalid]]);
+    let replay = Replay::new_legacy(&compiled.rules, 2, vec![], vec![vec![], vec![invalid]]);
     assert!(matches!(
         replay.run(compiled.rules),
         Err(ReplayError::Frame {
             frame: 2,
-            source: StepError::InvalidEntity(_)
+            source: StepError::InvalidLegacyEntity(_)
         })
     ));
 }
@@ -159,7 +162,7 @@ fn reports_an_unsupported_attached_event_at_initialization() {
         text: "[Entity:Drone]\nEvents=OnHit\n[Event:OnHit]\nEvent=OnPreTakeDamage\n",
     }])
     .expect("future events are valid static rules");
-    let replay = Replay::new(&compiled.rules, 1, vec![], vec![]);
+    let replay = Replay::new_legacy(&compiled.rules, 1, vec![], vec![]);
     assert!(matches!(
         replay.run(compiled.rules),
         Err(ReplayError::Initialization(_))

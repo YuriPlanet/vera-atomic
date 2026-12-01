@@ -101,12 +101,26 @@ pub fn run(profile: &str, output: &Path) -> Result<(), Box<dyn Error>> {
     }
     sim.step(&setup)
         .map_err(|error| io::Error::other(format!("scale setup: {error:?}")))?;
-    let groups: Vec<_> = sim
-        .entities()
-        .collect::<Vec<_>>()
-        .chunks(PER_HOUSE)
-        .map(|entities| entities[..if burst { PER_HOUSE } else { PATROLLERS }].to_vec())
-        .collect();
+    let mut groups = vec![Vec::new(); MAX_PLAYERS as usize];
+    for entity in sim.entities() {
+        let house = sim.owner(entity).expect("live member has owner").0 as usize;
+        let cell = sim
+            .position(entity)
+            .expect("live member has position")
+            .cell_floor();
+        let origin = offset(house, 8, 36);
+        if burst
+            || ((origin.x..origin.x + 4).contains(&cell.x)
+                && (origin.y..origin.y + 4).contains(&cell.y))
+        {
+            groups[house].push(entity);
+        }
+    }
+    assert!(
+        groups
+            .iter()
+            .all(|members| members.len() == if burst { PER_HOUSE } else { PATROLLERS })
+    );
     let mut hashes = Vec::with_capacity(FRAMES);
     let mut times = Vec::with_capacity(FRAMES);
     let mut pending_peak = 0;

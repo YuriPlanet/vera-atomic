@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use engine_map::{CellCoord, StaticMap, TerrainCell};
@@ -36,7 +37,13 @@ fn movement_replay_checks_one_thousand_frames_and_first_changed_frame() {
     assert!(progress.arrived > 0 && progress.cycled > 0, "{progress:?}");
 
     let fresh = DemoSession::from_map(synthetic_map(false), 1_000).unwrap();
-    let hashes = fresh.verify(&replay).unwrap();
+    let hashes = replay
+        .verify_legacy_hashes_on_map(fresh.rules.clone(), Arc::clone(&fresh.map))
+        .unwrap();
+    if let Some(path) = std::env::var_os("VERA_M1_LEGACY_REPLAY") {
+        let historical = Replay::read_file(path).unwrap();
+        assert_eq!(fresh.verify(&historical).unwrap(), hashes);
+    }
     assert_eq!(hashes.len(), 1_000);
     let actual: String = hashes.iter().map(|hash| format!("{hash:016x}\n")).collect();
     if std::env::var_os("UPDATE_M1_REPLAY_FIXTURE").is_some() {
@@ -110,10 +117,7 @@ fn empty_or_out_of_range_recording_does_not_advance_simulation() {
     let before = scene.state_hash();
     let target = scene.waypoints()[0];
     let result = scene.step(Some(Order::Move {
-        entities: vec![Handle {
-            slot: engine_sim::MAX_ENTITIES as u32,
-            generation: 0,
-        }],
+        entities: vec![Handle(engine_sim::MAX_ENTITIES as u64)],
         target,
         append: false,
     }));

@@ -74,10 +74,10 @@ fn run() -> Result<(), Box<dyn Error>> {
             let (replay, observations) = m2::record()?;
             replay.write_file(path)?;
             println!(
-                "recorded_frames={} congested={} slot_reused={}",
+                "recorded_frames={} congested={} entity_replaced={}",
                 replay.frame_count(),
                 observations.congested,
-                observations.reused
+                observations.replaced
             );
         } else {
             let replay = Replay::read_file(path)?;

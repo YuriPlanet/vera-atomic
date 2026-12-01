@@ -1,8 +1,8 @@
 use engine_math::SimFixed;
 use engine_schema::{CounterId, EventId, IniLayer, TemplateId, compile_ini, compile_layers};
 use engine_sim::{
-    Command, Diagnostic, DiagnosticKind, EntityHandle, HouseId, Position, RuntimeUnsupported,
-    ScopeTarget, Sim, StepError,
+    Command, Diagnostic, DiagnosticKind, EntityId, HouseId, LegacyCommand, LegacyEntityRef,
+    Position, RuntimeUnsupported, ScopeTarget, Sim, StepError,
 };
 
 fn sim(ini: &str, houses: u32) -> Sim {
@@ -19,6 +19,14 @@ fn pos() -> Position {
 }
 fn spawn(house: u32) -> Command {
     Command::Spawn {
+        template: TemplateId(0),
+        house: HouseId(house),
+        position: pos(),
+    }
+}
+
+fn legacy_spawn(house: u32) -> LegacyCommand {
+    LegacyCommand::Spawn {
         template: TemplateId(0),
         house: HouseId(house),
         position: pos(),
@@ -50,13 +58,7 @@ fn reuse_clears_components_and_old_handles() {
     ])
     .unwrap();
     let replacement = s.entities().nth(1).unwrap();
-    assert_eq!(
-        replacement,
-        EntityHandle {
-            slot: handles[1].slot,
-            generation: 1
-        }
-    );
+    assert_ne!(replacement, handles[1]);
     assert!(!s.is_alive(handles[1]));
     assert_eq!(s.position(handles[1]), None);
     assert_eq!(s.position(replacement), Some(pos()));
@@ -187,10 +189,7 @@ fn hash_includes_free_list_order() {
     assert_ne!(a.state_hash(), b.state_hash());
     a.step(&[spawn(0)]).unwrap();
     b.step(&[spawn(0)]).unwrap();
-    assert_ne!(
-        a.entities().next().unwrap().slot,
-        b.entities().next().unwrap().slot
-    );
+    assert_ne!(a.entities().next().unwrap(), b.entities().next().unwrap());
 }
 
 #[test]
@@ -235,10 +234,7 @@ fn clamp_no_change_and_invalid_command_are_fail_stop() {
             delta: i64::MIN,
         },
         Command::Despawn {
-            entity: EntityHandle {
-                slot: 42,
-                generation: 0,
-            },
+            entity: EntityId::from_wire(42).unwrap(),
         },
     ]);
     assert!(matches!(result, Err(StepError::InvalidEntity(_))));
@@ -395,20 +391,25 @@ fn commands_complete_before_root_events_and_stale_roots_are_dropped() {
     .unwrap();
     let old = s.entities().next().unwrap();
     assert!(s.has_tag(ScopeTarget::Entity(old), ready));
-    s.step(&[
-        Command::Despawn { entity: old },
-        spawn(0),
-        Command::Despawn {
-            entity: EntityHandle {
-                slot: old.slot,
-                generation: old.generation + 1,
+    s.step_legacy(&[
+        LegacyCommand::Despawn {
+            entity: LegacyEntityRef {
+                slot: 0,
+                generation: 0,
             },
         },
-        spawn(0),
+        legacy_spawn(0),
+        LegacyCommand::Despawn {
+            entity: LegacyEntityRef {
+                slot: 0,
+                generation: 1,
+            },
+        },
+        legacy_spawn(0),
     ])
     .unwrap();
     let replacement = s.entities().next().unwrap();
-    assert_eq!(replacement.generation, 2);
+    assert_ne!(replacement, old);
     assert!(s.has_tag(ScopeTarget::Entity(replacement), ready));
 }
 
@@ -418,21 +419,21 @@ fn stale_spawn_cannot_mutate_replacement_or_house() {
     let compiled = compile_ini("test.ini", ini).unwrap();
     let ready = compiled.symbols.tag("Ready").unwrap();
     let mut s = Sim::new(compiled.rules, 1);
-    let old = EntityHandle {
+    let old = LegacyEntityRef {
         slot: 0,
         generation: 0,
     };
     // Both spawn roots become stale, leaving the house untouched.
-    s.step(&[
-        spawn(0),
-        Command::Despawn { entity: old },
-        Command::Spawn {
+    s.step_legacy(&[
+        legacy_spawn(0),
+        LegacyCommand::Despawn { entity: old },
+        LegacyCommand::Spawn {
             template: TemplateId(1),
             house: HouseId(0),
             position: pos(),
         },
-        Command::Despawn {
-            entity: EntityHandle {
+        LegacyCommand::Despawn {
+            entity: LegacyEntityRef {
                 slot: 0,
                 generation: 1,
             },
@@ -517,15 +518,15 @@ fn typed_owner_house_selectors_and_stale_reused_slots() {
     .unwrap();
     let tag = compiled.symbols.tag("T").unwrap();
     let mut sim = Sim::try_new(compiled.rules, 1).unwrap();
-    sim.step(&[
-        spawn(0),
-        Command::Despawn {
-            entity: EntityHandle {
+    sim.step_legacy(&[
+        legacy_spawn(0),
+        LegacyCommand::Despawn {
+            entity: LegacyEntityRef {
                 slot: 0,
                 generation: 0,
             },
         },
-        Command::Spawn {
+        LegacyCommand::Spawn {
             template: TemplateId(1),
             house: HouseId(0),
             position: pos(),

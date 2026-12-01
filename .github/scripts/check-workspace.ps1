@@ -86,8 +86,7 @@ foreach ($package in $members) {
 }
 Write-Host 'Workspace members, licenses, and dependency boundaries verified.'
 
-# Add BTreeSet to this guard when M2 prerequisite work replaces the movement and scoped-tag indexes.
-$forbiddenSimNames = '\b(String|BTreeMap|HashMap|HashSet|f32|f64|unsafe|rand|rand_core)\b'
+$forbiddenSimNames = '\b(String|BTreeMap|BTreeSet|HashMap|HashSet|f32|f64|unsafe|rand|rand_core)\b'
 $forbiddenSimTime = '\bstd\s*::\s*time\b|\buse\s+std\s*::\s*\{[^;]*\btime\b[^;]*\}'
 
 # Read every source on disk, including new files not yet tracked by Git.

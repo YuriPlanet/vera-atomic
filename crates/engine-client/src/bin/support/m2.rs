@@ -3,9 +3,7 @@ use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
 use engine_net::{Recorder, Replay, ReplayError};
 use engine_schema::compile_ini;
-use engine_sim::{
-    Command, EntityHandle, HouseId, HouseSetup, MovementDiagnosticKind, Position, Sim,
-};
+use engine_sim::{Command, HouseId, HouseSetup, MovementDiagnosticKind, Position, Sim};
 use std::{io, sync::Arc};
 
 const RULES: &str =
@@ -47,12 +45,13 @@ fn house() -> Vec<HouseSetup> {
 
 pub struct Observations {
     pub congested: bool,
-    pub reused: bool,
+    pub replaced: bool,
 }
 pub fn record() -> io::Result<(Replay, Observations)> {
     let compiled =
         compile_ini("m2-500.ini", RULES).map_err(|e| io::Error::other(format!("{e:?}")))?;
     let wall = compiled.symbols.template("Wall").unwrap();
+    let tank_template = compiled.symbols.template("Tank").unwrap();
     let spawn_wall = || Command::Spawn {
         template: wall,
         house: HouseId(0),
@@ -60,7 +59,7 @@ pub fn record() -> io::Result<(Replay, Observations)> {
     };
     let setup = vec![
         Command::Spawn {
-            template: compiled.symbols.template("Tank").unwrap(),
+            template: tank_template,
             house: HouseId(0),
             position: position(0, 1),
         },
@@ -71,13 +70,18 @@ pub fn record() -> io::Result<(Replay, Observations)> {
         .map_err(|e| io::Error::other(format!("{e:?}")))?;
     sim.step(&setup)
         .map_err(|e| io::Error::other(format!("{e:?}")))?;
-    let entities: Vec<EntityHandle> = sim.entities().collect();
-    let tank = entities[0];
-    let wall_handle = entities[1];
+    let tank = sim
+        .entities()
+        .find(|&id| sim.template(id) == Some(tank_template))
+        .unwrap();
+    let wall_handle = sim
+        .entities()
+        .find(|&id| sim.template(id) == Some(wall))
+        .unwrap();
     let mut recorder = Recorder::new(&compiled.rules, Arc::clone(&map), house(), setup)?;
     let mut observations = Observations {
         congested: false,
-        reused: false,
+        replaced: false,
     };
     for frame in 1..=500 {
         let commands = match frame {
@@ -113,10 +117,10 @@ pub fn record() -> io::Result<(Replay, Observations)> {
             .iter()
             .any(|d| d.kind == MovementDiagnosticKind::Congested);
         if frame == 100 {
-            observations.reused = !sim.is_alive(wall_handle)
-                && sim
-                    .entities()
-                    .any(|e| e.slot == wall_handle.slot && e.generation != wall_handle.generation);
+            observations.replaced = !sim.is_alive(wall_handle)
+                && sim.entities().any(|id| {
+                    sim.template(id) == Some(wall) && sim.position(id) == Some(position(1, 1))
+                });
         }
     }
     Ok((recorder.finish()?, observations))
@@ -147,7 +151,10 @@ mod tests {
     fn m2_500_record_verify_golden_and_mutation() {
         let (replay, observed) = record().unwrap();
         assert!(observed.congested, "expected congestion");
-        assert!(observed.reused, "expected generation-safe slot reuse");
+        assert!(
+            observed.replaced,
+            "expected a replacement and a stale old ID"
+        );
         let hashes = verify(&replay).unwrap();
         assert_eq!(hashes.len(), 500);
         let crlf = hashes

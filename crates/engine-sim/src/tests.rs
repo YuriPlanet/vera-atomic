@@ -1,5 +1,64 @@
 use super::*;
+use crate::storage::{DenseSparseSet, PagedBitSet};
 use engine_schema::compile_ini;
+
+#[test]
+fn external_registry_reuse_is_independent_of_storage_reuse() {
+    let rules = compile_ini("identity.ini", "[Entity:Drone]\n")
+        .unwrap()
+        .rules;
+    let mut sim = Sim::new(rules, 1);
+    let spawn = Command::Spawn {
+        template: TemplateId(0),
+        house: HouseId(0),
+        position: Position {
+            x: SimFixed::from_bits(0),
+            y: SimFixed::from_bits(0),
+        },
+    };
+    sim.step(&[spawn.clone(), spawn.clone()]).unwrap();
+    let ids: Vec<_> = sim.entities().collect();
+    sim.step(&[
+        Command::Despawn { entity: ids[0] },
+        Command::Despawn { entity: ids[1] },
+    ])
+    .unwrap();
+    sim.step(&[spawn]).unwrap();
+    let new_id = sim.entities().next().unwrap();
+    let internal = sim.registry.get(new_id).unwrap();
+    assert_eq!(internal.slot, 1);
+    assert_eq!(
+        new_id,
+        EntityId::from_wire((1u64 << 32) | (ids[0].to_wire() as u32 as u64)).unwrap()
+    );
+    assert!(!sim.is_alive(ids[0]));
+    assert!(!sim.is_alive(ids[1]));
+    assert!(sim.is_alive(new_id));
+}
+
+#[test]
+fn entity_store_keeps_parallel_slots_aligned_and_retires_exhausted_generation() {
+    let mut store = EntityStore::new(1, 1);
+    let position = Position {
+        x: SimFixed::from_bits(0),
+        y: SimFixed::from_bits(0),
+    };
+    let first = store.allocate(TemplateId(0), HouseId(0), position).unwrap();
+    store.generations[first.slot as usize] = u32::MAX;
+    store.despawn(SlotHandle {
+        slot: first.slot,
+        generation: u32::MAX,
+    });
+    let next = store.allocate(TemplateId(0), HouseId(0), position).unwrap();
+    assert_eq!(next.slot, 1);
+    assert_eq!(next.generation, 0);
+    let length = store.live.len();
+    assert_eq!(store.generations.len(), length);
+    assert_eq!(store.positions.len(), length);
+    assert_eq!(store.owners.len(), length);
+    assert_eq!(store.templates.len(), length);
+    assert_eq!(store.entity_components.len(), length);
+}
 #[test]
 fn sparse_pages_allocate_only_when_touched_and_swap_removal_updates_indices() {
     let mut set = DenseSparseSet::default();
@@ -50,23 +109,35 @@ fn storage_tracks_only_attached_and_nondefault_components() {
         delta,
     };
     sim.step(&[add(2)]).unwrap();
-    assert_eq!(sim.entity_components[0].tags.len(), 2);
-    assert!(sim.entity_components[0].tags.contains(&tag.0));
-    assert!(sim.entity_components[0].tags.contains(&label.0));
-    assert_eq!(sim.entity_components[0].counters, [0]);
+    assert_eq!(sim.entities.entity_components[0].tags.len(), 2);
+    assert!(sim.entities.entity_components[0].tags.contains(&tag.0));
+    assert!(sim.entities.entity_components[0].tags.contains(&label.0));
+    assert_eq!(sim.entities.entity_components[0].counters, [0]);
     sim.step(&[add(-2)]).unwrap();
-    assert!(sim.entity_components[0].counters.is_empty());
-    assert!(sim.entity_counters[0].as_ref().unwrap().get(0).is_none());
-    sim.step(&[add(2), Command::Despawn { entity: e }]).unwrap();
-    assert!(sim.entity_components[0].tags.is_empty());
-    assert!(sim.entity_components[0].counters.is_empty());
+    assert!(sim.entities.entity_components[0].counters.is_empty());
     assert!(
-        !sim.entity_tags[tag.0 as usize]
+        sim.entities.entity_counters[0]
+            .as_ref()
+            .unwrap()
+            .get(0)
+            .is_none()
+    );
+    sim.step(&[add(2), Command::Despawn { entity: e }]).unwrap();
+    assert!(sim.entities.entity_components[0].tags.is_empty());
+    assert!(sim.entities.entity_components[0].counters.is_empty());
+    assert!(
+        !sim.entities.entity_tags[tag.0 as usize]
             .as_ref()
             .unwrap()
             .contains(0)
     );
-    assert!(sim.entity_counters[0].as_ref().unwrap().get(0).is_none());
+    assert!(
+        sim.entities.entity_counters[0]
+            .as_ref()
+            .unwrap()
+            .get(0)
+            .is_none()
+    );
 }
 
 #[test]
@@ -97,20 +168,29 @@ fn twenty_thousand_entities_keep_sparse_memberships() {
         .collect();
     sim.step(&changes).unwrap();
     assert_eq!(
-        sim.entity_components
+        sim.entities
+            .entity_components
             .iter()
             .map(|c| c.tags.len())
             .sum::<usize>(),
         20_020
     );
     assert_eq!(
-        sim.entity_components
+        sim.entities
+            .entity_components
             .iter()
             .map(|c| c.counters.len())
             .sum::<usize>(),
         20
     );
-    assert_eq!(sim.entity_counters[0].as_ref().unwrap().values.len(), 20);
+    assert_eq!(
+        sim.entities.entity_counters[0]
+            .as_ref()
+            .unwrap()
+            .values
+            .len(),
+        20
+    );
     let before = sim.state_hash();
     assert_eq!(before, sim.state_hash());
     let removals: Vec<_> = entities
@@ -119,6 +199,17 @@ fn twenty_thousand_entities_keep_sparse_memberships() {
         .map(|&entity| Command::Despawn { entity })
         .collect();
     sim.step(&removals).unwrap();
-    assert!(sim.entity_counters[0].as_ref().unwrap().values.is_empty());
-    assert!(sim.entity_components.iter().all(|c| c.counters.is_empty()));
+    assert!(
+        sim.entities.entity_counters[0]
+            .as_ref()
+            .unwrap()
+            .values
+            .is_empty()
+    );
+    assert!(
+        sim.entities
+            .entity_components
+            .iter()
+            .all(|c| c.counters.is_empty())
+    );
 }

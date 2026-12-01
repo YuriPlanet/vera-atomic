@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
 use engine_schema::compile_ini;
-use engine_sim::{Command, HouseId, HouseSetup, Position, ScopeTarget, Sim};
+use engine_sim::{
+    Command, HouseId, HouseSetup, LegacyCommand, LegacyEntityRef, Position, ScopeTarget, Sim,
+};
 
 use super::{Replay, ReplayError, ReplayWorld};
 
@@ -94,8 +96,7 @@ Effect=Eff_SetTag(Self,Ready,true)
     }
     let replacement = sim.entities().next().unwrap();
     let target = ScopeTarget::Entity(replacement);
-    assert_eq!(replacement.slot, first.slot);
-    assert_ne!(replacement.generation, first.generation);
+    assert_ne!(replacement, first);
     assert!(!sim.is_alive(first));
     assert_eq!(sim.counter(target, counter), Some(2));
     assert!(!sim.has_tag(target, ready));
@@ -126,12 +127,72 @@ Effect=Eff_SetTag(Self,Ready,true)
         expected
     );
 
-    let Command::AddCounter { delta, .. } = &mut saved.frames[2][0] else {
+    let Command::AddCounter { delta, .. } = &mut saved.frame_commands_mut(2).unwrap()[0] else {
         panic!("expected a counter command");
     };
     *delta = -1;
     assert!(matches!(
         saved.verify_on_map(rules, map),
         Err(ReplayError::Diverged { frame: 3, .. })
+    ));
+}
+
+#[test]
+fn historical_input_reports_divergence_if_it_depends_on_unbounded_formation_fallback() {
+    let compiled = compile_ini(
+        "legacy.ini",
+        "[Locomotor:Ground]\nMode=GroundTrack\n[Entity:Scout]\nLocomotor=Ground\n",
+    )
+    .unwrap();
+    let origin = CellCoord { x: 0, y: 0 };
+    let opposite = CellCoord { x: 511, y: 511 };
+    let ground = TerrainCell {
+        height: 0,
+        blocked: false,
+        edges: 15,
+    };
+    let map = Arc::new(StaticMap::from_cells(vec![(origin, ground), (opposite, ground)]).unwrap());
+    let houses = (0..2)
+        .map(|side| HouseSetup {
+            side,
+            alliance: side,
+        })
+        .collect::<Vec<_>>();
+    let template = compiled.symbols.template("Scout").unwrap();
+    let center = |axis| SimFixed::from_bits((i64::from(axis) << 32) + (1 << 31));
+    let spawn = |house, cell: CellCoord| LegacyCommand::Spawn {
+        template,
+        house: HouseId(house),
+        position: Position {
+            x: center(cell.x),
+            y: center(cell.y),
+        },
+    };
+    let setup = vec![spawn(0, origin), spawn(1, opposite)];
+    let movement = |target| LegacyCommand::Move {
+        house: HouseId(0),
+        entities: vec![LegacyEntityRef {
+            slot: 0,
+            generation: 0,
+        }],
+        target,
+        append: false,
+    };
+
+    let mut simulation =
+        Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&map)).unwrap();
+    simulation.step_legacy(&setup).unwrap();
+    // The old unbounded scan found only the issuing unit's own origin. The
+    // resulting order is identical to moving directly to that origin.
+    simulation.step_legacy(&[movement(origin)]).unwrap();
+    let mut replay = Replay::new_legacy(&compiled.rules, 2, setup, vec![vec![movement(opposite)]]);
+    replay.world = Some(ReplayWorld {
+        map_fingerprint: map.fingerprint(),
+        houses,
+        expected: vec![simulation.legacy_state_hash()],
+    });
+    assert!(matches!(
+        replay.verify_on_map(compiled.rules, map),
+        Err(ReplayError::Diverged { frame: 1, .. })
     ));
 }
