@@ -746,7 +746,7 @@ impl Sim {
             }
         }
         self.roots = roots;
-        self.advance_statuses(&mut frame_derived, &mut frame_fused);
+        self.advance_statuses();
         self.advance_movement();
         self.advance_projectiles(&mut frame_derived, &mut frame_fused);
         self.advance_tile_effects(&mut frame_derived, &mut frame_fused);
@@ -756,6 +756,8 @@ impl Sim {
             self.settle_effects(&mut frame_derived, &mut frame_fused);
         }
         self.drain_due_events(&mut frame_derived, &mut frame_fused);
+        self.settle_effects(&mut frame_derived, &mut frame_fused);
+        self.drain_due_statuses(&mut frame_derived, &mut frame_fused);
         self.settle_effects(&mut frame_derived, &mut frame_fused);
         Ok(self.frame)
     }

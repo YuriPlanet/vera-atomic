@@ -498,19 +498,8 @@ impl Sim {
                     let base_speed = self.rules.locomotors[locomotor.0 as usize]
                         .speed
                         .unwrap_or(0);
-                    let factor = self
-                        .entities
-                        .statuses
-                        .factor_bounded(
-                            &self.rules,
-                            entity,
-                            engine_schema::ModifierKind::MoveSpeed,
-                            self.entities
-                                .modifiers
-                                .factor(entity, engine_schema::ModifierKind::MoveSpeed),
-                            &mut usize::MAX,
-                        )
-                        .expect("bounded status modifiers");
+                    let factor =
+                        self.combined_modifier(entity, engine_schema::ModifierKind::MoveSpeed);
                     let speed = ((i128::from(base_speed) * i128::from(factor)) >> 32)
                         .clamp(0, 1i128 << 32) as i64;
                     if speed == 0 {

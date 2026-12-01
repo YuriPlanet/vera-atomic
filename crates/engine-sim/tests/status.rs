@@ -275,3 +275,94 @@ fn unsupported_status_is_validated_only_when_reachable() {
             ))
     );
 }
+
+fn status_timer_ini(dynamic: bool, response: bool, bound: bool, operation: &str) -> String {
+    let mut events = Vec::new();
+    if dynamic {
+        events.push("Apply");
+    }
+    if bound {
+        events.push("Receiver");
+    }
+    let mount = if dynamic { "" } else { "Statuses=Mode\n" };
+    let status = if response {
+        "DamageResponse=StatusEvent\n"
+    } else {
+        "Period=2\nPulse=StatusEvent\n"
+    };
+    let event = if response {
+        "OnPreTakeDamage"
+    } else {
+        "OnCustomSignal(StatusEvent)"
+    };
+    format!(
+        "[Counter:Received]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
+[Entity:Unit]\nVitality.MaxHP=100\n{mount}Events={}\n\
+[Status:Mode]\n{status}\
+[Event:StatusEvent]\nEvent={event}\nEffect={operation}\n\
+[Event:Apply]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Mode)\n\
+[Event:Receiver]\nEvent=OnCustomSignal(Receiver)\nEffect=Eff_AddCounter(Self,Received,1)\n\
+[Condition:Yes]\nOp=Cond_Always\n",
+        events.join(",")
+    )
+}
+
+#[test]
+fn standalone_status_timer_operations_require_a_receiver_on_every_possible_template() {
+    for dynamic in [false, true] {
+        for response in [false, true] {
+            for operation in [
+                "Eff_SignalAfter(Self,Receiver,1)",
+                "Eff_SignalAfterIf(Self,Receiver,1,Yes)",
+                "Eff_ResetTimer(Self,Receiver,1)",
+                "Eff_CancelTimer(Self,Receiver)",
+                "Eff_AddTimerDuration(Self,Receiver,1)",
+            ] {
+                let ini = status_timer_ini(dynamic, response, false, operation);
+                let compiled = compile_ini("unbound-status-timer.ini", &ini).unwrap();
+                let error = Sim::try_new(compiled.rules, 1).err().unwrap();
+                assert!(
+                    error
+                        .unsupported_operations
+                        .contains(&engine_sim::RuntimeUnsupported::Status(
+                            engine_schema::StatusId(0)
+                        )),
+                    "dynamic={dynamic}, response={response}, operation={operation}"
+                );
+            }
+        }
+    }
+    let ini = status_timer_ini(true, false, true, "Eff_SignalAfter(Self,Receiver,1)");
+    let partially_bound = format!("{ini}\n[Entity:Other]\n");
+    let compiled = compile_ini("partially-bound-status-timer.ini", &partially_bound).unwrap();
+    let error = Sim::try_new(compiled.rules, 1).err().unwrap();
+    assert!(
+        error
+            .unsupported_operations
+            .contains(&engine_sim::RuntimeUnsupported::Status(
+                engine_schema::StatusId(0)
+            ))
+    );
+}
+
+#[test]
+fn standalone_status_timer_executes_with_a_bound_receiver() {
+    for dynamic in [false, true] {
+        let ini = status_timer_ini(dynamic, false, true, "Eff_SignalAfter(Self,Receiver,1)");
+        let compiled = compile_ini("bound-status-timer.ini", &ini).unwrap();
+        let template = compiled.symbols.template("Unit").unwrap();
+        let counter = compiled.symbols.counter("Received").unwrap();
+        let mut sim = Sim::try_new(compiled.rules, 1).unwrap();
+        sim.step(&[Command::Spawn {
+            template,
+            house: HouseId(0),
+            position: position(),
+        }])
+        .unwrap();
+        let unit = sim.entities().next().unwrap();
+        for _ in 0..3 {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(sim.counter(ScopeTarget::Entity(unit), counter), Some(1));
+    }
+}

@@ -163,6 +163,24 @@ fn armored_shield_recovers_a_flat_amount_on_periodic_pulses_up_to_max() {
     assert!(sim.diagnostics().is_empty());
 }
 
+#[test]
+fn armored_shield_due_recovery_observes_damage_from_the_same_frame() {
+    let (mut sim, symbols) = setup(&shield_ini(1));
+    let shield = symbols.counter("Unit_ArmoredShieldCharge").unwrap();
+    let trigger = symbols.counter("Trigger").unwrap();
+    sim.step(&[spawn(&symbols, "Unit", 0, 0)]).unwrap();
+    let unit = by_template(&sim, &symbols, "Unit");
+    let target = ScopeTarget::Entity(unit);
+    sim.step(&[Command::AddCounter {
+        target,
+        counter: trigger,
+        delta: 1,
+    }])
+    .unwrap();
+    assert_eq!(sim.health(unit), Some((250, 300)));
+    assert_eq!(sim.counter(target, shield), Some(35));
+}
+
 fn combat_ini(shooter_preset: &str, victim_preset: &str) -> String {
     format!(
         "[Tag:EnemyTarget]\n[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\nEvents=Injury\n{shooter_preset}\n\
@@ -191,4 +209,18 @@ fn lifesteal_heals_the_damage_source_and_reflect_damages_the_attacker() {
         assert_eq!(sim.health(shooter), Some((before + delta, 100)));
         assert!(sim.diagnostics().is_empty());
     }
+}
+
+#[test]
+fn lifesteal_uses_actual_loss_then_scales_through_the_normal_damage_pipeline() {
+    let ini = combat_ini("@Preset=LifeSteal(Rate=0.5)\nStatuses=Resistant", "")
+        + "\n[Status:Resistant]\nModifiers=DamageTaken(0.5)\n";
+    let (mut sim, symbols) = setup(&ini);
+    sim.step(&[spawn(&symbols, "Shooter", 0, 0)]).unwrap();
+    let shooter = by_template(&sim, &symbols, "Shooter");
+    let before = sim.health(shooter).unwrap().0;
+    sim.step(&[spawn(&symbols, "Victim", 3, 1)]).unwrap();
+    let victim = by_template(&sim, &symbols, "Victim");
+    assert_eq!(sim.health(victim), Some((80, 100)));
+    assert_eq!(sim.health(shooter), Some((before + 5, 100)));
 }

@@ -206,6 +206,15 @@ pub(crate) fn compute_unsupported(
                 && match actor {
                     ActorSelector::Global => event_rules.accepts_signal(None, signal),
                     ActorSelector::Self_ if !entity_subject => false,
+                    // A status can be applied dynamically to any entity, so an
+                    // unbound standalone event has no fixed template set.  The
+                    // receiving signal must be supported for every template.
+                    ActorSelector::Self_ if status_event => {
+                        !rules.templates().is_empty()
+                            && (0..rules.templates().len()).all(|index| {
+                                event_rules.accepts_signal(Some(TemplateId(index as u32)), signal)
+                            })
+                    }
                     ActorSelector::Self_ if e.global => {
                         event_rules.templates.iter().any(|buckets| {
                             !buckets
