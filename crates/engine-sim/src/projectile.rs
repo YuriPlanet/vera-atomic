@@ -56,6 +56,7 @@ pub(super) struct Flight {
     age: u32,
     phase: u8,
     speed: i64,
+    firepower: i64,
     spawned: bool,
 }
 
@@ -77,6 +78,7 @@ impl Flight {
         hash.u32(self.age);
         hash.u8(self.phase);
         hash.i64(self.speed);
+        hash.i64(self.firepower);
         hash.u8(u8::from(self.spawned));
     }
 }
@@ -90,6 +92,7 @@ impl Sim {
         source: SlotHandle,
         target: SlotHandle,
         template: TemplateId,
+        firepower: i64,
     ) -> Result<SlotHandle, StepError> {
         let position = self
             .position_slot(source)
@@ -162,10 +165,18 @@ impl Sim {
                 age: 0,
                 phase: 0,
                 speed,
+                firepower,
                 spawned: false,
             },
         );
         Ok(entity)
+    }
+
+    pub(super) fn impact_firepower(&self, entity: SlotHandle) -> Option<i64> {
+        self.is_alive_slot(entity)
+            .then(|| self.entities.projectiles.get(entity.slot))
+            .flatten()
+            .map(|flight| flight.firepower)
     }
 
     /// Altitude above the ground plane for a projectile in flight, in Q32.32 cells.
@@ -282,7 +293,6 @@ impl Sim {
             self.entities.positions[slot as usize] = next;
             self.spatial.moved(entity, current, next);
             if arrived {
-                self.entities.projectiles.remove(slot);
                 let target = self
                     .position_slot(flight.target)
                     .is_some_and(|position| position.cell_floor() == flight.aim.cell_floor())
@@ -299,6 +309,7 @@ impl Sim {
                     frame_derived,
                     fused,
                 );
+                self.entities.projectiles.remove(slot);
             } else if flight.age >= profile.lifetime {
                 self.despawn_entity(entity);
             } else {
@@ -359,7 +370,9 @@ mod tests {
     #[test]
     fn flight_reaches_fixed_aim_and_commits_damage_and_destruction() {
         let (mut sim, source, target, shot) = setup();
-        let projectile = sim.launch_projectile(source, target, shot).unwrap();
+        let projectile = sim
+            .launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
         let target_id = sim.registry.id(target).unwrap();
         let first_hash = sim.state_hash();
         sim.step(&[]).unwrap();
@@ -381,7 +394,9 @@ mod tests {
     #[test]
     fn target_reuse_does_not_redirect_a_projectile() {
         let (mut sim, source, target, shot) = setup();
-        let projectile = sim.launch_projectile(source, target, shot).unwrap();
+        let projectile = sim
+            .launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
         let target_id = sim.registry.id(target).unwrap();
         let template = sim.template_slot(target).unwrap();
         sim.step(&[
@@ -408,8 +423,10 @@ mod tests {
     fn deterministic_state_and_moving_target_miss() {
         let (mut a, source, target, shot) = setup();
         let (mut b, source_b, target_b, shot_b) = setup();
-        a.launch_projectile(source, target, shot).unwrap();
-        b.launch_projectile(source_b, target_b, shot_b).unwrap();
+        a.launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
+        b.launch_projectile(source_b, target_b, shot_b, 1_i64 << 32)
+            .unwrap();
         assert_eq!(a.state_hash(), b.state_hash());
         a.entities.positions[target.slot as usize] = pos(3);
         b.entities.positions[target_b.slot as usize] = pos(3);
@@ -424,7 +441,9 @@ mod tests {
     #[test]
     fn in_flight_aim_participates_in_hash() {
         let (mut sim, source, target, shot) = setup();
-        let projectile = sim.launch_projectile(source, target, shot).unwrap();
+        let projectile = sim
+            .launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
         let before = sim.state_hash();
         sim.entities
             .projectiles
@@ -490,7 +509,8 @@ mod tests {
         let ids: Vec<_> = sim.entities().collect();
         let source = sim.registry.get(ids[0]).unwrap();
         let target = sim.registry.get(ids[1]).unwrap();
-        sim.launch_projectile(source, target, shot).unwrap();
+        sim.launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
         for _ in 0..4 {
             sim.step(&[]).unwrap();
         }
@@ -502,7 +522,9 @@ mod tests {
     #[test]
     fn arc_height_and_time_are_ini_driven() {
         let (mut sim, source, target, shot) = setup_with("Trajectory=Arc\nHeight=2\nFlightTime=4");
-        let projectile = sim.launch_projectile(source, target, shot).unwrap();
+        let projectile = sim
+            .launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
         let id = sim.registry.id(projectile).unwrap();
         sim.step(&[]).unwrap();
         assert_eq!(sim.projectile_altitude(id).unwrap().to_bits(), 3_i64 << 31);
@@ -519,7 +541,9 @@ mod tests {
     fn guided_turns_toward_moving_target_with_limit() {
         let (mut sim, source, target, shot) =
             setup_with("Trajectory=Guided\nSpeed=0.5\nTurnRate=0.25\nLifetime=200");
-        let projectile = sim.launch_projectile(source, target, shot).unwrap();
+        let projectile = sim
+            .launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
         sim.entities.positions[target.slot as usize] = Position {
             x: SimFixed::from_int(2),
             y: SimFixed::from_int(2),
@@ -541,7 +565,9 @@ mod tests {
         for (profile, first_x) in [("Vertical", 1), ("Raise", 0)] {
             let config = format!("Trajectory={profile}\nHeight=2\nSpeed=1");
             let (mut sim, source, target, shot) = setup_with(&config);
-            let projectile = sim.launch_projectile(source, target, shot).unwrap();
+            let projectile = sim
+                .launch_projectile(source, target, shot, 1_i64 << 32)
+                .unwrap();
             let id = sim.registry.id(projectile).unwrap();
             sim.step(&[]).unwrap();
             assert_eq!(sim.position(id), Some(pos(first_x)));
@@ -561,9 +587,15 @@ mod tests {
     fn seeded_scatter_is_reproducible_and_changes_aim() {
         let (mut a, source, target, shot) = setup_with("Speed=0.5\nScatter=1");
         let (mut b, source_b, target_b, shot_b) = setup_with("Speed=0.5\nScatter=1");
-        let first = a.launch_projectile(source, target, shot).unwrap();
-        let same = b.launch_projectile(source_b, target_b, shot_b).unwrap();
-        let second = a.launch_projectile(source, target, shot).unwrap();
+        let first = a
+            .launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
+        let same = b
+            .launch_projectile(source_b, target_b, shot_b, 1_i64 << 32)
+            .unwrap();
+        let second = a
+            .launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
         let flight = a.entities.projectiles.get(first.slot).unwrap();
         let copied = b.entities.projectiles.get(same.slot).unwrap();
         assert_eq!(flight.aim, copied.aim);
@@ -578,7 +610,9 @@ mod tests {
     #[test]
     fn lifetime_expires_without_emitting_impact() {
         let (mut sim, source, target, shot) = setup_with("Speed=0.5\nLifetime=2");
-        let projectile = sim.launch_projectile(source, target, shot).unwrap();
+        let projectile = sim
+            .launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
         sim.step(&[]).unwrap();
         sim.step(&[]).unwrap();
         assert!(!sim.is_alive_slot(projectile));

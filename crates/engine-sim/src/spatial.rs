@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 //! Map-bounded spatial index and budgeted area candidate traversal.
-use super::{CellCoord, Position, SlotHandle, StaticMap};
+use super::{CellCoord, Position, SlotHandle, StaticMap, storage::ScopedTags};
 use engine_map::CellBounds;
 
 pub(super) fn spend(budget: &mut usize) -> Result<(), ()> {
@@ -42,7 +42,7 @@ pub(super) struct SpatialIndex {
     bounds: Option<CellBounds>,
     width: usize,
     height: usize,
-    chunks: Vec<Vec<u32>>,
+    chunks: Vec<ScopedTags>,
 }
 impl SpatialIndex {
     pub(super) fn new(map: Option<&StaticMap>) -> Self {
@@ -53,7 +53,7 @@ impl SpatialIndex {
             bounds,
             width,
             height,
-            chunks: vec![Vec::new(); width * height],
+            chunks: vec![ScopedTags::default(); width * height],
         }
     }
     fn chunk(&self, cell: CellCoord) -> Option<usize> {
@@ -65,17 +65,12 @@ impl SpatialIndex {
     }
     pub(super) fn insert(&mut self, entity: SlotHandle, pos: Position) {
         if let Some(index) = self.chunk(pos.cell_floor()) {
-            let row = &mut self.chunks[index];
-            let at = row.binary_search(&entity.slot).unwrap_err();
-            row.insert(at, entity.slot);
+            self.chunks[index].set(entity.slot as usize, true);
         }
     }
     pub(super) fn remove(&mut self, entity: SlotHandle, pos: Position) {
         if let Some(index) = self.chunk(pos.cell_floor()) {
-            let row = &mut self.chunks[index];
-            if let Ok(at) = row.binary_search(&entity.slot) {
-                row.remove(at);
-            }
+            self.chunks[index].set(entity.slot as usize, false);
         }
     }
     pub(super) fn moved(&mut self, entity: SlotHandle, old: Position, new: Position) {
@@ -115,9 +110,9 @@ impl SpatialIndex {
         for y in top..=bottom {
             for x in left..=right {
                 spend(budget)?;
-                for &slot in &self.chunks[y * self.width + x] {
+                for slot in self.chunks[y * self.width + x].iter() {
                     spend(budget)?;
-                    visit(slot, budget)?;
+                    visit(slot as u32, budget)?;
                 }
             }
         }

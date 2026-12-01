@@ -123,7 +123,8 @@ mod tests {
         let ids: Vec<_> = sim.entities().collect();
         let source = sim.registry.get(ids[0]).unwrap();
         let target = sim.registry.get(ids[1]).unwrap();
-        sim.launch_projectile(source, target, shot).unwrap();
+        sim.launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
         sim.step(&[]).unwrap();
         sim.step(&[]).unwrap();
         assert_eq!(
@@ -189,7 +190,8 @@ mod tests {
         let ids: Vec<_> = sim.entities().collect();
         let source = sim.registry.get(ids[0]).unwrap();
         let target = sim.registry.get(ids[1]).unwrap();
-        sim.launch_projectile(source, target, shot).unwrap();
+        sim.launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
         sim.step(&[
             Command::Despawn { entity: ids[1] },
             Command::Spawn {
@@ -292,7 +294,9 @@ mod tests {
         let ids: Vec<_> = sim.entities().collect();
         let source = sim.registry.get(ids[0]).unwrap();
         let target = sim.registry.get(ids[1]).unwrap();
-        let projectile = sim.launch_projectile(source, target, shot).unwrap();
+        let projectile = sim
+            .launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
         for _ in 0..30 {
             if !sim.diagnostics().is_empty() {
                 break;

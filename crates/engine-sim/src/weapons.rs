@@ -6,6 +6,7 @@ use super::{
     damage::Hit,
     events::Event,
     hash::Fnv,
+    storage::BitSet,
     timers::{TimerKind, TimerTarget},
     *,
 };
@@ -20,6 +21,7 @@ pub(super) struct FireIntent {
     pub(super) source: SlotHandle,
     pub(super) target: SlotHandle,
     pub(super) effect: Effect,
+    pub(super) firepower: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,14 +39,16 @@ pub enum WeaponDiagnosticKind {
 }
 
 pub(super) struct Weapons {
-    active: Vec<u32>,
+    active: BitSet,
+    active_count: usize,
     cursor: Option<u32>,
     diagnostics: Vec<WeaponDiagnostic>,
 }
 impl Weapons {
     pub(super) fn new() -> Self {
         Self {
-            active: Vec::new(),
+            active: BitSet::default(),
+            active_count: 0,
             cursor: None,
             diagnostics: Vec::new(),
         }
@@ -54,22 +58,23 @@ impl Weapons {
     }
     pub(super) fn spawn(&mut self, entity: SlotHandle, count: usize) {
         if count > 0 {
-            let at = self.active.binary_search(&entity.slot).unwrap_err();
-            self.active.insert(at, entity.slot);
+            self.active.set(entity.slot as usize, true);
+            self.active_count += 1;
         }
     }
     pub(super) fn despawn(&mut self, entity: SlotHandle) {
-        if let Ok(at) = self.active.binary_search(&entity.slot) {
-            self.active.remove(at);
+        if self.active.contains(entity.slot as usize) {
+            self.active.set(entity.slot as usize, false);
+            self.active_count -= 1;
         }
-        if self.active.is_empty() {
+        if self.active_count == 0 {
             self.cursor = None;
         }
     }
     pub(super) fn hash(&self, h: &mut Fnv) {
-        h.u64(self.active.len() as u64);
-        for &slot in &self.active {
-            h.u32(slot);
+        h.u64(self.active_count as u64);
+        for slot in self.active.iter_from(0) {
+            h.u32(slot as u32);
         }
         match self.cursor {
             Some(slot) => {
@@ -152,15 +157,14 @@ impl Sim {
     ) -> Result<Option<(usize, FireIntent, u64)>, ()> {
         let entity =
             &self.rules.templates()[self.entities.templates[shooter.slot as usize].0 as usize];
-        let rate = self
-            .entities
-            .modifiers
-            .factor(shooter, ModifierKind::AttackSpeed);
+        let modifiers = &self.entities.modifiers;
+        let rate = modifiers.factor_bounded(shooter, ModifierKind::AttackSpeed, budget)?;
         if rate == 0 {
             spend(budget)?;
             return Ok(None);
         }
         let origin = self.entities.positions[shooter.slot as usize];
+        let range = modifiers.factor_bounded(shooter, ModifierKind::Range, budget)?;
         for (weapon_index, id) in entity.weapon_slots.iter().enumerate() {
             if *budget == 0 {
                 return Err(());
@@ -185,11 +189,10 @@ impl Sim {
                 Effect::DealDamage(_, _, warhead) => warhead,
                 _ => None,
             });
-            let range = self.entities.modifiers.factor(shooter, ModifierKind::Range);
             let radius = ((i128::from(slot.range.unwrap()) * i128::from(range)) >> 32)
                 .clamp(0, i128::from(MAX_RANGE)) as i64;
             let area = spatial::SearchArea::new(origin, radius)?;
-            let mut best: Option<(i128, u32, FireIntent)> = None;
+            let mut best: Option<(i128, u32, SlotHandle)> = None;
             self.spatial.visit(area, budget, |index, budget| {
                 let target = SlotHandle {
                     slot: index,
@@ -199,17 +202,6 @@ impl Sim {
                     return Ok(());
                 };
                 if self.entities.health.get(index).is_none() {
-                    return Ok(());
-                }
-                let response = self
-                    .rules
-                    .damage_response_bounded(
-                        acquire_warhead,
-                        self.rules.templates()[template.0 as usize].armor,
-                        budget,
-                    )
-                    .ok_or(())?;
-                if !response.acquire {
                     return Ok(());
                 }
                 let pos = self.entities.positions[index as usize];
@@ -257,20 +249,34 @@ impl Sim {
                 )? {
                     return Ok(());
                 }
-                let hit = FireIntent {
-                    source: shooter,
-                    target,
-                    effect: *effect,
-                };
+                let response = self
+                    .rules
+                    .damage_response_bounded(
+                        acquire_warhead,
+                        self.rules.templates()[template.0 as usize].armor,
+                        budget,
+                    )
+                    .ok_or(())?;
+                if !response.acquire {
+                    return Ok(());
+                }
                 if best
                     .as_ref()
                     .is_none_or(|(d, s, _)| (distance, index) < (*d, *s))
                 {
-                    best = Some((distance, index, hit));
+                    best = Some((distance, index, target));
                 }
                 Ok(())
             })?;
-            if let Some((_, _, hit)) = best {
+            if let Some((_, _, target)) = best {
+                let firepower =
+                    modifiers.factor_bounded(shooter, ModifierKind::WeaponDamage, budget)?;
+                let hit = FireIntent {
+                    source: shooter,
+                    target,
+                    effect: *effect,
+                    firepower,
+                };
                 let base = ability.cooldown.unwrap() as u128;
                 let cooldown = (base << 32)
                     .div_ceil(rate as u128)
@@ -281,17 +287,18 @@ impl Sim {
         Ok(None)
     }
     pub(super) fn auto_weapons(&mut self, frame_derived: &mut usize, fused: &mut bool) {
-        let total = self.weapons.active.len();
-        if total == 0 {
+        if self.weapons.active_count == 0 {
             return;
         }
-        let start = self.weapons.cursor.map_or(0, |slot| {
-            self.weapons.active.partition_point(|&s| s <= slot)
-        }) % total;
+        let start = self.weapons.cursor.map_or(0, |slot| slot as usize + 1);
         let mut remaining = PER_FRAME;
         let mut shots = Vec::new();
-        for offset in 0..total {
-            let slot = self.weapons.active[(start + offset) % total];
+        let active = &self.weapons.active;
+        for slot in active
+            .iter_from(start)
+            .chain(active.iter_from(0).take_while(|&slot| slot < start))
+        {
+            let slot = slot as u32;
             let shooter = SlotHandle {
                 slot,
                 generation: self.entities.generations[slot as usize],
@@ -350,7 +357,7 @@ impl Sim {
         match intent.effect {
             Effect::SpawnEntity(template) => {
                 if self
-                    .launch_projectile(intent.source, intent.target, template)
+                    .launch_projectile(intent.source, intent.target, template, intent.firepower)
                     .is_err()
                 {
                     self.weapons.diagnostics.push(WeaponDiagnostic {
@@ -406,6 +413,7 @@ impl Sim {
                                 source: Some(intent.source),
                                 target,
                                 damage,
+                                firepower: Some(intent.firepower),
                                 warhead,
                                 depth: 0,
                                 chain: Some(token),
@@ -417,6 +425,7 @@ impl Sim {
                         source: Some(intent.source),
                         target: intent.target,
                         damage,
+                        firepower: Some(intent.firepower),
                         warhead,
                         depth: 0,
                         chain: None,

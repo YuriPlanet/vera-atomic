@@ -172,6 +172,7 @@ pub(super) struct PendingWrite {
     target: SlotTarget,
     field: Field,
     value: i128,
+    firepower: Option<i64>,
     intercept: bool,
     rule: EventId,
     timer_reset: Option<i128>,
@@ -264,6 +265,13 @@ impl Sim {
     }
 
     fn collect_writes(&self, event: Event, indexes: &[usize], writes: &mut Vec<PendingWrite>) {
+        let firepower = if event.bucket == Some(Bucket::ReachTarget) {
+            event
+                .entity()
+                .and_then(|entity| self.impact_firepower(entity))
+        } else {
+            None
+        };
         for &index in indexes {
             let rule: &RuleDef = &self.rules.rules()[index];
             if !rule.conditions.iter().all(|&c| self.matches(event, c)) {
@@ -284,6 +292,7 @@ impl Sim {
                             target: SlotTarget::Entity(entity),
                             field: Field::Damage(Some(warhead)),
                             value: i128::from(damage) * i128::from(factor) / (1_i128 << 32),
+                            firepower,
                             intercept: false,
                             rule: EventId(index as u32),
                             timer_reset: None,
@@ -362,6 +371,7 @@ impl Sim {
                         target,
                         field,
                         value,
+                        firepower,
                         intercept: matches!(effect, Effect::InterceptDamageToCounter(..)),
                         rule: EventId(index as u32),
                         timer_reset: (timer_mode == 1).then_some(value),
@@ -555,6 +565,7 @@ impl Sim {
                         event.entity()
                     },
                     target,
+                    firepower: write.firepower,
                     damage: write
                         .value
                         .clamp(i128::from(i64::MIN), i128::from(i64::MAX))
