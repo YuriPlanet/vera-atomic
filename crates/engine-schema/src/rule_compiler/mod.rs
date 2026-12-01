@@ -53,6 +53,8 @@ pub enum Kind {
     Locomotor,
     UiSlot,
     UiPanel,
+    Armor,
+    Warhead,
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)

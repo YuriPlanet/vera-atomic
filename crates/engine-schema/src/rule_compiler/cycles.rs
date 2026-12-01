@@ -13,6 +13,16 @@ pub(super) fn check(
     errors: &mut Vec<Diagnostic>,
 ) {
     let mut edges = Graph::new();
+    for (id, armor) in t.armors.iter().enumerate() {
+        edges.insert(
+            (Kind::Armor, id as u32),
+            armor
+                .parent
+                .into_iter()
+                .map(|parent| (Kind::Armor, parent.0))
+                .collect(),
+        );
+    }
     for (id, c) in t.conditions.iter().enumerate() {
         let mut targets: Vec<_> = c.all.iter().chain(&c.any).copied().collect();
         targets.extend(c.not);

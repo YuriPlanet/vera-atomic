@@ -35,6 +35,9 @@ impl Parse for EventOp {
             ("OnReachTarget", []) => Self::ReachTarget,
             ("OnEntityEnterArea", []) => Self::EntityEnterArea,
             ("OnPreTakeDamage", []) => Self::PreTakeDamage,
+            ("OnPreFatalDamage", []) => Self::PreFatalDamage,
+            ("OnPostTakeDamage", []) => Self::PostTakeDamage,
+            ("OnDeath", []) => Self::Death,
             ("OnPeriodicTick", [a0]) => Self::PeriodicTick(i64::parse(a0, i)?),
             ("OnCustomSignal", [a0]) => Self::CustomSignal(EventId::parse(a0, i)?),
             _ => return Err(format!("unknown operation or invalid arguments: {s}")),
@@ -136,8 +139,14 @@ impl Parse for EffectOp {
                 Self::EnqueueFreeProduction(ActorSelector::parse(a0, i)?, AbilityId::parse(a1, i)?)
             }
             ("Eff_DealDamage", [a0, a1]) => {
-                Self::DealDamage(ActorSelector::parse(a0, i)?, i64::parse(a1, i)?)
+                Self::DealDamage(ActorSelector::parse(a0, i)?, i64::parse(a1, i)?, None)
             }
+            ("Eff_DealDamage", [a0, a1, warhead]) => Self::DealDamage(
+                ActorSelector::parse(a0, i)?,
+                i64::parse(a1, i)?,
+                Some(WarheadId::parse(warhead, i)?),
+            ),
+            ("Eff_PreventDeath", []) => Self::PreventDeath,
             ("Eff_DestroySelf", []) => Self::DestroySelf,
             ("Eff_RefundCostIfAny", []) => Self::RefundCostIfAny,
             ("Eff_RelocateGroup", [a0, a1]) => {

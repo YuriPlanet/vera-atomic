@@ -555,7 +555,7 @@ fn global_counter_scope_is_supported() {
 
 #[test]
 fn unsupported_entity_fields_are_reported_by_template_id() {
-    let ini = "[Entity:A]\nVitality.MaxHP=20\n";
+    let ini = "[Entity:A]\nAppearance.Alpha=50%\n";
     let compiled = compile_layers(&[IniLayer {
         name: "typed.ini",
         text: ini,

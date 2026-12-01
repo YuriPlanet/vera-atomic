@@ -1,5 +1,6 @@
 use super::*;
-use engine_schema::RuleDef;
+use damage::{Hit, Phase};
+use engine_schema::{RuleDef, WarheadId};
 use timers::{TimerKind, TimerOccurrence, TimerTarget};
 
 /// Rule names are IDs, never priorities within a commit.
@@ -8,6 +9,7 @@ pub(super) enum Bucket {
     Spawn,
     Counter(CounterId),
     Timer(TimerKind),
+    Damage(Phase),
 }
 
 #[derive(Default)]
@@ -70,6 +72,10 @@ impl EventRules {
                     Bucket::Timer(TimerKind::Periodic(interval as u64))
                 }
                 EventKind::CustomSignal(id) => Bucket::Timer(TimerKind::Signal(id)),
+                EventKind::PreTakeDamage => Bucket::Damage(Phase::PreTake),
+                EventKind::PreFatalDamage => Bucket::Damage(Phase::PreFatal),
+                EventKind::PostTakeDamage => Bucket::Damage(Phase::PostTake),
+                EventKind::Death => Bucket::Damage(Phase::Death),
                 _ => continue,
             };
             if rule.global {
@@ -113,6 +119,8 @@ impl EventRules {
 pub(super) struct Event {
     pub(super) bucket: Option<Bucket>,
     pub(super) subject: SlotTarget,
+    pub(super) source: Option<SlotHandle>,
+    pub(super) target: Option<SlotHandle>,
     pub(super) depth: u8,
 }
 
@@ -121,6 +129,8 @@ impl Event {
         Self {
             bucket: Some(Bucket::Counter(id)),
             subject: target,
+            source: None,
+            target: None,
             depth,
         }
     }
@@ -146,6 +156,8 @@ enum Field {
     Tag(TagId),
     Counter(CounterId),
     Signal(EventId),
+    Damage(Option<WarheadId>),
+    PreventDeath,
 }
 
 #[derive(Clone, Copy)]
@@ -153,6 +165,7 @@ pub(super) struct PendingWrite {
     target: SlotTarget,
     field: Field,
     value: i128,
+    intercept: bool,
     rule: EventId,
 }
 
@@ -188,6 +201,16 @@ impl Sim {
                 .house(self)
                 .map(|house| SlotTarget::Side(SideId(self.house_setup[house.0 as usize].side))),
             ActorSelector::Global => Some(SlotTarget::Global),
+            ActorSelector::Source | ActorSelector::Target => {
+                let entity = if actor == ActorSelector::Source {
+                    event.source
+                } else {
+                    event.target
+                };
+                entity
+                    .filter(|&entity| self.is_alive_slot(entity))
+                    .map(SlotTarget::Entity)
+            }
             _ => None,
         }
     }
@@ -237,6 +260,13 @@ impl Sim {
                         counter,
                         delta,
                     } => (actor, Field::Counter(counter), i128::from(delta)),
+                    Effect::InterceptDamageToCounter(actor, counter) => {
+                        (actor, Field::Counter(counter), 0)
+                    }
+                    Effect::DealDamage(actor, damage, warhead) => {
+                        (actor, Field::Damage(warhead), i128::from(damage))
+                    }
+                    Effect::PreventDeath => (ActorSelector::Self_, Field::PreventDeath, 0),
                     Effect::SignalAfter(actor, signal, delay) => {
                         (actor, Field::Signal(signal), i128::from(delay))
                     }
@@ -269,6 +299,7 @@ impl Sim {
                         target,
                         field,
                         value,
+                        intercept: matches!(effect, Effect::InterceptDamageToCounter(..)),
                         rule: EventId(index as u32),
                     });
                 }
@@ -305,11 +336,12 @@ impl Sim {
         depth: u8,
         derived: usize,
         frame_derived: usize,
-    ) -> Result<usize, (EventId, DiagnosticKind)> {
+    ) -> Result<(usize, i64), (EventId, DiagnosticKind)> {
         writes.sort_unstable_by_key(|write| (write.target, write.field));
         let mut read = 0;
         let mut kept = 0;
         let mut new_events = 0;
+        let mut remaining = self.damage.remaining;
         while read < writes.len() {
             let mut merged = writes[read];
             read += 1;
@@ -318,15 +350,38 @@ impl Sim {
             {
                 match merged.field {
                     Field::Tag(_) | Field::Signal(_) => merged.value = merged.value.min(next.value),
-                    Field::Counter(_) => merged.value += next.value,
+                    Field::Counter(_) | Field::Damage(_) => merged.value += next.value,
+                    Field::PreventDeath => {}
                 }
+                merged.intercept |= next.intercept;
                 merged.rule = merged.rule.min(next.rule);
                 read += 1;
             }
             if let Field::Counter(id) = merged.field {
+                if merged.intercept && remaining > 0 {
+                    let old = self
+                        .counter_slot(merged.target, id)
+                        .expect("valid counter target");
+                    let floor = self.rules.counters()[id.0 as usize].min;
+                    let absorbed =
+                        (i128::from(old) - i128::from(floor)).min(i128::from(remaining)) as i64;
+                    remaining -= absorbed;
+                    merged.value -= i128::from(absorbed);
+                }
                 let Some(value) = self.counter_candidate(merged.target, id, merged.value) else {
                     continue;
                 };
+                merged.value = i128::from(value);
+            }
+            if let Field::Damage(_) = merged.field {
+                let SlotTarget::Entity(entity) = merged.target else {
+                    unreachable!("damage target must be an entity");
+                };
+                if merged.value == 0 || self.entities.health.get(entity.slot).is_none() {
+                    continue;
+                }
+            }
+            if matches!(merged.field, Field::Counter(_) | Field::Damage(_)) {
                 let limit = if depth >= MAX_EVENT_DEPTH {
                     Some(DiagnosticKind::DepthLimit)
                 } else if derived + new_events >= MAX_DERIVED_EVENTS {
@@ -340,16 +395,15 @@ impl Sim {
                     return Err((merged.rule, kind));
                 }
                 new_events += 1;
-                merged.value = i128::from(value);
             }
             writes[kept] = merged;
             kept += 1;
         }
         writes.truncate(kept);
-        Ok(new_events)
+        Ok((new_events, remaining))
     }
 
-    fn commit_write(&mut self, write: PendingWrite, depth: u8, queue: &mut Vec<Event>) {
+    fn commit_write(&mut self, write: PendingWrite, event: Event, queue: &mut Vec<Event>) {
         match write.field {
             Field::Tag(tag) => {
                 let present = write.value != 0;
@@ -367,7 +421,7 @@ impl Sim {
             }
             Field::Counter(id) => {
                 self.set_counter(write.target, id, write.value as i64);
-                queue.push(Event::counter(write.target, id, depth + 1));
+                queue.push(Event::counter(write.target, id, event.depth + 1));
             }
             Field::Signal(id) => {
                 if let Some(due) = self.frame.checked_add(write.value as u64) {
@@ -376,6 +430,22 @@ impl Sim {
                     self.timers.set(target, TimerKind::Signal(id), due);
                 }
             }
+            Field::Damage(warhead) => {
+                let SlotTarget::Entity(target) = write.target else {
+                    unreachable!("damage target must be an entity");
+                };
+                self.damage.pending.push(Hit {
+                    source: event.entity(),
+                    target,
+                    damage: write
+                        .value
+                        .clamp(i128::from(i64::MIN), i128::from(i64::MAX))
+                        as i64,
+                    warhead,
+                    depth: event.depth + 1,
+                });
+            }
+            Field::PreventDeath => self.damage.prevent_death = true,
         }
     }
 
@@ -404,11 +474,12 @@ impl Sim {
             self.event_writes(event, elapsed, &mut writes);
             // Reserve all derived slots before publishing any write from this bucket.
             match self.prepare_writes(&mut writes, event.depth, derived, *frame_derived) {
-                Ok(count) => {
+                Ok((count, remaining)) => {
                     derived += count;
                     *frame_derived += count;
+                    self.damage.remaining = remaining;
                     for &write in &writes {
-                        self.commit_write(write, event.depth, &mut queue);
+                        self.commit_write(write, event, &mut queue);
                     }
                 }
                 Err((rule, kind)) => {
@@ -438,6 +509,8 @@ impl Sim {
             let root = Event {
                 bucket: None,
                 subject: occurrences[0].target.subject(),
+                source: None,
+                target: None,
                 depth: 0,
             };
             self.drain(root, occurrences, &mut frame_derived, &mut frame_fused);
@@ -458,10 +531,17 @@ pub(super) fn compute_unsupported(
         if e.components.iter().any(|c| {
             !matches!(
                 c,
-                Component::Transform | Component::Counters | Component::EcaHost
+                Component::Transform
+                    | Component::Counters
+                    | Component::EcaHost
+                    | Component::Vitality
+                    | Component::UiBindings
             ) && !(has_map && matches!(c, Component::LocomotorTrack | Component::CommandQueue))
-        }) || !e.counters.is_empty()
-            || e.max_hp.is_some()
+        }) || e
+            .counters
+            .iter()
+            .any(|counter| rules.counters()[counter.0 as usize].scope != Scope::Entity)
+            || (e.components.contains(&Component::Vitality) && e.max_hp.is_none_or(|hp| hp <= 0))
             || (e.components.contains(&Component::LocomotorTrack) && e.locomotor.is_none())
             || e.locomotor.is_some_and(|id| {
                 !has_map
@@ -472,7 +552,6 @@ pub(super) fn compute_unsupported(
             })
             || !e.weapon_slots.is_empty()
             || !e.abilities.is_empty()
-            || !e.ui_bindings.is_empty()
             || e.alpha.is_some()
             || e.collider_enabled.is_some()
         {
@@ -493,8 +572,10 @@ pub(super) fn compute_unsupported(
         rules.counters().get(counter.0 as usize).is_some_and(|c| {
             matches!(
                 (actor, c.scope),
-                (ActorSelector::Self_, Scope::Entity)
-                    | (ActorSelector::OwnerHouse, Scope::House)
+                (
+                    ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+                    Scope::Entity
+                ) | (ActorSelector::OwnerHouse, Scope::House)
                     | (ActorSelector::OwnerAlliance, Scope::Ally)
                     | (ActorSelector::Global, Scope::Global)
             )
@@ -504,14 +585,28 @@ pub(super) fn compute_unsupported(
         if !e.global && e.templates.is_empty() {
             continue;
         }
+        let damage_event = matches!(
+            e.event,
+            EventKind::PreTakeDamage
+                | EventKind::PreFatalDamage
+                | EventKind::PostTakeDamage
+                | EventKind::Death
+        );
+        let actor_ok = |actor| {
+            actor_ok(actor)
+                || damage_event && matches!(actor, ActorSelector::Source | ActorSelector::Target)
+        };
         let event_ok = matches!(
             e.event,
             EventKind::Spawn | EventKind::CounterChanged(_) | EventKind::CustomSignal(_)
-        ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0);
+        ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
+            || damage_event;
         let supported_condition = |condition| match condition {
             Condition::Always => true,
             Condition::HasTag { actor, .. } => actor_ok(actor),
-            Condition::CompareCounter { actor, counter, .. } => scope_ok(actor, counter),
+            Condition::CompareCounter { actor, counter, .. } => {
+                actor_ok(actor) && scope_ok(actor, counter)
+            }
             _ => false,
         };
         let conditions_ok = e.conditions.iter().copied().all(supported_condition);
@@ -519,6 +614,7 @@ pub(super) fn compute_unsupported(
             EventKind::Spawn => true,
             EventKind::CounterChanged(id) => scope_ok(ActorSelector::Self_, id),
             EventKind::CustomSignal(_) | EventKind::PeriodicTick(_) => !e.global,
+            _ if damage_event => true,
             _ => false,
         };
         let timer_ok = |actor, signal, delay| {
@@ -542,7 +638,20 @@ pub(super) fn compute_unsupported(
         };
         let effects_ok = e.effects.iter().all(|effect| match *effect {
             Effect::SetTag { actor, .. } => actor_ok(actor),
-            Effect::AddCounter { actor, counter, .. } => scope_ok(actor, counter),
+            Effect::AddCounter { actor, counter, .. } => {
+                actor_ok(actor) && scope_ok(actor, counter)
+            }
+            Effect::DealDamage(actor, _, _) => {
+                actor_ok(actor)
+                    && matches!(
+                        actor,
+                        ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                    )
+            }
+            Effect::InterceptDamageToCounter(ActorSelector::Self_, counter) => {
+                e.event == EventKind::PreTakeDamage && scope_ok(ActorSelector::Self_, counter)
+            }
+            Effect::PreventDeath => e.event == EventKind::PreFatalDamage,
             Effect::SignalAfter(actor, signal, delay) => timer_ok(actor, signal, delay),
             Effect::SignalAfterIf(actor, signal, delay, id) => {
                 timer_ok(actor, signal, delay)

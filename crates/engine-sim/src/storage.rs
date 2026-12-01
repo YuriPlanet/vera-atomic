@@ -11,6 +11,7 @@ pub(super) struct EntityStore {
     pub(super) entity_tags: Vec<Option<PagedBitSet>>,
     pub(super) entity_counters: Vec<Option<DenseSparseSet<i64>>>,
     pub(super) entity_components: Vec<Components>,
+    pub(super) health: DenseSparseSet<i64>,
 }
 
 impl EntityStore {
@@ -25,6 +26,7 @@ impl EntityStore {
             entity_tags: (0..tags).map(|_| None).collect(),
             entity_counters: (0..counters).map(|_| None).collect(),
             entity_components: Vec::new(),
+            health: DenseSparseSet::default(),
         }
     }
 
@@ -63,6 +65,7 @@ impl EntityStore {
     pub(super) fn despawn(&mut self, entity: SlotHandle) {
         let i = entity.slot as usize;
         self.live[i] = false;
+        self.health.remove(entity.slot);
         for tag in self.entity_components[i].tags.drain(..) {
             self.entity_tags[tag as usize]
                 .as_mut()

@@ -86,6 +86,7 @@ pub fn compile(
                 components: r.optional("Components").unwrap_or_default(),
                 tags: r.optional("Tags").unwrap_or_default(),
                 max_hp: r.optional("Vitality.MaxHP"),
+                armor: r.optional("Vitality.Armor"),
                 locomotor: r.optional("Locomotor"),
                 weapon_slots: r.optional("Weapons.Slots").unwrap_or_default(),
                 events: r.optional("Events").unwrap_or_default(),
@@ -179,6 +180,20 @@ pub fn compile(
                 color: r.optional("Color"),
             }),
             Kind::UiPanel => tables.ui_panels.push(UiPanelDef {}),
+            Kind::Armor => tables.armors.push(ArmorDef {
+                parent: r.optional("Parent"),
+            }),
+            Kind::Warhead => {
+                let mut verses: Vec<(ArmorId, DamageResponse)> =
+                    r.optional("Verses").unwrap_or_default();
+                verses.sort_unstable_by_key(|entry| entry.0);
+                if verses.windows(2).any(|pair| pair[0].0 == pair[1].0)
+                    && let Some(field) = s.fields.get("Verses")
+                {
+                    r.report(field, "duplicate armor response");
+                }
+                tables.warheads.push(WarheadDef { verses });
+            }
         }
         if kind == Kind::Entity {
             let tags = &tables.entities.last().expect("entity just compiled").tags;
@@ -295,6 +310,7 @@ fn check_entity_components(
         }
         let required = [
             ("Vitality.MaxHP", entity.max_hp.map(|_| Component::Vitality)),
+            ("Vitality.Armor", entity.armor.map(|_| Component::Vitality)),
             ("Locomotor", locomotor_component),
             (
                 "Weapons.Slots",

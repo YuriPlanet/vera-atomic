@@ -68,6 +68,29 @@ impl Parse for bool {
 }
 macro_rules! reference { ($($t:ident => $kind:ident),* $(,)?) => {$(impl Parse for $t { fn parse(s: &str, i: &Index) -> Result<Self, String> { i.get(&(Kind::$kind,s.trim().to_owned())).copied().map(Self).ok_or_else(|| format!("unknown {} reference {}", stringify!($kind).to_lowercase(),s.trim())) } })*}; }
 reference!(TagId => Tag, CounterId => Counter, TemplateId => Entity, EventId => Event, ConditionId => Condition, EffectId => Effect, AbilityId => Ability, FilterId => Filter, WeaponSlotId => WeaponSlot, UiBindingId => UiBinding, CastStepId => CastStep, DataLinkId => DataLink, QueueManagerId => QueueManager, UiButtonId => UiButton, LocomotorId => Locomotor, UiSlotId => UiSlot, UiPanelId => UiPanel);
+reference!(ArmorId => Armor, WarheadId => Warhead);
+
+impl Parse for (ArmorId, DamageResponse) {
+    fn parse(s: &str, index: &Index) -> Result<Self, String> {
+        let (armor, args) = call(s)?;
+        let [factor, acquire, retaliate, force] = args.as_slice() else {
+            return Err("expected Armor(factor, acquire, retaliate, force)".into());
+        };
+        let factor = Fixed::parse(factor, index)?.0;
+        if factor < 0 {
+            return Err("damage factor cannot be negative".into());
+        }
+        Ok((
+            ArmorId::parse(armor, index)?,
+            DamageResponse {
+                factor,
+                acquire: bool::parse(acquire, index)?,
+                retaliate: bool::parse(retaliate, index)?,
+                force: bool::parse(force, index)?,
+            },
+        ))
+    }
+}
 macro_rules! enumeration { ($t:ident { $($s:literal => $v:ident),* $(,)? }) => { impl Parse for $t { fn parse(s: &str, _: &Index) -> Result<Self, String> { match s.trim() { $($s => Ok(Self::$v),)* _ => Err(format!("invalid {} value {s}", stringify!($t))) } } } }; }
 enumeration!(Scope { "Entity" => Entity, "House" => House, "Ally" => Ally, "Global" => Global });
 enumeration!(Component { "Transform" => Transform, "Vitality" => Vitality, "Locomotor_Track" => LocomotorTrack, "Locomotor_Ballistic" => LocomotorBallistic, "Weapons" => Weapons, "Appearance" => Appearance, "Collider" => Collider, "EcaHost" => EcaHost, "Counters" => Counters, "Abilities" => Abilities, "CommandQueue" => CommandQueue, "UiBindings" => UiBindings, "UiGrants" => UiGrants });

@@ -7,7 +7,7 @@ static NEXT_PATH: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
 fn unsupported_versions_are_rejected_using_only_the_header() {
-    for version in [1, 2, 4] {
+    for version in [1, 4, 6] {
         let path = std::env::temp_dir().join(format!(
             "vera-format-rejected-{}-{}",
             std::process::id(),
@@ -24,7 +24,7 @@ fn unsupported_versions_are_rejected_using_only_the_header() {
 }
 
 #[test]
-fn v3_same_frame_slot_reuse_targets_replacement_and_detects_mutation() {
+fn same_frame_slot_reuse_targets_replacement_and_detects_mutation() {
     use engine_map::{CellCoord, StaticMap, TerrainCell};
     use engine_math::SimFixed;
     use engine_net::{Recorder, ReplayError};
