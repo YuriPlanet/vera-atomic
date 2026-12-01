@@ -114,6 +114,9 @@ pub enum StepError {
     CounterScopeMismatch(CounterId),
     EntityCapacity,
     InvalidPosition,
+    InvalidProjectileSource,
+    InvalidProjectileTarget,
+    InvalidProjectileTemplate(TemplateId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,12 +138,17 @@ pub const MAX_WAYPOINTS: usize = 8;
 pub const MAX_EVENT_DEPTH: u8 = 16;
 pub const MAX_DERIVED_EVENTS: usize = 256;
 pub const MAX_FRAME_DERIVED_EVENTS: usize = 4096;
+/// Maximum occupancy probes and candidate visits by splash effects per frame.
+pub const MAX_FRAME_SPLASH_WORK: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagnosticKind {
     DepthLimit,
     EventLimit,
     FrameEventLimit,
+    SplashWorkLimit,
+    TilePlacementLimit,
+    TileCapacityLimit,
     AmbiguousInterception,
 }
 
@@ -163,15 +171,23 @@ pub use movement::{
     MovementDiagnostic, MovementDiagnosticKind, MovementStatus, MovementWork, PATHS_PER_FRAME,
 };
 mod path_queue;
+mod projectile;
+mod projectile_math;
 mod scopes;
 mod search;
 mod spatial;
+mod splash;
 mod storage;
 mod target_filter;
+mod tile_effects;
 mod timers;
 mod weapons;
 use events::{Bucket, Event};
 use storage::{EntityStore, House, track};
+pub use tile_effects::{
+    MAX_ACTIVE_TILE_EFFECTS, TILE_EFFECTS_PER_FRAME, TILE_PLACEMENTS_PER_FRAME,
+    TileEffectDiagnostic,
+};
 pub use weapons::{WeaponDiagnostic, WeaponDiagnosticKind};
 
 pub struct Sim {
@@ -199,6 +215,10 @@ pub struct Sim {
     timers: timers::Timers,
     elapsed_timers: Vec<timers::TimerOccurrence>,
     damage: damage::Damage,
+    tile_effects: tile_effects::TileEffects,
+    projectile_updates: Vec<projectile::FlightUpdate>,
+    splash_work_remaining: usize,
+    tile_placements_remaining: usize,
     weapons: weapons::Weapons,
     spatial: spatial::SpatialIndex,
 }
@@ -315,6 +335,7 @@ impl Sim {
         let rules_fingerprint = rules.fingerprint();
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
         let movement = movement::Movement::new(map.as_deref());
+        let tile_effects = tile_effects::TileEffects::new(map.as_deref());
         let weapons = weapons::Weapons::new();
         let spatial = spatial::SpatialIndex::new(map.as_deref());
         Ok(Self {
@@ -342,6 +363,10 @@ impl Sim {
             timers,
             elapsed_timers: Vec::new(),
             damage: damage::Damage::default(),
+            tile_effects,
+            projectile_updates: Vec::new(),
+            splash_work_remaining: MAX_FRAME_SPLASH_WORK,
+            tile_placements_remaining: TILE_PLACEMENTS_PER_FRAME,
             weapons,
             spatial,
         })
@@ -501,7 +526,10 @@ impl Sim {
     }
     fn step_inner(&mut self, commands: &[Command]) -> Result<u64, StepError> {
         self.diagnostics.clear();
+        self.splash_work_remaining = MAX_FRAME_SPLASH_WORK;
+        self.tile_placements_remaining = TILE_PLACEMENTS_PER_FRAME;
         self.movement.clear_diagnostics();
+        self.tile_effects.clear_diagnostic();
         self.weapons.clear_diagnostics();
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
@@ -517,6 +545,12 @@ impl Sim {
                     }
                     if self.rules.templates().get(template.0 as usize).is_none() {
                         return Err(StepError::InvalidTemplate(template));
+                    }
+                    if self.rules.templates()[template.0 as usize]
+                        .components
+                        .contains(&Component::LocomotorBallistic)
+                    {
+                        return Err(StepError::InvalidProjectileTemplate(template));
                     }
                     if !self.movement.can_spawn(self.map.as_deref(), position) {
                         return Err(StepError::InvalidPosition);
@@ -638,9 +672,11 @@ impl Sim {
         }
         self.roots = roots;
         self.advance_movement();
+        self.advance_projectiles(&mut frame_derived, &mut frame_fused);
+        self.advance_tile_effects(&mut frame_derived, &mut frame_fused);
         self.resolve_damage(&mut frame_derived, &mut frame_fused);
         if !frame_fused {
-            self.auto_weapons();
+            self.auto_weapons(&mut frame_derived, &mut frame_fused);
             self.resolve_damage(&mut frame_derived, &mut frame_fused);
         }
         self.drain_due_events(frame_derived, frame_fused);

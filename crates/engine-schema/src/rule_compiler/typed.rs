@@ -12,6 +12,7 @@ macro_rules! ids { ($($name:ident),* $(,)?) => {$ (
 ids!(
     ArmorId,
     WarheadId,
+    TileEffectId,
     EventId,
     ConditionId,
     EffectId,
@@ -107,6 +108,30 @@ pub enum LocomotorMode {
     Flight,
     Ballistic,
 }
+/// Explicit projectile trajectory; each mode has independent, documented timing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Trajectory {
+    Linear,
+    Arc,
+    Guided,
+    Vertical,
+    Raise,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectileFlightDef {
+    pub trajectory: Trajectory,
+    /// Q32.32 cells.
+    pub height: i64,
+    /// Arc duration in frames.
+    pub flight_time: u32,
+    /// Maximum independent horizontal scatter in Q32.32 cells.
+    pub scatter: i64,
+    /// Maximum change in either Q32.32 direction component per frame.
+    pub turn_rate: i64,
+    /// Maximum lifetime in frames, including launch processing.
+    pub lifetime: u32,
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Color {
     Blue,
@@ -187,6 +212,7 @@ pub enum EffectOp {
     NotifyHouseEntitiesWithTag(ActorSelector, TagId, EventId),
     EnqueueFreeProduction(ActorSelector, AbilityId),
     DealDamage(ActorSelector, i64, Option<WarheadId>),
+    ApplyTileEffect(ActorSelector, TileEffectId),
     DestroySelf,
     PreventDeath,
     RefundCostIfAny,
@@ -278,6 +304,8 @@ pub struct WeaponSlotDef {
     /// Q32.32 cells, bounded by the runtime.
     pub range: Option<i64>,
     pub ability: Option<AbilityId>,
+    /// Optional armor response used for target acquisition.
+    pub acquire_warhead: Option<WarheadId>,
     pub select_conditions: Vec<ConditionOp>,
     pub target_filter: Option<FilterId>,
 }
@@ -317,6 +345,7 @@ pub struct LocomotorDef {
     pub mode: Option<LocomotorMode>,
     /// Q32.32 cells per frame.
     pub speed: Option<i64>,
+    pub projectile: Option<ProjectileFlightDef>,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiSlotDef {
@@ -352,8 +381,19 @@ impl Default for DamageResponse {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct WarheadDef {
     pub verses: Vec<(ArmorId, DamageResponse)>,
+    /// Maximum splash radius in Q32.32 cells; zero is a direct hit.
+    pub cell_spread: i64,
+    /// Q32.32 multiplier at the radius boundary.
+    pub percent_at_max: i64,
 }
 
+/// A generic timed effect applied to one map cell.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TileEffectDef {
+    pub duration: i64,
+    pub interval: i64,
+    pub signal: EventId,
+}
 /// A single immutable compilation consumed directly by the simulation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TypedTables {
@@ -376,4 +416,5 @@ pub struct TypedTables {
     pub ui_panels: Vec<UiPanelDef>,
     pub armors: Vec<ArmorDef>,
     pub warheads: Vec<WarheadDef>,
+    pub tile_effects: Vec<TileEffectDef>,
 }

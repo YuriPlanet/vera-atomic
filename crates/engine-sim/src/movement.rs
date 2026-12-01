@@ -136,6 +136,9 @@ impl Movement {
     fn occupied(&self, cell: CellCoord) -> bool {
         self.occupancy.owner(cell).is_some()
     }
+    pub(super) fn occupant(&self, cell: CellCoord) -> Option<SlotHandle> {
+        self.occupancy.owner(cell)
+    }
     pub(super) fn spawn(&mut self, entity: SlotHandle, position: Position) {
         let i = entity.slot as usize;
         if self.anchors.len() <= i {

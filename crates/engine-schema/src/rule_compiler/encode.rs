@@ -73,6 +73,7 @@ ids!(
     UiSlotId,
     UiPanelId,
     ArmorId,
+    TileEffectId,
     WarheadId
 );
 macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => {
@@ -87,6 +88,7 @@ plain_enum!(QueueMode { QueueMode::SingleThread => 0, QueueMode::MultiThreadPara
 plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceLost::Transfer => 2 });
 plain_enum!(StepConnect { StepConnect::BindSourceGroupToDest => 0 });
 plain_enum!(LocomotorMode { LocomotorMode::GroundTrack => 0, LocomotorMode::GroundWheel => 1, LocomotorMode::Infantry => 2, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4 });
+plain_enum!(Trajectory { Trajectory::Linear => 0, Trajectory::Arc => 1, Trajectory::Guided => 2, Trajectory::Vertical => 3, Trajectory::Raise => 4 });
 plain_enum!(Color { Color::Blue => 0, Color::Red => 1, Color::Green => 2, Color::Yellow => 3, Color::White => 4 });
 plain_enum!(CounterComparison { CounterComparison::Greater => 0, CounterComparison::GreaterOrEqual => 1, CounterComparison::Less => 2 });
 impl Encode for ModifierKind {
@@ -192,6 +194,7 @@ impl Encode for EffectOp {
                 variant!(out, 27, a, source, kind, factor)
             }
             Self::RemoveModifier(a, source, kind) => variant!(out, 28, a, source, kind),
+            Self::ApplyTileEffect(a, id) => variant!(out, 29, a, id),
             Self::PreventDeath => variant!(out, 40),
         }
     }
@@ -267,6 +270,7 @@ record!(FilterDef {
 record!(WeaponSlotDef {
     range,
     ability,
+    acquire_warhead,
     select_conditions,
     target_filter
 });
@@ -294,10 +298,26 @@ record!(UiButtonDef {
     enabled_conditions,
     on_click_effects
 });
-record!(LocomotorDef { mode, speed });
+record!(ProjectileFlightDef {
+    trajectory,
+    height,
+    flight_time,
+    scatter,
+    turn_rate,
+    lifetime
+});
+record!(LocomotorDef {
+    mode,
+    speed,
+    projectile
+});
 record!(UiSlotDef { color });
 record!(ArmorDef { parent });
-record!(WarheadDef { verses });
+record!(WarheadDef {
+    verses,
+    cell_spread,
+    percent_at_max
+});
 record!(DamageResponse {
     factor,
     acquire,
@@ -314,8 +334,14 @@ impl Encode for UiPanelDef {
     fn encode(&self, _out: &mut Vec<u8>) {}
 }
 
+record!(TileEffectDef {
+    duration,
+    interval,
+    signal
+});
+
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 7];
+    let mut out = vec![0x56, 0x41, 0, 9];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -337,5 +363,6 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.ui_panels.encode(&mut out);
     tables.armors.encode(&mut out);
     tables.warheads.encode(&mut out);
+    tables.tile_effects.encode(&mut out);
     out
 }

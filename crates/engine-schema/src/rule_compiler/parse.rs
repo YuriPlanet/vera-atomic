@@ -71,7 +71,7 @@ impl Parse for bool {
 }
 macro_rules! reference { ($($t:ident => $kind:ident),* $(,)?) => {$(impl Parse for $t { fn parse(s: &str, i: &Index) -> Result<Self, String> { i.get(&(Kind::$kind,s.trim().to_owned())).copied().map(Self).ok_or_else(|| format!("unknown {} reference {}", stringify!($kind).to_lowercase(),s.trim())) } })*}; }
 reference!(TagId => Tag, CounterId => Counter, TemplateId => Entity, EventId => Event, ConditionId => Condition, EffectId => Effect, AbilityId => Ability, FilterId => Filter, WeaponSlotId => WeaponSlot, UiBindingId => UiBinding, CastStepId => CastStep, DataLinkId => DataLink, QueueManagerId => QueueManager, UiButtonId => UiButton, LocomotorId => Locomotor, UiSlotId => UiSlot, UiPanelId => UiPanel);
-reference!(ArmorId => Armor, WarheadId => Warhead);
+reference!(ArmorId => Armor, WarheadId => Warhead, TileEffectId => TileEffect);
 
 impl Parse for (ArmorId, DamageResponse) {
     fn parse(s: &str, index: &Index) -> Result<Self, String> {
@@ -104,6 +104,7 @@ enumeration!(QueueMode { "SingleThread" => SingleThread, "MultiThread_Parallel" 
 enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Transfer });
 enumeration!(StepConnect { "BindSourceGroupToDest" => BindSourceGroupToDest });
 enumeration!(LocomotorMode { "GroundTrack" => GroundTrack, "GroundWheel" => GroundWheel, "Infantry" => Infantry, "Flight" => Flight, "Ballistic" => Ballistic });
+enumeration!(Trajectory { "Linear" => Linear, "Arc" => Arc, "Guided" => Guided, "Vertical" => Vertical, "Raise" => Raise });
 enumeration!(Color { "Blue" => Blue, "Red" => Red, "Green" => Green, "Yellow" => Yellow, "White" => White });
 enumeration!(DestinationSelector { "RallyPoint" => RallyPoint, "Target" => Target });
 

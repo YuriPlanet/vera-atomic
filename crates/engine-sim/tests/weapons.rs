@@ -272,7 +272,7 @@ fn crowded_acquisition_stops_at_the_work_budget_without_partial_choice() {
 
 #[test]
 fn moving_target_crosses_chunk_boundary_and_enters_range() {
-    let input=INPUT.replace("\r\n","\n").replace("Range=8","Range=2").replace("Components=Transform,Vitality\nVitality.MaxHP=100\nTags=Ground", "Components=Transform,Vitality,Locomotor_Track,CommandQueue\nVitality.MaxHP=100\nLocomotor=Run\nTags=Ground") + "\n[Locomotor:Run]\nMode=GroundTrack\nSpeed=1\n";
+    let input=INPUT.replace("\r\n", "\n").replace("Range=8","Range=2").replace("Components=Transform,Vitality\nVitality.MaxHP=100\nTags=Ground", "Components=Transform,Vitality,Locomotor_Track,CommandQueue\nVitality.MaxHP=100\nLocomotor=Run\nTags=Ground") + "\n[Locomotor:Run]\nMode=GroundTrack\nSpeed=1\n";
     let c = compile_ini("movement.ini", &input).unwrap();
     let mut sim = Sim::try_new_on_map(
         c.rules,

@@ -8,6 +8,8 @@ use std::process::ExitCode;
 
 #[path = "support/m2.rs"]
 mod m2;
+#[path = "support/m2_combat.rs"]
+mod m2_combat;
 #[path = "support/scale.rs"]
 mod scale;
 mod support;
@@ -49,6 +51,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("vera-headless verify ASSET_ROOT ARCHIVE ENTRY INPUT");
         println!("vera-headless record-synthetic m2-500 OUTPUT");
         println!("vera-headless verify-synthetic m2-500 INPUT");
+        println!("vera-headless record-synthetic m2-combat-500 OUTPUT");
+        println!("vera-headless verify-synthetic m2-combat-500 INPUT");
         println!("vera-headless bench m2-scale mixed|burst HASH_OUTPUT");
         return Ok(());
     }
@@ -107,7 +111,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         let scenario = args
             .next()
             .ok_or_else(|| io::Error::other("missing scenario"))?;
-        if scenario != "m2-500" {
+        if scenario != "m2-500" && scenario != "m2-combat-500" {
             return Err(io::Error::other("unknown synthetic scenario").into());
         }
         let path = PathBuf::from(
@@ -118,24 +122,44 @@ fn run() -> Result<(), Box<dyn Error>> {
             return Err(io::Error::other("unexpected trailing argument").into());
         }
         if operation == "record-synthetic" {
-            let (replay, observations) = m2::record()?;
-            replay.write_file(path)?;
-            println!(
-                "recorded_frames={} congested={} entity_replaced={}",
-                replay.frame_count(),
-                observations.congested,
-                observations.replaced
-            );
+            if scenario == "m2-combat-500" {
+                let (replay, observed) = m2_combat::record()?;
+                replay.write_file(path)?;
+                println!(
+                    "recorded_frames={} combat={observed:?}",
+                    replay.frame_count()
+                );
+            } else {
+                let (replay, observations) = m2::record()?;
+                replay.write_file(path)?;
+                println!(
+                    "recorded_frames={} congested={} entity_replaced={}",
+                    replay.frame_count(),
+                    observations.congested,
+                    observations.replaced
+                );
+            }
         } else {
             let replay = Replay::read_file(path)?;
             if replay.frame_count() != 500 {
                 return Err(io::Error::other("expected exactly 500 frames").into());
             }
-            let hashes = m2::verify(&replay).map_err(|e| io::Error::other(format!("{e:?}")))?;
-            if !m2::matches_golden(&hashes) {
-                return Err(
-                    io::Error::other("recording does not match the m2-500 golden hashes").into(),
-                );
+            let hashes = if scenario == "m2-combat-500" {
+                m2_combat::verify(&replay)
+            } else {
+                m2::verify(&replay)
+            }
+            .map_err(|e| io::Error::other(format!("{e:?}")))?;
+            let matches = if scenario == "m2-combat-500" {
+                m2_combat::matches_golden(&hashes)
+            } else {
+                m2::matches_golden(&hashes)
+            };
+            if !matches {
+                return Err(io::Error::other(
+                    "recording does not match the selected golden hashes",
+                )
+                .into());
             }
             println!(
                 "verified_frames={} final_hash={:016x}",
