@@ -1,5 +1,15 @@
 use super::*;
 
+// Canonical commit order uses the target and operation ID, never the event name.
+#[derive(Clone, Copy)]
+pub(super) struct PendingWrite {
+    target: ScopeTarget,
+    id: u32,
+    kind: u8,
+    value: i128,
+    rule: EventId,
+}
+
 impl Sim {
     fn target(&self, event: Event, scope: Scope) -> Option<ScopeTarget> {
         match scope {
@@ -59,17 +69,12 @@ impl Sim {
             _ => false,
         }
     }
-    pub(super) fn drain(&mut self, root: Event) {
+    pub(super) fn drain(&mut self, root: Event, frame_derived: &mut usize, frame_fused: &mut bool) {
         if root.entity.is_some_and(|entity| !self.is_alive(entity)) {
             return;
         }
-        if match root.counter {
-            None => self.spawn_rules.is_empty(),
-            Some(id) => self.counter_rules[id.0 as usize].is_empty(),
-        } {
-            return;
-        }
         let mut queue = std::mem::take(&mut self.chain);
+        let mut writes = std::mem::take(&mut self.event_writes);
         queue.clear();
         queue.push(root);
         let mut cursor = 0;
@@ -77,92 +82,129 @@ impl Sim {
         'chain: while cursor < queue.len() {
             let event = queue[cursor];
             cursor += 1;
-            let count = match event.counter {
-                None => self.spawn_rules.len(),
-                Some(id) => self.counter_rules[id.0 as usize].len(),
+            writes.clear();
+            let global = match event.counter {
+                None => &self.spawn_rules,
+                Some(id) => &self.counter_rules[id.0 as usize],
             };
-            for bucket_index in 0..count {
-                let index = match event.counter {
-                    None => self.spawn_rules[bucket_index],
-                    Some(id) => self.counter_rules[id.0 as usize][bucket_index],
-                };
+            let template = event.entity.and_then(|entity| {
+                let buckets = &self.template_rules[self.templates[entity.slot as usize].0 as usize];
+                buckets
+                    .binary_search_by_key(&event.counter.map(|id| id.0), |(event, _)| *event)
+                    .ok()
+                    .map(|position| &buckets[position].1)
+            });
+            // Evaluate all conditions and resolve selectors before committing writes.
+            for &index in global.iter().chain(template.into_iter().flatten()) {
                 let rule = &self.rules.rules()[index];
-                if (!rule.global
-                    && event.entity.is_none_or(|entity| {
-                        !rule
-                            .templates
-                            .contains(&self.templates[entity.slot as usize])
-                    }))
-                    || !rule.conditions.iter().all(|c| self.matches(event, c))
-                {
+                if !rule.conditions.iter().all(|c| self.matches(event, c)) {
                     continue;
                 }
-                let effect_count = rule.effects.len();
-                let rule_id = EventId(index as u32);
-                for effect_index in 0..effect_count {
-                    let effect = self.rules.rules()[index].effects[effect_index];
-                    match effect {
+                for effect in &rule.effects {
+                    let (actor, id, kind, value) = match *effect {
                         Effect::SetTag {
                             actor,
                             tag,
                             present,
-                        } => {
-                            if let Some(target) = self.actor_target(event, actor) {
-                                match target {
-                                    ScopeTarget::Entity(e) => {
-                                        self.set_entity_tag(e.slot, tag, present);
-                                    }
-                                    ScopeTarget::House(h) => {
-                                        let house = &mut self.houses[h.0 as usize];
-                                        house.tags.set(
-                                            self.house_tag_index[tag.0 as usize].unwrap(),
-                                            present,
-                                        );
-                                        track(&mut house.components.tags, tag.0, present);
-                                    }
-                                    target => self.set_group_tag(target, tag, present),
-                                }
-                            }
-                        }
+                        } => (actor, tag.0, 0, i128::from(present)),
                         Effect::AddCounter {
                             actor,
                             counter,
                             delta,
-                        } => {
-                            if let Some(target) = self.actor_target(event, actor)
-                                && let Some(value) = self.counter_candidate(target, counter, delta)
-                            {
-                                let kind = if event.depth >= MAX_EVENT_DEPTH {
-                                    Some(DiagnosticKind::DepthLimit)
-                                } else if derived >= MAX_DERIVED_EVENTS {
-                                    Some(DiagnosticKind::EventLimit)
-                                } else {
-                                    None
-                                };
-                                if let Some(kind) = kind {
-                                    self.diagnostics.push(Diagnostic {
-                                        frame: self.frame,
-                                        rule: rule_id,
-                                        kind,
-                                    });
-                                    break 'chain;
-                                }
-                                self.set_counter(target, counter, value);
-                                derived += 1;
-                                queue.push(Event {
-                                    counter: Some(counter),
-                                    depth: event.depth + 1,
-                                    ..event
-                                });
-                            }
-                        }
+                        } => (actor, counter.0, 1, i128::from(delta)),
                         _ => unreachable!("unsupported attached effect rejected by try_new"),
+                    };
+                    if let Some(target) = self.actor_target(event, actor) {
+                        writes.push(PendingWrite {
+                            target,
+                            id,
+                            kind,
+                            value,
+                            rule: EventId(index as u32),
+                        });
                     }
+                }
+            }
+            writes.sort_unstable_by_key(|w| (w.target, w.kind, w.id));
+            let mut i = 0;
+            while i < writes.len() {
+                let first = writes[i];
+                let mut value = first.value;
+                let mut rule = first.rule;
+                i += 1;
+                while i < writes.len()
+                    && (writes[i].target, writes[i].kind, writes[i].id)
+                        == (first.target, first.kind, first.id)
+                {
+                    if first.kind == 0 {
+                        value = value.min(writes[i].value); // clear wins
+                    } else {
+                        value += writes[i].value;
+                    }
+                    if writes[i].rule.0 < rule.0 {
+                        rule = writes[i].rule;
+                    }
+                    i += 1;
+                }
+                if first.kind == 0 {
+                    let tag = TagId(first.id);
+                    let present = value != 0;
+                    match first.target {
+                        ScopeTarget::Entity(e) => self.set_entity_tag(e.slot, tag, present),
+                        ScopeTarget::House(h) => {
+                            let house = &mut self.houses[h.0 as usize];
+                            house
+                                .tags
+                                .set(self.house_tag_index[tag.0 as usize].unwrap(), present);
+                            track(&mut house.components.tags, tag.0, present);
+                        }
+                        target => self.set_group_tag(target, tag, present),
+                    }
+                } else {
+                    let counter = CounterId(first.id);
+                    let old = self
+                        .counter(first.target, counter)
+                        .expect("valid counter target");
+                    let def = &self.rules.counters()[counter.0 as usize];
+                    let value = (i128::from(old) + value)
+                        .clamp(i128::from(def.min), i128::from(def.max))
+                        as i64;
+                    if value == old {
+                        continue;
+                    }
+                    let kind = if event.depth >= MAX_EVENT_DEPTH {
+                        Some(DiagnosticKind::DepthLimit)
+                    } else if derived >= MAX_DERIVED_EVENTS {
+                        Some(DiagnosticKind::EventLimit)
+                    } else if *frame_derived >= MAX_FRAME_DERIVED_EVENTS {
+                        *frame_fused = true;
+                        Some(DiagnosticKind::FrameEventLimit)
+                    } else {
+                        None
+                    };
+                    if let Some(kind) = kind {
+                        self.diagnostics.push(Diagnostic {
+                            frame: self.frame,
+                            rule,
+                            kind,
+                        });
+                        break 'chain;
+                    }
+                    self.set_counter(first.target, counter, value);
+                    derived += 1;
+                    *frame_derived += 1;
+                    queue.push(Event {
+                        counter: Some(counter),
+                        depth: event.depth + 1,
+                        ..event
+                    });
                 }
             }
         }
         queue.clear();
+        writes.clear();
         self.chain = queue;
+        self.event_writes = writes;
     }
 }
 
@@ -180,8 +222,10 @@ pub(super) fn compute_unsupported(rules: &Rules, has_map: bool) -> Vec<RuntimeUn
             || (e.components.contains(&Component::LocomotorTrack) && e.locomotor.is_none())
             || e.locomotor.is_some_and(|id| {
                 !has_map
-                    || rules.locomotors[id.0 as usize].mode
-                        != Some(engine_schema::LocomotorMode::GroundTrack)
+                    || rules.locomotors.get(id.0 as usize).is_none_or(|locomotor| {
+                        locomotor.mode != Some(engine_schema::LocomotorMode::GroundTrack)
+                            || !valid_speed(locomotor.speed)
+                    })
             })
             || !e.weapon_slots.is_empty()
             || !e.abilities.is_empty()
@@ -234,4 +278,28 @@ pub(super) fn compute_unsupported(rules: &Rules, has_map: bool) -> Vec<RuntimeUn
         }
     }
     unsupported
+}
+
+fn valid_speed(speed: Option<i64>) -> bool {
+    speed.is_some_and(|value| (1..=(1i64 << 32)).contains(&value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_speed;
+
+    #[test]
+    fn validates_stored_speed_boundaries() {
+        for value in [
+            None,
+            Some(0),
+            Some(-1),
+            Some(i64::MIN),
+            Some((1i64 << 32) + 1),
+        ] {
+            assert!(!valid_speed(value));
+        }
+        assert!(valid_speed(Some(1)));
+        assert!(valid_speed(Some(1i64 << 32)));
+    }
 }

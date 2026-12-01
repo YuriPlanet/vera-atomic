@@ -275,11 +275,15 @@ fn depth_limit_drops_only_the_active_chain() {
 
 #[test]
 fn breadth_limit_reports_producing_rule() {
-    let effects = std::iter::repeat_n("Eff_AddCounter(Self,Count,1)", 257)
+    let counters = (0..257)
+        .map(|i| format!("[Counter:C{i:03}]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n"))
+        .collect::<String>();
+    let effects = (0..257)
+        .map(|i| format!("Eff_AddCounter(Self,C{i:03},1)"))
         .collect::<Vec<_>>()
         .join(",");
     let ini = format!(
-        "[Counter:Count]\nScope=Entity\nMin=0\nMax=1000\nInitial=0\n[Entity:Drone]\nTags=\nEvents=Many\n[Event:Many]\nEvent=OnSpawn\nCondition=\nEffect={effects}\n"
+        "{counters}[Entity:Drone]\nTags=\nEvents=Many\n[Event:Many]\nEvent=OnSpawn\nCondition=\nEffect={effects}\n"
     );
     let mut s = sim(&ini, 1);
     assert_eq!(s.step(&[spawn(0), spawn(0)]), Ok(1));
@@ -294,11 +298,84 @@ fn breadth_limit_reports_producing_rule() {
     for entity in s.entities() {
         assert_eq!(
             s.counter(ScopeTarget::Entity(entity), CounterId(0)),
-            Some(256)
+            Some(1)
+        );
+        assert_eq!(
+            s.counter(ScopeTarget::Entity(entity), CounterId(256)),
+            Some(0)
         );
     }
     assert_eq!(s.step(&[]), Ok(2));
     assert!(s.diagnostics().is_empty());
+}
+
+#[test]
+fn renamed_rules_share_snapshot_and_merge_conflicting_writes() {
+    fn run(first: &str, second: &str) -> (Vec<(bool, bool)>, i64) {
+        let ini = format!(
+            "[Tag:Gate]\n[Tag:Result]\n[Tag:Seen]\n[Counter:C]\nScope=House\nMin=0\nMax=10\nInitial=9\n[Entity:Drone]\nEvents={first},{second}\n[Event:{first}]\nEvent=OnSpawn\nCondition=Cond_HasTag(OwnerHouse,Gate,false)\nEffect=Eff_SetTag(OwnerHouse,Gate,true),Eff_SetTag(Self,Result,true),Eff_SetTag(Self,Seen,true),Eff_AddCounter(OwnerHouse,C,5)\n[Event:{second}]\nEvent=OnSpawn\nCondition=Cond_HasTag(OwnerHouse,Gate,false)\nEffect=Eff_SetTag(Self,Result,false),Eff_AddCounter(OwnerHouse,C,-3)\n"
+        );
+        let compiled = compile_ini("test.ini", &ini).unwrap();
+        let seen = compiled.symbols.tag("Seen").unwrap();
+        let result = compiled.symbols.tag("Result").unwrap();
+        let c = compiled.symbols.counter("C").unwrap();
+        let mut s = Sim::new(compiled.rules, 1);
+        s.step(&[spawn(0), spawn(0)]).unwrap();
+        let state = s
+            .entities()
+            .map(|e| {
+                (
+                    s.has_tag(ScopeTarget::Entity(e), result),
+                    s.has_tag(ScopeTarget::Entity(e), seen),
+                )
+            })
+            .collect();
+        (state, s.counter(ScopeTarget::House(HouseId(0)), c).unwrap())
+    }
+    let expected = (vec![(false, true), (false, false)], 10);
+    assert_eq!(run("A", "Z"), expected);
+    assert_eq!(run("Z", "A"), expected);
+}
+
+#[test]
+fn frame_budget_fuses_remaining_roots_and_resets_next_frame() {
+    use engine_sim::MAX_FRAME_DERIVED_EVENTS;
+    let ini = "[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nEvents=Start\n[Event:Start]\nEvent=OnSpawn\nEffect=Eff_AddCounter(Self,C,1)\n";
+    let mut s = sim(ini, 1);
+    s.step(&vec![spawn(0); MAX_FRAME_DERIVED_EVENTS + 2])
+        .unwrap();
+    assert_eq!(
+        s.diagnostics(),
+        &[Diagnostic {
+            frame: 1,
+            rule: EventId(0),
+            kind: DiagnosticKind::FrameEventLimit
+        }]
+    );
+    let entities: Vec<_> = s.entities().collect();
+    assert_eq!(
+        s.counter(
+            ScopeTarget::Entity(entities[MAX_FRAME_DERIVED_EVENTS - 1]),
+            CounterId(0)
+        ),
+        Some(1)
+    );
+    assert_eq!(
+        s.counter(
+            ScopeTarget::Entity(entities[MAX_FRAME_DERIVED_EVENTS]),
+            CounterId(0)
+        ),
+        Some(0)
+    );
+    s.step(&[spawn(0)]).unwrap();
+    assert!(s.diagnostics().is_empty());
+    assert_eq!(
+        s.counter(
+            ScopeTarget::Entity(s.entities().last().unwrap()),
+            CounterId(0)
+        ),
+        Some(1)
+    );
 }
 
 #[test]

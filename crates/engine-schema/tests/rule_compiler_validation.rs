@@ -219,3 +219,223 @@ fn ground_track_speed_is_bounded_fixed_and_encoded() {
         assert!(compile(value).is_err(), "{value}");
     }
 }
+
+#[test]
+fn entity_tag_collision_reports_authored_location_across_layers() {
+    let errors = compile_layers(&[
+        IniLayer {
+            name: "tags.ini",
+            text: "[Tag:Unit]\n",
+        },
+        IniLayer {
+            name: "entities.ini",
+            text: "[Entity:Unit]\n",
+        },
+    ])
+    .unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.source == "tags.ini"
+            && e.section == "Tag:Unit"
+            && e.line == 1
+            && e.message.contains("Entity:Unit")
+            && e.message.contains("entities.ini:1")),
+        "{errors:?}"
+    );
+    let compiled = compile(
+        "[Entity:Unit]\nTags=Unit\n[Event:Ref]\nEvent=OnSpawn\nCondition=Cond_HasTag(Self,Unit)\n",
+    )
+    .unwrap();
+    assert_eq!(
+        compiled.rules.entities[0].tags,
+        vec![compiled.symbols.tag("Unit").unwrap()]
+    );
+}
+
+#[test]
+fn reports_each_independent_eager_cycle_once() {
+    let input = "[Condition:A]\nAll=B,C\n[Condition:B]\nAll=A\n[Condition:C]\nAll=A\n[Condition:D]\nNot=D\n[Effect:E]\nSequence=F\n[Effect:F]\nSequence=E\n[Effect:G]\nSequence=G\n[Effect:H]\nSequence=E\n";
+    let errors = compile(input).unwrap_err();
+    let cycles: Vec<_> = errors
+        .iter()
+        .filter(|e| e.message.contains("eager composition cycle"))
+        .collect();
+    assert_eq!(cycles.len(), 4, "{errors:?}");
+    assert_eq!(
+        cycles,
+        compile(input)
+            .unwrap_err()
+            .iter()
+            .filter(|e| e.message.contains("eager composition cycle"))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        cycles
+            .iter()
+            .all(|e| e.source == "test.ini" && e.line > 1 && e.message.contains(" -> "))
+    );
+    assert!(
+        cycles
+            .iter()
+            .any(|e| e.message.contains("Condition:D -> Condition:D"))
+    );
+    assert!(
+        cycles
+            .iter()
+            .any(|e| e.message.contains("Effect:G -> Effect:G"))
+    );
+    let overlapping = cycles
+        .iter()
+        .find(|e| e.message.contains("Condition:A -> Condition:B"))
+        .unwrap();
+    let (_, references) = overlapping
+        .message
+        .split_once("Cyclic references: ")
+        .unwrap();
+    assert_eq!(
+        references,
+        "Condition:A -> Condition:B, Condition:A -> Condition:C, Condition:B -> Condition:A, Condition:C -> Condition:A"
+    );
+}
+
+#[test]
+fn entity_fields_and_components_are_consistent() {
+    use engine_schema::Component;
+    let err =
+        compile("[Entity:E]\nComponents=Transform\nVitality.MaxHP=100\nCollider.Enabled=no\n")
+            .unwrap_err();
+    assert!(
+        err.iter()
+            .any(|e| e.line == 3 && e.message.contains("Vitality")),
+        "{err:?}"
+    );
+    assert!(
+        err.iter()
+            .any(|e| e.line == 4 && e.message.contains("Collider")),
+        "{err:?}"
+    );
+    let inferred = compile("[Locomotor:L]\nMode=GroundTrack\n[Entity:E]\nVitality.MaxHP=100\nLocomotor=L\nAppearance.Alpha=0.5\nCollider.Enabled=no\n").unwrap();
+    assert_eq!(
+        inferred.rules.entities[0].components,
+        vec![
+            Component::Vitality,
+            Component::LocomotorTrack,
+            Component::Appearance,
+            Component::Collider
+        ]
+    );
+    let explicit =
+        compile("[Entity:E]\nComponents=Transform,Vitality,CommandQueue\nVitality.MaxHP=100\n")
+            .unwrap();
+    assert_eq!(
+        explicit.rules.entities[0].components,
+        vec![
+            Component::Transform,
+            Component::Vitality,
+            Component::CommandQueue
+        ]
+    );
+    let errors = compile(
+        "[Locomotor:L]\nMode=Ballistic\n[Entity:E]\nComponents=Locomotor_Track\nLocomotor=L\n",
+    )
+    .unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.line == 5 && e.message.contains("Locomotor_Ballistic"))
+    );
+    let tags_events = compile(
+        "[Tag:T]\n[Entity:E]\nComponents=Transform\nTags=T\nEvents=R\n[Event:R]\nEvent=OnSpawn\n",
+    )
+    .unwrap();
+    assert_eq!(
+        tags_events.rules.entities[0].components,
+        vec![Component::Transform]
+    );
+}
+
+#[test]
+fn ground_track_omitted_speed_remains_one() {
+    let default = compile("[Locomotor:L]\nMode=GroundTrack\n").unwrap();
+    let explicit = compile("[Locomotor:L]\nMode=GroundTrack\nSpeed=1\n").unwrap();
+    assert_eq!(default.rules.locomotors[0].speed, Some(1i64 << 32));
+    assert_eq!(default.rules.to_bytes(), explicit.rules.to_bytes());
+}
+
+#[test]
+fn locomotor_mode_rejects_incompatible_specialized_components() {
+    let errors =
+        compile("[Entity:E]\nComponents=Locomotor_Track,Locomotor_Ballistic\n").unwrap_err();
+    assert!(errors.iter().any(|e| e.source == "test.ini"
+        && e.section == "Entity:E"
+        && e.line == 2
+        && e.message.contains("mutually exclusive")));
+    assert!(compile("[Entity:E]\nComponents=Locomotor_Track\n").is_ok());
+    for (mode, components) in [
+        ("Mode=GroundTrack\n", "Locomotor_Track,Locomotor_Ballistic"),
+        ("Mode=Ballistic\n", "Locomotor_Track,Locomotor_Ballistic"),
+        ("Mode=Flight\n", "Locomotor_Track"),
+        ("Mode=GroundWheel\n", "Locomotor_Ballistic"),
+        ("", "Locomotor_Track"),
+    ] {
+        let text =
+            format!("[Locomotor:L]\n{mode}[Entity:E]\nComponents={components}\nLocomotor=L\n");
+        let errors = compile(&text).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.source == "test.ini"
+                && e.section == "Entity:E"
+                && e.message.contains("conflicts with Locomotor mode")),
+            "{text}: {errors:?}"
+        );
+    }
+    for (mode, components) in [
+        ("Mode=GroundTrack\n", "Locomotor_Track"),
+        ("Mode=Ballistic\n", "Locomotor_Ballistic"),
+        ("Mode=Flight\n", "Transform"),
+        ("Mode=GroundWheel\n", "Transform"),
+        ("", "Transform"),
+    ] {
+        let text =
+            format!("[Locomotor:L]\n{mode}[Entity:E]\nComponents={components}\nLocomotor=L\n");
+        assert!(compile(&text).is_ok(), "{text}");
+    }
+}
+
+#[test]
+fn generated_tag_collision_reports_preset_invocation() {
+    let input = "[Preset:P]\nTemplates=MakeTag\n[PresetSection:MakeTag]\nKind=Tag\nName=${Entity}\n[Entity:E]\n@Preset=P()\n";
+    let errors = compile(input).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.source == "test.ini"
+            && e.line == 7
+            && e.message.contains("Tag:E")
+            && e.message.contains("Entity:E")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn field_component_requirements_cover_referenced_lists() {
+    use engine_schema::Component;
+    let definitions = "[Counter:C]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Ability:A]\n[UiBinding:U]\n[WeaponSlot:W]\n";
+    let fields = "Weapons.Slots=W\nCounters=C\nAbilities=A\nUiBindings=U\n";
+    let inferred = compile(&format!("{definitions}[Entity:E]\n{fields}")).unwrap();
+    assert_eq!(
+        inferred.rules.entities[0].components,
+        vec![
+            Component::Weapons,
+            Component::Counters,
+            Component::Abilities,
+            Component::UiBindings
+        ]
+    );
+    let errors = compile(&format!(
+        "{definitions}[Entity:E]\nComponents=Transform\n{fields}"
+    ))
+    .unwrap_err();
+    for field in ["Weapons.Slots", "Counters", "Abilities", "UiBindings"] {
+        assert!(
+            errors.iter().any(|e| e.message.contains(field)),
+            "{errors:?}"
+        );
+    }
+}

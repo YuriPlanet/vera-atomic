@@ -423,7 +423,11 @@ impl Sim {
                 let locomotor = self.rules.templates()[self.templates[i].0 as usize]
                     .locomotor
                     .unwrap();
-                let speed = self.rules.locomotors[locomotor.0 as usize].speed.unwrap();
+                // Initialization validates speed; keep the arithmetic safe if that changes.
+                let speed = self.rules.locomotors[locomotor.0 as usize]
+                    .speed
+                    .unwrap_or(0)
+                    .clamp(0, 1i64 << 32);
                 let position = &mut self.positions[i];
                 let tx = (i64::from(next.x) << 32) + (1 << 31);
                 let ty = (i64::from(next.y) << 32) + (1 << 31);

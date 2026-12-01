@@ -29,7 +29,7 @@ VERA Atomic 工作区代码采用 `GPL-3.0-only`。移植自 VERA20K 的资产�
 
 `compile_ini` 和 `compile_layers` 共享分层加载、预设展开和类型检查，输出同一种 `Rules`。预设及 `Primary`、`Shield.*` 的兼容映射由 INI 声明。六份合成场景验证静态编译，护盾、生产奖励和主武器简写另有与手写原子表的字节级等价测试。
 
-仿真直接执行其中已支持的规则。当前生产奖励夹具用于验证规格书的单实体计数参考规则，按阵营累计、余量保留与待发奖励仍按上面的玩法里程碑验收。[规则编译器说明](docs/rule-compiler.md)
+仿真直接执行其中已支持的规则。当前生产奖励夹具仅静态编译按出厂事件更新 House 计数的片段；单次原子扣除门槛、选择一座有容量的工厂、保留余量及待发奖励仍按上面的玩法里程碑验收。[规则编译器说明](docs/rule-compiler.md)
 
 ## 工作区与验证
 
@@ -67,7 +67,7 @@ cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03
 
 ```powershell
 New-Item -ItemType Directory -Force 'target/m1-review-logs' | Out-Null
-$recording = 'target/m1-review-logs/anytown-manual.vareplay'
+$recording = 'target/m1-review-logs/anytown-manual-{0}.vareplay' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
 cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP 1000 --record $recording
 cargo run --locked -p engine-net --bin vera-headless -- verify $game multimd.mix XMP03T4.MAP $recording
 ```
@@ -76,7 +76,7 @@ cargo run --locked -p engine-net --bin vera-headless -- verify $game multimd.mix
 
 ## 离线回放基线
 
-回放保存规则指纹、阵营数、初始化命令和有序的逐帧命令。初始化命令作为独立的一帧执行，返回的哈希仅对应随后记录的各帧。仿真先应用当帧命令，再按 FIFO 处理事件根。超限链终止并留下诊断，其他链和后续帧继续执行。
+回放保存规则指纹、阵营数、初始化命令和有序的逐帧命令。初始化命令作为独立的一帧执行，返回的哈希仅对应随后记录的各帧。仿真先应用当帧命令，再按 FIFO 处理事件根。单链超限只终止该链，帧派生预算超限则同时停止当帧剩余事件根。两种情况均记录诊断，下一帧恢复事件处理。[原语接口规范](docs/primitive-contracts.md)
 
 `engine-net` 的集成测试使用同一份 1,000 帧哈希基线检查确定性，并用修改过的有效输入检查首次分歧帧。只有在有意更改仿真语义、审查差异后才刷新基线。在 PowerShell 中运行：
 
