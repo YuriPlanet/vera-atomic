@@ -524,6 +524,7 @@ impl Sim {
                 self.damage.pending.push(Hit {
                     source: event.entity(),
                     target,
+                    firepower: None,
                     damage: write
                         .value
                         .clamp(i128::from(i64::MIN), i128::from(i64::MAX))

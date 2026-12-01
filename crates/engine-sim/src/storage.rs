@@ -184,6 +184,25 @@ impl<T> DenseSparseSet<T> {
 #[derive(Clone, Debug, Default)]
 pub(super) struct BitSet(pub(super) Vec<u64>);
 impl BitSet {
+    pub(super) fn iter_from(&self, first: usize) -> impl Iterator<Item = usize> + '_ {
+        self.0
+            .iter()
+            .enumerate()
+            .skip(first / 64)
+            .flat_map(move |(word, &bits)| {
+                let base = word * 64;
+                let mut remaining = bits & (u64::MAX << first.saturating_sub(base));
+                std::iter::from_fn(move || {
+                    if remaining == 0 {
+                        return None;
+                    }
+                    let bit = remaining.trailing_zeros() as usize;
+                    remaining &= remaining - 1;
+                    Some(base + bit)
+                })
+            })
+    }
+
     pub(super) fn contains(&self, index: usize) -> bool {
         self.0
             .get(index / 64)

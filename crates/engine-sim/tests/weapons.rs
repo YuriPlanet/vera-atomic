@@ -325,6 +325,93 @@ fn moving_target_crosses_chunk_boundary_and_enters_range() {
 }
 
 #[test]
+fn accepted_simultaneous_shots_keep_their_firepower_after_source_death() {
+    let rules = compile_ini(
+        "simultaneous.ini",
+        "[Entity:Fragile]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=20\nWeapons.Slots=Gun\nEvents=Power\n\
+         [Entity:Armored]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=40\nWeapons.Slots=Gun\n\
+         [Event:Power]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,WeaponDamage,2)\n\
+         [WeaponSlot:Gun]\nRange=2\nAbility=Fire\n\
+         [Ability:Fire]\nTriggerMode=Auto\nCooldown=2\nEffects=Eff_DealDamage(Target,20)\n",
+    )
+    .unwrap();
+    let houses = vec![
+        HouseSetup {
+            side: 0,
+            alliance: 0,
+        },
+        HouseSetup {
+            side: 1,
+            alliance: 1,
+        },
+    ];
+    let mut commands = [
+        Command::Spawn {
+            template: rules.symbols.template("Fragile").unwrap(),
+            house: HouseId(0),
+            position: pos(1, 0),
+        },
+        Command::Spawn {
+            template: rules.symbols.template("Armored").unwrap(),
+            house: HouseId(1),
+            position: pos(0, 0),
+        },
+    ];
+    for _ in 0..2 {
+        let mut sim = Sim::try_new_on_map(rules.rules.clone(), houses.clone(), map()).unwrap();
+        sim.step(&commands).unwrap();
+        assert_eq!(sim.entities().count(), 0);
+        commands.reverse();
+    }
+}
+
+#[test]
+fn out_of_range_and_allied_units_do_not_spend_armor_lookup_budget() {
+    let inheritance: String = (1..=240)
+        .map(|id| format!("[Armor:Chain{id}]\nParent=Chain{}\n", id - 1))
+        .collect();
+    let input = format!(
+        "{}\n[Armor:Chain0]\n{inheritance}\n[Entity:Bystander]\n\
+         Components=Transform,Vitality\nVitality.MaxHP=100\nVitality.Armor=Chain240\nTags=Ground\n",
+        INPUT.replace("Range=8", "Range=2")
+    );
+    let rules = compile_ini("armor-budget.ini", &input).unwrap();
+    let spawn = |name, house, x, y| Command::Spawn {
+        template: rules.symbols.template(name).unwrap(),
+        house: HouseId(house),
+        position: pos(x, y),
+    };
+    let mut commands = vec![spawn("Shooter", 0, 0, 0), spawn("GroundUnit", 1, 1, 0)];
+    // All these entities share the shooter's spatial chunk. Nearby allies and
+    // distant enemies are ineligible even with a long armor inheritance chain.
+    commands.push(spawn("Bystander", 0, 0, 1));
+    for y in 4..=6 {
+        for x in 4..=6 {
+            commands.push(spawn("Bystander", 1, x, y));
+        }
+    }
+    let mut sim = Sim::try_new_on_map(
+        rules.rules,
+        vec![
+            HouseSetup {
+                side: 0,
+                alliance: 0,
+            },
+            HouseSetup {
+                side: 1,
+                alliance: 1,
+            },
+        ],
+        map(),
+    )
+    .unwrap();
+    sim.step(&commands).unwrap();
+    assert!(sim.weapon_diagnostics().is_empty());
+    let target = sim.entities().nth(1).unwrap();
+    assert_eq!(sim.health(target), Some((80, 100)));
+}
+
+#[test]
 fn frame_budget_rotates_the_first_shooter_without_starving_later_slots() {
     use engine_sim::WeaponDiagnosticKind;
     let input = INPUT.replace("Range=8", "Range=64");
