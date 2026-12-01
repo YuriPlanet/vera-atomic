@@ -141,6 +141,7 @@ pub enum DiagnosticKind {
     DepthLimit,
     EventLimit,
     FrameEventLimit,
+    AmbiguousInterception,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
