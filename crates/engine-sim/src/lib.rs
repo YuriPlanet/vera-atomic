@@ -177,6 +177,8 @@ pub use movement::{
 mod path_queue;
 mod projectile;
 mod projectile_math;
+#[cfg(test)]
+mod projectile_spatial_tests;
 mod scopes;
 mod search;
 mod spatial;
@@ -525,7 +527,6 @@ impl Sim {
                     let entity = self.entities.allocate(template, house, position)?;
                     self.registry.insert(entity).expect("capacity checked");
                     let slot = entity.slot;
-                    self.spatial.insert(entity, position);
                     self.weapons.spawn(
                         entity,
                         self.rules.templates()[template.0 as usize]
@@ -536,6 +537,11 @@ impl Sim {
                         self.entities.health.insert(slot, max_hp);
                     }
                     if self.map.is_some() {
+                        self.spatial.insert(
+                            entity,
+                            position,
+                            spatial::Membership::ground(self.entities.health.get(slot).is_some()),
+                        );
                         self.movement.spawn(entity, position);
                     }
                     let tag_count = self.rules.templates()[template.0 as usize].tags.len();
@@ -649,8 +655,18 @@ impl Sim {
         Ok(self.frame)
     }
     fn despawn_entity(&mut self, entity: SlotHandle) {
-        self.spatial
-            .remove(entity, self.entities.positions[entity.slot as usize]);
+        let slot = entity.slot;
+        let position = self.entities.positions[slot as usize];
+        let has_vitality = self.entities.health.get(slot).is_some();
+        if self.entities.projectiles.get(slot).is_some() {
+            if has_vitality {
+                self.spatial
+                    .remove(entity, position, spatial::Membership::Vitality);
+            }
+        } else if self.map.is_some() {
+            self.spatial
+                .remove(entity, position, spatial::Membership::ground(has_vitality));
+        }
         self.weapons.despawn(entity);
         self.timers.remove_entity(entity);
         self.movement.despawn(entity);

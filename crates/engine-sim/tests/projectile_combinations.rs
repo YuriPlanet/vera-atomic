@@ -50,7 +50,13 @@ fn position(x: i32, y: i32) -> Position {
     }
 }
 fn setup(interceptor: bool) -> (Sim, engine_sim::EntityId, engine_schema::TagId) {
-    let compiled = compile_ini("combinations.ini", INPUT).unwrap();
+    setup_input(INPUT, interceptor)
+}
+fn setup_input(
+    input: &str,
+    interceptor: bool,
+) -> (Sim, engine_sim::EntityId, engine_schema::TagId) {
+    let compiled = compile_ini("combinations.ini", input).unwrap();
     let delivered = compiled.symbols.tag("Delivered").unwrap();
     let mut commands = vec![
         Command::Spawn {
@@ -113,6 +119,26 @@ fn ordinary_targeting_and_damage_can_intercept_a_flying_payload() {
     assert!(!sim.has_tag(ScopeTarget::Entity(recipient), delivered));
     assert_eq!(sim.health(recipient), Some((100, 100)));
     assert_eq!(sim.entities().count(), 3);
+}
+
+#[test]
+fn only_projectiles_with_vitality_are_eligible_for_weapon_acquisition() {
+    let without_vitality = INPUT.replace(
+        "Components=Transform,Vitality,Locomotor_Ballistic,EcaHost\nVitality.MaxHP=10\nTags=Package",
+        "Components=Transform,Locomotor_Ballistic,EcaHost\nTags=Package",
+    );
+    for (input, should_deliver) in [(INPUT, false), (without_vitality.as_str(), true)] {
+        let (mut sim, recipient, delivered) = setup_input(input, true);
+        for _ in 0..6 {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(
+            sim.has_tag(ScopeTarget::Entity(recipient), delivered),
+            should_deliver
+        );
+        assert_eq!(sim.health(recipient), Some((100, 100)));
+        assert!(sim.weapon_diagnostics().is_empty());
+    }
 }
 
 #[test]

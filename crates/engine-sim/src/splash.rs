@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Bounded map-indexed splash contacts in stable slot order.
+//! Bounded square splash contacts and damage falloff.
 use super::*;
 use engine_schema::WarheadId;
 
@@ -14,40 +14,16 @@ impl Sim {
         budget: &mut usize,
     ) -> Result<Vec<(SlotHandle, i64)>, ()> {
         let def = &self.rules.warheads[warhead.0 as usize];
-        let radius = i128::from(def.cell_spread);
-        debug_assert!(radius > 0 && self.map.is_some());
-        let reach = (def.cell_spread + ((1_i64 << 32) - 1)) >> 32;
-        let cell = center.cell_floor();
-        let mut contacts = Vec::new();
-        // An additional cell covers a fractional center at either map edge.
-        for dy in -reach - 1..=reach + 1 {
-            for dx in -reach - 1..=reach + 1 {
-                let (Ok(x), Ok(y)) = (
-                    i32::try_from(i64::from(cell.x) + dx),
-                    i32::try_from(i64::from(cell.y) + dy),
-                ) else {
-                    continue;
-                };
-                *budget = budget.checked_sub(1).ok_or(())?;
-                let Some(entity) = self.movement.occupant(CellCoord { x, y }) else {
-                    continue;
-                };
-                *budget = budget.checked_sub(1).ok_or(())?;
-                let Some(position) = self.position_slot(entity) else {
-                    continue;
-                };
-                let distance = (i128::from(position.x.to_bits()) - i128::from(center.x.to_bits()))
-                    .abs()
-                    .max((i128::from(position.y.to_bits()) - i128::from(center.y.to_bits())).abs());
-                if distance <= radius {
-                    let one = 1_i128 << 32;
-                    let factor = one - (one - i128::from(def.percent_at_max)) * distance / radius;
-                    contacts.push((entity, factor as i64));
-                }
-            }
+        let area = spatial::SearchArea::new(center, def.cell_spread)?;
+        let mut contacts =
+            self.spatial
+                .ground_in_square(area, |entity| self.position_slot(entity), budget)?;
+        let one = 1_i128 << 32;
+        for (_, distance) in &mut contacts {
+            *distance = (one
+                - (one - i128::from(def.percent_at_max)) * i128::from(*distance)
+                    / i128::from(def.cell_spread)) as i64;
         }
-        contacts.sort_unstable_by_key(|entry| entry.0);
-        contacts.dedup_by_key(|entry| entry.0);
         Ok(contacts)
     }
 }
@@ -140,6 +116,43 @@ mod tests {
     }
 
     #[test]
+    fn square_splash_hits_diagonal_at_the_same_falloff_as_axial_boundary() {
+        let ini = "[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5\n\
+[Entity:Emitter]\nEvents=Blast\n[Entity:Target]\nVitality.MaxHP=100\n\
+[Event:Blast]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,40,Blast)\n";
+        let compiled = compile_ini("square-splash.ini", ini).unwrap();
+        let emitter = compiled.symbols.template("Emitter").unwrap();
+        let target = compiled.symbols.template("Target").unwrap();
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map(6, 6),
+        )
+        .unwrap();
+        let spawn = |template, x, y| Command::Spawn {
+            template,
+            house: HouseId(0),
+            position: center(x, y),
+        };
+        sim.step(&[
+            spawn(emitter, 2, 2),
+            spawn(target, 4, 4),
+            spawn(target, 4, 2),
+            spawn(target, 5, 2),
+        ])
+        .unwrap();
+        let health: Vec<_> = sim
+            .entities()
+            .skip(1)
+            .map(|id| sim.health(id).unwrap().0)
+            .collect();
+        assert_eq!(health, [80, 80, 100]);
+    }
+
+    #[test]
     fn positive_spread_is_rejected_without_map() {
         let compiled = compile_ini("splash.ini", INI).unwrap();
         let event = compiled
@@ -161,7 +174,7 @@ mod tests {
 
     #[test]
     fn empty_repeated_splash_consumes_frame_budget_and_rejects_entire_bucket() {
-        let repeated = std::iter::repeat_n("Eff_DealDamage(Self,1,Blast)", 54)
+        let repeated = std::iter::repeat_n("Eff_DealDamage(Self,1,Blast)", 61)
             .collect::<Vec<_>>()
             .join(",");
         let ini = format!(
@@ -177,19 +190,19 @@ mod tests {
                 side: 0,
                 alliance: 0,
             }],
-            map(3, 1),
+            map(35, 33),
         )
         .unwrap();
         sim.step(&[
             Command::Spawn {
                 template: heavy,
                 house: HouseId(0),
-                position: center(0, 0),
+                position: center(16, 16),
             },
             Command::Spawn {
                 template: small,
                 house: HouseId(0),
-                position: center(1, 0),
+                position: center(17, 16),
             },
         ])
         .unwrap();
@@ -208,7 +221,7 @@ mod tests {
         sim.step(&[Command::Spawn {
             template: small,
             house: HouseId(0),
-            position: center(2, 0),
+            position: center(18, 16),
         }])
         .unwrap();
         let fresh = sim.entities().last().unwrap();

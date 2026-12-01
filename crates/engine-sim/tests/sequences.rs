@@ -258,7 +258,7 @@ fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
     use engine_sim::{DiagnosticKind, HouseSetup};
     use std::sync::Arc;
 
-    let repeated_splash = std::iter::repeat_n("Eff_DealDamage(Self,1,Blast)", 54)
+    let repeated_splash = std::iter::repeat_n("Eff_DealDamage(Self,1,Blast)", 60)
         .collect::<Vec<_>>()
         .join(",");
     let mut priming = vec!["E0000"; 15];
@@ -298,16 +298,18 @@ fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
         let probe_event = event_id(&c, "ProbeEvent");
         let map = Arc::new(
             StaticMap::from_cells(
-                (0..4)
-                    .map(|x| {
-                        (
-                            CellCoord { x, y: 0 },
-                            TerrainCell {
-                                height: 0,
-                                blocked: false,
-                                edges: 15,
-                            },
-                        )
+                (0..33)
+                    .flat_map(|y| {
+                        (0..33).map(move |x| {
+                            (
+                                CellCoord { x, y },
+                                TerrainCell {
+                                    height: 0,
+                                    blocked: false,
+                                    edges: 15,
+                                },
+                            )
+                        })
                     })
                     .collect(),
             )
@@ -329,8 +331,8 @@ fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
                 template,
                 house: HouseId(0),
                 position: Position {
-                    x: SimFixed::from_bits(((x as i64) << 32) + (1_i64 << 31)),
-                    y: SimFixed::from_bits(1_i64 << 31),
+                    x: SimFixed::from_bits((((x as i64) + 16) << 32) + (1_i64 << 31)),
+                    y: SimFixed::from_bits((16_i64 << 32) + (1_i64 << 31)),
                 },
             })
             .collect();

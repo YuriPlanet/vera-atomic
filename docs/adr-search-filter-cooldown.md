@@ -2,11 +2,11 @@
 
 ## 1. 拆解
 
-自动选目标可以拆为实体挂载的自动能力、冷却期限、`SearchArea`、`TargetFilter` 和效果提交。本次把地图分块索引与带工作预算的圆形查询抽出为 [spatial.rs](../crates/engine-sim/src/spatial.rs)，把关系、标签和条件筛选抽出为 [target_filter.rs](../crates/engine-sim/src/target_filter.rs)，冷却复用现有到期堆。武器槽只按声明顺序组织选择和提交；空间索引自身随所有地图实体出生、位移、销毁维护。范围与目标检查仍在同一只读世界前态上求值，随后按槽位顺序提交。
+自动选目标可以拆为实体挂载的自动能力、冷却期限、`SearchArea`、`TargetFilter` 和效果提交。本次把地图分块索引与带工作预算的圆形查询抽出为 [spatial.rs](../crates/engine-sim/src/spatial.rs)，把关系、标签和条件筛选抽出为 [target_filter.rs](../crates/engine-sim/src/target_filter.rs)，冷却复用现有到期堆。武器槽只按声明顺序组织选择和提交；统一 `SpatialIndex` 随地图实体出生、位移、销毁维护真实位置，供武器圆形查询、切比雪夫正方形范围伤害及移动后的精确地面格查询共用；三者共享地图边界裁剪。自动索敌使用有生命值分类，包括有生命值的飞行实体，不包括普通无生命值弹丸。范围与目标检查仍在同一只读世界前态上求值，随后按槽位顺序提交。
 
 ## 2. 参数别名
 
-目前公开 INI 的 `WeaponSlot.Range` 实际是 `SearchArea` 半径，属于武器专属参数别名。当前改动只抽出了运行时元能力，**尚未**提供通用的 `SearchArea` INI 声明、`Preset`/`PresetCompat` 映射或移除该别名。现有语法仅作为迁移期间的受限接口，不应将它作为新机制的规范。技能效果执行器目前也只接受单个即时 `DealDamage(Target,...)`，尚未提供任意效果节点链；这两项需在扩展机制前完成，并验证旧配置和通用表达等价。
+目前公开 INI 的 `WeaponSlot.Range` 实际是 `SearchArea` 半径，属于武器专属参数别名。当前改动只抽出了运行时元能力，**尚未**提供通用的 `SearchArea` INI 声明、`Preset`/`PresetCompat` 映射或移除该别名，也没有新增 2.5D 表面或高度碰撞语义。现有语法仅作为迁移期间的受限接口，不应将它作为新机制的规范。技能效果执行器目前也只接受单个即时 `DealDamage(Target,...)`，尚未提供任意效果节点链；这两项需在扩展机制前完成，并验证旧配置和通用表达等价。
 
 ## 3. 跨玩法组合能力
 
