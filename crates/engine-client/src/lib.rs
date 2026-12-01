@@ -31,7 +31,8 @@ pub struct Camera {
 pub fn project(x: f32, y: f32, z: f32) -> [f32; 2] {
     [
         (x - y) * HALF_WIDTH,
-        (x + y) * HALF_HEIGHT - z * (HEIGHT_STEP / (TERRAIN_LEVEL_Q32 as f32 / Q32 as f32)),
+        (x + y) * HALF_HEIGHT
+            - (f64::from(z) * f64::from(HEIGHT_STEP) * Q32 / TERRAIN_LEVEL_Q32 as f64) as f32,
     ]
 }
 
@@ -232,6 +233,34 @@ mod tests {
         }
         let world_cell = project(0.0, 0.0, 1.0);
         assert!((world_cell[1] + HEIGHT_STEP * 32.0 / 13.0).abs() < 0.0001);
+
+        for level in [i16::MIN, 7, i16::MAX] {
+            assert_eq!(
+                project_cell(0, 0, level)[1],
+                16.0 - f32::from(level) * HEIGHT_STEP
+            );
+        }
+    }
+
+    #[test]
+    fn terrain_level_seven_bottom_vertex_is_pickable() {
+        let terrain = TerrainPacket {
+            cells: vec![Cell {
+                x: 0,
+                y: 0,
+                height: 7,
+                blocked: false,
+            }],
+        };
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [800.0, 600.0],
+        };
+        assert_eq!(
+            TerrainIndex::new(&terrain).pick_cell(&camera, [400.0, 276.0]),
+            Some((0, 0))
+        );
     }
     #[test]
     fn cell_centers_and_cardinal_facing_agree_with_grid() {
