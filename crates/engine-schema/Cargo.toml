@@ -1,0 +1,4 @@
+[package]
+name = "engine-schema"
+version.workspace = true
+edition.workspace = true

@@ -1,0 +1,8 @@
+[package]
+name = "engine-sim"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+engine-math = { path = "../engine-math" }
+engine-schema = { path = "../engine-schema" }

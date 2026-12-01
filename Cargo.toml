@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/engine-math",
+    "crates/engine-schema",
+    "crates/engine-sim",
+    "crates/engine-net",
+    "crates/engine-assets",
+    "crates/engine-map",
+    "crates/engine-render-proto",
+    "crates/engine-client",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+

@@ -1,0 +1,24 @@
+use super::Kind;
+pub fn kind(s: &str) -> Option<Kind> {
+    Some(match s {
+        "Tag" => Kind::Tag,
+        "Counter" => Kind::Counter,
+        "Entity" => Kind::Entity,
+        "Event" => Kind::Event,
+        "Condition" => Kind::Condition,
+        "Effect" => Kind::Effect,
+        "Ability" => Kind::Ability,
+        "Filter" => Kind::Filter,
+        "WeaponSlot" => Kind::WeaponSlot,
+        "UiBinding" => Kind::UiBinding,
+        "CastStep" => Kind::CastStep,
+        "DataLink" => Kind::DataLink,
+        "QueueManager" => Kind::QueueManager,
+        "UiButton" => Kind::UiButton,
+        "Locomotor" => Kind::Locomotor,
+        "UiSlot" => Kind::UiSlot,
+        "UiPanel" => Kind::UiPanel,
+        "Rule" => Kind::Rule,
+        _ => return None,
+    })
+}

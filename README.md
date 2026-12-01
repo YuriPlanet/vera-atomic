@@ -2,7 +2,13 @@
 
 VERA Atomic 是一个用 Rust 开发的 INI 驱动 RTS 引擎。Mod 作者可以用标签、计数器、条件和效果组合玩法。规则在加载时编译，仿真运行编译后的规则。原版 RA2/YR 遭遇战是计划中的首套兼容预设。
 
-## 首个里程碑
+项目的模块边界和各阶段验收进度见 [架构图纸](docs/architecture.md) 与 [路线图](docs/roadmap.md)。
+
+## 首个工程里程碑
+
+完成最小的 INI 编译、确定性仿真核心与 1,000 帧离线回放验证。当前工作区处于原型阶段，使用合成规则测试核心能力。
+
+## 首个玩法里程碑
 
 用无界面的测试场景，从 INI 加载并运行一条完整的生产奖励规则。雷达在场时，同一阵营每完成 10 个动员兵，就由一座符合条件的重工免费排产 1 辆犀牛。
 
@@ -11,4 +17,46 @@ VERA Atomic 是一个用 Rust 开发的 INI 驱动 RTS 引擎。Mod 作者可以
 - 只改 INI 即可更换门槛、前置建筑和奖励单位。
 - 同样的初始状态和输入回放得到一致的逐帧状态哈希。
 
-当前阶段为规格验证和原型开发。
+生产奖励行为是下一个玩法里程碑，尚未完成。
+
+当最后一座雷达消失时，阵营已积累的进度保留，但雷达不在场期间不继续累积。没有符合条件的重工，或重工队列已满时，待发奖励保留；雷达和可用重工重新出现后自动发放。
+
+## 规则静态编译
+
+`compile_ini` 和 `compile_layers` 共享分层加载、预设展开和类型检查，输出同一种 `Rules`。预设及 `Primary`、`Shield.*` 的兼容映射由 INI 声明。六份合成场景验证静态编译，护盾、生产奖励和主武器简写另有与手写原子表的字节级等价测试。
+
+仿真直接执行其中已支持的规则。当前生产奖励夹具用于验证规格书的单实体计数参考规则，按阵营累计、余量保留与待发奖励仍按上面的玩法里程碑验收。[规则编译器说明](docs/rule-compiler.md)
+
+## 工作区与验证
+
+工作区划分为 `engine-math`、`engine-schema`、`engine-sim`、`engine-net`、`engine-assets`、`engine-map`、`engine-render-proto` 和 `engine-client`。前四个包含当前原型核心；`engine-assets` 提供只读二进制资源解析，其余是为后续工作保留的边界。`engine-net` 目前只提供内存中的离线回放，不提供网络协议或持久化格式。
+
+资源解析器源自 VERA20K 的只读资产代码，包含 MIX、SHP、VXL、HVA、TMP、PAL、CSF 的解析或解码。合成测试覆盖各格式；本地只读检查还验证了加密 MIX 及部分 CSF、VXL、HVA、PAL 数据，不能代表所有游戏资源均已验证。来源、许可、适用范围和已知解析行为见 [资产来源与说明](crates/engine-assets/NOTICE.md)；仓库不包含游戏素材。
+
+使用安装了 Rust、rustfmt 和 clippy 的环境，在仓库根目录执行：
+
+```powershell
+./.github/scripts/check-workspace.ps1
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+单独验证回放可运行 `cargo test -p engine-net --locked`。
+
+依赖边界检查脚本需要 PowerShell Core（`pwsh`）；Windows 和 Linux CI 使用同一脚本和同一回放基线。
+
+## 离线回放基线
+
+回放保存规则指纹、阵营数、初始化命令和有序的逐帧命令。初始化命令作为独立的一帧执行，返回的哈希仅对应随后记录的各帧。仿真先应用当帧命令，再按 FIFO 处理事件根。超限链终止并留下诊断，其他链和后续帧继续执行。
+
+`engine-net` 的集成测试使用同一份 1,000 帧哈希基线检查确定性，并用修改过的有效输入检查首次分歧帧。只有在有意更改仿真语义、审查差异后才刷新基线。在 PowerShell 中运行：
+
+```powershell
+$env:UPDATE_REPLAY_FIXTURE = '1'
+cargo test -p engine-net --test replay --locked -- --exact replay_baseline
+Remove-Item Env:UPDATE_REPLAY_FIXTURE
+cargo test -p engine-net --test replay --locked
+```
+
+提交前检查生成的基线变更，并在 Windows 和 Linux 上验证。不要仅因为测试失败而更新基线。

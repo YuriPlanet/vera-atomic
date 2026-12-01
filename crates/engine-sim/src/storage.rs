@@ -1,0 +1,135 @@
+// Sparse-set swap removal is intentionally not observable: iteration and hash
+// always follow slot order, and components are cleared on despawn.
+#[derive(Clone, Debug)]
+pub(super) struct DenseSparseSet<T> {
+    pub(super) sparse: Vec<Option<Box<[u32; 256]>>>,
+    pub(super) slots: Vec<u32>,
+    pub(super) values: Vec<T>,
+}
+impl<T> Default for DenseSparseSet<T> {
+    fn default() -> Self {
+        Self {
+            sparse: Vec::new(),
+            slots: Vec::new(),
+            values: Vec::new(),
+        }
+    }
+}
+impl<T> DenseSparseSet<T> {
+    pub(super) fn get(&self, slot: u32) -> Option<&T> {
+        let page = self.sparse.get(slot as usize / 256)?.as_ref()?;
+        let i = page[slot as usize % 256];
+        (i != u32::MAX).then(|| &self.values[i as usize])
+    }
+    pub(super) fn insert(&mut self, slot: u32, value: T) {
+        let slot = slot as usize;
+        let page_index = slot / 256;
+        if self.sparse.len() <= page_index {
+            self.sparse.resize_with(page_index + 1, || None);
+        }
+        let page = self.sparse[page_index].get_or_insert_with(|| Box::new([u32::MAX; 256]));
+        let index = &mut page[slot % 256];
+        if *index != u32::MAX {
+            self.values[*index as usize] = value;
+        } else {
+            *index = u32::try_from(self.slots.len()).expect("entity index fits u32");
+            self.slots.push(slot as u32);
+            self.values.push(value);
+        }
+    }
+    pub(super) fn remove(&mut self, slot: u32) {
+        let Some(page) = self
+            .sparse
+            .get_mut(slot as usize / 256)
+            .and_then(Option::as_mut)
+        else {
+            return;
+        };
+        let index = std::mem::replace(&mut page[slot as usize % 256], u32::MAX);
+        if index == u32::MAX {
+            return;
+        }
+        let i = index as usize;
+        self.slots.swap_remove(i);
+        self.values.swap_remove(i);
+        if i < self.slots.len() {
+            let moved = self.slots[i] as usize;
+            self.sparse[moved / 256].as_mut().unwrap()[moved % 256] = index;
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct BitSet(pub(super) Vec<u64>);
+impl BitSet {
+    pub(super) fn contains(&self, index: usize) -> bool {
+        self.0
+            .get(index / 64)
+            .is_some_and(|word| word & (1u64 << (index % 64)) != 0)
+    }
+    pub(super) fn set(&mut self, index: usize, present: bool) {
+        if present && self.0.len() <= index / 64 {
+            self.0.resize(index / 64 + 1, 0);
+        }
+        if let Some(word) = self.0.get_mut(index / 64) {
+            let mask = 1u64 << (index % 64);
+            if present {
+                *word |= mask;
+            } else {
+                *word &= !mask;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct PagedBitSet(pub(super) Vec<Option<Box<[u64; 4]>>>);
+impl PagedBitSet {
+    pub(super) fn contains(&self, index: usize) -> bool {
+        self.0
+            .get(index / 256)
+            .and_then(Option::as_ref)
+            .is_some_and(|page| page[(index % 256) / 64] & (1u64 << (index % 64)) != 0)
+    }
+    pub(super) fn set(&mut self, index: usize, present: bool) {
+        let page = index / 256;
+        if present && self.0.len() <= page {
+            self.0.resize_with(page + 1, || None);
+        }
+        if present && self.0[page].is_none() {
+            self.0[page] = Some(Box::new([0; 4]));
+        }
+        if let Some(words) = self.0.get_mut(page).and_then(Option::as_mut) {
+            let word = &mut words[(index % 256) / 64];
+            let mask = 1u64 << (index % 64);
+            if present {
+                *word |= mask;
+            } else {
+                *word &= !mask;
+            }
+            if !present && words.iter().all(|word| *word == 0) {
+                self.0[page] = None;
+            }
+        }
+    }
+}
+pub(super) fn track(ids: &mut Vec<u32>, id: u32, present: bool) {
+    match (ids.binary_search(&id), present) {
+        (Err(i), true) => ids.insert(i, id),
+        (Ok(i), false) => {
+            ids.remove(i);
+        }
+        _ => {}
+    }
+}
+#[derive(Default)]
+pub(super) struct Components {
+    pub(super) tags: Vec<u32>,
+    pub(super) counters: Vec<u32>,
+}
+#[derive(Default)]
+pub(super) struct House {
+    pub(super) tags: BitSet,
+    pub(super) counters: Vec<i64>,
+    pub(super) components: Components,
+}

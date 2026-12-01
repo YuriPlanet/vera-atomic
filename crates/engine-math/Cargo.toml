@@ -1,0 +1,4 @@
+[package]
+name = "engine-math"
+version.workspace = true
+edition.workspace = true

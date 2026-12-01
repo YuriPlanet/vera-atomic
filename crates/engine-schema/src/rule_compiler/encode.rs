@@ -1,0 +1,295 @@
+//! Version 2 canonical encoding of typed rule tables.
+//!
+//! Each table is encoded in the order below, each sequence is prefixed with a
+//! little-endian u32 length, and each optional value with a one-byte presence
+//! marker. Enum discriminants are explicit and must never be renumbered.
+use super::typed::*;
+use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
+
+trait Encode {
+    fn encode(&self, out: &mut Vec<u8>);
+}
+impl Encode for u8 {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.push(*self);
+    }
+}
+impl Encode for u32 {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.to_le_bytes());
+    }
+}
+impl Encode for i64 {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.to_le_bytes());
+    }
+}
+impl Encode for bool {
+    fn encode(&self, out: &mut Vec<u8>) {
+        u8::from(*self).encode(out);
+    }
+}
+impl<T: Encode> Encode for Option<T> {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Some(x) => {
+                1u8.encode(out);
+                x.encode(out);
+            }
+            None => 0u8.encode(out),
+        }
+    }
+}
+impl<T: Encode> Encode for Vec<T> {
+    fn encode(&self, out: &mut Vec<u8>) {
+        u32::try_from(self.len())
+            .expect("rule table length exceeds u32")
+            .encode(out);
+        for item in self {
+            item.encode(out);
+        }
+    }
+}
+macro_rules! ids { ($($t:ty),* $(,)?) => { $(impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { self.0.encode(out); } })* }; }
+ids!(
+    TagId,
+    CounterId,
+    TemplateId,
+    EventId,
+    ConditionId,
+    EffectId,
+    AbilityId,
+    FilterId,
+    WeaponSlotId,
+    UiBindingId,
+    CastStepId,
+    DataLinkId,
+    QueueManagerId,
+    UiButtonId,
+    LocomotorId,
+    UiSlotId,
+    UiPanelId
+);
+macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => {
+    impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { let n: u8 = match self { $($variant => $n,)* }; n.encode(out); } }
+}; }
+plain_enum!(Scope { Scope::Entity => 0, Scope::House => 1, Scope::Ally => 2, Scope::Global => 3 });
+plain_enum!(Component { Component::Transform => 0, Component::Vitality => 1, Component::LocomotorTrack => 2, Component::LocomotorBallistic => 3, Component::Weapons => 4, Component::Appearance => 5, Component::Collider => 6, Component::EcaHost => 7, Component::Counters => 8, Component::Abilities => 9, Component::CommandQueue => 10, Component::UiBindings => 11, Component::UiGrants => 12 });
+plain_enum!(Relation { Relation::Self_ => 0, Relation::Ally => 1, Relation::Enemy => 2, Relation::Neutral => 3 });
+plain_enum!(TriggerMode { TriggerMode::Active => 0, TriggerMode::Auto => 1, TriggerMode::Passive => 2, TriggerMode::Continuous => 3, TriggerMode::ActiveOrAuto => 4 });
+plain_enum!(CostMode { CostMode::Prepay => 0, CostMode::DuringCharge => 1, CostMode::PayOnCast => 2 });
+plain_enum!(QueueMode { QueueMode::SingleThread => 0, QueueMode::MultiThreadParallel => 1 });
+plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceLost::Transfer => 2 });
+plain_enum!(StepConnect { StepConnect::BindSourceGroupToDest => 0 });
+plain_enum!(LocomotorMode { LocomotorMode::GroundTrack => 0, LocomotorMode::GroundWheel => 1, LocomotorMode::Infantry => 2, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4 });
+plain_enum!(Color { Color::Blue => 0, Color::Red => 1, Color::Green => 2, Color::Yellow => 3, Color::White => 4 });
+plain_enum!(DestinationSelector { DestinationSelector::RallyPoint => 0, DestinationSelector::Target => 1 });
+macro_rules! variant { ($out:ident, $n:literal $(, $v:expr)* $(,)?) => {{ ($n as u8).encode($out); $($v.encode($out);)* }}; }
+impl Encode for ActorSelector {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Self_ => variant!(out, 0),
+            Self::Target => variant!(out, 1),
+            Self::Actor => variant!(out, 2),
+            Self::OwnerHouse => variant!(out, 3),
+            Self::TargetGroup => variant!(out, 4),
+            Self::Child => variant!(out, 5),
+            Self::Source => variant!(out, 6),
+            Self::OwnerFactory(tag) => variant!(out, 7, tag),
+        }
+    }
+}
+impl Encode for EventOp {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Spawn => variant!(out, 0),
+            Self::ProducedFromFactory => variant!(out, 1),
+            Self::ReachTarget => variant!(out, 2),
+            Self::EntityEnterArea => variant!(out, 3),
+            Self::PreTakeDamage => variant!(out, 4),
+            Self::PeriodicTick(n) => variant!(out, 5, n),
+            Self::CustomSignal(e) => variant!(out, 6, e),
+            Self::CounterChanged(c) => variant!(out, 7, c),
+        }
+    }
+}
+impl Encode for ConditionOp {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::HasTag {
+                scope,
+                tag,
+                present,
+            } => variant!(out, 0, scope, tag, present),
+            Self::CounterAtLeast { counter, value } => variant!(out, 1, counter, value),
+            Self::Ref(id) => variant!(out, 2, id),
+            Self::Always => variant!(out, 3),
+            Self::EntityAlive(a) => variant!(out, 4, a),
+            Self::HasActorTag(a, t) => variant!(out, 5, a, t),
+            Self::ActorCounterGt(c, n) => variant!(out, 6, c, n),
+            Self::CounterGt(a, c, n) => variant!(out, 7, a, c, n),
+            Self::CounterLt(a, c, n) => variant!(out, 8, a, c, n),
+            Self::CounterGte(a, c, n) => variant!(out, 9, a, c, n),
+            Self::OwnerHasEntityWithTag(t) => variant!(out, 10, t),
+        }
+    }
+}
+impl Encode for EffectOp {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::SetTag {
+                scope,
+                tag,
+                present,
+            } => variant!(out, 0, scope, tag, present),
+            Self::AddCounter { counter, delta } => variant!(out, 1, counter, delta),
+            Self::Ref(x) => variant!(out, 2, x),
+            Self::AddActorCounter(a, c, n) => variant!(out, 3, a, c, n),
+            Self::SetCounter(a, c, n) => variant!(out, 4, a, c, n),
+            Self::ResetCounter(a, c) => variant!(out, 5, a, c),
+            Self::TransferCounterScaled(a, b, c, d, n) => variant!(out, 6, a, b, c, d, n),
+            Self::InterceptDamageToCounter(a, c) => variant!(out, 7, a, c),
+            Self::ApplyTagDuration(a, t, n) => variant!(out, 8, a, t, n),
+            Self::EnqueueAbility(a, b) => variant!(out, 9, a, b),
+            Self::AddTag(a, t) => variant!(out, 10, a, t),
+            Self::ModifyWeaponDamage(a, n) => variant!(out, 11, a, n),
+            Self::NotifyHouseEntitiesWithTag(a, t, e) => variant!(out, 12, a, t, e),
+            Self::EnqueueFreeProduction(a, b) => variant!(out, 13, a, b),
+            Self::DealDamage(a, n) => variant!(out, 14, a, n),
+            Self::DestroySelf => variant!(out, 15),
+            Self::RefundCostIfAny => variant!(out, 16),
+            Self::RelocateGroup(a, b) => variant!(out, 17, a, b),
+            Self::MoveTo(a, destination) => variant!(out, 18, a, destination),
+            Self::PlayAnimation(a, t) => variant!(out, 19, a, t),
+            Self::GrantUiButton(a, b) => variant!(out, 20, a, b),
+            Self::SpawnEntity(e) => variant!(out, 21, e),
+            Self::SignalAfter(a, e, n) => variant!(out, 22, a, e, n),
+            Self::SignalAfterIf(a, e, n, c) => variant!(out, 23, a, e, n, c),
+        }
+    }
+}
+impl Encode for FilterOp {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Ref(x) => variant!(out, 0, x),
+            Self::HasTag(x) => variant!(out, 1, x),
+        }
+    }
+}
+impl Encode for SourceOp {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::EntityCounter(x) => variant!(out, 0, x),
+        }
+    }
+}
+macro_rules! record { ($t:ty { $($field:ident),* $(,)? }) => { impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { $(self.$field.encode(out);)* } } }; }
+record!(CounterDef {
+    scope,
+    min,
+    max,
+    initial
+});
+record!(EntityDef {
+    components,
+    tags,
+    max_hp,
+    locomotor,
+    weapon_slots,
+    events,
+    counters,
+    abilities,
+    ui_bindings,
+    alpha,
+    collider_enabled
+});
+record!(EventDef {
+    event,
+    conditions,
+    effects,
+    templates,
+    global
+});
+record!(ConditionDef { op, all, any, not });
+record!(EffectDef { op, sequence });
+record!(AbilityDef {
+    trigger_mode,
+    target_filter,
+    cooldown,
+    effects,
+    auto_charge,
+    charge_time,
+    cost_mode,
+    cast_steps,
+    cancel_on_right_click,
+    step_connect,
+    on_cancel_effect,
+    queue_manager,
+    produce_entity,
+    eject_effect,
+    data_link
+});
+record!(FilterDef {
+    allow_relation,
+    require_tags,
+    forbid_tags,
+    conditions
+});
+record!(WeaponSlotDef {
+    ability,
+    select_conditions,
+    target_filter
+});
+record!(UiBindingDef {
+    source,
+    visual_slot
+});
+record!(CastStepDef {
+    target_filter,
+    range,
+    inhibitor_filter,
+    guide_filter,
+    effects
+});
+record!(DataLinkDef {
+    on_source_lost,
+    conditions,
+    apply_to_child
+});
+record!(QueueManagerDef { mode });
+record!(UiButtonDef {
+    panel,
+    sort_weight,
+    visible_conditions,
+    enabled_conditions,
+    on_click_effects
+});
+record!(LocomotorDef { mode });
+record!(UiSlotDef { color });
+impl Encode for UiPanelDef {
+    fn encode(&self, _out: &mut Vec<u8>) {}
+}
+
+pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
+    let mut out = vec![0x56, 0x41, 0, 2];
+    u32::try_from(tables.tag_count)
+        .expect("tag count exceeds u32")
+        .encode(&mut out);
+    tables.counters.encode(&mut out);
+    tables.entities.encode(&mut out);
+    tables.events.encode(&mut out);
+    tables.conditions.encode(&mut out);
+    tables.effects.encode(&mut out);
+    tables.abilities.encode(&mut out);
+    tables.filters.encode(&mut out);
+    tables.weapon_slots.encode(&mut out);
+    tables.ui_bindings.encode(&mut out);
+    tables.cast_steps.encode(&mut out);
+    tables.data_links.encode(&mut out);
+    tables.queue_managers.encode(&mut out);
+    tables.ui_buttons.encode(&mut out);
+    tables.locomotors.encode(&mut out);
+    tables.ui_slots.encode(&mut out);
+    tables.ui_panels.encode(&mut out);
+    out
+}

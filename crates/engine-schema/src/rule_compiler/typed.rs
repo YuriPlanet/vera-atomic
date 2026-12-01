@@ -1,0 +1,323 @@
+//! Immutable, typed rule tables shared by the compiler and simulator.
+
+use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
+
+macro_rules! ids { ($($name:ident),* $(,)?) => {$ (
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+    pub struct $name(pub u32);
+)*}; }
+ids!(
+    EventId,
+    ConditionId,
+    EffectId,
+    AbilityId,
+    FilterId,
+    WeaponSlotId,
+    UiBindingId,
+    CastStepId,
+    DataLinkId,
+    QueueManagerId,
+    UiButtonId,
+    LocomotorId,
+    UiSlotId,
+    UiPanelId
+);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ActorSelector {
+    Self_,
+    Target,
+    Actor,
+    OwnerHouse,
+    TargetGroup,
+    Child,
+    Source,
+    OwnerFactory(TagId),
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DestinationSelector {
+    RallyPoint,
+    Target,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Component {
+    Transform,
+    Vitality,
+    LocomotorTrack,
+    LocomotorBallistic,
+    Weapons,
+    Appearance,
+    Collider,
+    EcaHost,
+    Counters,
+    Abilities,
+    CommandQueue,
+    UiBindings,
+    UiGrants,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Relation {
+    Self_,
+    Ally,
+    Enemy,
+    Neutral,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TriggerMode {
+    Active,
+    Auto,
+    Passive,
+    Continuous,
+    ActiveOrAuto,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CostMode {
+    Prepay,
+    DuringCharge,
+    PayOnCast,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QueueMode {
+    SingleThread,
+    MultiThreadParallel,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SourceLost {
+    Keep,
+    Detach,
+    Transfer,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StepConnect {
+    BindSourceGroupToDest,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LocomotorMode {
+    GroundTrack,
+    GroundWheel,
+    Infantry,
+    Flight,
+    Ballistic,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Color {
+    Blue,
+    Red,
+    Green,
+    Yellow,
+    White,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EventOp {
+    Spawn,
+    ProducedFromFactory,
+    ReachTarget,
+    EntityEnterArea,
+    PreTakeDamage,
+    PeriodicTick(i64),
+    CustomSignal(EventId),
+    CounterChanged(CounterId),
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConditionOp {
+    HasTag {
+        scope: Scope,
+        tag: TagId,
+        present: bool,
+    },
+    CounterAtLeast {
+        counter: CounterId,
+        value: i64,
+    },
+    Ref(ConditionId),
+    Always,
+    EntityAlive(ActorSelector),
+    HasActorTag(ActorSelector, TagId),
+    ActorCounterGt(CounterId, i64),
+    CounterGt(ActorSelector, CounterId, i64),
+    CounterLt(ActorSelector, CounterId, i64),
+    CounterGte(ActorSelector, CounterId, i64),
+    OwnerHasEntityWithTag(TagId),
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EffectOp {
+    SetTag {
+        scope: Scope,
+        tag: TagId,
+        present: bool,
+    },
+    AddCounter {
+        counter: CounterId,
+        delta: i64,
+    },
+    Ref(EffectId),
+    AddActorCounter(ActorSelector, CounterId, i64),
+    SetCounter(ActorSelector, CounterId, i64),
+    ResetCounter(ActorSelector, CounterId),
+    TransferCounterScaled(ActorSelector, CounterId, ActorSelector, CounterId, i64),
+    InterceptDamageToCounter(ActorSelector, CounterId),
+    ApplyTagDuration(ActorSelector, TagId, i64),
+    EnqueueAbility(ActorSelector, AbilityId),
+    AddTag(ActorSelector, TagId),
+    ModifyWeaponDamage(ActorSelector, i64),
+    NotifyHouseEntitiesWithTag(ActorSelector, TagId, EventId),
+    EnqueueFreeProduction(ActorSelector, AbilityId),
+    DealDamage(ActorSelector, i64),
+    DestroySelf,
+    RefundCostIfAny,
+    RelocateGroup(ActorSelector, ActorSelector),
+    MoveTo(ActorSelector, DestinationSelector),
+    PlayAnimation(ActorSelector, TagId),
+    GrantUiButton(ActorSelector, UiButtonId),
+    SpawnEntity(TemplateId),
+    SignalAfter(ActorSelector, EventId, i64),
+    SignalAfterIf(ActorSelector, EventId, i64, ConditionId),
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FilterOp {
+    Ref(FilterId),
+    HasTag(TagId),
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SourceOp {
+    EntityCounter(CounterId),
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct EntityDef {
+    pub components: Vec<Component>,
+    pub tags: Vec<TagId>,
+    pub max_hp: Option<i64>,
+    pub locomotor: Option<LocomotorId>,
+    pub weapon_slots: Vec<WeaponSlotId>,
+    pub events: Vec<EventId>,
+    pub counters: Vec<CounterId>,
+    pub abilities: Vec<AbilityId>,
+    pub ui_bindings: Vec<UiBindingId>,
+    pub alpha: Option<i64>,
+    pub collider_enabled: Option<bool>,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventDef {
+    pub event: EventOp,
+    pub conditions: Vec<ConditionOp>,
+    pub effects: Vec<EffectOp>,
+    pub templates: Vec<TemplateId>,
+    pub global: bool,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ConditionDef {
+    pub op: Option<ConditionOp>,
+    pub all: Vec<ConditionId>,
+    pub any: Vec<ConditionId>,
+    pub not: Option<ConditionId>,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct EffectDef {
+    pub op: Option<EffectOp>,
+    pub sequence: Vec<EffectId>,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AbilityDef {
+    pub trigger_mode: Option<TriggerMode>,
+    pub target_filter: Option<FilterId>,
+    pub cooldown: Option<i64>,
+    pub effects: Vec<EffectOp>,
+    pub auto_charge: Option<bool>,
+    pub charge_time: Option<i64>,
+    pub cost_mode: Option<CostMode>,
+    pub cast_steps: Vec<CastStepId>,
+    pub cancel_on_right_click: Option<bool>,
+    pub step_connect: Option<StepConnect>,
+    pub on_cancel_effect: Vec<EffectOp>,
+    pub queue_manager: Option<QueueManagerId>,
+    pub produce_entity: Option<TemplateId>,
+    pub eject_effect: Vec<EffectOp>,
+    pub data_link: Option<DataLinkId>,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct FilterDef {
+    pub allow_relation: Vec<Relation>,
+    pub require_tags: Vec<TagId>,
+    pub forbid_tags: Vec<TagId>,
+    pub conditions: Vec<ConditionOp>,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct WeaponSlotDef {
+    pub ability: Option<AbilityId>,
+    pub select_conditions: Vec<ConditionOp>,
+    pub target_filter: Option<FilterId>,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct UiBindingDef {
+    pub source: Option<SourceOp>,
+    pub visual_slot: Option<UiSlotId>,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CastStepDef {
+    pub target_filter: Option<FilterId>,
+    pub range: Option<i64>,
+    pub inhibitor_filter: Option<FilterOp>,
+    pub guide_filter: Option<FilterOp>,
+    pub effects: Vec<EffectOp>,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DataLinkDef {
+    pub on_source_lost: Option<SourceLost>,
+    pub conditions: Vec<ConditionOp>,
+    pub apply_to_child: Vec<EffectOp>,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct QueueManagerDef {
+    pub mode: Option<QueueMode>,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct UiButtonDef {
+    pub panel: Option<UiPanelId>,
+    pub sort_weight: Option<i64>,
+    pub visible_conditions: Vec<ConditionOp>,
+    pub enabled_conditions: Vec<ConditionOp>,
+    pub on_click_effects: Vec<EffectOp>,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LocomotorDef {
+    pub mode: Option<LocomotorMode>,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct UiSlotDef {
+    pub color: Option<Color>,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct UiPanelDef {}
+
+/// Objects that cannot be executed by the current simulation runtime.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RuntimeUnsupported {
+    Event(EventId),
+    Counter(CounterId),
+    Entity(TemplateId),
+}
+
+/// A single immutable compilation consumed directly by the simulation.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TypedTables {
+    pub tag_count: usize,
+    pub counters: Vec<CounterDef>,
+    pub unsupported_operations: Vec<RuntimeUnsupported>,
+    pub entities: Vec<EntityDef>,
+    pub events: Vec<EventDef>,
+    pub conditions: Vec<ConditionDef>,
+    pub effects: Vec<EffectDef>,
+    pub abilities: Vec<AbilityDef>,
+    pub filters: Vec<FilterDef>,
+    pub weapon_slots: Vec<WeaponSlotDef>,
+    pub ui_bindings: Vec<UiBindingDef>,
+    pub cast_steps: Vec<CastStepDef>,
+    pub data_links: Vec<DataLinkDef>,
+    pub queue_managers: Vec<QueueManagerDef>,
+    pub ui_buttons: Vec<UiButtonDef>,
+    pub locomotors: Vec<LocomotorDef>,
+    pub ui_slots: Vec<UiSlotDef>,
+    pub ui_panels: Vec<UiPanelDef>,
+}

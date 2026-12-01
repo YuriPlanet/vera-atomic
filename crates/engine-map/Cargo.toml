@@ -1,0 +1,4 @@
+[package]
+name = "engine-map"
+version.workspace = true
+edition.workspace = true

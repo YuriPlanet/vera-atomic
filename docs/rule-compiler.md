@@ -1,0 +1,39 @@
+# 规则静态编译器
+
+`engine_schema::compile_layers` 接收按优先级排序的 `IniLayer { name, text }`。节写作 `[Kind:Name]`，键和值区分大小写，`;` 开始注释；后层覆盖同名节的同名键。列表用逗号分隔，括号内的逗号属于操作参数。类型化规则和源位置符号信息分开返回，`rules.to_bytes()` 生成版本化数值序列。错误包含文件、节和一基行号。
+
+支持 `Tag`、`Counter`、`Entity`、`Event`、`Condition`、`Effect`、`Ability`、`Filter`、`WeaponSlot`、`UiBinding`、`CastStep`、`DataLink`、`QueueManager`、`UiButton`、`UiSlot`、`UiPanel` 和 `Locomotor`。节及字段的定义见 [compile.rs](../crates/engine-schema/src/rule_compiler/compile.rs)，操作签名见 [ops.rs](../crates/engine-schema/src/rule_compiler/ops.rs)。UI 槽和面板是带类型的具名引用，由数据定义；槽的颜色由 `UiSlot.Color` 统一校验，支持 White 等颜色。未知字段、操作及错误引用会被拒绝。`Counter` 必须提供 `Scope`、`Min`、`Max`、`Initial`，`Event` 必须提供 `Event`，`DataLink` 必须提供 `OnSourceLost`。具体用法见[六个独立示例](../crates/engine-schema/tests/fixtures/rule_compiler/)。
+
+`Counter.Scope` 支持 `Entity`、`House`、`Ally`、`Global`，且初值须在 `Min` 与 `Max` 的闭区间内。层叠规则会为实体声明并附带同名标签。只含 `Tag`、`Counter`、`Entity`、`Rule` 且实体显式只设置 `Tags` 的配置按原型兼容语法处理，按声明顺序分配 ID，实体标签取自 `Tags`。`Condition` 的 `All`、`Any`、`Not` 和 `Effect` 的 `Sequence` 等同步组合引用做静态环检查，异步事件链受仿真运行时的深度和分支预算约束。
+
+## 数据驱动预设
+
+内置的 [presets.ini](../crates/engine-schema/src/rule_compiler/presets.ini) 使用与用户层相同的元节定义 `Primary`、`StandardShield`、`ProductionMilestoneReward` 及旧字段映射。用户 INI 可声明新的 `Preset`、`PresetSection`、`PresetBinding`、`PresetCompat`，也可按通常的分层规则覆盖内置定义的单个字段；这些元节只参与展开，不进入数值程序。实体使用 `@Preset=名称(...)` 调用，生成的节按普通规则验证并参与链接。
+
+`Preset.Arguments` 列出允许的参数，`Required` 列出必填参数，`Positional` 按顺序指定可用的位置参数，位置参数须在具名参数之前。`Default.参数` 提供默认值，`Type.参数=Int` 及可选的 `Min.参数`、`Max.参数` 验证整数范围；未指定类型为合法名称。`${Entity}` 和 `${参数}` 可用于默认值、节名、字段值及绑定。默认值按 `Arguments` 顺序求值，引用应先声明。`Templates` 按顺序列出 `PresetSection`，后者通过 `Kind` 和 `Name` 指定生成的节，其他字段原样展开；`Ensure=yes` 允许已有节且要求生成字段一致。`Bindings` 列出 `PresetBinding`：`Select=Self` 或 `Select=Tag:标签` 选择宿主或带标签的实体模板，`Field` 与 `Value` 将值追加到实体的列表字段。标签选择发生在编译展开时，未匹配报错，不随运行时标签变化。`PresetCompat` 的 `Preset` 和 `Map.参数=旧字段` 把宿主旧字段映射为参数，同一实体不得同时使用同一预设和其兼容字段。
+
+例如 `Primary=Cannon` 展开为武器槽；`Shield.Strength` 等旧字段与 `@Preset=StandardShield(300)` 展开为同一护盾。护盾受到伤害时安排或重置一次恢复信号，恢复后仅在仍未满时继续安排：`Eff_SignalAfterIf` 在执行时判断条件，同一实体和事件的待执行信号被新计划覆盖。`IdleDelay` 和默认恢复间隔 15 的时间单位以及效果顺序尚待运行时实现验证。该规则没有所有空闲实体的周期计时器。两种预设及其手写原子规则通过数值字节与类型结构等价测试；不代表游戏行为已实现。
+
+`ProductionMilestoneReward` 根据触发与工厂标签静态挂载事件，`RadarTag` 默认为宿主名称标签。生成节名冲突会报错。科技树示例使用 `OwnerFactory(Factory_War)`，其参数引用声明的工厂标签。
+
+## 数值序列版本 2
+
+`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。开头为 `56 41 00 02`，接着是 `u32` 标签数及按固定顺序编码的计数器、实体、事件、条件、效果、技能、筛选器、武器槽、UI 绑定、施放步骤、数据链、队列、UI 按钮、移动器、UI 槽和面板表。每个表及列表以 `u32` 数量开头；可选值先写单字节存在标记，枚举写显式单字节判别值，再按各字段顺序写入参数；ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。权威字段和枚举编码见 [encode.rs](../crates/engine-schema/src/rule_compiler/encode.rs)。名称和位置保留在独立的符号元数据中。
+下面列出十原语在当前静态格式中的表达入口；它们是数据模型映射，不等于对应运行时能力已完成。
+
+| 原语 | 静态表达 |
+| --- | --- |
+| 统一实体 | `Entity` 及跨节实体引用 |
+| 稀疏组件 | `Components` 枚举列表 |
+| 作用域标签 | `Tag` 和实体标签引用 |
+| 作用域计数器 | `Counter`、`Scope` 和数值范围 |
+| 条件 | `Condition`、条件操作和组合引用 |
+| 目标筛选 | `Filter`、关系和标签集合 |
+| 事件、条件、效果 | `Event`、`Condition`、`Effect` 操作及引用 |
+| 技能 | `Ability`、多段 `CastStep`、队列及数据链引用 |
+| 移动器和指令链 | `Locomotor` 和组件声明；指令链运行语义待实现 |
+| 数据驱动 UI | `UiButton`、`UiBinding` 及 UI 授予操作 |
+
+## 仿真入口
+
+`compile_ini` 将单份 INI 交给 `compile_layers`。仿真直接读取两种入口共用的 `Rules`，目前执行生成和计数变更事件，以及实体和阵营的标签与计数器操作。`Sim::try_new` 用类型化 ID 报告暂不支持的已挂载实体能力、事件或计数器作用域，调用方可用编译结果的符号表查询来源。六套示例的战斗、生产和 UI 仍以静态编译为本次验收范围。[仿真入口](../crates/engine-sim/src/lib.rs)

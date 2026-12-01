@@ -1,0 +1,4 @@
+[package]
+name = "engine-render-proto"
+version.workspace = true
+edition.workspace = true

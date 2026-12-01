@@ -1,0 +1,511 @@
+use engine_math::SimFixed;
+use engine_schema::{
+    CounterId, EventId, IniLayer, RuleId, RuntimeUnsupported, TagId, TemplateId, compile_ini,
+    compile_layers,
+};
+use engine_sim::{
+    Command, Diagnostic, DiagnosticKind, EntityHandle, HouseId, Position, ScopeTarget, Sim,
+    StepError,
+};
+
+fn sim(ini: &str, houses: u32) -> Sim {
+    Sim::new(
+        compile_ini("test.ini", ini).expect("valid rules").rules,
+        houses,
+    )
+}
+fn pos() -> Position {
+    Position {
+        x: SimFixed::from_int(2),
+        y: SimFixed::from_int(-3),
+    }
+}
+fn spawn(house: u32) -> Command {
+    Command::Spawn {
+        template: TemplateId(0),
+        house: HouseId(house),
+        position: pos(),
+    }
+}
+
+const BASE: &str = "[Tag:Ready]\n[Counter:Count]\nScope=Entity\nMin=0\nMax=10\nInitial=1\n[Entity:Drone]\nTags=Ready\n";
+
+#[test]
+fn reuse_clears_components_and_old_handles() {
+    let compiled = compile_ini("test.ini", &format!("{BASE}[Entity:Empty]\nTags=\n")).unwrap();
+    let empty = compiled.symbols.template("Empty").unwrap();
+    let ready = compiled.symbols.tag("Ready").unwrap();
+    let mut s = Sim::new(compiled.rules, 1);
+    assert_eq!(s.step(&[spawn(0), spawn(0), spawn(0)]), Ok(1));
+    let handles: Vec<_> = s.entities().collect();
+    s.step(&[
+        Command::AddCounter {
+            target: ScopeTarget::Entity(handles[1]),
+            counter: CounterId(0),
+            delta: 5,
+        },
+        Command::Despawn { entity: handles[1] },
+        Command::Spawn {
+            template: empty,
+            house: HouseId(0),
+            position: pos(),
+        },
+    ])
+    .unwrap();
+    let replacement = s.entities().nth(1).unwrap();
+    assert_eq!(
+        replacement,
+        EntityHandle {
+            slot: handles[1].slot,
+            generation: 1
+        }
+    );
+    assert!(!s.is_alive(handles[1]));
+    assert_eq!(s.position(handles[1]), None);
+    assert_eq!(s.position(replacement), Some(pos()));
+    assert_eq!(
+        s.counter(ScopeTarget::Entity(replacement), CounterId(0)),
+        Some(1)
+    );
+    assert!(s.has_tag(ScopeTarget::Entity(handles[2]), ready));
+    assert!(!s.has_tag(ScopeTarget::Entity(replacement), ready));
+}
+
+#[test]
+fn hash_ignores_sparse_swap_order_and_tracks_frame() {
+    let mut a = sim(BASE, 1);
+    let mut b = sim(BASE, 1);
+    a.step(&[spawn(0), spawn(0), spawn(0)]).unwrap();
+    b.step(&[spawn(0), spawn(0), spawn(0)]).unwrap();
+    let h = a.entities().collect::<Vec<_>>();
+    // A ends with dense order [2, 1] after swap-removal; B has [1, 2].
+    let add = |entity, delta| Command::AddCounter {
+        target: ScopeTarget::Entity(entity),
+        counter: CounterId(0),
+        delta,
+    };
+    a.step(&[
+        add(h[0], 5),
+        add(h[1], 5),
+        add(h[2], 5),
+        Command::Despawn { entity: h[0] },
+        spawn(0),
+    ])
+    .unwrap();
+    b.step(&[
+        add(h[1], 5),
+        add(h[2], 5),
+        Command::Despawn { entity: h[0] },
+        spawn(0),
+    ])
+    .unwrap();
+    assert_eq!(a.state_hash(), b.state_hash());
+    b.step(&[]).unwrap();
+    assert_ne!(a.state_hash(), b.state_hash());
+}
+
+#[test]
+fn ini_spawn_threshold_sets_entity_tag_in_one_command() {
+    let ini = "[Tag:Ready]\n[Counter:Count]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nTags=\n[Rule:Start]\nEvent=Spawn\nConditions=\nEffects=AddCounter(Count,2)\n[Rule:Threshold]\nEvent=CounterChanged(Count)\nConditions=CounterAtLeast(Count,2)\nEffects=SetTag(Entity,Ready,true)\n";
+    let compiled = compile_ini("test.ini", ini).unwrap();
+    let template = compiled.symbols.template("Drone").unwrap();
+    let counter = compiled.symbols.counter("Count").unwrap();
+    let tag = compiled.symbols.tag("Ready").unwrap();
+    let mut s = Sim::new(compiled.rules, 1);
+    s.step(&[Command::Spawn {
+        template,
+        house: HouseId(0),
+        position: pos(),
+    }])
+    .unwrap();
+    let entity = s.entities().next().unwrap();
+    assert_eq!(s.counter(ScopeTarget::Entity(entity), counter), Some(2));
+    assert!(s.has_tag(ScopeTarget::Entity(entity), tag));
+}
+
+#[test]
+fn derived_events_are_fifo_and_preserve_causal_entity() {
+    let ini = "[Tag:Mark]\n[Tag:Seen]\n[Counter:A]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Counter:B]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Counter:C]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nTags=\n[Rule:Start]\nEvent=Spawn\nConditions=\nEffects=AddCounter(A,1),AddCounter(B,1)\n[Rule:First]\nEvent=CounterChanged(A)\nConditions=\nEffects=AddCounter(C,1)\n[Rule:Second]\nEvent=CounterChanged(B)\nConditions=HasTag(Entity,Mark,true)\nEffects=SetTag(House,Seen,true)\n[Rule:Third]\nEvent=CounterChanged(C)\nConditions=\nEffects=SetTag(Entity,Mark,true)\n";
+    let compiled = compile_ini("test.ini", ini).unwrap();
+    let mark = compiled.symbols.tag("Mark").unwrap();
+    let seen = compiled.symbols.tag("Seen").unwrap();
+    let mut s = Sim::new(compiled.rules, 2);
+    s.step(&[spawn(0)]).unwrap();
+    let e = s.entities().next().unwrap();
+    assert!(s.has_tag(ScopeTarget::Entity(e), mark));
+    // B is processed before the C event it follows in the queue.
+    assert!(!s.has_tag(ScopeTarget::House(HouseId(0)), seen));
+    assert!(!s.has_tag(ScopeTarget::House(HouseId(1)), seen));
+}
+
+#[test]
+fn root_events_are_fifo_and_unchanged_values_emit_nothing() {
+    let ini = "[Tag:Ready]\n[Counter:Count]\nScope=House\nMin=0\nMax=1\nInitial=0\n[Entity:Drone]\nTags=\n[Rule:Start]\nEvent=Spawn\nConditions=\nEffects=AddCounter(Count,1)\n[Rule:Change]\nEvent=CounterChanged(Count)\nConditions=HasTag(Entity,Ready,false)\nEffects=SetTag(Entity,Ready,true)\n";
+    let mut s = sim(ini, 1);
+    s.step(&[spawn(0), spawn(0)]).unwrap();
+    let entities: Vec<_> = s.entities().collect();
+    assert!(s.has_tag(ScopeTarget::Entity(entities[0]), TagId(0)));
+    assert!(!s.has_tag(ScopeTarget::Entity(entities[1]), TagId(0)));
+}
+
+#[test]
+fn ini_spawn_threshold_sets_house_tag_in_one_command_and_isolates_houses() {
+    let ini = "[Tag:Ready]\n[Counter:Count]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nTags=\n[Rule:Start]\nEvent=Spawn\nConditions=\nEffects=AddCounter(Count,2)\n[Rule:Threshold]\nEvent=CounterChanged(Count)\nConditions=CounterAtLeast(Count,2)\nEffects=SetTag(House,Ready,true)\n";
+    let compiled = compile_ini("test.ini", ini).unwrap();
+    let template = compiled.symbols.template("Drone").unwrap();
+    let counter = compiled.symbols.counter("Count").unwrap();
+    let tag = compiled.symbols.tag("Ready").unwrap();
+    let mut s = Sim::new(compiled.rules, 2);
+    s.step(&[Command::Spawn {
+        template,
+        house: HouseId(0),
+        position: pos(),
+    }])
+    .unwrap();
+    assert_eq!(s.counter(ScopeTarget::House(HouseId(0)), counter), Some(2));
+    assert!(s.has_tag(ScopeTarget::House(HouseId(0)), tag));
+    assert_eq!(s.counter(ScopeTarget::House(HouseId(1)), counter), Some(0));
+    assert!(!s.has_tag(ScopeTarget::House(HouseId(1)), tag));
+}
+
+#[test]
+fn hash_includes_free_list_order() {
+    let mut a = sim(BASE, 1);
+    let mut b = sim(BASE, 1);
+    a.step(&[spawn(0), spawn(0)]).unwrap();
+    b.step(&[spawn(0), spawn(0)]).unwrap();
+    let h: Vec<_> = a.entities().collect();
+    a.step(&[
+        Command::Despawn { entity: h[0] },
+        Command::Despawn { entity: h[1] },
+    ])
+    .unwrap();
+    b.step(&[
+        Command::Despawn { entity: h[1] },
+        Command::Despawn { entity: h[0] },
+    ])
+    .unwrap();
+    assert_ne!(a.state_hash(), b.state_hash());
+    a.step(&[spawn(0)]).unwrap();
+    b.step(&[spawn(0)]).unwrap();
+    assert_ne!(
+        a.entities().next().unwrap().slot,
+        b.entities().next().unwrap().slot
+    );
+}
+
+#[test]
+fn house_only_events_do_not_satisfy_negative_entity_conditions() {
+    let ini = "[Tag:Ready]\n[Counter:Count]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nTags=\n[Rule:Wrong]\nEvent=CounterChanged(Count)\nConditions=HasTag(Entity,Ready,false)\nEffects=SetTag(House,Ready,true)\n";
+    let mut s = sim(ini, 2);
+    s.step(&[Command::AddCounter {
+        target: ScopeTarget::House(HouseId(0)),
+        counter: CounterId(0),
+        delta: 1,
+    }])
+    .unwrap();
+    assert!(!s.has_tag(ScopeTarget::House(HouseId(0)), TagId(0)));
+    assert_eq!(
+        s.counter(ScopeTarget::House(HouseId(0)), CounterId(0)),
+        Some(1)
+    );
+    assert_eq!(
+        s.counter(ScopeTarget::House(HouseId(1)), CounterId(0)),
+        Some(0)
+    );
+}
+
+#[test]
+fn clamp_no_change_and_invalid_command_are_fail_stop() {
+    let mut s = sim(BASE, 1);
+    s.step(&[spawn(0)]).unwrap();
+    let e = s.entities().next().unwrap();
+    s.step(&[Command::AddCounter {
+        target: ScopeTarget::Entity(e),
+        counter: CounterId(0),
+        delta: i64::MAX,
+    }])
+    .unwrap();
+    assert_eq!(s.counter(ScopeTarget::Entity(e), CounterId(0)), Some(10));
+    let result = s.step(&[
+        Command::AddCounter {
+            target: ScopeTarget::Entity(e),
+            counter: CounterId(0),
+            delta: i64::MIN,
+        },
+        Command::Despawn {
+            entity: EntityHandle {
+                slot: 42,
+                generation: 0,
+            },
+        },
+    ]);
+    assert!(matches!(result, Err(StepError::InvalidEntity(_))));
+    assert_eq!(s.counter(ScopeTarget::Entity(e), CounterId(0)), Some(0));
+    assert_eq!(s.step(&[]), Err(StepError::Halted));
+}
+
+#[test]
+fn depth_limit_drops_only_the_active_chain() {
+    let ini = "[Counter:Count]\nScope=Entity\nMin=0\nMax=100\nInitial=0\n[Entity:Drone]\nTags=\n[Rule:Loop]\nEvent=CounterChanged(Count)\nConditions=\nEffects=AddCounter(Count,1)\n";
+    let mut s = sim(ini, 1);
+    s.step(&[spawn(0)]).unwrap();
+    let e = s.entities().next().unwrap();
+    assert_eq!(
+        s.step(&[Command::AddCounter {
+            target: ScopeTarget::Entity(e),
+            counter: CounterId(0),
+            delta: 1
+        }]),
+        Ok(2)
+    );
+    assert_eq!(
+        s.diagnostics(),
+        &[Diagnostic {
+            frame: 2,
+            rule: RuleId(0),
+            kind: DiagnosticKind::DepthLimit
+        }]
+    );
+    assert_eq!(s.counter(ScopeTarget::Entity(e), CounterId(0)), Some(17));
+    assert_eq!(s.step(&[]), Ok(3));
+    assert!(s.diagnostics().is_empty());
+}
+
+#[test]
+fn breadth_limit_reports_producing_rule() {
+    let effects = std::iter::repeat_n("AddCounter(Count,1)", 257)
+        .collect::<Vec<_>>()
+        .join(",");
+    let ini = format!(
+        "[Counter:Count]\nScope=Entity\nMin=0\nMax=1000\nInitial=0\n[Entity:Drone]\nTags=\n[Rule:Many]\nEvent=Spawn\nConditions=\nEffects={effects}\n"
+    );
+    let mut s = sim(&ini, 1);
+    assert_eq!(s.step(&[spawn(0), spawn(0)]), Ok(1));
+    assert_eq!(
+        s.diagnostics(),
+        &[Diagnostic {
+            frame: 1,
+            rule: RuleId(0),
+            kind: DiagnosticKind::EventLimit
+        }; 2]
+    );
+    for entity in s.entities() {
+        assert_eq!(
+            s.counter(ScopeTarget::Entity(entity), CounterId(0)),
+            Some(256)
+        );
+    }
+    assert_eq!(s.step(&[]), Ok(2));
+    assert!(s.diagnostics().is_empty());
+}
+
+#[test]
+fn commands_complete_before_root_events_and_stale_roots_are_dropped() {
+    let ini = "[Tag:Ready]\n[Counter:Count]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nTags=\n[Rule:Start]\nEvent=Spawn\nConditions=CounterAtLeast(Count,1)\nEffects=SetTag(Entity,Ready,true)\n";
+    let mut s = sim(ini, 1);
+    s.step(&[
+        spawn(0),
+        Command::AddCounter {
+            target: ScopeTarget::House(HouseId(0)),
+            counter: CounterId(0),
+            delta: 1,
+        },
+    ])
+    .unwrap();
+    let old = s.entities().next().unwrap();
+    assert!(s.has_tag(ScopeTarget::Entity(old), TagId(0)));
+    s.step(&[
+        Command::Despawn { entity: old },
+        spawn(0),
+        Command::Despawn {
+            entity: EntityHandle {
+                slot: old.slot,
+                generation: old.generation + 1,
+            },
+        },
+        spawn(0),
+    ])
+    .unwrap();
+    let replacement = s.entities().next().unwrap();
+    assert_eq!(replacement.generation, 2);
+    assert!(s.has_tag(ScopeTarget::Entity(replacement), TagId(0)));
+}
+
+#[test]
+fn stale_spawn_cannot_mutate_replacement_or_house() {
+    let ini = "[Tag:Ready]\n[Entity:Drone]\nTags=\n[Entity:Empty]\nTags=\n[Rule:Start]\nEvent=Spawn\nConditions=\nEffects=SetTag(House,Ready,true)\n";
+    let mut s = sim(ini, 1);
+    let old = EntityHandle {
+        slot: 0,
+        generation: 0,
+    };
+    // Both spawn roots become stale, leaving the house untouched.
+    s.step(&[
+        spawn(0),
+        Command::Despawn { entity: old },
+        Command::Spawn {
+            template: TemplateId(1),
+            house: HouseId(0),
+            position: pos(),
+        },
+        Command::Despawn {
+            entity: EntityHandle {
+                slot: 0,
+                generation: 1,
+            },
+        },
+    ])
+    .unwrap();
+    assert!(!s.has_tag(ScopeTarget::House(HouseId(0)), TagId(0)));
+}
+
+#[test]
+fn independent_roots_continue_after_limit() {
+    let ini = "[Counter:Count]\nScope=Entity\nMin=0\nMax=100\nInitial=0\n[Entity:Drone]\nTags=\n[Rule:Loop]\nEvent=CounterChanged(Count)\nConditions=\nEffects=AddCounter(Count,1)\n";
+    let mut s = sim(ini, 1);
+    s.step(&[spawn(0), spawn(0)]).unwrap();
+    let e: Vec<_> = s.entities().collect();
+    let add = |entity| Command::AddCounter {
+        target: ScopeTarget::Entity(entity),
+        counter: CounterId(0),
+        delta: 1,
+    };
+    s.step(&[add(e[0]), add(e[1])]).unwrap();
+    assert_eq!(s.diagnostics().len(), 2);
+    for entity in e {
+        assert_eq!(
+            s.counter(ScopeTarget::Entity(entity), CounterId(0)),
+            Some(17)
+        );
+    }
+    assert_eq!(s.step(&[]), Ok(3));
+}
+
+#[test]
+fn layered_compilation_runs_shared_template_event_and_rejects_unsupported() {
+    let ini = "[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Entity:A]\nEvents=E\n[Entity:B]\n[Event:E]\nEvent=OnSpawn\nCondition=Cond_Always\nEffect=Eff_AddCounter(Self,C,1)\n";
+    let compiled = compile_layers(&[IniLayer {
+        name: "typed.ini",
+        text: ini,
+    }])
+    .unwrap();
+    let mut sim = Sim::try_new(compiled.rules, 1).unwrap();
+    sim.step(&[
+        spawn(0),
+        Command::Spawn {
+            template: TemplateId(1),
+            house: HouseId(0),
+            position: pos(),
+        },
+    ])
+    .unwrap();
+    let e: Vec<_> = sim.entities().collect();
+    assert_eq!(
+        sim.counter(ScopeTarget::Entity(e[0]), CounterId(0)),
+        Some(1)
+    );
+    assert_eq!(
+        sim.counter(ScopeTarget::Entity(e[1]), CounterId(0)),
+        Some(0)
+    );
+
+    let unsupported = ini.replace("OnSpawn", "OnProducedFromFactory");
+    let compiled = compile_layers(&[IniLayer {
+        name: "typed.ini",
+        text: &unsupported,
+    }])
+    .unwrap();
+    let Err(error) = Sim::try_new(compiled.rules, 1) else {
+        panic!("unsupported event accepted");
+    };
+    assert_eq!(
+        error.unsupported_operations,
+        [RuntimeUnsupported::Event(EventId(0))]
+    );
+}
+
+#[test]
+fn typed_owner_house_selectors_and_stale_reused_slots() {
+    let ini = "[Tag:T]\n[Counter:H]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:A]\nTags=T\nEvents=E\n[Entity:B]\n[Event:E]\nEvent=OnSpawn\nCondition=Cond_HasTag(Self,T)\nEffect=Eff_AddCounter(OwnerHouse,H,1),Eff_AddTag(OwnerHouse,T)\n";
+    let compiled = compile_layers(&[IniLayer {
+        name: "typed.ini",
+        text: ini,
+    }])
+    .unwrap();
+    let tag = compiled.symbols.tag("T").unwrap();
+    let mut sim = Sim::try_new(compiled.rules, 1).unwrap();
+    sim.step(&[
+        spawn(0),
+        Command::Despawn {
+            entity: EntityHandle {
+                slot: 0,
+                generation: 0,
+            },
+        },
+        Command::Spawn {
+            template: TemplateId(1),
+            house: HouseId(0),
+            position: pos(),
+        },
+    ])
+    .unwrap();
+    assert_eq!(
+        sim.counter(ScopeTarget::House(HouseId(0)), CounterId(0)),
+        Some(0)
+    );
+    assert!(!sim.has_tag(ScopeTarget::House(HouseId(0)), tag));
+    sim.step(&[spawn(0)]).unwrap();
+    assert_eq!(
+        sim.counter(ScopeTarget::House(HouseId(0)), CounterId(0)),
+        Some(1)
+    );
+    assert!(sim.has_tag(ScopeTarget::House(HouseId(0)), tag));
+    let mismatch = ini.replace("OwnerHouse,H,1", "Self,H,1");
+    let compiled = compile_layers(&[IniLayer {
+        name: "typed.ini",
+        text: &mismatch,
+    }])
+    .unwrap();
+    let Err(error) = Sim::try_new(compiled.rules, 1) else {
+        panic!("scope mismatch accepted");
+    };
+    assert_eq!(
+        error.unsupported_operations,
+        [RuntimeUnsupported::Event(EventId(0))]
+    );
+}
+
+#[test]
+fn unsupported_counter_scope_is_reported_by_id() {
+    let ini = "[Counter:C]\nScope=Global\nMin=0\nMax=10\nInitial=0\n[Entity:A]\n";
+    let compiled = compile_layers(&[IniLayer {
+        name: "typed.ini",
+        text: ini,
+    }])
+    .unwrap();
+    let Err(error) = Sim::try_new(compiled.rules, 1) else {
+        panic!("unsupported counter scope accepted");
+    };
+    assert_eq!(
+        error.unsupported_operations,
+        [RuntimeUnsupported::Counter(CounterId(0))]
+    );
+}
+
+#[test]
+fn unsupported_entity_fields_are_reported_by_template_id() {
+    let ini = "[Entity:A]\nVitality.MaxHP=20\n";
+    let compiled = compile_layers(&[IniLayer {
+        name: "typed.ini",
+        text: ini,
+    }])
+    .unwrap();
+    let Err(error) = Sim::try_new(compiled.rules, 1) else {
+        panic!("unsupported entity field accepted");
+    };
+    assert_eq!(
+        error.unsupported_operations,
+        [RuntimeUnsupported::Entity(TemplateId(0))]
+    );
+}
