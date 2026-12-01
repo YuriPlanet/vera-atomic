@@ -482,20 +482,15 @@ fn typed_owner_house_selectors_and_stale_reused_slots() {
 }
 
 #[test]
-fn unsupported_counter_scope_is_reported_by_id() {
+fn global_counter_scope_is_supported() {
     let ini = "[Counter:C]\nScope=Global\nMin=0\nMax=10\nInitial=0\n[Entity:A]\n";
     let compiled = compile_layers(&[IniLayer {
         name: "typed.ini",
         text: ini,
     }])
     .unwrap();
-    let Err(error) = Sim::try_new(compiled.rules, 1) else {
-        panic!("unsupported counter scope accepted");
-    };
-    assert_eq!(
-        error.unsupported_operations,
-        [RuntimeUnsupported::Counter(CounterId(0))]
-    );
+    let sim = Sim::try_new(compiled.rules, 1).unwrap();
+    assert_eq!(sim.counter(ScopeTarget::Global, CounterId(0)), Some(0));
 }
 
 #[test]

@@ -20,7 +20,7 @@ flowchart TB
 
     AssetInputs["本地目录 / MIX"] --> Archive["engine-assets · ArchiveSource<br/>按逻辑名称限量读取"]
     Archive --> Assets["只读资产解码<br/>SHP / VXL / HVA / TMP / PAL / CSF"]
-    Map["engine-map<br/>静态地形、格子与通行数据"] -.-> Sim
+    Map["engine-map<br/>静态地形、格子与通行数据"] --> Sim
     Sim -.-> Protocol["engine-render-proto<br/>只读画面与 UI 数据包"]
     Protocol -.-> Client["engine-client<br/>窗口、输入、渲染与 UI"]
     Assets --> Map
@@ -36,7 +36,7 @@ flowchart TB
 
 | 使用方 | 工作区内直接依赖 |
 | --- | --- |
-| `engine-sim` | `engine-math`、`engine-schema` |
+| `engine-sim` | `engine-math`、`engine-schema`、`engine-map` |
 | `engine-net` | `engine-sim`，测试另用 `engine-math`、`engine-schema` |
 | `engine-map` | `engine-assets` |
 

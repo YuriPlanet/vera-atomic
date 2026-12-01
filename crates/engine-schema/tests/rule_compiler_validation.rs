@@ -165,7 +165,7 @@ fn legacy_rule_and_prototype_operations_are_rejected() {
 #[test]
 fn v3_encodes_actor_aware_operations_and_global_event() {
     let c = compile("[Tag:T]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Event:R]\nEvent=OnSpawn()\nGlobal=yes\nCondition=Cond_HasTag(Self,T,false),Cond_CounterGTE(OwnerHouse,C,5)\nEffect=Eff_SetTag(OwnerHouse,T,true),Eff_AddCounter(Self,C,-2)\n").unwrap();
-    let mut expected = vec![0x56, 0x41, 0, 3];
+    let mut expected = vec![0x56, 0x41, 0, 4];
     expected.extend_from_slice(&1u32.to_le_bytes()); // tag count
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(0); // Entity scope
@@ -194,4 +194,28 @@ fn v3_encodes_actor_aware_operations_and_global_event() {
     expected.push(1); // global
     expected.extend_from_slice(&[0; 13 * 4]); // remaining tables
     assert_eq!(c.rules.to_bytes(), expected);
+}
+#[test]
+fn ground_track_speed_is_bounded_fixed_and_encoded() {
+    let compile = |speed: &str| {
+        engine_schema::compile_ini(
+            "speed.ini",
+            &format!("[Locomotor:T]\nMode=GroundTrack\nSpeed={speed}\n"),
+        )
+    };
+    assert_eq!(
+        compile("0.5").unwrap().rules.locomotors[0].speed,
+        Some(1 << 31)
+    );
+    assert_eq!(
+        compile("1").unwrap().rules.locomotors[0].speed,
+        Some(1 << 32)
+    );
+    assert_ne!(
+        compile("0.5").unwrap().rules.fingerprint(),
+        compile("1").unwrap().rules.fingerprint()
+    );
+    for value in ["0", "-0.5", "1.01", "0.000000000000000001"] {
+        assert!(compile(value).is_err(), "{value}");
+    }
 }

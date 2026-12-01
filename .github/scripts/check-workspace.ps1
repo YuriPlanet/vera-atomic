@@ -5,7 +5,7 @@ if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
 $normal = @{
     'engine-math' = @()
     'engine-schema' = @()
-    'engine-sim' = @('engine-math', 'engine-schema')
+    'engine-sim' = @('engine-math', 'engine-schema', 'engine-map')
     'engine-net' = @('engine-sim')
     'engine-assets' = @('num-bigint', 'thiserror')
     'engine-map' = @()

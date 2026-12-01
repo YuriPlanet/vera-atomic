@@ -6,4 +6,5 @@ license.workspace = true
 
 [dependencies]
 engine-math = { path = "../engine-math" }
+engine-map = { path = "../engine-map" }
 engine-schema = { path = "../engine-schema" }

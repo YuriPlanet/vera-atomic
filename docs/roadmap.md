@@ -18,9 +18,9 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。六套�
 
 - [x] 实现代际实体句柄、SoA 热数据、分页标签位集、稀疏计数器和按实体清理的反向索引。运行时支持实体与阵营级标签和计数器。[仿真存储](../crates/engine-sim/src/storage.rs)
 - [x] 实现 Q32.32 检查算术、固定帧命令提交、内存离线回放和逐帧 `state_hash`。合成场景已有 Windows 与 Linux 共用的 1,000 帧回放基准。[定点数](../crates/engine-math/src/lib.rs) · [回放回归](../crates/engine-net/tests/replay.rs)
-- [ ] 补齐标签的 Ally、Side、Global 作用域和计数器的 Ally、Global 作用域，验证联盟关系变化时的读写规则。
+- [x] 接入 Ally、Side、Global 标签和 Ally、Global 计数器，验证联盟变更、类型化作用域以及无来源的全局事件。仿真入口执行 32 玩家槽和 20,000 活实体上限。[作用域与容量回归](../crates/engine-sim/tests/movement.rs)
 - [x] 导入真实 `.map` 的地形高度与 GroundTrack 静态阻挡，建立 8×8 分块和四邻通行边。本机原版 Anytown 的最大连通分量可容纳 1,000 个实体。[地图来源与验证](../crates/engine-map/NOTICE.md)
-- [ ] 实现地面移动器、编队选择和可排队、可循环的指令链。先在无界面场景验证同图、同输入下的移动结果。
+- [x] 实现 GroundTrack 地面移动器、编队落点、动态占用和可排队、可循环的指令链。框选交互随客户端交付。[移动回归](../crates/engine-sim/tests/movement.rs)
 - [ ] 实现 `RenderFramePacket`、最小 `wgpu` 客户端和可执行的独立无界面入口。用只读快照连接仿真与表现层。
 - [ ] 完成阶段验收。加载真实地图，框选 1,000 个实体编队排队巡逻，重放 1,000 帧哈希一致，增量单 crate 测试耗时小于 5 秒。
 
