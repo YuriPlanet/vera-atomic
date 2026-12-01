@@ -3,3 +3,15 @@ name = "engine-client"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+engine-render-proto = { path = "../engine-render-proto" }
+engine-net = { path = "../engine-net" }
+wgpu = "30"
+winit = "0.30"
+pollster = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
+
+[[bin]]
+name = "vera-client"
+path = "src/main.rs"

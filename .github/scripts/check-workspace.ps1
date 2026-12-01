@@ -6,18 +6,21 @@ $normal = @{
     'engine-math' = @()
     'engine-schema' = @()
     'engine-sim' = @('engine-math', 'engine-schema', 'engine-map')
-    'engine-net' = @('engine-sim')
+    'engine-net' = @('engine-sim', 'engine-map', 'engine-math', 'engine-schema', 'engine-render-proto')
     'engine-assets' = @('num-bigint', 'thiserror')
     'engine-map' = @()
     'engine-render-proto' = @()
-    'engine-client' = @()
+    'engine-client' = @('engine-net', 'engine-render-proto', 'wgpu', 'winit', 'pollster', 'bytemuck')
 }
 $optionalNormal = @{
     'engine-map' = @('engine-assets')
     'engine-client' = @('engine-assets')
 }
-$development = @{ 'engine-net' = @('engine-math', 'engine-schema') }
-$registryVersions = @{ 'num-bigint' = '^0.4'; 'thiserror' = '^2' }
+$development = @{}
+$registryVersions = @{
+    'engine-assets' = @{ 'num-bigint' = '^0.4'; 'thiserror' = '^2' }
+    'engine-client' = @{ 'wgpu' = '^30'; 'winit' = '^0.30'; 'pollster' = '^0.4'; 'bytemuck' = '^1' }
+}
 $members = @($metadata.packages | Where-Object { $_.id -in $metadata.workspace_members })
 $actualNames = @($members.name | Sort-Object)
 $expectedNames = @($normal.Keys | Sort-Object)
@@ -33,11 +36,13 @@ foreach ($package in $members) {
         if ($dependency.kind -notin @($null, 'dev') -or $dependency.name -notin $allowed -or $dependency.rename -or $dependency.optional -or $dependency.target) {
             throw "Unexpected $($package.name) dependency: $($dependency.name) ($($dependency.kind))"
         }
-        if ($package.name -eq 'engine-assets' -and $dependency.name -in $registryVersions.Keys) {
+        $registry = $registryVersions[$package.name] ?? @{}
+        if ($dependency.name -in $registry.Keys) {
+            $expectedFeatures = if ($dependency.name -eq 'bytemuck') { 'derive' } else { '' }
             if ($null -ne $dependency.kind -or $dependency.path -or
                 $dependency.source -ne 'registry+https://github.com/rust-lang/crates.io-index' -or
-                $dependency.req -ne $registryVersions[$dependency.name] -or
-                !$dependency.uses_default_features -or @($dependency.features).Count -ne 0) {
+                $dependency.req -ne $registry[$dependency.name] -or
+                !$dependency.uses_default_features -or ($dependency.features -join ',') -cne $expectedFeatures) {
                 throw "Unexpected external dependency configuration: $($dependency.name)"
             }
             continue

@@ -2,6 +2,10 @@
 
 use engine_sim::{Command, InitError, Rules, Sim, StepError};
 
+mod demo;
+pub use demo::{DemoProgress, DemoSession, Order};
+pub use engine_sim::MAX_WAYPOINTS;
+
 /// A replay's setup is applied as one simulation frame before its recorded frames.
 #[derive(Clone, Debug)]
 pub struct Replay {

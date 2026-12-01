@@ -52,6 +52,17 @@ cargo test --workspace --locked
 
 依赖边界检查脚本需要 PowerShell Core（`pwsh`）；Windows 和 Linux CI 使用同一脚本和同一回放基线。
 
+## M1 本地场景
+
+将 `$game` 设为本机 RA2/YR 资产目录。在 PowerShell 中运行下列命令。
+
+```powershell
+cargo run --locked -p engine-net --bin vera-headless -- run $game multimd.mix XMP03T4.MAP 1000 1000
+cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP 1000
+```
+
+左键拖框选择，右键移动。按 `P` 后用右键设置巡逻点，`Enter` 提交，`Shift+Enter` 追加到现有命令，`Esc` 取消草稿。滚轮缩放，中键拖动或方向键平移。
+
 ## 离线回放基线
 
 回放保存规则指纹、阵营数、初始化命令和有序的逐帧命令。初始化命令作为独立的一帧执行，返回的哈希仅对应随后记录的各帧。仿真先应用当帧命令，再按 FIFO 处理事件根。超限链终止并留下诊断，其他链和后续帧继续执行。
