@@ -1,4 +1,16 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Deterministic checked fixed-point arithmetic for simulation.
+
+/// One terrain height level in Q32.32 world cells. This is VERA's scale.
+pub const TERRAIN_LEVEL_Q32: i64 = 13_i64 << 27;
+
+/// Convert a signed terrain level to absolute Q32.32 world height.
+#[must_use]
+pub const fn terrain_level_z(level: i16) -> SimFixed {
+    SimFixed::from_bits(level as i64 * TERRAIN_LEVEL_Q32)
+}
 
 /// Signed Q32.32 fixed-point value.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -54,7 +66,18 @@ impl SimFixed {
 
 #[cfg(test)]
 mod tests {
-    use super::SimFixed;
+    use super::{SimFixed, TERRAIN_LEVEL_Q32, terrain_level_z};
+
+    #[test]
+    fn terrain_levels_use_signed_exact_world_scale() {
+        assert_eq!(TERRAIN_LEVEL_Q32, 13_i64 << 27);
+        for level in [i16::MIN, -3, 0, 4, i16::MAX] {
+            assert_eq!(
+                terrain_level_z(level).to_bits(),
+                i64::from(level) * TERRAIN_LEVEL_Q32
+            );
+        }
+    }
     #[test]
     fn checked_operations_and_rounding() {
         let one = SimFixed::from_int(1);

@@ -10,13 +10,13 @@ $normal = @{
     'engine-assets' = @('num-bigint', 'thiserror')
     'engine-map' = @()
     'engine-render-proto' = @()
-    'engine-client' = @('engine-render-proto')
+    'engine-client' = @('engine-render-proto', 'engine-math')
 }
 $optionalNormal = @{
     'engine-map' = @('engine-assets')
 }
 $clientFeatures = @{
-    app = @('engine-assets', 'engine-map', 'engine-math', 'engine-net', 'engine-schema', 'engine-sim')
+    app = @('engine-assets', 'engine-map', 'engine-net', 'engine-schema', 'engine-sim')
     window = @('bytemuck', 'pollster', 'wgpu', 'winit')
 }
 $clientFeatureDependencies = $clientFeatures.app + $clientFeatures.window
@@ -99,7 +99,7 @@ foreach ($package in $members) {
         if ($package.name -eq 'engine-client') {
             $relativePath = [IO.Path]::GetRelativePath($sourceRoot, $file.FullName).Replace('\', '/')
             if ($relativePath -ne 'main.rs' -and !$relativePath.StartsWith('bin/') -and
-                ($lines -cmatch '\bengine_(assets|map|math|net|schema|sim)\b')) {
+                ($lines -cmatch '\bengine_(assets|map|net|schema|sim)\b')) {
                 throw "engine-client presentation depends on application assembly: $($file.FullName)"
             }
         }

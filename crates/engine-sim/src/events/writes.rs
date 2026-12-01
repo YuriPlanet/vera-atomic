@@ -114,6 +114,26 @@ impl BucketWrites {
     }
 }
 
+/// Check an entire write set before any of its derived work is committed.
+pub(crate) fn derived_limit(
+    depth: u8,
+    chain: usize,
+    frame: usize,
+    count: usize,
+) -> Result<(), DiagnosticKind> {
+    if count == 0 {
+        Ok(())
+    } else if depth >= MAX_EVENT_DEPTH {
+        Err(DiagnosticKind::DepthLimit)
+    } else if count > MAX_DERIVED_EVENTS.saturating_sub(chain) {
+        Err(DiagnosticKind::EventLimit)
+    } else if count > MAX_FRAME_DERIVED_EVENTS.saturating_sub(frame) {
+        Err(DiagnosticKind::FrameEventLimit)
+    } else {
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct DerivedBudget {
     depth: u8,
@@ -133,17 +153,15 @@ impl DerivedBudget {
     }
 
     pub(super) fn reserve(&mut self, rule: EventId) -> BucketResult {
-        let kind = if self.depth >= MAX_EVENT_DEPTH {
-            DiagnosticKind::DepthLimit
-        } else if self.chain + self.reserved >= MAX_DERIVED_EVENTS {
-            DiagnosticKind::EventLimit
-        } else if self.frame + self.reserved >= MAX_FRAME_DERIVED_EVENTS {
-            DiagnosticKind::FrameEventLimit
-        } else {
-            self.reserved += 1;
-            return Ok(());
-        };
-        Err((rule, kind))
+        derived_limit(
+            self.depth,
+            self.chain.saturating_add(self.reserved),
+            self.frame.saturating_add(self.reserved),
+            1,
+        )
+        .map_err(|kind| (rule, kind))?;
+        self.reserved += 1;
+        Ok(())
     }
 }
 
@@ -187,25 +205,17 @@ impl Sim {
         writes: &mut Vec<PendingWrite>,
         budget: &mut WriteBudget,
     ) -> BucketResult {
-        if let Effect::DealDamage(actor, damage, Some(warhead)) = effect
-            && self.rules.warheads[warhead.0 as usize].cell_spread > 0
-        {
+        if let Effect::DealDamage(actor, damage, warhead) = effect {
             let Some(SlotTarget::Entity(center)) = self.actor_target(event, actor) else {
                 return Ok(());
             };
-            let Some(position) = self.position_slot(center) else {
-                return Ok(());
-            };
             let contacts = self
-                .splash_contacts(position, warhead, &mut budget.splash)
+                .damage_contacts(center, damage, warhead, &mut budget.splash)
                 .map_err(|()| (rule, DiagnosticKind::SplashWorkLimit))?;
-            for (entity, factor) in contacts {
+            for (entity, amount) in contacts.into_iter() {
                 writes.push(PendingWrite {
                     target: SlotTarget::Entity(entity),
-                    op: Write::Damage(
-                        Some(warhead),
-                        i128::from(damage) * i128::from(factor) / (1_i128 << 32),
-                    ),
+                    op: Write::Damage(warhead, i128::from(amount)),
                     rule,
                 });
             }
@@ -242,9 +252,6 @@ impl Sim {
                     },
                 ),
             ),
-            Effect::DealDamage(actor, damage, warhead) => {
-                (actor, Write::Damage(warhead, i128::from(damage)))
-            }
             Effect::ApplyTileEffect(actor, id) => (actor, Write::TileEffect(id)),
             Effect::PreventDeath => (ActorSelector::Self_, Write::PreventDeath),
             Effect::DestroySelf => (ActorSelector::Self_, Write::Destroy),

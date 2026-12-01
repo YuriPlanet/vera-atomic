@@ -62,7 +62,10 @@ fn spawn(sim: &mut Sim) -> EntityId {
 fn movement_samples_signed_height_on_actual_cell_crossing() {
     let mut sim = sim(true);
     let id = spawn(&mut sim);
-    assert_eq!(sim.spatial_pose(id).unwrap().z.to_bits(), -3i64 << 32);
+    assert_eq!(
+        sim.spatial_pose(id).unwrap().z.to_bits(),
+        -3 * engine_math::TERRAIN_LEVEL_Q32
+    );
     assert_eq!(sim.terrain_z(position(3 << 32)), None);
     sim.step(&[Command::Move {
         house: HouseId(0),
@@ -72,12 +75,21 @@ fn movement_samples_signed_height_on_actual_cell_crossing() {
     }])
     .unwrap();
     assert_eq!(sim.position(id).unwrap().x.to_bits(), 3 << 30);
-    assert_eq!(sim.spatial_pose(id).unwrap().z.to_bits(), -3i64 << 32);
+    assert_eq!(
+        sim.spatial_pose(id).unwrap().z.to_bits(),
+        -3 * engine_math::TERRAIN_LEVEL_Q32
+    );
     sim.step(&[]).unwrap();
     assert_eq!(sim.position(id).unwrap().x.to_bits(), 1 << 32);
-    assert_eq!(sim.spatial_pose(id).unwrap().z.to_bits(), 4i64 << 32);
+    assert_eq!(
+        sim.spatial_pose(id).unwrap().z.to_bits(),
+        4 * engine_math::TERRAIN_LEVEL_Q32
+    );
     sim.step(&[]).unwrap();
-    assert_eq!(sim.spatial_pose(id).unwrap().z.to_bits(), 4i64 << 32);
+    assert_eq!(
+        sim.spatial_pose(id).unwrap().z.to_bits(),
+        4 * engine_math::TERRAIN_LEVEL_Q32
+    );
 }
 
 #[test]

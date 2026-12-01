@@ -132,6 +132,12 @@ impl Sequences {
 impl Sim {
     /// Resolve all accepted damage and complete newly spawned sequences iteratively.
     pub(crate) fn settle_effects(&mut self, frame_derived: &mut usize, fused: &mut bool) {
+        self.settle_root_effects(frame_derived, fused);
+        self.damage.chains.clear();
+    }
+
+    /// Settle the active root without invalidating chain IDs in deferred hits.
+    pub(super) fn settle_root_effects(&mut self, frame_derived: &mut usize, fused: &mut bool) {
         self.resolve_damage(frame_derived, fused);
         self.sequences.enqueue_discovered();
         while let Some(mut group) = self.sequences.ready.pop() {
@@ -183,7 +189,6 @@ impl Sim {
             }
             self.sequences.enqueue_discovered();
         }
-        self.damage.chains.clear();
     }
 }
 

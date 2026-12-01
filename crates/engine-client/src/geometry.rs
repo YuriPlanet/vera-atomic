@@ -485,7 +485,9 @@ mod tests {
         for (low, high) in result.vertices[..27].iter().zip(&result.vertices[27..]) {
             assert_eq!(high.position[0], low.position[0]);
             assert!(
-                (high.position[1] - (low.position[1] - 4.0 * crate::HEIGHT_STEP)).abs() < 0.0001
+                (high.position[1] - (low.position[1] - 4.0 * crate::HEIGHT_STEP * 32.0 / 13.0))
+                    .abs()
+                    < 0.0001
             );
             assert_eq!(high.color, low.color);
         }

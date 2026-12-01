@@ -9,6 +9,7 @@ pub mod geometry;
 pub mod gpu;
 pub mod terrain;
 
+use engine_math::{TERRAIN_LEVEL_Q32, terrain_level_z};
 use engine_render_proto::{Entity, Handle, TerrainPacket};
 use std::collections::BTreeSet;
 use terrain::TerrainIndex;
@@ -26,16 +27,21 @@ pub struct Camera {
     pub size: [f32; 2],
 }
 
-pub fn project(x: f32, y: f32, height: f32) -> [f32; 2] {
+/// Project world-cell coordinates, including absolute world z.
+pub fn project(x: f32, y: f32, z: f32) -> [f32; 2] {
     [
         (x - y) * HALF_WIDTH,
-        (x + y) * HALF_HEIGHT - height * HEIGHT_STEP,
+        (x + y) * HALF_HEIGHT - z * (HEIGHT_STEP / (TERRAIN_LEVEL_Q32 as f32 / Q32 as f32)),
     ]
 }
 
 /// Project the center of a terrain cell, in the same coordinates as entities.
 pub fn project_cell(x: i32, y: i32, height: i16) -> [f32; 2] {
-    project(x as f32 + 0.5, y as f32 + 0.5, f32::from(height))
+    project(
+        x as f32 + 0.5,
+        y as f32 + 0.5,
+        (terrain_level_z(height).to_bits() as f64 / Q32) as f32,
+    )
 }
 
 /// Project a grid-facing angle into a normalized screen direction.
@@ -189,6 +195,44 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn terrain_and_entity_world_height_share_projection_and_selection() {
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [800.0, 600.0],
+        };
+        for level in [-3_i16, 0, 4] {
+            let terrain = TerrainPacket {
+                cells: vec![Cell {
+                    x: 2,
+                    y: 3,
+                    height: level,
+                    blocked: false,
+                }],
+            };
+            let index = TerrainIndex::new(&terrain);
+            let mut ground = entity(1, 2, 3);
+            ground.x += 1_i64 << 31;
+            ground.y += 1_i64 << 31;
+            ground.z = terrain_level_z(level).to_bits();
+            let projected = project_entity(&ground);
+            assert_eq!(projected, project_cell(2, 3, level));
+            assert_eq!(
+                projected[1],
+                project_cell(2, 3, 0)[1] - f32::from(level) * HEIGHT_STEP
+            );
+            let center = camera.screen(projected);
+            assert_eq!(index.pick_cell(&camera, center), Some((2, 3)));
+            assert_eq!(
+                select(&camera, &[ground], &index, center, center),
+                BTreeSet::from([ground.handle])
+            );
+        }
+        let world_cell = project(0.0, 0.0, 1.0);
+        assert!((world_cell[1] + HEIGHT_STEP * 32.0 / 13.0).abs() < 0.0001);
+    }
     #[test]
     fn cell_centers_and_cardinal_facing_agree_with_grid() {
         let cells = (-1..=1)
@@ -295,7 +339,7 @@ mod tests {
         let low = camera.screen(project_entity(&ground));
         let high = camera.screen(project_entity(&air));
         assert_eq!(low[0], high[0]);
-        assert_eq!(low[1] - high[1], 4.0 * HEIGHT_STEP);
+        assert!((low[1] - high[1] - 4.0 * HEIGHT_STEP * 32.0 / 13.0).abs() < 0.0001);
         assert_eq!(
             select(&camera, &entities, &index, high, high),
             BTreeSet::from([air.handle])

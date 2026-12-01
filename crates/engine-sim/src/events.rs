@@ -4,8 +4,8 @@
 use super::*;
 use damage::{ChainProgress, Hit, Phase};
 use engine_schema::{EffectId, RuleDef};
-pub(super) use writes::BucketWrites;
 use writes::DerivedBudget;
+pub(super) use writes::{BucketWrites, derived_limit};
 mod sequence;
 mod writes;
 pub(super) use sequence::Sequences;
@@ -407,6 +407,10 @@ impl Sim {
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) {
+        // A sequence is a barrier for this root's writes, not for hits accepted
+        // by earlier roots which are still waiting for the normal frame phase.
+        let pending_before = self.damage.pending.len();
+        let chains_before = self.damage.chains.len();
         self.drain_chain(
             root,
             elapsed,
@@ -415,7 +419,14 @@ impl Sim {
             &mut ChainProgress::default(),
         );
         if !self.sequences.is_empty() {
-            self.settle_effects(frame_derived, frame_fused);
+            self.damage
+                .root_hits
+                .extend(self.damage.pending.drain(pending_before..));
+            std::mem::swap(&mut self.damage.pending, &mut self.damage.root_hits);
+            self.settle_root_effects(frame_derived, frame_fused);
+            debug_assert!(self.damage.pending.is_empty());
+            std::mem::swap(&mut self.damage.pending, &mut self.damage.root_hits);
+            self.damage.chains.truncate(chains_before);
         }
     }
     pub(super) fn drain_chain(

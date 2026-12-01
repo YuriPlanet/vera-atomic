@@ -72,12 +72,25 @@ fn setup(profile: &str) -> (Sim, SlotHandle, SlotHandle, TemplateId) {
 
 #[test]
 fn five_ini_trajectories_use_world_height_on_sloping_terrain() {
+    let level = engine_math::TERRAIN_LEVEL_Q32;
     for (profile, first_x, first_z) in [
-        ("Trajectory=Linear\nSpeed=1", 1, -1_i64 << 32),
-        ("Trajectory=Guided\nSpeed=1\nTurnRate=1", 1, -1_i64 << 32),
-        ("Trajectory=Arc\nHeight=2\nFlightTime=4", 1, 1_i64 << 31),
-        ("Trajectory=Vertical\nHeight=2\nSpeed=1", 1, -1_i64 << 32),
-        ("Trajectory=Raise\nHeight=2\nSpeed=1", 0, -1_i64 << 32),
+        ("Trajectory=Linear\nSpeed=1", 1, -level),
+        ("Trajectory=Guided\nSpeed=1\nTurnRate=1", 1, -level),
+        (
+            "Trajectory=Arc\nHeight=2\nFlightTime=4",
+            1,
+            -level + (3_i64 << 31),
+        ),
+        (
+            "Trajectory=Vertical\nHeight=2\nSpeed=1",
+            1,
+            -2 * level + (1_i64 << 32),
+        ),
+        (
+            "Trajectory=Raise\nHeight=2\nSpeed=1",
+            0,
+            -2 * level + (1_i64 << 32),
+        ),
     ] {
         let (mut sim, source, target, shot) = setup(profile);
         let projectile = sim
@@ -85,7 +98,7 @@ fn five_ini_trajectories_use_world_height_on_sloping_terrain() {
             .unwrap();
         let id = sim.registry.id(projectile).unwrap();
         let pose = sim.spatial_pose(id).unwrap();
-        assert_eq!(pose.z, SimFixed::from_int(-2), "{profile}");
+        assert_eq!(pose.z.to_bits(), -2 * level, "{profile}");
         assert_eq!(pose.layer, Layer::Air);
         assert_eq!(pose.surface_id, 0);
         sim.step(&[]).unwrap();
@@ -94,7 +107,7 @@ fn five_ini_trajectories_use_world_height_on_sloping_terrain() {
         assert_eq!(pose.z.to_bits(), first_z, "{profile}");
         assert_eq!(
             sim.projectile_altitude(id).unwrap().to_bits(),
-            first_z - ((first_x - 2) << 32),
+            first_z - (first_x - 2) * level,
             "{profile}"
         );
         for _ in 0..32 {
@@ -190,11 +203,15 @@ fn vertical_and_raise_reach_absolute_cruise_then_descend_to_target() {
             }
             let pose = sim.spatial_pose_slot(projectile).unwrap();
             let flight = sim.entities.projectiles.get(projectile.slot).unwrap();
-            if flight.phase == 2 && pose.z == SimFixed::from_int(4) {
+            if flight.phase == 2
+                && pose.z.to_bits() == 2 * engine_math::TERRAIN_LEVEL_Q32 + (2_i64 << 32)
+            {
                 saw_cruise = true;
                 assert_eq!(pose.position, position(4));
             }
-            if flight.phase == 2 && pose.z == SimFixed::from_int(3) {
+            if flight.phase == 2
+                && pose.z.to_bits() == 2 * engine_math::TERRAIN_LEVEL_Q32 + (1_i64 << 32)
+            {
                 saw_descent = true;
                 assert_eq!(pose.position, position(4));
             }
@@ -239,7 +256,7 @@ fn endpoint_height_snapshots_are_hashed_independently() {
     flight.origin_z = SimFixed::from_int(-1);
     assert_ne!(sim.state_hash(), original);
     let flight = sim.entities.projectiles.get_mut(projectile.slot).unwrap();
-    flight.origin_z = SimFixed::from_int(-2);
+    flight.origin_z = engine_math::terrain_level_z(-2);
     flight.aim_z = SimFixed::from_int(3);
     assert_ne!(sim.state_hash(), original);
 }

@@ -24,6 +24,7 @@ flowchart TB
     Sim --> Session["应用装配与快照适配<br/>engine-client 可执行入口"]
     Session --> Protocol["engine-render-proto<br/>只读地形和帧快照"]
     Protocol --> Client["engine-client<br/>窗口、框选、移动与巡逻"]
+    Math -->|地形与世界高度标尺| Client
     Client -->|类型化指令| Session
     Headless["vera-headless"] --> Session
     Session -->|录制与校验| Net
@@ -41,10 +42,10 @@ flowchart TB
 | `engine-sim` | `engine-math`、`engine-schema`、`engine-map` |
 | `engine-net` | `engine-sim`、`engine-map`、`engine-math`、`engine-schema` |
 | `engine-map` | `engine-assets` |
-| `engine-client` 表现库 | `engine-render-proto` |
-| `engine-client` 可执行入口的 `app` 特性 | `engine-assets`、`engine-map`、`engine-math`、`engine-net`、`engine-schema`、`engine-sim` |
+| `engine-client` 表现库 | `engine-render-proto`、`engine-math` |
+| `engine-client` 可执行入口的 `app` 特性 | `engine-assets`、`engine-map`、`engine-net`、`engine-schema`、`engine-sim` |
 
-应用入口的 `app` 特性用 `engine-assets` 组合目录和 MIX 读取器，并把有序资产源交给地图导入器。地图提供格坐标、地面高度和静态通行数据，仿真持有可变世界状态。表现库只读取表现数据包。`vera-headless` 只需要 `app`，`vera-client` 同时启用 `app` 和 `window`。[应用资产装配](../crates/engine-client/src/bin/support/retail.rs) · [接口规范](primitive-contracts.md)
+应用入口的 `app` 特性用 `engine-assets` 组合目录和 MIX 读取器，并把有序资产源交给地图导入器。地图提供格坐标、地面高度和静态通行数据，仿真持有可变世界状态。表现库读取表现数据包，并共用 `engine-math` 的地形高度标尺。`vera-headless` 只需要 `app`，`vera-client` 同时启用 `app` 和 `window`。[应用资产装配](../crates/engine-client/src/bin/support/retail.rs) · [接口规范](primitive-contracts.md)
 
 工作区统一采用 `GPL-3.0-only`。门禁允许 `engine-map` 和 `engine-client` 的 `app` 特性单向依赖 `engine-assets`。资产解码库保留上游版权和来源声明。[依赖门禁](../.github/scripts/check-workspace.ps1) · [许可证](../LICENSE) · [资产说明](../crates/engine-assets/NOTICE.md)
 

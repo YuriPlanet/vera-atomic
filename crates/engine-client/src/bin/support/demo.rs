@@ -589,7 +589,7 @@ mod spawn_tests {
             (
                 pose.position.x.to_bits(),
                 pose.position.y.to_bits(),
-                3_i64 << 32
+                engine_math::terrain_level_z(3).to_bits()
             )
         );
         assert_eq!(entity.z, pose.z.to_bits());
