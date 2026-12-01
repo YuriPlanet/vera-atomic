@@ -22,3 +22,23 @@ spawn parsed: this command does not validate terrain or execute rules
 准备本地 YR 资产目录，包含现有应用读取的 `ra2md.mix`、`ra2.mix` 及所需地形和规则资产；由客户端在该目录写入 `spawn.ini` 和其 `Scenario` 指定的地图。`Scenario` 只接受同目录的文件名，不会回退其他目录的旧地图。可选 `RA2MD.INI` 与启动文件同目录。当前仅接受一个本地人类玩家；网络、战役、观察者和存档入口会报错。旧式联盟须双向且组成完整团队；`HouseTeams` 可用于共享团队号。起始 waypoint 缺失、重复或不可通行时启动失败。
 
 构建 `vera-client` 和 `vera-headless`，由用户在资产目录执行 `vera-headless check-spawn .`，成功时打印 `spawn baseline: map=<16位哈希> rules=<16位哈希> houses=<数量> scout_per_house=1`、未执行配置及能力说明。该命令投影地形、编译类型化规则、构造场景，不打开窗口。用客户端指定 `vera-client` 并以相同工作目录和 `-SPAWN` 启动，观察窗口与出生点；这一步需要用户实际操作。`spawnmap.ini` 中 `Kind:Name` 节作为最高类型化规则层编译，其他原版玩法节未转译，地图导入器仍使用相关地形规则。外部客户端是否成功启动和窗口表现尚未实测。
+
+## CnCNet 客户端配置
+
+在客户端的 `Resources/ClientDefinitions.ini` 中，将现有 `[Settings]` 的对应键设为：
+
+```ini
+[Settings]
+GameExecutableNames=vera-client.exe
+GameLauncherExecutableName=
+ExtraCommandLineParams=
+SettingsFile=RA2MD.INI
+```
+
+客户端配置应让客户端直接启动引擎，并由客户端传入 `-SPAWN`；将可执行文件部署到客户端能找到的位置，并保证启动工作目录包含本次 `spawn.ini`、所选地图及可读取的资产。传统 profile 可能通过 `Syringe.exe` 并附带 `-CD`、`-SPEEDCONTROL`、`-LOG`、`-AFFINITY` 等额外参数；必须清空对应启动器和额外参数配置。本入口目前仅接受裸 `-SPAWN`，附带参数会报错，尚不兼容原版注入链或这些启动开关。
+
+## 地图玩家起点范围
+
+`[Basic] MaxPlayer` 声明该地图可用的玩家槽数，玩家起点编号为 `0..MaxPlayer`（右端不包含）；显式指定的起点和自动分配都受此范围约束。`MaxPlayers` 也可声明此范围，两个键同时存在时必须一致；声明值必须在 1 到 32 之间。超出范围的普通地图 waypoint 不参与分配，即使其编号小于 32；声明范围内缺失、重复、越界或不可通行的起点不能用于开局。自动分配会跳过不可用格，并预留其他玩家显式指定的起点。
+
+未声明容量的旧 YR 地图按传统最多八个起点编号 `0..8` 处理；这只是缺省策略，并不推断其他 waypoint 是起点，也不代表战役地图语义已兼容。任务或战役的启动与触发仍未实现。要使用第 8 至第 31 号玩家起点，地图须明确声明足够的容量；引擎玩家槽上限仍为 32。

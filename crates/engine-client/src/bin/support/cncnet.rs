@@ -147,6 +147,23 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
             )));
         }
     }
+    if let Some(rows) = s.get("isspectator") {
+        for key in rows.keys() {
+            let slot = key
+                .strip_prefix("multi")
+                .and_then(|v| v.parse::<usize>().ok())
+                .filter(|v| (1..=32).contains(v))
+                .ok_or_else(|| error(format!("[IsSpectator] invalid slot {key}")))?;
+            if key != &format!("multi{slot}") {
+                return Err(error(format!("[IsSpectator] noncanonical slot {key}")));
+            }
+            if flag(&s, "isspectator", key, false)? {
+                return Err(error(format!(
+                    "[IsSpectator] {key}: spectator launches are unsupported"
+                )));
+            }
+        }
+    }
     let raw =
         get(&s, "settings", "scenario").ok_or_else(|| error("[Settings] Scenario is required"))?;
     let scenario = PathBuf::from(raw);
@@ -379,6 +396,7 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
             "housecolors",
             "spawnlocations",
             "houseteams",
+            "isspectator",
         ]
         .contains(&section.as_str())
             && !(section.starts_with("multi") && section.ends_with("_alliances"))
@@ -472,6 +490,24 @@ mod tests {
         assert_eq!(config.players[2].team, None);
         assert_eq!(config.video, [1024, 768]);
         assert_eq!(config.audio[0], 0.5);
+    }
+    #[test]
+    fn spectator_section_is_parsed_independently_and_rejected() {
+        let base = "[Settings]\nScenario=spawnmap.ini\n";
+        for section in [
+            "[IsSpectator]\nMulti1=True\n",
+            "[IsSpectator]\nMulti32=Yes\n",
+            "[IsSpectator]\nMulti1=maybe\n",
+            "[IsSpectator]\nMulti01=False\n",
+            "[IsSpectator]\nMulti33=False\n",
+        ] {
+            assert!(
+                parse(&(base.to_owned() + section), "").is_err(),
+                "accepted {section}"
+            );
+        }
+        let config = parse(&(base.to_owned() + "[IsSpectator]\nMulti1=False\n"), "").unwrap();
+        assert!(!config.unconsumed.iter().any(|v| v == "[isspectator]"));
     }
     #[test]
     fn rejects_stale_out_of_bounds_and_invalid() {

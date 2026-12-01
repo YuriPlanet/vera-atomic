@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use std::error::Error;
 use std::io;
 use std::path::PathBuf;
@@ -58,13 +61,13 @@ fn run() -> Result<(), Box<dyn Error>> {
             return Err(io::Error::other("unexpected trailing argument").into());
         }
         let (config, bytes) = support::cncnet::read(&root)?;
-        let (typed, starts) = support::cncnet_map::extract(&bytes)?;
+        let parts = support::cncnet_map::extract(&bytes)?;
         println!(
             "spawn parsed: scenario={} houses={} waypoints={} typed_rule_bytes={}",
             config.scenario.display(),
             config.players.len(),
-            starts.len(),
-            typed.len()
+            parts.starts.len(),
+            parts.typed_layer.len()
         );
         println!("spawn parsed: this command does not validate terrain or execute rules");
         return Ok(());
