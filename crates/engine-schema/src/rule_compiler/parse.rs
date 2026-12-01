@@ -101,6 +101,7 @@ enumeration!(QueueMode { "SingleThread" => SingleThread, "MultiThread_Parallel" 
 enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Transfer });
 enumeration!(StepConnect { "BindSourceGroupToDest" => BindSourceGroupToDest });
 enumeration!(LocomotorMode { "GroundTrack" => GroundTrack, "GroundWheel" => GroundWheel, "Infantry" => Infantry, "Flight" => Flight, "Ballistic" => Ballistic });
+enumeration!(Trajectory { "Linear" => Linear, "Arc" => Arc, "Guided" => Guided, "Vertical" => Vertical, "Raise" => Raise });
 enumeration!(Color { "Blue" => Blue, "Red" => Red, "Green" => Green, "Yellow" => Yellow, "White" => White });
 enumeration!(DestinationSelector { "RallyPoint" => RallyPoint, "Target" => Target });
 

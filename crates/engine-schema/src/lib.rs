@@ -4,15 +4,15 @@ use std::sync::Arc;
 mod rule_compiler;
 pub use rule_compiler::{
     AbilityDef, ArmorDef, CastStepDef, ConditionDef, DamageResponse, DataLinkDef, EffectDef,
-    EntityDef, EventDef, FilterDef, LocomotorDef, QueueManagerDef, TypedTables, UiBindingDef,
-    UiButtonDef, UiPanelDef, UiSlotDef, WarheadDef, WeaponSlotDef,
+    EntityDef, EventDef, FilterDef, LocomotorDef, ProjectileFlightDef, QueueManagerDef,
+    TypedTables, UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef, WarheadDef, WeaponSlotDef,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, CastStepId, Color, Component, ConditionId, ConditionOp,
     CostMode, CounterComparison, DataLinkId, DestinationSelector, EffectId, EffectOp, EventId,
     EventOp, FilterId, FilterOp, LocomotorId, LocomotorMode, QueueManagerId, QueueMode, Relation,
-    SourceLost, SourceOp, StepConnect, TriggerMode, UiBindingId, UiButtonId, UiPanelId, UiSlotId,
-    WarheadId, WeaponSlotId,
+    SourceLost, SourceOp, StepConnect, Trajectory, TriggerMode, UiBindingId, UiButtonId, UiPanelId,
+    UiSlotId, WarheadId, WeaponSlotId,
 };
 pub use rule_compiler::{IniLayer, Kind as RuleKind, Symbol as RuleSymbol, compile_layers};
 pub type EventKind = EventOp;
@@ -187,7 +187,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 6]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 7]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

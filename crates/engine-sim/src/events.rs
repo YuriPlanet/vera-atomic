@@ -7,6 +7,7 @@ use timers::{TimerKind, TimerOccurrence, TimerTarget};
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum Bucket {
     Spawn,
+    ReachTarget,
     Counter(CounterId),
     Timer(TimerKind),
     Damage(Phase),
@@ -67,6 +68,7 @@ impl EventRules {
         for (index, rule) in rules.rules().iter().enumerate() {
             let bucket = match rule.event {
                 EventKind::Spawn => Bucket::Spawn,
+                EventKind::ReachTarget => Bucket::ReachTarget,
                 EventKind::CounterChanged(id) => Bucket::Counter(id),
                 EventKind::PeriodicTick(interval) if interval > 0 => {
                     Bucket::Timer(TimerKind::Periodic(interval as u64))
@@ -158,6 +160,7 @@ enum Field {
     Signal(EventId),
     Damage(Option<WarheadId>),
     PreventDeath,
+    Destroy,
 }
 
 #[derive(Clone, Copy)]
@@ -249,6 +252,26 @@ impl Sim {
                 continue;
             }
             for effect in &rule.effects {
+                if let Effect::DealDamage(actor, damage, Some(warhead)) = *effect
+                    && self.rules.warheads[warhead.0 as usize].cell_spread > 0
+                {
+                    let Some(SlotTarget::Entity(center)) = self.actor_target(event, actor) else {
+                        continue;
+                    };
+                    let Some(position) = self.position_slot(center) else {
+                        continue;
+                    };
+                    for (entity, factor) in self.splash_contacts(position, warhead) {
+                        writes.push(PendingWrite {
+                            target: SlotTarget::Entity(entity),
+                            field: Field::Damage(Some(warhead)),
+                            value: i128::from(damage) * i128::from(factor) / (1_i128 << 32),
+                            intercept: false,
+                            rule: EventId(index as u32),
+                        });
+                    }
+                    continue;
+                }
                 let (actor, field, value) = match *effect {
                     Effect::SetTag {
                         actor,
@@ -267,6 +290,7 @@ impl Sim {
                         (actor, Field::Damage(warhead), i128::from(damage))
                     }
                     Effect::PreventDeath => (ActorSelector::Self_, Field::PreventDeath, 0),
+                    Effect::DestroySelf => (ActorSelector::Self_, Field::Destroy, 0),
                     Effect::SignalAfter(actor, signal, delay) => {
                         (actor, Field::Signal(signal), i128::from(delay))
                     }
@@ -351,7 +375,7 @@ impl Sim {
                 match merged.field {
                     Field::Tag(_) | Field::Signal(_) => merged.value = merged.value.min(next.value),
                     Field::Counter(_) | Field::Damage(_) => merged.value += next.value,
-                    Field::PreventDeath => {}
+                    Field::PreventDeath | Field::Destroy => {}
                 }
                 merged.intercept |= next.intercept;
                 merged.rule = merged.rule.min(next.rule);
@@ -435,7 +459,11 @@ impl Sim {
                     unreachable!("damage target must be an entity");
                 };
                 self.damage.pending.push(Hit {
-                    source: event.entity(),
+                    source: if event.bucket == Some(Bucket::ReachTarget) {
+                        event.source
+                    } else {
+                        event.entity()
+                    },
                     target,
                     damage: write
                         .value
@@ -446,6 +474,13 @@ impl Sim {
                 });
             }
             Field::PreventDeath => self.damage.prevent_death = true,
+            Field::Destroy => {
+                if let SlotTarget::Entity(entity) = write.target
+                    && self.is_alive_slot(entity)
+                {
+                    self.despawn_entity(entity);
+                }
+            }
         }
     }
 
@@ -536,18 +571,30 @@ pub(super) fn compute_unsupported(
                     | Component::EcaHost
                     | Component::Vitality
                     | Component::UiBindings
+                    | Component::LocomotorBallistic
             ) && !(has_map && matches!(c, Component::LocomotorTrack | Component::CommandQueue))
+                && !(*c == Component::Collider
+                    && e.components.contains(&Component::LocomotorBallistic))
         }) || e
             .counters
             .iter()
             .any(|counter| rules.counters()[counter.0 as usize].scope != Scope::Entity)
             || (e.components.contains(&Component::Vitality) && e.max_hp.is_none_or(|hp| hp <= 0))
-            || (e.components.contains(&Component::LocomotorTrack) && e.locomotor.is_none())
+            || ((e.components.contains(&Component::LocomotorTrack)
+                || e.components.contains(&Component::LocomotorBallistic))
+                && e.locomotor.is_none())
             || e.locomotor.is_some_and(|id| {
-                !has_map
-                    || rules.locomotors.get(id.0 as usize).is_none_or(|locomotor| {
-                        locomotor.mode != Some(engine_schema::LocomotorMode::GroundTrack)
-                            || !valid_speed(locomotor.speed)
+                rules
+                    .locomotors
+                    .get(id.0 as usize)
+                    .is_none_or(|locomotor| match locomotor.mode {
+                        Some(engine_schema::LocomotorMode::GroundTrack) => {
+                            !has_map || !valid_speed(locomotor.speed)
+                        }
+                        Some(engine_schema::LocomotorMode::Ballistic) => {
+                            !projectile::valid_locomotor(locomotor)
+                        }
+                        _ => true,
                     })
             })
             || !e.weapon_slots.is_empty()
@@ -594,13 +641,15 @@ pub(super) fn compute_unsupported(
         );
         let actor_ok = |actor| {
             actor_ok(actor)
-                || damage_event && matches!(actor, ActorSelector::Source | ActorSelector::Target)
+                || (damage_event || e.event == EventKind::ReachTarget)
+                    && matches!(actor, ActorSelector::Source | ActorSelector::Target)
         };
         let event_ok = matches!(
             e.event,
             EventKind::Spawn | EventKind::CounterChanged(_) | EventKind::CustomSignal(_)
         ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
-            || damage_event;
+            || damage_event
+            || e.event == EventKind::ReachTarget;
         let supported_condition = |condition| match condition {
             Condition::Always => true,
             Condition::HasTag { actor, .. } => actor_ok(actor),
@@ -614,7 +663,7 @@ pub(super) fn compute_unsupported(
             EventKind::Spawn => true,
             EventKind::CounterChanged(id) => scope_ok(ActorSelector::Self_, id),
             EventKind::CustomSignal(_) | EventKind::PeriodicTick(_) => !e.global,
-            _ if damage_event => true,
+            _ if damage_event || e.event == EventKind::ReachTarget => true,
             _ => false,
         };
         let timer_ok = |actor, signal, delay| {
@@ -641,17 +690,25 @@ pub(super) fn compute_unsupported(
             Effect::AddCounter { actor, counter, .. } => {
                 actor_ok(actor) && scope_ok(actor, counter)
             }
-            Effect::DealDamage(actor, _, _) => {
+            Effect::DealDamage(actor, _, warhead) => {
                 actor_ok(actor)
                     && matches!(
                         actor,
                         ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
                     )
+                    && warhead.is_none_or(|id| {
+                        rules.warheads.get(id.0 as usize).is_some_and(|warhead| {
+                            (0..=(16_i64 << 32)).contains(&warhead.cell_spread)
+                                && (0..=(1_i64 << 32)).contains(&warhead.percent_at_max)
+                                && (has_map || warhead.cell_spread == 0)
+                        })
+                    })
             }
             Effect::InterceptDamageToCounter(ActorSelector::Self_, counter) => {
                 e.event == EventKind::PreTakeDamage && scope_ok(ActorSelector::Self_, counter)
             }
             Effect::PreventDeath => e.event == EventKind::PreFatalDamage,
+            Effect::DestroySelf => e.event == EventKind::ReachTarget && !e.global,
             Effect::SignalAfter(actor, signal, delay) => timer_ok(actor, signal, delay),
             Effect::SignalAfterIf(actor, signal, delay, id) => {
                 timer_ok(actor, signal, delay)

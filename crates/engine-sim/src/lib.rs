@@ -111,6 +111,9 @@ pub enum StepError {
     CounterScopeMismatch(CounterId),
     EntityCapacity,
     InvalidPosition,
+    InvalidProjectileSource,
+    InvalidProjectileTarget,
+    InvalidProjectileTemplate(TemplateId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,8 +160,11 @@ pub use movement::{
     MovementDiagnostic, MovementDiagnosticKind, MovementStatus, MovementWork, PATHS_PER_FRAME,
 };
 mod path_queue;
+mod projectile;
+mod projectile_math;
 mod scopes;
 mod search;
+mod splash;
 mod storage;
 mod timers;
 use events::{Bucket, Event};
@@ -481,6 +487,12 @@ impl Sim {
                     if self.rules.templates().get(template.0 as usize).is_none() {
                         return Err(StepError::InvalidTemplate(template));
                     }
+                    if self.rules.templates()[template.0 as usize]
+                        .components
+                        .contains(&Component::LocomotorBallistic)
+                    {
+                        return Err(StepError::InvalidProjectileTemplate(template));
+                    }
                     if !self.movement.can_spawn(self.map.as_deref(), position) {
                         return Err(StepError::InvalidPosition);
                     }
@@ -594,6 +606,7 @@ impl Sim {
         }
         self.roots = roots;
         self.advance_movement();
+        self.advance_projectiles(&mut frame_derived, &mut frame_fused);
         self.resolve_damage(&mut frame_derived, &mut frame_fused);
         self.drain_due_events(frame_derived, frame_fused);
         Ok(self.frame)

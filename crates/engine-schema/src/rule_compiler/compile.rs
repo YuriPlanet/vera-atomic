@@ -163,17 +163,107 @@ pub fn compile(
             Kind::Locomotor => {
                 let mode = r.optional("Mode");
                 let speed = r.optional::<Fixed>("Speed").map(|v| v.0);
+                let trajectory = r.optional::<Trajectory>("Trajectory");
+                let height = r.optional::<Fixed>("Height").map(|v| v.0);
+                let flight_time = r.optional::<i64>("FlightTime");
+                let scatter = r.optional::<Fixed>("Scatter").map(|v| v.0);
+                let turn_rate = r.optional::<Fixed>("TurnRate").map(|v| v.0);
+                let lifetime = r.optional::<i64>("Lifetime");
                 if let Some(field) = s.fields.get("Speed")
                     && let Some(value) = speed
                     && !(1..=(1i64 << 32)).contains(&value)
                 {
                     r.report(field, "Speed must be greater than 0 and at most 1");
                 }
+                let trajectory_value = trajectory.unwrap_or(Trajectory::Linear);
+                let mut invalid = Vec::new();
+                let flight_fields = [
+                    "Trajectory",
+                    "Height",
+                    "FlightTime",
+                    "Scatter",
+                    "TurnRate",
+                    "Lifetime",
+                ];
+                if mode != Some(LocomotorMode::Ballistic)
+                    && flight_fields.iter().any(|key| s.fields.contains_key(*key))
+                {
+                    invalid.push("projectile flight fields require Mode=Ballistic");
+                }
+                if height.is_some_and(|v| !(0..=(1024_i64 << 32)).contains(&v)) {
+                    invalid.push("Height must be between 0 and 1024 cells");
+                }
+                if scatter.is_some_and(|v| !(0..=(64_i64 << 32)).contains(&v)) {
+                    invalid.push("Scatter must be between 0 and 64 cells");
+                }
+                if turn_rate.is_some_and(|v| !(1..=(1_i64 << 32)).contains(&v)) {
+                    invalid.push("TurnRate must be greater than 0 and at most 1");
+                }
+                if flight_time.is_some_and(|v| !(1..=65535).contains(&v)) {
+                    invalid.push("FlightTime must be between 1 and 65535 frames");
+                }
+                if lifetime.is_some_and(|v| !(1..=65535).contains(&v)) {
+                    invalid.push("Lifetime must be between 1 and 65535 frames");
+                }
+                if trajectory_value == Trajectory::Arc
+                    && flight_time.unwrap_or(0) > lifetime.unwrap_or(3600)
+                {
+                    invalid.push("FlightTime cannot exceed Lifetime");
+                }
+                match trajectory_value {
+                    Trajectory::Arc => {
+                        if height.is_none_or(|v| v <= 0) || flight_time.is_none() {
+                            invalid.push("Arc requires positive Height and FlightTime");
+                        }
+                        if speed.is_some() || turn_rate.is_some() {
+                            invalid.push("Arc uses FlightTime, not Speed or TurnRate");
+                        }
+                    }
+                    Trajectory::Guided => {
+                        if turn_rate.is_none() {
+                            invalid.push("Guided requires TurnRate");
+                        }
+                        if height.is_some() || flight_time.is_some() {
+                            invalid.push("Guided does not use Height or FlightTime");
+                        }
+                    }
+                    Trajectory::Vertical | Trajectory::Raise => {
+                        if height.is_none_or(|v| v <= 0) {
+                            invalid.push("Vertical and Raise require positive Height");
+                        }
+                        if flight_time.is_some() || turn_rate.is_some() {
+                            invalid.push("Vertical and Raise do not use FlightTime or TurnRate");
+                        }
+                    }
+                    Trajectory::Linear => {
+                        if height.is_some() || flight_time.is_some() || turn_rate.is_some() {
+                            invalid.push("Linear does not use Height, FlightTime or TurnRate");
+                        }
+                    }
+                }
+                for message in invalid {
+                    r.errors.push(error(
+                        &s.location.source,
+                        &s.location.section,
+                        s.location.line,
+                        message,
+                    ));
+                }
                 tables.locomotors.push(LocomotorDef {
                     mode,
                     speed: speed.or_else(|| {
                         (mode == Some(LocomotorMode::GroundTrack)).then_some(1i64 << 32)
                     }),
+                    projectile: (mode == Some(LocomotorMode::Ballistic)).then_some(
+                        ProjectileFlightDef {
+                            trajectory: trajectory_value,
+                            height: height.unwrap_or(0),
+                            flight_time: flight_time.unwrap_or(0).clamp(0, 65535) as u32,
+                            scatter: scatter.unwrap_or(0),
+                            turn_rate: turn_rate.unwrap_or(0),
+                            lifetime: lifetime.unwrap_or(3600).clamp(1, 65535) as u32,
+                        },
+                    ),
                 });
             }
             Kind::UiSlot => tables.ui_slots.push(UiSlotDef {
@@ -184,6 +274,23 @@ pub fn compile(
                 parent: r.optional("Parent"),
             }),
             Kind::Warhead => {
+                let cell_spread = r.optional::<Fixed>("CellSpread").map_or(0, |v| v.0);
+                let percent_at_max = r
+                    .optional::<Fixed>("PercentAtMax")
+                    .map_or(1_i64 << 32, |v| v.0);
+                if let Some(field) = s.fields.get("CellSpread")
+                    && !(0..=(16_i64 << 32)).contains(&cell_spread)
+                {
+                    r.report(field, "CellSpread must be between 0 and 16 cells");
+                }
+                if let Some(field) = s.fields.get("PercentAtMax") {
+                    if !(0..=(1_i64 << 32)).contains(&percent_at_max) {
+                        r.report(field, "PercentAtMax must be between 0 and 1");
+                    }
+                    if cell_spread == 0 {
+                        r.report(field, "PercentAtMax requires positive CellSpread");
+                    }
+                }
                 let mut verses: Vec<(ArmorId, DamageResponse)> =
                     r.optional("Verses").unwrap_or_default();
                 verses.sort_unstable_by_key(|entry| entry.0);
@@ -192,7 +299,11 @@ pub fn compile(
                 {
                     r.report(field, "duplicate armor response");
                 }
-                tables.warheads.push(WarheadDef { verses });
+                tables.warheads.push(WarheadDef {
+                    verses,
+                    cell_spread,
+                    percent_at_max,
+                });
             }
         }
         if kind == Kind::Entity {
