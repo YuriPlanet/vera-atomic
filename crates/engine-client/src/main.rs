@@ -1,5 +1,5 @@
 use engine_client::{Camera, geometry, gpu::Gpu, select};
-use engine_net::{DemoSession, MAX_WAYPOINTS, Order};
+use engine_net::{DemoSession, MAX_RECORDING_FRAMES, MAX_WAYPOINTS, Order};
 use engine_render_proto::{Handle, RenderFramePacket};
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -18,6 +18,10 @@ use winit::{
 
 const TICK: Duration = Duration::from_millis(50);
 
+fn waits_for_first_order(recording: bool, ticks: u64, has_order: bool) -> bool {
+    recording && ticks == 0 && !has_order
+}
+
 struct App {
     session: DemoSession,
     frame: RenderFramePacket,
@@ -32,6 +36,7 @@ struct App {
     orders: VecDeque<Order>,
     next_tick: Instant,
     frames: Option<u64>,
+    recording: bool,
     ticks: u64,
     error: Option<String>,
     order_rejected: bool,
@@ -261,6 +266,13 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Start the recording with an actual order, regardless of how long the
+        // player spends arranging the view and selection before that order.
+        if waits_for_first_order(self.recording, self.ticks, !self.orders.is_empty()) {
+            self.next_tick = Instant::now() + TICK;
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
         let now = Instant::now();
         if now >= self.next_tick && self.gpu.is_some() {
             let order = self.orders.pop_front();
@@ -283,6 +295,10 @@ impl ApplicationHandler for App {
             self.ticks += 1;
             self.next_tick = now + TICK;
             self.update_title();
+            if self.recording && self.frames.is_some_and(|limit| self.ticks >= limit) {
+                event_loop.exit();
+                return;
+            }
             if let Some(gpu) = &self.gpu {
                 gpu.window.request_redraw();
             }
@@ -295,11 +311,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.len() < 3 {
         return Err(
-            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--frames N]".into(),
+            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--frames N] [--record PATH]".into(),
         );
     }
     let mut count = 1000;
     let mut frames = None;
+    let mut record = None;
     let mut i = 3;
     while i < args.len() {
         if args[i] == "--frames" {
@@ -309,12 +326,29 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .ok_or("--frames requires a value")?
                     .parse::<u64>()?,
             );
+        } else if args[i] == "--record" {
+            i += 1;
+            if record.is_some() {
+                return Err("--record may only be specified once".into());
+            }
+            record = Some(std::path::PathBuf::from(
+                args.get(i).ok_or("--record requires a path")?,
+            ));
         } else {
             count = args[i].parse()?;
         }
         i += 1;
     }
-    let session = DemoSession::load(Path::new(&args[0]), &args[1], &args[2], count)?;
+    if record.is_some() {
+        let limit = frames.get_or_insert(1000);
+        if *limit == 0 || *limit > MAX_RECORDING_FRAMES as u64 {
+            return Err(format!("recording frame count must be 1..={MAX_RECORDING_FRAMES}").into());
+        }
+    }
+    let mut session = DemoSession::load(Path::new(&args[0]), &args[1], &args[2], count)?;
+    if record.is_some() {
+        session.start_recording()?;
+    }
     let frame = session.snapshot();
     let mut app = App {
         session,
@@ -330,6 +364,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         orders: VecDeque::new(),
         next_tick: Instant::now() + TICK,
         frames,
+        recording: record.is_some(),
         ticks: 0,
         error: None,
         order_rejected: false,
@@ -338,5 +373,36 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(error) = app.error {
         return Err(error.into());
     }
+    if let Some(path) = record {
+        let replay = app.session.finish_recording()?;
+        if replay.frame_count() == 0 {
+            return Err("no orders were recorded; no replay was saved".into());
+        }
+        replay.write_file(&path)?;
+        let progress = app.session.progress();
+        println!(
+            "selected={} live={} arrived={} cycled={} state_hash={:016x} recorded_frames={} path={}",
+            app.selected.len(),
+            progress.live,
+            progress.arrived,
+            progress.cycled,
+            app.session.state_hash(),
+            replay.frame_count(),
+            path.display(),
+        );
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::waits_for_first_order;
+
+    #[test]
+    fn recording_waits_only_until_the_first_order() {
+        assert!(waits_for_first_order(true, 0, false));
+        assert!(!waits_for_first_order(true, 0, true));
+        assert!(!waits_for_first_order(true, 1, false));
+        assert!(!waits_for_first_order(false, 0, false));
+    }
 }

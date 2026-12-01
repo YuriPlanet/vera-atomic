@@ -12,6 +12,8 @@ use engine_render_proto::{Cell, Entity, Handle, RenderFramePacket, TerrainPacket
 use engine_schema::{Rules, compile_ini};
 use engine_sim::{Command, EntityHandle, HouseId, HouseSetup, MAX_ENTITIES, Position, Sim};
 
+use crate::{Replay, ReplayError, ReplayWorld, recording};
+
 const DEMO_RULES: &str = include_str!("demo.ini");
 const NEIGHBORS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 
@@ -84,6 +86,14 @@ pub struct DemoSession {
     pub(crate) houses: Vec<HouseSetup>,
     terrain: TerrainPacket,
     waypoints: [(i32, i32); 3],
+    capture: Option<Capture>,
+}
+
+#[derive(Default)]
+struct Capture {
+    frames: Vec<Vec<Command>>,
+    hashes: Vec<u64>,
+    bytes: u64,
 }
 
 impl DemoSession {
@@ -147,6 +157,7 @@ impl DemoSession {
             houses,
             terrain,
             waypoints,
+            capture: None,
         })
     }
 
@@ -185,10 +196,91 @@ impl DemoSession {
 
     pub(crate) fn step_command(&mut self, command: Option<Command>) -> Result<(), Box<dyn Error>> {
         let commands = command.as_slice();
+        let new_recording_size = if let Some(capture) = &self.capture {
+            if capture.frames.len() == recording::MAX_FRAMES {
+                return Err(io::Error::other("recording has reached its frame limit").into());
+            }
+            let bytes = capture.bytes + recording::frame_bytes(commands)?;
+            if bytes > recording::MAX_BYTES {
+                return Err(io::Error::other("recording has reached its byte limit").into());
+            }
+            bytes
+        } else {
+            0
+        };
         self.sim
             .step(commands)
             .map_err(|error| io::Error::other(format!("frame {}: {error:?}", self.sim.frame())))?;
+        if let Some(capture) = &mut self.capture {
+            capture.bytes = new_recording_size;
+            capture.frames.push(command.into_iter().collect());
+            capture.hashes.push(self.sim.state_hash());
+        }
         Ok(())
+    }
+
+    pub fn start_recording(&mut self) -> io::Result<()> {
+        if self.sim.frame() != 1 || self.capture.is_some() {
+            return Err(io::Error::other(
+                "recording must start immediately after scenario setup",
+            ));
+        }
+        self.capture = Some(Capture {
+            bytes: recording::setup_bytes(self.houses.len(), &self.setup)?,
+            ..Capture::default()
+        });
+        Ok(())
+    }
+
+    pub fn finish_recording(&mut self) -> io::Result<Replay> {
+        let capture = self
+            .capture
+            .take()
+            .ok_or_else(|| io::Error::other("no active recording"))?;
+        if capture.frames.is_empty() {
+            return Err(io::Error::other("no frames in recording"));
+        }
+        Ok(Replay {
+            rules_fingerprint: self.rules.fingerprint(),
+            house_count: self.houses.len() as u32,
+            setup: self.setup.clone(),
+            frames: capture.frames,
+            world: Some(ReplayWorld {
+                map_fingerprint: self.map.fingerprint(),
+                houses: self.houses.clone(),
+                expected: capture.hashes,
+            }),
+        })
+    }
+
+    pub fn record_scripted(&mut self, frames: usize) -> Result<Replay, Box<dyn Error>> {
+        if frames == 0 || frames > recording::MAX_FRAMES {
+            return Err(io::Error::other("invalid frame count").into());
+        }
+        self.start_recording()?;
+        for frame in 1..=frames {
+            self.step(self.scripted_order(frame))?;
+        }
+        Ok(self.finish_recording()?)
+    }
+
+    pub fn verify(&self, replay: &Replay) -> Result<Vec<u64>, ReplayError> {
+        replay.verify_on_map(self.rules.clone(), Arc::clone(&self.map))
+    }
+
+    pub fn verify_retail(
+        root: &Path,
+        archive: &str,
+        entry: &str,
+        replay: &Replay,
+    ) -> Result<Vec<u64>, Box<dyn Error>> {
+        let imported = engine_map::retail::load_retail_map(root, archive, entry)?;
+        let rules = compile_ini("demo.ini", DEMO_RULES)
+            .map_err(|errors| io::Error::other(format!("{errors:?}")))?
+            .rules;
+        replay
+            .verify_on_map(rules, Arc::new(imported.map))
+            .map_err(|error| io::Error::other(format!("{error:?}")).into())
     }
 
     pub fn state_hash(&self) -> u64 {
