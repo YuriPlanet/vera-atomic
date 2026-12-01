@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use engine_math::SimFixed;
 use engine_schema::{IniLayer, TemplateId, compile_ini, compile_layers};
 use engine_sim::{Command, HouseId, Position, ScopeTarget, Sim};
@@ -150,4 +153,122 @@ Effect=Eff_DealDamage(Self,20)
         sim.step(&[]).unwrap();
     }
     assert_eq!(sim.counter(target, shield), Some(10));
+}
+
+#[test]
+fn damage_phases_keep_the_command_root_budget() {
+    let count = engine_sim::MAX_DERIVED_EVENTS;
+    let counters: String = (0..count)
+        .map(|i| format!("[Counter:C{i}]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n"))
+        .collect();
+    let effects = (0..count)
+        .map(|i| format!("Eff_AddCounter(Self,C{i},1)"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let ini = format!(
+        "{counters}[Entity:Unit]\nVitality.MaxHP=100\nEvents=Hit,Pre\n[Event:Hit]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,1)\n[Event:Pre]\nEvent=OnPreTakeDamage\nEffect={effects}\n"
+    );
+    let compiled = compile_ini("budget.ini", &ini).unwrap();
+    let unit = compiled.symbols.template("Unit").unwrap();
+    let first = compiled.symbols.counter("C0").unwrap();
+    let mut sim = Sim::new(compiled.rules, 1);
+    sim.step(&[spawn(unit)]).unwrap();
+    let entity = sim.entities().next().unwrap();
+    assert_eq!(sim.health(entity), Some((99, 100)));
+    assert_eq!(sim.counter(ScopeTarget::Entity(entity), first), Some(0));
+    assert_eq!(
+        sim.diagnostics()[0].kind,
+        engine_sim::DiagnosticKind::EventLimit
+    );
+}
+
+#[test]
+fn later_frame_fuse_preserves_an_accepted_earlier_hit() {
+    let compiled = compile_ini(
+        "fuse.ini",
+        "
+[Counter:C]
+Scope=Entity
+Min=0
+Max=1
+Initial=0
+[Entity:Victim]
+Vitality.MaxHP=100
+Events=Hit
+[Entity:Overflow]
+Events=Tick
+[Event:Hit]
+Event=OnSpawn
+Effect=Eff_DealDamage(Self,10)
+[Event:Tick]
+Event=OnSpawn
+Effect=Eff_AddCounter(Self,C,1)
+",
+    )
+    .unwrap();
+    let victim = compiled.symbols.template("Victim").unwrap();
+    let overflow = compiled.symbols.template("Overflow").unwrap();
+    let mut inputs = vec![spawn(victim)];
+    inputs.extend(std::iter::repeat_n(
+        spawn(overflow),
+        engine_sim::MAX_FRAME_DERIVED_EVENTS,
+    ));
+    let mut sim = Sim::new(compiled.rules, 1);
+    sim.step(&inputs).unwrap();
+    let victim = sim
+        .entities()
+        .find(|&entity| sim.template(entity) == Some(victim))
+        .unwrap();
+    assert_eq!(sim.health(victim), Some((90, 100)));
+    assert_eq!(
+        sim.diagnostics()[0].kind,
+        engine_sim::DiagnosticKind::FrameEventLimit
+    );
+}
+
+#[test]
+fn competing_interceptions_diagnose_without_implicit_counter_priority() {
+    let compiled = compile_ini(
+        "shield.ini",
+        "
+[Counter:A]
+Scope=Entity
+Min=0
+Max=10
+Initial=10
+[Counter:B]
+Scope=Entity
+Min=0
+Max=10
+Initial=10
+[Entity:Unit]
+Vitality.MaxHP=100
+Events=Hit,Intercept
+[Event:Hit]
+Event=OnSpawn
+Effect=Eff_DealDamage(Self,5)
+[Event:Intercept]
+Event=OnPreTakeDamage
+Effect=Eff_InterceptDamageToCounter(Self,A),Eff_InterceptDamageToCounter(Self,B)
+",
+    )
+    .unwrap();
+    let unit = compiled.symbols.template("Unit").unwrap();
+    let mut sim = Sim::new(compiled.rules, 1);
+    sim.step(&[spawn(unit)]).unwrap();
+    let entity = sim.entities().next().unwrap();
+    assert_eq!(sim.health(entity), Some((95, 100)));
+    for name in ["A", "B"] {
+        assert_eq!(
+            sim.counter(
+                ScopeTarget::Entity(entity),
+                compiled.symbols.counter(name).unwrap()
+            ),
+            Some(10)
+        );
+    }
+    assert_eq!(
+        sim.diagnostics()[0].kind,
+        engine_sim::DiagnosticKind::AmbiguousInterception
+    );
 }

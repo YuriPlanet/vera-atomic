@@ -1,0 +1,318 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Bounded map-indexed splash contacts in stable slot order.
+use super::*;
+use engine_schema::WarheadId;
+
+impl Sim {
+    /// Positive-radius warheads only. Scale is Q32.32, before armor response.
+    pub(super) fn splash_contacts(
+        &self,
+        center: Position,
+        warhead: WarheadId,
+    ) -> Vec<(SlotHandle, i64)> {
+        let def = &self.rules.warheads[warhead.0 as usize];
+        let radius = i128::from(def.cell_spread);
+        debug_assert!(radius > 0 && self.map.is_some());
+        let reach = (def.cell_spread + ((1_i64 << 32) - 1)) >> 32;
+        let cell = center.cell_floor();
+        let mut contacts = Vec::new();
+        // An additional cell covers a fractional center at either map edge.
+        for dy in -reach - 1..=reach + 1 {
+            for dx in -reach - 1..=reach + 1 {
+                let (Ok(x), Ok(y)) = (
+                    i32::try_from(i64::from(cell.x) + dx),
+                    i32::try_from(i64::from(cell.y) + dy),
+                ) else {
+                    continue;
+                };
+                let Some(entity) = self.movement.occupant(CellCoord { x, y }) else {
+                    continue;
+                };
+                let Some(position) = self.position_slot(entity) else {
+                    continue;
+                };
+                let distance = (i128::from(position.x.to_bits()) - i128::from(center.x.to_bits()))
+                    .abs()
+                    .max((i128::from(position.y.to_bits()) - i128::from(center.y.to_bits())).abs());
+                if distance <= radius {
+                    let one = 1_i128 << 32;
+                    let factor = one - (one - i128::from(def.percent_at_max)) * distance / radius;
+                    contacts.push((entity, factor as i64));
+                }
+            }
+        }
+        contacts.sort_unstable_by_key(|entry| entry.0);
+        contacts.dedup_by_key(|entry| entry.0);
+        contacts
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_map::TerrainCell;
+    use engine_schema::compile_ini;
+
+    const INI: &str = "[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5\n\
+[Locomotor:Shell]\nMode=Ballistic\nSpeed=1\n\
+[Entity:Attacker]\nComponents=Transform\n\
+[Entity:Victim]\nComponents=Transform,Vitality\nVitality.MaxHP=200\n\
+[Entity:Shot]\nComponents=Transform,Locomotor_Ballistic,EcaHost\nLocomotor=Shell\nEvents=Impact\n\
+[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Self,100,Blast),Eff_DestroySelf\n";
+
+    fn map(width: i32, height: i32) -> Arc<StaticMap> {
+        Arc::new(
+            StaticMap::from_cells(
+                (0..height)
+                    .flat_map(|y| {
+                        (0..width).map(move |x| {
+                            (
+                                CellCoord { x, y },
+                                TerrainCell {
+                                    height: 0,
+                                    blocked: false,
+                                    edges: 15,
+                                },
+                            )
+                        })
+                    })
+                    .collect(),
+            )
+            .unwrap(),
+        )
+    }
+
+    fn center(x: i32, y: i32) -> Position {
+        Position {
+            x: SimFixed::from_bits((i64::from(x) << 32) + (1_i64 << 31)),
+            y: SimFixed::from_bits((i64::from(y) << 32) + (1_i64 << 31)),
+        }
+    }
+
+    #[test]
+    fn impact_cell_and_neighboring_entities_receive_falloff_once() {
+        let compiled = compile_ini("splash.ini", INI).unwrap();
+        let attacker = compiled.symbols.template("Attacker").unwrap();
+        let victim = compiled.symbols.template("Victim").unwrap();
+        let shot = compiled.symbols.template("Shot").unwrap();
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![
+                HouseSetup {
+                    side: 0,
+                    alliance: 0
+                };
+                2
+            ],
+            map(7, 1),
+        )
+        .unwrap();
+        let mut commands = vec![Command::Spawn {
+            template: attacker,
+            house: HouseId(0),
+            position: center(0, 0),
+        }];
+        commands.extend((2..=5).map(|x| Command::Spawn {
+            template: victim,
+            house: HouseId(1),
+            position: center(x, 0),
+        }));
+        sim.step(&commands).unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        let source = sim.registry.get(ids[0]).unwrap();
+        let target = sim.registry.get(ids[1]).unwrap();
+        sim.launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
+        sim.step(&[]).unwrap();
+        sim.step(&[]).unwrap();
+        assert_eq!(
+            ids[1..]
+                .iter()
+                .map(|&id| sim.health(id).unwrap().0)
+                .collect::<Vec<_>>(),
+            [100, 125, 150, 200]
+        );
+    }
+
+    #[test]
+    fn positive_spread_is_rejected_without_map() {
+        let compiled = compile_ini("splash.ini", INI).unwrap();
+        let event = compiled
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == "Impact")
+            .unwrap()
+            .id;
+        let error = match Sim::try_new(compiled.rules, 2) {
+            Ok(_) => panic!("splash needs a map"),
+            Err(error) => error,
+        };
+        assert!(
+            error
+                .unsupported_operations
+                .contains(&RuntimeUnsupported::Event(EventId(event)))
+        );
+    }
+
+    #[test]
+    fn impact_splash_uses_landing_cell_after_original_target_is_replaced() {
+        let compiled = compile_ini("splash.ini", INI).unwrap();
+        let attacker = compiled.symbols.template("Attacker").unwrap();
+        let victim = compiled.symbols.template("Victim").unwrap();
+        let shot = compiled.symbols.template("Shot").unwrap();
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![
+                HouseSetup {
+                    side: 0,
+                    alliance: 0
+                };
+                2
+            ],
+            map(4, 1),
+        )
+        .unwrap();
+        sim.step(&[
+            Command::Spawn {
+                template: attacker,
+                house: HouseId(0),
+                position: center(0, 0),
+            },
+            Command::Spawn {
+                template: victim,
+                house: HouseId(1),
+                position: center(2, 0),
+            },
+        ])
+        .unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        let source = sim.registry.get(ids[0]).unwrap();
+        let target = sim.registry.get(ids[1]).unwrap();
+        sim.launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
+        sim.step(&[
+            Command::Despawn { entity: ids[1] },
+            Command::Spawn {
+                template: victim,
+                house: HouseId(1),
+                position: center(2, 0),
+            },
+        ])
+        .unwrap();
+        let replacement = sim
+            .entities()
+            .find(|&id| sim.template(id) == Some(victim))
+            .unwrap();
+        assert_ne!(replacement, ids[1]);
+        sim.step(&[]).unwrap();
+        assert_eq!(sim.health(replacement), Some((100, 200)));
+    }
+
+    #[test]
+    fn moving_entity_with_two_reserved_cells_is_counted_once() {
+        let ini = format!(
+            "{INI}[Locomotor:Track]\nMode=GroundTrack\nSpeed=0.5\n[Entity:Runner]\nComponents=Transform,Vitality,Locomotor_Track,CommandQueue\nVitality.MaxHP=200\nLocomotor=Track\n"
+        );
+        let compiled = compile_ini("splash.ini", &ini).unwrap();
+        let runner = compiled.symbols.template("Runner").unwrap();
+        let warhead = engine_schema::WarheadId(
+            compiled
+                .symbols
+                .iter()
+                .find(|symbol| symbol.name == "Blast")
+                .unwrap()
+                .id,
+        );
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map(7, 1),
+        )
+        .unwrap();
+        sim.step(&[Command::Spawn {
+            template: runner,
+            house: HouseId(0),
+            position: center(3, 0),
+        }])
+        .unwrap();
+        let id = sim.entities().next().unwrap();
+        sim.step(&[Command::Move {
+            house: HouseId(0),
+            entities: vec![id],
+            target: CellCoord { x: 4, y: 0 },
+            append: false,
+        }])
+        .unwrap();
+        let handle = sim.registry.get(id).unwrap();
+        assert_eq!(
+            sim.movement.occupant(CellCoord { x: 3, y: 0 }),
+            Some(handle)
+        );
+        assert_eq!(
+            sim.movement.occupant(CellCoord { x: 4, y: 0 }),
+            Some(handle)
+        );
+        let contacts = sim.splash_contacts(center(3, 0), warhead);
+        assert_eq!(contacts.iter().filter(|entry| entry.0 == handle).count(), 1);
+    }
+
+    #[test]
+    fn derived_budget_rejects_all_damage_and_destroy_in_a_large_splash_bucket() {
+        let ini = INI.replace("CellSpread=2", "CellSpread=16");
+        let compiled = compile_ini("splash.ini", &ini).unwrap();
+        let attacker = compiled.symbols.template("Attacker").unwrap();
+        let victim = compiled.symbols.template("Victim").unwrap();
+        let shot = compiled.symbols.template("Shot").unwrap();
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![
+                HouseSetup {
+                    side: 0,
+                    alliance: 0
+                };
+                2
+            ],
+            map(20, 20),
+        )
+        .unwrap();
+        let mut commands = vec![Command::Spawn {
+            template: attacker,
+            house: HouseId(0),
+            position: center(19, 19),
+        }];
+        commands.extend((0..257).map(|i| Command::Spawn {
+            template: victim,
+            house: HouseId(1),
+            position: center(i % 17, i / 17),
+        }));
+        sim.step(&commands).unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        let source = sim.registry.get(ids[0]).unwrap();
+        let target = sim.registry.get(ids[1]).unwrap();
+        let projectile = sim
+            .launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
+        for _ in 0..30 {
+            if !sim.diagnostics().is_empty() {
+                break;
+            }
+            sim.step(&[]).unwrap();
+        }
+        assert!(
+            sim.diagnostics()
+                .iter()
+                .any(|d| d.kind == DiagnosticKind::EventLimit)
+        );
+        assert!(
+            ids[1..]
+                .iter()
+                .all(|&id| sim.health(id) == Some((200, 200)))
+        );
+        assert!(sim.is_alive_slot(projectile));
+    }
+}

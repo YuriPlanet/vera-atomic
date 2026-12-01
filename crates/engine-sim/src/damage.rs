@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Authoritative health and one ordered damage transaction at a time.
 
 use super::events::{Bucket, Event};
@@ -18,13 +21,28 @@ pub(super) struct Hit {
     pub(super) source: Option<SlotHandle>,
     pub(super) target: SlotHandle,
     pub(super) damage: i64,
+    pub(super) firepower: Option<i64>,
     pub(super) warhead: Option<WarheadId>,
     pub(super) depth: u8,
+    pub(super) chain: Option<usize>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct ChainStatus {
+    pub(super) derived: usize,
+    pub(super) stopped: bool,
+}
+
+#[derive(Default)]
+pub(super) struct ChainProgress {
+    pub(super) token: Option<usize>,
+    pub(super) status: ChainStatus,
 }
 
 #[derive(Default)]
 pub(super) struct Damage {
     pub(super) pending: Vec<Hit>,
+    pub(super) chains: Vec<ChainStatus>,
     pub(super) remaining: i64,
     pub(super) prevent_death: bool,
 }
@@ -48,6 +66,12 @@ impl Damage {
             hash.u32(hit.target.slot);
             hash.u32(hit.target.generation);
             hash.i64(hit.damage);
+            if let Some(firepower) = hit.firepower {
+                hash.u8(1);
+                hash.i64(firepower);
+            } else {
+                hash.u8(0);
+            }
             hash.u8(hit.depth);
             if let Some(warhead) = hit.warhead {
                 hash.u8(1);
@@ -55,11 +79,28 @@ impl Damage {
             } else {
                 hash.u8(0);
             }
+            if let Some(chain) = hit.chain {
+                hash.u8(1);
+                hash.u64(chain as u64);
+            } else {
+                hash.u8(0);
+            }
+        }
+        hash.u64(self.chains.len() as u64);
+        for chain in &self.chains {
+            hash.u64(chain.derived as u64);
+            hash.u8(u8::from(chain.stopped));
         }
     }
 }
 
 impl Sim {
+    fn weapon_damage_factor(&self, source: SlotHandle) -> i64 {
+        self.entities
+            .modifiers
+            .factor(source, ModifierKind::WeaponDamage)
+    }
+
     /// Current and maximum health of a living entity with a vitality component.
     pub fn health(&self, entity: EntityId) -> Option<(i64, i64)> {
         let handle = self.registry.get(entity)?;
@@ -71,7 +112,7 @@ impl Sim {
     pub(super) fn resolve_damage(&mut self, frame_derived: &mut usize, fused: &mut bool) {
         let mut queue = std::mem::take(&mut self.damage.pending);
         let mut cursor = 0;
-        while cursor < queue.len() && !*fused {
+        while cursor < queue.len() {
             let hit = queue[cursor];
             cursor += 1;
             self.apply_hit(hit, frame_derived, fused);
@@ -79,9 +120,20 @@ impl Sim {
         }
         queue.clear();
         self.damage.pending = queue;
+        // Timer roots run after this stage and can create chains for next frame.
+        self.damage.chains.clear();
     }
 
     fn apply_hit(&mut self, hit: Hit, frame_derived: &mut usize, fused: &mut bool) {
+        let mut chain = ChainProgress {
+            token: hit.chain,
+            status: hit
+                .chain
+                .map_or_else(ChainStatus::default, |id| self.damage.chains[id]),
+        };
+        if chain.status.stopped {
+            return;
+        }
         let Some(template) = self.template_slot(hit.target) else {
             return;
         };
@@ -90,14 +142,11 @@ impl Sim {
             return;
         };
         let response = self.rules.damage_response(hit.warhead, entity.armor);
-        let firepower = hit
-            .source
-            .filter(|&source| self.is_alive_slot(source))
-            .map_or(1 << 32, |source| {
-                self.entities
-                    .modifiers
-                    .factor(source, ModifierKind::WeaponDamage)
-            });
+        let firepower = hit.firepower.unwrap_or_else(|| {
+            hit.source
+                .filter(|&source| self.is_alive_slot(source))
+                .map_or(1 << 32, |source| self.weapon_damage_factor(source))
+        });
         let damage_taken = self
             .entities
             .modifiers
@@ -110,22 +159,22 @@ impl Sim {
         }
         self.damage.remaining = pending;
         self.damage.prevent_death = false;
-        self.damage_event(hit, Phase::PreTake, frame_derived, fused);
+        self.damage_event(hit, Phase::PreTake, frame_derived, fused, &mut chain);
         let Some(&old) = self.entities.health.get(hit.target.slot) else {
             return;
         };
         if self.damage.remaining >= old {
-            self.damage_event(hit, Phase::PreFatal, frame_derived, fused);
+            self.damage_event(hit, Phase::PreFatal, frame_derived, fused, &mut chain);
         }
         let minimum = i128::from(self.damage.prevent_death);
         let next = (i128::from(old) - i128::from(self.damage.remaining))
             .clamp(minimum, i128::from(max_hp)) as i64;
         if next != old {
             self.entities.health.insert(hit.target.slot, next);
-            self.damage_event(hit, Phase::PostTake, frame_derived, fused);
+            self.damage_event(hit, Phase::PostTake, frame_derived, fused, &mut chain);
         }
         if next == 0 {
-            self.damage_event(hit, Phase::Death, frame_derived, fused);
+            self.damage_event(hit, Phase::Death, frame_derived, fused, &mut chain);
             self.despawn_entity(hit.target);
         }
     }
@@ -136,11 +185,12 @@ impl Sim {
         phase: Phase,
         frame_derived: &mut usize,
         fused: &mut bool,
+        chain: &mut ChainProgress,
     ) {
-        if *fused {
+        if *fused || chain.status.stopped {
             return;
         }
-        self.drain(
+        self.drain_chain(
             Event {
                 bucket: Some(Bucket::Damage(phase)),
                 subject: SlotTarget::Entity(hit.target),
@@ -151,6 +201,7 @@ impl Sim {
             &[],
             frame_derived,
             fused,
+            chain,
         );
     }
 }

@@ -56,6 +56,11 @@ fn position(x: i32, y: i32) -> Position {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Observations {
     pub initial_health: i64,
+    pub initial_instant_target_health: i64,
+    pub flight_target_health_at_launch: i64,
+    pub shell_seen_in_flight: bool,
+    pub flight_target_health_after_arrival: i64,
+    pub shell_cleared_after_arrival: bool,
     pub initial_fields: usize,
     pub pulse_fields: usize,
     pub pulse_health: i64,
@@ -70,6 +75,11 @@ pub struct Observations {
 fn expected() -> Observations {
     Observations {
         initial_health: 250,
+        initial_instant_target_health: 75,
+        flight_target_health_at_launch: 100,
+        shell_seen_in_flight: true,
+        flight_target_health_after_arrival: 55,
+        shell_cleared_after_arrival: true,
         initial_fields: 2,
         pulse_fields: 2,
         pulse_health: 230,
@@ -120,6 +130,15 @@ pub fn record() -> io::Result<(Replay, Observations)> {
         .symbols
         .counter("Impact")
         .ok_or_else(|| io::Error::other("missing Impact"))?;
+    let template = |name| {
+        compiled
+            .symbols
+            .template(name)
+            .ok_or_else(|| io::Error::other(format!("missing template {name}")))
+    };
+    let direct = template("InstantTarget")?;
+    let flight = template("FlightTarget")?;
+    let shell = template("CombatShell")?;
     let setup = vec![
         Command::Spawn {
             template: defender,
@@ -130,6 +149,21 @@ pub fn record() -> io::Result<(Replay, Observations)> {
             template: protected,
             house: HouseId(1),
             position: position(3, 0),
+        },
+        Command::Spawn {
+            template: template("CombatShooter")?,
+            house: HouseId(0),
+            position: position(0, 4),
+        },
+        Command::Spawn {
+            template: direct,
+            house: HouseId(1),
+            position: position(1, 4),
+        },
+        Command::Spawn {
+            template: flight,
+            house: HouseId(1),
+            position: position(4, 4),
         },
     ];
     let world = map();
@@ -146,6 +180,14 @@ pub fn record() -> io::Result<(Replay, Observations)> {
         .entities()
         .find(|&id| sim.template(id) == Some(protected))
         .ok_or_else(|| io::Error::other("missing protected"))?;
+    let target_health = |sim: &Sim, target| {
+        sim.entities()
+            .find(|&id| sim.template(id) == Some(target))
+            .and_then(|id| sim.health(id))
+            .map(|(health, _)| health)
+            .ok_or_else(|| io::Error::other(format!("missing combat target {target:?}")))
+    };
+    let shell_present = |sim: &Sim| sim.entities().any(|id| sim.template(id) == Some(shell));
     let target = ScopeTarget::Entity(unit);
     let hp = |sim: &Sim| {
         sim.health(unit)
@@ -158,6 +200,7 @@ pub fn record() -> io::Result<(Replay, Observations)> {
     };
     let mut observed = Observations {
         initial_health: hp(&sim)?,
+        initial_instant_target_health: target_health(&sim, direct)?,
         initial_fields: sim.active_tile_effects(),
         ..Observations::default()
     };
@@ -175,6 +218,14 @@ pub fn record() -> io::Result<(Replay, Observations)> {
         recorder.step(&mut sim, &commands)?;
         event_result(&compiled.symbols, sim.diagnostics())?;
         match frame {
+            1 => {
+                observed.flight_target_health_at_launch = target_health(&sim, flight)?;
+                observed.shell_seen_in_flight = shell_present(&sim);
+            }
+            6 => {
+                observed.flight_target_health_after_arrival = target_health(&sim, flight)?;
+                observed.shell_cleared_after_arrival = !shell_present(&sim);
+            }
             90 => {
                 observed.pulse_health = hp(&sim)?;
                 observed.pulse_fields = sim.active_tile_effects();

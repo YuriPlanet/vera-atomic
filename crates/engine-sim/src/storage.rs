@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::{HouseId, MAX_ENTITIES, Position, SlotHandle, StepError, TemplateId};
 
 /// Owns entity allocation and all slot-indexed component lifecycle data.
@@ -12,6 +15,7 @@ pub(super) struct EntityStore {
     pub(super) entity_counters: Vec<Option<DenseSparseSet<i64>>>,
     pub(super) entity_components: Vec<Components>,
     pub(super) health: DenseSparseSet<i64>,
+    pub(super) projectiles: DenseSparseSet<super::projectile::Flight>,
     pub(super) modifiers: super::modifiers::Modifiers,
 }
 
@@ -28,6 +32,7 @@ impl EntityStore {
             entity_counters: (0..counters).map(|_| None).collect(),
             entity_components: Vec::new(),
             health: DenseSparseSet::default(),
+            projectiles: DenseSparseSet::default(),
             modifiers: super::modifiers::Modifiers::default(),
         }
     }
@@ -69,6 +74,7 @@ impl EntityStore {
         let i = entity.slot as usize;
         self.live[i] = false;
         self.health.remove(entity.slot);
+        self.projectiles.remove(entity.slot);
         for tag in self.entity_components[i].tags.drain(..) {
             self.entity_tags[tag as usize]
                 .as_mut()
@@ -181,6 +187,25 @@ impl<T> DenseSparseSet<T> {
 #[derive(Clone, Debug, Default)]
 pub(super) struct BitSet(pub(super) Vec<u64>);
 impl BitSet {
+    pub(super) fn iter_from(&self, first: usize) -> impl Iterator<Item = usize> + '_ {
+        self.0
+            .iter()
+            .enumerate()
+            .skip(first / 64)
+            .flat_map(move |(word, &bits)| {
+                let base = word * 64;
+                let mut remaining = bits & (u64::MAX << first.saturating_sub(base));
+                std::iter::from_fn(move || {
+                    if remaining == 0 {
+                        return None;
+                    }
+                    let bit = remaining.trailing_zeros() as usize;
+                    remaining &= remaining - 1;
+                    Some(base + bit)
+                })
+            })
+    }
+
     pub(super) fn contains(&self, index: usize) -> bool {
         self.0
             .get(index / 64)

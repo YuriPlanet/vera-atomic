@@ -1,6 +1,6 @@
 # VERA Atomic 架构图纸
 
-箭头表示数据流。实线表示已有的处理链路，虚线表示路线图中的接入点。
+箭头表示已接通的数据流。后续接入点见[路线图](roadmap.md)。
 
 ```mermaid
 flowchart TB
@@ -28,11 +28,10 @@ flowchart TB
     Headless["vera-headless"] --> Session
     Session -->|录制与校验| Net
     Assets --> Map
-    Assets -.-> Client
+    Archive -->|目录与 MIX 读取| Session
 
     classDef ready fill:#e8f3f6,stroke:#39667a,color:#132c38;
-    classDef planned fill:#f3f4f6,stroke:#64748b,color:#1e293b,stroke-dasharray:5 3;
-    class Compiler,Rules,Binary,Symbols,Math,Sim,Net,Archive,Assets,Map,Hash,Protocol,Client ready;
+    class Compiler,Rules,Binary,Symbols,Math,Sim,Net,Archive,Assets,Map,Hash,Protocol,Client,Session ready;
 ```
 
 ## 当前 Cargo 依赖
@@ -45,8 +44,8 @@ flowchart TB
 | `engine-client` 表现库 | `engine-render-proto` |
 | `engine-client` 可执行入口的 `app` 特性 | `engine-assets`、`engine-map`、`engine-math`、`engine-net`、`engine-schema`、`engine-sim` |
 
-地图提供格坐标、地面高度和静态通行数据，应用入口提供有序的资产源，仿真持有可变世界状态。表现库只读取表现数据包。`vera-headless` 只需要 `app`，`vera-client` 同时启用 `app` 和 `window`。[接口规范](primitive-contracts.md)
+应用入口的 `app` 特性用 `engine-assets` 组合目录和 MIX 读取器，并把有序资产源交给地图导入器。地图提供格坐标、地面高度和静态通行数据，仿真持有可变世界状态。表现库只读取表现数据包。`vera-headless` 只需要 `app`，`vera-client` 同时启用 `app` 和 `window`。[应用资产装配](../crates/engine-client/src/bin/support/retail.rs) · [接口规范](primitive-contracts.md)
 
-工作区统一采用 `GPL-3.0-only`。门禁允许 `engine-map` 和 `engine-client` 在实际接入时单向依赖 `engine-assets`。资产解码库继续保留上游版权和来源声明。[依赖门禁](../.github/scripts/check-workspace.ps1) · [许可证](../LICENSE) · [资产说明](../crates/engine-assets/NOTICE.md)
+工作区统一采用 `GPL-3.0-only`。门禁允许 `engine-map` 和 `engine-client` 的 `app` 特性单向依赖 `engine-assets`。资产解码库保留上游版权和来源声明。[依赖门禁](../.github/scripts/check-workspace.ps1) · [许可证](../LICENSE) · [资产说明](../crates/engine-assets/NOTICE.md)
 
 1,000 帧回放以 `compile_ini` 载入规则。六套 INI 场景以 `compile_layers` 验证静态编译，两者使用同一份强类型规则表示。六套玩法的运行时支持按路线图推进。[规则编译器说明](rule-compiler.md) · [离线回放测试](../crates/engine-net/tests/replay.rs)

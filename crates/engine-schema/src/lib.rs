@@ -7,15 +7,16 @@ use std::sync::Arc;
 mod rule_compiler;
 pub use rule_compiler::{
     AbilityDef, ArmorDef, CastStepDef, ConditionDef, DamageResponse, DataLinkDef, EffectDef,
-    EntityDef, EventDef, FilterDef, LocomotorDef, QueueManagerDef, TileEffectDef, TypedTables,
-    UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef, WarheadDef, WeaponSlotDef,
+    EntityDef, EventDef, FilterDef, LocomotorDef, ProjectileFlightDef, QueueManagerDef,
+    TileEffectDef, TypedTables, UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef, WarheadDef,
+    WeaponSlotDef,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, CastStepId, Color, Component, ConditionId, ConditionOp,
     CostMode, CounterComparison, DataLinkId, DestinationSelector, EffectId, EffectOp, EventId,
     EventOp, FilterId, FilterOp, LocomotorId, LocomotorMode, ModifierKind, QueueManagerId,
-    QueueMode, Relation, SourceLost, SourceOp, StepConnect, TileEffectId, TriggerMode, UiBindingId,
-    UiButtonId, UiPanelId, UiSlotId, WarheadId, WeaponSlotId,
+    QueueMode, Relation, SourceLost, SourceOp, StepConnect, TileEffectId, Trajectory, TriggerMode,
+    UiBindingId, UiButtonId, UiPanelId, UiSlotId, WarheadId, WeaponSlotId,
 };
 pub use rule_compiler::{IniLayer, Kind as RuleKind, Symbol as RuleSymbol, compile_layers};
 pub type EventKind = EventOp;
@@ -103,12 +104,36 @@ impl Rules {
     pub fn damage_response(
         &self,
         warhead: Option<WarheadId>,
-        mut armor: Option<ArmorId>,
+        armor: Option<ArmorId>,
     ) -> DamageResponse {
+        self.resolve_damage_response(warhead, armor, None)
+            .expect("unbounded lookup")
+    }
+    /// The same response lookup with a deterministic per-armor-step budget.
+    pub fn damage_response_bounded(
+        &self,
+        warhead: Option<WarheadId>,
+        armor: Option<ArmorId>,
+        budget: &mut usize,
+    ) -> Option<DamageResponse> {
+        self.resolve_damage_response(warhead, armor, Some(budget))
+    }
+    fn resolve_damage_response(
+        &self,
+        warhead: Option<WarheadId>,
+        mut armor: Option<ArmorId>,
+        mut budget: Option<&mut usize>,
+    ) -> Option<DamageResponse> {
         if let Some(warhead) = warhead.and_then(|id| self.warheads.get(id.0 as usize)) {
             while let Some(id) = armor {
+                if let Some(left) = budget.as_deref_mut() {
+                    if *left == 0 {
+                        return None;
+                    }
+                    *left -= 1;
+                }
                 if let Ok(index) = warhead.verses.binary_search_by_key(&id, |entry| entry.0) {
-                    return warhead.verses[index].1;
+                    return Some(warhead.verses[index].1);
                 }
                 armor = self
                     .armors
@@ -116,7 +141,7 @@ impl Rules {
                     .and_then(|armor| armor.parent);
             }
         }
-        DamageResponse::default()
+        Some(DamageResponse::default())
     }
     pub fn to_bytes(&self) -> Vec<u8> {
         rule_compiler::encode_tables(&self.0)

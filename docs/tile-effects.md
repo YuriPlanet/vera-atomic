@@ -17,15 +17,15 @@
 
 状态以按需页保存，仅活动格和类型含记录；每条记录在最小堆中恰有一个期限节点，反复刷新不积累旧节点，最后一条移除后释放该页。每帧最多处理 4096 个到期节点；超额会暴露 `tile_effect_diagnostic()` 并按期限、格索引和类型 ID 继续排队。延迟的记录在下次处理时若已到期则直接移除，不追补已错过的伤害；未到期时至多结算一次并以实际处理帧开始下一间隔。在预算积压期间，`active_tile_effects()` 包含等待移除的已到期记录。数值是处理上限，不是 2 万实体的性能实测。
 
-已记录的到期帧、下一 tick、堆唤醒帧、来源句柄和类型按规范顺序计入状态哈希。该分支预留规则编码 V9、仿真状态 V10、录像 V8；与前序武器和弹丸运行器合并后须重新生成并验证共同回放基准。集成时将 `advance_tile_effects()` 保持在移动与弹丸到达之后、伤害结算之前，并使实体到期事件仍在伤害之后执行。
+到期帧、下一次间隔、堆唤醒帧、来源句柄和类型按规范顺序计入状态哈希。规则编码 V9、仿真状态 V11、录像 V9。帧内在移动和弹丸推进之后、伤害结算之前处理地格信号。实体到期事件仍在伤害之后执行。
 
 ## 500 帧战斗录像
 
-[战斗原稿](../crates/engine-client/tests/fixtures/m2-combat-500.ini) 通过纯 INI 事件配置初始命中、护盾吸收及延迟恢复、地格脉冲和免疫实体；[执行与录像验收](../crates/engine-client/src/bin/support/m2_combat.rs) 直接编译该原稿。当前是 PR4/PR7 的脚本化冲击基线，自动武器和物理弹丸将在相关分支集成后扩展，不能以此宣称二者已经验收。
+[战斗原稿](../crates/engine-client/tests/fixtures/m2-combat-500.ini) 以 INI 配置自动即时武器、抛物线投射物、护盾吸收及延迟恢复、地格脉冲和免疫实体。[执行与录像验收](../crates/engine-client/src/bin/support/m2_combat.rs) 直接编译该原稿，检查源于 INI 的意外事件诊断时定位到节和行。
 
 ```powershell
 cargo run -p engine-client --no-default-features --features app --bin vera-headless --locked -- record-synthetic m2-combat-500 combat.vreplay
 cargo run -p engine-client --no-default-features --features app --bin vera-headless --locked -- verify-synthetic m2-combat-500 combat.vreplay
 ```
 
-录制检查初始生命 250、脉冲后生命 230、护盾先恢复到 10 再恢复到 20、录像第 200 帧再次命中后生命 200 且护盾 0、500 帧时护盾 150，免疫实体保持生命 300，两个地格效果按期消失。独立重放逐帧比较 [500 个哈希](../crates/engine-client/tests/fixtures/m2-combat-500-hashes.txt)；回归测试将录像第 200 帧的计数增量改为 0，断言首次差异恰为第 200 帧。该基准对应本分支版本，合并其他状态或编码变更后应在同一场景重新生成并复验。
+即时武器使目标生命从 100 降到 75。投射物飞行时另一目标仍有 100 点生命，到达后为 55，投射物释放。护盾实体初始生命 250、地格脉冲后为 230，录像第 200 帧再次命中后生命 200 且护盾为 0。500 帧时护盾恢复至 150，免疫实体保持 300 点生命，两个地格效果按期消失。新进程逐帧比较 [500 个哈希](../crates/engine-client/tests/fixtures/m2-combat-500-hashes.txt)。回归把第 200 帧的计数增量改为 0，要求前 199 帧一致，第 200 帧首次分歧。

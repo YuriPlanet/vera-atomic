@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use engine_math::SimFixed;
 use engine_schema::{CounterId, compile_ini};
 use engine_sim::{AllianceId, Command, EntityId, HouseId, Position, ScopeTarget, Sim, StepError};
@@ -19,6 +22,58 @@ fn change(entity: EntityId, counter: CounterId, delta: i64) -> Command {
         counter,
         delta,
     }
+}
+
+#[test]
+fn extending_an_active_timer_changes_its_deadline_and_count_clears_on_reuse() {
+    let compiled = compile_ini(
+        "timer-lifetime.ini",
+        "
+[Tag:Fired]
+[Tag:Leaked]
+[Counter:Extend]
+Scope=Entity
+Min=0
+Max=1
+Initial=0
+[Entity:Unit]
+Events=Start,Extend,Pulse,LeakCheck
+[Event:Start]
+Event=OnSpawn
+Effect=Eff_ResetTimer(Self,Pulse,2)
+[Event:Extend]
+Event=OnCounterChanged(Extend)
+Effect=Eff_AddTimerDuration(Self,Pulse,2)
+[Event:Pulse]
+Event=OnCustomSignal(Pulse)
+Condition=Cond_TriggeredTimesGTE(Self,Pulse,1)
+Effect=Eff_SetTag(Self,Fired,true)
+[Event:LeakCheck]
+Event=OnSpawn
+Condition=Cond_TriggeredTimesGTE(Self,Pulse,1)
+Effect=Eff_SetTag(Global,Leaked,true)
+",
+    )
+    .unwrap();
+    let unit = compiled.symbols.template("Unit").unwrap();
+    let extend = compiled.symbols.counter("Extend").unwrap();
+    let fired = compiled.symbols.tag("Fired").unwrap();
+    let leaked = compiled.symbols.tag("Leaked").unwrap();
+    let mut sim = Sim::new(compiled.rules, 1);
+    sim.step(&[spawn(unit)]).unwrap();
+    let old = sim.entities().next().unwrap();
+    sim.step(&[change(old, extend, 1)]).unwrap();
+    sim.step(&[]).unwrap();
+    sim.step(&[]).unwrap();
+    assert!(!sim.has_tag(ScopeTarget::Entity(old), fired));
+    sim.step(&[]).unwrap();
+    assert!(sim.has_tag(ScopeTarget::Entity(old), fired));
+    sim.step(&[Command::Despawn { entity: old }, spawn(unit)])
+        .unwrap();
+    assert!(!sim.has_tag(ScopeTarget::Global, leaked));
+    let new = sim.entities().next().unwrap();
+    assert_ne!(old, new);
+    assert!(!sim.has_tag(ScopeTarget::Entity(new), fired));
 }
 
 #[test]

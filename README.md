@@ -1,45 +1,62 @@
 # VERA Atomic
 
-VERA Atomic 是一个用 Rust 开发的 INI 驱动 RTS 引擎。Mod 作者可以用标签、计数器、条件和效果组合玩法。规则在加载时编译，仿真运行编译后的规则。原版 RA2/YR 遭遇战是计划中的首套兼容预设。
+**License:** `GPL-3.0-only` · **Language:** Rust (`Edition 2024`) · **Scale Target:** `32 Players / 20,000 Entities` · **Platforms:** `Windows / Linux`
 
-单局设计上限为 32 个玩家槽和 20,000 个同时存活实体。
+VERA Atomic 是一个用 Rust 从零构建的 **原子化 INI 驱动 RTS 引擎**。Mod 开发者无需编写任何编程语言，即可通过标签、计数器、条件、事件效果与高层预设自由组合玩法；经典《红色警戒 2 / 尤里的复仇》（RA2/YR）遭遇战将作为新内核上的第一套官方预设子集落地。
 
-项目的模块边界、原语接口和各阶段验收进度见 [架构图纸](docs/architecture.md)、[原语接口规范](docs/primitive-contracts.md) 与 [路线图](docs/roadmap.md)。
+> [!NOTE]
+> **当前项目阶段**：处于积极开发中（已完成 **M0 规格与编译/资产底座**、**M1 实图地面移动与 `wgpu` 窗口回放**、以及 **M2 前置底座与 32 阵营 × 20,000 活实体双平台规模回放验证**）。战斗伤害管线、技能、容器、数据驱动 UI、遭遇战 AI 与联机能力正按 [路线图](docs/roadmap.md) 推进。本仓库**不包含**任何商业 RA2/YR 游戏素材。
 
-VERA Atomic 工作区代码采用 `GPL-3.0-only`。移植自 VERA20K 的资产解码器保留上游版权、许可与来源声明。[许可证](LICENSE) · [资产来源](crates/engine-assets/NOTICE.md)
+---
 
-## 首个工程里程碑
+## 当前能力一览
 
-完成最小的 INI 编译、确定性仿真核心与 1,000 帧离线回放验证。当前工作区处于原型阶段，使用合成规则测试核心能力。
+| 模块方向 | 已实现并验证 | 规划与开发中 |
+| :--- | :--- | :--- |
+| **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V7 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
+| **仿真与确定性** | Q32.32 定点数、`EntityStore`、不透明 `EntityId`、具名条件、到期计时器、稀疏生命、护甲继承、伤害阶段、INI 护盾、自动索敌与瞬时武器、V7 回放 | 抛射体弹道与范围伤害、统一技能状态机、容器挂点、生产、遭遇战 AI |
+| **地图与资产** | 原版 `.map` 地形高度与 `GroundTrack` 通行网格导入（8×8 分块与有界直接索引）、A* 有界寻路与局部编队、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 只读解码 | 稀疏瓦片 AE（辐射）、桥梁表面 ID、32 位战争迷雾、`.vpak` 容器（署名清单 + 离线内容指纹） |
+| **客户端与联机** | `RenderFramePacket` 只读表现防火墙、静态地形缓冲 + `wgpu` 窗口渲染、框选/移动/追加巡逻、无界面入口 `vera-headless` | `UiBindingPacket` 与声明式 UI 画布、硬件 Z-Buffer 批渲染、声明式视觉层、锁步联机与 CnCNet L1/L2 适配 |
 
-## 首个玩法里程碑
+---
 
-用无界面的测试场景，从 INI 加载并运行一条完整的生产奖励规则。雷达在场时，同一阵营每完成 10 个动员兵，就由一座符合条件的重工免费排产 1 辆犀牛。
+## 文档导航
 
-- 多座雷达或重工同时在场时，每达到一次门槛只发一份奖励。
-- 同帧完成的单位全部计入，跨过门槛的余量保留到下一轮。
-- 只改 INI 即可更换门槛、前置建筑和奖励单位。
-- 同样的初始状态和输入回放得到一致的逐帧状态哈希。
+| 文档 | 内容说明 |
+| :--- | :--- |
+| [总规格书与长期蓝图](docs/atomic-engine-spec.md) | 10 个核心原子原语、12 条工程约束宪章、VERA20K 复用分层、CnCNet 接入规范、`.vrules`/`.vpak` 分发策略与 M0–M6 规划 |
+| [开发路线图与验收状态](docs/roadmap.md) | M0–M6 可勾选项、实测数据记录与当前阶段退出门禁 |
+| [架构图纸](docs/architecture.md) | 模块数据流图与 Workspace Crate 依赖矩阵 |
+| [原语接口契约](docs/primitive-contracts.md) | 十类原语的当前状态（已实现 / 仅编译 / 待实现）、所有权边界与 M1 坐标交接 |
+| [规则静态编译器说明](docs/rule-compiler.md) | INI 层叠语法、数据驱动预设展开、数值编码格式与当前仿真可执行范围 |
 
-生产奖励行为是下一个玩法里程碑，尚未完成。
+---
 
-当最后一座雷达消失时，阵营已积累的进度保留，但雷达不在场期间不继续累积。没有符合条件的重工，或重工队列已满时，待发奖励保留；雷达和可用重工重新出现后自动发放。
+## 工作区结构（8-Crate 单向 DAG）
 
-## 规则静态编译
+| Crate | 职责 |
+| :--- | :--- |
+| `engine-math` | 确定性 Q32.32 定点算术与溢出检查 |
+| `engine-schema` | 分层 INI 解析、数据驱动 `@Preset` 展开、静态环检测、强类型 `Rules` 编译与数值编码 |
+| `engine-assets` | `ArchiveSource` 抽象（目录 / `.mix`）及剥离自 VERA20K 的只读资产解码（MIX / SHP / VXL / HVA / TMP / PAL / CSF） |
+| `engine-map` | 静态分块地形网格（`StaticMap`）、有界格坐标与原版 `.map` 导入 |
+| `engine-sim` | 唯一权威仿真内核（`#![forbid(unsafe_code)]`，禁用 `String`、`BTreeMap`/`BTreeSet`、`HashMap`/`HashSet`、浮点与墙钟） |
+| `engine-net` | 版本化输入录像、逐帧 `state_hash` 离线校验（及后续锁步联机与 CnCNet L2 传输） |
+| `engine-render-proto` | 跨线程只读表现协议（`RenderFramePacket` / `TerrainPacket`） |
+| `engine-client` | 纯表现库与渲染入口（默认 `app` + `window` 启动 `vera-client`；`--no-default-features --features app` 启动无窗口 `vera-headless`） |
 
-`compile_ini` 和 `compile_layers` 共享分层加载、预设展开和类型检查，输出同一种 `Rules`。预设及 `Primary`、`Shield.*` 的兼容映射由 INI 声明。六份合成场景验证静态编译，护盾、生产奖励和主武器简写另有与手写原子表的字节级等价测试。
-
-仿真直接执行其中已支持的规则。当前生产奖励夹具仅静态编译按出厂事件更新 House 计数的片段；单次原子扣除门槛、选择一座有容量的工厂、保留余量及待发奖励仍按上面的玩法里程碑验收。[规则编译器说明](docs/rule-compiler.md)
+---
 
 ## 工作区与验证
 
-工作区划分为 `engine-math`、`engine-schema`、`engine-sim`、`engine-net`、`engine-assets`、`engine-map`、`engine-render-proto` 和 `engine-client`。`engine-map` 从原版地图与剧场数据导入高度和 GroundTrack 静态通行网格。`engine-net` 提供离线回放和有版本的录制文件。[地图导入来源与验证](crates/engine-map/NOTICE.md)
+### 环境要求
+- Rust 工具链（含 `rustfmt`、`clippy`，Workspace 使用 `Edition 2024`）
+- PowerShell Core（`pwsh`，Windows 与 Linux CI 共用依赖门禁和规模测试脚本）
+- 可选：本机正版 RA2 / Yuri's Revenge 游戏目录（仅用于本地实图场景与资产抽样运行）
 
-资源解析器源自 VERA20K 的只读资产代码，包含 MIX、SHP、VXL、HVA、TMP、PAL、CSF 的解析或解码。合成测试覆盖各格式；本地只读检查还验证了加密 MIX 及部分 CSF、VXL、HVA、PAL 数据，不能代表所有游戏资源均已验证。来源、许可、适用范围和已知解析行为见 [资产来源与说明](crates/engine-assets/NOTICE.md)；仓库不包含游戏素材。
+### 标准 CI 检查
 
-`engine_assets::ArchiveSource` 按逻辑名称和调用方给定的字节上限读取资源。目录和 MIX 使用同一入口，返回的共享字节可直接交给格式解析器。目录支持以 `/` 分隔的子路径，MIX 按单个文件名查找。[合成资产回归](crates/engine-assets/tests/archive_source.rs)
-
-使用安装了 Rust、rustfmt 和 clippy 的环境，在仓库根目录执行：
+在仓库根目录执行：
 
 ```powershell
 ./.github/scripts/check-workspace.ps1
@@ -48,22 +65,26 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-单独验证规则回放可运行 `cargo test -p engine-net --locked`。场景回放可运行 `cargo test -p engine-client --no-default-features --features app --bin vera-headless --locked`。
+专项快速回归：
+- 规则与离线回放回归：`cargo test -p engine-net --locked`
+- 无界面场景回放回归：`cargo test -p engine-client --no-default-features --features app --bin vera-headless --locked`
+- 合成资产源回归：`cargo test -p engine-assets --test archive_source --locked`（详情见 [资产来源与说明](crates/engine-assets/NOTICE.md)）
 
-依赖边界检查脚本需要 PowerShell Core（`pwsh`）；Windows 和 Linux CI 使用同一脚本和同一回放基线。
+### 运行本地 RA2/YR 地图与窗口客户端
 
-## M1 本地场景
-
-将 `$game` 设为本机 RA2/YR 资产目录。在 PowerShell 中运行下列命令。
+将 `$game` 设为本机 RA2/YR 游戏资源目录（本仓库不提供游戏素材）：
 
 ```powershell
+# 无界面跑通 1,000 个实体在 Anytown 上模拟 1,000 帧
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- run $game multimd.mix XMP03T4.MAP 1000 1000
+
+# 启动 wgpu 窗口客户端
 cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP 1000
 ```
 
-左键拖框选择，右键移动。按 `P` 后用右键设置巡逻点，`Enter` 提交，`Shift+Enter` 追加到现有命令，`Esc` 取消草稿。滚轮缩放，中键拖动或方向键平移。
+窗口操作：**左键拖框**选择单位，**右键**移动；按 `P` 进入巡逻草稿模式后**右键**打点，`Enter` 提交、`Shift+Enter` 追加、`Esc` 取消；**滚轮**缩放，**中键拖动**或 `WASD` / 方向键平移。
 
-窗口录像从首次发令开始计帧，默认录制 1,000 帧。选择一个新的录像文件名，日志和录像留在本机。
+**窗口录制与无界面逐帧核验**（从首次下达指令开始计帧，默认录 1,000 帧）：
 
 ```powershell
 New-Item -ItemType Directory -Force 'target/m1-review-logs' | Out-Null
@@ -72,11 +93,13 @@ cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify $game multimd.mix XMP03T4.MAP $recording
 ```
 
-使用 `vera-headless record ASSET_ROOT ARCHIVE ENTRY OUTPUT [ENTITY_COUNT] [FRAMES]` 可直接录制脚本场景。校验器先比对规则和地图摘要，再逐帧比对状态哈希。
+也可直接录制无界面脚本场景：`vera-headless record ASSET_ROOT ARCHIVE ENTRY OUTPUT [ENTITY_COUNT] [FRAMES]`。
 
-## M2 合成回放
+Anytown 窗口缓存验收可加 `--frames 500`：缩放平移并框选 1,000 个实体后分别提交移动与追加巡逻，确认退出输出 `recorded_frames=500 terrain_builds=1 terrain_uploads=1`，且无界面校验输出 `verified_frames=500`。
 
-用独立的无界面进程录制和验证同一份 500 帧合成场景。每次录制使用新的路径。
+### 合成回放、规模压测与基线维护
+
+**500 帧合成场景录制与跨进程校验**：
 
 ```powershell
 $recording = 'target/m2-500-{0}.vareplay' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
@@ -84,26 +107,18 @@ cargo run --locked -p engine-client --no-default-features --features app --bin v
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-synthetic m2-500 $recording
 ```
 
-默认 Windows 和 Linux CI 同时验证 M2 的 500 帧移动回放，以及原有 M0 规则和 M1 移动的两个 1,000 帧回归。
-
-规模验收使用 Release 无界面入口。两个场景各跑 500 帧，均在每次帧提交后核对 32 个阵营各有 625 个存活实体。输出目录应为本次运行新建的目录。
+**32 阵营 × 20,000 活实体 Release 规模验收**：
 
 ```powershell
 cargo build --release --locked -p engine-client --no-default-features --features app --bin vera-headless
 ./.github/scripts/run-m2-scale.ps1 -Binary ./target/release/vera-headless.exe -OutputDirectory ./target/m2-scale-local
 ```
 
-Linux 使用无 `.exe` 后缀的入口。`M2 scale replay` 工作流在两平台运行同一组场景并逐帧比较哈希。报告保留步进延迟分位数、峰值工作集、寻路请求和候选检查量。
+> Linux 下二进制无 `.exe` 后缀。手动触发 `M2 scale replay` 后，Windows 与 Linux 记录步进延迟分位数、峰值工作集、寻路请求和候选检查量，工作流逐帧比较两平台哈希。[地图导入说明](crates/engine-map/NOTICE.md)
 
-Anytown 窗口缓存验收沿用上一节的窗口启动命令，添加 `--frames 500`，使用新的录制路径。缩放与中键拖动后框选实体，在提交移动和追加巡逻前分别确认标题显示 `selected 1000`。退出日志应显示 `recorded_frames=500 terrain_builds=1 terrain_uploads=1`。无界面校验应输出 `verified_frames=500`，录制指令检查须确认两条命令使用同一组实体 ID。
-
-## 离线回放基线
-
-回放保存规则指纹、阵营数、初始化命令和有序的逐帧命令。初始化命令作为独立的一帧执行，返回的哈希仅对应随后记录的各帧。仿真先应用当帧命令，再按 FIFO 处理事件根。单链超限只终止该链，帧派生预算超限则同时停止当帧剩余事件根。两种情况均记录诊断，下一帧恢复事件处理。[原语接口规范](docs/primitive-contracts.md)
-
-新录像使用 V2。实体引用采用不透明 ID，状态哈希包含外部注册表。V1 离线读取保留历史槽位引用与旧哈希编码，并通过同一个仿真内核校验。依赖旧版无界编队搜索等已变更行为的录像会报告首个分歧帧。
-
-`engine-net` 的集成测试使用同一份 1,000 帧哈希基线检查确定性，并用修改过的有效输入检查首次分歧帧。只有在有意更改仿真语义、审查差异后才刷新基线。在 PowerShell 中运行：
+**回放格式与基线刷新原则**：
+- 当前录像格式为 **V7**。状态哈希纳入武器冷却与索敌轮转。实体引用继续使用不透明 `EntityId`。初始化命令单独执行一帧。
+- 仅在有意修改仿真语义并审查完整差分后才更新基准，禁止因测试失败盲目刷新：
 
 ```powershell
 $env:UPDATE_REPLAY_FIXTURE = '1'
@@ -112,4 +127,40 @@ Remove-Item Env:UPDATE_REPLAY_FIXTURE
 cargo test -p engine-net --test replay --locked
 ```
 
-提交前检查生成的基线变更，并在 Windows 和 Linux 上验证。不要仅因为测试失败而更新基线。
+---
+
+## 首个玩法里程碑
+
+下一个核心玩法验收目标是：在无界面场景中，完全由 INI 加载并跑通一套完整的**生产里程碑奖励**规则——**雷达在场时，同一阵营每真实完成生产 10 个动员兵，即由一座符合条件且有队列容量的重工免费排产 1 辆犀牛坦克**：
+
+- 多座雷达或重工同时在场时，每达到一次门槛只发一份奖励；
+- 同帧完成的单位全部计入，跨过门槛的余量保留到下一轮；
+- 仅修改 INI 即可更换门槛数值、前置建筑与奖励单位；
+- 最后一座雷达消失时保留已累计进度但不继续累积；重工不可用或队列满时保留待发额度并在条件恢复后自动补发；
+- 相同初始状态与输入序列回放得到的逐帧 `state_hash` 100% 一致。
+
+> 当前生产奖励夹具仅完成静态编译器验证，原子扣减门槛、工厂选槽、余量与补发将在 M3 验收。[规则编译器说明](docs/rule-compiler.md)
+
+---
+
+## 参与贡献
+
+欢迎参与架构演进、原生原语实现与回归测试！提交 PR 前请遵守 [AGENTS.md](AGENTS.md) 中的工程契约：
+
+1. **纯 INI 可组合优先**：玩法新机制通过数据配置暴露并附带纯 INI 用例，不接受硬编码业务耦合结构或动态库/暗桩补丁；
+2. **严守 Crate 边界与规模门禁**：单 Rust 源文件不超过 1,000 行，`engine-sim` 保持 `#![forbid(unsafe_code)]` 与确定性禁令；
+3. **统一源码许可头**：新增或重构的 `.rs` 文件顶部添加两行声明：
+   ```rust
+   // Copyright (c) 2026 VERA Atomic Contributors
+   // SPDX-License-Identifier: GPL-3.0-only
+   ```
+4. **本地通过完整检查**：合并前须跑通 `check-workspace.ps1`、`fmt`、`clippy -D warnings` 与 `--locked` 全量测试；
+5. **严禁提交商业素材与本机私人路径**：不要将游戏 `.mix`/`.map` 或本机绝对路径提交至 Git 历史。
+
+---
+
+## 许可证与致谢
+
+- **引擎代码**：工作区全部 Crate 均采用 [`GPL-3.0-only`](LICENSE) 开源许可。
+- **Mod 数据边界**：Mod 作者编写与分发的 INI、`.vrules` 与 `.vpak` 美术/音频资源属于引擎运行期读取的外部数据输入，版权与分发许可归原作者所有。
+- **上游来源**：`engine-assets` 与 `engine-map` 中的部分二进制资产/地图块只读解码移植自 VERA20K，上游版权、许可与验证范围详见 [crates/engine-assets/NOTICE.md](crates/engine-assets/NOTICE.md) 与 [crates/engine-map/NOTICE.md](crates/engine-map/NOTICE.md)。

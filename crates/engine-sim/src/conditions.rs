@@ -75,30 +75,41 @@ pub(super) fn supported(
 }
 
 pub(super) fn evaluate(sim: &Sim, event: Event, id: ConditionId) -> bool {
+    let mut remaining = MAX_VISITS;
+    evaluate_bounded(sim, event, id, &mut remaining).unwrap_or(false)
+}
+
+pub(super) fn evaluate_bounded(
+    sim: &Sim,
+    event: Event,
+    id: ConditionId,
+    remaining: &mut usize,
+) -> Result<bool, ()> {
     let mut work = vec![Work::Op(Condition::Ref(id))];
     let mut values = Vec::new();
     let mut visits = 0;
     while let Some(item) = work.pop() {
         visits += 1;
-        if visits > MAX_VISITS {
-            return false;
+        if visits > MAX_VISITS || *remaining == 0 {
+            return Err(());
         }
+        *remaining -= 1;
         match item {
             Work::Op(Condition::Ref(id)) => {
                 if !expand(&sim.rules, id, &mut work) {
-                    return false;
+                    return Err(());
                 }
             }
             Work::Op(op) => values.push(sim.matches(event, op)),
             Work::Not => {
                 let Some(value) = values.pop() else {
-                    return false;
+                    return Err(());
                 };
                 values.push(!value);
             }
             Work::All(count) | Work::Any(count) => {
                 if count > values.len() {
-                    return false;
+                    return Err(());
                 }
                 let start = values.len() - count;
                 let result = match item {
@@ -110,5 +121,5 @@ pub(super) fn evaluate(sim: &Sim, event: Event, id: ConditionId) -> bool {
             }
         }
     }
-    values == [true]
+    Ok(values == [true])
 }

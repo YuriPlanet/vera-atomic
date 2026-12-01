@@ -133,11 +133,11 @@ impl Movement {
         ground_spawn_cell_at_center(position)
             .is_some_and(|cell| map.cell(cell).is_some_and(|c| !c.blocked) && !self.occupied(cell))
     }
-    pub(super) fn occupant(&self, cell: CellCoord) -> Option<SlotHandle> {
-        self.occupancy.owner(cell)
-    }
     fn occupied(&self, cell: CellCoord) -> bool {
         self.occupancy.owner(cell).is_some()
+    }
+    pub(super) fn occupant(&self, cell: CellCoord) -> Option<SlotHandle> {
+        self.occupancy.owner(cell)
     }
     pub(super) fn spawn(&mut self, entity: SlotHandle, position: Position) {
         let i = entity.slot as usize;
@@ -490,6 +490,22 @@ impl Sim {
                     continue;
                 }
                 let action = if let Some(to) = unit.path.front().copied() {
+                    let locomotor = self.rules.templates()
+                        [self.entities.templates[entity.slot as usize].0 as usize]
+                        .locomotor
+                        .expect("active unit has a locomotor");
+                    let base_speed = self.rules.locomotors[locomotor.0 as usize]
+                        .speed
+                        .unwrap_or(0);
+                    let factor = self
+                        .entities
+                        .modifiers
+                        .factor(entity, engine_schema::ModifierKind::MoveSpeed);
+                    let speed = ((i128::from(base_speed) * i128::from(factor)) >> 32)
+                        .clamp(0, 1i128 << 32) as i64;
+                    if speed == 0 {
+                        continue;
+                    }
                     let from = movement.anchors[i]
                         .as_ref()
                         .unwrap()
@@ -502,14 +518,6 @@ impl Sim {
                         if reserve {
                             movement.reservations.set(&movement.occupancy, to, true);
                         }
-                        let locomotor = self.rules.templates()
-                            [self.entities.templates[i].0 as usize]
-                            .locomotor
-                            .expect("active unit has a locomotor");
-                        let speed = self.rules.locomotors[locomotor.0 as usize]
-                            .speed
-                            .unwrap_or(0)
-                            .clamp(0, 1i64 << 32);
                         let tx = (i64::from(to.x) << 32) + (1 << 31);
                         let ty = (i64::from(to.y) << 32) + (1 << 31);
                         let (x, y) = (
@@ -594,6 +602,8 @@ impl Sim {
                     movement.occupancy.insert(to, entity);
                     unit.reserved = Some(to);
                 }
+                self.spatial
+                    .moved(entity, self.entities.positions[i], position);
                 self.entities.positions[i] = position;
                 anchor.facing = facing;
                 if arrived {

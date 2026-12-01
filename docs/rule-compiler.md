@@ -16,13 +16,13 @@
 
 `Preset.Arguments` 列出允许的参数，`Required` 列出必填参数，`Positional` 按顺序指定可用的位置参数，位置参数须在具名参数之前。`Default.参数` 提供默认值，`Type.参数=Int` 及可选的 `Min.参数`、`Max.参数` 验证整数范围；未指定类型为合法名称。`${Entity}` 和 `${参数}` 可用于默认值、节名、字段值及绑定。默认值按 `Arguments` 顺序求值，引用应先声明。`Templates` 按顺序列出 `PresetSection`，后者通过 `Kind` 和 `Name` 指定生成的节，其他字段原样展开；`Ensure=yes` 允许已有节且要求生成字段一致。`Bindings` 列出 `PresetBinding`：`Select=Self` 或 `Select=Tag:标签` 选择宿主或带标签的实体模板，`Field` 与 `Value` 将值追加到实体的列表字段。标签选择发生在编译展开时，未匹配报错，不随运行时标签变化。`PresetCompat` 的 `Preset` 和 `Map.参数=旧字段` 把宿主旧字段映射为参数，同一实体不得同时使用同一预设和其兼容字段。
 
-例如 `Primary=Cannon` 展开为武器槽；`Shield.Strength` 等旧字段与 `@Preset=StandardShield(300)` 展开为同一护盾。护盾受到伤害时安排或重置一次恢复信号，恢复后仅在仍未满时继续安排：`Eff_SignalAfterIf` 在执行时判断条件，同一实体和事件的待执行信号被新计划覆盖。`IdleDelay` 和默认恢复间隔 15 的时间单位以及效果顺序尚待运行时实现验证。该规则没有所有空闲实体的周期计时器。两种预设及其手写原子规则通过数值字节与类型结构等价测试；不代表游戏行为已实现。
+例如 `Primary=Cannon` 展开为武器槽。`Shield.Strength` 等旧字段与 `@Preset=StandardShield(300)` 展开为同一护盾规则。规则在受击时安排一次恢复信号，并用 `Eff_SignalAfterIf` 在恢复事件的前态判断是否安排下一次。同一实体与信号的待执行计划可以重置。`IdleDelay` 和默认恢复间隔 15 均以帧计。预设及手写原子规则通过数值和类型等价测试。伤害拦截与护盾端到端行为在 M2 验收。[计时器契约](primitive-contracts.md#7-事件条件与效果)
 
 `ProductionMilestoneReward` 目前只展开静态片段：在带触发标签的实体上挂接出厂事件，以雷达存在条件更新 House 计数，并生成独立门槛、工厂存在条件和奖励技能。`RadarTag` 默认为宿主名称标签；这些定义尚未实现奖励结算，工厂存在也不代表队列有容量。生成节名冲突会报错。[生产奖励夹具](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) 与预设通过静态等价测试；按门槛原子扣减、选择一个可用工厂、余量和待发奖励属于 M3 运行时门禁。科技树示例使用 `OwnerFactory(Factory_War)`，其参数引用声明的工厂标签。
 
-## 数值序列版本 4
+## 数值序列版本 7
 
-`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。开头为 `56 41 00 04`，接着是 `u32` 标签数及按固定顺序编码的计数器、实体、事件、条件、效果、技能、筛选器、武器槽、UI 绑定、施放步骤、数据链、队列、UI 按钮、移动器、UI 槽和面板表。表及列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。v4 增加移动速度及联盟、阵营分组和全局选择器。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
+`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。开头为 `56 41 00 07`，接着是 `u32` 标签数及按固定顺序编码的规则表。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。v7 增加武器槽射程。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
 下面列出十原语在当前静态格式中的表达入口；它们是数据模型映射，不等于对应运行时能力已完成。
 
 | 原语 | 静态表达 |
@@ -40,6 +40,6 @@
 
 ## 仿真入口
 
-`compile_ini` 将单份 INI 交给 `compile_layers`。仿真直接读取共用的 `Rules`，执行生成和计数变更事件，以及受支持的标签和计数器操作。`OwnerAlliance`、`OwnerSide` 和 `Global` 选择相应分组数据。地图仿真执行 GroundTrack 的移动和巡逻指令。仿真初始化以类型化 ID 报告不支持的已挂载能力，调用方可从符号表查询来源。六套示例中的战斗、生产和 UI 以静态编译验收。[仿真入口](../crates/engine-sim/src/lib.rs)
+`compile_ini` 将单份 INI 交给 `compile_layers`。仿真直接读取共用的 `Rules`，执行生成、计数变化、到期信号和周期事件，以及受支持的标签和计数器操作。`OwnerAlliance`、`OwnerSide` 和 `Global` 选择相应分组数据。地图仿真执行 GroundTrack 的移动和巡逻指令。仿真初始化以类型化 ID 报告不支持的已挂载能力，调用方可从符号表查询来源。六套示例中的战斗、生产和 UI 以静态编译验收。[仿真入口](../crates/engine-sim/src/lib.rs)
 
-同一事件的匹配规则读取同一前态。对同一目标的同名标签同时增删时清除优先，同一计数器的增量先合并再按范围限幅。实际变化按目标和计数器 ID 入队，按广度优先分事件处理。后续事件读取已提交的状态，分步依赖可通过后续事件表达。[运行时事件行为](../crates/engine-sim/tests/simulation.rs)
+`[Event:名称]` 的字段为 `Event`、`Condition`、`Effect` 和 `Global`。同一事件的匹配规则读取同一前态。对同一目标的同名标签同时增删时清除优先，同一计数器的增量先合并再按范围限幅。实际变化按目标和计数器 ID 入队，按广度优先分事件处理。先后依赖通过仿真的显式事件阶段或串联事件表达。后续事件读取已提交的状态。[运行时事件行为](../crates/engine-sim/tests/simulation.rs)
