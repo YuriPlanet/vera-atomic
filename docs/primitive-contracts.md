@@ -72,9 +72,9 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 #### 生命与伤害阶段
 
-`Vitality.MaxHP` 用正整数声明生命上限，`Vitality.Armor` 引用可声明 `Parent` 的护甲。弹头以 `Verses=Armor(factor,acquire,retaliate,force)` 分别表达倍率和三种许可。继承查表取最近一层的声明，缺省为倍率 1 和允许。`Eff_DealDamage` 可携带弹头引用，负值恢复生命并按上限截断。
+`Vitality.MaxHP` 用正整数声明生命上限，`Vitality.Armor` 引用可声明 `Parent` 的护甲，父链至多包含 256 个定义。弹头以 `Verses=Armor(factor,acquire,retaliate,force)` 分别表达倍率和三种许可。继承查表取最近一层的声明，缺省为倍率 1 和允许。`Eff_DealDamage` 可携带弹头引用，负值恢复生命并按上限截断。
 
-一次命中依次应用火力、护甲和受伤倍率，再运行受击前拦截。剩余伤害达到当前生命时进入致死前拦截，`Eff_PreventDeath()` 将本次结算的生命下限设为 1。生命变化触发 `OnPostTakeDamage`，死亡触发 `OnDeath` 后释放实体。伤害事件将被击实体绑定为主体和 `Target`，有效来源绑定为 `Source`。同帧命中先于到期恢复。[伤害回归](../crates/engine-sim/tests/damage.rs)
+一次命中依次应用火力、护甲和受伤倍率，再运行受击前拦截。同桶可共同拦截一个计数器，命中同时要求从不同计数器拦截时会诊断并舍弃该桶写入。剩余伤害达到当前生命时进入致死前拦截，`Eff_PreventDeath()` 将本次结算的生命下限设为 1。生命变化触发 `OnPostTakeDamage`，死亡触发 `OnDeath` 后释放实体。伤害阶段将被击实体绑定为 `Self` 和 `Target`，存活且代际有效的来源绑定为 `Source`。派生伤害的各阶段沿用原事件根的预算。全帧熔断后，其他链先前接收的命中仍可结算基础伤害，后续事件规则跳过。同帧命中先于到期恢复。[伤害原语检视](damage-primitives.md) · [伤害回归](../crates/engine-sim/tests/damage.rs)
 
 ### 8. 技能
 
