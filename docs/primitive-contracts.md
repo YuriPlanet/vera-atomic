@@ -12,7 +12,7 @@
 
 `compile_ini` 与分层 `compile_layers` 共用同一编译流程，产出唯一的不可变强类型 `Rules` 和独立符号信息。`Rules` 内各类别的 ID 是 `u32` 类型化索引，名称和源位置属于符号表。同类别按名称分配 ID，新增其他类别不改变已有类别的分配顺序。实体模板自动获得同名标签。预设在编译期展开，生成节经过同一套验证。静态检查涵盖类型、引用、字段约束及同步条件和效果组合环。[编译入口与预设](rule-compiler.md) · [编译回归](../crates/engine-schema/tests/rule_compiler.rs)
 
-`Rules` 继续使用单一强类型表。M0 数值编码为 v3，M1 为移动速度和分组选择器升至 v4。编码以 `56 41 00 04` 开头，使用小端整数、显式枚举值和类型化 ID。编码布局变化须更新版本及回归基准，符号信息独立保存。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
+`Rules` 继续使用单一强类型表。M0 数值编码为 v3，M1 为移动速度和分组选择器升至 v4，M2 事件原语升至 v5。编码以 `56 41 00 05` 开头，使用小端整数、显式枚举值和类型化 ID。编码布局变化须更新版本及回归基准，符号信息独立保存。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
 
 规则表中的整数一般是 `i64`。计数值和增量的量纲由具体规则决定。已运行的 ECA 周期和信号延迟使用帧，执行时序见事件契约。冷却、充能、持续时间和距离等字段当前用于静态编译。`Appearance.Alpha` 是范围为 0 至 1 的 Q32.32 无量纲值，以 `i64` 原始位存储。仿真位置的 `x`、`y` 使用有符号 Q32.32 `SimFixed`，一个水平世界坐标单位等于一个格边长，地图交接见下文。[定点算术](../crates/engine-math/src/lib.rs)
 
@@ -52,7 +52,7 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 `[Condition:名称]` 恰选 `Op`、`All`、`Any` 或 `Not`，编译为 `ConditionDef`、`ConditionOp` 和类型化引用。条件操作携带选择器、标签或计数器 ID、布尔值及 `i64` 比较值。相同操作也可直接写在事件、筛选器等字段中，选择器是操作参数的一部分。
 
-**已实现**静态类型和引用检查、同步组合环检查，以及已挂载事件的 `Cond_Always`、上文所列作用域的标签查询与计数器比较。一个事件的所有条件基于该事件前态求值，随后提交效果。条件引用、组合和其他条件**仅编译**，M2 再扩展运行能力。
+**运行时验收**：已挂载事件支持 `Cond_Always`、`Cond_EntityAlive`、标签查询、计数器比较及具名条件的 `Op`、`All`、`Any`、`Not`。条件以非递归方式求值；展开超过 4,096 步的配置在仿真初始化时报告不支持。一个事件的所有条件基于该事件前态求值，随后提交效果。[可直接编译的 INI 与运行断言](../crates/engine-sim/tests/events.rs)
 
 ### 6. 目标筛选
 
@@ -64,11 +64,11 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 `[Event:名称]` 定义 `Event`、`Condition`、`Effect` 和可选 `Global`，可由 `Entity.Events` 挂载。`[Effect:名称]` 恰选 `Op` 或 `Sequence`。编译产出 `EventDef`、`EffectDef`、具名操作及类型化 ID，事件的模板订阅在编译链接时建立。事件与操作定义属于 `Rules`，事件队列、诊断和被效果修改的状态属于 `engine-sim`。
 
-**已实现** `OnSpawn`、`OnCounterChanged` 和到期计时器，以及 `Eff_SetTag`、`Eff_AddCounter` 的受限子集。生成与计数变化的 `Global=yes` 规则从全局订阅桶匹配，实体规则从当前模板订阅桶匹配。其他事件、效果及效果组合**仅编译**，运行接入按 M2 等阶段推进。
+**运行时验收**涵盖 `OnSpawn`、`OnCounterChanged`、`OnPeriodicTick`、`OnCustomSignal` 和标签、计数器写入。生成和计数变化匹配全局规则及实体模板规则。`Source`、`Target` 的显式绑定会校验实体存活和代际。当前生成、计数变化和计时事件仅绑定主体，战斗接入时提供来源、目标。计数变化使用实际被修改的作用域。
 
-`OnPeriodicTick(n)` 使用正数帧间隔。全局周期从第 0 帧起算，实体周期从生成帧起算。`Eff_SignalAfter` 与 `Eff_SignalAfterIf` 使用正数延迟，允许 `Self` 和 `Global`，目标分别匹配实体模板和全局的 `OnCustomSignal` 订阅。带条件的效果在写入前用目标上下文求值，支持 `[Condition:名称]` 中已接入运行时的单个 `Op`。同一目标与信号重新排程时替换到期帧，同桶同时排程取最短延迟。命令事件在到期之前完成，因此到期当帧的重排可以延后该信号。
+计时器时长使用正整数帧。全局周期从第 0 帧起算，实体周期从生成帧起算，按全局、实体槽位顺序处理同帧到期。`Eff_ResetTimer(actor,signal,delay)`、`Eff_CancelTimer(actor,signal)` 和 `Eff_AddTimerDuration(actor,signal,delta)` 针对有订阅的实体或全局信号。同桶取消优先，多次重置取最早到期，延长量合并后应用到当前或本桶新建的期限。单独延长需要已有期限。`Cond_TriggeredTimesGTE(actor,signal,count)` 比较该目标实际派发的累计次数。取消或熔断跳过的信号保持计数，实体销毁清除排程和计数。命令根先处理，因此可以在到期帧重置旧信号。[调度回归](../crates/engine-sim/tests/events.rs)
 
-初始化检查目标作用域和订阅是否匹配。全局规则向 `Self` 调度时，只有实际触发它的实体模板订阅了该信号才建立计时器。到期规则按全局、实体槽位顺序执行。同一目标在同一帧到期的信号和周期规则共享前态与提交批次。销毁会移除该代实体持有的计时器。尚未到期的逻辑排程进入状态哈希。[计时器回归](../crates/engine-sim/tests/events.rs)
+`Eff_SetModifier(target,source,kind,factor)` 和 `Eff_RemoveModifier(target,source,kind)` 对实体按来源保存 Q32.32 非负倍率。同桶同键设值取较小值，移除优先。不同来源按稳定句柄顺序相乘，来源或目标销毁时移除相关记录。当前支持 `WeaponDamage`、`DamageTaken`、`MoveSpeed`、`AttackSpeed`、`Range` 的配置、查询和哈希，战斗和移动的消费路径按阶段接入。[修饰器回归](../crates/engine-sim/tests/events.rs)
 
 ### 8. 技能
 

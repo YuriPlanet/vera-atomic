@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::{HouseId, MAX_ENTITIES, Position, SlotHandle, StepError, TemplateId};
 
 /// Owns entity allocation and all slot-indexed component lifecycle data.
@@ -11,6 +14,7 @@ pub(super) struct EntityStore {
     pub(super) entity_tags: Vec<Option<PagedBitSet>>,
     pub(super) entity_counters: Vec<Option<DenseSparseSet<i64>>>,
     pub(super) entity_components: Vec<Components>,
+    pub(super) modifiers: super::modifiers::Modifiers,
 }
 
 impl EntityStore {
@@ -25,6 +29,7 @@ impl EntityStore {
             entity_tags: (0..tags).map(|_| None).collect(),
             entity_counters: (0..counters).map(|_| None).collect(),
             entity_components: Vec::new(),
+            modifiers: super::modifiers::Modifiers::default(),
         }
     }
 
@@ -61,6 +66,7 @@ impl EntityStore {
     }
 
     pub(super) fn despawn(&mut self, entity: SlotHandle) {
+        self.modifiers.clear_entity(entity);
         let i = entity.slot as usize;
         self.live[i] = false;
         for tag in self.entity_components[i].tags.drain(..) {

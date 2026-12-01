@@ -1,4 +1,7 @@
-//! Version 3 canonical encoding of typed rule tables.
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Version 5 canonical encoding of typed rule tables.
 //!
 //! Each table is encoded in the order below, each sequence is prefixed with a
 //! little-endian u32 length, and each optional value with a one-byte presence
@@ -84,6 +87,11 @@ plain_enum!(StepConnect { StepConnect::BindSourceGroupToDest => 0 });
 plain_enum!(LocomotorMode { LocomotorMode::GroundTrack => 0, LocomotorMode::GroundWheel => 1, LocomotorMode::Infantry => 2, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4 });
 plain_enum!(Color { Color::Blue => 0, Color::Red => 1, Color::Green => 2, Color::Yellow => 3, Color::White => 4 });
 plain_enum!(CounterComparison { CounterComparison::Greater => 0, CounterComparison::GreaterOrEqual => 1, CounterComparison::Less => 2 });
+impl Encode for ModifierKind {
+    fn encode(&self, out: &mut Vec<u8>) {
+        (*self as u8).encode(out);
+    }
+}
 plain_enum!(DestinationSelector { DestinationSelector::RallyPoint => 0, DestinationSelector::Target => 1 });
 macro_rules! variant { ($out:ident, $n:literal $(, $v:expr)* $(,)?) => {{ ($n as u8).encode($out); $($v.encode($out);)* }}; }
 impl Encode for ActorSelector {
@@ -135,6 +143,7 @@ impl Encode for ConditionOp {
             Self::Always => variant!(out, 3),
             Self::EntityAlive(a) => variant!(out, 4, a),
             Self::OwnerHasEntityWithTag(t) => variant!(out, 10, t),
+            Self::TriggeredTimesGte(a, e, n) => variant!(out, 11, a, e, n),
         }
     }
 }
@@ -171,6 +180,13 @@ impl Encode for EffectOp {
             Self::SpawnEntity(e) => variant!(out, 21, e),
             Self::SignalAfter(a, e, n) => variant!(out, 22, a, e, n),
             Self::SignalAfterIf(a, e, n, c) => variant!(out, 23, a, e, n, c),
+            Self::ResetTimer(a, e, n) => variant!(out, 24, a, e, n),
+            Self::CancelTimer(a, e) => variant!(out, 25, a, e),
+            Self::AddTimerDuration(a, e, n) => variant!(out, 26, a, e, n),
+            Self::SetModifier(a, source, kind, factor) => {
+                variant!(out, 27, a, source, kind, factor)
+            }
+            Self::RemoveModifier(a, source, kind) => variant!(out, 28, a, source, kind),
         }
     }
 }
@@ -277,7 +293,7 @@ impl Encode for UiPanelDef {
 }
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 4];
+    let mut out = vec![0x56, 0x41, 0, 5];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);

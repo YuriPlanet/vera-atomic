@@ -14,7 +14,7 @@ VERA Atomic 是一个用 Rust 从零构建的 **原子化 INI 驱动 RTS 引擎*
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
 | **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、`VA\0\4` 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
-| **仿真与确定性** | Q32.32 定点数、`EntityStore` 与独立不透明 `EntityId`、5 级作用域标签 / 4 级作用域计数器、双分桶事件与前态快照求值、深度/单链/全帧三层熔断、到期帧计时器调度、`VAREPL\0\x03` 确定性回放 | 8 步伤害管线与 `ModifierStack`、4 类弹道与武器、统一技能状态机、`Container / Attachment`、工厂与父子数据链、遭遇战 AI |
+| **仿真与确定性** | Q32.32 定点数、`EntityStore` 与独立不透明 `EntityId`、作用域标签和计数器、同桶前态求值与预算熔断、具名条件、到期计时器和修饰器存储、V4 回放 | 伤害管线、武器与弹道、统一技能状态机、容器挂点、生产、遭遇战 AI |
 | **地图与资产** | 原版 `.map` 地形高度与 `GroundTrack` 通行网格导入（8×8 分块与有界直接索引）、A* 有界寻路与局部编队、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 只读解码 | 稀疏瓦片 AE（辐射）、桥梁表面 ID、32 位战争迷雾、`.vpak` 容器（署名清单 + 离线内容指纹） |
 | **客户端与联机** | `RenderFramePacket` 只读表现防火墙、静态地形缓冲 + `wgpu` 窗口渲染、框选/移动/追加巡逻、无界面入口 `vera-headless` | `UiBindingPacket` 与声明式 UI 画布、硬件 Z-Buffer 批渲染、声明式视觉层、锁步联机与 CnCNet L1/L2 适配 |
 
@@ -117,7 +117,7 @@ cargo build --release --locked -p engine-client --no-default-features --features
 > Linux 下二进制无 `.exe` 后缀。手动触发 `M2 scale replay` 后，Windows 与 Linux 记录步进延迟分位数、峰值工作集、寻路请求和候选检查量，工作流逐帧比较两平台哈希。[地图导入说明](crates/engine-map/NOTICE.md)
 
 **回放格式与基线刷新原则**：
-- 当前录像格式为 **V3**：实体引用使用不透明 `EntityId`，`state_hash` 覆盖外部注册表、移动与计时器状态。初始化命令作为独立一帧执行，不计入后续记录帧哈希；单链超限仅熔断该链，全帧派生预算超限会停止当帧剩余事件根并在下一帧恢复。
+- 当前录像格式为 **V4**。实体引用使用不透明 `EntityId`，`state_hash` 覆盖外部注册表、移动、计时器和修饰器状态。初始化命令单独执行一帧。全帧派生预算超限后跳过本帧剩余事件根，下一帧恢复。
 - 仅在有意修改仿真语义并审查完整差分后才更新基准，禁止因测试失败盲目刷新：
 
 ```powershell

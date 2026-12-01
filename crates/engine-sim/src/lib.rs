@@ -150,10 +150,12 @@ pub struct Diagnostic {
     pub kind: DiagnosticKind,
 }
 
+mod conditions;
 mod events;
 mod hash;
 mod identity;
 pub use identity::EntityId;
+mod modifiers;
 mod movement;
 pub use movement::{
     MovementDiagnostic, MovementDiagnosticKind, MovementStatus, MovementWork, PATHS_PER_FRAME,
@@ -193,6 +195,16 @@ pub struct Sim {
 }
 
 impl Sim {
+    /// Combined Q32.32 factor in stable source order, or None for a stale entity ID.
+    pub fn modifier_factor(
+        &self,
+        entity: EntityId,
+        kind: engine_schema::ModifierKind,
+    ) -> Option<i64> {
+        self.registry
+            .get(entity)
+            .map(|handle| self.entities.modifiers.factor(handle, kind))
+    }
     pub fn new(rules: Rules, house_count: u32) -> Self {
         Self::try_new(rules, house_count).expect("simulation rules contain unsupported operations")
     }
@@ -262,6 +274,16 @@ impl Sim {
                 {
                     house_tag_index[tag.0 as usize] = Some(0);
                 }
+            }
+        }
+        for condition in &rules.conditions {
+            if let Some(Condition::HasTag {
+                actor: ActorSelector::OwnerHouse,
+                tag,
+                ..
+            }) = condition.op
+            {
+                house_tag_index[tag.0 as usize] = Some(0);
             }
         }
         for (next, index) in house_tag_index.iter_mut().flatten().enumerate() {
@@ -503,6 +525,8 @@ impl Sim {
                     Some(Event {
                         bucket: Some(Bucket::Spawn),
                         subject: SlotTarget::Entity(entity),
+                        source: None,
+                        target: None,
                         depth: 0,
                     })
                 }
