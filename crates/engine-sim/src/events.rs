@@ -700,6 +700,7 @@ pub(super) fn compute_unsupported(
                     | Component::UiBindings
                     | Component::LocomotorBallistic
                     | Component::Weapons
+                    | Component::Appearance
             ) && !(has_map && matches!(c, Component::LocomotorTrack | Component::CommandQueue))
                 && !(*c == Component::Collider
                     && e.components.contains(&Component::LocomotorBallistic))

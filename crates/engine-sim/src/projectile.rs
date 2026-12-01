@@ -85,7 +85,6 @@ impl Sim {
     /// Launch from two live handles. The projectile does not occupy a ground cell.
     /// Non-guided projectiles aim at the target's launch position. Impact binds
     /// Target only if the same generation is still in the destination cell.
-    #[allow(dead_code, reason = "called by the auto-weapon integration")]
     pub(super) fn launch_projectile(
         &mut self,
         source: SlotHandle,
@@ -124,6 +123,14 @@ impl Sim {
         let owner = self.owner_slot(source).expect("live source");
         let entity = self.entities.allocate(template, owner, position)?;
         self.registry.insert(entity).expect("capacity checked");
+        self.weapons.spawn(
+            entity,
+            position,
+            self.rules.templates()[template.0 as usize]
+                .weapon_slots
+                .len(),
+            &mut self.entities.weapons,
+        );
         let seed =
             math::mix(self.frame ^ (u64::from(source.slot) << 32) ^ u64::from(source.generation))
                 ^ math::mix((u64::from(entity.slot) << 32) ^ u64::from(entity.generation));
@@ -274,6 +281,7 @@ impl Sim {
                 }
             };
             self.entities.positions[slot as usize] = next;
+            self.weapons.moved(entity, current, next);
             if arrived {
                 self.entities.projectiles.remove(slot);
                 let target = self

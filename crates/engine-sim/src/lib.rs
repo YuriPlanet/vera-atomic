@@ -652,7 +652,7 @@ impl Sim {
         self.advance_projectiles(&mut frame_derived, &mut frame_fused);
         self.resolve_damage(&mut frame_derived, &mut frame_fused);
         if !frame_fused {
-            self.auto_weapons();
+            self.auto_weapons(&mut frame_derived, &mut frame_fused);
             self.resolve_damage(&mut frame_derived, &mut frame_fused);
         }
         self.drain_due_events(frame_derived, frame_fused);

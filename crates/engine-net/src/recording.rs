@@ -19,7 +19,7 @@ use engine_sim::{
 use super::{InputLog, Replay, ReplayWorld};
 
 const MAGIC: &[u8; 7] = b"VAREPL\0";
-const VERSION: u8 = 6;
+const VERSION: u8 = 8;
 pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_FRAMES: usize = 1_000_000;
 const MAX_COMMANDS: usize = MAX_ENTITIES + MAX_PLAYERS as usize;

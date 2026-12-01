@@ -302,6 +302,8 @@ pub struct WeaponSlotDef {
     /// Q32.32 cells, bounded by the runtime.
     pub range: Option<i64>,
     pub ability: Option<AbilityId>,
+    /// Optional armor response used for target acquisition.
+    pub acquire_warhead: Option<WarheadId>,
     pub select_conditions: Vec<ConditionOp>,
     pub target_filter: Option<FilterId>,
 }

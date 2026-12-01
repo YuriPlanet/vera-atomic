@@ -142,6 +142,7 @@ pub fn compile(
                 tables.weapon_slots.push(WeaponSlotDef {
                     range,
                     ability: r.optional("Ability"),
+                    acquire_warhead: r.optional("AcquireWarhead"),
                     select_conditions: r.optional("SelectCondition").unwrap_or_default(),
                     target_filter: r.optional("TargetFilter"),
                 });
