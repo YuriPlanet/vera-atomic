@@ -168,6 +168,10 @@ impl Parse for EffectOp {
             (_, []) if !s.contains('(') => Self::Ref(EffectId::parse(s, i)?),
             _ => return Err(format!("unknown operation or invalid arguments: {s}")),
         };
+        if matches!(result, Self::SignalAfter(_, _, delay) | Self::SignalAfterIf(_, _, delay, _) if delay <= 0)
+        {
+            return Err("scheduled signal delay must be positive".into());
+        }
         Ok(result)
     }
 }

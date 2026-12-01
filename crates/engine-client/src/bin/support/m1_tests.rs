@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use engine_map::{CellCoord, StaticMap, TerrainCell};
@@ -37,13 +36,7 @@ fn movement_replay_checks_one_thousand_frames_and_first_changed_frame() {
     assert!(progress.arrived > 0 && progress.cycled > 0, "{progress:?}");
 
     let fresh = DemoSession::from_map(synthetic_map(false), 1_000).unwrap();
-    let hashes = replay
-        .verify_legacy_hashes_on_map(fresh.rules.clone(), Arc::clone(&fresh.map))
-        .unwrap();
-    if let Some(path) = std::env::var_os("VERA_M1_LEGACY_REPLAY") {
-        let historical = Replay::read_file(path).unwrap();
-        assert_eq!(fresh.verify(&historical).unwrap(), hashes);
-    }
+    let hashes = fresh.verify(&replay).unwrap();
     assert_eq!(hashes.len(), 1_000);
     let actual: String = hashes.iter().map(|hash| format!("{hash:016x}\n")).collect();
     if std::env::var_os("UPDATE_M1_REPLAY_FIXTURE").is_some() {
@@ -95,6 +88,7 @@ fn on_disk_round_trip_and_truncated_recording() {
     let path = recording_path();
     replay.write_file(&path).unwrap();
     let original = fs::read(&path).unwrap();
+    assert_eq!(&original[..8], b"VAREPL\0\x03");
     assert_eq!(
         replay.write_file(&path).unwrap_err().kind(),
         std::io::ErrorKind::AlreadyExists

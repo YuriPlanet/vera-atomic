@@ -6,9 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
 use engine_schema::compile_ini;
-use engine_sim::{
-    Command, HouseId, HouseSetup, LegacyCommand, LegacyEntityRef, Position, ScopeTarget, Sim,
-};
+use engine_sim::{Command, HouseId, HouseSetup, Position, ScopeTarget, Sim};
 
 use super::{Replay, ReplayError, ReplayWorld};
 
@@ -160,7 +158,7 @@ fn historical_input_reports_divergence_if_it_depends_on_unbounded_formation_fall
         .collect::<Vec<_>>();
     let template = compiled.symbols.template("Scout").unwrap();
     let center = |axis| SimFixed::from_bits((i64::from(axis) << 32) + (1 << 31));
-    let spawn = |house, cell: CellCoord| LegacyCommand::Spawn {
+    let spawn = |house, cell: CellCoord| Command::Spawn {
         template,
         house: HouseId(house),
         position: Position {
@@ -169,27 +167,25 @@ fn historical_input_reports_divergence_if_it_depends_on_unbounded_formation_fall
         },
     };
     let setup = vec![spawn(0, origin), spawn(1, opposite)];
-    let movement = |target| LegacyCommand::Move {
+    let mut simulation =
+        Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&map)).unwrap();
+    simulation.step(&setup).unwrap();
+    let entity = simulation.entities().next().unwrap();
+    let movement = |target| Command::Move {
         house: HouseId(0),
-        entities: vec![LegacyEntityRef {
-            slot: 0,
-            generation: 0,
-        }],
+        entities: vec![entity],
         target,
         append: false,
     };
 
-    let mut simulation =
-        Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&map)).unwrap();
-    simulation.step_legacy(&setup).unwrap();
     // The old unbounded scan found only the issuing unit's own origin. The
     // resulting order is identical to moving directly to that origin.
-    simulation.step_legacy(&[movement(origin)]).unwrap();
-    let mut replay = Replay::new_legacy(&compiled.rules, 2, setup, vec![vec![movement(opposite)]]);
+    simulation.step(&[movement(origin)]).unwrap();
+    let mut replay = Replay::new(&compiled.rules, 2, setup, vec![vec![movement(opposite)]]);
     replay.world = Some(ReplayWorld {
         map_fingerprint: map.fingerprint(),
         houses,
-        expected: vec![simulation.legacy_state_hash()],
+        expected: vec![simulation.state_hash()],
     });
     assert!(matches!(
         replay.verify_on_map(compiled.rules, map),

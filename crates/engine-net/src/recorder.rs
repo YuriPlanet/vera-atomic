@@ -5,11 +5,11 @@ use std::{io, sync::Arc};
 use engine_map::StaticMap;
 use engine_sim::{Command, HouseSetup, Rules, Sim};
 
-use crate::{InputLog, InputVersion, Replay, ReplayWorld, recording};
+use crate::{InputLog, Replay, ReplayWorld, recording};
 
 pub struct Recorder {
     rules_fingerprint: u64,
-    input: InputLog<Command>,
+    input: InputLog,
     world: ReplayWorld,
     bytes: u64,
     expected_frame: u64,
@@ -88,7 +88,7 @@ impl Recorder {
         Ok(Replay {
             rules_fingerprint: self.rules_fingerprint,
             house_count: self.world.houses.len() as u32,
-            input: InputVersion::Opaque(self.input),
+            input: self.input,
             world: Some(self.world),
         })
     }

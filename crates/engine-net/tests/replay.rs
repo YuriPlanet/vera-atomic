@@ -1,10 +1,7 @@
 use engine_math::SimFixed;
 use engine_net::{Replay, ReplayError};
 use engine_schema::{Compilation, IniLayer, compile_ini, compile_layers};
-use engine_sim::{
-    HouseId, LegacyCommand as Command, LegacyEntityRef, LegacyScopeTarget as ScopeTarget, Position,
-    StepError,
-};
+use engine_sim::{Command, EntityId, HouseId, Position, ScopeTarget, Sim, StepError};
 
 const RULES: &str = "\
 [Tag:Ready]
@@ -49,14 +46,16 @@ fn scenario(compiled: &Compilation, changed: bool) -> Replay {
         },
     };
     let setup = vec![spawn(0, 1), spawn(1, 2)];
+    let mut sim = Sim::try_new(compiled.rules.clone(), 2).unwrap();
+    sim.step(&setup).unwrap();
+    let first = sim.entities().next().unwrap();
+    let mut third = None;
+    let mut replacement = None;
     let mut frames = vec![Vec::new(); 1000];
     for frame in 1..=1000 {
         if frame % 10 == 0 {
             frames[frame - 1].push(Command::AddCounter {
-                target: ScopeTarget::Entity(LegacyEntityRef {
-                    slot: 0,
-                    generation: 0,
-                }),
+                target: ScopeTarget::Entity(first),
                 counter: count,
                 delta: if changed && frame == 400 { 2 } else { 1 },
             });
@@ -68,22 +67,35 @@ fn scenario(compiled: &Compilation, changed: bool) -> Replay {
                 delta: 3,
             });
         }
+        if frame == 100 {
+            frames[frame - 1].push(spawn(0, 9));
+        }
+        if frame == 130 {
+            frames[frame - 1].push(Command::Despawn {
+                entity: third.unwrap(),
+            });
+        }
+        if frame == 300 {
+            frames[frame - 1].push(spawn(1, 13));
+        }
+        if frame == 700 {
+            frames[frame - 1].push(Command::Despawn {
+                entity: replacement.unwrap(),
+            });
+        }
+        let before: Vec<_> = sim.entities().collect();
+        sim.step(&frames[frame - 1]).unwrap();
+        if frame == 100 || frame == 300 {
+            let added = sim.entities().find(|id| !before.contains(id)).unwrap();
+            if frame == 100 {
+                third = Some(added);
+            } else {
+                replacement = Some(added);
+            }
+        }
     }
-    frames[99].push(spawn(0, 9));
-    frames[129].push(Command::Despawn {
-        entity: LegacyEntityRef {
-            slot: 2,
-            generation: 0,
-        },
-    });
-    frames[299].push(spawn(1, 13));
-    frames[699].push(Command::Despawn {
-        entity: LegacyEntityRef {
-            slot: 2,
-            generation: 1,
-        },
-    });
-    Replay::new_legacy(&compiled.rules, 2, setup, frames)
+    assert_ne!(third, replacement);
+    Replay::new(&compiled.rules, 2, setup, frames)
 }
 
 #[test]
@@ -135,22 +147,19 @@ fn reports_rule_mismatch_and_step_location() {
         Err(ReplayError::RulesMismatch { .. })
     ));
     let invalid = Command::Despawn {
-        entity: LegacyEntityRef {
-            slot: 42,
-            generation: 0,
-        },
+        entity: EntityId::from_wire(42).unwrap(),
     };
-    let replay = Replay::new_legacy(&compiled.rules, 2, vec![invalid.clone()], vec![]);
+    let replay = Replay::new(&compiled.rules, 2, vec![invalid.clone()], vec![]);
     assert!(matches!(
         replay.run(compiled.rules.clone()),
-        Err(ReplayError::Setup(StepError::InvalidLegacyEntity(_)))
+        Err(ReplayError::Setup(StepError::InvalidEntity(_)))
     ));
-    let replay = Replay::new_legacy(&compiled.rules, 2, vec![], vec![vec![], vec![invalid]]);
+    let replay = Replay::new(&compiled.rules, 2, vec![], vec![vec![], vec![invalid]]);
     assert!(matches!(
         replay.run(compiled.rules),
         Err(ReplayError::Frame {
             frame: 2,
-            source: StepError::InvalidLegacyEntity(_)
+            source: StepError::InvalidEntity(_)
         })
     ));
 }
@@ -162,7 +171,7 @@ fn reports_an_unsupported_attached_event_at_initialization() {
         text: "[Entity:Drone]\nEvents=OnHit\n[Event:OnHit]\nEvent=OnPreTakeDamage\n",
     }])
     .expect("future events are valid static rules");
-    let replay = Replay::new_legacy(&compiled.rules, 1, vec![], vec![]);
+    let replay = Replay::new(&compiled.rules, 1, vec![], vec![]);
     assert!(matches!(
         replay.run(compiled.rules),
         Err(ReplayError::Initialization(_))

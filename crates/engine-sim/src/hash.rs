@@ -4,16 +4,7 @@ impl Sim {
     /// FNV-1a over explicit little-endian fields in canonical slot/ID order.
     pub fn state_hash(&self) -> u64 {
         let mut h = Fnv(0xcbf29ce484222325);
-        h.bytes(b"VERA-SIM-STATE\x04");
-        h.u64(self.legacy_state_hash());
-        self.registry.hash(&mut h);
-        h.0
-    }
-
-    /// Historical v1 hash used for verification of recordings made before external IDs.
-    pub fn legacy_state_hash(&self) -> u64 {
-        let mut h = Fnv(0xcbf29ce484222325);
-        h.bytes(b"VERA-SIM-STATE\x03");
+        h.bytes(b"VERA-SIM-STATE\x05");
         h.u64(self.rules_fingerprint);
         match self.map_fingerprint {
             Some(fingerprint) => {
@@ -81,6 +72,8 @@ impl Sim {
         }
         hash_group(&mut h, &self.global);
         self.movement.hash(&mut h);
+        self.registry.hash(&mut h);
+        self.timers.hash(&mut h);
         h.0
     }
 }

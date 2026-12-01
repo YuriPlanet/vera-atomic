@@ -1,4 +1,4 @@
-//! Binary storage for on-map input logs. Both formats use little-endian fields.
+//! Binary storage for on-map input logs. The format uses little-endian fields.
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -9,14 +9,14 @@ use engine_map::CellCoord;
 use engine_math::SimFixed;
 use engine_schema::{CounterId, TemplateId};
 use engine_sim::{
-    AllianceId, Command, EntityId, HouseId, HouseSetup, LegacyEntityRef, MAX_ENTITIES, MAX_PLAYERS,
-    MAX_WAYPOINTS, Position, ScopeTarget, SideId,
+    AllianceId, Command, EntityId, HouseId, HouseSetup, MAX_ENTITIES, MAX_PLAYERS, MAX_WAYPOINTS,
+    Position, ScopeTarget, SideId,
 };
 
-use super::{InputLog, InputVersion, Replay, ReplayWorld};
+use super::{InputLog, Replay, ReplayWorld};
 
-const MAGIC_V1: &[u8; 8] = b"VAREPL\0\x01";
-const MAGIC_V2: &[u8; 8] = b"VAREPL\0\x02";
+const MAGIC: &[u8; 7] = b"VAREPL\0";
+const VERSION: u8 = 3;
 pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_FRAMES: usize = 1_000_000;
 const MAX_COMMANDS: usize = MAX_ENTITIES + MAX_PLAYERS as usize;
@@ -26,39 +26,11 @@ fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-trait WireEntity: Copy {
-    fn decode(bits: u64) -> Option<Self>;
-    fn encode(self) -> u64;
-}
-
-impl WireEntity for EntityId {
-    fn decode(bits: u64) -> Option<Self> {
-        Self::from_wire(bits)
-    }
-    fn encode(self) -> u64 {
-        self.to_wire()
-    }
-}
-
-impl WireEntity for LegacyEntityRef {
-    fn decode(bits: u64) -> Option<Self> {
-        let slot = bits as u32;
-        ((slot as usize) < MAX_ENTITIES).then_some(Self {
-            slot,
-            generation: (bits >> 32) as u32,
-        })
-    }
-
-    fn encode(self) -> u64 {
-        (u64::from(self.generation) << 32) | u64::from(self.slot)
-    }
-}
-
 pub(crate) fn setup_bytes(houses: usize, commands: &[Command]) -> io::Result<u64> {
     let mut encoded = Vec::new();
     count_to(&mut encoded, houses, MAX_PLAYERS as usize)?;
     commands_to(&mut encoded, commands)?;
-    let total = (encoded.len() + MAGIC_V2.len() + 16 + houses * 8 + 4) as u64;
+    let total = (encoded.len() + MAGIC.len() + 1 + 16 + houses * 8 + 4) as u64;
     if total > MAX_BYTES {
         return Err(invalid("setup exceeds recording byte limit"));
     }
@@ -85,10 +57,8 @@ impl Replay {
             return Err(invalid("invalid replay frame count"));
         }
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(match &self.input {
-            InputVersion::Legacy(_) => MAGIC_V1,
-            InputVersion::Opaque(_) => MAGIC_V2,
-        });
+        bytes.extend_from_slice(MAGIC);
+        bytes.push(VERSION);
         u64_to(&mut bytes, self.rules_fingerprint);
         u64_to(&mut bytes, world.map_fingerprint);
         count_to(&mut bytes, world.houses.len(), MAX_PLAYERS as usize)?;
@@ -96,10 +66,7 @@ impl Replay {
             u32_to(&mut bytes, house.side);
             u32_to(&mut bytes, house.alliance);
         }
-        match &self.input {
-            InputVersion::Legacy(input) => write_input(&mut bytes, input, &world.expected)?,
-            InputVersion::Opaque(input) => write_input(&mut bytes, input, &world.expected)?,
-        }
+        write_input(&mut bytes, &self.input, &world.expected)?;
         publish(path.as_ref(), &bytes)
     }
 
@@ -112,11 +79,16 @@ impl Replay {
             return Err(invalid("recording exceeds the byte limit"));
         }
         let mut input = Input(bytes.as_slice());
-        let legacy = match &input.take::<8>()? {
-            MAGIC_V1 => true,
-            MAGIC_V2 => false,
-            _ => return Err(invalid("unsupported replay format")),
-        };
+        if &input.take::<7>()? != MAGIC {
+            return Err(invalid("invalid replay signature"));
+        }
+        let version = input.u8()?;
+        if version != VERSION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unsupported replay format V{version}; current format is V{VERSION}"),
+            ));
+        }
         let rules_fingerprint = input.u64()?;
         let map_fingerprint = input.u64()?;
         let houses = input.list(MAX_PLAYERS as usize, |r| {
@@ -128,13 +100,7 @@ impl Replay {
         if houses.is_empty() {
             return Err(invalid("recording has no player slots"));
         }
-        let (commands, expected) = if legacy {
-            let (log, hashes) = input.log()?;
-            (InputVersion::Legacy(log), hashes)
-        } else {
-            let (log, hashes) = input.log()?;
-            (InputVersion::Opaque(log), hashes)
-        };
+        let (commands, expected) = input.log()?;
         if !input.0.is_empty() {
             return Err(invalid("trailing replay bytes"));
         }
@@ -151,11 +117,7 @@ impl Replay {
     }
 }
 
-fn write_input<E: WireEntity>(
-    bytes: &mut Vec<u8>,
-    input: &InputLog<Command<E>>,
-    hashes: &[u64],
-) -> io::Result<()> {
+fn write_input(bytes: &mut Vec<u8>, input: &InputLog, hashes: &[u64]) -> io::Result<()> {
     commands_to(bytes, &input.setup)?;
     count_to(bytes, input.frames.len(), MAX_FRAMES)?;
     for (commands, &hash) in input.frames.iter().zip(hashes) {
@@ -199,11 +161,11 @@ fn cell_to(out: &mut Vec<u8>, value: CellCoord) {
     out.extend_from_slice(&value.y.to_le_bytes());
 }
 
-fn target_to<E: WireEntity>(out: &mut Vec<u8>, target: ScopeTarget<E>) {
+fn target_to(out: &mut Vec<u8>, target: ScopeTarget) {
     match target {
         ScopeTarget::Entity(handle) => {
             out.push(0);
-            u64_to(out, handle.encode());
+            u64_to(out, handle.to_wire());
         }
         ScopeTarget::House(HouseId(house)) => {
             out.push(1);
@@ -221,15 +183,15 @@ fn target_to<E: WireEntity>(out: &mut Vec<u8>, target: ScopeTarget<E>) {
     }
 }
 
-fn handles_to<E: WireEntity>(out: &mut Vec<u8>, handles: &[E]) -> io::Result<()> {
+fn handles_to(out: &mut Vec<u8>, handles: &[EntityId]) -> io::Result<()> {
     count_to(out, handles.len(), MAX_ENTITIES)?;
     for &handle in handles {
-        u64_to(out, handle.encode());
+        u64_to(out, handle.to_wire());
     }
     Ok(())
 }
 
-fn commands_to<E: WireEntity>(out: &mut Vec<u8>, commands: &[Command<E>]) -> io::Result<()> {
+fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result<()> {
     count_to(out, commands.len(), MAX_COMMANDS)?;
     for command in commands {
         validate_references(command)?;
@@ -247,7 +209,7 @@ fn commands_to<E: WireEntity>(out: &mut Vec<u8>, commands: &[Command<E>]) -> io:
             }
             Command::Despawn { entity } => {
                 out.push(1);
-                u64_to(out, entity.encode());
+                u64_to(out, entity.to_wire());
             }
             Command::AddCounter {
                 target,
@@ -299,9 +261,9 @@ fn commands_to<E: WireEntity>(out: &mut Vec<u8>, commands: &[Command<E>]) -> io:
     Ok(())
 }
 
-fn validate_references<E: WireEntity>(command: &Command<E>) -> io::Result<()> {
+fn validate_references(command: &Command) -> io::Result<()> {
     let bad_house = |house: &HouseId| house.0 >= MAX_PLAYERS;
-    let bad_handle = |entity: &E| E::decode(entity.encode()).is_none();
+    let bad_handle = |entity: &EntityId| EntityId::from_wire(entity.to_wire()).is_none();
     let bad = match command {
         Command::Spawn { house, .. } | Command::SetAlliance { house, .. } => bad_house(house),
         Command::Despawn { entity } => bad_handle(entity),
@@ -380,8 +342,8 @@ impl Input<'_> {
         }
         Ok(HouseId(house))
     }
-    fn handle<E: WireEntity>(&mut self) -> io::Result<E> {
-        E::decode(self.u64()?).ok_or_else(|| invalid("invalid replay entity reference"))
+    fn handle(&mut self) -> io::Result<EntityId> {
+        EntityId::from_wire(self.u64()?).ok_or_else(|| invalid("invalid replay entity reference"))
     }
     fn cell(&mut self) -> io::Result<CellCoord> {
         Ok(CellCoord {
@@ -389,7 +351,7 @@ impl Input<'_> {
             y: i32::from_le_bytes(self.take()?),
         })
     }
-    fn target<E: WireEntity>(&mut self) -> io::Result<ScopeTarget<E>> {
+    fn target(&mut self) -> io::Result<ScopeTarget> {
         match self.u8()? {
             0 => Ok(ScopeTarget::Entity(self.handle()?)),
             1 => Ok(ScopeTarget::House(self.house()?)),
@@ -399,7 +361,7 @@ impl Input<'_> {
             _ => Err(invalid("unknown replay scope")),
         }
     }
-    fn command<E: WireEntity>(&mut self) -> io::Result<Command<E>> {
+    fn command(&mut self) -> io::Result<Command> {
         match self.u8()? {
             0 => Ok(Command::Spawn {
                 template: TemplateId(self.u32()?),
@@ -448,7 +410,7 @@ impl Input<'_> {
         }
     }
 
-    fn log<E: WireEntity>(&mut self) -> io::Result<(InputLog<Command<E>>, Vec<u64>)> {
+    fn log(&mut self) -> io::Result<(InputLog, Vec<u64>)> {
         let setup = self.list(MAX_COMMANDS, Self::command)?;
         let count = self.count(MAX_FRAMES)?;
         if count == 0 {
@@ -469,12 +431,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn v1_commands_round_trip_and_reject_out_of_range_references() {
+    fn v3_commands_round_trip_and_reject_out_of_range_references() {
         let house = HouseId(MAX_PLAYERS - 1);
-        let entity = LegacyEntityRef {
-            slot: (MAX_ENTITIES - 1) as u32,
-            generation: 4,
-        };
+        let entity = EntityId::from_wire((4u64 << 32) | (MAX_ENTITIES as u64 - 1)).unwrap();
         let destination = CellCoord { x: -5, y: 9 };
         let mut commands = vec![
             Command::Spawn {
@@ -520,37 +479,24 @@ mod tests {
         commands_to(&mut encoded, &commands).unwrap();
         assert_eq!(encoded[..13], [10, 0, 0, 0, 0, 3, 0, 0, 0, 31, 0, 0, 0]);
         assert_eq!(
-            Input(&encoded)
-                .list(MAX_COMMANDS, Input::command::<LegacyEntityRef>)
-                .unwrap(),
+            Input(&encoded).list(MAX_COMMANDS, Input::command).unwrap(),
             commands
         );
         assert!(
             commands_to(
                 &mut Vec::new(),
-                &[Command::<LegacyEntityRef>::SetAlliance {
+                &[Command::SetAlliance {
                     house: HouseId(MAX_PLAYERS),
                     alliance: 0
                 }]
             )
             .is_err()
         );
-        assert!(
-            commands_to(
-                &mut Vec::new(),
-                &[Command::Despawn {
-                    entity: LegacyEntityRef {
-                        slot: MAX_ENTITIES as u32,
-                        generation: 0
-                    }
-                }]
-            )
-            .is_err()
-        );
+        assert!(EntityId::from_wire(MAX_ENTITIES as u64).is_none());
     }
 
     #[test]
-    fn v2_commands_round_trip_opaque_id_bytes() {
+    fn v3_commands_round_trip_opaque_id_bytes() {
         let wire = 9u64 << 32 | 1;
         let entity = EntityId::from_wire(wire).unwrap();
         let commands = [Command::Despawn { entity }];
@@ -559,13 +505,11 @@ mod tests {
         assert_eq!(&encoded[5..], &wire.to_le_bytes());
         assert_eq!(frame_bytes(&commands).unwrap(), encoded.len() as u64 + 8);
         assert_eq!(
-            Input(&encoded)
-                .list(MAX_COMMANDS, Input::command::<EntityId>)
-                .unwrap(),
+            Input(&encoded).list(MAX_COMMANDS, Input::command).unwrap(),
             commands
         );
         let mut invalid = vec![1];
         invalid.extend_from_slice(&(MAX_ENTITIES as u64).to_le_bytes());
-        assert!(Input(&invalid).command::<EntityId>().is_err());
+        assert!(Input(&invalid).command().is_err());
     }
 }

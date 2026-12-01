@@ -56,6 +56,28 @@ fn unrelated_operand_kinds_and_invalid_symbols_are_rejected() {
 }
 
 #[test]
+fn timer_intervals_and_delays_must_be_positive_at_their_ini_location() {
+    for (line, field) in [
+        (2, "Event=OnPeriodicTick(0)"),
+        (3, "Effect=Eff_SignalAfter(Self,E,0)"),
+        (3, "Effect=Eff_SignalAfterIf(Self,E,-1,Enabled)"),
+    ] {
+        let input = if line == 2 {
+            format!("[Event:E]\n{field}\n")
+        } else {
+            format!(
+                "[Event:E]\nEvent=OnCustomSignal(E)\n{field}\n[Condition:Enabled]\nOp=Cond_Always()\n"
+            )
+        };
+        let errors = compile(&input).unwrap_err();
+        assert!(errors.iter().any(|error| error.source == "test.ini"
+            && error.section == "Event:E"
+            && error.line == line
+            && error.message.contains("must be positive")));
+    }
+}
+
+#[test]
 fn only_eager_composition_cycles_are_static_errors() {
     let mut text = String::new();
     for i in 0..12000 {
