@@ -19,6 +19,7 @@ pub(super) enum Bucket {
     Counter(CounterId),
     Timer(TimerKind),
     TilePulse(EventId),
+    StatusPulse,
     Damage(Phase),
 }
 
@@ -322,7 +323,28 @@ impl Sim {
             .entity()
             .and_then(|entity| self.template_slot(entity))
             .map(|id| &self.event_rules.templates[id.0 as usize]);
-        if let Some(bucket) = event.bucket {
+        if event.bucket == Some(Bucket::StatusPulse) {
+            for occurrence in elapsed {
+                let TimerKind::Signal(id) = occurrence.kind else {
+                    unreachable!("status pulses select event IDs");
+                };
+                self.collect_effects(
+                    event,
+                    &[id.0 as usize],
+                    &mut writes.leaves,
+                    lanes,
+                    &mut budget.effects,
+                )?;
+            }
+        } else if let Some(bucket) = event.bucket {
+            if let (Bucket::Damage(phase), Some(entity)) = (bucket, event.entity()) {
+                let ids = self
+                    .entities
+                    .statuses
+                    .responses(&self.rules, entity, phase, &mut budget.effects)
+                    .map_err(|id| (id, DiagnosticKind::EffectWorkLimit))?;
+                self.collect_effects(event, &ids, &mut writes.leaves, lanes, &mut budget.effects)?;
+            }
             let bucket = match bucket {
                 Bucket::TilePulse(id) => Bucket::Timer(TimerKind::Signal(id)),
                 bucket => bucket,
@@ -408,7 +430,7 @@ impl Sim {
         if let Some(lane) = lanes.first() {
             budget.reserve(lane.rule)?;
         }
-        let remaining = self.prepare_writes(&mut writes.pending, &mut budget)?;
+        let remaining = self.prepare_writes(&mut writes.pending, &mut budget, context.firepower)?;
         chain.status.derived += budget.reserved;
         *frame_derived += budget.reserved;
         self.damage.remaining = remaining;

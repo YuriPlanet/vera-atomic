@@ -23,4 +23,6 @@
 
 `DamageContext.Raw` 为火力倍率后的护甲前入参，`Absorbed` 为已由拦截移出的伤害，`Final` 在同步前置阶段为当前剩余，受击后和死亡钩子中为实际有符号生命差值。伤害快照只在对应同步事件的条件和非串联效果内读取。用正值判断及签名倍率即可在 INI 中实现吸血和反伤。[可运行 INI 原稿](../crates/engine-sim/tests/fixtures/damage-values.ini) [数值运行回归](../crates/engine-sim/tests/value_exprs.rs)
 
+`Eff_DealDamageValue` 可显式给出第四项来源实体选择器。`Eff_DealDamageValue(Source,Backlash,None,Self)` 从原事件读取目标和数值，将命中归属及火力取自存活的 `Self`，并使用默认弹头。第三项也可指定弹头。省略第四项时沿用原事件来源及已捕获的弹道火力。[反伤运行回归](../crates/engine-sim/tests/status_presets.rs)
+
 发射与延期信号保存施法者 House，同目标同帧到期的信号仍从共同前态收集写入。伤害按目标、弹头、施法者 House 和包含代际的来源合并，各来源的命中独立计算火力。重置定时器保留最早到期请求及其归属。已失效的 `Source` 不能指向复用槽位，`CasterHouse` 仍可用于阵营级奖励。投射物、地格和延迟信号的持久快照进入状态哈希。[延迟归属回归](../crates/engine-sim/tests/caster_attribution.rs) [多来源伤害回归](../crates/engine-sim/tests/damage_sources.rs)

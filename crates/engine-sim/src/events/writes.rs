@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use engine_schema::{ArmorId, DamageOverflow, ModifierKind, TileEffectId, WarheadId};
+use engine_schema::{ArmorId, DamageOverflow, ModifierKind, StatusId, TileEffectId, WarheadId};
 
 /// The variant order is the canonical write order within one target.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -17,6 +17,7 @@ enum Field {
     Absorbed,
     Destroy,
     Modifier(ModifierKind, SlotHandle),
+    Status(StatusId),
 }
 
 #[derive(Clone, Copy)]
@@ -31,6 +32,7 @@ enum Write {
     Absorbed(i64),
     Destroy,
     Modifier(ModifierKind, SlotHandle, ModifierWrite),
+    Status(StatusId, bool),
 }
 
 #[derive(Clone, Copy)]
@@ -86,12 +88,15 @@ impl Write {
             Self::Absorbed(_) => Field::Absorbed,
             Self::Destroy => Field::Destroy,
             Self::Modifier(kind, source, _) => Field::Modifier(kind, source),
+            Self::Status(id, _) => Field::Status(id),
         }
     }
 
     fn merge(&mut self, other: Self) {
         match (self, other) {
-            (Self::Tag(_, a), Self::Tag(_, b)) => *a &= b,
+            (Self::Tag(_, a), Self::Tag(_, b)) | (Self::Status(_, a), Self::Status(_, b)) => {
+                *a &= b
+            }
             (Self::Counter(_, a), Self::Counter(_, b)) => {
                 a.amount += b.amount;
                 a.intercept = a.intercept.or(b.intercept);
@@ -125,6 +130,13 @@ pub(crate) struct PendingWrite {
     op: Write,
     rule: EventId,
     event: Event,
+    damage_origin: Option<DamageOrigin>,
+}
+
+#[derive(Clone, Copy)]
+struct DamageOrigin {
+    source: SlotHandle,
+    house: HouseId,
 }
 
 // Preserve a captured generation even if it has since died; only a missing
@@ -137,6 +149,21 @@ fn damage_source(event: Event) -> Option<SlotHandle> {
         event.source
     } else {
         event.source.or_else(|| event.entity())
+    }
+}
+
+fn damage_group(
+    write: &PendingWrite,
+    firepower: Option<i64>,
+) -> (Option<HouseId>, Option<SlotHandle>, Option<i64>) {
+    if let Some(origin) = write.damage_origin {
+        (Some(origin.house), Some(origin.source), None)
+    } else {
+        (
+            write.event.caster_house,
+            damage_source(write.event),
+            firepower,
+        )
     }
 }
 
@@ -347,7 +374,7 @@ impl Sim {
         // A rejected bucket must have identical costs after rule renaming.
         for (rule, effect, _) in leaves.clone() {
             let value = match effect {
-                Effect::DealDamageValue(_, id, _)
+                Effect::DealDamageValue(_, id, _, _)
                 | Effect::AddCounterValue(_, _, id)
                 | Effect::SetDamage(id) => Some(id),
                 _ => None,
@@ -389,24 +416,41 @@ impl Sim {
         writes: &mut Vec<PendingWrite>,
         budget: &mut WriteBudget,
     ) -> BucketResult {
-        let effect = match effect {
-            Effect::DealDamageValue(actor, value, warhead) => {
+        let (effect, damage_origin) = match effect {
+            Effect::DealDamageValue(actor, value, warhead, source) => {
                 let Some(value) = self.eval_value(event, value) else {
                     return Ok(());
                 };
-                Effect::DealDamage(actor, values::to_integer(value), warhead)
+                let origin = if let Some(source) = source {
+                    let Some(SlotTarget::Entity(source)) = self.actor_target(event, source) else {
+                        return Ok(());
+                    };
+                    let Some(house) = self.owner_slot(source) else {
+                        return Ok(());
+                    };
+                    Some(DamageOrigin { source, house })
+                } else {
+                    None
+                };
+                (
+                    Effect::DealDamage(actor, values::to_integer(value), warhead),
+                    origin,
+                )
             }
             Effect::AddCounterValue(actor, counter, value) => {
                 let Some(value) = self.eval_value(event, value) else {
                     return Ok(());
                 };
-                Effect::AddCounter {
-                    actor,
-                    counter,
-                    delta: values::to_integer(value),
-                }
+                (
+                    Effect::AddCounter {
+                        actor,
+                        counter,
+                        delta: values::to_integer(value),
+                    },
+                    None,
+                )
             }
-            effect => effect,
+            effect => (effect, None),
         };
         if let Effect::DealDamage(actor, damage, warhead) = effect {
             let Some(SlotTarget::Entity(center)) = self.actor_target(event, actor) else {
@@ -421,6 +465,7 @@ impl Sim {
                     op: Write::Damage(warhead, i128::from(amount)),
                     rule,
                     event,
+                    damage_origin,
                 });
             }
             return Ok(());
@@ -476,6 +521,8 @@ impl Sim {
                 )
             }
             Effect::ApplyTileEffect(actor, id) => (actor, Write::TileEffect(id)),
+            Effect::ApplyStatus(actor, id) => (actor, Write::Status(id, true)),
+            Effect::RemoveStatus(actor, id) => (actor, Write::Status(id, false)),
             Effect::PreventDeath => (ActorSelector::Self_, Write::PreventDeath),
             Effect::DestroySelf => (ActorSelector::Self_, Write::Destroy),
             Effect::DestroyEntity(actor) => (actor, Write::Destroy),
@@ -556,6 +603,7 @@ impl Sim {
             op,
             rule,
             event,
+            damage_origin: None,
         });
         Ok(())
     }
@@ -564,6 +612,7 @@ impl Sim {
         &self,
         writes: &mut Vec<PendingWrite>,
         budget: &mut DerivedBudget,
+        firepower: Option<i64>,
     ) -> BucketResult<i64> {
         let attribution = writes.first().map(|write| write.event);
         // Synchronous edits share the bucket pre-state and cannot choose a
@@ -596,14 +645,9 @@ impl Sim {
                 write.target,
                 write.op.field(),
                 if matches!(write.op, Write::Damage(..)) {
-                    write.event.caster_house
+                    damage_group(write, firepower)
                 } else {
-                    None
-                },
-                if matches!(write.op, Write::Damage(..)) {
-                    damage_source(write.event)
-                } else {
-                    None
+                    (None, None, None)
                 },
             )
         });
@@ -617,8 +661,7 @@ impl Sim {
             while let Some(next) = writes.get(read)
                 && (next.target, next.op.field()) == (merged.target, merged.op.field())
                 && (!matches!(merged.op, Write::Damage(..))
-                    || (next.event.caster_house, damage_source(next.event))
-                        == (merged.event.caster_house, damage_source(merged.event)))
+                    || damage_group(next, firepower) == damage_group(&merged, firepower))
             {
                 let preferred = |event: Event| {
                     (
@@ -639,6 +682,7 @@ impl Sim {
                 };
                 if choose_next {
                     merged.event = next.event;
+                    merged.damage_origin = next.damage_origin;
                 }
                 merged.op.merge(next.op);
                 merged.rule = merged.rule.min(next.rule);
@@ -724,6 +768,7 @@ impl Sim {
                 op: Write::Absorbed(absorbed),
                 rule,
                 event: attribution.expect("interception has a write"),
+                damage_origin: None,
             });
         }
         Ok(remaining)
@@ -849,16 +894,22 @@ impl Sim {
                     self.entities.modifiers.set(target, source, kind, factor);
                 }
             }
+            Write::Status(id, present) => {
+                if let SlotTarget::Entity(target) = write.target {
+                    self.entities.statuses.set(&self.rules, target, id, present);
+                }
+            }
             Write::Damage(warhead, damage) => {
                 let SlotTarget::Entity(target) = write.target else {
                     unreachable!("damage target must be an entity");
                 };
                 let token = chain.token(&mut self.damage);
+                let (caster_house, source, firepower) = damage_group(&write, context.firepower);
                 self.damage.pending.push(Hit {
-                    source: damage_source(event),
+                    source,
                     target,
-                    caster_house: event.caster_house,
-                    firepower: context.firepower,
+                    caster_house,
+                    firepower,
                     damage: damage.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
                     warhead,
                     depth: event.depth + 1,

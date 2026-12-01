@@ -48,7 +48,7 @@ fn compiles_typed_postfix_values_and_damage_operations() {
                 DamageOverflow::Spill
             ),
             E::SetDamage(V(0)),
-            E::DealDamageValue(A::Target, V(0), Some(engine_schema::WarheadId(0))),
+            E::DealDamageValue(A::Target, V(0), Some(engine_schema::WarheadId(0)), None),
             E::AddCounterValue(A::CasterHouse, CounterId(0), V(1))
         ]
     );
@@ -136,5 +136,65 @@ fn redirect_validates_bounds_and_enum_values() {
     }
     for args in ["Self,C,A,0,0,Discard", "Self,C,A,1,1,Spill"] {
         assert!(compile(&format!("{prefix}Eff_RedirectDamageToCounter({args})\n")).is_ok());
+    }
+}
+
+#[test]
+fn damage_value_source_is_optional_and_encoded() {
+    let prefix = "[Warhead:W]\n[ValueExpr:V]\nExpr=1\n[Event:E]\nEvent=OnSpawn\nEffect=";
+    let old = compile(&format!("{prefix}Eff_DealDamageValue(Target,V)\n")).unwrap();
+    assert_eq!(
+        old.rules.events[0].effects[0],
+        E::DealDamageValue(A::Target, V(0), None, None)
+    );
+    let specified = compile(&format!(
+        "{prefix}Eff_DealDamageValue(Target,V,None,Self)\n"
+    ))
+    .unwrap();
+    assert_eq!(
+        specified.rules.events[0].effects[0],
+        E::DealDamageValue(A::Target, V(0), None, Some(A::Self_))
+    );
+    assert_ne!(old.rules.to_bytes(), specified.rules.to_bytes());
+    let warhead = compile(&format!("{prefix}Eff_DealDamageValue(Target,V,W,Source)\n")).unwrap();
+    assert_eq!(
+        warhead.rules.events[0].effects[0],
+        E::DealDamageValue(
+            A::Target,
+            V(0),
+            Some(engine_schema::WarheadId(0)),
+            Some(A::Source)
+        )
+    );
+    assert!(
+        compile(&format!(
+            "{prefix}Eff_DealDamageValue(Target,V,Missing,Self)\n"
+        ))
+        .is_err()
+    );
+    assert!(
+        compile(&format!(
+            "{prefix}Eff_DealDamageValue(Target,V,None,Missing)\n"
+        ))
+        .is_err()
+    );
+}
+
+#[test]
+fn reflect_preset_sets_source_while_life_steal_keeps_inherited_source() {
+    let c = compile("[Entity:Unit]\n@Preset=ReflectDamage(0.5),LifeSteal(0.5)\n").unwrap();
+    for (name, expected) in [
+        ("Unit_ReflectDamage", Some(A::Self_)),
+        ("Unit_LifeSteal", None),
+    ] {
+        let id = c
+            .symbols
+            .iter()
+            .find(|symbol| symbol.kind == RuleKind::Event && symbol.name == name)
+            .unwrap()
+            .id;
+        assert!(
+            matches!(c.rules.events[id as usize].effects[0], E::DealDamageValue(A::Source, _, None, source) if source == expected)
+        );
     }
 }

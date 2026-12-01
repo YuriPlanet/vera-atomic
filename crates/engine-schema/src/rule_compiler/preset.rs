@@ -1,3 +1,7 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::parse::{Fixed, Index, Parse};
 use super::{Diagnostic, Field, Section, SourceLocation};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -183,6 +187,13 @@ fn apply(
         }
     }
     for arg in &arguments {
+        if get(def, &format!("Type.{arg}")) == Some("List")
+            && let Some(value) = vars.get_mut(*arg)
+            && value.starts_with('(')
+            && value.ends_with(')')
+        {
+            *value = value[1..value.len() - 1].to_owned();
+        }
         let Some(value) = vars.get(*arg) else {
             continue;
         };
@@ -214,6 +225,51 @@ fn apply(
                         errors,
                         loc,
                         format!("invalid integer argument {arg} for preset {preset}"),
+                    );
+                    return;
+                }
+            }
+            "Fixed" => {
+                let index = Index::new();
+                let parsed = Fixed::parse(value, &index).map(|v| v.0);
+                let min =
+                    get(def, &format!("Min.{arg}")).map(|s| Fixed::parse(s, &index).map(|v| v.0));
+                let max =
+                    get(def, &format!("Max.{arg}")).map(|s| Fixed::parse(s, &index).map(|v| v.0));
+                if parsed.is_err()
+                    || min.as_ref().is_some_and(Result::is_err)
+                    || max.as_ref().is_some_and(Result::is_err)
+                    || min
+                        .and_then(Result::ok)
+                        .is_some_and(|v| parsed.as_ref().is_ok_and(|n| *n < v))
+                    || max
+                        .and_then(Result::ok)
+                        .is_some_and(|v| parsed.as_ref().is_ok_and(|n| *n > v))
+                {
+                    fail(
+                        errors,
+                        loc,
+                        format!("invalid fixed argument {arg} for preset {preset}"),
+                    );
+                    return;
+                }
+            }
+            "Bool" => {
+                if bool::parse(value, &Index::new()).is_err() {
+                    fail(
+                        errors,
+                        loc,
+                        format!("invalid boolean argument {arg} for preset {preset}"),
+                    );
+                    return;
+                }
+            }
+            "List" => {
+                if super::parse::list(value).is_err() {
+                    fail(
+                        errors,
+                        loc,
+                        format!("invalid list argument {arg} for preset {preset}"),
                     );
                     return;
                 }

@@ -384,15 +384,21 @@ fn different_types_on_one_tile_can_combine_damage_and_healing() {
     let input = INPUT.replace("\r\n", "\n").replace(
         "Effect=Eff_ApplyTileEffect(Self,Field)\n[Event:RefreshA]",
         "Effect=Eff_ApplyTileEffect(Self,Field),Eff_ApplyTileEffect(Self,Heal)\n[Event:RefreshA]",
-    ) + "\n[TileEffect:Heal]\nDuration=6\nInterval=2\nSignal=HealPulse\n[Event:HealPulse]\nEvent=OnCustomSignal(HealPulse)\nGlobal=yes\nEffect=Eff_DealDamage(Self,-5)\n";
-    let c = compile_ini("combined.ini", &input).unwrap();
-    let mut sim = sim(&c, map(8, 8));
-    sim.step(&[spawn(&c, "Emitter", 3, 3)]).unwrap();
-    let id = sim.entities().next().unwrap();
-    assert_eq!(sim.active_tile_effects(), 2);
-    sim.step(&[]).unwrap();
-    sim.step(&[]).unwrap();
-    assert_eq!(sim.health(id), Some((95, 100)));
+    ) + "\n[ValueExpr:Heal]\nExpr=-5\n[TileEffect:Heal]\nDuration=6\nInterval=2\nSignal=HealPulse\n[Event:HealPulse]\nEvent=OnCustomSignal(HealPulse)\nGlobal=yes\n";
+    for effect in [
+        "Eff_DealDamage(Self,-5)",
+        "Eff_DealDamageValue(Self,Heal)",
+        "Eff_DealDamageValue(Self,Heal,None,Self)",
+    ] {
+        let c = compile_ini("combined.ini", &format!("{input}Effect={effect}\n")).unwrap();
+        let mut sim = sim(&c, map(8, 8));
+        sim.step(&[spawn(&c, "Emitter", 3, 3)]).unwrap();
+        let id = sim.entities().next().unwrap();
+        assert_eq!(sim.active_tile_effects(), 2);
+        sim.step(&[]).unwrap();
+        sim.step(&[]).unwrap();
+        assert_eq!(sim.health(id), Some((95, 100)));
+    }
 }
 
 #[test]

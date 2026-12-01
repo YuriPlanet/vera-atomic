@@ -62,6 +62,7 @@ pub enum Kind {
     TileEffect,
     SearchArea,
     ValueExpr,
+    Status,
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)

@@ -5,6 +5,7 @@ use super::Kind;
 pub fn kind(s: &str) -> Option<Kind> {
     Some(match s {
         "ValueExpr" => Kind::ValueExpr,
+        "Status" => Kind::Status,
         "Tag" => Kind::Tag,
         "Counter" => Kind::Counter,
         "Entity" => Kind::Entity,

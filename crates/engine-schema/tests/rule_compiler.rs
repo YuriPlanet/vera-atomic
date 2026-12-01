@@ -69,9 +69,9 @@ fn six_independent_fixtures_produce_deterministic_programs() {
 #[test]
 fn numeric_binary_version_and_little_endian_layout_are_stable() {
     let bytes = compile("empty.ini", "").rules.to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 11];
-    // Zero tags, followed by twenty-one empty tables.
-    expected.extend_from_slice(&[0; 22 * 4]);
+    let mut expected = vec![0x56, 0x41, 0, 12];
+    // Zero tags, followed by twenty-two empty tables.
+    expected.extend_from_slice(&[0; 23 * 4]);
     assert_eq!(bytes, expected);
 
     let bytes = compile(
@@ -80,14 +80,14 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     )
     .rules
     .to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 11];
+    let mut expected = vec![0x56, 0x41, 0, 12];
     expected.extend_from_slice(&0u32.to_le_bytes()); // tags
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(1); // House
     expected.extend_from_slice(&(-2i64).to_le_bytes());
     expected.extend_from_slice(&258i64.to_le_bytes());
     expected.extend_from_slice(&1i64.to_le_bytes());
-    expected.extend_from_slice(&[0; 20 * 4]);
+    expected.extend_from_slice(&[0; 21 * 4]);
     assert_eq!(bytes, expected);
 }
 #[test]
@@ -639,5 +639,21 @@ fn preset_and_atomic_ui_colors_use_the_same_validation() {
             text: direct
         }])
         .is_err()
+    );
+}
+
+#[test]
+fn harvesting_fixture_has_an_explicit_track_locomotor() {
+    let compiled = compile(FIXTURES[1].0, FIXTURES[1].1);
+    let harvester = &compiled.rules.entities[id(&compiled, RuleKind::Entity, "HARV_EX")];
+    let locomotor = harvester.locomotor.expect("harvester locomotor");
+    assert_eq!(
+        compiled.rules.locomotors[locomotor.0 as usize].mode,
+        Some(engine_schema::LocomotorMode::GroundTrack)
+    );
+    assert!(
+        !harvester
+            .components
+            .contains(&engine_schema::Component::LocomotorTrack)
     );
 }

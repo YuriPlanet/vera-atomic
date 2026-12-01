@@ -60,6 +60,11 @@ impl Parse for i64 {
         s.trim().parse().map_err(|_| format!("invalid integer {s}"))
     }
 }
+impl Parse for u64 {
+    fn parse(s: &str, _: &Index) -> Result<Self, String> {
+        s.trim().parse().map_err(|_| format!("invalid u64 {s}"))
+    }
+}
 impl Parse for u16 {
     fn parse(s: &str, _: &Index) -> Result<Self, String> {
         s.trim().parse().map_err(|_| format!("invalid u16 {s}"))
@@ -76,8 +81,22 @@ impl Parse for bool {
 }
 macro_rules! reference { ($($t:ident => $kind:ident),* $(,)?) => {$(impl Parse for $t { fn parse(s: &str, i: &Index) -> Result<Self, String> { i.get(&(Kind::$kind,s.trim().to_owned())).copied().map(Self).ok_or_else(|| format!("unknown {} reference {}", stringify!($kind).to_lowercase(),s.trim())) } })*}; }
 reference!(TagId => Tag, CounterId => Counter, TemplateId => Entity, EventId => Event, ConditionId => Condition, EffectId => Effect, AbilityId => Ability, FilterId => Filter, WeaponSlotId => WeaponSlot, UiBindingId => UiBinding, CastStepId => CastStep, DataLinkId => DataLink, QueueManagerId => QueueManager, UiButtonId => UiButton, LocomotorId => Locomotor, UiSlotId => UiSlot, UiPanelId => UiPanel);
+reference!(StatusId => Status);
 reference!(ValueExprId => ValueExpr, ArmorId => Armor, WarheadId => Warhead, TileEffectId => TileEffect, SearchAreaId => SearchArea);
 
+impl Parse for (ModifierKind, i64) {
+    fn parse(s: &str, index: &Index) -> Result<Self, String> {
+        let (kind, args) = call(s)?;
+        let [factor] = args.as_slice() else {
+            return Err("expected Modifier(factor)".into());
+        };
+        let factor = Fixed::parse(factor, index)?.0;
+        if factor < 0 {
+            return Err("modifier factor must be nonnegative".into());
+        }
+        Ok((ModifierKind::parse(kind, index)?, factor))
+    }
+}
 impl Parse for (ArmorId, DamageResponse) {
     fn parse(s: &str, index: &Index) -> Result<Self, String> {
         let (armor, args) = call(s)?;

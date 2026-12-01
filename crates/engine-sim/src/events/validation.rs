@@ -11,6 +11,10 @@ pub(crate) fn compute_unsupported(
 ) -> Vec<RuntimeUnsupported> {
     let mut unsupported = Vec::new();
     for (id, e) in rules.templates().iter().enumerate() {
+        let ballistic = e
+            .locomotor
+            .and_then(|id| rules.locomotors.get(id.0 as usize))
+            .is_some_and(|l| l.mode == Some(engine_schema::LocomotorMode::Ballistic));
         if e.components.iter().any(|c| {
             !matches!(
                 c,
@@ -19,20 +23,15 @@ pub(crate) fn compute_unsupported(
                     | Component::EcaHost
                     | Component::Vitality
                     | Component::UiBindings
-                    | Component::LocomotorBallistic
                     | Component::Weapons
                     | Component::Appearance
-            ) && !(has_map && matches!(c, Component::LocomotorTrack | Component::CommandQueue))
-                && !(*c == Component::Collider
-                    && e.components.contains(&Component::LocomotorBallistic))
+            ) && !(has_map && matches!(c, Component::CommandQueue))
+                && !(*c == Component::Collider && ballistic)
         }) || e
             .counters
             .iter()
             .any(|counter| rules.counters()[counter.0 as usize].scope != Scope::Entity)
             || (e.components.contains(&Component::Vitality) && e.max_hp.is_none_or(|hp| hp <= 0))
-            || ((e.components.contains(&Component::LocomotorTrack)
-                || e.components.contains(&Component::LocomotorBallistic))
-                && e.locomotor.is_none())
             || e.locomotor.is_some_and(|id| {
                 rules
                     .locomotors
@@ -81,9 +80,73 @@ pub(crate) fn compute_unsupported(
             )
         })
     };
+    let (reachable, dynamic) = reachable_statuses(rules);
+    let status_events: Vec<EventId> = rules
+        .statuses
+        .iter()
+        .enumerate()
+        .filter(|(id, _)| reachable[*id])
+        .flat_map(|(_, status)| [status.pulse, status.damage_response])
+        .flatten()
+        .collect();
+    for (id, status) in rules.statuses.iter().enumerate() {
+        if !reachable[id] {
+            continue;
+        }
+        let valid_event = |event: EventId, pulse: bool| {
+            rules.rules().get(event.0 as usize).is_some_and(|event| {
+                !event.global
+                    && event.templates.is_empty()
+                    && if pulse {
+                        matches!(event.event, EventKind::CustomSignal(_))
+                    } else {
+                        matches!(
+                            event.event,
+                            EventKind::PreArmorDamage
+                                | EventKind::PreTakeDamage
+                                | EventKind::PreFatalDamage
+                        )
+                    }
+            })
+        };
+        let condition_ok = |id| {
+            conditions::supported(rules, Condition::Ref(id), &|op| match op {
+                Condition::Always => true,
+                Condition::EntityAlive(actor) => actor == ActorSelector::Self_,
+                Condition::HasTag { actor, .. } => {
+                    actor_ok(actor)
+                        && !matches!(actor, ActorSelector::Source | ActorSelector::Target)
+                }
+                Condition::CompareCounter { actor, counter, .. } => {
+                    actor_ok(actor)
+                        && !matches!(actor, ActorSelector::Source | ActorSelector::Target)
+                        && scope_ok(actor, counter)
+                }
+                Condition::CompareValue { left, right, .. } => {
+                    status_value_supported(rules, left) && status_value_supported(rules, right)
+                }
+                _ => false,
+            })
+        };
+        if status.modifiers.iter().any(|(_, factor)| *factor < 0)
+            || status.period.is_some_and(|period| period == 0)
+            || status.period.is_some() != status.pulse.is_some()
+            || status.pulse.is_some_and(|event| !valid_event(event, true))
+            || status
+                .damage_response
+                .is_some_and(|event| !valid_event(event, false))
+            || status.disable_validator.is_some_and(|id| !condition_ok(id))
+            || status.remove_validator.is_some_and(|id| !condition_ok(id))
+        {
+            unsupported.push(RuntimeUnsupported::Status(engine_schema::StatusId(
+                id as u32,
+            )));
+        }
+    }
     let mut effect_validation = effects::EventValidation::default();
     for (id, e) in rules.rules().iter().enumerate() {
-        if !e.global && e.templates.is_empty() {
+        let status_event = status_events.contains(&EventId(id as u32));
+        if !e.global && e.templates.is_empty() && !status_event {
             continue;
         }
         let damage_event = matches!(
@@ -134,7 +197,7 @@ pub(crate) fn compute_unsupported(
         let entity_subject = match e.event {
             EventKind::Spawn => true,
             EventKind::CounterChanged(id) => scope_ok(ActorSelector::Self_, id),
-            EventKind::CustomSignal(_) | EventKind::PeriodicTick(_) => !e.global,
+            EventKind::CustomSignal(_) | EventKind::PeriodicTick(_) => !e.global || status_event,
             _ if damage_event || e.event == EventKind::ReachTarget => true,
             _ => false,
         };
@@ -143,6 +206,33 @@ pub(crate) fn compute_unsupported(
                 && match actor {
                     ActorSelector::Global => event_rules.accepts_signal(None, signal),
                     ActorSelector::Self_ if !entity_subject => false,
+                    ActorSelector::Self_ if status_event => {
+                        let event_id = EventId(id as u32);
+                        let references = |status: &engine_schema::StatusDef| {
+                            [status.pulse, status.damage_response].contains(&Some(event_id))
+                        };
+                        let dynamically_applied = rules
+                            .statuses
+                            .iter()
+                            .enumerate()
+                            .any(|(i, status)| dynamic[i] && references(status));
+                        rules
+                            .templates()
+                            .iter()
+                            .enumerate()
+                            .all(|(index, template)| {
+                                let can_mount = dynamically_applied
+                                    || template.statuses.iter().any(|status| {
+                                        rules
+                                            .statuses
+                                            .get(status.0 as usize)
+                                            .is_some_and(references)
+                                    });
+                                !can_mount
+                                    || event_rules
+                                        .accepts_signal(Some(TemplateId(index as u32)), signal)
+                            })
+                    }
                     ActorSelector::Self_ if e.global => {
                         event_rules.templates.iter().any(|buckets| {
                             !buckets
@@ -157,7 +247,8 @@ pub(crate) fn compute_unsupported(
                     _ => false,
                 }
         };
-        let supported_effect = |effect, staged: bool| match effect {
+        let supported_effect = |effect, staged: bool| {
+            match effect {
             Effect::SearchArea(actor, id, _) => {
                 has_map
                     && matches!(
@@ -178,6 +269,13 @@ pub(crate) fn compute_unsupported(
                 actor_ok(actor)
                     && scope_ok(actor, counter)
                     && values::value_supported(rules, value, damage_event && !staged)
+            }
+            Effect::ApplyStatus(actor, id) | Effect::RemoveStatus(actor, id) => {
+                matches!(
+                    actor,
+                    ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                ) && (actor != ActorSelector::Self_ || entity_subject)
+                    && rules.statuses.get(id.0 as usize).is_some()
             }
             Effect::ApplyTileEffect(actor, id) => {
                 has_map
@@ -212,11 +310,22 @@ pub(crate) fn compute_unsupported(
                         })
                     })
             }
-            Effect::DealDamageValue(actor, value, warhead) => {
-                matches!(
-                    actor,
-                    ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
-                ) && values::value_supported(rules, value, damage_event && !staged)
+            Effect::DealDamageValue(actor, value, warhead, source) => {
+                actor_ok(actor)
+                    && matches!(
+                        actor,
+                        ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                    )
+                    && source.is_none_or(|source| {
+                        matches!(
+                            source,
+                            ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                        ) && (source != ActorSelector::Self_
+                            || entity_subject
+                            || matches!(e.event, EventKind::CustomSignal(signal)
+                                if has_map && rules.tile_effects.iter().any(|def| def.signal == signal)))
+                    })
+                    && values::value_supported(rules, value, damage_event && !staged)
                     && warhead.is_none_or(|id| {
                         rules.warheads.get(id.0 as usize).is_some_and(|warhead| {
                             (0..=(16_i64 << 32)).contains(&warhead.cell_spread)
@@ -287,13 +396,133 @@ pub(crate) fn compute_unsupported(
                 )
             }),
             _ => false,
+        }
         };
         let effects_ok = effect_validation.event_supported(rules, &e.effects, &supported_effect);
         if !(event_ok && conditions_ok && effects_ok) {
-            unsupported.push(RuntimeUnsupported::Event(EventId(id as u32)));
+            if status_event {
+                for (status_id, status) in rules.statuses.iter().enumerate() {
+                    if reachable[status_id]
+                        && [status.pulse, status.damage_response]
+                            .contains(&Some(EventId(id as u32)))
+                    {
+                        let error =
+                            RuntimeUnsupported::Status(engine_schema::StatusId(status_id as u32));
+                        if !unsupported.contains(&error) {
+                            unsupported.push(error);
+                        }
+                    }
+                }
+            } else {
+                unsupported.push(RuntimeUnsupported::Event(EventId(id as u32)));
+            }
         }
     }
     unsupported
+}
+
+// Follow only configurations reachable from entity mounts or attached rules.
+fn reachable_statuses(rules: &Rules) -> (Vec<bool>, Vec<bool>) {
+    enum Work {
+        Status(engine_schema::StatusId),
+        Event(EventId),
+        Effect(Effect),
+    }
+    let mut seen_status = vec![false; rules.statuses.len()];
+    let mut dynamic = vec![false; rules.statuses.len()];
+    let mut seen_event = vec![false; rules.rules().len()];
+    let mut seen_effect = vec![false; rules.effects.len()];
+    let mut work = Vec::new();
+    for entity in rules.templates() {
+        work.extend(entity.statuses.iter().copied().map(Work::Status));
+    }
+    for (index, event) in rules.rules().iter().enumerate() {
+        if event.global || !event.templates.is_empty() {
+            work.push(Work::Event(EventId(index as u32)));
+        }
+    }
+    while let Some(item) = work.pop() {
+        match item {
+            Work::Status(id) => {
+                let index = id.0 as usize;
+                let Some(seen) = seen_status.get_mut(index) else {
+                    continue;
+                };
+                if *seen {
+                    continue;
+                }
+                *seen = true;
+                let status = &rules.statuses[index];
+                work.extend(
+                    [status.pulse, status.damage_response]
+                        .into_iter()
+                        .flatten()
+                        .map(Work::Event),
+                );
+            }
+            Work::Event(id) => {
+                let index = id.0 as usize;
+                let Some(seen) = seen_event.get_mut(index) else {
+                    continue;
+                };
+                if *seen {
+                    continue;
+                }
+                *seen = true;
+                work.extend(
+                    rules.rules()[index]
+                        .effects
+                        .iter()
+                        .copied()
+                        .map(Work::Effect),
+                );
+            }
+            Work::Effect(Effect::ApplyStatus(_, id)) => {
+                if let Some(applied) = dynamic.get_mut(id.0 as usize) {
+                    *applied = true;
+                }
+                work.push(Work::Status(id));
+            }
+            Work::Effect(Effect::SearchArea(_, _, id) | Effect::Ref(id)) => {
+                let index = id.0 as usize;
+                let Some(seen) = seen_effect.get_mut(index) else {
+                    continue;
+                };
+                if *seen {
+                    continue;
+                }
+                *seen = true;
+                let def = &rules.effects[index];
+                work.extend(def.op.map(Work::Effect));
+                work.extend(
+                    def.sequence
+                        .iter()
+                        .chain(&def.set)
+                        .copied()
+                        .map(|id| Work::Effect(Effect::Ref(id))),
+                );
+            }
+            Work::Effect(_) => {}
+        }
+    }
+    (seen_status, dynamic)
+}
+
+// Validators have a living entity and its owner, but no source, target or hit.
+fn status_value_supported(rules: &Rules, id: engine_schema::ValueExprId) -> bool {
+    use engine_schema::ValueOp;
+    let available = |actor| !matches!(actor, ActorSelector::Source | ActorSelector::Target);
+    values::value_supported(rules, id, false)
+        && rules.value_exprs[id.0 as usize]
+            .ops
+            .iter()
+            .all(|op| match *op {
+                ValueOp::Hp(actor) | ValueOp::MaxHp(actor) | ValueOp::Counter(actor, _) => {
+                    available(actor)
+                }
+                ValueOp::Distance(a, b) => available(a) && available(b),
+                _ => true,
+            })
 }
 
 fn valid_speed(speed: Option<i64>) -> bool {

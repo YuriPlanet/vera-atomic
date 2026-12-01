@@ -123,6 +123,12 @@ impl Parse for EffectOp {
     fn parse(s: &str, i: &Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
         let result = match (name, args.as_slice()) {
+            ("Eff_ApplyStatus", [actor, status]) => {
+                Self::ApplyStatus(ActorSelector::parse(actor, i)?, StatusId::parse(status, i)?)
+            }
+            ("Eff_RemoveStatus", [actor, status]) => {
+                Self::RemoveStatus(ActorSelector::parse(actor, i)?, StatusId::parse(status, i)?)
+            }
             ("Eff_SearchArea", [actor, area, child]) => Self::SearchArea(
                 ActorSelector::parse(actor, i)?,
                 SearchAreaId::parse(area, i)?,
@@ -197,9 +203,14 @@ impl Parse for EffectOp {
             ("Eff_EnqueueAbility", [a0, a1]) => {
                 Self::EnqueueAbility(ActorSelector::parse(a0, i)?, AbilityId::parse(a1, i)?)
             }
-            ("Eff_ModifyWeaponDamage", [a0, a1]) => Self::ModifyWeaponDamage(
-                ActorSelector::parse(a0, i)?,
-                super::parse::Fixed::parse(a1, i)?.0,
+            ("Eff_ModifyWeaponDamage", [actor, delta]) => Self::SetModifier(
+                ActorSelector::parse(actor, i)?,
+                ActorSelector::Source,
+                ModifierKind::WeaponDamage,
+                super::parse::Fixed::parse(delta, i)?
+                    .0
+                    .checked_add(1_i64 << 32)
+                    .ok_or("modifier factor overflow")?,
             ),
             ("Eff_NotifyHouseEntitiesWithTag", [a0, a1, a2]) => Self::NotifyHouseEntitiesWithTag(
                 ActorSelector::parse(a0, i)?,
@@ -217,13 +228,27 @@ impl Parse for EffectOp {
                 i64::parse(a1, i)?,
                 Some(WarheadId::parse(warhead, i)?),
             ),
-            ("Eff_DealDamageValue", [a, v]) => {
-                Self::DealDamageValue(ActorSelector::parse(a, i)?, ValueExprId::parse(v, i)?, None)
-            }
+            ("Eff_DealDamageValue", [a, v]) => Self::DealDamageValue(
+                ActorSelector::parse(a, i)?,
+                ValueExprId::parse(v, i)?,
+                None,
+                None,
+            ),
             ("Eff_DealDamageValue", [a, v, w]) => Self::DealDamageValue(
                 ActorSelector::parse(a, i)?,
                 ValueExprId::parse(v, i)?,
                 Some(WarheadId::parse(w, i)?),
+                None,
+            ),
+            ("Eff_DealDamageValue", [a, v, w, source]) => Self::DealDamageValue(
+                ActorSelector::parse(a, i)?,
+                ValueExprId::parse(v, i)?,
+                if *w == "None" {
+                    None
+                } else {
+                    Some(WarheadId::parse(w, i)?)
+                },
+                Some(ActorSelector::parse(source, i)?),
             ),
             ("Eff_ApplyTileEffect", [a, tile]) => {
                 Self::ApplyTileEffect(ActorSelector::parse(a, i)?, TileEffectId::parse(tile, i)?)

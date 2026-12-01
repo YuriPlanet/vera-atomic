@@ -27,6 +27,11 @@ impl Encode for u32 {
         out.extend_from_slice(&self.to_le_bytes());
     }
 }
+impl Encode for u64 {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.to_le_bytes());
+    }
+}
 impl Encode for i64 {
     fn encode(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.to_le_bytes());
@@ -64,6 +69,7 @@ ids!(
     CounterId,
     TemplateId,
     EventId,
+    StatusId,
     ConditionId,
     EffectId,
     AbilityId,
@@ -193,7 +199,6 @@ impl Encode for EffectOp {
             Self::InterceptDamageToCounter(a, c) => variant!(out, 7, a, c),
             Self::ApplyTagDuration(a, t, n) => variant!(out, 8, a, t, n),
             Self::EnqueueAbility(a, b) => variant!(out, 9, a, b),
-            Self::ModifyWeaponDamage(a, n) => variant!(out, 11, a, n),
             Self::NotifyHouseEntitiesWithTag(a, t, e) => variant!(out, 12, a, t, e),
             Self::EnqueueFreeProduction(a, b) => variant!(out, 13, a, b),
             Self::DealDamage(a, n, warhead) => variant!(out, 14, a, n, warhead),
@@ -216,7 +221,9 @@ impl Encode for EffectOp {
             Self::RemoveModifier(a, source, kind) => variant!(out, 28, a, source, kind),
             Self::ApplyTileEffect(a, id) => variant!(out, 29, a, id),
             Self::PreventDeath => variant!(out, 40),
-            Self::DealDamageValue(a, v, w) => variant!(out, 43, a, v, w),
+            Self::ApplyStatus(a, status) => variant!(out, 41, a, status),
+            Self::RemoveStatus(a, status) => variant!(out, 42, a, status),
+            Self::DealDamageValue(a, v, w, source) => variant!(out, 43, a, v, w, source),
             Self::SetDamage(v) => variant!(out, 44, v),
             Self::AddCounterValue(a, c, v) => variant!(out, 45, a, c, v),
             Self::RedirectDamageToCounter(a, c, armor, cap, penetration, overflow) => {
@@ -280,8 +287,23 @@ record!(EntityDef {
     ui_bindings,
     alpha,
     collider_enabled,
-    armor
+    armor,
+    statuses
 });
+record!(StatusDef {
+    modifiers,
+    period,
+    pulse,
+    damage_response,
+    disable_validator,
+    remove_validator
+});
+impl Encode for (ModifierKind, i64) {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+        self.1.encode(out);
+    }
+}
 record!(EventDef {
     event,
     conditions,
@@ -401,7 +423,7 @@ record!(TileEffectDef {
 record!(ValueExprDef { ops });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 11];
+    let mut out = vec![0x56, 0x41, 0, 12];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -426,6 +448,7 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.warheads.encode(&mut out);
     tables.tile_effects.encode(&mut out);
     tables.value_exprs.encode(&mut out);
+    tables.statuses.encode(&mut out);
     out
 }
 
@@ -445,6 +468,12 @@ mod tests {
         bytes.clear();
         EffectOp::DestroySelf.encode(&mut bytes);
         assert_eq!(bytes, [15]);
+        bytes.clear();
+        EffectOp::ApplyStatus(ActorSelector::Target, StatusId(0x12345678)).encode(&mut bytes);
+        assert_eq!(bytes, [41, 1, 0x78, 0x56, 0x34, 0x12]);
+        bytes.clear();
+        EffectOp::RemoveStatus(ActorSelector::Self_, StatusId(0)).encode(&mut bytes);
+        assert_eq!(bytes, [42, 0, 0, 0, 0, 0]);
     }
 
     #[test]
@@ -456,5 +485,14 @@ mod tests {
         ValueOp::Clamp.encode(&mut bytes);
         EffectOp::SetDamage(ValueExprId(258)).encode(&mut bytes);
         assert_eq!(bytes, [35, 11, 5, 14, 44, 2, 1, 0, 0]);
+        bytes.clear();
+        EffectOp::DealDamageValue(
+            ActorSelector::Target,
+            ValueExprId(258),
+            None,
+            Some(ActorSelector::Self_),
+        )
+        .encode(&mut bytes);
+        assert_eq!(bytes, [43, 1, 2, 1, 0, 0, 0, 1, 0]);
     }
 }

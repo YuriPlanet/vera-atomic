@@ -280,3 +280,38 @@ fn tagged_area_can_intercept_a_live_flight_without_vitality() {
     assert!(sim.is_alive(decoy));
     assert!(sim.diagnostics().is_empty());
 }
+
+#[test]
+fn status_periodic_area_intercepts_only_tagged_flight() {
+    let fixture = include_str!("fixtures/search-area-intercept.ini").replace("\r\n", "\n");
+    let ini = fixture
+        .replace("Events=Intercept", "Statuses=Defense")
+        .replace(
+            "Event=OnSpawn\nEffect=Eff_SearchArea(Self,Incoming,RemoveContact)",
+            "Event=OnCustomSignal(Intercept)\nEffect=Eff_SearchArea(Self,Incoming,RemoveContact)",
+        );
+    let ini = format!("{ini}\n[Status:Defense]\nPeriod=1\nPulse=Intercept\n");
+    let (mut sim, symbols) = setup(&ini);
+    sim.step(&[
+        spawn(&symbols, "Launcher", 2, 0),
+        spawn(&symbols, "DecoyLauncher", 1, 0),
+        spawn(&symbols, "Target", 8, 1),
+    ])
+    .unwrap();
+    let bolt_type = symbols.template("Bolt").unwrap();
+    let decoy_type = symbols.template("Decoy").unwrap();
+    let bolt = sim
+        .entities()
+        .find(|&entity| sim.template(entity) == Some(bolt_type))
+        .unwrap();
+    let decoy = sim
+        .entities()
+        .find(|&entity| sim.template(entity) == Some(decoy_type))
+        .unwrap();
+    sim.step(&[spawn(&symbols, "Defender", 3, 1)]).unwrap();
+    assert!(sim.is_alive(bolt));
+    sim.step(&[]).unwrap();
+    assert!(!sim.is_alive(bolt));
+    assert!(sim.is_alive(decoy));
+    assert!(sim.diagnostics().is_empty());
+}

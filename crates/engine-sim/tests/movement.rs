@@ -829,20 +829,11 @@ fn appended_order_runs_after_patrol_cycle_and_patrol_resumes() {
 
 #[test]
 fn mapped_track_component_requires_a_locomotor_definition() {
-    let compiled = compile_ini("bad.ini", "[Entity:Tank]\nComponents=Locomotor_Track\n").unwrap();
-    let err = Sim::try_new_on_map(
-        compiled.rules,
-        vec![HouseSetup {
-            side: 0,
-            alliance: 0,
-        }],
-        map(),
-    )
-    .err()
-    .unwrap();
-    assert_eq!(
-        err.unsupported_operations,
-        vec![engine_sim::RuntimeUnsupported::Entity(TemplateId(0))]
+    let errors = compile_ini("bad.ini", "[Entity:Tank]\nComponents=Locomotor_Track\n").unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("requires a Locomotor definition"))
     );
     let compiled = compile_ini("ok.ini", "[Entity:Tank]\nComponents=CommandQueue\n").unwrap();
     assert!(

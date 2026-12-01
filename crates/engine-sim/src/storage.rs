@@ -23,6 +23,7 @@ pub(super) struct EntityStore {
     pub(super) health: DenseSparseSet<i64>,
     pub(super) projectiles: DenseSparseSet<super::projectile::Flight>,
     pub(super) modifiers: super::modifiers::Modifiers,
+    pub(super) statuses: super::status::Statuses,
 }
 
 impl EntityStore {
@@ -43,6 +44,7 @@ impl EntityStore {
             health: DenseSparseSet::default(),
             projectiles: DenseSparseSet::default(),
             modifiers: super::modifiers::Modifiers::default(),
+            statuses: super::status::Statuses::default(),
         }
     }
 
@@ -86,6 +88,7 @@ impl EntityStore {
 
     pub(super) fn despawn(&mut self, entity: SlotHandle) {
         self.modifiers.clear_entity(entity);
+        self.statuses.clear_entity(entity);
         let i = entity.slot as usize;
         self.live[i] = false;
         self.health.remove(entity.slot);
