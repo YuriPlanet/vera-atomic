@@ -54,11 +54,12 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] 纯 INI 合成用例覆盖固定时间弧线、限转追踪、垂直下降与先升后巡航、散布复现、到达和生命周期清理、有限半径范围伤害及事件和查询预算；黄金用例 1 通过运行时选炮、发射与命中测试。[飞行契约](projectile-flight.md)
 - [ ] 接入抑制者、指引者、承接 `MovementZone` 的地形表面检查，并验收 `Neutral` 关系与还击许可。
 - [x] 实现基础伤害管线，从火力倍率、`Armor`/`Verses` 和受伤倍率进入拦截、致死拦截、生命结算、受击后事件和死亡事件。用黄金例 3 验证护盾溢出与同帧受击优先，验证 `PreventDeath` 和死亡后槽位复用。[伤害回归](../crates/engine-sim/tests/damage.rs)
-- [ ] 将 `spatial.rs` 按交互类别拆分为独立稀疏分桶（战斗实体 / 带 `Interceptable` 等标签的抛射体 / 资源，不可交互实体不入战斗索敌索引），并偿清[搜索筛选 ADR](adr-search-filter-cooldown.md) 临时债务（以通用 `SearchArea` INI + `PresetCompat` 替代临时 `WeaponSlot.Range` 别名，泛化效果执行器以支持任意效果节点链）；补全 `SearchArea` 2D/3D、`SortMode` 与预留 `RequireVisibleToCaster`。
+- [x] 用分块索引和通用 `SearchArea` 实现 2D/3D、排序、层与表面筛选。旧 `WeaponSlot.Range` 由编译器展开，事件区域支持同桶 `Set` 和嵌套搜索。纯 INI 验收带标签弹体拦截、普通诱饵隔离及空中溅射。[区域契约与验收](adr-search-filter-cooldown.md)
+- [ ] 随迷雾接入 `RequireVisibleToCaster`，随技能状态机接入主动施放的通用效果链。非零表面地图和高度碰撞另验收。
 - [ ] 实现并验收完整同步可改写伤害管线。基础伤害 → 火力倍率 → `OnPreArmorDamage` 同步改写拦截（如护盾自身护甲/`Verses`、单次上限与穿透溢出控制）→ 本体 `Armor`/`Verses` → `OnPreTakeDamage` 同步改写拦截（本体减伤/反弹/转能）→ `OnPreFatalDamage` 与 `PreventDeath` → 扣血 → `OnPostTakeDamage` 处理解除隐形、反击和复仇 → `OnDeath`，接入有界定点 `ValueExpr` 与 `CasterHouse`/`CasterTemplate` 死后归属兜底快照。
 - [x] 实现按来源存储、叠加与撤销数值修饰器。战斗和移动已读取火力、受伤、移速、攻速和射程倍率，回归覆盖运行结果与状态哈希。
 - [x] 通过 INI 地格信号运行伤害区、医疗区和检查点。验证地格刷新、持续期、占用者换入换出、免疫标签和作用域来源，统一进入 500 帧战斗录像。[地格信号](tile-effects.md)
-- [ ] 接入声明式 `Status`（聚合 `ModifierStack`、周期计时、`DamageResponse` 与 `DisableValidator`/`RemoveValidator`）、沿 `(Caster, Source, Target)` 透传的可嵌套效果链（`SearchArea`/`Set`/叶效果器），以及隐形、反隐、免疫、控制状态与正交微调开关等行为。
+- [ ] 接入声明式 `Status`（聚合 `ModifierStack`、周期计时、`DamageResponse` 与 `DisableValidator`/`RemoveValidator`），用现有可嵌套区域和效果组合接入状态效果，以及隐形、反隐、免疫、控制状态与正交微调开关等行为。
 - [ ] 在数据定义的武器槽、条件选炮和抛射体基础上接入独立导引者（A 射 B 导）、`BurstDelay`、负伤害医疗和清除寄生。按原版机制验收即时命中、抛物线及距离缩放 `BallisticScatter`、`ROT` 追踪、垂直炸弹和 `CellSpread`/`PercentAtMax`。长尾玩法留待扩展，包括 `V3 子机巡航抬升`、`IsGattling`、`Airburst`/`Splits`。
 - [ ] 按原版机制资料建立武器和技能运行用例。用纯 INI 运行黄金用例 1 和 3 及导弹拦截场景，验收条件双武器、炮弹、护盾自身护甲与改写拦截、恢复与受击顺序、导弹拦截底层原子组合与 `PresetCompat`（如 `Interceptor.Range` 映射到 `SearchArea.Radius`，按需扩展 `Preset` 参数类型 `Fixed`/`Bool`/`List`）等价运行、稀疏瓦片辐射，以及事件链和全帧预算熔断。
 - [x] 接入 CnCNet L1 本地 Scout 场景。以官方 CnCNet YR 9.4.2 和 Steam 版原版资产启动 Anytown。窗口人工确认，独立无界面进程复查同一份启动文件和地图。[L1 实测](cncnet-l1.md#官方客户端实测)

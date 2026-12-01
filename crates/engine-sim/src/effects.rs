@@ -12,6 +12,7 @@ pub(super) const MAX_REFERENCE_NODES: usize = 4096;
 pub(super) enum ResolvedEffect {
     Leaf(Effect),
     Sequence(EffectId),
+    Set(EffectId),
 }
 
 pub(super) fn resolve_event(
@@ -30,6 +31,9 @@ pub(super) fn resolve_event(
         if !def.sequence.is_empty() {
             return Ok(ResolvedEffect::Sequence(id));
         }
+        if !def.set.is_empty() {
+            return Ok(ResolvedEffect::Set(id));
+        }
         effect = def.op.ok_or(())?;
     }
     Ok(ResolvedEffect::Leaf(effect))
@@ -41,7 +45,7 @@ pub(super) struct EventValidation {
     states: Vec<u8>,
     lengths: Vec<usize>,
     touched: Vec<usize>,
-    stack: Vec<(EffectId, bool, bool)>,
+    stack: Vec<(EffectId, bool, bool, bool, bool)>,
 }
 
 impl EventValidation {
@@ -62,44 +66,66 @@ impl EventValidation {
             states[index] = 0;
         }
         stack.clear();
-        if !effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::Ref(_)))
-        {
-            return effects.iter().all(|&effect| primitive(effect, false));
-        }
-        // A shared node can be reached both directly and inside a sequence.
+        // A node can be reached in a sequence, area or set independently.
         if states.is_empty() {
-            states.resize(rules.effects.len() * 2, 0);
+            states.resize(rules.effects.len() * 8, 0);
             lengths.resize(states.len(), 0);
         }
         for &effect in effects.iter().rev() {
-            if let Effect::Ref(root) = effect {
-                stack.push((root, false, false));
-            } else if !primitive(effect, false) {
-                return false;
+            match effect {
+                Effect::Ref(root) => stack.push((root, false, false, false, false)),
+                Effect::SearchArea(_, _, child) => {
+                    if !primitive(effect, false) {
+                        return false;
+                    }
+                    stack.push((child, false, true, false, false));
+                }
+                _ if !primitive(effect, false) => return false,
+                _ => {}
             }
         }
-        while let Some((id, staged, finish)) = stack.pop() {
-            let index = id.0 as usize * 2 + usize::from(staged);
+        while let Some((id, staged, in_area, in_set, finish)) = stack.pop() {
+            let index = id.0 as usize * 8
+                + usize::from(staged) * 4
+                + usize::from(in_area) * 2
+                + usize::from(in_set);
             let Some(def) = rules.effects.get(id.0 as usize) else {
                 return false;
             };
             if finish {
                 let child_staged = staged || !def.sequence.is_empty();
                 let mut longest = 0;
-                if let Some(Effect::Ref(child)) = def.op {
-                    let Some(&length) =
-                        lengths.get(child.0 as usize * 2 + usize::from(child_staged))
-                    else {
+                let child = match def.op {
+                    Some(Effect::Ref(child)) => Some((child, in_area, 0)),
+                    Some(Effect::SearchArea(_, _, child)) => Some((child, true, 1)),
+                    _ => None,
+                };
+                if let Some((child, child_area, extra)) = child {
+                    let child_index = child.0 as usize * 8
+                        + usize::from(child_staged) * 4
+                        + usize::from(child_area) * 2
+                        + usize::from(in_set);
+                    let Some(&length) = lengths.get(child_index) else {
+                        return false;
+                    };
+                    longest = length + extra;
+                }
+                for child in &def.sequence {
+                    let child_index = child.0 as usize * 8
+                        + usize::from(child_staged) * 4
+                        + usize::from(in_area) * 2
+                        + usize::from(in_set);
+                    let Some(&length) = lengths.get(child_index) else {
                         return false;
                     };
                     longest = longest.max(length);
                 }
-                for child in &def.sequence {
-                    let Some(&length) =
-                        lengths.get(child.0 as usize * 2 + usize::from(child_staged))
-                    else {
+                for child in &def.set {
+                    let child_index = child.0 as usize * 8
+                        + usize::from(child_staged) * 4
+                        + usize::from(in_area) * 2
+                        + 1;
+                    let Some(&length) = lengths.get(child_index) else {
                         return false;
                     };
                     longest = longest.max(length);
@@ -119,20 +145,45 @@ impl EventValidation {
                     touched.push(index);
                 }
             }
-            if def.op.is_some() == !def.sequence.is_empty() {
+            if usize::from(def.op.is_some())
+                + usize::from(!def.sequence.is_empty())
+                + usize::from(!def.set.is_empty())
+                != 1
+                || ((in_area || in_set) && !def.sequence.is_empty())
+            {
                 return false;
             }
             let child_staged = staged || !def.sequence.is_empty();
-            stack.push((id, staged, true));
+            stack.push((id, staged, in_area, in_set, true));
             if let Some(op) = def.op {
-                if let Effect::Ref(child) = op {
-                    stack.push((child, child_staged, false));
-                } else if !primitive(op, child_staged) {
-                    return false;
+                match op {
+                    Effect::Ref(child) => stack.push((child, child_staged, in_area, in_set, false)),
+                    Effect::SearchArea(_, _, child) => {
+                        if !primitive(op, child_staged) {
+                            return false;
+                        }
+                        stack.push((child, child_staged, true, in_set, false));
+                    }
+                    _ if !primitive(op, child_staged) => return false,
+                    _ => {}
                 }
             }
             for &child in def.sequence.iter().rev() {
-                stack.push((child, child_staged, false));
+                stack.push((child, child_staged, in_area, in_set, false));
+            }
+            for &child in def.set.iter().rev() {
+                stack.push((child, child_staged, in_area, true, false));
+            }
+        }
+        for &effect in effects {
+            if let Effect::SearchArea(_, _, child) = effect {
+                let index = child.0 as usize * 8 + 2;
+                if lengths
+                    .get(index)
+                    .is_none_or(|&length| length >= MAX_REFERENCE_NODES)
+                {
+                    return false;
+                }
             }
         }
         true
@@ -147,6 +198,6 @@ pub(super) fn resolve_leaf(
     match resolve_event(rules, effect, budget)? {
         ResolvedEffect::Leaf(effect) => Ok(effect),
         // Automatic weapon intents currently accept one prevalidated leaf only.
-        ResolvedEffect::Sequence(_) => Err(()),
+        ResolvedEffect::Sequence(_) | ResolvedEffect::Set(_) => Err(()),
     }
 }

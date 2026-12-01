@@ -18,6 +18,7 @@ ids!(
     EffectId,
     AbilityId,
     FilterId,
+    SearchAreaId,
     WeaponSlotId,
     UiBindingId,
     CastStepId,
@@ -202,6 +203,7 @@ pub enum EffectOp {
         delta: i64,
     },
     Ref(EffectId),
+    SearchArea(ActorSelector, SearchAreaId, EffectId),
     SetCounter(ActorSelector, CounterId, i64),
     ResetCounter(ActorSelector, CounterId),
     TransferCounterScaled(ActorSelector, CounterId, ActorSelector, CounterId, i64),
@@ -214,6 +216,7 @@ pub enum EffectOp {
     DealDamage(ActorSelector, i64, Option<WarheadId>),
     ApplyTileEffect(ActorSelector, TileEffectId),
     DestroySelf,
+    DestroyEntity(ActorSelector),
     PreventDeath,
     RefundCostIfAny,
     RelocateGroup(ActorSelector, ActorSelector),
@@ -273,6 +276,7 @@ pub struct ConditionDef {
 pub struct EffectDef {
     pub op: Option<EffectOp>,
     pub sequence: Vec<EffectId>,
+    pub set: Vec<EffectId>,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AbilityDef {
@@ -299,10 +303,56 @@ pub struct FilterDef {
     pub forbid_tags: Vec<TagId>,
     pub conditions: Vec<ConditionOp>,
 }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AreaShape {
+    #[default]
+    Cylinder,
+    Sphere,
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AreaSort {
+    #[default]
+    Nearest,
+    Farthest,
+    LowestHp,
+    DeterministicRandom,
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AreaLayer {
+    #[default]
+    Ground,
+    Air,
+    Subterranean,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SearchAreaDef {
+    /// Radius in Q32.32 cells.
+    pub radius: i64,
+    pub shape: AreaShape,
+    pub sort_mode: AreaSort,
+    pub max_targets: u16,
+    pub layer: Option<AreaLayer>,
+    pub surface_id: Option<u16>,
+    pub index_tag: Option<TagId>,
+    pub target_filter: Option<FilterId>,
+}
+impl Default for SearchAreaDef {
+    fn default() -> Self {
+        Self {
+            radius: 0,
+            shape: AreaShape::Cylinder,
+            sort_mode: AreaSort::Nearest,
+            max_targets: 1,
+            layer: None,
+            surface_id: None,
+            index_tag: None,
+            target_filter: None,
+        }
+    }
+}
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct WeaponSlotDef {
-    /// Q32.32 cells, bounded by the runtime.
-    pub range: Option<i64>,
+    pub search_area: Option<SearchAreaDef>,
     pub ability: Option<AbilityId>,
     /// Optional armor response used for target acquisition.
     pub acquire_warhead: Option<WarheadId>,
@@ -385,6 +435,8 @@ pub struct WarheadDef {
     pub cell_spread: i64,
     /// Q32.32 multiplier at the radius boundary.
     pub percent_at_max: i64,
+    pub splash_layer: AreaLayer,
+    pub splash_surface_id: u16,
 }
 
 /// A generic timed effect applied to one map cell.
@@ -405,6 +457,7 @@ pub struct TypedTables {
     pub effects: Vec<EffectDef>,
     pub abilities: Vec<AbilityDef>,
     pub filters: Vec<FilterDef>,
+    pub search_areas: Vec<SearchAreaDef>,
     pub weapon_slots: Vec<WeaponSlotDef>,
     pub ui_bindings: Vec<UiBindingDef>,
     pub cast_steps: Vec<CastStepDef>,

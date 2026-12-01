@@ -59,6 +59,7 @@ pub enum Kind {
     Armor,
     Warhead,
     TileEffect,
+    SearchArea,
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)

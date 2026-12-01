@@ -104,12 +104,24 @@ pub(crate) struct PendingWrite {
 #[derive(Default)]
 pub(crate) struct BucketWrites {
     pub(super) leaves: Vec<(EventId, Effect)>,
+    expanded: Vec<(EventId, Effect, Event)>,
     pub(super) pending: Vec<PendingWrite>,
+}
+
+fn spend_effect_work(budget: &mut usize, count: usize, rule: EventId) -> BucketResult {
+    if count > *budget {
+        *budget = 0;
+        Err((rule, DiagnosticKind::EffectWorkLimit))
+    } else {
+        *budget -= count;
+        Ok(())
+    }
 }
 
 impl BucketWrites {
     pub(super) fn clear(&mut self) {
         self.leaves.clear();
+        self.expanded.clear();
         self.pending.clear();
     }
 }
@@ -172,11 +184,130 @@ impl Sim {
         writes: &mut BucketWrites,
         budget: &mut WriteBudget,
     ) -> BucketResult {
-        // Charge the independent leaf budgets even when one rejects the
-        // bucket. Rule order cannot change the work left for later roots.
+        // A Set is a single stage, so flatten its named children before area
+        // ordering and before collecting any writes from the shared pre-state.
+        if writes
+            .leaves
+            .iter()
+            .any(|(_, op)| matches!(op, Effect::Ref(_)))
+        {
+            let roots = std::mem::take(&mut writes.leaves);
+            for (rule, root) in roots {
+                let mut stack = vec![(root, 0usize)];
+                while let Some((op, depth)) = stack.pop() {
+                    let Effect::Ref(id) = op else {
+                        writes.leaves.push((rule, op));
+                        continue;
+                    };
+                    if depth >= effects::MAX_REFERENCE_NODES {
+                        return Err((rule, DiagnosticKind::EffectWorkLimit));
+                    }
+                    spend_effect_work(&mut budget.effects, 1, rule)?;
+                    let def = &self.rules.effects[id.0 as usize];
+                    if let Some(op) = def.op {
+                        stack.push((op, depth + 1));
+                    } else {
+                        spend_effect_work(&mut budget.effects, def.set.len(), rule)?;
+                        stack.extend(
+                            def.set
+                                .iter()
+                                .rev()
+                                .map(|&child| (Effect::Ref(child), depth + 1)),
+                        );
+                    }
+                }
+            }
+        }
+        // Area queries consume shared frame work. Their order must not follow
+        // event IDs, which change when a rule section is renamed. Ordinary
+        // leaves run afterwards and retain the existing independent budgets.
+        let has_area = writes
+            .leaves
+            .iter()
+            .any(|(_, op)| matches!(op, Effect::SearchArea(..)));
+        if has_area {
+            writes.leaves.sort_unstable_by_key(|(_, op)| match *op {
+                Effect::SearchArea(actor, area, child) => {
+                    let actor = match actor {
+                        ActorSelector::Self_ => 0,
+                        ActorSelector::Source => 1,
+                        ActorSelector::Target => 2,
+                        _ => unreachable!("invalid area selector rejected at initialization"),
+                    };
+                    (0, actor, area.0, child.0)
+                }
+                _ => (1, 0, 0, 0),
+            });
+        }
+        // Complete all area and Set expansion before charging leaf budgets.
+        // An unsuccessful query discards this entire buffer and consumes no
+        // splash or placement work regardless of child declaration order.
+        if has_area {
+            for &(rule, effect) in &writes.leaves {
+                let mut stack = Vec::new();
+                let mut next = Some((event, effect, 0usize));
+                while let Some((event, effect, depth)) = next.take().or_else(|| stack.pop()) {
+                    match effect {
+                        Effect::SearchArea(actor, id, child) => {
+                            if depth >= effects::MAX_REFERENCE_NODES {
+                                return Err((rule, DiagnosticKind::EffectWorkLimit));
+                            }
+                            let Some(SlotTarget::Entity(origin)) = self.actor_target(event, actor)
+                            else {
+                                continue;
+                            };
+                            let area = self.rules.search_areas[id.0 as usize];
+                            let targets = self
+                                .search_area_targets(origin, event, area, &mut budget.area)
+                                .map_err(|()| (rule, DiagnosticKind::AreaWorkLimit))?;
+                            spend_effect_work(&mut budget.effects, targets.len(), rule)?;
+                            for target in targets.into_iter().rev() {
+                                stack.push((
+                                    Event {
+                                        target: Some(target),
+                                        ..event
+                                    },
+                                    Effect::Ref(child),
+                                    depth + 1,
+                                ));
+                            }
+                        }
+                        Effect::Ref(id) => {
+                            if depth >= effects::MAX_REFERENCE_NODES {
+                                return Err((rule, DiagnosticKind::EffectWorkLimit));
+                            }
+                            spend_effect_work(&mut budget.effects, 1, rule)?;
+                            let def = &self.rules.effects[id.0 as usize];
+                            if let Some(op) = def.op {
+                                stack.push((event, op, depth + 1));
+                            } else {
+                                spend_effect_work(&mut budget.effects, def.set.len(), rule)?;
+                                stack.extend(
+                                    def.set
+                                        .iter()
+                                        .rev()
+                                        .map(|&child| (event, Effect::Ref(child), depth + 1)),
+                                );
+                            }
+                        }
+                        effect => {
+                            writes.expanded.push((rule, effect, event));
+                        }
+                    }
+                }
+            }
+        }
+        // Charge independent leaf budgets even when one rejects the bucket.
         let mut splash_failure: Option<EventId> = None;
         let mut placement_failure: Option<EventId> = None;
-        for &(rule, effect) in &writes.leaves {
+        let leaves = writes.expanded.iter().copied().chain(
+            writes
+                .leaves
+                .iter()
+                .filter(|_| !has_area)
+                .map(|&(rule, effect)| (rule, effect, event)),
+        );
+        for (rule, effect, event) in leaves {
             if let Err((rule, kind)) =
                 self.collect_leaf(event, rule, effect, &mut writes.pending, budget)
             {
@@ -255,6 +386,7 @@ impl Sim {
             Effect::ApplyTileEffect(actor, id) => (actor, Write::TileEffect(id)),
             Effect::PreventDeath => (ActorSelector::Self_, Write::PreventDeath),
             Effect::DestroySelf => (ActorSelector::Self_, Write::Destroy),
+            Effect::DestroyEntity(actor) => (actor, Write::Destroy),
             Effect::SignalAfter(actor, signal, delay)
             | Effect::ResetTimer(actor, signal, delay) => {
                 (actor, Write::Signal(signal, TimerWrite::reset(delay)))

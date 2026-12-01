@@ -17,6 +17,11 @@ impl Encode for u8 {
         out.push(*self);
     }
 }
+impl Encode for u16 {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.to_le_bytes());
+    }
+}
 impl Encode for u32 {
     fn encode(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.to_le_bytes());
@@ -63,6 +68,7 @@ ids!(
     EffectId,
     AbilityId,
     FilterId,
+    SearchAreaId,
     WeaponSlotId,
     UiBindingId,
     CastStepId,
@@ -89,6 +95,9 @@ plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceL
 plain_enum!(StepConnect { StepConnect::BindSourceGroupToDest => 0 });
 plain_enum!(LocomotorMode { LocomotorMode::GroundTrack => 0, LocomotorMode::GroundWheel => 1, LocomotorMode::Infantry => 2, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4 });
 plain_enum!(Trajectory { Trajectory::Linear => 0, Trajectory::Arc => 1, Trajectory::Guided => 2, Trajectory::Vertical => 3, Trajectory::Raise => 4 });
+plain_enum!(AreaShape { AreaShape::Cylinder => 0, AreaShape::Sphere => 1 });
+plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort::LowestHp => 2, AreaSort::DeterministicRandom => 3 });
+plain_enum!(AreaLayer { AreaLayer::Ground => 0, AreaLayer::Air => 1, AreaLayer::Subterranean => 2 });
 plain_enum!(Color { Color::Blue => 0, Color::Red => 1, Color::Green => 2, Color::Yellow => 3, Color::White => 4 });
 plain_enum!(CounterComparison { CounterComparison::Greater => 0, CounterComparison::GreaterOrEqual => 1, CounterComparison::Less => 2 });
 impl Encode for ModifierKind {
@@ -168,6 +177,7 @@ impl Encode for EffectOp {
                 delta,
             } => variant!(out, 1, actor, counter, delta),
             Self::Ref(x) => variant!(out, 2, x),
+            Self::SearchArea(a, area, child) => variant!(out, 30, a, area, child),
             Self::SetCounter(a, c, n) => variant!(out, 4, a, c, n),
             Self::ResetCounter(a, c) => variant!(out, 5, a, c),
             Self::TransferCounterScaled(a, b, c, d, n) => variant!(out, 6, a, b, c, d, n),
@@ -179,6 +189,7 @@ impl Encode for EffectOp {
             Self::EnqueueFreeProduction(a, b) => variant!(out, 13, a, b),
             Self::DealDamage(a, n, warhead) => variant!(out, 14, a, n, warhead),
             Self::DestroySelf => variant!(out, 15),
+            Self::DestroyEntity(actor) => variant!(out, 31, actor),
             Self::RefundCostIfAny => variant!(out, 16),
             Self::RelocateGroup(a, b) => variant!(out, 17, a, b),
             Self::MoveTo(a, destination) => variant!(out, 18, a, destination),
@@ -243,7 +254,7 @@ record!(EventDef {
     global
 });
 record!(ConditionDef { op, all, any, not });
-record!(EffectDef { op, sequence });
+record!(EffectDef { op, sequence, set });
 record!(AbilityDef {
     trigger_mode,
     target_filter,
@@ -267,8 +278,18 @@ record!(FilterDef {
     forbid_tags,
     conditions
 });
+record!(SearchAreaDef {
+    radius,
+    shape,
+    sort_mode,
+    max_targets,
+    layer,
+    surface_id,
+    index_tag,
+    target_filter
+});
 record!(WeaponSlotDef {
-    range,
+    search_area,
     ability,
     acquire_warhead,
     select_conditions,
@@ -316,7 +337,9 @@ record!(ArmorDef { parent });
 record!(WarheadDef {
     verses,
     cell_spread,
-    percent_at_max
+    percent_at_max,
+    splash_layer,
+    splash_surface_id
 });
 record!(DamageResponse {
     factor,
@@ -341,7 +364,7 @@ record!(TileEffectDef {
 });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 9];
+    let mut out = vec![0x56, 0x41, 0, 10];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -352,6 +375,7 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.effects.encode(&mut out);
     tables.abilities.encode(&mut out);
     tables.filters.encode(&mut out);
+    tables.search_areas.encode(&mut out);
     tables.weapon_slots.encode(&mut out);
     tables.ui_bindings.encode(&mut out);
     tables.cast_steps.encode(&mut out);
@@ -365,4 +389,23 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.warheads.encode(&mut out);
     tables.tile_effects.encode(&mut out);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn area_effects_have_explicit_stable_encodings() {
+        let mut bytes = Vec::new();
+        EffectOp::SearchArea(ActorSelector::Target, SearchAreaId(258), EffectId(3))
+            .encode(&mut bytes);
+        assert_eq!(bytes, [30, 1, 2, 1, 0, 0, 3, 0, 0, 0]);
+        bytes.clear();
+        EffectOp::DestroyEntity(ActorSelector::Target).encode(&mut bytes);
+        assert_eq!(bytes, [31, 1]);
+        bytes.clear();
+        EffectOp::DestroySelf.encode(&mut bytes);
+        assert_eq!(bytes, [15]);
+    }
 }

@@ -42,7 +42,8 @@ pub(super) fn check(
     }
     for (id, e) in t.effects.iter().enumerate() {
         let mut targets = e.sequence.clone();
-        if let Some(EffectOp::Ref(x)) = e.op {
+        targets.extend_from_slice(&e.set);
+        if let Some(EffectOp::Ref(x) | EffectOp::SearchArea(_, _, x)) = e.op {
             targets.push(x);
         }
         edges.insert(

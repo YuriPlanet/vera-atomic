@@ -324,7 +324,7 @@ fn oversized_splash_rejects_all_hits_then_retries_after_targets_leave() {
 
 #[test]
 fn automatic_splash_shares_the_frame_probe_budget() {
-    let ini = "[Tag:Target]\n[Warhead:Blast]\nCellSpread=16\n[Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=10000\nTags=Target\n[WeaponSlot:Gun]\nAbility=Fire\nRange=64\nTargetFilter=Enemy\n[Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,1,Blast)\n";
+    let ini = "[Tag:Target]\n[Warhead:Blast]\nCellSpread=16\n[Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=10000\nTags=Target\n[Entity:Scenery]\n[WeaponSlot:Gun]\nAbility=Fire\nRange=64\nTargetFilter=Enemy\n[Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,1,Blast)\n";
     let compiled = compile_ini("auto-budget.ini", ini).unwrap();
     let shooter = compiled.symbols.template("Shooter").unwrap();
     let victim = compiled.symbols.template("Victim").unwrap();
@@ -376,6 +376,17 @@ fn automatic_splash_shares_the_frame_probe_budget() {
         house: HouseId(0),
         position: center(i % 8, i / 8),
     }));
+    let scenery = compiled.symbols.template("Scenery").unwrap();
+    commands.extend(
+        (0..33)
+            .flat_map(|y| (0..33).map(move |x| (x, y)))
+            .filter(|&(x, y)| (x >= 8 || y >= 8) && (x, y) != (16, 16))
+            .map(|(x, y)| Command::Spawn {
+                template: scenery,
+                house: HouseId(0),
+                position: center(x, y),
+            }),
+    );
     sim.step(&commands).unwrap();
     assert!(
         sim.weapon_diagnostics()

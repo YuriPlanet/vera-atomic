@@ -110,6 +110,11 @@ impl Parse for EffectOp {
     fn parse(s: &str, i: &Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
         let result = match (name, args.as_slice()) {
+            ("Eff_SearchArea", [actor, area, child]) => Self::SearchArea(
+                ActorSelector::parse(actor, i)?,
+                SearchAreaId::parse(area, i)?,
+                EffectId::parse(child, i)?,
+            ),
             ("Eff_AddCounter", [a, c, d]) => Self::AddCounter {
                 actor: ActorSelector::parse(a, i)?,
                 counter: CounterId::parse(c, i)?,
@@ -172,6 +177,7 @@ impl Parse for EffectOp {
             }
             ("Eff_PreventDeath", []) => Self::PreventDeath,
             ("Eff_DestroySelf", []) => Self::DestroySelf,
+            ("Eff_DestroyEntity", [actor]) => Self::DestroyEntity(ActorSelector::parse(actor, i)?),
             ("Eff_RefundCostIfAny", []) => Self::RefundCostIfAny,
             ("Eff_RelocateGroup", [a0, a1]) => {
                 Self::RelocateGroup(ActorSelector::parse(a0, i)?, ActorSelector::parse(a1, i)?)

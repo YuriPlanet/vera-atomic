@@ -34,6 +34,7 @@ impl Lane {
                 .map_err(|()| (self.rule, DiagnosticKind::EffectWorkLimit))?
             {
                 effects::ResolvedEffect::Leaf(effect) => return Ok(Some(effect)),
+                effects::ResolvedEffect::Set(id) => return Ok(Some(Effect::Ref(id))),
                 effects::ResolvedEffect::Sequence(id) => {
                     if self.stack.len() >= effects::MAX_REFERENCE_NODES {
                         return Err((self.rule, DiagnosticKind::EffectWorkLimit));

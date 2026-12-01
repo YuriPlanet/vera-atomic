@@ -258,7 +258,10 @@ fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
     use engine_sim::{DiagnosticKind, HouseSetup};
     use std::sync::Arc;
 
-    let repeated_splash = std::iter::repeat_n("Eff_DealDamage(Self,1,Blast)", 60)
+    // A 33x33 radius-16 query visits 25 chunks and these five occupants.
+    // Exhaust the splash work without consuming named-effect work during this
+    // independent priming root.
+    let repeated_splash = std::iter::repeat_n("Eff_DealDamage(Self,1,Blast)", 2185)
         .collect::<Vec<_>>()
         .join(",");
     let mut priming = vec!["E0000"; 15];
@@ -276,7 +279,7 @@ fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
         let ini = format!(
             "[Tag:Primed]\n[Tag:ProbeTag]\n[Warhead:Blast]\nCellSpread=16\n\
 [Entity:Heavy]\nEvents=HeavyEvent\n[Entity:Prime]\nEvents=PrimeEvent\n\
-[Entity:Compete]\nEvents={splash_event},{long_event}\n[Entity:Probe]\nEvents=ProbeEvent\n\
+[Entity:Compete]\nEvents={splash_event},{long_event}\n[Entity:Probe]\nEvents=ProbeEvent\n[Entity:Dummy]\n\
 [Event:HeavyEvent]\nEvent=OnSpawn\nEffect={repeated_splash}\n\
 [Event:PrimeEvent]\nEvent=OnSpawn\nEffect={}\n\
 [Event:{splash_event}]\nEvent=OnSpawn\nEffect=SplashSequence\n\
@@ -293,6 +296,7 @@ fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
         let prime = c.symbols.template("Prime").unwrap();
         let compete = c.symbols.template("Compete").unwrap();
         let probe = c.symbols.template("Probe").unwrap();
+        let dummy = c.symbols.template("Dummy").unwrap();
         let primed = c.symbols.tag("Primed").unwrap();
         let tag = c.symbols.tag("ProbeTag").unwrap();
         let probe_event = event_id(&c, "ProbeEvent");
@@ -324,7 +328,7 @@ fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
             map,
         )
         .unwrap();
-        let commands: Vec<_> = [heavy, prime, compete, probe]
+        let commands: Vec<_> = [heavy, prime, compete, probe, dummy]
             .into_iter()
             .enumerate()
             .map(|(x, template)| Command::Spawn {
@@ -337,7 +341,7 @@ fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
             })
             .collect();
         sim.step(&commands).unwrap();
-        let id = sim.entities().last().unwrap();
+        let id = sim.entities().nth(3).unwrap();
         assert!(sim.has_tag(ScopeTarget::Global, primed));
         assert!(
             !sim.has_tag(ScopeTarget::Entity(id), tag),

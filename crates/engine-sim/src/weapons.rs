@@ -12,7 +12,6 @@ use super::{
 };
 use engine_schema::{ModifierKind, Relation, TriggerMode};
 
-const MAX_RANGE: i64 = 64i64 << 32;
 const PER_SHOOTER: usize = 2048;
 const PER_FRAME: usize = 65536;
 // At least one slot and chunk plus two units of candidate/relation work:
@@ -112,7 +111,8 @@ pub(super) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_ma
             let Ok(effect) = effects::resolve_leaf(rules, *effect, &mut effect_budget) else {
                 return false;
             };
-            slot.range.is_some_and(|r| (0..=MAX_RANGE).contains(&r))
+            slot.search_area
+                .is_some_and(|area| area_effects::supported(rules, area))
                 && slot
                     .acquire_warhead
                     .is_none_or(|id| rules.warheads.get(id.0 as usize).is_some())
@@ -174,7 +174,6 @@ impl Sim {
             spend(budget)?;
             return Ok(None);
         }
-        let origin = self.entities.positions[shooter.slot as usize];
         let range = modifiers.factor_bounded(shooter, ModifierKind::Range, budget)?;
         for (weapon_index, id) in entity.weapon_slots.iter().enumerate() {
             if *budget == 0 {
@@ -201,28 +200,31 @@ impl Sim {
                 Effect::DealDamage(_, _, warhead) => warhead,
                 _ => None,
             });
-            let radius = ((i128::from(slot.range.unwrap()) * i128::from(range)) >> 32)
-                .clamp(0, i128::from(MAX_RANGE)) as i64;
-            let area = spatial::SearchArea::new(origin, radius)?;
-            let mut best: Option<(i128, u32, SlotHandle)> = None;
-            self.spatial.visit_vitality(
+            let mut area = slot.search_area.unwrap();
+            area.radius = ((i128::from(area.radius) * i128::from(range)) >> 32)
+                .clamp(0, i128::from(area_effects::MAX_RADIUS)) as i64;
+            let event = Event {
+                bucket: None,
+                subject: SlotTarget::Entity(shooter),
+                source: Some(shooter),
+                target: None,
+                depth: 0,
+                sequence_parent: None,
+            };
+            let mut best = None;
+            self.visit_area_matches(
+                shooter,
+                event,
                 area,
-                |index| self.indexed_pose(index),
+                Some(Relation::Enemy),
                 budget,
-                |target, _, distance, budget| {
-                    let index = target.slot;
+                |candidate, event, budget| {
+                    let target = candidate.entity;
                     let Some(template) = self.template_slot(target) else {
                         return Ok(());
                     };
-                    let event = Event {
-                        bucket: None,
-                        subject: SlotTarget::Entity(shooter),
-                        source: Some(shooter),
-                        target: Some(target),
-                        depth: 0,
-                        sequence_parent: None,
-                    };
-                    if slot.target_filter.is_none()
+                    if area.target_filter.is_none()
+                        && slot.target_filter.is_none()
                         && ability.target_filter.is_none()
                         && self.house_setup[self.entities.owners[shooter.slot as usize].0 as usize]
                             .alliance
@@ -268,16 +270,14 @@ impl Sim {
                     if !response.acquire {
                         return Ok(());
                     }
-                    if best
-                        .as_ref()
-                        .is_none_or(|(d, s, _)| (distance, index) < (*d, *s))
-                    {
-                        best = Some((distance, index, target));
+                    if best.is_none_or(|previous| candidate < previous) {
+                        best = Some(candidate);
                     }
                     Ok(())
                 },
             )?;
-            if let Some((_, _, target)) = best {
+            if let Some(candidate) = best {
+                let target = candidate.entity;
                 let firepower =
                     modifiers.factor_bounded(shooter, ModifierKind::WeaponDamage, budget)?;
                 let hit = FireIntent {

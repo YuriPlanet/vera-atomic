@@ -174,6 +174,7 @@ struct WriteBudget {
     splash: usize,
     tile_placements: usize,
     effects: usize,
+    area: usize,
 }
 
 impl TimerTarget {
@@ -289,6 +290,7 @@ impl Sim {
                     .map_err(|()| (rule_id, DiagnosticKind::EffectWorkLimit))?
                 {
                     effects::ResolvedEffect::Leaf(effect) => leaves.push((rule_id, effect)),
+                    effects::ResolvedEffect::Set(id) => leaves.push((rule_id, Effect::Ref(id))),
                     effects::ResolvedEffect::Sequence(id) => {
                         lanes.push(sequence::Lane::new(id, rule_id))
                     }
@@ -349,12 +351,14 @@ impl Sim {
             splash: self.splash_work_remaining,
             tile_placements: self.tile_placements_remaining,
             effects: self.effect_work_remaining,
+            area: self.area_work_remaining,
         }
     }
     fn save_write_budget(&mut self, budget: WriteBudget) {
         self.splash_work_remaining = budget.splash;
         self.tile_placements_remaining = budget.tile_placements;
         self.effect_work_remaining = budget.effects;
+        self.area_work_remaining = budget.area;
     }
     fn fail_bucket(
         &mut self,
