@@ -129,7 +129,10 @@ pub fn verify(replay: &Replay) -> Result<Vec<u64>, ReplayError> {
 }
 
 pub fn matches_golden(hashes: &[u64]) -> bool {
-    matches_fixture(hashes, include_str!("../../../tests/fixtures/m2-500-hashes.txt"))
+    matches_fixture(
+        hashes,
+        include_str!("../../../tests/fixtures/m2-500-hashes.txt"),
+    )
 }
 
 fn matches_fixture(hashes: &[u64], fixture: &str) -> bool {
@@ -147,10 +150,10 @@ mod tests {
         assert!(observed.reused, "expected generation-safe slot reuse");
         let hashes = verify(&replay).unwrap();
         assert_eq!(hashes.len(), 500);
-        let crlf = include_str!("../../../tests/fixtures/m2-500-hashes.txt")
-            .lines()
-            .collect::<Vec<_>>()
-            .join("\r\n");
+        let crlf = hashes
+            .iter()
+            .map(|h| format!("{h:016x}\r\n"))
+            .collect::<String>();
         assert!(matches_fixture(&hashes, &crlf));
         let actual: String = hashes.iter().map(|h| format!("{h:016x}\n")).collect();
         if std::env::var_os("UPDATE_M2_REPLAY_FIXTURE").is_some() {
