@@ -1,13 +1,54 @@
 //! Immutable chunked terrain for deterministic simulation.
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CellCoord {
     pub x: i32,
     pub y: i32,
+}
+
+/// Dense index within a particular map's bounds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct CellIndex(usize);
+impl CellIndex {
+    pub fn as_usize(self) -> usize {
+        self.0
+    }
+}
+
+/// Inclusive rectangular bounds, limited to 512 cells per axis.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CellBounds {
+    min: CellCoord,
+    width: usize,
+    height: usize,
+}
+impl CellBounds {
+    pub fn min(self) -> CellCoord {
+        self.min
+    }
+    pub fn width(self) -> usize {
+        self.width
+    }
+    pub fn height(self) -> usize {
+        self.height
+    }
+    pub fn len(self) -> usize {
+        self.width * self.height
+    }
+    pub fn is_empty(self) -> bool {
+        false
+    }
+    pub fn index(self, cell: CellCoord) -> Option<CellIndex> {
+        let x = i64::from(cell.x) - i64::from(self.min.x);
+        let y = i64::from(cell.y) - i64::from(self.min.y);
+        if x < 0 || y < 0 || x >= self.width as i64 || y >= self.height as i64 {
+            return None;
+        }
+        Some(CellIndex(y as usize * self.width + x as usize))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -79,7 +120,10 @@ impl Slot {
 
 #[derive(Clone, Default)]
 pub struct StaticMap {
-    chunks: BTreeMap<(i32, i32), Box<[Slot; 64]>>,
+    bounds: Option<CellBounds>,
+    min_chunk: (i32, i32),
+    chunk_height: usize,
+    chunks: Vec<Option<Box<[Slot; 64]>>>,
 }
 fn locate(c: CellCoord) -> ((i32, i32), usize) {
     (
@@ -90,6 +134,34 @@ fn locate(c: CellCoord) -> ((i32, i32), usize) {
 impl StaticMap {
     pub fn from_cells(cells: Vec<(CellCoord, TerrainCell)>) -> Result<Self, MapError> {
         let mut map = Self::default();
+        if let Some((first, _)) = cells.first() {
+            let (mut min, mut max) = (*first, *first);
+            for (coord, _) in &cells {
+                min.x = min.x.min(coord.x);
+                min.y = min.y.min(coord.y);
+                max.x = max.x.max(coord.x);
+                max.y = max.y.max(coord.y);
+            }
+            let width = i64::from(max.x) - i64::from(min.x) + 1;
+            let height = i64::from(max.y) - i64::from(min.y) + 1;
+            if width > 512 || height > 512 {
+                return Err(MapError::new(
+                    "cells",
+                    "terrain",
+                    None,
+                    "map bounds exceed 512 cells per axis",
+                ));
+            }
+            map.bounds = Some(CellBounds {
+                min,
+                width: width as usize,
+                height: height as usize,
+            });
+            map.min_chunk = (min.x.div_euclid(8), min.y.div_euclid(8));
+            let chunk_width = (max.x.div_euclid(8) - map.min_chunk.0 + 1) as usize;
+            map.chunk_height = (max.y.div_euclid(8) - map.min_chunk.1 + 1) as usize;
+            map.chunks = vec![None; chunk_width * map.chunk_height];
+        }
         for (coord, cell) in cells {
             if cell.edges & !15 != 0 {
                 return Err(MapError::new(
@@ -100,10 +172,9 @@ impl StaticMap {
                 ));
             }
             let (key, index) = locate(coord);
-            let chunk = map
-                .chunks
-                .entry(key)
-                .or_insert_with(|| Box::new([Slot::default(); 64]));
+            let chunk_index = map.chunk_index(key).expect("cell within bounds");
+            let chunk =
+                map.chunks[chunk_index].get_or_insert_with(|| Box::new([Slot::default(); 64]));
             if chunk[index].cell().is_some() {
                 return Err(MapError::new(
                     "cells",
@@ -116,24 +187,46 @@ impl StaticMap {
         }
         Ok(map)
     }
+    pub fn bounds(&self) -> Option<CellBounds> {
+        self.bounds
+    }
+    fn chunk_index(&self, key: (i32, i32)) -> Option<usize> {
+        let x = i64::from(key.0) - i64::from(self.min_chunk.0);
+        let y = i64::from(key.1) - i64::from(self.min_chunk.1);
+        if x < 0 || y < 0 || y >= self.chunk_height as i64 {
+            return None;
+        }
+        let index = (x as usize)
+            .checked_mul(self.chunk_height)?
+            .checked_add(y as usize)?;
+        (index < self.chunks.len()).then_some(index)
+    }
     pub fn cell(&self, coord: CellCoord) -> Option<TerrainCell> {
+        self.bounds?.index(coord)?;
         let (key, index) = locate(coord);
-        self.chunks.get(&key).and_then(|chunk| chunk[index].cell())
+        self.chunks.get(self.chunk_index(key)?)?.as_ref()?[index].cell()
     }
     pub fn cells(&self) -> impl Iterator<Item = (CellCoord, TerrainCell)> + '_ {
-        self.chunks.iter().flat_map(|(&(cx, cy), chunk)| {
-            chunk.iter().enumerate().filter_map(move |(i, slot)| {
-                slot.cell().map(|cell| {
-                    (
-                        CellCoord {
-                            x: cx * 8 + (i % 8) as i32,
-                            y: cy * 8 + (i / 8) as i32,
-                        },
-                        cell,
-                    )
+        self.chunks
+            .iter()
+            .enumerate()
+            .flat_map(|(chunk_index, chunk)| {
+                let cx = self.min_chunk.0 + (chunk_index / self.chunk_height) as i32;
+                let cy = self.min_chunk.1 + (chunk_index % self.chunk_height) as i32;
+                chunk.iter().flat_map(move |chunk| {
+                    chunk.iter().enumerate().filter_map(move |(i, slot)| {
+                        slot.cell().map(|cell| {
+                            (
+                                CellCoord {
+                                    x: cx * 8 + (i % 8) as i32,
+                                    y: cy * 8 + (i / 8) as i32,
+                                },
+                                cell,
+                            )
+                        })
+                    })
                 })
             })
-        })
     }
     pub fn can_cross(&self, from: CellCoord, to: CellCoord) -> bool {
         let delta = (

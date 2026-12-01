@@ -40,6 +40,37 @@ fn chunks_edges_and_hash_are_stable() {
     .unwrap();
     assert!(!asymmetric.can_cross(c(0, 0), c(1, 0)));
 }
+
+#[test]
+fn bounded_sparse_indices_preserve_chunk_order_and_check_extremes() {
+    let t = tile(0, false, 15);
+    let input = vec![(c(8, -8), t), (c(-1, 8), t), (c(-1, -1), t), (c(0, 0), t)];
+    let map = StaticMap::from_cells(input).unwrap();
+    let bounds = map.bounds().unwrap();
+    assert_eq!(
+        (bounds.min(), bounds.width(), bounds.height()),
+        (c(-1, -8), 10, 17)
+    );
+    assert_eq!(bounds.index(c(-1, -8)).unwrap().as_usize(), 0);
+    assert_eq!(bounds.index(c(8, 8)).unwrap().as_usize(), 169);
+    assert!(bounds.index(c(9, 8)).is_none());
+    assert!(map.cell(c(0, 1)).is_none());
+    assert_eq!(
+        map.cells().map(|(c, _)| c).collect::<Vec<_>>(),
+        vec![c(-1, -1), c(-1, 8), c(0, 0), c(8, -8)]
+    );
+    let max = StaticMap::from_cells(vec![
+        (c(i32::MAX - 511, i32::MIN), t),
+        (c(i32::MAX, i32::MIN + 511), t),
+    ])
+    .unwrap();
+    assert_eq!(max.bounds().unwrap().len(), 512 * 512);
+    assert_eq!(max.cells().count(), 2);
+    assert!(StaticMap::from_cells(vec![(c(i32::MIN, 0), t), (c(i32::MAX, 0), t)]).is_err());
+    assert!(StaticMap::from_cells(vec![(c(0, 0), t), (c(512, 0), t)]).is_err());
+    assert!(StaticMap::from_cells(vec![(c(0, 0), t), (c(0, 512), t)]).is_err());
+    assert!(StaticMap::from_cells(vec![]).unwrap().bounds().is_none());
+}
 #[test]
 fn native_parse_validates_packs_and_dimensions() {
     let valid = "[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n[IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n";

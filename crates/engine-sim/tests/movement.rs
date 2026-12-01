@@ -116,6 +116,73 @@ fn fixed_speed_patrol_and_handle_reuse() {
 }
 
 #[test]
+fn half_speed_reserves_both_cells_and_despawn_releases_them_for_reuse() {
+    fn moving() -> (Sim, engine_sim::EntityHandle) {
+        let mut sim = sim();
+        sim.step(&[spawn(0, 0, 0)]).unwrap();
+        let entity = sim.entities().next().unwrap();
+        sim.step(&[Command::Move {
+            house: HouseId(0),
+            entities: vec![entity],
+            target: coord(1, 0),
+            append: false,
+        }])
+        .unwrap();
+        assert_eq!(sim.position(entity).unwrap().x.to_bits(), 1 << 32);
+        (sim, entity)
+    }
+    for cell in [coord(0, 0), coord(1, 0)] {
+        let (mut sim, _) = moving();
+        assert_eq!(
+            sim.step(&[spawn(cell.x, cell.y, 1)]),
+            Err(engine_sim::StepError::InvalidPosition)
+        );
+    }
+    let (mut sim, entity) = moving();
+    sim.step(&[Command::Despawn { entity }, spawn(0, 0, 0), spawn(1, 0, 1)])
+        .unwrap();
+    let entities: Vec<_> = sim.entities().collect();
+    assert_eq!(entities.len(), 2);
+    assert_eq!(entities[0].slot, entity.slot);
+    assert_ne!(entities[0].generation, entity.generation);
+    assert_eq!(sim.position(entities[0]), Some(position(0, 0)));
+    assert_eq!(sim.position(entities[1]), Some(position(1, 0)));
+}
+
+#[test]
+fn position_floor_and_ground_spawn_center_are_distinct() {
+    let offset = Position {
+        x: SimFixed::from_bits(-(1 << 30)),
+        y: SimFixed::from_bits(0),
+    };
+    assert_eq!(offset.cell_floor(), coord(-1, 0));
+    assert_eq!(position(-1, -1).cell_floor(), coord(-1, -1));
+    let mut world = sim();
+    assert_eq!(
+        world.step(&[Command::Spawn {
+            template: TemplateId(0),
+            house: HouseId(0),
+            position: offset
+        }]),
+        Err(engine_sim::StepError::InvalidPosition)
+    );
+    let mut sim = sim();
+    let within_open_cell = Position {
+        x: SimFixed::from_bits(1 << 30),
+        y: position(0, 0).y,
+    };
+    assert_eq!(within_open_cell.cell_floor(), coord(0, 0));
+    assert_eq!(
+        sim.step(&[Command::Spawn {
+            template: TemplateId(0),
+            house: HouseId(0),
+            position: within_open_cell,
+        }]),
+        Err(engine_sim::StepError::InvalidPosition)
+    );
+}
+
+#[test]
 fn invalid_orders_are_atomic_and_nonfatal() {
     let mut sim = sim();
     sim.step(&[spawn(0, 0, 0), spawn(0, 1, 1)]).unwrap();

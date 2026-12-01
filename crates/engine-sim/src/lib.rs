@@ -51,6 +51,15 @@ pub struct Position {
     pub x: SimFixed,
     pub y: SimFixed,
 }
+impl Position {
+    /// Convert fixed-point coordinates to a cell, rounding toward negative infinity.
+    pub fn cell_floor(self) -> CellCoord {
+        CellCoord {
+            x: (self.x.to_bits() >> 32) as i32,
+            y: (self.y.to_bits() >> 32) as i32,
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     Spawn {
@@ -299,6 +308,7 @@ impl Sim {
             .collect();
         let rules_fingerprint = rules.fingerprint();
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
+        let movement = movement::Movement::new(map.as_deref());
         Ok(Self {
             rules,
             rules_fingerprint,
@@ -320,7 +330,7 @@ impl Sim {
             global: Group::default(),
             map,
             map_fingerprint,
-            movement: movement::Movement::default(),
+            movement,
             house_tag_index,
             house_counter_index,
             roots: Vec::new(),
