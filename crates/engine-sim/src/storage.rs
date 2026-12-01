@@ -12,6 +12,7 @@ pub(super) struct EntityStore {
     pub(super) entity_counters: Vec<Option<DenseSparseSet<i64>>>,
     pub(super) entity_components: Vec<Components>,
     pub(super) health: DenseSparseSet<i64>,
+    pub(super) modifiers: super::modifiers::Modifiers,
 }
 
 impl EntityStore {
@@ -27,6 +28,7 @@ impl EntityStore {
             entity_counters: (0..counters).map(|_| None).collect(),
             entity_components: Vec::new(),
             health: DenseSparseSet::default(),
+            modifiers: super::modifiers::Modifiers::default(),
         }
     }
 
@@ -63,6 +65,7 @@ impl EntityStore {
     }
 
     pub(super) fn despawn(&mut self, entity: SlotHandle) {
+        self.modifiers.clear_entity(entity);
         let i = entity.slot as usize;
         self.live[i] = false;
         self.health.remove(entity.slot);

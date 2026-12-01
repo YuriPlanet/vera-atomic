@@ -43,6 +43,7 @@ impl Sim {
                             .unwrap(),
                     );
                 }
+                self.entities.modifiers.hash_slot(i as u32, &mut h);
             }
         }
         h.u64(self.entities.free.len() as u64);

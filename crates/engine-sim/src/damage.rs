@@ -3,7 +3,7 @@
 use super::events::{Bucket, Event};
 use super::hash::Fnv;
 use super::{EntityId, Sim, SlotHandle, SlotTarget};
-use engine_schema::WarheadId;
+use engine_schema::{ModifierKind, WarheadId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Phase {
@@ -90,8 +90,21 @@ impl Sim {
             return;
         };
         let response = self.rules.damage_response(hit.warhead, entity.armor);
-        // Firepower is applied before armor. The generic modifier stack supplies it.
-        let pending = scale_damage(hit.damage, response.factor);
+        let firepower = hit
+            .source
+            .filter(|&source| self.is_alive_slot(source))
+            .map_or(1 << 32, |source| {
+                self.entities
+                    .modifiers
+                    .factor(source, ModifierKind::WeaponDamage)
+            });
+        let damage_taken = self
+            .entities
+            .modifiers
+            .factor(hit.target, ModifierKind::DamageTaken);
+        let powered = scale_damage(hit.damage, firepower);
+        let armored = scale_damage(powered, response.factor);
+        let pending = scale_damage(armored, damage_taken);
         if pending == 0 {
             return;
         }

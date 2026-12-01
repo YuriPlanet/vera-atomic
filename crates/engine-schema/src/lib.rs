@@ -10,9 +10,9 @@ pub use rule_compiler::{
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, CastStepId, Color, Component, ConditionId, ConditionOp,
     CostMode, CounterComparison, DataLinkId, DestinationSelector, EffectId, EffectOp, EventId,
-    EventOp, FilterId, FilterOp, LocomotorId, LocomotorMode, QueueManagerId, QueueMode, Relation,
-    SourceLost, SourceOp, StepConnect, TriggerMode, UiBindingId, UiButtonId, UiPanelId, UiSlotId,
-    WarheadId, WeaponSlotId,
+    EventOp, FilterId, FilterOp, LocomotorId, LocomotorMode, ModifierKind, QueueManagerId,
+    QueueMode, Relation, SourceLost, SourceOp, StepConnect, TriggerMode, UiBindingId, UiButtonId,
+    UiPanelId, UiSlotId, WarheadId, WeaponSlotId,
 };
 pub use rule_compiler::{IniLayer, Kind as RuleKind, Symbol as RuleSymbol, compile_layers};
 pub type EventKind = EventOp;
