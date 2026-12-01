@@ -105,10 +105,17 @@ pub fn compile(
                 any: r.optional("Any").unwrap_or_default(),
                 not: r.optional("Not"),
             }),
-            Kind::Effect => tables.effects.push(EffectDef {
-                op: r.optional("Op"),
-                sequence: r.optional("Sequence").unwrap_or_default(),
-            }),
+            Kind::Effect => {
+                let op = r.optional("Op");
+                let sequence = r.optional("Sequence").unwrap_or_default();
+                let set: Vec<EffectId> = r.optional("Set").unwrap_or_default();
+                if let Some(field) = s.fields.get("Set")
+                    && field.value.trim().is_empty()
+                {
+                    r.report(field, "Set must contain at least one effect");
+                }
+                tables.effects.push(EffectDef { op, sequence, set });
+            }
             Kind::Ability => tables.abilities.push(AbilityDef {
                 trigger_mode: r.optional("TriggerMode"),
                 target_filter: r.optional("TargetFilter"),
@@ -132,15 +139,54 @@ pub fn compile(
                 forbid_tags: r.optional("ForbidTags").unwrap_or_default(),
                 conditions: r.optional("Condition").unwrap_or_default(),
             }),
+            Kind::SearchArea => {
+                let radius = r.required::<Fixed>("Radius").map_or(0, |v| v.0);
+                if let Some(field) = s.fields.get("Radius")
+                    && !(0..=(64_i64 << 32)).contains(&radius)
+                {
+                    r.report(field, "Radius must be between 0 and 64 cells");
+                }
+                let max_targets = r.optional::<u16>("MaxTargets").unwrap_or(1);
+                if let Some(field) = s.fields.get("MaxTargets")
+                    && !(1..=256).contains(&max_targets)
+                {
+                    r.report(field, "MaxTargets must be between 1 and 256");
+                }
+                tables.search_areas.push(SearchAreaDef {
+                    radius,
+                    shape: r.optional("Shape").unwrap_or_default(),
+                    sort_mode: r.optional("SortMode").unwrap_or_default(),
+                    max_targets,
+                    layer: r.optional("Layer"),
+                    surface_id: r.optional("SurfaceId"),
+                    index_tag: r.optional("IndexTag"),
+                    target_filter: r.optional("TargetFilter"),
+                });
+            }
             Kind::WeaponSlot => {
                 let range = r.optional::<Fixed>("Range").map(|v| v.0);
+                let area = r.optional::<SearchAreaId>("SearchArea");
+                if s.fields.contains_key("Range") && s.fields.contains_key("SearchArea") {
+                    r.report(
+                        &s.fields["SearchArea"],
+                        "Range and SearchArea are mutually exclusive",
+                    );
+                }
                 if let Some(field) = s.fields.get("Range")
                     && range.is_some_and(|v| v < 0)
                 {
                     r.report(field, "Range must be nonnegative");
                 }
                 tables.weapon_slots.push(WeaponSlotDef {
-                    range,
+                    // SearchArea sections sort before WeaponSlot sections.
+                    search_area: area
+                        .map(|id| tables.search_areas[id.0 as usize])
+                        .or_else(|| {
+                            range.map(|radius| SearchAreaDef {
+                                radius,
+                                ..SearchAreaDef::default()
+                            })
+                        }),
                     ability: r.optional("Ability"),
                     acquire_warhead: r.optional("AcquireWarhead"),
                     select_conditions: r.optional("SelectCondition").unwrap_or_default(),
@@ -333,6 +379,8 @@ pub fn compile(
                     verses,
                     cell_spread,
                     percent_at_max,
+                    splash_layer: r.optional("SplashLayer").unwrap_or_default(),
+                    splash_surface_id: r.optional("SplashSurfaceId").unwrap_or_default(),
                 });
             }
         }
@@ -347,7 +395,7 @@ pub fn compile(
         }
         let choices: &[&str] = match kind {
             Kind::Condition => &["Op", "All", "Any", "Not"],
-            Kind::Effect => &["Op", "Sequence"],
+            Kind::Effect => &["Op", "Sequence", "Set"],
             _ => &[],
         };
         if !choices.is_empty()

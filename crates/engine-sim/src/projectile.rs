@@ -155,8 +155,9 @@ impl Sim {
                 .len(),
         );
         let seed =
-            math::mix(self.frame ^ (u64::from(source.slot) << 32) ^ u64::from(source.generation))
-                ^ math::mix((u64::from(entity.slot) << 32) ^ u64::from(entity.generation));
+            engine_math::mix_u64(
+                self.frame ^ (u64::from(source.slot) << 32) ^ u64::from(source.generation),
+            ) ^ engine_math::mix_u64((u64::from(entity.slot) << 32) ^ u64::from(entity.generation));
         let scatter_x = math::scatter(seed, profile.scatter);
         let scatter_y = math::scatter(seed ^ 0xd1b54a32d192ed03, profile.scatter);
         let aim = Position {

@@ -1,10 +1,10 @@
 # 自动武器基线
 
-运行时验收的输入原稿是 [auto-weapons.ini](../crates/engine-sim/tests/fixtures/auto-weapons.ini)，由 [运行测试](../crates/engine-sim/tests/weapons.rs) 和 [录像测试](../crates/engine-net/tests/weapons_replay.rs) 直接编译。静态规则可使用更多定义；仿真仅接受以下可执行组合：实体挂载 `Weapons.Slots`，槽位有非负、最多 64 格的 `Range`（Q32.32 格数）、`Ability=...`，能力的 `TriggerMode=Auto`、正整数帧 `Cooldown`，恰有一个 `Eff_DealDamage(Target,damage[,warhead])` 或 `Eff_SpawnEntity(模板)`。范围大于 64、缺少参数、其他能力效果或无地图启动都会在仿真初始化报告实体模板 ID。主动施放与其他技能状态由后续阶段接入。
+运行时验收直接编译 [auto-weapons.ini](../crates/engine-sim/tests/fixtures/auto-weapons.ini)。实体用 `Weapons.Slots` 挂载槽位，槽位用 `SearchArea=名称` 指定范围。旧 `Range` 语法仍可由编译器展开。武器能力需要 `TriggerMode=Auto`、正整数帧 `Cooldown`，以及单个 `Eff_DealDamage(Target,damage[,warhead])` 或 `Eff_SpawnEntity(模板)`。缺少参数、旧范围大于 64、其他能力效果或无地图启动会在仿真初始化报告实体模板 ID。主动施放与其他技能状态由后续阶段接入。[运行测试](../crates/engine-sim/tests/weapons.rs) [录像测试](../crates/engine-net/tests/weapons_replay.rs)
 
-`SelectCondition`、槽位和能力各自的 `TargetFilter` 对同一候选交集生效。当前条件支持 `Always`、实体范围的 `HasTag` 与计数比较；筛选支持实体标签、`Self`、`Ally`、`Enemy`，不支持 `Neutral`。无任何筛选器默认敌方，定义筛选器但不声明关系也默认敌方。关系按当前 House 的 alliance 判断；同一实体为 `Self`，同联盟的其他实体为 `Ally`。目标须有生命值，且弹头对应目标护甲继承链的 `acquire` 权限为真。权限和实际伤害使用同一 `Rules::damage_response`；非零伤害倍率不代替开火权限。
+`SelectCondition` 与区域、武器槽和能力的 `TargetFilter` 对同一候选取交集。条件支持 `Always`、实体范围的 `HasTag` 与计数比较。筛选支持实体标签、`Self`、`Ally` 和 `Enemy`，关系缺省为敌方。关系按当前 House 的 alliance 判断。候选默认来自生命值索引，也可通过区域的 `IndexTag` 查询标签索引。弹头的 `acquire` 权限必须为真，开火权限和实际伤害使用同一护甲继承查表。
 
-每帧先提交命令和事件根、移动并处理既有伤害，然后在统一只读前态选择开火意图，按实体槽位顺序提交即时伤害或发射投射物，再运行到期事件。已接受的即时命中保留选择前态的火力倍率，受击方的管线仍按稳定顺序结算。每个实体按声明的武器槽顺序找第一个冷却完成且存在合格目标的槽；该槽选择定点欧氏距离最近的目标，同距离按实体槽位排序。槽位冷却互相独立，成功开火帧为 `f`、`Cooldown=n` 且攻速倍率为 1 时下次可在 `f+n` 开火；其他正倍率使用 `ceil(n / 倍率)`，零倍率暂停开火；开火没有命中候选则不启动冷却。死亡和复用清除旧槽冷却。伤害由现有伤害管线结算，因此可以触发生命、伤害事件和防死机制。
+每帧先提交命令和事件根、移动并处理既有伤害，然后在统一只读前态选择开火意图，按实体槽位顺序提交即时伤害或发射投射物，再运行到期事件。已接受的即时命中保留选择前态的火力倍率，受击方的管线仍按稳定顺序结算。每个实体按声明的武器槽顺序找第一个冷却完成且存在合格目标的槽。该槽按区域的 `SortMode` 选第一个目标，同分按实体槽位。槽位冷却互相独立，成功开火帧为 `f`、`Cooldown=n` 且攻速倍率为 1 时下次可在 `f+n` 开火；其他正倍率使用 `ceil(n / 倍率)`，零倍率暂停开火；开火没有命中候选则不启动冷却。死亡和复用清除旧槽冷却。伤害由现有伤害管线结算，因此可以触发生命、伤害事件和防死机制。
 
 实体真实位置使用地图边界内统一的 `SpatialIndex`，出生、位移和销毁维护索引；武器圆形查询、范围伤害与地格信号复用该索引和地图边界裁剪。自动索敌查询带生命值的分类，包含有生命值的飞行实体，普通无生命值弹丸不进入该分类；仅已挂武器的实体参与搜索。每个实体每帧最多 2048 次武器槽、分块、候选、关系或逐项条件、标签、倍率及护甲继承检查，全帧最多 65536 次；预算不足时该实体放弃此次全部候选并给出 `ShooterBudget` 或 `FrameBudget` 诊断，逐帧轮转起点防止全帧预算总是从同一实体开始。预算是工作上限，不是 2 万实体性能实测；高密度大范围搜索可能持续无法选择目标。
 

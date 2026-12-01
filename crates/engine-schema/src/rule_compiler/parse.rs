@@ -60,6 +60,11 @@ impl Parse for i64 {
         s.trim().parse().map_err(|_| format!("invalid integer {s}"))
     }
 }
+impl Parse for u16 {
+    fn parse(s: &str, _: &Index) -> Result<Self, String> {
+        s.trim().parse().map_err(|_| format!("invalid u16 {s}"))
+    }
+}
 impl Parse for bool {
     fn parse(s: &str, _: &Index) -> Result<Self, String> {
         match s.trim() {
@@ -71,7 +76,7 @@ impl Parse for bool {
 }
 macro_rules! reference { ($($t:ident => $kind:ident),* $(,)?) => {$(impl Parse for $t { fn parse(s: &str, i: &Index) -> Result<Self, String> { i.get(&(Kind::$kind,s.trim().to_owned())).copied().map(Self).ok_or_else(|| format!("unknown {} reference {}", stringify!($kind).to_lowercase(),s.trim())) } })*}; }
 reference!(TagId => Tag, CounterId => Counter, TemplateId => Entity, EventId => Event, ConditionId => Condition, EffectId => Effect, AbilityId => Ability, FilterId => Filter, WeaponSlotId => WeaponSlot, UiBindingId => UiBinding, CastStepId => CastStep, DataLinkId => DataLink, QueueManagerId => QueueManager, UiButtonId => UiButton, LocomotorId => Locomotor, UiSlotId => UiSlot, UiPanelId => UiPanel);
-reference!(ArmorId => Armor, WarheadId => Warhead, TileEffectId => TileEffect);
+reference!(ArmorId => Armor, WarheadId => Warhead, TileEffectId => TileEffect, SearchAreaId => SearchArea);
 
 impl Parse for (ArmorId, DamageResponse) {
     fn parse(s: &str, index: &Index) -> Result<Self, String> {
@@ -105,6 +110,9 @@ enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Tran
 enumeration!(StepConnect { "BindSourceGroupToDest" => BindSourceGroupToDest });
 enumeration!(LocomotorMode { "GroundTrack" => GroundTrack, "GroundWheel" => GroundWheel, "Infantry" => Infantry, "Flight" => Flight, "Ballistic" => Ballistic });
 enumeration!(Trajectory { "Linear" => Linear, "Arc" => Arc, "Guided" => Guided, "Vertical" => Vertical, "Raise" => Raise });
+enumeration!(AreaShape { "Cylinder" => Cylinder, "Sphere" => Sphere });
+enumeration!(AreaSort { "Nearest" => Nearest, "Farthest" => Farthest, "LowestHP" => LowestHp, "DeterministicRandom" => DeterministicRandom });
+enumeration!(AreaLayer { "Ground" => Ground, "Air" => Air, "Subterranean" => Subterranean });
 enumeration!(Color { "Blue" => Blue, "Red" => Red, "Green" => Green, "Yellow" => Yellow, "White" => White });
 enumeration!(DestinationSelector { "RallyPoint" => RallyPoint, "Target" => Target });
 

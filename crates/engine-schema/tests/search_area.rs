@@ -1,0 +1,152 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use engine_schema::{
+    ActorSelector, AreaLayer, AreaShape, AreaSort, EffectId, EffectOp, FilterId, IniLayer,
+    SearchAreaDef, SearchAreaId, TagId, compile_layers,
+};
+
+fn compile(text: &str) -> Result<engine_schema::Compilation, Vec<engine_schema::Diagnostic>> {
+    compile_layers(&[IniLayer {
+        name: "area.ini",
+        text,
+    }])
+}
+
+#[test]
+fn search_area_compiles_all_fields_and_child_reference() {
+    let compiled = compile(
+        "[Tag:Eligible]\n[Filter:Hostile]\n[SearchArea:Area]\nRadius=2.5\nShape=Sphere\nSortMode=LowestHP\nMaxTargets=256\nLayer=Air\nSurfaceId=65535\nIndexTag=Eligible\nTargetFilter=Hostile\n[Effect:Child]\nOp=Eff_DestroySelf()\n[Effect:Root]\nOp=Eff_SearchArea(Self,Area,Child)\n[WeaponSlot:Gun]\nSearchArea=Area\n[Warhead:Blast]\nSplashLayer=Air\nSplashSurfaceId=7\n",
+    ).unwrap();
+    let area = SearchAreaDef {
+        radius: 5_i64 << 31,
+        shape: AreaShape::Sphere,
+        sort_mode: AreaSort::LowestHp,
+        max_targets: 256,
+        layer: Some(AreaLayer::Air),
+        surface_id: Some(65535),
+        index_tag: Some(TagId(0)),
+        target_filter: Some(FilterId(0)),
+    };
+    assert_eq!(compiled.rules.search_areas, vec![area]);
+    assert_eq!(compiled.rules.weapon_slots[0].search_area, Some(area));
+    assert_eq!(
+        compiled.rules.effects[1].op,
+        Some(EffectOp::SearchArea(
+            ActorSelector::Self_,
+            SearchAreaId(0),
+            EffectId(0)
+        ))
+    );
+    assert_eq!(compiled.rules.warheads[0].splash_layer, AreaLayer::Air);
+    assert_eq!(compiled.rules.warheads[0].splash_surface_id, 7);
+}
+
+#[test]
+fn legacy_range_and_named_area_have_the_same_weapon_definition() {
+    let legacy = compile("[WeaponSlot:Gun]\nRange=2.5\n[Warhead:Blast]\n").unwrap();
+    let named =
+        compile("[SearchArea:Area]\nRadius=2.5\n[WeaponSlot:Gun]\nSearchArea=Area\n").unwrap();
+    assert_eq!(
+        legacy.rules.weapon_slots[0].search_area,
+        named.rules.weapon_slots[0].search_area
+    );
+    assert_eq!(
+        legacy.rules.weapon_slots[0].search_area,
+        Some(SearchAreaDef {
+            radius: 5_i64 << 31,
+            ..SearchAreaDef::default()
+        })
+    );
+    assert_eq!(legacy.rules.warheads[0].splash_layer, AreaLayer::Ground);
+    assert_eq!(legacy.rules.warheads[0].splash_surface_id, 0);
+    assert!(
+        compile("[SearchArea:A]\nRadius=2\n[WeaponSlot:Gun]\nRange=2\nSearchArea=A\n").is_err()
+    );
+}
+
+#[test]
+fn search_area_rejects_invalid_bounds_and_references() {
+    for field in [
+        "Radius=-0.1",
+        "Radius=64.1",
+        "Radius=1\nMaxTargets=0",
+        "Radius=1\nMaxTargets=257",
+        "Radius=1\nSurfaceId=65536",
+        "Radius=1\nIndexTag=Missing",
+        "Radius=1\nTargetFilter=Missing",
+        "Radius=1\nRequireVisibleToCaster=yes",
+    ] {
+        assert!(
+            compile(&format!("[SearchArea:A]\n{field}\n")).is_err(),
+            "{field}"
+        );
+    }
+    assert!(compile("[SearchArea:A]\n").is_err());
+    assert!(compile("[WeaponSlot:Gun]\nRange=65\n").is_ok());
+    assert!(compile("[Effect:A]\nOp=Eff_SearchArea(Self,Missing,A)\n").is_err());
+    assert!(
+        compile("[SearchArea:A]\nRadius=1\n[Effect:E]\nOp=Eff_SearchArea(Self,A,Missing)\n")
+            .is_err()
+    );
+    assert!(compile("[Warhead:W]\nSplashSurfaceId=-1\n").is_err());
+}
+
+#[test]
+fn search_area_child_edges_participate_in_composition_cycles() {
+    let errors = compile("[SearchArea:A]\nRadius=1\n[Effect:One]\nOp=Eff_SearchArea(Self,A,Two)\n[Effect:Two]\nSequence=One\n").unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("Effect:One -> Effect:Two")
+                && e.message.contains("Effect:Two -> Effect:One")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn unrelated_sections_do_not_renumber_area_or_effect_ids() {
+    let base = "[SearchArea:A]\nRadius=64\nSortMode=DeterministicRandom\n[Effect:Leaf]\nOp=Eff_DestroySelf()\n[Effect:Root]\nOp=Eff_SearchArea(Target,A,Leaf)\n";
+    let a = compile(base).unwrap();
+    let b = compile(&format!("[Warhead:Earlier]\n{base}")).unwrap();
+    assert_eq!(a.rules.search_areas, b.rules.search_areas);
+    assert_eq!(a.rules.effects, b.rules.effects);
+}
+
+#[test]
+fn destroy_entity_preserves_its_selector() {
+    let compiled = compile("[Effect:Hit]\nOp=Eff_DestroyEntity(Target)\n").unwrap();
+    assert_eq!(
+        compiled.rules.effects[0].op,
+        Some(EffectOp::DestroyEntity(ActorSelector::Target))
+    );
+    assert!(compile("[Effect:Hit]\nOp=Eff_DestroyEntity()\n").is_err());
+}
+
+#[test]
+fn set_preserves_order_and_rejects_empty_conflicting_or_cyclic_definitions() {
+    let rules = compile("[Effect:A]\nOp=Eff_DestroySelf()\n[Effect:B]\nOp=Eff_DestroySelf()\n[Effect:C]\nSet=B,A,B\n").unwrap().rules;
+    assert_eq!(
+        rules.effects[2].set,
+        vec![EffectId(1), EffectId(0), EffectId(1)]
+    );
+    for definition in [
+        "[Effect:A]\nSet=\n",
+        "[Effect:A]\nSet=Missing\n",
+        "[Effect:A]\nOp=Eff_DestroySelf()\nSet=A\n",
+        "[Effect:A]\nSet=A\n",
+        "[Effect:A]\nSet=B\n[Effect:B]\nSequence=A\n",
+    ] {
+        assert!(compile(definition).is_err(), "{definition}");
+    }
+}
+
+#[test]
+fn compatibility_preset_range_uses_the_same_weapon_normalization() {
+    let compat = "[Preset:Ranged]\nArguments=Radius\nRequired=Radius\nType.Radius=Int\nTemplates=Ranged_Slot\nBindings=Ranged_Bind\n[PresetSection:Ranged_Slot]\nKind=WeaponSlot\nName=${Entity}_Gun\nRange=${Radius}\n[PresetBinding:Ranged_Bind]\nSelect=Self\nField=Weapons.Slots\nValue=${Entity}_Gun\n[PresetCompat:Ranged]\nPreset=Ranged\nMap.Radius=Gun.Range\n[Entity:Unit]\nGun.Range=2\n";
+    let explicit = "[Entity:Unit]\nWeapons.Slots=Unit_Gun\n[WeaponSlot:Unit_Gun]\nRange=2\n";
+    assert_eq!(
+        compile(compat).unwrap().rules,
+        compile(explicit).unwrap().rules
+    );
+}

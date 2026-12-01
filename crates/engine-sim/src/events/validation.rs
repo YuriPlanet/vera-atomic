@@ -149,6 +149,18 @@ pub(crate) fn compute_unsupported(
                 }
         };
         let supported_effect = |effect, staged: bool| match effect {
+            Effect::SearchArea(actor, id, _) => {
+                has_map
+                    && matches!(
+                        actor,
+                        ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                    )
+                    && (actor != ActorSelector::Self_ || entity_subject)
+                    && rules
+                        .search_areas
+                        .get(id.0 as usize)
+                        .is_some_and(|&area| area_effects::supported(rules, area))
+            }
             Effect::SetTag { actor, .. } => actor_ok(actor),
             Effect::AddCounter { actor, counter, .. } => {
                 actor_ok(actor) && scope_ok(actor, counter)
@@ -193,6 +205,12 @@ pub(crate) fn compute_unsupported(
             }
             Effect::PreventDeath => !staged && e.event == EventKind::PreFatalDamage,
             Effect::DestroySelf => e.event == EventKind::ReachTarget && !e.global,
+            Effect::DestroyEntity(actor) => {
+                matches!(
+                    actor,
+                    ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                ) && (actor != ActorSelector::Self_ || entity_subject)
+            }
             Effect::SignalAfter(actor, signal, delay) => timer_ok(actor, signal, delay),
             Effect::SignalAfterIf(actor, signal, delay, id) => {
                 timer_ok(actor, signal, delay) && supported_condition(Condition::Ref(id))

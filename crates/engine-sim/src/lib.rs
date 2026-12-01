@@ -158,6 +158,8 @@ pub const MAX_FRAME_DERIVED_EVENTS: usize = 4096;
 pub const MAX_FRAME_SPLASH_WORK: usize = 65_536;
 /// Maximum named-effect reference nodes evaluated by event buckets per frame.
 pub const MAX_FRAME_EFFECT_WORK: usize = 65_536;
+/// Maximum chunk, candidate and filter work used by event area queries per frame.
+pub const MAX_FRAME_AREA_WORK: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagnosticKind {
@@ -168,6 +170,7 @@ pub enum DiagnosticKind {
     TilePlacementLimit,
     TileCapacityLimit,
     EffectWorkLimit,
+    AreaWorkLimit,
     AmbiguousInterception,
 }
 
@@ -178,6 +181,7 @@ pub struct Diagnostic {
     pub kind: DiagnosticKind,
 }
 
+mod area_effects;
 mod conditions;
 mod damage;
 mod effects;
@@ -241,6 +245,7 @@ pub struct Sim {
     projectile_updates: Vec<projectile::FlightUpdate>,
     splash_work_remaining: usize,
     effect_work_remaining: usize,
+    area_work_remaining: usize,
     tile_placements_remaining: usize,
     weapons: weapons::Weapons,
     spatial: spatial::SpatialIndex,
@@ -324,7 +329,20 @@ impl Sim {
         let movement = movement::Movement::new(map.as_deref());
         let tile_effects = tile_effects::TileEffects::new(map.as_deref());
         let weapons = weapons::Weapons::new();
-        let spatial = spatial::SpatialIndex::new(map.as_deref());
+        let mut spatial = spatial::SpatialIndex::new(map.as_deref());
+        spatial.configure_tags(
+            rules.tag_count(),
+            rules
+                .search_areas
+                .iter()
+                .filter_map(|area| area.index_tag)
+                .chain(
+                    rules
+                        .weapon_slots
+                        .iter()
+                        .filter_map(|slot| slot.search_area.and_then(|area| area.index_tag)),
+                ),
+        );
         Ok(Self {
             rules,
             rules_fingerprint,
@@ -354,6 +372,7 @@ impl Sim {
             projectile_updates: Vec::new(),
             splash_work_remaining: MAX_FRAME_SPLASH_WORK,
             effect_work_remaining: MAX_FRAME_EFFECT_WORK,
+            area_work_remaining: MAX_FRAME_AREA_WORK,
             tile_placements_remaining: TILE_PLACEMENTS_PER_FRAME,
             weapons,
             spatial,
@@ -455,11 +474,9 @@ impl Sim {
     }
     fn register_spatial_pose(&mut self, entity: SlotHandle) {
         let pose = self.spatial_pose_slot(entity).expect("live entity");
-        if let Some(membership) =
-            spatial::Membership::for_pose(pose, self.entities.health.get(entity.slot).is_some())
-        {
-            self.spatial.insert(entity, pose.position, membership);
-        }
+        let membership =
+            spatial::Membership::for_pose(pose, self.entities.health.get(entity.slot).is_some());
+        self.spatial.insert(entity, pose.position, membership);
     }
     fn commit_spatial_pose(&mut self, entity: SlotHandle, pose: SpatialPose) {
         let old = self.spatial_pose_slot(entity).expect("live entity");
@@ -470,17 +487,12 @@ impl Sim {
             let old_membership = spatial::Membership::for_pose(old, vitality);
             let new_membership = spatial::Membership::for_pose(pose, vitality);
             if old_membership == new_membership {
-                if let Some(membership) = old_membership {
-                    self.spatial
-                        .moved(entity, old.position, pose.position, membership);
-                }
+                self.spatial
+                    .moved(entity, old.position, pose.position, old_membership);
             } else {
-                if let Some(membership) = old_membership {
-                    self.spatial.remove(entity, old.position, membership);
-                }
-                if let Some(membership) = new_membership {
-                    self.spatial.insert(entity, pose.position, membership);
-                }
+                self.spatial.remove(entity, old.position, old_membership);
+                self.spatial.insert(entity, pose.position, new_membership);
+                self.spatial.refresh_tagged(entity, pose.position);
             }
         }
         let i = entity.slot as usize;
@@ -575,6 +587,7 @@ impl Sim {
         self.diagnostics.clear();
         self.splash_work_remaining = MAX_FRAME_SPLASH_WORK;
         self.effect_work_remaining = MAX_FRAME_EFFECT_WORK;
+        self.area_work_remaining = MAX_FRAME_AREA_WORK;
         self.tile_placements_remaining = TILE_PLACEMENTS_PER_FRAME;
         self.movement.clear_diagnostics();
         self.tile_effects.clear_diagnostic();
@@ -741,11 +754,10 @@ impl Sim {
     fn despawn_entity(&mut self, entity: SlotHandle) {
         let slot = entity.slot;
         let pose = self.spatial_pose_slot(entity).expect("live entity");
-        if let Some(membership) =
-            spatial::Membership::for_pose(pose, self.entities.health.get(slot).is_some())
-        {
-            self.spatial.remove(entity, pose.position, membership);
-        }
+        let membership =
+            spatial::Membership::for_pose(pose, self.entities.health.get(slot).is_some());
+        self.spatial.remove(entity, pose.position, membership);
+        self.spatial.clear_tags(entity);
         self.weapons.despawn(entity);
         self.timers.remove_entity(entity);
         self.movement.despawn(entity);
@@ -767,7 +779,14 @@ impl Sim {
         (value != old).then_some(value)
     }
     fn set_entity_tag(&mut self, slot: u32, tag: TagId, present: bool) {
+        let entity = SlotHandle {
+            slot,
+            generation: self.entities.generations[slot as usize],
+        };
+        let old = self.has_tag_slot(SlotTarget::Entity(entity), tag);
+        let position = self.entities.positions[slot as usize];
         self.entities.set_tag(slot, tag.0, present);
+        self.spatial.update_tag(entity, position, tag, old, present);
     }
     fn set_counter(&mut self, target: SlotTarget, id: CounterId, value: i64) {
         let nondefault = value != self.rules.counters()[id.0 as usize].initial;

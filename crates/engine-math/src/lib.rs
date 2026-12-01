@@ -12,6 +12,14 @@ pub const fn terrain_level_z(level: i16) -> SimFixed {
     SimFixed::from_bits(level as i64 * TERRAIN_LEVEL_Q32)
 }
 
+/// Mix an integer seed for deterministic ordering or sampling.
+pub fn mix_u64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9e3779b97f4a7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+    x ^ (x >> 31)
+}
+
 /// Signed Q32.32 fixed-point value.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct SimFixed(i64);

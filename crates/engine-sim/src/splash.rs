@@ -75,9 +75,13 @@ impl Sim {
     ) -> Result<Vec<(SlotHandle, i64)>, ()> {
         let def = &self.rules.warheads[warhead.0 as usize];
         let area = spatial::SearchArea::new(center, def.cell_spread)?;
-        let mut contacts =
-            self.spatial
-                .ground_in_square(area, |entity| self.spatial_pose_slot(entity), budget)?;
+        let mut contacts = self.spatial.in_square(
+            area,
+            |slot| self.indexed_pose(slot),
+            area_effects::layer(def.splash_layer),
+            def.splash_surface_id,
+            budget,
+        )?;
         let one = 1_i128 << 32;
         for (_, distance) in &mut contacts {
             *distance = (one
@@ -233,7 +237,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_repeated_splash_consumes_frame_budget_and_rejects_entire_bucket() {
+    fn repeated_splash_uses_chunk_budget_and_low_budget_fails_without_contacts() {
         let repeated = std::iter::repeat_n("Eff_DealDamage(Self,1,Blast)", 61)
             .collect::<Vec<_>>()
             .join(",");
@@ -269,15 +273,18 @@ mod tests {
         let ids: Vec<_> = sim.entities().collect();
         assert!(
             ids.iter()
-                .all(|&id| !sim.has_tag(ScopeTarget::Entity(id), marked))
+                .all(|&id| sim.has_tag(ScopeTarget::Entity(id), marked))
         );
-        assert_eq!(
-            sim.diagnostics()
+        assert!(sim.diagnostics().is_empty());
+        let blast = WarheadId(
+            compiled
+                .symbols
                 .iter()
-                .filter(|d| d.kind == DiagnosticKind::SplashWorkLimit)
-                .count(),
-            2
+                .find(|symbol| symbol.name == "Blast")
+                .unwrap()
+                .id,
         );
+        assert!(sim.splash_contacts(center(16, 16), blast, &mut 1).is_err());
         sim.step(&[Command::Spawn {
             template: small,
             house: HouseId(0),

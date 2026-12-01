@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Map-bounded spatial queries over committed entity positions.
 
-use super::{CellCoord, Layer, Position, SlotHandle, SpatialPose, StaticMap, storage::ScopedTags};
+use super::{CellCoord, Layer, Position, SlotHandle, SpatialPose, StaticMap};
 use engine_map::CellBounds;
 use std::num::NonZeroU32;
 
@@ -23,13 +23,50 @@ fn offsets(a: Position, b: Position) -> (i128, i128) {
 pub(super) struct SearchArea {
     origin: Position,
     radius: i64,
+    z: i64,
+    shape: engine_schema::AreaShape,
 }
 
 impl SearchArea {
     pub(super) fn new(origin: Position, radius: i64) -> Result<Self, ()> {
-        (radius >= 0).then_some(Self { origin, radius }).ok_or(())
+        Self::world(
+            SpatialPose {
+                position: origin,
+                z: super::SimFixed::from_bits(0),
+                layer: Layer::Ground,
+                surface_id: 0,
+            },
+            radius,
+            engine_schema::AreaShape::Cylinder,
+        )
     }
 
+    pub(super) fn world(
+        origin: SpatialPose,
+        radius: i64,
+        shape: engine_schema::AreaShape,
+    ) -> Result<Self, ()> {
+        (radius >= 0)
+            .then_some(Self {
+                origin: origin.position,
+                radius,
+                z: origin.z.to_bits(),
+                shape,
+            })
+            .ok_or(())
+    }
+
+    fn distance_squared(self, pose: SpatialPose) -> Option<i128> {
+        let (dx, dy) = offsets(self.origin, pose.position);
+        let mut squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
+        if self.shape == engine_schema::AreaShape::Sphere {
+            let dz = i128::from(self.z) - i128::from(pose.z.to_bits());
+            squared = squared.checked_add(dz.checked_mul(dz)?)?;
+        }
+        (squared <= i128::from(self.radius).pow(2)).then_some(squared)
+    }
+
+    #[cfg(test)]
     fn circular_distance_squared(self, position: Position) -> Option<i128> {
         let (dx, dy) = offsets(self.origin, position);
         let squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
@@ -68,16 +105,17 @@ pub(super) enum Membership {
     Ground,
     GroundWithVitality,
     Vitality,
+    Other,
 }
 
 impl Membership {
-    pub(super) fn for_pose(pose: SpatialPose, vitality: bool) -> Option<Self> {
+    pub(super) fn for_pose(pose: SpatialPose, vitality: bool) -> Self {
         if is_base_ground(pose) {
-            Some(Self::ground(vitality))
+            Self::ground(vitality)
         } else if vitality {
-            Some(Self::Vitality)
+            Self::Vitality
         } else {
-            None
+            Self::Other
         }
     }
     pub(super) fn ground(has_vitality: bool) -> Self {
@@ -94,6 +132,10 @@ impl Membership {
 
     fn has_vitality(self) -> bool {
         matches!(self, Self::Vitality | Self::GroundWithVitality)
+    }
+
+    fn has_non_base_splash(self) -> bool {
+        matches!(self, Self::Vitality)
     }
 }
 
@@ -116,13 +158,71 @@ struct GroundLink {
     next: Option<NonZeroU32>,
 }
 
-/// The world owns positions and entity lifetimes. These two memberships are
-/// derived from that same state and contain no movement reservations.
+struct ChunkList {
+    heads: Vec<Option<NonZeroU32>>,
+    links: Vec<Option<GroundLink>>,
+}
+
+impl ChunkList {
+    fn new(count: usize) -> Self {
+        Self {
+            heads: vec![None; count],
+            links: Vec::new(),
+        }
+    }
+
+    fn contains(&self, entity: SlotHandle) -> bool {
+        self.links
+            .get(entity.slot as usize)
+            .and_then(|link| *link)
+            .is_some_and(|link| link.entity == entity)
+    }
+
+    fn insert(&mut self, chunk: usize, entity: SlotHandle) {
+        let slot = entity.slot as usize;
+        if self.links.len() <= slot {
+            self.links.resize(slot + 1, None);
+        }
+        assert!(self.links[slot].is_none(), "duplicate chunk membership");
+        let key = slot_key(entity.slot);
+        let next = self.heads[chunk].replace(key);
+        if let Some(next) = next {
+            self.links[slot_index(next)].as_mut().unwrap().previous = Some(key);
+        }
+        self.links[slot] = Some(GroundLink {
+            entity,
+            previous: None,
+            next,
+        });
+    }
+
+    fn remove(&mut self, chunk: usize, entity: SlotHandle) {
+        let link = self.links[entity.slot as usize]
+            .take()
+            .expect("live chunk membership");
+        assert_eq!(link.entity, entity, "chunk generation mismatch");
+        if let Some(previous) = link.previous {
+            self.links[slot_index(previous)].as_mut().unwrap().next = link.next;
+        } else {
+            self.heads[chunk] = link.next;
+        }
+        if let Some(next) = link.next {
+            self.links[slot_index(next)].as_mut().unwrap().previous = link.previous;
+        }
+    }
+}
+
+/// Chunk memberships derive from committed poses, vitality and interaction
+/// tags. Ground cells are indexed only inside chunks used by ground entities.
 pub(super) struct SpatialIndex {
     bounds: Option<CellBounds>,
     chunk_width: usize,
-    vitality_chunks: Vec<ScopedTags>,
-    ground_heads: Vec<Option<NonZeroU32>>,
+    non_base_splash: ChunkList,
+    vitality: ChunkList,
+    tagged: ChunkList,
+    tracked_tags: Vec<bool>,
+    tag_counts: Vec<u32>,
+    ground_heads: Vec<Option<Box<[Option<NonZeroU32>; 64]>>>,
     ground_links: Vec<Option<GroundLink>>,
 }
 
@@ -134,8 +234,12 @@ impl SpatialIndex {
         Self {
             bounds,
             chunk_width,
-            vitality_chunks: vec![ScopedTags::default(); chunk_width * chunk_height],
-            ground_heads: vec![None; bounds.map_or(0, CellBounds::len)],
+            non_base_splash: ChunkList::new(chunk_width * chunk_height),
+            vitality: ChunkList::new(chunk_width * chunk_height),
+            tagged: ChunkList::new(chunk_width * chunk_height),
+            tracked_tags: Vec::new(),
+            tag_counts: Vec::new(),
+            ground_heads: vec![None; chunk_width * chunk_height],
             ground_links: Vec::new(),
         }
     }
@@ -154,8 +258,12 @@ impl SpatialIndex {
         Some(y * self.chunk_width + x)
     }
 
-    fn cell_index(&self, cell: CellCoord) -> Option<usize> {
-        Some(self.bounds?.index(cell)?.as_usize())
+    fn cell_index(&self, cell: CellCoord) -> Option<(usize, usize)> {
+        let bounds = self.bounds?;
+        bounds.index(cell)?;
+        let dx = (i64::from(cell.x) - i64::from(bounds.min().x)) as usize;
+        let dy = (i64::from(cell.y) - i64::from(bounds.min().y)) as usize;
+        Some(((dy / 8) * self.chunk_width + dx / 8, (dy % 8) * 8 + dx % 8))
     }
 
     pub(super) fn insert(&mut self, entity: SlotHandle, pos: Position, membership: Membership) {
@@ -163,10 +271,13 @@ impl SpatialIndex {
         if membership.has_ground() {
             self.insert_ground(entity, cell);
         }
-        if membership.has_vitality()
-            && let Some(index) = self.chunk(cell)
-        {
-            self.vitality_chunks[index].set(entity.slot as usize, true);
+        if let Some(index) = self.chunk(cell) {
+            if membership.has_non_base_splash() {
+                self.non_base_splash.insert(index, entity);
+            }
+            if membership.has_vitality() {
+                self.vitality.insert(index, entity);
+            }
         }
     }
 
@@ -175,10 +286,85 @@ impl SpatialIndex {
         if membership.has_ground() {
             self.remove_ground(entity, cell);
         }
-        if membership.has_vitality()
-            && let Some(index) = self.chunk(cell)
+        if let Some(index) = self.chunk(cell) {
+            if membership.has_non_base_splash() {
+                self.non_base_splash.remove(index, entity);
+            }
+            if membership.has_vitality() {
+                self.vitality.remove(index, entity);
+            }
+            if self.tagged.contains(entity) {
+                self.tagged.remove(index, entity);
+            }
+        }
+    }
+
+    pub(super) fn set_tagged(&mut self, entity: SlotHandle, pos: Position, present: bool) {
+        let Some(index) = self.chunk(pos.cell_floor()) else {
+            return;
+        };
+        match (self.tagged.contains(entity), present) {
+            (false, true) => self.tagged.insert(index, entity),
+            (true, false) => self.tagged.remove(index, entity),
+            _ => {}
+        }
+    }
+
+    pub(super) fn configure_tags(
+        &mut self,
+        count: usize,
+        tags: impl Iterator<Item = engine_schema::TagId>,
+    ) {
+        self.tracked_tags = vec![false; count];
+        for tag in tags {
+            if let Some(tracked) = self.tracked_tags.get_mut(tag.0 as usize) {
+                *tracked = true;
+            }
+        }
+    }
+
+    pub(super) fn update_tag(
+        &mut self,
+        entity: SlotHandle,
+        pos: Position,
+        tag: engine_schema::TagId,
+        old: bool,
+        present: bool,
+    ) {
+        if old == present
+            || !self
+                .tracked_tags
+                .get(tag.0 as usize)
+                .copied()
+                .unwrap_or(false)
         {
-            self.vitality_chunks[index].set(entity.slot as usize, false);
+            return;
+        }
+        let slot = entity.slot as usize;
+        if self.tag_counts.len() <= slot {
+            self.tag_counts.resize(slot + 1, 0);
+        }
+        if present {
+            self.tag_counts[slot] += 1;
+        } else {
+            self.tag_counts[slot] -= 1;
+        }
+        self.refresh_tagged(entity, pos);
+    }
+
+    pub(super) fn refresh_tagged(&mut self, entity: SlotHandle, pos: Position) {
+        let present = self
+            .tag_counts
+            .get(entity.slot as usize)
+            .copied()
+            .unwrap_or(0)
+            != 0;
+        self.set_tagged(entity, pos, present);
+    }
+
+    pub(super) fn clear_tags(&mut self, entity: SlotHandle) {
+        if let Some(count) = self.tag_counts.get_mut(entity.slot as usize) {
+            *count = 0;
         }
     }
 
@@ -198,22 +384,42 @@ impl SpatialIndex {
             self.remove_ground(entity, old);
             self.insert_ground(entity, new);
         }
-        if membership.has_vitality() {
-            let old = self.chunk(old);
-            let new = self.chunk(new);
-            if old != new {
-                if let Some(index) = old {
-                    self.vitality_chunks[index].set(entity.slot as usize, false);
+        let old = self.chunk(old);
+        let new = self.chunk(new);
+        if old != new {
+            let tagged = self
+                .tag_counts
+                .get(entity.slot as usize)
+                .copied()
+                .unwrap_or(0)
+                != 0;
+            if let Some(index) = old {
+                if membership.has_non_base_splash() {
+                    self.non_base_splash.remove(index, entity);
                 }
-                if let Some(index) = new {
-                    self.vitality_chunks[index].set(entity.slot as usize, true);
+                if membership.has_vitality() {
+                    self.vitality.remove(index, entity);
+                }
+                if self.tagged.contains(entity) {
+                    self.tagged.remove(index, entity);
+                }
+            }
+            if let Some(index) = new {
+                if membership.has_non_base_splash() {
+                    self.non_base_splash.insert(index, entity);
+                }
+                if membership.has_vitality() {
+                    self.vitality.insert(index, entity);
+                }
+                if tagged {
+                    self.tagged.insert(index, entity);
                 }
             }
         }
     }
 
     fn insert_ground(&mut self, entity: SlotHandle, cell: CellCoord) {
-        let Some(cell) = self.cell_index(cell) else {
+        let Some((chunk, offset)) = self.cell_index(cell) else {
             return;
         };
         let slot = entity.slot as usize;
@@ -225,7 +431,8 @@ impl SpatialIndex {
             "duplicate ground membership"
         );
         let key = slot_key(entity.slot);
-        let next = self.ground_heads[cell].replace(key);
+        let next = self.ground_heads[chunk].get_or_insert_with(|| Box::new([None; 64]))[offset]
+            .replace(key);
         if let Some(next) = next {
             self.ground_links[slot_index(next)]
                 .as_mut()
@@ -240,7 +447,7 @@ impl SpatialIndex {
     }
 
     fn remove_ground(&mut self, entity: SlotHandle, cell: CellCoord) {
-        let Some(cell) = self.cell_index(cell) else {
+        let Some((chunk, offset)) = self.cell_index(cell) else {
             return;
         };
         let link = self.ground_links[entity.slot as usize]
@@ -253,7 +460,7 @@ impl SpatialIndex {
                 .unwrap()
                 .next = link.next;
         } else {
-            self.ground_heads[cell] = link.next;
+            self.ground_heads[chunk].as_mut().unwrap()[offset] = link.next;
         }
         if let Some(next) = link.next {
             self.ground_links[slot_index(next)]
@@ -264,9 +471,21 @@ impl SpatialIndex {
     }
 
     /// Visit exact circular matches. The consumer commits only on success.
+    #[cfg(test)]
     pub(super) fn visit_vitality(
         &self,
         area: SearchArea,
+        resolve_pose: impl Fn(u32) -> Option<(SlotHandle, SpatialPose)>,
+        budget: &mut usize,
+        visit: impl FnMut(SlotHandle, SpatialPose, i128, &mut usize) -> Result<(), ()>,
+    ) -> Result<(), ()> {
+        self.visit_area(area, false, resolve_pose, budget, visit)
+    }
+
+    pub(super) fn visit_area(
+        &self,
+        area: SearchArea,
+        tagged: bool,
         resolve_pose: impl Fn(u32) -> Option<(SlotHandle, SpatialPose)>,
         budget: &mut usize,
         mut visit: impl FnMut(SlotHandle, SpatialPose, i128, &mut usize) -> Result<(), ()>,
@@ -282,13 +501,18 @@ impl SpatialIndex {
         for y in top..=bottom {
             for x in left..=right {
                 spend(budget)?;
-                for slot in self.vitality_chunks[y * self.chunk_width + x].iter() {
+                let list = if tagged { &self.tagged } else { &self.vitality };
+                let mut key = list.heads[y * self.chunk_width + x];
+                while let Some(slot) = key {
                     spend(budget)?;
-                    if let Some((entity, pose)) = resolve_pose(slot as u32)
-                        && let Some(distance) = area.circular_distance_squared(pose.position)
+                    let link = list.links[slot_index(slot)].unwrap();
+                    if let Some((entity, pose)) = resolve_pose(link.entity.slot)
+                        && entity == link.entity
+                        && let Some(distance) = area.distance_squared(pose)
                     {
                         visit(entity, pose, distance, budget)?;
                     }
+                    key = link.next;
                 }
             }
         }
@@ -301,11 +525,13 @@ impl SpatialIndex {
         budget: &mut usize,
         mut visit: impl FnMut(SlotHandle),
     ) -> Result<(), ()> {
-        let Some(cell) = self.cell_index(cell) else {
+        let Some((chunk, offset)) = self.cell_index(cell) else {
             return Ok(());
         };
         spend(budget)?;
-        let mut key = self.ground_heads[cell];
+        let mut key = self.ground_heads[chunk]
+            .as_ref()
+            .and_then(|heads| heads[offset]);
         while let Some(slot) = key {
             spend(budget)?;
             let link = self.ground_links[slot_index(slot)].unwrap();
@@ -315,29 +541,82 @@ impl SpatialIndex {
         Ok(())
     }
 
-    pub(super) fn ground_in_square(
+    pub(super) fn in_square(
+        &self,
+        area: SearchArea,
+        resolve_pose: impl Fn(u32) -> Option<(SlotHandle, SpatialPose)>,
+        layer: Layer,
+        surface_id: u16,
+        budget: &mut usize,
+    ) -> Result<Vec<(SlotHandle, i64)>, ()> {
+        let mut matches = Vec::new();
+        let Some(bounds) = self.bounds else {
+            return Ok(matches);
+        };
+        let Some((first, last)) = area.clipped_cells(bounds) else {
+            return Ok(matches);
+        };
+        let (left, top) = Self::chunk_coordinates(bounds, first);
+        let (right, bottom) = Self::chunk_coordinates(bounds, last);
+        for y in top..=bottom {
+            for x in left..=right {
+                spend(budget)?;
+                if layer == Layer::Ground && surface_id == 0 {
+                    if let Some(heads) = &self.ground_heads[y * self.chunk_width + x] {
+                        for &head in heads.iter() {
+                            let mut key = head;
+                            while let Some(slot) = key {
+                                spend(budget)?;
+                                let link = self.ground_links[slot_index(slot)].unwrap();
+                                if let Some((entity, pose)) = resolve_pose(link.entity.slot)
+                                    && entity == link.entity
+                                    && let Some(distance) = area.square_distance(pose.position)
+                                {
+                                    matches.push((entity, distance));
+                                }
+                                key = link.next;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let mut key = self.non_base_splash.heads[y * self.chunk_width + x];
+                while let Some(slot) = key {
+                    spend(budget)?;
+                    let link = self.non_base_splash.links[slot_index(slot)].unwrap();
+                    if let Some((entity, pose)) = resolve_pose(link.entity.slot)
+                        && entity == link.entity
+                        && pose.layer == layer
+                        && pose.surface_id == surface_id
+                        && let Some(distance) = area.square_distance(pose.position)
+                    {
+                        matches.push((entity, distance));
+                    }
+                    key = link.next;
+                }
+            }
+        }
+        matches.sort_unstable_by_key(|&(entity, _)| entity);
+        Ok(matches)
+    }
+
+    #[cfg(test)]
+    fn ground_in_square(
         &self,
         area: SearchArea,
         resolve_pose: impl Fn(SlotHandle) -> Option<SpatialPose>,
         budget: &mut usize,
     ) -> Result<Vec<(SlotHandle, i64)>, ()> {
-        let mut matches = Vec::new();
-        let Some((first, last)) = self.bounds.and_then(|bounds| area.clipped_cells(bounds)) else {
-            return Ok(matches);
-        };
-        for y in first.y..=last.y {
-            for x in first.x..=last.x {
-                self.visit_ground_cell(CellCoord { x, y }, budget, |entity| {
-                    if let Some(pose) = resolve_pose(entity).filter(|&pose| is_base_ground(pose))
-                        && let Some(distance) = area.square_distance(pose.position)
-                    {
-                        matches.push((entity, distance));
-                    }
-                })?;
-            }
-        }
-        matches.sort_unstable_by_key(|&(entity, _)| entity);
-        Ok(matches)
+        self.in_square(
+            area,
+            |slot| {
+                let entity = self.ground_links.get(slot as usize)?.as_ref()?.entity;
+                Some((entity, resolve_pose(entity)?))
+            },
+            Layer::Ground,
+            0,
+            budget,
+        )
     }
 
     pub(super) fn ground_in_cell(
