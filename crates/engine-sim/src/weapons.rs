@@ -33,6 +33,10 @@ pub struct WeaponDiagnostic {
 pub enum WeaponDiagnosticKind {
     ShooterBudget,
     FrameBudget,
+    EntityCapacity,
+    EventLimit,
+    FrameEventLimit,
+    SplashWorkLimit,
 }
 
 pub(super) struct Weapons {
@@ -100,6 +104,9 @@ pub(super) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_ma
             };
             slot.range.is_some_and(|r| (0..=MAX_RANGE).contains(&r))
                 && slot
+                    .acquire_warhead
+                    .is_none_or(|id| rules.warheads.get(id.0 as usize).is_some())
+                && slot
                     .select_conditions
                     .iter()
                     .all(|&c| target_filter::condition_supported(rules, c))
@@ -111,10 +118,21 @@ pub(super) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_ma
                     .is_none_or(|f| target_filter::supported(rules, f))
                 && ability.trigger_mode == Some(TriggerMode::Auto)
                 && ability.cooldown.is_some_and(|v| v > 0)
-                && matches!(
-                    ability.effects.as_slice(),
-                    [Effect::DealDamage(ActorSelector::Target, _, _)]
-                )
+                && match ability.effects.as_slice() {
+                    [Effect::DealDamage(ActorSelector::Target, _, _)] => true,
+                    [Effect::SpawnEntity(template)] => {
+                        slot.acquire_warhead.is_some()
+                            && rules
+                                .templates()
+                                .get(template.0 as usize)
+                                .is_some_and(|def| {
+                                    def.locomotor
+                                        .and_then(|id| rules.locomotors.get(id.0 as usize))
+                                        .is_some_and(crate::projectile::valid_locomotor)
+                                })
+                    }
+                    _ => false,
+                }
                 && ability.auto_charge.is_none()
                 && ability.charge_time.is_none()
                 && ability.cost_mode.is_none()
@@ -165,9 +183,13 @@ impl Sim {
             }
             let slot = &self.rules.weapon_slots[id.0 as usize];
             let ability = &self.rules.abilities[slot.ability.unwrap().0 as usize];
-            let [Effect::DealDamage(_, damage, warhead)] = ability.effects.as_slice() else {
+            let [effect] = ability.effects.as_slice() else {
                 unreachable!()
             };
+            let acquire_warhead = slot.acquire_warhead.or(match *effect {
+                Effect::DealDamage(_, _, warhead) => warhead,
+                _ => None,
+            });
             let radius = ((i128::from(slot.range.unwrap()) * i128::from(range)) >> 32)
                 .clamp(0, i128::from(MAX_RANGE)) as i64;
             let area = spatial::SearchArea::new(origin, radius)?;
@@ -231,7 +253,7 @@ impl Sim {
                 let response = self
                     .rules
                     .damage_response_bounded(
-                        *warhead,
+                        acquire_warhead,
                         self.rules.templates()[template.0 as usize].armor,
                         budget,
                     )
@@ -253,7 +275,7 @@ impl Sim {
                 let hit = FireIntent {
                     source: shooter,
                     target,
-                    effect: Effect::DealDamage(ActorSelector::Target, *damage, *warhead),
+                    effect: *effect,
                     firepower,
                 };
                 let base = ability.cooldown.unwrap() as u128;
@@ -265,7 +287,7 @@ impl Sim {
         }
         Ok(None)
     }
-    pub(super) fn auto_weapons(&mut self) {
+    pub(super) fn auto_weapons(&mut self, frame_derived: &mut usize, fused: &mut bool) {
         if self.weapons.active_count == 0 {
             return;
         }
@@ -310,31 +332,121 @@ impl Sim {
         // Arbitrate in stable entity order after all decisions use the same snapshot.
         shots.sort_unstable_by_key(|shot| shot.0);
         for (slot, index, hit, cooldown) in shots {
+            if *fused {
+                break;
+            }
             let shooter = SlotHandle {
                 slot,
                 generation: self.entities.generations[slot as usize],
             };
-            self.timers.set(
-                TimerTarget::Entity(shooter),
-                TimerKind::AbilityCooldown(index as u32),
-                self.frame.saturating_add(cooldown),
-            );
-            self.dispatch_fire(hit);
+            if self.dispatch_fire(hit, frame_derived, fused) {
+                self.timers.set(
+                    TimerTarget::Entity(shooter),
+                    TimerKind::AbilityCooldown(index as u32),
+                    self.frame.saturating_add(cooldown),
+                );
+            }
         }
     }
-    /// Commit one selected shot. Projectile execution extends this shared boundary.
-    pub(super) fn dispatch_fire(&mut self, intent: FireIntent) {
-        let Effect::DealDamage(ActorSelector::Target, damage, warhead) = intent.effect else {
-            unreachable!("unsupported firing effect rejected by initialization");
-        };
-        self.damage.pending.push(Hit {
-            source: Some(intent.source),
-            target: intent.target,
-            damage,
-            firepower: Some(intent.firepower),
-            warhead,
-            depth: 0,
-            chain: None,
-        });
+    /// Commit one selected firing primitive after all shooters have selected.
+    pub(super) fn dispatch_fire(
+        &mut self,
+        intent: FireIntent,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+    ) -> bool {
+        match intent.effect {
+            Effect::SpawnEntity(template) => {
+                if self
+                    .launch_projectile(intent.source, intent.target, template, intent.firepower)
+                    .is_err()
+                {
+                    self.weapons.diagnostics.push(WeaponDiagnostic {
+                        entity: self.registry.id(intent.source),
+                        kind: WeaponDiagnosticKind::EntityCapacity,
+                    });
+                    return false;
+                }
+            }
+            Effect::DealDamage(ActorSelector::Target, damage, warhead) => {
+                if let Some(id) =
+                    warhead.filter(|id| self.rules.warheads[id.0 as usize].cell_spread > 0)
+                {
+                    let center = self
+                        .position_slot(intent.target)
+                        .expect("selected live target");
+                    let mut splash_budget = self.splash_work_remaining;
+                    let result = self.splash_contacts(center, id, &mut splash_budget);
+                    self.splash_work_remaining = splash_budget;
+                    let contacts = match result {
+                        Ok(contacts) => contacts,
+                        Err(()) => {
+                            self.weapons.diagnostics.push(WeaponDiagnostic {
+                                entity: self.registry.id(intent.source),
+                                kind: WeaponDiagnosticKind::SplashWorkLimit,
+                            });
+                            return false;
+                        }
+                    };
+                    let contacts: Vec<_> = contacts
+                        .into_iter()
+                        .filter_map(|(target, factor)| {
+                            let amount =
+                                (i128::from(damage) * i128::from(factor) / (1_i128 << 32)) as i64;
+                            (amount != 0 && self.entities.health.get(target.slot).is_some())
+                                .then_some((target, amount))
+                        })
+                        .collect();
+                    let kind = if contacts.len() > MAX_DERIVED_EVENTS {
+                        Some(WeaponDiagnosticKind::EventLimit)
+                    } else if contacts.len()
+                        > MAX_FRAME_DERIVED_EVENTS.saturating_sub(*frame_derived)
+                    {
+                        *fused = true;
+                        Some(WeaponDiagnosticKind::FrameEventLimit)
+                    } else {
+                        None
+                    };
+                    if let Some(kind) = kind {
+                        self.weapons.diagnostics.push(WeaponDiagnostic {
+                            entity: self.registry.id(intent.source),
+                            kind,
+                        });
+                        return false;
+                    }
+                    if !contacts.is_empty() {
+                        *frame_derived += contacts.len();
+                        let token = self.damage.chains.len();
+                        self.damage.chains.push(damage::ChainStatus {
+                            derived: contacts.len(),
+                            stopped: false,
+                        });
+                        for (target, damage) in contacts {
+                            self.damage.pending.push(Hit {
+                                source: Some(intent.source),
+                                target,
+                                damage,
+                                firepower: Some(intent.firepower),
+                                warhead,
+                                depth: 0,
+                                chain: Some(token),
+                            });
+                        }
+                    }
+                } else {
+                    self.damage.pending.push(Hit {
+                        source: Some(intent.source),
+                        target: intent.target,
+                        damage,
+                        firepower: Some(intent.firepower),
+                        warhead,
+                        depth: 0,
+                        chain: None,
+                    });
+                }
+            }
+            _ => unreachable!("unsupported firing effect rejected by initialization"),
+        }
+        true
     }
 }
