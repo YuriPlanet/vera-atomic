@@ -58,26 +58,72 @@ pub(super) struct Group {
     context: EventContext,
     lanes: Vec<Lane>,
     token: usize,
+    previous_sibling: Option<usize>,
+    last_child: Option<usize>,
 }
 impl Group {
     pub(super) fn new(mut context: EventContext, lanes: Vec<Lane>, token: usize) -> Self {
         context.event.depth += 1;
+        context.event.sequence_parent = None;
         Self {
             context,
             lanes,
             token,
+            previous_sibling: None,
+            last_child: None,
         }
     }
 }
 #[derive(Default)]
 pub(crate) struct Sequences {
-    discovered: Vec<Group>,
+    discovered: Vec<Option<Group>>,
+    last_root: Option<usize>,
     ready: Vec<Group>,
+    traversal: Vec<usize>,
+    siblings: Vec<usize>,
 }
 impl Sequences {
-    pub(super) fn push(&mut self, group: Group) {
-        self.discovered.push(group);
+    pub(super) fn push(&mut self, mut group: Group, parent: Option<usize>) -> usize {
+        let index = self.discovered.len();
+        let last = match parent {
+            Some(parent) => {
+                &mut self.discovered[parent]
+                    .as_mut()
+                    .expect("live wave parent")
+                    .last_child
+            }
+            None => &mut self.last_root,
+        };
+        group.previous_sibling = *last;
+        *last = Some(index);
+        self.discovered.push(Some(group));
+        index
     }
+
+    fn add_siblings(&mut self, mut last: Option<usize>) {
+        while let Some(index) = last {
+            self.siblings.push(index);
+            last = self.discovered[index]
+                .as_ref()
+                .expect("live wave group")
+                .previous_sibling;
+        }
+        self.traversal.extend(self.siblings.drain(..).rev());
+    }
+
+    fn enqueue_discovered(&mut self) {
+        // Build the reverse of stable postorder into the LIFO ready stack.
+        // Sibling subtrees retain discovery FIFO; descendants precede parents.
+        let last_root = self.last_root.take();
+        self.add_siblings(last_root);
+        while let Some(index) = self.traversal.pop() {
+            let group = self.discovered[index].take().expect("live wave group");
+            self.add_siblings(group.last_child);
+            self.ready.push(group);
+        }
+        self.discovered.clear();
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.discovered.is_empty() && self.ready.is_empty()
     }
@@ -87,9 +133,7 @@ impl Sim {
     /// Resolve all accepted damage and complete newly spawned sequences iteratively.
     pub(crate) fn settle_effects(&mut self, frame_derived: &mut usize, fused: &mut bool) {
         self.resolve_damage(frame_derived, fused);
-        self.sequences
-            .ready
-            .extend(self.sequences.discovered.drain(..).rev());
+        self.sequences.enqueue_discovered();
         while let Some(mut group) = self.sequences.ready.pop() {
             let mut chain = ChainProgress {
                 token: Some(group.token),
@@ -102,15 +146,10 @@ impl Sim {
                 let result = (|| {
                     for lane in &mut group.lanes {
                         if let Some(effect) = lane.next(&self.rules, &mut work.effects)? {
-                            self.collect_leaf(
-                                group.context.event,
-                                lane.rule,
-                                effect,
-                                &mut writes,
-                                &mut work,
-                            )?;
+                            writes.leaves.push((lane.rule, effect));
                         }
                     }
+                    self.collect_leaves(group.context.event, &mut writes, &mut work)?;
                     group.lanes.retain_mut(|lane| lane.remaining(&self.rules));
                     let mut budget = DerivedBudget::new(
                         group.context.event.depth,
@@ -120,11 +159,11 @@ impl Sim {
                     if let Some(lane) = group.lanes.first() {
                         budget.reserve(lane.rule)?;
                     }
-                    let remaining = self.prepare_writes(&mut writes, &mut budget)?;
+                    let remaining = self.prepare_writes(&mut writes.pending, &mut budget)?;
                     chain.status.derived += budget.reserved;
                     *frame_derived += budget.reserved;
                     self.damage.remaining = remaining;
-                    self.commit_writes(&writes, group.context, &mut queue, &mut chain);
+                    self.commit_writes(&writes.pending, group.context, &mut queue, &mut chain);
                     Ok(())
                 })();
                 self.save_write_budget(work);
@@ -142,9 +181,7 @@ impl Sim {
                     self.sequences.ready.push(group);
                 }
             }
-            self.sequences
-                .ready
-                .extend(self.sequences.discovered.drain(..).rev());
+            self.sequences.enqueue_discovered();
         }
         self.damage.chains.clear();
     }
@@ -154,6 +191,39 @@ impl Sim {
 mod tests {
     use super::*;
     use engine_schema::{RuleKind, compile_ini};
+
+    #[test]
+    fn discovered_forest_runs_descendants_before_parent_and_siblings_fifo() {
+        let mut sequences = Sequences::default();
+        let group = |token| {
+            let event = Event {
+                bucket: Some(Bucket::Spawn),
+                subject: SlotTarget::Global,
+                source: None,
+                target: None,
+                depth: 0,
+                sequence_parent: None,
+            };
+            Group::new(
+                EventContext {
+                    event,
+                    firepower: None,
+                },
+                Vec::new(),
+                token,
+            )
+        };
+        let first = sequences.push(group(0), None);
+        let second = sequences.push(group(1), None);
+        let first_child = sequences.push(group(2), Some(first));
+        sequences.push(group(3), Some(second));
+        sequences.push(group(4), Some(first_child));
+        sequences.push(group(5), Some(first));
+        sequences.enqueue_discovered();
+        let order: Vec<_> =
+            std::iter::from_fn(|| sequences.ready.pop().map(|group| group.token)).collect();
+        assert_eq!(order, [4, 2, 5, 0, 3, 1]);
+    }
 
     #[test]
     fn captured_roles_do_not_follow_reused_slots() {
@@ -199,6 +269,7 @@ mod tests {
             source: Some(handles[1]),
             target: Some(handles[2]),
             depth: 0,
+            sequence_parent: None,
         };
         sim.step(&[
             Command::Despawn { entity: ids[0] },
@@ -209,16 +280,30 @@ mod tests {
         .unwrap();
         let replacement: Vec<_> = sim.entities().filter(|id| !ids.contains(id)).collect();
         assert_eq!(replacement.len(), 2);
+        let replacement_handles: Vec<_> = replacement
+            .iter()
+            .map(|&id| sim.registry.get(id).unwrap())
+            .collect();
+        for old in &handles[..2] {
+            let reused = replacement_handles
+                .iter()
+                .find(|handle| handle.slot == old.slot)
+                .expect("old slot was reused");
+            assert_ne!(reused.generation, old.generation);
+        }
         let mut chain = ChainProgress::default();
         let token = chain.token(&mut sim.damage);
-        sim.sequences.push(Group::new(
-            EventContext {
-                event,
-                firepower: None,
-            },
-            lanes,
-            token,
-        ));
+        sim.sequences.push(
+            Group::new(
+                EventContext {
+                    event,
+                    firepower: None,
+                },
+                lanes,
+                token,
+            ),
+            None,
+        );
         sim.settle_effects(&mut 0, &mut false);
         for id in replacement {
             assert!(!sim.has_tag(ScopeTarget::Entity(id), tag));

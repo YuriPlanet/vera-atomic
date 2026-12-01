@@ -101,6 +101,19 @@ pub(crate) struct PendingWrite {
     rule: EventId,
 }
 
+#[derive(Default)]
+pub(crate) struct BucketWrites {
+    pub(super) leaves: Vec<(EventId, Effect)>,
+    pub(super) pending: Vec<PendingWrite>,
+}
+
+impl BucketWrites {
+    pub(super) fn clear(&mut self) {
+        self.leaves.clear();
+        self.pending.clear();
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct DerivedBudget {
     depth: u8,
@@ -135,7 +148,38 @@ impl DerivedBudget {
 }
 
 impl Sim {
-    pub(super) fn collect_leaf(
+    pub(super) fn collect_leaves(
+        &self,
+        event: Event,
+        writes: &mut BucketWrites,
+        budget: &mut WriteBudget,
+    ) -> BucketResult {
+        // Charge the independent leaf budgets even when one rejects the
+        // bucket. Rule order cannot change the work left for later roots.
+        let mut splash_failure: Option<EventId> = None;
+        let mut placement_failure: Option<EventId> = None;
+        for &(rule, effect) in &writes.leaves {
+            if let Err((rule, kind)) =
+                self.collect_leaf(event, rule, effect, &mut writes.pending, budget)
+            {
+                let failure = match kind {
+                    DiagnosticKind::SplashWorkLimit => &mut splash_failure,
+                    DiagnosticKind::TilePlacementLimit => &mut placement_failure,
+                    _ => unreachable!("leaf collection only checks its work budgets"),
+                };
+                *failure = Some(failure.map_or(rule, |previous| previous.min(rule)));
+            }
+        }
+        if let Some(rule) = splash_failure {
+            Err((rule, DiagnosticKind::SplashWorkLimit))
+        } else if let Some(rule) = placement_failure {
+            Err((rule, DiagnosticKind::TilePlacementLimit))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn collect_leaf(
         &self,
         event: Event,
         rule: EventId,
@@ -408,7 +452,10 @@ impl Sim {
             },
             Write::Counter(id, counter) => {
                 self.set_counter(write.target, id, counter.amount as i64);
-                queue.push(Event::counter(write.target, id, event.depth + 1));
+                queue.push(Event {
+                    sequence_parent: event.sequence_parent,
+                    ..Event::counter(write.target, id, event.depth + 1)
+                });
             }
             Write::Signal(id, timer) => {
                 let target = TimerTarget::from_subject(write.target).expect("valid timer target");
@@ -455,6 +502,7 @@ impl Sim {
                     warhead,
                     depth: event.depth + 1,
                     chain: Some(token),
+                    sequence_parent: event.sequence_parent,
                 });
             }
             Write::TileEffect(id) => {

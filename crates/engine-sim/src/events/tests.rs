@@ -26,6 +26,7 @@ fn event_bindings_are_explicit_and_generation_checked() {
         source: Some(source),
         target: Some(target),
         depth: 0,
+        sequence_parent: None,
     };
     assert_eq!(
         sim.actor_target(event, ActorSelector::Source),

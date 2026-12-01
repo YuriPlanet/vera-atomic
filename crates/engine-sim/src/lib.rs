@@ -214,7 +214,7 @@ pub struct Sim {
     chain: Vec<Event>,
     diagnostics: Vec<Diagnostic>,
     event_rules: events::EventRules,
-    event_writes: Vec<events::PendingWrite>,
+    event_writes: events::BucketWrites,
     sequences: events::Sequences,
     timers: timers::Timers,
     elapsed_timers: Vec<timers::TimerOccurrence>,
@@ -327,7 +327,7 @@ impl Sim {
             chain: Vec::new(),
             diagnostics: Vec::new(),
             event_rules,
-            event_writes: Vec::new(),
+            event_writes: events::BucketWrites::default(),
             sequences: events::Sequences::default(),
             timers,
             elapsed_timers: Vec::new(),
@@ -551,6 +551,7 @@ impl Sim {
                         source: None,
                         target: None,
                         depth: 0,
+                        sequence_parent: None,
                     })
                 }
                 Command::Despawn { entity } => {

@@ -25,6 +25,8 @@ pub(super) struct Hit {
     pub(super) warhead: Option<WarheadId>,
     pub(super) depth: u8,
     pub(super) chain: Option<usize>,
+    // Wave-local scheduler scratch: drained within the step before state_hash.
+    pub(super) sequence_parent: Option<usize>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -202,6 +204,7 @@ impl Sim {
                 source: hit.source,
                 target: Some(hit.target),
                 depth: hit.depth,
+                sequence_parent: hit.sequence_parent,
             },
             &[],
             frame_derived,

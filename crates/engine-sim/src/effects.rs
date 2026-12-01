@@ -35,80 +35,108 @@ pub(super) fn resolve_event(
     Ok(ResolvedEffect::Leaf(effect))
 }
 
-/// Check reachable leaves and the longest named path in linear graph work.
-pub(super) fn event_supported(
-    rules: &Rules,
-    effects: &[Effect],
-    primitive: &impl Fn(Effect, bool) -> bool,
-) -> bool {
-    if !effects
-        .iter()
-        .any(|effect| matches!(effect, Effect::Ref(_)))
-    {
-        return effects.iter().all(|&effect| primitive(effect, false));
-    }
-    // A shared node can be reached both directly and inside a sequence.
-    let mut states = vec![0u8; rules.effects.len() * 2];
-    let mut lengths = vec![0usize; states.len()];
-    let mut stack = Vec::new();
-    for &effect in effects.iter().rev() {
-        if let Effect::Ref(root) = effect {
-            stack.push((root, false, false));
-        } else if !primitive(effect, false) {
-            return false;
+/// Reused only during initialization; states are reset for each event context.
+#[derive(Default)]
+pub(super) struct EventValidation {
+    states: Vec<u8>,
+    lengths: Vec<usize>,
+    touched: Vec<usize>,
+    stack: Vec<(EffectId, bool, bool)>,
+}
+
+impl EventValidation {
+    /// Check reachable leaves and the longest named path in linear graph work.
+    pub(super) fn event_supported(
+        &mut self,
+        rules: &Rules,
+        effects: &[Effect],
+        primitive: &impl Fn(Effect, bool) -> bool,
+    ) -> bool {
+        let Self {
+            states,
+            lengths,
+            touched,
+            stack,
+        } = self;
+        for index in touched.drain(..) {
+            states[index] = 0;
         }
-    }
-    while let Some((id, staged, finish)) = stack.pop() {
-        let index = id.0 as usize * 2 + usize::from(staged);
-        let Some(def) = rules.effects.get(id.0 as usize) else {
-            return false;
-        };
-        if finish {
+        stack.clear();
+        if !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Ref(_)))
+        {
+            return effects.iter().all(|&effect| primitive(effect, false));
+        }
+        // A shared node can be reached both directly and inside a sequence.
+        if states.is_empty() {
+            states.resize(rules.effects.len() * 2, 0);
+            lengths.resize(states.len(), 0);
+        }
+        for &effect in effects.iter().rev() {
+            if let Effect::Ref(root) = effect {
+                stack.push((root, false, false));
+            } else if !primitive(effect, false) {
+                return false;
+            }
+        }
+        while let Some((id, staged, finish)) = stack.pop() {
+            let index = id.0 as usize * 2 + usize::from(staged);
+            let Some(def) = rules.effects.get(id.0 as usize) else {
+                return false;
+            };
+            if finish {
+                let child_staged = staged || !def.sequence.is_empty();
+                let mut longest = 0;
+                if let Some(Effect::Ref(child)) = def.op {
+                    let Some(&length) =
+                        lengths.get(child.0 as usize * 2 + usize::from(child_staged))
+                    else {
+                        return false;
+                    };
+                    longest = longest.max(length);
+                }
+                for child in &def.sequence {
+                    let Some(&length) =
+                        lengths.get(child.0 as usize * 2 + usize::from(child_staged))
+                    else {
+                        return false;
+                    };
+                    longest = longest.max(length);
+                }
+                lengths[index] = longest + 1;
+                if lengths[index] > MAX_REFERENCE_NODES {
+                    return false;
+                }
+                states[index] = 2;
+                continue;
+            }
+            match states[index] {
+                2 => continue,
+                1 => return false,
+                _ => {
+                    states[index] = 1;
+                    touched.push(index);
+                }
+            }
+            if def.op.is_some() == !def.sequence.is_empty() {
+                return false;
+            }
             let child_staged = staged || !def.sequence.is_empty();
-            let mut longest = 0;
-            if let Some(Effect::Ref(child)) = def.op {
-                let Some(&length) = lengths.get(child.0 as usize * 2 + usize::from(child_staged))
-                else {
+            stack.push((id, staged, true));
+            if let Some(op) = def.op {
+                if let Effect::Ref(child) = op {
+                    stack.push((child, child_staged, false));
+                } else if !primitive(op, child_staged) {
                     return false;
-                };
-                longest = longest.max(length);
+                }
             }
-            for child in &def.sequence {
-                let Some(&length) = lengths.get(child.0 as usize * 2 + usize::from(child_staged))
-                else {
-                    return false;
-                };
-                longest = longest.max(length);
-            }
-            lengths[index] = longest + 1;
-            if lengths[index] > MAX_REFERENCE_NODES {
-                return false;
-            }
-            states[index] = 2;
-            continue;
-        }
-        match states[index] {
-            2 => continue,
-            1 => return false,
-            _ => states[index] = 1,
-        }
-        if def.op.is_some() == !def.sequence.is_empty() {
-            return false;
-        }
-        let child_staged = staged || !def.sequence.is_empty();
-        stack.push((id, staged, true));
-        if let Some(op) = def.op {
-            if let Effect::Ref(child) = op {
+            for &child in def.sequence.iter().rev() {
                 stack.push((child, child_staged, false));
-            } else if !primitive(op, child_staged) {
-                return false;
             }
         }
-        for &child in def.sequence.iter().rev() {
-            stack.push((child, child_staged, false));
-        }
+        true
     }
-    true
 }
 
 pub(super) fn resolve_leaf(

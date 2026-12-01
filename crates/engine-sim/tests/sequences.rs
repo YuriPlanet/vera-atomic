@@ -204,3 +204,211 @@ fn every_staged_leaf_is_checked_even_when_an_earlier_leaf_is_supported() {
         .expect("all staged leaves must be checked");
     assert!(error.unsupported_operations.contains(&expected));
 }
+
+#[test]
+fn startup_and_first_stage_descendants_finish_before_parent_continues() {
+    for nested_in_parent in [false, true] {
+        let (start, parent) = if nested_in_parent {
+            ("Parent", "Increment,Check")
+        } else {
+            ("Eff_AddCounter(Global,C,1),Parent", "Check")
+        };
+        let ini = format!(
+            "[Tag:ChildFirst]\n[Tag:ChildFinished]\n[Tag:Observed]\n\
+[Counter:C]\nScope=Global\nMin=0\nMax=1\nInitial=0\n\
+[Entity:Unit]\nEvents=Start\n[Event:Start]\nEvent=OnSpawn\nEffect={start}\n\
+[Event:Changed]\nGlobal=yes\nEvent=OnCounterChanged(C)\nEffect=Child\n\
+[Event:Done]\nGlobal=yes\nEvent=OnCustomSignal(Done)\nEffect=Eff_SetTag(Global,Observed,true)\n\
+[Condition:FirstReady]\nOp=Cond_HasTag(Global,ChildFirst)\n\
+[Condition:FinishedReady]\nOp=Cond_HasTag(Global,ChildFinished)\n\
+[Condition:Ready]\nAll=FirstReady,FinishedReady\n\
+[Effect:Parent]\nSequence={parent}\n[Effect:Increment]\nOp=Eff_AddCounter(Global,C,1)\n\
+[Effect:Check]\nOp=Eff_SignalAfterIf(Global,Done,1,Ready)\n\
+[Effect:Child]\nSequence=Mark,Finish\n[Effect:Mark]\nOp=Eff_SetTag(Global,ChildFirst,true)\n\
+[Effect:Finish]\nOp=Eff_SetTag(Global,ChildFinished,true)\n"
+        );
+        let c = compile_ini("startup-barrier.ini", &ini).unwrap();
+        let unit = c.symbols.template("Unit").unwrap();
+        let first = c.symbols.tag("ChildFirst").unwrap();
+        let finished = c.symbols.tag("ChildFinished").unwrap();
+        let observed = c.symbols.tag("Observed").unwrap();
+        let mut sim = Sim::try_new(c.rules, 1).unwrap();
+        sim.step(&[spawn(unit)]).unwrap();
+        assert!(
+            sim.has_tag(ScopeTarget::Global, first),
+            "nested={nested_in_parent}"
+        );
+        assert!(
+            sim.has_tag(ScopeTarget::Global, finished),
+            "nested={nested_in_parent}"
+        );
+        assert!(!sim.has_tag(ScopeTarget::Global, observed));
+        sim.step(&[]).unwrap();
+        assert!(
+            sim.has_tag(ScopeTarget::Global, observed),
+            "nested={nested_in_parent}"
+        );
+        assert!(sim.diagnostics().is_empty());
+    }
+}
+
+#[test]
+fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
+    use engine_map::{CellCoord, StaticMap, TerrainCell};
+    use engine_sim::{DiagnosticKind, HouseSetup};
+    use std::sync::Arc;
+
+    let repeated_splash = std::iter::repeat_n("Eff_DealDamage(Self,1,Blast)", 54)
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut priming = vec!["E0000"; 15];
+    priming.push("E0006");
+    let mut definitions = String::new();
+    for i in 0..4096 {
+        let op = if i == 4095 {
+            "Eff_SetTag(Global,Primed,true)".to_owned()
+        } else {
+            format!("E{:04}", i + 1)
+        };
+        definitions.push_str(&format!("[Effect:E{i:04}]\nOp={op}\n"));
+    }
+    for (splash_event, long_event) in [("Alpha", "Zulu"), ("Zulu", "Alpha")] {
+        let ini = format!(
+            "[Tag:Primed]\n[Tag:ProbeTag]\n[Warhead:Blast]\nCellSpread=16\n\
+[Entity:Heavy]\nEvents=HeavyEvent\n[Entity:Prime]\nEvents=PrimeEvent\n\
+[Entity:Compete]\nEvents={splash_event},{long_event}\n[Entity:Probe]\nEvents=ProbeEvent\n\
+[Event:HeavyEvent]\nEvent=OnSpawn\nEffect={repeated_splash}\n\
+[Event:PrimeEvent]\nEvent=OnSpawn\nEffect={}\n\
+[Event:{splash_event}]\nEvent=OnSpawn\nEffect=SplashSequence\n\
+[Event:{long_event}]\nEvent=OnSpawn\nEffect=LongSequence\n\
+[Event:ProbeEvent]\nEvent=OnSpawn\nEffect=ProbeLeaf\n\
+[Effect:SplashSequence]\nSequence=SplashLeaf\n\
+[Effect:SplashLeaf]\nOp=Eff_DealDamage(Self,1,Blast)\n\
+[Effect:LongSequence]\nSequence=E0001\n\
+[Effect:ProbeLeaf]\nOp=Eff_SetTag(Self,ProbeTag,true)\n{definitions}",
+            priming.join(",")
+        );
+        let c = compile_ini("parallel-work-fuse.ini", &ini).unwrap();
+        let heavy = c.symbols.template("Heavy").unwrap();
+        let prime = c.symbols.template("Prime").unwrap();
+        let compete = c.symbols.template("Compete").unwrap();
+        let probe = c.symbols.template("Probe").unwrap();
+        let primed = c.symbols.tag("Primed").unwrap();
+        let tag = c.symbols.tag("ProbeTag").unwrap();
+        let probe_event = event_id(&c, "ProbeEvent");
+        let map = Arc::new(
+            StaticMap::from_cells(
+                (0..4)
+                    .map(|x| {
+                        (
+                            CellCoord { x, y: 0 },
+                            TerrainCell {
+                                height: 0,
+                                blocked: false,
+                                edges: 15,
+                            },
+                        )
+                    })
+                    .collect(),
+            )
+            .unwrap(),
+        );
+        let mut sim = Sim::try_new_on_map(
+            c.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map,
+        )
+        .unwrap();
+        let commands: Vec<_> = [heavy, prime, compete, probe]
+            .into_iter()
+            .enumerate()
+            .map(|(x, template)| Command::Spawn {
+                template,
+                house: HouseId(0),
+                position: Position {
+                    x: SimFixed::from_bits(((x as i64) << 32) + (1_i64 << 31)),
+                    y: SimFixed::from_bits(1_i64 << 31),
+                },
+            })
+            .collect();
+        sim.step(&commands).unwrap();
+        let id = sim.entities().last().unwrap();
+        assert!(sim.has_tag(ScopeTarget::Global, primed));
+        assert!(
+            !sim.has_tag(ScopeTarget::Entity(id), tag),
+            "splash event {splash_event}"
+        );
+        assert!(
+            sim.diagnostics()
+                .iter()
+                .any(|d| d.kind == DiagnosticKind::SplashWorkLimit)
+        );
+        assert!(
+            sim.diagnostics()
+                .iter()
+                .any(|d| { d.rule == probe_event && d.kind == DiagnosticKind::EffectWorkLimit }),
+            "probe did not exhaust named work when splash event was {splash_event}"
+        );
+    }
+}
+
+#[test]
+fn shared_named_leaf_is_revalidated_for_each_event_context() {
+    for (valid, invalid) in [("Alpha", "Zulu"), ("Zulu", "Alpha")] {
+        let ini = format!(
+            "[Entity:Unit]\nVitality.MaxHP=10\nEvents={valid},{invalid}\n\
+[Event:{valid}]\nEvent=OnPreFatalDamage\nEffect=Shared\n\
+[Event:{invalid}]\nEvent=OnSpawn\nEffect=Shared\n\
+[Effect:Shared]\nOp=Eff_PreventDeath()\n"
+        );
+        let c = compile_ini("context-memo.ini", &ini).unwrap();
+        let expected = RuntimeUnsupported::Event(event_id(&c, invalid));
+        let error = Sim::try_new(c.rules, 1)
+            .err()
+            .expect("spawn hook must be rejected");
+        assert_eq!(error.unsupported_operations, vec![expected]);
+    }
+}
+
+#[test]
+fn sibling_branch_order_survives_extra_nested_counter_event() {
+    for nested in [false, true] {
+        let second = if nested {
+            "Eff_AddCounter(Global,C,1)"
+        } else {
+            "ClearSequence"
+        };
+        let ini = format!(
+            "[Tag:Flag]\n[Tag:Observed]\n\
+[Counter:A]\nScope=Global\nMin=0\nMax=1\nInitial=0\n\
+[Counter:B]\nScope=Global\nMin=0\nMax=1\nInitial=0\n\
+[Counter:C]\nScope=Global\nMin=0\nMax=1\nInitial=0\n\
+[Entity:Unit]\nEvents=Start\n\
+[Event:Start]\nEvent=OnSpawn\nEffect=Eff_AddCounter(Global,A,1),Eff_AddCounter(Global,B,1),Parent\n\
+[Event:First]\nGlobal=yes\nEvent=OnCounterChanged(A)\nEffect=MarkSequence\n\
+[Event:Second]\nGlobal=yes\nEvent=OnCounterChanged(B)\nEffect={second}\n\
+[Event:Nested]\nGlobal=yes\nEvent=OnCounterChanged(C)\nEffect=ClearSequence\n\
+[Event:Done]\nGlobal=yes\nEvent=OnCustomSignal(Done)\nEffect=Eff_SetTag(Global,Observed,true)\n\
+[Condition:Cleared]\nOp=Cond_HasTag(Global,Flag,false)\n\
+[Effect:Parent]\nSequence=Check\n[Effect:Check]\nOp=Eff_SignalAfterIf(Global,Done,1,Cleared)\n\
+[Effect:MarkSequence]\nSequence=Mark\n[Effect:Mark]\nOp=Eff_SetTag(Global,Flag,true)\n\
+[Effect:ClearSequence]\nSequence=Clear\n[Effect:Clear]\nOp=Eff_SetTag(Global,Flag,false)\n"
+        );
+        let c = compile_ini("sibling-causality.ini", &ini).unwrap();
+        let unit = c.symbols.template("Unit").unwrap();
+        let flag = c.symbols.tag("Flag").unwrap();
+        let observed = c.symbols.tag("Observed").unwrap();
+        let mut sim = Sim::try_new(c.rules, 1).unwrap();
+        sim.step(&[spawn(unit)]).unwrap();
+        assert!(!sim.has_tag(ScopeTarget::Global, flag), "nested={nested}");
+        sim.step(&[]).unwrap();
+        assert!(
+            sim.has_tag(ScopeTarget::Global, observed),
+            "nested={nested}"
+        );
+        assert!(sim.diagnostics().is_empty());
+    }
+}

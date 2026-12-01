@@ -79,6 +79,7 @@ pub(crate) fn compute_unsupported(
             )
         })
     };
+    let mut effect_validation = effects::EventValidation::default();
     for (id, e) in rules.rules().iter().enumerate() {
         if !e.global && e.templates.is_empty() {
             continue;
@@ -216,7 +217,7 @@ pub(crate) fn compute_unsupported(
             }),
             _ => false,
         };
-        let effects_ok = effects::event_supported(rules, &e.effects, &supported_effect);
+        let effects_ok = effect_validation.event_supported(rules, &e.effects, &supported_effect);
         if !(event_ok && conditions_ok && effects_ok) {
             unsupported.push(RuntimeUnsupported::Event(EventId(id as u32)));
         }

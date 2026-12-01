@@ -4,8 +4,8 @@
 use super::*;
 use damage::{ChainProgress, Hit, Phase};
 use engine_schema::{EffectId, RuleDef};
+pub(super) use writes::BucketWrites;
 use writes::DerivedBudget;
-pub(super) use writes::PendingWrite;
 mod sequence;
 mod writes;
 pub(super) use sequence::Sequences;
@@ -133,6 +133,7 @@ pub(super) struct Event {
     pub(super) source: Option<SlotHandle>,
     pub(super) target: Option<SlotHandle>,
     pub(super) depth: u8,
+    pub(super) sequence_parent: Option<usize>,
 }
 
 impl Event {
@@ -143,6 +144,7 @@ impl Event {
             source: None,
             target: None,
             depth,
+            sequence_parent: None,
         }
     }
 
@@ -268,13 +270,13 @@ impl Sim {
         };
         EventContext { event, firepower }
     }
-    fn collect_writes(
+    fn collect_effects(
         &self,
         event: Event,
         indexes: &[usize],
-        writes: &mut Vec<PendingWrite>,
+        leaves: &mut Vec<(EventId, Effect)>,
         lanes: &mut Vec<sequence::Lane>,
-        budget: &mut WriteBudget,
+        effects_remaining: &mut usize,
     ) -> BucketResult {
         for &index in indexes {
             let rule: &RuleDef = &self.rules.rules()[index];
@@ -283,12 +285,10 @@ impl Sim {
             }
             let rule_id = EventId(index as u32);
             for &effect in &rule.effects {
-                match effects::resolve_event(&self.rules, effect, &mut budget.effects)
+                match effects::resolve_event(&self.rules, effect, effects_remaining)
                     .map_err(|()| (rule_id, DiagnosticKind::EffectWorkLimit))?
                 {
-                    effects::ResolvedEffect::Leaf(effect) => {
-                        self.collect_leaf(event, rule_id, effect, writes, budget)?
-                    }
+                    effects::ResolvedEffect::Leaf(effect) => leaves.push((rule_id, effect)),
                     effects::ResolvedEffect::Sequence(id) => {
                         lanes.push(sequence::Lane::new(id, rule_id))
                     }
@@ -301,7 +301,7 @@ impl Sim {
         &self,
         event: Event,
         elapsed: &[TimerOccurrence],
-        writes: &mut Vec<PendingWrite>,
+        writes: &mut BucketWrites,
         lanes: &mut Vec<sequence::Lane>,
         budget: &mut WriteBudget,
     ) -> BucketResult {
@@ -314,29 +314,35 @@ impl Sim {
                 Bucket::TilePulse(id) => Bucket::Timer(TimerKind::Signal(id)),
                 bucket => bucket,
             };
-            self.collect_writes(
+            self.collect_effects(
                 event,
                 self.event_rules.global.get(bucket),
-                writes,
+                &mut writes.leaves,
                 lanes,
-                budget,
+                &mut budget.effects,
             )?;
             if let Some(template) = template {
-                self.collect_writes(event, template.get(bucket), writes, lanes, budget)?;
+                self.collect_effects(
+                    event,
+                    template.get(bucket),
+                    &mut writes.leaves,
+                    lanes,
+                    &mut budget.effects,
+                )?;
             }
         } else {
             let buckets = template.unwrap_or(&self.event_rules.global);
             for occurrence in elapsed {
-                self.collect_writes(
+                self.collect_effects(
                     event,
                     buckets.get(Bucket::Timer(occurrence.kind)),
-                    writes,
+                    &mut writes.leaves,
                     lanes,
-                    budget,
+                    &mut budget.effects,
                 )?;
             }
         }
-        Ok(())
+        self.collect_leaves(event, writes, budget)
     }
     fn write_budget(&self) -> WriteBudget {
         WriteBudget {
@@ -367,7 +373,7 @@ impl Sim {
     fn commit_bucket(
         &mut self,
         context: EventContext,
-        writes: &mut Vec<PendingWrite>,
+        writes: &mut BucketWrites,
         lanes: Vec<sequence::Lane>,
         queue: &mut Vec<Event>,
         chain: &mut ChainProgress,
@@ -378,16 +384,20 @@ impl Sim {
         if let Some(lane) = lanes.first() {
             budget.reserve(lane.rule)?;
         }
-        let remaining = self.prepare_writes(writes, &mut budget)?;
+        let remaining = self.prepare_writes(&mut writes.pending, &mut budget)?;
         chain.status.derived += budget.reserved;
         *frame_derived += budget.reserved;
         self.damage.remaining = remaining;
-        self.commit_writes(writes, context, queue, chain);
+        let mut commit_context = context;
         if !lanes.is_empty() {
             let token = chain.token(&mut self.damage);
-            self.sequences
-                .push(sequence::Group::new(context, lanes, token));
+            let parent = context.event.sequence_parent;
+            let id = self
+                .sequences
+                .push(sequence::Group::new(context, lanes, token), parent);
+            commit_context.event.sequence_parent = Some(id);
         }
+        self.commit_writes(&writes.pending, commit_context, queue, chain);
         Ok(())
     }
     pub(super) fn drain(
@@ -480,6 +490,7 @@ impl Sim {
                 source: None,
                 target: None,
                 depth: 0,
+                sequence_parent: None,
             };
             if root
                 .entity()
@@ -523,6 +534,7 @@ impl Sim {
                 source,
                 target: Some(target),
                 depth: 0,
+                sequence_parent: None,
             },
             &[],
             frame_derived,
