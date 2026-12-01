@@ -561,6 +561,16 @@ impl Sim {
     fn commit_motion(&mut self, delta: MotionDelta) {
         let MotionDelta { entity, action } = delta;
         let i = entity.slot as usize;
+        if let MotionAction::Travel { position, .. } = &action {
+            let mut pose = self.spatial_pose_slot(entity).expect("active unit");
+            if pose.position.cell_floor() != position.cell_floor() {
+                pose.z = self
+                    .terrain_z(*position)
+                    .expect("ground movement stays on terrain");
+            }
+            pose.position = *position;
+            self.commit_spatial_pose(entity, pose);
+        }
         let movement = &mut self.movement;
         let unit = movement.units.get_mut(i as u32).expect("active unit");
         let anchor = movement.anchors[i].as_mut().expect("active anchor");
@@ -594,7 +604,7 @@ impl Sim {
             MotionAction::Travel {
                 from,
                 to,
-                position,
+                position: _,
                 facing,
                 reserve,
                 arrived,
@@ -603,13 +613,6 @@ impl Sim {
                     movement.occupancy.insert(to, entity);
                     unit.reserved = Some(to);
                 }
-                self.spatial.moved(
-                    entity,
-                    self.entities.positions[i],
-                    position,
-                    spatial::Membership::ground(self.entities.health.get(entity.slot).is_some()),
-                );
-                self.entities.positions[i] = position;
                 anchor.facing = facing;
                 if arrived {
                     movement.occupancy.remove(from, entity);

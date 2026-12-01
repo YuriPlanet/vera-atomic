@@ -32,6 +32,15 @@ fn pos(x: i32, y: i32) -> Position {
     }
 }
 
+fn pose(position: Position) -> SpatialPose {
+    SpatialPose {
+        position,
+        z: SimFixed::from_int(0),
+        layer: Layer::Ground,
+        surface_id: 0,
+    }
+}
+
 fn handle(slot: u32, generation: u32) -> SlotHandle {
     SlotHandle { slot, generation }
 }
@@ -70,7 +79,7 @@ fn circle_and_square_include_exact_edges_but_differ_at_diagonals() {
     }
     let area = SearchArea::new(pos(-3, -4), 3_i64 << 32).unwrap();
     let square = index
-        .ground_in_square(area, |h| Some(positions[h.slot as usize]), &mut 100)
+        .ground_in_square(area, |h| Some(pose(positions[h.slot as usize])), &mut 100)
         .unwrap();
     assert_eq!(
         square.iter().map(|(h, _)| h.slot).collect::<Vec<_>>(),
@@ -78,10 +87,15 @@ fn circle_and_square_include_exact_edges_but_differ_at_diagonals() {
     );
     let mut circular = Vec::new();
     index
-        .visit_vitality(area, &positions, &mut 100, |slot, _, _| {
-            circular.push(slot);
-            Ok(())
-        })
+        .visit_vitality(
+            area,
+            |slot| Some((handle(slot, 0), pose(positions[slot as usize]))),
+            &mut 100,
+            |entity, _, _, _| {
+                circular.push(entity.slot);
+                Ok(())
+            },
+        )
         .unwrap();
     assert_eq!(circular, [0, 1]);
     // A 3-4-5 diagonal lies exactly on the circular boundary; one bit beyond does not.
@@ -117,7 +131,12 @@ fn clipping_charges_only_intersecting_cells_and_handles_negative_coordinates() {
             .is_empty()
     );
     index
-        .visit_vitality(outside, &[], &mut budget, |_, _, _| unreachable!())
+        .visit_vitality(
+            outside,
+            |_| unreachable!(),
+            &mut budget,
+            |_, _, _, _| unreachable!(),
+        )
         .unwrap();
 }
 
@@ -145,10 +164,15 @@ fn movement_and_generation_reuse_update_only_committed_occupancy() {
         let area = SearchArea::new(next, 0).unwrap();
         let mut found = Vec::new();
         index
-            .visit_vitality(area, &positions, &mut 4, |slot, _, _| {
-                found.push(slot);
-                Ok(())
-            })
+            .visit_vitality(
+                area,
+                |_| Some((old, pose(positions[0]))),
+                &mut 4,
+                |entity, _, _, _| {
+                    found.push(entity.slot);
+                    Ok(())
+                },
+            )
             .unwrap();
         assert_eq!(found, [0]);
     }
@@ -167,10 +191,10 @@ fn movement_and_generation_reuse_update_only_committed_occupancy() {
     index
         .visit_vitality(
             SearchArea::new(pos(1, -7), 0).unwrap(),
-            &positions,
+            |_| Some((new, pose(positions[0]))),
             &mut 1,
-            |slot, _, _| {
-                old_chunk.push(slot);
+            |entity, _, _, _| {
+                old_chunk.push(entity.slot);
                 Ok(())
             },
         )

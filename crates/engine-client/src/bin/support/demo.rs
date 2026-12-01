@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use engine_map::{CellCoord, StaticMap};
 use engine_math::SimFixed;
-use engine_render_proto::{Cell, Entity, Handle, RenderFramePacket, TerrainPacket};
+use engine_render_proto::{Cell, Entity, Handle, Layer, RenderFramePacket, TerrainPacket};
 use engine_schema::{IniLayer, Rules, compile_ini, compile_layers};
 use engine_sim::{Command, EntityId, HouseId, HouseSetup, MAX_ENTITIES, Position, Sim};
 
@@ -20,6 +20,33 @@ use engine_net::{MAX_RECORDING_FRAMES, Recorder, Replay, ReplayError};
 
 const DEMO_RULES: &str = include_str!("demo.ini");
 const NEIGHBORS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+
+fn render_layer(layer: engine_sim::Layer) -> Layer {
+    match layer {
+        engine_sim::Layer::Ground => Layer::Ground,
+        engine_sim::Layer::Air => Layer::Air,
+        engine_sim::Layer::Subterranean => Layer::Subterranean,
+    }
+}
+
+fn render_entity(
+    handle: EntityId,
+    pose: engine_sim::SpatialPose,
+    facing: u16,
+    house: HouseId,
+) -> Entity {
+    Entity {
+        handle: Handle(handle.to_wire()),
+        x: pose.position.x.to_bits(),
+        y: pose.position.y.to_bits(),
+        z: pose.z.to_bits(),
+        layer: render_layer(pose.layer),
+        surface_id: pose.surface_id,
+        facing,
+        house: house.0,
+        appearance: None,
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum Order {
@@ -286,15 +313,13 @@ impl DemoSession {
             .sim
             .entities()
             .filter_map(|handle| {
-                let position = self.sim.position(handle)?;
-                Some(Entity {
-                    handle: Handle(handle.to_wire()),
-                    x: position.x.to_bits(),
-                    y: position.y.to_bits(),
-                    facing: self.sim.facing(handle).unwrap_or(0),
-                    house: self.sim.owner(handle)?.0,
-                    appearance: None,
-                })
+                let pose = self.sim.spatial_pose(handle)?;
+                Some(render_entity(
+                    handle,
+                    pose,
+                    self.sim.facing(handle).unwrap_or(0),
+                    self.sim.owner(handle)?,
+                ))
             })
             .collect();
         RenderFramePacket {
@@ -529,6 +554,62 @@ fn layout(map: &StaticMap, count: usize) -> Result<DemoLayout, io::Error> {
 mod spawn_tests {
     use super::*;
     use engine_map::TerrainCell;
+
+    #[test]
+    fn snapshot_propagates_absolute_pose_and_layer_mapping() {
+        assert_eq!(render_layer(engine_sim::Layer::Ground), Layer::Ground);
+        assert_eq!(render_layer(engine_sim::Layer::Air), Layer::Air);
+        assert_eq!(
+            render_layer(engine_sim::Layer::Subterranean),
+            Layer::Subterranean
+        );
+        let map = StaticMap::from_cells(
+            (0..12)
+                .flat_map(|y| {
+                    (0..12).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                height: 3,
+                                blocked: false,
+                                edges: 15,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap();
+        let session = DemoSession::from_map(map, 1).unwrap();
+        let entity = session.snapshot().entities[0];
+        let id = EntityId::from_wire(entity.handle.0).unwrap();
+        let pose = session.sim.spatial_pose(id).unwrap();
+        assert_eq!(
+            (entity.x, entity.y, entity.z),
+            (
+                pose.position.x.to_bits(),
+                pose.position.y.to_bits(),
+                3_i64 << 32
+            )
+        );
+        assert_eq!(entity.z, pose.z.to_bits());
+        assert_eq!(entity.layer, render_layer(pose.layer));
+        assert_eq!(entity.surface_id, pose.surface_id);
+
+        let different_pose = engine_sim::SpatialPose {
+            position: Position {
+                x: SimFixed::from_bits(-123),
+                y: SimFixed::from_bits(456),
+            },
+            z: SimFixed::from_bits(-789),
+            layer: engine_sim::Layer::Air,
+            surface_id: 42,
+        };
+        let converted = render_entity(id, different_pose, 17, HouseId(2));
+        assert_eq!((converted.x, converted.y, converted.z), (-123, 456, -789));
+        assert_eq!((converted.layer, converted.surface_id), (Layer::Air, 42));
+        assert_eq!((converted.facing, converted.house), (17, 2));
+    }
     #[test]
     fn scene_uses_houses_starts_and_typed_overlay() {
         let map = StaticMap::from_cells(vec![

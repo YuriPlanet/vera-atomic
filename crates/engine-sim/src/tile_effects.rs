@@ -309,10 +309,9 @@ impl Sim {
                     if *frame_fused {
                         break;
                     }
-                    if self
-                        .position_slot(target)
-                        .is_some_and(|pos| pos.cell_floor() == cell)
-                    {
+                    if self.spatial_pose_slot(target).is_some_and(|pose| {
+                        spatial::is_base_ground(pose) && pose.position.cell_floor() == cell
+                    }) {
                         self.dispatch_tile_signal(
                             target,
                             entry.source,
@@ -460,13 +459,14 @@ mod tests {
         let ids: Vec<_> = sim.entities().collect();
         let second = sim.registry.get(ids[1]).unwrap();
         // Distinct movement reservations can overlap in their real positions.
-        sim.spatial.moved(
+        let pose = sim.spatial_pose_slot(second).unwrap();
+        sim.commit_spatial_pose(
             second,
-            position(1),
-            position(0),
-            spatial::Membership::ground(true),
+            SpatialPose {
+                position: position(0),
+                ..pose
+            },
         );
-        sim.entities.positions[second.slot as usize] = position(0);
         sim.frame = 2;
         let mut derived = 0;
         let mut fused = false;

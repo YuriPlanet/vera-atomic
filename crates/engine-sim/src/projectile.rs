@@ -51,7 +51,8 @@ pub(super) struct Flight {
     aim: Position,
     scatter_x: i64,
     scatter_y: i64,
-    altitude: i64,
+    origin_z: SimFixed,
+    aim_z: SimFixed,
     heading: (i64, i64),
     age: u32,
     phase: u8,
@@ -63,8 +64,7 @@ pub(super) struct Flight {
 pub(super) struct FlightUpdate {
     entity: SlotHandle,
     flight: Flight,
-    current: Position,
-    next: Position,
+    next: SpatialPose,
     spawn: bool,
     arrived: bool,
     expired: bool,
@@ -82,7 +82,8 @@ impl Flight {
         hash.i64(self.origin.y.to_bits());
         hash.i64(self.scatter_x);
         hash.i64(self.scatter_y);
-        hash.i64(self.altitude);
+        hash.i64(self.origin_z.to_bits());
+        hash.i64(self.aim_z.to_bits());
         hash.i64(self.heading.0);
         hash.i64(self.heading.1);
         hash.u32(self.age);
@@ -104,12 +105,14 @@ impl Sim {
         template: TemplateId,
         firepower: i64,
     ) -> Result<SlotHandle, StepError> {
-        let position = self
-            .position_slot(source)
+        let source_pose = self
+            .spatial_pose_slot(source)
             .ok_or(StepError::InvalidProjectileSource)?;
-        let target_position = self
-            .position_slot(target)
+        let target_pose = self
+            .spatial_pose_slot(target)
             .ok_or(StepError::InvalidProjectileTarget)?;
+        let position = source_pose.position;
+        let target_position = target_pose.position;
         let def = self
             .rules
             .templates()
@@ -134,7 +137,16 @@ impl Sim {
             });
         }
         let owner = self.owner_slot(source).expect("live source");
-        let entity = self.entities.allocate(template, owner, position)?;
+        let entity = self.entities.allocate(
+            template,
+            owner,
+            SpatialPose {
+                position,
+                z: source_pose.z,
+                layer: Layer::Air,
+                surface_id: 0,
+            },
+        )?;
         self.registry.insert(entity).expect("capacity checked");
         self.weapons.spawn(
             entity,
@@ -153,9 +165,9 @@ impl Sim {
         };
         if let Some(max_hp) = self.rules.templates()[template.0 as usize].max_hp {
             self.entities.health.insert(entity.slot, max_hp);
-            self.spatial
-                .insert(entity, position, spatial::Membership::Vitality);
         }
+        self.register_spatial_pose(entity);
+        let aim_z = self.projectile_aim_z(target_pose, aim);
         let tags = self.rules.templates()[template.0 as usize].tags.clone();
         for tag in tags {
             self.set_entity_tag(entity.slot, tag, true);
@@ -171,7 +183,8 @@ impl Sim {
                 aim,
                 scatter_x,
                 scatter_y,
-                altitude: 0,
+                origin_z: source_pose.z,
+                aim_z,
                 heading: math::direction(position, aim),
                 age: 0,
                 phase: 0,
@@ -193,10 +206,22 @@ impl Sim {
     /// Altitude above the ground plane for a projectile in flight, in Q32.32 cells.
     pub fn projectile_altitude(&self, id: EntityId) -> Option<SimFixed> {
         let entity = self.registry.get(id)?;
-        self.entities
-            .projectiles
-            .get(entity.slot)
-            .map(|flight| SimFixed::from_bits(flight.altitude))
+        self.entities.projectiles.get(entity.slot)?;
+        let pose = self.spatial_pose_slot(entity)?;
+        let ground = self
+            .terrain_z(pose.position)
+            .unwrap_or(SimFixed::from_bits(0));
+        Some(SimFixed::from_bits(
+            pose.z.to_bits().saturating_sub(ground.to_bits()),
+        ))
+    }
+
+    fn projectile_aim_z(&self, target: SpatialPose, aim: Position) -> SimFixed {
+        if target.position.cell_floor() == aim.cell_floor() {
+            target.z
+        } else {
+            self.terrain_z(aim).unwrap_or(target.z)
+        }
     }
 
     /// Advances flights present before auto weapons run. New shots start next frame.
@@ -213,7 +238,9 @@ impl Sim {
             };
             let spawn = !flight.spawned;
             flight.spawned = true;
-            let current = self.entities.positions[slot as usize];
+            let current = self
+                .spatial_pose_slot(entity)
+                .expect("live projectile pose");
             let template = self.entities.templates[slot as usize];
             let def = &self.rules.templates()[template.0 as usize];
             let profile = self.rules.locomotors
@@ -223,68 +250,98 @@ impl Sim {
                 .expect("projectile profile");
             flight.age += 1;
             if profile.trajectory == Trajectory::Guided
-                && let Some(target) = self.position_slot(flight.target)
+                && let Some(target) = self.spatial_pose_slot(flight.target)
             {
                 flight.aim = Position {
-                    x: SimFixed::from_bits(math::offset(target.x.to_bits(), flight.scatter_x)),
-                    y: SimFixed::from_bits(math::offset(target.y.to_bits(), flight.scatter_y)),
+                    x: SimFixed::from_bits(math::offset(
+                        target.position.x.to_bits(),
+                        flight.scatter_x,
+                    )),
+                    y: SimFixed::from_bits(math::offset(
+                        target.position.y.to_bits(),
+                        flight.scatter_y,
+                    )),
                 };
+                flight.aim_z = self.projectile_aim_z(target, flight.aim);
             }
-            let (next, arrived) = match profile.trajectory {
-                Trajectory::Linear => math::linear(current, flight.aim, flight.speed),
+            let (position, z, arrived) = match profile.trajectory {
+                Trajectory::Linear | Trajectory::Guided => {
+                    let (position, arrived) = if profile.trajectory == Trajectory::Linear {
+                        math::linear(current.position, flight.aim, flight.speed)
+                    } else {
+                        let (position, heading, arrived) = math::guided(
+                            current.position,
+                            flight.aim,
+                            flight.speed,
+                            profile.turn_rate,
+                            flight.heading,
+                        );
+                        flight.heading = heading;
+                        (position, arrived)
+                    };
+                    let z = math::advance_z(
+                        current.position,
+                        position,
+                        flight.aim,
+                        current.z,
+                        flight.aim_z,
+                        arrived,
+                    );
+                    (position, z, arrived)
+                }
                 Trajectory::Arc => {
-                    let (position, altitude) = math::arc(
+                    let (position, z) = math::arc(
                         flight.origin,
                         flight.aim,
+                        flight.origin_z,
+                        flight.aim_z,
                         profile.height,
                         flight.age,
                         profile.flight_time,
                     );
-                    flight.altitude = altitude;
-                    (position, flight.age >= profile.flight_time)
-                }
-                Trajectory::Guided => {
-                    let (position, heading, arrived) = math::guided(
-                        current,
-                        flight.aim,
-                        flight.speed,
-                        profile.turn_rate,
-                        flight.heading,
-                    );
-                    flight.heading = heading;
-                    (position, arrived)
+                    (position, z, flight.age >= profile.flight_time)
                 }
                 Trajectory::Vertical | Trajectory::Raise => {
+                    let cruise = flight
+                        .origin_z
+                        .to_bits()
+                        .max(flight.aim_z.to_bits())
+                        .saturating_add(profile.height);
+                    let current_z = current.z.to_bits();
                     if profile.trajectory == Trajectory::Raise && flight.phase == 0 {
-                        flight.altitude = flight
-                            .altitude
-                            .saturating_add(flight.speed)
-                            .min(profile.height);
-                        if flight.altitude == profile.height {
+                        let z = current_z.saturating_add(flight.speed).min(cruise);
+                        if z == cruise {
                             flight.phase = 1;
                         }
-                        (current, false)
+                        (current.position, SimFixed::from_bits(z), false)
                     } else if flight.phase < 2 {
-                        flight.altitude = flight
-                            .altitude
-                            .saturating_add(flight.speed)
-                            .min(profile.height);
+                        let z = current_z.saturating_add(flight.speed).min(cruise);
                         let (position, horizontal_arrived) =
-                            math::linear(current, flight.aim, flight.speed);
-                        if horizontal_arrived && flight.altitude == profile.height {
+                            math::linear(current.position, flight.aim, flight.speed);
+                        if horizontal_arrived && z == cruise {
                             flight.phase = 2;
                         }
-                        (position, false)
+                        (position, SimFixed::from_bits(z), false)
                     } else {
-                        flight.altitude = flight.altitude.saturating_sub(flight.speed).max(0);
-                        (current, flight.altitude == 0)
+                        let z = current_z
+                            .saturating_sub(flight.speed)
+                            .max(flight.aim_z.to_bits());
+                        (
+                            current.position,
+                            SimFixed::from_bits(z),
+                            z == flight.aim_z.to_bits(),
+                        )
                     }
                 }
+            };
+            let next = SpatialPose {
+                position,
+                z,
+                ..current
             };
             updates.push(FlightUpdate {
                 entity,
                 flight,
-                current,
                 next,
                 spawn,
                 arrived,
@@ -294,18 +351,10 @@ impl Sim {
         // Every trajectory above reads one world snapshot. Publish all movement
         // before any spawn or arrival event can change another projectile.
         for update in &updates {
-            self.entities.positions[update.entity.slot as usize] = update.next;
+            self.commit_spatial_pose(update.entity, update.next);
             self.entities
                 .projectiles
                 .insert(update.entity.slot, update.flight);
-            if self.entities.health.get(update.entity.slot).is_some() {
-                self.spatial.moved(
-                    update.entity,
-                    update.current,
-                    update.next,
-                    spatial::Membership::Vitality,
-                );
-            }
         }
         // Only roots and terminal flights need canonical ordering; ordinary
         // motion is independent and already committed from the snapshot.
@@ -369,6 +418,9 @@ impl Sim {
 }
 
 #[cfg(test)]
+mod pose_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use engine_schema::compile_ini;
@@ -418,6 +470,11 @@ mod tests {
             x: SimFixed::from_int(x),
             y: SimFixed::from_int(0),
         }
+    }
+
+    fn set_position(sim: &mut Sim, entity: SlotHandle, position: Position) {
+        let pose = sim.spatial_pose_slot(entity).unwrap();
+        sim.commit_spatial_pose(entity, SpatialPose { position, ..pose });
     }
 
     #[test]
@@ -490,7 +547,7 @@ mod tests {
             "{INI}[Counter:C]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Entity:Overflow]\nEvents=Increment\n[Event:Increment]\nEvent=OnSpawn\nEffect=Eff_AddCounter(Self,C,1)\n"
         );
         let (mut sim, source, target, shot) = setup_ini(&ini.replace("Speed=0.5", "Speed=1"));
-        sim.entities.positions[target.slot as usize] = pos(1);
+        set_position(&mut sim, target, pos(1));
         let projectile = sim
             .launch_projectile(source, target, shot, 1_i64 << 32)
             .unwrap();
@@ -661,8 +718,8 @@ mod tests {
         b.launch_projectile(source_b, target_b, shot_b, 1_i64 << 32)
             .unwrap();
         assert_eq!(a.state_hash(), b.state_hash());
-        a.entities.positions[target.slot as usize] = pos(3);
-        b.entities.positions[target_b.slot as usize] = pos(3);
+        set_position(&mut a, target, pos(3));
+        set_position(&mut b, target_b, pos(3));
         for _ in 0..4 {
             a.step(&[]).unwrap();
             b.step(&[]).unwrap();
@@ -788,10 +845,14 @@ mod tests {
         let projectile = sim
             .launch_projectile(source, target, shot, 1_i64 << 32)
             .unwrap();
-        sim.entities.positions[target.slot as usize] = Position {
-            x: SimFixed::from_int(2),
-            y: SimFixed::from_int(2),
-        };
+        set_position(
+            &mut sim,
+            target,
+            Position {
+                x: SimFixed::from_int(2),
+                y: SimFixed::from_int(2),
+            },
+        );
         sim.step(&[]).unwrap();
         let flight = sim.entities.projectiles.get(projectile.slot).unwrap();
         assert_eq!(flight.heading, (1_i64 << 32, 1_i64 << 30));

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Map-bounded spatial queries over committed entity positions.
 
-use super::{CellCoord, Position, SlotHandle, StaticMap, storage::ScopedTags};
+use super::{CellCoord, Layer, Position, SlotHandle, SpatialPose, StaticMap, storage::ScopedTags};
 use engine_map::CellBounds;
 use std::num::NonZeroU32;
 
@@ -63,7 +63,7 @@ impl SearchArea {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Membership {
     Ground,
     GroundWithVitality,
@@ -71,6 +71,15 @@ pub(super) enum Membership {
 }
 
 impl Membership {
+    pub(super) fn for_pose(pose: SpatialPose, vitality: bool) -> Option<Self> {
+        if is_base_ground(pose) {
+            Some(Self::ground(vitality))
+        } else if vitality {
+            Some(Self::Vitality)
+        } else {
+            None
+        }
+    }
     pub(super) fn ground(has_vitality: bool) -> Self {
         if has_vitality {
             Self::GroundWithVitality
@@ -86,6 +95,10 @@ impl Membership {
     fn has_vitality(self) -> bool {
         matches!(self, Self::Vitality | Self::GroundWithVitality)
     }
+}
+
+pub(super) fn is_base_ground(pose: SpatialPose) -> bool {
+    pose.layer == Layer::Ground && pose.surface_id == 0
 }
 
 fn slot_key(slot: u32) -> NonZeroU32 {
@@ -254,9 +267,9 @@ impl SpatialIndex {
     pub(super) fn visit_vitality(
         &self,
         area: SearchArea,
-        positions: &[Position],
+        resolve_pose: impl Fn(u32) -> Option<(SlotHandle, SpatialPose)>,
         budget: &mut usize,
-        mut visit: impl FnMut(u32, i128, &mut usize) -> Result<(), ()>,
+        mut visit: impl FnMut(SlotHandle, SpatialPose, i128, &mut usize) -> Result<(), ()>,
     ) -> Result<(), ()> {
         let Some(bounds) = self.bounds else {
             return Ok(());
@@ -271,8 +284,10 @@ impl SpatialIndex {
                 spend(budget)?;
                 for slot in self.vitality_chunks[y * self.chunk_width + x].iter() {
                     spend(budget)?;
-                    if let Some(distance) = area.circular_distance_squared(positions[slot]) {
-                        visit(slot as u32, distance, budget)?;
+                    if let Some((entity, pose)) = resolve_pose(slot as u32)
+                        && let Some(distance) = area.circular_distance_squared(pose.position)
+                    {
+                        visit(entity, pose, distance, budget)?;
                     }
                 }
             }
@@ -303,7 +318,7 @@ impl SpatialIndex {
     pub(super) fn ground_in_square(
         &self,
         area: SearchArea,
-        position: impl Fn(SlotHandle) -> Option<Position>,
+        resolve_pose: impl Fn(SlotHandle) -> Option<SpatialPose>,
         budget: &mut usize,
     ) -> Result<Vec<(SlotHandle, i64)>, ()> {
         let mut matches = Vec::new();
@@ -313,8 +328,8 @@ impl SpatialIndex {
         for y in first.y..=last.y {
             for x in first.x..=last.x {
                 self.visit_ground_cell(CellCoord { x, y }, budget, |entity| {
-                    if let Some(distance) =
-                        position(entity).and_then(|pos| area.square_distance(pos))
+                    if let Some(pose) = resolve_pose(entity).filter(|&pose| is_base_ground(pose))
+                        && let Some(distance) = area.square_distance(pose.position)
                     {
                         matches.push((entity, distance));
                     }

@@ -1,4 +1,8 @@
-//! Read-only presentation data. Positions are signed Q32.32 cell coordinates.
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Read-only presentation data. Positions, including absolute world z, are signed
+//! Q32.32 cell coordinates; one terrain height level is one cell.
 #![forbid(unsafe_code)]
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,10 +22,20 @@ pub struct TerrainPacket {
 pub struct Handle(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    Ground,
+    Air,
+    Subterranean,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entity {
     pub handle: Handle,
     pub x: i64,
     pub y: i64,
+    pub z: i64,
+    pub layer: Layer,
+    pub surface_id: u16,
     pub facing: u16,
     pub house: u32,
     pub appearance: Option<u32>,
