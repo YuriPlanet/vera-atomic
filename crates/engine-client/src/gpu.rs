@@ -1,13 +1,22 @@
 //! wgpu presentation of a single colored triangle batch.
-use crate::geometry::Vertex;
+use crate::{
+    Camera,
+    geometry::{CacheStats, Draw, Geometry, StaticGeometry, Vertex},
+};
 use std::{error::Error, sync::Arc};
+use wgpu::util::DeviceExt;
 use winit::{event_loop::OwnedDisplayHandle, window::Window};
 
 const SHADER: &str = r#"
+struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
+@group(0) @binding(0) var<uniform> camera: Camera;
 struct Input { @location(0) position: vec2<f32>, @location(1) color: vec4<f32> };
 struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4<f32> };
 @vertex fn vs_main(v: Input) -> Output {
-    var o: Output; o.position = vec4<f32>(v.position, 0.0, 1.0); o.color = v.color; return o;
+    var o: Output;
+    let p = (v.position - camera.center_zoom.xy) * camera.center_zoom.z;
+    o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, 0.0, 1.0);
+    o.color = v.color; return o;
 }
 @fragment fn fs_main(v: Output) -> @location(0) vec4<f32> { return v.color; }
 "#;
@@ -22,12 +31,17 @@ pub struct Gpu {
     pipeline: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     capacity: u64,
+    terrain_buffer: wgpu::Buffer,
+    camera_buffer: wgpu::Buffer,
+    camera_bind_group: wgpu::BindGroup,
 }
 
 impl Gpu {
     pub async fn new(
         display: OwnedDisplayHandle,
         window: Arc<Window>,
+        terrain: &StaticGeometry,
+        stats: &CacheStats,
     ) -> Result<Self, Box<dyn Error>> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
             Box::new(display),
@@ -51,9 +65,53 @@ impl Gpu {
             label: Some("colored geometry"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
+        let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("camera uniform"),
+            size: 32,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("camera layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("camera"),
+            layout: &camera_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: camera_buffer.as_entire_binding(),
+            }],
+        });
+        let terrain_bytes = bytemuck::cast_slice(&terrain.vertices);
+        let terrain_buffer = if terrain.vertices.is_empty() {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("terrain"),
+                size: 4,
+                usage: wgpu::BufferUsages::VERTEX,
+                mapped_at_creation: false,
+            })
+        } else {
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("terrain"),
+                contents: terrain_bytes,
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            stats.uploaded();
+            buffer
+        };
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[],
+            bind_group_layouts: &[Some(&camera_layout)],
             immediate_size: 0,
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -98,6 +156,9 @@ impl Gpu {
             pipeline,
             buffer,
             capacity,
+            terrain_buffer,
+            camera_buffer,
+            camera_bind_group,
         })
     }
 
@@ -110,7 +171,7 @@ impl Gpu {
         self.surface.configure(&self.device, &self.config);
     }
 
-    pub fn render(&mut self, vertices: &[Vertex]) -> Result<(), Box<dyn Error>> {
+    pub fn render(&mut self, camera: &Camera, geometry: &Geometry) -> Result<(), Box<dyn Error>> {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
@@ -134,7 +195,19 @@ impl Gpu {
                 return Err("surface validation failed".into());
             }
         };
-        let bytes = bytemuck::cast_slice(vertices);
+        let uniform = [
+            camera.center[0],
+            camera.center[1],
+            camera.zoom,
+            0.0,
+            camera.size[0],
+            camera.size[1],
+            0.0,
+            0.0,
+        ];
+        self.queue
+            .write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&uniform));
+        let bytes = bytemuck::cast_slice(&geometry.vertices);
         if bytes.len() as u64 > self.capacity {
             self.capacity = (bytes.len() as u64).next_power_of_two();
             self.buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -176,8 +249,19 @@ impl Gpu {
                 multiview_mask: None,
             });
             pass.set_pipeline(&self.pipeline);
-            pass.set_vertex_buffer(0, self.buffer.slice(..));
-            pass.draw(0..vertices.len() as u32, 0..1);
+            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            for command in &geometry.commands {
+                match command {
+                    Draw::Terrain(range) => {
+                        pass.set_vertex_buffer(0, self.terrain_buffer.slice(..));
+                        pass.draw(range.clone(), 0..1);
+                    }
+                    Draw::Dynamic(range) => {
+                        pass.set_vertex_buffer(0, self.buffer.slice(..));
+                        pass.draw(range.clone(), 0..1);
+                    }
+                }
+            }
         }
         self.queue.submit([encoder.finish()]);
         self.window.pre_present_notify();

@@ -4,6 +4,9 @@
 pub mod geometry;
 #[cfg(feature = "window")]
 pub mod gpu;
+pub mod terrain;
+
+use terrain::TerrainIndex;
 
 use engine_render_proto::{Entity, Handle, TerrainPacket};
 use std::collections::BTreeSet;
@@ -101,55 +104,22 @@ impl Camera {
         self.center[0] += before[0] - after[0];
         self.center[1] += before[1] - after[1];
     }
-
-    /// Pick the visually foremost diamond; returns none outside actual terrain.
-    pub fn pick_cell(&self, terrain: &TerrainPacket, screen: [f32; 2]) -> Option<(i32, i32)> {
-        let p = self.world(screen);
-        terrain
-            .cells
-            .iter()
-            .filter_map(|cell| {
-                let c = project_cell(cell.x, cell.y, cell.height);
-                let distance = (p[0] - c[0]).abs() / HALF_WIDTH + (p[1] - c[1]).abs() / HALF_HEIGHT;
-                (distance <= 1.0).then_some((i64::from(cell.x) + i64::from(cell.y), cell.x, cell.y))
-            })
-            .max()
-            .map(|(_, x, y)| (x, y))
-    }
-
-    /// Reject a blocked foreground cell rather than clicking through it.
-    pub fn pick_walkable(&self, terrain: &TerrainPacket, screen: [f32; 2]) -> Option<(i32, i32)> {
-        let target = self.pick_cell(terrain, screen)?;
-        terrain
-            .cells
-            .iter()
-            .any(|c| (c.x, c.y) == target && !c.blocked)
-            .then_some(target)
-    }
 }
 
 /// Select projected centers in a rectangle or the nearest unit for a click.
 pub fn select(
     camera: &Camera,
     entities: &[Entity],
-    terrain: &TerrainPacket,
+    terrain: &TerrainIndex,
     start: [f32; 2],
     end: [f32; 2],
 ) -> BTreeSet<Handle> {
-    let heights: std::collections::HashMap<_, _> = terrain
-        .cells
-        .iter()
-        .map(|c| ((c.x, c.y), c.height))
-        .collect();
     let click = (start[0] - end[0]).hypot(start[1] - end[1]) < 5.0;
     let mut selected = BTreeSet::new();
     let mut closest = None;
     for entity in entities {
         let [x, y] = entity_xy(entity);
-        let h = heights
-            .get(&(x.floor() as i32, y.floor() as i32))
-            .copied()
-            .unwrap_or(0);
+        let h = terrain.height(x.floor() as i32, y.floor() as i32);
         let p = camera.screen(project(x, y, f32::from(h)));
         if click {
             let d = (p[0] - end[0]).hypot(p[1] - end[1]);
@@ -201,10 +171,13 @@ mod tests {
         assert_eq!(project(0.0, 1.0, 0.0), [-32.0, 16.0]);
         let camera = Camera::fit(&terrain(), [800.0, 600.0]);
         assert_eq!(
-            camera.pick_cell(&terrain(), camera.screen(project_cell(2, 3, 1))),
+            TerrainIndex::new(&terrain()).pick_cell(&camera, camera.screen(project_cell(2, 3, 1))),
             Some((2, 3))
         );
-        assert_eq!(camera.pick_cell(&terrain(), [0.0, 0.0]), None);
+        assert_eq!(
+            TerrainIndex::new(&terrain()).pick_cell(&camera, [0.0, 0.0]),
+            None
+        );
     }
     #[test]
     fn cell_centers_and_cardinal_facing_agree_with_grid() {
@@ -222,9 +195,12 @@ mod tests {
         let camera = Camera::fit(&terrain, [800.0, 600.0]);
         for cell in &terrain.cells {
             let center = camera.screen(project_cell(cell.x, cell.y, cell.height));
-            assert_eq!(camera.pick_cell(&terrain, center), Some((cell.x, cell.y)));
             assert_eq!(
-                camera.pick_walkable(&terrain, center),
+                TerrainIndex::new(&terrain).pick_cell(&camera, center),
+                Some((cell.x, cell.y))
+            );
+            assert_eq!(
+                TerrainIndex::new(&terrain).pick_walkable(&camera, center),
                 (!cell.blocked).then_some((cell.x, cell.y))
             );
         }
@@ -240,7 +216,7 @@ mod tests {
                 .collect(),
         };
         assert_eq!(
-            camera.pick_cell(&neighbors, camera.screen(project(2.5, 3.5, 0.0))),
+            TerrainIndex::new(&neighbors).pick_cell(&camera, camera.screen(project(2.5, 3.5, 0.0))),
             Some((2, 3))
         );
         assert_eq!(project_cell(0, 0, 0), project(0.5, 0.5, 0.0));
@@ -269,7 +245,7 @@ mod tests {
         let selected = select(
             &camera,
             &[entity(1, 2, 3), entity(2, 4, 3)],
-            &terrain(),
+            &TerrainIndex::new(&terrain()),
             [center[0] - 8.0, center[1] - 8.0],
             [center[0] + 8.0, center[1] + 8.0],
         );
@@ -286,7 +262,7 @@ mod tests {
         let selected = select(
             &camera,
             &entities,
-            &TerrainPacket::default(),
+            &TerrainIndex::new(&TerrainPacket::default()),
             [390.0, 290.0],
             [410.0, 310.0],
         );

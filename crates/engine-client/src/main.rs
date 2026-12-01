@@ -1,4 +1,10 @@
-use engine_client::{Camera, geometry, gpu::Gpu, select};
+use engine_client::{
+    Camera,
+    geometry::{self, CacheStats, StaticGeometry},
+    gpu::Gpu,
+    select,
+    terrain::TerrainIndex,
+};
 #[path = "bin/support/mod.rs"]
 mod support;
 use engine_net::{MAX_RECORDING_FRAMES, MAX_WAYPOINTS};
@@ -36,6 +42,9 @@ struct TitleState {
 struct App {
     session: DemoSession,
     frame: RenderFramePacket,
+    terrain_index: TerrainIndex,
+    terrain_geometry: StaticGeometry,
+    cache_stats: CacheStats,
     gpu: Option<Gpu>,
     camera: Option<Camera>,
     selected: BTreeSet<Handle>,
@@ -156,7 +165,7 @@ impl App {
                     let found = select(
                         &camera,
                         &self.frame.entities,
-                        self.session.terrain(),
+                        &self.terrain_index,
                         start,
                         self.cursor,
                     );
@@ -169,7 +178,7 @@ impl App {
             (MouseButton::Middle, ElementState::Pressed) => self.pan = Some(self.cursor),
             (MouseButton::Middle, ElementState::Released) => self.pan = None,
             (MouseButton::Right, ElementState::Pressed) => {
-                if let Some(target) = camera.pick_walkable(self.session.terrain(), self.cursor) {
+                if let Some(target) = self.terrain_index.pick_walkable(&camera, self.cursor) {
                     if let Some(points) = &mut self.patrol {
                         if points.len() < MAX_WAYPOINTS {
                             points.push(target);
@@ -209,7 +218,12 @@ impl ApplicationHandler for App {
             self.session.terrain(),
             [size.width.max(1) as f32, size.height.max(1) as f32],
         ));
-        match pollster::block_on(Gpu::new(event_loop.owned_display_handle(), window)) {
+        match pollster::block_on(Gpu::new(
+            event_loop.owned_display_handle(),
+            window,
+            &self.terrain_geometry,
+            &self.cache_stats,
+        )) {
             Ok(gpu) => {
                 gpu.window.request_redraw();
                 self.gpu = Some(gpu);
@@ -276,13 +290,14 @@ impl ApplicationHandler for App {
                 if let (Some(camera), Some(gpu)) = (&self.camera, &mut self.gpu) {
                     let vertices = geometry::build(
                         camera,
-                        self.session.terrain(),
+                        &self.terrain_index,
+                        &self.terrain_geometry,
                         &self.frame,
                         &self.selected,
                         self.drag.map(|start| (start, self.cursor)),
                         self.patrol.as_deref().unwrap_or(&[]),
                     );
-                    if let Err(e) = gpu.render(&vertices) {
+                    if let Err(e) = gpu.render(camera, &vertices) {
                         self.fail(event_loop, e);
                         return;
                     }
@@ -389,9 +404,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         session.start_recording()?;
     }
     let frame = session.snapshot();
+    let terrain_index = TerrainIndex::new(session.terrain());
+    let cache_stats = CacheStats::default();
+    let terrain_geometry = StaticGeometry::new(session.terrain(), &cache_stats);
     let mut app = App {
         session,
         frame,
+        terrain_index,
+        terrain_geometry,
+        cache_stats,
         gpu: None,
         camera: None,
         selected: BTreeSet::new(),
@@ -421,13 +442,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         replay.write_file(&path)?;
         let progress = app.session.progress();
         println!(
-            "selected={} live={} arrived={} cycled={} state_hash={:016x} recorded_frames={} path={}",
+            "selected={} live={} arrived={} cycled={} state_hash={:016x} recorded_frames={} terrain_builds={} terrain_uploads={} path={}",
             app.selected.len(),
             progress.live,
             progress.arrived,
             progress.cycled,
             app.session.state_hash(),
             replay.frame_count(),
+            app.cache_stats.builds(),
+            app.cache_stats.uploads(),
             path.display(),
         );
     }
