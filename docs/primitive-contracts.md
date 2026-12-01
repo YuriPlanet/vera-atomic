@@ -12,7 +12,7 @@
 
 `compile_ini` 与分层 `compile_layers` 共用同一编译流程，产出唯一的不可变强类型 `Rules` 和独立符号信息。`Rules` 内各类别的 ID 是 `u32` 类型化索引，名称和源位置属于符号表。同类别按名称分配 ID，新增其他类别不改变已有类别的分配顺序。实体模板自动获得同名标签。预设在编译期展开，生成节经过同一套验证。静态检查涵盖类型、引用、字段约束及同步条件和效果组合环。[编译入口与预设](rule-compiler.md) · [编译回归](../crates/engine-schema/tests/rule_compiler.rs)
 
-M0 冻结现有单一 `Rules` 表示与数值编码版本 3 作为基线。编码以 `56 41 00 03` 开头，使用小端整数、显式枚举值和类型化 ID，字段次序及完整布局以 [encode.rs](../crates/engine-schema/src/rule_compiler/encode.rs) 为准。编码布局变化须更新版本及回归基准。符号信息不进入该编码。
+`Rules` 继续使用单一强类型表。M0 数值编码为 v3，M1 为移动速度和分组选择器升至 v4。编码以 `56 41 00 04` 开头，使用小端整数、显式枚举值和类型化 ID。编码布局变化须更新版本及回归基准，符号信息独立保存。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
 
 规则表中的整数一般是 `i64`。计数值和增量的量纲由具体规则决定，冷却、充能、周期、延迟、持续时间、距离等整数目前只有字段名称和静态约束，尚未定义统一物理单位或执行时序。`Appearance.Alpha` 是范围为 0 至 1 的 Q32.32 无量纲值，以 `i64` 原始位存储。已有仿真位置的 `x`、`y` 使用有符号 Q32.32 `SimFixed`，当前尚无地图坐标转换。M1 设计约定一个水平世界坐标单位等于一个格边长，见下文交接契约。[定点算术](../crates/engine-math/src/lib.rs)
 
@@ -38,13 +38,13 @@ INI 的 `Entity.Components` 编译为 `Vec<Component>`，其他实体字段按 `
 
 INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件和效果携带 `ActorSelector`、`TagId(u32)` 与布尔值。标签定义与默认模板标签属于 `Rules`，活动标签状态属于 `engine-sim`。
 
-**已实现**实体和 House 标签的查询，生成时复制模板标签，事件的 `Cond_HasTag` 与 `Eff_SetTag` 支持 `Self` 和 `OwnerHouse`。写入发生在事件效果执行位置，后续条件读取当前状态。其他选择器及 Ally、Side、Global 标签作用域**待实现**，不能从标签声明推断其已经可用。
+**已实现** Entity、House、Ally、Side 和 Global 标签查询。生成时复制模板标签，事件支持 `Self`、`OwnerHouse`、`OwnerAlliance`、`OwnerSide` 和 `Global` 的标签查询和修改。写入发生在事件效果位置，后续条件读取当前状态。联盟切换改变所属联盟，已有状态仍归原联盟。
 
 ### 4. 作用域计数器
 
 `[Counter:名称]` 必填 `Scope`、`Min`、`Max`、`Initial`。`CounterDef` 的作用域枚举为 `Entity`、`House`、`Ally`、`Global`，其余三个字段为 `i64`，初值必须处于闭区间内；单位由具体计数器语义决定。
 
-**已实现** Entity 和 House 作用域的状态由 `engine-sim` 持有，可通过 `counter` 查询，经 `AddCounter` 命令或 `Eff_AddCounter` 效果写入。运算限制在声明范围，数值实际变化时才产生计数变更事件，实体默认值不占稀疏值项。命令产生的事件等整帧命令提交后处理，效果产生的事件排入当前根的广度优先队列。Ally 和 Global 定义**仅编译**，初始化会报告 `CounterId`。
+**已实现** Entity、House、Ally 和 Global 计数器状态由 `engine-sim` 持有，通过 `counter` 查询，经 `AddCounter` 或 `Eff_AddCounter` 写入。计数限定于声明范围，实际变化才会派发事件。命令事件在整帧命令提交后处理，效果事件排入当前根的广度优先队列。直接修改全局计数器时事件没有所属 House 来源。
 
 ### 5. 条件与验证器
 
@@ -74,7 +74,7 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 `[Locomotor:名称]` 的 `Mode` 编译为可选 `LocomotorMode`，实体通过 `LocomotorId` 引用。模式枚举在类型表中定义。实体 `CommandQueue` 组件与部分移动效果已有静态名称。
 
-这些移动器声明和效果**仅编译**，当前无移动执行或可排队指令链接口，挂载移动器或 `CommandQueue` 会使仿真初始化报告实体不支持。M1 的地面移动及可排队、可循环指令链**待实现**，其可变队列、动态占用和位置由仿真持有，处理顺序须与命令和事件阶段共同定义并以回放验证。
+**已实现** GroundTrack 和地图上的 `Move`、`Patrol` 命令。`Speed` 为大于 0 且至多 1 格/帧的 Q32.32 数值，默认 1 格/帧。地图场景中的实体在格中心出生。仿真持有可变队列、路径和动态占用，按请求入队帧与句柄排序，并在每帧处理最多 32 个请求。单个单位最多排 8 个目的地，巡逻完成一轮后让已追加的订单先执行。其他移动器留待后续阶段。
 
 ### 10. 数据驱动 UI 与视觉
 

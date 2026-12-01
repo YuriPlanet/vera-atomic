@@ -4,8 +4,15 @@ impl Sim {
     /// FNV-1a over explicit little-endian fields in canonical slot/ID order.
     pub fn state_hash(&self) -> u64 {
         let mut h = Fnv(0xcbf29ce484222325);
-        h.bytes(b"VERA-SIM-STATE\x02");
+        h.bytes(b"VERA-SIM-STATE\x03");
         h.u64(self.rules_fingerprint);
+        match self.map_fingerprint {
+            Some(fingerprint) => {
+                h.u8(1);
+                h.u64(fingerprint);
+            }
+            None => h.u8(0),
+        }
         h.u64(self.frame);
         h.u8(self.halted as u8);
         h.u64(self.generations.len() as u64);
@@ -40,7 +47,9 @@ impl Sim {
             h.u32(slot);
         }
         h.u64(self.houses.len() as u64);
-        for house in &self.houses {
+        for (house, setup) in self.houses.iter().zip(&self.house_setup) {
+            h.u32(setup.side);
+            h.u32(setup.alliance);
             h.u64(house.components.tags.len() as u64);
             for &id in &house.components.tags {
                 h.u32(id);
@@ -51,10 +60,33 @@ impl Sim {
                 h.i64(house.counters[self.house_counter_index[id as usize].unwrap()]);
             }
         }
+        h.u64(self.alliances.len() as u64);
+        for (id, group) in &self.alliances {
+            h.u32(*id);
+            hash_group(&mut h, group);
+        }
+        h.u64(self.sides.len() as u64);
+        for (id, group) in &self.sides {
+            h.u32(*id);
+            hash_group(&mut h, group);
+        }
+        hash_group(&mut h, &self.global);
+        self.movement.hash(&mut h);
         h.0
     }
 }
-struct Fnv(u64);
+fn hash_group(h: &mut Fnv, group: &Group) {
+    h.u64(group.tags.len() as u64);
+    for tag in &group.tags {
+        h.u32(tag.0);
+    }
+    h.u64(group.counters.len() as u64);
+    for (id, value) in &group.counters {
+        h.u32(id.0);
+        h.i64(*value);
+    }
+}
+pub(super) struct Fnv(u64);
 impl Fnv {
     fn bytes(&mut self, bytes: &[u8]) {
         for &b in bytes {
@@ -62,16 +94,16 @@ impl Fnv {
             self.0 = self.0.wrapping_mul(0x100000001b3);
         }
     }
-    fn u8(&mut self, n: u8) {
+    pub(super) fn u8(&mut self, n: u8) {
         self.bytes(&[n]);
     }
-    fn u32(&mut self, n: u32) {
+    pub(super) fn u32(&mut self, n: u32) {
         self.bytes(&n.to_le_bytes());
     }
-    fn u64(&mut self, n: u64) {
+    pub(super) fn u64(&mut self, n: u64) {
         self.bytes(&n.to_le_bytes());
     }
-    fn i64(&mut self, n: i64) {
+    pub(super) fn i64(&mut self, n: i64) {
         self.bytes(&n.to_le_bytes());
     }
 }

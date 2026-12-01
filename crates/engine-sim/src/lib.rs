@@ -7,16 +7,23 @@
 
 #![forbid(unsafe_code)]
 
+use engine_map::{CellCoord, StaticMap};
 use engine_math::SimFixed;
 pub use engine_schema::Rules;
 use engine_schema::{
     ActorSelector, Component, Condition, CounterComparison, CounterId, Effect, EventId, EventKind,
     Scope, TagId, TemplateId,
 };
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct HouseId(pub u32);
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AllianceId(pub u32);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SideId(pub u32);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EntityHandle {
     pub slot: u32,
     pub generation: u32,
@@ -25,6 +32,19 @@ pub struct EntityHandle {
 pub enum ScopeTarget {
     Entity(EntityHandle),
     House(HouseId),
+    Ally(AllianceId),
+    Side(SideId),
+    Global,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HouseSetup {
+    pub side: u32,
+    pub alliance: u32,
+}
+#[derive(Default)]
+struct Group {
+    tags: BTreeSet<TagId>,
+    counters: Vec<(CounterId, i64)>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Position {
@@ -46,6 +66,22 @@ pub enum Command {
         counter: CounterId,
         delta: i64,
     },
+    SetAlliance {
+        house: HouseId,
+        alliance: u32,
+    },
+    Move {
+        house: HouseId,
+        entities: Vec<EntityHandle>,
+        target: CellCoord,
+        append: bool,
+    },
+    Patrol {
+        house: HouseId,
+        entities: Vec<EntityHandle>,
+        points: Vec<CellCoord>,
+        append: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +94,7 @@ pub enum StepError {
     InvalidCounter(CounterId),
     CounterScopeMismatch(CounterId),
     EntityCapacity,
+    InvalidPosition,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,8 +107,12 @@ pub enum RuntimeUnsupported {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InitError {
     pub unsupported_operations: Vec<RuntimeUnsupported>,
+    pub player_limit_exceeded: bool,
 }
 
+pub const MAX_PLAYERS: u32 = 32;
+pub const MAX_ENTITIES: usize = 20_000;
+pub const MAX_WAYPOINTS: usize = 8;
 pub const MAX_EVENT_DEPTH: u8 = 16;
 pub const MAX_DERIVED_EVENTS: usize = 256;
 
@@ -90,6 +131,9 @@ pub struct Diagnostic {
 
 mod events;
 mod hash;
+mod movement;
+pub use movement::{MovementDiagnostic, MovementDiagnosticKind, MovementStatus, PATHS_PER_FRAME};
+mod scopes;
 mod storage;
 use storage::{Components, DenseSparseSet, House, PagedBitSet, track};
 
@@ -97,7 +141,8 @@ use storage::{Components, DenseSparseSet, House, PagedBitSet, track};
 struct Event {
     counter: Option<CounterId>,
     entity: Option<EntityHandle>,
-    house: HouseId,
+    house: Option<HouseId>,
+    alliance: Option<AllianceId>,
     depth: u8,
 }
 
@@ -116,6 +161,13 @@ pub struct Sim {
     entity_counters: Vec<Option<DenseSparseSet<i64>>>,
     entity_components: Vec<Components>,
     houses: Vec<House>,
+    house_setup: Vec<HouseSetup>,
+    alliances: Vec<(u32, Group)>,
+    sides: Vec<(u32, Group)>,
+    global: Group,
+    map: Option<Arc<StaticMap>>,
+    map_fingerprint: Option<u64>,
+    movement: movement::Movement,
     house_tag_index: Vec<Option<usize>>,
     house_counter_index: Vec<Option<usize>>,
     roots: Vec<Event>,
@@ -131,10 +183,41 @@ impl Sim {
     }
     /// Rejects attached operations that this simulation cannot execute.
     pub fn try_new(rules: Rules, house_count: u32) -> Result<Self, InitError> {
-        let unsupported_operations = events::compute_unsupported(&rules);
+        if house_count > MAX_PLAYERS {
+            return Err(InitError {
+                unsupported_operations: Vec::new(),
+                player_limit_exceeded: true,
+            });
+        }
+        let setups = (0..house_count)
+            .map(|alliance| HouseSetup { side: 0, alliance })
+            .collect();
+        Self::try_new_inner(rules, setups, None)
+    }
+    pub fn try_new_on_map(
+        rules: Rules,
+        houses: Vec<HouseSetup>,
+        map: Arc<StaticMap>,
+    ) -> Result<Self, InitError> {
+        if houses.len() > MAX_PLAYERS as usize {
+            return Err(InitError {
+                unsupported_operations: Vec::new(),
+                player_limit_exceeded: true,
+            });
+        }
+        Self::try_new_inner(rules, houses, Some(map))
+    }
+    fn try_new_inner(
+        rules: Rules,
+        setups: Vec<HouseSetup>,
+        map: Option<Arc<StaticMap>>,
+    ) -> Result<Self, InitError> {
+        let house_count = setups.len() as u32;
+        let unsupported_operations = events::compute_unsupported(&rules, map.is_some());
         if !unsupported_operations.is_empty() {
             return Err(InitError {
                 unsupported_operations,
+                player_limit_exceeded: false,
             });
         }
         let tag_count = rules.tag_count();
@@ -189,6 +272,7 @@ impl Sim {
             })
             .collect();
         let rules_fingerprint = rules.fingerprint();
+        let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
         Ok(Self {
             rules,
             rules_fingerprint,
@@ -204,6 +288,13 @@ impl Sim {
             entity_counters: (0..counter_count).map(|_| None).collect(),
             entity_components: Vec::new(),
             houses,
+            alliances: scopes::new_groups(setups.iter().map(|h| h.alliance)),
+            sides: scopes::new_groups(setups.iter().map(|h| h.side)),
+            house_setup: setups,
+            global: Group::default(),
+            map,
+            map_fingerprint,
+            movement: movement::Movement::default(),
             house_tag_index,
             house_counter_index,
             roots: Vec::new(),
@@ -234,6 +325,20 @@ impl Sim {
         self.is_alive(entity)
             .then(|| self.positions[entity.slot as usize])
     }
+    pub fn frame(&self) -> u64 {
+        self.frame
+    }
+    pub fn owner(&self, entity: EntityHandle) -> Option<HouseId> {
+        self.is_alive(entity)
+            .then(|| self.owners[entity.slot as usize])
+    }
+    pub fn template(&self, entity: EntityHandle) -> Option<TemplateId> {
+        self.is_alive(entity)
+            .then(|| self.templates[entity.slot as usize])
+    }
+    pub fn facing(&self, entity: EntityHandle) -> Option<u16> {
+        self.is_alive(entity).then(|| self.movement.facing(entity))
+    }
     pub fn has_tag(&self, target: ScopeTarget, tag: TagId) -> bool {
         let i = tag.0 as usize;
         match target {
@@ -256,6 +361,9 @@ impl Sim {
                         .map(|house| house.tags.contains(index))
                 })
                 .unwrap_or(false),
+            target => self
+                .group(target)
+                .is_some_and(|group| group.tags.contains(&tag)),
         }
     }
     pub fn counter(&self, target: ScopeTarget, id: CounterId) -> Option<i64> {
@@ -272,6 +380,16 @@ impl Sim {
                 .houses
                 .get(h.0 as usize)
                 .map(|house| house.counters[self.house_counter_index[id.0 as usize].unwrap()]),
+            (target @ ScopeTarget::Ally(_), Scope::Ally)
+            | (target @ ScopeTarget::Global, Scope::Global) => {
+                Some(self.group(target).map_or(def.initial, |group| {
+                    group
+                        .counters
+                        .binary_search_by_key(&id, |entry| entry.0)
+                        .ok()
+                        .map_or(def.initial, |i| group.counters[i].1)
+                }))
+            }
             _ => None,
         }
     }
@@ -292,6 +410,7 @@ impl Sim {
     }
     fn step_inner(&mut self, commands: &[Command]) -> Result<u64, StepError> {
         self.diagnostics.clear();
+        self.movement.clear_diagnostics();
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
         for command in commands {
@@ -307,12 +426,15 @@ impl Sim {
                     if self.rules.templates().get(template.0 as usize).is_none() {
                         return Err(StepError::InvalidTemplate(template));
                     }
+                    if !self.movement.can_spawn(self.map.as_deref(), position) {
+                        return Err(StepError::InvalidPosition);
+                    }
                     let slot = if let Some(slot) = self.free.pop() {
                         slot
                     } else {
                         let slot = u32::try_from(self.live.len())
                             .map_err(|_| StepError::EntityCapacity)?;
-                        if slot == u32::MAX {
+                        if self.live.len() >= MAX_ENTITIES {
                             return Err(StepError::EntityCapacity);
                         }
                         self.live.push(false);
@@ -328,6 +450,15 @@ impl Sim {
                     self.positions[i] = position;
                     self.owners[i] = house;
                     self.templates[i] = template;
+                    if self.map.is_some() {
+                        self.movement.spawn(
+                            EntityHandle {
+                                slot,
+                                generation: self.generations[i],
+                            },
+                            position,
+                        );
+                    }
                     let tag_count = self.rules.templates()[template.0 as usize].tags.len();
                     for index in 0..tag_count {
                         let tag = self.rules.templates()[template.0 as usize].tags[index];
@@ -339,7 +470,8 @@ impl Sim {
                             slot,
                             generation: self.generations[i],
                         }),
-                        house,
+                        house: Some(house),
+                        alliance: None,
                         depth: 0,
                     })
                 }
@@ -348,6 +480,7 @@ impl Sim {
                         return Err(StepError::InvalidEntity(entity));
                     }
                     let i = entity.slot as usize;
+                    self.movement.despawn(entity);
                     self.live[i] = false;
                     for tag in self.entity_components[i].tags.drain(..) {
                         self.entity_tags[tag as usize]
@@ -372,19 +505,21 @@ impl Sim {
                     counter,
                     delta,
                 } => {
-                    let house = match target {
+                    let (house, alliance) = match target {
                         ScopeTarget::Entity(e) => {
                             if !self.is_alive(e) {
                                 return Err(StepError::InvalidEntity(e));
                             }
-                            self.owners[e.slot as usize]
+                            (Some(self.owners[e.slot as usize]), None)
                         }
                         ScopeTarget::House(h) => {
                             if h.0 as usize >= self.houses.len() {
                                 return Err(StepError::InvalidHouse(h));
                             }
-                            h
+                            (Some(h), None)
                         }
+                        ScopeTarget::Ally(id) => (None, Some(id)),
+                        ScopeTarget::Side(_) | ScopeTarget::Global => (None, None),
                     };
                     if self.rules.counters().get(counter.0 as usize).is_none() {
                         return Err(StepError::InvalidCounter(counter));
@@ -394,14 +529,47 @@ impl Sim {
                     }
                     let entity = match target {
                         ScopeTarget::Entity(e) => Some(e),
-                        ScopeTarget::House(_) => None,
+                        _ => None,
                     };
                     self.add_counter(target, counter, delta).then_some(Event {
                         counter: Some(counter),
                         entity,
                         house,
+                        alliance,
                         depth: 0,
                     })
+                }
+                Command::SetAlliance { house, alliance } => {
+                    let Some(setup) = self.house_setup.get_mut(house.0 as usize) else {
+                        return Err(StepError::InvalidHouse(house));
+                    };
+                    let old_alliance = setup.alliance;
+                    setup.alliance = alliance;
+                    scopes::ensure_group(&mut self.alliances, alliance);
+                    if old_alliance != alliance
+                        && !self.house_setup.iter().any(|h| h.alliance == old_alliance)
+                    {
+                        scopes::remove_empty_group(&mut self.alliances, old_alliance);
+                    }
+                    None
+                }
+                Command::Move {
+                    house,
+                    ref entities,
+                    target,
+                    append,
+                } => {
+                    self.issue_movement(house, entities, &[target], append, false);
+                    None
+                }
+                Command::Patrol {
+                    house,
+                    ref entities,
+                    ref points,
+                    append,
+                } => {
+                    self.issue_movement(house, entities, points, append, true);
+                    None
                 }
             };
             if let Some(root) = root {
@@ -413,6 +581,7 @@ impl Sim {
             self.drain(root);
         }
         self.roots = roots;
+        self.advance_movement();
         Ok(self.frame)
     }
     fn add_counter(&mut self, target: ScopeTarget, id: CounterId, delta: i64) -> bool {
@@ -463,6 +632,24 @@ impl Sim {
                 let house = &mut self.houses[h.0 as usize];
                 house.counters[self.house_counter_index[id.0 as usize].unwrap()] = value;
                 track(&mut house.components.counters, id.0, nondefault);
+            }
+            target => {
+                if let ScopeTarget::Ally(AllianceId(group)) = target {
+                    scopes::ensure_group(&mut self.alliances, group);
+                }
+                let group = self.group_mut(target).expect("valid group");
+                match (
+                    group.counters.binary_search_by_key(&id, |entry| entry.0),
+                    nondefault,
+                ) {
+                    (Ok(i), true) => group.counters[i].1 = value,
+                    (Err(i), true) => group.counters.insert(i, (id, value)),
+                    (Ok(i), false) => {
+                        group.counters.remove(i);
+                    }
+                    (Err(_), false) => {}
+                }
+                self.prune_unreferenced_group(target);
             }
         }
     }

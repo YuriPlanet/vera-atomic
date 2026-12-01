@@ -33,6 +33,9 @@ pub enum ActorSelector {
     Child,
     Source,
     OwnerFactory(TagId),
+    OwnerAlliance,
+    OwnerSide,
+    Global,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DestinationSelector {
@@ -285,6 +288,8 @@ pub struct UiButtonDef {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LocomotorDef {
     pub mode: Option<LocomotorMode>,
+    /// Q32.32 cells per frame.
+    pub speed: Option<i64>,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiSlotDef {

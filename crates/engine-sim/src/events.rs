@@ -7,14 +7,29 @@ impl Sim {
                 .entity
                 .filter(|e| self.is_alive(*e))
                 .map(ScopeTarget::Entity),
-            Scope::House => Some(ScopeTarget::House(event.house)),
-            _ => None,
+            Scope::House => event.house.map(ScopeTarget::House),
+            Scope::Ally => event
+                .house
+                .and_then(|house| {
+                    self.house_setup
+                        .get(house.0 as usize)
+                        .map(|h| AllianceId(h.alliance))
+                })
+                .or(event.alliance)
+                .map(ScopeTarget::Ally),
+            Scope::Global => Some(ScopeTarget::Global),
         }
     }
     fn actor_target(&self, event: Event, actor: ActorSelector) -> Option<ScopeTarget> {
         match actor {
             ActorSelector::Self_ => self.target(event, Scope::Entity),
             ActorSelector::OwnerHouse => self.target(event, Scope::House),
+            ActorSelector::OwnerAlliance => self.target(event, Scope::Ally),
+            ActorSelector::OwnerSide => event
+                .house
+                .and_then(|house| self.house_setup.get(house.0 as usize))
+                .map(|h| ScopeTarget::Side(SideId(h.side))),
+            ActorSelector::Global => self.target(event, Scope::Global),
             _ => None,
         }
     }
@@ -105,6 +120,7 @@ impl Sim {
                                         );
                                         track(&mut house.components.tags, tag.0, present);
                                     }
+                                    target => self.set_group_tag(target, tag, present),
                                 }
                             }
                         }
@@ -151,22 +167,22 @@ impl Sim {
 }
 
 /// Capability checks belong to the executor, not the static compiler.
-pub(super) fn compute_unsupported(rules: &Rules) -> Vec<RuntimeUnsupported> {
+pub(super) fn compute_unsupported(rules: &Rules, has_map: bool) -> Vec<RuntimeUnsupported> {
     let mut unsupported = Vec::new();
-    for (id, c) in rules.counters().iter().enumerate() {
-        if !matches!(c.scope, Scope::Entity | Scope::House) {
-            unsupported.push(RuntimeUnsupported::Counter(CounterId(id as u32)));
-        }
-    }
     for (id, e) in rules.templates().iter().enumerate() {
         if e.components.iter().any(|c| {
             !matches!(
                 c,
                 Component::Transform | Component::Counters | Component::EcaHost
-            )
+            ) && !(has_map && matches!(c, Component::LocomotorTrack | Component::CommandQueue))
         }) || !e.counters.is_empty()
             || e.max_hp.is_some()
-            || e.locomotor.is_some()
+            || (e.components.contains(&Component::LocomotorTrack) && e.locomotor.is_none())
+            || e.locomotor.is_some_and(|id| {
+                !has_map
+                    || rules.locomotors[id.0 as usize].mode
+                        != Some(engine_schema::LocomotorMode::GroundTrack)
+            })
             || !e.weapon_slots.is_empty()
             || !e.abilities.is_empty()
             || !e.ui_bindings.is_empty()
@@ -176,12 +192,24 @@ pub(super) fn compute_unsupported(rules: &Rules) -> Vec<RuntimeUnsupported> {
             unsupported.push(RuntimeUnsupported::Entity(TemplateId(id as u32)));
         }
     }
-    let actor_ok = |actor| matches!(actor, ActorSelector::Self_ | ActorSelector::OwnerHouse);
+    let actor_ok = |actor| {
+        matches!(
+            actor,
+            ActorSelector::Self_
+                | ActorSelector::OwnerHouse
+                | ActorSelector::OwnerAlliance
+                | ActorSelector::OwnerSide
+                | ActorSelector::Global
+        )
+    };
     let scope_ok = |actor, counter: CounterId| {
         rules.counters().get(counter.0 as usize).is_some_and(|c| {
             matches!(
                 (actor, c.scope),
-                (ActorSelector::Self_, Scope::Entity) | (ActorSelector::OwnerHouse, Scope::House)
+                (ActorSelector::Self_, Scope::Entity)
+                    | (ActorSelector::OwnerHouse, Scope::House)
+                    | (ActorSelector::OwnerAlliance, Scope::Ally)
+                    | (ActorSelector::Global, Scope::Global)
             )
         })
     };

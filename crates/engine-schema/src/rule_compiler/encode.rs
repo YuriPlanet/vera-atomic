@@ -97,6 +97,9 @@ impl Encode for ActorSelector {
             Self::Child => variant!(out, 5),
             Self::Source => variant!(out, 6),
             Self::OwnerFactory(tag) => variant!(out, 7, tag),
+            Self::OwnerAlliance => variant!(out, 8),
+            Self::OwnerSide => variant!(out, 9),
+            Self::Global => variant!(out, 10),
         }
     }
 }
@@ -267,14 +270,14 @@ record!(UiButtonDef {
     enabled_conditions,
     on_click_effects
 });
-record!(LocomotorDef { mode });
+record!(LocomotorDef { mode, speed });
 record!(UiSlotDef { color });
 impl Encode for UiPanelDef {
     fn encode(&self, _out: &mut Vec<u8>) {}
 }
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 3];
+    let mut out = vec![0x56, 0x41, 0, 4];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);

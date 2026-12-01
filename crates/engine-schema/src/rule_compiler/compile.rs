@@ -159,9 +159,22 @@ pub fn compile(
                 enabled_conditions: r.optional("EnabledCondition").unwrap_or_default(),
                 on_click_effects: r.optional("OnClickEffect").unwrap_or_default(),
             }),
-            Kind::Locomotor => tables.locomotors.push(LocomotorDef {
-                mode: r.optional("Mode"),
-            }),
+            Kind::Locomotor => {
+                let mode = r.optional("Mode");
+                let speed = r.optional::<Fixed>("Speed").map(|v| v.0);
+                if let Some(field) = s.fields.get("Speed")
+                    && let Some(value) = speed
+                    && !(1..=(1i64 << 32)).contains(&value)
+                {
+                    r.report(field, "Speed must be greater than 0 and at most 1");
+                }
+                tables.locomotors.push(LocomotorDef {
+                    mode,
+                    speed: speed.or_else(|| {
+                        (mode == Some(LocomotorMode::GroundTrack)).then_some(1i64 << 32)
+                    }),
+                });
+            }
             Kind::UiSlot => tables.ui_slots.push(UiSlotDef {
                 color: r.optional("Color"),
             }),
