@@ -23,11 +23,25 @@ pub(super) struct Hit {
     pub(super) damage: i64,
     pub(super) warhead: Option<WarheadId>,
     pub(super) depth: u8,
+    pub(super) chain: Option<usize>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct ChainStatus {
+    pub(super) derived: usize,
+    pub(super) stopped: bool,
+}
+
+#[derive(Default)]
+pub(super) struct ChainProgress {
+    pub(super) token: Option<usize>,
+    pub(super) status: ChainStatus,
 }
 
 #[derive(Default)]
 pub(super) struct Damage {
     pub(super) pending: Vec<Hit>,
+    pub(super) chains: Vec<ChainStatus>,
     pub(super) remaining: i64,
     pub(super) prevent_death: bool,
 }
@@ -58,6 +72,17 @@ impl Damage {
             } else {
                 hash.u8(0);
             }
+            if let Some(chain) = hit.chain {
+                hash.u8(1);
+                hash.u64(chain as u64);
+            } else {
+                hash.u8(0);
+            }
+        }
+        hash.u64(self.chains.len() as u64);
+        for chain in &self.chains {
+            hash.u64(chain.derived as u64);
+            hash.u8(u8::from(chain.stopped));
         }
     }
 }
@@ -74,7 +99,7 @@ impl Sim {
     pub(super) fn resolve_damage(&mut self, frame_derived: &mut usize, fused: &mut bool) {
         let mut queue = std::mem::take(&mut self.damage.pending);
         let mut cursor = 0;
-        while cursor < queue.len() && !*fused {
+        while cursor < queue.len() {
             let hit = queue[cursor];
             cursor += 1;
             self.apply_hit(hit, frame_derived, fused);
@@ -82,9 +107,20 @@ impl Sim {
         }
         queue.clear();
         self.damage.pending = queue;
+        // Timer roots run after this stage and can create chains for next frame.
+        self.damage.chains.clear();
     }
 
     fn apply_hit(&mut self, hit: Hit, frame_derived: &mut usize, fused: &mut bool) {
+        let mut chain = ChainProgress {
+            token: hit.chain,
+            status: hit
+                .chain
+                .map_or_else(ChainStatus::default, |id| self.damage.chains[id]),
+        };
+        if chain.status.stopped {
+            return;
+        }
         let Some(template) = self.template_slot(hit.target) else {
             return;
         };
@@ -113,22 +149,22 @@ impl Sim {
         }
         self.damage.remaining = pending;
         self.damage.prevent_death = false;
-        self.damage_event(hit, Phase::PreTake, frame_derived, fused);
+        self.damage_event(hit, Phase::PreTake, frame_derived, fused, &mut chain);
         let Some(&old) = self.entities.health.get(hit.target.slot) else {
             return;
         };
         if self.damage.remaining >= old {
-            self.damage_event(hit, Phase::PreFatal, frame_derived, fused);
+            self.damage_event(hit, Phase::PreFatal, frame_derived, fused, &mut chain);
         }
         let minimum = i128::from(self.damage.prevent_death);
         let next = (i128::from(old) - i128::from(self.damage.remaining))
             .clamp(minimum, i128::from(max_hp)) as i64;
         if next != old {
             self.entities.health.insert(hit.target.slot, next);
-            self.damage_event(hit, Phase::PostTake, frame_derived, fused);
+            self.damage_event(hit, Phase::PostTake, frame_derived, fused, &mut chain);
         }
         if next == 0 {
-            self.damage_event(hit, Phase::Death, frame_derived, fused);
+            self.damage_event(hit, Phase::Death, frame_derived, fused, &mut chain);
             self.despawn_entity(hit.target);
         }
     }
@@ -139,11 +175,12 @@ impl Sim {
         phase: Phase,
         frame_derived: &mut usize,
         fused: &mut bool,
+        chain: &mut ChainProgress,
     ) {
-        if *fused {
+        if *fused || chain.status.stopped {
             return;
         }
-        self.drain(
+        self.drain_chain(
             Event {
                 bucket: Some(Bucket::Damage(phase)),
                 subject: SlotTarget::Entity(hit.target),
@@ -154,6 +191,7 @@ impl Sim {
             &[],
             frame_derived,
             fused,
+            chain,
         );
     }
 }

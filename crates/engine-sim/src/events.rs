@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use damage::{Hit, Phase};
+use damage::{ChainProgress, Hit, Phase};
 use engine_schema::{RuleDef, WarheadId};
 use timers::{TimerKind, TimerOccurrence, TimerTarget};
 
@@ -408,6 +408,7 @@ impl Sim {
         let mut kept = 0;
         let mut new_events = 0;
         let mut remaining = self.damage.remaining;
+        let mut intercepting = false;
         while read < writes.len() {
             let mut merged = writes[read];
             read += 1;
@@ -434,6 +435,12 @@ impl Sim {
                 read += 1;
             }
             if let Field::Counter(id) = merged.field {
+                if merged.intercept && self.damage.remaining > 0 {
+                    if intercepting {
+                        return Err((merged.rule, DiagnosticKind::AmbiguousInterception));
+                    }
+                    intercepting = true;
+                }
                 if merged.intercept && remaining > 0 {
                     let old = self
                         .counter_slot(merged.target, id)
@@ -479,7 +486,13 @@ impl Sim {
         Ok((new_events, remaining))
     }
 
-    fn commit_write(&mut self, write: PendingWrite, event: Event, queue: &mut Vec<Event>) {
+    fn commit_write(
+        &mut self,
+        write: PendingWrite,
+        event: Event,
+        queue: &mut Vec<Event>,
+        chain: &mut ChainProgress,
+    ) {
         match write.field {
             Field::Tag(tag) => {
                 let present = write.value != 0;
@@ -530,6 +543,11 @@ impl Sim {
                 let SlotTarget::Entity(target) = write.target else {
                     unreachable!("damage target must be an entity");
                 };
+                let token = *chain.token.get_or_insert_with(|| {
+                    let token = self.damage.chains.len();
+                    self.damage.chains.push(chain.status);
+                    token
+                });
                 self.damage.pending.push(Hit {
                     source: if event.bucket == Some(Bucket::ReachTarget) {
                         event.source
@@ -543,6 +561,7 @@ impl Sim {
                         as i64,
                     warhead,
                     depth: event.depth + 1,
+                    chain: Some(token),
                 });
             }
             Field::PreventDeath => self.damage.prevent_death = true,
@@ -563,6 +582,23 @@ impl Sim {
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) {
+        self.drain_chain(
+            root,
+            elapsed,
+            frame_derived,
+            frame_fused,
+            &mut ChainProgress::default(),
+        );
+    }
+
+    pub(super) fn drain_chain(
+        &mut self,
+        root: Event,
+        elapsed: &[TimerOccurrence],
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+        chain: &mut ChainProgress,
+    ) {
         if root
             .entity()
             .is_some_and(|entity| !self.is_alive_slot(entity))
@@ -573,23 +609,28 @@ impl Sim {
         let mut writes = std::mem::take(&mut self.event_writes);
         queue.push(root);
         let mut cursor = 0;
-        let mut derived = 0;
         while cursor < queue.len() {
             let event = queue[cursor];
             cursor += 1;
             writes.clear();
             self.event_writes(event, elapsed, &mut writes);
             // Reserve all derived slots before publishing any write from this bucket.
-            match self.prepare_writes(&mut writes, event.depth, derived, *frame_derived) {
+            match self.prepare_writes(
+                &mut writes,
+                event.depth,
+                chain.status.derived,
+                *frame_derived,
+            ) {
                 Ok((count, remaining)) => {
-                    derived += count;
+                    chain.status.derived += count;
                     *frame_derived += count;
                     self.damage.remaining = remaining;
                     for &write in &writes {
-                        self.commit_write(write, event, &mut queue);
+                        self.commit_write(write, event, &mut queue, chain);
                     }
                 }
                 Err((rule, kind)) => {
+                    chain.status.stopped = true;
                     *frame_fused = kind == DiagnosticKind::FrameEventLimit;
                     self.diagnostics.push(Diagnostic {
                         frame: self.frame,
@@ -604,6 +645,9 @@ impl Sim {
         writes.clear();
         self.chain = queue;
         self.event_writes = writes;
+        if let Some(token) = chain.token {
+            self.damage.chains[token] = chain.status;
+        }
     }
 
     pub(super) fn drain_due_events(&mut self, mut frame_derived: usize, mut frame_fused: bool) {
