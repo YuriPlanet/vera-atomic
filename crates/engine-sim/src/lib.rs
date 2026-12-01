@@ -141,6 +141,7 @@ pub enum DiagnosticKind {
     DepthLimit,
     EventLimit,
     FrameEventLimit,
+    AmbiguousInterception,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +152,7 @@ pub struct Diagnostic {
 }
 
 mod conditions;
+mod damage;
 mod events;
 mod hash;
 mod identity;
@@ -192,6 +194,7 @@ pub struct Sim {
     event_writes: Vec<events::PendingWrite>,
     timers: timers::Timers,
     elapsed_timers: Vec<timers::TimerOccurrence>,
+    damage: damage::Damage,
 }
 
 impl Sim {
@@ -330,6 +333,7 @@ impl Sim {
             event_writes: Vec::new(),
             timers,
             elapsed_timers: Vec::new(),
+            damage: damage::Damage::default(),
         })
     }
     pub fn entities(&self) -> impl Iterator<Item = EntityId> + '_ {
@@ -512,6 +516,9 @@ impl Sim {
                     let entity = self.entities.allocate(template, house, position)?;
                     self.registry.insert(entity).expect("capacity checked");
                     let slot = entity.slot;
+                    if let Some(max_hp) = self.rules.templates()[template.0 as usize].max_hp {
+                        self.entities.health.insert(slot, max_hp);
+                    }
                     if self.map.is_some() {
                         self.movement.spawn(entity, position);
                     }
@@ -535,10 +542,7 @@ impl Sim {
                         .registry
                         .get(entity)
                         .ok_or(StepError::InvalidEntity(entity))?;
-                    self.timers.remove_entity(entity);
-                    self.movement.despawn(entity);
-                    self.registry.remove(entity);
-                    self.entities.despawn(entity);
+                    self.despawn_entity(entity);
                     None
                 }
                 Command::AddCounter {
@@ -615,9 +619,16 @@ impl Sim {
             }
         }
         self.roots = roots;
-        self.drain_due_events(frame_derived, frame_fused);
         self.advance_movement();
+        self.resolve_damage(&mut frame_derived, &mut frame_fused);
+        self.drain_due_events(frame_derived, frame_fused);
         Ok(self.frame)
+    }
+    fn despawn_entity(&mut self, entity: SlotHandle) {
+        self.timers.remove_entity(entity);
+        self.movement.despawn(entity);
+        self.registry.remove(entity);
+        self.entities.despawn(entity);
     }
     fn add_counter(&mut self, target: SlotTarget, id: CounterId, delta: i64) -> bool {
         let Some(value) = self.counter_candidate(target, id, i128::from(delta)) else {

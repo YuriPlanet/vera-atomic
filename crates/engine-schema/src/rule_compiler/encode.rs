@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Version 5 canonical encoding of typed rule tables.
+//! Canonical encoding of typed rule tables.
 //!
 //! Each table is encoded in the order below, each sequence is prefixed with a
 //! little-endian u32 length, and each optional value with a one-byte presence
@@ -71,7 +71,9 @@ ids!(
     UiButtonId,
     LocomotorId,
     UiSlotId,
-    UiPanelId
+    UiPanelId,
+    ArmorId,
+    WarheadId
 );
 macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => {
     impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { let n: u8 = match self { $($variant => $n,)* }; n.encode(out); } }
@@ -122,6 +124,9 @@ impl Encode for EventOp {
             Self::PeriodicTick(n) => variant!(out, 5, n),
             Self::CustomSignal(e) => variant!(out, 6, e),
             Self::CounterChanged(c) => variant!(out, 7, c),
+            Self::PreFatalDamage => variant!(out, 32),
+            Self::PostTakeDamage => variant!(out, 33),
+            Self::Death => variant!(out, 34),
         }
     }
 }
@@ -170,7 +175,7 @@ impl Encode for EffectOp {
             Self::ModifyWeaponDamage(a, n) => variant!(out, 11, a, n),
             Self::NotifyHouseEntitiesWithTag(a, t, e) => variant!(out, 12, a, t, e),
             Self::EnqueueFreeProduction(a, b) => variant!(out, 13, a, b),
-            Self::DealDamage(a, n) => variant!(out, 14, a, n),
+            Self::DealDamage(a, n, warhead) => variant!(out, 14, a, n, warhead),
             Self::DestroySelf => variant!(out, 15),
             Self::RefundCostIfAny => variant!(out, 16),
             Self::RelocateGroup(a, b) => variant!(out, 17, a, b),
@@ -187,6 +192,7 @@ impl Encode for EffectOp {
                 variant!(out, 27, a, source, kind, factor)
             }
             Self::RemoveModifier(a, source, kind) => variant!(out, 28, a, source, kind),
+            Self::PreventDeath => variant!(out, 40),
         }
     }
 }
@@ -223,7 +229,8 @@ record!(EntityDef {
     abilities,
     ui_bindings,
     alpha,
-    collider_enabled
+    collider_enabled,
+    armor
 });
 record!(EventDef {
     event,
@@ -288,12 +295,26 @@ record!(UiButtonDef {
 });
 record!(LocomotorDef { mode, speed });
 record!(UiSlotDef { color });
+record!(ArmorDef { parent });
+record!(WarheadDef { verses });
+record!(DamageResponse {
+    factor,
+    acquire,
+    retaliate,
+    force
+});
+impl Encode for (ArmorId, DamageResponse) {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+        self.1.encode(out);
+    }
+}
 impl Encode for UiPanelDef {
     fn encode(&self, _out: &mut Vec<u8>) {}
 }
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 5];
+    let mut out = vec![0x56, 0x41, 0, 6];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -313,5 +334,7 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.locomotors.encode(&mut out);
     tables.ui_slots.encode(&mut out);
     tables.ui_panels.encode(&mut out);
+    tables.armors.encode(&mut out);
+    tables.warheads.encode(&mut out);
     out
 }

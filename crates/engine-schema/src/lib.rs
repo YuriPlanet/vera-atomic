@@ -6,16 +6,16 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 mod rule_compiler;
 pub use rule_compiler::{
-    AbilityDef, CastStepDef, ConditionDef, DataLinkDef, EffectDef, EntityDef, EventDef, FilterDef,
-    LocomotorDef, QueueManagerDef, TypedTables, UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef,
-    WeaponSlotDef,
+    AbilityDef, ArmorDef, CastStepDef, ConditionDef, DamageResponse, DataLinkDef, EffectDef,
+    EntityDef, EventDef, FilterDef, LocomotorDef, QueueManagerDef, TypedTables, UiBindingDef,
+    UiButtonDef, UiPanelDef, UiSlotDef, WarheadDef, WeaponSlotDef,
 };
 pub use rule_compiler::{
-    AbilityId, ActorSelector, CastStepId, Color, Component, ConditionId, ConditionOp, CostMode,
-    CounterComparison, DataLinkId, DestinationSelector, EffectId, EffectOp, EventId, EventOp,
-    FilterId, FilterOp, LocomotorId, LocomotorMode, ModifierKind, QueueManagerId, QueueMode,
-    Relation, SourceLost, SourceOp, StepConnect, TriggerMode, UiBindingId, UiButtonId, UiPanelId,
-    UiSlotId, WeaponSlotId,
+    AbilityId, ActorSelector, ArmorId, CastStepId, Color, Component, ConditionId, ConditionOp,
+    CostMode, CounterComparison, DataLinkId, DestinationSelector, EffectId, EffectOp, EventId,
+    EventOp, FilterId, FilterOp, LocomotorId, LocomotorMode, ModifierKind, QueueManagerId,
+    QueueMode, Relation, SourceLost, SourceOp, StepConnect, TriggerMode, UiBindingId, UiButtonId,
+    UiPanelId, UiSlotId, WarheadId, WeaponSlotId,
 };
 pub use rule_compiler::{IniLayer, Kind as RuleKind, Symbol as RuleSymbol, compile_layers};
 pub type EventKind = EventOp;
@@ -99,6 +99,25 @@ impl Rules {
     pub fn rules(&self) -> &[RuleDef] {
         &self.0.events
     }
+    /// Resolves the nearest authored armor response for both targeting and damage.
+    pub fn damage_response(
+        &self,
+        warhead: Option<WarheadId>,
+        mut armor: Option<ArmorId>,
+    ) -> DamageResponse {
+        if let Some(warhead) = warhead.and_then(|id| self.warheads.get(id.0 as usize)) {
+            while let Some(id) = armor {
+                if let Ok(index) = warhead.verses.binary_search_by_key(&id, |entry| entry.0) {
+                    return warhead.verses[index].1;
+                }
+                armor = self
+                    .armors
+                    .get(id.0 as usize)
+                    .and_then(|armor| armor.parent);
+            }
+        }
+        DamageResponse::default()
+    }
     pub fn to_bytes(&self) -> Vec<u8> {
         rule_compiler::encode_tables(&self.0)
     }
@@ -171,7 +190,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 5]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 6]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

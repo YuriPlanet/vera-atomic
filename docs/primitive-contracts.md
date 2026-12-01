@@ -12,13 +12,13 @@
 
 `compile_ini` 与分层 `compile_layers` 共用同一编译流程，产出唯一的不可变强类型 `Rules` 和独立符号信息。`Rules` 内各类别的 ID 是 `u32` 类型化索引，名称和源位置属于符号表。同类别按名称分配 ID，新增其他类别不改变已有类别的分配顺序。实体模板自动获得同名标签。预设在编译期展开，生成节经过同一套验证。静态检查涵盖类型、引用、字段约束及同步条件和效果组合环。[编译入口与预设](rule-compiler.md) · [编译回归](../crates/engine-schema/tests/rule_compiler.rs)
 
-`Rules` 继续使用单一强类型表。M0 数值编码为 v3，M1 为移动速度和分组选择器升至 v4，M2 事件原语升至 v5。编码以 `56 41 00 05` 开头，使用小端整数、显式枚举值和类型化 ID。编码布局变化须更新版本及回归基准，符号信息独立保存。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
+`Rules` 使用单一强类型表。数值编码为 v6，包含护甲与弹头表，开头为 `56 41 00 06`，使用小端整数、显式枚举值和类型化 ID。编码布局变化须更新版本及回归基准，符号信息独立保存。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
 
 规则表中的整数一般是 `i64`。计数值和增量的量纲由具体规则决定。已运行的 ECA 周期和信号延迟使用帧，执行时序见事件契约。冷却、充能、持续时间和距离等字段当前用于静态编译。`Appearance.Alpha` 是范围为 0 至 1 的 Q32.32 无量纲值，以 `i64` 原始位存储。仿真位置的 `x`、`y` 使用有符号 Q32.32 `SimFixed`，一个水平世界坐标单位等于一个格边长，地图交接见下文。[定点算术](../crates/engine-math/src/lib.rs)
 
 运行状态由 `engine-sim` 单写者持有。`Sim::try_new` 以 `RuntimeUnsupported::{Entity, Event, Counter}` 的类型化 ID 报告不支持的配置，可用符号表查源。所有计数器定义都检查作用域，实体能力及已挂载或全局事件按运行器支持范围检查，未挂载且非全局的事件不因此触发拒绝。通过静态编译并不保证可初始化仿真。[能力检查](../crates/engine-sim/src/events.rs)
 
-`step` 先推进帧号，按输入顺序提交全部命令，再按命令产生的顺序逐根处理事件，随后处理当帧到期计时器并推进移动。每根的派生事件按广度优先处理。一个事件的所有匹配规则基于同一事件前态求值条件和选择器，再按目标、效果类型和字段 ID 提交合并后的写入。同一标签同时增删时清除优先，同一计数器的增量求和后限幅。先后依赖通过显式事件阶段或串联事件表达。重命名事件节不改变同桶逻辑结果。[仿真入口](../crates/engine-sim/src/lib.rs) · [事件回归](../crates/engine-sim/tests/simulation.rs)
+`step` 先推进帧号，按输入顺序提交全部命令，再按命令产生的顺序逐根处理事件，随后推进移动、结算伤害、处理当帧到期计时器。计时事件生成的伤害进入下一帧。每根的派生事件按广度优先处理。同桶规则从共同前态求值后合并写入，标签清除优先，计数增量合并后限幅。先后依赖通过显式事件阶段或串联事件表达。[仿真入口](../crates/engine-sim/src/lib.rs) · [事件回归](../crates/engine-sim/tests/simulation.rs)
 
 派生深度上限为 16，每根最多派生 256 个事件，每帧最多派生 4,096 个事件。提交前按实际变化检查预算，超限时记录诊断，舍弃当前事件的整个写集及该链尚未处理的派生事件，保留先前已提交的事件。帧预算熔断时，跳过其余命令事件根及到期事件根，一次性信号随到期移除，周期事件仍按到期帧继续排程。下一帧重新计预算。命令造成的 `StepError` 可发生在部分状态已经提交之后，并使仿真停止接受新的步进。调用方须丢弃或恢复状态。[事件执行](../crates/engine-sim/src/events.rs) · [回放回归](../crates/engine-net/src/m1_replay_tests.rs)
 
@@ -69,6 +69,12 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 计时器时长使用正整数帧。全局周期从第 0 帧起算，实体周期从生成帧起算，按全局、实体槽位顺序处理同帧到期。`Eff_ResetTimer(actor,signal,delay)`、`Eff_CancelTimer(actor,signal)` 和 `Eff_AddTimerDuration(actor,signal,delta)` 针对有订阅的实体或全局信号。同桶取消优先，多次重置取最早到期，延长量合并后应用到当前或本桶新建的期限。单独延长需要已有期限。`Cond_TriggeredTimesGTE(actor,signal,count)` 比较该目标实际派发的累计次数。取消或熔断跳过的信号保持计数，实体销毁清除排程和计数。命令根先处理，因此可以在到期帧重置旧信号。[调度回归](../crates/engine-sim/tests/events.rs)
 
 `Eff_SetModifier(target,source,kind,factor)` 和 `Eff_RemoveModifier(target,source,kind)` 对实体按来源保存 Q32.32 非负倍率。同桶同键设值取较小值，移除优先。不同来源按稳定句柄顺序相乘，来源或目标销毁时移除相关记录。当前支持 `WeaponDamage`、`DamageTaken`、`MoveSpeed`、`AttackSpeed`、`Range` 的配置、查询和哈希，战斗和移动的消费路径按阶段接入。[修饰器回归](../crates/engine-sim/tests/events.rs)
+
+#### 生命与伤害阶段
+
+`Vitality.MaxHP` 用正整数声明生命上限，`Vitality.Armor` 引用可声明 `Parent` 的护甲，父链至多包含 256 个定义。弹头以 `Verses=Armor(factor,acquire,retaliate,force)` 分别表达倍率和三种许可。继承查表取最近一层的声明，缺省为倍率 1 和允许。`Eff_DealDamage` 可携带弹头引用，负值恢复生命并按上限截断。
+
+一次命中依次应用火力、护甲和受伤倍率，再运行受击前拦截。同桶可共同拦截一个计数器，命中同时要求从不同计数器拦截时会诊断并舍弃该桶写入。剩余伤害达到当前生命时进入致死前拦截，`Eff_PreventDeath()` 将本次结算的生命下限设为 1。生命变化触发 `OnPostTakeDamage`，死亡触发 `OnDeath` 后释放实体。伤害阶段将被击实体绑定为 `Self` 和 `Target`，存活且代际有效的来源绑定为 `Source`。派生伤害的各阶段沿用原事件根的预算。全帧熔断后，其他链先前接收的命中仍可结算基础伤害，后续事件规则跳过。同帧命中先于到期恢复。[伤害原语检视](damage-primitives.md) · [伤害回归](../crates/engine-sim/tests/damage.rs)
 
 ### 8. 技能
 

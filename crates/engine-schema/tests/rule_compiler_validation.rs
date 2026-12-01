@@ -30,6 +30,21 @@ fn compatibility_entry_point_uses_the_same_layered_compiler() {
 }
 
 #[test]
+fn armor_inheritance_is_bounded_and_reports_its_ini_section() {
+    let mut ini = "[Armor:A000]\n".to_owned();
+    for child in 1..=256 {
+        ini.push_str(&format!("[Armor:A{child:03}]\nParent=A{:03}\n", child - 1));
+    }
+    let errors = compile(&ini).unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        (errors[0].source.as_str(), errors[0].section.as_str()),
+        ("test.ini", "Armor:A256")
+    );
+    assert!(errors[0].message.contains("inheritance exceeds 256"));
+}
+
+#[test]
 fn fixed_values_use_signed_q32_and_checked_input() {
     let result = compile("[Entity:E]\nAppearance.Alpha=0.5\n[DataLink:L]\nOnSourceLost=Keep\nApplyToChild=Eff_ModifyWeaponDamage(Child,+25%)\n").unwrap();
     assert_eq!(result.rules.entities[0].alpha, Some(1i64 << 31));
@@ -188,9 +203,9 @@ fn legacy_rule_and_prototype_operations_are_rejected() {
 }
 
 #[test]
-fn v3_encodes_actor_aware_operations_and_global_event() {
+fn encodes_actor_aware_operations_and_global_event() {
     let c = compile("[Tag:T]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Event:R]\nEvent=OnSpawn()\nGlobal=yes\nCondition=Cond_HasTag(Self,T,false),Cond_CounterGTE(OwnerHouse,C,5)\nEffect=Eff_SetTag(OwnerHouse,T,true),Eff_AddCounter(Self,C,-2)\n").unwrap();
-    let mut expected = vec![0x56, 0x41, 0, 5];
+    let mut expected = vec![0x56, 0x41, 0, 6];
     expected.extend_from_slice(&1u32.to_le_bytes()); // tag count
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(0); // Entity scope
@@ -217,7 +232,7 @@ fn v3_encodes_actor_aware_operations_and_global_event() {
     expected.extend_from_slice(&(-2i64).to_le_bytes());
     expected.extend_from_slice(&0u32.to_le_bytes()); // templates
     expected.push(1); // global
-    expected.extend_from_slice(&[0; 13 * 4]); // remaining tables
+    expected.extend_from_slice(&[0; 15 * 4]); // remaining tables
     assert_eq!(c.rules.to_bytes(), expected);
 }
 #[test]

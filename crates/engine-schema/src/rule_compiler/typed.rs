@@ -10,6 +10,8 @@ macro_rules! ids { ($($name:ident),* $(,)?) => {$ (
     pub struct $name(pub u32);
 )*}; }
 ids!(
+    ArmorId,
+    WarheadId,
     EventId,
     ConditionId,
     EffectId,
@@ -121,6 +123,9 @@ pub enum EventOp {
     ReachTarget,
     EntityEnterArea,
     PreTakeDamage,
+    PreFatalDamage,
+    PostTakeDamage,
+    Death,
     PeriodicTick(i64),
     CustomSignal(EventId),
     CounterChanged(CounterId),
@@ -181,8 +186,9 @@ pub enum EffectOp {
     ModifyWeaponDamage(ActorSelector, i64),
     NotifyHouseEntitiesWithTag(ActorSelector, TagId, EventId),
     EnqueueFreeProduction(ActorSelector, AbilityId),
-    DealDamage(ActorSelector, i64),
+    DealDamage(ActorSelector, i64, Option<WarheadId>),
     DestroySelf,
+    PreventDeath,
     RefundCostIfAny,
     RelocateGroup(ActorSelector, ActorSelector),
     MoveTo(ActorSelector, DestinationSelector),
@@ -212,6 +218,7 @@ pub struct EntityDef {
     pub components: Vec<Component>,
     pub tags: Vec<TagId>,
     pub max_hp: Option<i64>,
+    pub armor: Option<ArmorId>,
     pub locomotor: Option<LocomotorId>,
     pub weapon_slots: Vec<WeaponSlotId>,
     pub events: Vec<EventId>,
@@ -316,6 +323,35 @@ pub struct UiSlotDef {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiPanelDef {}
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ArmorDef {
+    pub parent: Option<ArmorId>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DamageResponse {
+    pub factor: i64,
+    pub acquire: bool,
+    pub retaliate: bool,
+    pub force: bool,
+}
+
+impl Default for DamageResponse {
+    fn default() -> Self {
+        Self {
+            factor: 1 << 32,
+            acquire: true,
+            retaliate: true,
+            force: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct WarheadDef {
+    pub verses: Vec<(ArmorId, DamageResponse)>,
+}
+
 /// A single immutable compilation consumed directly by the simulation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TypedTables {
@@ -336,4 +372,6 @@ pub struct TypedTables {
     pub locomotors: Vec<LocomotorDef>,
     pub ui_slots: Vec<UiSlotDef>,
     pub ui_panels: Vec<UiPanelDef>,
+    pub armors: Vec<ArmorDef>,
+    pub warheads: Vec<WarheadDef>,
 }

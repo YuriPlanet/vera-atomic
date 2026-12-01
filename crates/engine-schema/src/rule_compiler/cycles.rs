@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::typed::{ConditionOp, EffectOp, TypedTables};
 use super::{Diagnostic, Kind, Section, error};
 use crate::Symbols;
@@ -13,6 +16,16 @@ pub(super) fn check(
     errors: &mut Vec<Diagnostic>,
 ) {
     let mut edges = Graph::new();
+    for (id, armor) in t.armors.iter().enumerate() {
+        edges.insert(
+            (Kind::Armor, id as u32),
+            armor
+                .parent
+                .into_iter()
+                .map(|parent| (Kind::Armor, parent.0))
+                .collect(),
+        );
+    }
     for (id, c) in t.conditions.iter().enumerate() {
         let mut targets: Vec<_> = c.all.iter().chain(&c.any).copied().collect();
         targets.extend(c.not);

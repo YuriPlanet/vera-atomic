@@ -10,7 +10,7 @@ static NEXT_PATH: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
 fn unsupported_versions_are_rejected_using_only_the_header() {
-    for version in [1, 2, 3, 5] {
+    for version in [1, 2, 3, 4, 6] {
         let path = std::env::temp_dir().join(format!(
             "vera-format-rejected-{}-{}",
             std::process::id(),
@@ -37,9 +37,9 @@ fn same_frame_slot_reuse_targets_replacement_and_detects_mutation() {
 
     let compiled = compile_ini(
         "same-frame.ini",
-        "[Tag:Ready]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nEvents=Arm,Pulse\n\
+        "[Tag:Ready]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nVitality.MaxHP=10\nEvents=Arm,Pulse\n\
          [Event:Arm]\nEvent=OnCounterChanged(C)\nEffect=Eff_SignalAfter(Self,Pulse,1)\n\
-         [Event:Pulse]\nEvent=OnCustomSignal(Pulse)\nEffect=Eff_SetTag(Self,Ready,true)\n",
+         [Event:Pulse]\nEvent=OnCustomSignal(Pulse)\nEffect=Eff_SetTag(Self,Ready,true),Eff_DealDamage(Self,2)\n",
     )
     .unwrap();
     let map = Arc::new(
@@ -99,6 +99,9 @@ fn same_frame_slot_reuse_targets_replacement_and_detects_mutation() {
     assert!(!sim.has_tag(ScopeTarget::Entity(replacement), ready));
     recorder.step(&mut sim, &[]).unwrap();
     assert!(sim.has_tag(ScopeTarget::Entity(replacement), ready));
+    assert_eq!(sim.health(replacement), Some((10, 10)));
+    recorder.step(&mut sim, &[]).unwrap();
+    assert_eq!(sim.health(replacement), Some((8, 10)));
     let replay = recorder.finish().unwrap();
     let path = std::env::temp_dir().join(format!(
         "vera-reuse-{}-{}",
@@ -113,7 +116,7 @@ fn same_frame_slot_reuse_targets_replacement_and_detects_mutation() {
             .verify_on_map(compiled.rules.clone(), Arc::clone(&map))
             .unwrap()
             .len(),
-        2
+        3
     );
     let Command::AddCounter { delta, .. } = &mut loaded.frame_commands_mut(0).unwrap()[2] else {
         panic!("expected counter command")

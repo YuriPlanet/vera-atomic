@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::parse::{Fixed, Index, Reader};
 use super::schema;
 use super::typed::*;
@@ -86,6 +89,7 @@ pub fn compile(
                 components: r.optional("Components").unwrap_or_default(),
                 tags: r.optional("Tags").unwrap_or_default(),
                 max_hp: r.optional("Vitality.MaxHP"),
+                armor: r.optional("Vitality.Armor"),
                 locomotor: r.optional("Locomotor"),
                 weapon_slots: r.optional("Weapons.Slots").unwrap_or_default(),
                 events: r.optional("Events").unwrap_or_default(),
@@ -179,6 +183,20 @@ pub fn compile(
                 color: r.optional("Color"),
             }),
             Kind::UiPanel => tables.ui_panels.push(UiPanelDef {}),
+            Kind::Armor => tables.armors.push(ArmorDef {
+                parent: r.optional("Parent"),
+            }),
+            Kind::Warhead => {
+                let mut verses: Vec<(ArmorId, DamageResponse)> =
+                    r.optional("Verses").unwrap_or_default();
+                verses.sort_unstable_by_key(|entry| entry.0);
+                if verses.windows(2).any(|pair| pair[0].0 == pair[1].0)
+                    && let Some(field) = s.fields.get("Verses")
+                {
+                    r.report(field, "duplicate armor response");
+                }
+                tables.warheads.push(WarheadDef { verses });
+            }
         }
         if kind == Kind::Entity {
             let tags = &tables.entities.last().expect("entity just compiled").tags;
@@ -244,8 +262,43 @@ pub fn compile(
     if !errors.is_empty() {
         return Err(errors);
     }
+    check_armor_depth(&tables, &ordered, &mut errors);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
     let rules = Rules(Arc::new(tables));
     Ok(Compilation { rules, symbols })
+}
+
+fn check_armor_depth(tables: &TypedTables, ordered: &[&Section], errors: &mut Vec<Diagnostic>) {
+    const MAX_DEPTH: u16 = 256;
+    let sections = ordered.iter().filter(|section| section.kind == "Armor");
+    let mut depths = vec![None; tables.armors.len()];
+    let mut path = Vec::new();
+    for (start, section) in sections.enumerate() {
+        let mut cursor = Some(start);
+        let mut depth = 0;
+        while let Some(index) = cursor {
+            if let Some(known) = depths[index] {
+                depth = known;
+                break;
+            }
+            path.push(index);
+            cursor = tables.armors[index].parent.map(|parent| parent.0 as usize);
+        }
+        while let Some(index) = path.pop() {
+            depth = (depth + 1).min(MAX_DEPTH + 1);
+            depths[index] = Some(depth);
+        }
+        if depths[start].unwrap() > MAX_DEPTH {
+            errors.push(error(
+                &section.location.source,
+                &section.location.section,
+                section.location.line,
+                "armor inheritance exceeds 256 definitions",
+            ));
+        }
+    }
 }
 
 fn check_entity_components(
@@ -295,6 +348,7 @@ fn check_entity_components(
         }
         let required = [
             ("Vitality.MaxHP", entity.max_hp.map(|_| Component::Vitality)),
+            ("Vitality.Armor", entity.armor.map(|_| Component::Vitality)),
             ("Locomotor", locomotor_component),
             (
                 "Weapons.Slots",
