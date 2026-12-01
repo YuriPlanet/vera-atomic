@@ -14,3 +14,5 @@
 从录像 V11 起，到期计时器产生的伤害和派生事件在当帧收尾结算。串联效果等待阶段产生的命中、伤害钩子和子续体后再继续。[串联效果契约](effect-sequences.md)
 
 黄金护盾夹具使用现有计数器与信号，在同帧受击时刷新恢复截止帧。纯 INI 回归覆盖护甲继承、护盾溢出、致死前干预、同桶冲突、熔断及场景中的代际复用。当前录像测试覆盖计时器到期帧的生命变化，并从独立初始化重放全部帧。[护盾与伤害回归](../crates/engine-sim/tests/damage.rs) · [录制回归](../crates/engine-net/tests/recording.rs)
+
+> 注：本 ADR 记录已验收的 M2 基础伤害管线基线；护甲前同步改写拦截（`OnPreArmorDamage`）、有界定点 `ValueExpr` 与 `CasterHouse` 死后归属兜底按[规格书](atomic-engine-spec.md)与[路线图](roadmap.md)在后续 M2 迭代接入。
