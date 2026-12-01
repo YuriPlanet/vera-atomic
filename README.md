@@ -16,7 +16,7 @@ VERA Atomic 是一个用 Rust 从零构建的 **原子化 INI 驱动 RTS 引擎*
 | **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V7 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
 | **仿真与确定性** | Q32.32 定点数、`EntityStore`、不透明 `EntityId`、具名条件、到期计时器、稀疏生命、护甲继承、伤害阶段、INI 护盾、自动索敌与瞬时武器、V7 回放 | 抛射体弹道与范围伤害、统一技能状态机、容器挂点、生产、遭遇战 AI |
 | **地图与资产** | 原版 `.map` 地形高度与 `GroundTrack` 通行网格导入（8×8 分块与有界直接索引）、A* 有界寻路与局部编队、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 只读解码 | 稀疏瓦片 AE（辐射）、桥梁表面 ID、32 位战争迷雾、`.vpak` 容器（署名清单 + 离线内容指纹） |
-| **客户端与联机** | `RenderFramePacket` 只读表现防火墙、静态地形缓冲 + `wgpu` 窗口渲染、框选/移动/追加巡逻、无界面入口 `vera-headless` | `UiBindingPacket` 与声明式 UI 画布、硬件 Z-Buffer 批渲染、声明式视觉层、锁步联机与 CnCNet L1/L2 适配 |
+| **客户端与联机** | `RenderFramePacket` 只读表现防火墙、静态地形缓冲 + `wgpu` 窗口渲染、框选/移动/追加巡逻、无界面入口 `vera-headless`、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | `UiBindingPacket` 与声明式 UI 画布、硬件深度缓冲批渲染、声明式视觉层、CnCNet 战役启动和 L2 锁步联机 |
 
 ---
 

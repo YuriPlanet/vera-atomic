@@ -31,7 +31,7 @@ spawn parsed: this command does not validate terrain or execute rules
 
 ## 官方客户端实测
 
-Windows 上从官方 CnCNet YR 9.4.2 的本地遭遇战打开 `[4] Anytown, Amerika`。客户端日志记录从 `xmp03t4.map` 生成 `spawn.ini` 与 `spawnmap.ini`，然后以 `-SPAWN` 启动 `vera-client.exe`。人工确认显示 Atomic 场景。独立 `inspect-spawn` 和 `check-spawn` 解析同一输入，构造两个 House、使用四个可选起点，地图摘要为 `9ac8cea222741b15`。验收使用 Steam 原版游戏资产，日志和地图保留在本机。[官方 9.4.2 发行](https://github.com/CnCNet/cncnet-yr-client-package/releases/tag/yr-9.4.2)
+Windows 上从官方 CnCNet YR 9.4.2 的本地遭遇战打开 `[4] Anytown, Amerika`。客户端日志记录从 `xmp03t4.map` 生成 `spawn.ini` 与 `spawnmap.ini`，然后以 `-SPAWN` 启动基于 `4b977ed` 构建的 `vera-client.exe`。人工确认显示 Atomic 场景。独立 `inspect-spawn` 和 `check-spawn` 解析同一输入，设置两个 House，识别四个候选起点，地图摘要为 `9ac8cea222741b15`。验收使用 Steam 原版游戏资产，日志和地图保留在本机。[官方 9.4.2 发行](https://github.com/CnCNet/cncnet-yr-client-package/releases/tag/yr-9.4.2)
 
 ## CnCNet 客户端配置
 
