@@ -19,19 +19,23 @@ spawn parsed: this command does not validate terrain or execute rules
 
 ## 客户端手动验证前置条件
 
-正式 L1 客户端验收尚未进行。验收由用户手动完成，使用 Steam 版 RA2/YR 原版资产和 [CnCNet 官网发行的 YR 客户端](https://cncnet.org/yuris-revenge/how-to-play)，不使用任何 Mod。官方客户端与本工程构建产物放在单独的客户端目录，复用 Steam 安装目录中的资产，不复制整个游戏，也不修改 Steam 安装目录。官方客户端自身所附文件属于该客户端的一部分。
+验收使用 Steam 版 RA2/YR 原版资产，以及 [CnCNet 官网发行的 YR 客户端](https://cncnet.org/yuris-revenge/how-to-play)。在单独目录部署一份官方客户端和 Atomic 可执行文件。`VERA_ASSET_ROOT` 复用 Steam 安装目录。官方客户端当前发行包的 `RequiredFiles` 可用 NTFS 硬链接指向同一磁盘上的相应 Steam 文件。
 
-在官方客户端中打开 Offline Skirmish，选择原版 Anytown 地图并开始场景，检查客户端实际启动的程序、工作目录、生成的 `spawn.ini` 与地图、窗口和出生点；保留客户端版本、配置及运行日志。以下 `check-spawn` 和 `-SPAWN` 只验证场景基线，不能证明原版玩法或 AI 可执行。官方客户端本身对游戏路径和必需文件的要求仍需在安装时验证。
+在官方客户端中打开 Offline Skirmish，选择原版 Anytown 地图并开始场景。检查客户端实际启动的程序、工作目录、生成的 `spawn.ini` 与地图、窗口和出生点。保留客户端版本、启动配置及运行日志。以下 `check-spawn` 和 `-SPAWN` 验证 Scout 场景基线。
 
 通过启动进程的环境变量 `VERA_ASSET_ROOT` 指定包含 `ra2md.mix`、`ra2.mix` 及所需地形和规则资产的 Steam 游戏目录绝对路径；`vera-client -SPAWN` 和 `vera-headless check-spawn` 均以只读方式访问此资产目录。未设置时仍使用启动目录；空值和相对路径报错。不要从 `spawn.ini` 指定资产目录。由客户端在工作目录写入 `spawn.ini` 和其 `Scenario` 指定的地图；`Scenario` 只接受同目录的文件名，不会回退其他目录的旧地图。可选 `RA2MD.INI` 与启动文件同目录。当前仅接受一个本地人类玩家；网络、战役、观察者和存档入口会报错。旧式联盟须双向且组成完整团队；`HouseTeams` 可用于共享团队号。起始 waypoint 缺失、重复或不可通行时启动失败。
 
 例如，在启动官方客户端的 PowerShell 进程中先设置 `$env:VERA_ASSET_ROOT = '<Steam 游戏目录的绝对路径>'`，使客户端启动的引擎继承该变量；在同一进程中执行 headless 检查也使用相同设置。
 
-构建 `vera-client` 和 `vera-headless`，由用户在资产目录执行 `vera-headless check-spawn .`，成功时打印 `spawn baseline: map=<16位哈希> rules=<16位哈希> houses=<数量> scout_per_house=1`、未执行配置及能力说明。该命令投影地形、编译类型化规则、构造场景，不打开窗口。用客户端指定 `vera-client` 并以相同工作目录和 `-SPAWN` 启动，观察窗口与出生点；这一步需要用户实际操作。`spawnmap.ini` 中 `Kind:Name` 节作为最高类型化规则层编译，其他原版玩法节未转译，地图导入器仍使用相关地形规则。外部客户端是否成功启动和窗口表现尚未实测。
+构建 `vera-client` 和 `vera-headless`，然后执行 `vera-headless check-spawn <客户端工作目录>`。成功时输出地图摘要、规则摘要、House 数和场景能力范围。该命令投影地形、编译类型化规则并构造场景。`spawnmap.ini` 中 `Kind:Name` 节作为最高类型化规则层编译，地图导入仍使用原版相关地形规则。
+
+## 官方客户端实测
+
+Windows 上从官方 CnCNet YR 9.4.2 的本地遭遇战打开 `[4] Anytown, Amerika`。客户端日志记录从 `xmp03t4.map` 生成 `spawn.ini` 与 `spawnmap.ini`，然后以 `-SPAWN` 启动 `vera-client.exe`。人工确认显示 Atomic 场景。独立 `inspect-spawn` 和 `check-spawn` 解析同一输入，构造两个 House、使用四个可选起点，地图摘要为 `9ac8cea222741b15`。验收使用 Steam 原版游戏资产，日志和地图保留在本机。[官方 9.4.2 发行](https://github.com/CnCNet/cncnet-yr-client-package/releases/tag/yr-9.4.2)
 
 ## CnCNet 客户端配置
 
-计划在客户端目录的 `Resources/ClientDefinitions.ini` 中，将现有 `[Settings]` 的对应键设为以下值；实际官方发行版及启动行为仍需手动核实：
+在客户端目录的 `Resources/ClientDefinitions.ini` 中，将现有 `[Settings]` 的对应键设为以下值。
 
 ```ini
 [Settings]
@@ -41,7 +45,7 @@ ExtraCommandLineParams=
 SettingsFile=RA2MD.INI
 ```
 
-客户端配置应让客户端直接启动引擎，并由客户端传入 `-SPAWN`；将可执行文件部署到客户端能找到的位置，并保证启动工作目录包含本次 `spawn.ini`、所选地图及可读取的资产。[官方 YR 包源码中的配置](https://github.com/CnCNet/cncnet-yr-client-package/blob/develop/package/Resources/ClientDefinitions.ini)包含上述键：当前源码的默认配置通过 `Syringe.exe` 注入组件并追加参数，因此需要按上例调整；源码不代表已验证的发行版运行结果。传统 profile 也可能附带 `-CD`、`-SPEEDCONTROL`、`-LOG`、`-AFFINITY` 等额外参数；必须清空对应启动器和额外参数配置。本入口目前仅接受裸 `-SPAWN`，附带参数会报错，尚不兼容原版注入链或这些启动开关。
+官方 9.4.2 默认配置通过 `Syringe.exe` 启动原版进程并追加参数。上述设置让官方客户端直接以 `-SPAWN` 启动 Atomic。将可执行文件部署到客户端能找到的位置，启动工作目录须包含本次 `spawn.ini` 和所选地图。[官方 YR 配置](https://github.com/CnCNet/cncnet-yr-client-package/blob/yr-9.4.2/package/Resources/ClientDefinitions.ini)
 
 ## 地图玩家起点范围
 
