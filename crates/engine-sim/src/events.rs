@@ -264,7 +264,13 @@ impl Sim {
         }
     }
 
-    fn collect_writes(&self, event: Event, indexes: &[usize], writes: &mut Vec<PendingWrite>) {
+    fn collect_writes(
+        &self,
+        event: Event,
+        indexes: &[usize],
+        writes: &mut Vec<PendingWrite>,
+        splash_budget: &mut usize,
+    ) -> Result<(), EventId> {
         let firepower = if event.bucket == Some(Bucket::ReachTarget) {
             event
                 .entity()
@@ -287,7 +293,10 @@ impl Sim {
                     let Some(position) = self.position_slot(center) else {
                         continue;
                     };
-                    for (entity, factor) in self.splash_contacts(position, warhead) {
+                    let contacts = self
+                        .splash_contacts(position, warhead, splash_budget)
+                        .map_err(|()| EventId(index as u32))?;
+                    for (entity, factor) in contacts {
                         writes.push(PendingWrite {
                             target: SlotTarget::Entity(entity),
                             field: Field::Damage(Some(warhead)),
@@ -381,6 +390,7 @@ impl Sim {
                 }
             }
         }
+        Ok(())
     }
 
     fn event_writes(
@@ -388,22 +398,34 @@ impl Sim {
         event: Event,
         elapsed: &[TimerOccurrence],
         writes: &mut Vec<PendingWrite>,
-    ) {
+        splash_budget: &mut usize,
+    ) -> Result<(), EventId> {
         let template = event
             .entity()
             .and_then(|entity| self.template_slot(entity))
             .map(|id| &self.event_rules.templates[id.0 as usize]);
         if let Some(bucket) = event.bucket {
-            self.collect_writes(event, self.event_rules.global.get(bucket), writes);
+            self.collect_writes(
+                event,
+                self.event_rules.global.get(bucket),
+                writes,
+                splash_budget,
+            )?;
             if let Some(template) = template {
-                self.collect_writes(event, template.get(bucket), writes);
+                self.collect_writes(event, template.get(bucket), writes, splash_budget)?;
             }
         } else {
             let buckets = template.unwrap_or(&self.event_rules.global);
             for occurrence in elapsed {
-                self.collect_writes(event, buckets.get(Bucket::Timer(occurrence.kind)), writes);
+                self.collect_writes(
+                    event,
+                    buckets.get(Bucket::Timer(occurrence.kind)),
+                    writes,
+                    splash_budget,
+                )?;
             }
         }
+        Ok(())
     }
 
     fn prepare_writes(
@@ -623,8 +645,25 @@ impl Sim {
         while cursor < queue.len() {
             let event = queue[cursor];
             cursor += 1;
+            if event
+                .entity()
+                .is_some_and(|entity| !self.is_alive_slot(entity))
+            {
+                continue;
+            }
             writes.clear();
-            self.event_writes(event, elapsed, &mut writes);
+            let mut splash_budget = self.splash_work_remaining;
+            let collected = self.event_writes(event, elapsed, &mut writes, &mut splash_budget);
+            self.splash_work_remaining = splash_budget;
+            if let Err(rule) = collected {
+                chain.status.stopped = true;
+                self.diagnostics.push(Diagnostic {
+                    frame: self.frame,
+                    rule,
+                    kind: DiagnosticKind::SplashWorkLimit,
+                });
+                break;
+            }
             // Reserve all derived slots before publishing any write from this bucket.
             match self.prepare_writes(
                 &mut writes,
@@ -636,7 +675,12 @@ impl Sim {
                     chain.status.derived += count;
                     *frame_derived += count;
                     self.damage.remaining = remaining;
-                    for &write in &writes {
+                    for &write in writes.iter().filter(|write| write.field != Field::Destroy) {
+                        self.commit_write(write, event, &mut queue, chain);
+                    }
+                    // Destruction follows all writes in this bucket, so the
+                    // entity's lifecycle cleanup also removes newly set links.
+                    for &write in writes.iter().filter(|write| write.field == Field::Destroy) {
                         self.commit_write(write, event, &mut queue, chain);
                     }
                 }
@@ -897,75 +941,4 @@ fn valid_speed(speed: Option<i64>) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn validates_stored_speed_boundaries() {
-        for value in [
-            None,
-            Some(0),
-            Some(-1),
-            Some(i64::MIN),
-            Some((1i64 << 32) + 1),
-        ] {
-            assert!(!valid_speed(value));
-        }
-        assert!(valid_speed(Some(1)));
-        assert!(valid_speed(Some(1i64 << 32)));
-    }
-
-    #[test]
-    fn event_bindings_are_explicit_and_generation_checked() {
-        let compiled = engine_schema::compile_ini("binding.ini", "[Entity:Drone]\n").unwrap();
-        let template = compiled.symbols.template("Drone").unwrap();
-        let mut sim = Sim::new(compiled.rules, 1);
-        let spawn = || Command::Spawn {
-            template,
-            house: HouseId(0),
-            position: Position {
-                x: SimFixed::from_int(0),
-                y: SimFixed::from_int(0),
-            },
-        };
-        sim.step(&[spawn(), spawn()]).unwrap();
-        let ids: Vec<_> = sim.entities().collect();
-        let source = sim.registry.get(ids[0]).unwrap();
-        let target = sim.registry.get(ids[1]).unwrap();
-        let event = Event {
-            bucket: Some(Bucket::Spawn),
-            subject: SlotTarget::Entity(target),
-            source: Some(source),
-            target: Some(target),
-            depth: 0,
-        };
-        assert_eq!(
-            sim.actor_target(event, ActorSelector::Source),
-            Some(SlotTarget::Entity(source))
-        );
-        assert_eq!(
-            sim.actor_target(event, ActorSelector::Target),
-            Some(SlotTarget::Entity(target))
-        );
-        let counter = Event::counter(SlotTarget::Entity(target), CounterId(0), 1);
-        assert_eq!(sim.actor_target(counter, ActorSelector::Source), None);
-        assert_eq!(sim.actor_target(counter, ActorSelector::Target), None);
-        sim.step(&[Command::Despawn { entity: ids[0] }, spawn()])
-            .unwrap();
-        assert_eq!(sim.actor_target(event, ActorSelector::Source), None);
-        assert_eq!(
-            sim.actor_target(
-                Event {
-                    subject: SlotTarget::Entity(source),
-                    ..event
-                },
-                ActorSelector::Self_
-            ),
-            None
-        );
-        assert_eq!(
-            sim.actor_target(event, ActorSelector::Target),
-            Some(SlotTarget::Entity(target))
-        );
-    }
-}
+mod tests;

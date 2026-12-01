@@ -117,3 +117,68 @@ fn splash_contacts_share_the_damage_chain_budget() {
     assert_eq!(sim.health(ids[2]), Some((100, 100)));
     assert_eq!(sim.health(ids[3]), Some((100, 100)));
 }
+
+#[test]
+fn automatic_splash_shares_the_frame_probe_budget() {
+    let ini = "[Tag:Target]\n[Warhead:Blast]\nCellSpread=16\n[Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=10000\nTags=Target\n[WeaponSlot:Gun]\nAbility=Fire\nRange=64\nTargetFilter=Enemy\n[Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,1,Blast)\n";
+    let compiled = compile_ini("auto-budget.ini", ini).unwrap();
+    let shooter = compiled.symbols.template("Shooter").unwrap();
+    let victim = compiled.symbols.template("Victim").unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..8)
+                .flat_map(|y| {
+                    (0..8).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                height: 0,
+                                blocked: false,
+                                edges: 15,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let center = |x: i32, y: i32| Position {
+        x: SimFixed::from_bits((i64::from(x) << 32) + (1_i64 << 31)),
+        y: SimFixed::from_bits((i64::from(y) << 32) + (1_i64 << 31)),
+    };
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![
+            HouseSetup {
+                side: 0,
+                alliance: 0,
+            },
+            HouseSetup {
+                side: 0,
+                alliance: 1,
+            },
+        ],
+        map,
+    )
+    .unwrap();
+    let mut commands = vec![Command::Spawn {
+        template: victim,
+        house: HouseId(1),
+        position: center(7, 7),
+    }];
+    commands.extend((0..54).map(|i| Command::Spawn {
+        template: shooter,
+        house: HouseId(0),
+        position: center(i % 8, i / 8),
+    }));
+    sim.step(&commands).unwrap();
+    assert!(
+        sim.weapon_diagnostics()
+            .iter()
+            .any(|d| d.kind == engine_sim::WeaponDiagnosticKind::SplashWorkLimit)
+    );
+    let target = sim.entities().next().unwrap();
+    let hp = sim.health(target).unwrap().0;
+    assert!(hp < 10_000 && hp > 10_000 - 54);
+}

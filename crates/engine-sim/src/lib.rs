@@ -138,12 +138,15 @@ pub const MAX_WAYPOINTS: usize = 8;
 pub const MAX_EVENT_DEPTH: u8 = 16;
 pub const MAX_DERIVED_EVENTS: usize = 256;
 pub const MAX_FRAME_DERIVED_EVENTS: usize = 4096;
+/// Maximum occupancy probes and candidate visits by splash effects per frame.
+pub const MAX_FRAME_SPLASH_WORK: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagnosticKind {
     DepthLimit,
     EventLimit,
     FrameEventLimit,
+    SplashWorkLimit,
     AmbiguousInterception,
 }
 
@@ -205,6 +208,7 @@ pub struct Sim {
     timers: timers::Timers,
     elapsed_timers: Vec<timers::TimerOccurrence>,
     damage: damage::Damage,
+    splash_work_remaining: usize,
     weapons: weapons::Weapons,
     spatial: spatial::SpatialIndex,
 }
@@ -348,6 +352,7 @@ impl Sim {
             timers,
             elapsed_timers: Vec::new(),
             damage: damage::Damage::default(),
+            splash_work_remaining: MAX_FRAME_SPLASH_WORK,
             weapons,
             spatial,
         })
@@ -507,6 +512,7 @@ impl Sim {
     }
     fn step_inner(&mut self, commands: &[Command]) -> Result<u64, StepError> {
         self.diagnostics.clear();
+        self.splash_work_remaining = MAX_FRAME_SPLASH_WORK;
         self.movement.clear_diagnostics();
         self.weapons.clear_diagnostics();
         self.roots.clear();
