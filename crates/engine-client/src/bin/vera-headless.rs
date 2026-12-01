@@ -33,7 +33,19 @@ fn main() -> ExitCode {
 fn run() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1);
     let operation = args.next().unwrap_or_else(|| "--help".into());
+    if operation == "--version" {
+        if args.next().is_some() {
+            return Err(io::Error::other("unexpected trailing argument").into());
+        }
+        println!(
+            "VERA Atomic {} - VERA Atomic Contributors (GPL-3.0-only)",
+            env!("CARGO_PKG_VERSION")
+        );
+        return Ok(());
+    }
     if operation == "--help" || operation == "-h" {
+        println!("vera-headless inspect-spawn DIRECTORY");
+        println!("vera-headless check-spawn DIRECTORY");
         println!("vera-headless run ASSET_ROOT ARCHIVE ENTRY [ENTITY_COUNT] [FRAMES]");
         println!("vera-headless record ASSET_ROOT ARCHIVE ENTRY OUTPUT [ENTITY_COUNT] [FRAMES]");
         println!("vera-headless verify ASSET_ROOT ARCHIVE ENTRY INPUT");
@@ -42,6 +54,38 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("vera-headless record-synthetic m2-combat-500 OUTPUT");
         println!("vera-headless verify-synthetic m2-combat-500 INPUT");
         println!("vera-headless bench m2-scale mixed|burst HASH_OUTPUT");
+        return Ok(());
+    }
+    if operation == "inspect-spawn" {
+        let root = PathBuf::from(
+            args.next()
+                .ok_or_else(|| io::Error::other("missing DIRECTORY"))?,
+        );
+        if args.next().is_some() {
+            return Err(io::Error::other("unexpected trailing argument").into());
+        }
+        let (config, bytes) = support::cncnet::read(&root)?;
+        let parts = support::cncnet_map::extract(&bytes)?;
+        println!(
+            "spawn parsed: scenario={} houses={} waypoints={} typed_rule_bytes={}",
+            config.scenario.display(),
+            config.players.len(),
+            parts.starts.len(),
+            parts.typed_layer.len()
+        );
+        println!("spawn parsed: this command does not validate terrain or execute rules");
+        return Ok(());
+    }
+    if operation == "check-spawn" {
+        let root = PathBuf::from(
+            args.next()
+                .ok_or_else(|| io::Error::other("missing DIRECTORY"))?,
+        );
+        if args.next().is_some() {
+            return Err(io::Error::other("unexpected trailing argument").into());
+        }
+        let (config, session) = support::cncnet::load_session(&root)?;
+        support::cncnet::report(&config, &session);
         return Ok(());
     }
     if operation == "bench" {

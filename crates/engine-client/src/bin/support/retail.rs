@@ -116,3 +116,8 @@ pub fn load_loose_map(asset_dir: &Path, map_path: &Path) -> Result<LoadedMap, Ma
 #[cfg(test)]
 #[path = "retail_tests.rs"]
 mod tests;
+/// Project the exact map bytes captured at the launch boundary.
+pub fn load_map_bytes(asset_dir: &Path, name: &str, bytes: &[u8]) -> Result<LoadedMap, MapError> {
+    let sources = source_stack(asset_dir)?;
+    engine_map::retail::project_map(name, bytes, &sources)
+}

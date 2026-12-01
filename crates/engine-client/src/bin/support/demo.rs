@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Shared scenario assembly and frame driver for the graphical and headless clients.
 
 use std::collections::{BTreeSet, VecDeque};
@@ -9,7 +12,7 @@ use std::sync::Arc;
 use engine_map::{CellCoord, StaticMap};
 use engine_math::SimFixed;
 use engine_render_proto::{Cell, Entity, Handle, RenderFramePacket, TerrainPacket};
-use engine_schema::{Rules, compile_ini};
+use engine_schema::{IniLayer, Rules, compile_ini, compile_layers};
 use engine_sim::{Command, EntityId, HouseId, HouseSetup, MAX_ENTITIES, Position, Sim};
 
 use super::retail;
@@ -155,6 +158,125 @@ impl DemoSession {
         })
     }
 
+    /// Assemble a deliberately minimal, multi-house scene from a launch config.
+    pub fn from_match(
+        map: StaticMap,
+        config: &super::cncnet::MatchConfig,
+        bytes: &[u8],
+    ) -> Result<Self, Box<dyn Error>> {
+        let parts = super::cncnet_map::extract(bytes)?;
+        if config.players.len() > parts.player_limit {
+            return Err(io::Error::other(format!(
+                "map allows {} players, launch has {}",
+                parts.player_limit,
+                config.players.len()
+            ))
+            .into());
+        }
+        let compiled = compile_layers(&[
+            IniLayer {
+                name: "demo.ini",
+                text: DEMO_RULES,
+            },
+            IniLayer {
+                name: "spawnmap.ini",
+                text: &parts.typed_layer,
+            },
+        ])
+        .map_err(|errors| io::Error::other(format!("spawnmap rules: {errors:?}")))?;
+        let template = compiled
+            .symbols
+            .template("Scout")
+            .ok_or_else(|| io::Error::other("missing Scout template"))?;
+        let mut used = BTreeSet::new();
+        let mut occupied = BTreeSet::new();
+        for player in &config.players {
+            if let Some(start) = player.start {
+                if start >= parts.player_limit {
+                    return Err(io::Error::other(format!(
+                        "starting waypoint {start} exceeds map player range 0..{}",
+                        parts.player_limit
+                    ))
+                    .into());
+                }
+                let cell = *parts.starts.get(&start).ok_or_else(|| {
+                    io::Error::other(format!("missing starting waypoint {start}"))
+                })?;
+                if map.cell(cell).is_none_or(|terrain| terrain.blocked)
+                    || !used.insert(start)
+                    || !occupied.insert(cell)
+                {
+                    return Err(io::Error::other(format!(
+                        "starting waypoint {start} is blocked, outside the map, or duplicated"
+                    ))
+                    .into());
+                }
+            }
+        }
+        let mut setup = Vec::new();
+        let mut houses = Vec::new();
+        for player in &config.players {
+            let start = if let Some(start) = player.start {
+                start
+            } else {
+                let start = parts
+                    .starts
+                    .iter()
+                    .find(|(key, cell)| {
+                        !used.contains(key)
+                            && !occupied.contains(cell)
+                            && map.cell(**cell).is_some_and(|terrain| !terrain.blocked)
+                    })
+                    .map(|(&key, _)| key)
+                    .ok_or_else(|| io::Error::other("not enough playable starting waypoints"))?;
+                used.insert(start);
+                occupied.insert(parts.starts[&start]);
+                start
+            };
+            let cell = *parts
+                .starts
+                .get(&start)
+                .ok_or_else(|| io::Error::other(format!("missing starting waypoint {start}")))?;
+            houses.push(HouseSetup {
+                side: player.side,
+                alliance: player.team.map_or(32 + player.slot as u32, |v| v as u32),
+            });
+            setup.push(Command::Spawn {
+                template,
+                house: HouseId((houses.len() - 1) as u32),
+                position: Position {
+                    x: center_coordinate(cell.x),
+                    y: center_coordinate(cell.y),
+                },
+            });
+        }
+        let terrain = TerrainPacket {
+            cells: map
+                .cells()
+                .map(|(coord, terrain)| Cell {
+                    x: coord.x,
+                    y: coord.y,
+                    height: terrain.height,
+                    blocked: terrain.blocked,
+                })
+                .collect(),
+        };
+        let map = Arc::new(map);
+        let mut sim = Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&map))
+            .map_err(|e| io::Error::other(format!("initialization: {e:?}")))?;
+        sim.step(&setup)
+            .map_err(|e| io::Error::other(format!("setup: {e:?}")))?;
+        Ok(Self {
+            sim,
+            rules: compiled.rules,
+            map,
+            setup,
+            houses,
+            terrain,
+            waypoints: [(0, 0); 3],
+            capture: None,
+        })
+    }
     pub fn terrain(&self) -> &TerrainPacket {
         &self.terrain
     }
@@ -401,4 +523,186 @@ fn layout(map: &StaticMap, count: usize) -> Result<DemoLayout, io::Error> {
     // Allocation order gives the input layer a stable handle order.
     cells.sort_by_key(|c| (c.y, c.x));
     Ok((cells, [a, b, c]))
+}
+
+#[cfg(test)]
+mod spawn_tests {
+    use super::*;
+    use engine_map::TerrainCell;
+    #[test]
+    fn scene_uses_houses_starts_and_typed_overlay() {
+        let map = StaticMap::from_cells(vec![
+            (
+                CellCoord { x: 1, y: 2 },
+                TerrainCell {
+                    height: 0,
+                    blocked: false,
+                    edges: 15,
+                },
+            ),
+            (
+                CellCoord { x: 3, y: 4 },
+                TerrainCell {
+                    height: 0,
+                    blocked: false,
+                    edges: 15,
+                },
+            ),
+        ])
+        .unwrap();
+        let config=super::super::cncnet::parse("[Settings]\nScenario=map.ini\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n[SpawnLocations]\nMulti1=0\nMulti2=1\n[HouseTeams]\nMulti1=2\nMulti2=2\n", "").unwrap();
+        let bytes = b"[Waypoints]\n0=2001\n1=4003\n[Locomotor:Ground]\nSpeed=0.25\n";
+        let session = DemoSession::from_match(map.clone(), &config, bytes).unwrap();
+        assert_eq!(session.setup_sizes(), (2, 2));
+        assert_eq!(session.houses[0].alliance, session.houses[1].alliance);
+        assert_ne!(
+            session.rules.fingerprint(),
+            compile_ini("demo.ini", DEMO_RULES)
+                .unwrap()
+                .rules
+                .fingerprint()
+        );
+        let invalid = b"[Waypoints]\n0=2001\n1=4003\n[Locomotor:Ground]\nSpeed=bad\n";
+        assert!(DemoSession::from_match(map.clone(), &config, invalid).is_err());
+        assert!(DemoSession::from_match(map, &config, b"[Waypoints]\n0=2001\n").is_err());
+    }
+
+    #[test]
+    fn declared_capacity_limits_explicit_and_automatic_starts() {
+        let map = StaticMap::from_cells(vec![
+            (
+                CellCoord { x: 1, y: 2 },
+                TerrainCell {
+                    height: 0,
+                    blocked: false,
+                    edges: 15,
+                },
+            ),
+            (
+                CellCoord { x: 3, y: 4 },
+                TerrainCell {
+                    height: 0,
+                    blocked: false,
+                    edges: 15,
+                },
+            ),
+            (
+                CellCoord { x: 5, y: 6 },
+                TerrainCell {
+                    height: 0,
+                    blocked: false,
+                    edges: 15,
+                },
+            ),
+        ])
+        .unwrap();
+        let base = "[Settings]\nScenario=map.ini\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n";
+        let two = super::super::cncnet::parse(base, "").unwrap();
+        let bytes = b"[Basic]\nMaxPlayer=2\n[Waypoints]\n0=2001\n1=4003\n20=6005\n21=99999999\n";
+        let session = DemoSession::from_match(map.clone(), &two, bytes).unwrap();
+        assert_eq!(session.setup_sizes(), (2, 2));
+        let explicit =
+            super::super::cncnet::parse(&(base.to_owned() + "[SpawnLocations]\nMulti1=20\n"), "")
+                .unwrap();
+        let error = DemoSession::from_match(map.clone(), &explicit, bytes)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("exceeds map player range"), "{error}");
+        let missing = b"[Basic]\nMaxPlayer=2\n[Waypoints]\n0=2001\n20=4003\n21=6005\n";
+        let error = DemoSession::from_match(map.clone(), &two, missing)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.contains("not enough playable starting waypoints"),
+            "{error}"
+        );
+        let too_many = super::super::cncnet::parse(
+            "[Settings]\nScenario=map.ini\nAIPlayers=2\n[HouseHandicaps]\nMulti2=1\nMulti3=1\n",
+            "",
+        )
+        .unwrap();
+        let error = DemoSession::from_match(map, &too_many, bytes)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("map allows 2 players"), "{error}");
+    }
+    #[test]
+    fn automatic_assignment_reserves_later_explicit_starts_and_skips_blocked() {
+        let map = StaticMap::from_cells(vec![
+            (
+                CellCoord { x: 1, y: 2 },
+                TerrainCell {
+                    height: 0,
+                    blocked: false,
+                    edges: 15,
+                },
+            ),
+            (
+                CellCoord { x: 3, y: 4 },
+                TerrainCell {
+                    height: 0,
+                    blocked: false,
+                    edges: 15,
+                },
+            ),
+            (
+                CellCoord { x: 5, y: 6 },
+                TerrainCell {
+                    height: 0,
+                    blocked: true,
+                    edges: 15,
+                },
+            ),
+        ])
+        .unwrap();
+        let config=super::super::cncnet::parse("[Settings]\nScenario=map.ini\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n[SpawnLocations]\nMulti2=0\n","").unwrap();
+        let bytes = b"[Basic]\nMaxPlayer=3\n[Waypoints]\n0=2001\n1=6005\n2=4003\n";
+        let session = DemoSession::from_match(map.clone(), &config, bytes).unwrap();
+        assert!(
+            matches!(session.setup[0],Command::Spawn{house:HouseId(0),position,..} if position.cell_floor()==CellCoord{x:3,y:4})
+        );
+        assert!(
+            matches!(session.setup[1],Command::Spawn{house:HouseId(1),position,..} if position.cell_floor()==CellCoord{x:1,y:2})
+        );
+        let bad = super::super::cncnet::parse(
+            "[Settings]\nScenario=map.ini\n[SpawnLocations]\nMulti1=1\n",
+            "",
+        )
+        .unwrap();
+        let error = DemoSession::from_match(map, &bad, bytes)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("blocked"), "{error}");
+    }
+
+    #[test]
+    fn declared_capacity_can_expose_the_last_of_32_start_slots() {
+        let map = StaticMap::from_cells(vec![(
+            CellCoord { x: 1, y: 2 },
+            TerrainCell {
+                height: 0,
+                blocked: false,
+                edges: 15,
+            },
+        )])
+        .unwrap();
+        let config = super::super::cncnet::parse(
+            "[Settings]\nScenario=map.ini\n[SpawnLocations]\nMulti1=31\n",
+            "",
+        )
+        .unwrap();
+        let extended = b"[Basic]\nMaxPlayer=32\n[Waypoints]\n31=2001\n";
+        assert_eq!(
+            DemoSession::from_match(map.clone(), &config, extended)
+                .unwrap()
+                .setup_sizes(),
+            (1, 1)
+        );
+        let undeclared = b"[Waypoints]\n31=2001\n";
+        assert!(DemoSession::from_match(map, &config, undeclared).is_err());
+    }
 }
