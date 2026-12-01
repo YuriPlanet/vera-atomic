@@ -23,13 +23,13 @@ flowchart TB
     Map["engine-map<br/>静态地形、格子与通行数据"] -.-> Sim
     Sim -.-> Protocol["engine-render-proto<br/>只读画面与 UI 数据包"]
     Protocol -.-> Client["engine-client<br/>窗口、输入、渲染与 UI"]
-    Assets -.-> Map
+    Assets --> Map
     Assets -.-> Client
 
     classDef ready fill:#e8f3f6,stroke:#39667a,color:#132c38;
     classDef planned fill:#f3f4f6,stroke:#64748b,color:#1e293b,stroke-dasharray:5 3;
-    class Compiler,Rules,Binary,Symbols,Math,Sim,Net,Archive,Assets,Hash ready;
-    class Map,Protocol,Client planned;
+    class Compiler,Rules,Binary,Symbols,Math,Sim,Net,Archive,Assets,Map,Hash ready;
+    class Protocol,Client planned;
 ```
 
 ## 当前 Cargo 依赖
@@ -38,6 +38,7 @@ flowchart TB
 | --- | --- |
 | `engine-sim` | `engine-math`、`engine-schema` |
 | `engine-net` | `engine-sim`，测试另用 `engine-math`、`engine-schema` |
+| `engine-map` | `engine-assets` |
 
 M1 的静态地形读取、移动状态与表现快照按原语规范分工。地图提供格坐标、地面高度和静态通行数据，仿真持有可变世界状态，客户端读取只读表现数据包。[M1 接口规范](primitive-contracts.md)
 

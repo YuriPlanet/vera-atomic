@@ -23,6 +23,9 @@ version = "0.1.0"
 [[package]]
 name = "engine-map"
 version = "0.1.0"
+dependencies = [
+ "engine-assets",
+]
 
 [[package]]
 name = "engine-math"

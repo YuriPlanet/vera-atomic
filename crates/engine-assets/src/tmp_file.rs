@@ -68,6 +68,34 @@ pub struct TmpTile {
 }
 
 impl TmpFile {
+    /// Read terrain and slope bytes for each populated subtile without image decoding.
+    pub fn terrain_headers_from_bytes(data: &[u8]) -> Result<Vec<Option<(u8, u8)>>, AssetError> {
+        let invalid = || AssetError::InvalidTmpFile {
+            reason: "Invalid TMP terrain header or offset table".to_owned(),
+        };
+        let width = read_u32_le(data, 0).ok_or_else(invalid)?;
+        let height = read_u32_le(data, 4).ok_or_else(invalid)?;
+        if width == 0 || height == 0 || width > 255 || height > 255 {
+            return Err(invalid());
+        }
+        let count = (width * height) as usize;
+        let table = data.get(16..).ok_or_else(invalid)?;
+        let offsets = table.as_chunks::<4>().0.get(..count).ok_or_else(invalid)?;
+        offsets
+            .iter()
+            .map(|raw| {
+                let offset = u32::from_le_bytes(*raw) as usize;
+                if offset == 0 {
+                    return Ok(None);
+                }
+                let header = data
+                    .get(offset..)
+                    .and_then(|v| v.get(..52))
+                    .ok_or_else(invalid)?;
+                Ok(Some((header[41], header[42])))
+            })
+            .collect()
+    }
     /// Pristine GetSubtileDimensions heights without decoding image planes.
     /// Native 0x547150 returns header height + stored Y - extra Y when bit 0
     /// is set; sparse slots use header height. Consumers apply subtile modulo
