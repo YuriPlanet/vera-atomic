@@ -1,0 +1,107 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+//! Shared bounded relation, tag and condition filtering for area operations.
+use super::{events::Event, spatial::spend, *};
+use engine_schema::{FilterDef, Relation};
+pub(super) fn condition_supported(rules: &Rules, c: Condition) -> bool {
+    conditions::supported(rules, c, &|op| match op {
+        Condition::Always
+        | Condition::EntityAlive(
+            ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+        )
+        | Condition::HasTag {
+            actor: ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+            ..
+        } => true,
+        Condition::CompareCounter {
+            actor: ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+            counter,
+            ..
+        } => rules
+            .counters()
+            .get(counter.0 as usize)
+            .is_some_and(|c| c.scope == Scope::Entity),
+        _ => false,
+    })
+}
+pub(super) fn supported(rules: &Rules, id: engine_schema::FilterId) -> bool {
+    rules.filters.get(id.0 as usize).is_some_and(|f| {
+        !f.allow_relation.contains(&Relation::Neutral)
+            && f.conditions.iter().all(|&c| condition_supported(rules, c))
+    })
+}
+
+impl Sim {
+    pub(super) fn target_condition(
+        &self,
+        event: Event,
+        condition: Condition,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        if let Condition::Ref(id) = condition {
+            conditions::evaluate_bounded(self, event, id, budget)
+        } else {
+            spend(budget)?;
+            Ok(self.matches(event, condition))
+        }
+    }
+    pub(super) fn target_filter(
+        &self,
+        filter: Option<&FilterDef>,
+        event: Event,
+        source: SlotHandle,
+        target: SlotHandle,
+        default_relation: Option<Relation>,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        let relation = if source == target {
+            Relation::Self_
+        } else {
+            let a = self.entities.owners[source.slot as usize];
+            let b = self.entities.owners[target.slot as usize];
+            if self.house_setup[a.0 as usize].alliance == self.house_setup[b.0 as usize].alliance {
+                Relation::Ally
+            } else {
+                Relation::Enemy
+            }
+        };
+        let Some(filter) = filter else {
+            return Ok(true);
+        };
+        if filter.allow_relation.is_empty() {
+            if default_relation.is_some_and(|expected| relation != expected) {
+                return Ok(false);
+            }
+        } else {
+            let mut found = false;
+            for &allowed in &filter.allow_relation {
+                spend(budget)?;
+                if allowed == relation {
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Ok(false);
+            }
+        }
+        for &tag in &filter.require_tags {
+            spend(budget)?;
+            if !self.has_tag_slot(SlotTarget::Entity(target), tag) {
+                return Ok(false);
+            }
+        }
+        for &tag in &filter.forbid_tags {
+            spend(budget)?;
+            if self.has_tag_slot(SlotTarget::Entity(target), tag) {
+                return Ok(false);
+            }
+        }
+        for &condition in &filter.conditions {
+            if !self.target_condition(event, condition, budget)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
