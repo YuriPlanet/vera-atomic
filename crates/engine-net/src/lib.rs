@@ -1,10 +1,18 @@
-//! Deterministic, in-memory offline replays. This crate does not provide networking.
+//! Deterministic offline input recording and playback.
 
-use engine_sim::{Command, InitError, Rules, Sim, StepError};
+use std::sync::Arc;
+
+use engine_map::StaticMap;
+use engine_sim::{Command, HouseSetup, InitError, Rules, Sim, StepError};
 
 mod demo;
 pub use demo::{DemoProgress, DemoSession, Order};
 pub use engine_sim::MAX_WAYPOINTS;
+mod recording;
+pub use recording::MAX_FRAMES as MAX_RECORDING_FRAMES;
+
+#[cfg(test)]
+mod m1_replay_tests;
 
 /// A replay's setup is applied as one simulation frame before its recorded frames.
 #[derive(Clone, Debug)]
@@ -13,15 +21,39 @@ pub struct Replay {
     house_count: u32,
     setup: Vec<Command>,
     frames: Vec<Vec<Command>>,
+    world: Option<ReplayWorld>,
+}
+
+#[derive(Clone, Debug)]
+struct ReplayWorld {
+    map_fingerprint: u64,
+    houses: Vec<HouseSetup>,
+    expected: Vec<u64>,
 }
 
 /// Identifies where the replay failed. Recorded frame numbers start at one.
 #[derive(Debug)]
 pub enum ReplayError {
-    RulesMismatch { expected: u64, actual: u64 },
+    RulesMismatch {
+        expected: u64,
+        actual: u64,
+    },
+    MapMismatch {
+        expected: u64,
+        actual: u64,
+    },
+    MapRequired,
+    Diverged {
+        frame: usize,
+        expected: u64,
+        actual: u64,
+    },
     Initialization(InitError),
     Setup(StepError),
-    Frame { frame: usize, source: StepError },
+    Frame {
+        frame: usize,
+        source: StepError,
+    },
 }
 
 impl Replay {
@@ -37,12 +69,26 @@ impl Replay {
             house_count,
             setup,
             frames,
+            world: None,
         }
+    }
+
+    pub fn frame_count(&self) -> usize {
+        self.frames.len()
     }
 
     /// Run from a fresh simulation and return one hash per recorded frame.
     /// The setup itself advances the simulation but its hash is not returned.
     pub fn run(&self, rules: Rules) -> Result<Vec<u64>, ReplayError> {
+        self.validate_rules(&rules)?;
+        if self.world.is_some() {
+            return Err(ReplayError::MapRequired);
+        }
+        let sim = Sim::try_new(rules, self.house_count).map_err(ReplayError::Initialization)?;
+        self.apply_frames(sim, None)
+    }
+
+    fn validate_rules(&self, rules: &Rules) -> Result<(), ReplayError> {
         let actual = rules.fingerprint();
         if actual != self.rules_fingerprint {
             return Err(ReplayError::RulesMismatch {
@@ -50,7 +96,33 @@ impl Replay {
                 actual,
             });
         }
-        let mut sim = Sim::try_new(rules, self.house_count).map_err(ReplayError::Initialization)?;
+        Ok(())
+    }
+
+    pub fn verify_on_map(
+        &self,
+        rules: Rules,
+        map: Arc<StaticMap>,
+    ) -> Result<Vec<u64>, ReplayError> {
+        self.validate_rules(&rules)?;
+        let world = self.world.as_ref().ok_or(ReplayError::MapRequired)?;
+        let actual = map.fingerprint();
+        if actual != world.map_fingerprint {
+            return Err(ReplayError::MapMismatch {
+                expected: world.map_fingerprint,
+                actual,
+            });
+        }
+        let sim = Sim::try_new_on_map(rules, world.houses.clone(), map)
+            .map_err(ReplayError::Initialization)?;
+        self.apply_frames(sim, Some(&world.expected))
+    }
+
+    fn apply_frames(
+        &self,
+        mut sim: Sim,
+        expected: Option<&[u64]>,
+    ) -> Result<Vec<u64>, ReplayError> {
         sim.step(&self.setup).map_err(ReplayError::Setup)?;
         self.frames
             .iter()
@@ -60,7 +132,17 @@ impl Replay {
                     frame: index + 1,
                     source,
                 })?;
-                Ok(sim.state_hash())
+                let actual = sim.state_hash();
+                if let Some(expected) = expected
+                    && expected[index] != actual
+                {
+                    return Err(ReplayError::Diverged {
+                        frame: index + 1,
+                        expected: expected[index],
+                        actual,
+                    });
+                }
+                Ok(actual)
             })
             .collect()
     }

@@ -33,7 +33,7 @@ VERA Atomic 工作区代码采用 `GPL-3.0-only`。移植自 VERA20K 的资产�
 
 ## 工作区与验证
 
-工作区划分为 `engine-math`、`engine-schema`、`engine-sim`、`engine-net`、`engine-assets`、`engine-map`、`engine-render-proto` 和 `engine-client`。`engine-map` 从原版地图与剧场数据导入高度和 GroundTrack 静态通行网格。`engine-net` 当前提供内存离线回放。[地图导入来源与验证](crates/engine-map/NOTICE.md)
+工作区划分为 `engine-math`、`engine-schema`、`engine-sim`、`engine-net`、`engine-assets`、`engine-map`、`engine-render-proto` 和 `engine-client`。`engine-map` 从原版地图与剧场数据导入高度和 GroundTrack 静态通行网格。`engine-net` 提供离线回放和有版本的录制文件。[地图导入来源与验证](crates/engine-map/NOTICE.md)
 
 资源解析器源自 VERA20K 的只读资产代码，包含 MIX、SHP、VXL、HVA、TMP、PAL、CSF 的解析或解码。合成测试覆盖各格式；本地只读检查还验证了加密 MIX 及部分 CSF、VXL、HVA、PAL 数据，不能代表所有游戏资源均已验证。来源、许可、适用范围和已知解析行为见 [资产来源与说明](crates/engine-assets/NOTICE.md)；仓库不包含游戏素材。
 
@@ -62,6 +62,17 @@ cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03
 ```
 
 左键拖框选择，右键移动。按 `P` 后用右键设置巡逻点，`Enter` 提交，`Shift+Enter` 追加到现有命令，`Esc` 取消草稿。滚轮缩放，中键拖动或方向键平移。
+
+窗口录像从首次发令开始计帧，默认录制 1,000 帧。选择一个新的录像文件名，日志和录像留在本机。
+
+```powershell
+New-Item -ItemType Directory -Force 'target/m1-review-logs' | Out-Null
+$recording = 'target/m1-review-logs/anytown-manual.vareplay'
+cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP 1000 --record $recording
+cargo run --locked -p engine-net --bin vera-headless -- verify $game multimd.mix XMP03T4.MAP $recording
+```
+
+使用 `vera-headless record ASSET_ROOT ARCHIVE ENTRY OUTPUT [ENTITY_COUNT] [FRAMES]` 可直接录制脚本场景。校验器先比对规则和地图摘要，再逐帧比对状态哈希。
 
 ## 离线回放基线
 
