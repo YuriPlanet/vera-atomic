@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Bounded recording of caller-assembled on-map simulations.
 
 use std::{io, sync::Arc};

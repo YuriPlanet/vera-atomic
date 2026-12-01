@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use engine_schema::{
     ActorSelector, EffectOp, IniLayer, RuleKind, TagId, compile_ini, compile_layers,
 };

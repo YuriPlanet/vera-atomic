@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Deterministic, single-writer fixed-step simulation.
 //!
 //! A step applies commands in order, then processes their root events in order.
