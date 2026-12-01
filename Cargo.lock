@@ -385,8 +385,13 @@ name = "engine-client"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "engine-assets",
+ "engine-map",
+ "engine-math",
  "engine-net",
  "engine-render-proto",
+ "engine-schema",
+ "engine-sim",
  "pollster",
  "wgpu",
  "winit",
@@ -409,7 +414,6 @@ version = "0.1.0"
 dependencies = [
  "engine-map",
  "engine-math",
- "engine-render-proto",
  "engine-schema",
  "engine-sim",
 ]

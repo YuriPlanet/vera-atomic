@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod geometry;
+#[cfg(feature = "window")]
 pub mod gpu;
 
 use engine_render_proto::{Entity, Handle, TerrainPacket};

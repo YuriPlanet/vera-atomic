@@ -1,0 +1,94 @@
+//! Bounded recording of caller-assembled on-map simulations.
+
+use std::{io, sync::Arc};
+
+use engine_map::StaticMap;
+use engine_sim::{Command, HouseSetup, Rules, Sim};
+
+use crate::{Replay, ReplayWorld, recording};
+
+pub struct Recorder {
+    replay: Replay,
+    bytes: u64,
+    expected_frame: u64,
+    expected_hash: u64,
+}
+
+impl Recorder {
+    pub fn new(
+        rules: &Rules,
+        map: Arc<StaticMap>,
+        houses: Vec<HouseSetup>,
+        setup: Vec<Command>,
+    ) -> io::Result<Self> {
+        if houses.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "recording requires at least one house",
+            ));
+        }
+        let bytes = recording::setup_bytes(houses.len(), &setup)?;
+        // Independently reconstruct setup so a caller cannot silently record a
+        // different world or an already-advanced simulation.
+        let mut initial = Sim::try_new_on_map(rules.clone(), houses.clone(), Arc::clone(&map))
+            .map_err(|error| io::Error::other(format!("recording initialization: {error:?}")))?;
+        initial
+            .step(&setup)
+            .map_err(|error| io::Error::other(format!("recording setup: {error:?}")))?;
+        Ok(Self {
+            replay: Replay {
+                rules_fingerprint: rules.fingerprint(),
+                house_count: houses.len() as u32,
+                setup,
+                frames: Vec::new(),
+                world: Some(ReplayWorld {
+                    map_fingerprint: map.fingerprint(),
+                    houses,
+                    expected: Vec::new(),
+                }),
+            },
+            bytes,
+            expected_frame: initial.frame(),
+            expected_hash: initial.state_hash(),
+        })
+    }
+
+    /// Record only a simulation matching setup and every previous recorded frame.
+    /// A separately constructed simulation with identical logical state is accepted.
+    /// Encoding and continuity are checked before advancing the simulation.
+    pub fn step(&mut self, sim: &mut Sim, commands: &[Command]) -> io::Result<()> {
+        if sim.frame() != self.expected_frame || sim.state_hash() != self.expected_hash {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "simulation does not match the recorded state",
+            ));
+        }
+        if self.replay.frames.len() == recording::MAX_FRAMES {
+            return Err(io::Error::other("recording has reached its frame limit"));
+        }
+        let bytes = self.bytes + recording::frame_bytes(commands)?;
+        if bytes > recording::MAX_BYTES {
+            return Err(io::Error::other("recording has reached its byte limit"));
+        }
+        sim.step(commands)
+            .map_err(|error| io::Error::other(format!("frame {}: {error:?}", sim.frame())))?;
+        self.bytes = bytes;
+        self.replay.frames.push(commands.to_vec());
+        self.expected_frame = sim.frame();
+        self.expected_hash = sim.state_hash();
+        self.replay
+            .world
+            .as_mut()
+            .expect("on-map recorder")
+            .expected
+            .push(self.expected_hash);
+        Ok(())
+    }
+
+    pub fn finish(self) -> io::Result<Replay> {
+        if self.replay.frames.is_empty() {
+            return Err(io::Error::other("no frames in recording"));
+        }
+        Ok(self.replay)
+    }
+}

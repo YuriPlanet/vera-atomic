@@ -1,8 +1,7 @@
 //! Bounded parsing of retail map records. Geometry is not yet a navigation map.
 use crate::{CellCoord, MapError, base64, lcw, lzo};
-use engine_assets::{ArchiveSource, DirectorySource, mix_archive::MixArchive};
+use engine_assets::ArchiveSource;
 use std::collections::BTreeMap;
-use std::path::Path;
 
 const MAX_MAP: usize = 16 * 1024 * 1024;
 const GRID: usize = 512;
@@ -210,21 +209,4 @@ pub fn read_native_map(source: &impl ArchiveSource, name: &str) -> Result<Native
         .map_err(|e| error(name, "source", e.to_string()))?
         .ok_or_else(|| error(name, "source", "not found"))?;
     parse_native_map(name, &bytes)
-}
-
-/// Read an explicitly named map entry from a MIX in a local asset directory.
-pub fn read_retail_native_map(
-    asset_dir: impl AsRef<Path>,
-    mix_name: &str,
-    entry_name: &str,
-) -> Result<NativeMap, MapError> {
-    let directory =
-        DirectorySource::open(asset_dir).map_err(|e| error(mix_name, "source", e.to_string()))?;
-    let bytes = directory
-        .read(mix_name, 1024 * 1024 * 1024)
-        .map_err(|e| error(mix_name, "source", e.to_string()))?
-        .ok_or_else(|| error(mix_name, "source", "archive not found"))?;
-    let archive =
-        MixArchive::from_shared(bytes).map_err(|e| error(mix_name, "source", e.to_string()))?;
-    read_native_map(&archive, entry_name)
 }

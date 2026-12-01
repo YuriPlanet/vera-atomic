@@ -18,6 +18,13 @@ jobs:
       - name: Check workspace boundaries
         shell: pwsh
         run: ./.github/scripts/check-workspace.ps1
+      - name: Build the headless entry point
+        shell: pwsh
+        run: |
+          $dependencies = cargo tree --locked -p engine-client --no-default-features --features app --edges normal --prefix none
+          if ($LASTEXITCODE -ne 0) { throw 'cargo tree failed' }
+          if ($dependencies -match '^(wgpu(?:-[^ ]+)?|winit) ') { throw 'Headless build includes window dependencies' }
+          cargo check --locked -p engine-client --no-default-features --features app --bin vera-headless
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

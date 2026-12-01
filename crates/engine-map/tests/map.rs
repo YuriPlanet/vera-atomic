@@ -82,67 +82,36 @@ fn native_parse_validates_packs_and_dimensions() {
     );
 }
 
-/// Run with VERA_RETAIL_ASSET_DIR set to a local installation.
 #[test]
-#[ignore = "requires local original game assets"]
-fn retail_anytown_raw_records() {
-    use engine_assets::{ArchiveSource, DirectorySource, mix_archive::MixArchive};
-    use engine_map::native::read_retail_native_map;
-    use engine_map::retail::{load_loose_map, load_retail_map};
-    use std::collections::{BTreeSet, VecDeque};
-    let root = std::env::var("VERA_RETAIL_ASSET_DIR").expect("set VERA_RETAIL_ASSET_DIR");
-    let map = read_retail_native_map(&root, "multimd.mix", "XMP03T4.MAP").unwrap();
-    assert_eq!(map.header.theater, "TEMPERATE");
-    assert_eq!(map.header.size, [0, 0, 80, 85]);
-    assert_eq!(map.header.local_size, [5, 5, 70, 73]);
-    assert_eq!(map.cells.len(), 13_515);
-    assert_eq!(
-        map.cells
-            .iter()
-            .find(|v| v.coord == c(80, 1))
-            .unwrap()
-            .height,
-        4
-    );
-    assert_eq!(map.overlay.as_ref().unwrap().len(), 512 * 512);
-    assert_eq!(map.overlay_data.as_ref().unwrap().len(), 512 * 512);
-    let loaded = load_retail_map(&root, "multimd.mix", "XMP03T4.MAP").unwrap();
-    assert_eq!(loaded.map.cells().count(), 10286);
-    let mut seen = BTreeSet::new();
-    let mut largest = 0;
-    for (start, cell) in loaded.map.cells() {
-        if cell.blocked || !seen.insert(start) {
-            continue;
+fn projection_uses_caller_source_and_preserves_source_errors() {
+    use engine_assets::{ArchiveSource, AssetError, SharedBytes};
+    struct Missing;
+    impl ArchiveSource for Missing {
+        fn read(&self, _: &str, _: usize) -> Result<Option<SharedBytes>, AssetError> {
+            Ok(None)
         }
-        let mut queue = VecDeque::from([start]);
-        let mut count = 0;
-        while let Some(coord) = queue.pop_front() {
-            count += 1;
-            for (dx, dy) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
-                let next = c(coord.x + dx, coord.y + dy);
-                if loaded.map.can_cross(coord, next) && seen.insert(next) {
-                    queue.push_back(next);
-                }
-            }
-        }
-        largest = largest.max(count);
     }
-    assert!(largest >= 1000, "largest component {largest}");
-    let dir = DirectorySource::open(&root).unwrap();
-    let mix = MixArchive::from_shared(
-        dir.read("multimd.mix", 1024 * 1024 * 1024)
-            .unwrap()
-            .unwrap(),
-    )
-    .unwrap();
-    let bytes = mix.read("XMP03T4.MAP", 16 * 1024 * 1024).unwrap().unwrap();
-    let temp = std::env::temp_dir().join(format!("vera-map-smoke-{}.map", std::process::id()));
-    std::fs::write(&temp, &*bytes).unwrap();
-    let loose = load_loose_map(&root, &temp);
-    std::fs::remove_file(&temp).unwrap();
-    assert_eq!(loaded.map.fingerprint(), loose.unwrap().map.fingerprint());
-    println!(
-        "largest={largest} fingerprint={:016x}",
-        loaded.map.fingerprint()
-    );
+    struct Failing;
+    impl ArchiveSource for Failing {
+        fn read(&self, name: &str, _: usize) -> Result<Option<SharedBytes>, AssetError> {
+            Err(AssetError::InvalidAssetName { name: name.into() })
+        }
+    }
+    let map = b"[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n[IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n";
+    let missing = engine_map::retail::project_map("test.map", map, &Missing)
+        .err()
+        .unwrap();
+    assert_eq!(missing.source, "temperat.ini");
+    assert_eq!(missing.section, "source");
+    let failed = engine_map::retail::project_map("test.map", map, &Failing)
+        .err()
+        .unwrap();
+    assert_eq!(failed.source, "temperatmd.ini");
+    assert_eq!(failed.section, "source");
+    let too_large = vec![0; 16 * 1024 * 1024 + 1];
+    let err = engine_map::retail::project_map("large.map", &too_large, &Missing)
+        .err()
+        .unwrap();
+    assert_eq!(err.source, "large.map");
+    assert_eq!(err.section, "INI");
 }

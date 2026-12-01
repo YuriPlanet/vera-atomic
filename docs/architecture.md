@@ -21,11 +21,12 @@ flowchart TB
     AssetInputs["本地目录 / MIX"] --> Archive["engine-assets · ArchiveSource<br/>按逻辑名称限量读取"]
     Archive --> Assets["只读资产解码<br/>SHP / VXL / HVA / TMP / PAL / CSF"]
     Map["engine-map<br/>静态地形、格子与通行数据"] --> Sim
-    Sim --> Protocol["engine-render-proto<br/>只读地形和帧快照"]
+    Sim --> Session["应用装配与快照适配<br/>engine-client 可执行入口"]
+    Session --> Protocol["engine-render-proto<br/>只读地形和帧快照"]
     Protocol --> Client["engine-client<br/>窗口、框选、移动与巡逻"]
-    Client -->|类型化指令| Session["engine-net · DemoSession"]
+    Client -->|类型化指令| Session
     Headless["vera-headless"] --> Session
-    Session --> Sim
+    Session -->|录制与校验| Net
     Assets --> Map
     Assets -.-> Client
 
@@ -39,11 +40,12 @@ flowchart TB
 | 使用方 | 工作区内直接依赖 |
 | --- | --- |
 | `engine-sim` | `engine-math`、`engine-schema`、`engine-map` |
-| `engine-net` | `engine-sim`、`engine-map`、`engine-math`、`engine-schema`、`engine-render-proto` |
+| `engine-net` | `engine-sim`、`engine-map`、`engine-math`、`engine-schema` |
 | `engine-map` | `engine-assets` |
-| `engine-client` | `engine-net`、`engine-render-proto` |
+| `engine-client` 表现库 | `engine-render-proto` |
+| `engine-client` 可执行入口的 `app` 特性 | `engine-assets`、`engine-map`、`engine-math`、`engine-net`、`engine-schema`、`engine-sim` |
 
-M1 的静态地形读取、移动状态与表现快照按原语规范分工。地图提供格坐标、地面高度和静态通行数据，仿真持有可变世界状态，客户端读取只读表现数据包。[M1 接口规范](primitive-contracts.md)
+地图提供格坐标、地面高度和静态通行数据，应用入口提供有序的资产源，仿真持有可变世界状态。表现库只读取表现数据包。`vera-headless` 只需要 `app`，`vera-client` 同时启用 `app` 和 `window`。[接口规范](primitive-contracts.md)
 
 工作区统一采用 `GPL-3.0-only`。门禁允许 `engine-map` 和 `engine-client` 在实际接入时单向依赖 `engine-assets`。资产解码库继续保留上游版权和来源声明。[依赖门禁](../.github/scripts/check-workspace.ps1) · [许可证](../LICENSE) · [资产说明](../crates/engine-assets/NOTICE.md)
 

@@ -6,16 +6,20 @@ $normal = @{
     'engine-math' = @()
     'engine-schema' = @()
     'engine-sim' = @('engine-math', 'engine-schema', 'engine-map')
-    'engine-net' = @('engine-sim', 'engine-map', 'engine-math', 'engine-schema', 'engine-render-proto')
+    'engine-net' = @('engine-sim', 'engine-map', 'engine-math', 'engine-schema')
     'engine-assets' = @('num-bigint', 'thiserror')
     'engine-map' = @()
     'engine-render-proto' = @()
-    'engine-client' = @('engine-net', 'engine-render-proto', 'wgpu', 'winit', 'pollster', 'bytemuck')
+    'engine-client' = @('engine-render-proto')
 }
 $optionalNormal = @{
     'engine-map' = @('engine-assets')
-    'engine-client' = @('engine-assets')
 }
+$clientFeatures = @{
+    app = @('engine-assets', 'engine-map', 'engine-math', 'engine-net', 'engine-schema', 'engine-sim')
+    window = @('bytemuck', 'pollster', 'wgpu', 'winit')
+}
+$clientFeatureDependencies = $clientFeatures.app + $clientFeatures.window
 $development = @{}
 $registryVersions = @{
     'engine-assets' = @{ 'num-bigint' = '^0.4'; 'thiserror' = '^2' }
@@ -31,9 +35,11 @@ foreach ($package in $members) {
         throw "Unexpected license for $($package.name): $($package.license)"
     }
     $optional = $optionalNormal[$package.name] ?? @()
+    $featureDependencies = if ($package.name -eq 'engine-client') { $clientFeatureDependencies } else { @() }
     foreach ($dependency in $package.dependencies) {
-        $allowed = if ($dependency.kind -eq 'dev') { $development[$package.name] } else { $normal[$package.name] + $optional }
-        if ($dependency.kind -notin @($null, 'dev') -or $dependency.name -notin $allowed -or $dependency.rename -or $dependency.optional -or $dependency.target) {
+        $allowed = if ($dependency.kind -eq 'dev') { $development[$package.name] } else { $normal[$package.name] + $optional + $featureDependencies }
+        $shouldBeOptional = $dependency.name -in $featureDependencies
+        if ($dependency.kind -notin @($null, 'dev') -or $dependency.name -notin $allowed -or $dependency.rename -or $dependency.optional -ne $shouldBeOptional -or $dependency.target) {
             throw "Unexpected $($package.name) dependency: $($dependency.name) ($($dependency.kind))"
         }
         $registry = $registryVersions[$package.name] ?? @{}
@@ -55,11 +61,27 @@ foreach ($package in $members) {
             throw "$($package.name) dependency $($dependency.name) points outside its workspace member: $actualPath"
         }
     }
-    $actualRequiredNormal = @($package.dependencies | Where-Object { $null -eq $_.kind -and $_.name -notin $optional } | ForEach-Object { $_.name } | Sort-Object)
+    $actualRequiredNormal = @($package.dependencies | Where-Object { $null -eq $_.kind -and !$_.optional -and $_.name -notin $optional } | ForEach-Object { $_.name } | Sort-Object)
     $actualDev = @($package.dependencies | Where-Object { $_.kind -eq 'dev' } | ForEach-Object { $_.name } | Sort-Object)
     if ((@($normal[$package.name] | Sort-Object) -join ',') -ne ($actualRequiredNormal -join ',') -or
         (@($development[$package.name] | Sort-Object) -join ',') -ne ($actualDev -join ',')) {
         throw "Missing dependency in $($package.name)"
+    }
+    if ($package.name -eq 'engine-client') {
+        $featureNames = $package.features.PSObject.Properties.Name | Sort-Object
+        if (($featureNames -join ',') -ne 'app,default,window' -or (($package.features.default | Sort-Object) -join ',') -ne 'app,window') {
+            throw 'Unexpected engine-client feature set or defaults'
+        }
+        foreach ($feature in $clientFeatures.Keys) {
+            $expected = $clientFeatures[$feature] | ForEach-Object { "dep:$_" } | Sort-Object
+            $actual = $package.features.$feature | Sort-Object
+            if (($actual -join ',') -cne ($expected -join ',')) { throw "Unexpected engine-client feature dependencies: $feature" }
+        }
+        $headless = $package.targets | Where-Object { $_.name -eq 'vera-headless' -and $_.kind -contains 'bin' }
+        $window = $package.targets | Where-Object { $_.name -eq 'vera-client' -and $_.kind -contains 'bin' }
+        if (($headless.'required-features' -join ',') -ne 'app' -or (($window.'required-features' | Sort-Object) -join ',') -ne 'app,window') {
+            throw 'Unexpected feature requirements for engine-client binary targets'
+        }
     }
 }
 Write-Host 'Workspace members, licenses, and dependency boundaries verified.'
@@ -75,6 +97,13 @@ foreach ($package in $members) {
     foreach ($file in Get-ChildItem -LiteralPath $sourceRoot -Filter '*.rs' -File -Recurse) {
         $lines = @(Get-Content -LiteralPath $file.FullName)
         if ($lines.Count -gt 1000) { throw "Rust source exceeds 1000 lines: $($file.FullName) ($($lines.Count))" }
+        if ($package.name -eq 'engine-client') {
+            $relativePath = [IO.Path]::GetRelativePath($sourceRoot, $file.FullName).Replace('\', '/')
+            if ($relativePath -ne 'main.rs' -and !$relativePath.StartsWith('bin/') -and
+                ($lines -cmatch '\bengine_(assets|map|math|net|schema|sim)\b')) {
+                throw "engine-client presentation depends on application assembly: $($file.FullName)"
+            }
+        }
         if ($package.name -eq 'engine-sim') {
             $source = @(foreach ($line in $lines) {
                 if ($line -cmatch '^\s*(//|/\*|\*|\*/)') { '' } else { $line }

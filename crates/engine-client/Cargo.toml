@@ -4,14 +4,34 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["app", "window"]
+app = ["dep:engine-assets", "dep:engine-map", "dep:engine-math", "dep:engine-net", "dep:engine-schema", "dep:engine-sim"]
+window = ["dep:wgpu", "dep:winit", "dep:pollster", "dep:bytemuck"]
+
 [dependencies]
 engine-render-proto = { path = "../engine-render-proto" }
-engine-net = { path = "../engine-net" }
-wgpu = "30"
-winit = "0.30"
-pollster = "0.4"
-bytemuck = { version = "1", features = ["derive"] }
+engine-assets = { path = "../engine-assets", optional = true }
+engine-map = { path = "../engine-map", optional = true }
+engine-math = { path = "../engine-math", optional = true }
+engine-net = { path = "../engine-net", optional = true }
+engine-schema = { path = "../engine-schema", optional = true }
+engine-sim = { path = "../engine-sim", optional = true }
+wgpu = { version = "30", optional = true }
+winit = { version = "0.30", optional = true }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
 
 [[bin]]
 name = "vera-client"
 path = "src/main.rs"
+required-features = ["app", "window"]
+
+[[bin]]
+name = "vera-headless"
+path = "src/bin/vera-headless.rs"
+required-features = ["app"]
+
+[[example]]
+name = "map_inspect"
+required-features = ["app"]

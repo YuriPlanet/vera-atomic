@@ -7,6 +7,5 @@ license.workspace = true
 [dependencies]
 engine-map = { path = "../engine-map" }
 engine-math = { path = "../engine-math" }
-engine-render-proto = { path = "../engine-render-proto" }
 engine-schema = { path = "../engine-schema" }
 engine-sim = { path = "../engine-sim" }

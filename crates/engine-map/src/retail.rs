@@ -4,31 +4,9 @@ use crate::{
     native::{self, NativeMap, Sections},
     theater::Theater,
 };
-use engine_assets::{ArchiveSource, DirectorySource, SharedBytes, mix_archive::MixArchive};
+use engine_assets::{ArchiveSource, SharedBytes};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
-struct Sources {
-    loose: DirectorySource,
-    archives: Vec<MixArchive>,
-}
-impl ArchiveSource for Sources {
-    fn read(
-        &self,
-        name: &str,
-        max: usize,
-    ) -> Result<Option<SharedBytes>, engine_assets::AssetError> {
-        if let Some(v) = self.loose.read(name, max)? {
-            return Ok(Some(v));
-        }
-        for archive in &self.archives {
-            if let Some(v) = archive.read(name, max)? {
-                return Ok(Some(v));
-            }
-        }
-        Ok(None)
-    }
-}
 fn err(source: &str, section: &str, msg: impl Into<String>) -> MapError {
     MapError::new(source, section, None, msg)
 }
@@ -37,75 +15,6 @@ fn need(source: &impl ArchiveSource, name: &str, max: usize) -> Result<SharedByt
         .read(name, max)
         .map_err(|e| err(name, "source", e.to_string()))?
         .ok_or_else(|| err(name, "source", "asset not found"))
-}
-fn source_stack(root: impl AsRef<Path>) -> Result<Sources, MapError> {
-    let loose =
-        DirectorySource::open(root).map_err(|e| err("asset directory", "source", e.to_string()))?;
-    let mut outer = Vec::new();
-    for name in ["ra2md.mix", "ra2.mix"] {
-        let b = need(&loose, name, 1024 * 1024 * 1024)?;
-        outer.push(MixArchive::from_shared(b).map_err(|e| err(name, "MIX", e.to_string()))?);
-    }
-    let mut archives = Vec::new();
-    // The shipped YR patch overrides entries from the base archives; loose
-    // files remain first. Other mod archive precedence is outside M1.
-    if let Some(patch) = loose
-        .read("expandmd01.mix", 1024 * 1024 * 1024)
-        .map_err(|e| err("expandmd01.mix", "source", e.to_string()))?
-    {
-        archives.push(
-            MixArchive::from_shared(patch)
-                .map_err(|e| err("expandmd01.mix", "MIX", e.to_string()))?,
-        );
-    }
-    for name in [
-        "localmd.mix",
-        "local.mix",
-        "temperat.mix",
-        "tem.mix",
-        "isotemmd.mix",
-        "isotemp.mix",
-        "snowmd.mix",
-        "snow.mix",
-        "sno.mix",
-        "isosnomd.mix",
-        "isosnow.mix",
-        "urban.mix",
-        "urb.mix",
-        "isourbmd.mix",
-        "isourb.mix",
-        "lunar.mix",
-        "lun.mix",
-        "isolunmd.mix",
-        "isolun.mix",
-        "desert.mix",
-        "des.mix",
-        "isodesmd.mix",
-        "isodes.mix",
-        "urbann.mix",
-        "ubn.mix",
-        "isoubnmd.mix",
-        "isoubn.mix",
-    ] {
-        if let Some(b) = loose
-            .read(name, 1024 * 1024 * 1024)
-            .map_err(|e| err(name, "source", e.to_string()))?
-        {
-            archives.push(MixArchive::from_shared(b).map_err(|e| err(name, "MIX", e.to_string()))?);
-            continue;
-        }
-        for outer_mix in &outer {
-            if let Some(child) = outer_mix
-                .nested_archive_by_id(engine_assets::mix_hash::mix_hash(name))
-                .map_err(|e| err(name, "MIX", e.to_string()))?
-            {
-                archives.push(child);
-                break;
-            }
-        }
-    }
-    archives.extend(outer);
-    Ok(Sources { loose, archives })
 }
 fn enabled(value: Option<&str>, default: bool) -> bool {
     value.map_or(default, |s| {
@@ -218,37 +127,12 @@ pub struct LoadedMap {
     pub map: StaticMap,
     pub header: native::MapHeader,
 }
-/// Open a named retail MIX entry and construct its conservative GroundTrack map.
-pub fn load_retail_map(
-    asset_dir: impl AsRef<Path>,
-    mix_name: &str,
+/// Project map bytes using assets supplied by the caller.
+pub fn project_map(
     entry_name: &str,
+    bytes: &[u8],
+    sources: &impl ArchiveSource,
 ) -> Result<LoadedMap, MapError> {
-    let sources = source_stack(asset_dir)?;
-    let archive_bytes = need(&sources.loose, mix_name, 1024 * 1024 * 1024)?;
-    let archive =
-        MixArchive::from_shared(archive_bytes).map_err(|e| err(mix_name, "MIX", e.to_string()))?;
-    let bytes = need(&archive, entry_name, 16 * 1024 * 1024)?;
-    project_bytes(&sources, entry_name, &bytes)
-}
-
-/// Project a loose map file using the same asset resolution as MIX entries.
-pub fn load_loose_map(asset_dir: impl AsRef<Path>, map_path: &Path) -> Result<LoadedMap, MapError> {
-    use std::io::Read;
-    let source = map_path.to_string_lossy();
-    let sources = source_stack(asset_dir)?;
-    let file = std::fs::File::open(map_path).map_err(|e| err(&source, "source", e.to_string()))?;
-    let mut bytes = Vec::new();
-    file.take(16 * 1024 * 1024 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| err(&source, "source", e.to_string()))?;
-    if bytes.len() > 16 * 1024 * 1024 {
-        return Err(err(&source, "source", "map exceeds size limit"));
-    }
-    project_bytes(&sources, &source, &bytes)
-}
-
-fn project_bytes(sources: &Sources, entry_name: &str, bytes: &[u8]) -> Result<LoadedMap, MapError> {
     let parsed = native::parse_native_map(entry_name, bytes)?;
     let (control, ext) = match parsed.header.theater.to_ascii_uppercase().as_str() {
         "TEMPERATE" => ("temperat", "tem"),

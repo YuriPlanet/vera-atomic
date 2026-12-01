@@ -48,7 +48,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-单独验证回放可运行 `cargo test -p engine-net --locked`。
+单独验证规则回放可运行 `cargo test -p engine-net --locked`。场景回放可运行 `cargo test -p engine-client --no-default-features --features app --bin vera-headless --locked`。
 
 依赖边界检查脚本需要 PowerShell Core（`pwsh`）；Windows 和 Linux CI 使用同一脚本和同一回放基线。
 
@@ -57,7 +57,7 @@ cargo test --workspace --locked
 将 `$game` 设为本机 RA2/YR 资产目录。在 PowerShell 中运行下列命令。
 
 ```powershell
-cargo run --locked -p engine-net --bin vera-headless -- run $game multimd.mix XMP03T4.MAP 1000 1000
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- run $game multimd.mix XMP03T4.MAP 1000 1000
 cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP 1000
 ```
 
@@ -69,10 +69,22 @@ cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03
 New-Item -ItemType Directory -Force 'target/m1-review-logs' | Out-Null
 $recording = 'target/m1-review-logs/anytown-manual-{0}.vareplay' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
 cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP 1000 --record $recording
-cargo run --locked -p engine-net --bin vera-headless -- verify $game multimd.mix XMP03T4.MAP $recording
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify $game multimd.mix XMP03T4.MAP $recording
 ```
 
 使用 `vera-headless record ASSET_ROOT ARCHIVE ENTRY OUTPUT [ENTITY_COUNT] [FRAMES]` 可直接录制脚本场景。校验器先比对规则和地图摘要，再逐帧比对状态哈希。
+
+## M2 合成回放
+
+用独立的无界面进程录制和验证同一份 500 帧合成场景。每次录制使用新的路径。
+
+```powershell
+$recording = 'target/m2-500-{0}.vareplay' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record-synthetic m2-500 $recording
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-synthetic m2-500 $recording
+```
+
+默认 Windows 和 Linux CI 同时验证 M2 的 500 帧移动回放，以及原有 M0 规则和 M1 移动的两个 1,000 帧回归。
 
 ## 离线回放基线
 
