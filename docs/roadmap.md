@@ -21,7 +21,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。六套�
 - [x] 接入 Ally、Side、Global 标签和 Ally、Global 计数器，验证联盟变更、类型化作用域以及无来源的全局事件。仿真入口执行 32 玩家槽和 20,000 活实体上限。[作用域与容量回归](../crates/engine-sim/tests/movement.rs)
 - [x] 导入真实 `.map` 的地形高度与 GroundTrack 静态阻挡，建立 8×8 分块和四邻通行边。本机原版 Anytown 的最大连通分量可容纳 1,000 个实体。[地图来源与验证](../crates/engine-map/NOTICE.md)
 - [x] 实现 GroundTrack 地面移动器、编队落点、动态占用和可排队、可循环的指令链。框选交互随客户端交付。[移动回归](../crates/engine-sim/tests/movement.rs)
-- [ ] 实现 `RenderFramePacket`、最小 `wgpu` 客户端和可执行的独立无界面入口。用只读快照连接仿真与表现层。
+- [x] 用 `RenderFramePacket` 连接仿真和 `wgpu` 客户端。窗口支持地形绘制、框选、移动和追加巡逻，独立无界面入口复用同一场景驱动。真实窗口手动验收单独记录。
 - [ ] 完成阶段验收。加载真实地图，框选 1,000 个实体编队排队巡逻，重放 1,000 帧哈希一致，增量单 crate 测试耗时小于 5 秒。
 
 ## M2 事件、目标筛选与战斗

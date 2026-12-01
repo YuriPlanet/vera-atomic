@@ -1,0 +1,342 @@
+use engine_client::{Camera, geometry, gpu::Gpu, select};
+use engine_net::{DemoSession, MAX_WAYPOINTS, Order};
+use engine_render_proto::{Handle, RenderFramePacket};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    error::Error,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use winit::{
+    application::ApplicationHandler,
+    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    keyboard::{KeyCode, PhysicalKey},
+    window::{Window, WindowId},
+};
+
+const TICK: Duration = Duration::from_millis(50);
+
+struct App {
+    session: DemoSession,
+    frame: RenderFramePacket,
+    gpu: Option<Gpu>,
+    camera: Option<Camera>,
+    selected: BTreeSet<Handle>,
+    cursor: [f32; 2],
+    drag: Option<[f32; 2]>,
+    pan: Option<[f32; 2]>,
+    shift: bool,
+    patrol: Option<Vec<(i32, i32)>>,
+    orders: VecDeque<Order>,
+    next_tick: Instant,
+    frames: Option<u64>,
+    ticks: u64,
+    error: Option<String>,
+    order_rejected: bool,
+}
+
+impl App {
+    fn title(&self) -> String {
+        let mode = self.patrol.as_ref().map_or(String::new(), |points| {
+            format!(
+                " | Patrol: {} points, Enter to send, Esc to cancel",
+                points.len()
+            )
+        });
+        format!(
+            "VERA Atomic | frame {} | selected {}{} | drag: select | right: move | Shift: append | P: patrol | wheel: zoom | middle drag/WASD: pan",
+            self.frame.frame,
+            self.selected.len(),
+            format_args!(
+                "{}{}",
+                mode,
+                if self.order_rejected {
+                    " | order rejected"
+                } else {
+                    ""
+                }
+            )
+        )
+    }
+
+    fn update_title(&self) {
+        if let Some(gpu) = &self.gpu {
+            gpu.window.set_title(&self.title());
+        }
+    }
+
+    fn fail(&mut self, event_loop: &ActiveEventLoop, error: impl std::fmt::Display) {
+        self.error = Some(error.to_string());
+        event_loop.exit();
+    }
+
+    fn key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::KeyP => {
+                self.patrol = Some(Vec::new());
+            }
+            KeyCode::Escape => {
+                self.patrol = None;
+                self.drag = None;
+            }
+            KeyCode::Enter => {
+                if let Some(points) = self.patrol.take()
+                    && !self.selected.is_empty()
+                    && points.len() >= 2
+                {
+                    self.orders.push_back(Order::Patrol {
+                        entities: self.selected.iter().copied().collect(),
+                        points,
+                        append: self.shift,
+                    });
+                }
+            }
+            KeyCode::KeyW
+            | KeyCode::ArrowUp
+            | KeyCode::KeyS
+            | KeyCode::ArrowDown
+            | KeyCode::KeyA
+            | KeyCode::ArrowLeft
+            | KeyCode::KeyD
+            | KeyCode::ArrowRight => {
+                if let Some(camera) = &mut self.camera {
+                    let d = 80.0 / camera.zoom;
+                    match code {
+                        KeyCode::KeyW | KeyCode::ArrowUp => camera.center[1] -= d,
+                        KeyCode::KeyS | KeyCode::ArrowDown => camera.center[1] += d,
+                        KeyCode::KeyA | KeyCode::ArrowLeft => camera.center[0] -= d,
+                        _ => camera.center[0] += d,
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn click(&mut self, button: MouseButton, state: ElementState) {
+        let Some(camera) = self.camera else {
+            return;
+        };
+        match (button, state) {
+            (MouseButton::Left, ElementState::Pressed) => self.drag = Some(self.cursor),
+            (MouseButton::Left, ElementState::Released) => {
+                if let Some(start) = self.drag.take() {
+                    let found = select(
+                        &camera,
+                        &self.frame.entities,
+                        self.session.terrain(),
+                        start,
+                        self.cursor,
+                    );
+                    if !self.shift {
+                        self.selected.clear();
+                    }
+                    self.selected.extend(found);
+                }
+            }
+            (MouseButton::Middle, ElementState::Pressed) => self.pan = Some(self.cursor),
+            (MouseButton::Middle, ElementState::Released) => self.pan = None,
+            (MouseButton::Right, ElementState::Pressed) => {
+                if let Some(target) = camera.pick_walkable(self.session.terrain(), self.cursor) {
+                    if let Some(points) = &mut self.patrol {
+                        if points.len() < MAX_WAYPOINTS {
+                            points.push(target);
+                        }
+                    } else if !self.selected.is_empty() {
+                        self.orders.push_back(Order::Move {
+                            entities: self.selected.iter().copied().collect(),
+                            target,
+                            append: self.shift,
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.gpu.is_some() {
+            return;
+        }
+        let window = match event_loop.create_window(
+            Window::default_attributes()
+                .with_title(self.title())
+                .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 800.0)),
+        ) {
+            Ok(w) => Arc::new(w),
+            Err(e) => {
+                self.fail(event_loop, e);
+                return;
+            }
+        };
+        let size = window.inner_size();
+        self.camera = Some(Camera::fit(
+            self.session.terrain(),
+            [size.width.max(1) as f32, size.height.max(1) as f32],
+        ));
+        match pollster::block_on(Gpu::new(event_loop.owned_display_handle(), window)) {
+            Ok(gpu) => {
+                gpu.window.request_redraw();
+                self.gpu = Some(gpu);
+                self.next_tick = Instant::now() + TICK;
+            }
+            Err(e) => self.fail(event_loop, e),
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Focused(false) => {
+                self.drag = None;
+                self.pan = None;
+                self.shift = false;
+            }
+            WindowEvent::Resized(size) => {
+                if let Some(gpu) = &mut self.gpu {
+                    gpu.resize(size.width, size.height);
+                }
+                if let Some(camera) = &mut self.camera {
+                    camera.size = [size.width.max(1) as f32, size.height.max(1) as f32];
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let next = [position.x as f32, position.y as f32];
+                if let (Some(old), Some(camera)) = (&mut self.pan, &mut self.camera) {
+                    camera.center[0] -= (next[0] - old[0]) / camera.zoom;
+                    camera.center[1] -= (next[1] - old[1]) / camera.zoom;
+                    *old = next;
+                }
+                self.cursor = next;
+            }
+            WindowEvent::MouseInput { button, state, .. } => self.click(button, state),
+            WindowEvent::MouseWheel { delta, .. } => {
+                let amount = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 80.0,
+                };
+                if let Some(camera) = &mut self.camera {
+                    camera.zoom_at(self.cursor, 1.2_f32.powf(amount));
+                }
+            }
+            WindowEvent::ModifiersChanged(m) => self.shift = m.state().shift_key(),
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed && !event.repeat =>
+            {
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    self.key(code);
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                if let (Some(camera), Some(gpu)) = (&self.camera, &mut self.gpu) {
+                    let vertices = geometry::build(
+                        camera,
+                        self.session.terrain(),
+                        &self.frame,
+                        &self.selected,
+                        self.drag.map(|start| (start, self.cursor)),
+                        self.patrol.as_deref().unwrap_or(&[]),
+                    );
+                    if let Err(e) = gpu.render(&vertices) {
+                        self.fail(event_loop, e);
+                        return;
+                    }
+                }
+                if self.frames.is_some_and(|limit| self.ticks >= limit) {
+                    event_loop.exit();
+                }
+                return;
+            }
+            _ => {}
+        }
+        self.update_title();
+        if let Some(gpu) = &self.gpu {
+            gpu.window.request_redraw();
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let now = Instant::now();
+        if now >= self.next_tick && self.gpu.is_some() {
+            let order = self.orders.pop_front();
+            let submitted = order.is_some();
+            if let Err(e) = self.session.step(order) {
+                self.fail(event_loop, e);
+                return;
+            }
+            if submitted {
+                self.order_rejected = self.session.order_rejected();
+            }
+            self.frame = self.session.snapshot();
+            let live: BTreeSet<_> = self
+                .frame
+                .entities
+                .iter()
+                .map(|entity| entity.handle)
+                .collect();
+            self.selected.retain(|handle| live.contains(handle));
+            self.ticks += 1;
+            self.next_tick = now + TICK;
+            self.update_title();
+            if let Some(gpu) = &self.gpu {
+                gpu.window.request_redraw();
+            }
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_tick));
+    }
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.len() < 3 {
+        return Err(
+            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--frames N]".into(),
+        );
+    }
+    let mut count = 1000;
+    let mut frames = None;
+    let mut i = 3;
+    while i < args.len() {
+        if args[i] == "--frames" {
+            i += 1;
+            frames = Some(
+                args.get(i)
+                    .ok_or("--frames requires a value")?
+                    .parse::<u64>()?,
+            );
+        } else {
+            count = args[i].parse()?;
+        }
+        i += 1;
+    }
+    let session = DemoSession::load(Path::new(&args[0]), &args[1], &args[2], count)?;
+    let frame = session.snapshot();
+    let mut app = App {
+        session,
+        frame,
+        gpu: None,
+        camera: None,
+        selected: BTreeSet::new(),
+        cursor: [0.0, 0.0],
+        drag: None,
+        pan: None,
+        shift: false,
+        patrol: None,
+        orders: VecDeque::new(),
+        next_tick: Instant::now() + TICK,
+        frames,
+        ticks: 0,
+        error: None,
+        order_rejected: false,
+    };
+    EventLoop::new()?.run_app(&mut app)?;
+    if let Some(error) = app.error {
+        return Err(error.into());
+    }
+    Ok(())
+}
