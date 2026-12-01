@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::*;
 
 impl Sim {
@@ -49,6 +52,7 @@ impl Sim {
                             .unwrap(),
                     );
                 }
+                self.entities.modifiers.hash_slot(i as u32, &mut h);
             }
         }
         h.u64(self.entities.free.len() as u64);
@@ -84,6 +88,7 @@ impl Sim {
         self.registry.hash(&mut h);
         self.timers.hash(&mut h);
         self.damage.hash(&mut h);
+        self.weapons.hash(&mut h, &self.entities.weapons);
         h.0
     }
 }

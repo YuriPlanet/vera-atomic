@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use engine_net::Replay;
 use std::fs;
 use std::io::ErrorKind;
@@ -7,7 +10,7 @@ static NEXT_PATH: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
 fn unsupported_versions_are_rejected_using_only_the_header() {
-    for version in [1, 4, 6] {
+    for version in [1, 2, 3, 4, 5, 7] {
         let path = std::env::temp_dir().join(format!(
             "vera-format-rejected-{}-{}",
             std::process::id(),
@@ -98,7 +101,7 @@ fn same_frame_slot_reuse_targets_replacement_and_detects_mutation() {
     assert!(sim.has_tag(ScopeTarget::Entity(replacement), ready));
     let replay = recorder.finish().unwrap();
     let path = std::env::temp_dir().join(format!(
-        "vera-v3-reuse-{}-{}",
+        "vera-reuse-{}-{}",
         std::process::id(),
         NEXT_PATH.fetch_add(1, Ordering::Relaxed)
     ));

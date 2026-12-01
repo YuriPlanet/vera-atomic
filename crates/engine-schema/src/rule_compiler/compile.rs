@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::parse::{Fixed, Index, Reader};
 use super::schema;
 use super::typed::*;
@@ -129,11 +132,20 @@ pub fn compile(
                 forbid_tags: r.optional("ForbidTags").unwrap_or_default(),
                 conditions: r.optional("Condition").unwrap_or_default(),
             }),
-            Kind::WeaponSlot => tables.weapon_slots.push(WeaponSlotDef {
-                ability: r.optional("Ability"),
-                select_conditions: r.optional("SelectCondition").unwrap_or_default(),
-                target_filter: r.optional("TargetFilter"),
-            }),
+            Kind::WeaponSlot => {
+                let range = r.optional::<Fixed>("Range").map(|v| v.0);
+                if let Some(field) = s.fields.get("Range")
+                    && range.is_some_and(|v| v < 0)
+                {
+                    r.report(field, "Range must be nonnegative");
+                }
+                tables.weapon_slots.push(WeaponSlotDef {
+                    range,
+                    ability: r.optional("Ability"),
+                    select_conditions: r.optional("SelectCondition").unwrap_or_default(),
+                    target_filter: r.optional("TargetFilter"),
+                });
+            }
             Kind::UiBinding => tables.ui_bindings.push(UiBindingDef {
                 source: r.optional("Source"),
                 visual_slot: r.optional("VisualSlot"),

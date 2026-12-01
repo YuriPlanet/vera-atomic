@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 mod hash;
 mod occupancy;
 
@@ -487,6 +490,22 @@ impl Sim {
                     continue;
                 }
                 let action = if let Some(to) = unit.path.front().copied() {
+                    let locomotor = self.rules.templates()
+                        [self.entities.templates[entity.slot as usize].0 as usize]
+                        .locomotor
+                        .expect("active unit has a locomotor");
+                    let base_speed = self.rules.locomotors[locomotor.0 as usize]
+                        .speed
+                        .unwrap_or(0);
+                    let factor = self
+                        .entities
+                        .modifiers
+                        .factor(entity, engine_schema::ModifierKind::MoveSpeed);
+                    let speed = ((i128::from(base_speed) * i128::from(factor)) >> 32)
+                        .clamp(0, 1i128 << 32) as i64;
+                    if speed == 0 {
+                        continue;
+                    }
                     let from = movement.anchors[i]
                         .as_ref()
                         .unwrap()
@@ -499,14 +518,6 @@ impl Sim {
                         if reserve {
                             movement.reservations.set(&movement.occupancy, to, true);
                         }
-                        let locomotor = self.rules.templates()
-                            [self.entities.templates[i].0 as usize]
-                            .locomotor
-                            .expect("active unit has a locomotor");
-                        let speed = self.rules.locomotors[locomotor.0 as usize]
-                            .speed
-                            .unwrap_or(0)
-                            .clamp(0, 1i64 << 32);
                         let tx = (i64::from(to.x) << 32) + (1 << 31);
                         let ty = (i64::from(to.y) << 32) + (1 << 31);
                         let (x, y) = (
@@ -591,6 +602,8 @@ impl Sim {
                     movement.occupancy.insert(to, entity);
                     unit.reserved = Some(to);
                 }
+                self.weapons
+                    .moved(entity, self.entities.positions[i], position);
                 self.entities.positions[i] = position;
                 anchor.facing = facing;
                 if arrived {

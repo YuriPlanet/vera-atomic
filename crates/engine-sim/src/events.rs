@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::*;
 use damage::{Hit, Phase};
 use engine_schema::{RuleDef, WarheadId};
@@ -161,6 +164,7 @@ enum Field {
     Damage(Option<WarheadId>),
     PreventDeath,
     Destroy,
+    Modifier(engine_schema::ModifierKind, SlotHandle),
 }
 
 #[derive(Clone, Copy)]
@@ -170,6 +174,9 @@ pub(super) struct PendingWrite {
     value: i128,
     intercept: bool,
     rule: EventId,
+    timer_reset: Option<i128>,
+    timer_add: i128,
+    timer_cancel: bool,
 }
 
 impl TimerTarget {
@@ -190,9 +197,20 @@ impl TimerTarget {
 }
 
 impl Sim {
-    fn actor_target(&self, event: Event, actor: ActorSelector) -> Option<SlotTarget> {
+    pub(super) fn actor_target(&self, event: Event, actor: ActorSelector) -> Option<SlotTarget> {
         match actor {
-            ActorSelector::Self_ => event.entity().map(SlotTarget::Entity),
+            ActorSelector::Self_ => event
+                .entity()
+                .filter(|&id| self.is_alive_slot(id))
+                .map(SlotTarget::Entity),
+            ActorSelector::Source => event
+                .source
+                .filter(|&id| self.is_alive_slot(id))
+                .map(SlotTarget::Entity),
+            ActorSelector::Target => event
+                .target
+                .filter(|&id| self.is_alive_slot(id))
+                .map(SlotTarget::Entity),
             ActorSelector::OwnerHouse => event.house(self).map(SlotTarget::House),
             ActorSelector::OwnerAlliance => match event.subject {
                 SlotTarget::Ally(alliance) => Some(SlotTarget::Ally(alliance)),
@@ -204,22 +222,22 @@ impl Sim {
                 .house(self)
                 .map(|house| SlotTarget::Side(SideId(self.house_setup[house.0 as usize].side))),
             ActorSelector::Global => Some(SlotTarget::Global),
-            ActorSelector::Source | ActorSelector::Target => {
-                let entity = if actor == ActorSelector::Source {
-                    event.source
-                } else {
-                    event.target
-                };
-                entity
-                    .filter(|&entity| self.is_alive_slot(entity))
-                    .map(SlotTarget::Entity)
-            }
             _ => None,
         }
     }
 
-    fn matches(&self, event: Event, condition: Condition) -> bool {
+    pub(super) fn matches(&self, event: Event, condition: Condition) -> bool {
         match condition {
+            Condition::Ref(id) => conditions::evaluate(self, event, id),
+            Condition::EntityAlive(actor) => {
+                matches!(self.actor_target(event, actor), Some(SlotTarget::Entity(id)) if self.is_alive_slot(id))
+            }
+            Condition::TriggeredTimesGte(actor, id, count) => self
+                .actor_target(event, actor)
+                .and_then(TimerTarget::from_subject)
+                .is_some_and(|target| {
+                    count >= 0 && self.timers.triggered(target, id) >= count as u64
+                }),
             Condition::HasTag {
                 actor,
                 tag,
@@ -268,43 +286,64 @@ impl Sim {
                             value: i128::from(damage) * i128::from(factor) / (1_i128 << 32),
                             intercept: false,
                             rule: EventId(index as u32),
+                            timer_reset: None,
+                            timer_add: 0,
+                            timer_cancel: false,
                         });
                     }
                     continue;
                 }
-                let (actor, field, value) = match *effect {
+                let (actor, field, value, timer_mode) = match *effect {
                     Effect::SetTag {
                         actor,
                         tag,
                         present,
-                    } => (actor, Field::Tag(tag), i128::from(present)),
+                    } => (actor, Field::Tag(tag), i128::from(present), 0),
                     Effect::AddCounter {
                         actor,
                         counter,
                         delta,
-                    } => (actor, Field::Counter(counter), i128::from(delta)),
+                    } => (actor, Field::Counter(counter), i128::from(delta), 0),
                     Effect::InterceptDamageToCounter(actor, counter) => {
-                        (actor, Field::Counter(counter), 0)
+                        (actor, Field::Counter(counter), 0, 0)
                     }
                     Effect::DealDamage(actor, damage, warhead) => {
-                        (actor, Field::Damage(warhead), i128::from(damage))
+                        (actor, Field::Damage(warhead), i128::from(damage), 0)
                     }
-                    Effect::PreventDeath => (ActorSelector::Self_, Field::PreventDeath, 0),
-                    Effect::DestroySelf => (ActorSelector::Self_, Field::Destroy, 0),
+                    Effect::PreventDeath => (ActorSelector::Self_, Field::PreventDeath, 0, 0),
+                    Effect::DestroySelf => (ActorSelector::Self_, Field::Destroy, 0, 0),
                     Effect::SignalAfter(actor, signal, delay) => {
-                        (actor, Field::Signal(signal), i128::from(delay))
+                        (actor, Field::Signal(signal), i128::from(delay), 1)
                     }
                     Effect::SignalAfterIf(actor, signal, delay, condition) => {
                         let Some(subject) = self.actor_target(event, actor) else {
                             continue;
                         };
-                        let condition = self.rules.conditions[condition.0 as usize]
-                            .op
-                            .expect("supported condition");
-                        if !self.matches(Event { subject, ..event }, condition) {
+                        if !self.matches(Event { subject, ..event }, Condition::Ref(condition)) {
                             continue;
                         }
-                        (actor, Field::Signal(signal), i128::from(delay))
+                        (actor, Field::Signal(signal), i128::from(delay), 1)
+                    }
+                    Effect::ResetTimer(actor, signal, delay) => {
+                        (actor, Field::Signal(signal), i128::from(delay), 1)
+                    }
+                    Effect::CancelTimer(actor, signal) => (actor, Field::Signal(signal), 0, 2),
+                    Effect::AddTimerDuration(actor, signal, delay) => {
+                        (actor, Field::Signal(signal), i128::from(delay), 3)
+                    }
+                    Effect::SetModifier(actor, source, kind, factor) => {
+                        let Some(SlotTarget::Entity(source)) = self.actor_target(event, source)
+                        else {
+                            continue;
+                        };
+                        (actor, Field::Modifier(kind, source), i128::from(factor), 0)
+                    }
+                    Effect::RemoveModifier(actor, source, kind) => {
+                        let Some(SlotTarget::Entity(source)) = self.actor_target(event, source)
+                        else {
+                            continue;
+                        };
+                        (actor, Field::Modifier(kind, source), -1, 0)
                     }
                     _ => unreachable!("unsupported attached effect rejected by try_new"),
                 };
@@ -325,6 +364,9 @@ impl Sim {
                         value,
                         intercept: matches!(effect, Effect::InterceptDamageToCounter(..)),
                         rule: EventId(index as u32),
+                        timer_reset: (timer_mode == 1).then_some(value),
+                        timer_cancel: timer_mode == 2,
+                        timer_add: if timer_mode == 3 { value } else { 0 },
                     });
                 }
             }
@@ -373,7 +415,17 @@ impl Sim {
                 && (next.target, next.field) == (merged.target, merged.field)
             {
                 match merged.field {
-                    Field::Tag(_) | Field::Signal(_) => merged.value = merged.value.min(next.value),
+                    Field::Tag(_) | Field::Modifier(_, _) => {
+                        merged.value = merged.value.min(next.value)
+                    }
+                    Field::Signal(_) => {
+                        merged.timer_reset = match (merged.timer_reset, next.timer_reset) {
+                            (Some(a), Some(b)) => Some(a.min(b)),
+                            (a, b) => a.or(b),
+                        };
+                        merged.timer_add = merged.timer_add.saturating_add(next.timer_add);
+                        merged.timer_cancel |= next.timer_cancel;
+                    }
                     Field::Counter(_) | Field::Damage(_) => merged.value += next.value,
                     Field::PreventDeath | Field::Destroy => {}
                 }
@@ -448,10 +500,30 @@ impl Sim {
                 queue.push(Event::counter(write.target, id, event.depth + 1));
             }
             Field::Signal(id) => {
-                if let Some(due) = self.frame.checked_add(write.value as u64) {
-                    let target =
-                        TimerTarget::from_subject(write.target).expect("valid timer target");
-                    self.timers.set(target, TimerKind::Signal(id), due);
+                let target = TimerTarget::from_subject(write.target).expect("valid timer target");
+                let kind = TimerKind::Signal(id);
+                if write.timer_cancel {
+                    self.timers.cancel(target, kind);
+                } else {
+                    let base = write
+                        .timer_reset
+                        .map(|delay| self.frame.saturating_add(delay as u64))
+                        .or_else(|| self.timers.due(target, kind));
+                    if let Some(due) = base.map(|base| {
+                        base.saturating_add(u64::try_from(write.timer_add).unwrap_or(u64::MAX))
+                    }) {
+                        self.timers.set(target, kind, due);
+                    }
+                }
+            }
+            Field::Modifier(kind, source) => {
+                if let SlotTarget::Entity(target) = write.target {
+                    self.entities.modifiers.set(
+                        target,
+                        source,
+                        kind,
+                        (write.value >= 0).then_some(write.value as i64),
+                    );
                 }
             }
             Field::Damage(warhead) => {
@@ -548,6 +620,17 @@ impl Sim {
                 target: None,
                 depth: 0,
             };
+            if root
+                .entity()
+                .is_some_and(|entity| !self.is_alive_slot(entity))
+            {
+                continue;
+            }
+            for occurrence in occurrences {
+                if let TimerKind::Signal(id) = occurrence.kind {
+                    self.timers.record_dispatch(occurrence.target, id);
+                }
+            }
             self.drain(root, occurrences, &mut frame_derived, &mut frame_fused);
         }
         elapsed.clear();
@@ -572,6 +655,7 @@ pub(super) fn compute_unsupported(
                     | Component::Vitality
                     | Component::UiBindings
                     | Component::LocomotorBallistic
+                    | Component::Weapons
             ) && !(has_map && matches!(c, Component::LocomotorTrack | Component::CommandQueue))
                 && !(*c == Component::Collider
                     && e.components.contains(&Component::LocomotorBallistic))
@@ -597,7 +681,7 @@ pub(super) fn compute_unsupported(
                         _ => true,
                     })
             })
-            || !e.weapon_slots.is_empty()
+            || !super::weapons::supported(rules, e, has_map)
             || !e.abilities.is_empty()
             || e.alpha.is_some()
             || e.collider_enabled.is_some()
@@ -613,16 +697,17 @@ pub(super) fn compute_unsupported(
                 | ActorSelector::OwnerAlliance
                 | ActorSelector::OwnerSide
                 | ActorSelector::Global
+                | ActorSelector::Source
+                | ActorSelector::Target
         )
     };
     let scope_ok = |actor, counter: CounterId| {
         rules.counters().get(counter.0 as usize).is_some_and(|c| {
             matches!(
                 (actor, c.scope),
-                (
-                    ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
-                    Scope::Entity
-                ) | (ActorSelector::OwnerHouse, Scope::House)
+                (ActorSelector::Self_, Scope::Entity)
+                    | (ActorSelector::Source | ActorSelector::Target, Scope::Entity)
+                    | (ActorSelector::OwnerHouse, Scope::House)
                     | (ActorSelector::OwnerAlliance, Scope::Ally)
                     | (ActorSelector::Global, Scope::Global)
             )
@@ -639,25 +724,36 @@ pub(super) fn compute_unsupported(
                 | EventKind::PostTakeDamage
                 | EventKind::Death
         );
-        let actor_ok = |actor| {
-            actor_ok(actor)
-                || (damage_event || e.event == EventKind::ReachTarget)
-                    && matches!(actor, ActorSelector::Source | ActorSelector::Target)
-        };
         let event_ok = matches!(
             e.event,
             EventKind::Spawn | EventKind::CounterChanged(_) | EventKind::CustomSignal(_)
         ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
             || damage_event
             || e.event == EventKind::ReachTarget;
-        let supported_condition = |condition| match condition {
+        let supported_primitive = |condition| match condition {
             Condition::Always => true,
+            Condition::EntityAlive(actor) => matches!(
+                actor,
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+            ),
+            Condition::TriggeredTimesGte(actor, _, count) => {
+                count >= 0
+                    && matches!(
+                        actor,
+                        ActorSelector::Self_
+                            | ActorSelector::Global
+                            | ActorSelector::Source
+                            | ActorSelector::Target
+                    )
+            }
             Condition::HasTag { actor, .. } => actor_ok(actor),
             Condition::CompareCounter { actor, counter, .. } => {
                 actor_ok(actor) && scope_ok(actor, counter)
             }
             _ => false,
         };
+        let supported_condition =
+            |condition| conditions::supported(rules, condition, &supported_primitive);
         let conditions_ok = e.conditions.iter().copied().all(supported_condition);
         let entity_subject = match e.event {
             EventKind::Spawn => true,
@@ -711,11 +807,26 @@ pub(super) fn compute_unsupported(
             Effect::DestroySelf => e.event == EventKind::ReachTarget && !e.global,
             Effect::SignalAfter(actor, signal, delay) => timer_ok(actor, signal, delay),
             Effect::SignalAfterIf(actor, signal, delay, id) => {
-                timer_ok(actor, signal, delay)
-                    && rules.conditions[id.0 as usize]
-                        .op
-                        .is_some_and(supported_condition)
+                timer_ok(actor, signal, delay) && supported_condition(Condition::Ref(id))
             }
+            Effect::ResetTimer(actor, signal, delay)
+            | Effect::AddTimerDuration(actor, signal, delay) => timer_ok(actor, signal, delay),
+            Effect::CancelTimer(actor, signal) => timer_ok(actor, signal, 1),
+            Effect::SetModifier(actor, source, _, factor) => {
+                factor >= 0
+                    && [actor, source].into_iter().all(|a| {
+                        matches!(
+                            a,
+                            ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                        )
+                    })
+            }
+            Effect::RemoveModifier(actor, source, _) => [actor, source].into_iter().all(|a| {
+                matches!(
+                    a,
+                    ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                )
+            }),
             _ => false,
         });
         if !(event_ok && conditions_ok && effects_ok) {
@@ -731,7 +842,7 @@ fn valid_speed(speed: Option<i64>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::valid_speed;
+    use super::*;
 
     #[test]
     fn validates_stored_speed_boundaries() {
@@ -746,5 +857,59 @@ mod tests {
         }
         assert!(valid_speed(Some(1)));
         assert!(valid_speed(Some(1i64 << 32)));
+    }
+
+    #[test]
+    fn event_bindings_are_explicit_and_generation_checked() {
+        let compiled = engine_schema::compile_ini("binding.ini", "[Entity:Drone]\n").unwrap();
+        let template = compiled.symbols.template("Drone").unwrap();
+        let mut sim = Sim::new(compiled.rules, 1);
+        let spawn = || Command::Spawn {
+            template,
+            house: HouseId(0),
+            position: Position {
+                x: SimFixed::from_int(0),
+                y: SimFixed::from_int(0),
+            },
+        };
+        sim.step(&[spawn(), spawn()]).unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        let source = sim.registry.get(ids[0]).unwrap();
+        let target = sim.registry.get(ids[1]).unwrap();
+        let event = Event {
+            bucket: Some(Bucket::Spawn),
+            subject: SlotTarget::Entity(target),
+            source: Some(source),
+            target: Some(target),
+            depth: 0,
+        };
+        assert_eq!(
+            sim.actor_target(event, ActorSelector::Source),
+            Some(SlotTarget::Entity(source))
+        );
+        assert_eq!(
+            sim.actor_target(event, ActorSelector::Target),
+            Some(SlotTarget::Entity(target))
+        );
+        let counter = Event::counter(SlotTarget::Entity(target), CounterId(0), 1);
+        assert_eq!(sim.actor_target(counter, ActorSelector::Source), None);
+        assert_eq!(sim.actor_target(counter, ActorSelector::Target), None);
+        sim.step(&[Command::Despawn { entity: ids[0] }, spawn()])
+            .unwrap();
+        assert_eq!(sim.actor_target(event, ActorSelector::Source), None);
+        assert_eq!(
+            sim.actor_target(
+                Event {
+                    subject: SlotTarget::Entity(source),
+                    ..event
+                },
+                ActorSelector::Self_
+            ),
+            None
+        );
+        assert_eq!(
+            sim.actor_target(event, ActorSelector::Target),
+            Some(SlotTarget::Entity(target))
+        );
     }
 }

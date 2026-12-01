@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use engine_schema::{
     ActorSelector as A, ConditionOp as C, EffectOp as E, EventOp, IniLayer, RuleKind,
     compile_layers,

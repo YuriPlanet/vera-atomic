@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -88,7 +91,7 @@ fn on_disk_round_trip_and_truncated_recording() {
     let path = recording_path();
     replay.write_file(&path).unwrap();
     let original = fs::read(&path).unwrap();
-    assert_eq!(&original[..8], b"VAREPL\0\x05");
+    assert_eq!(&original[..8], b"VAREPL\0\x06");
     assert_eq!(
         replay.write_file(&path).unwrap_err().kind(),
         std::io::ErrorKind::AlreadyExists

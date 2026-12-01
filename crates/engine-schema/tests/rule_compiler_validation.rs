@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use engine_schema::{
     ActorSelector, EffectOp, IniLayer, RuleKind, TagId, compile_ini, compile_layers,
 };
@@ -460,4 +463,34 @@ fn field_component_requirements_cover_referenced_lists() {
             "{errors:?}"
         );
     }
+}
+
+#[test]
+fn weapon_range_is_fixed_encoded_and_rejects_negative_values() {
+    let c = compile_ini("range.ini", "[WeaponSlot:Gun]\nRange=2.5\n").unwrap();
+    assert_eq!(c.rules.weapon_slots[0].range, Some(5i64 << 31));
+    let changed = compile_ini("range.ini", "[WeaponSlot:Gun]\nRange=3\n").unwrap();
+    assert_ne!(c.rules.fingerprint(), changed.rules.fingerprint());
+    assert!(compile_ini("range.ini", "[WeaponSlot:Gun]\nRange=-0.5\n").is_err());
+}
+
+#[test]
+fn bounded_armor_lookup_shares_response_and_stops_at_the_step_limit() {
+    use engine_schema::WarheadId;
+    let c=compile_ini("armor.ini", "[Armor:Root]\n[Armor:Middle]\nParent=Root\n[Armor:Leaf]\nParent=Middle\n[Warhead:Round]\nVerses=Root(50%,no,yes,yes)\n[Entity:Unit]\nVitality.Armor=Leaf\n").unwrap();
+    let armor = c.rules.templates()[c.symbols.template("Unit").unwrap().0 as usize].armor;
+    let mut insufficient = 2;
+    assert!(
+        c.rules
+            .damage_response_bounded(Some(WarheadId(0)), armor, &mut insufficient)
+            .is_none()
+    );
+    assert_eq!(insufficient, 0);
+    let mut enough = 3;
+    assert_eq!(
+        c.rules
+            .damage_response_bounded(Some(WarheadId(0)), armor, &mut enough),
+        Some(c.rules.damage_response(Some(WarheadId(0)), armor))
+    );
+    assert_eq!(enough, 0);
 }

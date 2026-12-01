@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use engine_math::SimFixed;
 use engine_net::{Replay, ReplayError};
 use engine_schema::{Compilation, IniLayer, compile_ini, compile_layers};
@@ -168,7 +171,7 @@ fn reports_rule_mismatch_and_step_location() {
 fn reports_an_unsupported_attached_event_at_initialization() {
     let compiled = compile_layers(&[IniLayer {
         name: "future-event.ini",
-        text: "[Entity:Drone]\nEvents=OnHit\n[Event:OnHit]\nEvent=OnPreTakeDamage\n",
+        text: "[Entity:Drone]\nEvents=OnProduced\n[Event:OnProduced]\nEvent=OnProducedFromFactory\n",
     }])
     .expect("future events are valid static rules");
     let replay = Replay::new(&compiled.rules, 1, vec![], vec![]);

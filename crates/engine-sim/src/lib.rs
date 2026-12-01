@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Deterministic, single-writer fixed-step simulation.
 //!
 //! A step applies commands in order, then processes their root events in order.
@@ -150,11 +153,13 @@ pub struct Diagnostic {
     pub kind: DiagnosticKind,
 }
 
+mod conditions;
 mod damage;
 mod events;
 mod hash;
 mod identity;
 pub use identity::EntityId;
+mod modifiers;
 mod movement;
 pub use movement::{
     MovementDiagnostic, MovementDiagnosticKind, MovementStatus, MovementWork, PATHS_PER_FRAME,
@@ -167,8 +172,10 @@ mod search;
 mod splash;
 mod storage;
 mod timers;
+mod weapons;
 use events::{Bucket, Event};
 use storage::{EntityStore, House, track};
+pub use weapons::{WeaponDiagnostic, WeaponDiagnosticKind};
 
 pub struct Sim {
     rules: Rules,
@@ -195,9 +202,20 @@ pub struct Sim {
     timers: timers::Timers,
     elapsed_timers: Vec<timers::TimerOccurrence>,
     damage: damage::Damage,
+    weapons: weapons::Weapons,
 }
 
 impl Sim {
+    /// Combined Q32.32 factor in stable source order, or None for a stale entity ID.
+    pub fn modifier_factor(
+        &self,
+        entity: EntityId,
+        kind: engine_schema::ModifierKind,
+    ) -> Option<i64> {
+        self.registry
+            .get(entity)
+            .map(|handle| self.entities.modifiers.factor(handle, kind))
+    }
     pub fn new(rules: Rules, house_count: u32) -> Self {
         Self::try_new(rules, house_count).expect("simulation rules contain unsupported operations")
     }
@@ -269,6 +287,16 @@ impl Sim {
                 }
             }
         }
+        for condition in &rules.conditions {
+            if let Some(Condition::HasTag {
+                actor: ActorSelector::OwnerHouse,
+                tag,
+                ..
+            }) = condition.op
+            {
+                house_tag_index[tag.0 as usize] = Some(0);
+            }
+        }
         for (next, index) in house_tag_index.iter_mut().flatten().enumerate() {
             *index = next;
         }
@@ -289,6 +317,10 @@ impl Sim {
         let rules_fingerprint = rules.fingerprint();
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
         let movement = movement::Movement::new(map.as_deref());
+        let weapons = weapons::Weapons::new(
+            map.as_deref(),
+            rules.templates().iter().any(|e| !e.weapon_slots.is_empty()),
+        );
         Ok(Self {
             rules,
             rules_fingerprint,
@@ -314,6 +346,7 @@ impl Sim {
             timers,
             elapsed_timers: Vec::new(),
             damage: damage::Damage::default(),
+            weapons,
         })
     }
     pub fn entities(&self) -> impl Iterator<Item = EntityId> + '_ {
@@ -472,6 +505,7 @@ impl Sim {
     fn step_inner(&mut self, commands: &[Command]) -> Result<u64, StepError> {
         self.diagnostics.clear();
         self.movement.clear_diagnostics();
+        self.weapons.clear_diagnostics();
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
         for command in commands {
@@ -502,6 +536,14 @@ impl Sim {
                     let entity = self.entities.allocate(template, house, position)?;
                     self.registry.insert(entity).expect("capacity checked");
                     let slot = entity.slot;
+                    self.weapons.spawn(
+                        entity,
+                        position,
+                        self.rules.templates()[template.0 as usize]
+                            .weapon_slots
+                            .len(),
+                        &mut self.entities.weapons,
+                    );
                     if let Some(max_hp) = self.rules.templates()[template.0 as usize].max_hp {
                         self.entities.health.insert(slot, max_hp);
                     }
@@ -608,10 +650,16 @@ impl Sim {
         self.advance_movement();
         self.advance_projectiles(&mut frame_derived, &mut frame_fused);
         self.resolve_damage(&mut frame_derived, &mut frame_fused);
+        if !frame_fused {
+            self.auto_weapons();
+            self.resolve_damage(&mut frame_derived, &mut frame_fused);
+        }
         self.drain_due_events(frame_derived, frame_fused);
         Ok(self.frame)
     }
     fn despawn_entity(&mut self, entity: SlotHandle) {
+        self.weapons
+            .despawn(entity, self.entities.positions[entity.slot as usize]);
         self.timers.remove_entity(entity);
         self.movement.despawn(entity);
         self.registry.remove(entity);
