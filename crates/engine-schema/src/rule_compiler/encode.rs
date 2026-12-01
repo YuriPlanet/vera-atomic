@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Canonical encoding of typed rule tables.
 //!
 //! Each table is encoded in the order below, each sequence is prefixed with a
@@ -70,6 +73,7 @@ ids!(
     UiSlotId,
     UiPanelId,
     ArmorId,
+    TileEffectId,
     WarheadId
 );
 macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => {
@@ -185,6 +189,7 @@ impl Encode for EffectOp {
                 variant!(out, 27, a, source, kind, factor)
             }
             Self::RemoveModifier(a, source, kind) => variant!(out, 28, a, source, kind),
+            Self::ApplyTileEffect(a, id) => variant!(out, 29, a, id),
             Self::PreventDeath => variant!(out, 40),
         }
     }
@@ -306,8 +311,14 @@ impl Encode for UiPanelDef {
     fn encode(&self, _out: &mut Vec<u8>) {}
 }
 
+record!(TileEffectDef {
+    duration,
+    interval,
+    signal
+});
+
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 6];
+    let mut out = vec![0x56, 0x41, 0, 9];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -329,5 +340,6 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.ui_panels.encode(&mut out);
     tables.armors.encode(&mut out);
     tables.warheads.encode(&mut out);
+    tables.tile_effects.encode(&mut out);
     out
 }

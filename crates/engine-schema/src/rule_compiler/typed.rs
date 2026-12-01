@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Immutable, typed rule tables shared by the compiler and simulator.
 
 use crate::{CounterDef, CounterId, TagId, TemplateId};
@@ -9,6 +12,7 @@ macro_rules! ids { ($($name:ident),* $(,)?) => {$ (
 ids!(
     ArmorId,
     WarheadId,
+    TileEffectId,
     EventId,
     ConditionId,
     EffectId,
@@ -183,6 +187,7 @@ pub enum EffectOp {
     NotifyHouseEntitiesWithTag(ActorSelector, TagId, EventId),
     EnqueueFreeProduction(ActorSelector, AbilityId),
     DealDamage(ActorSelector, i64, Option<WarheadId>),
+    ApplyTileEffect(ActorSelector, TileEffectId),
     DestroySelf,
     PreventDeath,
     RefundCostIfAny,
@@ -348,6 +353,13 @@ pub struct WarheadDef {
     pub verses: Vec<(ArmorId, DamageResponse)>,
 }
 
+/// A generic timed effect applied to one map cell.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TileEffectDef {
+    pub duration: i64,
+    pub interval: i64,
+    pub signal: EventId,
+}
 /// A single immutable compilation consumed directly by the simulation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TypedTables {
@@ -370,4 +382,5 @@ pub struct TypedTables {
     pub ui_panels: Vec<UiPanelDef>,
     pub armors: Vec<ArmorDef>,
     pub warheads: Vec<WarheadDef>,
+    pub tile_effects: Vec<TileEffectDef>,
 }

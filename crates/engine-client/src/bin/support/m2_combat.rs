@@ -1,0 +1,229 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+//! Fixed 500-frame scripted combat, shield and timed tile-effect replay.
+use engine_map::{CellCoord, StaticMap, TerrainCell};
+use engine_math::SimFixed;
+use engine_net::{Recorder, Replay, ReplayError};
+use engine_schema::{Compilation, compile_ini};
+use engine_sim::{Command, HouseId, HouseSetup, Position, ScopeTarget, Sim};
+use std::{io, sync::Arc};
+
+const RULES: &str = include_str!("../../../tests/fixtures/m2-combat-500.ini");
+const GOLDEN: &str = include_str!("../../../tests/fixtures/m2-combat-500-hashes.txt");
+const FRAMES: usize = 500;
+fn compile() -> io::Result<Compilation> {
+    compile_ini("m2-combat-500.ini", RULES).map_err(|e| io::Error::other(format!("{e:?}")))
+}
+fn map() -> Arc<StaticMap> {
+    Arc::new(
+        StaticMap::from_cells(
+            (-2..=5)
+                .flat_map(|y| {
+                    (-2..=5).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                height: 0,
+                                blocked: false,
+                                edges: 15,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .expect("valid synthetic map"),
+    )
+}
+fn houses() -> Vec<HouseSetup> {
+    vec![
+        HouseSetup {
+            side: 0,
+            alliance: 0,
+        },
+        HouseSetup {
+            side: 1,
+            alliance: 1,
+        },
+    ]
+}
+fn position(x: i32, y: i32) -> Position {
+    Position {
+        x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
+        y: SimFixed::from_bits((i64::from(y) << 32) + (1 << 31)),
+    }
+}
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Observations {
+    pub initial_health: i64,
+    pub initial_fields: usize,
+    pub pulse_fields: usize,
+    pub pulse_health: i64,
+    pub recovered_shield: i64,
+    pub pre_impact_shield: i64,
+    pub impact_health: i64,
+    pub impact_shield: i64,
+    pub final_shield: i64,
+    pub protected_health: i64,
+    pub expired_fields: bool,
+}
+fn expected() -> Observations {
+    Observations {
+        initial_health: 250,
+        initial_fields: 2,
+        pulse_fields: 2,
+        pulse_health: 230,
+        recovered_shield: 10,
+        pre_impact_shield: 20,
+        impact_health: 200,
+        impact_shield: 0,
+        final_shield: 150,
+        protected_health: 300,
+        expired_fields: true,
+    }
+}
+fn other(error: impl std::fmt::Debug) -> io::Error {
+    io::Error::other(format!("{error:?}"))
+}
+pub fn record() -> io::Result<(Replay, Observations)> {
+    let compiled = compile()?;
+    let defender = compiled
+        .symbols
+        .template("Defender")
+        .ok_or_else(|| io::Error::other("missing Defender"))?;
+    let protected = compiled
+        .symbols
+        .template("Protected")
+        .ok_or_else(|| io::Error::other("missing Protected"))?;
+    let shield = compiled
+        .symbols
+        .counter("Shield")
+        .ok_or_else(|| io::Error::other("missing Shield"))?;
+    let impact = compiled
+        .symbols
+        .counter("Impact")
+        .ok_or_else(|| io::Error::other("missing Impact"))?;
+    let setup = vec![
+        Command::Spawn {
+            template: defender,
+            house: HouseId(0),
+            position: position(0, 0),
+        },
+        Command::Spawn {
+            template: protected,
+            house: HouseId(1),
+            position: position(3, 0),
+        },
+    ];
+    let world = map();
+    let houses = houses();
+    let mut sim = Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&world))
+        .map_err(other)?;
+    sim.step(&setup).map_err(other)?;
+    let unit = sim
+        .entities()
+        .find(|&id| sim.template(id) == Some(defender))
+        .ok_or_else(|| io::Error::other("missing defender"))?;
+    let immune = sim
+        .entities()
+        .find(|&id| sim.template(id) == Some(protected))
+        .ok_or_else(|| io::Error::other("missing protected"))?;
+    let target = ScopeTarget::Entity(unit);
+    let hp = |sim: &Sim| {
+        sim.health(unit)
+            .map(|v| v.0)
+            .ok_or_else(|| io::Error::other("defender died"))
+    };
+    let charge = |sim: &Sim| {
+        sim.counter(target, shield)
+            .ok_or_else(|| io::Error::other("missing shield state"))
+    };
+    let mut observed = Observations {
+        initial_health: hp(&sim)?,
+        initial_fields: sim.active_tile_effects(),
+        ..Observations::default()
+    };
+    let mut recorder = Recorder::new(&compiled.rules, world, houses, setup)?;
+    for frame in 1..=FRAMES {
+        let commands = if frame == 200 {
+            vec![Command::AddCounter {
+                target,
+                counter: impact,
+                delta: 1,
+            }]
+        } else {
+            Vec::new()
+        };
+        recorder.step(&mut sim, &commands)?;
+        match frame {
+            90 => {
+                observed.pulse_health = hp(&sim)?;
+                observed.pulse_fields = sim.active_tile_effects();
+            }
+            100 => observed.expired_fields = sim.active_tile_effects() == 0,
+            180 => observed.recovered_shield = charge(&sim)?,
+            195 => observed.pre_impact_shield = charge(&sim)?,
+            200 => {
+                observed.impact_health = hp(&sim)?;
+                observed.impact_shield = charge(&sim)?;
+            }
+            500 => {
+                observed.final_shield = charge(&sim)?;
+                observed.protected_health = sim
+                    .health(immune)
+                    .ok_or_else(|| io::Error::other("protected unit died"))?
+                    .0;
+            }
+            _ => {}
+        }
+    }
+    if observed != expected() {
+        return Err(io::Error::other(format!(
+            "combat observations do not match the fixture: {observed:?}"
+        )));
+    }
+    Ok((recorder.finish()?, observed))
+}
+pub fn verify(replay: &Replay) -> Result<Vec<u64>, ReplayError> {
+    replay.verify_on_map(compile().expect("valid combat fixture").rules, map())
+}
+pub fn matches_golden(hashes: &[u64]) -> bool {
+    hashes
+        .iter()
+        .map(|h| format!("{h:016x}"))
+        .eq(GOLDEN.lines().map(str::to_owned))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn combat_replay_has_observed_effects_and_first_changed_frame_200() {
+        let (replay, observed) = record().unwrap();
+        assert_eq!(observed, expected());
+        let hashes = verify(&replay).unwrap();
+        assert_eq!(hashes.len(), FRAMES);
+        if std::env::var_os("UPDATE_COMBAT_REPLAY_FIXTURE").is_some() {
+            let actual: String = hashes.iter().map(|h| format!("{h:016x}\n")).collect();
+            std::fs::write(
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/m2-combat-500-hashes.txt"
+                ),
+                actual,
+            )
+            .unwrap();
+        } else {
+            assert!(matches_golden(&hashes));
+        }
+        let mut changed = replay.clone();
+        let Command::AddCounter { delta, .. } = &mut changed.frame_commands_mut(199).unwrap()[0]
+        else {
+            panic!("expected frame 200 impact")
+        };
+        *delta = 0;
+        assert!(matches!(
+            verify(&changed),
+            Err(ReplayError::Diverged { frame: 200, .. })
+        ));
+    }
+}

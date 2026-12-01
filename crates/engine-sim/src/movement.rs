@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 mod hash;
 mod occupancy;
 
@@ -129,6 +132,9 @@ impl Movement {
         };
         ground_spawn_cell_at_center(position)
             .is_some_and(|cell| map.cell(cell).is_some_and(|c| !c.blocked) && !self.occupied(cell))
+    }
+    pub(super) fn occupant(&self, cell: CellCoord) -> Option<SlotHandle> {
+        self.occupancy.owner(cell)
     }
     fn occupied(&self, cell: CellCoord) -> bool {
         self.occupancy.owner(cell).is_some()

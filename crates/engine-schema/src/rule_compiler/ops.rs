@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::parse::{Index, Parse, call};
 use super::typed::*;
 use crate::{CounterId, TagId, TemplateId};
@@ -164,6 +167,9 @@ impl Parse for EffectOp {
                 i64::parse(a1, i)?,
                 Some(WarheadId::parse(warhead, i)?),
             ),
+            ("Eff_ApplyTileEffect", [a, tile]) => {
+                Self::ApplyTileEffect(ActorSelector::parse(a, i)?, TileEffectId::parse(tile, i)?)
+            }
             ("Eff_PreventDeath", []) => Self::PreventDeath,
             ("Eff_DestroySelf", []) => Self::DestroySelf,
             ("Eff_RefundCostIfAny", []) => Self::RefundCostIfAny,

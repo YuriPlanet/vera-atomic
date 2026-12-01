@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Binary storage for on-map input logs. The format uses little-endian fields.
 
 use std::fs::{self, File};
@@ -16,7 +19,7 @@ use engine_sim::{
 use super::{InputLog, Replay, ReplayWorld};
 
 const MAGIC: &[u8; 7] = b"VAREPL\0";
-const VERSION: u8 = 5;
+const VERSION: u8 = 8;
 pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_FRAMES: usize = 1_000_000;
 const MAX_COMMANDS: usize = MAX_ENTITIES + MAX_PLAYERS as usize;

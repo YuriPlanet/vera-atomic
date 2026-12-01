@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Deterministic, single-writer fixed-step simulation.
 //!
 //! A step applies commands in order, then processes their root events in order.
@@ -162,9 +165,11 @@ mod path_queue;
 mod scopes;
 mod search;
 mod storage;
+mod tile_effects;
 mod timers;
 use events::{Bucket, Event};
 use storage::{EntityStore, House, track};
+pub use tile_effects::{TILE_EFFECTS_PER_FRAME, TileEffectDiagnostic};
 
 pub struct Sim {
     rules: Rules,
@@ -191,6 +196,7 @@ pub struct Sim {
     timers: timers::Timers,
     elapsed_timers: Vec<timers::TimerOccurrence>,
     damage: damage::Damage,
+    tile_effects: tile_effects::TileEffects,
 }
 
 impl Sim {
@@ -305,6 +311,7 @@ impl Sim {
         let rules_fingerprint = rules.fingerprint();
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
         let movement = movement::Movement::new(map.as_deref());
+        let tile_effects = tile_effects::TileEffects::new(map.as_deref());
         Ok(Self {
             rules,
             rules_fingerprint,
@@ -330,6 +337,7 @@ impl Sim {
             timers,
             elapsed_timers: Vec::new(),
             damage: damage::Damage::default(),
+            tile_effects,
         })
     }
     pub fn entities(&self) -> impl Iterator<Item = EntityId> + '_ {
@@ -488,6 +496,7 @@ impl Sim {
     fn step_inner(&mut self, commands: &[Command]) -> Result<u64, StepError> {
         self.diagnostics.clear();
         self.movement.clear_diagnostics();
+        self.tile_effects.clear_diagnostic();
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
         for command in commands {
@@ -616,6 +625,7 @@ impl Sim {
         }
         self.roots = roots;
         self.advance_movement();
+        self.advance_tile_effects(&mut frame_derived, &mut frame_fused);
         self.resolve_damage(&mut frame_derived, &mut frame_fused);
         self.drain_due_events(frame_derived, frame_fused);
         Ok(self.frame)

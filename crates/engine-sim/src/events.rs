@@ -1,6 +1,9 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::*;
 use damage::{Hit, Phase};
-use engine_schema::{RuleDef, WarheadId};
+use engine_schema::{RuleDef, TileEffectId, WarheadId};
 use timers::{TimerKind, TimerOccurrence, TimerTarget};
 
 /// Rule names are IDs, never priorities within a commit.
@@ -157,6 +160,7 @@ enum Field {
     Counter(CounterId),
     Signal(EventId),
     Damage(Option<WarheadId>),
+    TileEffect(TileEffectId),
     PreventDeath,
     Modifier(engine_schema::ModifierKind, SlotHandle),
 }
@@ -281,6 +285,7 @@ impl Sim {
                     Effect::DealDamage(actor, damage, warhead) => {
                         (actor, Field::Damage(warhead), i128::from(damage), 0)
                     }
+                    Effect::ApplyTileEffect(actor, id) => (actor, Field::TileEffect(id), 0, 0),
                     Effect::PreventDeath => (ActorSelector::Self_, Field::PreventDeath, 0, 0),
                     Effect::SignalAfter(actor, signal, delay) => {
                         (actor, Field::Signal(signal), i128::from(delay), 1)
@@ -397,7 +402,7 @@ impl Sim {
                         merged.timer_cancel |= next.timer_cancel;
                     }
                     Field::Counter(_) | Field::Damage(_) => merged.value += next.value,
-                    Field::PreventDeath => {}
+                    Field::PreventDeath | Field::TileEffect(_) => {}
                 }
                 merged.intercept |= next.intercept;
                 merged.rule = merged.rule.min(next.rule);
@@ -501,7 +506,11 @@ impl Sim {
                     unreachable!("damage target must be an entity");
                 };
                 self.damage.pending.push(Hit {
-                    source: event.entity(),
+                    source: if matches!(event.bucket, Some(Bucket::Timer(TimerKind::Signal(_)))) {
+                        event.source
+                    } else {
+                        event.entity()
+                    },
                     target,
                     damage: write
                         .value
@@ -510,6 +519,16 @@ impl Sim {
                     warhead,
                     depth: event.depth + 1,
                 });
+            }
+            Field::TileEffect(id) => {
+                if let SlotTarget::Entity(target) = write.target
+                    && let Some(position) = self.position_slot(target)
+                {
+                    let source = event.source.or_else(|| event.entity());
+                    let def = &self.rules.tile_effects[id.0 as usize];
+                    self.tile_effects
+                        .apply(position.cell_floor(), id, source, self.frame, def);
+                }
             }
             Field::PreventDeath => self.damage.prevent_death = true,
         }
@@ -594,6 +613,38 @@ impl Sim {
         }
         elapsed.clear();
         self.elapsed_timers = elapsed;
+    }
+
+    pub(super) fn dispatch_tile_signal(
+        &mut self,
+        target: SlotHandle,
+        source: Option<SlotHandle>,
+        signal: EventId,
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+    ) {
+        let Some(template) = self.template_slot(target) else {
+            return;
+        };
+        if !self.event_rules.accepts_signal(None, signal)
+            && !self.event_rules.accepts_signal(Some(template), signal)
+        {
+            return;
+        }
+        self.timers
+            .record_dispatch(TimerTarget::Entity(target), signal);
+        self.drain(
+            Event {
+                bucket: Some(Bucket::Timer(TimerKind::Signal(signal))),
+                subject: SlotTarget::Entity(target),
+                source,
+                target: Some(target),
+                depth: 0,
+            },
+            &[],
+            frame_derived,
+            frame_fused,
+        );
     }
 }
 
@@ -727,6 +778,25 @@ pub(super) fn compute_unsupported(
             Effect::SetTag { actor, .. } => actor_ok(actor),
             Effect::AddCounter { actor, counter, .. } => {
                 actor_ok(actor) && scope_ok(actor, counter)
+            }
+            Effect::ApplyTileEffect(actor, id) => {
+                has_map
+                    && actor_ok(actor)
+                    && (actor != ActorSelector::Self_ || entity_subject)
+                    && matches!(
+                        actor,
+                        ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                    )
+                    && rules.tile_effects.get(id.0 as usize).is_some_and(|def| {
+                        def.duration > 0
+                            && def.interval > 0
+                            && (event_rules.accepts_signal(None, def.signal)
+                                || event_rules.templates.iter().any(|buckets| {
+                                    !buckets
+                                        .get(Bucket::Timer(TimerKind::Signal(def.signal)))
+                                        .is_empty()
+                                }))
+                    })
             }
             Effect::DealDamage(actor, _, _) => {
                 actor_ok(actor)

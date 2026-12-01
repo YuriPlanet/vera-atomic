@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::parse::{Fixed, Index, Reader};
 use super::schema;
 use super::typed::*;
@@ -183,6 +186,23 @@ pub fn compile(
             Kind::Armor => tables.armors.push(ArmorDef {
                 parent: r.optional("Parent"),
             }),
+            Kind::TileEffect => {
+                let duration = r.required::<i64>("Duration").unwrap_or(0);
+                let interval = r.required::<i64>("Interval").unwrap_or(0);
+                let signal = r.required("Signal").unwrap_or(EventId(0));
+                for (key, value) in [("Duration", duration), ("Interval", interval)] {
+                    if value <= 0
+                        && let Some(field) = s.fields.get(key)
+                    {
+                        r.report(field, format!("{key} must be positive"));
+                    }
+                }
+                tables.tile_effects.push(TileEffectDef {
+                    duration,
+                    interval,
+                    signal,
+                });
+            }
             Kind::Warhead => {
                 let mut verses: Vec<(ArmorId, DamageResponse)> =
                     r.optional("Verses").unwrap_or_default();

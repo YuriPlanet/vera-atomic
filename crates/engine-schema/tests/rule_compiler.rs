@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use engine_schema::{
     ActorSelector as A, ConditionOp as C, EffectOp as E, EventOp, IniLayer, RuleKind,
     compile_layers,
@@ -66,9 +69,9 @@ fn six_independent_fixtures_produce_deterministic_programs() {
 #[test]
 fn numeric_binary_version_and_little_endian_layout_are_stable() {
     let bytes = compile("empty.ini", "").rules.to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 6];
-    // Zero tags, followed by eighteen empty tables.
-    expected.extend_from_slice(&[0; 19 * 4]);
+    let mut expected = vec![0x56, 0x41, 0, 9];
+    // Zero tags, followed by nineteen empty tables.
+    expected.extend_from_slice(&[0; 20 * 4]);
     assert_eq!(bytes, expected);
 
     let bytes = compile(
@@ -77,14 +80,14 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     )
     .rules
     .to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 6];
+    let mut expected = vec![0x56, 0x41, 0, 9];
     expected.extend_from_slice(&0u32.to_le_bytes()); // tags
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(1); // House
     expected.extend_from_slice(&(-2i64).to_le_bytes());
     expected.extend_from_slice(&258i64.to_le_bytes());
     expected.extend_from_slice(&1i64.to_le_bytes());
-    expected.extend_from_slice(&[0; 17 * 4]);
+    expected.extend_from_slice(&[0; 18 * 4]);
     assert_eq!(bytes, expected);
 }
 #[test]
