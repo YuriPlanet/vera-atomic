@@ -50,9 +50,11 @@ fn fixed_values_use_signed_q32_and_checked_input() {
     assert_eq!(result.rules.entities[0].alpha, Some(1i64 << 31));
     assert_eq!(
         result.rules.data_links[0].apply_to_child,
-        vec![EffectOp::ModifyWeaponDamage(
+        vec![EffectOp::SetModifier(
             ActorSelector::Child,
-            1i64 << 30
+            ActorSelector::Source,
+            engine_schema::ModifierKind::WeaponDamage,
+            5i64 << 30
         )]
     );
     assert!(compile("[Entity:E]\nAppearance.Alpha=2147483648\n").is_err());
@@ -205,7 +207,7 @@ fn legacy_rule_and_prototype_operations_are_rejected() {
 #[test]
 fn encodes_actor_aware_operations_and_global_event() {
     let c = compile("[Tag:T]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Event:R]\nEvent=OnSpawn()\nGlobal=yes\nCondition=Cond_HasTag(Self,T,false),Cond_CounterGTE(OwnerHouse,C,5)\nEffect=Eff_SetTag(OwnerHouse,T,true),Eff_AddCounter(Self,C,-2)\n").unwrap();
-    let mut expected = vec![0x56, 0x41, 0, 11];
+    let mut expected = vec![0x56, 0x41, 0, 12];
     expected.extend_from_slice(&1u32.to_le_bytes()); // tag count
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(0); // Entity scope
@@ -232,7 +234,7 @@ fn encodes_actor_aware_operations_and_global_event() {
     expected.extend_from_slice(&(-2i64).to_le_bytes());
     expected.extend_from_slice(&0u32.to_le_bytes()); // templates
     expected.push(1); // global
-    expected.extend_from_slice(&[0; 18 * 4]); // remaining tables
+    expected.extend_from_slice(&[0; 19 * 4]); // remaining tables
     assert_eq!(c.rules.to_bytes(), expected);
 }
 #[test]
@@ -358,7 +360,6 @@ fn entity_fields_and_components_are_consistent() {
         inferred.rules.entities[0].components,
         vec![
             Component::Vitality,
-            Component::LocomotorTrack,
             Component::Appearance,
             Component::Collider
         ]
@@ -409,7 +410,7 @@ fn locomotor_mode_rejects_incompatible_specialized_components() {
         && e.section == "Entity:E"
         && e.line == 2
         && e.message.contains("mutually exclusive")));
-    assert!(compile("[Entity:E]\nComponents=Locomotor_Track\n").is_ok());
+    assert!(compile("[Entity:E]\nComponents=Locomotor_Track\n").is_err());
     for (mode, components) in [
         ("Mode=GroundTrack\n", "Locomotor_Track,Locomotor_Ballistic"),
         ("Mode=Ballistic\n", "Locomotor_Track,Locomotor_Ballistic"),
@@ -511,4 +512,47 @@ fn bounded_armor_lookup_shares_response_and_stops_at_the_step_limit() {
         Some(c.rules.damage_response(Some(WarheadId(0)), armor))
     );
     assert_eq!(enough, 0);
+}
+
+#[test]
+fn legacy_damage_delta_normalizes_to_source_modifier() {
+    let old = "[DataLink:L]\nOnSourceLost=Keep\nApplyToChild=Eff_ModifyWeaponDamage(Child,+25%)\n";
+    let new = old.replace(
+        "Eff_ModifyWeaponDamage(Child,+25%)",
+        "Eff_SetModifier(Child,Source,WeaponDamage,1.25)",
+    );
+    assert_eq!(
+        compile(old).unwrap().rules.to_bytes(),
+        compile(&new).unwrap().rules.to_bytes()
+    );
+    for bad in ["-101%", "2147483647"] {
+        let input = format!(
+            "[DataLink:L]\nOnSourceLost=Keep\nApplyToChild=Eff_ModifyWeaponDamage(Child,{bad})\n"
+        );
+        assert!(compile(&input).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn legacy_locomotor_flags_do_not_survive_compilation() {
+    for (mode, flag) in [
+        ("GroundTrack", "Locomotor_Track"),
+        ("Ballistic", "Locomotor_Ballistic"),
+    ] {
+        let implicit = format!("[Locomotor:L]\nMode={mode}\n[Entity:E]\nLocomotor=L\n");
+        let explicit =
+            format!("[Locomotor:L]\nMode={mode}\n[Entity:E]\nLocomotor=L\nComponents={flag}\n");
+        let a = compile(&implicit).unwrap();
+        let b = compile(&explicit).unwrap();
+        assert_eq!(a.rules.to_bytes(), b.rules.to_bytes());
+        assert!(a.rules.entities[0].components.is_empty());
+    }
+    for flag in ["Locomotor_Track", "Locomotor_Ballistic"] {
+        let errors = compile(&format!("[Entity:E]\nComponents={flag}\n")).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("requires a Locomotor definition"))
+        );
+    }
 }

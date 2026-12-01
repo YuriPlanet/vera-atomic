@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use engine_schema::{ArmorId, DamageOverflow, ModifierKind, TileEffectId, WarheadId};
+use engine_schema::{ArmorId, DamageOverflow, ModifierKind, StatusId, TileEffectId, WarheadId};
 
 /// The variant order is the canonical write order within one target.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -17,6 +17,7 @@ enum Field {
     Absorbed,
     Destroy,
     Modifier(ModifierKind, SlotHandle),
+    Status(StatusId),
 }
 
 #[derive(Clone, Copy)]
@@ -31,6 +32,7 @@ enum Write {
     Absorbed(i64),
     Destroy,
     Modifier(ModifierKind, SlotHandle, ModifierWrite),
+    Status(StatusId, bool),
 }
 
 #[derive(Clone, Copy)]
@@ -86,12 +88,15 @@ impl Write {
             Self::Absorbed(_) => Field::Absorbed,
             Self::Destroy => Field::Destroy,
             Self::Modifier(kind, source, _) => Field::Modifier(kind, source),
+            Self::Status(id, _) => Field::Status(id),
         }
     }
 
     fn merge(&mut self, other: Self) {
         match (self, other) {
-            (Self::Tag(_, a), Self::Tag(_, b)) => *a &= b,
+            (Self::Tag(_, a), Self::Tag(_, b)) | (Self::Status(_, a), Self::Status(_, b)) => {
+                *a &= b
+            }
             (Self::Counter(_, a), Self::Counter(_, b)) => {
                 a.amount += b.amount;
                 a.intercept = a.intercept.or(b.intercept);
@@ -476,6 +481,8 @@ impl Sim {
                 )
             }
             Effect::ApplyTileEffect(actor, id) => (actor, Write::TileEffect(id)),
+            Effect::ApplyStatus(actor, id) => (actor, Write::Status(id, true)),
+            Effect::RemoveStatus(actor, id) => (actor, Write::Status(id, false)),
             Effect::PreventDeath => (ActorSelector::Self_, Write::PreventDeath),
             Effect::DestroySelf => (ActorSelector::Self_, Write::Destroy),
             Effect::DestroyEntity(actor) => (actor, Write::Destroy),
@@ -847,6 +854,11 @@ impl Sim {
                         ModifierWrite::Set(factor) => Some(factor),
                     };
                     self.entities.modifiers.set(target, source, kind, factor);
+                }
+            }
+            Write::Status(id, present) => {
+                if let SlotTarget::Entity(target) = write.target {
+                    self.entities.statuses.set(&self.rules, target, id, present);
                 }
             }
             Write::Damage(warhead, damage) => {

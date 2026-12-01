@@ -8,14 +8,14 @@ mod rule_compiler;
 pub use rule_compiler::{
     AbilityDef, AreaLayer, AreaShape, AreaSort, ArmorDef, CastStepDef, ConditionDef,
     DamageResponse, DataLinkDef, EffectDef, EntityDef, EventDef, FilterDef, LocomotorDef,
-    ProjectileFlightDef, QueueManagerDef, SearchAreaDef, TileEffectDef, TypedTables, UiBindingDef,
-    UiButtonDef, UiPanelDef, UiSlotDef, ValueExprDef, WarheadDef, WeaponSlotDef,
+    ProjectileFlightDef, QueueManagerDef, SearchAreaDef, StatusDef, TileEffectDef, TypedTables,
+    UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef, ValueExprDef, WarheadDef, WeaponSlotDef,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, CastStepId, Color, Component, ConditionId, ConditionOp,
     CostMode, CounterComparison, DamageOverflow, DataLinkId, DestinationSelector, EffectId,
     EffectOp, EventId, EventOp, FilterId, FilterOp, LocomotorId, LocomotorMode, ModifierKind,
-    QueueManagerId, QueueMode, Relation, SearchAreaId, SourceLost, SourceOp, StepConnect,
+    QueueManagerId, QueueMode, Relation, SearchAreaId, SourceLost, SourceOp, StatusId, StepConnect,
     TileEffectId, Trajectory, TriggerMode, UiBindingId, UiButtonId, UiPanelId, UiSlotId,
     ValueExprId, ValueOp, WarheadId, WeaponSlotId,
 };
@@ -216,7 +216,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 11]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 12]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

@@ -122,9 +122,7 @@ impl Damage {
 
 impl Sim {
     fn weapon_damage_factor(&self, source: SlotHandle) -> i64 {
-        self.entities
-            .modifiers
-            .factor(source, ModifierKind::WeaponDamage)
+        self.combined_modifier(source, ModifierKind::WeaponDamage)
     }
 
     /// Current and maximum health of a living entity with a vitality component.
@@ -181,10 +179,7 @@ impl Sim {
         if !self.is_alive_slot(hit.target) {
             return;
         }
-        let damage_taken = self
-            .entities
-            .modifiers
-            .factor(hit.target, ModifierKind::DamageTaken);
+        let damage_taken = self.combined_modifier(hit.target, ModifierKind::DamageTaken);
         let armored = scale_damage(self.damage.remaining, response.factor);
         let pending = scale_damage(armored, damage_taken);
         if pending == 0 {

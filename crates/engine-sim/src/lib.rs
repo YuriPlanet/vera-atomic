@@ -140,6 +140,7 @@ pub enum RuntimeUnsupported {
     Event(EventId),
     Counter(CounterId),
     Entity(TemplateId),
+    Status(engine_schema::StatusId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -203,6 +204,7 @@ mod scopes;
 mod search;
 mod spatial;
 mod splash;
+mod status;
 mod storage;
 mod target_filter;
 mod tile_effects;
@@ -261,7 +263,7 @@ impl Sim {
     ) -> Option<i64> {
         self.registry
             .get(entity)
-            .map(|handle| self.entities.modifiers.factor(handle, kind))
+            .map(|handle| self.combined_modifier(handle, kind))
     }
     pub fn new(rules: Rules, house_count: u32) -> Self {
         Self::try_new(rules, house_count).expect("simulation rules contain unsupported operations")
@@ -608,8 +610,11 @@ impl Sim {
                         return Err(StepError::InvalidTemplate(template));
                     }
                     if self.rules.templates()[template.0 as usize]
-                        .components
-                        .contains(&Component::LocomotorBallistic)
+                        .locomotor
+                        .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+                        .is_some_and(|locomotor| {
+                            locomotor.mode == Some(engine_schema::LocomotorMode::Ballistic)
+                        })
                     {
                         return Err(StepError::InvalidProjectileTemplate(template));
                     }
@@ -627,6 +632,7 @@ impl Sim {
                     };
                     let entity = self.entities.allocate(template, house, pose)?;
                     self.registry.insert(entity).expect("capacity checked");
+                    self.mount_template_statuses(entity, template);
                     let slot = entity.slot;
                     self.weapons.spawn(
                         entity,
@@ -740,6 +746,7 @@ impl Sim {
             }
         }
         self.roots = roots;
+        self.advance_statuses(&mut frame_derived, &mut frame_fused);
         self.advance_movement();
         self.advance_projectiles(&mut frame_derived, &mut frame_fused);
         self.advance_tile_effects(&mut frame_derived, &mut frame_fused);

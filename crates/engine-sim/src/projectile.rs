@@ -150,6 +150,7 @@ impl Sim {
             },
         )?;
         self.registry.insert(entity).expect("capacity checked");
+        self.mount_template_statuses(entity, template);
         self.weapons.spawn(
             entity,
             self.rules.templates()[template.0 as usize]

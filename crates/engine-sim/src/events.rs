@@ -19,6 +19,7 @@ pub(super) enum Bucket {
     Counter(CounterId),
     Timer(TimerKind),
     TilePulse(EventId),
+    StatusPulse(EventId),
     Damage(Phase),
 }
 
@@ -322,7 +323,19 @@ impl Sim {
             .entity()
             .and_then(|entity| self.template_slot(entity))
             .map(|id| &self.event_rules.templates[id.0 as usize]);
-        if let Some(bucket) = event.bucket {
+        if let Some(Bucket::StatusPulse(id)) = event.bucket {
+            self.collect_effects(
+                event,
+                &[id.0 as usize],
+                &mut writes.leaves,
+                lanes,
+                &mut budget.effects,
+            )?;
+        } else if let Some(bucket) = event.bucket {
+            if let (Bucket::Damage(phase), Some(entity)) = (bucket, event.entity()) {
+                let ids = self.entities.statuses.responses(&self.rules, entity, phase);
+                self.collect_effects(event, &ids, &mut writes.leaves, lanes, &mut budget.effects)?;
+            }
             let bucket = match bucket {
                 Bucket::TilePulse(id) => Bucket::Timer(TimerKind::Signal(id)),
                 bucket => bucket,

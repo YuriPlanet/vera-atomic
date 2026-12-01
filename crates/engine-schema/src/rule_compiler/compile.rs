@@ -96,12 +96,46 @@ pub fn compile(
                 locomotor: r.optional("Locomotor"),
                 weapon_slots: r.optional("Weapons.Slots").unwrap_or_default(),
                 events: r.optional("Events").unwrap_or_default(),
+                statuses: r.optional("Statuses").unwrap_or_default(),
                 counters: r.optional("Counters").unwrap_or_default(),
                 abilities: r.optional("Abilities").unwrap_or_default(),
                 ui_bindings: r.optional("UiBindings").unwrap_or_default(),
                 alpha: r.optional::<Fixed>("Appearance.Alpha").map(|v| v.0),
                 collider_enabled: r.optional("Collider.Enabled"),
             }),
+            Kind::Status => {
+                let mut modifiers: Vec<(ModifierKind, i64)> =
+                    r.optional("Modifiers").unwrap_or_default();
+                modifiers.sort_unstable_by_key(|entry| entry.0);
+                if modifiers.windows(2).any(|pair| pair[0].0 == pair[1].0)
+                    && let Some(field) = s.fields.get("Modifiers")
+                {
+                    r.report(field, "duplicate modifier kind");
+                }
+                let period: Option<u64> = r.optional("Period");
+                let pulse = r.optional("Pulse");
+                if s.fields.contains_key("Period") != s.fields.contains_key("Pulse") {
+                    r.errors.push(error(
+                        &s.location.source,
+                        &s.location.section,
+                        s.location.line,
+                        "Period and Pulse must be specified together",
+                    ));
+                }
+                if period == Some(0)
+                    && let Some(field) = s.fields.get("Period")
+                {
+                    r.report(field, "Period must be positive");
+                }
+                tables.statuses.push(StatusDef {
+                    modifiers,
+                    period,
+                    pulse,
+                    damage_response: r.optional("DamageResponse"),
+                    disable_validator: r.optional("DisableValidator"),
+                    remove_validator: r.optional("RemoveValidator"),
+                });
+            }
             Kind::Condition => tables.conditions.push(ConditionDef {
                 op: r.optional("Op"),
                 all: r.optional("All").unwrap_or_default(),
@@ -536,6 +570,20 @@ fn check_entity_components(
                 "Locomotor_Track and Locomotor_Ballistic are mutually exclusive",
             ));
         }
+        if locomotor.is_none()
+            && entity
+                .components
+                .iter()
+                .any(|c| matches!(c, Component::LocomotorTrack | Component::LocomotorBallistic))
+            && let Some(field) = section.fields.get("Components")
+        {
+            errors.push(error(
+                &field.location.source,
+                &field.location.section,
+                field.location.line,
+                "locomotor component requires a Locomotor definition",
+            ));
+        }
         let required = [
             ("Vitality.MaxHP", entity.max_hp.map(|_| Component::Vitality)),
             ("Vitality.Armor", entity.armor.map(|_| Component::Vitality)),
@@ -588,5 +636,12 @@ fn check_entity_components(
                 entity.components.push(component);
             }
         }
+        // Legacy mode flags are input-only; the locomotor definition owns mode.
+        entity.components.retain(|component| {
+            !matches!(
+                component,
+                Component::LocomotorTrack | Component::LocomotorBallistic
+            )
+        });
     }
 }

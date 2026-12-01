@@ -1,0 +1,277 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use engine_math::SimFixed;
+use engine_schema::{ModifierKind, compile_ini};
+use engine_sim::{Command, HouseId, Position, ScopeTarget, Sim};
+
+fn position() -> Position {
+    Position {
+        x: SimFixed::from_bits(0),
+        y: SimFixed::from_bits(0),
+    }
+}
+
+const STATUS: &str = "[Counter:Off]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+[Counter:Remove]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+[Counter:Pulses]\nScope=Entity\nMin=0\nMax=100\nInitial=0\n\
+[Entity:Unit]\nStatuses=Slow\n\
+[Status:Slow]\nModifiers=MoveSpeed(0.5)\nPeriod=2\nPulse=Pulse\nDisableValidator=Enabled\nRemoveValidator=Keep\n\
+[Condition:Enabled]\nOp=Cond_CounterLT(Self,Off,1)\n\
+[Condition:Keep]\nOp=Cond_CounterLT(Self,Remove,1)\n\
+[Event:Pulse]\nEvent=OnCustomSignal(Pulse)\nEffect=Eff_AddCounter(Self,Pulses,1)\n";
+
+#[test]
+fn validator_pause_resume_restarts_period_and_remove_wins() {
+    let c = compile_ini("status.ini", STATUS).unwrap();
+    let template = c.symbols.template("Unit").unwrap();
+    let off = c.symbols.counter("Off").unwrap();
+    let remove = c.symbols.counter("Remove").unwrap();
+    let pulses = c.symbols.counter("Pulses").unwrap();
+    let mut sim = Sim::new(c.rules, 1);
+    sim.step(&[Command::Spawn {
+        template,
+        house: HouseId(0),
+        position: position(),
+    }])
+    .unwrap();
+    let unit = sim.entities().next().unwrap();
+    let target = ScopeTarget::Entity(unit);
+    assert_eq!(sim.status_count(unit), Some(1));
+    assert_eq!(
+        sim.modifier_factor(unit, ModifierKind::MoveSpeed),
+        Some(1_i64 << 31)
+    );
+    sim.step(&[]).unwrap();
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.counter(target, pulses), Some(1));
+    sim.step(&[Command::AddCounter {
+        target,
+        counter: off,
+        delta: 1,
+    }])
+    .unwrap();
+    assert_eq!(
+        sim.modifier_factor(unit, ModifierKind::MoveSpeed),
+        Some(1_i64 << 32)
+    );
+    for _ in 0..4 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.counter(target, pulses), Some(1));
+    sim.step(&[Command::AddCounter {
+        target,
+        counter: off,
+        delta: -1,
+    }])
+    .unwrap();
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.counter(target, pulses), Some(1));
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.counter(target, pulses), Some(2));
+    sim.step(&[
+        Command::AddCounter {
+            target,
+            counter: off,
+            delta: 1,
+        },
+        Command::AddCounter {
+            target,
+            counter: remove,
+            delta: 1,
+        },
+    ])
+    .unwrap();
+    sim.step(&[
+        Command::AddCounter {
+            target,
+            counter: off,
+            delta: -1,
+        },
+        Command::AddCounter {
+            target,
+            counter: remove,
+            delta: -1,
+        },
+    ])
+    .unwrap();
+    for _ in 0..3 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.counter(target, pulses), Some(2));
+    assert_eq!(sim.status_count(unit), Some(0));
+    assert_eq!(
+        sim.modifier_factor(unit, ModifierKind::MoveSpeed),
+        Some(1_i64 << 32)
+    );
+}
+
+#[test]
+fn same_bucket_remove_wins_and_slot_reuse_has_no_status() {
+    let ini = "[Counter:Control]\nScope=Entity\nMin=0\nMax=2\nInitial=0\n\
+[Entity:Unit]\nEvents=A,B\n[Status:Slow]\nModifiers=MoveSpeed(0.5)\n\
+[Event:A]\nEvent=OnCounterChanged(Control)\nEffect=Eff_ApplyStatus(Self,Slow)\n\
+[Event:B]\nEvent=OnCounterChanged(Control)\nEffect=Eff_RemoveStatus(Self,Slow)\n";
+    let c = compile_ini("status-writes.ini", ini).unwrap();
+    let template = c.symbols.template("Unit").unwrap();
+    let control = c.symbols.counter("Control").unwrap();
+    let mut sim = Sim::new(c.rules, 1);
+    sim.step(&[Command::Spawn {
+        template,
+        house: HouseId(0),
+        position: position(),
+    }])
+    .unwrap();
+    let old = sim.entities().next().unwrap();
+    assert_eq!(sim.status_count(old), Some(0));
+    sim.step(&[Command::AddCounter {
+        target: ScopeTarget::Entity(old),
+        counter: control,
+        delta: 1,
+    }])
+    .unwrap();
+    assert_eq!(
+        sim.modifier_factor(old, ModifierKind::MoveSpeed),
+        Some(1_i64 << 32)
+    );
+    sim.step(&[
+        Command::Despawn { entity: old },
+        Command::Spawn {
+            template,
+            house: HouseId(0),
+            position: position(),
+        },
+    ])
+    .unwrap();
+    let new = sim.entities().next().unwrap();
+    assert_ne!(old, new);
+    assert_eq!(sim.status_count(old), None);
+    assert_eq!(sim.status_count(new), Some(0));
+    assert_eq!(sim.modifier_factor(old, ModifierKind::MoveSpeed), None);
+    assert_eq!(
+        sim.modifier_factor(new, ModifierKind::MoveSpeed),
+        Some(1_i64 << 32)
+    );
+}
+
+#[test]
+fn damage_response_is_synchronous_and_requires_an_active_mount() {
+    let ini = "[Counter:Hit]\nScope=Entity\nMin=0\nMax=5\nInitial=0\n\
+[Counter:Off]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+[Counter:Shield]\nScope=Entity\nMin=0\nMax=15\nInitial=15\n\
+[Entity:Protected]\nVitality.MaxHP=100\nStatuses=Barrier\nEvents=Attack\n\
+[Entity:Unprotected]\nVitality.MaxHP=100\nEvents=Attack\n\
+[Status:Barrier]\nDamageResponse=Response\nDisableValidator=Enabled\n\
+[Condition:Enabled]\nOp=Cond_CounterLT(Self,Off,1)\n\
+[Event:Attack]\nEvent=OnCounterChanged(Hit)\nEffect=Eff_DealDamage(Self,10)\n\
+[Event:Response]\nEvent=OnPreTakeDamage\nEffect=Eff_InterceptDamageToCounter(Self,Shield)\n";
+    let c = compile_ini("status-response.ini", ini).unwrap();
+    let protected = c.symbols.template("Protected").unwrap();
+    let unprotected = c.symbols.template("Unprotected").unwrap();
+    let hit = c.symbols.counter("Hit").unwrap();
+    let off = c.symbols.counter("Off").unwrap();
+    let shield = c.symbols.counter("Shield").unwrap();
+    let mut sim = Sim::new(c.rules, 1);
+    sim.step(&[
+        Command::Spawn {
+            template: protected,
+            house: HouseId(0),
+            position: position(),
+        },
+        Command::Spawn {
+            template: unprotected,
+            house: HouseId(0),
+            position: position(),
+        },
+    ])
+    .unwrap();
+    let units: Vec<_> = sim.entities().collect();
+    let a = ScopeTarget::Entity(units[0]);
+    let b = ScopeTarget::Entity(units[1]);
+    sim.step(&[
+        Command::AddCounter {
+            target: a,
+            counter: hit,
+            delta: 1,
+        },
+        Command::AddCounter {
+            target: b,
+            counter: hit,
+            delta: 1,
+        },
+    ])
+    .unwrap();
+    assert_eq!(sim.health(units[0]), Some((100, 100)));
+    assert_eq!(sim.counter(a, shield), Some(5));
+    assert_eq!(sim.health(units[1]), Some((90, 100)));
+    assert_eq!(sim.counter(b, shield), Some(15));
+    sim.step(&[
+        Command::AddCounter {
+            target: a,
+            counter: off,
+            delta: 1,
+        },
+        Command::AddCounter {
+            target: a,
+            counter: hit,
+            delta: 1,
+        },
+    ])
+    .unwrap();
+    assert_eq!(sim.health(units[0]), Some((90, 100)));
+    assert_eq!(sim.counter(a, shield), Some(5));
+}
+
+#[test]
+fn repeated_mounts_are_unique_and_lifecycle_hashes_replay() {
+    let ini = "[Entity:Unit]\nStatuses=Slow\nEvents=A,B\n\
+[Status:Slow]\nModifiers=MoveSpeed(0.5)\n\
+[Event:A]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Slow)\n\
+[Event:B]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Slow)\n";
+    let compiled = compile_ini("status-hash.ini", ini).unwrap();
+    let template = compiled.symbols.template("Unit").unwrap();
+    let mut a = Sim::new(compiled.rules.clone(), 1);
+    let mut b = Sim::new(compiled.rules, 1);
+    let spawn = || Command::Spawn {
+        template,
+        house: HouseId(0),
+        position: position(),
+    };
+    a.step(&[spawn()]).unwrap();
+    b.step(&[spawn()]).unwrap();
+    let old_a = a.entities().next().unwrap();
+    let old_b = b.entities().next().unwrap();
+    assert_eq!(a.status_count(old_a), Some(1));
+    assert_eq!(a.state_hash(), b.state_hash());
+    a.step(&[Command::Despawn { entity: old_a }, spawn()])
+        .unwrap();
+    b.step(&[Command::Despawn { entity: old_b }, spawn()])
+        .unwrap();
+    let new_a = a.entities().next().unwrap();
+    assert_ne!(old_a, new_a);
+    assert_eq!(a.status_count(old_a), None);
+    assert_eq!(a.status_count(new_a), Some(1));
+    assert_eq!(a.state_hash(), b.state_hash());
+}
+
+#[test]
+fn unsupported_status_is_validated_only_when_reachable() {
+    let ini = "[Entity:Unit]\n[Status:Scan]\nPeriod=1\nPulse=Pulse\n\
+[Event:Pulse]\nEvent=OnCustomSignal(Pulse)\nEffect=Eff_SearchArea(Self,Area,Leaf)\n\
+[SearchArea:Area]\nRadius=1\n[Effect:Leaf]\nOp=Eff_DestroyEntity(Target)\n";
+    let unattached = compile_ini("unused-status.ini", ini).unwrap();
+    assert!(Sim::try_new(unattached.rules, 1).is_ok());
+    let mounted = compile_ini(
+        "mounted-status.ini",
+        &ini.replace("[Entity:Unit]", "[Entity:Unit]\nStatuses=Scan"),
+    )
+    .unwrap();
+    let error = Sim::try_new(mounted.rules, 1).err().unwrap();
+    assert!(
+        error
+            .unsupported_operations
+            .contains(&engine_sim::RuntimeUnsupported::Status(
+                engine_schema::StatusId(0)
+            ))
+    );
+}

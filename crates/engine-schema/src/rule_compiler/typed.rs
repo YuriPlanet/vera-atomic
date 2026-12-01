@@ -15,6 +15,7 @@ ids!(
     WarheadId,
     TileEffectId,
     EventId,
+    StatusId,
     ConditionId,
     EffectId,
     AbilityId,
@@ -221,7 +222,6 @@ pub enum EffectOp {
     SetDamage(ValueExprId),
     ApplyTagDuration(ActorSelector, TagId, i64),
     EnqueueAbility(ActorSelector, AbilityId),
-    ModifyWeaponDamage(ActorSelector, i64),
     NotifyHouseEntitiesWithTag(ActorSelector, TagId, EventId),
     EnqueueFreeProduction(ActorSelector, AbilityId),
     DealDamage(ActorSelector, i64, Option<WarheadId>),
@@ -243,6 +243,8 @@ pub enum EffectOp {
     AddTimerDuration(ActorSelector, EventId, i64),
     SetModifier(ActorSelector, ActorSelector, ModifierKind, i64),
     RemoveModifier(ActorSelector, ActorSelector, ModifierKind),
+    ApplyStatus(ActorSelector, StatusId),
+    RemoveStatus(ActorSelector, StatusId),
 }
 /// Overflow behavior when redirected damage exceeds counter capacity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -294,11 +296,21 @@ pub struct EntityDef {
     pub locomotor: Option<LocomotorId>,
     pub weapon_slots: Vec<WeaponSlotId>,
     pub events: Vec<EventId>,
+    pub statuses: Vec<StatusId>,
     pub counters: Vec<CounterId>,
     pub abilities: Vec<AbilityId>,
     pub ui_bindings: Vec<UiBindingId>,
     pub alpha: Option<i64>,
     pub collider_enabled: Option<bool>,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct StatusDef {
+    pub modifiers: Vec<(ModifierKind, i64)>,
+    pub period: Option<u64>,
+    pub pulse: Option<EventId>,
+    pub damage_response: Option<EventId>,
+    pub disable_validator: Option<ConditionId>,
+    pub remove_validator: Option<ConditionId>,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EventDef {
@@ -496,6 +508,7 @@ pub struct TypedTables {
     pub counters: Vec<CounterDef>,
     pub entities: Vec<EntityDef>,
     pub events: Vec<EventDef>,
+    pub statuses: Vec<StatusDef>,
     pub conditions: Vec<ConditionDef>,
     pub effects: Vec<EffectDef>,
     pub abilities: Vec<AbilityDef>,

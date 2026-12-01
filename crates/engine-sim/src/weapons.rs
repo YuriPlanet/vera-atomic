@@ -168,13 +168,12 @@ impl Sim {
     ) -> Result<Option<(usize, FireIntent, u64)>, ()> {
         let entity =
             &self.rules.templates()[self.entities.templates[shooter.slot as usize].0 as usize];
-        let modifiers = &self.entities.modifiers;
-        let rate = modifiers.factor_bounded(shooter, ModifierKind::AttackSpeed, budget)?;
+        let rate = self.combined_modifier_bounded(shooter, ModifierKind::AttackSpeed, budget)?;
         if rate == 0 {
             spend(budget)?;
             return Ok(None);
         }
-        let range = modifiers.factor_bounded(shooter, ModifierKind::Range, budget)?;
+        let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
         for (weapon_index, id) in entity.weapon_slots.iter().enumerate() {
             if *budget == 0 {
                 return Err(());
@@ -280,7 +279,7 @@ impl Sim {
             if let Some(candidate) = best {
                 let target = candidate.entity;
                 let firepower =
-                    modifiers.factor_bounded(shooter, ModifierKind::WeaponDamage, budget)?;
+                    self.combined_modifier_bounded(shooter, ModifierKind::WeaponDamage, budget)?;
                 let hit = FireIntent {
                     source: shooter,
                     target,
