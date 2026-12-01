@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Map-bounded spatial queries over committed entity positions.
 
-use super::{CellCoord, Layer, Position, SlotHandle, SpatialPose, StaticMap};
+use super::{CellCoord, Layer, Position, SlotHandle, SpatialPose, StaticMap, storage::ScopedTags};
 use engine_map::CellBounds;
+use engine_schema::TagId;
 use std::num::NonZeroU32;
 
 pub(super) fn spend(budget: &mut usize) -> Result<(), ()> {
@@ -171,13 +172,6 @@ impl ChunkList {
         }
     }
 
-    fn contains(&self, entity: SlotHandle) -> bool {
-        self.links
-            .get(entity.slot as usize)
-            .and_then(|link| *link)
-            .is_some_and(|link| link.entity == entity)
-    }
-
     fn insert(&mut self, chunk: usize, entity: SlotHandle) {
         let slot = entity.slot as usize;
         if self.links.len() <= slot {
@@ -219,9 +213,9 @@ pub(super) struct SpatialIndex {
     chunk_width: usize,
     non_base_splash: ChunkList,
     vitality: ChunkList,
-    tagged: ChunkList,
+    tagged: Vec<Vec<(TagId, ScopedTags)>>,
     tracked_tags: Vec<bool>,
-    tag_counts: Vec<u32>,
+    entity_tags: Vec<Vec<TagId>>,
     ground_heads: Vec<Option<Box<[Option<NonZeroU32>; 64]>>>,
     ground_links: Vec<Option<GroundLink>>,
 }
@@ -236,9 +230,9 @@ impl SpatialIndex {
             chunk_width,
             non_base_splash: ChunkList::new(chunk_width * chunk_height),
             vitality: ChunkList::new(chunk_width * chunk_height),
-            tagged: ChunkList::new(chunk_width * chunk_height),
+            tagged: vec![Vec::new(); chunk_width * chunk_height],
             tracked_tags: Vec::new(),
-            tag_counts: Vec::new(),
+            entity_tags: Vec::new(),
             ground_heads: vec![None; chunk_width * chunk_height],
             ground_links: Vec::new(),
         }
@@ -278,6 +272,11 @@ impl SpatialIndex {
             if membership.has_vitality() {
                 self.vitality.insert(index, entity);
             }
+            if let Some(tags) = self.entity_tags.get(entity.slot as usize) {
+                for &tag in tags {
+                    Self::set_chunk_tag(&mut self.tagged[index], tag, entity.slot, true);
+                }
+            }
         }
     }
 
@@ -293,20 +292,28 @@ impl SpatialIndex {
             if membership.has_vitality() {
                 self.vitality.remove(index, entity);
             }
-            if self.tagged.contains(entity) {
-                self.tagged.remove(index, entity);
+            if let Some(tags) = self.entity_tags.get(entity.slot as usize) {
+                for &tag in tags {
+                    Self::set_chunk_tag(&mut self.tagged[index], tag, entity.slot, false);
+                }
             }
         }
     }
 
-    pub(super) fn set_tagged(&mut self, entity: SlotHandle, pos: Position, present: bool) {
-        let Some(index) = self.chunk(pos.cell_floor()) else {
-            return;
-        };
-        match (self.tagged.contains(entity), present) {
-            (false, true) => self.tagged.insert(index, entity),
-            (true, false) => self.tagged.remove(index, entity),
-            _ => {}
+    fn set_chunk_tag(chunk: &mut Vec<(TagId, ScopedTags)>, tag: TagId, slot: u32, present: bool) {
+        match chunk.binary_search_by_key(&tag, |entry| entry.0) {
+            Ok(index) => {
+                chunk[index].1.set(slot as usize, present);
+                if chunk[index].1.is_empty() {
+                    chunk.remove(index);
+                }
+            }
+            Err(index) if present => {
+                let mut slots = ScopedTags::default();
+                slots.set(slot as usize, true);
+                chunk.insert(index, (tag, slots));
+            }
+            Err(_) => {}
         }
     }
 
@@ -341,30 +348,25 @@ impl SpatialIndex {
             return;
         }
         let slot = entity.slot as usize;
-        if self.tag_counts.len() <= slot {
-            self.tag_counts.resize(slot + 1, 0);
+        if self.entity_tags.len() <= slot {
+            self.entity_tags.resize_with(slot + 1, Vec::new);
         }
-        if present {
-            self.tag_counts[slot] += 1;
-        } else {
-            self.tag_counts[slot] -= 1;
+        let tags = &mut self.entity_tags[slot];
+        match tags.binary_search(&tag) {
+            Err(index) if present => tags.insert(index, tag),
+            Ok(index) if !present => {
+                tags.remove(index);
+            }
+            _ => return,
         }
-        self.refresh_tagged(entity, pos);
-    }
-
-    pub(super) fn refresh_tagged(&mut self, entity: SlotHandle, pos: Position) {
-        let present = self
-            .tag_counts
-            .get(entity.slot as usize)
-            .copied()
-            .unwrap_or(0)
-            != 0;
-        self.set_tagged(entity, pos, present);
+        if let Some(index) = self.chunk(pos.cell_floor()) {
+            Self::set_chunk_tag(&mut self.tagged[index], tag, entity.slot, present);
+        }
     }
 
     pub(super) fn clear_tags(&mut self, entity: SlotHandle) {
-        if let Some(count) = self.tag_counts.get_mut(entity.slot as usize) {
-            *count = 0;
+        if let Some(tags) = self.entity_tags.get_mut(entity.slot as usize) {
+            tags.clear();
         }
     }
 
@@ -387,12 +389,11 @@ impl SpatialIndex {
         let old = self.chunk(old);
         let new = self.chunk(new);
         if old != new {
-            let tagged = self
-                .tag_counts
+            let tags = self
+                .entity_tags
                 .get(entity.slot as usize)
-                .copied()
-                .unwrap_or(0)
-                != 0;
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             if let Some(index) = old {
                 if membership.has_non_base_splash() {
                     self.non_base_splash.remove(index, entity);
@@ -400,8 +401,8 @@ impl SpatialIndex {
                 if membership.has_vitality() {
                     self.vitality.remove(index, entity);
                 }
-                if self.tagged.contains(entity) {
-                    self.tagged.remove(index, entity);
+                for &tag in tags {
+                    Self::set_chunk_tag(&mut self.tagged[index], tag, entity.slot, false);
                 }
             }
             if let Some(index) = new {
@@ -411,8 +412,8 @@ impl SpatialIndex {
                 if membership.has_vitality() {
                     self.vitality.insert(index, entity);
                 }
-                if tagged {
-                    self.tagged.insert(index, entity);
+                for &tag in tags {
+                    Self::set_chunk_tag(&mut self.tagged[index], tag, entity.slot, true);
                 }
             }
         }
@@ -479,13 +480,13 @@ impl SpatialIndex {
         budget: &mut usize,
         visit: impl FnMut(SlotHandle, SpatialPose, i128, &mut usize) -> Result<(), ()>,
     ) -> Result<(), ()> {
-        self.visit_area(area, false, resolve_pose, budget, visit)
+        self.visit_area(area, None, resolve_pose, budget, visit)
     }
 
     pub(super) fn visit_area(
         &self,
         area: SearchArea,
-        tagged: bool,
+        index_tag: Option<TagId>,
         resolve_pose: impl Fn(u32) -> Option<(SlotHandle, SpatialPose)>,
         budget: &mut usize,
         mut visit: impl FnMut(SlotHandle, SpatialPose, i128, &mut usize) -> Result<(), ()>,
@@ -501,18 +502,32 @@ impl SpatialIndex {
         for y in top..=bottom {
             for x in left..=right {
                 spend(budget)?;
-                let list = if tagged { &self.tagged } else { &self.vitality };
-                let mut key = list.heads[y * self.chunk_width + x];
-                while let Some(slot) = key {
-                    spend(budget)?;
-                    let link = list.links[slot_index(slot)].unwrap();
-                    if let Some((entity, pose)) = resolve_pose(link.entity.slot)
-                        && entity == link.entity
-                        && let Some(distance) = area.distance_squared(pose)
-                    {
-                        visit(entity, pose, distance, budget)?;
+                let chunk = y * self.chunk_width + x;
+                if let Some(tag) = index_tag {
+                    let tags = &self.tagged[chunk];
+                    if let Ok(index) = tags.binary_search_by_key(&tag, |entry| entry.0) {
+                        for slot in tags[index].1.iter() {
+                            spend(budget)?;
+                            if let Some((entity, pose)) = resolve_pose(slot as u32)
+                                && let Some(distance) = area.distance_squared(pose)
+                            {
+                                visit(entity, pose, distance, budget)?;
+                            }
+                        }
                     }
-                    key = link.next;
+                } else {
+                    let mut key = self.vitality.heads[chunk];
+                    while let Some(slot) = key {
+                        spend(budget)?;
+                        let link = self.vitality.links[slot_index(slot)].unwrap();
+                        if let Some((entity, pose)) = resolve_pose(link.entity.slot)
+                            && entity == link.entity
+                            && let Some(distance) = area.distance_squared(pose)
+                        {
+                            visit(entity, pose, distance, budget)?;
+                        }
+                        key = link.next;
+                    }
                 }
             }
         }

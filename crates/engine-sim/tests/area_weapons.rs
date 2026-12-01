@@ -6,7 +6,7 @@ use std::sync::Arc;
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
 use engine_schema::{Symbols, compile_ini};
-use engine_sim::{Command, HouseId, HouseSetup, Layer, Position, Sim};
+use engine_sim::{Command, HouseId, HouseSetup, Layer, Position, ScopeTarget, Sim};
 
 fn setup(input: &str) -> (Sim, Symbols) {
     let compiled = compile_ini("area-weapons.ini", input).unwrap();
@@ -86,6 +86,116 @@ fn range_compatibility_and_named_shapes_share_weapon_selection() {
     let sphere = cylinder.replace("Cylinder", "Sphere");
     assert_eq!(health_after_shot(&cylinder), [100, 80]);
     assert_eq!(health_after_shot(&sphere), [80, 100]);
+}
+
+#[test]
+fn lowest_hp_weapon_selects_the_wounded_target_instead_of_the_nearest() {
+    let named = WEAPON.replace("Range=3", "SearchArea=Acquisition");
+    let ini = format!(
+        "{named}\n[SearchArea:Acquisition]\nRadius=3\nSortMode=LowestHP\n\
+         [Entity:Wounded]\nVitality.MaxHP=100\nEvents=Injury\n\
+         [Event:Injury]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,70)\n",
+    );
+    let (mut sim, symbols) = setup(&ini);
+    sim.step(&[
+        spawn(&symbols, "Shooter", 2, 0),
+        spawn(&symbols, "Target", 3, 1),
+        spawn(&symbols, "Wounded", 4, 1),
+    ])
+    .unwrap();
+    let hp: Vec<_> = sim
+        .entities()
+        .skip(1)
+        .map(|id| sim.health(id).unwrap().0)
+        .collect();
+    assert_eq!(hp, [100, 10]);
+}
+
+#[test]
+fn deterministic_random_filters_then_truncates_and_ignores_event_names() {
+    let selected = |event_name: &str| {
+        let ini = format!(
+            "[Tag:Allowed]\n[Tag:Marked]\n[Tag:Seen]\n\
+             [Entity:Emitter]\nEvents={event_name},Middle\n\
+             [Entity:Candidate]\nVitality.MaxHP=100\nTags=Allowed\n\
+             [Entity:Excluded]\nVitality.MaxHP=100\n\
+             [Event:{event_name}]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,Sample,Mark)\n\
+             [Event:Middle]\nEvent=OnSpawn\nEffect=Eff_SetTag(Self,Seen,true)\n\
+             [Effect:Mark]\nOp=Eff_SetTag(Target,Marked,true)\n\
+             [SearchArea:Sample]\nRadius=16\nSortMode=DeterministicRandom\nMaxTargets=4\nTargetFilter=Allowed\n\
+             [Filter:Allowed]\nRequireTags=Allowed\n",
+        );
+        let (mut sim, symbols) = setup(&ini);
+        let marked = symbols.tag("Marked").unwrap();
+        let mut commands = vec![
+            spawn(&symbols, "Emitter", 0, 0),
+            spawn(&symbols, "Excluded", 1, 1),
+        ];
+        commands.extend((2..12).map(|x| spawn(&symbols, "Candidate", x, 1)));
+        sim.step(&commands).unwrap();
+        assert!(!sim.has_tag(ScopeTarget::Entity(sim.entities().nth(1).unwrap()), marked));
+        sim.entities()
+            .skip(2)
+            .enumerate()
+            .filter_map(|(index, entity)| {
+                sim.has_tag(ScopeTarget::Entity(entity), marked)
+                    .then_some(index)
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = selected("AProbe");
+    assert_eq!(first.len(), 4);
+    assert_eq!(first, selected("AProbe"));
+    assert_eq!(first, selected("ZProbe"));
+}
+
+#[test]
+fn same_frame_tag_changes_update_the_exact_query_bucket() {
+    let input = "\
+[Tag:Indexed]
+[Tag:Seen]
+[Counter:Toggle]
+Scope=Entity
+Min=0
+Max=2
+Initial=0
+[Entity:Candidate]
+Events=Enable,Disable
+[Event:Enable]
+Event=OnCounterChanged(Toggle)
+Condition=Cond_CounterGTE(Self,Toggle,1)
+Effect=Eff_SetTag(Self,Indexed,true)
+[Event:Disable]
+Event=OnCounterChanged(Toggle)
+Condition=Cond_CounterGTE(Self,Toggle,2)
+Effect=Eff_SetTag(Self,Indexed,false),Eff_SetTag(Self,Seen,false)
+[Entity:Survey]
+Events=Scan
+[Event:Scan]
+Event=OnSpawn
+Effect=Eff_SearchArea(Self,Survey,Mark)
+[SearchArea:Survey]
+Radius=8
+IndexTag=Indexed
+[Effect:Mark]
+Op=Eff_SetTag(Target,Seen,true)
+";
+    let (mut sim, symbols) = setup(input);
+    sim.step(&[spawn(&symbols, "Candidate", 2, 1)]).unwrap();
+    let candidate = ScopeTarget::Entity(sim.entities().next().unwrap());
+    let toggle = Command::AddCounter {
+        target: candidate,
+        counter: symbols.counter("Toggle").unwrap(),
+        delta: 1,
+    };
+    let seen = symbols.tag("Seen").unwrap();
+    sim.step(&[toggle.clone(), spawn(&symbols, "Survey", 6, 0)])
+        .unwrap();
+    assert!(sim.has_tag(candidate, seen));
+    sim.step(&[toggle, spawn(&symbols, "Survey", 7, 0)])
+        .unwrap();
+    assert!(!sim.has_tag(candidate, seen));
+    assert!(sim.diagnostics().is_empty());
 }
 
 const BLAST: &str = "\

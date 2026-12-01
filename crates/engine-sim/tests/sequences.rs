@@ -259,9 +259,9 @@ fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
     use std::sync::Arc;
 
     // A 33x33 radius-16 query visits 25 chunks and these five occupants.
-    // Leave 16 work, less than the competing query needs, without consuming
-    // named-effect work during this independent splash priming root.
-    let repeated_splash = std::iter::repeat_n("Eff_DealDamage(Self,1,Blast)", 2184)
+    // Exhaust the splash work without consuming named-effect work during this
+    // independent priming root.
+    let repeated_splash = std::iter::repeat_n("Eff_DealDamage(Self,1,Blast)", 2185)
         .collect::<Vec<_>>()
         .join(",");
     let mut priming = vec!["E0000"; 15];

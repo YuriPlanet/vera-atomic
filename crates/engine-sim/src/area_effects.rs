@@ -67,7 +67,7 @@ impl Sim {
         };
         self.spatial.visit_area(
             geometry,
-            area.index_tag.is_some(),
+            area.index_tag,
             |index| self.indexed_pose(index),
             budget,
             |target, pose, distance, budget| {
@@ -77,12 +77,6 @@ impl Sim {
                         .is_some_and(|expected| expected != pose.surface_id)
                 {
                     return Ok(());
-                }
-                if let Some(tag) = area.index_tag {
-                    spatial::spend(budget)?;
-                    if !self.has_tag_slot(SlotTarget::Entity(target), tag) {
-                        return Ok(());
-                    }
                 }
                 let bound = Event {
                     target: Some(target),

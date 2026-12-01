@@ -17,6 +17,44 @@ fn spawn(template: TemplateId) -> Command {
 }
 
 #[test]
+fn destruction_from_any_damage_hook_stops_the_hit_at_that_generation() {
+    for hook in [
+        "OnPreTakeDamage",
+        "OnPreFatalDamage",
+        "OnPostTakeDamage",
+        "OnDeath",
+    ] {
+        let ini = format!(
+            "[Counter:Hit]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+             [Entity:Victim]\nVitality.MaxHP=100\nEvents=Attack,Remove\n\
+             [Entity:Replacement]\nVitality.MaxHP=77\n\
+             [Event:Attack]\nEvent=OnCounterChanged(Hit)\nEffect=Eff_DealDamage(Self,100)\n\
+             [Event:Remove]\nEvent={hook}\nEffect=Cleanup\n\
+             [Effect:Cleanup]\nSet=Destroy\n\
+             [Effect:Destroy]\nOp=Eff_DestroyEntity(Target)\n",
+        );
+        let program = compile_ini("destroy-in-hit.ini", &ini).unwrap();
+        let mut sim = Sim::new(program.rules, 1);
+        sim.step(&[spawn(program.symbols.template("Victim").unwrap())])
+            .unwrap();
+        let victim = sim.entities().next().unwrap();
+        sim.step(&[Command::AddCounter {
+            target: ScopeTarget::Entity(victim),
+            counter: program.symbols.counter("Hit").unwrap(),
+            delta: 1,
+        }])
+        .unwrap();
+        assert!(!sim.is_alive(victim), "{hook}");
+        assert_eq!(sim.entities().count(), 0, "{hook}");
+        sim.step(&[spawn(program.symbols.template("Replacement").unwrap())])
+            .unwrap();
+        let replacement = sim.entities().next().unwrap();
+        assert_ne!(replacement, victim, "{hook}");
+        assert_eq!(sim.health(replacement), Some((77, 77)), "{hook}");
+    }
+}
+
+#[test]
 fn uses_the_same_inherited_armor_response_for_damage_and_target_permissions() {
     let compiled = compile_ini(
         "armor.ini",

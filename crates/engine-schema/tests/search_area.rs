@@ -124,12 +124,18 @@ fn destroy_entity_preserves_its_selector() {
 }
 
 #[test]
-fn set_preserves_order_and_rejects_empty_conflicting_or_cyclic_definitions() {
+fn set_is_canonical_and_rejects_empty_conflicting_or_cyclic_definitions() {
     let rules = compile("[Effect:A]\nOp=Eff_DestroySelf()\n[Effect:B]\nOp=Eff_DestroySelf()\n[Effect:C]\nSet=B,A,B\n").unwrap().rules;
     assert_eq!(
         rules.effects[2].set,
-        vec![EffectId(1), EffectId(0), EffectId(1)]
+        vec![EffectId(0), EffectId(1), EffectId(1)]
     );
+    let a = "[Effect:A]\nOp=Eff_DestroySelf()\n[Effect:B]\nOp=Eff_DestroySelf()\n[Effect:C]\nSet=B,A,B\n[Event:First]\nEvent=OnSpawn()\nEffect=C\n";
+    let b = "[Effect:A]\nOp=Eff_DestroySelf()\n[Effect:B]\nOp=Eff_DestroySelf()\n[Effect:C]\nSet=B,B,A\n[Event:Renamed]\nEvent=OnSpawn()\nEffect=C\n";
+    let a = compile(a).unwrap();
+    let b = compile(b).unwrap();
+    assert_eq!(a.rules, b.rules);
+    assert_eq!(a.rules.to_bytes(), b.rules.to_bytes());
     for definition in [
         "[Effect:A]\nSet=\n",
         "[Effect:A]\nSet=Missing\n",

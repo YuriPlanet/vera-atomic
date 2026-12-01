@@ -248,11 +248,13 @@ fn tracked_tags_move_and_survive_reclassification_but_not_slot_reuse() {
     index.update_tag(first, pos(-7, -7), engine_schema::TagId(1), false, true);
     index.update_tag(first, pos(-7, -7), engine_schema::TagId(0), true, false);
     index.moved(first, pos(-7, -7), pos(1, -7), Membership::Other);
+    index.remove(first, pos(1, -7), Membership::Other);
+    index.insert(first, pos(1, -7), Membership::Ground);
     let mut found = Vec::new();
     index
         .visit_area(
             SearchArea::new(pos(1, -7), 0).unwrap(),
-            true,
+            Some(engine_schema::TagId(1)),
             |_| Some((first, pose(pos(1, -7)))),
             &mut 2,
             |entity, _, _, _| {
@@ -262,7 +264,7 @@ fn tracked_tags_move_and_survive_reclassification_but_not_slot_reuse() {
         )
         .unwrap();
     assert_eq!(found, [first]);
-    index.remove(first, pos(1, -7), Membership::Other);
+    index.remove(first, pos(1, -7), Membership::Ground);
     index.clear_tags(first);
     let reused = handle(0, 2);
     index.insert(reused, pos(1, -7), Membership::Other);
@@ -270,7 +272,68 @@ fn tracked_tags_move_and_survive_reclassification_but_not_slot_reuse() {
     index
         .visit_area(
             SearchArea::new(pos(1, -7), 0).unwrap(),
-            true,
+            Some(engine_schema::TagId(1)),
+            |_| unreachable!(),
+            &mut budget,
+            |_, _, _, _| unreachable!(),
+        )
+        .unwrap();
+    assert_eq!(budget, 0);
+}
+
+#[test]
+fn distinct_tags_do_not_consume_each_others_budget_across_move_and_reuse() {
+    let map = map();
+    let mut index = SpatialIndex::new(Some(&map));
+    let desired = engine_schema::TagId(0);
+    let other = engine_schema::TagId(1);
+    let inactive = engine_schema::TagId(2);
+    index.configure_tags(3, [desired, other].into_iter());
+    let first = handle(0, 1);
+    index.insert(first, pos(0, 0), Membership::Other);
+    index.update_tag(first, pos(0, 0), desired, false, true);
+    for slot in 1..=2048 {
+        let entity = handle(slot, 0);
+        index.insert(entity, pos(0, 0), Membership::Other);
+        index.update_tag(entity, pos(0, 0), other, false, true);
+        index.update_tag(entity, pos(0, 0), inactive, false, true);
+    }
+    let query = |index: &SpatialIndex, position, expected: Option<SlotHandle>| {
+        let mut budget = if expected.is_some() { 2 } else { 1 };
+        let mut found = Vec::new();
+        index
+            .visit_area(
+                SearchArea::new(position, 0).unwrap(),
+                Some(desired),
+                |slot| {
+                    assert_eq!(slot, first.slot);
+                    Some((first, pose(position)))
+                },
+                &mut budget,
+                |entity, _, _, _| {
+                    found.push(entity);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(found, expected.into_iter().collect::<Vec<_>>());
+        assert_eq!(budget, 0);
+    };
+    query(&index, pos(0, 0), Some(first));
+    index.moved(first, pos(0, 0), pos(8, 0), Membership::Other);
+    query(&index, pos(0, 0), None);
+    query(&index, pos(8, 0), Some(first));
+    index.remove(first, pos(8, 0), Membership::Other);
+    index.clear_tags(first);
+    let reused = handle(0, 2);
+    index.insert(reused, pos(8, 0), Membership::Other);
+    index.update_tag(reused, pos(8, 0), other, false, true);
+    query(&index, pos(8, 0), None);
+    let mut budget = 1;
+    index
+        .visit_area(
+            SearchArea::new(pos(0, 0), 0).unwrap(),
+            Some(inactive),
             |_| unreachable!(),
             &mut budget,
             |_, _, _, _| unreachable!(),
@@ -300,7 +363,7 @@ fn spherical_distance_respects_height_and_vitality_excludes_other_entities() {
     index
         .visit_area(
             cylinder,
-            false,
+            None,
             |_| unreachable!(),
             &mut budget,
             |_, _, _, _| unreachable!(),
@@ -342,19 +405,19 @@ fn splash_selects_layer_and_surface_including_entities_without_health() {
     );
     assert_eq!(
         index
-            .in_square(area, resolve, Layer::Air, 7, &mut 3)
+            .in_square(area, resolve, Layer::Air, 7, &mut 2)
             .unwrap(),
         [(air, 0)]
     );
     assert!(
         index
-            .in_square(area, resolve, Layer::Air, 0, &mut 3)
+            .in_square(area, resolve, Layer::Air, 0, &mut 2)
             .unwrap()
             .is_empty()
     );
     assert!(
         index
-            .in_square(area, resolve, Layer::Air, 7, &mut 2)
+            .in_square(area, resolve, Layer::Air, 7, &mut 1)
             .is_err()
     );
 }

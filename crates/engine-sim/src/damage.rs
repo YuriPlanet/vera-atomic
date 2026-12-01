@@ -169,11 +169,17 @@ impl Sim {
         self.damage.remaining = pending;
         self.damage.prevent_death = false;
         self.damage_event(hit, Phase::PreTake, frame_derived, fused, &mut chain);
+        if !self.is_alive_slot(hit.target) {
+            return;
+        }
         let Some(&old) = self.entities.health.get(hit.target.slot) else {
             return;
         };
         if self.damage.remaining >= old {
             self.damage_event(hit, Phase::PreFatal, frame_derived, fused, &mut chain);
+            if !self.is_alive_slot(hit.target) {
+                return;
+            }
         }
         let minimum = i128::from(self.damage.prevent_death);
         let next = (i128::from(old) - i128::from(self.damage.remaining))
@@ -182,9 +188,11 @@ impl Sim {
             self.entities.health.insert(hit.target.slot, next);
             self.damage_event(hit, Phase::PostTake, frame_derived, fused, &mut chain);
         }
-        if next == 0 {
+        if next == 0 && self.is_alive_slot(hit.target) {
             self.damage_event(hit, Phase::Death, frame_derived, fused, &mut chain);
-            self.despawn_entity(hit.target);
+            if self.is_alive_slot(hit.target) {
+                self.despawn_entity(hit.target);
+            }
         }
     }
 

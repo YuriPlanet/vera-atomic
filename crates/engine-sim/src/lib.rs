@@ -492,7 +492,6 @@ impl Sim {
             } else {
                 self.spatial.remove(entity, old.position, old_membership);
                 self.spatial.insert(entity, pose.position, new_membership);
-                self.spatial.refresh_tagged(entity, pose.position);
             }
         }
         let i = entity.slot as usize;

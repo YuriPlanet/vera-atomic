@@ -108,7 +108,8 @@ pub fn compile(
             Kind::Effect => {
                 let op = r.optional("Op");
                 let sequence = r.optional("Sequence").unwrap_or_default();
-                let set: Vec<EffectId> = r.optional("Set").unwrap_or_default();
+                let mut set: Vec<EffectId> = r.optional("Set").unwrap_or_default();
+                set.sort_unstable();
                 if let Some(field) = s.fields.get("Set")
                     && field.value.trim().is_empty()
                 {
