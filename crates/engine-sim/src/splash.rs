@@ -11,7 +11,8 @@ impl Sim {
         &self,
         center: Position,
         warhead: WarheadId,
-    ) -> Vec<(SlotHandle, i64)> {
+        budget: &mut usize,
+    ) -> Result<Vec<(SlotHandle, i64)>, ()> {
         let def = &self.rules.warheads[warhead.0 as usize];
         let radius = i128::from(def.cell_spread);
         debug_assert!(radius > 0 && self.map.is_some());
@@ -27,9 +28,11 @@ impl Sim {
                 ) else {
                     continue;
                 };
+                *budget = budget.checked_sub(1).ok_or(())?;
                 let Some(entity) = self.movement.occupant(CellCoord { x, y }) else {
                     continue;
                 };
+                *budget = budget.checked_sub(1).ok_or(())?;
                 let Some(position) = self.position_slot(entity) else {
                     continue;
                 };
@@ -45,7 +48,7 @@ impl Sim {
         }
         contacts.sort_unstable_by_key(|entry| entry.0);
         contacts.dedup_by_key(|entry| entry.0);
-        contacts
+        Ok(contacts)
     }
 }
 
@@ -157,6 +160,63 @@ mod tests {
     }
 
     #[test]
+    fn empty_repeated_splash_consumes_frame_budget_and_rejects_entire_bucket() {
+        let repeated = std::iter::repeat_n("Eff_DealDamage(Self,1,Blast)", 54)
+            .collect::<Vec<_>>()
+            .join(",");
+        let ini = format!(
+            "[Tag:Marked]\n[Warhead:Blast]\nCellSpread=16\n[Entity:Heavy]\nEvents=HeavyEvent\n[Entity:Small]\nEvents=SmallEvent\n[Event:HeavyEvent]\nEvent=OnSpawn\nEffect={repeated},Eff_SetTag(Self,Marked,true)\n[Event:SmallEvent]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,1,Blast),Eff_SetTag(Self,Marked,true)\n"
+        );
+        let compiled = compile_ini("work-budget.ini", &ini).unwrap();
+        let heavy = compiled.symbols.template("Heavy").unwrap();
+        let small = compiled.symbols.template("Small").unwrap();
+        let marked = compiled.symbols.tag("Marked").unwrap();
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map(3, 1),
+        )
+        .unwrap();
+        sim.step(&[
+            Command::Spawn {
+                template: heavy,
+                house: HouseId(0),
+                position: center(0, 0),
+            },
+            Command::Spawn {
+                template: small,
+                house: HouseId(0),
+                position: center(1, 0),
+            },
+        ])
+        .unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        assert!(
+            ids.iter()
+                .all(|&id| !sim.has_tag(ScopeTarget::Entity(id), marked))
+        );
+        assert_eq!(
+            sim.diagnostics()
+                .iter()
+                .filter(|d| d.kind == DiagnosticKind::SplashWorkLimit)
+                .count(),
+            2
+        );
+        sim.step(&[Command::Spawn {
+            template: small,
+            house: HouseId(0),
+            position: center(2, 0),
+        }])
+        .unwrap();
+        let fresh = sim.entities().last().unwrap();
+        assert!(sim.has_tag(ScopeTarget::Entity(fresh), marked));
+        assert!(sim.diagnostics().is_empty());
+    }
+
+    #[test]
     fn impact_splash_uses_landing_cell_after_original_target_is_replaced() {
         let compiled = compile_ini("splash.ini", INI).unwrap();
         let attacker = compiled.symbols.template("Attacker").unwrap();
@@ -257,7 +317,10 @@ mod tests {
             sim.movement.occupant(CellCoord { x: 4, y: 0 }),
             Some(handle)
         );
-        let contacts = sim.splash_contacts(center(3, 0), warhead);
+        let mut work = MAX_FRAME_SPLASH_WORK;
+        let contacts = sim
+            .splash_contacts(center(3, 0), warhead, &mut work)
+            .unwrap();
         assert_eq!(contacts.iter().filter(|entry| entry.0 == handle).count(), 1);
     }
 
@@ -313,6 +376,6 @@ mod tests {
                 .iter()
                 .all(|&id| sim.health(id) == Some((200, 200)))
         );
-        assert!(sim.is_alive_slot(projectile));
+        assert!(!sim.is_alive_slot(projectile));
     }
 }

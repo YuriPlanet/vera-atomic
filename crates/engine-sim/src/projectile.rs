@@ -60,6 +60,16 @@ pub(super) struct Flight {
     spawned: bool,
 }
 
+struct FlightUpdate {
+    entity: SlotHandle,
+    flight: Flight,
+    current: Position,
+    next: Position,
+    spawn: bool,
+    arrived: bool,
+    expired: bool,
+}
+
 impl Flight {
     pub(super) fn hash(&self, hash: &mut Fnv) {
         for handle in [self.source, self.target] {
@@ -192,10 +202,8 @@ impl Sim {
     pub(super) fn advance_projectiles(&mut self, frame_derived: &mut usize, fused: &mut bool) {
         let mut slots = self.entities.projectiles.slots.clone();
         slots.sort_unstable();
+        let mut updates = Vec::with_capacity(slots.len());
         for slot in slots {
-            if *fused {
-                break;
-            }
             let Some(mut flight) = self.entities.projectiles.get(slot).copied() else {
                 continue;
             };
@@ -203,25 +211,8 @@ impl Sim {
                 slot,
                 generation: self.entities.generations[slot as usize],
             };
-            if !flight.spawned {
-                flight.spawned = true;
-                self.entities.projectiles.insert(slot, flight);
-                self.drain(
-                    Event {
-                        bucket: Some(Bucket::Spawn),
-                        subject: SlotTarget::Entity(entity),
-                        source: Some(flight.source),
-                        target: Some(flight.target),
-                        depth: 0,
-                    },
-                    &[],
-                    frame_derived,
-                    fused,
-                );
-                if *fused || !self.is_alive_slot(entity) {
-                    continue;
-                }
-            }
+            let spawn = !flight.spawned;
+            flight.spawned = true;
             let current = self.entities.positions[slot as usize];
             let template = self.entities.templates[slot as usize];
             let def = &self.rules.templates()[template.0 as usize];
@@ -290,9 +281,56 @@ impl Sim {
                     }
                 }
             };
-            self.entities.positions[slot as usize] = next;
-            self.spatial.moved(entity, current, next);
-            if arrived {
+            updates.push(FlightUpdate {
+                entity,
+                flight,
+                current,
+                next,
+                spawn,
+                arrived,
+                expired: !arrived && flight.age >= profile.lifetime,
+            });
+        }
+        // Every trajectory above reads one world snapshot. Publish all movement
+        // before any spawn or arrival event can change another projectile.
+        for update in &updates {
+            self.entities.positions[update.entity.slot as usize] = update.next;
+            self.entities
+                .projectiles
+                .insert(update.entity.slot, update.flight);
+            self.spatial
+                .moved(update.entity, update.current, update.next);
+        }
+        for update in updates {
+            let FlightUpdate {
+                entity,
+                flight,
+                spawn,
+                arrived,
+                expired,
+                ..
+            } = update;
+            if !self.is_alive_slot(entity) {
+                continue;
+            }
+            if spawn && !*fused {
+                self.drain(
+                    Event {
+                        bucket: Some(Bucket::Spawn),
+                        subject: SlotTarget::Entity(entity),
+                        source: Some(flight.source),
+                        target: Some(flight.target),
+                        depth: 0,
+                    },
+                    &[],
+                    frame_derived,
+                    fused,
+                );
+            }
+            if !self.is_alive_slot(entity) {
+                continue;
+            }
+            if arrived && !*fused {
                 let target = self
                     .position_slot(flight.target)
                     .is_some_and(|position| position.cell_floor() == flight.aim.cell_floor())
@@ -309,11 +347,9 @@ impl Sim {
                     frame_derived,
                     fused,
                 );
-                self.entities.projectiles.remove(slot);
-            } else if flight.age >= profile.lifetime {
+            }
+            if (arrived || expired) && self.is_alive_slot(entity) {
                 self.despawn_entity(entity);
-            } else {
-                self.entities.projectiles.insert(slot, flight);
             }
         }
     }
@@ -336,7 +372,11 @@ mod tests {
 
     fn setup_with(profile: &str) -> (Sim, SlotHandle, SlotHandle, TemplateId) {
         let ini = INI.replace("Speed=0.5", profile);
-        let compiled = compile_ini("projectile.ini", &ini).unwrap();
+        setup_ini(&ini)
+    }
+
+    fn setup_ini(ini: &str) -> (Sim, SlotHandle, SlotHandle, TemplateId) {
+        let compiled = compile_ini("projectile.ini", ini).unwrap();
         let attacker = compiled.symbols.template("Attacker").unwrap();
         let target = compiled.symbols.template("Target").unwrap();
         let shot = compiled.symbols.template("Shot").unwrap();
@@ -389,6 +429,151 @@ mod tests {
         assert_eq!(sim.health(target_id), Some((60, 100)));
         assert!(!sim.is_alive_slot(projectile));
         assert!(sim.entities.projectiles.get(projectile.slot).is_none());
+    }
+
+    #[test]
+    fn arrival_always_retires_even_without_destroy_or_when_condition_fails() {
+        let no_destroy = INI.replace(",Eff_DestroySelf", "");
+        let failed = format!(
+            "[Tag:Never]\n{}",
+            INI.replace("Cond_Always", "Cond_HasTag(Self,Never,true)")
+        );
+        for (ini, hp) in [(no_destroy, 60), (failed, 100)] {
+            let (mut sim, source, target, shot) = setup_ini(&ini);
+            let projectile = sim
+                .launch_projectile(source, target, shot, 1_i64 << 32)
+                .unwrap();
+            for _ in 0..4 {
+                sim.step(&[]).unwrap();
+            }
+            assert!(!sim.is_alive_slot(projectile));
+            assert_eq!(sim.entities.health.get(target.slot), Some(&hp));
+            let reused = sim
+                .launch_projectile(source, target, shot, 1_i64 << 32)
+                .unwrap();
+            assert_eq!(reused.slot, projectile.slot);
+            assert_ne!(reused.generation, projectile.generation);
+        }
+    }
+
+    #[test]
+    fn physical_flight_advances_and_retires_even_after_event_fuse() {
+        let (mut sim, source, target, shot) = setup_with("Speed=1");
+        let projectile = sim
+            .launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
+        let mut derived = 0;
+        let mut fused = true;
+        sim.advance_projectiles(&mut derived, &mut fused);
+        assert_eq!(sim.position_slot(projectile), Some(pos(1)));
+        sim.advance_projectiles(&mut derived, &mut fused);
+        assert!(!sim.is_alive_slot(projectile));
+        assert_eq!(sim.entities.health.get(target.slot), Some(&100));
+    }
+
+    #[test]
+    fn real_frame_fuse_still_retires_arriving_projectile() {
+        let ini = format!(
+            "{INI}[Counter:C]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Entity:Overflow]\nEvents=Increment\n[Event:Increment]\nEvent=OnSpawn\nEffect=Eff_AddCounter(Self,C,1)\n"
+        );
+        let (mut sim, source, target, shot) = setup_ini(&ini.replace("Speed=0.5", "Speed=1"));
+        sim.entities.positions[target.slot as usize] = pos(1);
+        let projectile = sim
+            .launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
+        let compiled = compile_ini("overflow.ini", &ini).unwrap();
+        let overflow = compiled.symbols.template("Overflow").unwrap();
+        let command = Command::Spawn {
+            template: overflow,
+            house: HouseId(0),
+            position: pos(0),
+        };
+        sim.step(&vec![command; MAX_FRAME_DERIVED_EVENTS + 1])
+            .unwrap();
+        assert!(
+            sim.diagnostics()
+                .iter()
+                .any(|d| d.kind == DiagnosticKind::FrameEventLimit)
+        );
+        assert!(!sim.is_alive_slot(projectile));
+        assert_eq!(sim.entities.health.get(target.slot), Some(&100));
+    }
+
+    #[test]
+    fn guided_projectiles_read_the_same_pre_movement_positions() {
+        let (mut sim, left, right, shot) = setup_with("Trajectory=Guided\nSpeed=0.5\nTurnRate=1");
+        let a = sim
+            .launch_projectile(left, right, shot, 1_i64 << 32)
+            .unwrap();
+        let b = sim
+            .launch_projectile(right, left, shot, 1_i64 << 32)
+            .unwrap();
+        sim.entities.projectiles.get_mut(a.slot).unwrap().target = b;
+        sim.entities.projectiles.get_mut(b.slot).unwrap().target = a;
+        sim.step(&[]).unwrap();
+        assert_eq!(sim.entities.projectiles.get(a.slot).unwrap().aim, pos(2));
+        assert_eq!(sim.entities.projectiles.get(b.slot).unwrap().aim, pos(0));
+    }
+
+    #[test]
+    fn destroy_commits_after_modifiers_and_reused_source_has_no_links() {
+        let ini = INI.replace(
+            "Eff_DealDamage(Target,40),Eff_DestroySelf",
+            "Eff_DestroySelf,Eff_SetModifier(Target,Self,WeaponDamage,2)",
+        );
+        let compiled = compile_ini("destroy.ini", &ini).unwrap();
+        let attacker = compiled.symbols.template("Attacker").unwrap();
+        let target_template = compiled.symbols.template("Target").unwrap();
+        let shot = compiled.symbols.template("Shot").unwrap();
+        let mut sim = Sim::new(compiled.rules, 2);
+        sim.step(&[
+            Command::Spawn {
+                template: attacker,
+                house: HouseId(0),
+                position: pos(0),
+            },
+            Command::Spawn {
+                template: attacker,
+                house: HouseId(0),
+                position: pos(1),
+            },
+            Command::Spawn {
+                template: target_template,
+                house: HouseId(1),
+                position: pos(2),
+            },
+        ])
+        .unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        let source = sim.registry.get(ids[0]).unwrap();
+        let target = sim.registry.get(ids[2]).unwrap();
+        sim.step(&[Command::Despawn { entity: ids[1] }]).unwrap();
+        let projectile = sim
+            .launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
+        assert!(projectile.slot < target.slot);
+        for _ in 0..4 {
+            sim.step(&[]).unwrap();
+        }
+        assert!(!sim.is_alive_slot(projectile));
+        assert_eq!(
+            sim.entities
+                .modifiers
+                .factor(target, engine_schema::ModifierKind::WeaponDamage),
+            1_i64 << 32
+        );
+        let reused = sim
+            .launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
+        assert_eq!(reused.slot, projectile.slot);
+        sim.step(&[]).unwrap();
+        assert_eq!(
+            sim.entities
+                .modifiers
+                .factor(target, engine_schema::ModifierKind::WeaponDamage),
+            1_i64 << 32
+        );
+        sim.despawn_entity(reused);
     }
 
     #[test]

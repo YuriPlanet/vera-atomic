@@ -36,6 +36,7 @@ pub enum WeaponDiagnosticKind {
     EntityCapacity,
     EventLimit,
     FrameEventLimit,
+    SplashWorkLimit,
 }
 
 pub(super) struct Weapons {
@@ -374,8 +375,20 @@ impl Sim {
                     let center = self
                         .position_slot(intent.target)
                         .expect("selected live target");
-                    let contacts: Vec<_> = self
-                        .splash_contacts(center, id)
+                    let mut splash_budget = self.splash_work_remaining;
+                    let result = self.splash_contacts(center, id, &mut splash_budget);
+                    self.splash_work_remaining = splash_budget;
+                    let contacts = match result {
+                        Ok(contacts) => contacts,
+                        Err(()) => {
+                            self.weapons.diagnostics.push(WeaponDiagnostic {
+                                entity: self.registry.id(intent.source),
+                                kind: WeaponDiagnosticKind::SplashWorkLimit,
+                            });
+                            return false;
+                        }
+                    };
+                    let contacts: Vec<_> = contacts
                         .into_iter()
                         .filter_map(|(target, factor)| {
                             let amount =
