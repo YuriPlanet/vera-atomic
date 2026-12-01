@@ -170,8 +170,10 @@ mod projectile;
 mod projectile_math;
 mod scopes;
 mod search;
+mod spatial;
 mod splash;
 mod storage;
+mod target_filter;
 mod timers;
 mod weapons;
 use events::{Bucket, Event};
@@ -204,6 +206,7 @@ pub struct Sim {
     elapsed_timers: Vec<timers::TimerOccurrence>,
     damage: damage::Damage,
     weapons: weapons::Weapons,
+    spatial: spatial::SpatialIndex,
 }
 
 impl Sim {
@@ -318,10 +321,8 @@ impl Sim {
         let rules_fingerprint = rules.fingerprint();
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
         let movement = movement::Movement::new(map.as_deref());
-        let weapons = weapons::Weapons::new(
-            map.as_deref(),
-            rules.templates().iter().any(|e| !e.weapon_slots.is_empty()),
-        );
+        let weapons = weapons::Weapons::new();
+        let spatial = spatial::SpatialIndex::new(map.as_deref());
         Ok(Self {
             rules,
             rules_fingerprint,
@@ -348,6 +349,7 @@ impl Sim {
             elapsed_timers: Vec::new(),
             damage: damage::Damage::default(),
             weapons,
+            spatial,
         })
     }
     pub fn entities(&self) -> impl Iterator<Item = EntityId> + '_ {
@@ -537,13 +539,12 @@ impl Sim {
                     let entity = self.entities.allocate(template, house, position)?;
                     self.registry.insert(entity).expect("capacity checked");
                     let slot = entity.slot;
+                    self.spatial.insert(entity, position);
                     self.weapons.spawn(
                         entity,
-                        position,
                         self.rules.templates()[template.0 as usize]
                             .weapon_slots
                             .len(),
-                        &mut self.entities.weapons,
                     );
                     if let Some(max_hp) = self.rules.templates()[template.0 as usize].max_hp {
                         self.entities.health.insert(slot, max_hp);
@@ -659,8 +660,9 @@ impl Sim {
         Ok(self.frame)
     }
     fn despawn_entity(&mut self, entity: SlotHandle) {
-        self.weapons
-            .despawn(entity, self.entities.positions[entity.slot as usize]);
+        self.spatial
+            .remove(entity, self.entities.positions[entity.slot as usize]);
+        self.weapons.despawn(entity);
         self.timers.remove_entity(entity);
         self.movement.despawn(entity);
         self.registry.remove(entity);

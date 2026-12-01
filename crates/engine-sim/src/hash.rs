@@ -88,7 +88,7 @@ impl Sim {
         self.registry.hash(&mut h);
         self.timers.hash(&mut h);
         self.damage.hash(&mut h);
-        self.weapons.hash(&mut h, &self.entities.weapons);
+        self.weapons.hash(&mut h);
         h.0
     }
 }

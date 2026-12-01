@@ -16,7 +16,6 @@ pub(super) struct EntityStore {
     pub(super) entity_components: Vec<Components>,
     pub(super) health: DenseSparseSet<i64>,
     pub(super) projectiles: DenseSparseSet<super::projectile::Flight>,
-    pub(super) weapons: DenseSparseSet<super::weapons::WeaponState>,
     pub(super) modifiers: super::modifiers::Modifiers,
 }
 
@@ -34,7 +33,6 @@ impl EntityStore {
             entity_components: Vec::new(),
             health: DenseSparseSet::default(),
             projectiles: DenseSparseSet::default(),
-            weapons: DenseSparseSet::default(),
             modifiers: super::modifiers::Modifiers::default(),
         }
     }
@@ -77,7 +75,6 @@ impl EntityStore {
         self.live[i] = false;
         self.health.remove(entity.slot);
         self.projectiles.remove(entity.slot);
-        self.weapons.remove(entity.slot);
         for tag in self.entity_components[i].tags.drain(..) {
             self.entity_tags[tag as usize]
                 .as_mut()
