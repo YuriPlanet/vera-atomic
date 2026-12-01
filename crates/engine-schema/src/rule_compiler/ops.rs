@@ -25,6 +25,7 @@ impl Parse for ActorSelector {
             "Target" => Self::Target,
             "Actor" => Self::Actor,
             "OwnerHouse" => Self::OwnerHouse,
+            "CasterHouse" => Self::CasterHouse,
             "OwnerAlliance" => Self::OwnerAlliance,
             "OwnerSide" => Self::OwnerSide,
             "Global" => Self::Global,
@@ -51,6 +52,7 @@ impl Parse for EventOp {
             ("OnReachTarget", []) => Self::ReachTarget,
             ("OnEntityEnterArea", []) => Self::EntityEnterArea,
             ("OnPreTakeDamage", []) => Self::PreTakeDamage,
+            ("OnPreArmorDamage", []) => Self::PreArmorDamage,
             ("OnPreFatalDamage", []) => Self::PreFatalDamage,
             ("OnPostTakeDamage", []) => Self::PostTakeDamage,
             ("OnDeath", []) => Self::Death,
@@ -95,6 +97,17 @@ impl Parse for ConditionOp {
                         _ => CounterComparison::Less,
                     },
                     value: i64::parse(v, i)?,
+                }
+            }
+            (name @ ("Cond_ValueGT" | "Cond_ValueGTE" | "Cond_ValueLT"), [left, right]) => {
+                Self::CompareValue {
+                    left: ValueExprId::parse(left, i)?,
+                    right: ValueExprId::parse(right, i)?,
+                    comparison: match name {
+                        "Cond_ValueGT" => CounterComparison::Greater,
+                        "Cond_ValueGTE" => CounterComparison::GreaterOrEqual,
+                        _ => CounterComparison::Less,
+                    },
                 }
             }
             ("Cond_OwnerHasEntityWithTag", [a0]) => {
@@ -144,6 +157,38 @@ impl Parse for EffectOp {
                 ActorSelector::parse(a0, i)?,
                 CounterId::parse(a1, i)?,
             ),
+            ("Eff_RedirectDamageToCounter", [a, counter, armor, cap, penetration, overflow]) => {
+                let cap = i64::parse(cap, i)?;
+                let penetration_fixed = super::parse::Fixed::parse(penetration, i)?.0;
+                if cap < 0
+                    || !(0..=(1_i64 << 32)).contains(&penetration_fixed)
+                    || !unit_interval(penetration)
+                {
+                    return Err(
+                        "damage redirect cap must be nonnegative and penetration between 0 and 1"
+                            .into(),
+                    );
+                }
+                let overflow = match *overflow {
+                    "Spill" => DamageOverflow::Spill,
+                    "Discard" => DamageOverflow::Discard,
+                    _ => return Err(format!("invalid damage overflow {overflow}")),
+                };
+                Self::RedirectDamageToCounter(
+                    ActorSelector::parse(a, i)?,
+                    CounterId::parse(counter, i)?,
+                    ArmorId::parse(armor, i)?,
+                    cap,
+                    penetration_fixed,
+                    overflow,
+                )
+            }
+            ("Eff_AddCounterValue", [a, c, v]) => Self::AddCounterValue(
+                ActorSelector::parse(a, i)?,
+                CounterId::parse(c, i)?,
+                ValueExprId::parse(v, i)?,
+            ),
+            ("Eff_SetDamage", [v]) => Self::SetDamage(ValueExprId::parse(v, i)?),
             ("Eff_ApplyTagDuration", [a0, a1, a2]) => Self::ApplyTagDuration(
                 ActorSelector::parse(a0, i)?,
                 TagId::parse(a1, i)?,
@@ -171,6 +216,14 @@ impl Parse for EffectOp {
                 ActorSelector::parse(a0, i)?,
                 i64::parse(a1, i)?,
                 Some(WarheadId::parse(warhead, i)?),
+            ),
+            ("Eff_DealDamageValue", [a, v]) => {
+                Self::DealDamageValue(ActorSelector::parse(a, i)?, ValueExprId::parse(v, i)?, None)
+            }
+            ("Eff_DealDamageValue", [a, v, w]) => Self::DealDamageValue(
+                ActorSelector::parse(a, i)?,
+                ValueExprId::parse(v, i)?,
+                Some(WarheadId::parse(w, i)?),
             ),
             ("Eff_ApplyTileEffect", [a, tile]) => {
                 Self::ApplyTileEffect(ActorSelector::parse(a, i)?, TileEffectId::parse(tile, i)?)
@@ -241,6 +294,28 @@ impl Parse for EffectOp {
         Ok(result)
     }
 }
+
+// Check the authored decimal as well as the quantized value: an out-of-range
+// fraction must not become valid merely because Q32.32 truncates it to 0 or 1.
+fn unit_interval(s: &str) -> bool {
+    let s = s.trim();
+    let (number, percent) = s.strip_suffix('%').map_or((s, false), |v| (v, true));
+    let (negative, number) = number
+        .strip_prefix('-')
+        .map_or((false, number.strip_prefix('+').unwrap_or(number)), |v| {
+            (true, v)
+        });
+    let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+    let whole = whole.trim_start_matches('0');
+    let nonzero_fraction = fraction.bytes().any(|c| c != b'0');
+    if negative && (!whole.is_empty() || nonzero_fraction) {
+        return false;
+    }
+    let limit = if percent { "100" } else { "1" };
+    whole.len() < limit.len()
+        || (whole.len() == limit.len() && (whole < limit || (whole == limit && !nonzero_fraction)))
+}
+
 impl Parse for FilterOp {
     fn parse(s: &str, i: &Index) -> Result<Self, String> {
         let (name, args) = call(s)?;

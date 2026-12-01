@@ -10,6 +10,7 @@ macro_rules! ids { ($($name:ident),* $(,)?) => {$ (
     pub struct $name(pub u32);
 )*}; }
 ids!(
+    ValueExprId,
     ArmorId,
     WarheadId,
     TileEffectId,
@@ -36,6 +37,7 @@ pub enum ActorSelector {
     Target,
     Actor,
     OwnerHouse,
+    CasterHouse,
     TargetGroup,
     Child,
     Source,
@@ -149,6 +151,7 @@ pub enum EventOp {
     ReachTarget,
     EntityEnterArea,
     PreTakeDamage,
+    PreArmorDamage,
     PreFatalDamage,
     PostTakeDamage,
     Death,
@@ -184,6 +187,11 @@ pub enum ConditionOp {
         comparison: CounterComparison,
         value: i64,
     },
+    CompareValue {
+        left: ValueExprId,
+        right: ValueExprId,
+        comparison: CounterComparison,
+    },
     Ref(ConditionId),
     Always,
     EntityAlive(ActorSelector),
@@ -208,12 +216,16 @@ pub enum EffectOp {
     ResetCounter(ActorSelector, CounterId),
     TransferCounterScaled(ActorSelector, CounterId, ActorSelector, CounterId, i64),
     InterceptDamageToCounter(ActorSelector, CounterId),
+    RedirectDamageToCounter(ActorSelector, CounterId, ArmorId, i64, i64, DamageOverflow),
+    AddCounterValue(ActorSelector, CounterId, ValueExprId),
+    SetDamage(ValueExprId),
     ApplyTagDuration(ActorSelector, TagId, i64),
     EnqueueAbility(ActorSelector, AbilityId),
     ModifyWeaponDamage(ActorSelector, i64),
     NotifyHouseEntitiesWithTag(ActorSelector, TagId, EventId),
     EnqueueFreeProduction(ActorSelector, AbilityId),
     DealDamage(ActorSelector, i64, Option<WarheadId>),
+    DealDamageValue(ActorSelector, ValueExprId, Option<WarheadId>),
     ApplyTileEffect(ActorSelector, TileEffectId),
     DestroySelf,
     DestroyEntity(ActorSelector),
@@ -232,6 +244,37 @@ pub enum EffectOp {
     SetModifier(ActorSelector, ActorSelector, ModifierKind, i64),
     RemoveModifier(ActorSelector, ActorSelector, ModifierKind),
 }
+/// Overflow behavior when redirected damage exceeds counter capacity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DamageOverflow {
+    Spill,
+    Discard,
+}
+
+/// Flat postfix value expression; constants are signed Q32.32.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ValueOp {
+    Constant(i64),
+    Hp(ActorSelector),
+    MaxHp(ActorSelector),
+    Counter(ActorSelector, CounterId),
+    Distance(ActorSelector, ActorSelector),
+    Raw,
+    Absorbed,
+    Final,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Min,
+    Max,
+    Clamp,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ValueExprDef {
+    pub ops: Vec<ValueOp>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FilterOp {
     Ref(FilterId),
@@ -470,4 +513,5 @@ pub struct TypedTables {
     pub armors: Vec<ArmorDef>,
     pub warheads: Vec<WarheadDef>,
     pub tile_effects: Vec<TileEffectDef>,
+    pub value_exprs: Vec<ValueExprDef>,
 }

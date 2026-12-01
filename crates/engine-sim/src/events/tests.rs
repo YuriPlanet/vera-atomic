@@ -24,6 +24,7 @@ fn event_bindings_are_explicit_and_generation_checked() {
         bucket: Some(Bucket::Spawn),
         subject: SlotTarget::Entity(target),
         source: Some(source),
+        caster_house: None,
         target: Some(target),
         depth: 0,
         sequence_parent: None,

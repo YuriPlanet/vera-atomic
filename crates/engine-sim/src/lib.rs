@@ -207,6 +207,7 @@ mod storage;
 mod target_filter;
 mod tile_effects;
 mod timers;
+mod values;
 mod weapons;
 use events::{Bucket, Event};
 use storage::{EntityStore, House, track};
@@ -651,6 +652,7 @@ impl Sim {
                         bucket: Some(Bucket::Spawn),
                         subject: SlotTarget::Entity(entity),
                         source: None,
+                        caster_house: Some(house),
                         target: None,
                         depth: 0,
                         sequence_parent: None,

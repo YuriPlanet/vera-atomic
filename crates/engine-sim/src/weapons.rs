@@ -207,6 +207,7 @@ impl Sim {
                 bucket: None,
                 subject: SlotTarget::Entity(shooter),
                 source: Some(shooter),
+                caster_house: self.owner_slot(shooter),
                 target: None,
                 depth: 0,
                 sequence_parent: None,
@@ -416,9 +417,11 @@ impl Sim {
                         derived: contacts.len(),
                         stopped: false,
                     });
+                    let caster_house = self.owner_slot(intent.source);
                     for (target, amount) in contacts.into_iter() {
                         self.damage.pending.push(Hit {
                             source: Some(intent.source),
+                            caster_house,
                             target,
                             damage: amount,
                             firepower: Some(intent.firepower),

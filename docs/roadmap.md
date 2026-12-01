@@ -56,7 +56,8 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] 实现基础伤害管线，从火力倍率、`Armor`/`Verses` 和受伤倍率进入拦截、致死拦截、生命结算、受击后事件和死亡事件。用黄金例 3 验证护盾溢出与同帧受击优先，验证 `PreventDeath` 和死亡后槽位复用。[伤害回归](../crates/engine-sim/tests/damage.rs)
 - [x] 用分块索引和通用 `SearchArea` 实现 2D/3D、排序、层与表面筛选。旧 `WeaponSlot.Range` 由编译器展开，事件区域支持同桶 `Set` 和嵌套搜索。纯 INI 验收带标签弹体拦截、普通诱饵隔离及空中溅射。[区域契约与验收](adr-search-filter-cooldown.md)
 - [ ] 随迷雾接入 `RequireVisibleToCaster`，随技能状态机接入主动施放的通用效果链。非零表面地图和高度碰撞另验收。
-- [ ] 实现并验收完整同步可改写伤害管线。基础伤害 → 火力倍率 → `OnPreArmorDamage` 同步改写拦截（如护盾自身护甲/`Verses`、单次上限与穿透溢出控制）→ 本体 `Armor`/`Verses` → `OnPreTakeDamage` 同步改写拦截（本体减伤/反弹/转能）→ `OnPreFatalDamage` 与 `PreventDeath` → 扣血 → `OnPostTakeDamage` 处理解除隐形、反击和复仇 → `OnDeath`，接入有界定点 `ValueExpr` 与 `CasterHouse`/`CasterTemplate` 死后归属兜底快照。
+- [x] 接入护甲前同步改写、有界定点 `ValueExpr` 与 `CasterHouse` 快照。纯 INI 验收护盾自身护甲、单次上限、穿透和溢出、吸血和反伤，以及投射物和到期信号在施法者死亡及槽位复用后的阵营归属。[伤害契约](damage-primitives.md)
+- [ ] 接入 `CasterTemplate` 快照及解除隐形、反击、复仇等原版派生行为，分别验收其时序与兼容边界。
 - [x] 实现按来源存储、叠加与撤销数值修饰器。战斗和移动已读取火力、受伤、移速、攻速和射程倍率，回归覆盖运行结果与状态哈希。
 - [x] 通过 INI 地格信号运行伤害区、医疗区和检查点。验证地格刷新、持续期、占用者换入换出、免疫标签和作用域来源，统一进入 500 帧战斗录像。[地格信号](tile-effects.md)
 - [ ] 接入声明式 `Status`（聚合 `ModifierStack`、周期计时、`DamageResponse` 与 `DisableValidator`/`RemoveValidator`），用现有可嵌套区域和效果组合接入状态效果，以及隐形、反隐、免疫、控制状态与正交微调开关等行为。

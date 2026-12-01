@@ -11,12 +11,14 @@ struct Cursor {
 pub(super) struct Lane {
     stack: Vec<Cursor>,
     pub(super) rule: EventId,
+    event: Event,
 }
 impl Lane {
-    pub(super) fn new(id: EffectId, rule: EventId) -> Self {
+    pub(super) fn new(id: EffectId, rule: EventId, event: Event) -> Self {
         Self {
             stack: vec![Cursor { id, next: 0 }],
             rule,
+            event,
         }
     }
     fn next(&mut self, rules: &Rules, budget: &mut usize) -> BucketResult<Option<Effect>> {
@@ -153,7 +155,12 @@ impl Sim {
                 let result = (|| {
                     for lane in &mut group.lanes {
                         if let Some(effect) = lane.next(&self.rules, &mut work.effects)? {
-                            writes.leaves.push((lane.rule, effect));
+                            let event = Event {
+                                depth: group.context.event.depth,
+                                sequence_parent: group.context.event.sequence_parent,
+                                ..lane.event
+                            };
+                            writes.leaves.push((lane.rule, effect, event));
                         }
                     }
                     self.collect_leaves(group.context.event, &mut writes, &mut work)?;
@@ -206,6 +213,7 @@ mod tests {
                 bucket: Some(Bucket::Spawn),
                 subject: SlotTarget::Global,
                 source: None,
+                caster_house: None,
                 target: None,
                 depth: 0,
                 sequence_parent: None,
@@ -242,7 +250,7 @@ mod tests {
         let template = compiled.symbols.template("Unit").unwrap();
         let tag = compiled.symbols.tag("Marked").unwrap();
         let counter = compiled.symbols.counter("G").unwrap();
-        let lanes = ["SelfSeq", "SourceSeq", "TargetSeq", "GlobalSeq"]
+        let mut lanes: Vec<Lane> = ["SelfSeq", "SourceSeq", "TargetSeq", "GlobalSeq"]
             .into_iter()
             .map(|name| {
                 let id = compiled
@@ -251,7 +259,19 @@ mod tests {
                     .find(|s| s.kind == RuleKind::Effect && s.name == name)
                     .unwrap()
                     .id;
-                Lane::new(EffectId(id), EventId(0))
+                Lane::new(
+                    EffectId(id),
+                    EventId(0),
+                    Event {
+                        bucket: None,
+                        subject: SlotTarget::Global,
+                        source: None,
+                        caster_house: None,
+                        target: None,
+                        depth: 0,
+                        sequence_parent: None,
+                    },
+                )
             })
             .collect();
         let mut sim = Sim::new(compiled.rules, 1);
@@ -273,10 +293,14 @@ mod tests {
             bucket: Some(Bucket::Spawn),
             subject: SlotTarget::Entity(handles[0]),
             source: Some(handles[1]),
+            caster_house: None,
             target: Some(handles[2]),
             depth: 0,
             sequence_parent: None,
         };
+        for lane in &mut lanes {
+            lane.event = event;
+        }
         sim.step(&[
             Command::Despawn { entity: ids[0] },
             Command::Despawn { entity: ids[1] },

@@ -80,7 +80,8 @@ ids!(
     UiPanelId,
     ArmorId,
     TileEffectId,
-    WarheadId
+    WarheadId,
+    ValueExprId
 );
 macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => {
     impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { let n: u8 = match self { $($variant => $n,)* }; n.encode(out); } }
@@ -100,6 +101,7 @@ plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort
 plain_enum!(AreaLayer { AreaLayer::Ground => 0, AreaLayer::Air => 1, AreaLayer::Subterranean => 2 });
 plain_enum!(Color { Color::Blue => 0, Color::Red => 1, Color::Green => 2, Color::Yellow => 3, Color::White => 4 });
 plain_enum!(CounterComparison { CounterComparison::Greater => 0, CounterComparison::GreaterOrEqual => 1, CounterComparison::Less => 2 });
+plain_enum!(DamageOverflow { DamageOverflow::Spill => 0, DamageOverflow::Discard => 1 });
 impl Encode for ModifierKind {
     fn encode(&self, out: &mut Vec<u8>) {
         (*self as u8).encode(out);
@@ -121,6 +123,7 @@ impl Encode for ActorSelector {
             Self::OwnerAlliance => variant!(out, 8),
             Self::OwnerSide => variant!(out, 9),
             Self::Global => variant!(out, 10),
+            Self::CasterHouse => variant!(out, 11),
         }
     }
 }
@@ -138,6 +141,7 @@ impl Encode for EventOp {
             Self::PreFatalDamage => variant!(out, 32),
             Self::PostTakeDamage => variant!(out, 33),
             Self::Death => variant!(out, 34),
+            Self::PreArmorDamage => variant!(out, 35),
         }
     }
 }
@@ -160,6 +164,11 @@ impl Encode for ConditionOp {
             Self::EntityAlive(a) => variant!(out, 4, a),
             Self::OwnerHasEntityWithTag(t) => variant!(out, 10, t),
             Self::TriggeredTimesGte(a, e, n) => variant!(out, 11, a, e, n),
+            Self::CompareValue {
+                left,
+                right,
+                comparison,
+            } => variant!(out, 12, left, right, comparison),
         }
     }
 }
@@ -207,6 +216,33 @@ impl Encode for EffectOp {
             Self::RemoveModifier(a, source, kind) => variant!(out, 28, a, source, kind),
             Self::ApplyTileEffect(a, id) => variant!(out, 29, a, id),
             Self::PreventDeath => variant!(out, 40),
+            Self::DealDamageValue(a, v, w) => variant!(out, 43, a, v, w),
+            Self::SetDamage(v) => variant!(out, 44, v),
+            Self::AddCounterValue(a, c, v) => variant!(out, 45, a, c, v),
+            Self::RedirectDamageToCounter(a, c, armor, cap, penetration, overflow) => {
+                variant!(out, 46, a, c, armor, cap, penetration, overflow)
+            }
+        }
+    }
+}
+impl Encode for ValueOp {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Constant(v) => variant!(out, 0, v),
+            Self::Hp(a) => variant!(out, 1, a),
+            Self::MaxHp(a) => variant!(out, 2, a),
+            Self::Counter(a, c) => variant!(out, 3, a, c),
+            Self::Distance(a, b) => variant!(out, 4, a, b),
+            Self::Raw => variant!(out, 5),
+            Self::Absorbed => variant!(out, 6),
+            Self::Final => variant!(out, 7),
+            Self::Add => variant!(out, 8),
+            Self::Sub => variant!(out, 9),
+            Self::Mul => variant!(out, 10),
+            Self::Div => variant!(out, 11),
+            Self::Min => variant!(out, 12),
+            Self::Max => variant!(out, 13),
+            Self::Clamp => variant!(out, 14),
         }
     }
 }
@@ -362,9 +398,10 @@ record!(TileEffectDef {
     interval,
     signal
 });
+record!(ValueExprDef { ops });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 10];
+    let mut out = vec![0x56, 0x41, 0, 11];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -388,6 +425,7 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.armors.encode(&mut out);
     tables.warheads.encode(&mut out);
     tables.tile_effects.encode(&mut out);
+    tables.value_exprs.encode(&mut out);
     out
 }
 
@@ -407,5 +445,16 @@ mod tests {
         bytes.clear();
         EffectOp::DestroySelf.encode(&mut bytes);
         assert_eq!(bytes, [15]);
+    }
+
+    #[test]
+    fn value_and_damage_operation_codes_are_stable() {
+        let mut bytes = Vec::new();
+        EventOp::PreArmorDamage.encode(&mut bytes);
+        ActorSelector::CasterHouse.encode(&mut bytes);
+        ValueOp::Raw.encode(&mut bytes);
+        ValueOp::Clamp.encode(&mut bytes);
+        EffectOp::SetDamage(ValueExprId(258)).encode(&mut bytes);
+        assert_eq!(bytes, [35, 11, 5, 14, 44, 2, 1, 0, 0]);
     }
 }

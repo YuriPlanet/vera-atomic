@@ -4,6 +4,7 @@
 use super::Kind;
 pub fn kind(s: &str) -> Option<Kind> {
     Some(match s {
+        "ValueExpr" => Kind::ValueExpr,
         "Tag" => Kind::Tag,
         "Counter" => Kind::Counter,
         "Entity" => Kind::Entity,
