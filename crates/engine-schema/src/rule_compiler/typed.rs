@@ -129,12 +129,13 @@ pub enum CounterComparison {
     Less,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[repr(u8)]
 pub enum ModifierKind {
-    WeaponDamage,
-    DamageTaken,
-    MoveSpeed,
-    AttackSpeed,
-    Range,
+    WeaponDamage = 0,
+    DamageTaken = 1,
+    MoveSpeed = 2,
+    AttackSpeed = 3,
+    Range = 4,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConditionOp {

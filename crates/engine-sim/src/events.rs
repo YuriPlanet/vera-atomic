@@ -606,7 +606,10 @@ pub(super) fn compute_unsupported(
         ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0);
         let supported_primitive = |condition| match condition {
             Condition::Always => true,
-            Condition::EntityAlive(actor) => actor_ok(actor),
+            Condition::EntityAlive(actor) => matches!(
+                actor,
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+            ),
             Condition::TriggeredTimesGte(actor, _, count) => {
                 count >= 0
                     && matches!(
