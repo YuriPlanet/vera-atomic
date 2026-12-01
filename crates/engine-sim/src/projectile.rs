@@ -454,6 +454,17 @@ mod tests {
     }
 
     #[test]
+    fn launch_firepower_participates_in_hash_before_impact() {
+        let (mut a, source_a, target_a, shot_a) = setup();
+        let (mut b, source_b, target_b, shot_b) = setup();
+        a.launch_projectile(source_a, target_a, shot_a, 1_i64 << 32)
+            .unwrap();
+        b.launch_projectile(source_b, target_b, shot_b, 2_i64 << 32)
+            .unwrap();
+        assert_ne!(a.state_hash(), b.state_hash());
+    }
+
+    #[test]
     fn projectile_does_not_claim_or_release_ground_occupancy() {
         use engine_map::TerrainCell;
         let compiled = compile_ini("projectile.ini", INI).unwrap();
