@@ -136,7 +136,6 @@ impl Sim {
         let owner = self.owner_slot(source).expect("live source");
         let entity = self.entities.allocate(template, owner, position)?;
         self.registry.insert(entity).expect("capacity checked");
-        self.spatial.insert(entity, position);
         self.weapons.spawn(
             entity,
             self.rules.templates()[template.0 as usize]
@@ -154,6 +153,8 @@ impl Sim {
         };
         if let Some(max_hp) = self.rules.templates()[template.0 as usize].max_hp {
             self.entities.health.insert(entity.slot, max_hp);
+            self.spatial
+                .insert(entity, position, spatial::Membership::Vitality);
         }
         let tags = self.rules.templates()[template.0 as usize].tags.clone();
         for tag in tags {
@@ -297,8 +298,14 @@ impl Sim {
             self.entities
                 .projectiles
                 .insert(update.entity.slot, update.flight);
-            self.spatial
-                .moved(update.entity, update.current, update.next);
+            if self.entities.health.get(update.entity.slot).is_some() {
+                self.spatial.moved(
+                    update.entity,
+                    update.current,
+                    update.next,
+                    spatial::Membership::Vitality,
+                );
+            }
         }
         // Only roots and terminal flights need canonical ordering; ordinary
         // motion is independent and already committed from the snapshot.

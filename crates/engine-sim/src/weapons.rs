@@ -205,82 +205,81 @@ impl Sim {
                 .clamp(0, i128::from(MAX_RANGE)) as i64;
             let area = spatial::SearchArea::new(origin, radius)?;
             let mut best: Option<(i128, u32, SlotHandle)> = None;
-            self.spatial.visit(area, budget, |index, budget| {
-                let target = SlotHandle {
-                    slot: index,
-                    generation: self.entities.generations[index as usize],
-                };
-                let Some(template) = self.template_slot(target) else {
-                    return Ok(());
-                };
-                if self.entities.health.get(index).is_none() {
-                    return Ok(());
-                }
-                let pos = self.entities.positions[index as usize];
-                let Some(distance) = area.distance(pos) else {
-                    return Ok(());
-                };
-                let event = Event {
-                    bucket: None,
-                    subject: SlotTarget::Entity(shooter),
-                    source: Some(shooter),
-                    target: Some(target),
-                    depth: 0,
-                    sequence_parent: None,
-                };
-                if slot.target_filter.is_none()
-                    && ability.target_filter.is_none()
-                    && self.house_setup[self.entities.owners[shooter.slot as usize].0 as usize]
-                        .alliance
-                        == self.house_setup[self.entities.owners[target.slot as usize].0 as usize]
+            self.spatial.visit_vitality(
+                area,
+                &self.entities.positions,
+                budget,
+                |index, distance, budget| {
+                    let target = SlotHandle {
+                        slot: index,
+                        generation: self.entities.generations[index as usize],
+                    };
+                    let Some(template) = self.template_slot(target) else {
+                        return Ok(());
+                    };
+                    let event = Event {
+                        bucket: None,
+                        subject: SlotTarget::Entity(shooter),
+                        source: Some(shooter),
+                        target: Some(target),
+                        depth: 0,
+                        sequence_parent: None,
+                    };
+                    if slot.target_filter.is_none()
+                        && ability.target_filter.is_none()
+                        && self.house_setup[self.entities.owners[shooter.slot as usize].0 as usize]
                             .alliance
-                {
-                    return Ok(());
-                }
-                for &condition in &slot.select_conditions {
-                    if !self.target_condition(event, condition, budget)? {
+                            == self.house_setup
+                                [self.entities.owners[target.slot as usize].0 as usize]
+                                .alliance
+                    {
                         return Ok(());
                     }
-                }
-                if !self.target_filter(
-                    slot.target_filter
-                        .map(|id| &self.rules.filters[id.0 as usize]),
-                    event,
-                    shooter,
-                    target,
-                    Some(Relation::Enemy),
-                    budget,
-                )? || !self.target_filter(
-                    ability
-                        .target_filter
-                        .map(|id| &self.rules.filters[id.0 as usize]),
-                    event,
-                    shooter,
-                    target,
-                    Some(Relation::Enemy),
-                    budget,
-                )? {
-                    return Ok(());
-                }
-                let response = self
-                    .rules
-                    .damage_response_bounded(
-                        acquire_warhead,
-                        self.rules.templates()[template.0 as usize].armor,
+                    for &condition in &slot.select_conditions {
+                        if !self.target_condition(event, condition, budget)? {
+                            return Ok(());
+                        }
+                    }
+                    if !self.target_filter(
+                        slot.target_filter
+                            .map(|id| &self.rules.filters[id.0 as usize]),
+                        event,
+                        shooter,
+                        target,
+                        Some(Relation::Enemy),
                         budget,
-                    )
-                    .ok_or(())?;
-                if !response.acquire {
-                    return Ok(());
-                }
-                if best
-                    .as_ref()
-                    .is_none_or(|(d, s, _)| (distance, index) < (*d, *s))
-                {
-                    best = Some((distance, index, target));
-                }
-                Ok(())
-            })?;
+                    )? || !self.target_filter(
+                        ability
+                            .target_filter
+                            .map(|id| &self.rules.filters[id.0 as usize]),
+                        event,
+                        shooter,
+                        target,
+                        Some(Relation::Enemy),
+                        budget,
+                    )? {
+                        return Ok(());
+                    }
+                    let response = self
+                        .rules
+                        .damage_response_bounded(
+                            acquire_warhead,
+                            self.rules.templates()[template.0 as usize].armor,
+                            budget,
+                        )
+                        .ok_or(())?;
+                    if !response.acquire {
+                        return Ok(());
+                    }
+                    if best
+                        .as_ref()
+                        .is_none_or(|(d, s, _)| (distance, index) < (*d, *s))
+                    {
+                        best = Some((distance, index, target));
+                    }
+                    Ok(())
+                },
+            )?;
             if let Some((_, _, target)) = best {
                 let firepower =
                     modifiers.factor_bounded(shooter, ModifierKind::WeaponDamage, budget)?;

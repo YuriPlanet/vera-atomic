@@ -136,6 +136,7 @@ impl Movement {
     fn occupied(&self, cell: CellCoord) -> bool {
         self.occupancy.owner(cell).is_some()
     }
+    #[cfg(test)]
     pub(super) fn occupant(&self, cell: CellCoord) -> Option<SlotHandle> {
         self.occupancy.owner(cell)
     }
@@ -602,8 +603,12 @@ impl Sim {
                     movement.occupancy.insert(to, entity);
                     unit.reserved = Some(to);
                 }
-                self.spatial
-                    .moved(entity, self.entities.positions[i], position);
+                self.spatial.moved(
+                    entity,
+                    self.entities.positions[i],
+                    position,
+                    spatial::Membership::ground(self.entities.health.get(entity.slot).is_some()),
+                );
                 self.entities.positions[i] = position;
                 anchor.facing = facing;
                 if arrived {

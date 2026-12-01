@@ -6,6 +6,7 @@ use engine_map::CellBounds;
 use engine_schema::TileEffectId;
 
 pub const TILE_EFFECTS_PER_FRAME: usize = 4096;
+const TILE_SPATIAL_WORK_PER_FRAME: usize = 65_536;
 pub const TILE_PLACEMENTS_PER_FRAME: usize = 16_384;
 pub const MAX_ACTIVE_TILE_EFFECTS: usize = 65_536;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +37,7 @@ pub(super) struct TileEffects {
     heap: Vec<Deadline>,
     active: usize,
     diagnostic: Option<TileEffectDiagnostic>,
+    candidates: Vec<SlotHandle>,
 }
 impl TileEffects {
     pub(super) fn new(map: Option<&StaticMap>) -> Self {
@@ -46,6 +48,7 @@ impl TileEffects {
             heap: Vec::new(),
             active: 0,
             diagnostic: None,
+            candidates: Vec::new(),
         }
     }
     fn index(&self, cell: CellCoord) -> Option<usize> {
@@ -253,12 +256,26 @@ impl Sim {
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) {
+        self.advance_tile_effects_with_budget(
+            frame_derived,
+            frame_fused,
+            TILE_SPATIAL_WORK_PER_FRAME,
+        );
+    }
+
+    fn advance_tile_effects_with_budget(
+        &mut self,
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+        mut spatial_work: usize,
+    ) {
+        let mut candidates = std::mem::take(&mut self.tile_effects.candidates);
         for _ in 0..TILE_EFFECTS_PER_FRAME {
             let Some(node) = self.tile_effects.heap.first().copied() else {
-                return;
+                break;
             };
             if node.frame > self.frame {
-                return;
+                break;
             }
             let mut entry = self.tile_effects.entry(node);
             if self.frame >= entry.expires {
@@ -268,24 +285,43 @@ impl Sim {
             let pulse = if self.frame >= entry.next {
                 let def = &self.rules.tile_effects[entry.id.0 as usize];
                 let cell = self.tile_effects.cell(node.cell);
+                // A fused frame still advances the deadline, as before, but has
+                // no signals to deliver and therefore needs no spatial query.
+                if !*frame_fused
+                    && self
+                        .spatial
+                        .ground_in_cell(cell, &mut spatial_work, &mut candidates)
+                        .is_err()
+                {
+                    self.tile_effects.diagnostic = Some(TileEffectDiagnostic { frame: self.frame });
+                    break;
+                }
                 entry.next = self.frame.saturating_add(def.interval as u64);
-                self.movement
-                    .occupant(cell)
-                    .filter(|&target| {
-                        self.position_slot(target)
-                            .is_some_and(|pos| pos.cell_floor() == cell)
-                    })
-                    .map(|target| (target, def.signal))
+                Some((cell, def.signal))
             } else {
                 None
             };
             *self.tile_effects.entry_mut(node) = entry;
             self.tile_effects
                 .reschedule(0, entry.next.min(entry.expires));
-            if let Some((target, signal)) = pulse
-                && !*frame_fused
-            {
-                self.dispatch_tile_signal(target, entry.source, signal, frame_derived, frame_fused);
+            if let Some((cell, signal)) = pulse {
+                for &target in &candidates {
+                    if *frame_fused {
+                        break;
+                    }
+                    if self
+                        .position_slot(target)
+                        .is_some_and(|pos| pos.cell_floor() == cell)
+                    {
+                        self.dispatch_tile_signal(
+                            target,
+                            entry.source,
+                            signal,
+                            frame_derived,
+                            frame_fused,
+                        );
+                    }
+                }
             }
         }
         if self
@@ -296,6 +332,8 @@ impl Sim {
         {
             self.tile_effects.diagnostic = Some(TileEffectDiagnostic { frame: self.frame });
         }
+        candidates.clear();
+        self.tile_effects.candidates = candidates;
     }
 }
 
@@ -303,6 +341,148 @@ impl Sim {
 mod tests {
     use super::*;
     use engine_map::TerrainCell;
+    use engine_schema::compile_ini;
+
+    #[test]
+    fn spatial_budget_defers_the_whole_due_node_and_retries_it_first() {
+        let input =
+            include_str!("../tests/fixtures/tile-effects.ini").replace("Interval=2", "Interval=1");
+        let compiled = compile_ini("tile-budget.ini", &input).unwrap();
+        let map = StaticMap::from_cells(
+            (0..2)
+                .map(|x| {
+                    (
+                        CellCoord { x, y: 0 },
+                        TerrainCell {
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                        },
+                    )
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            std::sync::Arc::new(map),
+        )
+        .unwrap();
+        let commands: Vec<_> = (0..2)
+            .map(|x| Command::Spawn {
+                template: compiled.symbols.template("Emitter").unwrap(),
+                house: HouseId(0),
+                position: Position {
+                    x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
+                    y: SimFixed::from_bits(1 << 31),
+                },
+            })
+            .collect();
+        sim.step(&commands).unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        sim.frame = 2;
+        let mut derived = 0;
+        let mut fused = false;
+        // Each query costs one cell and one candidate; only the first fits.
+        sim.advance_tile_effects_with_budget(&mut derived, &mut fused, 3);
+        sim.settle_effects(&mut derived, &mut fused);
+        assert_eq!(sim.health(ids[0]), Some((90, 100)));
+        assert_eq!(sim.health(ids[1]), Some((100, 100)));
+        assert_eq!(
+            sim.tile_effect_diagnostic(),
+            Some(TileEffectDiagnostic { frame: 2 })
+        );
+        let deferred = sim.tile_effects.heap[0];
+        assert_eq!(deferred.frame, 2);
+        assert_eq!(sim.tile_effects.entry(deferred).next, 2);
+
+        sim.frame = 3;
+        sim.tile_effects.clear_diagnostic();
+        sim.advance_tile_effects_with_budget(&mut derived, &mut fused, 2);
+        sim.settle_effects(&mut derived, &mut fused);
+        assert_eq!(sim.health(ids[0]), Some((90, 100)));
+        assert_eq!(sim.health(ids[1]), Some((90, 100)));
+        assert_eq!(sim.tile_effects.entry(deferred).next, 4);
+        assert!(sim.tile_effect_diagnostic().is_some());
+        assert!(sim.tile_effects.candidates.capacity() > 0);
+    }
+
+    #[test]
+    fn partial_candidate_query_never_delivers_a_partial_pulse() {
+        let input =
+            include_str!("../tests/fixtures/tile-effects.ini").replace("Interval=2", "Interval=1");
+        let compiled = compile_ini("tile-candidates.ini", &input).unwrap();
+        let map = StaticMap::from_cells(
+            (0..2)
+                .map(|x| {
+                    (
+                        CellCoord { x, y: 0 },
+                        TerrainCell {
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                        },
+                    )
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            std::sync::Arc::new(map),
+        )
+        .unwrap();
+        let position = |x: i64| Position {
+            x: SimFixed::from_bits((x << 32) + (1 << 31)),
+            y: SimFixed::from_bits(1 << 31),
+        };
+        sim.step(&[
+            Command::Spawn {
+                template: compiled.symbols.template("Emitter").unwrap(),
+                house: HouseId(0),
+                position: position(0),
+            },
+            Command::Spawn {
+                template: compiled.symbols.template("Exposed").unwrap(),
+                house: HouseId(0),
+                position: position(1),
+            },
+        ])
+        .unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        let second = sim.registry.get(ids[1]).unwrap();
+        // Distinct movement reservations can overlap in their real positions.
+        sim.spatial.moved(
+            second,
+            position(1),
+            position(0),
+            spatial::Membership::ground(true),
+        );
+        sim.entities.positions[second.slot as usize] = position(0);
+        sim.frame = 2;
+        let mut derived = 0;
+        let mut fused = false;
+        sim.advance_tile_effects_with_budget(&mut derived, &mut fused, 2);
+        sim.settle_effects(&mut derived, &mut fused);
+        assert_eq!(sim.health(ids[0]), Some((100, 100)));
+        assert_eq!(sim.health(ids[1]), Some((100, 100)));
+        assert_eq!(sim.tile_effects.heap[0].frame, 2);
+
+        sim.frame = 3;
+        sim.advance_tile_effects_with_budget(&mut derived, &mut fused, 3);
+        sim.settle_effects(&mut derived, &mut fused);
+        assert_eq!(sim.health(ids[0]), Some((90, 100)));
+        assert_eq!(sim.health(ids[1]), Some((90, 100)));
+    }
+
     #[test]
     fn repeated_refresh_keeps_one_deadline_and_releases_the_page() {
         let map = StaticMap::from_cells(vec![(

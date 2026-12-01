@@ -1,206 +1,348 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
-//! Map-bounded spatial index and budgeted area candidate traversal.
+//! Map-bounded spatial queries over committed entity positions.
+
 use super::{CellCoord, Position, SlotHandle, StaticMap, storage::ScopedTags};
 use engine_map::CellBounds;
+use std::num::NonZeroU32;
 
 pub(super) fn spend(budget: &mut usize) -> Result<(), ()> {
-    if *budget == 0 {
-        return Err(());
-    }
-    *budget -= 1;
+    *budget = budget.checked_sub(1).ok_or(())?;
     Ok(())
 }
 
-/// Squared Q32.32 distance, or none when arbitrary coordinates overflow.
-pub(super) fn distance_squared(a: Position, b: Position) -> Option<i128> {
-    let dx = i128::from(a.x.to_bits()) - i128::from(b.x.to_bits());
-    let dy = i128::from(a.y.to_bits()) - i128::from(b.y.to_bits());
-    dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)
+fn offsets(a: Position, b: Position) -> (i128, i128) {
+    (
+        i128::from(a.x.to_bits()) - i128::from(b.x.to_bits()),
+        i128::from(a.y.to_bits()) - i128::from(b.y.to_bits()),
+    )
 }
 
-/// Generic circular search geometry in Q32.32 map cells.
+/// Search origin and radius in Q32.32 map cells.
 #[derive(Clone, Copy)]
 pub(super) struct SearchArea {
     origin: Position,
     radius: i64,
 }
+
 impl SearchArea {
     pub(super) fn new(origin: Position, radius: i64) -> Result<Self, ()> {
-        if radius < 0 {
-            return Err(());
-        }
-        Ok(Self { origin, radius })
+        (radius >= 0).then_some(Self { origin, radius }).ok_or(())
     }
-    pub(super) fn distance(&self, position: Position) -> Option<i128> {
-        let distance = distance_squared(self.origin, position)?;
-        (distance <= i128::from(self.radius) * i128::from(self.radius)).then_some(distance)
+
+    fn circular_distance_squared(self, position: Position) -> Option<i128> {
+        let (dx, dy) = offsets(self.origin, position);
+        let squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
+        (squared <= i128::from(self.radius).pow(2)).then_some(squared)
+    }
+
+    fn square_distance(self, position: Position) -> Option<i64> {
+        let (dx, dy) = offsets(self.origin, position);
+        let distance = dx.abs().max(dy.abs());
+        (distance <= i128::from(self.radius)).then_some(distance as i64)
+    }
+
+    fn clipped_cells(self, bounds: CellBounds) -> Option<(CellCoord, CellCoord)> {
+        let radius = i128::from(self.radius);
+        let clip_axis = |origin: i64, first: i32, length: usize| {
+            let origin = i128::from(origin);
+            let first = i128::from(first);
+            let lower = ((origin - radius) >> 32).max(first);
+            let upper = ((origin + radius) >> 32).min(first + length as i128 - 1);
+            (lower <= upper).then_some((lower as i32, upper as i32))
+        };
+        let (left, right) = clip_axis(self.origin.x.to_bits(), bounds.min().x, bounds.width())?;
+        let (top, bottom) = clip_axis(self.origin.y.to_bits(), bounds.min().y, bounds.height())?;
+        Some((
+            CellCoord { x: left, y: top },
+            CellCoord {
+                x: right,
+                y: bottom,
+            },
+        ))
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Membership {
+    Ground,
+    GroundWithVitality,
+    Vitality,
+}
+
+impl Membership {
+    pub(super) fn ground(has_vitality: bool) -> Self {
+        if has_vitality {
+            Self::GroundWithVitality
+        } else {
+            Self::Ground
+        }
+    }
+
+    fn has_ground(self) -> bool {
+        matches!(self, Self::Ground | Self::GroundWithVitality)
+    }
+
+    fn has_vitality(self) -> bool {
+        matches!(self, Self::Vitality | Self::GroundWithVitality)
+    }
+}
+
+fn slot_key(slot: u32) -> NonZeroU32 {
+    NonZeroU32::new(slot + 1).expect("bounded entity slot")
+}
+
+fn slot_index(key: NonZeroU32) -> usize {
+    (key.get() - 1) as usize
+}
+
+#[derive(Clone, Copy)]
+struct GroundLink {
+    entity: SlotHandle,
+    previous: Option<NonZeroU32>,
+    next: Option<NonZeroU32>,
+}
+
+/// The world owns positions and entity lifetimes. These two memberships are
+/// derived from that same state and contain no movement reservations.
 pub(super) struct SpatialIndex {
     bounds: Option<CellBounds>,
-    width: usize,
-    height: usize,
-    chunks: Vec<ScopedTags>,
+    chunk_width: usize,
+    vitality_chunks: Vec<ScopedTags>,
+    ground_heads: Vec<Option<NonZeroU32>>,
+    ground_links: Vec<Option<GroundLink>>,
 }
+
 impl SpatialIndex {
     pub(super) fn new(map: Option<&StaticMap>) -> Self {
         let bounds = map.and_then(StaticMap::bounds);
-        let width = bounds.map_or(0, |b| b.width().div_ceil(8));
-        let height = bounds.map_or(0, |b| b.height().div_ceil(8));
+        let chunk_width = bounds.map_or(0, |b| b.width().div_ceil(8));
+        let chunk_height = bounds.map_or(0, |b| b.height().div_ceil(8));
         Self {
             bounds,
-            width,
-            height,
-            chunks: vec![ScopedTags::default(); width * height],
+            chunk_width,
+            vitality_chunks: vec![ScopedTags::default(); chunk_width * chunk_height],
+            ground_heads: vec![None; bounds.map_or(0, CellBounds::len)],
+            ground_links: Vec::new(),
         }
     }
+
+    fn chunk_coordinates(bounds: CellBounds, cell: CellCoord) -> (usize, usize) {
+        (
+            ((i64::from(cell.x) - i64::from(bounds.min().x)) as usize) / 8,
+            ((i64::from(cell.y) - i64::from(bounds.min().y)) as usize) / 8,
+        )
+    }
+
     fn chunk(&self, cell: CellCoord) -> Option<usize> {
         let bounds = self.bounds?;
         bounds.index(cell)?;
-        let x = (i64::from(cell.x) - i64::from(bounds.min().x)) as usize / 8;
-        let y = (i64::from(cell.y) - i64::from(bounds.min().y)) as usize / 8;
-        Some(y * self.width + x)
+        let (x, y) = Self::chunk_coordinates(bounds, cell);
+        Some(y * self.chunk_width + x)
     }
-    pub(super) fn insert(&mut self, entity: SlotHandle, pos: Position) {
-        if let Some(index) = self.chunk(pos.cell_floor()) {
-            self.chunks[index].set(entity.slot as usize, true);
+
+    fn cell_index(&self, cell: CellCoord) -> Option<usize> {
+        Some(self.bounds?.index(cell)?.as_usize())
+    }
+
+    pub(super) fn insert(&mut self, entity: SlotHandle, pos: Position, membership: Membership) {
+        let cell = pos.cell_floor();
+        if membership.has_ground() {
+            self.insert_ground(entity, cell);
+        }
+        if membership.has_vitality()
+            && let Some(index) = self.chunk(cell)
+        {
+            self.vitality_chunks[index].set(entity.slot as usize, true);
         }
     }
-    pub(super) fn remove(&mut self, entity: SlotHandle, pos: Position) {
-        if let Some(index) = self.chunk(pos.cell_floor()) {
-            self.chunks[index].set(entity.slot as usize, false);
+
+    pub(super) fn remove(&mut self, entity: SlotHandle, pos: Position, membership: Membership) {
+        let cell = pos.cell_floor();
+        if membership.has_ground() {
+            self.remove_ground(entity, cell);
+        }
+        if membership.has_vitality()
+            && let Some(index) = self.chunk(cell)
+        {
+            self.vitality_chunks[index].set(entity.slot as usize, false);
         }
     }
-    pub(super) fn moved(&mut self, entity: SlotHandle, old: Position, new: Position) {
-        if self.chunk(old.cell_floor()) != self.chunk(new.cell_floor()) {
-            self.remove(entity, old);
-            self.insert(entity, new);
+
+    pub(super) fn moved(
+        &mut self,
+        entity: SlotHandle,
+        old: Position,
+        new: Position,
+        membership: Membership,
+    ) {
+        let old = old.cell_floor();
+        let new = new.cell_floor();
+        if old == new {
+            return;
+        }
+        if membership.has_ground() {
+            self.remove_ground(entity, old);
+            self.insert_ground(entity, new);
+        }
+        if membership.has_vitality() {
+            let old = self.chunk(old);
+            let new = self.chunk(new);
+            if old != new {
+                if let Some(index) = old {
+                    self.vitality_chunks[index].set(entity.slot as usize, false);
+                }
+                if let Some(index) = new {
+                    self.vitality_chunks[index].set(entity.slot as usize, true);
+                }
+            }
         }
     }
-    /// Visits bounding-chunk candidates in canonical order; callers validate exact geometry.
-    pub(super) fn visit(
+
+    fn insert_ground(&mut self, entity: SlotHandle, cell: CellCoord) {
+        let Some(cell) = self.cell_index(cell) else {
+            return;
+        };
+        let slot = entity.slot as usize;
+        if self.ground_links.len() <= slot {
+            self.ground_links.resize(slot + 1, None);
+        }
+        assert!(
+            self.ground_links[slot].is_none(),
+            "duplicate ground membership"
+        );
+        let key = slot_key(entity.slot);
+        let next = self.ground_heads[cell].replace(key);
+        if let Some(next) = next {
+            self.ground_links[slot_index(next)]
+                .as_mut()
+                .unwrap()
+                .previous = Some(key);
+        }
+        self.ground_links[slot] = Some(GroundLink {
+            entity,
+            previous: None,
+            next,
+        });
+    }
+
+    fn remove_ground(&mut self, entity: SlotHandle, cell: CellCoord) {
+        let Some(cell) = self.cell_index(cell) else {
+            return;
+        };
+        let link = self.ground_links[entity.slot as usize]
+            .take()
+            .expect("live ground membership");
+        assert_eq!(link.entity, entity, "ground generation mismatch");
+        if let Some(previous) = link.previous {
+            self.ground_links[slot_index(previous)]
+                .as_mut()
+                .unwrap()
+                .next = link.next;
+        } else {
+            self.ground_heads[cell] = link.next;
+        }
+        if let Some(next) = link.next {
+            self.ground_links[slot_index(next)]
+                .as_mut()
+                .unwrap()
+                .previous = link.previous;
+        }
+    }
+
+    /// Visit exact circular matches. The consumer commits only on success.
+    pub(super) fn visit_vitality(
         &self,
         area: SearchArea,
+        positions: &[Position],
         budget: &mut usize,
-        mut visit: impl FnMut(u32, &mut usize) -> Result<(), ()>,
+        mut visit: impl FnMut(u32, i128, &mut usize) -> Result<(), ()>,
     ) -> Result<(), ()> {
         let Some(bounds) = self.bounds else {
             return Ok(());
         };
-        let radius_cells = (i128::from(area.radius) + ((1i128 << 32) - 1)) >> 32;
-        let radius_cells = radius_cells as i64;
-        let center = area.origin.cell_floor();
-        let min = bounds.min();
-        let left = (i64::from(center.x) - radius_cells - i64::from(min.x))
-            .div_euclid(8)
-            .max(0) as usize;
-        let top = (i64::from(center.y) - radius_cells - i64::from(min.y))
-            .div_euclid(8)
-            .max(0) as usize;
-        let right = ((i64::from(center.x) + radius_cells - i64::from(min.x))
-            .div_euclid(8)
-            .max(0) as usize)
-            .min(self.width - 1);
-        let bottom = ((i64::from(center.y) + radius_cells - i64::from(min.y))
-            .div_euclid(8)
-            .max(0) as usize)
-            .min(self.height - 1);
+        let Some((first, last)) = area.clipped_cells(bounds) else {
+            return Ok(());
+        };
+        let (left, top) = Self::chunk_coordinates(bounds, first);
+        let (right, bottom) = Self::chunk_coordinates(bounds, last);
         for y in top..=bottom {
             for x in left..=right {
                 spend(budget)?;
-                for slot in self.chunks[y * self.width + x].iter() {
+                for slot in self.vitality_chunks[y * self.chunk_width + x].iter() {
                     spend(budget)?;
-                    visit(slot as u32, budget)?;
+                    if let Some(distance) = area.circular_distance_squared(positions[slot]) {
+                        visit(slot as u32, distance, budget)?;
+                    }
                 }
             }
         }
         Ok(())
     }
+
+    fn visit_ground_cell(
+        &self,
+        cell: CellCoord,
+        budget: &mut usize,
+        mut visit: impl FnMut(SlotHandle),
+    ) -> Result<(), ()> {
+        let Some(cell) = self.cell_index(cell) else {
+            return Ok(());
+        };
+        spend(budget)?;
+        let mut key = self.ground_heads[cell];
+        while let Some(slot) = key {
+            spend(budget)?;
+            let link = self.ground_links[slot_index(slot)].unwrap();
+            visit(link.entity);
+            key = link.next;
+        }
+        Ok(())
+    }
+
+    pub(super) fn ground_in_square(
+        &self,
+        area: SearchArea,
+        position: impl Fn(SlotHandle) -> Option<Position>,
+        budget: &mut usize,
+    ) -> Result<Vec<(SlotHandle, i64)>, ()> {
+        let mut matches = Vec::new();
+        let Some((first, last)) = self.bounds.and_then(|bounds| area.clipped_cells(bounds)) else {
+            return Ok(matches);
+        };
+        for y in first.y..=last.y {
+            for x in first.x..=last.x {
+                self.visit_ground_cell(CellCoord { x, y }, budget, |entity| {
+                    if let Some(distance) =
+                        position(entity).and_then(|pos| area.square_distance(pos))
+                    {
+                        matches.push((entity, distance));
+                    }
+                })?;
+            }
+        }
+        matches.sort_unstable_by_key(|&(entity, _)| entity);
+        Ok(matches)
+    }
+
+    pub(super) fn ground_in_cell(
+        &self,
+        cell: CellCoord,
+        budget: &mut usize,
+        matches: &mut Vec<SlotHandle>,
+    ) -> Result<(), ()> {
+        matches.clear();
+        if self
+            .visit_ground_cell(cell, budget, |entity| matches.push(entity))
+            .is_err()
+        {
+            matches.clear();
+            return Err(());
+        }
+        matches.sort_unstable();
+        Ok(())
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use engine_map::TerrainCell;
-    use engine_math::SimFixed;
-    fn p(x: i32, y: i32) -> Position {
-        Position {
-            x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
-            y: SimFixed::from_bits((i64::from(y) << 32) + (1 << 31)),
-        }
-    }
-    #[test]
-    fn area_candidates_follow_map_bounds_and_lifecycle_with_budget() {
-        let map = StaticMap::from_cells(vec![
-            (
-                CellCoord { x: -2, y: -2 },
-                TerrainCell {
-                    height: 0,
-                    blocked: false,
-                    edges: 15,
-                },
-            ),
-            (
-                CellCoord { x: 7, y: 7 },
-                TerrainCell {
-                    height: 0,
-                    blocked: false,
-                    edges: 15,
-                },
-            ),
-        ])
-        .unwrap();
-        let mut index = SpatialIndex::new(Some(&map));
-        let a = SlotHandle {
-            slot: 4,
-            generation: 0,
-        };
-        let b = SlotHandle {
-            slot: 1,
-            generation: 0,
-        };
-        index.insert(a, p(-1, -1));
-        index.insert(b, p(0, 0));
-        let mut found = Vec::new();
-        let mut budget = 20;
-        index
-            .visit(
-                SearchArea::new(p(0, 0), 1i64 << 32).unwrap(),
-                &mut budget,
-                |slot, _| {
-                    found.push(slot);
-                    Ok(())
-                },
-            )
-            .unwrap();
-        assert_eq!(found, vec![1, 4]);
-        index.moved(a, p(-1, -1), p(7, 7));
-        found.clear();
-        let mut budget = 20;
-        index
-            .visit(
-                SearchArea::new(p(0, 0), 1i64 << 32).unwrap(),
-                &mut budget,
-                |slot, _| {
-                    found.push(slot);
-                    Ok(())
-                },
-            )
-            .unwrap();
-        assert_eq!(found, vec![1]);
-        index.remove(b, p(0, 0));
-        let mut budget = 1;
-        assert!(
-            index
-                .visit(
-                    SearchArea::new(p(7, 7), 0).unwrap(),
-                    &mut budget,
-                    |_, _| Ok(())
-                )
-                .is_err()
-        );
-        assert!(distance_squared(p(-1, -1), p(0, 0)).is_some());
-    }
-}
+mod tests;

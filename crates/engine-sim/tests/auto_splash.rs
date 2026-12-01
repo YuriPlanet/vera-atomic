@@ -127,9 +127,9 @@ fn automatic_splash_shares_the_frame_probe_budget() {
     let victim = compiled.symbols.template("Victim").unwrap();
     let map = Arc::new(
         StaticMap::from_cells(
-            (0..8)
+            (0..33)
                 .flat_map(|y| {
-                    (0..8).map(move |x| {
+                    (0..33).map(move |x| {
                         (
                             CellCoord { x, y },
                             TerrainCell {
@@ -166,9 +166,9 @@ fn automatic_splash_shares_the_frame_probe_budget() {
     let mut commands = vec![Command::Spawn {
         template: victim,
         house: HouseId(1),
-        position: center(7, 7),
+        position: center(16, 16),
     }];
-    commands.extend((0..54).map(|i| Command::Spawn {
+    commands.extend((0..64).map(|i| Command::Spawn {
         template: shooter,
         house: HouseId(0),
         position: center(i % 8, i / 8),
@@ -181,5 +181,5 @@ fn automatic_splash_shares_the_frame_probe_budget() {
     );
     let target = sim.entities().next().unwrap();
     let hp = sim.health(target).unwrap().0;
-    assert!(hp < 10_000 && hp > 10_000 - 54);
+    assert!(hp < 10_000 && hp > 10_000 - 64);
 }
