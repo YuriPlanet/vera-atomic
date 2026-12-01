@@ -187,7 +187,7 @@ fn legacy_rule_and_prototype_operations_are_rejected() {
 #[test]
 fn encodes_actor_aware_operations_and_global_event() {
     let c = compile("[Tag:T]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Event:R]\nEvent=OnSpawn()\nGlobal=yes\nCondition=Cond_HasTag(Self,T,false),Cond_CounterGTE(OwnerHouse,C,5)\nEffect=Eff_SetTag(OwnerHouse,T,true),Eff_AddCounter(Self,C,-2)\n").unwrap();
-    let mut expected = vec![0x56, 0x41, 0, 6];
+    let mut expected = vec![0x56, 0x41, 0, 7];
     expected.extend_from_slice(&1u32.to_le_bytes()); // tag count
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(0); // Entity scope
@@ -460,4 +460,34 @@ fn field_component_requirements_cover_referenced_lists() {
             "{errors:?}"
         );
     }
+}
+
+#[test]
+fn weapon_range_is_fixed_encoded_and_rejects_negative_values() {
+    let c = compile_ini("range.ini", "[WeaponSlot:Gun]\nRange=2.5\n").unwrap();
+    assert_eq!(c.rules.weapon_slots[0].range, Some(5i64 << 31));
+    let changed = compile_ini("range.ini", "[WeaponSlot:Gun]\nRange=3\n").unwrap();
+    assert_ne!(c.rules.fingerprint(), changed.rules.fingerprint());
+    assert!(compile_ini("range.ini", "[WeaponSlot:Gun]\nRange=-0.5\n").is_err());
+}
+
+#[test]
+fn bounded_armor_lookup_shares_response_and_stops_at_the_step_limit() {
+    use engine_schema::WarheadId;
+    let c=compile_ini("armor.ini", "[Armor:Root]\n[Armor:Middle]\nParent=Root\n[Armor:Leaf]\nParent=Middle\n[Warhead:Round]\nVerses=Root(50%,no,yes,yes)\n[Entity:Unit]\nVitality.Armor=Leaf\n").unwrap();
+    let armor = c.rules.templates()[c.symbols.template("Unit").unwrap().0 as usize].armor;
+    let mut insufficient = 2;
+    assert!(
+        c.rules
+            .damage_response_bounded(Some(WarheadId(0)), armor, &mut insufficient)
+            .is_none()
+    );
+    assert_eq!(insufficient, 0);
+    let mut enough = 3;
+    assert_eq!(
+        c.rules
+            .damage_response_bounded(Some(WarheadId(0)), armor, &mut enough),
+        Some(c.rules.damage_response(Some(WarheadId(0)), armor))
+    );
+    assert_eq!(enough, 0);
 }

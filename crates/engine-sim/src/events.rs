@@ -215,7 +215,7 @@ impl Sim {
         }
     }
 
-    fn matches(&self, event: Event, condition: Condition) -> bool {
+    pub(super) fn matches(&self, event: Event, condition: Condition) -> bool {
         match condition {
             Condition::HasTag {
                 actor,
@@ -536,6 +536,7 @@ pub(super) fn compute_unsupported(
                     | Component::EcaHost
                     | Component::Vitality
                     | Component::UiBindings
+                    | Component::Weapons
             ) && !(has_map && matches!(c, Component::LocomotorTrack | Component::CommandQueue))
         }) || e
             .counters
@@ -550,7 +551,7 @@ pub(super) fn compute_unsupported(
                             || !valid_speed(locomotor.speed)
                     })
             })
-            || !e.weapon_slots.is_empty()
+            || !super::weapons::supported(rules, e, has_map)
             || !e.abilities.is_empty()
             || e.alpha.is_some()
             || e.collider_enabled.is_some()

@@ -588,6 +588,8 @@ impl Sim {
                     movement.occupancy.insert(to, entity);
                     unit.reserved = Some(to);
                 }
+                self.weapons
+                    .moved(entity, self.entities.positions[i], position);
                 self.entities.positions[i] = position;
                 anchor.facing = facing;
                 if arrived {

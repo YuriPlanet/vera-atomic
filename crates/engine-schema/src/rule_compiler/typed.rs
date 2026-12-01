@@ -257,6 +257,8 @@ pub struct FilterDef {
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct WeaponSlotDef {
+    /// Q32.32 cells, bounded by the runtime.
+    pub range: Option<i64>,
     pub ability: Option<AbilityId>,
     pub select_conditions: Vec<ConditionOp>,
     pub target_filter: Option<FilterId>,

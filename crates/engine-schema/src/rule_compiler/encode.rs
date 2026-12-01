@@ -249,6 +249,7 @@ record!(FilterDef {
     conditions
 });
 record!(WeaponSlotDef {
+    range,
     ability,
     select_conditions,
     target_filter
@@ -298,7 +299,7 @@ impl Encode for UiPanelDef {
 }
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 6];
+    let mut out = vec![0x56, 0x41, 0, 7];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
