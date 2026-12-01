@@ -80,7 +80,7 @@ impl CacheStats {
 }
 /// Immutable projected terrain geometry, sorted by the original painter key.
 pub struct StaticGeometry {
-    pub vertices: Vec<Vertex>,
+    vertices: Vec<Vertex>,
     keys: Vec<(i64, u8, usize)>,
     bounds: Vec<([f32; 2], [f32; 2])>,
 }
@@ -94,6 +94,10 @@ pub struct Geometry {
     pub commands: Vec<Draw>,
 }
 impl StaticGeometry {
+    pub fn vertices(&self) -> &[Vertex] {
+        &self.vertices
+    }
+
     pub fn new(terrain: &TerrainPacket, stats: &CacheStats) -> Self {
         stats.0.builds.fetch_add(1, Ordering::Relaxed);
         let mut keys: Vec<_> = terrain
@@ -339,10 +343,7 @@ mod tests {
         let cached = StaticGeometry::new(&terrain, &stats);
         assert_eq!(stats.builds(), 1);
         let initial = cached.vertices.clone();
-        let handle = Handle {
-            slot: 1,
-            generation: 1,
-        };
+        let handle = Handle(17);
         let mut frame = RenderFramePacket {
             frame: 0,
             entities: vec![Entity {

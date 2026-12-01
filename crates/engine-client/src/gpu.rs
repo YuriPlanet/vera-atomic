@@ -92,8 +92,8 @@ impl Gpu {
                 resource: camera_buffer.as_entire_binding(),
             }],
         });
-        let terrain_bytes = bytemuck::cast_slice(&terrain.vertices);
-        let terrain_buffer = if terrain.vertices.is_empty() {
+        let terrain_bytes = bytemuck::cast_slice(terrain.vertices());
+        let terrain_buffer = if terrain_bytes.is_empty() {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("terrain"),
                 size: 4,
