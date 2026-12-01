@@ -393,3 +393,133 @@ fn different_types_on_one_tile_can_combine_damage_and_healing() {
     sim.step(&[]).unwrap();
     assert_eq!(sim.health(id), Some((95, 100)));
 }
+
+#[test]
+fn same_frame_refresh_reorders_the_deadline_before_due_work() {
+    let c = compile_ini(
+        "deadline.ini",
+        "[Counter:Refresh]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+         [TileEffect:Deferred]\nDuration=2\nInterval=10\nSignal=Pulse\n\
+         [TileEffect:Due]\nDuration=3\nInterval=2\nSignal=Pulse\n\
+         [Entity:Refreshed]\nEvents=TakeCell,RefreshCell\n\
+         [Entity:InRange]\nComponents=Transform,Vitality\nVitality.MaxHP=100\nEvents=TakeDueCell\n\
+         [Event:TakeCell]\nEvent=OnSpawn\nEffect=Eff_ApplyTileEffect(Self,Deferred)\n\
+         [Event:TakeDueCell]\nEvent=OnSpawn\nEffect=Eff_ApplyTileEffect(Self,Due)\n\
+         [Event:RefreshCell]\nEvent=OnCounterChanged(Refresh)\nEffect=Eff_ApplyTileEffect(Self,Deferred)\n\
+         [Event:Pulse]\nEvent=OnCustomSignal(Pulse)\nGlobal=yes\nEffect=Eff_DealDamage(Self,10)\n",
+    )
+    .unwrap();
+    let mut sim = sim(&c, map(64, 65));
+    let mut setup: Vec<_> = (0..64)
+        .flat_map(|y| (0..64).map(move |x| (x, y)))
+        .map(|(x, y)| spawn(&c, "Refreshed", x, y))
+        .collect();
+    setup.push(spawn(&c, "InRange", 0, 64));
+    sim.step(&setup).unwrap();
+    let counter = c.symbols.counter("Refresh").unwrap();
+    let ids: Vec<_> = sim.entities().collect();
+    let (target, emitters) = ids.split_last().unwrap();
+    let refresh: Vec<_> = emitters
+        .iter()
+        .map(|&entity| Command::AddCounter {
+            target: ScopeTarget::Entity(entity),
+            counter,
+            delta: 1,
+        })
+        .collect();
+    sim.step(&[]).unwrap();
+    sim.step(&refresh).unwrap();
+    assert_eq!(sim.tile_effect_diagnostic(), None);
+    assert_eq!(sim.health(*target), Some((90, 100)));
+}
+
+#[test]
+fn tile_application_budget_rejects_the_entire_bucket() {
+    let effects =
+        ",Eff_ApplyTileEffect(Self,Field)".repeat(engine_sim::TILE_PLACEMENTS_PER_FRAME + 1);
+    let input = format!(
+        "[Tag:Committed]\n[TileEffect:Field]\nDuration=4\nInterval=2\nSignal=Pulse\n\
+         [Entity:Large]\nEvents=Overload\n[Entity:Small]\nEvents=Apply\n\
+         [Event:Overload]\nEvent=OnSpawn\nEffect=Eff_SetTag(Self,Committed,true){effects}\n\
+         [Event:Apply]\nEvent=OnSpawn\nEffect=Eff_ApplyTileEffect(Self,Field)\n\
+         [Event:Pulse]\nEvent=OnCustomSignal(Pulse)\nGlobal=yes\n"
+    );
+    let c = compile_ini("placement-budget.ini", &input).unwrap();
+    let mut sim = sim(&c, map(2, 1));
+    sim.step(&[spawn(&c, "Large", 0, 0)]).unwrap();
+    let entity = sim.entities().next().unwrap();
+    assert!(matches!(
+        sim.diagnostics(),
+        [engine_sim::Diagnostic {
+            kind: engine_sim::DiagnosticKind::TilePlacementLimit,
+            ..
+        }]
+    ));
+    assert!(!sim.has_tag(
+        ScopeTarget::Entity(entity),
+        c.symbols.tag("Committed").unwrap()
+    ));
+    assert_eq!(sim.active_tile_effects(), 0);
+    sim.step(&[spawn(&c, "Small", 1, 0)]).unwrap();
+    assert!(sim.diagnostics().is_empty());
+    assert_eq!(sim.active_tile_effects(), 1);
+}
+
+#[test]
+fn tile_capacity_rejects_new_cells_but_accepts_refreshing_existing_cells() {
+    let types: String = (0..4)
+        .map(|id| format!("[TileEffect:Field{id}]\nDuration=50\nInterval=50\nSignal=Pulse\n"))
+        .collect();
+    let effects = (0..4)
+        .map(|id| format!("Eff_ApplyTileEffect(Self,Field{id})"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let input = format!(
+        "{types}[Tag:Committed]\n[Counter:Refresh]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+         [Entity:Holder]\nEvents=Fill,Again\n\
+         [Event:Fill]\nEvent=OnSpawn\nEffect=Eff_SetTag(Self,Committed,true),{effects}\n\
+         [Event:Again]\nEvent=OnCounterChanged(Refresh)\nEffect={effects}\n\
+         [Event:Pulse]\nEvent=OnCustomSignal(Pulse)\nGlobal=yes\n"
+    );
+    let c = compile_ini("tile-capacity.ini", &input).unwrap();
+    let mut sim = sim(&c, map(256, 65));
+    const HOLDERS: usize = engine_sim::MAX_ACTIVE_TILE_EFFECTS / 4;
+    const PER_FRAME: usize = engine_sim::TILE_PLACEMENTS_PER_FRAME / 4;
+    for start in (0..HOLDERS).step_by(PER_FRAME) {
+        let commands: Vec<_> = (start..start + PER_FRAME)
+            .map(|i| spawn(&c, "Holder", (i % 256) as i32, (i / 256) as i32))
+            .collect();
+        sim.step(&commands).unwrap();
+        assert!(sim.diagnostics().is_empty());
+    }
+    assert_eq!(
+        sim.active_tile_effects(),
+        engine_sim::MAX_ACTIVE_TILE_EFFECTS
+    );
+    let first = sim.entities().next().unwrap();
+    sim.step(&[
+        spawn(&c, "Holder", 0, 64),
+        Command::AddCounter {
+            target: ScopeTarget::Entity(first),
+            counter: c.symbols.counter("Refresh").unwrap(),
+            delta: 1,
+        },
+    ])
+    .unwrap();
+    assert!(matches!(
+        sim.diagnostics(),
+        [engine_sim::Diagnostic {
+            kind: engine_sim::DiagnosticKind::TileCapacityLimit,
+            ..
+        }]
+    ));
+    let overflow = sim.entities().last().unwrap();
+    assert!(!sim.has_tag(
+        ScopeTarget::Entity(overflow),
+        c.symbols.tag("Committed").unwrap()
+    ));
+    assert_eq!(
+        sim.active_tile_effects(),
+        engine_sim::MAX_ACTIVE_TILE_EFFECTS
+    );
+}

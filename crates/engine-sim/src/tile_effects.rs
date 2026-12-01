@@ -4,10 +4,10 @@
 use super::{hash::Fnv, *};
 use engine_map::CellBounds;
 use engine_schema::TileEffectId;
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
 
 pub const TILE_EFFECTS_PER_FRAME: usize = 4096;
+pub const TILE_PLACEMENTS_PER_FRAME: usize = 16_384;
+pub const MAX_ACTIVE_TILE_EFFECTS: usize = 65_536;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TileEffectDiagnostic {
     pub frame: u64,
@@ -17,7 +17,7 @@ struct Entry {
     id: TileEffectId,
     expires: u64,
     next: u64,
-    wake: u64,
+    heap_index: usize,
     source: Option<SlotHandle>,
 }
 struct Page {
@@ -33,7 +33,7 @@ struct Deadline {
 pub(super) struct TileEffects {
     bounds: Option<CellBounds>,
     pages: Vec<Option<Box<Page>>>,
-    heap: BinaryHeap<Reverse<Deadline>>,
+    heap: Vec<Deadline>,
     active: usize,
     diagnostic: Option<TileEffectDiagnostic>,
 }
@@ -43,13 +43,30 @@ impl TileEffects {
         Self {
             bounds,
             pages: Vec::new(),
-            heap: BinaryHeap::new(),
+            heap: Vec::new(),
             active: 0,
             diagnostic: None,
         }
     }
     fn index(&self, cell: CellCoord) -> Option<usize> {
         Some(self.bounds?.index(cell)?.as_usize())
+    }
+    pub(super) fn new_pair(
+        &self,
+        cell: CellCoord,
+        id: TileEffectId,
+    ) -> Option<(usize, TileEffectId)> {
+        let index = self.index(cell)?;
+        let present = self
+            .pages
+            .get(index / 256)
+            .and_then(Option::as_ref)
+            .is_some_and(|page| {
+                page.cells[index % 256]
+                    .binary_search_by_key(&id, |entry| entry.id)
+                    .is_ok()
+            });
+        (!present).then_some((index, id))
     }
     fn cell(&self, index: usize) -> CellCoord {
         let b = self.bounds.unwrap();
@@ -94,27 +111,31 @@ impl TileEffects {
                     };
                 }
                 entry.expires = entry.expires.max(expires);
+                let heap_index = entry.heap_index;
+                let wake = entry.expires.min(entry.next);
+                self.reschedule(heap_index, wake);
             }
             Err(i) => {
                 let next = frame.saturating_add(def.interval as u64);
-                let wake = expires.min(next);
+                let heap_index = self.heap.len();
                 entries.insert(
                     i,
                     Entry {
                         id,
                         expires,
                         next,
-                        wake,
+                        heap_index,
                         source,
                     },
                 );
-                self.heap.push(Reverse(Deadline {
-                    frame: wake,
+                self.heap.push(Deadline {
+                    frame: expires.min(next),
                     cell: index,
                     id,
-                }));
+                });
                 self.active += 1;
                 page.active += 1;
+                self.sift_up(heap_index);
             }
         }
     }
@@ -124,18 +145,61 @@ impl TileEffects {
             .binary_search_by_key(&node.id, |entry| entry.id)
             .unwrap()]
     }
-    fn update(&mut self, node: Deadline, entry: Entry) {
+    fn entry_mut(&mut self, node: Deadline) -> &mut Entry {
         let entries = &mut self.pages[node.cell / 256].as_mut().unwrap().cells[node.cell % 256];
         let i = entries
             .binary_search_by_key(&node.id, |entry| entry.id)
             .unwrap();
-        entries[i] = entry;
-        self.heap.push(Reverse(Deadline {
-            frame: entry.wake,
-            ..node
-        }));
+        &mut entries[i]
     }
-    fn remove(&mut self, node: Deadline) {
+    fn swap_deadlines(&mut self, first: usize, second: usize) {
+        self.heap.swap(first, second);
+        self.entry_mut(self.heap[first]).heap_index = first;
+        self.entry_mut(self.heap[second]).heap_index = second;
+    }
+    fn sift_up(&mut self, mut index: usize) {
+        while index > 0 {
+            let parent = (index - 1) / 2;
+            if self.heap[parent] <= self.heap[index] {
+                break;
+            }
+            self.swap_deadlines(index, parent);
+            index = parent;
+        }
+    }
+    fn sift_down(&mut self, mut index: usize) {
+        loop {
+            let left = index * 2 + 1;
+            if left >= self.heap.len() {
+                break;
+            }
+            let right = left + 1;
+            let child = if right < self.heap.len() && self.heap[right] < self.heap[left] {
+                right
+            } else {
+                left
+            };
+            if self.heap[index] <= self.heap[child] {
+                break;
+            }
+            self.swap_deadlines(index, child);
+            index = child;
+        }
+    }
+    fn reschedule(&mut self, index: usize, frame: u64) {
+        let previous = std::mem::replace(&mut self.heap[index].frame, frame);
+        match frame.cmp(&previous) {
+            std::cmp::Ordering::Less => self.sift_up(index),
+            std::cmp::Ordering::Equal => {}
+            std::cmp::Ordering::Greater => self.sift_down(index),
+        }
+    }
+    fn remove_due(&mut self) {
+        let node = self.heap.swap_remove(0);
+        if let Some(&first) = self.heap.first() {
+            self.entry_mut(first).heap_index = 0;
+            self.sift_down(0);
+        }
         let page = self.pages[node.cell / 256].as_mut().unwrap();
         let entries = &mut page.cells[node.cell % 256];
         let i = entries
@@ -161,7 +225,7 @@ impl TileEffects {
                         h.u32(entry.id.0);
                         h.u64(entry.expires);
                         h.u64(entry.next);
-                        h.u64(entry.wake);
+                        h.u64(self.heap[entry.heap_index].frame);
                         if let Some(source) = entry.source {
                             h.u8(1);
                             h.u32(source.slot);
@@ -190,16 +254,15 @@ impl Sim {
         frame_fused: &mut bool,
     ) {
         for _ in 0..TILE_EFFECTS_PER_FRAME {
-            let Some(Reverse(node)) = self.tile_effects.heap.peek().copied() else {
+            let Some(node) = self.tile_effects.heap.first().copied() else {
                 return;
             };
             if node.frame > self.frame {
                 return;
             }
-            self.tile_effects.heap.pop();
             let mut entry = self.tile_effects.entry(node);
             if self.frame >= entry.expires {
-                self.tile_effects.remove(node);
+                self.tile_effects.remove_due();
                 continue;
             }
             let pulse = if self.frame >= entry.next {
@@ -216,8 +279,9 @@ impl Sim {
             } else {
                 None
             };
-            entry.wake = entry.next.min(entry.expires);
-            self.tile_effects.update(node, entry);
+            *self.tile_effects.entry_mut(node) = entry;
+            self.tile_effects
+                .reschedule(0, entry.next.min(entry.expires));
             if let Some((target, signal)) = pulse
                 && !*frame_fused
             {
@@ -227,8 +291,8 @@ impl Sim {
         if self
             .tile_effects
             .heap
-            .peek()
-            .is_some_and(|node| node.0.frame <= self.frame)
+            .first()
+            .is_some_and(|node| node.frame <= self.frame)
         {
             self.tile_effects.diagnostic = Some(TileEffectDiagnostic { frame: self.frame });
         }
@@ -261,8 +325,7 @@ mod tests {
         }
         assert_eq!(fields.active, 1);
         assert_eq!(fields.heap.len(), 1);
-        let node = fields.heap.pop().unwrap().0;
-        fields.remove(node);
+        fields.remove_due();
         assert_eq!(fields.active, 0);
         assert!(fields.pages[0].is_none());
     }

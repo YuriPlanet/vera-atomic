@@ -147,6 +147,8 @@ pub enum DiagnosticKind {
     EventLimit,
     FrameEventLimit,
     SplashWorkLimit,
+    TilePlacementLimit,
+    TileCapacityLimit,
     AmbiguousInterception,
 }
 
@@ -182,7 +184,10 @@ mod timers;
 mod weapons;
 use events::{Bucket, Event};
 use storage::{EntityStore, House, track};
-pub use tile_effects::{TILE_EFFECTS_PER_FRAME, TileEffectDiagnostic};
+pub use tile_effects::{
+    MAX_ACTIVE_TILE_EFFECTS, TILE_EFFECTS_PER_FRAME, TILE_PLACEMENTS_PER_FRAME,
+    TileEffectDiagnostic,
+};
 pub use weapons::{WeaponDiagnostic, WeaponDiagnosticKind};
 
 pub struct Sim {
@@ -213,6 +218,7 @@ pub struct Sim {
     tile_effects: tile_effects::TileEffects,
     projectile_updates: Vec<projectile::FlightUpdate>,
     splash_work_remaining: usize,
+    tile_placements_remaining: usize,
     weapons: weapons::Weapons,
     spatial: spatial::SpatialIndex,
 }
@@ -360,6 +366,7 @@ impl Sim {
             tile_effects,
             projectile_updates: Vec::new(),
             splash_work_remaining: MAX_FRAME_SPLASH_WORK,
+            tile_placements_remaining: TILE_PLACEMENTS_PER_FRAME,
             weapons,
             spatial,
         })
@@ -520,6 +527,7 @@ impl Sim {
     fn step_inner(&mut self, commands: &[Command]) -> Result<u64, StepError> {
         self.diagnostics.clear();
         self.splash_work_remaining = MAX_FRAME_SPLASH_WORK;
+        self.tile_placements_remaining = TILE_PLACEMENTS_PER_FRAME;
         self.movement.clear_diagnostics();
         self.tile_effects.clear_diagnostic();
         self.weapons.clear_diagnostics();

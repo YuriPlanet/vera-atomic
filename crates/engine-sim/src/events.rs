@@ -13,6 +13,7 @@ pub(super) enum Bucket {
     ReachTarget,
     Counter(CounterId),
     Timer(TimerKind),
+    TilePulse(EventId),
     Damage(Phase),
 }
 
@@ -181,6 +182,11 @@ pub(super) struct PendingWrite {
     timer_cancel: bool,
 }
 
+struct WriteBudget {
+    splash: usize,
+    tile_placements: usize,
+}
+
 impl TimerTarget {
     fn from_subject(subject: SlotTarget) -> Option<Self> {
         match subject {
@@ -270,8 +276,8 @@ impl Sim {
         event: Event,
         indexes: &[usize],
         writes: &mut Vec<PendingWrite>,
-        splash_budget: &mut usize,
-    ) -> Result<(), EventId> {
+        budget: &mut WriteBudget,
+    ) -> Result<(), (EventId, DiagnosticKind)> {
         let firepower = if event.bucket == Some(Bucket::ReachTarget) {
             event
                 .entity()
@@ -295,8 +301,8 @@ impl Sim {
                         continue;
                     };
                     let contacts = self
-                        .splash_contacts(position, warhead, splash_budget)
-                        .map_err(|()| EventId(index as u32))?;
+                        .splash_contacts(position, warhead, &mut budget.splash)
+                        .map_err(|()| (EventId(index as u32), DiagnosticKind::SplashWorkLimit))?;
                     for (entity, factor) in contacts {
                         writes.push(PendingWrite {
                             target: SlotTarget::Entity(entity),
@@ -368,6 +374,12 @@ impl Sim {
                     _ => unreachable!("unsupported attached effect rejected by try_new"),
                 };
                 if let Some(target) = self.actor_target(event, actor) {
+                    if matches!(field, Field::TileEffect(_)) {
+                        budget.tile_placements = budget
+                            .tile_placements
+                            .checked_sub(1)
+                            .ok_or((EventId(index as u32), DiagnosticKind::TilePlacementLimit))?;
+                    }
                     if let Field::Signal(signal) = field {
                         let template = match target {
                             SlotTarget::Entity(entity) => self.template_slot(entity),
@@ -400,21 +412,20 @@ impl Sim {
         event: Event,
         elapsed: &[TimerOccurrence],
         writes: &mut Vec<PendingWrite>,
-        splash_budget: &mut usize,
-    ) -> Result<(), EventId> {
+        budget: &mut WriteBudget,
+    ) -> Result<(), (EventId, DiagnosticKind)> {
         let template = event
             .entity()
             .and_then(|entity| self.template_slot(entity))
             .map(|id| &self.event_rules.templates[id.0 as usize]);
         if let Some(bucket) = event.bucket {
-            self.collect_writes(
-                event,
-                self.event_rules.global.get(bucket),
-                writes,
-                splash_budget,
-            )?;
+            let bucket = match bucket {
+                Bucket::TilePulse(id) => Bucket::Timer(TimerKind::Signal(id)),
+                bucket => bucket,
+            };
+            self.collect_writes(event, self.event_rules.global.get(bucket), writes, budget)?;
             if let Some(template) = template {
-                self.collect_writes(event, template.get(bucket), writes, splash_budget)?;
+                self.collect_writes(event, template.get(bucket), writes, budget)?;
             }
         } else {
             let buckets = template.unwrap_or(&self.event_rules.global);
@@ -423,7 +434,7 @@ impl Sim {
                     event,
                     buckets.get(Bucket::Timer(occurrence.kind)),
                     writes,
-                    splash_budget,
+                    budget,
                 )?;
             }
         }
@@ -517,7 +528,37 @@ impl Sim {
             kept += 1;
         }
         writes.truncate(kept);
+        self.reserve_tile_capacity(writes)?;
         Ok((new_events, remaining))
+    }
+
+    fn reserve_tile_capacity(
+        &self,
+        writes: &[PendingWrite],
+    ) -> Result<(), (EventId, DiagnosticKind)> {
+        let available = MAX_ACTIVE_TILE_EFFECTS - self.active_tile_effects();
+        if writes.len() <= available {
+            return Ok(());
+        }
+        let mut pending = Vec::new();
+        let mut rule = None;
+        for write in writes {
+            if let (Field::TileEffect(id), SlotTarget::Entity(target)) = (write.field, write.target)
+                && let Some(position) = self.position_slot(target)
+                && let Some(pair) = self.tile_effects.new_pair(position.cell_floor(), id)
+            {
+                pending.push(pair);
+                rule = Some(rule.map_or(write.rule, |previous: EventId| previous.min(write.rule)));
+            }
+        }
+        if let Some(rule) = rule {
+            pending.sort_unstable();
+            pending.dedup();
+            if pending.len() > available {
+                return Err((rule, DiagnosticKind::TileCapacityLimit));
+            }
+        }
+        Ok(())
     }
 
     fn commit_write(
@@ -583,10 +624,10 @@ impl Sim {
                     token
                 });
                 self.damage.pending.push(Hit {
-                    source: if event.bucket == Some(Bucket::ReachTarget)
-                        || (event.target.is_some()
-                            && matches!(event.bucket, Some(Bucket::Timer(TimerKind::Signal(_)))))
-                    {
+                    source: if matches!(
+                        event.bucket,
+                        Some(Bucket::ReachTarget | Bucket::TilePulse(_))
+                    ) {
                         event.source
                     } else {
                         event.entity()
@@ -667,15 +708,19 @@ impl Sim {
                 continue;
             }
             writes.clear();
-            let mut splash_budget = self.splash_work_remaining;
-            let collected = self.event_writes(event, elapsed, &mut writes, &mut splash_budget);
-            self.splash_work_remaining = splash_budget;
-            if let Err(rule) = collected {
+            let mut budget = WriteBudget {
+                splash: self.splash_work_remaining,
+                tile_placements: self.tile_placements_remaining,
+            };
+            let collected = self.event_writes(event, elapsed, &mut writes, &mut budget);
+            self.splash_work_remaining = budget.splash;
+            self.tile_placements_remaining = budget.tile_placements;
+            if let Err((rule, kind)) = collected {
                 chain.status.stopped = true;
                 self.diagnostics.push(Diagnostic {
                     frame: self.frame,
                     rule,
-                    kind: DiagnosticKind::SplashWorkLimit,
+                    kind,
                 });
                 break;
             }
@@ -771,7 +816,7 @@ impl Sim {
             .record_dispatch(TimerTarget::Entity(target), signal);
         self.drain(
             Event {
-                bucket: Some(Bucket::Timer(TimerKind::Signal(signal))),
+                bucket: Some(Bucket::TilePulse(signal)),
                 subject: SlotTarget::Entity(target),
                 source,
                 target: Some(target),

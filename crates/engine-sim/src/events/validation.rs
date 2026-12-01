@@ -224,3 +224,23 @@ pub(crate) fn compute_unsupported(
 fn valid_speed(speed: Option<i64>) -> bool {
     speed.is_some_and(|value| (1..=(1i64 << 32)).contains(&value))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::valid_speed;
+
+    #[test]
+    fn validates_stored_speed_boundaries() {
+        for value in [
+            None,
+            Some(0),
+            Some(-1),
+            Some(i64::MIN),
+            Some((1i64 << 32) + 1),
+        ] {
+            assert!(!valid_speed(value));
+        }
+        assert!(valid_speed(Some(1)));
+        assert!(valid_speed(Some(1i64 << 32)));
+    }
+}
