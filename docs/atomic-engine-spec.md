@@ -75,8 +75,8 @@ flowchart TD
 4. **`engine-map`**：静态只读地形底盘（8–16 字节/格）、分块空间网格（Chunk Spatial Grid，如 `8x8` 格一块）、稀疏瓦片 AE 挂载表、桥梁可走表面 ID、32 位玩家迷雾位图；地图导入器可复用原 VERA 只读 `.map` 二进制压缩块解码（`IsoMapPack5` / `OverlayPack`），并抛弃旧运行时胖 `MapGrid`。
 5. **`engine-sim`**：10 大原子原语的唯一权威宿主，包含统一实体池、多级作用域表、分桶事件总线、BFS 效果队列、技能/移动/战斗并行阶段与权威提交阶段。
 6. **`engine-net`**：锁步指令流、规则编译器产物摘要校验（含展开后原子表哈希）、回放录制与断线检测，以及外层 CnCNet UDP / `[Tunnel]` 传输封装适配。
-7. **`engine-render-proto`**：跨线程只读快照协议（`RenderFramePacket` + `UiBindingPacket`），作为 `engine-sim` 与 `engine-client` 之间唯一合法通道。
-8. **`engine-client`**：窗口、输入、指令编码、`wgpu` 批渲染、声明式 UI 画布、音频混音限流，以及外围 CnCNet 入口适配（`-SPAWN` / `spawn.ini` / `spawnmap.ini` / `RA2MD.INI` → 原生 `MatchConfig`），同时完整保留独立命令行与无头启动。
+7. **`engine-render-proto`** 提供表现库读取的快照协议。`RenderFramePacket` 已接入，`UiBindingPacket` 随 M4 交付。
+8. **`engine-client`** 的应用入口装配资产源、地图、仿真和只读快照，支持窗口与独立无界面启动。窗口入口处理输入，表现库通过协议读取数据并提供拾取、框选和 `wgpu` 绘制。声明式 UI、音频混音和外围 CnCNet 适配按路线图接入。
 
 ### 2.3 原 VERA20k 系统复用分层表与许可证边界
 
@@ -141,7 +141,7 @@ flowchart TD
 | 5 | **Validators (判定条件)** | 静态编译的树/扁平谓词字节码（`AND/OR/NOT`） | 比较标签、距离、生命值、所属方、计数器数值、状态（如原 Mission）、地形表面 | 技能前置、武器选用条件、科技树按钮显隐、事件触发过滤 |
 | 6 | **Target Filters (目标筛选器)** | 基于 Chunk 空间网格的区域查询 + Validator 过滤 | 半径/扇形/全图、敌我关系、Tag 白/黑名单、抑制者/指引者节点、目标表面可达性 | 超武选区与屏蔽、武器索敌（含 **A 射 B 导**）、移动合法目的地（吞并 `MovementZone`） |
 | 7 | **ECA (事件-条件-效果器)** | 精准分桶订阅 `EventBus` + 深度限流 BFS `EffectQueue` + **8 步显式伤害管线** + **一等计时器** | 监听移动/开火/部署/转向/停止/进出容器(`OnEnterContainer`/`OnExitContainer`)/8 步伤害(`OnPreTakeDamage`/`OnPreFatalDamage`/`OnPostTakeDamage`)/死亡/进出区域/计时/计数变更；同帧层数增删确定性合并；内置 `ForceMission`/`ClearTarget`/`TransferOwner`/`RestoreOwner`/`SetLocomotorOverride`/`SetControlFlags`/`TransformEntity`/`PreventDeath` | 护盾减伤、护甲遗传 `Verses` 计算、复仇/反馈、心控转移与还原、混乱毒气、强改移动器、单位变形、辐射瓦片 AE、10 动员兵触发造犀牛 |
-| 8 | **Unified Abilities (技能)** | 状态机：`Idle / Charging / Casting / Channeling / Cooldown` | 主动/自动/被动/持续；充能/冷却/次数；预付/充能期扣/货到付款；释放中断与取消；**多段技能关联**（超时空/玻璃刀）；与 UI 解耦；覆盖真实 4 类弹道（即时 / 带距离缩放 `BallisticScatter` 抛物线 / 追踪 `ROT` 与 V3 巡航抬升 / 垂直炸弹）、`Airburst`/`Splits`、`IsGattling`、`BurstDelay`、负伤害医疗与清寄生、`CellSpread`/`PercentAtMax` | 原版超级武器（建筑绑定技能）、全部武器系统、工厂生产技能 + 队列管理器 + 父子数据链 |
+| 8 | **Unified Abilities (技能)** | 状态机 `Idle / Charging / Casting / Channeling / Cooldown` | 主动、自动、被动、持续。支持充能、冷却、次数、预付、充能期扣费、货到付款、释放中断与取消、多段技能关联（超时空/玻璃刀）。技能与 UI 解耦。弹道覆盖即时、带距离缩放 `BallisticScatter` 的抛物线、`ROT` 追踪和垂直炸弹，并支持 V3 子机巡航抬升、`Airburst`/`Splits`、`IsGattling`、`BurstDelay`、负伤害医疗与清寄生、`CellSpread`/`PercentAtMax` | 原版超级武器（建筑绑定技能）、全部武器系统、工厂生产技能 + 队列管理器 + 父子数据链 |
 | 9 | **Locomotors & Command Chains** | 可序列化运动参数组件 + `VecDeque<CommandNode>`（支持队列与循环） | 统一驱动步兵、履带、轮式、飞行器、抛射体；支持建造/出售/移动/排队/技能/攻击链，**直接承接遭遇战 `AIScript` 指令链** | 统一全部运动器；路径点排队巡逻；建筑蓝图 = 半透明无碰撞普通实体；AI 小队行动 |
 | 10 | **Data-Driven UI & Visual Layers** | 声明式画布节点 + 自动排布器 + 排序规则 + `UiBinding` 订阅 + **声明式视觉层（Visual Layers）** | 位置与功能解耦；面板切换；超武排序；**效果器动态授予/回收限时按钮**；计数器绑定；状态条件驱动多态动画（取代 `artmd` 组合膨胀）、步兵 `Sequence`/`InfDeath`、`FireFLH`/炮管后坐、粒子、`Smudge`/`VoxelAnim`/`Paintball`/光源 | 侧边栏、建造页签、第二经济数字条、动态技能按钮、科技树、建筑/单位全表现层 |
 
@@ -190,7 +190,7 @@ flowchart TD
 
 1. [条件武器槽与抛射体](../crates/engine-schema/tests/fixtures/rule_compiler/01_weapons.ini)：运行时战斗和原版弹道语义待 M2 验证。
 2. [矿车与精炼厂](../crates/engine-schema/tests/fixtures/rule_compiler/02_harvesting.ini)：采集与经济待 M3 验证。
-3. [护盾](../crates/engine-schema/tests/fixtures/rule_compiler/03_shield.ini)：受击安排或重置一次恢复信号，未满时再安排；伤害拦截、时间单位和恢复顺序待 M2 验证。显式预设与兼容字段的等价测试见[规则编译测试](../crates/engine-schema/tests/rule_compiler.rs)。
+3. [护盾](../crates/engine-schema/tests/fixtures/rule_compiler/03_shield.ini)使用以帧为单位的恢复信号。受击安排或重置信号，恢复事件基于本桶前态的护盾值决定是否继续安排。伤害拦截与受击、恢复的顺序待 M2 端到端验证。显式预设与兼容字段的等价测试见[规则编译测试](../crates/engine-schema/tests/rule_compiler.rs)。
 4. [超时空技能](../crates/engine-schema/tests/fixtures/rule_compiler/04_chronosphere.ini)：多段选点及原版超武机制待 M3 验证。
 5. [工厂与数据链](../crates/engine-schema/tests/fixtures/rule_compiler/05_factory.ini)：生产与数据链待 M3 验证；MTNK 是该独立示例中的盟军灰熊。
 6. [生产奖励的静态片段](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini)：苏军动员兵 E2、犀牛 HTNK、雷达 NARADR 和重工 NAWEAP。出厂事件在雷达存在时对 House 计数；独立的门槛、工厂存在条件与奖励技能尚未接成结算。预设 `ProductionMilestoneReward` 与该片段字节等价，并非可运行的完整奖励规则。
@@ -208,11 +208,11 @@ M3 必须实现并以纯 INI 验证：单次原子扣除一个门槛并选定一
 | **C1** | **终端零编程铁律** | 所有玩法新机制必须在同一 PR 暴露 INI 配置与纯 INI 测试；禁止预设 Modder 写 Rust/TS/Wasm；**永久禁止原生 `dlopen`/`.dll` 插件，V1 亦不引入 Wasm 资产解密模块**（见 §2.5，防不了神谕攻击且破坏零编程与极简依赖） | PR 无纯 INI 用例直接拒合；CI 禁止引入动态库或资产 Wasm 插件加载器 |
 | **C2** | **原子化准入红线** | 禁止硬编码业务耦合结构（如 `ShieldState`、`SuperWeaponManager`、`UnitCategory`）。新增底层原语必须附 1 页 ADR 证明至少服务 **3 种以上**不同玩法 | 架构评审一票否决 |
 | **C3** | **逻辑大一统、物理极稀疏** | 语义与 INI 层万物皆 `EntityHandle(slot, gen)`；内存层严禁大一统胖结构体或 `Option<Box<T>>`。公用热列放 SoA，可选组件放 `DenseSparseSet`，不装占 **0 字节** | `cargo test` 内存尺寸与组件零开销基准断言 |
-| **C4** | **加载期全编译、运行期零字符串** | INI 解析、宏展开与校验在加载期一次完成；`engine-sim` 热循环内严禁堆分配 `String`、按字符串查表、或在高频路径使用 `BTreeMap` / 默认 SipHash `HashMap` | 当前门禁禁止 `String`、`BTreeMap` 等；现存 `BTreeSet` 索引迁移后再加入门禁，见 M2 前置任务 |
+| **C4** | **加载期全编译、运行期零字符串** | INI 解析、宏展开与校验在加载期一次完成。仿真源码遵守项目禁用项，运行期规则查找使用类型化数字 ID | 工作区门禁已检查 `String`、`BTreeMap`、`BTreeSet`、`HashMap`、`HashSet` 等仿真禁用项。[门禁脚本](../.github/scripts/check-workspace.ps1) |
 | **C5** | **确定性与第一天回放** | `engine-sim` 禁用墙钟与非确定浮点；随机数由 `(frame, pass_seed, entity_handle)` 派生每实体独立流。从 M1 起内建指令录像 + 逐帧 `state_hash` | 每次 CI 跑跨平台/多核回放哈希比对，不一致直接红灯 |
-| **C6** | **事件零轮询、顺序无关与熔断** | 事件按事件类型与实体模板双重分桶订阅（无订阅者 0 遍历）；**同桶规则基于同一前态快照批量求值条件，严禁依赖节名字母序**（顺序仅可由显式 `Priority`/阶段或串联声明）；配置按到期帧索引的计时器调度器；严禁栈递归，派生事件入帧内 BFS 队列，同时焊死 `MAX_EVENT_DEPTH = 16`、单链上限与**全帧派生事件总预算**，超限熔断并打印成环 INI 路径 | M2 起永久保留“恶意死循环熔断”与**“重命名事件节不改结果”**回归测试 |
-| **C7** | **并行读写分离与表现防火墙** | **从 M2 起**所有仿真子系统（即便仍在单线程阶段）统一采用“只读视图计算 → 写本地写集/效果缓冲 → 阶段末权威提交”接口，禁止跨实体 `&mut` 互写；`sim` 与 `client` 只通过瘦身 `RenderFramePacket` + `UiBindingPacket` 通信 | Crate 依赖锁死；禁止整世界 `Clone` |
-| **C8** | **句柄隔离、`EntityStore` 与静态一致性** | 内部跨实体关系存 `EntityHandle(slot, gen)`，外部 `Command`/网络协议使用不透明实体 ID 并校验阵营归属（禁止耦合内部槽位）；平行实体容器收拢为 `EntityStore` 统一维护等长与哈希不变量；数据链必须声明 `OnSourceLost = Keep \| Detach \| Transfer`；`[Entity:X]` 与显式 `[Tag:X]` 冲突直接编译报错，`EntityDef` 组件/字段保持单一真相，静态环检查报告各循环组及其全部构环引用 | 数据链/冲突/单源静态校验；跨实体平行表等长不变量与权限检查测试 |
+| **C6** | **事件零轮询、顺序无关与熔断** | 事件按类型与实体模板分桶。同桶规则基于同一前态批量求值，先后依赖由显式事件阶段或串联事件表达。计时器按到期帧索引，派生事件按广度优先处理。深度上限为 16，并执行单链与全帧派生预算。超限记录诊断并熔断 | 保留循环熔断与事件重命名回归。诊断带规则 ID，可通过符号表定位 INI。M2 补齐来源展示 |
+| **C7** | **并行读写分离与表现防火墙** | 计算阶段通过局部写集递交跨实体写入，冲突按确定顺序仲裁，阶段末权威提交。当前地面移动单线程顺序更新临时预留表，M5 接入独立意向收集与并行计算。应用入口装配仿真与协议，表现库只消费帧快照协议，`UiBindingPacket` 随 M4 接入 | 锁定 crate 依赖边界与表现数据所有权，禁止整世界 `Clone` |
+| **C8** | **句柄隔离、`EntityStore` 与静态一致性** | 内部关系使用 `EntityHandle(slot, gen)`，外部命令使用不透明实体 ID。`Move`、`Patrol` 校验存活与所属 House，`Spawn`、`Despawn`、`AddCounter`、`SetAlliance` 由可信入口提交。由 `EntityStore` 维护等长与哈希不变量。数据链声明 `OnSourceLost = Keep \| Detach \| Transfer`。实体同名标签冲突报错，组件与字段保持单一真相，静态环检查报告各循环组的全部构环引用 | 数据链与静态校验、平行表等长不变量、玩家命令归属回归 |
 | **C9** | **8-Crate 单向 DAG 与文件上限** | 物理拆分为 8 个单向小 Crate；单业务文件软上限 **1,000 行**（超过即拆） | CI 检查单文件行数与 `Cargo.lock`/workspace 拓扑 |
 | **C10** | **双层 INI 封装铁律** | 原子原语与高层预设（隐式兼容 + `@Preset` 模板）同步交付；Mod 管理器仅提供轻量自动重命名/引用补正，绝不将“任意混装零冲突”设为引擎目标 | 预设包编译等价性测试（预设展开产物 == 手写原子表） |
 | **C11** | **6 大黄金纯 INI 回归门禁** | CI 持续验证 6 个纯 INI 静态编译夹具；运行时端到端按 M2/M3 阶段逐项验收 | 主干必过测试，不得跳过或放宽断言 |
@@ -252,9 +252,9 @@ flowchart LR
 ### 阶段 M2：ECA 事件总线、判定字节码、目标筛选器与原子战斗（3–4 周）
 * **目标**：跑通整套引擎的中枢神经网络——顺序无关且零轮询的事件总线、筛选器与 8 步伤害管线，并夯实平行架构接口。
 * **前置架构整改与关键任务**：
-  0. **M2 前置底座加固**：`[Entity:X]` 与显式 `[Tag:X]` 冲突报错、`EntityDef` 单一真相、`check_cycles` 报告各循环组及其全部构环引用；收拢 `EntityStore` 并解耦 `Command`/回放外部不透明实体 ID 与归属校验；全仿真子系统确立“只读视图 → 局部缓冲 → 权威提交”接口边界；
+  0. **M2 前置底座加固**。拒绝实体与显式同名标签的冲突，保持 `EntityDef` 单一真相并报告全部静态循环组。收拢 `EntityStore`，使用不透明实体 ID，验证玩家移动与巡逻的 House 归属。确立局部缓冲、确定性仲裁与权威提交接口。
   1. 静态判定字节码 `Validator` + 空间分块 `TargetFilter`（支持抑制者/指引者/表面检查、共享 `Armor`/`Verses` 继承查表，吞并 `MovementZone`）；
-  2. 按模板与事件双重分桶的 `EventBus` + 同桶前态快照求值（支持显式 `Priority`/阶段）+ 深度/单链/全帧总预算限流 BFS 效果队列（含同帧叠层确定性合并）+ **按到期帧索引的一等计时器调度器**（`Reset`/`Cancel`/`AddDuration`/`TriggeredTimes`）；
+  2. 按模板与事件分桶，同桶基于共同前态求值，先后依赖使用显式事件阶段或串联事件。广度优先队列限制深度、单链和全帧派生数，并确定性合并同帧叠层。按到期帧索引的一等计时器提供 `Reset`、`Cancel`、`AddDuration`、`TriggeredTimes`。
   3. 无限武器槽（按条件选炮 + A 射 B 导）+ 抛射体实体化（覆盖 4 类真实弹道、`BallisticScatter` 距离缩放、`IsGattling`、`Airburst`/`Splits`、`BurstDelay`、负伤害医疗、`CellSpread`/`PercentAtMax`）+ **8 步显式伤害管线**（含 `ModifierStack`、`OnPreTakeDamage`、`OnPreFatalDamage`/`PreventDeath`）+ **稀疏瓦片 AE 表**（辐射挂瓦片）；
   4. **CnCNet L1 本地/遭遇战/战役接入**：在 `engine-client` 解析 `-SPAWN`、`spawn.ini`、`spawnmap.ini` 覆盖层与 `RA2MD.INI` 基础配置并映射为 `MatchConfig`（完整保留独立 CLI/无头启动）。
 * **硬退出门禁**：0 行硬编码跑通 §4 **示例 1（条件双武器+炮弹实体）**、**示例 3（纯 INI 护盾）**、瓦片辐射 AE、恶意循环/全帧超预算熔断测试、**事件重命名结果不变性回归测试**，以及可通过现有 CnCNet 客户端直接拉起本地遭遇战（同时不破坏无头 CLI 启动）。
