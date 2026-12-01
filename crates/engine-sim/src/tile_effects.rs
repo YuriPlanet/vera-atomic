@@ -20,6 +20,7 @@ struct Entry {
     next: u64,
     heap_index: usize,
     source: Option<SlotHandle>,
+    caster_house: Option<HouseId>,
 }
 struct Page {
     cells: [Vec<Entry>; 256],
@@ -83,6 +84,7 @@ impl TileEffects {
         cell: CellCoord,
         id: TileEffectId,
         source: Option<SlotHandle>,
+        caster_house: Option<HouseId>,
         frame: u64,
         def: &engine_schema::TileEffectDef,
     ) {
@@ -107,11 +109,25 @@ impl TileEffects {
                 if frame >= entry.expires {
                     entry.next = frame.saturating_add(def.interval as u64);
                     entry.source = source;
+                    entry.caster_house = caster_house;
                 } else {
-                    entry.source = match (entry.source, source) {
-                        (Some(a), Some(b)) => Some(a.min(b)),
-                        (a, b) => a.or(b),
-                    };
+                    // Keep source and its owner paired under a stable choice.
+                    let old_key = (
+                        entry.caster_house.is_none(),
+                        entry.caster_house,
+                        entry.source.is_none(),
+                        entry.source,
+                    );
+                    let new_key = (
+                        caster_house.is_none(),
+                        caster_house,
+                        source.is_none(),
+                        source,
+                    );
+                    if new_key < old_key {
+                        entry.source = source;
+                        entry.caster_house = caster_house;
+                    }
                 }
                 entry.expires = entry.expires.max(expires);
                 let heap_index = entry.heap_index;
@@ -129,6 +145,7 @@ impl TileEffects {
                         next,
                         heap_index,
                         source,
+                        caster_house,
                     },
                 );
                 self.heap.push(Deadline {
@@ -229,6 +246,13 @@ impl TileEffects {
                         h.u64(entry.expires);
                         h.u64(entry.next);
                         h.u64(self.heap[entry.heap_index].frame);
+                        match entry.caster_house {
+                            Some(house) => {
+                                h.u8(1);
+                                h.u32(house.0);
+                            }
+                            None => h.u8(0),
+                        }
                         if let Some(source) = entry.source {
                             h.u8(1);
                             h.u32(source.slot);
@@ -315,6 +339,7 @@ impl Sim {
                         self.dispatch_tile_signal(
                             target,
                             entry.source,
+                            entry.caster_house,
                             signal,
                             frame_derived,
                             frame_fused,
@@ -501,7 +526,14 @@ mod tests {
             signal: EventId(0),
         };
         for frame in 0..1000 {
-            fields.apply(CellCoord { x: 0, y: 0 }, TileEffectId(0), None, frame, &def);
+            fields.apply(
+                CellCoord { x: 0, y: 0 },
+                TileEffectId(0),
+                None,
+                None,
+                frame,
+                &def,
+            );
         }
         assert_eq!(fields.active, 1);
         assert_eq!(fields.heap.len(), 1);

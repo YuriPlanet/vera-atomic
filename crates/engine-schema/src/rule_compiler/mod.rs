@@ -10,6 +10,7 @@ mod parse;
 mod preset;
 mod schema;
 mod typed;
+mod value_expr;
 use crate::{Compilation, Diagnostic, SourceLocation};
 use std::collections::{BTreeMap, BTreeSet};
 pub use typed::*;
@@ -60,6 +61,7 @@ pub enum Kind {
     Warhead,
     TileEffect,
     SearchArea,
+    ValueExpr,
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use engine_schema::{ModifierKind, TileEffectId, WarheadId};
+use engine_schema::{ArmorId, DamageOverflow, ModifierKind, TileEffectId, WarheadId};
 
 /// The variant order is the canonical write order within one target.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -13,6 +13,8 @@ enum Field {
     Damage(Option<WarheadId>),
     TileEffect(TileEffectId),
     PreventDeath,
+    SetDamage,
+    Absorbed,
     Destroy,
     Modifier(ModifierKind, SlotHandle),
 }
@@ -25,6 +27,8 @@ enum Write {
     Damage(Option<WarheadId>, i128),
     TileEffect(TileEffectId),
     PreventDeath,
+    SetDamage(i64),
+    Absorbed(i64),
     Destroy,
     Modifier(ModifierKind, SlotHandle, ModifierWrite),
 }
@@ -32,7 +36,19 @@ enum Write {
 #[derive(Clone, Copy)]
 struct CounterWrite {
     amount: i128,
-    intercept: bool,
+    intercept: Option<Interception>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Interception {
+    Legacy,
+    Redirect(ArmorId, i64, i64, DamageOverflow),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DamageRewrite {
+    Intercept(SlotTarget, CounterId, Interception),
+    Replace(SlotTarget, i64),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -66,6 +82,8 @@ impl Write {
             Self::Damage(id, _) => Field::Damage(id),
             Self::TileEffect(id) => Field::TileEffect(id),
             Self::PreventDeath => Field::PreventDeath,
+            Self::SetDamage(_) => Field::SetDamage,
+            Self::Absorbed(_) => Field::Absorbed,
             Self::Destroy => Field::Destroy,
             Self::Modifier(kind, source, _) => Field::Modifier(kind, source),
         }
@@ -76,7 +94,7 @@ impl Write {
             (Self::Tag(_, a), Self::Tag(_, b)) => *a &= b,
             (Self::Counter(_, a), Self::Counter(_, b)) => {
                 a.amount += b.amount;
-                a.intercept |= b.intercept;
+                a.intercept = a.intercept.or(b.intercept);
             }
             (Self::Signal(_, a), Self::Signal(_, b)) => {
                 a.reset = match (a.reset, b.reset) {
@@ -88,7 +106,14 @@ impl Write {
             }
             (Self::Damage(_, a), Self::Damage(_, b)) => *a += b,
             (Self::Modifier(_, _, a), Self::Modifier(_, _, b)) => *a = (*a).min(b),
-            (Self::TileEffect(_) | Self::PreventDeath | Self::Destroy, _) => {}
+            (
+                Self::TileEffect(_)
+                | Self::PreventDeath
+                | Self::SetDamage(_)
+                | Self::Absorbed(_)
+                | Self::Destroy,
+                _,
+            ) => {}
             _ => unreachable!("writes are grouped by field"),
         }
     }
@@ -99,11 +124,12 @@ pub(crate) struct PendingWrite {
     target: SlotTarget,
     op: Write,
     rule: EventId,
+    event: Event,
 }
 
 #[derive(Default)]
 pub(crate) struct BucketWrites {
-    pub(super) leaves: Vec<(EventId, Effect)>,
+    pub(super) leaves: Vec<(EventId, Effect, Event)>,
     expanded: Vec<(EventId, Effect, Event)>,
     pub(super) pending: Vec<PendingWrite>,
 }
@@ -180,7 +206,7 @@ impl DerivedBudget {
 impl Sim {
     pub(super) fn collect_leaves(
         &self,
-        event: Event,
+        _event: Event,
         writes: &mut BucketWrites,
         budget: &mut WriteBudget,
     ) -> BucketResult {
@@ -189,14 +215,14 @@ impl Sim {
         if writes
             .leaves
             .iter()
-            .any(|(_, op)| matches!(op, Effect::Ref(_)))
+            .any(|(_, op, _)| matches!(op, Effect::Ref(_)))
         {
             let roots = std::mem::take(&mut writes.leaves);
-            for (rule, root) in roots {
+            for (rule, root, event) in roots {
                 let mut stack = vec![(root, 0usize)];
                 while let Some((op, depth)) = stack.pop() {
                     let Effect::Ref(id) = op else {
-                        writes.leaves.push((rule, op));
+                        writes.leaves.push((rule, op, event));
                         continue;
                     };
                     if depth >= effects::MAX_REFERENCE_NODES {
@@ -224,26 +250,28 @@ impl Sim {
         let has_area = writes
             .leaves
             .iter()
-            .any(|(_, op)| matches!(op, Effect::SearchArea(..)));
+            .any(|(_, op, _)| matches!(op, Effect::SearchArea(..)));
         if has_area {
-            writes.leaves.sort_unstable_by_key(|(_, op)| match *op {
-                Effect::SearchArea(actor, area, child) => {
-                    let actor = match actor {
-                        ActorSelector::Self_ => 0,
-                        ActorSelector::Source => 1,
-                        ActorSelector::Target => 2,
-                        _ => unreachable!("invalid area selector rejected at initialization"),
-                    };
-                    (0, actor, area.0, child.0)
-                }
-                _ => (1, 0, 0, 0),
-            });
+            writes
+                .leaves
+                .sort_unstable_by_key(|(_, op, event)| match *op {
+                    Effect::SearchArea(actor, area, child) => {
+                        let actor = match actor {
+                            ActorSelector::Self_ => 0,
+                            ActorSelector::Source => 1,
+                            ActorSelector::Target => 2,
+                            _ => unreachable!("invalid area selector rejected at initialization"),
+                        };
+                        (0, actor, area.0, child.0, event.caster_house, event.source)
+                    }
+                    _ => (1, 0, 0, 0, event.caster_house, event.source),
+                });
         }
         // Complete all area and Set expansion before charging leaf budgets.
         // An unsuccessful query discards this entire buffer and consumes no
         // splash or placement work regardless of child declaration order.
         if has_area {
-            for &(rule, effect) in &writes.leaves {
+            for &(rule, effect, event) in &writes.leaves {
                 let mut stack = Vec::new();
                 let mut next = Some((event, effect, 0usize));
                 while let Some((event, effect, depth)) = next.take().or_else(|| stack.pop()) {
@@ -300,14 +328,22 @@ impl Sim {
         // Charge independent leaf budgets even when one rejects the bucket.
         let mut splash_failure: Option<EventId> = None;
         let mut placement_failure: Option<EventId> = None;
-        let leaves = writes.expanded.iter().copied().chain(
-            writes
-                .leaves
-                .iter()
-                .filter(|_| !has_area)
-                .map(|&(rule, effect)| (rule, effect, event)),
-        );
+        let leaves = writes
+            .expanded
+            .iter()
+            .copied()
+            .chain(writes.leaves.iter().filter(|_| !has_area).copied());
         for (rule, effect, event) in leaves {
+            let value = match effect {
+                Effect::DealDamageValue(_, id, _)
+                | Effect::AddCounterValue(_, _, id)
+                | Effect::SetDamage(id) => Some(id),
+                _ => None,
+            };
+            if let Some(id) = value {
+                values::spend_value(&self.rules, id, &mut budget.effects)
+                    .map_err(|()| (rule, DiagnosticKind::EffectWorkLimit))?;
+            }
             if let Err((rule, kind)) =
                 self.collect_leaf(event, rule, effect, &mut writes.pending, budget)
             {
@@ -336,6 +372,25 @@ impl Sim {
         writes: &mut Vec<PendingWrite>,
         budget: &mut WriteBudget,
     ) -> BucketResult {
+        let effect = match effect {
+            Effect::DealDamageValue(actor, value, warhead) => {
+                let Some(value) = self.eval_value(event, value) else {
+                    return Ok(());
+                };
+                Effect::DealDamage(actor, values::to_integer(value), warhead)
+            }
+            Effect::AddCounterValue(actor, counter, value) => {
+                let Some(value) = self.eval_value(event, value) else {
+                    return Ok(());
+                };
+                Effect::AddCounter {
+                    actor,
+                    counter,
+                    delta: values::to_integer(value),
+                }
+            }
+            effect => effect,
+        };
         if let Effect::DealDamage(actor, damage, warhead) = effect {
             let Some(SlotTarget::Entity(center)) = self.actor_target(event, actor) else {
                 return Ok(());
@@ -348,6 +403,7 @@ impl Sim {
                     target: SlotTarget::Entity(entity),
                     op: Write::Damage(warhead, i128::from(amount)),
                     rule,
+                    event,
                 });
             }
             return Ok(());
@@ -369,7 +425,7 @@ impl Sim {
                     counter,
                     CounterWrite {
                         amount: i128::from(delta),
-                        intercept: false,
+                        intercept: None,
                     },
                 ),
             ),
@@ -379,10 +435,29 @@ impl Sim {
                     counter,
                     CounterWrite {
                         amount: 0,
-                        intercept: true,
+                        intercept: Some(Interception::Legacy),
                     },
                 ),
             ),
+            Effect::RedirectDamageToCounter(actor, counter, armor, cap, penetration, overflow) => (
+                actor,
+                Write::Counter(
+                    counter,
+                    CounterWrite {
+                        amount: 0,
+                        intercept: Some(Interception::Redirect(armor, cap, penetration, overflow)),
+                    },
+                ),
+            ),
+            Effect::SetDamage(value) => {
+                let Some(value) = self.eval_value(event, value) else {
+                    return Ok(());
+                };
+                (
+                    ActorSelector::Self_,
+                    Write::SetDamage(values::to_integer(value)),
+                )
+            }
             Effect::ApplyTileEffect(actor, id) => (actor, Write::TileEffect(id)),
             Effect::PreventDeath => (ActorSelector::Self_, Write::PreventDeath),
             Effect::DestroySelf => (ActorSelector::Self_, Write::Destroy),
@@ -459,7 +534,12 @@ impl Sim {
             }
             _ => {}
         }
-        writes.push(PendingWrite { target, op, rule });
+        writes.push(PendingWrite {
+            target,
+            op,
+            rule,
+            event,
+        });
         Ok(())
     }
 
@@ -468,36 +548,127 @@ impl Sim {
         writes: &mut Vec<PendingWrite>,
         budget: &mut DerivedBudget,
     ) -> BucketResult<i64> {
-        writes.sort_unstable_by_key(|write| (write.target, write.op.field()));
+        let attribution = writes.first().map(|write| write.event);
+        // Synchronous edits share the bucket pre-state and cannot choose a
+        // winner according to the order of named rules.
+        let mut synchronous: Option<(DamageRewrite, EventId)> = None;
+        for write in writes.iter() {
+            let candidate = match write.op {
+                Write::Counter(
+                    id,
+                    CounterWrite {
+                        intercept: Some(kind),
+                        ..
+                    },
+                ) => Some(DamageRewrite::Intercept(write.target, id, kind)),
+                Write::SetDamage(value) => Some(DamageRewrite::Replace(write.target, value)),
+                _ => None,
+            };
+            if let Some(candidate) = candidate {
+                if let Some((previous, rule)) = synchronous {
+                    if previous != candidate {
+                        return Err((rule.min(write.rule), DiagnosticKind::AmbiguousInterception));
+                    }
+                } else {
+                    synchronous = Some((candidate, write.rule));
+                }
+            }
+        }
+        writes.sort_unstable_by_key(|write| {
+            (
+                write.target,
+                write.op.field(),
+                if matches!(write.op, Write::Damage(..)) {
+                    write.event.caster_house
+                } else {
+                    None
+                },
+            )
+        });
         let mut read = 0;
         let mut kept = 0;
         let mut remaining = self.damage.remaining;
-        let mut intercepting = false;
+        let mut absorbed = 0_i64;
         while read < writes.len() {
             let mut merged = writes[read];
             read += 1;
             while let Some(next) = writes.get(read)
                 && (next.target, next.op.field()) == (merged.target, merged.op.field())
+                && (!matches!(merged.op, Write::Damage(..))
+                    || next.event.caster_house == merged.event.caster_house)
             {
+                let preferred = |event: Event| {
+                    (
+                        event.caster_house.is_none(),
+                        event.caster_house,
+                        event.source.is_none(),
+                        event.source,
+                    )
+                };
+                let choose_next = match (merged.op, next.op) {
+                    (Write::Signal(_, a), Write::Signal(_, b)) => match (a.reset, b.reset) {
+                        (Some(a), Some(b)) if a != b => b < a,
+                        (None, Some(_)) => true,
+                        (Some(_), None) => false,
+                        _ => preferred(next.event) < preferred(merged.event),
+                    },
+                    _ => preferred(next.event) < preferred(merged.event),
+                };
+                if choose_next {
+                    merged.event = next.event;
+                }
                 merged.op.merge(next.op);
                 merged.rule = merged.rule.min(next.rule);
                 read += 1;
             }
             match &mut merged.op {
                 Write::Counter(id, counter) => {
-                    if counter.intercept && self.damage.remaining > 0 {
-                        if intercepting {
-                            return Err((merged.rule, DiagnosticKind::AmbiguousInterception));
-                        }
-                        intercepting = true;
+                    if let Some(intercept) = counter.intercept
+                        && self.damage.remaining > 0
+                    {
                         let old = self
                             .counter_slot(merged.target, *id)
                             .expect("valid counter target");
                         let floor = self.rules.counters()[id.0 as usize].min;
-                        let absorbed =
-                            (i128::from(old) - i128::from(floor)).min(i128::from(remaining)) as i64;
-                        remaining -= absorbed;
-                        counter.amount -= i128::from(absorbed);
+                        let available = (i128::from(old) - i128::from(floor)).max(0);
+                        let (removed, spent) = match intercept {
+                            Interception::Legacy => {
+                                let spent = available.min(i128::from(remaining));
+                                (spent, spent)
+                            }
+                            Interception::Redirect(armor, cap, penetration, overflow) => {
+                                // Products and inverse conversion truncate down. Zero
+                                // response intercepts the segment without counter cost.
+                                let raw = i128::from(remaining);
+                                let bypass = raw * i128::from(penetration) / (1_i128 << 32);
+                                let eligible = (raw - bypass).min(if cap == 0 {
+                                    raw
+                                } else {
+                                    i128::from(cap)
+                                });
+                                let factor = i128::from(
+                                    self.rules
+                                        .damage_response(self.damage.warhead, Some(armor))
+                                        .factor,
+                                );
+                                let needed = eligible * factor / (1_i128 << 32);
+                                let spent = available.min(needed);
+                                let paid = if factor == 0 || spent == needed {
+                                    eligible
+                                } else {
+                                    (spent * (1_i128 << 32) / factor).min(eligible)
+                                };
+                                let removed = if overflow == DamageOverflow::Discard {
+                                    eligible
+                                } else {
+                                    paid
+                                };
+                                (removed, spent)
+                            }
+                        };
+                        remaining -= removed as i64;
+                        absorbed = absorbed.saturating_add(removed as i64);
+                        counter.amount -= spent;
                     }
                     let Some(value) = self.counter_candidate(merged.target, *id, counter.amount)
                     else {
@@ -506,6 +677,7 @@ impl Sim {
                     counter.amount = i128::from(value);
                     budget.reserve(merged.rule)?;
                 }
+                Write::SetDamage(value) => remaining = *value,
                 Write::Damage(_, damage) => {
                     let SlotTarget::Entity(entity) = merged.target else {
                         unreachable!("damage target must be an entity");
@@ -522,6 +694,15 @@ impl Sim {
         }
         writes.truncate(kept);
         self.reserve_tile_capacity(writes)?;
+        if absorbed != 0 {
+            let (_, rule) = synchronous.expect("interception has a rule");
+            writes.push(PendingWrite {
+                target: SlotTarget::Global,
+                op: Write::Absorbed(absorbed),
+                rule,
+                event: attribution.expect("interception has a write"),
+            });
+        }
         Ok(remaining)
     }
 
@@ -580,7 +761,10 @@ impl Sim {
         queue: &mut Vec<Event>,
         chain: &mut ChainProgress,
     ) {
-        let event = context.event;
+        let event = Event {
+            sequence_parent: context.event.sequence_parent,
+            ..write.event
+        };
         match write.op {
             Write::Tag(tag, present) => match write.target {
                 SlotTarget::Entity(entity) => self.set_entity_tag(entity.slot, tag, present),
@@ -593,6 +777,7 @@ impl Sim {
                 self.set_counter(write.target, id, counter.amount as i64);
                 queue.push(Event {
                     sequence_parent: event.sequence_parent,
+                    caster_house: event.caster_house,
                     ..Event::counter(write.target, id, event.depth + 1)
                 });
             }
@@ -607,8 +792,28 @@ impl Sim {
                         .map(|delay| self.frame.saturating_add(delay))
                         .or_else(|| self.timers.due(target, kind));
                     if let Some(base) = base {
-                        self.timers
-                            .set(target, kind, base.saturating_add(timer.extend));
+                        let due = base.saturating_add(timer.extend);
+                        if timer.reset.is_some() {
+                            let source = if matches!(
+                                event.bucket,
+                                Some(
+                                    Bucket::Damage(_) | Bucket::ReachTarget | Bucket::TilePulse(_)
+                                )
+                            ) {
+                                event.source
+                            } else {
+                                event.source.or_else(|| event.entity())
+                            };
+                            self.timers.set_with_caster(
+                                target,
+                                kind,
+                                due,
+                                event.caster_house,
+                                source,
+                            );
+                        } else {
+                            self.timers.set(target, kind, due);
+                        }
                     }
                 }
             }
@@ -629,13 +834,14 @@ impl Sim {
                 self.damage.pending.push(Hit {
                     source: if matches!(
                         event.bucket,
-                        Some(Bucket::ReachTarget | Bucket::TilePulse(_))
+                        Some(Bucket::ReachTarget | Bucket::TilePulse(_) | Bucket::Damage(_))
                     ) {
                         event.source
                     } else {
-                        event.entity()
+                        event.source.or_else(|| event.entity())
                     },
                     target,
+                    caster_house: event.caster_house,
                     firepower: context.firepower,
                     damage: damage.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
                     warhead,
@@ -648,13 +854,30 @@ impl Sim {
                 if let SlotTarget::Entity(target) = write.target
                     && let Some(position) = self.position_slot(target)
                 {
-                    let source = event.source.or_else(|| event.entity());
+                    let source = if matches!(
+                        event.bucket,
+                        Some(Bucket::Damage(_) | Bucket::ReachTarget | Bucket::TilePulse(_))
+                    ) {
+                        event.source
+                    } else {
+                        event.source.or_else(|| event.entity())
+                    };
                     let def = &self.rules.tile_effects[id.0 as usize];
-                    self.tile_effects
-                        .apply(position.cell_floor(), id, source, self.frame, def);
+                    self.tile_effects.apply(
+                        position.cell_floor(),
+                        id,
+                        source,
+                        event.caster_house,
+                        self.frame,
+                        def,
+                    );
                 }
             }
             Write::PreventDeath => self.damage.prevent_death = true,
+            Write::SetDamage(_) => {}
+            Write::Absorbed(amount) => {
+                self.damage.absorbed = self.damage.absorbed.saturating_add(amount)
+            }
             Write::Destroy => {
                 if let SlotTarget::Entity(entity) = write.target
                     && self.is_alive_slot(entity)

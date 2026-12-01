@@ -100,7 +100,10 @@ pub(super) fn evaluate_bounded(
                     return Err(());
                 }
             }
-            Work::Op(op) => values.push(sim.matches(event, op)),
+            Work::Op(op) => {
+                super::values::spend_condition_values(&sim.rules, op, remaining)?;
+                values.push(sim.matches(event, op));
+            }
             Work::Not => {
                 let Some(value) = values.pop() else {
                     return Err(());

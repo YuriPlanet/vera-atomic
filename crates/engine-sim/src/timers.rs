@@ -4,7 +4,7 @@
 //! Due-frame scheduler with one indexed heap node per active timer.
 
 use super::{
-    EventId, SlotHandle,
+    EventId, HouseId, SlotHandle,
     hash::Fnv,
     storage::{DenseSparseSet, ScopedTags},
 };
@@ -26,6 +26,8 @@ pub(super) enum TimerKind {
 pub(super) struct TimerOccurrence {
     pub(super) target: TimerTarget,
     pub(super) kind: TimerKind,
+    pub(super) caster_house: Option<HouseId>,
+    pub(super) source: Option<SlotHandle>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -33,6 +35,8 @@ struct Entry {
     generation: u32,
     kind: TimerKind,
     heap_index: usize,
+    caster_house: Option<HouseId>,
+    source: Option<SlotHandle>,
 }
 
 const DISARMED: usize = usize::MAX;
@@ -258,19 +262,39 @@ impl Timers {
         let heap_index = self.heap.len();
         let entries = self.entries_mut(target);
         match entry_index {
-            Ok(index) => entries.by_key[index].heap_index = heap_index,
+            Ok(index) => {
+                entries.by_key[index].heap_index = heap_index;
+                entries.by_key[index].caster_house = None;
+                entries.by_key[index].source = None;
+            }
             Err(index) => entries.by_key.insert(
                 index,
                 Entry {
                     generation: Self::key(target, kind).0,
                     kind,
                     heap_index,
+                    caster_house: None,
+                    source: None,
                 },
             ),
         }
         entries.active += 1;
         self.heap.push(Node { due, target, kind });
         self.sift_up(heap_index);
+    }
+
+    pub(super) fn set_with_caster(
+        &mut self,
+        target: TimerTarget,
+        kind: TimerKind,
+        due: u64,
+        caster_house: Option<HouseId>,
+        source: Option<SlotHandle>,
+    ) {
+        self.set(target, kind, due);
+        let index = self.find(target, kind).expect("timer just set");
+        self.entries_mut(target).by_key[index].caster_house = caster_house;
+        self.entries_mut(target).by_key[index].source = source;
     }
 
     pub(super) fn remove_entity(&mut self, entity: SlotHandle) {
@@ -306,6 +330,12 @@ impl Timers {
                 out.push(TimerOccurrence {
                     target: node.target,
                     kind: node.kind,
+                    caster_house: self.entries(node.target)
+                        [self.find(node.target, node.kind).expect("active timer")]
+                    .caster_house,
+                    source: self.entries(node.target)
+                        [self.find(node.target, node.kind).expect("active timer")]
+                    .source,
                 });
             }
             if let TimerKind::Periodic(interval) = node.kind
@@ -385,6 +415,21 @@ impl Timers {
             }
         }
         h.u64(self.heap[entry.heap_index].due);
+        match entry.source {
+            Some(source) => {
+                h.u8(1);
+                h.u32(source.slot);
+                h.u32(source.generation);
+            }
+            None => h.u8(0),
+        }
+        match entry.caster_house {
+            Some(house) => {
+                h.u8(1);
+                h.u32(house.0);
+            }
+            None => h.u8(0),
+        }
     }
 }
 
@@ -394,6 +439,23 @@ mod tests {
 
     fn entity(slot: u32, generation: u32) -> TimerTarget {
         TimerTarget::Entity(SlotHandle { slot, generation })
+    }
+
+    #[test]
+    fn reset_replaces_caster_and_extension_retains_it() {
+        let mut timers = Timers::default();
+        let target = TimerTarget::Global;
+        let kind = TimerKind::Signal(EventId(1));
+        timers.set_with_caster(target, kind, 3, Some(HouseId(0)), None);
+        timers.set(target, kind, 5);
+        let mut out = Vec::new();
+        timers.take_due(5, &mut out);
+        assert_eq!(out[0].caster_house, Some(HouseId(0)));
+        timers.set_with_caster(target, kind, 7, Some(HouseId(1)), None);
+        timers.set_with_caster(target, kind, 8, Some(HouseId(0)), None);
+        out.clear();
+        timers.take_due(8, &mut out);
+        assert_eq!(out[0].caster_house, Some(HouseId(0)));
     }
 
     #[test]
@@ -412,7 +474,9 @@ mod tests {
             out,
             vec![TimerOccurrence {
                 target,
-                kind: signal
+                kind: signal,
+                caster_house: None,
+                source: None,
             }]
         );
         assert_eq!(timers.due(target, cooldown), None);
@@ -441,7 +505,9 @@ mod tests {
             out,
             vec![TimerOccurrence {
                 target: entity(5, 2),
-                kind
+                kind,
+                caster_house: None,
+                source: None,
             }]
         );
         assert!(timers.heap.is_empty());
@@ -481,19 +547,27 @@ mod tests {
             vec![
                 TimerOccurrence {
                     target: TimerTarget::Global,
-                    kind: TimerKind::Periodic(2)
+                    kind: TimerKind::Periodic(2),
+                    caster_house: None,
+                    source: None,
                 },
                 TimerOccurrence {
                     target: TimerTarget::Global,
-                    kind: TimerKind::Periodic(2)
+                    kind: TimerKind::Periodic(2),
+                    caster_house: None,
+                    source: None,
                 },
                 TimerOccurrence {
                     target: TimerTarget::Global,
-                    kind: TimerKind::Signal(EventId(2))
+                    kind: TimerKind::Signal(EventId(2)),
+                    caster_house: None,
+                    source: None,
                 },
                 TimerOccurrence {
                     target: entity(2, 0),
-                    kind: TimerKind::Signal(EventId(4))
+                    kind: TimerKind::Signal(EventId(4)),
+                    caster_house: None,
+                    source: None,
                 },
             ]
         );

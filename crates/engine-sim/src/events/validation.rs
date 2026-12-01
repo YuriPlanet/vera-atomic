@@ -60,6 +60,7 @@ pub(crate) fn compute_unsupported(
             actor,
             ActorSelector::Self_
                 | ActorSelector::OwnerHouse
+                | ActorSelector::CasterHouse
                 | ActorSelector::OwnerAlliance
                 | ActorSelector::OwnerSide
                 | ActorSelector::Global
@@ -74,6 +75,7 @@ pub(crate) fn compute_unsupported(
                 (ActorSelector::Self_, Scope::Entity)
                     | (ActorSelector::Source | ActorSelector::Target, Scope::Entity)
                     | (ActorSelector::OwnerHouse, Scope::House)
+                    | (ActorSelector::CasterHouse, Scope::House)
                     | (ActorSelector::OwnerAlliance, Scope::Ally)
                     | (ActorSelector::Global, Scope::Global)
             )
@@ -86,7 +88,8 @@ pub(crate) fn compute_unsupported(
         }
         let damage_event = matches!(
             e.event,
-            EventKind::PreTakeDamage
+            EventKind::PreArmorDamage
+                | EventKind::PreTakeDamage
                 | EventKind::PreFatalDamage
                 | EventKind::PostTakeDamage
                 | EventKind::Death
@@ -116,6 +119,10 @@ pub(crate) fn compute_unsupported(
             Condition::HasTag { actor, .. } => actor_ok(actor),
             Condition::CompareCounter { actor, counter, .. } => {
                 actor_ok(actor) && scope_ok(actor, counter)
+            }
+            Condition::CompareValue { left, right, .. } => {
+                values::value_supported(rules, left, damage_event)
+                    && values::value_supported(rules, right, damage_event)
             }
             _ => false,
         };
@@ -165,6 +172,11 @@ pub(crate) fn compute_unsupported(
             Effect::AddCounter { actor, counter, .. } => {
                 actor_ok(actor) && scope_ok(actor, counter)
             }
+            Effect::AddCounterValue(actor, counter, value) => {
+                actor_ok(actor)
+                    && scope_ok(actor, counter)
+                    && values::value_supported(rules, value, damage_event && !staged)
+            }
             Effect::ApplyTileEffect(actor, id) => {
                 has_map
                     && actor_ok(actor)
@@ -197,6 +209,44 @@ pub(crate) fn compute_unsupported(
                                 && (has_map || warhead.cell_spread == 0)
                         })
                     })
+            }
+            Effect::DealDamageValue(actor, value, warhead) => {
+                matches!(
+                    actor,
+                    ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                ) && values::value_supported(rules, value, damage_event && !staged)
+                    && warhead.is_none_or(|id| {
+                        rules.warheads.get(id.0 as usize).is_some_and(|warhead| {
+                            (0..=(16_i64 << 32)).contains(&warhead.cell_spread)
+                                && (0..=(1_i64 << 32)).contains(&warhead.percent_at_max)
+                                && (has_map || warhead.cell_spread == 0)
+                        })
+                    })
+            }
+            Effect::SetDamage(value) => {
+                !staged
+                    && matches!(
+                        e.event,
+                        EventKind::PreArmorDamage
+                            | EventKind::PreTakeDamage
+                            | EventKind::PreFatalDamage
+                    )
+                    && values::value_supported(rules, value, true)
+            }
+            Effect::RedirectDamageToCounter(
+                ActorSelector::Self_,
+                counter,
+                armor,
+                cap,
+                penetration,
+                _,
+            ) => {
+                !staged
+                    && e.event == EventKind::PreArmorDamage
+                    && scope_ok(ActorSelector::Self_, counter)
+                    && rules.armors.get(armor.0 as usize).is_some()
+                    && cap >= 0
+                    && (0..=(1_i64 << 32)).contains(&penetration)
             }
             Effect::InterceptDamageToCounter(ActorSelector::Self_, counter) => {
                 !staged

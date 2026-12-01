@@ -83,6 +83,7 @@ impl EventRules {
                     Bucket::Timer(TimerKind::Periodic(interval as u64))
                 }
                 EventKind::CustomSignal(id) => Bucket::Timer(TimerKind::Signal(id)),
+                EventKind::PreArmorDamage => Bucket::Damage(Phase::PreArmor),
                 EventKind::PreTakeDamage => Bucket::Damage(Phase::PreTake),
                 EventKind::PreFatalDamage => Bucket::Damage(Phase::PreFatal),
                 EventKind::PostTakeDamage => Bucket::Damage(Phase::PostTake),
@@ -131,6 +132,7 @@ pub(super) struct Event {
     pub(super) bucket: Option<Bucket>,
     pub(super) subject: SlotTarget,
     pub(super) source: Option<SlotHandle>,
+    pub(super) caster_house: Option<HouseId>,
     pub(super) target: Option<SlotHandle>,
     pub(super) depth: u8,
     pub(super) sequence_parent: Option<usize>,
@@ -142,6 +144,7 @@ impl Event {
             bucket: Some(Bucket::Counter(id)),
             subject: target,
             source: None,
+            caster_house: None,
             target: None,
             depth,
             sequence_parent: None,
@@ -209,6 +212,7 @@ impl Sim {
                 .target
                 .filter(|&id| self.is_alive_slot(id))
                 .map(SlotTarget::Entity),
+            ActorSelector::CasterHouse => event.caster_house.map(SlotTarget::House),
             ActorSelector::OwnerHouse => event.house(self).map(SlotTarget::House),
             ActorSelector::OwnerAlliance => match event.subject {
                 SlotTarget::Ally(alliance) => Some(SlotTarget::Ally(alliance)),
@@ -256,6 +260,11 @@ impl Sim {
                     CounterComparison::GreaterOrEqual => actual >= value,
                     CounterComparison::Less => actual < value,
                 }),
+            Condition::CompareValue {
+                left,
+                right,
+                comparison,
+            } => self.compare_values(event, left, right, comparison),
             Condition::Always => true,
             _ => false,
         }
@@ -275,7 +284,7 @@ impl Sim {
         &self,
         event: Event,
         indexes: &[usize],
-        leaves: &mut Vec<(EventId, Effect)>,
+        leaves: &mut Vec<(EventId, Effect, Event)>,
         lanes: &mut Vec<sequence::Lane>,
         effects_remaining: &mut usize,
     ) -> BucketResult {
@@ -289,10 +298,12 @@ impl Sim {
                 match effects::resolve_event(&self.rules, effect, effects_remaining)
                     .map_err(|()| (rule_id, DiagnosticKind::EffectWorkLimit))?
                 {
-                    effects::ResolvedEffect::Leaf(effect) => leaves.push((rule_id, effect)),
-                    effects::ResolvedEffect::Set(id) => leaves.push((rule_id, Effect::Ref(id))),
+                    effects::ResolvedEffect::Leaf(effect) => leaves.push((rule_id, effect, event)),
+                    effects::ResolvedEffect::Set(id) => {
+                        leaves.push((rule_id, Effect::Ref(id), event))
+                    }
                     effects::ResolvedEffect::Sequence(id) => {
-                        lanes.push(sequence::Lane::new(id, rule_id))
+                        lanes.push(sequence::Lane::new(id, rule_id, event))
                     }
                 }
             }
@@ -336,7 +347,16 @@ impl Sim {
             let buckets = template.unwrap_or(&self.event_rules.global);
             for occurrence in elapsed {
                 self.collect_effects(
-                    event,
+                    Event {
+                        source: occurrence.source,
+                        caster_house: occurrence.caster_house.or_else(|| match occurrence.kind {
+                            TimerKind::Periodic(_) => {
+                                event.entity().and_then(|entity| self.owner_slot(entity))
+                            }
+                            _ => None,
+                        }),
+                        ..event
+                    },
                     buckets.get(Bucket::Timer(occurrence.kind)),
                     &mut writes.leaves,
                     lanes,
@@ -503,6 +523,7 @@ impl Sim {
                 bucket: None,
                 subject: occurrences[0].target.subject(),
                 source: None,
+                caster_house: None,
                 target: None,
                 depth: 0,
                 sequence_parent: None,
@@ -528,6 +549,7 @@ impl Sim {
         &mut self,
         target: SlotHandle,
         source: Option<SlotHandle>,
+        caster_house: Option<HouseId>,
         signal: EventId,
         frame_derived: &mut usize,
         frame_fused: &mut bool,
@@ -547,6 +569,7 @@ impl Sim {
                 bucket: Some(Bucket::TilePulse(signal)),
                 subject: SlotTarget::Entity(target),
                 source,
+                caster_house,
                 target: Some(target),
                 depth: 0,
                 sequence_parent: None,

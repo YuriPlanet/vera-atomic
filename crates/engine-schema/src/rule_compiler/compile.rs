@@ -51,6 +51,9 @@ pub fn compile(
         let kind = schema::kind(&s.kind).unwrap();
         let mut r = Reader::new(s, &index, &mut errors);
         match kind {
+            Kind::ValueExpr => tables
+                .value_exprs
+                .push(r.required("Expr").unwrap_or_default()),
             Kind::Tag => {}
             Kind::Counter => {
                 let scope = r.required("Scope").unwrap_or(Scope::Entity);

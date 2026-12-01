@@ -21,6 +21,10 @@ pub(super) fn condition_supported(rules: &Rules, c: Condition) -> bool {
             .counters()
             .get(counter.0 as usize)
             .is_some_and(|c| c.scope == Scope::Entity),
+        Condition::CompareValue { left, right, .. } => {
+            values::value_supported(rules, left, false)
+                && values::value_supported(rules, right, false)
+        }
         _ => false,
     })
 }
@@ -42,6 +46,7 @@ impl Sim {
             conditions::evaluate_bounded(self, event, id, budget)
         } else {
             spend(budget)?;
+            values::spend_condition_values(&self.rules, condition, budget)?;
             Ok(self.matches(event, condition))
         }
     }

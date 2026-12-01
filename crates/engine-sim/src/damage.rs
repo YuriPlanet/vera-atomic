@@ -5,11 +5,12 @@
 
 use super::events::{Bucket, Event};
 use super::hash::Fnv;
-use super::{EntityId, Sim, SlotHandle, SlotTarget};
+use super::{EntityId, HouseId, Sim, SlotHandle, SlotTarget};
 use engine_schema::{ModifierKind, WarheadId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Phase {
+    PreArmor,
     PreTake,
     PreFatal,
     PostTake,
@@ -19,6 +20,7 @@ pub(super) enum Phase {
 #[derive(Clone, Copy)]
 pub(super) struct Hit {
     pub(super) source: Option<SlotHandle>,
+    pub(super) caster_house: Option<HouseId>,
     pub(super) target: SlotHandle,
     pub(super) damage: i64,
     pub(super) firepower: Option<i64>,
@@ -57,7 +59,10 @@ pub(super) struct Damage {
     pub(super) chains: Vec<ChainStatus>,
     // Frame-local scratch for a root's suffix; always empty outside its barrier.
     pub(super) root_hits: Vec<Hit>,
+    pub(super) raw: i64,
+    pub(super) absorbed: i64,
     pub(super) remaining: i64,
+    pub(super) warhead: Option<WarheadId>,
     pub(super) prevent_death: bool,
 }
 
@@ -74,6 +79,12 @@ impl Damage {
                 hash.u8(1);
                 hash.u32(source.slot);
                 hash.u32(source.generation);
+            } else {
+                hash.u8(0);
+            }
+            if let Some(house) = hit.caster_house {
+                hash.u8(1);
+                hash.u32(house.0);
             } else {
                 hash.u8(0);
             }
@@ -161,13 +172,24 @@ impl Sim {
             .modifiers
             .factor(hit.target, ModifierKind::DamageTaken);
         let powered = scale_damage(hit.damage, firepower);
-        let armored = scale_damage(powered, response.factor);
+        if powered == 0 {
+            return;
+        }
+        self.damage.raw = powered;
+        self.damage.absorbed = 0;
+        self.damage.remaining = powered;
+        self.damage.warhead = hit.warhead;
+        self.damage.prevent_death = false;
+        self.damage_event(hit, Phase::PreArmor, frame_derived, fused, &mut chain);
+        if !self.is_alive_slot(hit.target) {
+            return;
+        }
+        let armored = scale_damage(self.damage.remaining, response.factor);
         let pending = scale_damage(armored, damage_taken);
         if pending == 0 {
             return;
         }
         self.damage.remaining = pending;
-        self.damage.prevent_death = false;
         self.damage_event(hit, Phase::PreTake, frame_derived, fused, &mut chain);
         if !self.is_alive_slot(hit.target) {
             return;
@@ -186,6 +208,7 @@ impl Sim {
             .clamp(minimum, i128::from(max_hp)) as i64;
         if next != old {
             self.entities.health.insert(hit.target.slot, next);
+            self.damage.remaining = old.saturating_sub(next);
             self.damage_event(hit, Phase::PostTake, frame_derived, fused, &mut chain);
         }
         if next == 0 && self.is_alive_slot(hit.target) {
@@ -212,6 +235,7 @@ impl Sim {
                 bucket: Some(Bucket::Damage(phase)),
                 subject: SlotTarget::Entity(hit.target),
                 source: hit.source,
+                caster_house: hit.caster_house,
                 target: Some(hit.target),
                 depth: hit.depth,
                 sequence_parent: hit.sequence_parent,

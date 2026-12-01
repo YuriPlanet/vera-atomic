@@ -15,4 +15,12 @@
 
 黄金护盾夹具使用现有计数器与信号，在同帧受击时刷新恢复截止帧。纯 INI 回归覆盖护甲继承、护盾溢出、致死前干预、同桶冲突、熔断及场景中的代际复用。当前录像测试覆盖计时器到期帧的生命变化，并从独立初始化重放全部帧。[护盾与伤害回归](../crates/engine-sim/tests/damage.rs) · [录制回归](../crates/engine-net/tests/recording.rs)
 
-> 注：本 ADR 记录已验收的 M2 基础伤害管线基线；护甲前同步改写拦截（`OnPreArmorDamage`）、有界定点 `ValueExpr` 与 `CasterHouse` 死后归属兜底按[规格书](atomic-engine-spec.md)与[路线图](roadmap.md)在后续 M2 迭代接入。
+## 护甲前改写、数值表达式与阵营归属
+
+命中先乘火力倍率并进入 `OnPreArmorDamage`，随后计算本体护甲和受伤倍率，再进入 `OnPreTakeDamage`、致死前判定和生命写入。`Eff_SetDamage` 可在三个同步前置阶段改写当次有符号伤害。护甲前的 `Eff_RedirectDamageToCounter` 按 `Penetration` 留出穿透部分，对剩余伤害应用 `Cap` 和指定护甲的弹头倍率，再从计数器下限以上的容量吸收。零倍率使拦截段无需消耗容量。换算向零截断。`Spill` 将未吸收部分交给本体，`Discard` 丢弃未吸收的可拦截部分。同桶不兼容的改写撤销整桶并诊断。[护甲、穿透和冲突回归](../crates/engine-sim/tests/damage_values.rs)
+
+`[ValueExpr:名称]` 将 `Expr` 编译为有界定点操作表，最多 16 层及 64 个指令。支持常量、实体生命、计数器、水平欧氏距离、算术、`Min`、`Max` 和 `Clamp`。整数计数与伤害写入向零截断；算术溢出饱和，除零按分子符号饱和，零除零为零。缺失角色或倒置的限幅区间会使该值不可用。武器和区域条件按表达式指令扣工作预算，事件数值效果使用具名效果工作额度。
+
+`DamageContext.Raw` 为火力倍率后的护甲前入参，`Absorbed` 为已由拦截移出的伤害，`Final` 在同步前置阶段为当前剩余，受击后和死亡钩子中为实际有符号生命差值。伤害快照只在对应同步事件的条件和非串联效果内读取。用正值判断及签名倍率即可在 INI 中实现吸血和反伤。[可运行 INI 原稿](../crates/engine-sim/tests/fixtures/damage-values.ini) [数值运行回归](../crates/engine-sim/tests/value_exprs.rs)
+
+发射与延期信号保存施法者 House，同目标同帧到期的信号仍从共同前态收集写入。命中合并键包含施法者 House；同键且只能合并一次的写入采用稳定归属，重置定时器保留最早到期请求及其归属。已失效的 `Source` 不能指向复用槽位，`CasterHouse` 仍可用于阵营级奖励。投射物、地格和延迟信号的持久快照进入状态哈希。[延迟归属回归](../crates/engine-sim/tests/caster_attribution.rs)

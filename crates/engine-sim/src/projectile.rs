@@ -46,6 +46,7 @@ pub(super) fn valid_locomotor(locomotor: &LocomotorDef) -> bool {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Flight {
     source: SlotHandle,
+    caster_house: HouseId,
     target: SlotHandle,
     origin: Position,
     aim: Position,
@@ -76,6 +77,7 @@ impl Flight {
             hash.u32(handle.slot);
             hash.u32(handle.generation);
         }
+        hash.u32(self.caster_house.0);
         hash.i64(self.aim.x.to_bits());
         hash.i64(self.aim.y.to_bits());
         hash.i64(self.origin.x.to_bits());
@@ -179,6 +181,7 @@ impl Sim {
             entity.slot,
             Flight {
                 source,
+                caster_house: owner,
                 target,
                 origin: position,
                 aim,
@@ -379,6 +382,7 @@ impl Sim {
                         bucket: Some(Bucket::Spawn),
                         subject: SlotTarget::Entity(entity),
                         source: Some(flight.source),
+                        caster_house: Some(flight.caster_house),
                         target: Some(flight.target),
                         depth: 0,
                         sequence_parent: None,
@@ -401,6 +405,7 @@ impl Sim {
                         bucket: Some(Bucket::ReachTarget),
                         subject: SlotTarget::Entity(entity),
                         source: Some(flight.source),
+                        caster_house: Some(flight.caster_house),
                         target,
                         depth: 0,
                         sequence_parent: None,
