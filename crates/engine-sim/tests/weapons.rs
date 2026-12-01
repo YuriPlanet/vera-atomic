@@ -381,18 +381,32 @@ fn out_of_range_and_allied_units_do_not_spend_armor_lookup_budget() {
         house: HouseId(house),
         position: pos(x, y),
     };
-    let mut commands = vec![spawn("Shooter", 0, 0, 0), spawn("GroundUnit", 1, 1, 0)];
-    // All these entities share the shooter's spatial chunk. Nearby allies and
-    // distant enemies are ineligible even with a long armor inheritance chain.
-    commands.push(spawn("Bystander", 0, 0, 1));
-    for y in 4..=6 {
-        for x in 4..=6 {
-            commands.push(spawn("Bystander", 1, x, y));
-        }
-    }
-    let mut sim = Sim::try_new_on_map(
-        rules.rules,
-        vec![
+    let outside = [
+        (0, 0),
+        (1, 0),
+        (2, 0),
+        (0, 1),
+        (1, 1),
+        (0, 2),
+        (6, 6),
+        (6, 7),
+        (7, 7),
+    ];
+    let nearby = [
+        (1, 3),
+        (2, 2),
+        (2, 3),
+        (2, 4),
+        (3, 1),
+        (3, 2),
+        (3, 4),
+        (3, 5),
+        (4, 2),
+    ];
+    for (house, bystanders) in [(1, outside), (0, nearby)] {
+        let mut commands = vec![spawn("Shooter", 0, 3, 3), spawn("GroundUnit", 1, 4, 3)];
+        commands.extend(bystanders.map(|(x, y)| spawn("Bystander", house, x, y)));
+        let houses = vec![
             HouseSetup {
                 side: 0,
                 alliance: 0,
@@ -401,14 +415,13 @@ fn out_of_range_and_allied_units_do_not_spend_armor_lookup_budget() {
                 side: 1,
                 alliance: 1,
             },
-        ],
-        map(),
-    )
-    .unwrap();
-    sim.step(&commands).unwrap();
-    assert!(sim.weapon_diagnostics().is_empty());
-    let target = sim.entities().nth(1).unwrap();
-    assert_eq!(sim.health(target), Some((80, 100)));
+        ];
+        let mut sim = Sim::try_new_on_map(rules.rules.clone(), houses, map()).unwrap();
+        sim.step(&commands).unwrap();
+        assert!(sim.weapon_diagnostics().is_empty());
+        let target = sim.entities().nth(1).unwrap();
+        assert_eq!(sim.health(target), Some((80, 100)));
+    }
 }
 
 #[test]
