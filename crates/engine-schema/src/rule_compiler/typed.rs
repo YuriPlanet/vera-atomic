@@ -1,6 +1,6 @@
 //! Immutable, typed rule tables shared by the compiler and simulator.
 
-use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
+use crate::{CounterDef, CounterId, TagId, TemplateId};
 
 macro_rules! ids { ($($name:ident),* $(,)?) => {$ (
     #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -120,46 +120,48 @@ pub enum EventOp {
     CounterChanged(CounterId),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CounterComparison {
+    Greater,
+    GreaterOrEqual,
+    Less,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConditionOp {
     HasTag {
-        scope: Scope,
+        actor: ActorSelector,
         tag: TagId,
         present: bool,
     },
-    CounterAtLeast {
+    CompareCounter {
+        actor: ActorSelector,
         counter: CounterId,
+        comparison: CounterComparison,
         value: i64,
     },
     Ref(ConditionId),
     Always,
     EntityAlive(ActorSelector),
-    HasActorTag(ActorSelector, TagId),
-    ActorCounterGt(CounterId, i64),
-    CounterGt(ActorSelector, CounterId, i64),
-    CounterLt(ActorSelector, CounterId, i64),
-    CounterGte(ActorSelector, CounterId, i64),
     OwnerHasEntityWithTag(TagId),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EffectOp {
     SetTag {
-        scope: Scope,
+        actor: ActorSelector,
         tag: TagId,
         present: bool,
     },
     AddCounter {
+        actor: ActorSelector,
         counter: CounterId,
         delta: i64,
     },
     Ref(EffectId),
-    AddActorCounter(ActorSelector, CounterId, i64),
     SetCounter(ActorSelector, CounterId, i64),
     ResetCounter(ActorSelector, CounterId),
     TransferCounterScaled(ActorSelector, CounterId, ActorSelector, CounterId, i64),
     InterceptDamageToCounter(ActorSelector, CounterId),
     ApplyTagDuration(ActorSelector, TagId, i64),
     EnqueueAbility(ActorSelector, AbilityId),
-    AddTag(ActorSelector, TagId),
     ModifyWeaponDamage(ActorSelector, i64),
     NotifyHouseEntitiesWithTag(ActorSelector, TagId, EventId),
     EnqueueFreeProduction(ActorSelector, AbilityId),
@@ -291,20 +293,11 @@ pub struct UiSlotDef {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiPanelDef {}
 
-/// Objects that cannot be executed by the current simulation runtime.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RuntimeUnsupported {
-    Event(EventId),
-    Counter(CounterId),
-    Entity(TemplateId),
-}
-
 /// A single immutable compilation consumed directly by the simulation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TypedTables {
     pub tag_count: usize,
     pub counters: Vec<CounterDef>,
-    pub unsupported_operations: Vec<RuntimeUnsupported>,
     pub entities: Vec<EntityDef>,
     pub events: Vec<EventDef>,
     pub conditions: Vec<ConditionDef>,

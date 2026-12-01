@@ -4,6 +4,8 @@ VERA Atomic 是一个用 Rust 开发的 INI 驱动 RTS 引擎。Mod 作者可以
 
 项目的模块边界和各阶段验收进度见 [架构图纸](docs/architecture.md) 与 [路线图](docs/roadmap.md)。
 
+VERA Atomic 工作区代码采用 `GPL-3.0-only`。移植自 VERA20K 的资产解码器保留上游版权、许可与来源声明。[许可证](LICENSE) · [资产来源](crates/engine-assets/NOTICE.md)
+
 ## 首个工程里程碑
 
 完成最小的 INI 编译、确定性仿真核心与 1,000 帧离线回放验证。当前工作区处于原型阶段，使用合成规则测试核心能力。

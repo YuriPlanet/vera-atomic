@@ -18,7 +18,6 @@ pub fn kind(s: &str) -> Option<Kind> {
         "Locomotor" => Kind::Locomotor,
         "UiSlot" => Kind::UiSlot,
         "UiPanel" => Kind::UiPanel,
-        "Rule" => Kind::Rule,
         _ => return None,
     })
 }

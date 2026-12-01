@@ -9,30 +9,15 @@ type Key = (String, String);
 
 pub fn compile(
     sections: BTreeMap<Key, Section>,
-    order: BTreeMap<Key, usize>,
-    legacy: bool,
     mut errors: Vec<Diagnostic>,
 ) -> Result<Compilation, Vec<Diagnostic>> {
-    let mut ordered: Vec<_> = sections.values().collect();
-    if legacy {
-        ordered.sort_by_key(|s| {
-            order
-                .get(&(s.kind.clone(), s.name.clone()))
-                .copied()
-                .unwrap_or(usize::MAX)
-        });
-    }
+    let ordered: Vec<_> = sections.values().collect();
     let mut index = Index::new();
     let mut symbols = Symbols::default();
     let mut counts = BTreeMap::new();
     for s in &ordered {
         let kind = schema::kind(&s.kind).expect("validated kind");
-        let bucket = if kind == Kind::Rule {
-            Kind::Event
-        } else {
-            kind
-        };
-        let id = counts.entry(bucket).or_insert(0u32);
+        let id = counts.entry(kind).or_insert(0u32);
         index.insert((kind, s.name.clone()), *id);
         symbols.entries.push(Symbol {
             kind,
@@ -50,7 +35,7 @@ pub fn compile(
             Kind::Entity => {
                 symbols.templates.insert(s.name.clone(), TemplateId(*id));
             }
-            Kind::Event | Kind::Rule => symbols.rules.push(s.location.clone()),
+            Kind::Event => symbols.rules.push(s.location.clone()),
             _ => {}
         }
         *id += 1;
@@ -84,26 +69,17 @@ pub fn compile(
                     initial,
                 });
             }
-            Kind::Event | Kind::Rule => {
+            Kind::Event => {
                 let event = r.required("Event").unwrap_or(EventOp::Spawn);
-                let conditions = if kind == Kind::Rule {
-                    r.required("Conditions")
-                } else {
-                    r.optional("Condition")
-                }
-                .unwrap_or_default();
-                let effects = if kind == Kind::Rule {
-                    r.required("Effects")
-                } else {
-                    r.optional("Effect")
-                }
-                .unwrap_or_default();
+                let conditions = r.optional("Condition").unwrap_or_default();
+                let effects = r.optional("Effect").unwrap_or_default();
+                let global = r.optional("Global").unwrap_or(false);
                 tables.events.push(EventDef {
                     event,
                     conditions,
                     effects,
                     templates: Vec::new(),
-                    global: kind == Kind::Rule,
+                    global,
                 });
             }
             Kind::Entity => tables.entities.push(EntityDef {
@@ -191,14 +167,6 @@ pub fn compile(
             }),
             Kind::UiPanel => tables.ui_panels.push(UiPanelDef {}),
         }
-        if kind == Kind::Entity && legacy && !s.fields.contains_key("Tags") {
-            r.errors.push(error(
-                &s.location.source,
-                &s.location.section,
-                s.location.line,
-                "missing key Tags",
-            ));
-        }
         if kind == Kind::Entity {
             let tags = &tables.entities.last().expect("entity just compiled").tags;
             let mut seen = BTreeSet::new();
@@ -262,7 +230,6 @@ pub fn compile(
     if !errors.is_empty() {
         return Err(errors);
     }
-    compute_unsupported(&mut tables);
     let rules = Rules(Arc::new(tables));
     Ok(Compilation { rules, symbols })
 }
@@ -351,67 +318,6 @@ fn check_cycles(
                     stack.push((target, 0));
                 }
             }
-        }
-    }
-}
-fn compute_unsupported(t: &mut TypedTables) {
-    for (id, c) in t.counters.iter().enumerate() {
-        if !matches!(c.scope, Scope::Entity | Scope::House) {
-            t.unsupported_operations
-                .push(RuntimeUnsupported::Counter(CounterId(id as u32)));
-        }
-    }
-    for (id, e) in t.entities.iter().enumerate() {
-        if e.components.iter().any(|c| {
-            !matches!(
-                c,
-                Component::Transform | Component::Counters | Component::EcaHost
-            )
-        }) || !e.counters.is_empty()
-            || e.max_hp.is_some()
-            || e.locomotor.is_some()
-            || !e.weapon_slots.is_empty()
-            || !e.abilities.is_empty()
-            || !e.ui_bindings.is_empty()
-            || e.alpha.is_some()
-            || e.collider_enabled.is_some()
-        {
-            t.unsupported_operations
-                .push(RuntimeUnsupported::Entity(TemplateId(id as u32)));
-        }
-    }
-    let actor_ok =
-        |actor: ActorSelector| matches!(actor, ActorSelector::Self_ | ActorSelector::OwnerHouse);
-    let scope_ok = |actor: ActorSelector, c: CounterId| {
-        t.counters.get(c.0 as usize).is_some_and(|c| {
-            matches!(
-                (actor, c.scope),
-                (ActorSelector::Self_, Scope::Entity) | (ActorSelector::OwnerHouse, Scope::House)
-            )
-        })
-    };
-    for (id, e) in t.events.iter().enumerate() {
-        if !e.global && e.templates.is_empty() {
-            continue;
-        }
-        let event_ok = matches!(e.event, EventOp::Spawn | EventOp::CounterChanged(_));
-        let cond_ok = e.conditions.iter().all(|c| match *c {
-            ConditionOp::Always | ConditionOp::CounterAtLeast { .. } => true,
-            ConditionOp::HasTag { scope, .. } => matches!(scope, Scope::Entity | Scope::House),
-            ConditionOp::HasActorTag(a, _) => actor_ok(a),
-            ConditionOp::CounterGte(a, c, _) => scope_ok(a, c),
-            _ => false,
-        });
-        let effects_ok = e.effects.iter().all(|e| match *e {
-            EffectOp::AddCounter { .. } => true,
-            EffectOp::SetTag { scope, .. } => matches!(scope, Scope::Entity | Scope::House),
-            EffectOp::AddTag(a, _) => actor_ok(a),
-            EffectOp::AddActorCounter(a, c, _) => scope_ok(a, c),
-            _ => false,
-        });
-        if !(event_ok && cond_ok && effects_ok) {
-            t.unsupported_operations
-                .push(RuntimeUnsupported::Event(EventId(id as u32)));
         }
     }
 }

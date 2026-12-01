@@ -1,0 +1,77 @@
+use super::*;
+
+impl Sim {
+    /// FNV-1a over explicit little-endian fields in canonical slot/ID order.
+    pub fn state_hash(&self) -> u64 {
+        let mut h = Fnv(0xcbf29ce484222325);
+        h.bytes(b"VERA-SIM-STATE\x02");
+        h.u64(self.rules_fingerprint);
+        h.u64(self.frame);
+        h.u8(self.halted as u8);
+        h.u64(self.generations.len() as u64);
+        for (i, &generation) in self.generations.iter().enumerate() {
+            h.u32(generation);
+            h.u8(self.live[i] as u8);
+            if self.live[i] {
+                h.u32(self.owners[i].0);
+                h.u32(self.templates[i].0);
+                h.i64(self.positions[i].x.to_bits());
+                h.i64(self.positions[i].y.to_bits());
+                let components = &self.entity_components[i];
+                h.u64(components.tags.len() as u64);
+                for &id in &components.tags {
+                    h.u32(id);
+                }
+                h.u64(components.counters.len() as u64);
+                for &id in &components.counters {
+                    h.u32(id);
+                    h.i64(
+                        *self.entity_counters[id as usize]
+                            .as_ref()
+                            .unwrap()
+                            .get(i as u32)
+                            .unwrap(),
+                    );
+                }
+            }
+        }
+        h.u64(self.free.len() as u64);
+        for &slot in &self.free {
+            h.u32(slot);
+        }
+        h.u64(self.houses.len() as u64);
+        for house in &self.houses {
+            h.u64(house.components.tags.len() as u64);
+            for &id in &house.components.tags {
+                h.u32(id);
+            }
+            h.u64(house.components.counters.len() as u64);
+            for &id in &house.components.counters {
+                h.u32(id);
+                h.i64(house.counters[self.house_counter_index[id as usize].unwrap()]);
+            }
+        }
+        h.0
+    }
+}
+struct Fnv(u64);
+impl Fnv {
+    fn bytes(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 ^= b as u64;
+            self.0 = self.0.wrapping_mul(0x100000001b3);
+        }
+    }
+    fn u8(&mut self, n: u8) {
+        self.bytes(&[n]);
+    }
+    fn u32(&mut self, n: u32) {
+        self.bytes(&n.to_le_bytes());
+    }
+    fn u64(&mut self, n: u64) {
+        self.bytes(&n.to_le_bytes());
+    }
+    fn i64(&mut self, n: i64) {
+        self.bytes(&n.to_le_bytes());
+    }
+}

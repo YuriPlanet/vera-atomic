@@ -66,7 +66,7 @@ fn six_independent_fixtures_produce_deterministic_programs() {
 #[test]
 fn numeric_binary_version_and_little_endian_layout_are_stable() {
     let bytes = compile("empty.ini", "").rules.to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 2];
+    let mut expected = vec![0x56, 0x41, 0, 3];
     // Zero tags, followed by sixteen empty tables.
     expected.extend_from_slice(&[0; 17 * 4]);
     assert_eq!(bytes, expected);
@@ -77,7 +77,7 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     )
     .rules
     .to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 2];
+    let mut expected = vec![0x56, 0x41, 0, 3];
     expected.extend_from_slice(&0u32.to_le_bytes()); // tags
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(1); // House
@@ -101,18 +101,22 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
     let ground = id(&c, RuleKind::Tag, "Ground") as u32;
     assert_eq!(
         slot.select_conditions,
-        vec![C::HasActorTag(A::Target, engine_schema::TagId(ground))]
+        vec![C::HasTag {
+            actor: A::Target,
+            tag: engine_schema::TagId(ground),
+            present: true
+        }]
     );
 
     let c = compile(FIXTURES[1].0, FIXTURES[1].1);
     let refinery = &c.rules.entities[id(&c, RuleKind::Entity, "PROC_EX")];
     let docked = &c.rules.events[refinery.events[0].0 as usize];
     let harvester = id(&c, RuleKind::Tag, "Harvester") as u32;
-    assert!(
-        docked
-            .conditions
-            .contains(&C::HasActorTag(A::Actor, engine_schema::TagId(harvester)))
-    );
+    assert!(docked.conditions.contains(&C::HasTag {
+        actor: A::Actor,
+        tag: engine_schema::TagId(harvester),
+        present: true
+    }));
     assert!(docked.effects.iter().any(|op| matches!(
         op,
         E::TransferCounterScaled(A::Actor, _, A::OwnerHouse, _, 25)
@@ -150,7 +154,12 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
     let shield = engine_schema::CounterId(id(&c, RuleKind::Counter, "Shield_Unit_Shield") as u32);
     assert_eq!(
         c.rules.conditions[condition.0 as usize].op,
-        Some(C::CounterLt(A::Self_, shield, 300))
+        Some(C::CompareCounter {
+            actor: A::Self_,
+            counter: shield,
+            comparison: engine_schema::CounterComparison::Less,
+            value: 300
+        })
     );
     assert!(
         c.rules
@@ -203,11 +212,14 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
             .any(|op| matches!(op, E::PlayAnimation(A::Source, _)))
     );
     let link = &c.rules.data_links[ability.data_link.unwrap().0 as usize];
-    assert!(
-        link.conditions
-            .iter()
-            .any(|op| matches!(op, C::HasActorTag(A::Source, _)))
-    );
+    assert!(link.conditions.iter().any(|op| matches!(
+        op,
+        C::HasTag {
+            actor: A::Source,
+            present: true,
+            ..
+        }
+    )));
 
     let c = compile(FIXTURES[5].0, FIXTURES[5].1);
     let trigger = &c.rules.entities[id(&c, RuleKind::Entity, "E1")];
@@ -256,6 +268,139 @@ fn milestone_preset_and_explicit_atoms_are_byte_identical() {
     assert_eq!(
         compile(FIXTURES[5].0, FIXTURES[5].1).rules,
         compile("preset.ini", preset).rules
+    );
+}
+
+#[test]
+fn multiple_presets_expand_in_authored_order_and_allow_other_compatibility_fields() {
+    let shield = "StandardShield(300)";
+    let milestone = "ProductionMilestoneReward(TriggerTag=E1,Count=10,TargetFactoryTag=Factory_War,RewardUnit=MTNK)";
+    let input = format!(
+        "[Tag:E1]\n[Tag:Factory_War]\n[Entity:E1]\n[Entity:Factory]\nTags=Factory_War\n[Entity:MTNK]\n[Entity:HQ]\n@Preset={shield},{milestone}\n"
+    );
+    let compiled = compile("combined.ini", &input);
+    let entity = &compiled.rules.entities[id(&compiled, RuleKind::Entity, "HQ")];
+    let events: Vec<_> = [
+        "HQ_ShieldAbsorb",
+        "HQ_ShieldRegen",
+        "HQ_IncrementCount",
+        "HQ_CheckCount",
+    ]
+    .iter()
+    .map(|name| engine_schema::EventId(id(&compiled, RuleKind::Event, name) as u32))
+    .collect();
+    assert_eq!(entity.events, events);
+    assert_eq!(entity.counters.len(), 2);
+    assert_eq!(entity.ui_bindings.len(), 1);
+
+    let reversed = input.replace(
+        &format!("{shield},{milestone}"),
+        &format!("{milestone},{shield}"),
+    );
+    let reversed = compile("reversed.ini", &reversed);
+    let entity = &reversed.rules.entities[id(&reversed, RuleKind::Entity, "HQ")];
+    let events: Vec<_> = [
+        "HQ_IncrementCount",
+        "HQ_CheckCount",
+        "HQ_ShieldAbsorb",
+        "HQ_ShieldRegen",
+    ]
+    .iter()
+    .map(|name| engine_schema::EventId(id(&reversed, RuleKind::Event, name) as u32))
+    .collect();
+    assert_eq!(entity.events, events);
+
+    let mixed = input.replace(
+        &format!("@Preset={shield},{milestone}"),
+        &format!("Shield.Strength=300\n@Preset={milestone}"),
+    );
+    assert_eq!(compiled.rules, compile("mixed.ini", &mixed).rules);
+    let other = input.replace(
+        &format!("@Preset={shield},{milestone}"),
+        &format!(
+            "Primary=Cannon\n@Preset={shield},{milestone}\n[Ability:Cannon]\nTriggerMode=Auto"
+        ),
+    );
+    assert!(
+        compile_layers(&[IniLayer {
+            name: "other.ini",
+            text: &other
+        }])
+        .is_ok()
+    );
+
+    let conflict = input.replace(
+        &format!("@Preset={shield},{milestone}"),
+        &format!("Shield.Strength=300\n@Preset={milestone},{shield}"),
+    );
+    let errors = compile_layers(&[IniLayer {
+        name: "conflict.ini",
+        text: &conflict,
+    }])
+    .unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.source == "conflict.ini"
+            && e.section == "Entity:HQ"
+            && e.line == 8
+            && e.message == "cannot combine preset StandardShield with compatibility fields"),
+        "{errors:?}"
+    );
+    assert!(
+        !errors.iter().any(|e| e
+            .message
+            .contains("cannot combine preset ProductionMilestoneReward")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn multiple_preset_lists_reject_malformed_calls_and_repeated_keys() {
+    for value in [
+        "",
+        "StandardShield(300),",
+        ",StandardShield(300)",
+        "StandardShield(300),,Primary(Cannon)",
+        "StandardShield(300),Primary(Cannon",
+        "StandardShield(300),Primary",
+    ] {
+        let input = format!("[Entity:E]\n@Preset={value}\n");
+        let errors = compile_layers(&[IniLayer {
+            name: "bad.ini",
+            text: &input,
+        }])
+        .unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.source == "bad.ini" && e.section == "Entity:E" && e.line == 2),
+            "{value}: {errors:?}"
+        );
+    }
+    // The nested comma stays inside the second call, so argument validation reports it.
+    let input = "[Entity:E]\n@Preset=StandardShield(300),Primary(Ability=Nested(A,B))\n";
+    let errors = compile_layers(&[IniLayer {
+        name: "nested.ini",
+        text: input,
+    }])
+    .unwrap_err();
+    assert!(
+        errors.iter().any(|e| e
+            .message
+            .contains("invalid argument Ability for preset Primary")),
+        "{errors:?}"
+    );
+    let input = "[Entity:E]\n@Preset=StandardShield(300)\n@Preset=Primary(Cannon)\n";
+    let errors = compile_layers(&[IniLayer {
+        name: "duplicate.ini",
+        text: input,
+    }])
+    .unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.source == "duplicate.ini"
+            && e.section == "Entity:E"
+            && e.line == 3
+            && e.message == "empty or duplicate key in layer"),
+        "{errors:?}"
     );
 }
 

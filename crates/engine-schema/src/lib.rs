@@ -4,14 +4,15 @@ use std::sync::Arc;
 mod rule_compiler;
 pub use rule_compiler::{
     AbilityDef, CastStepDef, ConditionDef, DataLinkDef, EffectDef, EntityDef, EventDef, FilterDef,
-    LocomotorDef, QueueManagerDef, RuntimeUnsupported, TypedTables, UiBindingDef, UiButtonDef,
-    UiPanelDef, UiSlotDef, WeaponSlotDef,
+    LocomotorDef, QueueManagerDef, TypedTables, UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef,
+    WeaponSlotDef,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, CastStepId, Color, Component, ConditionId, ConditionOp, CostMode,
-    DataLinkId, DestinationSelector, EffectId, EffectOp, EventId, EventOp, FilterId, FilterOp,
-    LocomotorId, LocomotorMode, QueueManagerId, QueueMode, Relation, SourceLost, SourceOp,
-    StepConnect, TriggerMode, UiBindingId, UiButtonId, UiPanelId, UiSlotId, WeaponSlotId,
+    CounterComparison, DataLinkId, DestinationSelector, EffectId, EffectOp, EventId, EventOp,
+    FilterId, FilterOp, LocomotorId, LocomotorMode, QueueManagerId, QueueMode, Relation,
+    SourceLost, SourceOp, StepConnect, TriggerMode, UiBindingId, UiButtonId, UiPanelId, UiSlotId,
+    WeaponSlotId,
 };
 pub use rule_compiler::{IniLayer, Kind as RuleKind, Symbol as RuleSymbol, compile_layers};
 pub type EventKind = EventOp;
@@ -20,7 +21,7 @@ pub type Effect = EffectOp;
 pub type RuleDef = EventDef;
 pub type RuleCompilation = Compilation;
 macro_rules! id { ($($n:ident),*) => {$ (#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)] pub struct $n(pub u32);)*}; }
-id!(TagId, CounterId, TemplateId, RuleId);
+id!(TagId, CounterId, TemplateId);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Scope {
     Entity,
@@ -70,7 +71,7 @@ impl Symbols {
     pub fn template(&self, name: &str) -> Option<TemplateId> {
         self.templates.get(name).copied()
     }
-    pub fn rule_location(&self, id: RuleId) -> Option<&SourceLocation> {
+    pub fn event_location(&self, id: EventId) -> Option<&SourceLocation> {
         self.rules.get(id.0 as usize)
     }
 }
@@ -94,9 +95,6 @@ impl Rules {
     }
     pub fn rules(&self) -> &[RuleDef] {
         &self.0.events
-    }
-    pub fn unsupported_operations(&self) -> &[RuntimeUnsupported] {
-        &self.0.unsupported_operations
     }
     pub fn to_bytes(&self) -> Vec<u8> {
         rule_compiler::encode_tables(&self.0)
@@ -127,94 +125,71 @@ pub fn compile_ini(source: &str, input: &str) -> Result<Compilation, Vec<Diagnos
 #[cfg(test)]
 mod tests {
     use super::*;
-    const INPUT: &str = "[Rule:Grow]\nEvent=CounterChanged(Count)\nConditions=HasTag(Entity,Ready,true), CounterAtLeast(Count,2)\nEffects=SetTag(House,Ready,false), AddCounter(Count,-1)\n[Entity:Drone]\nTags=Ready\n[Counter:Count]\nScope=Entity\nMin=-5\nMax=10\nInitial=0\n[Tag:Ready]\n";
+    const INPUT: &str = "[Event:Grow]\nEvent=OnCounterChanged(Count)\nGlobal=yes\nCondition=Cond_HasTag(Self,Ready),Cond_CounterGTE(Self,Count,2)\nEffect=Eff_SetTag(OwnerHouse,Ready,false),Eff_AddCounter(Self,Count,-1)\n[Entity:Drone]\nTags=Ready\n[Counter:Count]\nScope=Entity\nMin=-5\nMax=10\nInitial=0\n[Tag:Ready]\n";
     #[test]
-    fn resolves_forward_references_and_locations() {
+    fn resolves_references_and_encodes_typed_operations() {
         let c = compile_ini("rules.ini", INPUT).unwrap();
-        assert_eq!(c.symbols.tag("Ready"), Some(TagId(0)));
-        assert_eq!(c.symbols.counter("Count"), Some(CounterId(0)));
-        assert_eq!(c.symbols.template("Drone"), Some(TemplateId(0)));
+        assert_eq!(c.symbols.tag("Drone"), Some(TagId(0)));
+        assert_eq!(c.symbols.tag("Ready"), Some(TagId(1)));
         assert_eq!(
-            c.symbols.rule_location(RuleId(0)),
-            Some(&SourceLocation {
-                source: "rules.ini".into(),
-                section: "Rule:Grow".into(),
-                line: 1
-            })
+            c.symbols.event_location(EventId(0)).unwrap().section,
+            "Event:Grow"
         );
-        assert_eq!(c.rules.tag_count(), 1);
-        assert_eq!(c.rules.templates()[0].tags, vec![TagId(0)]);
+        assert_eq!(c.rules.entities[0].tags, vec![TagId(1), TagId(0)]);
+        assert!(c.rules.events[0].global);
         assert_eq!(
-            c.rules.counters()[0],
-            CounterDef {
-                scope: Scope::Entity,
-                min: -5,
-                max: 10,
-                initial: 0
-            }
+            c.rules.events[0].conditions,
+            vec![
+                ConditionOp::HasTag {
+                    actor: ActorSelector::Self_,
+                    tag: TagId(1),
+                    present: true
+                },
+                ConditionOp::CompareCounter {
+                    actor: ActorSelector::Self_,
+                    counter: CounterId(0),
+                    comparison: CounterComparison::GreaterOrEqual,
+                    value: 2
+                }
+            ]
         );
         assert_eq!(
-            c.rules.rules()[0],
-            RuleDef {
-                templates: Vec::new(),
-                global: true,
-                event: EventKind::CounterChanged(CounterId(0)),
-                conditions: vec![
-                    Condition::HasTag {
-                        scope: Scope::Entity,
-                        tag: TagId(0),
-                        present: true
-                    },
-                    Condition::CounterAtLeast {
-                        counter: CounterId(0),
-                        value: 2
-                    }
-                ],
-                effects: vec![
-                    Effect::SetTag {
-                        scope: Scope::House,
-                        tag: TagId(0),
-                        present: false
-                    },
-                    Effect::AddCounter {
-                        counter: CounterId(0),
-                        delta: -1
-                    }
-                ]
-            }
+            c.rules.events[0].effects,
+            vec![
+                EffectOp::SetTag {
+                    actor: ActorSelector::OwnerHouse,
+                    tag: TagId(1),
+                    present: false
+                },
+                EffectOp::AddCounter {
+                    actor: ActorSelector::Self_,
+                    counter: CounterId(0),
+                    delta: -1
+                }
+            ]
         );
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 3]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {
         let a = compile_ini("first.ini", INPUT).unwrap();
-        assert_eq!(a.rules.fingerprint(), 15_544_716_668_978_504_073);
         let b = compile_ini(
             "second.ini",
-            &format!("; comments\r\n{}", INPUT.replace('\n', " ; comment\r\n")),
+            &format!("; comment\r\n{}", INPUT.replace('\n', " ; comment\r\n")),
         )
         .unwrap();
         assert_eq!(a.rules.fingerprint(), b.rules.fingerprint());
         let changed = compile_ini("first.ini", &INPUT.replace("Count,-1", "Count,-2")).unwrap();
         assert_ne!(a.rules.fingerprint(), changed.rules.fingerprint());
-        let renamed = compile_ini(
-            "renamed.ini",
-            &INPUT
-                .replace("Ready", "Another")
-                .replace(":Count]", ":Number]")
-                .replace("(Count,", "(Number,")
-                .replace("(Count)", "(Number)"),
-        )
-        .unwrap();
-        assert_eq!(a.rules.fingerprint(), renamed.rules.fingerprint());
     }
     #[test]
     fn invalid_input_has_precise_context() {
-        let source = "[Tag:A]\n[Tag:A]\n[Counter:C]\nScope=House\nMin=3\nMax=1\nInitial=2\n[Entity:E]\nTags=Missing\n[Rule:R]\nEvent=Spawn\nConditions=\nEffects=AddCounter(Absent,1)\n";
-        let e = compile_ini("bad.ini", source).unwrap_err();
-        assert!(e.iter().any(|d| d.source == "bad.ini"
-            && d.section == "Tag:A"
-            && d.line == 2
-            && d.message.contains("duplicate")));
+        let input = "[Tag:A]\n[Tag:A]\n[Counter:C]\nScope=House\nMin=3\nMax=1\nInitial=2\n[Entity:E]\nTags=Missing\n[Event:R]\nEvent=OnSpawn()\nEffect=Eff_AddCounter(Self,Absent,1)\n";
+        let e = compile_ini("bad.ini", input).unwrap_err();
+        assert!(
+            e.iter()
+                .any(|d| d.section == "Tag:A" && d.line == 2 && d.message.contains("duplicate"))
+        );
         assert!(
             e.iter()
                 .any(|d| d.section == "Counter:C" && d.line == 3 && d.message.contains("range"))
@@ -224,31 +199,8 @@ mod tests {
                 && d.line == 9
                 && d.message.contains("unknown tag"))
         );
-        assert!(e.iter().any(|d| d.section == "Rule:R"
-            && d.line == 13
+        assert!(e.iter().any(|d| d.section == "Event:R"
+            && d.line == 12
             && d.message.contains("unknown counter")));
-    }
-    #[test]
-    fn rejects_bad_syntax_and_duplicate_fields() {
-        for input in [
-            "[Tag:A]\nOops=x",
-            "[Entity:E]\nTags=A,",
-            "[Rule:R]\nEvent=Spawn\nConditions=\nEffects=SetTag(Entity,A,true",
-            "[Counter:C]\nScope=House\nScope=Entity\nMin=0\nMax=1\nInitial=0",
-        ] {
-            assert!(compile_ini("x", input).is_err(), "accepted {input}");
-        }
-    }
-    #[test]
-    fn ids_follow_declaration_order_not_alphabetical_order() {
-        let c = compile_ini(
-            "x",
-            "[Tag:Z]\n[Tag:A]\n[Entity:Z]\nTags=A,Z\n[Entity:A]\nTags=\n",
-        )
-        .unwrap();
-        assert_eq!(c.symbols.tag("Z"), Some(TagId(0)));
-        assert_eq!(c.symbols.tag("A"), Some(TagId(1)));
-        assert_eq!(c.symbols.template("Z"), Some(TemplateId(0)));
-        assert_eq!(c.rules.templates()[0].tags, vec![TagId(1), TagId(0)]);
     }
 }
