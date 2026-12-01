@@ -153,6 +153,45 @@ Effect=Eff_SetDamage(Large)
 }
 
 #[test]
+fn pre_armor_damage_taken_change_applies_to_the_current_hit() {
+    let ini = r"
+[Counter:PostHits]
+Scope=Entity
+Min=0
+Max=2
+Initial=0
+[Entity:Unit]
+Vitality.MaxHP=100
+Events=Hit,Protect,Observe
+[Event:Hit]
+Event=OnSpawn
+Effect=Eff_DealDamage(Self,20)
+[Event:Protect]
+Event=OnPreArmorDamage
+Effect=Eff_SetModifier(Self,Self,DamageTaken,0)
+[Event:Observe]
+Event=OnPostTakeDamage
+Effect=Eff_AddCounter(Self,PostHits,1)
+";
+    let compiled = compile_ini("pre-armor-modifier.ini", ini).unwrap();
+    let unit = compiled.symbols.template("Unit").unwrap();
+    let hits = compiled.symbols.counter("PostHits").unwrap();
+    let mut sim = Sim::new(compiled.rules, 1);
+    sim.step(&[Command::Spawn {
+        template: unit,
+        house: HouseId(0),
+        position: Position {
+            x: SimFixed::from_int(0),
+            y: SimFixed::from_int(0),
+        },
+    }])
+    .unwrap();
+    let entity = sim.entities().next().unwrap();
+    assert_eq!(sim.health(entity), Some((100, 100)));
+    assert_eq!(sim.counter(ScopeTarget::Entity(entity), hits), Some(0));
+}
+
+#[test]
 fn synchronous_values_use_prestate_and_post_damage_reports_actual_health_loss() {
     let compiled = compile_ini("damage-value-prestate.ini", r"
 [Counter:Before]

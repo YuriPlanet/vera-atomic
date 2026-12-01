@@ -127,6 +127,19 @@ pub(crate) struct PendingWrite {
     event: Event,
 }
 
+// Preserve a captured generation even if it has since died; only a missing
+// source in an ordinary event falls back to its subject.
+fn damage_source(event: Event) -> Option<SlotHandle> {
+    if matches!(
+        event.bucket,
+        Some(Bucket::ReachTarget | Bucket::TilePulse(_) | Bucket::Damage(_))
+    ) {
+        event.source
+    } else {
+        event.source.or_else(|| event.entity())
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct BucketWrites {
     pub(super) leaves: Vec<(EventId, Effect, Event)>,
@@ -325,15 +338,14 @@ impl Sim {
                 }
             }
         }
-        // Charge independent leaf budgets even when one rejects the bucket.
-        let mut splash_failure: Option<EventId> = None;
-        let mut placement_failure: Option<EventId> = None;
         let leaves = writes
             .expanded
             .iter()
             .copied()
             .chain(writes.leaves.iter().filter(|_| !has_area).copied());
-        for (rule, effect, event) in leaves {
+        // Resolve the effect-work gate before any leaf consumes spatial budgets.
+        // A rejected bucket must have identical costs after rule renaming.
+        for (rule, effect, _) in leaves.clone() {
             let value = match effect {
                 Effect::DealDamageValue(_, id, _)
                 | Effect::AddCounterValue(_, _, id)
@@ -344,6 +356,11 @@ impl Sim {
                 values::spend_value(&self.rules, id, &mut budget.effects)
                     .map_err(|()| (rule, DiagnosticKind::EffectWorkLimit))?;
             }
+        }
+        // Charge the independent spatial budgets even when one rejects the bucket.
+        let mut splash_failure: Option<EventId> = None;
+        let mut placement_failure: Option<EventId> = None;
+        for (rule, effect, event) in leaves {
             if let Err((rule, kind)) =
                 self.collect_leaf(event, rule, effect, &mut writes.pending, budget)
             {
@@ -583,6 +600,11 @@ impl Sim {
                 } else {
                     None
                 },
+                if matches!(write.op, Write::Damage(..)) {
+                    damage_source(write.event)
+                } else {
+                    None
+                },
             )
         });
         let mut read = 0;
@@ -595,7 +617,8 @@ impl Sim {
             while let Some(next) = writes.get(read)
                 && (next.target, next.op.field()) == (merged.target, merged.op.field())
                 && (!matches!(merged.op, Write::Damage(..))
-                    || next.event.caster_house == merged.event.caster_house)
+                    || (next.event.caster_house, damage_source(next.event))
+                        == (merged.event.caster_house, damage_source(merged.event)))
             {
                 let preferred = |event: Event| {
                     (
@@ -832,14 +855,7 @@ impl Sim {
                 };
                 let token = chain.token(&mut self.damage);
                 self.damage.pending.push(Hit {
-                    source: if matches!(
-                        event.bucket,
-                        Some(Bucket::ReachTarget | Bucket::TilePulse(_) | Bucket::Damage(_))
-                    ) {
-                        event.source
-                    } else {
-                        event.source.or_else(|| event.entity())
-                    },
+                    source: damage_source(event),
                     target,
                     caster_house: event.caster_house,
                     firepower: context.firepower,

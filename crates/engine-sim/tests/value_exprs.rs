@@ -145,6 +145,40 @@ fn a_staged_damage_effect_cannot_read_a_later_hits_scratch_context() {
 }
 
 #[test]
+fn a_staged_signal_condition_cannot_read_a_later_hits_scratch_context() {
+    let input = "[Tag:Seen]\n[Entity:A]\nVitality.MaxHP=10\nEvents=Hit,Damage,Future\n\
+                 [Event:Hit]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,1)\n\
+                 [Event:Damage]\nEvent=OnPostTakeDamage\nEffect=Signal\n\
+                 [Effect:Signal]\nOp=Eff_SignalAfterIf(Self,Future,1,ReadDamage)\n\
+                 [Event:Future]\nEvent=OnCustomSignal(Future)\nEffect=Eff_SetTag(Self,Seen,true)\n\
+                 [Condition:ReadDamage]\nOp=Cond_ValueGT(Input,Zero)\n\
+                 [ValueExpr:Input]\nExpr=DamageContext.Final\n[ValueExpr:Zero]\nExpr=0\n";
+    let direct = compile_ini("direct-condition.ini", input).unwrap();
+    let mut sim = Sim::try_new(direct.rules, 1).unwrap();
+    sim.step(&[Command::Spawn {
+        template: direct.symbols.template("A").unwrap(),
+        house: HouseId(0),
+        position: position(0, 0),
+    }])
+    .unwrap();
+    let target = ScopeTarget::Entity(sim.entities().next().unwrap());
+    let seen = direct.symbols.tag("Seen").unwrap();
+    assert!(!sim.has_tag(target, seen));
+    sim.step(&[]).unwrap();
+    assert!(sim.has_tag(target, seen));
+    let staged =
+        input.replace("Effect=Signal", "Effect=Later") + "\n[Effect:Later]\nSequence=Signal\n";
+    let rules = compile_ini("staged-condition.ini", &staged).unwrap().rules;
+    let Err(error) = Sim::try_new(rules, 1) else {
+        panic!("a delayed stage cannot read the synchronous damage condition");
+    };
+    assert!(matches!(
+        &error.unsupported_operations[..],
+        [RuntimeUnsupported::Event(_)]
+    ));
+}
+
+#[test]
 fn a_projectile_credits_its_launch_house_after_source_reuse() {
     let input = "\
 [Tag:Touched]

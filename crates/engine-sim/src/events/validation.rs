@@ -100,7 +100,7 @@ pub(crate) fn compute_unsupported(
         ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
             || damage_event
             || e.event == EventKind::ReachTarget;
-        let supported_primitive = |condition| match condition {
+        let supported_primitive = |condition, allow_damage_context| match condition {
             Condition::Always => true,
             Condition::EntityAlive(actor) => matches!(
                 actor,
@@ -121,13 +121,15 @@ pub(crate) fn compute_unsupported(
                 actor_ok(actor) && scope_ok(actor, counter)
             }
             Condition::CompareValue { left, right, .. } => {
-                values::value_supported(rules, left, damage_event)
-                    && values::value_supported(rules, right, damage_event)
+                values::value_supported(rules, left, allow_damage_context)
+                    && values::value_supported(rules, right, allow_damage_context)
             }
             _ => false,
         };
-        let supported_condition =
-            |condition| conditions::supported(rules, condition, &supported_primitive);
+        let condition_with_context = |condition, allowed| {
+            conditions::supported(rules, condition, &|op| supported_primitive(op, allowed))
+        };
+        let supported_condition = |condition| condition_with_context(condition, damage_event);
         let conditions_ok = e.conditions.iter().copied().all(supported_condition);
         let entity_subject = match e.event {
             EventKind::Spawn => true,
@@ -263,7 +265,8 @@ pub(crate) fn compute_unsupported(
             }
             Effect::SignalAfter(actor, signal, delay) => timer_ok(actor, signal, delay),
             Effect::SignalAfterIf(actor, signal, delay, id) => {
-                timer_ok(actor, signal, delay) && supported_condition(Condition::Ref(id))
+                timer_ok(actor, signal, delay)
+                    && condition_with_context(Condition::Ref(id), damage_event && !staged)
             }
             Effect::ResetTimer(actor, signal, delay)
             | Effect::AddTimerDuration(actor, signal, delay) => timer_ok(actor, signal, delay),

@@ -53,12 +53,12 @@ pub(super) fn supported(
     primitive: &impl Fn(Condition) -> bool,
 ) -> bool {
     let mut work = vec![Work::Op(op)];
-    let mut visits = 0;
+    let mut remaining = MAX_VISITS;
     while let Some(item) = work.pop() {
-        visits += 1;
-        if visits > MAX_VISITS {
+        if remaining == 0 {
             return false;
         }
+        remaining -= 1;
         if let Work::Op(op) = item {
             match op {
                 Condition::Ref(id) => {
@@ -66,7 +66,12 @@ pub(super) fn supported(
                         return false;
                     }
                 }
-                _ if !primitive(op) => return false,
+                _ if !primitive(op)
+                    || super::values::spend_condition_values(rules, op, &mut remaining)
+                        .is_err() =>
+                {
+                    return false;
+                }
                 _ => {}
             }
         }

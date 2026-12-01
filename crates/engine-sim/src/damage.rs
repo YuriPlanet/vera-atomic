@@ -55,6 +55,7 @@ impl ChainProgress {
 
 #[derive(Default)]
 pub(super) struct Damage {
+    pub(super) context_active: bool,
     pub(super) pending: Vec<Hit>,
     pub(super) chains: Vec<ChainStatus>,
     // Frame-local scratch for a root's suffix; always empty outside its barrier.
@@ -167,10 +168,6 @@ impl Sim {
                 .filter(|&source| self.is_alive_slot(source))
                 .map_or(1 << 32, |source| self.weapon_damage_factor(source))
         });
-        let damage_taken = self
-            .entities
-            .modifiers
-            .factor(hit.target, ModifierKind::DamageTaken);
         let powered = scale_damage(hit.damage, firepower);
         if powered == 0 {
             return;
@@ -184,6 +181,10 @@ impl Sim {
         if !self.is_alive_slot(hit.target) {
             return;
         }
+        let damage_taken = self
+            .entities
+            .modifiers
+            .factor(hit.target, ModifierKind::DamageTaken);
         let armored = scale_damage(self.damage.remaining, response.factor);
         let pending = scale_damage(armored, damage_taken);
         if pending == 0 {
@@ -230,6 +231,7 @@ impl Sim {
         if *fused || chain.status.stopped {
             return;
         }
+        self.damage.context_active = true;
         self.drain_chain(
             Event {
                 bucket: Some(Bucket::Damage(phase)),
@@ -245,5 +247,6 @@ impl Sim {
             fused,
             chain,
         );
+        self.damage.context_active = false;
     }
 }

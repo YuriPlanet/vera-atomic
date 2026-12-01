@@ -176,7 +176,9 @@ impl Sim {
                     squared.isqrt().min(i64::MAX as u128) as i64
                 }
                 ValueOp::Raw | ValueOp::Absorbed | ValueOp::Final => {
-                    if !matches!(event.bucket, Some(Bucket::Damage(_))) {
+                    if !self.damage.context_active
+                        || !matches!(event.bucket, Some(Bucket::Damage(_)))
+                    {
                         return None;
                     }
                     integer_bits(match op {
