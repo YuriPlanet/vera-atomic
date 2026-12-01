@@ -196,5 +196,70 @@ fn reference_work_is_bounded_and_failed_bucket_is_atomic() {
 fn sequence_is_explicitly_rejected_until_serial_commit_is_supported() {
     let ini = "[Entity:Unit]\nEvents=Start\n[Event:Start]\nEvent=OnSpawn\nEffect=Sequence\n[Effect:Sequence]\nSequence=Mark\n[Effect:Mark]\nOp=Eff_SetTag(Self,Unit,true)\n";
     let c = compile_ini("sequence.ini", ini).unwrap();
-    assert!(Sim::try_new(c.rules, 1).is_err());
+    let event = c
+        .symbols
+        .iter()
+        .find(|symbol| symbol.kind == engine_schema::RuleKind::Event && symbol.name == "Start")
+        .unwrap()
+        .id;
+    let error = match Sim::try_new(c.rules, 1) {
+        Ok(_) => panic!("sequence must be rejected"),
+        Err(error) => error,
+    };
+    assert_eq!(
+        error.unsupported_operations,
+        vec![engine_sim::RuntimeUnsupported::Event(
+            engine_schema::EventId(event)
+        )]
+    );
+}
+
+#[test]
+fn automatic_reference_limit_reserves_minimum_selection_work() {
+    fn input(nodes: usize) -> String {
+        let mut ini = String::from(
+            "[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=100\n[WeaponSlot:Gun]\nRange=1\nAbility=Fire\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=E0000\n",
+        );
+        for i in 0..nodes {
+            let op = if i + 1 == nodes {
+                "Eff_DealDamage(Target,20)".to_owned()
+            } else {
+                format!("E{:04}", i + 1)
+            };
+            ini.push_str(&format!("[Effect:E{i:04}]\nOp={op}\n"));
+        }
+        ini
+    }
+    // 2048 shooter work minus one slot, one chunk, and two candidate visits.
+    let accepted = compile_ini("boundary.ini", &input(2044)).unwrap();
+    let shooter = accepted.symbols.template("Shooter").unwrap();
+    let victim = accepted.symbols.template("Victim").unwrap();
+    let mut sim = Sim::try_new_on_map(accepted.rules, houses(), map()).unwrap();
+    sim.step(&[
+        Command::Spawn {
+            template: shooter,
+            house: HouseId(0),
+            position: pos(0),
+        },
+        Command::Spawn {
+            template: victim,
+            house: HouseId(1),
+            position: pos(1),
+        },
+    ])
+    .unwrap();
+    assert_eq!(sim.health(sim.entities().nth(1).unwrap()), Some((80, 100)));
+    assert!(sim.weapon_diagnostics().is_empty());
+
+    let rejected = compile_ini("overlong.ini", &input(2045)).unwrap();
+    let shooter = rejected.symbols.template("Shooter").unwrap();
+    let error = match Sim::try_new_on_map(rejected.rules, houses(), map()) {
+        Ok(_) => panic!("unexecutable reference must be rejected"),
+        Err(error) => error,
+    };
+    assert!(
+        error
+            .unsupported_operations
+            .contains(&engine_sim::RuntimeUnsupported::Entity(shooter))
+    );
 }

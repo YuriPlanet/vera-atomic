@@ -15,6 +15,9 @@ use engine_schema::{ModifierKind, Relation, TriggerMode};
 const MAX_RANGE: i64 = 64i64 << 32;
 const PER_SHOOTER: usize = 2048;
 const PER_FRAME: usize = 65536;
+// At least one slot and chunk plus two units of candidate/relation work:
+// shooter and target, or shooter and an explicit self-relation check.
+const MIN_SELECTION_WORK: usize = 4;
 
 #[derive(Clone, Copy)]
 pub(super) struct FireIntent {
@@ -105,7 +108,7 @@ pub(super) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_ma
             let [effect] = ability.effects.as_slice() else {
                 return false;
             };
-            let mut effect_budget = effects::MAX_REFERENCE_NODES;
+            let mut effect_budget = PER_SHOOTER - MIN_SELECTION_WORK;
             let Ok(effect) = effects::resolve_leaf(rules, *effect, &mut effect_budget) else {
                 return false;
             };
