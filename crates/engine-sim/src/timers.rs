@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Due-frame scheduler with one indexed heap node per active timer.
 
 use super::{
@@ -73,9 +76,65 @@ pub(super) struct Timers {
     active_slots: ScopedTags,
     heap: Vec<Node>,
     cancelled: Vec<TimerKind>,
+    global_counts: Vec<(EventId, u64)>,
+    entity_counts: DenseSparseSet<(u32, Vec<(EventId, u64)>)>,
+    count_slots: ScopedTags,
 }
 
 impl Timers {
+    pub(super) fn due(&self, target: TimerTarget, kind: TimerKind) -> Option<u64> {
+        let index = self.find(target, kind).ok()?;
+        let heap_index = self.entries(target)[index].heap_index;
+        (heap_index != DISARMED).then(|| self.heap[heap_index].due)
+    }
+
+    pub(super) fn cancel(&mut self, target: TimerTarget, kind: TimerKind) {
+        self.remove(target, kind);
+    }
+
+    pub(super) fn triggered(&self, target: TimerTarget, id: EventId) -> u64 {
+        let counts = match target {
+            TimerTarget::Global => Some(&self.global_counts),
+            TimerTarget::Entity(entity) => self
+                .entity_counts
+                .get(entity.slot)
+                .filter(|entry| entry.0 == entity.generation)
+                .map(|entry| &entry.1),
+        };
+        counts
+            .and_then(|counts| {
+                counts
+                    .binary_search_by_key(&id, |entry| entry.0)
+                    .ok()
+                    .map(|i| counts[i].1)
+            })
+            .unwrap_or(0)
+    }
+
+    pub(super) fn record_dispatch(&mut self, target: TimerTarget, id: EventId) {
+        let counts = match target {
+            TimerTarget::Global => &mut self.global_counts,
+            TimerTarget::Entity(entity) => {
+                if self.entity_counts.get(entity.slot).is_none() {
+                    self.entity_counts
+                        .insert(entity.slot, (entity.generation, Vec::new()));
+                    self.count_slots.set(entity.slot as usize, true);
+                }
+                let entry = self
+                    .entity_counts
+                    .get_mut(entity.slot)
+                    .expect("count entry");
+                if entry.0 != entity.generation {
+                    *entry = (entity.generation, Vec::new());
+                }
+                &mut entry.1
+            }
+        };
+        match counts.binary_search_by_key(&id, |entry| entry.0) {
+            Ok(index) => counts[index].1 = counts[index].1.saturating_add(1),
+            Err(index) => counts.insert(index, (id, 1)),
+        }
+    }
     fn key(target: TimerTarget, kind: TimerKind) -> (u32, TimerKind) {
         let generation = match target {
             TimerTarget::Global => 0,
@@ -228,6 +287,14 @@ impl Timers {
             self.remove(target, kind);
         }
         self.cancelled = cancelled;
+        if self
+            .entity_counts
+            .get(entity.slot)
+            .is_some_and(|entry| entry.0 == entity.generation)
+        {
+            self.entity_counts.remove(entity.slot);
+            self.count_slots.set(entity.slot as usize, false);
+        }
     }
 
     pub(super) fn take_due(&mut self, frame: u64, out: &mut Vec<TimerOccurrence>) {
@@ -270,6 +337,22 @@ impl Timers {
                     }),
                     entry,
                 );
+            }
+        }
+        h.u64(self.global_counts.len() as u64);
+        for &(id, count) in &self.global_counts {
+            h.u32(id.0);
+            h.u64(count);
+        }
+        h.u64(self.count_slots.len() as u64);
+        for slot in self.count_slots.iter() {
+            let (generation, counts) = self.entity_counts.get(slot as u32).expect("count slot");
+            h.u32(slot as u32);
+            h.u32(*generation);
+            h.u64(counts.len() as u64);
+            for &(id, count) in counts {
+                h.u32(id.0);
+                h.u64(count);
             }
         }
     }

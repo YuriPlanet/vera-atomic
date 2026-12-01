@@ -3,7 +3,7 @@
 //! Bounded automatic weapon selection on a map-indexed spatial snapshot.
 use super::{damage::Hit, events::Event, hash::Fnv, storage::DenseSparseSet, *};
 use engine_map::CellBounds;
-use engine_schema::{FilterDef, Relation, TriggerMode};
+use engine_schema::{FilterDef, ModifierKind, Relation, TriggerMode};
 
 const MAX_RANGE: i64 = 64i64 << 32;
 const PER_SHOOTER: usize = 2048;
@@ -152,8 +152,11 @@ fn spend(budget: &mut usize) -> Result<(), ()> {
 }
 
 fn condition_supported(rules: &Rules, c: Condition) -> bool {
-    match c {
+    conditions::supported(rules, c, &|op| match op {
         Condition::Always
+        | Condition::EntityAlive(
+            ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+        )
         | Condition::HasTag {
             actor: ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
             ..
@@ -167,7 +170,7 @@ fn condition_supported(rules: &Rules, c: Condition) -> bool {
             .get(counter.0 as usize)
             .is_some_and(|c| c.scope == Scope::Entity),
         _ => false,
-    }
+    })
 }
 fn filter_supported(rules: &Rules, id: engine_schema::FilterId) -> bool {
     rules.filters.get(id.0 as usize).is_some_and(|f| {
@@ -225,6 +228,19 @@ impl Sim {
     pub fn weapon_diagnostics(&self) -> &[WeaponDiagnostic] {
         &self.weapons.diagnostics
     }
+    fn weapon_condition(
+        &self,
+        event: Event,
+        condition: Condition,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        if let Condition::Ref(id) = condition {
+            conditions::evaluate_bounded(self, event, id, budget)
+        } else {
+            spend(budget)?;
+            Ok(self.matches(event, condition))
+        }
+    }
     fn weapon_filter(
         &self,
         filter: Option<&FilterDef>,
@@ -277,8 +293,7 @@ impl Sim {
             }
         }
         for &condition in &filter.conditions {
-            spend(budget)?;
-            if !self.matches(event, condition) {
+            if !self.weapon_condition(event, condition, budget)? {
                 return Ok(false);
             }
         }
@@ -292,6 +307,14 @@ impl Sim {
         let entity =
             &self.rules.templates()[self.entities.templates[shooter.slot as usize].0 as usize];
         let state = self.entities.weapons.get(shooter.slot).unwrap();
+        let rate = self
+            .entities
+            .modifiers
+            .factor(shooter, ModifierKind::AttackSpeed);
+        if rate == 0 {
+            spend(budget)?;
+            return Ok(None);
+        }
         let origin = self.entities.positions[shooter.slot as usize];
         let bounds = self
             .weapons
@@ -310,7 +333,9 @@ impl Sim {
             let [Effect::DealDamage(_, damage, warhead)] = ability.effects.as_slice() else {
                 unreachable!()
             };
-            let radius = slot.range.unwrap();
+            let range = self.entities.modifiers.factor(shooter, ModifierKind::Range);
+            let radius = ((i128::from(slot.range.unwrap()) * i128::from(range)) >> 32)
+                .clamp(0, i128::from(MAX_RANGE)) as i64;
             let radius_cells = ((radius + ((1i64 << 32) - 1)) >> 32) as i32;
             let center = origin.cell_floor();
             let min = bounds.min();
@@ -388,8 +413,7 @@ impl Sim {
                         }
                         let mut conditions_match = true;
                         for &condition in &slot.select_conditions {
-                            spend(budget)?;
-                            if !self.matches(event, condition) {
+                            if !self.weapon_condition(event, condition, budget)? {
                                 conditions_match = false;
                                 break;
                             }
@@ -430,7 +454,11 @@ impl Sim {
                 }
             }
             if let Some((_, _, hit)) = best {
-                return Ok(Some((weapon_index, hit, ability.cooldown.unwrap() as u64)));
+                let base = ability.cooldown.unwrap() as u128;
+                let cooldown = (base << 32)
+                    .div_ceil(rate as u128)
+                    .min(u128::from(u64::MAX));
+                return Ok(Some((weapon_index, hit, cooldown as u64)));
             }
         }
         Ok(None)

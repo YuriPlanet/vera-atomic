@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Binary storage for on-map input logs. The format uses little-endian fields.
 
 use std::fs::{self, File};

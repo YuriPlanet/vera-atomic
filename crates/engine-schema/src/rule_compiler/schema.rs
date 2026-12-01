@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::Kind;
 pub fn kind(s: &str) -> Option<Kind> {
     Some(match s {

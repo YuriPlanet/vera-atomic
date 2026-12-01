@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use engine_math::SimFixed;
 use engine_schema::{IniLayer, TemplateId, compile_ini, compile_layers};
 use engine_sim::{Command, HouseId, Position, ScopeTarget, Sim};

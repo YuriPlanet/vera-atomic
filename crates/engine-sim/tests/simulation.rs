@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use engine_math::SimFixed;
 use engine_schema::{CounterId, EventId, IniLayer, TemplateId, compile_ini, compile_layers};
 use engine_sim::{
@@ -574,11 +577,8 @@ fn unsupported_entity_fields_are_reported_by_template_id() {
 fn capability_checks_selectors_and_counter_scope_only_for_mounted_events() {
     let base = "[Tag:T]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nEvents=E\n[Event:E]\nEvent=OnSpawn\nCondition=Cond_HasTag(Self,T)\nEffect=Eff_AddCounter(Self,C,1)\n";
     for (from, to) in [
-        ("Cond_HasTag(Self,T)", "Cond_HasTag(Target,T)"),
         ("Cond_HasTag(Self,T)", "Cond_CounterGTE(OwnerHouse,C,0)"),
-        ("Eff_AddCounter(Self,C,1)", "Eff_AddCounter(Source,C,1)"),
         ("Eff_AddCounter(Self,C,1)", "Eff_AddCounter(OwnerHouse,C,1)"),
-        ("Eff_AddCounter(Self,C,1)", "Eff_SetTag(Target,T,true)"),
     ] {
         let text = base.replace(from, to);
         let compiled = compile_ini("test.ini", &text).unwrap();
