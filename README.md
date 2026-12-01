@@ -95,6 +95,8 @@ cargo build --release --locked -p engine-client --no-default-features --features
 
 Linux 使用无 `.exe` 后缀的入口。`M2 scale replay` 工作流在两平台运行同一组场景并逐帧比较哈希。报告保留步进延迟分位数、峰值工作集、寻路请求和候选检查量。
 
+Anytown 窗口缓存验收沿用上一节的窗口启动命令，添加 `--frames 500`，使用新的录制路径。缩放与中键拖动后框选实体，在提交移动和追加巡逻前分别确认标题显示 `selected 1000`。退出日志应显示 `recorded_frames=500 terrain_builds=1 terrain_uploads=1`。无界面校验应输出 `verified_frames=500`，录制指令检查须确认两条命令使用同一组实体 ID。
+
 ## 离线回放基线
 
 回放保存规则指纹、阵营数、初始化命令和有序的逐帧命令。初始化命令作为独立的一帧执行，返回的哈希仅对应随后记录的各帧。仿真先应用当帧命令，再按 FIFO 处理事件根。单链超限只终止该链，帧派生预算超限则同时停止当帧剩余事件根。两种情况均记录诊断，下一帧恢复事件处理。[原语接口规范](docs/primitive-contracts.md)

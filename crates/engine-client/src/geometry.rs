@@ -171,11 +171,13 @@ fn draw_terrain(
     }
     let lo = camera.world([0.0, 0.0]);
     let hi = camera.world(camera.size);
-    for chunk in start / 128..=(end - 1) / 128 {
-        let (min, max) = terrain.bounds[chunk];
+    let start_chunk = start / 128;
+    let end_chunk = (end - 1) / 128;
+    for (offset, &(min, max)) in terrain.bounds[start_chunk..=end_chunk].iter().enumerate() {
         if max[0] < lo[0] || max[1] < lo[1] || min[0] > hi[0] || min[1] > hi[1] {
             continue;
         }
+        let chunk = start_chunk + offset;
         let a = start.max(chunk * 128);
         let b = end.min((chunk + 1) * 128);
         push_draw(commands, Draw::Terrain((a * 6) as u32..(b * 6) as u32));
