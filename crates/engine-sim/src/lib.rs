@@ -140,6 +140,8 @@ pub const MAX_DERIVED_EVENTS: usize = 256;
 pub const MAX_FRAME_DERIVED_EVENTS: usize = 4096;
 /// Maximum occupancy probes and candidate visits by splash effects per frame.
 pub const MAX_FRAME_SPLASH_WORK: usize = 65_536;
+/// Maximum named-effect reference nodes evaluated by event buckets per frame.
+pub const MAX_FRAME_EFFECT_WORK: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagnosticKind {
@@ -149,6 +151,7 @@ pub enum DiagnosticKind {
     SplashWorkLimit,
     TilePlacementLimit,
     TileCapacityLimit,
+    EffectWorkLimit,
     AmbiguousInterception,
 }
 
@@ -161,6 +164,7 @@ pub struct Diagnostic {
 
 mod conditions;
 mod damage;
+mod effects;
 mod events;
 mod hash;
 mod identity;
@@ -218,6 +222,7 @@ pub struct Sim {
     tile_effects: tile_effects::TileEffects,
     projectile_updates: Vec<projectile::FlightUpdate>,
     splash_work_remaining: usize,
+    effect_work_remaining: usize,
     tile_placements_remaining: usize,
     weapons: weapons::Weapons,
     spatial: spatial::SpatialIndex,
@@ -295,11 +300,12 @@ impl Sim {
                 }
             }
             for effect in &rule.effects {
-                if let Effect::SetTag {
+                let mut budget = effects::MAX_REFERENCE_NODES;
+                if let Ok(Effect::SetTag {
                     actor: ActorSelector::OwnerHouse,
                     tag,
                     ..
-                } = effect
+                }) = effects::resolve_leaf(&rules, *effect, &mut budget)
                 {
                     house_tag_index[tag.0 as usize] = Some(0);
                 }
@@ -366,6 +372,7 @@ impl Sim {
             tile_effects,
             projectile_updates: Vec::new(),
             splash_work_remaining: MAX_FRAME_SPLASH_WORK,
+            effect_work_remaining: MAX_FRAME_EFFECT_WORK,
             tile_placements_remaining: TILE_PLACEMENTS_PER_FRAME,
             weapons,
             spatial,
@@ -527,6 +534,7 @@ impl Sim {
     fn step_inner(&mut self, commands: &[Command]) -> Result<u64, StepError> {
         self.diagnostics.clear();
         self.splash_work_remaining = MAX_FRAME_SPLASH_WORK;
+        self.effect_work_remaining = MAX_FRAME_EFFECT_WORK;
         self.tile_placements_remaining = TILE_PLACEMENTS_PER_FRAME;
         self.movement.clear_diagnostics();
         self.tile_effects.clear_diagnostic();

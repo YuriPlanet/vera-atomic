@@ -185,6 +185,7 @@ pub(super) struct PendingWrite {
 struct WriteBudget {
     splash: usize,
     tile_placements: usize,
+    effects: usize,
 }
 
 impl TimerTarget {
@@ -291,7 +292,9 @@ impl Sim {
                 continue;
             }
             for effect in &rule.effects {
-                if let Effect::DealDamage(actor, damage, Some(warhead)) = *effect
+                let effect = effects::resolve_leaf(&self.rules, *effect, &mut budget.effects)
+                    .map_err(|()| (EventId(index as u32), DiagnosticKind::EffectWorkLimit))?;
+                if let Effect::DealDamage(actor, damage, Some(warhead)) = effect
                     && self.rules.warheads[warhead.0 as usize].cell_spread > 0
                 {
                     let Some(SlotTarget::Entity(center)) = self.actor_target(event, actor) else {
@@ -318,7 +321,7 @@ impl Sim {
                     }
                     continue;
                 }
-                let (actor, field, value, timer_mode) = match *effect {
+                let (actor, field, value, timer_mode) = match effect {
                     Effect::SetTag {
                         actor,
                         tag,
@@ -711,10 +714,12 @@ impl Sim {
             let mut budget = WriteBudget {
                 splash: self.splash_work_remaining,
                 tile_placements: self.tile_placements_remaining,
+                effects: self.effect_work_remaining,
             };
             let collected = self.event_writes(event, elapsed, &mut writes, &mut budget);
             self.splash_work_remaining = budget.splash;
             self.tile_placements_remaining = budget.tile_placements;
+            self.effect_work_remaining = budget.effects;
             if let Err((rule, kind)) = collected {
                 chain.status.stopped = true;
                 self.diagnostics.push(Diagnostic {

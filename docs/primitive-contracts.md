@@ -64,6 +64,8 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 `[Event:名称]` 定义 `Event`、`Condition`、`Effect` 和可选 `Global`，可由 `Entity.Events` 挂载。`[Effect:名称]` 恰选 `Op` 或 `Sequence`。编译产出 `EventDef`、`EffectDef`、具名操作及类型化 ID，事件的模板订阅在编译链接时建立。事件与操作定义属于 `Rules`，事件队列、诊断和被效果修改的状态属于 `engine-sim`。
 
+事件和自动武器可以引用由 `Op` 链接到运行器已支持叶操作的具名效果；引用保留原事件角色和桶前态。事件解析的具名节点受到每条路径与每帧工作预算约束。`Sequence` 目前仅静态编译，挂载后运行器明确拒绝；串联阶段与保留角色的延迟续体尚未实现。[具名效果叶检视](adr-named-effect-leaves.md)
+
 **运行时验收**涵盖 `OnSpawn`、`OnCounterChanged`、`OnPeriodicTick`、`OnCustomSignal` 和标签、计数器写入。生成和计数变化匹配全局规则及实体模板规则。`Source`、`Target` 的显式绑定会校验实体存活和代际。当前生成、计数变化和计时事件仅绑定主体，战斗接入时提供来源、目标。计数变化使用实际被修改的作用域。
 
 计时器时长使用正整数帧。全局周期从第 0 帧起算，实体周期从生成帧起算，按全局、实体槽位顺序处理同帧到期。`Eff_ResetTimer(actor,signal,delay)`、`Eff_CancelTimer(actor,signal)` 和 `Eff_AddTimerDuration(actor,signal,delta)` 针对有订阅的实体或全局信号。同桶取消优先，多次重置取最早到期，延长量合并后应用到当前或本桶新建的期限。单独延长需要已有期限。`Cond_TriggeredTimesGTE(actor,signal,count)` 比较该目标实际派发的累计次数。取消或熔断跳过的信号保持计数，实体销毁清除排程和计数。命令根先处理，因此可以在到期帧重置旧信号。[调度回归](../crates/engine-sim/tests/events.rs)
