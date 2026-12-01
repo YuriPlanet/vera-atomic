@@ -41,6 +41,7 @@ struct TitleState {
 
 struct App {
     session: DemoSession,
+    window_size: [u32; 2],
     frame: RenderFramePacket,
     terrain_index: TerrainIndex,
     terrain_geometry: StaticGeometry,
@@ -172,7 +173,15 @@ impl App {
                     if !self.shift {
                         self.selected.clear();
                     }
-                    self.selected.extend(found);
+                    let local: BTreeSet<_> = self
+                        .frame
+                        .entities
+                        .iter()
+                        .filter(|entity| entity.house == 0)
+                        .map(|entity| entity.handle)
+                        .collect();
+                    self.selected
+                        .extend(found.into_iter().filter(|handle| local.contains(handle)));
                 }
             }
             (MouseButton::Middle, ElementState::Pressed) => self.pan = Some(self.cursor),
@@ -205,7 +214,10 @@ impl ApplicationHandler for App {
         let window = match event_loop.create_window(
             Window::default_attributes()
                 .with_title(self.title())
-                .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 800.0)),
+                .with_inner_size(winit::dpi::LogicalSize::new(
+                    self.window_size[0],
+                    self.window_size[1],
+                )),
         ) {
             Ok(w) => Arc::new(w),
             Err(e) => {
@@ -363,7 +375,20 @@ impl ApplicationHandler for App {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if args.len() < 3 {
+    if args.len() == 1 && args[0] == "--version" {
+        println!(
+            "VERA Atomic {} - VERA Atomic Contributors (GPL-3.0-only)",
+            env!("CARGO_PKG_VERSION")
+        );
+        return Ok(());
+    }
+    let is_spawn = args
+        .first()
+        .is_some_and(|a| a.eq_ignore_ascii_case("-SPAWN"));
+    if is_spawn && args.len() != 1 {
+        return Err("-SPAWN does not accept additional arguments".into());
+    }
+    if !is_spawn && args.len() < 3 {
         return Err(
             "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--frames N] [--record PATH]".into(),
         );
@@ -399,7 +424,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             return Err(format!("recording frame count must be 1..={MAX_RECORDING_FRAMES}").into());
         }
     }
-    let mut session = DemoSession::load(Path::new(&args[0]), &args[1], &args[2], count)?;
+    let (mut session, window_size) = if is_spawn {
+        let (config, session) = support::cncnet::load_session(Path::new("."))?;
+        support::cncnet::report(&config, &session);
+        (session, config.video)
+    } else {
+        (
+            DemoSession::load(Path::new(&args[0]), &args[1], &args[2], count)?,
+            [1280, 800],
+        )
+    };
     if record.is_some() {
         session.start_recording()?;
     }
@@ -408,6 +442,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let cache_stats = CacheStats::default();
     let terrain_geometry = StaticGeometry::new(session.terrain(), &cache_stats);
     let mut app = App {
+        window_size,
         session,
         frame,
         terrain_index,

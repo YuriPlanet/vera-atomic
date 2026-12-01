@@ -9,7 +9,7 @@ use std::sync::Arc;
 use engine_map::{CellCoord, StaticMap};
 use engine_math::SimFixed;
 use engine_render_proto::{Cell, Entity, Handle, RenderFramePacket, TerrainPacket};
-use engine_schema::{Rules, compile_ini};
+use engine_schema::{IniLayer, Rules, compile_ini, compile_layers};
 use engine_sim::{Command, EntityId, HouseId, HouseSetup, MAX_ENTITIES, Position, Sim};
 
 use super::retail;
@@ -155,6 +155,98 @@ impl DemoSession {
         })
     }
 
+    /// Assemble a deliberately minimal, multi-house scene from a launch config.
+    pub fn from_match(
+        map: StaticMap,
+        config: &super::cncnet::MatchConfig,
+        bytes: &[u8],
+    ) -> Result<Self, Box<dyn Error>> {
+        let (overlay, waypoints) = super::cncnet_map::extract(bytes)?;
+        let compiled = compile_layers(&[
+            IniLayer {
+                name: "demo.ini",
+                text: DEMO_RULES,
+            },
+            IniLayer {
+                name: "spawnmap.ini",
+                text: &overlay,
+            },
+        ])
+        .map_err(|errors| io::Error::other(format!("spawnmap rules: {errors:?}")))?;
+        let template = compiled
+            .symbols
+            .template("Scout")
+            .ok_or_else(|| io::Error::other("missing Scout template"))?;
+        let mut used = BTreeSet::new();
+        for player in &config.players {
+            if let Some(start) = player.start {
+                used.insert(start);
+            }
+        }
+        let mut occupied = BTreeSet::new();
+        let mut setup = Vec::new();
+        let mut houses = Vec::new();
+        for player in &config.players {
+            let start = if let Some(start) = player.start {
+                start
+            } else {
+                let start = waypoints
+                    .keys()
+                    .copied()
+                    .find(|key| !used.contains(key))
+                    .ok_or_else(|| io::Error::other("not enough starting waypoints"))?;
+                used.insert(start);
+                start
+            };
+            let cell = *waypoints
+                .get(&start)
+                .ok_or_else(|| io::Error::other(format!("missing starting waypoint {start}")))?;
+            if map.cell(cell).is_none_or(|terrain| terrain.blocked) || !occupied.insert(cell) {
+                return Err(io::Error::other(format!(
+                    "starting waypoint {start} is blocked, outside the map, or duplicated"
+                ))
+                .into());
+            }
+            houses.push(HouseSetup {
+                side: player.side,
+                alliance: player.team.map_or(32 + player.slot as u32, |v| v as u32),
+            });
+            setup.push(Command::Spawn {
+                template,
+                house: HouseId((houses.len() - 1) as u32),
+                position: Position {
+                    x: center_coordinate(cell.x),
+                    y: center_coordinate(cell.y),
+                },
+            });
+        }
+        let terrain = TerrainPacket {
+            cells: map
+                .cells()
+                .map(|(coord, terrain)| Cell {
+                    x: coord.x,
+                    y: coord.y,
+                    height: terrain.height,
+                    blocked: terrain.blocked,
+                })
+                .collect(),
+        };
+        let map = Arc::new(map);
+        let mut sim = Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&map))
+            .map_err(|e| io::Error::other(format!("initialization: {e:?}")))?;
+        sim.step(&setup)
+            .map_err(|e| io::Error::other(format!("setup: {e:?}")))?;
+        Ok(Self {
+            sim,
+            rules: compiled.rules,
+            map,
+            setup,
+            houses,
+            terrain,
+            waypoints: [(0, 0); 3],
+            capture: None,
+        })
+    }
     pub fn terrain(&self) -> &TerrainPacket {
         &self.terrain
     }
@@ -401,4 +493,47 @@ fn layout(map: &StaticMap, count: usize) -> Result<DemoLayout, io::Error> {
     // Allocation order gives the input layer a stable handle order.
     cells.sort_by_key(|c| (c.y, c.x));
     Ok((cells, [a, b, c]))
+}
+
+#[cfg(test)]
+mod spawn_tests {
+    use super::*;
+    use engine_map::TerrainCell;
+    #[test]
+    fn scene_uses_houses_starts_and_typed_overlay() {
+        let map = StaticMap::from_cells(vec![
+            (
+                CellCoord { x: 1, y: 2 },
+                TerrainCell {
+                    height: 0,
+                    blocked: false,
+                    edges: 15,
+                },
+            ),
+            (
+                CellCoord { x: 3, y: 4 },
+                TerrainCell {
+                    height: 0,
+                    blocked: false,
+                    edges: 15,
+                },
+            ),
+        ])
+        .unwrap();
+        let config=super::super::cncnet::parse("[Settings]\nScenario=map.ini\nAIPlayers=1\n[HouseHandicaps]\nMulti2=1\n[SpawnLocations]\nMulti1=0\nMulti2=1\n[HouseTeams]\nMulti1=2\nMulti2=2\n", "").unwrap();
+        let bytes = b"[Waypoints]\n0=2001\n1=4003\n[Locomotor:Ground]\nSpeed=0.25\n";
+        let session = DemoSession::from_match(map.clone(), &config, bytes).unwrap();
+        assert_eq!(session.setup_sizes(), (2, 2));
+        assert_eq!(session.houses[0].alliance, session.houses[1].alliance);
+        assert_ne!(
+            session.rules.fingerprint(),
+            compile_ini("demo.ini", DEMO_RULES)
+                .unwrap()
+                .rules
+                .fingerprint()
+        );
+        let invalid = b"[Waypoints]\n0=2001\n1=4003\n[Locomotor:Ground]\nSpeed=bad\n";
+        assert!(DemoSession::from_match(map.clone(), &config, invalid).is_err());
+        assert!(DemoSession::from_match(map, &config, b"[Waypoints]\n0=2001\n").is_err());
+    }
 }
