@@ -8,7 +8,7 @@
 
 实体位置使用独立的地图边界 8×8 分块索引，出生、位移和销毁维护索引；共享 `SearchArea` 与筛选器负责候选查询，仅已挂武器的实体参与搜索。每个实体每帧最多 2048 次武器槽、分块、候选、关系或逐项条件/标签及护甲继承检查，全帧最多 65536 次；预算不足时该实体放弃此次全部候选并给出 `ShooterBudget` 或 `FrameBudget` 诊断，逐帧轮转起点防止全帧预算总是从同一实体开始。预算是工作上限，不是 2 万实体性能实测；高密度大范围搜索可能持续无法选择目标。
 
-自动武器和弹丸共用 `FireIntent {source,target,effect}` 与 `dispatch_fire`。以实体为载体的发射槽位显式配置 `AcquireWarhead`，不从载体的后续事件猜测弹头。规则编码、状态哈希和录像格式及其尚待重录的回放基准见 `projectile-flight.md`。
+自动武器和弹丸共用 `FireIntent {source,target,effect}` 与 `dispatch_fire`。以实体为载体的发射槽位显式配置 `AcquireWarhead`，不从载体的后续事件猜测弹头。规则编码、状态哈希、录像格式和回放基准见 `projectile-flight.md`。
 
 
 
