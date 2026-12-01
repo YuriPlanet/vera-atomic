@@ -4,8 +4,8 @@
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
 use engine_net::{Recorder, Replay, ReplayError};
-use engine_schema::{Compilation, compile_ini};
-use engine_sim::{Command, HouseId, HouseSetup, Position, ScopeTarget, Sim};
+use engine_schema::{Compilation, Symbols, compile_ini};
+use engine_sim::{Command, Diagnostic, HouseId, HouseSetup, Position, ScopeTarget, Sim};
 use std::{io, sync::Arc};
 
 const RULES: &str = include_str!("../../../tests/fixtures/m2-combat-500.ini");
@@ -85,6 +85,23 @@ fn expected() -> Observations {
 fn other(error: impl std::fmt::Debug) -> io::Error {
     io::Error::other(format!("{error:?}"))
 }
+
+fn event_result(symbols: &Symbols, diagnostics: &[Diagnostic]) -> io::Result<()> {
+    let Some(diagnostic) = diagnostics.first() else {
+        return Ok(());
+    };
+    let reason = format!("frame {}: {:?}", diagnostic.frame, diagnostic.kind);
+    Err(io::Error::other(
+        match symbols.event_location(diagnostic.rule) {
+            Some(location) => format!(
+                "{}:{} [{}]: {reason}",
+                location.source, location.line, location.section
+            ),
+            None => format!("event {:?}: {reason}", diagnostic.rule),
+        },
+    ))
+}
+
 pub fn record() -> io::Result<(Replay, Observations)> {
     let compiled = compile()?;
     let defender = compiled
@@ -120,6 +137,7 @@ pub fn record() -> io::Result<(Replay, Observations)> {
     let mut sim = Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&world))
         .map_err(other)?;
     sim.step(&setup).map_err(other)?;
+    event_result(&compiled.symbols, sim.diagnostics())?;
     let unit = sim
         .entities()
         .find(|&id| sim.template(id) == Some(defender))
@@ -155,6 +173,7 @@ pub fn record() -> io::Result<(Replay, Observations)> {
             Vec::new()
         };
         recorder.step(&mut sim, &commands)?;
+        event_result(&compiled.symbols, sim.diagnostics())?;
         match frame {
             90 => {
                 observed.pulse_health = hp(&sim)?;
@@ -196,6 +215,32 @@ pub fn matches_golden(hashes: &[u64]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_budget_diagnostic_to_the_authored_event() {
+        let compiled = compile_ini(
+            "loop.ini",
+            "[Counter:Loop]\nScope=Global\nMin=0\nMax=100\nInitial=0\n\
+             [Event:Repeat]\nEvent=OnCounterChanged(Loop)\nGlobal=yes\n\
+             Effect=Eff_AddCounter(Global,Loop,1)\n",
+        )
+        .unwrap();
+        let counter = compiled.symbols.counter("Loop").unwrap();
+        let mut sim = Sim::new(compiled.rules, 1);
+        sim.step(&[Command::AddCounter {
+            target: ScopeTarget::Global,
+            counter,
+            delta: 1,
+        }])
+        .unwrap();
+        assert_eq!(
+            event_result(&compiled.symbols, sim.diagnostics())
+                .unwrap_err()
+                .to_string(),
+            "loop.ini:6 [Event:Repeat]: frame 1: DepthLimit"
+        );
+    }
+
     #[test]
     fn combat_replay_has_observed_effects_and_first_changed_frame_200() {
         let (replay, observed) = record().unwrap();
