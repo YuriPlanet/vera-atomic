@@ -1,0 +1,42 @@
+name: M2 scale replay
+
+on:
+  workflow_dispatch:
+
+jobs:
+  scale:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p engine-client --no-default-features --features app --bin vera-headless
+      - name: Check 32 players and 20,000 live entities for 500 frames per profile
+        shell: pwsh
+        run: |
+          $binary = './target/release/vera-headless' + $(if ($IsWindows) { '.exe' })
+          ./.github/scripts/run-m2-scale.ps1 -Binary $binary -OutputDirectory scale-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m2-scale-${{ matrix.os }}
+          path: scale-results/
+  compare:
+    runs-on: ubuntu-latest
+    needs: scale
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: scale-results
+      - name: Compare 500 hashes in each profile
+        run: |
+          for profile in mixed burst; do
+            linux="scale-results/m2-scale-ubuntu-latest/$profile.hashes"
+            windows="scale-results/m2-scale-windows-latest/$profile.hashes"
+            test "$(wc -l < "$linux")" -eq 500
+            test "$(wc -l < "$windows")" -eq 500
+            diff -u "$linux" "$windows"
+            sha256sum "$linux"
+          done

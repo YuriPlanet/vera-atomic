@@ -5,6 +5,8 @@ use std::process::ExitCode;
 
 #[path = "support/m2.rs"]
 mod m2;
+#[path = "support/scale.rs"]
+mod scale;
 mod support;
 use engine_net::Replay;
 use support::demo::DemoSession;
@@ -32,7 +34,27 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("vera-headless verify ASSET_ROOT ARCHIVE ENTRY INPUT");
         println!("vera-headless record-synthetic m2-500 OUTPUT");
         println!("vera-headless verify-synthetic m2-500 INPUT");
+        println!("vera-headless bench m2-scale mixed|burst HASH_OUTPUT");
         return Ok(());
+    }
+    if operation == "bench" {
+        let scenario = args
+            .next()
+            .ok_or_else(|| io::Error::other("missing scenario"))?;
+        if scenario != "m2-scale" {
+            return Err(io::Error::other("unknown benchmark scenario").into());
+        }
+        let profile = args
+            .next()
+            .ok_or_else(|| io::Error::other("missing scale profile"))?;
+        let output = PathBuf::from(
+            args.next()
+                .ok_or_else(|| io::Error::other("missing hash output path"))?,
+        );
+        if args.next().is_some() {
+            return Err(io::Error::other("unexpected trailing argument").into());
+        }
+        return scale::run(&profile.to_string_lossy(), &output);
     }
     if operation == "record-synthetic" || operation == "verify-synthetic" {
         let scenario = args
