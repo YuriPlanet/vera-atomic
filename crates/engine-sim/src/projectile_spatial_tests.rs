@@ -59,10 +59,10 @@ fn ordinary_flights_cost_no_vitality_visits_when_crossing_chunks() {
             .spatial
             .visit_vitality(
                 area,
-                &world.entities.positions,
+                |slot| world.indexed_pose(slot),
                 &mut budget,
-                |slot, _, _| {
-                    candidates.push(slot);
+                |entity, _, _, _| {
+                    candidates.push(entity.slot);
                     Ok(())
                 },
             )

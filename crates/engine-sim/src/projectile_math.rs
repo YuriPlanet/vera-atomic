@@ -55,10 +55,12 @@ pub(super) fn linear(from: Position, to: Position, speed: i64) -> (Position, boo
 pub(super) fn arc(
     origin: Position,
     aim: Position,
+    origin_z: SimFixed,
+    aim_z: SimFixed,
     height: i64,
     elapsed: u32,
     time: u32,
-) -> (Position, i64) {
+) -> (Position, SimFixed) {
     let elapsed = i128::from(elapsed.min(time));
     let time = i128::from(time);
     let axis = |a: i64, b: i64| {
@@ -66,14 +68,42 @@ pub(super) fn arc(
             (i128::from(a) + (i128::from(b) - i128::from(a)) * elapsed / time) as i64,
         )
     };
-    let z = 4 * i128::from(height) * elapsed * (time - elapsed) / (time * time);
+    let baseline = i128::from(origin_z.to_bits())
+        + (i128::from(aim_z.to_bits()) - i128::from(origin_z.to_bits())) * elapsed / time;
+    let z = baseline + 4 * i128::from(height) * elapsed * (time - elapsed) / (time * time);
     (
         Position {
             x: axis(origin.x.to_bits(), aim.x.to_bits()),
             y: axis(origin.y.to_bits(), aim.y.to_bits()),
         },
-        z as i64,
+        SimFixed::from_bits(z.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64),
     )
+}
+
+pub(super) fn advance_z(
+    from: Position,
+    next: Position,
+    aim: Position,
+    current_z: SimFixed,
+    aim_z: SimFixed,
+    arrived: bool,
+) -> SimFixed {
+    if arrived {
+        return aim_z;
+    }
+    let distance = |a: Position, b: Position| {
+        (i128::from(a.x.to_bits()) - i128::from(b.x.to_bits()))
+            .abs()
+            .max((i128::from(a.y.to_bits()) - i128::from(b.y.to_bits())).abs())
+    };
+    let remaining = distance(from, aim);
+    if remaining == 0 {
+        return aim_z;
+    }
+    let step = distance(from, next).min(remaining);
+    let z = i128::from(current_z.to_bits())
+        + (i128::from(aim_z.to_bits()) - i128::from(current_z.to_bits())) * step / remaining;
+    SimFixed::from_bits(z.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
 }
 
 pub(super) fn guided(
@@ -127,13 +157,17 @@ mod tests {
     #[test]
     fn arc_is_symmetric_and_exact_at_endpoints() {
         let h = 2_i64 << 32;
-        assert_eq!(arc(pos(0, 0), pos(4, 0), h, 0, 4).1, 0);
-        assert_eq!(arc(pos(0, 0), pos(4, 0), h, 2, 4), (pos(2, 0), h));
+        let z = SimFixed::from_bits(0);
+        assert_eq!(arc(pos(0, 0), pos(4, 0), z, z, h, 0, 4).1, z);
         assert_eq!(
-            arc(pos(0, 0), pos(4, 0), h, 1, 4).1,
-            arc(pos(0, 0), pos(4, 0), h, 3, 4).1
+            arc(pos(0, 0), pos(4, 0), z, z, h, 2, 4),
+            (pos(2, 0), SimFixed::from_bits(h))
         );
-        assert_eq!(arc(pos(0, 0), pos(4, 0), h, 4, 4), (pos(4, 0), 0));
+        assert_eq!(
+            arc(pos(0, 0), pos(4, 0), z, z, h, 1, 4).1,
+            arc(pos(0, 0), pos(4, 0), z, z, h, 3, 4).1
+        );
+        assert_eq!(arc(pos(0, 0), pos(4, 0), z, z, h, 4, 4), (pos(4, 0), z));
     }
     #[test]
     fn heading_changes_are_bounded() {
@@ -141,6 +175,24 @@ mod tests {
         let (_, heading, reached) = guided(pos(0, 0), pos(0, 5), one, one / 4, (one, 0));
         assert_eq!(heading, (one * 3 / 4, one / 4));
         assert!(!reached);
+    }
+    #[test]
+    fn absolute_heights_interpolate_snap_and_saturate() {
+        let from = pos(0, 0);
+        let to = pos(4, 0);
+        let low = SimFixed::from_int(-2);
+        let high = SimFixed::from_int(2);
+        assert_eq!(
+            advance_z(from, pos(1, 0), to, low, high, false),
+            SimFixed::from_int(-1)
+        );
+        assert_eq!(advance_z(from, from, from, low, high, true), high);
+        assert_eq!(
+            arc(from, to, low, high, 2 << 32, 2, 4).1,
+            SimFixed::from_int(2)
+        );
+        let max = SimFixed::from_bits(i64::MAX);
+        assert_eq!(arc(from, to, max, max, 2 << 32, 2, 4).1, max);
     }
     #[test]
     fn scatter_is_deterministic_and_bounded() {

@@ -1,13 +1,19 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{HouseId, MAX_ENTITIES, Position, SlotHandle, StepError, TemplateId};
+use super::{
+    HouseId, Layer, MAX_ENTITIES, Position, SimFixed, SlotHandle, SpatialPose, StepError,
+    TemplateId,
+};
 
 /// Owns entity allocation and all slot-indexed component lifecycle data.
 pub(super) struct EntityStore {
     pub(super) generations: Vec<u32>,
     pub(super) live: Vec<bool>,
     pub(super) positions: Vec<Position>,
+    pub(super) heights: Vec<SimFixed>,
+    pub(super) layers: Vec<Layer>,
+    pub(super) surfaces: Vec<u16>,
     pub(super) owners: Vec<HouseId>,
     pub(super) templates: Vec<TemplateId>,
     pub(super) free: Vec<u32>,
@@ -25,6 +31,9 @@ impl EntityStore {
             generations: Vec::new(),
             live: Vec::new(),
             positions: Vec::new(),
+            heights: Vec::new(),
+            layers: Vec::new(),
+            surfaces: Vec::new(),
             owners: Vec::new(),
             templates: Vec::new(),
             free: Vec::new(),
@@ -41,7 +50,7 @@ impl EntityStore {
         &mut self,
         template: TemplateId,
         house: HouseId,
-        position: Position,
+        pose: SpatialPose,
     ) -> Result<SlotHandle, StepError> {
         let slot = if let Some(slot) = self.free.pop() {
             slot
@@ -52,7 +61,10 @@ impl EntityStore {
             let slot = self.live.len() as u32;
             self.live.push(false);
             self.generations.push(0);
-            self.positions.push(position);
+            self.positions.push(pose.position);
+            self.heights.push(pose.z);
+            self.layers.push(pose.layer);
+            self.surfaces.push(pose.surface_id);
             self.owners.push(house);
             self.templates.push(template);
             self.entity_components.push(Components::default());
@@ -60,7 +72,10 @@ impl EntityStore {
         };
         let i = slot as usize;
         self.live[i] = true;
-        self.positions[i] = position;
+        self.positions[i] = pose.position;
+        self.heights[i] = pose.z;
+        self.layers[i] = pose.layer;
+        self.surfaces[i] = pose.surface_id;
         self.owners[i] = house;
         self.templates[i] = template;
         Ok(SlotHandle {

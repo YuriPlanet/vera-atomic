@@ -207,13 +207,10 @@ impl Sim {
             let mut best: Option<(i128, u32, SlotHandle)> = None;
             self.spatial.visit_vitality(
                 area,
-                &self.entities.positions,
+                |index| self.indexed_pose(index),
                 budget,
-                |index, distance, budget| {
-                    let target = SlotHandle {
-                        slot: index,
-                        generation: self.entities.generations[index as usize],
-                    };
+                |target, _, distance, budget| {
+                    let index = target.slot;
                     let Some(template) = self.template_slot(target) else {
                         return Ok(());
                     };

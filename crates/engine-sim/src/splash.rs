@@ -17,7 +17,7 @@ impl Sim {
         let area = spatial::SearchArea::new(center, def.cell_spread)?;
         let mut contacts =
             self.spatial
-                .ground_in_square(area, |entity| self.position_slot(entity), budget)?;
+                .ground_in_square(area, |entity| self.spatial_pose_slot(entity), budget)?;
         let one = 1_i128 << 32;
         for (_, distance) in &mut contacts {
             *distance = (one

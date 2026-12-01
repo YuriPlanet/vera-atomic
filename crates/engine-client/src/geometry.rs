@@ -1,6 +1,11 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Cached world-space terrain and dynamically ordered colored geometry.
 use crate::terrain::TerrainIndex;
-use crate::{Camera, HALF_HEIGHT, HALF_WIDTH, entity_xy, facing_direction, project, project_cell};
+use crate::{
+    Camera, HALF_HEIGHT, HALF_WIDTH, entity_xy, facing_direction, project_cell, project_entity,
+};
 #[cfg(feature = "window")]
 use bytemuck::{Pod, Zeroable};
 use engine_render_proto::{Handle, RenderFramePacket, TerrainPacket};
@@ -196,8 +201,7 @@ pub fn build(
     let mut objects = Vec::with_capacity(frame.entities.len());
     for (i, entity) in frame.entities.iter().enumerate() {
         let [x, y] = entity_xy(entity);
-        let h = index.height(x.floor() as i32, y.floor() as i32);
-        if visible(camera, project(x, y, f32::from(h)), 50.0) {
+        if visible(camera, project_entity(entity), 50.0) {
             objects.push((((x + y) * 1024.0) as i64, 1_u8, i));
         }
     }
@@ -212,9 +216,7 @@ pub fn build(
         let start = vertices.len() as u32;
         let i = key.2;
         let entity = &frame.entities[i];
-        let [x, y] = entity_xy(entity);
-        let h = index.height(x.floor() as i32, y.floor() as i32);
-        let p = project(x, y, f32::from(h));
+        let p = project_entity(entity);
         if selected.contains(&entity.handle) {
             let diamond = [
                 [p[0], p[1] - 10.0],
@@ -320,7 +322,7 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine_render_proto::{Cell, Entity};
+    use engine_render_proto::{Cell, Entity, Layer};
 
     #[test]
     fn static_geometry_survives_view_frame_selection_and_keeps_depth_ties() {
@@ -352,6 +354,9 @@ mod tests {
                 handle,
                 x: 1_i64 << 31,
                 y: 1_i64 << 31,
+                z: 0,
+                layer: Layer::Ground,
+                surface_id: 0,
                 facing: 0,
                 house: 0,
                 appearance: None,
@@ -429,5 +434,76 @@ mod tests {
             &[],
         );
         assert_eq!(result.commands, vec![Draw::Terrain(0..128 * 6)]);
+    }
+
+    #[test]
+    fn absolute_entity_z_moves_selected_markers_and_controls_culling() {
+        let terrain = TerrainPacket {
+            cells: vec![Cell {
+                x: 0,
+                y: 0,
+                height: 7,
+                blocked: false,
+            }],
+        };
+        let index = TerrainIndex::new(&terrain);
+        let cached = StaticGeometry::new(&terrain, &CacheStats::default());
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [100.0, 100.0],
+        };
+        let ground = Entity {
+            handle: Handle(1),
+            x: 0,
+            y: 0,
+            z: 0,
+            layer: Layer::Ground,
+            surface_id: 0,
+            facing: 0,
+            house: 0,
+            appearance: None,
+        };
+        let mut air = ground;
+        air.handle = Handle(2);
+        air.z = 4_i64 << 32;
+        air.layer = Layer::Air;
+        let frame = RenderFramePacket {
+            frame: 0,
+            entities: vec![ground, air],
+        };
+        let result = build(
+            &camera,
+            &index,
+            &cached,
+            &frame,
+            &BTreeSet::from([ground.handle, air.handle]),
+            None,
+            &[],
+        );
+        assert_eq!(result.vertices.len(), 54);
+        for (low, high) in result.vertices[..27].iter().zip(&result.vertices[27..]) {
+            assert_eq!(high.position[0], low.position[0]);
+            assert!(
+                (high.position[1] - (low.position[1] - 4.0 * crate::HEIGHT_STEP)).abs() < 0.0001
+            );
+            assert_eq!(high.color, low.color);
+        }
+        // Center is beyond the culling margin only for the elevated unit.
+        air.z = 20_i64 << 32;
+        let clipped = build(
+            &camera,
+            &index,
+            &cached,
+            &RenderFramePacket {
+                frame: 0,
+                entities: vec![ground, air],
+            },
+            &BTreeSet::from([ground.handle, air.handle]),
+            None,
+            &[],
+        );
+        assert_eq!(clipped.vertices.len(), 27);
+        assert_eq!(clipped.vertices, result.vertices[..27]);
     }
 }

@@ -43,18 +43,27 @@ fn entity_store_keeps_parallel_slots_aligned_and_retires_exhausted_generation() 
         x: SimFixed::from_bits(0),
         y: SimFixed::from_bits(0),
     };
-    let first = store.allocate(TemplateId(0), HouseId(0), position).unwrap();
+    let pose = SpatialPose {
+        position,
+        z: SimFixed::from_bits(0),
+        layer: Layer::Ground,
+        surface_id: 0,
+    };
+    let first = store.allocate(TemplateId(0), HouseId(0), pose).unwrap();
     store.generations[first.slot as usize] = u32::MAX;
     store.despawn(SlotHandle {
         slot: first.slot,
         generation: u32::MAX,
     });
-    let next = store.allocate(TemplateId(0), HouseId(0), position).unwrap();
+    let next = store.allocate(TemplateId(0), HouseId(0), pose).unwrap();
     assert_eq!(next.slot, 1);
     assert_eq!(next.generation, 0);
     let length = store.live.len();
     assert_eq!(store.generations.len(), length);
     assert_eq!(store.positions.len(), length);
+    assert_eq!(store.heights.len(), length);
+    assert_eq!(store.layers.len(), length);
+    assert_eq!(store.surfaces.len(), length);
     assert_eq!(store.owners.len(), length);
     assert_eq!(store.templates.len(), length);
     assert_eq!(store.entity_components.len(), length);

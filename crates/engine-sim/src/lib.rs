@@ -61,6 +61,22 @@ pub struct Position {
     pub x: SimFixed,
     pub y: SimFixed,
 }
+/// Spatial domain of an entity. Surface 0 is the currently supported ground surface.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    Ground = 0,
+    Air = 1,
+    Subterranean = 2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpatialPose {
+    pub position: Position,
+    pub z: SimFixed,
+    pub layer: Layer,
+    pub surface_id: u16,
+}
 impl Position {
     /// Convert fixed-point coordinates to a cell, rounding toward negative infinity.
     pub fn cell_floor(self) -> CellCoord {
@@ -353,6 +369,9 @@ impl Sim {
     pub fn position(&self, id: EntityId) -> Option<Position> {
         self.position_slot(self.registry.get(id)?)
     }
+    pub fn spatial_pose(&self, id: EntityId) -> Option<SpatialPose> {
+        self.spatial_pose_slot(self.registry.get(id)?)
+    }
     pub fn owner(&self, id: EntityId) -> Option<HouseId> {
         self.owner_slot(self.registry.get(id)?)
     }
@@ -410,6 +429,69 @@ impl Sim {
     fn position_slot(&self, entity: SlotHandle) -> Option<Position> {
         self.is_alive_slot(entity)
             .then(|| self.entities.positions[entity.slot as usize])
+    }
+    fn spatial_pose_slot(&self, entity: SlotHandle) -> Option<SpatialPose> {
+        if !self.is_alive_slot(entity) {
+            return None;
+        }
+        let i = entity.slot as usize;
+        Some(SpatialPose {
+            position: self.entities.positions[i],
+            z: self.entities.heights[i],
+            layer: self.entities.layers[i],
+            surface_id: self.entities.surfaces[i],
+        })
+    }
+    fn indexed_pose(&self, slot: u32) -> Option<(SlotHandle, SpatialPose)> {
+        let entity = SlotHandle {
+            slot,
+            generation: *self.entities.generations.get(slot as usize)?,
+        };
+        Some((entity, self.spatial_pose_slot(entity)?))
+    }
+    fn terrain_z(&self, position: Position) -> Option<SimFixed> {
+        let cell = self.map.as_ref()?.cell(position.cell_floor())?;
+        Some(SimFixed::from_bits(i64::from(cell.height) << 32))
+    }
+    fn register_spatial_pose(&mut self, entity: SlotHandle) {
+        let pose = self.spatial_pose_slot(entity).expect("live entity");
+        if let Some(membership) =
+            spatial::Membership::for_pose(pose, self.entities.health.get(entity.slot).is_some())
+        {
+            self.spatial.insert(entity, pose.position, membership);
+        }
+    }
+    fn commit_spatial_pose(&mut self, entity: SlotHandle, pose: SpatialPose) {
+        let old = self.spatial_pose_slot(entity).expect("live entity");
+        let moved = old.position != pose.position;
+        let reclassified = old.layer != pose.layer || old.surface_id != pose.surface_id;
+        if moved || reclassified {
+            let vitality = self.entities.health.get(entity.slot).is_some();
+            let old_membership = spatial::Membership::for_pose(old, vitality);
+            let new_membership = spatial::Membership::for_pose(pose, vitality);
+            if old_membership == new_membership {
+                if let Some(membership) = old_membership {
+                    self.spatial
+                        .moved(entity, old.position, pose.position, membership);
+                }
+            } else {
+                if let Some(membership) = old_membership {
+                    self.spatial.remove(entity, old.position, membership);
+                }
+                if let Some(membership) = new_membership {
+                    self.spatial.insert(entity, pose.position, membership);
+                }
+            }
+        }
+        let i = entity.slot as usize;
+        if moved {
+            self.entities.positions[i] = pose.position;
+        }
+        self.entities.heights[i] = pose.z;
+        if reclassified {
+            self.entities.layers[i] = pose.layer;
+            self.entities.surfaces[i] = pose.surface_id;
+        }
     }
     pub fn frame(&self) -> u64 {
         self.frame
@@ -524,7 +606,13 @@ impl Sim {
                     if !self.registry.can_allocate() {
                         return Err(StepError::EntityCapacity);
                     }
-                    let entity = self.entities.allocate(template, house, position)?;
+                    let pose = SpatialPose {
+                        position,
+                        z: self.terrain_z(position).unwrap_or(SimFixed::from_bits(0)),
+                        layer: Layer::Ground,
+                        surface_id: 0,
+                    };
+                    let entity = self.entities.allocate(template, house, pose)?;
                     self.registry.insert(entity).expect("capacity checked");
                     let slot = entity.slot;
                     self.weapons.spawn(
@@ -536,12 +624,8 @@ impl Sim {
                     if let Some(max_hp) = self.rules.templates()[template.0 as usize].max_hp {
                         self.entities.health.insert(slot, max_hp);
                     }
+                    self.register_spatial_pose(entity);
                     if self.map.is_some() {
-                        self.spatial.insert(
-                            entity,
-                            position,
-                            spatial::Membership::ground(self.entities.health.get(slot).is_some()),
-                        );
                         self.movement.spawn(entity, position);
                     }
                     let tag_count = self.rules.templates()[template.0 as usize].tags.len();
@@ -656,16 +740,11 @@ impl Sim {
     }
     fn despawn_entity(&mut self, entity: SlotHandle) {
         let slot = entity.slot;
-        let position = self.entities.positions[slot as usize];
-        let has_vitality = self.entities.health.get(slot).is_some();
-        if self.entities.projectiles.get(slot).is_some() {
-            if has_vitality {
-                self.spatial
-                    .remove(entity, position, spatial::Membership::Vitality);
-            }
-        } else if self.map.is_some() {
-            self.spatial
-                .remove(entity, position, spatial::Membership::ground(has_vitality));
+        let pose = self.spatial_pose_slot(entity).expect("live entity");
+        if let Some(membership) =
+            spatial::Membership::for_pose(pose, self.entities.health.get(slot).is_some())
+        {
+            self.spatial.remove(entity, pose.position, membership);
         }
         self.weapons.despawn(entity);
         self.timers.remove_entity(entity);
@@ -723,5 +802,7 @@ impl Sim {
     }
 }
 
+#[cfg(test)]
+mod pose_tests;
 #[cfg(test)]
 mod tests;

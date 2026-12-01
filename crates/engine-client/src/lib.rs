@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Presentation and input calculations, independent of simulation state.
 #![forbid(unsafe_code)]
 
@@ -6,10 +9,9 @@ pub mod geometry;
 pub mod gpu;
 pub mod terrain;
 
-use terrain::TerrainIndex;
-
 use engine_render_proto::{Entity, Handle, TerrainPacket};
 use std::collections::BTreeSet;
+use terrain::TerrainIndex;
 
 pub const HALF_WIDTH: f32 = 32.0;
 pub const HALF_HEIGHT: f32 = 16.0;
@@ -49,6 +51,12 @@ pub fn entity_xy(entity: &Entity) -> [f32; 2] {
         (entity.x as f64 / Q32) as f32,
         (entity.y as f64 / Q32) as f32,
     ]
+}
+
+/// Project an entity's absolute world position without adding terrain height.
+pub fn project_entity(entity: &Entity) -> [f32; 2] {
+    let [x, y] = entity_xy(entity);
+    project(x, y, (entity.z as f64 / Q32) as f32)
 }
 
 impl Camera {
@@ -107,10 +115,11 @@ impl Camera {
 }
 
 /// Select projected centers in a rectangle or the nearest unit for a click.
+/// The terrain argument preserves the selection API. Entities supply world height.
 pub fn select(
     camera: &Camera,
     entities: &[Entity],
-    terrain: &TerrainIndex,
+    _terrain: &TerrainIndex,
     start: [f32; 2],
     end: [f32; 2],
 ) -> BTreeSet<Handle> {
@@ -118,9 +127,7 @@ pub fn select(
     let mut selected = BTreeSet::new();
     let mut closest = None;
     for entity in entities {
-        let [x, y] = entity_xy(entity);
-        let h = terrain.height(x.floor() as i32, y.floor() as i32);
-        let p = camera.screen(project(x, y, f32::from(h)));
+        let p = camera.screen(project_entity(entity));
         if click {
             let d = (p[0] - end[0]).hypot(p[1] - end[1]);
             if d <= 12.0 && closest.is_none_or(|(best, _)| d < best) {
@@ -143,7 +150,7 @@ pub fn select(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine_render_proto::{Cell, Entity};
+    use engine_render_proto::{Cell, Entity, Layer};
 
     fn terrain() -> TerrainPacket {
         TerrainPacket {
@@ -160,6 +167,9 @@ mod tests {
             handle: Handle((1u64 << 32) | u64::from(slot)),
             x: i64::from(x) << 32,
             y: i64::from(y) << 32,
+            z: 0,
+            layer: Layer::Ground,
+            surface_id: 0,
             facing: 0,
             house: 0,
             appearance: None,
@@ -241,7 +251,7 @@ mod tests {
         camera.zoom_at(p, 2.0);
         let after = camera.world(p);
         assert!((before[0] - after[0]).abs() < 0.001 && (before[1] - after[1]).abs() < 0.001);
-        let center = camera.screen(project(2.0, 3.0, 1.0));
+        let center = camera.screen(project(2.0, 3.0, 0.0));
         let selected = select(
             &camera,
             &[entity(1, 2, 3), entity(2, 4, 3)],
@@ -262,10 +272,47 @@ mod tests {
         let selected = select(
             &camera,
             &entities,
-            &TerrainIndex::new(&TerrainPacket::default()),
+            &TerrainIndex::new(&terrain()),
             [390.0, 290.0],
             [410.0, 310.0],
         );
         assert_eq!(selected.len(), 1000);
+    }
+
+    #[test]
+    fn select_uses_absolute_entity_height_for_click_and_box() {
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [800.0, 600.0],
+        };
+        let ground = entity(1, 2, 3);
+        let mut air = entity(2, 2, 3);
+        air.z = 4_i64 << 32;
+        air.layer = Layer::Air;
+        let entities = [ground, air];
+        let index = TerrainIndex::new(&terrain());
+        let low = camera.screen(project_entity(&ground));
+        let high = camera.screen(project_entity(&air));
+        assert_eq!(low[0], high[0]);
+        assert_eq!(low[1] - high[1], 4.0 * HEIGHT_STEP);
+        assert_eq!(
+            select(&camera, &entities, &index, high, high),
+            BTreeSet::from([air.handle])
+        );
+        assert_eq!(
+            select(&camera, &entities, &index, low, low),
+            BTreeSet::from([ground.handle])
+        );
+        assert_eq!(
+            select(
+                &camera,
+                &entities,
+                &index,
+                [high[0] - 4.0, high[1] - 4.0],
+                [high[0] + 4.0, high[1] + 4.0]
+            ),
+            BTreeSet::from([air.handle])
+        );
     }
 }
