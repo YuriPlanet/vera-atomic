@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Immutable, typed rule tables shared by the compiler and simulator.
 
 use crate::{CounterDef, CounterId, TagId, TemplateId};

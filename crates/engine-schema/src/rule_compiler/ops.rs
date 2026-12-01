@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::parse::{Index, Parse, call};
 use super::typed::*;
 use crate::{CounterId, TagId, TemplateId};

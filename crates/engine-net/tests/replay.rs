@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use engine_math::SimFixed;
 use engine_net::{Replay, ReplayError};
 use engine_schema::{Compilation, IniLayer, compile_ini, compile_layers};

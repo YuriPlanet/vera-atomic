@@ -14,13 +14,13 @@
 
 `Rules` 继续使用单一强类型表。M0 数值编码为 v3，M1 为移动速度和分组选择器升至 v4，M2 事件原语升至 v5。编码以 `56 41 00 05` 开头，使用小端整数、显式枚举值和类型化 ID。编码布局变化须更新版本及回归基准，符号信息独立保存。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
 
-规则表中的整数一般是 `i64`。计数值和增量的量纲由具体规则决定，冷却、充能、周期、延迟、持续时间、距离等整数目前只有字段名称和静态约束，尚未定义统一物理单位或执行时序。`Appearance.Alpha` 是范围为 0 至 1 的 Q32.32 无量纲值，以 `i64` 原始位存储。仿真位置的 `x`、`y` 使用有符号 Q32.32 `SimFixed`，一个水平世界坐标单位等于一个格边长，地图交接见下文。[定点算术](../crates/engine-math/src/lib.rs)
+规则表中的整数一般是 `i64`。计数值和增量的量纲由具体规则决定。已运行的 ECA 周期和信号延迟使用帧，执行时序见事件契约。冷却、充能、持续时间和距离等字段当前用于静态编译。`Appearance.Alpha` 是范围为 0 至 1 的 Q32.32 无量纲值，以 `i64` 原始位存储。仿真位置的 `x`、`y` 使用有符号 Q32.32 `SimFixed`，一个水平世界坐标单位等于一个格边长，地图交接见下文。[定点算术](../crates/engine-math/src/lib.rs)
 
 运行状态由 `engine-sim` 单写者持有。`Sim::try_new` 以 `RuntimeUnsupported::{Entity, Event, Counter}` 的类型化 ID 报告不支持的配置，可用符号表查源。所有计数器定义都检查作用域，实体能力及已挂载或全局事件按运行器支持范围检查，未挂载且非全局的事件不因此触发拒绝。通过静态编译并不保证可初始化仿真。[能力检查](../crates/engine-sim/src/events.rs)
 
-`step` 先推进帧号，按输入顺序提交全部命令，再按命令产生的顺序逐根处理事件。每根的派生事件按广度优先处理。一个事件的所有匹配规则基于同一事件前态求值条件和选择器，再按目标、效果类型和字段 ID 提交合并后的写入。同一标签同时增删时清除优先，同一计数器的增量求和后限幅。重命名事件节不改变提交顺序。[仿真入口](../crates/engine-sim/src/lib.rs) · [事件回归](../crates/engine-sim/tests/simulation.rs)
+`step` 先推进帧号，按输入顺序提交全部命令，再按命令产生的顺序逐根处理事件，随后处理当帧到期计时器并推进移动。每根的派生事件按广度优先处理。一个事件的所有匹配规则基于同一事件前态求值条件和选择器，再按目标、效果类型和字段 ID 提交合并后的写入。同一标签同时增删时清除优先，同一计数器的增量求和后限幅。先后依赖通过显式事件阶段或串联事件表达。重命名事件节不改变同桶逻辑结果。[仿真入口](../crates/engine-sim/src/lib.rs) · [事件回归](../crates/engine-sim/tests/simulation.rs)
 
-派生深度上限为 16，每根最多派生 256 个事件，每帧最多派生 4,096 个事件。超限时记录诊断并保留已提交的写入。超限的计数修改、当前事件剩余写入和该链尚未处理的派生事件均被舍弃。达到帧上限并尝试继续派生时，也跳过当前帧其余事件根，下一帧重新计预算。命令造成的 `StepError` 可发生在部分状态已经提交之后，并使仿真停止接受新的步进。调用方须丢弃或恢复状态。[事件执行](../crates/engine-sim/src/events.rs) · [回放回归](../crates/engine-net/src/m1_replay_tests.rs)
+派生深度上限为 16，每根最多派生 256 个事件，每帧最多派生 4,096 个事件。提交前按实际变化检查预算，超限时记录诊断，舍弃当前事件的整个写集及该链尚未处理的派生事件，保留先前已提交的事件。帧预算熔断时，跳过其余命令事件根及到期事件根，一次性信号随到期移除，周期事件仍按到期帧继续排程。下一帧重新计预算。命令造成的 `StepError` 可发生在部分状态已经提交之后，并使仿真停止接受新的步进。调用方须丢弃或恢复状态。[事件执行](../crates/engine-sim/src/events.rs) · [回放回归](../crates/engine-net/src/m1_replay_tests.rs)
 
 ## 十类原语
 
@@ -28,7 +28,7 @@
 
 INI 入口为 `[Entity:名称]`，包含 `Tags`、`Components` 及各能力引用。编译结果是 `EntityDef` 和 `TemplateId(u32)`，标签与各类规则引用保留各自的类型化 ID 列表，`Vitality.MaxHP` 是可选非负 `i64`。模板及其标签属于不可变 `Rules`。
 
-**已实现**的运行状态由 `engine-sim` 的 `EntityStore` 管理，包括内部代际槽位、模板、所属 House 和二维定点位置。外部使用独立注册表分配的 `EntityId` 枚举实体并查询存活和位置。`Despawn` 清理稀疏状态并使旧引用失效。`Move` 和 `Patrol` 在提交时验证每个 ID 及其所属 House。场景初始化、销毁与计数器写入由可信的场景、回放或仿真控制层提交。生成事件在命令提交后执行，已销毁实体的事件根被跳过。
+**已实现**的运行状态由 `engine-sim` 的 `EntityStore` 管理，包括内部代际槽位、模板、所属 House 和二维定点位置。外部使用独立注册表分配的 `EntityId` 枚举实体并查询存活和位置。`Despawn` 清理稀疏状态并使旧引用失效。玩家输入 `Move` 和 `Patrol` 携带发令 House，在提交时校验所有实体存活及 House 归属。玩家身份由输入入口绑定。`Spawn`、`Despawn`、`AddCounter` 和 `SetAlliance` 是可信的场景、回放或仿真控制命令，由对应入口提交。生成事件在命令提交后执行，已销毁实体的事件根被跳过。
 
 ### 2. 稀疏组件
 
@@ -46,7 +46,7 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 `[Counter:名称]` 必填 `Scope`、`Min`、`Max`、`Initial`。`CounterDef` 的作用域枚举为 `Entity`、`House`、`Ally`、`Global`，其余三个字段为 `i64`，初值必须处于闭区间内；单位由具体计数器语义决定。
 
-**已实现** Entity、House、Ally 和 Global 计数器状态由 `engine-sim` 持有，通过 `counter` 查询，经 `AddCounter` 或 `Eff_AddCounter` 写入。同一事件对相同目标和计数器的效果增量先合并再限幅，实际变化时派发一个事件。命令事件在整帧命令提交后处理，效果事件排入当前根的广度优先队列。直接修改全局计数器时事件没有所属 House 来源。
+**已实现** Entity、House、Ally 和 Global 计数器状态由 `engine-sim` 持有，通过 `counter` 查询，经 `AddCounter` 或 `Eff_AddCounter` 写入。同一事件对相同目标和计数器的效果增量先合并再限幅，实际变化时派发一个事件。命令事件在整帧命令提交后处理，效果事件排入当前根的广度优先队列。事件主体沿用被修改的作用域。Entity 提供 `Self` 和所属 House，House 提供该 House，Ally 只提供该联盟，Global 只提供全局上下文。模板订阅只匹配 Entity 事件。
 
 ### 5. 条件与验证器
 
@@ -64,11 +64,11 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 `[Event:名称]` 定义 `Event`、`Condition`、`Effect` 和可选 `Global`，可由 `Entity.Events` 挂载。`[Effect:名称]` 恰选 `Op` 或 `Sequence`。编译产出 `EventDef`、`EffectDef`、具名操作及类型化 ID，事件的模板订阅在编译链接时建立。事件与操作定义属于 `Rules`，事件队列、诊断和被效果修改的状态属于 `engine-sim`。
 
-**运行时验收**：支持 `OnSpawn`、`OnCounterChanged`、`OnPeriodicTick`、`OnCustomSignal` 和标签、计数器写入。`Global=yes` 的事件可匹配相应根，非全局事件按实体模板订阅匹配。全部命令先提交，每根事件的派生事件广度优先处理；上限与失败行为见公共边界。计数变化以写入作用域为主体，不继承来源或目标；计时信号也不携带安排时的来源和目标。显式事件绑定的 `Source`、`Target` 均校验实体存活和代际。其他事件、效果及效果组合**仅编译**。
+**运行时验收**涵盖 `OnSpawn`、`OnCounterChanged`、`OnPeriodicTick`、`OnCustomSignal` 和标签、计数器写入。生成和计数变化匹配全局规则及实体模板规则。`Source`、`Target` 的显式绑定会校验实体存活和代际。当前生成、计数变化和计时事件仅绑定主体，战斗接入时提供来源、目标。计数变化使用实际被修改的作用域。
 
-**运行时验收**：`Eff_ResetTimer(actor,signal,delay)`、`Eff_CancelTimer(actor,signal)`、`Eff_AddTimerDuration(actor,signal,delta)` 针对实体或全局信号；时长必须为正，到期帧溢出时饱和到 `u64::MAX`。同桶取消优先，多次重置取最早期限，时长之和加到本桶重置后的期限或现有期限；未安排时单独增加时长无效。`Cond_TriggeredTimesGTE(actor,signal,count)` 比较该目标实际分发的信号累计次数，计数在分发前增加，取消和被帧熔断跳过的信号不增加。实体销毁清除其计时状态。
+计时器时长使用正整数帧。全局周期从第 0 帧起算，实体周期从生成帧起算，按全局、实体槽位顺序处理同帧到期。`Eff_ResetTimer(actor,signal,delay)`、`Eff_CancelTimer(actor,signal)` 和 `Eff_AddTimerDuration(actor,signal,delta)` 针对有订阅的实体或全局信号。同桶取消优先，多次重置取最早到期，延长量合并后应用到当前或本桶新建的期限。单独延长需要已有期限。`Cond_TriggeredTimesGTE(actor,signal,count)` 比较该目标实际派发的累计次数。取消或熔断跳过的信号保持计数，实体销毁清除排程和计数。命令根先处理，因此可以在到期帧重置旧信号。[调度回归](../crates/engine-sim/tests/events.rs)
 
-**运行时验收**：`Eff_SetModifier(target,source,kind,factor)` 和 `Eff_RemoveModifier(target,source,kind)` 对实体按来源保存 Q32.32 非负倍率。当前种类为 `WeaponDamage`、`DamageTaken`、`MoveSpeed`、`AttackSpeed`、`Range`；每个来源及种类保留一个值，同桶同键设值取较小值、移除优先。不同来源按稳定句柄顺序相乘，每步向下取整并在溢出时饱和。来源或目标销毁时移除相关记录。数值栈可查询，战斗和移动尚未接入这些倍率；[测试 INI](../crates/engine-sim/tests/events.rs) 验证了合并与槽位复用。
+`Eff_SetModifier(target,source,kind,factor)` 和 `Eff_RemoveModifier(target,source,kind)` 对实体按来源保存 Q32.32 非负倍率。同桶同键设值取较小值，移除优先。不同来源按稳定句柄顺序相乘，来源或目标销毁时移除相关记录。当前支持 `WeaponDamage`、`DamageTaken`、`MoveSpeed`、`AttackSpeed`、`Range` 的配置、查询和哈希，战斗和移动的消费路径按阶段接入。[修饰器回归](../crates/engine-sim/tests/events.rs)
 
 ### 8. 技能
 
@@ -80,7 +80,7 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 `[Locomotor:名称]` 的 `Mode` 编译为可选 `LocomotorMode`，实体通过 `LocomotorId` 引用。模式枚举在类型表中定义。实体 `CommandQueue` 组件与部分移动效果已有静态名称。
 
-**已实现** GroundTrack 和地图上的 `Move`、`Patrol` 命令。`Speed` 为大于 0 且至多 1 格/帧的 Q32.32 数值，默认 1 格/帧。地图场景中的实体在格中心出生。仿真持有可变队列、路径和动态占用，按请求入队帧与句柄排序，并在每帧处理最多 32 个请求。单个单位最多排 8 个目的地，巡逻完成一轮后让已追加的订单先执行。其他移动器留待后续阶段。
+**已实现** GroundTrack 和地图上的 `Move`、`Patrol` 命令。`Speed` 为大于 0 且至多 1 格/帧的 Q32.32 数值，默认 1 格/帧。地图场景中的实体在格中心出生。仿真持有可变队列、路径和动态占用，按请求入队帧与句柄排序，并在每帧处理最多 32 个请求。单个单位最多排 8 个目的地，巡逻完成一轮后让已追加的订单先执行。当前移动在单线程内按槽位顺序更新临时预留表，计算结束后统一提交位置与持久占用。其他移动器和并行移动按阶段推进。
 
 ### 10. 数据驱动 UI 与视觉
 

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Version 5 canonical encoding of typed rule tables.
 //!
 //! Each table is encoded in the order below, each sequence is prefixed with a
