@@ -340,3 +340,17 @@ fn truncated_tmp_reports_format_and_size() {
     let error = TmpFile::from_bytes(&data[..19]).unwrap_err().to_string();
     assert!(error.contains("TMP"), "{error}");
 }
+
+#[test]
+fn terrain_headers_need_no_image_planes_and_reject_truncation() {
+    let mut data = draw_height_headers(&[Some((0, 0)), None]);
+    let offset = read_u32_le(&data, TMP_HEADER_SIZE).unwrap() as usize;
+    data[offset + 41] = 9;
+    data[offset + 42] = 3;
+    assert_eq!(
+        TmpFile::terrain_headers_from_bytes(&data).unwrap(),
+        [Some((9, 3)), None]
+    );
+    data.truncate(offset + 51);
+    assert!(TmpFile::terrain_headers_from_bytes(&data).is_err());
+}

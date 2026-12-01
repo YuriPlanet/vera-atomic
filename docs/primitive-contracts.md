@@ -84,7 +84,7 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 ## M1 地图、仿真与表现快照交接
 
-本节冻结 M1 的最小数据语义，属于**待实现的设计契约**，不声明现有 Rust API。当前 `engine-map` 和 `engine-render-proto` 尚无实现。[地图模块](../crates/engine-map/src/lib.rs) · [表现协议模块](../crates/engine-render-proto/src/lib.rs)
+本节冻结 M1 的最小数据语义。`engine-map` 已提供只读地图导入及通行查询，表现快照与移动的交付状态见[路线图](roadmap.md#m1-真实地图移动与表现快照)。[地图模块](../crates/engine-map/src/lib.rs) · [表现协议模块](../crates/engine-render-proto/src/lib.rs)
 
 | 数据 | 所有者 | 消费和写入边界 |
 | --- | --- | --- |

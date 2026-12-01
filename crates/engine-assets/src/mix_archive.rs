@@ -176,6 +176,10 @@ impl std::ops::Deref for SharedBytes {
 }
 
 impl MixArchive {
+    /// Parse an archive while sharing the storage owned by an archive source.
+    pub fn from_shared(data: SharedBytes) -> Result<Self, AssetError> {
+        Self::from_data(data.0)
+    }
     /// Parse a MIX archive from raw bytes.
     ///
     /// Detects old vs new format by checking the first u16:
