@@ -19,17 +19,19 @@ spawn parsed: this command does not validate terrain or execute rules
 
 ## 客户端手动验证前置条件
 
-正式 L1 客户端验收尚未进行。验收由用户手动完成，使用 Steam 版 RA2/YR 原版资产和 [CnCNet 官网发行的 YR 客户端](https://cncnet.org/yuris-revenge/how-to-play)，不使用任何 Mod。先将 Steam 游戏目录复制到独立目录，仅在该副本中安装和配置官方客户端及部署本工程构建产物，不修改 Steam 安装目录。官方客户端自身所附文件属于该客户端的一部分。
+正式 L1 客户端验收尚未进行。验收由用户手动完成，使用 Steam 版 RA2/YR 原版资产和 [CnCNet 官网发行的 YR 客户端](https://cncnet.org/yuris-revenge/how-to-play)，不使用任何 Mod。官方客户端与本工程构建产物放在单独的客户端目录，复用 Steam 安装目录中的资产，不复制整个游戏，也不修改 Steam 安装目录。官方客户端自身所附文件属于该客户端的一部分。
 
-在隔离副本中打开官方客户端的 Offline Skirmish，选择原版 Anytown 地图并开始场景，检查客户端实际启动的程序、工作目录、生成的 `spawn.ini` 与地图、窗口和出生点；保留客户端版本、配置及运行日志。以下 `check-spawn` 和 `-SPAWN` 只验证场景基线，不能证明原版玩法或 AI 可执行。
+在官方客户端中打开 Offline Skirmish，选择原版 Anytown 地图并开始场景，检查客户端实际启动的程序、工作目录、生成的 `spawn.ini` 与地图、窗口和出生点；保留客户端版本、配置及运行日志。以下 `check-spawn` 和 `-SPAWN` 只验证场景基线，不能证明原版玩法或 AI 可执行。官方客户端本身对游戏路径和必需文件的要求仍需在安装时验证。
 
-隔离副本需包含现有应用读取的 `ra2md.mix`、`ra2.mix` 及所需地形和规则资产；由客户端在该目录写入 `spawn.ini` 和其 `Scenario` 指定的地图。`Scenario` 只接受同目录的文件名，不会回退其他目录的旧地图。可选 `RA2MD.INI` 与启动文件同目录。当前仅接受一个本地人类玩家；网络、战役、观察者和存档入口会报错。旧式联盟须双向且组成完整团队；`HouseTeams` 可用于共享团队号。起始 waypoint 缺失、重复或不可通行时启动失败。
+通过启动进程的环境变量 `VERA_ASSET_ROOT` 指定包含 `ra2md.mix`、`ra2.mix` 及所需地形和规则资产的 Steam 游戏目录绝对路径；`vera-client -SPAWN` 和 `vera-headless check-spawn` 均以只读方式访问此资产目录。未设置时仍使用启动目录；空值和相对路径报错。不要从 `spawn.ini` 指定资产目录。由客户端在工作目录写入 `spawn.ini` 和其 `Scenario` 指定的地图；`Scenario` 只接受同目录的文件名，不会回退其他目录的旧地图。可选 `RA2MD.INI` 与启动文件同目录。当前仅接受一个本地人类玩家；网络、战役、观察者和存档入口会报错。旧式联盟须双向且组成完整团队；`HouseTeams` 可用于共享团队号。起始 waypoint 缺失、重复或不可通行时启动失败。
+
+例如，在启动官方客户端的 PowerShell 进程中先设置 `$env:VERA_ASSET_ROOT = '<Steam 游戏目录的绝对路径>'`，使客户端启动的引擎继承该变量；在同一进程中执行 headless 检查也使用相同设置。
 
 构建 `vera-client` 和 `vera-headless`，由用户在资产目录执行 `vera-headless check-spawn .`，成功时打印 `spawn baseline: map=<16位哈希> rules=<16位哈希> houses=<数量> scout_per_house=1`、未执行配置及能力说明。该命令投影地形、编译类型化规则、构造场景，不打开窗口。用客户端指定 `vera-client` 并以相同工作目录和 `-SPAWN` 启动，观察窗口与出生点；这一步需要用户实际操作。`spawnmap.ini` 中 `Kind:Name` 节作为最高类型化规则层编译，其他原版玩法节未转译，地图导入器仍使用相关地形规则。外部客户端是否成功启动和窗口表现尚未实测。
 
 ## CnCNet 客户端配置
 
-计划在隔离副本的 `Resources/ClientDefinitions.ini` 中，将现有 `[Settings]` 的对应键设为以下值；实际官方发行版及启动行为仍需手动核实：
+计划在客户端目录的 `Resources/ClientDefinitions.ini` 中，将现有 `[Settings]` 的对应键设为以下值；实际官方发行版及启动行为仍需手动核实：
 
 ```ini
 [Settings]

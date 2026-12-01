@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Launch boundary for the CnCNet local client. No transport is admitted here.
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -439,11 +440,30 @@ pub fn parse(launch: &str, preferences: &str) -> io::Result<MatchConfig> {
 pub fn load_session(
     directory: &Path,
 ) -> Result<(MatchConfig, super::demo::DemoSession), Box<dyn std::error::Error>> {
+    load_session_with_asset_root(directory, std::env::var_os("VERA_ASSET_ROOT"))
+}
+
+fn load_session_with_asset_root(
+    directory: &Path,
+    configured: Option<OsString>,
+) -> Result<(MatchConfig, super::demo::DemoSession), Box<dyn std::error::Error>> {
+    let asset_root = asset_root(directory, configured)?;
     let (config, bytes) = read(directory)?;
     let imported =
-        super::retail::load_map_bytes(directory, &config.scenario.to_string_lossy(), &bytes)?;
+        super::retail::load_map_bytes(&asset_root, &config.scenario.to_string_lossy(), &bytes)?;
     let session = super::demo::DemoSession::from_match(imported.map, &config, &bytes)?;
     Ok((config, session))
+}
+
+fn asset_root(directory: &Path, configured: Option<OsString>) -> io::Result<PathBuf> {
+    let Some(configured) = configured else {
+        return Ok(directory.to_path_buf());
+    };
+    let root = PathBuf::from(configured);
+    if !root.is_absolute() {
+        return Err(error("VERA_ASSET_ROOT must be an absolute directory path"));
+    }
+    Ok(root)
 }
 
 pub fn report(config: &MatchConfig, session: &super::demo::DemoSession) {
@@ -475,6 +495,39 @@ pub fn report(config: &MatchConfig, session: &super::demo::DemoSession) {
 mod tests {
     use super::*;
     const INPUT: &str = "[Settings]\nScenario=spawnmap.ini\nSide=0\nColor=2\nAIPlayers=2\nSeed=-2147483648\n[HouseHandicaps]\nMulti2=0\nMulti3=2\n[HouseCountries]\nMulti2=8\nMulti3=9\n[HouseColors]\nMulti2=1\nMulti3=5\n[SpawnLocations]\nMulti1=3\nMulti2=0\n[Multi1_Alliances]\nHouseAllyOne=1\n[Multi2_Alliances]\nHouseAllyOne=0\n";
+    #[test]
+    fn asset_root_is_explicit_and_defaults_to_launch_directory() {
+        let launch = std::env::current_dir().unwrap().join("launch");
+        let assets = std::env::current_dir().unwrap().join("assets");
+        assert_eq!(asset_root(&launch, None).unwrap(), launch);
+        assert_eq!(
+            asset_root(&launch, Some(assets.clone().into_os_string())).unwrap(),
+            assets
+        );
+        assert!(asset_root(&launch, Some(OsString::new())).is_err());
+        assert!(asset_root(&launch, Some(OsString::from("relative"))).is_err());
+    }
+    #[test]
+    fn session_reads_launch_from_client_and_assets_from_configured_root() {
+        let launch = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cncnet-l1");
+        let missing = launch.join("missing-asset-root");
+        let error = match load_session_with_asset_root(&launch, Some(missing.into_os_string())) {
+            Ok(_) => panic!("missing asset root was accepted"),
+            Err(error) => error,
+        };
+        assert!(
+            error.to_string().starts_with("asset directory [source]"),
+            "{error}"
+        );
+        let error = match load_session_with_asset_root(&launch, None) {
+            Ok(_) => panic!("fixture has no retail archives"),
+            Err(error) => error,
+        };
+        assert!(
+            error.to_string().starts_with("ra2md.mix [source]"),
+            "{error}"
+        );
+    }
     #[test]
     fn parses_client_slots_and_reciprocal_teams() {
         let config = parse(
