@@ -6,7 +6,7 @@ use engine_map::TerrainCell;
 use engine_schema::compile_ini;
 
 #[test]
-fn ordinary_flights_cost_no_vitality_candidate_visits_even_after_moving() {
+fn ordinary_flights_cost_no_vitality_visits_when_crossing_chunks() {
     let ini = "[Entity:Shooter]\n[Entity:Target]\nVitality.MaxHP=100\n\
 [Entity:Bolt]\nLocomotor=Flight\n\
 [Locomotor:Flight]\nMode=Ballistic\nSpeed=0.5\n";
@@ -15,7 +15,7 @@ fn ordinary_flights_cost_no_vitality_candidate_visits_even_after_moving() {
     let target = compiled.symbols.template("Target").unwrap();
     let bolt = compiled.symbols.template("Bolt").unwrap();
     let map = StaticMap::from_cells(
-        (0..=3)
+        (0..=11)
             .map(|x| {
                 (
                     CellCoord { x, y: 0 },
@@ -46,14 +46,14 @@ fn ordinary_flights_cost_no_vitality_candidate_visits_even_after_moving() {
             y: SimFixed::from_bits(1 << 31),
         },
     };
-    sim.step(&[spawn(shooter, 0), spawn(target, 3)]).unwrap();
+    sim.step(&[spawn(shooter, 7), spawn(target, 10)]).unwrap();
     let (source, target) = {
         let mut handles = sim.slot_handles();
         (handles.next().unwrap(), handles.next().unwrap())
     };
     let area = spatial::SearchArea::new(sim.position_slot(source).unwrap(), 3 << 32).unwrap();
     let observed = |world: &Sim| {
-        let mut budget = 2; // one chunk and its lone vitality candidate
+        let mut budget = 3; // two chunks and one vitality candidate
         let mut candidates = Vec::new();
         world
             .spatial
@@ -78,5 +78,7 @@ fn ordinary_flights_cost_no_vitality_candidate_visits_even_after_moving() {
     observed(&sim);
     sim.step(&[]).unwrap();
     assert_eq!(sim.entities().count(), 2050);
+    let last_flight = sim.slot_handles().last().unwrap();
+    assert_eq!(sim.position_slot(last_flight).unwrap().cell_floor().x, 8);
     observed(&sim);
 }
