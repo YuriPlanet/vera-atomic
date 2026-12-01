@@ -80,7 +80,7 @@ pub(crate) fn compute_unsupported(
             )
         })
     };
-    let reachable = reachable_statuses(rules);
+    let (reachable, dynamic) = reachable_statuses(rules);
     let status_events: Vec<EventId> = rules
         .statuses
         .iter()
@@ -206,13 +206,31 @@ pub(crate) fn compute_unsupported(
                 && match actor {
                     ActorSelector::Global => event_rules.accepts_signal(None, signal),
                     ActorSelector::Self_ if !entity_subject => false,
-                    // A status can be applied dynamically to any entity, so an
-                    // unbound standalone event has no fixed template set.  The
-                    // receiving signal must be supported for every template.
                     ActorSelector::Self_ if status_event => {
-                        !rules.templates().is_empty()
-                            && (0..rules.templates().len()).all(|index| {
-                                event_rules.accepts_signal(Some(TemplateId(index as u32)), signal)
+                        let event_id = EventId(id as u32);
+                        let references = |status: &engine_schema::StatusDef| {
+                            [status.pulse, status.damage_response].contains(&Some(event_id))
+                        };
+                        let dynamically_applied = rules
+                            .statuses
+                            .iter()
+                            .enumerate()
+                            .any(|(i, status)| dynamic[i] && references(status));
+                        rules
+                            .templates()
+                            .iter()
+                            .enumerate()
+                            .all(|(index, template)| {
+                                let can_mount = dynamically_applied
+                                    || template.statuses.iter().any(|status| {
+                                        rules
+                                            .statuses
+                                            .get(status.0 as usize)
+                                            .is_some_and(references)
+                                    });
+                                !can_mount
+                                    || event_rules
+                                        .accepts_signal(Some(TemplateId(index as u32)), signal)
                             })
                     }
                     ActorSelector::Self_ if e.global => {
@@ -229,7 +247,8 @@ pub(crate) fn compute_unsupported(
                     _ => false,
                 }
         };
-        let supported_effect = |effect, staged: bool| match effect {
+        let supported_effect = |effect, staged: bool| {
+            match effect {
             Effect::SearchArea(actor, id, _) => {
                 has_map
                     && matches!(
@@ -292,15 +311,19 @@ pub(crate) fn compute_unsupported(
                     })
             }
             Effect::DealDamageValue(actor, value, warhead, source) => {
-                matches!(
-                    actor,
-                    ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
-                ) && (actor != ActorSelector::Self_ || entity_subject)
+                actor_ok(actor)
+                    && matches!(
+                        actor,
+                        ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                    )
                     && source.is_none_or(|source| {
                         matches!(
                             source,
                             ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
-                        ) && (source != ActorSelector::Self_ || entity_subject)
+                        ) && (source != ActorSelector::Self_
+                            || entity_subject
+                            || matches!(e.event, EventKind::CustomSignal(signal)
+                                if has_map && rules.tile_effects.iter().any(|def| def.signal == signal)))
                     })
                     && values::value_supported(rules, value, damage_event && !staged)
                     && warhead.is_none_or(|id| {
@@ -373,6 +396,7 @@ pub(crate) fn compute_unsupported(
                 )
             }),
             _ => false,
+        }
         };
         let effects_ok = effect_validation.event_supported(rules, &e.effects, &supported_effect);
         if !(event_ok && conditions_ok && effects_ok) {
@@ -398,13 +422,14 @@ pub(crate) fn compute_unsupported(
 }
 
 // Follow only configurations reachable from entity mounts or attached rules.
-fn reachable_statuses(rules: &Rules) -> Vec<bool> {
+fn reachable_statuses(rules: &Rules) -> (Vec<bool>, Vec<bool>) {
     enum Work {
         Status(engine_schema::StatusId),
         Event(EventId),
         Effect(Effect),
     }
     let mut seen_status = vec![false; rules.statuses.len()];
+    let mut dynamic = vec![false; rules.statuses.len()];
     let mut seen_event = vec![false; rules.rules().len()];
     let mut seen_effect = vec![false; rules.effects.len()];
     let mut work = Vec::new();
@@ -452,7 +477,12 @@ fn reachable_statuses(rules: &Rules) -> Vec<bool> {
                         .map(Work::Effect),
                 );
             }
-            Work::Effect(Effect::ApplyStatus(_, id)) => work.push(Work::Status(id)),
+            Work::Effect(Effect::ApplyStatus(_, id)) => {
+                if let Some(applied) = dynamic.get_mut(id.0 as usize) {
+                    *applied = true;
+                }
+                work.push(Work::Status(id));
+            }
             Work::Effect(Effect::SearchArea(_, _, id) | Effect::Ref(id)) => {
                 let index = id.0 as usize;
                 let Some(seen) = seen_effect.get_mut(index) else {
@@ -475,7 +505,7 @@ fn reachable_statuses(rules: &Rules) -> Vec<bool> {
             Work::Effect(_) => {}
         }
     }
-    seen_status
+    (seen_status, dynamic)
 }
 
 // Validators have a living entity and its owner, but no source, target or hit.

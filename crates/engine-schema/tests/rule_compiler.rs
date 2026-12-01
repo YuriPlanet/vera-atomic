@@ -641,3 +641,19 @@ fn preset_and_atomic_ui_colors_use_the_same_validation() {
         .is_err()
     );
 }
+
+#[test]
+fn harvesting_fixture_has_an_explicit_track_locomotor() {
+    let compiled = compile(FIXTURES[1].0, FIXTURES[1].1);
+    let harvester = &compiled.rules.entities[id(&compiled, RuleKind::Entity, "HARV_EX")];
+    let locomotor = harvester.locomotor.expect("harvester locomotor");
+    assert_eq!(
+        compiled.rules.locomotors[locomotor.0 as usize].mode,
+        Some(engine_schema::LocomotorMode::GroundTrack)
+    );
+    assert!(
+        !harvester
+            .components
+            .contains(&engine_schema::Component::LocomotorTrack)
+    );
+}

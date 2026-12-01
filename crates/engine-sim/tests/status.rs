@@ -385,3 +385,24 @@ fn removing_an_unmounted_status_does_not_require_its_runtime_capabilities() {
     .unwrap();
     assert_eq!(sim.status_count(sim.entities().next().unwrap()), Some(0));
 }
+
+#[test]
+fn statically_mounted_status_timer_ignores_unrelated_templates() {
+    let ini = status_timer_ini(false, false, true, "Eff_SignalAfter(Self,Receiver,1)");
+    let ini = format!("{ini}\n[Entity:Other]\n");
+    let compiled = compile_ini("static-status-owner.ini", &ini).unwrap();
+    let template = compiled.symbols.template("Unit").unwrap();
+    let counter = compiled.symbols.counter("Received").unwrap();
+    let mut sim = Sim::try_new(compiled.rules, 1).unwrap();
+    sim.step(&[Command::Spawn {
+        template,
+        house: HouseId(0),
+        position: position(),
+    }])
+    .unwrap();
+    let unit = sim.entities().next().unwrap();
+    for _ in 0..3 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), counter), Some(1));
+}
