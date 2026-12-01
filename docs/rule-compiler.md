@@ -4,11 +4,13 @@
 
 支持 `Tag`、`Counter`、`Entity`、`Event`、`Condition`、`Effect`、`Ability`、`Filter`、`WeaponSlot`、`UiBinding`、`CastStep`、`DataLink`、`QueueManager`、`UiButton`、`UiSlot`、`UiPanel` 和 `Locomotor`。节及字段的定义见 [compile.rs](../crates/engine-schema/src/rule_compiler/compile.rs)，操作签名见 [ops.rs](../crates/engine-schema/src/rule_compiler/ops.rs)。UI 槽和面板是带类型的具名引用，由数据定义；槽的颜色由 `UiSlot.Color` 统一校验，支持 White 等颜色。未知字段、操作及错误引用会被拒绝。`Counter` 必须提供 `Scope`、`Min`、`Max`、`Initial`，`Event` 必须提供 `Event`，`DataLink` 必须提供 `OnSourceLost`。具体用法见[六个独立示例](../crates/engine-schema/tests/fixtures/rule_compiler/)。
 
-`Counter.Scope` 支持 `Entity`、`House`、`Ally`、`Global`，且初值须在 `Min` 与 `Max` 的闭区间内。层叠规则会为实体声明并附带同名标签。只含 `Tag`、`Counter`、`Entity`、`Rule` 且实体显式只设置 `Tags` 的配置按原型兼容语法处理，按声明顺序分配 ID，实体标签取自 `Tags`。`Condition` 的 `All`、`Any`、`Not` 和 `Effect` 的 `Sequence` 等同步组合引用做静态环检查，异步事件链受仿真运行时的深度和分支预算约束。
+标签条件使用 `Cond_HasTag(Actor,Harvester)`，第三个可选布尔参数可指定是否存在。计数器比较使用 `Cond_CounterGT(Actor,Cnt_OreLoad,0)`、`Cond_CounterGTE` 或 `Cond_CounterLT`，均显式指定选择器。标签和计数器效果分别使用 `Eff_SetTag(Child,Upgrade_A1,true)` 和 `Eff_AddCounter(Self,Cnt_OreLoad,1)`；选择器会保留在类型化规则中。
+
+`Counter.Scope` 支持 `Entity`、`House`、`Ally`、`Global`，且初值须在 `Min` 与 `Max` 的闭区间内。编译器为每个实体声明并附带同名标签。`Condition` 的 `All`、`Any`、`Not` 和 `Effect` 的 `Sequence` 等同步组合引用做静态环检查，异步事件链受仿真运行时的深度和分支预算约束。
 
 ## 数据驱动预设
 
-内置的 [presets.ini](../crates/engine-schema/src/rule_compiler/presets.ini) 使用与用户层相同的元节定义 `Primary`、`StandardShield`、`ProductionMilestoneReward` 及旧字段映射。用户 INI 可声明新的 `Preset`、`PresetSection`、`PresetBinding`、`PresetCompat`，也可按通常的分层规则覆盖内置定义的单个字段；这些元节只参与展开，不进入数值程序。实体使用 `@Preset=名称(...)` 调用，生成的节按普通规则验证并参与链接。
+内置的 [presets.ini](../crates/engine-schema/src/rule_compiler/presets.ini) 使用与用户层相同的元节定义 `Primary`、`StandardShield`、`ProductionMilestoneReward` 及旧字段映射。用户 INI 可声明新的 `Preset`、`PresetSection`、`PresetBinding`、`PresetCompat`，也可按通常的分层规则覆盖内置定义的单个字段；这些元节只参与展开，不进入数值程序。实体使用一个 `@Preset` 键调用一个或多个预设，例如 `@Preset=StandardShield(300),ProductionMilestoneReward(TriggerTag=E1,Count=10,TargetFactoryTag=Factory_War,RewardUnit=MTNK)`；调用按书写顺序展开，括号内的逗号属于参数。生成的节按普通规则验证并参与链接。同一层重复声明 `@Preset` 键会报错。
 
 `Preset.Arguments` 列出允许的参数，`Required` 列出必填参数，`Positional` 按顺序指定可用的位置参数，位置参数须在具名参数之前。`Default.参数` 提供默认值，`Type.参数=Int` 及可选的 `Min.参数`、`Max.参数` 验证整数范围；未指定类型为合法名称。`${Entity}` 和 `${参数}` 可用于默认值、节名、字段值及绑定。默认值按 `Arguments` 顺序求值，引用应先声明。`Templates` 按顺序列出 `PresetSection`，后者通过 `Kind` 和 `Name` 指定生成的节，其他字段原样展开；`Ensure=yes` 允许已有节且要求生成字段一致。`Bindings` 列出 `PresetBinding`：`Select=Self` 或 `Select=Tag:标签` 选择宿主或带标签的实体模板，`Field` 与 `Value` 将值追加到实体的列表字段。标签选择发生在编译展开时，未匹配报错，不随运行时标签变化。`PresetCompat` 的 `Preset` 和 `Map.参数=旧字段` 把宿主旧字段映射为参数，同一实体不得同时使用同一预设和其兼容字段。
 
@@ -16,9 +18,9 @@
 
 `ProductionMilestoneReward` 根据触发与工厂标签静态挂载事件，`RadarTag` 默认为宿主名称标签。生成节名冲突会报错。科技树示例使用 `OwnerFactory(Factory_War)`，其参数引用声明的工厂标签。
 
-## 数值序列版本 2
+## 数值序列版本 3
 
-`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。开头为 `56 41 00 02`，接着是 `u32` 标签数及按固定顺序编码的计数器、实体、事件、条件、效果、技能、筛选器、武器槽、UI 绑定、施放步骤、数据链、队列、UI 按钮、移动器、UI 槽和面板表。每个表及列表以 `u32` 数量开头；可选值先写单字节存在标记，枚举写显式单字节判别值，再按各字段顺序写入参数；ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。权威字段和枚举编码见 [encode.rs](../crates/engine-schema/src/rule_compiler/encode.rs)。名称和位置保留在独立的符号元数据中。
+`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。开头为 `56 41 00 03`，接着是 `u32` 标签数及按固定顺序编码的计数器、实体、事件、条件、效果、技能、筛选器、武器槽、UI 绑定、施放步骤、数据链、队列、UI 按钮、移动器、UI 槽和面板表。每个表及列表以 `u32` 数量开头；可选值先写单字节存在标记，枚举写显式单字节判别值，再按各字段顺序写入参数；ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。权威字段和枚举编码见 [encode.rs](../crates/engine-schema/src/rule_compiler/encode.rs)。名称和位置保留在独立的符号元数据中。
 下面列出十原语在当前静态格式中的表达入口；它们是数据模型映射，不等于对应运行时能力已完成。
 
 | 原语 | 静态表达 |

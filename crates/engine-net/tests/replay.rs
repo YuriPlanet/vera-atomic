@@ -18,14 +18,15 @@ Max=10000
 Initial=0
 [Entity:Drone]
 Tags=Ready
-[Rule:Grow]
-Event=Spawn
-Conditions=HasTag(Entity,Ready,true)
-Effects=AddCounter(Count,1)
-[Rule:Mark]
-Event=CounterChanged(Count)
-Conditions=CounterAtLeast(Count,2)
-Effects=SetTag(Entity,Marked,true)
+Events=Grow,Mark
+[Event:Grow]
+Event=OnSpawn
+Condition=Cond_HasTag(Self,Ready)
+Effect=Eff_AddCounter(Self,Count,1)
+[Event:Mark]
+Event=OnCounterChanged(Count)
+Condition=Cond_CounterGTE(Self,Count,2)
+Effect=Eff_SetTag(Self,Marked,true)
 ";
 
 fn compile() -> Compilation {

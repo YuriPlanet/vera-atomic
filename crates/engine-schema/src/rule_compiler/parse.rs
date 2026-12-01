@@ -60,8 +60,8 @@ impl Parse for i64 {
 impl Parse for bool {
     fn parse(s: &str, _: &Index) -> Result<Self, String> {
         match s.trim() {
-            "yes" | "true" => Ok(true),
-            "no" | "false" => Ok(false),
+            "yes" | "true" | "Yes" | "True" => Ok(true),
+            "no" | "false" | "No" | "False" => Ok(false),
             _ => Err(format!("invalid boolean {s}")),
         }
     }

@@ -52,26 +52,15 @@ pub enum Kind {
     Locomotor,
     UiSlot,
     UiPanel,
-    Rule,
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)
 }
-fn is_legacy(sections: &BTreeMap<(String, String), Section>) -> bool {
-    sections.values().all(|s| {
-        matches!(s.kind.as_str(), "Tag" | "Counter" | "Entity" | "Rule")
-            && (s.kind != "Entity"
-                || (s.fields.contains_key("Tags") && s.fields.keys().all(|k| k == "Tags")))
-    })
-}
 type SectionKey = (String, String);
 type Sections = BTreeMap<SectionKey, Section>;
-type Order = BTreeMap<SectionKey, usize>;
-pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Order, Vec<Diagnostic>) {
+pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnostic>) {
     let mut errors = Vec::new();
     let mut sections: BTreeMap<(String, String), Section> = BTreeMap::new();
-    let mut order = BTreeMap::new();
-    let mut next_order = 0usize;
     for layer in layers {
         let mut current: Option<(String, String)> = None;
         let mut seen = BTreeSet::new();
@@ -112,10 +101,6 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Order, Vec<Di
                 if !seen.insert(id.clone()) {
                     errors.push(error(layer.name, inner, line, "duplicate section in layer"));
                     continue;
-                }
-                if !order.contains_key(&id) {
-                    order.insert(id.clone(), next_order);
-                    next_order += 1;
                 }
                 sections.entry(id.clone()).or_insert_with(|| Section {
                     kind: kind.into(),
@@ -172,7 +157,7 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Order, Vec<Di
             }
         }
     }
-    (sections, order, errors)
+    (sections, errors)
 }
 pub fn compile_layers(layers: &[IniLayer<'_>]) -> Result<Compilation, Vec<Diagnostic>> {
     let layers: Vec<_> = std::iter::once(IniLayer {
@@ -181,10 +166,9 @@ pub fn compile_layers(layers: &[IniLayer<'_>]) -> Result<Compilation, Vec<Diagno
     })
     .chain(layers.iter().copied())
     .collect();
-    let (mut sections, order, mut errors) = load_sections(&layers);
+    let (mut sections, mut errors) = load_sections(&layers);
     preset::expand(&mut sections, &mut errors);
-    let legacy = is_legacy(&sections);
-    if !legacy {
+    {
         let entities: Vec<_> = sections
             .values()
             .filter(|s| s.kind == "Entity")
@@ -212,7 +196,7 @@ pub fn compile_layers(layers: &[IniLayer<'_>]) -> Result<Compilation, Vec<Diagno
             }
         }
     }
-    compile::compile(sections, order, legacy, errors)
+    compile::compile(sections, errors)
 }
 pub(super) fn error(
     source: &str,

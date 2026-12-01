@@ -1,6 +1,6 @@
 use super::parse::{Index, Parse, call};
 use super::typed::*;
-use crate::{CounterId, Scope, TagId, TemplateId};
+use crate::{CounterId, TagId, TemplateId};
 
 impl Parse for ActorSelector {
     fn parse(s: &str, i: &Index) -> Result<Self, String> {
@@ -26,9 +26,7 @@ impl Parse for EventOp {
     fn parse(s: &str, i: &Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
         let result = match (name, args.as_slice()) {
-            ("Spawn", []) => Self::Spawn,
             ("OnSpawn", []) => Self::Spawn,
-            ("CounterChanged", [a0]) => Self::CounterChanged(CounterId::parse(a0, i)?),
             ("OnCounterChanged", [a0]) => Self::CounterChanged(CounterId::parse(a0, i)?),
             ("OnProducedFromFactory", []) => Self::ProducedFromFactory,
             ("OnReachTarget", []) => Self::ReachTarget,
@@ -50,39 +48,31 @@ impl Parse for ConditionOp {
         let result = match (name, args.as_slice()) {
             ("Cond_Always", []) => Self::Always,
             ("Cond_EntityAlive", [a0]) => Self::EntityAlive(ActorSelector::parse(a0, i)?),
-            ("Cond_HasTag", [a0, a1]) => {
-                Self::HasActorTag(ActorSelector::parse(a0, i)?, TagId::parse(a1, i)?)
+            ("Cond_HasTag", [a, tag]) => Self::HasTag {
+                actor: ActorSelector::parse(a, i)?,
+                tag: TagId::parse(tag, i)?,
+                present: true,
+            },
+            ("Cond_HasTag", [a, tag, present]) => Self::HasTag {
+                actor: ActorSelector::parse(a, i)?,
+                tag: TagId::parse(tag, i)?,
+                present: bool::parse(present, i)?,
+            },
+            (name @ ("Cond_CounterGT" | "Cond_CounterGTE" | "Cond_CounterLT"), [a, c, v]) => {
+                Self::CompareCounter {
+                    actor: ActorSelector::parse(a, i)?,
+                    counter: CounterId::parse(c, i)?,
+                    comparison: match name {
+                        "Cond_CounterGT" => CounterComparison::Greater,
+                        "Cond_CounterGTE" => CounterComparison::GreaterOrEqual,
+                        _ => CounterComparison::Less,
+                    },
+                    value: i64::parse(v, i)?,
+                }
             }
-            ("Cond_ActorCounterGT", [a0, a1]) => {
-                Self::ActorCounterGt(CounterId::parse(a0, i)?, i64::parse(a1, i)?)
-            }
-            ("Cond_CounterGT", [a0, a1, a2]) => Self::CounterGt(
-                ActorSelector::parse(a0, i)?,
-                CounterId::parse(a1, i)?,
-                i64::parse(a2, i)?,
-            ),
-            ("Cond_CounterLT", [a0, a1, a2]) => Self::CounterLt(
-                ActorSelector::parse(a0, i)?,
-                CounterId::parse(a1, i)?,
-                i64::parse(a2, i)?,
-            ),
-            ("Cond_CounterGTE", [a0, a1, a2]) => Self::CounterGte(
-                ActorSelector::parse(a0, i)?,
-                CounterId::parse(a1, i)?,
-                i64::parse(a2, i)?,
-            ),
             ("Cond_OwnerHasEntityWithTag", [a0]) => {
                 Self::OwnerHasEntityWithTag(TagId::parse(a0, i)?)
             }
-            ("HasTag", [a, b, c]) => Self::HasTag {
-                scope: Scope::parse(a, i)?,
-                tag: TagId::parse(b, i)?,
-                present: bool::parse(c, i)?,
-            },
-            ("CounterAtLeast", [a, b]) => Self::CounterAtLeast {
-                counter: CounterId::parse(a, i)?,
-                value: i64::parse(b, i)?,
-            },
             (_, []) if !s.contains('(') => Self::Ref(ConditionId::parse(s, i)?),
             _ => return Err(format!("unknown operation or invalid arguments: {s}")),
         };
@@ -93,11 +83,16 @@ impl Parse for EffectOp {
     fn parse(s: &str, i: &Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
         let result = match (name, args.as_slice()) {
-            ("Eff_AddCounter", [a0, a1, a2]) => Self::AddActorCounter(
-                ActorSelector::parse(a0, i)?,
-                CounterId::parse(a1, i)?,
-                i64::parse(a2, i)?,
-            ),
+            ("Eff_AddCounter", [a, c, d]) => Self::AddCounter {
+                actor: ActorSelector::parse(a, i)?,
+                counter: CounterId::parse(c, i)?,
+                delta: i64::parse(d, i)?,
+            },
+            ("Eff_SetTag", [a, tag, present]) => Self::SetTag {
+                actor: ActorSelector::parse(a, i)?,
+                tag: TagId::parse(tag, i)?,
+                present: bool::parse(present, i)?,
+            },
             ("Eff_SetCounter", [a0, a1, a2]) => Self::SetCounter(
                 ActorSelector::parse(a0, i)?,
                 CounterId::parse(a1, i)?,
@@ -124,9 +119,6 @@ impl Parse for EffectOp {
             ),
             ("Eff_EnqueueAbility", [a0, a1]) => {
                 Self::EnqueueAbility(ActorSelector::parse(a0, i)?, AbilityId::parse(a1, i)?)
-            }
-            ("Eff_AddTag", [a0, a1]) => {
-                Self::AddTag(ActorSelector::parse(a0, i)?, TagId::parse(a1, i)?)
             }
             ("Eff_ModifyWeaponDamage", [a0, a1]) => Self::ModifyWeaponDamage(
                 ActorSelector::parse(a0, i)?,
@@ -170,15 +162,6 @@ impl Parse for EffectOp {
                 i64::parse(a2, i)?,
                 ConditionId::parse(a3, i)?,
             ),
-            ("SetTag", [a, b, c]) => Self::SetTag {
-                scope: Scope::parse(a, i)?,
-                tag: TagId::parse(b, i)?,
-                present: bool::parse(c, i)?,
-            },
-            ("AddCounter", [a, b]) => Self::AddCounter {
-                counter: CounterId::parse(a, i)?,
-                delta: i64::parse(b, i)?,
-            },
             (_, []) if !s.contains('(') => Self::Ref(EffectId::parse(s, i)?),
             _ => return Err(format!("unknown operation or invalid arguments: {s}")),
         };

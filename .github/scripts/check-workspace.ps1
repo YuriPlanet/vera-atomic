@@ -12,6 +12,10 @@ $normal = @{
     'engine-render-proto' = @()
     'engine-client' = @()
 }
+$optionalNormal = @{
+    'engine-map' = @('engine-assets')
+    'engine-client' = @('engine-assets')
+}
 $development = @{ 'engine-net' = @('engine-math', 'engine-schema') }
 $registryVersions = @{ 'num-bigint' = '^0.4'; 'thiserror' = '^2' }
 $members = @($metadata.packages | Where-Object { $_.id -in $metadata.workspace_members })
@@ -20,11 +24,12 @@ $expectedNames = @($normal.Keys | Sort-Object)
 if (($expectedNames -join ',') -ne ($actualNames -join ',')) { throw "Unexpected workspace members: $actualNames" }
 
 foreach ($package in $members) {
+    if ($package.license -cne 'GPL-3.0-only') {
+        throw "Unexpected license for $($package.name): $($package.license)"
+    }
+    $optional = $optionalNormal[$package.name] ?? @()
     foreach ($dependency in $package.dependencies) {
-        if ($dependency.name -eq 'engine-assets') {
-            throw "$($package.name) must consume decoded asset files without linking engine-assets"
-        }
-        $allowed = if ($dependency.kind -eq 'dev') { $development[$package.name] } else { $normal[$package.name] }
+        $allowed = if ($dependency.kind -eq 'dev') { $development[$package.name] } else { $normal[$package.name] + $optional }
         if ($dependency.kind -notin @($null, 'dev') -or $dependency.name -notin $allowed -or $dependency.rename -or $dependency.optional -or $dependency.target) {
             throw "Unexpected $($package.name) dependency: $($dependency.name) ($($dependency.kind))"
         }
@@ -45,14 +50,14 @@ foreach ($package in $members) {
             throw "$($package.name) dependency $($dependency.name) points outside its workspace member: $actualPath"
         }
     }
-    $actualNormal = @($package.dependencies | Where-Object { $null -eq $_.kind } | ForEach-Object { $_.name } | Sort-Object)
+    $actualRequiredNormal = @($package.dependencies | Where-Object { $null -eq $_.kind -and $_.name -notin $optional } | ForEach-Object { $_.name } | Sort-Object)
     $actualDev = @($package.dependencies | Where-Object { $_.kind -eq 'dev' } | ForEach-Object { $_.name } | Sort-Object)
-    if ((@($normal[$package.name] | Sort-Object) -join ',') -ne ($actualNormal -join ',') -or
+    if ((@($normal[$package.name] | Sort-Object) -join ',') -ne ($actualRequiredNormal -join ',') -or
         (@($development[$package.name] | Sort-Object) -join ',') -ne ($actualDev -join ',')) {
         throw "Missing dependency in $($package.name)"
     }
 }
-Write-Host 'Workspace members and dependency boundaries verified.'
+Write-Host 'Workspace members, licenses, and dependency boundaries verified.'
 
 $forbiddenSimNames = '\b(String|BTreeMap|HashMap|HashSet|f32|f64|unsafe|rand|rand_core)\b'
 $forbiddenSimTime = '\bstd\s*::\s*time\b|\buse\s+std\s*::\s*\{[^;]*\btime\b[^;]*\}'

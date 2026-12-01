@@ -369,9 +369,26 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
     for host in hosts {
         let key = ("Entity".into(), host.clone());
         let explicit = sections.get_mut(&key).unwrap().fields.remove("@Preset");
-        let explicit_name = explicit
-            .as_ref()
-            .and_then(|f| parse_call(&f.value).map(|(name, _)| name.to_owned()));
+        let calls = explicit.as_ref().map(|field| {
+            let parsed = super::parse::list(&field.value).and_then(|items| {
+                if items.is_empty() {
+                    return Err("empty preset list".to_owned());
+                }
+                items
+                    .into_iter()
+                    .map(|item| {
+                        parse_call(item).ok_or_else(|| "invalid preset invocation".to_owned())
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            });
+            match parsed {
+                Ok(calls) => calls,
+                Err(message) => {
+                    fail(errors, &field.location, message);
+                    Vec::new()
+                }
+            }
+        });
         for compat in defs.values().filter(|s| s.kind == "PresetCompat") {
             let Some(preset) = get(compat, "Preset") else {
                 fail(
@@ -397,7 +414,10 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
                 }
             }
             if let Some(loc) = loc {
-                if explicit_name.as_deref() == Some(preset) {
+                if calls
+                    .as_ref()
+                    .is_some_and(|calls| calls.iter().any(|(name, _)| *name == preset))
+                {
                     fail(
                         errors,
                         &loc,
@@ -408,8 +428,8 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
                 }
             }
         }
-        if let Some(field) = explicit {
-            if let Some((name, args)) = parse_call(&field.value) {
+        if let (Some(field), Some(calls)) = (explicit.as_ref(), calls) {
+            for (name, args) in calls {
                 apply(
                     sections,
                     &defs,
@@ -421,8 +441,6 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
                         .collect(),
                     &field.location,
                 );
-            } else {
-                fail(errors, &field.location, "invalid preset invocation");
             }
         }
     }

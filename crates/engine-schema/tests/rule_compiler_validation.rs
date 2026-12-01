@@ -11,7 +11,7 @@ fn compile(text: &str) -> Result<engine_schema::RuleCompilation, Vec<engine_sche
 
 #[test]
 fn compatibility_entry_point_uses_the_same_layered_compiler() {
-    let input = "[Tag:Ready]\n[Entity:Unit]\nTags=Ready\n[Rule:Start]\nEvent=Spawn\nConditions=HasTag(Entity,Ready,true)\nEffects=SetTag(Entity,Ready,false)\n";
+    let input = "[Tag:Ready]\n[Entity:Unit]\nTags=Ready\n[Event:Start]\nEvent=OnSpawn()\nCondition=Cond_HasTag(Self,Ready,true)\nEffect=Eff_SetTag(Self,Ready,false)\n";
     let single = compile_ini("same.ini", input).unwrap();
     let layered = compile_layers(&[IniLayer {
         name: "same.ini",
@@ -21,8 +21,8 @@ fn compatibility_entry_point_uses_the_same_layered_compiler() {
     assert_eq!(single.rules, layered.rules);
     assert_eq!(single.rules.to_bytes(), layered.rules.to_bytes());
     assert_eq!(
-        single.symbols.rule_location(engine_schema::RuleId(0)),
-        layered.symbols.rule_location(engine_schema::RuleId(0))
+        single.symbols.event_location(engine_schema::EventId(0)),
+        layered.symbols.event_location(engine_schema::EventId(0))
     );
 }
 
@@ -117,4 +117,81 @@ fn entity_name_tag_and_layers_are_deterministic() {
             .iter()
             .any(|e| e.source == "mod" && e.section == "Entity:E" && e.line == 2)
     );
+}
+
+#[test]
+fn additions_preserve_existing_ids_and_entity_name_tag() {
+    let base = "[Tag:Z]\n[Tag:A]\n[Entity:Unit]\nTags=Z\n[Event:B]\nEvent=OnSpawn()\n";
+    let richer = base.replace("Tags=Z", "Tags=Z\nComponents=Transform")
+        + "[Event:Unrelated]\nEvent=OnSpawn()\n";
+    let a = compile(base).unwrap();
+    let b = compile(&richer).unwrap();
+    assert_eq!(a.symbols.tag("A"), Some(TagId(0)));
+    assert_eq!(a.symbols.tag("Unit"), Some(TagId(1)));
+    assert_eq!(a.symbols.tag("Z"), Some(TagId(2)));
+    assert_eq!(a.symbols.tag("Unit"), b.symbols.tag("Unit"));
+    assert_eq!(a.symbols.tag("Z"), b.symbols.tag("Z"));
+    assert_eq!(a.symbols.template("Unit"), b.symbols.template("Unit"));
+    assert_eq!(a.rules.entities[0].tags, b.rules.entities[0].tags);
+    assert_eq!(a.rules.entities[0].tags, vec![TagId(2), TagId(1)]);
+    assert_eq!(
+        a.symbols
+            .event_location(engine_schema::EventId(0))
+            .unwrap()
+            .section,
+        "Event:B"
+    );
+    assert_eq!(
+        b.symbols
+            .event_location(engine_schema::EventId(0))
+            .unwrap()
+            .section,
+        "Event:B"
+    );
+    assert!(!a.rules.events[0].global);
+}
+
+#[test]
+fn legacy_rule_and_prototype_operations_are_rejected() {
+    for input in [
+        "[Rule:R]\nEvent=OnSpawn()\n",
+        "[Event:R]\nEvent=OnSpawn()\nCondition=CounterAtLeast(C,1)\n",
+        "[Event:R]\nEvent=Spawn()\n",
+    ] {
+        assert!(compile(input).is_err(), "accepted {input}");
+    }
+}
+
+#[test]
+fn v3_encodes_actor_aware_operations_and_global_event() {
+    let c = compile("[Tag:T]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Event:R]\nEvent=OnSpawn()\nGlobal=yes\nCondition=Cond_HasTag(Self,T,false),Cond_CounterGTE(OwnerHouse,C,5)\nEffect=Eff_SetTag(OwnerHouse,T,true),Eff_AddCounter(Self,C,-2)\n").unwrap();
+    let mut expected = vec![0x56, 0x41, 0, 3];
+    expected.extend_from_slice(&1u32.to_le_bytes()); // tag count
+    expected.extend_from_slice(&1u32.to_le_bytes()); // counters
+    expected.push(0); // Entity scope
+    expected.extend_from_slice(&0i64.to_le_bytes());
+    expected.extend_from_slice(&10i64.to_le_bytes());
+    expected.extend_from_slice(&0i64.to_le_bytes());
+    expected.extend_from_slice(&0u32.to_le_bytes()); // entities
+    expected.extend_from_slice(&1u32.to_le_bytes()); // events
+    expected.push(0); // Spawn
+    expected.extend_from_slice(&2u32.to_le_bytes()); // conditions
+    expected.extend_from_slice(&[0, 0]); // HasTag, Self
+    expected.extend_from_slice(&0u32.to_le_bytes()); // tag
+    expected.push(0); // absent
+    expected.extend_from_slice(&[1, 3]); // CompareCounter, OwnerHouse
+    expected.extend_from_slice(&0u32.to_le_bytes()); // counter
+    expected.push(1); // GreaterOrEqual
+    expected.extend_from_slice(&5i64.to_le_bytes());
+    expected.extend_from_slice(&2u32.to_le_bytes()); // effects
+    expected.extend_from_slice(&[0, 3]); // SetTag, OwnerHouse
+    expected.extend_from_slice(&0u32.to_le_bytes());
+    expected.push(1); // present
+    expected.extend_from_slice(&[1, 0]); // AddCounter, Self
+    expected.extend_from_slice(&0u32.to_le_bytes());
+    expected.extend_from_slice(&(-2i64).to_le_bytes());
+    expected.extend_from_slice(&0u32.to_le_bytes()); // templates
+    expected.push(1); // global
+    expected.extend_from_slice(&[0; 13 * 4]); // remaining tables
+    assert_eq!(c.rules.to_bytes(), expected);
 }

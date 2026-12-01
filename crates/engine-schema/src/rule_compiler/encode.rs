@@ -1,4 +1,4 @@
-//! Version 2 canonical encoding of typed rule tables.
+//! Version 3 canonical encoding of typed rule tables.
 //!
 //! Each table is encoded in the order below, each sequence is prefixed with a
 //! little-endian u32 length, and each optional value with a one-byte presence
@@ -83,6 +83,7 @@ plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceL
 plain_enum!(StepConnect { StepConnect::BindSourceGroupToDest => 0 });
 plain_enum!(LocomotorMode { LocomotorMode::GroundTrack => 0, LocomotorMode::GroundWheel => 1, LocomotorMode::Infantry => 2, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4 });
 plain_enum!(Color { Color::Blue => 0, Color::Red => 1, Color::Green => 2, Color::Yellow => 3, Color::White => 4 });
+plain_enum!(CounterComparison { CounterComparison::Greater => 0, CounterComparison::GreaterOrEqual => 1, CounterComparison::Less => 2 });
 plain_enum!(DestinationSelector { DestinationSelector::RallyPoint => 0, DestinationSelector::Target => 1 });
 macro_rules! variant { ($out:ident, $n:literal $(, $v:expr)* $(,)?) => {{ ($n as u8).encode($out); $($v.encode($out);)* }}; }
 impl Encode for ActorSelector {
@@ -117,19 +118,19 @@ impl Encode for ConditionOp {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
             Self::HasTag {
-                scope,
+                actor,
                 tag,
                 present,
-            } => variant!(out, 0, scope, tag, present),
-            Self::CounterAtLeast { counter, value } => variant!(out, 1, counter, value),
+            } => variant!(out, 0, actor, tag, present),
+            Self::CompareCounter {
+                actor,
+                counter,
+                comparison,
+                value,
+            } => variant!(out, 1, actor, counter, comparison, value),
             Self::Ref(id) => variant!(out, 2, id),
             Self::Always => variant!(out, 3),
             Self::EntityAlive(a) => variant!(out, 4, a),
-            Self::HasActorTag(a, t) => variant!(out, 5, a, t),
-            Self::ActorCounterGt(c, n) => variant!(out, 6, c, n),
-            Self::CounterGt(a, c, n) => variant!(out, 7, a, c, n),
-            Self::CounterLt(a, c, n) => variant!(out, 8, a, c, n),
-            Self::CounterGte(a, c, n) => variant!(out, 9, a, c, n),
             Self::OwnerHasEntityWithTag(t) => variant!(out, 10, t),
         }
     }
@@ -138,20 +139,22 @@ impl Encode for EffectOp {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
             Self::SetTag {
-                scope,
+                actor,
                 tag,
                 present,
-            } => variant!(out, 0, scope, tag, present),
-            Self::AddCounter { counter, delta } => variant!(out, 1, counter, delta),
+            } => variant!(out, 0, actor, tag, present),
+            Self::AddCounter {
+                actor,
+                counter,
+                delta,
+            } => variant!(out, 1, actor, counter, delta),
             Self::Ref(x) => variant!(out, 2, x),
-            Self::AddActorCounter(a, c, n) => variant!(out, 3, a, c, n),
             Self::SetCounter(a, c, n) => variant!(out, 4, a, c, n),
             Self::ResetCounter(a, c) => variant!(out, 5, a, c),
             Self::TransferCounterScaled(a, b, c, d, n) => variant!(out, 6, a, b, c, d, n),
             Self::InterceptDamageToCounter(a, c) => variant!(out, 7, a, c),
             Self::ApplyTagDuration(a, t, n) => variant!(out, 8, a, t, n),
             Self::EnqueueAbility(a, b) => variant!(out, 9, a, b),
-            Self::AddTag(a, t) => variant!(out, 10, a, t),
             Self::ModifyWeaponDamage(a, n) => variant!(out, 11, a, n),
             Self::NotifyHouseEntitiesWithTag(a, t, e) => variant!(out, 12, a, t, e),
             Self::EnqueueFreeProduction(a, b) => variant!(out, 13, a, b),
@@ -271,7 +274,7 @@ impl Encode for UiPanelDef {
 }
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 2];
+    let mut out = vec![0x56, 0x41, 0, 3];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
