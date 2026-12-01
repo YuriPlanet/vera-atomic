@@ -15,10 +15,7 @@ pub struct TerrainPacket {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Handle {
-    pub slot: u32,
-    pub generation: u32,
-}
+pub struct Handle(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entity {

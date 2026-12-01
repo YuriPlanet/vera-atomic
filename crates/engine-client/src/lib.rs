@@ -187,10 +187,7 @@ mod tests {
     }
     fn entity(slot: u32, x: i32, y: i32) -> Entity {
         Entity {
-            handle: Handle {
-                slot,
-                generation: 1,
-            },
+            handle: Handle((1u64 << 32) | u64::from(slot)),
             x: i64::from(x) << 32,
             y: i64::from(y) << 32,
             facing: 0,
@@ -276,13 +273,7 @@ mod tests {
             [center[0] - 8.0, center[1] - 8.0],
             [center[0] + 8.0, center[1] + 8.0],
         );
-        assert_eq!(
-            selected,
-            BTreeSet::from([Handle {
-                slot: 1,
-                generation: 1
-            }])
-        );
+        assert_eq!(selected, BTreeSet::from([Handle((1u64 << 32) | 1)]));
     }
     #[test]
     fn box_selection_keeps_all_thousand_distinct_handles() {

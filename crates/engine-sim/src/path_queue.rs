@@ -1,6 +1,6 @@
-use super::EntityHandle;
+use super::SlotHandle;
 
-type Request = (u64, EntityHandle);
+type Request = (u64, SlotHandle);
 const ABSENT: usize = usize::MAX;
 
 /// A bounded min-heap with one entry per entity slot. Replacement and deletion
@@ -100,7 +100,7 @@ mod tests {
     #[test]
     fn removals_and_slot_reuse_preserve_fifo_and_ties() {
         let mut queue = PathQueue::default();
-        let request = |frame, slot, generation| (frame, EntityHandle { slot, generation });
+        let request = |frame, slot, generation| (frame, SlotHandle { slot, generation });
         let initial = [
             request(1, 4, 0),
             request(5, 2, 0),

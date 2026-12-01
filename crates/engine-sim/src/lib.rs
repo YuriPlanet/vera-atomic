@@ -14,7 +14,6 @@ use engine_schema::{
     ActorSelector, Component, Condition, CounterComparison, CounterId, Effect, EventId, EventKind,
     Scope, TagId, TemplateId,
 };
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -24,13 +23,13 @@ pub struct AllianceId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SideId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct EntityHandle {
+struct SlotHandle {
     pub slot: u32,
     pub generation: u32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ScopeTarget {
-    Entity(EntityHandle),
+pub enum ScopeTarget<E = EntityId> {
+    Entity(E),
     House(HouseId),
     Ally(AllianceId),
     Side(SideId),
@@ -43,7 +42,7 @@ pub struct HouseSetup {
 }
 #[derive(Default)]
 struct Group {
-    tags: BTreeSet<TagId>,
+    tags: storage::BitSet,
     counters: Vec<(CounterId, i64)>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,17 +60,17 @@ impl Position {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Command {
+pub enum Command<E = EntityId> {
     Spawn {
         template: TemplateId,
         house: HouseId,
         position: Position,
     },
     Despawn {
-        entity: EntityHandle,
+        entity: E,
     },
     AddCounter {
-        target: ScopeTarget,
+        target: ScopeTarget<E>,
         counter: CounterId,
         delta: i64,
     },
@@ -81,24 +80,35 @@ pub enum Command {
     },
     Move {
         house: HouseId,
-        entities: Vec<EntityHandle>,
+        entities: Vec<E>,
         target: CellCoord,
         append: bool,
     },
     Patrol {
         house: HouseId,
-        entities: Vec<EntityHandle>,
+        entities: Vec<E>,
         points: Vec<CellCoord>,
         append: bool,
     },
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LegacyEntityRef {
+    pub slot: u32,
+    pub generation: u32,
+}
+pub type LegacyCommand = Command<LegacyEntityRef>;
+pub type LegacyScopeTarget = ScopeTarget<LegacyEntityRef>;
+type SlotCommand = Command<SlotHandle>;
+type SlotTarget = ScopeTarget<SlotHandle>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StepError {
     Halted,
     FrameOverflow,
     InvalidHouse(HouseId),
-    InvalidEntity(EntityHandle),
+    InvalidEntity(EntityId),
+    InvalidLegacyEntity(LegacyEntityRef),
     InvalidTemplate(TemplateId),
     InvalidCounter(CounterId),
     CounterScopeMismatch(CounterId),
@@ -142,20 +152,23 @@ pub struct Diagnostic {
 
 mod events;
 mod hash;
+mod identity;
+pub use identity::EntityId;
 mod movement;
 pub use movement::{
     MovementDiagnostic, MovementDiagnosticKind, MovementStatus, MovementWork, PATHS_PER_FRAME,
 };
 mod path_queue;
+mod resolve;
 mod scopes;
 mod search;
 mod storage;
-use storage::{Components, DenseSparseSet, House, PagedBitSet, track};
+use storage::{EntityStore, House, track};
 
 #[derive(Clone, Copy)]
 struct Event {
     counter: Option<CounterId>,
-    entity: Option<EntityHandle>,
+    entity: Option<SlotHandle>,
     house: Option<HouseId>,
     alliance: Option<AllianceId>,
     depth: u8,
@@ -166,15 +179,8 @@ pub struct Sim {
     rules_fingerprint: u64,
     frame: u64,
     halted: bool,
-    generations: Vec<u32>,
-    live: Vec<bool>,
-    positions: Vec<Position>,
-    owners: Vec<HouseId>,
-    templates: Vec<TemplateId>,
-    free: Vec<u32>,
-    entity_tags: Vec<Option<PagedBitSet>>,
-    entity_counters: Vec<Option<DenseSparseSet<i64>>>,
-    entity_components: Vec<Components>,
+    entities: EntityStore,
+    registry: identity::EntityRegistry,
     houses: Vec<House>,
     house_setup: Vec<HouseSetup>,
     alliances: Vec<(u32, Group)>,
@@ -318,15 +324,8 @@ impl Sim {
             rules_fingerprint,
             frame: 0,
             halted: false,
-            generations: Vec::new(),
-            live: Vec::new(),
-            positions: Vec::new(),
-            owners: Vec::new(),
-            templates: Vec::new(),
-            free: Vec::new(),
-            entity_tags: (0..tag_count).map(|_| None).collect(),
-            entity_counters: (0..counter_count).map(|_| None).collect(),
-            entity_components: Vec::new(),
+            entities: EntityStore::new(tag_count, counter_count),
+            registry: identity::EntityRegistry::default(),
             houses,
             alliances: scopes::new_groups(setups.iter().map(|h| h.alliance)),
             sides: scopes::new_groups(setups.iter().map(|h| h.side)),
@@ -346,53 +345,92 @@ impl Sim {
             event_writes: Vec::new(),
         })
     }
-    pub fn entities(&self) -> impl Iterator<Item = EntityHandle> + '_ {
-        self.live
+    pub fn entities(&self) -> impl Iterator<Item = EntityId> + '_ {
+        self.slot_handles()
+            .map(|handle| self.registry.id(handle).expect("registered live entity"))
+    }
+    pub fn is_alive(&self, id: EntityId) -> bool {
+        self.registry.get(id).is_some_and(|e| self.is_alive_slot(e))
+    }
+    pub fn position(&self, id: EntityId) -> Option<Position> {
+        self.position_slot(self.registry.get(id)?)
+    }
+    pub fn owner(&self, id: EntityId) -> Option<HouseId> {
+        self.owner_slot(self.registry.get(id)?)
+    }
+    pub fn template(&self, id: EntityId) -> Option<TemplateId> {
+        self.template_slot(self.registry.get(id)?)
+    }
+    pub fn facing(&self, id: EntityId) -> Option<u16> {
+        self.facing_slot(self.registry.get(id)?)
+    }
+    pub fn has_tag(&self, target: ScopeTarget, tag: TagId) -> bool {
+        self.resolve_target(target)
+            .is_some_and(|t| self.has_tag_slot(t, tag))
+    }
+    pub fn counter(&self, target: ScopeTarget, id: CounterId) -> Option<i64> {
+        self.counter_slot(self.resolve_target(target)?, id)
+    }
+    fn resolve_target(&self, target: ScopeTarget) -> Option<SlotTarget> {
+        Some(match target {
+            ScopeTarget::Entity(e) => SlotTarget::Entity(self.registry.get(e)?),
+            ScopeTarget::House(h) => SlotTarget::House(h),
+            ScopeTarget::Ally(a) => SlotTarget::Ally(a),
+            ScopeTarget::Side(s) => SlotTarget::Side(s),
+            ScopeTarget::Global => SlotTarget::Global,
+        })
+    }
+    fn slot_handles(&self) -> impl Iterator<Item = SlotHandle> + '_ {
+        self.entities
+            .live
             .iter()
             .enumerate()
             .filter(|(_, live)| **live)
-            .map(|(slot, _)| EntityHandle {
+            .map(|(slot, _)| SlotHandle {
                 slot: slot as u32,
-                generation: self.generations[slot],
+                generation: self.entities.generations[slot],
             })
     }
-    pub fn is_alive(&self, entity: EntityHandle) -> bool {
-        self.live
+    fn is_alive_slot(&self, entity: SlotHandle) -> bool {
+        self.entities
+            .live
             .get(entity.slot as usize)
             .copied()
             .unwrap_or(false)
-            && self.generations[entity.slot as usize] == entity.generation
+            && self.entities.generations[entity.slot as usize] == entity.generation
     }
-    pub fn position(&self, entity: EntityHandle) -> Option<Position> {
-        self.is_alive(entity)
-            .then(|| self.positions[entity.slot as usize])
+    fn position_slot(&self, entity: SlotHandle) -> Option<Position> {
+        self.is_alive_slot(entity)
+            .then(|| self.entities.positions[entity.slot as usize])
     }
     pub fn frame(&self) -> u64 {
         self.frame
     }
-    pub fn owner(&self, entity: EntityHandle) -> Option<HouseId> {
-        self.is_alive(entity)
-            .then(|| self.owners[entity.slot as usize])
+    fn owner_slot(&self, entity: SlotHandle) -> Option<HouseId> {
+        self.is_alive_slot(entity)
+            .then(|| self.entities.owners[entity.slot as usize])
     }
-    pub fn template(&self, entity: EntityHandle) -> Option<TemplateId> {
-        self.is_alive(entity)
-            .then(|| self.templates[entity.slot as usize])
+    fn template_slot(&self, entity: SlotHandle) -> Option<TemplateId> {
+        self.is_alive_slot(entity)
+            .then(|| self.entities.templates[entity.slot as usize])
     }
-    pub fn facing(&self, entity: EntityHandle) -> Option<u16> {
-        self.is_alive(entity).then(|| self.movement.facing(entity))
+    fn facing_slot(&self, entity: SlotHandle) -> Option<u16> {
+        self.is_alive_slot(entity)
+            .then(|| self.movement.facing(entity))
     }
-    pub fn has_tag(&self, target: ScopeTarget, tag: TagId) -> bool {
+    fn has_tag_slot(&self, target: SlotTarget, tag: TagId) -> bool {
         let i = tag.0 as usize;
         match target {
-            ScopeTarget::Entity(e) => {
-                self.is_alive(e)
+            SlotTarget::Entity(e) => {
+                self.is_alive_slot(e)
                     && self
+                        .entities
                         .entity_tags
                         .get(i)
                         .and_then(Option::as_ref)
                         .is_some_and(|s| s.contains(e.slot as usize))
             }
-            ScopeTarget::House(h) => self
+            SlotTarget::House(h) => self
                 .house_tag_index
                 .get(i)
                 .copied()
@@ -405,25 +443,25 @@ impl Sim {
                 .unwrap_or(false),
             target => self
                 .group(target)
-                .is_some_and(|group| group.tags.contains(&tag)),
+                .is_some_and(|group| group.tags.contains(tag.0 as usize)),
         }
     }
-    pub fn counter(&self, target: ScopeTarget, id: CounterId) -> Option<i64> {
+    fn counter_slot(&self, target: SlotTarget, id: CounterId) -> Option<i64> {
         let def = self.rules.counters().get(id.0 as usize)?;
         match (target, def.scope) {
-            (ScopeTarget::Entity(e), Scope::Entity) if self.is_alive(e) => Some(
-                self.entity_counters[id.0 as usize]
+            (SlotTarget::Entity(e), Scope::Entity) if self.is_alive_slot(e) => Some(
+                self.entities.entity_counters[id.0 as usize]
                     .as_ref()
                     .and_then(|s| s.get(e.slot))
                     .copied()
                     .unwrap_or(def.initial),
             ),
-            (ScopeTarget::House(h), Scope::House) => self
+            (SlotTarget::House(h), Scope::House) => self
                 .houses
                 .get(h.0 as usize)
                 .map(|house| house.counters[self.house_counter_index[id.0 as usize].unwrap()]),
-            (target @ ScopeTarget::Ally(_), Scope::Ally)
-            | (target @ ScopeTarget::Global, Scope::Global) => {
+            (target @ SlotTarget::Ally(_), Scope::Ally)
+            | (target @ SlotTarget::Global, Scope::Global) => {
                 Some(self.group(target).map_or(def.initial, |group| {
                     group
                         .counters
@@ -441,6 +479,15 @@ impl Sim {
     }
     /// Advances one frame. The first successful step returns frame 1.
     pub fn step(&mut self, commands: &[Command]) -> Result<u64, StepError> {
+        self.step_resolved(commands)
+    }
+    pub fn step_legacy(&mut self, commands: &[LegacyCommand]) -> Result<u64, StepError> {
+        self.step_resolved(commands)
+    }
+    fn step_resolved<E: resolve::EntityReference>(
+        &mut self,
+        commands: &[Command<E>],
+    ) -> Result<u64, StepError> {
         if self.halted {
             return Err(StepError::Halted);
         }
@@ -450,14 +497,18 @@ impl Sim {
         }
         result
     }
-    fn step_inner(&mut self, commands: &[Command]) -> Result<u64, StepError> {
+    fn step_inner<E: resolve::EntityReference>(
+        &mut self,
+        commands: &[Command<E>],
+    ) -> Result<u64, StepError> {
         self.diagnostics.clear();
         self.movement.clear_diagnostics();
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
         for command in commands {
-            let root = match *command {
-                Command::Spawn {
+            let command = self.resolve_command(command)?;
+            let root = match command {
+                SlotCommand::Spawn {
                     template,
                     house,
                     position,
@@ -471,35 +522,14 @@ impl Sim {
                     if !self.movement.can_spawn(self.map.as_deref(), position) {
                         return Err(StepError::InvalidPosition);
                     }
-                    let slot = if let Some(slot) = self.free.pop() {
-                        slot
-                    } else {
-                        let slot = u32::try_from(self.live.len())
-                            .map_err(|_| StepError::EntityCapacity)?;
-                        if self.live.len() >= MAX_ENTITIES {
-                            return Err(StepError::EntityCapacity);
-                        }
-                        self.live.push(false);
-                        self.generations.push(0);
-                        self.positions.push(position);
-                        self.owners.push(house);
-                        self.templates.push(template);
-                        self.entity_components.push(Components::default());
-                        slot
-                    };
-                    let i = slot as usize;
-                    self.live[i] = true;
-                    self.positions[i] = position;
-                    self.owners[i] = house;
-                    self.templates[i] = template;
+                    if !self.registry.can_allocate() {
+                        return Err(StepError::EntityCapacity);
+                    }
+                    let entity = self.entities.allocate(template, house, position)?;
+                    self.registry.insert(entity).expect("capacity checked");
+                    let slot = entity.slot;
                     if self.map.is_some() {
-                        self.movement.spawn(
-                            EntityHandle {
-                                slot,
-                                generation: self.generations[i],
-                            },
-                            position,
-                        );
+                        self.movement.spawn(entity, position);
                     }
                     let tag_count = self.rules.templates()[template.0 as usize].tags.len();
                     for index in 0..tag_count {
@@ -508,69 +538,46 @@ impl Sim {
                     }
                     Some(Event {
                         counter: None,
-                        entity: Some(EntityHandle {
-                            slot,
-                            generation: self.generations[i],
-                        }),
+                        entity: Some(entity),
                         house: Some(house),
                         alliance: None,
                         depth: 0,
                     })
                 }
-                Command::Despawn { entity } => {
-                    if !self.is_alive(entity) {
-                        return Err(StepError::InvalidEntity(entity));
-                    }
-                    let i = entity.slot as usize;
+                SlotCommand::Despawn { entity } => {
+                    debug_assert!(self.is_alive_slot(entity));
                     self.movement.despawn(entity);
-                    self.live[i] = false;
-                    for tag in self.entity_components[i].tags.drain(..) {
-                        self.entity_tags[tag as usize]
-                            .as_mut()
-                            .unwrap()
-                            .set(i, false);
-                    }
-                    for counter in self.entity_components[i].counters.drain(..) {
-                        self.entity_counters[counter as usize]
-                            .as_mut()
-                            .unwrap()
-                            .remove(entity.slot);
-                    }
-                    if let Some(next) = self.generations[i].checked_add(1) {
-                        self.generations[i] = next;
-                        self.free.push(entity.slot);
-                    }
+                    self.registry.remove(entity);
+                    self.entities.despawn(entity);
                     None
                 }
-                Command::AddCounter {
+                SlotCommand::AddCounter {
                     target,
                     counter,
                     delta,
                 } => {
                     let (house, alliance) = match target {
-                        ScopeTarget::Entity(e) => {
-                            if !self.is_alive(e) {
-                                return Err(StepError::InvalidEntity(e));
-                            }
-                            (Some(self.owners[e.slot as usize]), None)
+                        SlotTarget::Entity(e) => {
+                            debug_assert!(self.is_alive_slot(e));
+                            (Some(self.entities.owners[e.slot as usize]), None)
                         }
-                        ScopeTarget::House(h) => {
+                        SlotTarget::House(h) => {
                             if h.0 as usize >= self.houses.len() {
                                 return Err(StepError::InvalidHouse(h));
                             }
                             (Some(h), None)
                         }
-                        ScopeTarget::Ally(id) => (None, Some(id)),
-                        ScopeTarget::Side(_) | ScopeTarget::Global => (None, None),
+                        SlotTarget::Ally(id) => (None, Some(id)),
+                        SlotTarget::Side(_) | SlotTarget::Global => (None, None),
                     };
                     if self.rules.counters().get(counter.0 as usize).is_none() {
                         return Err(StepError::InvalidCounter(counter));
                     }
-                    if self.counter(target, counter).is_none() {
+                    if self.counter_slot(target, counter).is_none() {
                         return Err(StepError::CounterScopeMismatch(counter));
                     }
                     let entity = match target {
-                        ScopeTarget::Entity(e) => Some(e),
+                        SlotTarget::Entity(e) => Some(e),
                         _ => None,
                     };
                     self.add_counter(target, counter, delta).then_some(Event {
@@ -581,7 +588,7 @@ impl Sim {
                         depth: 0,
                     })
                 }
-                Command::SetAlliance { house, alliance } => {
+                SlotCommand::SetAlliance { house, alliance } => {
                     let Some(setup) = self.house_setup.get_mut(house.0 as usize) else {
                         return Err(StepError::InvalidHouse(house));
                     };
@@ -595,7 +602,7 @@ impl Sim {
                     }
                     None
                 }
-                Command::Move {
+                SlotCommand::Move {
                     house,
                     ref entities,
                     target,
@@ -604,7 +611,7 @@ impl Sim {
                     self.issue_movement(house, entities, &[target], append, false);
                     None
                 }
-                Command::Patrol {
+                SlotCommand::Patrol {
                     house,
                     ref entities,
                     ref points,
@@ -630,57 +637,35 @@ impl Sim {
         self.advance_movement();
         Ok(self.frame)
     }
-    fn add_counter(&mut self, target: ScopeTarget, id: CounterId, delta: i64) -> bool {
+    fn add_counter(&mut self, target: SlotTarget, id: CounterId, delta: i64) -> bool {
         let Some(value) = self.counter_candidate(target, id, delta) else {
             return false;
         };
         self.set_counter(target, id, value);
         true
     }
-    fn counter_candidate(&self, target: ScopeTarget, id: CounterId, delta: i64) -> Option<i64> {
+    fn counter_candidate(&self, target: SlotTarget, id: CounterId, delta: i64) -> Option<i64> {
         let def = &self.rules.counters()[id.0 as usize];
-        let old = self.counter(target, id).expect("valid counter target");
+        let old = self.counter_slot(target, id).expect("valid counter target");
         let value = (old as i128 + delta as i128).clamp(def.min as i128, def.max as i128) as i64;
         (value != old).then_some(value)
     }
     fn set_entity_tag(&mut self, slot: u32, tag: TagId, present: bool) {
-        if present {
-            self.entity_tags[tag.0 as usize]
-                .get_or_insert_with(Default::default)
-                .set(slot as usize, true);
-        } else if let Some(set) = &mut self.entity_tags[tag.0 as usize] {
-            set.set(slot as usize, false);
-        }
-        track(
-            &mut self.entity_components[slot as usize].tags,
-            tag.0,
-            present,
-        );
+        self.entities.set_tag(slot, tag.0, present);
     }
-    fn set_counter(&mut self, target: ScopeTarget, id: CounterId, value: i64) {
+    fn set_counter(&mut self, target: SlotTarget, id: CounterId, value: i64) {
         let nondefault = value != self.rules.counters()[id.0 as usize].initial;
         match target {
-            ScopeTarget::Entity(e) => {
-                if nondefault {
-                    self.entity_counters[id.0 as usize]
-                        .get_or_insert_with(Default::default)
-                        .insert(e.slot, value);
-                } else if let Some(set) = &mut self.entity_counters[id.0 as usize] {
-                    set.remove(e.slot);
-                }
-                track(
-                    &mut self.entity_components[e.slot as usize].counters,
-                    id.0,
-                    nondefault,
-                );
+            SlotTarget::Entity(e) => {
+                self.entities.set_counter(e.slot, id.0, value, nondefault);
             }
-            ScopeTarget::House(h) => {
+            SlotTarget::House(h) => {
                 let house = &mut self.houses[h.0 as usize];
                 house.counters[self.house_counter_index[id.0 as usize].unwrap()] = value;
                 track(&mut house.components.counters, id.0, nondefault);
             }
             target => {
-                if let ScopeTarget::Ally(AllianceId(group)) = target {
+                if let SlotTarget::Ally(AllianceId(group)) = target {
                     scopes::ensure_group(&mut self.alliances, group);
                 }
                 let group = self.group_mut(target).expect("valid group");

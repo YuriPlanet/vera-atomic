@@ -1,3 +1,113 @@
+use super::{HouseId, MAX_ENTITIES, Position, SlotHandle, StepError, TemplateId};
+
+/// Owns entity allocation and all slot-indexed component lifecycle data.
+pub(super) struct EntityStore {
+    pub(super) generations: Vec<u32>,
+    pub(super) live: Vec<bool>,
+    pub(super) positions: Vec<Position>,
+    pub(super) owners: Vec<HouseId>,
+    pub(super) templates: Vec<TemplateId>,
+    pub(super) free: Vec<u32>,
+    pub(super) entity_tags: Vec<Option<PagedBitSet>>,
+    pub(super) entity_counters: Vec<Option<DenseSparseSet<i64>>>,
+    pub(super) entity_components: Vec<Components>,
+}
+
+impl EntityStore {
+    pub(super) fn new(tags: usize, counters: usize) -> Self {
+        Self {
+            generations: Vec::new(),
+            live: Vec::new(),
+            positions: Vec::new(),
+            owners: Vec::new(),
+            templates: Vec::new(),
+            free: Vec::new(),
+            entity_tags: (0..tags).map(|_| None).collect(),
+            entity_counters: (0..counters).map(|_| None).collect(),
+            entity_components: Vec::new(),
+        }
+    }
+
+    pub(super) fn allocate(
+        &mut self,
+        template: TemplateId,
+        house: HouseId,
+        position: Position,
+    ) -> Result<SlotHandle, StepError> {
+        let slot = if let Some(slot) = self.free.pop() {
+            slot
+        } else {
+            if self.live.len() >= MAX_ENTITIES {
+                return Err(StepError::EntityCapacity);
+            }
+            let slot = self.live.len() as u32;
+            self.live.push(false);
+            self.generations.push(0);
+            self.positions.push(position);
+            self.owners.push(house);
+            self.templates.push(template);
+            self.entity_components.push(Components::default());
+            slot
+        };
+        let i = slot as usize;
+        self.live[i] = true;
+        self.positions[i] = position;
+        self.owners[i] = house;
+        self.templates[i] = template;
+        Ok(SlotHandle {
+            slot,
+            generation: self.generations[i],
+        })
+    }
+
+    pub(super) fn despawn(&mut self, entity: SlotHandle) {
+        let i = entity.slot as usize;
+        self.live[i] = false;
+        for tag in self.entity_components[i].tags.drain(..) {
+            self.entity_tags[tag as usize]
+                .as_mut()
+                .unwrap()
+                .set(i, false);
+        }
+        for counter in self.entity_components[i].counters.drain(..) {
+            self.entity_counters[counter as usize]
+                .as_mut()
+                .unwrap()
+                .remove(entity.slot);
+        }
+        if let Some(next) = self.generations[i].checked_add(1) {
+            self.generations[i] = next;
+            self.free.push(entity.slot);
+        }
+    }
+
+    pub(super) fn set_tag(&mut self, slot: u32, id: u32, present: bool) {
+        if present {
+            self.entity_tags[id as usize]
+                .get_or_insert_with(Default::default)
+                .set(slot as usize, true);
+        } else if let Some(set) = &mut self.entity_tags[id as usize] {
+            set.set(slot as usize, false);
+        }
+        track(&mut self.entity_components[slot as usize].tags, id, present);
+    }
+
+    pub(super) fn set_counter(&mut self, slot: u32, id: u32, value: i64, nondefault: bool) {
+        if nondefault {
+            self.entity_counters[id as usize]
+                .get_or_insert_with(Default::default)
+                .insert(slot, value);
+        } else if let Some(set) = &mut self.entity_counters[id as usize] {
+            set.remove(slot);
+        }
+        track(
+            &mut self.entity_components[slot as usize].counters,
+            id,
+            nondefault,
+        );
+    }
+}
+
 // Sparse-set swap removal is intentionally not observable: iteration and hash
 // always follow slot order, and components are cleared on despawn.
 #[derive(Clone, Debug)]
@@ -21,6 +131,11 @@ impl<T> DenseSparseSet<T> {
         let i = page[slot as usize % 256];
         (i != u32::MAX).then(|| &self.values[i as usize])
     }
+    pub(super) fn get_mut(&mut self, slot: u32) -> Option<&mut T> {
+        let page = self.sparse.get(slot as usize / 256)?.as_ref()?;
+        let i = page[slot as usize % 256];
+        (i != u32::MAX).then(|| &mut self.values[i as usize])
+    }
     pub(super) fn insert(&mut self, slot: u32, value: T) {
         let slot = slot as usize;
         let page_index = slot / 256;
@@ -37,31 +152,48 @@ impl<T> DenseSparseSet<T> {
             self.values.push(value);
         }
     }
-    pub(super) fn remove(&mut self, slot: u32) {
-        let Some(page) = self
+    pub(super) fn remove(&mut self, slot: u32) -> Option<T> {
+        let page = self
             .sparse
             .get_mut(slot as usize / 256)
-            .and_then(Option::as_mut)
-        else {
-            return;
-        };
+            .and_then(Option::as_mut)?;
         let index = std::mem::replace(&mut page[slot as usize % 256], u32::MAX);
         if index == u32::MAX {
-            return;
+            return None;
         }
         let i = index as usize;
         self.slots.swap_remove(i);
-        self.values.swap_remove(i);
+        let value = self.values.swap_remove(i);
         if i < self.slots.len() {
             let moved = self.slots[i] as usize;
             self.sparse[moved / 256].as_mut().unwrap()[moved % 256] = index;
         }
+        Some(value)
     }
 }
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct BitSet(pub(super) Vec<u64>);
 impl BitSet {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.iter().all(|word| *word == 0)
+    }
+    pub(super) fn len(&self) -> usize {
+        self.0.iter().map(|word| word.count_ones() as usize).sum()
+    }
+    pub(super) fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0.iter().enumerate().flat_map(|(block, word)| {
+            let mut remaining = *word;
+            std::iter::from_fn(move || {
+                if remaining == 0 {
+                    return None;
+                }
+                let bit = remaining.trailing_zeros() as usize;
+                remaining &= remaining - 1;
+                Some(block * 64 + bit)
+            })
+        })
+    }
     pub(super) fn contains(&self, index: usize) -> bool {
         self.0
             .get(index / 64)

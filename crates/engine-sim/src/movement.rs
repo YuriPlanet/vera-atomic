@@ -2,7 +2,7 @@ use super::path_queue::PathQueue;
 use super::search::{
     FORMATION_LIMIT, SEARCH_LIMIT, SearchFailure, SearchWorkspace, formation_candidates,
 };
-use super::storage::BitSet;
+use super::storage::{BitSet, DenseSparseSet};
 use super::*;
 use std::collections::VecDeque;
 
@@ -45,7 +45,7 @@ impl MovementDiagnosticKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MovementDiagnostic {
     pub frame: u64,
-    pub entity: Option<EntityHandle>,
+    pub entity: Option<EntityId>,
     pub kind: MovementDiagnosticKind,
 }
 #[derive(Clone)]
@@ -55,12 +55,15 @@ struct Order {
     index: usize,
 }
 #[derive(Default)]
-struct Unit {
+struct Anchor {
     cell: Option<CellCoord>,
     facing: u16,
+}
+#[derive(Default)]
+struct Unit {
     path: VecDeque<CellCoord>,
     orders: VecDeque<Order>,
-    request: Option<(u64, EntityHandle)>,
+    request: Option<(u64, SlotHandle)>,
     retries: u8,
     replans: u8,
     reserved: Option<CellCoord>,
@@ -69,7 +72,8 @@ struct Unit {
 }
 #[derive(Default)]
 pub(super) struct Movement {
-    units: Vec<Option<Unit>>,
+    anchors: Vec<Option<Anchor>>,
+    units: DenseSparseSet<Unit>,
     occupancy: Occupancy,
     active: BitSet,
     requests: PathQueue,
@@ -110,7 +114,7 @@ impl MotionReservations {
 }
 
 struct MotionDelta {
-    entity: EntityHandle,
+    entity: SlotHandle,
     action: MotionAction,
 }
 
@@ -130,7 +134,7 @@ enum MotionAction {
 #[derive(Default)]
 struct Occupancy {
     bounds: Option<engine_map::CellBounds>,
-    owners: Vec<Option<EntityHandle>>,
+    owners: Vec<Option<SlotHandle>>,
 }
 impl Occupancy {
     fn new(bounds: Option<engine_map::CellBounds>) -> Self {
@@ -139,7 +143,7 @@ impl Occupancy {
             owners: vec![None; bounds.map_or(0, |b| b.len())],
         }
     }
-    fn owner(&self, cell: CellCoord) -> Option<EntityHandle> {
+    fn owner(&self, cell: CellCoord) -> Option<SlotHandle> {
         self.bounds
             .and_then(|b| b.index(cell))
             .and_then(|i| self.owners[i.as_usize()])
@@ -150,12 +154,12 @@ impl Occupancy {
             .expect("occupied cell within map bounds")
             .as_usize()
     }
-    fn insert(&mut self, cell: CellCoord, entity: EntityHandle) {
+    fn insert(&mut self, cell: CellCoord, entity: SlotHandle) {
         let index = self.index(cell);
         assert!(self.owners[index].is_none(), "cell already occupied");
         self.owners[index] = Some(entity);
     }
-    fn remove(&mut self, cell: CellCoord, entity: EntityHandle) {
+    fn remove(&mut self, cell: CellCoord, entity: SlotHandle) {
         let index = self.index(cell);
         assert_eq!(self.owners[index], Some(entity), "occupancy owner mismatch");
         self.owners[index] = None;
@@ -187,40 +191,42 @@ impl Movement {
     fn occupied(&self, cell: CellCoord) -> bool {
         self.occupancy.owner(cell).is_some()
     }
-    pub(super) fn spawn(&mut self, entity: EntityHandle, position: Position) {
+    pub(super) fn spawn(&mut self, entity: SlotHandle, position: Position) {
         let i = entity.slot as usize;
-        if self.units.len() <= i {
-            self.units.resize_with(i + 1, || None);
+        if self.anchors.len() <= i {
+            self.anchors.resize_with(i + 1, || None);
         }
         let cell = cell_of(position);
-        self.units[i] = Some(Unit {
+        self.anchors[i] = Some(Anchor {
             cell,
-            ..Unit::default()
+            ..Anchor::default()
         });
         if let Some(cell) = cell {
             self.occupancy.insert(cell, entity);
         }
     }
-    pub(super) fn despawn(&mut self, entity: EntityHandle) {
-        if let Some(unit) = self
-            .units
+    pub(super) fn despawn(&mut self, entity: SlotHandle) {
+        if let Some(anchor) = self
+            .anchors
             .get_mut(entity.slot as usize)
             .and_then(Option::take)
+            && let Some(cell) = anchor.cell
         {
-            if let Some(cell) = unit.cell {
-                self.occupancy.remove(cell, entity);
-            }
+            self.occupancy.remove(cell, entity);
+        }
+        if let Some(unit) = self.units.remove(entity.slot) {
             if let Some(cell) = unit.reserved {
                 self.occupancy.remove(cell, entity);
             }
             if let Some(request) = unit.request {
                 self.requests.remove(&request);
             }
-            self.active.set(entity.slot as usize, false);
         }
+        self.active.set(entity.slot as usize, false);
     }
-    pub(super) fn facing(&self, entity: EntityHandle) -> u16 {
-        self.units
+
+    pub(super) fn facing(&self, entity: SlotHandle) -> u16 {
+        self.anchors
             .get(entity.slot as usize)
             .and_then(Option::as_ref)
             .map_or(0, |u| u.facing)
@@ -228,28 +234,23 @@ impl Movement {
 }
 
 impl Sim {
-    pub fn movement_status(&self, entity: EntityHandle) -> Option<MovementStatus> {
-        if !self.is_alive(entity) {
+    pub fn movement_status(&self, id: EntityId) -> Option<MovementStatus> {
+        let entity = self.registry.get(id)?;
+        if !self.is_alive_slot(entity) {
             return None;
         }
-        Some(
-            self.movement
-                .units
-                .get(entity.slot as usize)
-                .and_then(Option::as_ref)
-                .map_or(
-                    MovementStatus {
-                        ready: true,
-                        arrivals: 0,
-                        cycles: 0,
-                    },
-                    |unit| MovementStatus {
-                        ready: unit.orders.is_empty(),
-                        arrivals: unit.arrivals,
-                        cycles: unit.cycles,
-                    },
-                ),
-        )
+        Some(self.movement.units.get(entity.slot).map_or(
+            MovementStatus {
+                ready: true,
+                arrivals: 0,
+                cycles: 0,
+            },
+            |unit| MovementStatus {
+                ready: unit.orders.is_empty(),
+                arrivals: unit.arrivals,
+                cycles: unit.cycles,
+            },
+        ))
     }
     pub fn movement_diagnostics(&self) -> &[MovementDiagnostic] {
         &self.movement.diagnostics
@@ -263,7 +264,7 @@ impl Sim {
     pub(super) fn issue_movement(
         &mut self,
         house: HouseId,
-        entities: &[EntityHandle],
+        entities: &[SlotHandle],
         points: &[CellCoord],
         append: bool,
         patrol: bool,
@@ -287,10 +288,11 @@ impl Sim {
         source.sort_unstable();
         if source.windows(2).any(|w| w[0] == w[1])
             || source.iter().any(|&e| {
-                if !self.is_alive(e) || self.owners[e.slot as usize] != house {
+                if !self.is_alive_slot(e) || self.entities.owners[e.slot as usize] != house {
                     return true;
                 }
-                let template = &self.rules.templates()[self.templates[e.slot as usize].0 as usize];
+                let template =
+                    &self.rules.templates()[self.entities.templates[e.slot as usize].0 as usize];
                 let Some(locomotor) = template.locomotor else {
                     return true;
                 };
@@ -299,10 +301,10 @@ impl Sim {
                 {
                     return true;
                 }
-                let unit = self.movement.units[e.slot as usize].as_ref().unwrap();
-                append
-                    && unit.orders.iter().map(|o| o.points.len()).sum::<usize>() + points.len()
-                        > MAX_WAYPOINTS
+                let queued = self.movement.units.get(e.slot).map_or(0, |unit| {
+                    unit.orders.iter().map(|o| o.points.len()).sum::<usize>()
+                });
+                append && queued + points.len() > MAX_WAYPOINTS
             })
         {
             self.reject_move();
@@ -310,7 +312,7 @@ impl Sim {
         }
         let members = source.clone();
         source.sort_by_key(|e| {
-            let c = self.movement.units[e.slot as usize]
+            let c = self.movement.anchors[e.slot as usize]
                 .as_ref()
                 .unwrap()
                 .cell
@@ -320,7 +322,7 @@ impl Sim {
         let cells: Vec<_> = source
             .iter()
             .map(|entity| {
-                self.movement.units[entity.slot as usize]
+                self.movement.anchors[entity.slot as usize]
                     .as_ref()
                     .unwrap()
                     .cell
@@ -406,7 +408,10 @@ impl Sim {
             }
         }
         for (entity, destinations) in source.into_iter().zip(assigned) {
-            let unit = self.movement.units[entity.slot as usize].as_mut().unwrap();
+            if self.movement.units.get(entity.slot).is_none() {
+                self.movement.units.insert(entity.slot, Unit::default());
+            }
+            let unit = self.movement.units.get_mut(entity.slot).unwrap();
             if !append {
                 if let Some(request) = unit.request.take() {
                     self.movement.requests.remove(&request);
@@ -453,10 +458,14 @@ impl Sim {
             self.movement.work.requests_out_of_order |= previous.is_some_and(|key| request < key);
             previous = Some(request);
             let entity = request.1;
-            let unit = self.movement.units[entity.slot as usize].as_mut().unwrap();
+            let unit = self.movement.units.get_mut(entity.slot).unwrap();
             unit.request = None;
             let target = unit.orders.front().unwrap().points[unit.orders.front().unwrap().index];
-            let start = unit.cell.unwrap();
+            let start = self.movement.anchors[entity.slot as usize]
+                .as_ref()
+                .unwrap()
+                .cell
+                .unwrap();
             let occupancy = &self.movement.occupancy;
             let mut remaining = SEARCH_LIMIT;
             let mut path = Err(SearchFailure::NoPath);
@@ -497,7 +506,7 @@ impl Sim {
                     }
                     self.movement.diagnostics.push(MovementDiagnostic {
                         frame: self.frame,
-                        entity: Some(entity),
+                        entity: self.registry.id(entity),
                         kind: match error {
                             SearchFailure::NoPath => MovementDiagnosticKind::NoPath,
                             SearchFailure::Budget => MovementDiagnosticKind::SearchBudget,
@@ -522,16 +531,20 @@ impl Sim {
             while active != 0 {
                 let i = word * 64 + active.trailing_zeros() as usize;
                 active &= active - 1;
-                let entity = EntityHandle {
+                let entity = SlotHandle {
                     slot: i as u32,
-                    generation: self.generations[i],
+                    generation: self.entities.generations[i],
                 };
-                let unit = movement.units[i].as_ref().expect("active unit");
+                let unit = movement.units.get(i as u32).expect("active unit");
                 if unit.request.is_some() {
                     continue;
                 }
                 let action = if let Some(to) = unit.path.front().copied() {
-                    let from = unit.cell.expect("unit has a ground anchor");
+                    let from = movement.anchors[i]
+                        .as_ref()
+                        .unwrap()
+                        .cell
+                        .expect("unit has a ground anchor");
                     let reserve = unit.reserved.is_none();
                     if reserve && movement.reservations.occupied(&movement.occupancy, to) {
                         MotionAction::Blocked
@@ -539,7 +552,8 @@ impl Sim {
                         if reserve {
                             movement.reservations.set(&movement.occupancy, to, true);
                         }
-                        let locomotor = self.rules.templates()[self.templates[i].0 as usize]
+                        let locomotor = self.rules.templates()
+                            [self.entities.templates[i].0 as usize]
                             .locomotor
                             .expect("active unit has a locomotor");
                         let speed = self.rules.locomotors[locomotor.0 as usize]
@@ -548,7 +562,10 @@ impl Sim {
                             .clamp(0, 1i64 << 32);
                         let tx = (i64::from(to.x) << 32) + (1 << 31);
                         let ty = (i64::from(to.y) << 32) + (1 << 31);
-                        let (x, y) = (self.positions[i].x.to_bits(), self.positions[i].y.to_bits());
+                        let (x, y) = (
+                            self.entities.positions[i].x.to_bits(),
+                            self.entities.positions[i].y.to_bits(),
+                        );
                         let x = x + (tx - x).clamp(-speed, speed);
                         let y = y + (ty - y).clamp(-speed, speed);
                         let arrived = x == tx && y == ty;
@@ -586,7 +603,8 @@ impl Sim {
         let MotionDelta { entity, action } = delta;
         let i = entity.slot as usize;
         let movement = &mut self.movement;
-        let unit = movement.units[i].as_mut().expect("active unit");
+        let unit = movement.units.get_mut(i as u32).expect("active unit");
+        let anchor = movement.anchors[i].as_mut().expect("active anchor");
         match action {
             MotionAction::Blocked => {
                 unit.retries += 1;
@@ -607,7 +625,7 @@ impl Sim {
                     }
                     movement.diagnostics.push(MovementDiagnostic {
                         frame: self.frame,
-                        entity: Some(entity),
+                        entity: self.registry.id(entity),
                         kind: MovementDiagnosticKind::Congested,
                     });
                 }
@@ -626,12 +644,12 @@ impl Sim {
                     movement.occupancy.insert(to, entity);
                     unit.reserved = Some(to);
                 }
-                self.positions[i] = position;
-                unit.facing = facing;
+                self.entities.positions[i] = position;
+                anchor.facing = facing;
                 if arrived {
                     movement.occupancy.remove(from, entity);
                     unit.reserved = None;
-                    unit.cell = Some(to);
+                    anchor.cell = Some(to);
                     unit.path.pop_front();
                     unit.retries = 0;
                     unit.replans = 0;
@@ -642,7 +660,7 @@ impl Sim {
             return;
         }
         let current_target = unit.orders.front().map(|order| order.points[order.index]);
-        if current_target != unit.cell {
+        if current_target != anchor.cell {
             let request = (self.frame, entity);
             unit.request = Some(request);
             movement.requests.insert(request);
@@ -678,16 +696,18 @@ impl Movement {
         self.work = MovementWork::default();
     }
     pub(super) fn hash(&self, h: &mut super::hash::Fnv) {
-        h.u64(self.units.len() as u64);
-        for unit in &self.units {
-            let Some(unit) = unit else {
+        h.u64(self.anchors.len() as u64);
+        for (slot, anchor) in self.anchors.iter().enumerate() {
+            let Some(anchor) = anchor else {
                 h.u8(0);
                 continue;
             };
+            let default = Unit::default();
+            let unit = self.units.get(slot as u32).unwrap_or(&default);
             h.u8(1);
-            hash_cell_option(h, unit.cell);
+            hash_cell_option(h, anchor.cell);
             hash_cell_option(h, unit.reserved);
-            h.u32(u32::from(unit.facing));
+            h.u32(u32::from(anchor.facing));
             h.u8(unit.retries);
             h.u8(unit.replans);
             h.u64(unit.arrivals);
@@ -728,5 +748,57 @@ fn hash_cell_option(h: &mut super::hash::Fnv, cell: Option<CellCoord>) {
             hash_cell(h, cell);
         }
         None => h.u8(0),
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+
+    #[test]
+    fn idle_entities_do_not_allocate_queues_and_reuse_clears_state() {
+        let mut movement = Movement::new(None);
+        let position = Position {
+            x: SimFixed::from_bits(0),
+            y: SimFixed::from_bits(0),
+        };
+        for slot in 0..MAX_ENTITIES as u32 {
+            movement.spawn(
+                SlotHandle {
+                    slot,
+                    generation: 0,
+                },
+                position,
+            );
+        }
+        assert_eq!(movement.anchors.len(), MAX_ENTITIES);
+        assert!(movement.units.values.is_empty());
+        let old = SlotHandle {
+            slot: 7,
+            generation: 0,
+        };
+        movement.units.insert(
+            old.slot,
+            Unit {
+                arrivals: 3,
+                ..Unit::default()
+            },
+        );
+        movement.despawn(old);
+        movement.spawn(
+            SlotHandle {
+                slot: 7,
+                generation: 1,
+            },
+            position,
+        );
+        assert!(movement.units.get(7).is_none());
+        assert_eq!(
+            movement.facing(SlotHandle {
+                slot: 7,
+                generation: 1
+            }),
+            0
+        );
     }
 }

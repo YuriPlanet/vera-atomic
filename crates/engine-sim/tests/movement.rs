@@ -109,8 +109,7 @@ fn fixed_speed_patrol_and_handle_reuse() {
     sim.step(&[Command::Despawn { entity }, spawn(0, 0, 0)])
         .unwrap();
     let replacement = sim.entities().next().unwrap();
-    assert_eq!(replacement.slot, entity.slot);
-    assert_ne!(replacement.generation, entity.generation);
+    assert_ne!(replacement, entity);
     assert!(sim.movement_status(entity).is_none());
     assert_eq!(sim.movement_status(replacement).unwrap().cycles, 0);
 }
@@ -140,7 +139,7 @@ fn competing_motion_commits_the_lower_handle_first() {
 
 #[test]
 fn half_speed_reserves_both_cells_and_despawn_releases_them_for_reuse() {
-    fn moving() -> (Sim, engine_sim::EntityHandle) {
+    fn moving() -> (Sim, engine_sim::EntityId) {
         let mut sim = sim();
         sim.step(&[spawn(0, 0, 0)]).unwrap();
         let entity = sim.entities().next().unwrap();
@@ -166,8 +165,7 @@ fn half_speed_reserves_both_cells_and_despawn_releases_them_for_reuse() {
         .unwrap();
     let entities: Vec<_> = sim.entities().collect();
     assert_eq!(entities.len(), 2);
-    assert_eq!(entities[0].slot, entity.slot);
-    assert_ne!(entities[0].generation, entity.generation);
+    assert_ne!(entities[0], entity);
     assert_eq!(sim.position(entities[0]), Some(position(0, 0)));
     assert_eq!(sim.position(entities[1]), Some(position(1, 0)));
 }
@@ -347,7 +345,9 @@ fn path_budget_is_fifo_and_group_destinations_are_distinct() {
     let advanced: Vec<_> = entities
         .iter()
         .copied()
-        .filter(|e| sim.position(*e).unwrap() != position(e.slot as i32, 0))
+        .enumerate()
+        .filter(|(index, e)| sim.position(*e).unwrap() != position(*index as i32, 0))
+        .map(|(_, e)| e)
         .collect();
     assert_eq!(advanced.len(), 32);
     assert_eq!(advanced, entities[..32]);

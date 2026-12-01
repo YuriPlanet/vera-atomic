@@ -3,9 +3,7 @@ use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
 use engine_net::{Recorder, Replay, ReplayError};
 use engine_schema::compile_ini;
-use engine_sim::{
-    Command, EntityHandle, HouseId, HouseSetup, MovementDiagnosticKind, Position, Sim,
-};
+use engine_sim::{Command, EntityId, HouseId, HouseSetup, MovementDiagnosticKind, Position, Sim};
 use std::{io, sync::Arc};
 
 const RULES: &str =
@@ -71,7 +69,7 @@ pub fn record() -> io::Result<(Replay, Observations)> {
         .map_err(|e| io::Error::other(format!("{e:?}")))?;
     sim.step(&setup)
         .map_err(|e| io::Error::other(format!("{e:?}")))?;
-    let entities: Vec<EntityHandle> = sim.entities().collect();
+    let entities: Vec<EntityId> = sim.entities().collect();
     let tank = entities[0];
     let wall_handle = entities[1];
     let mut recorder = Recorder::new(&compiled.rules, Arc::clone(&map), house(), setup)?;
@@ -113,10 +111,8 @@ pub fn record() -> io::Result<(Replay, Observations)> {
             .iter()
             .any(|d| d.kind == MovementDiagnosticKind::Congested);
         if frame == 100 {
-            observations.reused = !sim.is_alive(wall_handle)
-                && sim
-                    .entities()
-                    .any(|e| e.slot == wall_handle.slot && e.generation != wall_handle.generation);
+            observations.reused =
+                !sim.is_alive(wall_handle) && sim.entities().any(|e| e != wall_handle && e != tank);
         }
     }
     Ok((recorder.finish()?, observations))
