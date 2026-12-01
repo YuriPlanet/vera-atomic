@@ -21,6 +21,7 @@ pub(super) struct Hit {
     pub(super) source: Option<SlotHandle>,
     pub(super) target: SlotHandle,
     pub(super) damage: i64,
+    pub(super) firepower: Option<i64>,
     pub(super) warhead: Option<WarheadId>,
     pub(super) depth: u8,
     pub(super) chain: Option<usize>,
@@ -65,6 +66,12 @@ impl Damage {
             hash.u32(hit.target.slot);
             hash.u32(hit.target.generation);
             hash.i64(hit.damage);
+            if let Some(firepower) = hit.firepower {
+                hash.u8(1);
+                hash.i64(firepower);
+            } else {
+                hash.u8(0);
+            }
             hash.u8(hit.depth);
             if let Some(warhead) = hit.warhead {
                 hash.u8(1);
@@ -88,6 +95,12 @@ impl Damage {
 }
 
 impl Sim {
+    fn weapon_damage_factor(&self, source: SlotHandle) -> i64 {
+        self.entities
+            .modifiers
+            .factor(source, ModifierKind::WeaponDamage)
+    }
+
     /// Current and maximum health of a living entity with a vitality component.
     pub fn health(&self, entity: EntityId) -> Option<(i64, i64)> {
         let handle = self.registry.get(entity)?;
@@ -129,14 +142,11 @@ impl Sim {
             return;
         };
         let response = self.rules.damage_response(hit.warhead, entity.armor);
-        let firepower = hit
-            .source
-            .filter(|&source| self.is_alive_slot(source))
-            .map_or(1 << 32, |source| {
-                self.entities
-                    .modifiers
-                    .factor(source, ModifierKind::WeaponDamage)
-            });
+        let firepower = hit.firepower.unwrap_or_else(|| {
+            hit.source
+                .filter(|&source| self.is_alive_slot(source))
+                .map_or(1 << 32, |source| self.weapon_damage_factor(source))
+        });
         let damage_taken = self
             .entities
             .modifiers

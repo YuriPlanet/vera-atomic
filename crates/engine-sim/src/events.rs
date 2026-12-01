@@ -524,6 +524,7 @@ impl Sim {
                 self.damage.pending.push(Hit {
                     source: event.entity(),
                     target,
+                    firepower: None,
                     damage: write
                         .value
                         .clamp(i128::from(i64::MIN), i128::from(i64::MAX))
@@ -660,6 +661,7 @@ pub(super) fn compute_unsupported(
                     | Component::EcaHost
                     | Component::Vitality
                     | Component::UiBindings
+                    | Component::Weapons
             ) && !(has_map && matches!(c, Component::LocomotorTrack | Component::CommandQueue))
         }) || e
             .counters
@@ -674,7 +676,7 @@ pub(super) fn compute_unsupported(
                             || !valid_speed(locomotor.speed)
                     })
             })
-            || !e.weapon_slots.is_empty()
+            || !super::weapons::supported(rules, e, has_map)
             || !e.abilities.is_empty()
             || e.alpha.is_some()
             || e.collider_enabled.is_some()

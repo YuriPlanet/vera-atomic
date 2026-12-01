@@ -165,10 +165,14 @@ pub use movement::{
 mod path_queue;
 mod scopes;
 mod search;
+mod spatial;
 mod storage;
+mod target_filter;
 mod timers;
+mod weapons;
 use events::{Bucket, Event};
 use storage::{EntityStore, House, track};
+pub use weapons::{WeaponDiagnostic, WeaponDiagnosticKind};
 
 pub struct Sim {
     rules: Rules,
@@ -195,6 +199,8 @@ pub struct Sim {
     timers: timers::Timers,
     elapsed_timers: Vec<timers::TimerOccurrence>,
     damage: damage::Damage,
+    weapons: weapons::Weapons,
+    spatial: spatial::SpatialIndex,
 }
 
 impl Sim {
@@ -309,6 +315,8 @@ impl Sim {
         let rules_fingerprint = rules.fingerprint();
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
         let movement = movement::Movement::new(map.as_deref());
+        let weapons = weapons::Weapons::new();
+        let spatial = spatial::SpatialIndex::new(map.as_deref());
         Ok(Self {
             rules,
             rules_fingerprint,
@@ -334,6 +342,8 @@ impl Sim {
             timers,
             elapsed_timers: Vec::new(),
             damage: damage::Damage::default(),
+            weapons,
+            spatial,
         })
     }
     pub fn entities(&self) -> impl Iterator<Item = EntityId> + '_ {
@@ -492,6 +502,7 @@ impl Sim {
     fn step_inner(&mut self, commands: &[Command]) -> Result<u64, StepError> {
         self.diagnostics.clear();
         self.movement.clear_diagnostics();
+        self.weapons.clear_diagnostics();
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
         for command in commands {
@@ -516,6 +527,13 @@ impl Sim {
                     let entity = self.entities.allocate(template, house, position)?;
                     self.registry.insert(entity).expect("capacity checked");
                     let slot = entity.slot;
+                    self.spatial.insert(entity, position);
+                    self.weapons.spawn(
+                        entity,
+                        self.rules.templates()[template.0 as usize]
+                            .weapon_slots
+                            .len(),
+                    );
                     if let Some(max_hp) = self.rules.templates()[template.0 as usize].max_hp {
                         self.entities.health.insert(slot, max_hp);
                     }
@@ -621,10 +639,17 @@ impl Sim {
         self.roots = roots;
         self.advance_movement();
         self.resolve_damage(&mut frame_derived, &mut frame_fused);
+        if !frame_fused {
+            self.auto_weapons();
+            self.resolve_damage(&mut frame_derived, &mut frame_fused);
+        }
         self.drain_due_events(frame_derived, frame_fused);
         Ok(self.frame)
     }
     fn despawn_entity(&mut self, entity: SlotHandle) {
+        self.spatial
+            .remove(entity, self.entities.positions[entity.slot as usize]);
+        self.weapons.despawn(entity);
         self.timers.remove_entity(entity);
         self.movement.despawn(entity);
         self.registry.remove(entity);

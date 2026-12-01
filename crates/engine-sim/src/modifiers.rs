@@ -90,14 +90,30 @@ impl Modifiers {
     }
 
     pub(super) fn factor(&self, entity: SlotHandle, kind: ModifierKind) -> i64 {
-        self.targets
-            .get(entity.slot)
-            .into_iter()
-            .flatten()
-            .filter(|entry| entry.kind == kind)
-            .fold(1_i64 << 32, |result, entry| {
-                ((i128::from(result) * i128::from(entry.factor)) >> 32).min(i128::from(i64::MAX))
-                    as i64
+        let mut budget = usize::MAX;
+        self.factor_bounded(entity, kind, &mut budget)
+            .expect("entity-bounded modifier list fits usize")
+    }
+
+    pub(super) fn factor_bounded(
+        &self,
+        entity: SlotHandle,
+        kind: ModifierKind,
+        budget: &mut usize,
+    ) -> Result<i64, ()> {
+        let Some(entries) = self.targets.get(entity.slot) else {
+            return Ok(1_i64 << 32);
+        };
+        let first = entries.partition_point(|entry| entry.kind < kind);
+        entries[first..]
+            .iter()
+            .take_while(|entry| entry.kind == kind)
+            .try_fold(1_i64 << 32, |result, entry| {
+                *budget = budget.checked_sub(1).ok_or(())?;
+                Ok(
+                    ((i128::from(result) * i128::from(entry.factor)) >> 32)
+                        .min(i128::from(i64::MAX)) as i64,
+                )
             })
     }
 
