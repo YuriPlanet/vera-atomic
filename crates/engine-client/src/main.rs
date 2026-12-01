@@ -163,7 +163,13 @@ impl App {
             (MouseButton::Left, ElementState::Pressed) => self.drag = Some(self.cursor),
             (MouseButton::Left, ElementState::Released) => {
                 if let Some(start) = self.drag.take() {
-                    let found = select(&camera, &self.frame.entities, start, self.cursor);
+                    let found = select(
+                        &camera,
+                        &self.frame.entities,
+                        &self.terrain_index,
+                        start,
+                        self.cursor,
+                    );
                     if !self.shift {
                         self.selected.clear();
                     }

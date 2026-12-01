@@ -11,6 +11,7 @@ pub mod terrain;
 
 use engine_render_proto::{Entity, Handle, TerrainPacket};
 use std::collections::BTreeSet;
+use terrain::TerrainIndex;
 
 pub const HALF_WIDTH: f32 = 32.0;
 pub const HALF_HEIGHT: f32 = 16.0;
@@ -114,9 +115,11 @@ impl Camera {
 }
 
 /// Select projected centers in a rectangle or the nearest unit for a click.
+/// The terrain argument preserves the selection API. Entities supply world height.
 pub fn select(
     camera: &Camera,
     entities: &[Entity],
+    _terrain: &TerrainIndex,
     start: [f32; 2],
     end: [f32; 2],
 ) -> BTreeSet<Handle> {
@@ -147,7 +150,6 @@ pub fn select(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terrain::TerrainIndex;
     use engine_render_proto::{Cell, Entity, Layer};
 
     fn terrain() -> TerrainPacket {
@@ -253,6 +255,7 @@ mod tests {
         let selected = select(
             &camera,
             &[entity(1, 2, 3), entity(2, 4, 3)],
+            &TerrainIndex::new(&terrain()),
             [center[0] - 8.0, center[1] - 8.0],
             [center[0] + 8.0, center[1] + 8.0],
         );
@@ -266,7 +269,13 @@ mod tests {
             size: [800.0, 600.0],
         };
         let entities: Vec<_> = (0..1000).map(|slot| entity(slot, 0, 0)).collect();
-        let selected = select(&camera, &entities, [390.0, 290.0], [410.0, 310.0]);
+        let selected = select(
+            &camera,
+            &entities,
+            &TerrainIndex::new(&terrain()),
+            [390.0, 290.0],
+            [410.0, 310.0],
+        );
         assert_eq!(selected.len(), 1000);
     }
 
@@ -282,22 +291,24 @@ mod tests {
         air.z = 4_i64 << 32;
         air.layer = Layer::Air;
         let entities = [ground, air];
+        let index = TerrainIndex::new(&terrain());
         let low = camera.screen(project_entity(&ground));
         let high = camera.screen(project_entity(&air));
         assert_eq!(low[0], high[0]);
         assert_eq!(low[1] - high[1], 4.0 * HEIGHT_STEP);
         assert_eq!(
-            select(&camera, &entities, high, high),
+            select(&camera, &entities, &index, high, high),
             BTreeSet::from([air.handle])
         );
         assert_eq!(
-            select(&camera, &entities, low, low),
+            select(&camera, &entities, &index, low, low),
             BTreeSet::from([ground.handle])
         );
         assert_eq!(
             select(
                 &camera,
                 &entities,
+                &index,
                 [high[0] - 4.0, high[1] - 4.0],
                 [high[0] + 4.0, high[1] + 4.0]
             ),
