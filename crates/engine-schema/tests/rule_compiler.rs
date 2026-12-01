@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use engine_schema::{
     ActorSelector as A, ConditionOp as C, EffectOp as E, EventOp, IniLayer, RuleKind,
     compile_layers,
@@ -66,9 +69,9 @@ fn six_independent_fixtures_produce_deterministic_programs() {
 #[test]
 fn numeric_binary_version_and_little_endian_layout_are_stable() {
     let bytes = compile("empty.ini", "").rules.to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 4];
-    // Zero tags, followed by sixteen empty tables.
-    expected.extend_from_slice(&[0; 17 * 4]);
+    let mut expected = vec![0x56, 0x41, 0, 7];
+    // Zero tags, followed by eighteen empty tables.
+    expected.extend_from_slice(&[0; 19 * 4]);
     assert_eq!(bytes, expected);
 
     let bytes = compile(
@@ -77,14 +80,14 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     )
     .rules
     .to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 4];
+    let mut expected = vec![0x56, 0x41, 0, 7];
     expected.extend_from_slice(&0u32.to_le_bytes()); // tags
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(1); // House
     expected.extend_from_slice(&(-2i64).to_le_bytes());
     expected.extend_from_slice(&258i64.to_le_bytes());
     expected.extend_from_slice(&1i64.to_le_bytes());
-    expected.extend_from_slice(&[0; 15 * 4]);
+    expected.extend_from_slice(&[0; 17 * 4]);
     assert_eq!(bytes, expected);
 }
 #[test]
@@ -256,15 +259,15 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
 }
 #[test]
 fn shield_preset_legacy_and_explicit_atoms_are_byte_identical() {
-    let explicit = "[Entity:Shield_Unit]\nComponents=Transform,Vitality,Counters,EcaHost,UiBindings\n@Preset=StandardShield(Max=300,RegenPerSec=10,IdleDelay=90,BarColor=Blue)\n";
-    let legacy = "[Entity:Shield_Unit]\nComponents=Transform,Vitality,Counters,EcaHost,UiBindings\nShield.Strength=300\nShield.Respawn=10\nShield.RespawnRate=15\nShield.IdleRate=90\n";
+    let explicit = "[Entity:Shield_Unit]\nComponents=Transform,Vitality,Counters,EcaHost,UiBindings\nVitality.MaxHP=300\n@Preset=StandardShield(Max=300,RegenPerSec=10,IdleDelay=90,BarColor=Blue)\n";
+    let legacy = "[Entity:Shield_Unit]\nComponents=Transform,Vitality,Counters,EcaHost,UiBindings\nVitality.MaxHP=300\nShield.Strength=300\nShield.Respawn=10\nShield.RespawnRate=15\nShield.IdleRate=90\n";
     let expected = compile(FIXTURES[2].0, FIXTURES[2].1).rules.to_bytes();
     assert_eq!(expected, compile("preset.ini", explicit).rules.to_bytes());
     assert_eq!(expected, compile("legacy.ini", legacy).rules.to_bytes());
     let atomic_program = compile(FIXTURES[2].0, FIXTURES[2].1).rules;
     assert_eq!(atomic_program, compile("preset.ini", explicit).rules);
     assert_eq!(atomic_program, compile("legacy.ini", legacy).rules);
-    let positional = "[Entity:Shield_Unit]\nComponents=Transform,Vitality,Counters,EcaHost,UiBindings\n@Preset=StandardShield(300)\n";
+    let positional = "[Entity:Shield_Unit]\nComponents=Transform,Vitality,Counters,EcaHost,UiBindings\nVitality.MaxHP=300\n@Preset=StandardShield(300)\n";
     assert_eq!(
         expected,
         compile("positional.ini", positional).rules.to_bytes()

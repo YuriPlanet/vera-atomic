@@ -1,0 +1,207 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Authoritative health and one ordered damage transaction at a time.
+
+use super::events::{Bucket, Event};
+use super::hash::Fnv;
+use super::{EntityId, Sim, SlotHandle, SlotTarget};
+use engine_schema::{ModifierKind, WarheadId};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Phase {
+    PreTake,
+    PreFatal,
+    PostTake,
+    Death,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Hit {
+    pub(super) source: Option<SlotHandle>,
+    pub(super) target: SlotHandle,
+    pub(super) damage: i64,
+    pub(super) firepower: Option<i64>,
+    pub(super) warhead: Option<WarheadId>,
+    pub(super) depth: u8,
+    pub(super) chain: Option<usize>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct ChainStatus {
+    pub(super) derived: usize,
+    pub(super) stopped: bool,
+}
+
+#[derive(Default)]
+pub(super) struct ChainProgress {
+    pub(super) token: Option<usize>,
+    pub(super) status: ChainStatus,
+}
+
+#[derive(Default)]
+pub(super) struct Damage {
+    pub(super) pending: Vec<Hit>,
+    pub(super) chains: Vec<ChainStatus>,
+    pub(super) remaining: i64,
+    pub(super) prevent_death: bool,
+}
+
+fn scale_damage(value: i64, factor: i64) -> i64 {
+    let scaled = (i128::from(value) * i128::from(factor)) / (1i128 << 32);
+    scaled.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+}
+
+impl Damage {
+    pub(super) fn hash(&self, hash: &mut Fnv) {
+        hash.u64(self.pending.len() as u64);
+        for hit in &self.pending {
+            if let Some(source) = hit.source {
+                hash.u8(1);
+                hash.u32(source.slot);
+                hash.u32(source.generation);
+            } else {
+                hash.u8(0);
+            }
+            hash.u32(hit.target.slot);
+            hash.u32(hit.target.generation);
+            hash.i64(hit.damage);
+            if let Some(firepower) = hit.firepower {
+                hash.u8(1);
+                hash.i64(firepower);
+            } else {
+                hash.u8(0);
+            }
+            hash.u8(hit.depth);
+            if let Some(warhead) = hit.warhead {
+                hash.u8(1);
+                hash.u32(warhead.0);
+            } else {
+                hash.u8(0);
+            }
+            if let Some(chain) = hit.chain {
+                hash.u8(1);
+                hash.u64(chain as u64);
+            } else {
+                hash.u8(0);
+            }
+        }
+        hash.u64(self.chains.len() as u64);
+        for chain in &self.chains {
+            hash.u64(chain.derived as u64);
+            hash.u8(u8::from(chain.stopped));
+        }
+    }
+}
+
+impl Sim {
+    fn weapon_damage_factor(&self, source: SlotHandle) -> i64 {
+        self.entities
+            .modifiers
+            .factor(source, ModifierKind::WeaponDamage)
+    }
+
+    /// Current and maximum health of a living entity with a vitality component.
+    pub fn health(&self, entity: EntityId) -> Option<(i64, i64)> {
+        let handle = self.registry.get(entity)?;
+        let template = self.template_slot(handle)?;
+        let max = self.rules.templates()[template.0 as usize].max_hp?;
+        self.entities.health.get(handle.slot).map(|&hp| (hp, max))
+    }
+
+    pub(super) fn resolve_damage(&mut self, frame_derived: &mut usize, fused: &mut bool) {
+        let mut queue = std::mem::take(&mut self.damage.pending);
+        let mut cursor = 0;
+        while cursor < queue.len() {
+            let hit = queue[cursor];
+            cursor += 1;
+            self.apply_hit(hit, frame_derived, fused);
+            queue.append(&mut self.damage.pending);
+        }
+        queue.clear();
+        self.damage.pending = queue;
+        // Timer roots run after this stage and can create chains for next frame.
+        self.damage.chains.clear();
+    }
+
+    fn apply_hit(&mut self, hit: Hit, frame_derived: &mut usize, fused: &mut bool) {
+        let mut chain = ChainProgress {
+            token: hit.chain,
+            status: hit
+                .chain
+                .map_or_else(ChainStatus::default, |id| self.damage.chains[id]),
+        };
+        if chain.status.stopped {
+            return;
+        }
+        let Some(template) = self.template_slot(hit.target) else {
+            return;
+        };
+        let entity = &self.rules.templates()[template.0 as usize];
+        let Some(max_hp) = entity.max_hp else {
+            return;
+        };
+        let response = self.rules.damage_response(hit.warhead, entity.armor);
+        let firepower = hit.firepower.unwrap_or_else(|| {
+            hit.source
+                .filter(|&source| self.is_alive_slot(source))
+                .map_or(1 << 32, |source| self.weapon_damage_factor(source))
+        });
+        let damage_taken = self
+            .entities
+            .modifiers
+            .factor(hit.target, ModifierKind::DamageTaken);
+        let powered = scale_damage(hit.damage, firepower);
+        let armored = scale_damage(powered, response.factor);
+        let pending = scale_damage(armored, damage_taken);
+        if pending == 0 {
+            return;
+        }
+        self.damage.remaining = pending;
+        self.damage.prevent_death = false;
+        self.damage_event(hit, Phase::PreTake, frame_derived, fused, &mut chain);
+        let Some(&old) = self.entities.health.get(hit.target.slot) else {
+            return;
+        };
+        if self.damage.remaining >= old {
+            self.damage_event(hit, Phase::PreFatal, frame_derived, fused, &mut chain);
+        }
+        let minimum = i128::from(self.damage.prevent_death);
+        let next = (i128::from(old) - i128::from(self.damage.remaining))
+            .clamp(minimum, i128::from(max_hp)) as i64;
+        if next != old {
+            self.entities.health.insert(hit.target.slot, next);
+            self.damage_event(hit, Phase::PostTake, frame_derived, fused, &mut chain);
+        }
+        if next == 0 {
+            self.damage_event(hit, Phase::Death, frame_derived, fused, &mut chain);
+            self.despawn_entity(hit.target);
+        }
+    }
+
+    fn damage_event(
+        &mut self,
+        hit: Hit,
+        phase: Phase,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+        chain: &mut ChainProgress,
+    ) {
+        if *fused || chain.status.stopped {
+            return;
+        }
+        self.drain_chain(
+            Event {
+                bucket: Some(Bucket::Damage(phase)),
+                subject: SlotTarget::Entity(hit.target),
+                source: hit.source,
+                target: Some(hit.target),
+                depth: hit.depth,
+            },
+            &[],
+            frame_derived,
+            fused,
+            chain,
+        );
+    }
+}

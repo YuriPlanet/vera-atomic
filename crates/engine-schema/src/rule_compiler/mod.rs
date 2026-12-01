@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Layered loader and typed rule compilation.
 mod compile;
 mod cycles;
@@ -53,6 +56,8 @@ pub enum Kind {
     Locomotor,
     UiSlot,
     UiPanel,
+    Armor,
+    Warhead,
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)

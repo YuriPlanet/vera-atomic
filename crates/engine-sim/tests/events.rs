@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use engine_math::SimFixed;
 use engine_schema::{CounterId, compile_ini};
 use engine_sim::{AllianceId, Command, EntityId, HouseId, Position, ScopeTarget, Sim, StepError};
@@ -19,6 +22,252 @@ fn change(entity: EntityId, counter: CounterId, delta: i64) -> Command {
         counter,
         delta,
     }
+}
+
+#[test]
+fn extending_an_active_timer_changes_its_deadline_and_count_clears_on_reuse() {
+    let compiled = compile_ini(
+        "timer-lifetime.ini",
+        "
+[Tag:Fired]
+[Tag:Leaked]
+[Counter:Extend]
+Scope=Entity
+Min=0
+Max=1
+Initial=0
+[Entity:Unit]
+Events=Start,Extend,Pulse,LeakCheck
+[Event:Start]
+Event=OnSpawn
+Effect=Eff_ResetTimer(Self,Pulse,2)
+[Event:Extend]
+Event=OnCounterChanged(Extend)
+Effect=Eff_AddTimerDuration(Self,Pulse,2)
+[Event:Pulse]
+Event=OnCustomSignal(Pulse)
+Condition=Cond_TriggeredTimesGTE(Self,Pulse,1)
+Effect=Eff_SetTag(Self,Fired,true)
+[Event:LeakCheck]
+Event=OnSpawn
+Condition=Cond_TriggeredTimesGTE(Self,Pulse,1)
+Effect=Eff_SetTag(Global,Leaked,true)
+",
+    )
+    .unwrap();
+    let unit = compiled.symbols.template("Unit").unwrap();
+    let extend = compiled.symbols.counter("Extend").unwrap();
+    let fired = compiled.symbols.tag("Fired").unwrap();
+    let leaked = compiled.symbols.tag("Leaked").unwrap();
+    let mut sim = Sim::new(compiled.rules, 1);
+    sim.step(&[spawn(unit)]).unwrap();
+    let old = sim.entities().next().unwrap();
+    sim.step(&[change(old, extend, 1)]).unwrap();
+    sim.step(&[]).unwrap();
+    sim.step(&[]).unwrap();
+    assert!(!sim.has_tag(ScopeTarget::Entity(old), fired));
+    sim.step(&[]).unwrap();
+    assert!(sim.has_tag(ScopeTarget::Entity(old), fired));
+    sim.step(&[Command::Despawn { entity: old }, spawn(unit)])
+        .unwrap();
+    assert!(!sim.has_tag(ScopeTarget::Global, leaked));
+    let new = sim.entities().next().unwrap();
+    assert_ne!(old, new);
+    assert!(!sim.has_tag(ScopeTarget::Entity(new), fired));
+}
+
+#[test]
+fn named_boolean_conditions_use_current_subject_and_house_tag_index() {
+    let ini = "
+[Tag:HouseReady]
+[Tag:Result]
+[Entity:Drone]
+Events=Start,Check
+[Condition:House]
+Op=Cond_HasTag(OwnerHouse,HouseReady)
+[Condition:Alive]
+Op=Cond_EntityAlive(Self)
+[Condition:MissingSource]
+Op=Cond_EntityAlive(Source)
+[Condition:NoSource]
+Not=MissingSource
+[Condition:Either]
+Any=MissingSource,Alive
+[Condition:AllReady]
+All=House,Either,NoSource
+[Counter:C]
+Scope=Entity
+Min=0
+Max=10
+Initial=0
+[Event:Start]
+Event=OnSpawn
+Effect=Eff_SetTag(OwnerHouse,HouseReady,true),Eff_AddCounter(Self,C,1)
+[Event:Check]
+Event=OnCounterChanged(C)
+Condition=AllReady
+Effect=Eff_SetTag(Self,Result,true)
+";
+    let compiled = compile_ini("named.ini", ini).unwrap();
+    let tag = compiled.symbols.tag("Result").unwrap();
+    let template = compiled.symbols.template("Drone").unwrap();
+    let mut sim = Sim::new(compiled.rules, 1);
+    sim.step(&[spawn(template)]).unwrap();
+    let entity = sim.entities().next().unwrap();
+    assert!(sim.has_tag(ScopeTarget::Entity(entity), tag));
+}
+
+#[test]
+fn oversized_condition_expansion_is_rejected_at_initialization() {
+    let mut ini = String::from(
+        "[Entity:Drone]\nEvents=E\n[Event:E]\nEvent=OnSpawn\nCondition=C13\n[Condition:C0]\nOp=Cond_Always\n",
+    );
+    for i in 1..=13 {
+        ini.push_str(&format!("[Condition:C{i}]\nAll=C{},C{}\n", i - 1, i - 1));
+    }
+    let compiled = compile_ini("bounded-conditions.ini", &ini).unwrap();
+    let error = Sim::try_new(compiled.rules, 1).err().unwrap();
+    assert_eq!(
+        error.unsupported_operations,
+        [engine_sim::RuntimeUnsupported::Event(
+            engine_schema::EventId(0)
+        )]
+    );
+}
+
+#[test]
+fn timer_writes_merge_and_counts_track_only_dispatched_signals() {
+    let ini = "
+[Tag:Second]
+[Counter:C]
+Scope=Entity
+Min=0
+Max=10
+Initial=0
+[Entity:Drone]
+Events=Start,Pulse,Reschedule
+[Event:Start]
+Event=OnSpawn
+Effect=Eff_ResetTimer(Self,Pulse,5),Eff_ResetTimer(Self,Pulse,1),Eff_AddTimerDuration(Self,Pulse,2)
+[Event:Pulse]
+Event=OnCustomSignal(Pulse)
+Condition=Cond_TriggeredTimesGTE(Self,Pulse,1)
+Effect=Eff_AddCounter(Self,C,1)
+[Event:Reschedule]
+Event=OnCounterChanged(C)
+Effect=Eff_ResetTimer(Self,Pulse,1),Eff_CancelTimer(Self,Pulse),Eff_AddTimerDuration(Self,Pulse,5)
+";
+    let compiled = compile_ini("timer-merge.ini", ini).unwrap();
+    let template = compiled.symbols.template("Drone").unwrap();
+    let counter = compiled.symbols.counter("C").unwrap();
+    let mut sim = Sim::new(compiled.rules, 1);
+    sim.step(&[spawn(template)]).unwrap();
+    let entity = sim.entities().next().unwrap();
+    let subject = ScopeTarget::Entity(entity);
+    sim.step(&[]).unwrap();
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.counter(subject, counter), Some(0));
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.counter(subject, counter), Some(1));
+    for _ in 0..8 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.counter(subject, counter), Some(1));
+}
+
+#[test]
+fn modifiers_merge_by_source_and_clear_on_removal_and_slot_reuse() {
+    let ini = "
+[Counter:C]
+Scope=Entity
+Min=0
+Max=10
+Initial=0
+[Entity:Drone]
+Events=Start,Remove
+[Entity:Idle]
+[Event:Start]
+Event=OnSpawn
+Effect=Eff_SetModifier(Self,Self,WeaponDamage,2),Eff_SetModifier(Self,Self,WeaponDamage,1.5),Eff_SetModifier(Self,Self,MoveSpeed,0.5)
+[Event:Remove]
+Event=OnCounterChanged(C)
+Effect=Eff_SetModifier(Self,Self,WeaponDamage,3),Eff_RemoveModifier(Self,Self,WeaponDamage)
+";
+    let compiled = compile_ini("modifiers.ini", ini).unwrap();
+    let drone = compiled.symbols.template("Drone").unwrap();
+    let idle = compiled.symbols.template("Idle").unwrap();
+    let counter = compiled.symbols.counter("C").unwrap();
+    let mut sim = Sim::new(compiled.rules, 1);
+    sim.step(&[spawn(drone)]).unwrap();
+    let entity = sim.entities().next().unwrap();
+    use engine_schema::ModifierKind::{MoveSpeed, WeaponDamage};
+    assert_eq!(sim.modifier_factor(entity, WeaponDamage), Some(3_i64 << 31));
+    assert_eq!(sim.modifier_factor(entity, MoveSpeed), Some(1_i64 << 31));
+    sim.step(&[change(entity, counter, 1)]).unwrap();
+    assert_eq!(sim.modifier_factor(entity, WeaponDamage), Some(1_i64 << 32));
+    sim.step(&[Command::Despawn { entity }, spawn(idle)])
+        .unwrap();
+    let replacement = sim.entities().next().unwrap();
+    assert_eq!(sim.modifier_factor(entity, MoveSpeed), None);
+    assert_eq!(
+        sim.modifier_factor(replacement, MoveSpeed),
+        Some(1_i64 << 32)
+    );
+}
+
+#[test]
+fn cancelled_timer_is_not_counted_before_later_dispatches() {
+    let ini = "
+[Tag:Twice]
+[Counter:Control]
+Scope=Entity
+Min=0
+Max=10
+Initial=0
+[Counter:Hits]
+Scope=Entity
+Min=0
+Max=10
+Initial=0
+[Entity:Drone]
+Events=Start,Change,Count,Second
+[Event:Start]
+Event=OnSpawn
+Effect=Eff_ResetTimer(Self,Count,1),Eff_CancelTimer(Self,Count)
+[Event:Change]
+Event=OnCounterChanged(Control)
+Effect=Eff_ResetTimer(Self,Count,2)
+[Event:Count]
+Event=OnCustomSignal(Count)
+Effect=Eff_AddCounter(Self,Hits,1)
+[Event:Second]
+Event=OnCustomSignal(Count)
+Condition=Cond_TriggeredTimesGTE(Self,Count,2)
+Effect=Eff_SetTag(Self,Twice,true)
+";
+    let compiled = compile_ini("cancel-count.ini", ini).unwrap();
+    let template = compiled.symbols.template("Drone").unwrap();
+    let control = compiled.symbols.counter("Control").unwrap();
+    let hits = compiled.symbols.counter("Hits").unwrap();
+    let twice = compiled.symbols.tag("Twice").unwrap();
+    let mut sim = Sim::new(compiled.rules, 1);
+    sim.step(&[spawn(template)]).unwrap();
+    let entity = sim.entities().next().unwrap();
+    let subject = ScopeTarget::Entity(entity);
+    for _ in 0..3 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.counter(subject, hits), Some(0));
+    sim.step(&[change(entity, control, 1)]).unwrap();
+    sim.step(&[]).unwrap();
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.counter(subject, hits), Some(1));
+    assert!(!sim.has_tag(subject, twice));
+    sim.step(&[change(entity, control, 1)]).unwrap();
+    sim.step(&[]).unwrap();
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.counter(subject, hits), Some(2));
+    assert!(sim.has_tag(subject, twice));
 }
 
 #[test]

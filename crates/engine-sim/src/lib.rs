@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Deterministic, single-writer fixed-step simulation.
 //!
 //! A step applies commands in order, then processes their root events in order.
@@ -138,6 +141,7 @@ pub enum DiagnosticKind {
     DepthLimit,
     EventLimit,
     FrameEventLimit,
+    AmbiguousInterception,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,10 +151,13 @@ pub struct Diagnostic {
     pub kind: DiagnosticKind,
 }
 
+mod conditions;
+mod damage;
 mod events;
 mod hash;
 mod identity;
 pub use identity::EntityId;
+mod modifiers;
 mod movement;
 pub use movement::{
     MovementDiagnostic, MovementDiagnosticKind, MovementStatus, MovementWork, PATHS_PER_FRAME,
@@ -158,10 +165,14 @@ pub use movement::{
 mod path_queue;
 mod scopes;
 mod search;
+mod spatial;
 mod storage;
+mod target_filter;
 mod timers;
+mod weapons;
 use events::{Bucket, Event};
 use storage::{EntityStore, House, track};
+pub use weapons::{WeaponDiagnostic, WeaponDiagnosticKind};
 
 pub struct Sim {
     rules: Rules,
@@ -187,9 +198,22 @@ pub struct Sim {
     event_writes: Vec<events::PendingWrite>,
     timers: timers::Timers,
     elapsed_timers: Vec<timers::TimerOccurrence>,
+    damage: damage::Damage,
+    weapons: weapons::Weapons,
+    spatial: spatial::SpatialIndex,
 }
 
 impl Sim {
+    /// Combined Q32.32 factor in stable source order, or None for a stale entity ID.
+    pub fn modifier_factor(
+        &self,
+        entity: EntityId,
+        kind: engine_schema::ModifierKind,
+    ) -> Option<i64> {
+        self.registry
+            .get(entity)
+            .map(|handle| self.entities.modifiers.factor(handle, kind))
+    }
     pub fn new(rules: Rules, house_count: u32) -> Self {
         Self::try_new(rules, house_count).expect("simulation rules contain unsupported operations")
     }
@@ -261,6 +285,16 @@ impl Sim {
                 }
             }
         }
+        for condition in &rules.conditions {
+            if let Some(Condition::HasTag {
+                actor: ActorSelector::OwnerHouse,
+                tag,
+                ..
+            }) = condition.op
+            {
+                house_tag_index[tag.0 as usize] = Some(0);
+            }
+        }
         for (next, index) in house_tag_index.iter_mut().flatten().enumerate() {
             *index = next;
         }
@@ -281,6 +315,8 @@ impl Sim {
         let rules_fingerprint = rules.fingerprint();
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
         let movement = movement::Movement::new(map.as_deref());
+        let weapons = weapons::Weapons::new();
+        let spatial = spatial::SpatialIndex::new(map.as_deref());
         Ok(Self {
             rules,
             rules_fingerprint,
@@ -305,6 +341,9 @@ impl Sim {
             event_writes: Vec::new(),
             timers,
             elapsed_timers: Vec::new(),
+            damage: damage::Damage::default(),
+            weapons,
+            spatial,
         })
     }
     pub fn entities(&self) -> impl Iterator<Item = EntityId> + '_ {
@@ -463,6 +502,7 @@ impl Sim {
     fn step_inner(&mut self, commands: &[Command]) -> Result<u64, StepError> {
         self.diagnostics.clear();
         self.movement.clear_diagnostics();
+        self.weapons.clear_diagnostics();
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
         for command in commands {
@@ -487,6 +527,16 @@ impl Sim {
                     let entity = self.entities.allocate(template, house, position)?;
                     self.registry.insert(entity).expect("capacity checked");
                     let slot = entity.slot;
+                    self.spatial.insert(entity, position);
+                    self.weapons.spawn(
+                        entity,
+                        self.rules.templates()[template.0 as usize]
+                            .weapon_slots
+                            .len(),
+                    );
+                    if let Some(max_hp) = self.rules.templates()[template.0 as usize].max_hp {
+                        self.entities.health.insert(slot, max_hp);
+                    }
                     if self.map.is_some() {
                         self.movement.spawn(entity, position);
                     }
@@ -500,6 +550,8 @@ impl Sim {
                     Some(Event {
                         bucket: Some(Bucket::Spawn),
                         subject: SlotTarget::Entity(entity),
+                        source: None,
+                        target: None,
                         depth: 0,
                     })
                 }
@@ -508,10 +560,7 @@ impl Sim {
                         .registry
                         .get(entity)
                         .ok_or(StepError::InvalidEntity(entity))?;
-                    self.timers.remove_entity(entity);
-                    self.movement.despawn(entity);
-                    self.registry.remove(entity);
-                    self.entities.despawn(entity);
+                    self.despawn_entity(entity);
                     None
                 }
                 Command::AddCounter {
@@ -588,9 +637,23 @@ impl Sim {
             }
         }
         self.roots = roots;
-        self.drain_due_events(frame_derived, frame_fused);
         self.advance_movement();
+        self.resolve_damage(&mut frame_derived, &mut frame_fused);
+        if !frame_fused {
+            self.auto_weapons();
+            self.resolve_damage(&mut frame_derived, &mut frame_fused);
+        }
+        self.drain_due_events(frame_derived, frame_fused);
         Ok(self.frame)
+    }
+    fn despawn_entity(&mut self, entity: SlotHandle) {
+        self.spatial
+            .remove(entity, self.entities.positions[entity.slot as usize]);
+        self.weapons.despawn(entity);
+        self.timers.remove_entity(entity);
+        self.movement.despawn(entity);
+        self.registry.remove(entity);
+        self.entities.despawn(entity);
     }
     fn add_counter(&mut self, target: SlotTarget, id: CounterId, delta: i64) -> bool {
         let Some(value) = self.counter_candidate(target, id, i128::from(delta)) else {

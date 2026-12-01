@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Immutable, typed rule tables shared by the compiler and simulator.
 
 use crate::{CounterDef, CounterId, TagId, TemplateId};
@@ -7,6 +10,8 @@ macro_rules! ids { ($($name:ident),* $(,)?) => {$ (
     pub struct $name(pub u32);
 )*}; }
 ids!(
+    ArmorId,
+    WarheadId,
     EventId,
     ConditionId,
     EffectId,
@@ -118,6 +123,9 @@ pub enum EventOp {
     ReachTarget,
     EntityEnterArea,
     PreTakeDamage,
+    PreFatalDamage,
+    PostTakeDamage,
+    Death,
     PeriodicTick(i64),
     CustomSignal(EventId),
     CounterChanged(CounterId),
@@ -127,6 +135,15 @@ pub enum CounterComparison {
     Greater,
     GreaterOrEqual,
     Less,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[repr(u8)]
+pub enum ModifierKind {
+    WeaponDamage = 0,
+    DamageTaken = 1,
+    MoveSpeed = 2,
+    AttackSpeed = 3,
+    Range = 4,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConditionOp {
@@ -145,6 +162,7 @@ pub enum ConditionOp {
     Always,
     EntityAlive(ActorSelector),
     OwnerHasEntityWithTag(TagId),
+    TriggeredTimesGte(ActorSelector, EventId, i64),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EffectOp {
@@ -168,8 +186,9 @@ pub enum EffectOp {
     ModifyWeaponDamage(ActorSelector, i64),
     NotifyHouseEntitiesWithTag(ActorSelector, TagId, EventId),
     EnqueueFreeProduction(ActorSelector, AbilityId),
-    DealDamage(ActorSelector, i64),
+    DealDamage(ActorSelector, i64, Option<WarheadId>),
     DestroySelf,
+    PreventDeath,
     RefundCostIfAny,
     RelocateGroup(ActorSelector, ActorSelector),
     MoveTo(ActorSelector, DestinationSelector),
@@ -178,6 +197,11 @@ pub enum EffectOp {
     SpawnEntity(TemplateId),
     SignalAfter(ActorSelector, EventId, i64),
     SignalAfterIf(ActorSelector, EventId, i64, ConditionId),
+    ResetTimer(ActorSelector, EventId, i64),
+    CancelTimer(ActorSelector, EventId),
+    AddTimerDuration(ActorSelector, EventId, i64),
+    SetModifier(ActorSelector, ActorSelector, ModifierKind, i64),
+    RemoveModifier(ActorSelector, ActorSelector, ModifierKind),
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FilterOp {
@@ -194,6 +218,7 @@ pub struct EntityDef {
     pub components: Vec<Component>,
     pub tags: Vec<TagId>,
     pub max_hp: Option<i64>,
+    pub armor: Option<ArmorId>,
     pub locomotor: Option<LocomotorId>,
     pub weapon_slots: Vec<WeaponSlotId>,
     pub events: Vec<EventId>,
@@ -250,6 +275,8 @@ pub struct FilterDef {
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct WeaponSlotDef {
+    /// Q32.32 cells, bounded by the runtime.
+    pub range: Option<i64>,
     pub ability: Option<AbilityId>,
     pub select_conditions: Vec<ConditionOp>,
     pub target_filter: Option<FilterId>,
@@ -298,6 +325,35 @@ pub struct UiSlotDef {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiPanelDef {}
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ArmorDef {
+    pub parent: Option<ArmorId>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DamageResponse {
+    pub factor: i64,
+    pub acquire: bool,
+    pub retaliate: bool,
+    pub force: bool,
+}
+
+impl Default for DamageResponse {
+    fn default() -> Self {
+        Self {
+            factor: 1 << 32,
+            acquire: true,
+            retaliate: true,
+            force: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct WarheadDef {
+    pub verses: Vec<(ArmorId, DamageResponse)>,
+}
+
 /// A single immutable compilation consumed directly by the simulation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TypedTables {
@@ -318,4 +374,6 @@ pub struct TypedTables {
     pub locomotors: Vec<LocomotorDef>,
     pub ui_slots: Vec<UiSlotDef>,
     pub ui_panels: Vec<UiPanelDef>,
+    pub armors: Vec<ArmorDef>,
+    pub warheads: Vec<WarheadDef>,
 }

@@ -1,6 +1,22 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::parse::{Index, Parse, call};
 use super::typed::*;
 use crate::{CounterId, TagId, TemplateId};
+
+impl Parse for ModifierKind {
+    fn parse(s: &str, _: &Index) -> Result<Self, String> {
+        match s.trim() {
+            "WeaponDamage" => Ok(Self::WeaponDamage),
+            "DamageTaken" => Ok(Self::DamageTaken),
+            "MoveSpeed" => Ok(Self::MoveSpeed),
+            "AttackSpeed" => Ok(Self::AttackSpeed),
+            "Range" => Ok(Self::Range),
+            _ => Err(format!("invalid modifier kind {s}")),
+        }
+    }
+}
 
 impl Parse for ActorSelector {
     fn parse(s: &str, i: &Index) -> Result<Self, String> {
@@ -35,6 +51,9 @@ impl Parse for EventOp {
             ("OnReachTarget", []) => Self::ReachTarget,
             ("OnEntityEnterArea", []) => Self::EntityEnterArea,
             ("OnPreTakeDamage", []) => Self::PreTakeDamage,
+            ("OnPreFatalDamage", []) => Self::PreFatalDamage,
+            ("OnPostTakeDamage", []) => Self::PostTakeDamage,
+            ("OnDeath", []) => Self::Death,
             ("OnPeriodicTick", [a0]) => Self::PeriodicTick(i64::parse(a0, i)?),
             ("OnCustomSignal", [a0]) => Self::CustomSignal(EventId::parse(a0, i)?),
             _ => return Err(format!("unknown operation or invalid arguments: {s}")),
@@ -51,6 +70,11 @@ impl Parse for ConditionOp {
         let result = match (name, args.as_slice()) {
             ("Cond_Always", []) => Self::Always,
             ("Cond_EntityAlive", [a0]) => Self::EntityAlive(ActorSelector::parse(a0, i)?),
+            ("Cond_TriggeredTimesGTE", [a, e, n]) => Self::TriggeredTimesGte(
+                ActorSelector::parse(a, i)?,
+                EventId::parse(e, i)?,
+                i64::parse(n, i)?,
+            ),
             ("Cond_HasTag", [a, tag]) => Self::HasTag {
                 actor: ActorSelector::parse(a, i)?,
                 tag: TagId::parse(tag, i)?,
@@ -136,8 +160,14 @@ impl Parse for EffectOp {
                 Self::EnqueueFreeProduction(ActorSelector::parse(a0, i)?, AbilityId::parse(a1, i)?)
             }
             ("Eff_DealDamage", [a0, a1]) => {
-                Self::DealDamage(ActorSelector::parse(a0, i)?, i64::parse(a1, i)?)
+                Self::DealDamage(ActorSelector::parse(a0, i)?, i64::parse(a1, i)?, None)
             }
+            ("Eff_DealDamage", [a0, a1, warhead]) => Self::DealDamage(
+                ActorSelector::parse(a0, i)?,
+                i64::parse(a1, i)?,
+                Some(WarheadId::parse(warhead, i)?),
+            ),
+            ("Eff_PreventDeath", []) => Self::PreventDeath,
             ("Eff_DestroySelf", []) => Self::DestroySelf,
             ("Eff_RefundCostIfAny", []) => Self::RefundCostIfAny,
             ("Eff_RelocateGroup", [a0, a1]) => {
@@ -165,12 +195,39 @@ impl Parse for EffectOp {
                 i64::parse(a2, i)?,
                 ConditionId::parse(a3, i)?,
             ),
+            ("Eff_ResetTimer", [a, e, n]) => Self::ResetTimer(
+                ActorSelector::parse(a, i)?,
+                EventId::parse(e, i)?,
+                i64::parse(n, i)?,
+            ),
+            ("Eff_CancelTimer", [a, e]) => {
+                Self::CancelTimer(ActorSelector::parse(a, i)?, EventId::parse(e, i)?)
+            }
+            ("Eff_AddTimerDuration", [a, e, n]) => Self::AddTimerDuration(
+                ActorSelector::parse(a, i)?,
+                EventId::parse(e, i)?,
+                i64::parse(n, i)?,
+            ),
+            ("Eff_SetModifier", [a, source, kind, factor]) => Self::SetModifier(
+                ActorSelector::parse(a, i)?,
+                ActorSelector::parse(source, i)?,
+                ModifierKind::parse(kind, i)?,
+                super::parse::Fixed::parse(factor, i)?.0,
+            ),
+            ("Eff_RemoveModifier", [a, source, kind]) => Self::RemoveModifier(
+                ActorSelector::parse(a, i)?,
+                ActorSelector::parse(source, i)?,
+                ModifierKind::parse(kind, i)?,
+            ),
             (_, []) if !s.contains('(') => Self::Ref(EffectId::parse(s, i)?),
             _ => return Err(format!("unknown operation or invalid arguments: {s}")),
         };
-        if matches!(result, Self::SignalAfter(_, _, delay) | Self::SignalAfterIf(_, _, delay, _) if delay <= 0)
+        if matches!(result, Self::SignalAfter(_, _, delay) | Self::SignalAfterIf(_, _, delay, _) | Self::ResetTimer(_, _, delay) | Self::AddTimerDuration(_, _, delay) if delay <= 0)
         {
             return Err("scheduled signal delay must be positive".into());
+        }
+        if matches!(result, Self::SetModifier(_, _, _, factor) if factor < 0) {
+            return Err("modifier factor must be nonnegative".into());
         }
         Ok(result)
     }
