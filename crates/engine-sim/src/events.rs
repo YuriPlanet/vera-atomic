@@ -3,7 +3,7 @@
 
 use super::*;
 use damage::{ChainProgress, Hit, Phase};
-use engine_schema::{RuleDef, WarheadId};
+use engine_schema::{RuleDef, TileEffectId, WarheadId};
 use timers::{TimerKind, TimerOccurrence, TimerTarget};
 
 /// Rule names are IDs, never priorities within a commit.
@@ -13,6 +13,7 @@ pub(super) enum Bucket {
     ReachTarget,
     Counter(CounterId),
     Timer(TimerKind),
+    TilePulse(EventId),
     Damage(Phase),
 }
 
@@ -162,6 +163,7 @@ enum Field {
     Counter(CounterId),
     Signal(EventId),
     Damage(Option<WarheadId>),
+    TileEffect(TileEffectId),
     PreventDeath,
     Destroy,
     Modifier(engine_schema::ModifierKind, SlotHandle),
@@ -178,6 +180,11 @@ pub(super) struct PendingWrite {
     timer_reset: Option<i128>,
     timer_add: i128,
     timer_cancel: bool,
+}
+
+struct WriteBudget {
+    splash: usize,
+    tile_placements: usize,
 }
 
 impl TimerTarget {
@@ -269,8 +276,8 @@ impl Sim {
         event: Event,
         indexes: &[usize],
         writes: &mut Vec<PendingWrite>,
-        splash_budget: &mut usize,
-    ) -> Result<(), EventId> {
+        budget: &mut WriteBudget,
+    ) -> Result<(), (EventId, DiagnosticKind)> {
         let firepower = if event.bucket == Some(Bucket::ReachTarget) {
             event
                 .entity()
@@ -294,8 +301,8 @@ impl Sim {
                         continue;
                     };
                     let contacts = self
-                        .splash_contacts(position, warhead, splash_budget)
-                        .map_err(|()| EventId(index as u32))?;
+                        .splash_contacts(position, warhead, &mut budget.splash)
+                        .map_err(|()| (EventId(index as u32), DiagnosticKind::SplashWorkLimit))?;
                     for (entity, factor) in contacts {
                         writes.push(PendingWrite {
                             target: SlotTarget::Entity(entity),
@@ -328,6 +335,7 @@ impl Sim {
                     Effect::DealDamage(actor, damage, warhead) => {
                         (actor, Field::Damage(warhead), i128::from(damage), 0)
                     }
+                    Effect::ApplyTileEffect(actor, id) => (actor, Field::TileEffect(id), 0, 0),
                     Effect::PreventDeath => (ActorSelector::Self_, Field::PreventDeath, 0, 0),
                     Effect::DestroySelf => (ActorSelector::Self_, Field::Destroy, 0, 0),
                     Effect::SignalAfter(actor, signal, delay) => {
@@ -366,6 +374,12 @@ impl Sim {
                     _ => unreachable!("unsupported attached effect rejected by try_new"),
                 };
                 if let Some(target) = self.actor_target(event, actor) {
+                    if matches!(field, Field::TileEffect(_)) {
+                        budget.tile_placements = budget
+                            .tile_placements
+                            .checked_sub(1)
+                            .ok_or((EventId(index as u32), DiagnosticKind::TilePlacementLimit))?;
+                    }
                     if let Field::Signal(signal) = field {
                         let template = match target {
                             SlotTarget::Entity(entity) => self.template_slot(entity),
@@ -398,21 +412,20 @@ impl Sim {
         event: Event,
         elapsed: &[TimerOccurrence],
         writes: &mut Vec<PendingWrite>,
-        splash_budget: &mut usize,
-    ) -> Result<(), EventId> {
+        budget: &mut WriteBudget,
+    ) -> Result<(), (EventId, DiagnosticKind)> {
         let template = event
             .entity()
             .and_then(|entity| self.template_slot(entity))
             .map(|id| &self.event_rules.templates[id.0 as usize]);
         if let Some(bucket) = event.bucket {
-            self.collect_writes(
-                event,
-                self.event_rules.global.get(bucket),
-                writes,
-                splash_budget,
-            )?;
+            let bucket = match bucket {
+                Bucket::TilePulse(id) => Bucket::Timer(TimerKind::Signal(id)),
+                bucket => bucket,
+            };
+            self.collect_writes(event, self.event_rules.global.get(bucket), writes, budget)?;
             if let Some(template) = template {
-                self.collect_writes(event, template.get(bucket), writes, splash_budget)?;
+                self.collect_writes(event, template.get(bucket), writes, budget)?;
             }
         } else {
             let buckets = template.unwrap_or(&self.event_rules.global);
@@ -421,7 +434,7 @@ impl Sim {
                     event,
                     buckets.get(Bucket::Timer(occurrence.kind)),
                     writes,
-                    splash_budget,
+                    budget,
                 )?;
             }
         }
@@ -460,7 +473,7 @@ impl Sim {
                         merged.timer_cancel |= next.timer_cancel;
                     }
                     Field::Counter(_) | Field::Damage(_) => merged.value += next.value,
-                    Field::PreventDeath | Field::Destroy => {}
+                    Field::PreventDeath | Field::Destroy | Field::TileEffect(_) => {}
                 }
                 merged.intercept |= next.intercept;
                 merged.rule = merged.rule.min(next.rule);
@@ -515,7 +528,37 @@ impl Sim {
             kept += 1;
         }
         writes.truncate(kept);
+        self.reserve_tile_capacity(writes)?;
         Ok((new_events, remaining))
+    }
+
+    fn reserve_tile_capacity(
+        &self,
+        writes: &[PendingWrite],
+    ) -> Result<(), (EventId, DiagnosticKind)> {
+        let available = MAX_ACTIVE_TILE_EFFECTS - self.active_tile_effects();
+        if writes.len() <= available {
+            return Ok(());
+        }
+        let mut pending = Vec::new();
+        let mut rule = None;
+        for write in writes {
+            if let (Field::TileEffect(id), SlotTarget::Entity(target)) = (write.field, write.target)
+                && let Some(position) = self.position_slot(target)
+                && let Some(pair) = self.tile_effects.new_pair(position.cell_floor(), id)
+            {
+                pending.push(pair);
+                rule = Some(rule.map_or(write.rule, |previous: EventId| previous.min(write.rule)));
+            }
+        }
+        if let Some(rule) = rule {
+            pending.sort_unstable();
+            pending.dedup();
+            if pending.len() > available {
+                return Err((rule, DiagnosticKind::TileCapacityLimit));
+            }
+        }
+        Ok(())
     }
 
     fn commit_write(
@@ -581,7 +624,10 @@ impl Sim {
                     token
                 });
                 self.damage.pending.push(Hit {
-                    source: if event.bucket == Some(Bucket::ReachTarget) {
+                    source: if matches!(
+                        event.bucket,
+                        Some(Bucket::ReachTarget | Bucket::TilePulse(_))
+                    ) {
                         event.source
                     } else {
                         event.entity()
@@ -596,6 +642,16 @@ impl Sim {
                     depth: event.depth + 1,
                     chain: Some(token),
                 });
+            }
+            Field::TileEffect(id) => {
+                if let SlotTarget::Entity(target) = write.target
+                    && let Some(position) = self.position_slot(target)
+                {
+                    let source = event.source.or_else(|| event.entity());
+                    let def = &self.rules.tile_effects[id.0 as usize];
+                    self.tile_effects
+                        .apply(position.cell_floor(), id, source, self.frame, def);
+                }
             }
             Field::PreventDeath => self.damage.prevent_death = true,
             Field::Destroy => {
@@ -652,15 +708,19 @@ impl Sim {
                 continue;
             }
             writes.clear();
-            let mut splash_budget = self.splash_work_remaining;
-            let collected = self.event_writes(event, elapsed, &mut writes, &mut splash_budget);
-            self.splash_work_remaining = splash_budget;
-            if let Err(rule) = collected {
+            let mut budget = WriteBudget {
+                splash: self.splash_work_remaining,
+                tile_placements: self.tile_placements_remaining,
+            };
+            let collected = self.event_writes(event, elapsed, &mut writes, &mut budget);
+            self.splash_work_remaining = budget.splash;
+            self.tile_placements_remaining = budget.tile_placements;
+            if let Err((rule, kind)) = collected {
                 chain.status.stopped = true;
                 self.diagnostics.push(Diagnostic {
                     frame: self.frame,
                     rule,
-                    kind: DiagnosticKind::SplashWorkLimit,
+                    kind,
                 });
                 break;
             }
@@ -735,210 +795,42 @@ impl Sim {
         elapsed.clear();
         self.elapsed_timers = elapsed;
     }
-}
 
-/// Capability checks belong to the executor, not the static compiler.
-pub(super) fn compute_unsupported(
-    rules: &Rules,
-    event_rules: &EventRules,
-    has_map: bool,
-) -> Vec<RuntimeUnsupported> {
-    let mut unsupported = Vec::new();
-    for (id, e) in rules.templates().iter().enumerate() {
-        if e.components.iter().any(|c| {
-            !matches!(
-                c,
-                Component::Transform
-                    | Component::Counters
-                    | Component::EcaHost
-                    | Component::Vitality
-                    | Component::UiBindings
-                    | Component::LocomotorBallistic
-                    | Component::Weapons
-                    | Component::Appearance
-            ) && !(has_map && matches!(c, Component::LocomotorTrack | Component::CommandQueue))
-                && !(*c == Component::Collider
-                    && e.components.contains(&Component::LocomotorBallistic))
-        }) || e
-            .counters
-            .iter()
-            .any(|counter| rules.counters()[counter.0 as usize].scope != Scope::Entity)
-            || (e.components.contains(&Component::Vitality) && e.max_hp.is_none_or(|hp| hp <= 0))
-            || ((e.components.contains(&Component::LocomotorTrack)
-                || e.components.contains(&Component::LocomotorBallistic))
-                && e.locomotor.is_none())
-            || e.locomotor.is_some_and(|id| {
-                rules
-                    .locomotors
-                    .get(id.0 as usize)
-                    .is_none_or(|locomotor| match locomotor.mode {
-                        Some(engine_schema::LocomotorMode::GroundTrack) => {
-                            !has_map || !valid_speed(locomotor.speed)
-                        }
-                        Some(engine_schema::LocomotorMode::Ballistic) => {
-                            !projectile::valid_locomotor(locomotor)
-                        }
-                        _ => true,
-                    })
-            })
-            || !super::weapons::supported(rules, e, has_map)
-            || !e.abilities.is_empty()
-            || e.alpha.is_some()
-            || e.collider_enabled.is_some()
+    pub(super) fn dispatch_tile_signal(
+        &mut self,
+        target: SlotHandle,
+        source: Option<SlotHandle>,
+        signal: EventId,
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+    ) {
+        let Some(template) = self.template_slot(target) else {
+            return;
+        };
+        if !self.event_rules.accepts_signal(None, signal)
+            && !self.event_rules.accepts_signal(Some(template), signal)
         {
-            unsupported.push(RuntimeUnsupported::Entity(TemplateId(id as u32)));
+            return;
         }
-    }
-    let actor_ok = |actor| {
-        matches!(
-            actor,
-            ActorSelector::Self_
-                | ActorSelector::OwnerHouse
-                | ActorSelector::OwnerAlliance
-                | ActorSelector::OwnerSide
-                | ActorSelector::Global
-                | ActorSelector::Source
-                | ActorSelector::Target
-        )
-    };
-    let scope_ok = |actor, counter: CounterId| {
-        rules.counters().get(counter.0 as usize).is_some_and(|c| {
-            matches!(
-                (actor, c.scope),
-                (ActorSelector::Self_, Scope::Entity)
-                    | (ActorSelector::Source | ActorSelector::Target, Scope::Entity)
-                    | (ActorSelector::OwnerHouse, Scope::House)
-                    | (ActorSelector::OwnerAlliance, Scope::Ally)
-                    | (ActorSelector::Global, Scope::Global)
-            )
-        })
-    };
-    for (id, e) in rules.rules().iter().enumerate() {
-        if !e.global && e.templates.is_empty() {
-            continue;
-        }
-        let damage_event = matches!(
-            e.event,
-            EventKind::PreTakeDamage
-                | EventKind::PreFatalDamage
-                | EventKind::PostTakeDamage
-                | EventKind::Death
+        self.timers
+            .record_dispatch(TimerTarget::Entity(target), signal);
+        self.drain(
+            Event {
+                bucket: Some(Bucket::TilePulse(signal)),
+                subject: SlotTarget::Entity(target),
+                source,
+                target: Some(target),
+                depth: 0,
+            },
+            &[],
+            frame_derived,
+            frame_fused,
         );
-        let event_ok = matches!(
-            e.event,
-            EventKind::Spawn | EventKind::CounterChanged(_) | EventKind::CustomSignal(_)
-        ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
-            || damage_event
-            || e.event == EventKind::ReachTarget;
-        let supported_primitive = |condition| match condition {
-            Condition::Always => true,
-            Condition::EntityAlive(actor) => matches!(
-                actor,
-                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
-            ),
-            Condition::TriggeredTimesGte(actor, _, count) => {
-                count >= 0
-                    && matches!(
-                        actor,
-                        ActorSelector::Self_
-                            | ActorSelector::Global
-                            | ActorSelector::Source
-                            | ActorSelector::Target
-                    )
-            }
-            Condition::HasTag { actor, .. } => actor_ok(actor),
-            Condition::CompareCounter { actor, counter, .. } => {
-                actor_ok(actor) && scope_ok(actor, counter)
-            }
-            _ => false,
-        };
-        let supported_condition =
-            |condition| conditions::supported(rules, condition, &supported_primitive);
-        let conditions_ok = e.conditions.iter().copied().all(supported_condition);
-        let entity_subject = match e.event {
-            EventKind::Spawn => true,
-            EventKind::CounterChanged(id) => scope_ok(ActorSelector::Self_, id),
-            EventKind::CustomSignal(_) | EventKind::PeriodicTick(_) => !e.global,
-            _ if damage_event || e.event == EventKind::ReachTarget => true,
-            _ => false,
-        };
-        let timer_ok = |actor, signal, delay| {
-            delay > 0
-                && match actor {
-                    ActorSelector::Global => event_rules.accepts_signal(None, signal),
-                    ActorSelector::Self_ if !entity_subject => false,
-                    ActorSelector::Self_ if e.global => {
-                        event_rules.templates.iter().any(|buckets| {
-                            !buckets
-                                .get(Bucket::Timer(TimerKind::Signal(signal)))
-                                .is_empty()
-                        })
-                    }
-                    ActorSelector::Self_ => e
-                        .templates
-                        .iter()
-                        .all(|&id| event_rules.accepts_signal(Some(id), signal)),
-                    _ => false,
-                }
-        };
-        let effects_ok = e.effects.iter().all(|effect| match *effect {
-            Effect::SetTag { actor, .. } => actor_ok(actor),
-            Effect::AddCounter { actor, counter, .. } => {
-                actor_ok(actor) && scope_ok(actor, counter)
-            }
-            Effect::DealDamage(actor, _, warhead) => {
-                actor_ok(actor)
-                    && matches!(
-                        actor,
-                        ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
-                    )
-                    && warhead.is_none_or(|id| {
-                        rules.warheads.get(id.0 as usize).is_some_and(|warhead| {
-                            (0..=(16_i64 << 32)).contains(&warhead.cell_spread)
-                                && (0..=(1_i64 << 32)).contains(&warhead.percent_at_max)
-                                && (has_map || warhead.cell_spread == 0)
-                        })
-                    })
-            }
-            Effect::InterceptDamageToCounter(ActorSelector::Self_, counter) => {
-                e.event == EventKind::PreTakeDamage && scope_ok(ActorSelector::Self_, counter)
-            }
-            Effect::PreventDeath => e.event == EventKind::PreFatalDamage,
-            Effect::DestroySelf => e.event == EventKind::ReachTarget && !e.global,
-            Effect::SignalAfter(actor, signal, delay) => timer_ok(actor, signal, delay),
-            Effect::SignalAfterIf(actor, signal, delay, id) => {
-                timer_ok(actor, signal, delay) && supported_condition(Condition::Ref(id))
-            }
-            Effect::ResetTimer(actor, signal, delay)
-            | Effect::AddTimerDuration(actor, signal, delay) => timer_ok(actor, signal, delay),
-            Effect::CancelTimer(actor, signal) => timer_ok(actor, signal, 1),
-            Effect::SetModifier(actor, source, _, factor) => {
-                factor >= 0
-                    && [actor, source].into_iter().all(|a| {
-                        matches!(
-                            a,
-                            ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
-                        )
-                    })
-            }
-            Effect::RemoveModifier(actor, source, _) => [actor, source].into_iter().all(|a| {
-                matches!(
-                    a,
-                    ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
-                )
-            }),
-            _ => false,
-        });
-        if !(event_ok && conditions_ok && effects_ok) {
-            unsupported.push(RuntimeUnsupported::Event(EventId(id as u32)));
-        }
     }
-    unsupported
 }
 
-fn valid_speed(speed: Option<i64>) -> bool {
-    speed.is_some_and(|value| (1..=(1i64 << 32)).contains(&value))
-}
+mod validation;
+pub(crate) use validation::compute_unsupported;
 
 #[cfg(test)]
 mod tests;

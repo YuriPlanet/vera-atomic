@@ -147,6 +147,8 @@ pub enum DiagnosticKind {
     EventLimit,
     FrameEventLimit,
     SplashWorkLimit,
+    TilePlacementLimit,
+    TileCapacityLimit,
     AmbiguousInterception,
 }
 
@@ -177,10 +179,15 @@ mod spatial;
 mod splash;
 mod storage;
 mod target_filter;
+mod tile_effects;
 mod timers;
 mod weapons;
 use events::{Bucket, Event};
 use storage::{EntityStore, House, track};
+pub use tile_effects::{
+    MAX_ACTIVE_TILE_EFFECTS, TILE_EFFECTS_PER_FRAME, TILE_PLACEMENTS_PER_FRAME,
+    TileEffectDiagnostic,
+};
 pub use weapons::{WeaponDiagnostic, WeaponDiagnosticKind};
 
 pub struct Sim {
@@ -208,8 +215,10 @@ pub struct Sim {
     timers: timers::Timers,
     elapsed_timers: Vec<timers::TimerOccurrence>,
     damage: damage::Damage,
+    tile_effects: tile_effects::TileEffects,
     projectile_updates: Vec<projectile::FlightUpdate>,
     splash_work_remaining: usize,
+    tile_placements_remaining: usize,
     weapons: weapons::Weapons,
     spatial: spatial::SpatialIndex,
 }
@@ -326,6 +335,7 @@ impl Sim {
         let rules_fingerprint = rules.fingerprint();
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
         let movement = movement::Movement::new(map.as_deref());
+        let tile_effects = tile_effects::TileEffects::new(map.as_deref());
         let weapons = weapons::Weapons::new();
         let spatial = spatial::SpatialIndex::new(map.as_deref());
         Ok(Self {
@@ -353,8 +363,10 @@ impl Sim {
             timers,
             elapsed_timers: Vec::new(),
             damage: damage::Damage::default(),
+            tile_effects,
             projectile_updates: Vec::new(),
             splash_work_remaining: MAX_FRAME_SPLASH_WORK,
+            tile_placements_remaining: TILE_PLACEMENTS_PER_FRAME,
             weapons,
             spatial,
         })
@@ -515,7 +527,9 @@ impl Sim {
     fn step_inner(&mut self, commands: &[Command]) -> Result<u64, StepError> {
         self.diagnostics.clear();
         self.splash_work_remaining = MAX_FRAME_SPLASH_WORK;
+        self.tile_placements_remaining = TILE_PLACEMENTS_PER_FRAME;
         self.movement.clear_diagnostics();
+        self.tile_effects.clear_diagnostic();
         self.weapons.clear_diagnostics();
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
@@ -659,6 +673,7 @@ impl Sim {
         self.roots = roots;
         self.advance_movement();
         self.advance_projectiles(&mut frame_derived, &mut frame_fused);
+        self.advance_tile_effects(&mut frame_derived, &mut frame_fused);
         self.resolve_damage(&mut frame_derived, &mut frame_fused);
         if !frame_fused {
             self.auto_weapons(&mut frame_derived, &mut frame_fused);

@@ -4,21 +4,6 @@
 use super::*;
 
 #[test]
-fn validates_stored_speed_boundaries() {
-    for value in [
-        None,
-        Some(0),
-        Some(-1),
-        Some(i64::MIN),
-        Some((1i64 << 32) + 1),
-    ] {
-        assert!(!valid_speed(value));
-    }
-    assert!(valid_speed(Some(1)));
-    assert!(valid_speed(Some(1i64 << 32)));
-}
-
-#[test]
 fn event_bindings_are_explicit_and_generation_checked() {
     let compiled = engine_schema::compile_ini("binding.ini", "[Entity:Drone]\n").unwrap();
     let template = compiled.symbols.template("Drone").unwrap();

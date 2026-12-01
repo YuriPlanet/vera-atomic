@@ -71,7 +71,7 @@ impl Parse for bool {
 }
 macro_rules! reference { ($($t:ident => $kind:ident),* $(,)?) => {$(impl Parse for $t { fn parse(s: &str, i: &Index) -> Result<Self, String> { i.get(&(Kind::$kind,s.trim().to_owned())).copied().map(Self).ok_or_else(|| format!("unknown {} reference {}", stringify!($kind).to_lowercase(),s.trim())) } })*}; }
 reference!(TagId => Tag, CounterId => Counter, TemplateId => Entity, EventId => Event, ConditionId => Condition, EffectId => Effect, AbilityId => Ability, FilterId => Filter, WeaponSlotId => WeaponSlot, UiBindingId => UiBinding, CastStepId => CastStep, DataLinkId => DataLink, QueueManagerId => QueueManager, UiButtonId => UiButton, LocomotorId => Locomotor, UiSlotId => UiSlot, UiPanelId => UiPanel);
-reference!(ArmorId => Armor, WarheadId => Warhead);
+reference!(ArmorId => Armor, WarheadId => Warhead, TileEffectId => TileEffect);
 
 impl Parse for (ArmorId, DamageResponse) {
     fn parse(s: &str, index: &Index) -> Result<Self, String> {

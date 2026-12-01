@@ -23,6 +23,7 @@ pub fn kind(s: &str) -> Option<Kind> {
         "UiPanel" => Kind::UiPanel,
         "Armor" => Kind::Armor,
         "Warhead" => Kind::Warhead,
+        "TileEffect" => Kind::TileEffect,
         _ => return None,
     })
 }

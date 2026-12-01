@@ -58,6 +58,7 @@ pub enum Kind {
     UiPanel,
     Armor,
     Warhead,
+    TileEffect,
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)
