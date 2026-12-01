@@ -2,7 +2,7 @@
 
 更新于 2026 年 12 月 1 日。阶段编号沿用《原子化 INI 驱动 RTS 引擎》规格书。打勾表示该项已有实现和验证，部分完成的工作拆成可单独验收的条目。
 
-当前已具备统一规则编译、只读资产解码和确定性无界面仿真。M0 的六套 INI 静态编译门禁已通过，M1 的实体与回放已经打底。下一次可见交付是用真实 RA2/YR 地图跑通地面移动，再接上最小表现客户端。Windows 和 Linux 本地各通过 112 项工作区测试。[架构图纸](architecture.md) · [工作区验证](../README.md#工作区与验证)
+M0 已交付统一规则编译、原语接口规范及只读资产层。六套黄金 INI 通过静态编译，合成目录与 MIX 通过统一读取接口验收。M1 的实体与回放已经打底，下一次可见交付是用真实 RA2/YR 地图跑通地面移动，再接上最小表现客户端。[架构图纸](architecture.md) · [工作区验证](../README.md#工作区与验证)
 
 ## M0 规则编译与资产底座
 
@@ -10,8 +10,8 @@
 - [x] 单份与多层 INI 共用加载器和强类型 `Rules`。内置预设、用户预设及兼容键映射使用 INI 定义。规则数值编码与源位置符号表分离，静态断链和组合环可以定位到文件、节和行。[规则编译器说明](rule-compiler.md)
 - [x] 六套规格场景均通过静态编译并生成无字符串的数值表。主武器、护盾和生产奖励预设与手写原子规则通过等价校验。[六套黄金用例](../crates/engine-schema/tests/rule_compiler.rs)
 - [x] 移植 MIX、SHP、VXL、HVA、TMP、PAL、CSF 只读解码。加密 MIX 和部分 CSF、VXL、HVA、PAL 用本机游戏数据抽样验证，SHP 与 TMP 通过合成用例。[资产来源与验证范围](../crates/engine-assets/NOTICE.md)
-- [ ] 补齐十原语的完整字段、数据所有权与运行时接口规范，先明确真实地图、移动和表现快照所需字段。
-- [ ] 定义 `ArchiveSource` 接口，先接目录与 `.mix`，为 M6 的 `.vpak` 读取留出后端。
+- [x] 冻结十原语的字段、状态所有权和读写约定，明确真实地图、移动和表现快照的 M1 交接面。[原语接口规范](primitive-contracts.md)
+- [x] 通过 `ArchiveSource` 从目录和 `.mix` 读取资源，验证大小写、资源缺失、读取上限和损坏条目。`.vpak` 后端在 M6 接入。[合成测试](../crates/engine-assets/tests/archive_source.rs)
 - [x] 工作区统一声明 `GPL-3.0-only`，保留解码器上游来源与许可。依赖门禁允许 `engine-map` 和 `engine-client` 在实际接入时单向依赖 `engine-assets`。[当前资产边界](architecture.md#当前-cargo-依赖) · [许可证](../LICENSE)
 
 ## M1 真实地图、移动与表现快照

@@ -589,6 +589,43 @@ impl MixArchive {
     }
 }
 
+impl crate::archive_source::ArchiveSource for MixArchive {
+    fn read(&self, name: &str, max_bytes: usize) -> Result<Option<SharedBytes>, AssetError> {
+        crate::archive_source::validate_name(name)?;
+        if name.contains('/') {
+            return Ok(None);
+        }
+        let id = mix_hash(name);
+        let start = self.entries.partition_point(|entry| entry.id < id);
+        let end = self.entries.partition_point(|entry| entry.id <= id);
+        if start == end {
+            return Ok(None);
+        }
+        let corrupt = |reason: &str| AssetError::CorruptAssetEntry {
+            name: name.to_owned(),
+            reason: reason.to_owned(),
+        };
+        if end - start != 1 {
+            return Err(corrupt("duplicate file ID"));
+        }
+        let entry = &self.entries[start];
+        (entry.offset as usize)
+            .checked_add(entry.size as usize)
+            .filter(|&end| end <= self.body_size)
+            .ok_or_else(|| corrupt("entry exceeds declared body"))?;
+        let data = self
+            .entry_view(entry)
+            .ok_or_else(|| corrupt("entry exceeds archive data"))?;
+        if entry.size as u64 > max_bytes as u64 {
+            return Err(AssetError::ReadLimitExceeded {
+                maximum: max_bytes,
+                actual: entry.size as u64,
+            });
+        }
+        Ok(Some(SharedBytes(data)))
+    }
+}
+
 #[cfg(test)]
 #[path = "mix_archive_tests.rs"]
 mod tests;

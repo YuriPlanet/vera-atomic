@@ -22,6 +22,18 @@ pub enum AssetError {
     #[error("Asset exceeds {maximum}-byte read limit (observed {actual} bytes)")]
     ReadLimitExceeded { maximum: usize, actual: u64 },
 
+    /// A logical archive name is not a portable relative path.
+    #[error("Invalid asset name: {name:?}")]
+    InvalidAssetName { name: String },
+
+    /// Two directory entries have the same ASCII case-folded name.
+    #[error("Asset name collision between {first:?} and {second:?}")]
+    AssetNameCollision { first: String, second: String },
+
+    /// A requested archive entry is ambiguous or lies outside its body.
+    #[error("Corrupt asset entry {name:?}: {reason}")]
+    CorruptAssetEntry { name: String, reason: String },
+
     /// PAL file has wrong size. Must be exactly 768 bytes (256 colors * 3 bytes RGB).
     #[error("Invalid PAL file: expected {expected} bytes, got {actual}")]
     InvalidPalSize { expected: usize, actual: usize },
