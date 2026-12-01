@@ -128,6 +128,14 @@ pub enum CounterComparison {
     GreaterOrEqual,
     Less,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum ModifierKind {
+    WeaponDamage,
+    DamageTaken,
+    MoveSpeed,
+    AttackSpeed,
+    Range,
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConditionOp {
     HasTag {
@@ -145,6 +153,7 @@ pub enum ConditionOp {
     Always,
     EntityAlive(ActorSelector),
     OwnerHasEntityWithTag(TagId),
+    TriggeredTimesGte(ActorSelector, EventId, i64),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EffectOp {
@@ -178,6 +187,11 @@ pub enum EffectOp {
     SpawnEntity(TemplateId),
     SignalAfter(ActorSelector, EventId, i64),
     SignalAfterIf(ActorSelector, EventId, i64, ConditionId),
+    ResetTimer(ActorSelector, EventId, i64),
+    CancelTimer(ActorSelector, EventId),
+    AddTimerDuration(ActorSelector, EventId, i64),
+    SetModifier(ActorSelector, ActorSelector, ModifierKind, i64),
+    RemoveModifier(ActorSelector, ActorSelector, ModifierKind),
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FilterOp {
