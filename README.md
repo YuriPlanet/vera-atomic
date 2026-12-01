@@ -2,7 +2,7 @@
 
 VERA Atomic 是一个用 Rust 开发的 INI 驱动 RTS 引擎。Mod 作者可以用标签、计数器、条件和效果组合玩法。规则在加载时编译，仿真运行编译后的规则。原版 RA2/YR 遭遇战是计划中的首套兼容预设。
 
-项目的模块边界和各阶段验收进度见 [架构图纸](docs/architecture.md) 与 [路线图](docs/roadmap.md)。
+项目的模块边界、原语接口和各阶段验收进度见 [架构图纸](docs/architecture.md)、[原语接口规范](docs/primitive-contracts.md) 与 [路线图](docs/roadmap.md)。
 
 VERA Atomic 工作区代码采用 `GPL-3.0-only`。移植自 VERA20K 的资产解码器保留上游版权、许可与来源声明。[许可证](LICENSE) · [资产来源](crates/engine-assets/NOTICE.md)
 
@@ -34,6 +34,8 @@ VERA Atomic 工作区代码采用 `GPL-3.0-only`。移植自 VERA20K 的资产�
 工作区划分为 `engine-math`、`engine-schema`、`engine-sim`、`engine-net`、`engine-assets`、`engine-map`、`engine-render-proto` 和 `engine-client`。前四个包含当前原型核心；`engine-assets` 提供只读二进制资源解析，其余是为后续工作保留的边界。`engine-net` 目前只提供内存中的离线回放，不提供网络协议或持久化格式。
 
 资源解析器源自 VERA20K 的只读资产代码，包含 MIX、SHP、VXL、HVA、TMP、PAL、CSF 的解析或解码。合成测试覆盖各格式；本地只读检查还验证了加密 MIX 及部分 CSF、VXL、HVA、PAL 数据，不能代表所有游戏资源均已验证。来源、许可、适用范围和已知解析行为见 [资产来源与说明](crates/engine-assets/NOTICE.md)；仓库不包含游戏素材。
+
+`engine_assets::ArchiveSource` 按逻辑名称和调用方给定的字节上限读取资源。目录和 MIX 使用同一入口，返回的共享字节可直接交给格式解析器。目录支持以 `/` 分隔的子路径，MIX 按单个文件名查找。[合成资产回归](crates/engine-assets/tests/archive_source.rs)
 
 使用安装了 Rust、rustfmt 和 clippy 的环境，在仓库根目录执行：
 

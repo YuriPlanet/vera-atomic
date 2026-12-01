@@ -1,4 +1,5 @@
 //! Binary readers for Westwood assets, ported from VERA20K. See NOTICE.md.
+pub mod archive_source;
 mod blowfish;
 pub mod csf_file;
 pub mod error;
@@ -14,3 +15,7 @@ pub mod tmp_file;
 mod util;
 pub mod vxl_decode;
 pub mod vxl_file;
+
+pub use archive_source::{ArchiveSource, DirectorySource};
+pub use error::AssetError;
+pub use mix_archive::SharedBytes;

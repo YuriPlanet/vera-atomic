@@ -1,5 +1,7 @@
 # 规则静态编译器
 
+十原语的字段类型、状态所有权、运行范围与 M1 交接见 [M0 原语契约](primitive-contracts.md)。
+
 `engine_schema::compile_layers` 接收按优先级排序的 `IniLayer { name, text }`。节写作 `[Kind:Name]`，键和值区分大小写，`;` 开始注释；后层覆盖同名节的同名键。列表用逗号分隔，括号内的逗号属于操作参数。类型化规则和源位置符号信息分开返回，`rules.to_bytes()` 生成版本化数值序列。错误包含文件、节和一基行号。
 
 支持 `Tag`、`Counter`、`Entity`、`Event`、`Condition`、`Effect`、`Ability`、`Filter`、`WeaponSlot`、`UiBinding`、`CastStep`、`DataLink`、`QueueManager`、`UiButton`、`UiSlot`、`UiPanel` 和 `Locomotor`。节及字段的定义见 [compile.rs](../crates/engine-schema/src/rule_compiler/compile.rs)，操作签名见 [ops.rs](../crates/engine-schema/src/rule_compiler/ops.rs)。UI 槽和面板是带类型的具名引用，由数据定义；槽的颜色由 `UiSlot.Color` 统一校验，支持 White 等颜色。未知字段、操作及错误引用会被拒绝。`Counter` 必须提供 `Scope`、`Min`、`Max`、`Initial`，`Event` 必须提供 `Event`，`DataLink` 必须提供 `OnSourceLost`。具体用法见[六个独立示例](../crates/engine-schema/tests/fixtures/rule_compiler/)。

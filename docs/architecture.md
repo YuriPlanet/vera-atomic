@@ -18,7 +18,8 @@ flowchart TB
     Net --> Sim
     Sim --> Hash["逐帧 state_hash<br/>Windows / Linux 共用回放基准"]
 
-    AssetBytes["本地资产字节"] --> Assets["engine-assets<br/>MIX / SHP / VXL / HVA / TMP / PAL / CSF"]
+    AssetInputs["本地目录 / MIX"] --> Archive["engine-assets · ArchiveSource<br/>按逻辑名称限量读取"]
+    Archive --> Assets["只读资产解码<br/>SHP / VXL / HVA / TMP / PAL / CSF"]
     Map["engine-map<br/>静态地形、格子与通行数据"] -.-> Sim
     Sim -.-> Protocol["engine-render-proto<br/>只读画面与 UI 数据包"]
     Protocol -.-> Client["engine-client<br/>窗口、输入、渲染与 UI"]
@@ -27,7 +28,7 @@ flowchart TB
 
     classDef ready fill:#e8f3f6,stroke:#39667a,color:#132c38;
     classDef planned fill:#f3f4f6,stroke:#64748b,color:#1e293b,stroke-dasharray:5 3;
-    class Compiler,Rules,Binary,Symbols,Math,Sim,Net,Assets,Hash ready;
+    class Compiler,Rules,Binary,Symbols,Math,Sim,Net,Archive,Assets,Hash ready;
     class Map,Protocol,Client planned;
 ```
 
@@ -38,7 +39,7 @@ flowchart TB
 | `engine-sim` | `engine-math`、`engine-schema` |
 | `engine-net` | `engine-sim`，测试另用 `engine-math`、`engine-schema` |
 
-按路线图接入表现协议后，客户端将读取仿真导出的数据包，世界状态由 `engine-sim` 持有。
+M1 的静态地形读取、移动状态与表现快照按原语规范分工。地图提供格坐标、地面高度和静态通行数据，仿真持有可变世界状态，客户端读取只读表现数据包。[M1 接口规范](primitive-contracts.md)
 
 工作区统一采用 `GPL-3.0-only`。门禁允许 `engine-map` 和 `engine-client` 在实际接入时单向依赖 `engine-assets`。资产解码库继续保留上游版权和来源声明。[依赖门禁](../.github/scripts/check-workspace.ps1) · [许可证](../LICENSE) · [资产说明](../crates/engine-assets/NOTICE.md)
 
