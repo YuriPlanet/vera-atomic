@@ -143,8 +143,12 @@ pub struct Diagnostic {
 mod events;
 mod hash;
 mod movement;
-pub use movement::{MovementDiagnostic, MovementDiagnosticKind, MovementStatus, PATHS_PER_FRAME};
+pub use movement::{
+    MovementDiagnostic, MovementDiagnosticKind, MovementStatus, MovementWork, PATHS_PER_FRAME,
+};
+mod path_queue;
 mod scopes;
+mod search;
 mod storage;
 use storage::{Components, DenseSparseSet, House, PagedBitSet, track};
 

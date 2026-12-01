@@ -260,7 +260,7 @@ impl DemoSession {
         self.sim
             .movement_diagnostics()
             .iter()
-            .any(|item| item.kind == engine_sim::MovementDiagnosticKind::Rejected)
+            .any(|item| item.kind.is_order_rejection())
     }
 
     pub fn scenario_fingerprints(&self) -> (u64, u64) {

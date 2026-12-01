@@ -116,6 +116,29 @@ fn fixed_speed_patrol_and_handle_reuse() {
 }
 
 #[test]
+fn competing_motion_commits_the_lower_handle_first() {
+    let mut sim = sim();
+    sim.step(&[spawn(0, 0, 0), spawn(2, 0, 0)]).unwrap();
+    let handles: Vec<_> = sim.entities().collect();
+    let [first, second] = handles[..] else {
+        panic!("two units")
+    };
+    let order = |entity| Command::Move {
+        house: HouseId(0),
+        entities: vec![entity],
+        target: coord(1, 0),
+        append: false,
+    };
+    sim.step(&[order(second), order(first)]).unwrap();
+    assert_eq!(sim.movement_work().orders_accepted, 2);
+    assert_eq!(sim.position(first).unwrap().x.to_bits(), 1 << 32);
+    assert_eq!(sim.position(second), Some(position(2, 0)));
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.position(first), Some(position(1, 0)));
+    assert_eq!(sim.position(second), Some(position(2, 0)));
+}
+
+#[test]
 fn half_speed_reserves_both_cells_and_despawn_releases_them_for_reuse() {
     fn moving() -> (Sim, engine_sim::EntityHandle) {
         let mut sim = sim();

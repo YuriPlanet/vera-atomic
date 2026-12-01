@@ -1,0 +1,244 @@
+use std::error::Error;
+use std::fs::OpenOptions;
+use std::io::{self, Write};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+use engine_map::{CellCoord, StaticMap, TerrainCell};
+use engine_math::SimFixed;
+use engine_schema::{TemplateId, compile_ini};
+use engine_sim::{
+    Command, HouseId, HouseSetup, MAX_ENTITIES, MAX_PLAYERS, PATHS_PER_FRAME, Position, Sim,
+};
+
+const FRAMES: usize = 500;
+const PER_HOUSE: usize = 625;
+const PATROLLERS: usize = 16;
+
+fn center(x: i32, y: i32) -> Position {
+    let coordinate = |axis| SimFixed::from_bits((i64::from(axis) << 32) + (1 << 31));
+    Position {
+        x: coordinate(x),
+        y: coordinate(y),
+    }
+}
+
+fn offset(house: usize, x: i32, y: i32) -> CellCoord {
+    CellCoord {
+        x: -128 + (house % 8) as i32 * 32 + x,
+        y: -128 + (house / 8) as i32 * 64 + y,
+    }
+}
+
+fn spawn(template: TemplateId, house: usize, cell: CellCoord) -> Command {
+    Command::Spawn {
+        template,
+        house: HouseId(house as u32),
+        position: center(cell.x, cell.y),
+    }
+}
+
+pub fn run(profile: &str, output: &Path) -> Result<(), Box<dyn Error>> {
+    let burst = match profile {
+        "mixed" => false,
+        "burst" => true,
+        _ => return Err(io::Error::other("expected scale profile mixed or burst").into()),
+    };
+    let map = Arc::new(StaticMap::from_cells(
+        (-128..128)
+            .flat_map(|y| {
+                (-128..128).map(move |x| {
+                    (
+                        CellCoord { x, y },
+                        TerrainCell {
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                        },
+                    )
+                })
+            })
+            .collect(),
+    )?);
+    let compiled = compile_ini("demo.ini", include_str!("demo.ini"))
+        .map_err(|errors| io::Error::other(format!("scale rules: {errors:?}")))?;
+    let template = compiled
+        .symbols
+        .template("Scout")
+        .ok_or_else(|| io::Error::other("missing scale template"))?;
+    let houses: Vec<_> = (0..MAX_PLAYERS)
+        .map(|house| HouseSetup {
+            side: house % 2,
+            alliance: house,
+        })
+        .collect();
+    let mut sim = Sim::try_new_on_map(compiled.rules.clone(), houses, Arc::clone(&map))
+        .map_err(|error| io::Error::other(format!("scale initialization: {error:?}")))?;
+    let mut setup = Vec::with_capacity(MAX_ENTITIES);
+    for house in 0..MAX_PLAYERS as usize {
+        if !burst {
+            setup.extend((0..PATROLLERS).map(|i| {
+                spawn(
+                    template,
+                    house,
+                    offset(house, 8 + (i % 4) as i32, 36 + (i / 4) as i32),
+                )
+            }));
+        }
+        let counts = if burst {
+            PER_HOUSE
+        } else {
+            PER_HOUSE - PATROLLERS
+        };
+        setup.extend((0..counts).map(|i| {
+            spawn(
+                template,
+                house,
+                offset(house, 3 + (i % 25) as i32, 3 + (i / 25) as i32),
+            )
+        }));
+    }
+    sim.step(&setup)
+        .map_err(|error| io::Error::other(format!("scale setup: {error:?}")))?;
+    let groups: Vec<_> = sim
+        .entities()
+        .collect::<Vec<_>>()
+        .chunks(PER_HOUSE)
+        .map(|entities| entities[..if burst { PER_HOUSE } else { PATROLLERS }].to_vec())
+        .collect();
+    let mut hashes = Vec::with_capacity(FRAMES);
+    let mut times = Vec::with_capacity(FRAMES);
+    let mut pending_peak = 0;
+    let mut request_total = 0;
+    let mut candidates = 0;
+    let mut heap_pops = 0;
+    let mut diagnostics = 0;
+    let mut recreated = 0;
+    for frame in 1..=FRAMES {
+        let mut commands = Vec::new();
+        let mut retired = Vec::new();
+        if frame == 1 {
+            commands.extend(
+                groups
+                    .iter()
+                    .enumerate()
+                    .map(|(house, entities)| Command::Move {
+                        house: HouseId(house as u32),
+                        entities: entities.clone(),
+                        target: if burst {
+                            offset(house, 15, 45)
+                        } else {
+                            offset(house, 17, 45)
+                        },
+                        append: false,
+                    }),
+            );
+        } else if frame == 2 && !burst {
+            commands.extend(
+                groups
+                    .iter()
+                    .enumerate()
+                    .map(|(house, entities)| Command::Patrol {
+                        house: HouseId(house as u32),
+                        entities: entities.clone(),
+                        points: vec![
+                            offset(house, 21, 48),
+                            offset(house, 17, 49),
+                            offset(house, 17, 45),
+                        ],
+                        append: true,
+                    }),
+            );
+        } else if !burst && frame % 50 == 0 {
+            for entity in sim.entities() {
+                let house = sim.owner(entity).expect("live member has owner").0 as usize;
+                let initial = offset(house, 3, 3);
+                if sim.position(entity) == Some(center(initial.x, initial.y)) {
+                    commands.push(Command::Despawn { entity });
+                    commands.push(spawn(template, house, initial));
+                    retired.push(entity);
+                }
+            }
+            assert_eq!(commands.len(), MAX_PLAYERS as usize * 2);
+        }
+
+        let start = Instant::now();
+        sim.step(&commands)
+            .map_err(|error| io::Error::other(format!("scale frame {frame}: {error:?}")))?;
+        times.push(start.elapsed().as_nanos());
+        hashes.push(sim.state_hash());
+        let work = sim.movement_work();
+        assert!(
+            work.requests <= PATHS_PER_FRAME && !work.requests_out_of_order,
+            "frame {frame}: {work:?}"
+        );
+        if burst {
+            assert_eq!(
+                work.requests, PATHS_PER_FRAME,
+                "burst stalled at frame {frame}"
+            );
+        }
+        if frame == 1 || (!burst && frame == 2) {
+            assert_eq!(work.orders_accepted, MAX_PLAYERS as usize, "frame {frame}");
+        }
+        let mut counts = [0; MAX_PLAYERS as usize];
+        let mut replaced = [false; MAX_PLAYERS as usize];
+        for entity in sim.entities() {
+            let house = sim.owner(entity).expect("live member has owner").0 as usize;
+            counts[house] += 1;
+            if !retired.is_empty() {
+                let cell = offset(house, 3, 3);
+                replaced[house] |= sim.position(entity) == Some(center(cell.x, cell.y));
+            }
+        }
+        assert_eq!(counts, [PER_HOUSE; MAX_PLAYERS as usize], "frame {frame}");
+        if !retired.is_empty() {
+            assert!(retired.iter().all(|&entity| !sim.is_alive(entity)));
+            assert!(replaced.into_iter().all(|present| present));
+            recreated += retired.len();
+        }
+        request_total += work.requests;
+        pending_peak = pending_peak.max(work.pending);
+        candidates += work.candidate_checks;
+        heap_pops += work.search_pops;
+        diagnostics += sim.movement_diagnostics().len();
+    }
+    let pending = sim.movement_work().pending;
+    if burst {
+        assert_eq!(request_total, FRAMES * PATHS_PER_FRAME);
+        assert!(pending >= MAX_ENTITIES - FRAMES * PATHS_PER_FRAME);
+    } else {
+        assert_eq!(recreated, FRAMES / 50 * MAX_PLAYERS as usize);
+        for (house, group) in groups.iter().enumerate() {
+            assert!(
+                group.iter().any(|&entity| sim
+                    .movement_status(entity)
+                    .is_some_and(|status| status.arrivals > 0 && status.cycles > 0)),
+                "house {house} did not complete a patrol"
+            );
+        }
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)?;
+    for hash in &hashes {
+        writeln!(file, "{hash:016x}")?;
+    }
+    times.sort_unstable();
+    let nanos = |percent| times[(FRAMES * percent / 100) - 1];
+    println!(
+        "profile={profile} frames={FRAMES} players={MAX_PLAYERS} live={MAX_ENTITIES} map={:016x} rules={:016x} final_hash={:016x}",
+        map.fingerprint(),
+        compiled.rules.fingerprint(),
+        hashes[FRAMES - 1]
+    );
+    println!(
+        "step_p50_ns={} step_p95_ns={} step_p99_ns={} requests={request_total} pending={pending} pending_peak={pending_peak} candidate_checks={candidates} search_pops={heap_pops} movement_diagnostics={diagnostics} recreated={recreated}",
+        nanos(50),
+        nanos(95),
+        nanos(99)
+    );
+    Ok(())
+}

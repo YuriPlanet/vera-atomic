@@ -86,6 +86,15 @@ cargo run --locked -p engine-client --no-default-features --features app --bin v
 
 默认 Windows 和 Linux CI 同时验证 M2 的 500 帧移动回放，以及原有 M0 规则和 M1 移动的两个 1,000 帧回归。
 
+规模验收使用 Release 无界面入口。两个场景各跑 500 帧，均在每次帧提交后核对 32 个阵营各有 625 个存活实体。输出目录应为本次运行新建的目录。
+
+```powershell
+cargo build --release --locked -p engine-client --no-default-features --features app --bin vera-headless
+./.github/scripts/run-m2-scale.ps1 -Binary ./target/release/vera-headless.exe -OutputDirectory ./target/m2-scale-local
+```
+
+Linux 使用无 `.exe` 后缀的入口。`M2 scale replay` 工作流在两平台运行同一组场景并逐帧比较哈希。报告保留步进延迟分位数、峰值工作集、寻路请求和候选检查量。
+
 ## 离线回放基线
 
 回放保存规则指纹、阵营数、初始化命令和有序的逐帧命令。初始化命令作为独立的一帧执行，返回的哈希仅对应随后记录的各帧。仿真先应用当帧命令，再按 FIFO 处理事件根。单链超限只终止该链，帧派生预算超限则同时停止当帧剩余事件根。两种情况均记录诊断，下一帧恢复事件处理。[原语接口规范](docs/primitive-contracts.md)
