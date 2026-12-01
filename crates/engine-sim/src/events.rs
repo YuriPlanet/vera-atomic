@@ -338,7 +338,11 @@ impl Sim {
             }
         } else if let Some(bucket) = event.bucket {
             if let (Bucket::Damage(phase), Some(entity)) = (bucket, event.entity()) {
-                let ids = self.entities.statuses.responses(&self.rules, entity, phase);
+                let ids = self
+                    .entities
+                    .statuses
+                    .responses(&self.rules, entity, phase, &mut budget.effects)
+                    .map_err(|id| (id, DiagnosticKind::EffectWorkLimit))?;
                 self.collect_effects(event, &ids, &mut writes.leaves, lanes, &mut budget.effects)?;
             }
             let bucket = match bucket {
@@ -426,7 +430,7 @@ impl Sim {
         if let Some(lane) = lanes.first() {
             budget.reserve(lane.rule)?;
         }
-        let remaining = self.prepare_writes(&mut writes.pending, &mut budget)?;
+        let remaining = self.prepare_writes(&mut writes.pending, &mut budget, context.firepower)?;
         chain.status.derived += budget.reserved;
         *frame_derived += budget.reserved;
         self.damage.remaining = remaining;

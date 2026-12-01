@@ -119,3 +119,23 @@ fn periodic_and_self_signal_share_the_same_effective_source() {
         Some(1)
     );
 }
+
+#[test]
+fn explicit_and_inherited_source_merge_when_their_effective_hit_is_the_same() {
+    let ini = "[Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
+[ValueExpr:Amount]\nExpr=5\n\
+[Entity:Unit]\nVitality.MaxHP=100\nEvents=Start,Count\n\
+[Event:Start]\nEvent=OnSpawn\nEffect=Eff_DealDamageValue(Self,Amount),Eff_DealDamageValue(Self,Amount,None,Self)\n\
+[Event:Count]\nEvent=OnPostTakeDamage\nEffect=Eff_AddCounter(Self,Hits,1)\n";
+    let c = compile_ini("merged-explicit-source.ini", ini).unwrap();
+    let unit = c.symbols.template("Unit").unwrap();
+    let hits = c.symbols.counter("Hits").unwrap();
+    let mut sim = Sim::new(c.rules, 1);
+    sim.step(&[spawn(unit, 0, 0)]).unwrap();
+    let entity = sim.entities().next().unwrap();
+    assert_eq!(sim.health(entity), Some((90, 100)));
+    assert_eq!(
+        sim.counter(engine_sim::ScopeTarget::Entity(entity), hits),
+        Some(1)
+    );
+}

@@ -17,6 +17,6 @@
 | `PointDefense(Range,Period=15)` | 周期搜索带 `Interceptable` 标签的敌方空中实体。`Interceptor.Range` 展开出相同规则，普通无标签弹体通过。 |
 | `ArmoredShield(Max=…,Armor=…)` | 护甲前按盾自身护甲吸收，容量不足时允许伤害溢出，周期恢复容量。支持 `Cap`、`Penetration`、`Period` 和 `Recovery`。 |
 | `LifeSteal(Rate)` | 从目标实际丢失的生命计算对存活来源的治疗量。 |
-| `ReflectDamage(Rate)` | 从自身实际丢失的生命计算对存活来源的回伤。循环由事件链预算约束。 |
+| `ReflectDamage(Rate)` | 从自身实际丢失的生命计算对存活来源的回伤。反伤者及其 House 是新命中的来源，反伤循环由事件链预算约束。 |
 
 吸血和反伤以 `Rate × 实际生命损失` 生成有符号伤害送入共享伤害管线。后续的火力、受伤倍率和生命上限仍生效，例如吸血原值 10 在接收者的 0.5 倍受伤修饰下恢复 5 点。等价展开及运行用例直接编译测试中的原稿。[预设运行回归](../crates/engine-sim/tests/status_presets.rs)

@@ -82,10 +82,19 @@ fn point_defense_compat_and_explicit_preset_compile_and_intercept_the_same_fligh
                 spawn(&symbols, "Launcher", 2, 0),
                 spawn(&symbols, "DecoyLauncher", 1, 0),
                 spawn(&symbols, "Target", 12, 1),
+                spawn(&symbols, "Target", 13, 0),
                 spawn(&symbols, "Defender", 4, 1),
+                spawn(&symbols, "Launcher", 5, 1),
             ])
             .unwrap();
-            let bolt = by_template(&sim, &symbols, "Bolt");
+            let bolt_def = symbols.template("Bolt").unwrap();
+            let find_bolt = |house| {
+                sim.entities()
+                    .find(|&id| sim.template(id) == Some(bolt_def) && sim.owner(id) == Some(house))
+                    .unwrap()
+            };
+            let bolt = find_bolt(HouseId(0));
+            let friendly_bolt = find_bolt(HouseId(1));
             let decoy = by_template(&sim, &symbols, "Decoy");
             assert_eq!(sim.health(bolt).is_some(), vital);
             assert_eq!(sim.spatial_pose(bolt).unwrap().layer, Layer::Air);
@@ -100,6 +109,10 @@ fn point_defense_compat_and_explicit_preset_compile_and_intercept_the_same_fligh
                 "tagged enemy projectile survives pulse"
             );
             assert!(sim.is_alive(decoy), "untagged projectile was intercepted");
+            assert!(
+                sim.is_alive(friendly_bolt),
+                "friendly projectile was intercepted"
+            );
             assert!(sim.diagnostics().is_empty());
         }
     }
@@ -223,4 +236,20 @@ fn lifesteal_uses_actual_loss_then_scales_through_the_normal_damage_pipeline() {
     let victim = by_template(&sim, &symbols, "Victim");
     assert_eq!(sim.health(victim), Some((80, 100)));
     assert_eq!(sim.health(shooter), Some((before + 5, 100)));
+}
+
+#[test]
+fn lethal_reflection_credits_the_reflector_house() {
+    let ini = combat_ini("", "@Preset=ReflectDamage(Rate=0.5)")
+        .replace("Eff_DealDamage(Self,40)", "Eff_DealDamage(Self,90)")
+        + "\n[Counter:Kills]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
+           [Event:Award]\nGlobal=yes\nEvent=OnDeath\nEffect=Eff_AddCounter(CasterHouse,Kills,1)\n";
+    let (mut sim, symbols) = setup(&ini);
+    sim.step(&[spawn(&symbols, "Shooter", 0, 0)]).unwrap();
+    let shooter = by_template(&sim, &symbols, "Shooter");
+    sim.step(&[spawn(&symbols, "Victim", 3, 1)]).unwrap();
+    assert!(!sim.is_alive(shooter));
+    let kills = symbols.counter("Kills").unwrap();
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), kills), Some(0));
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(1)), kills), Some(1));
 }

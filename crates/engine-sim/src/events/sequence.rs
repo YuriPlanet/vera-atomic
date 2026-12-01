@@ -173,7 +173,11 @@ impl Sim {
                     if let Some(lane) = group.lanes.first() {
                         budget.reserve(lane.rule)?;
                     }
-                    let remaining = self.prepare_writes(&mut writes.pending, &mut budget)?;
+                    let remaining = self.prepare_writes(
+                        &mut writes.pending,
+                        &mut budget,
+                        group.context.firepower,
+                    )?;
                     chain.status.derived += budget.reserved;
                     *frame_derived += budget.reserved;
                     self.damage.remaining = remaining;

@@ -223,7 +223,7 @@ impl Encode for EffectOp {
             Self::PreventDeath => variant!(out, 40),
             Self::ApplyStatus(a, status) => variant!(out, 41, a, status),
             Self::RemoveStatus(a, status) => variant!(out, 42, a, status),
-            Self::DealDamageValue(a, v, w) => variant!(out, 43, a, v, w),
+            Self::DealDamageValue(a, v, w, source) => variant!(out, 43, a, v, w, source),
             Self::SetDamage(v) => variant!(out, 44, v),
             Self::AddCounterValue(a, c, v) => variant!(out, 45, a, c, v),
             Self::RedirectDamageToCounter(a, c, armor, cap, penetration, overflow) => {
@@ -485,5 +485,14 @@ mod tests {
         ValueOp::Clamp.encode(&mut bytes);
         EffectOp::SetDamage(ValueExprId(258)).encode(&mut bytes);
         assert_eq!(bytes, [35, 11, 5, 14, 44, 2, 1, 0, 0]);
+        bytes.clear();
+        EffectOp::DealDamageValue(
+            ActorSelector::Target,
+            ValueExprId(258),
+            None,
+            Some(ActorSelector::Self_),
+        )
+        .encode(&mut bytes);
+        assert_eq!(bytes, [43, 1, 2, 1, 0, 0, 0, 1, 0]);
     }
 }

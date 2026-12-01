@@ -366,3 +366,22 @@ fn standalone_status_timer_executes_with_a_bound_receiver() {
         assert_eq!(sim.counter(ScopeTarget::Entity(unit), counter), Some(1));
     }
 }
+
+#[test]
+fn removing_an_unmounted_status_does_not_require_its_runtime_capabilities() {
+    let ini = "[Entity:Unit]\nEvents=Remove\n\
+[Event:Remove]\nEvent=OnSpawn\nEffect=Eff_RemoveStatus(Self,Scan)\n\
+[Status:Scan]\nPeriod=1\nPulse=Pulse\n\
+[Event:Pulse]\nEvent=OnCustomSignal(Pulse)\nEffect=Eff_SearchArea(Self,Area,Leaf)\n\
+[SearchArea:Area]\nRadius=1\n[Effect:Leaf]\nOp=Eff_DestroyEntity(Target)\n";
+    let compiled = compile_ini("remove-unmounted-status.ini", ini).unwrap();
+    let unit = compiled.symbols.template("Unit").unwrap();
+    let mut sim = Sim::try_new(compiled.rules, 1).unwrap();
+    sim.step(&[Command::Spawn {
+        template: unit,
+        house: HouseId(0),
+        position: position(),
+    }])
+    .unwrap();
+    assert_eq!(sim.status_count(sim.entities().next().unwrap()), Some(0));
+}

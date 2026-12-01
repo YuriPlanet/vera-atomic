@@ -225,7 +225,12 @@ pub enum EffectOp {
     NotifyHouseEntitiesWithTag(ActorSelector, TagId, EventId),
     EnqueueFreeProduction(ActorSelector, AbilityId),
     DealDamage(ActorSelector, i64, Option<WarheadId>),
-    DealDamageValue(ActorSelector, ValueExprId, Option<WarheadId>),
+    DealDamageValue(
+        ActorSelector,
+        ValueExprId,
+        Option<WarheadId>,
+        Option<ActorSelector>,
+    ),
     ApplyTileEffect(ActorSelector, TileEffectId),
     DestroySelf,
     DestroyEntity(ActorSelector),

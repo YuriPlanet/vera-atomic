@@ -228,13 +228,27 @@ impl Parse for EffectOp {
                 i64::parse(a1, i)?,
                 Some(WarheadId::parse(warhead, i)?),
             ),
-            ("Eff_DealDamageValue", [a, v]) => {
-                Self::DealDamageValue(ActorSelector::parse(a, i)?, ValueExprId::parse(v, i)?, None)
-            }
+            ("Eff_DealDamageValue", [a, v]) => Self::DealDamageValue(
+                ActorSelector::parse(a, i)?,
+                ValueExprId::parse(v, i)?,
+                None,
+                None,
+            ),
             ("Eff_DealDamageValue", [a, v, w]) => Self::DealDamageValue(
                 ActorSelector::parse(a, i)?,
                 ValueExprId::parse(v, i)?,
                 Some(WarheadId::parse(w, i)?),
+                None,
+            ),
+            ("Eff_DealDamageValue", [a, v, w, source]) => Self::DealDamageValue(
+                ActorSelector::parse(a, i)?,
+                ValueExprId::parse(v, i)?,
+                if *w == "None" {
+                    None
+                } else {
+                    Some(WarheadId::parse(w, i)?)
+                },
+                Some(ActorSelector::parse(source, i)?),
             ),
             ("Eff_ApplyTileEffect", [a, tile]) => {
                 Self::ApplyTileEffect(ActorSelector::parse(a, i)?, TileEffectId::parse(tile, i)?)

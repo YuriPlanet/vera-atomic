@@ -123,26 +123,29 @@ impl Statuses {
         rules: &Rules,
         entity: SlotHandle,
         phase: damage::Phase,
-    ) -> Vec<usize> {
+        budget: &mut usize,
+    ) -> Result<Vec<usize>, EventId> {
+        let event_kind = match phase {
+            damage::Phase::PreArmor => EventKind::PreArmorDamage,
+            damage::Phase::PreTake => EventKind::PreTakeDamage,
+            damage::Phase::PreFatal => EventKind::PreFatalDamage,
+            _ => return Ok(Vec::new()),
+        };
         let mut ids = Vec::new();
         if let Some(entries) = self.responses.get(entity.slot) {
             for &status in entries {
-                if let Some(id) = rules.statuses[status.0 as usize].damage_response {
-                    let event = &rules.rules()[id.0 as usize];
-                    if matches!(
-                        (event.event, phase),
-                        (EventKind::PreArmorDamage, damage::Phase::PreArmor)
-                            | (EventKind::PreTakeDamage, damage::Phase::PreTake)
-                            | (EventKind::PreFatalDamage, damage::Phase::PreFatal)
-                    ) {
-                        ids.push(id.0 as usize);
-                    }
+                let id = rules.statuses[status.0 as usize]
+                    .damage_response
+                    .expect("active response index");
+                *budget = budget.checked_sub(1).ok_or(id)?;
+                if rules.rules()[id.0 as usize].event == event_kind {
+                    ids.push(id.0 as usize);
                 }
             }
         }
         ids.sort_unstable();
         ids.dedup();
-        ids
+        Ok(ids)
     }
 
     pub(super) fn hash_slot(&self, slot: u32, h: &mut hash::Fnv) {

@@ -291,11 +291,18 @@ pub(crate) fn compute_unsupported(
                         })
                     })
             }
-            Effect::DealDamageValue(actor, value, warhead) => {
+            Effect::DealDamageValue(actor, value, warhead, source) => {
                 matches!(
                     actor,
                     ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
-                ) && values::value_supported(rules, value, damage_event && !staged)
+                ) && (actor != ActorSelector::Self_ || entity_subject)
+                    && source.is_none_or(|source| {
+                        matches!(
+                            source,
+                            ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                        ) && (source != ActorSelector::Self_ || entity_subject)
+                    })
+                    && values::value_supported(rules, value, damage_event && !staged)
                     && warhead.is_none_or(|id| {
                         rules.warheads.get(id.0 as usize).is_some_and(|warhead| {
                             (0..=(16_i64 << 32)).contains(&warhead.cell_spread)
@@ -445,9 +452,7 @@ fn reachable_statuses(rules: &Rules) -> Vec<bool> {
                         .map(Work::Effect),
                 );
             }
-            Work::Effect(Effect::ApplyStatus(_, id) | Effect::RemoveStatus(_, id)) => {
-                work.push(Work::Status(id))
-            }
+            Work::Effect(Effect::ApplyStatus(_, id)) => work.push(Work::Status(id)),
             Work::Effect(Effect::SearchArea(_, _, id) | Effect::Ref(id)) => {
                 let index = id.0 as usize;
                 let Some(seen) = seen_effect.get_mut(index) else {
