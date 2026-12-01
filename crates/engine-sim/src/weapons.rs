@@ -377,82 +377,57 @@ impl Sim {
                 }
             }
             Effect::DealDamage(ActorSelector::Target, damage, warhead) => {
-                if let Some(id) =
-                    warhead.filter(|id| self.rules.warheads[id.0 as usize].cell_spread > 0)
-                {
-                    let center = self
-                        .position_slot(intent.target)
-                        .expect("selected live target");
-                    let mut splash_budget = self.splash_work_remaining;
-                    let result = self.splash_contacts(center, id, &mut splash_budget);
-                    self.splash_work_remaining = splash_budget;
-                    let contacts = match result {
-                        Ok(contacts) => contacts,
-                        Err(()) => {
-                            self.weapons.diagnostics.push(WeaponDiagnostic {
-                                entity: self.registry.id(intent.source),
-                                kind: WeaponDiagnosticKind::SplashWorkLimit,
-                            });
-                            return false;
-                        }
-                    };
-                    let contacts: Vec<_> = contacts
-                        .into_iter()
-                        .filter_map(|(target, factor)| {
-                            let amount =
-                                (i128::from(damage) * i128::from(factor) / (1_i128 << 32)) as i64;
-                            (amount != 0 && self.entities.health.get(target.slot).is_some())
-                                .then_some((target, amount))
-                        })
-                        .collect();
-                    let kind = if contacts.len() > MAX_DERIVED_EVENTS {
-                        Some(WeaponDiagnosticKind::EventLimit)
-                    } else if contacts.len()
-                        > MAX_FRAME_DERIVED_EVENTS.saturating_sub(*frame_derived)
-                    {
-                        *fused = true;
-                        Some(WeaponDiagnosticKind::FrameEventLimit)
-                    } else {
-                        None
-                    };
-                    if let Some(kind) = kind {
+                let mut splash_budget = self.splash_work_remaining;
+                let result =
+                    self.damage_contacts(intent.target, damage, warhead, &mut splash_budget);
+                self.splash_work_remaining = splash_budget;
+                let mut contacts = match result {
+                    Ok(contacts) => contacts,
+                    Err(()) => {
                         self.weapons.diagnostics.push(WeaponDiagnostic {
                             entity: self.registry.id(intent.source),
-                            kind,
+                            kind: WeaponDiagnosticKind::SplashWorkLimit,
                         });
                         return false;
                     }
-                    if !contacts.is_empty() {
-                        *frame_derived += contacts.len();
-                        let token = self.damage.chains.len();
-                        self.damage.chains.push(damage::ChainStatus {
-                            derived: contacts.len(),
-                            stopped: false,
-                        });
-                        for (target, damage) in contacts {
-                            self.damage.pending.push(Hit {
-                                source: Some(intent.source),
-                                target,
-                                damage,
-                                firepower: Some(intent.firepower),
-                                warhead,
-                                depth: 0,
-                                sequence_parent: None,
-                                chain: Some(token),
-                            });
+                };
+                contacts.retain(|(target, amount)| {
+                    *amount != 0 && self.entities.health.get(target.slot).is_some()
+                });
+                if let Err(reason) = events::derived_limit(0, 0, *frame_derived, contacts.len()) {
+                    let kind = match reason {
+                        DiagnosticKind::EventLimit => WeaponDiagnosticKind::EventLimit,
+                        DiagnosticKind::FrameEventLimit => {
+                            *fused = true;
+                            WeaponDiagnosticKind::FrameEventLimit
                         }
-                    }
-                } else {
-                    self.damage.pending.push(Hit {
-                        source: Some(intent.source),
-                        target: intent.target,
-                        damage,
-                        firepower: Some(intent.firepower),
-                        warhead,
-                        depth: 0,
-                        sequence_parent: None,
-                        chain: None,
+                        _ => unreachable!("root hits have no depth limit"),
+                    };
+                    self.weapons.diagnostics.push(WeaponDiagnostic {
+                        entity: self.registry.id(intent.source),
+                        kind,
                     });
+                    return false;
+                }
+                if !contacts.is_empty() {
+                    *frame_derived += contacts.len();
+                    let token = self.damage.chains.len();
+                    self.damage.chains.push(damage::ChainStatus {
+                        derived: contacts.len(),
+                        stopped: false,
+                    });
+                    for (target, amount) in contacts.into_iter() {
+                        self.damage.pending.push(Hit {
+                            source: Some(intent.source),
+                            target,
+                            damage: amount,
+                            firepower: Some(intent.firepower),
+                            warhead,
+                            depth: 0,
+                            sequence_parent: None,
+                            chain: Some(token),
+                        });
+                    }
                 }
             }
             _ => unreachable!("unsupported firing effect rejected by initialization"),

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Read-only presentation data. Positions, including absolute world z, are signed
-//! Q32.32 cell coordinates; one terrain height level is one cell.
+//! Q32.32 world-cell coordinates; one terrain height level is 13/32 of a cell.
 #![forbid(unsafe_code)]
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

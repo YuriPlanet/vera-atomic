@@ -5,7 +5,67 @@
 use super::*;
 use engine_schema::WarheadId;
 
+pub(super) enum DamageContacts {
+    Direct(Option<(SlotHandle, i64)>),
+    Splash(Vec<(SlotHandle, i64)>),
+}
+
+impl DamageContacts {
+    pub(super) fn retain(&mut self, mut keep: impl FnMut(&(SlotHandle, i64)) -> bool) {
+        match self {
+            Self::Direct(contact) => {
+                if contact.as_ref().is_some_and(|contact| !keep(contact)) {
+                    *contact = None;
+                }
+            }
+            Self::Splash(contacts) => contacts.retain(keep),
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Direct(contact) => usize::from(contact.is_some()),
+            Self::Splash(contacts) => contacts.len(),
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub(super) fn into_iter(self) -> impl Iterator<Item = (SlotHandle, i64)> {
+        let (direct, splash) = match self {
+            Self::Direct(contact) => (contact, Vec::new()),
+            Self::Splash(contacts) => (None, contacts),
+        };
+        direct.into_iter().chain(splash)
+    }
+}
+
 impl Sim {
+    /// Expand direct or area damage before merging and reserving writes.
+    /// Only area searches spend the shared spatial work budget.
+    pub(super) fn damage_contacts(
+        &self,
+        center: SlotHandle,
+        damage: i64,
+        warhead: Option<WarheadId>,
+        budget: &mut usize,
+    ) -> Result<DamageContacts, ()> {
+        if let Some(id) = warhead.filter(|id| self.rules.warheads[id.0 as usize].cell_spread > 0) {
+            let Some(position) = self.position_slot(center) else {
+                return Ok(DamageContacts::Direct(None));
+            };
+            let mut contacts = self.splash_contacts(position, id, budget)?;
+            for (_, factor) in &mut contacts {
+                *factor = (i128::from(damage) * i128::from(*factor) / (1_i128 << 32)) as i64;
+            }
+            Ok(DamageContacts::Splash(contacts))
+        } else {
+            Ok(DamageContacts::Direct(Some((center, damage))))
+        }
+    }
+
     /// Positive-radius warheads only. Scale is Q32.32, before armor response.
     pub(super) fn splash_contacts(
         &self,

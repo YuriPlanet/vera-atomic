@@ -55,6 +55,8 @@ impl ChainProgress {
 pub(super) struct Damage {
     pub(super) pending: Vec<Hit>,
     pub(super) chains: Vec<ChainStatus>,
+    // Frame-local scratch for a root's suffix; always empty outside its barrier.
+    pub(super) root_hits: Vec<Hit>,
     pub(super) remaining: i64,
     pub(super) prevent_death: bool,
 }

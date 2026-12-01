@@ -451,7 +451,7 @@ impl Sim {
     }
     fn terrain_z(&self, position: Position) -> Option<SimFixed> {
         let cell = self.map.as_ref()?.cell(position.cell_floor())?;
-        Some(SimFixed::from_bits(i64::from(cell.height) << 32))
+        Some(engine_math::terrain_level_z(cell.height))
     }
     fn register_spatial_pose(&mut self, entity: SlotHandle) {
         let pose = self.spatial_pose_slot(entity).expect("live entity");
