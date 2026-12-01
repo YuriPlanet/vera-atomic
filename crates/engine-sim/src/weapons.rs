@@ -15,6 +15,9 @@ use engine_schema::{ModifierKind, Relation, TriggerMode};
 const MAX_RANGE: i64 = 64i64 << 32;
 const PER_SHOOTER: usize = 2048;
 const PER_FRAME: usize = 65536;
+// At least one slot and chunk plus two units of candidate/relation work:
+// shooter and target, or shooter and an explicit self-relation check.
+const MIN_SELECTION_WORK: usize = 4;
 
 #[derive(Clone, Copy)]
 pub(super) struct FireIntent {
@@ -102,6 +105,13 @@ pub(super) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_ma
             else {
                 return false;
             };
+            let [effect] = ability.effects.as_slice() else {
+                return false;
+            };
+            let mut effect_budget = PER_SHOOTER - MIN_SELECTION_WORK;
+            let Ok(effect) = effects::resolve_leaf(rules, *effect, &mut effect_budget) else {
+                return false;
+            };
             slot.range.is_some_and(|r| (0..=MAX_RANGE).contains(&r))
                 && slot
                     .acquire_warhead
@@ -118,9 +128,9 @@ pub(super) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_ma
                     .is_none_or(|f| target_filter::supported(rules, f))
                 && ability.trigger_mode == Some(TriggerMode::Auto)
                 && ability.cooldown.is_some_and(|v| v > 0)
-                && match ability.effects.as_slice() {
-                    [Effect::DealDamage(ActorSelector::Target, _, _)] => true,
-                    [Effect::SpawnEntity(template)] => {
+                && match effect {
+                    Effect::DealDamage(ActorSelector::Target, _, _) => true,
+                    Effect::SpawnEntity(template) => {
                         slot.acquire_warhead.is_some()
                             && rules
                                 .templates()
@@ -186,7 +196,8 @@ impl Sim {
             let [effect] = ability.effects.as_slice() else {
                 unreachable!()
             };
-            let acquire_warhead = slot.acquire_warhead.or(match *effect {
+            let effect = effects::resolve_leaf(&self.rules, *effect, budget)?;
+            let acquire_warhead = slot.acquire_warhead.or(match effect {
                 Effect::DealDamage(_, _, warhead) => warhead,
                 _ => None,
             });
@@ -275,7 +286,7 @@ impl Sim {
                 let hit = FireIntent {
                     source: shooter,
                     target,
-                    effect: *effect,
+                    effect,
                     firepower,
                 };
                 let base = ability.cooldown.unwrap() as u128;
