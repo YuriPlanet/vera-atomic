@@ -60,7 +60,7 @@ pub(super) struct Flight {
     spawned: bool,
 }
 
-struct FlightUpdate {
+pub(super) struct FlightUpdate {
     entity: SlotHandle,
     flight: Flight,
     current: Position,
@@ -200,10 +200,9 @@ impl Sim {
 
     /// Advances flights present before auto weapons run. New shots start next frame.
     pub(super) fn advance_projectiles(&mut self, frame_derived: &mut usize, fused: &mut bool) {
-        let mut slots = self.entities.projectiles.slots.clone();
-        slots.sort_unstable();
-        let mut updates = Vec::with_capacity(slots.len());
-        for slot in slots {
+        let mut updates = std::mem::take(&mut self.projectile_updates);
+        updates.clear();
+        for &slot in &self.entities.projectiles.slots {
             let Some(mut flight) = self.entities.projectiles.get(slot).copied() else {
                 continue;
             };
@@ -301,7 +300,11 @@ impl Sim {
             self.spatial
                 .moved(update.entity, update.current, update.next);
         }
-        for update in updates {
+        // Only roots and terminal flights need canonical ordering; ordinary
+        // motion is independent and already committed from the snapshot.
+        updates.retain(|update| update.spawn || update.arrived || update.expired);
+        updates.sort_unstable_by_key(|update| update.entity.slot);
+        for update in updates.drain(..) {
             let FlightUpdate {
                 entity,
                 flight,
@@ -352,6 +355,7 @@ impl Sim {
                 self.despawn_entity(entity);
             }
         }
+        self.projectile_updates = updates;
     }
 }
 
@@ -513,6 +517,41 @@ mod tests {
         sim.step(&[]).unwrap();
         assert_eq!(sim.entities.projectiles.get(a.slot).unwrap().aim, pos(2));
         assert_eq!(sim.entities.projectiles.get(b.slot).unwrap().aim, pos(0));
+    }
+
+    #[test]
+    fn sparse_iteration_order_keeps_hash_and_events_stable_and_reuses_buffer() {
+        let (mut a, source_a, target_a, shot_a) = setup();
+        let (mut b, source_b, target_b, shot_b) = setup();
+        let first_a = a
+            .launch_projectile(source_a, target_a, shot_a, 1_i64 << 32)
+            .unwrap();
+        a.launch_projectile(source_a, target_a, shot_a, 1_i64 << 32)
+            .unwrap();
+        let first_b = b
+            .launch_projectile(source_b, target_b, shot_b, 1_i64 << 32)
+            .unwrap();
+        b.launch_projectile(source_b, target_b, shot_b, 1_i64 << 32)
+            .unwrap();
+        assert_eq!(first_a.slot, first_b.slot);
+        let flight = b.entities.projectiles.remove(first_b.slot).unwrap();
+        b.entities.projectiles.insert(first_b.slot, flight);
+        assert_ne!(a.entities.projectiles.slots, b.entities.projectiles.slots);
+        assert_eq!(a.state_hash(), b.state_hash());
+        a.step(&[]).unwrap();
+        b.step(&[]).unwrap();
+        assert_eq!(a.state_hash(), b.state_hash());
+        let buffer = a.projectile_updates.as_ptr();
+        assert!(a.projectile_updates.capacity() >= 2);
+        a.step(&[]).unwrap();
+        b.step(&[]).unwrap();
+        assert_eq!(a.projectile_updates.as_ptr(), buffer);
+        assert_eq!(a.state_hash(), b.state_hash());
+        for _ in 0..2 {
+            a.step(&[]).unwrap();
+            b.step(&[]).unwrap();
+            assert_eq!(a.state_hash(), b.state_hash());
+        }
     }
 
     #[test]
