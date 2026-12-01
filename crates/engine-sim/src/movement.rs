@@ -1,9 +1,16 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+mod hash;
+mod occupancy;
+
 use super::path_queue::PathQueue;
 use super::search::{
     FORMATION_LIMIT, SEARCH_LIMIT, SearchFailure, SearchWorkspace, formation_candidates,
 };
 use super::storage::{BitSet, DenseSparseSet};
 use super::*;
+use occupancy::{MotionReservations, Occupancy};
 use std::collections::VecDeque;
 
 pub const PATHS_PER_FRAME: usize = 32;
@@ -86,33 +93,6 @@ pub(super) struct Movement {
     deltas: Vec<MotionDelta>,
 }
 
-#[derive(Default)]
-struct MotionReservations {
-    overrides: Vec<Option<bool>>,
-    touched: Vec<usize>,
-}
-
-impl MotionReservations {
-    fn start(&mut self, occupancy: &Occupancy) {
-        self.overrides.resize(occupancy.owners.len(), None);
-        for index in self.touched.drain(..) {
-            self.overrides[index] = None;
-        }
-    }
-
-    fn occupied(&self, occupancy: &Occupancy, cell: CellCoord) -> bool {
-        let index = occupancy.index(cell);
-        self.overrides[index].unwrap_or_else(|| occupancy.owners[index].is_some())
-    }
-
-    fn set(&mut self, occupancy: &Occupancy, cell: CellCoord, occupied: bool) {
-        let index = occupancy.index(cell);
-        if self.overrides[index].replace(occupied).is_none() {
-            self.touched.push(index);
-        }
-    }
-}
-
 struct MotionDelta {
     entity: SlotHandle,
     action: MotionAction,
@@ -131,42 +111,7 @@ enum MotionAction {
     },
 }
 
-#[derive(Default)]
-struct Occupancy {
-    bounds: Option<engine_map::CellBounds>,
-    owners: Vec<Option<SlotHandle>>,
-}
-impl Occupancy {
-    fn new(bounds: Option<engine_map::CellBounds>) -> Self {
-        Self {
-            bounds,
-            owners: vec![None; bounds.map_or(0, |b| b.len())],
-        }
-    }
-    fn owner(&self, cell: CellCoord) -> Option<SlotHandle> {
-        self.bounds
-            .and_then(|b| b.index(cell))
-            .and_then(|i| self.owners[i.as_usize()])
-    }
-    fn index(&self, cell: CellCoord) -> usize {
-        self.bounds
-            .and_then(|b| b.index(cell))
-            .expect("occupied cell within map bounds")
-            .as_usize()
-    }
-    fn insert(&mut self, cell: CellCoord, entity: SlotHandle) {
-        let index = self.index(cell);
-        assert!(self.owners[index].is_none(), "cell already occupied");
-        self.owners[index] = Some(entity);
-    }
-    fn remove(&mut self, cell: CellCoord, entity: SlotHandle) {
-        let index = self.index(cell);
-        assert_eq!(self.owners[index], Some(entity), "occupancy owner mismatch");
-        self.owners[index] = None;
-    }
-}
-
-fn cell_of(position: Position) -> Option<CellCoord> {
+fn ground_spawn_cell_at_center(position: Position) -> Option<CellCoord> {
     let x = position.x.to_bits();
     let y = position.y.to_bits();
     if (x & 0xffff_ffff) != 0x8000_0000 || (y & 0xffff_ffff) != 0x8000_0000 {
@@ -185,7 +130,7 @@ impl Movement {
         let Some(map) = map else {
             return true;
         };
-        cell_of(position)
+        ground_spawn_cell_at_center(position)
             .is_some_and(|cell| map.cell(cell).is_some_and(|c| !c.blocked) && !self.occupied(cell))
     }
     fn occupied(&self, cell: CellCoord) -> bool {
@@ -196,7 +141,7 @@ impl Movement {
         if self.anchors.len() <= i {
             self.anchors.resize_with(i + 1, || None);
         }
-        let cell = cell_of(position);
+        let cell = ground_spawn_cell_at_center(position);
         self.anchors[i] = Some(Anchor {
             cell,
             ..Anchor::default()
@@ -526,6 +471,8 @@ impl Sim {
     fn plan_motion(&mut self) {
         let movement = &mut self.movement;
         movement.reservations.start(&movement.occupancy);
+        // Reservations are resolved sequentially in ascending slot order. Parallel intent
+        // calculation requires a separate deterministic arbitration before commit.
         for (word, &bits) in movement.active.0.iter().enumerate() {
             let mut active = bits;
             while active != 0 {
@@ -694,60 +641,6 @@ impl Movement {
     pub(super) fn clear_diagnostics(&mut self) {
         self.diagnostics.clear();
         self.work = MovementWork::default();
-    }
-    pub(super) fn hash(&self, h: &mut super::hash::Fnv) {
-        h.u64(self.anchors.len() as u64);
-        for (slot, anchor) in self.anchors.iter().enumerate() {
-            let Some(anchor) = anchor else {
-                h.u8(0);
-                continue;
-            };
-            let default = Unit::default();
-            let unit = self.units.get(slot as u32).unwrap_or(&default);
-            h.u8(1);
-            hash_cell_option(h, anchor.cell);
-            hash_cell_option(h, unit.reserved);
-            h.u32(u32::from(anchor.facing));
-            h.u8(unit.retries);
-            h.u8(unit.replans);
-            h.u64(unit.arrivals);
-            h.u64(unit.cycles);
-            match unit.request {
-                Some((frame, entity)) => {
-                    h.u8(1);
-                    h.u64(frame);
-                    h.u32(entity.slot);
-                    h.u32(entity.generation);
-                }
-                None => h.u8(0),
-            }
-            h.u64(unit.path.len() as u64);
-            for &cell in &unit.path {
-                hash_cell(h, cell);
-            }
-            h.u64(unit.orders.len() as u64);
-            for order in &unit.orders {
-                h.u8(u8::from(order.patrol));
-                h.u64(order.index as u64);
-                h.u64(order.points.len() as u64);
-                for &cell in &order.points {
-                    hash_cell(h, cell);
-                }
-            }
-        }
-    }
-}
-fn hash_cell(h: &mut super::hash::Fnv, cell: CellCoord) {
-    h.i64(i64::from(cell.x));
-    h.i64(i64::from(cell.y));
-}
-fn hash_cell_option(h: &mut super::hash::Fnv, cell: Option<CellCoord>) {
-    match cell {
-        Some(cell) => {
-            h.u8(1);
-            hash_cell(h, cell);
-        }
-        None => h.u8(0),
     }
 }
 

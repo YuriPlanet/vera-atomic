@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::parse::{Index, Parse, call};
 use super::typed::*;
 use crate::{CounterId, TagId, TemplateId};
@@ -168,6 +171,10 @@ impl Parse for EffectOp {
             (_, []) if !s.contains('(') => Self::Ref(EffectId::parse(s, i)?),
             _ => return Err(format!("unknown operation or invalid arguments: {s}")),
         };
+        if matches!(result, Self::SignalAfter(_, _, delay) | Self::SignalAfterIf(_, _, delay, _) if delay <= 0)
+        {
+            return Err("scheduled signal delay must be positive".into());
+        }
         Ok(result)
     }
 }

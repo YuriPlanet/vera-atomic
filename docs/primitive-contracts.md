@@ -14,13 +14,13 @@
 
 `Rules` 继续使用单一强类型表。M0 数值编码为 v3，M1 为移动速度和分组选择器升至 v4。编码以 `56 41 00 04` 开头，使用小端整数、显式枚举值和类型化 ID。编码布局变化须更新版本及回归基准，符号信息独立保存。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
 
-规则表中的整数一般是 `i64`。计数值和增量的量纲由具体规则决定。ECA 周期和信号延迟计划以帧计。冷却、充能、持续时间和距离等字段当前用于静态编译。`Appearance.Alpha` 是范围为 0 至 1 的 Q32.32 无量纲值，以 `i64` 原始位存储。仿真位置的 `x`、`y` 使用有符号 Q32.32 `SimFixed`，一个水平世界坐标单位等于一个格边长，地图交接见下文。[定点算术](../crates/engine-math/src/lib.rs)
+规则表中的整数一般是 `i64`。计数值和增量的量纲由具体规则决定。已运行的 ECA 周期和信号延迟使用帧，执行时序见事件契约。冷却、充能、持续时间和距离等字段当前用于静态编译。`Appearance.Alpha` 是范围为 0 至 1 的 Q32.32 无量纲值，以 `i64` 原始位存储。仿真位置的 `x`、`y` 使用有符号 Q32.32 `SimFixed`，一个水平世界坐标单位等于一个格边长，地图交接见下文。[定点算术](../crates/engine-math/src/lib.rs)
 
 运行状态由 `engine-sim` 单写者持有。`Sim::try_new` 以 `RuntimeUnsupported::{Entity, Event, Counter}` 的类型化 ID 报告不支持的配置，可用符号表查源。所有计数器定义都检查作用域，实体能力及已挂载或全局事件按运行器支持范围检查，未挂载且非全局的事件不因此触发拒绝。通过静态编译并不保证可初始化仿真。[能力检查](../crates/engine-sim/src/events.rs)
 
-`step` 先推进帧号，按输入顺序提交全部命令，再按命令产生的顺序逐根处理事件，随后推进移动。每根的派生事件按广度优先处理。一个事件的所有匹配规则基于同一事件前态求值条件和选择器，再按目标、效果类型和字段 ID 提交合并后的写入。同一标签同时增删时清除优先，同一计数器的增量求和后限幅。先后依赖通过显式事件阶段或串联事件表达。重命名事件节不改变同桶逻辑结果。[仿真入口](../crates/engine-sim/src/lib.rs) · [事件回归](../crates/engine-sim/tests/simulation.rs)
+`step` 先推进帧号，按输入顺序提交全部命令，再按命令产生的顺序逐根处理事件，随后处理当帧到期计时器并推进移动。每根的派生事件按广度优先处理。一个事件的所有匹配规则基于同一事件前态求值条件和选择器，再按目标、效果类型和字段 ID 提交合并后的写入。同一标签同时增删时清除优先，同一计数器的增量求和后限幅。先后依赖通过显式事件阶段或串联事件表达。重命名事件节不改变同桶逻辑结果。[仿真入口](../crates/engine-sim/src/lib.rs) · [事件回归](../crates/engine-sim/tests/simulation.rs)
 
-派生深度上限为 16，每根最多派生 256 个事件，每帧最多派生 4,096 个事件。超限记录诊断并熔断当前事件链，保留已提交的修改，其中可能包括当前桶前缀。帧预算熔断时跳过本帧剩余事件根，下帧重新计预算。M2 整改改为提交前校验并整桶舍弃。命令造成的 `StepError` 可发生在部分状态已提交之后，并使仿真停止接受新的步进。调用方须丢弃或恢复状态。[事件执行](../crates/engine-sim/src/events.rs) · [回放回归](../crates/engine-net/src/m1_replay_tests.rs)
+派生深度上限为 16，每根最多派生 256 个事件，每帧最多派生 4,096 个事件。提交前按实际变化检查预算，超限时记录诊断，舍弃当前事件的整个写集及该链尚未处理的派生事件，保留先前已提交的事件。帧预算熔断时，跳过其余命令事件根及到期事件根，一次性信号随到期移除，周期事件仍按到期帧继续排程。下一帧重新计预算。命令造成的 `StepError` 可发生在部分状态已经提交之后，并使仿真停止接受新的步进。调用方须丢弃或恢复状态。[事件执行](../crates/engine-sim/src/events.rs) · [回放回归](../crates/engine-net/src/m1_replay_tests.rs)
 
 ## 十类原语
 
@@ -46,7 +46,7 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 `[Counter:名称]` 必填 `Scope`、`Min`、`Max`、`Initial`。`CounterDef` 的作用域枚举为 `Entity`、`House`、`Ally`、`Global`，其余三个字段为 `i64`，初值必须处于闭区间内；单位由具体计数器语义决定。
 
-**已实现** Entity、House、Ally 和 Global 计数器状态由 `engine-sim` 持有，通过 `counter` 查询，经 `AddCounter` 或 `Eff_AddCounter` 写入。同一事件对相同目标和计数器的效果增量先合并再限幅，实际变化时派发一个事件。命令事件在整帧命令提交后处理，其主体取被修改的作用域。效果事件排入广度优先队列，当前沿用父事件上下文，可能误触发原实体的模板订阅。M2 整改将效果事件也绑定到实际写入的作用域。
+**已实现** Entity、House、Ally 和 Global 计数器状态由 `engine-sim` 持有，通过 `counter` 查询，经 `AddCounter` 或 `Eff_AddCounter` 写入。同一事件对相同目标和计数器的效果增量先合并再限幅，实际变化时派发一个事件。命令事件在整帧命令提交后处理，效果事件排入当前根的广度优先队列。事件主体沿用被修改的作用域。Entity 提供 `Self` 和所属 House，House 提供该 House，Ally 只提供该联盟，Global 只提供全局上下文。模板订阅只匹配 Entity 事件。
 
 ### 5. 条件与验证器
 
@@ -64,7 +64,11 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 `[Event:名称]` 定义 `Event`、`Condition`、`Effect` 和可选 `Global`，可由 `Entity.Events` 挂载。`[Effect:名称]` 恰选 `Op` 或 `Sequence`。编译产出 `EventDef`、`EffectDef`、具名操作及类型化 ID，事件的模板订阅在编译链接时建立。事件与操作定义属于 `Rules`，事件队列、诊断和被效果修改的状态属于 `engine-sim`。
 
-**已实现** `OnSpawn`、`OnCounterChanged` 以及 `Eff_SetTag`、`Eff_AddCounter` 的受限子集。生成与计数变化的 `Global=yes` 规则从全局订阅桶匹配，实体规则从当前模板订阅桶匹配。`OnPeriodicTick`、`OnCustomSignal`、`Eff_SignalAfter` 和 `Eff_SignalAfterIf` **仅编译**，到期帧调度及其运行顺序在 M2 整改中验收。
+**已实现** `OnSpawn`、`OnCounterChanged` 和到期计时器，以及 `Eff_SetTag`、`Eff_AddCounter` 的受限子集。生成与计数变化的 `Global=yes` 规则从全局订阅桶匹配，实体规则从当前模板订阅桶匹配。其他事件、效果及效果组合**仅编译**，运行接入按 M2 等阶段推进。
+
+`OnPeriodicTick(n)` 使用正数帧间隔。全局周期从第 0 帧起算，实体周期从生成帧起算。`Eff_SignalAfter` 与 `Eff_SignalAfterIf` 使用正数延迟，允许 `Self` 和 `Global`，目标分别匹配实体模板和全局的 `OnCustomSignal` 订阅。带条件的效果在写入前用目标上下文求值，支持 `[Condition:名称]` 中已接入运行时的单个 `Op`。同一目标与信号重新排程时替换到期帧，同桶同时排程取最短延迟。命令事件在到期之前完成，因此到期当帧的重排可以延后该信号。
+
+初始化检查目标作用域和订阅是否匹配。全局规则向 `Self` 调度时，只有实际触发它的实体模板订阅了该信号才建立计时器。到期规则按全局、实体槽位顺序执行。同一目标在同一帧到期的信号和周期规则共享前态与提交批次。销毁会移除该代实体持有的计时器。尚未到期的逻辑排程进入状态哈希。[计时器回归](../crates/engine-sim/tests/events.rs)
 
 ### 8. 技能
 

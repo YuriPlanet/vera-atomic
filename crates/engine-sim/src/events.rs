@@ -1,50 +1,202 @@
-use super::*;
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
 
-// Canonical commit order uses the target and operation ID, never the event name.
+use super::*;
+use engine_schema::RuleDef;
+use timers::{TimerKind, TimerOccurrence, TimerTarget};
+
+/// Rule names are IDs, never priorities within a commit.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Bucket {
+    Spawn,
+    Counter(CounterId),
+    Timer(TimerKind),
+}
+
+#[derive(Default)]
+struct Buckets(Vec<(Bucket, Vec<usize>)>);
+
+impl Buckets {
+    fn add(&mut self, bucket: Bucket, rule: usize) {
+        let index = self
+            .0
+            .binary_search_by_key(&bucket, |entry| entry.0)
+            .unwrap_or_else(|index| {
+                self.0.insert(index, (bucket, Vec::new()));
+                index
+            });
+        let ids = &mut self.0[index].1;
+        if ids.last() != Some(&rule) {
+            ids.push(rule);
+        }
+    }
+
+    fn get(&self, bucket: Bucket) -> &[usize] {
+        self.0
+            .binary_search_by_key(&bucket, |entry| entry.0)
+            .map_or(&[], |index| &self.0[index].1)
+    }
+
+    fn arm_periodic(&self, timers: &mut timers::Timers, target: TimerTarget, frame: u64) {
+        let first = self
+            .0
+            .partition_point(|entry| entry.0 < Bucket::Timer(TimerKind::Periodic(0)));
+        for &(bucket, _) in &self.0[first..] {
+            let Bucket::Timer(kind @ TimerKind::Periodic(interval)) = bucket else {
+                break;
+            };
+            if let Some(due) = frame.checked_add(interval) {
+                timers.set(target, kind, due);
+            }
+        }
+    }
+}
+
+pub(super) struct EventRules {
+    global: Buckets,
+    templates: Vec<Buckets>,
+}
+
+impl EventRules {
+    pub(super) fn new(rules: &Rules) -> Self {
+        let mut result = Self {
+            global: Buckets::default(),
+            templates: (0..rules.templates().len())
+                .map(|_| Buckets::default())
+                .collect(),
+        };
+        for (index, rule) in rules.rules().iter().enumerate() {
+            let bucket = match rule.event {
+                EventKind::Spawn => Bucket::Spawn,
+                EventKind::CounterChanged(id) => Bucket::Counter(id),
+                EventKind::PeriodicTick(interval) if interval > 0 => {
+                    Bucket::Timer(TimerKind::Periodic(interval as u64))
+                }
+                EventKind::CustomSignal(id) => Bucket::Timer(TimerKind::Signal(id)),
+                _ => continue,
+            };
+            if rule.global {
+                result.global.add(bucket, index);
+            } else {
+                for template in &rule.templates {
+                    result.templates[template.0 as usize].add(bucket, index);
+                }
+            }
+        }
+        result
+    }
+
+    pub(super) fn arm_global(&self, timers: &mut timers::Timers) {
+        self.global.arm_periodic(timers, TimerTarget::Global, 0);
+    }
+
+    pub(super) fn arm_entity(
+        &self,
+        timers: &mut timers::Timers,
+        entity: SlotHandle,
+        template: TemplateId,
+        frame: u64,
+    ) {
+        self.templates[template.0 as usize].arm_periodic(
+            timers,
+            TimerTarget::Entity(entity),
+            frame,
+        );
+    }
+
+    fn accepts_signal(&self, template: Option<TemplateId>, signal: EventId) -> bool {
+        let buckets = template.map_or(&self.global, |id| &self.templates[id.0 as usize]);
+        !buckets
+            .get(Bucket::Timer(TimerKind::Signal(signal)))
+            .is_empty()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Event {
+    pub(super) bucket: Option<Bucket>,
+    pub(super) subject: SlotTarget,
+    pub(super) depth: u8,
+}
+
+impl Event {
+    pub(super) fn counter(target: SlotTarget, id: CounterId, depth: u8) -> Self {
+        Self {
+            bucket: Some(Bucket::Counter(id)),
+            subject: target,
+            depth,
+        }
+    }
+
+    fn entity(self) -> Option<SlotHandle> {
+        match self.subject {
+            SlotTarget::Entity(entity) => Some(entity),
+            _ => None,
+        }
+    }
+
+    fn house(self, sim: &Sim) -> Option<HouseId> {
+        match self.subject {
+            SlotTarget::Entity(entity) => sim.owner_slot(entity),
+            SlotTarget::House(house) => Some(house),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Field {
+    Tag(TagId),
+    Counter(CounterId),
+    Signal(EventId),
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct PendingWrite {
     target: SlotTarget,
-    id: u32,
-    kind: u8,
+    field: Field,
     value: i128,
     rule: EventId,
 }
 
-impl Sim {
-    fn target(&self, event: Event, scope: Scope) -> Option<SlotTarget> {
-        match scope {
-            Scope::Entity => event
-                .entity
-                .filter(|e| self.is_alive_slot(*e))
-                .map(SlotTarget::Entity),
-            Scope::House => event.house.map(SlotTarget::House),
-            Scope::Ally => event
-                .house
-                .and_then(|house| {
-                    self.house_setup
-                        .get(house.0 as usize)
-                        .map(|h| AllianceId(h.alliance))
-                })
-                .or(event.alliance)
-                .map(SlotTarget::Ally),
-            Scope::Global => Some(SlotTarget::Global),
-        }
-    }
-    fn actor_target(&self, event: Event, actor: ActorSelector) -> Option<SlotTarget> {
-        match actor {
-            ActorSelector::Self_ => self.target(event, Scope::Entity),
-            ActorSelector::OwnerHouse => self.target(event, Scope::House),
-            ActorSelector::OwnerAlliance => self.target(event, Scope::Ally),
-            ActorSelector::OwnerSide => event
-                .house
-                .and_then(|house| self.house_setup.get(house.0 as usize))
-                .map(|h| SlotTarget::Side(SideId(h.side))),
-            ActorSelector::Global => self.target(event, Scope::Global),
+impl TimerTarget {
+    fn from_subject(subject: SlotTarget) -> Option<Self> {
+        match subject {
+            SlotTarget::Entity(entity) => Some(Self::Entity(entity)),
+            SlotTarget::Global => Some(Self::Global),
             _ => None,
         }
     }
-    fn matches(&self, event: Event, condition: &Condition) -> bool {
-        match *condition {
+
+    fn subject(self) -> SlotTarget {
+        match self {
+            Self::Entity(entity) => SlotTarget::Entity(entity),
+            Self::Global => SlotTarget::Global,
+        }
+    }
+}
+
+impl Sim {
+    fn actor_target(&self, event: Event, actor: ActorSelector) -> Option<SlotTarget> {
+        match actor {
+            ActorSelector::Self_ => event.entity().map(SlotTarget::Entity),
+            ActorSelector::OwnerHouse => event.house(self).map(SlotTarget::House),
+            ActorSelector::OwnerAlliance => match event.subject {
+                SlotTarget::Ally(alliance) => Some(SlotTarget::Ally(alliance)),
+                _ => event.house(self).map(|house| {
+                    SlotTarget::Ally(AllianceId(self.house_setup[house.0 as usize].alliance))
+                }),
+            },
+            ActorSelector::OwnerSide => event
+                .house(self)
+                .map(|house| SlotTarget::Side(SideId(self.house_setup[house.0 as usize].side))),
+            ActorSelector::Global => Some(SlotTarget::Global),
+            _ => None,
+        }
+    }
+
+    fn matches(&self, event: Event, condition: Condition) -> bool {
+        match condition {
             Condition::HasTag {
                 actor,
                 tag,
@@ -69,139 +221,207 @@ impl Sim {
             _ => false,
         }
     }
-    pub(super) fn drain(&mut self, root: Event, frame_derived: &mut usize, frame_fused: &mut bool) {
+
+    fn collect_writes(&self, event: Event, indexes: &[usize], writes: &mut Vec<PendingWrite>) {
+        for &index in indexes {
+            let rule: &RuleDef = &self.rules.rules()[index];
+            if !rule.conditions.iter().all(|&c| self.matches(event, c)) {
+                continue;
+            }
+            for effect in &rule.effects {
+                let (actor, field, value) = match *effect {
+                    Effect::SetTag {
+                        actor,
+                        tag,
+                        present,
+                    } => (actor, Field::Tag(tag), i128::from(present)),
+                    Effect::AddCounter {
+                        actor,
+                        counter,
+                        delta,
+                    } => (actor, Field::Counter(counter), i128::from(delta)),
+                    Effect::SignalAfter(actor, signal, delay) => {
+                        (actor, Field::Signal(signal), i128::from(delay))
+                    }
+                    Effect::SignalAfterIf(actor, signal, delay, condition) => {
+                        let Some(subject) = self.actor_target(event, actor) else {
+                            continue;
+                        };
+                        let condition = self.rules.conditions[condition.0 as usize]
+                            .op
+                            .expect("supported condition");
+                        if !self.matches(Event { subject, ..event }, condition) {
+                            continue;
+                        }
+                        (actor, Field::Signal(signal), i128::from(delay))
+                    }
+                    _ => unreachable!("unsupported attached effect rejected by try_new"),
+                };
+                if let Some(target) = self.actor_target(event, actor) {
+                    if let Field::Signal(signal) = field {
+                        let template = match target {
+                            SlotTarget::Entity(entity) => self.template_slot(entity),
+                            SlotTarget::Global => None,
+                            _ => unreachable!("unsupported timer target rejected by try_new"),
+                        };
+                        if !self.event_rules.accepts_signal(template, signal) {
+                            continue;
+                        }
+                    }
+                    writes.push(PendingWrite {
+                        target,
+                        field,
+                        value,
+                        rule: EventId(index as u32),
+                    });
+                }
+            }
+        }
+    }
+
+    fn event_writes(
+        &self,
+        event: Event,
+        elapsed: &[TimerOccurrence],
+        writes: &mut Vec<PendingWrite>,
+    ) {
+        let template = event
+            .entity()
+            .and_then(|entity| self.template_slot(entity))
+            .map(|id| &self.event_rules.templates[id.0 as usize]);
+        if let Some(bucket) = event.bucket {
+            self.collect_writes(event, self.event_rules.global.get(bucket), writes);
+            if let Some(template) = template {
+                self.collect_writes(event, template.get(bucket), writes);
+            }
+        } else {
+            let buckets = template.unwrap_or(&self.event_rules.global);
+            for occurrence in elapsed {
+                self.collect_writes(event, buckets.get(Bucket::Timer(occurrence.kind)), writes);
+            }
+        }
+    }
+
+    fn prepare_writes(
+        &self,
+        writes: &mut Vec<PendingWrite>,
+        depth: u8,
+        derived: usize,
+        frame_derived: usize,
+    ) -> Result<usize, (EventId, DiagnosticKind)> {
+        writes.sort_unstable_by_key(|write| (write.target, write.field));
+        let mut read = 0;
+        let mut kept = 0;
+        let mut new_events = 0;
+        while read < writes.len() {
+            let mut merged = writes[read];
+            read += 1;
+            while let Some(next) = writes.get(read)
+                && (next.target, next.field) == (merged.target, merged.field)
+            {
+                match merged.field {
+                    Field::Tag(_) | Field::Signal(_) => merged.value = merged.value.min(next.value),
+                    Field::Counter(_) => merged.value += next.value,
+                }
+                merged.rule = merged.rule.min(next.rule);
+                read += 1;
+            }
+            if let Field::Counter(id) = merged.field {
+                let Some(value) = self.counter_candidate(merged.target, id, merged.value) else {
+                    continue;
+                };
+                let limit = if depth >= MAX_EVENT_DEPTH {
+                    Some(DiagnosticKind::DepthLimit)
+                } else if derived + new_events >= MAX_DERIVED_EVENTS {
+                    Some(DiagnosticKind::EventLimit)
+                } else if frame_derived + new_events >= MAX_FRAME_DERIVED_EVENTS {
+                    Some(DiagnosticKind::FrameEventLimit)
+                } else {
+                    None
+                };
+                if let Some(kind) = limit {
+                    return Err((merged.rule, kind));
+                }
+                new_events += 1;
+                merged.value = i128::from(value);
+            }
+            writes[kept] = merged;
+            kept += 1;
+        }
+        writes.truncate(kept);
+        Ok(new_events)
+    }
+
+    fn commit_write(&mut self, write: PendingWrite, depth: u8, queue: &mut Vec<Event>) {
+        match write.field {
+            Field::Tag(tag) => {
+                let present = write.value != 0;
+                match write.target {
+                    SlotTarget::Entity(entity) => self.set_entity_tag(entity.slot, tag, present),
+                    SlotTarget::House(id) => {
+                        let house = &mut self.houses[id.0 as usize];
+                        house
+                            .tags
+                            .set(self.house_tag_index[tag.0 as usize].unwrap(), present);
+                        track(&mut house.components.tags, tag.0, present);
+                    }
+                    target => self.set_group_tag(target, tag, present),
+                }
+            }
+            Field::Counter(id) => {
+                self.set_counter(write.target, id, write.value as i64);
+                queue.push(Event::counter(write.target, id, depth + 1));
+            }
+            Field::Signal(id) => {
+                if let Some(due) = self.frame.checked_add(write.value as u64) {
+                    let target =
+                        TimerTarget::from_subject(write.target).expect("valid timer target");
+                    self.timers.set(target, TimerKind::Signal(id), due);
+                }
+            }
+        }
+    }
+
+    pub(super) fn drain(
+        &mut self,
+        root: Event,
+        elapsed: &[TimerOccurrence],
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+    ) {
         if root
-            .entity
+            .entity()
             .is_some_and(|entity| !self.is_alive_slot(entity))
         {
             return;
         }
         let mut queue = std::mem::take(&mut self.chain);
         let mut writes = std::mem::take(&mut self.event_writes);
-        queue.clear();
         queue.push(root);
         let mut cursor = 0;
-        let mut derived = 0usize;
-        'chain: while cursor < queue.len() {
+        let mut derived = 0;
+        while cursor < queue.len() {
             let event = queue[cursor];
             cursor += 1;
             writes.clear();
-            let global = match event.counter {
-                None => &self.spawn_rules,
-                Some(id) => &self.counter_rules[id.0 as usize],
-            };
-            let template = event.entity.and_then(|entity| {
-                let buckets =
-                    &self.template_rules[self.entities.templates[entity.slot as usize].0 as usize];
-                buckets
-                    .binary_search_by_key(&event.counter.map(|id| id.0), |(event, _)| *event)
-                    .ok()
-                    .map(|position| &buckets[position].1)
-            });
-            // Evaluate all conditions and resolve selectors before committing writes.
-            for &index in global.iter().chain(template.into_iter().flatten()) {
-                let rule = &self.rules.rules()[index];
-                if !rule.conditions.iter().all(|c| self.matches(event, c)) {
-                    continue;
-                }
-                for effect in &rule.effects {
-                    let (actor, id, kind, value) = match *effect {
-                        Effect::SetTag {
-                            actor,
-                            tag,
-                            present,
-                        } => (actor, tag.0, 0, i128::from(present)),
-                        Effect::AddCounter {
-                            actor,
-                            counter,
-                            delta,
-                        } => (actor, counter.0, 1, i128::from(delta)),
-                        _ => unreachable!("unsupported attached effect rejected by try_new"),
-                    };
-                    if let Some(target) = self.actor_target(event, actor) {
-                        writes.push(PendingWrite {
-                            target,
-                            id,
-                            kind,
-                            value,
-                            rule: EventId(index as u32),
-                        });
+            self.event_writes(event, elapsed, &mut writes);
+            // Reserve all derived slots before publishing any write from this bucket.
+            match self.prepare_writes(&mut writes, event.depth, derived, *frame_derived) {
+                Ok(count) => {
+                    derived += count;
+                    *frame_derived += count;
+                    for &write in &writes {
+                        self.commit_write(write, event.depth, &mut queue);
                     }
                 }
-            }
-            writes.sort_unstable_by_key(|w| (w.target, w.kind, w.id));
-            let mut i = 0;
-            while i < writes.len() {
-                let first = writes[i];
-                let mut value = first.value;
-                let mut rule = first.rule;
-                i += 1;
-                while i < writes.len()
-                    && (writes[i].target, writes[i].kind, writes[i].id)
-                        == (first.target, first.kind, first.id)
-                {
-                    if first.kind == 0 {
-                        value = value.min(writes[i].value); // clear wins
-                    } else {
-                        value += writes[i].value;
-                    }
-                    if writes[i].rule.0 < rule.0 {
-                        rule = writes[i].rule;
-                    }
-                    i += 1;
-                }
-                if first.kind == 0 {
-                    let tag = TagId(first.id);
-                    let present = value != 0;
-                    match first.target {
-                        SlotTarget::Entity(e) => self.set_entity_tag(e.slot, tag, present),
-                        SlotTarget::House(h) => {
-                            let house = &mut self.houses[h.0 as usize];
-                            house
-                                .tags
-                                .set(self.house_tag_index[tag.0 as usize].unwrap(), present);
-                            track(&mut house.components.tags, tag.0, present);
-                        }
-                        target => self.set_group_tag(target, tag, present),
-                    }
-                } else {
-                    let counter = CounterId(first.id);
-                    let old = self
-                        .counter_slot(first.target, counter)
-                        .expect("valid counter target");
-                    let def = &self.rules.counters()[counter.0 as usize];
-                    let value = (i128::from(old) + value)
-                        .clamp(i128::from(def.min), i128::from(def.max))
-                        as i64;
-                    if value == old {
-                        continue;
-                    }
-                    let kind = if event.depth >= MAX_EVENT_DEPTH {
-                        Some(DiagnosticKind::DepthLimit)
-                    } else if derived >= MAX_DERIVED_EVENTS {
-                        Some(DiagnosticKind::EventLimit)
-                    } else if *frame_derived >= MAX_FRAME_DERIVED_EVENTS {
-                        *frame_fused = true;
-                        Some(DiagnosticKind::FrameEventLimit)
-                    } else {
-                        None
-                    };
-                    if let Some(kind) = kind {
-                        self.diagnostics.push(Diagnostic {
-                            frame: self.frame,
-                            rule,
-                            kind,
-                        });
-                        break 'chain;
-                    }
-                    self.set_counter(first.target, counter, value);
-                    derived += 1;
-                    *frame_derived += 1;
-                    queue.push(Event {
-                        counter: Some(counter),
-                        depth: event.depth + 1,
-                        ..event
+                Err((rule, kind)) => {
+                    *frame_fused = kind == DiagnosticKind::FrameEventLimit;
+                    self.diagnostics.push(Diagnostic {
+                        frame: self.frame,
+                        rule,
+                        kind,
                     });
+                    break;
                 }
             }
         }
@@ -210,10 +430,32 @@ impl Sim {
         self.chain = queue;
         self.event_writes = writes;
     }
+
+    pub(super) fn drain_due_events(&mut self, mut frame_derived: usize, mut frame_fused: bool) {
+        let mut elapsed = std::mem::take(&mut self.elapsed_timers);
+        self.timers.take_due(self.frame, &mut elapsed);
+        for occurrences in elapsed.chunk_by(|first, next| first.target == next.target) {
+            if frame_fused {
+                break;
+            }
+            let root = Event {
+                bucket: None,
+                subject: occurrences[0].target.subject(),
+                depth: 0,
+            };
+            self.drain(root, occurrences, &mut frame_derived, &mut frame_fused);
+        }
+        elapsed.clear();
+        self.elapsed_timers = elapsed;
+    }
 }
 
 /// Capability checks belong to the executor, not the static compiler.
-pub(super) fn compute_unsupported(rules: &Rules, has_map: bool) -> Vec<RuntimeUnsupported> {
+pub(super) fn compute_unsupported(
+    rules: &Rules,
+    event_rules: &EventRules,
+    has_map: bool,
+) -> Vec<RuntimeUnsupported> {
     let mut unsupported = Vec::new();
     for (id, e) in rules.templates().iter().enumerate() {
         if e.components.iter().any(|c| {
@@ -265,16 +507,52 @@ pub(super) fn compute_unsupported(rules: &Rules, has_map: bool) -> Vec<RuntimeUn
         if !e.global && e.templates.is_empty() {
             continue;
         }
-        let event_ok = matches!(e.event, EventKind::Spawn | EventKind::CounterChanged(_));
-        let conditions_ok = e.conditions.iter().all(|c| match *c {
+        let event_ok = matches!(
+            e.event,
+            EventKind::Spawn | EventKind::CounterChanged(_) | EventKind::CustomSignal(_)
+        ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0);
+        let supported_condition = |condition| match condition {
             Condition::Always => true,
             Condition::HasTag { actor, .. } => actor_ok(actor),
             Condition::CompareCounter { actor, counter, .. } => scope_ok(actor, counter),
             _ => false,
-        });
+        };
+        let conditions_ok = e.conditions.iter().copied().all(supported_condition);
+        let entity_subject = match e.event {
+            EventKind::Spawn => true,
+            EventKind::CounterChanged(id) => scope_ok(ActorSelector::Self_, id),
+            EventKind::CustomSignal(_) | EventKind::PeriodicTick(_) => !e.global,
+            _ => false,
+        };
+        let timer_ok = |actor, signal, delay| {
+            delay > 0
+                && match actor {
+                    ActorSelector::Global => event_rules.accepts_signal(None, signal),
+                    ActorSelector::Self_ if !entity_subject => false,
+                    ActorSelector::Self_ if e.global => {
+                        event_rules.templates.iter().any(|buckets| {
+                            !buckets
+                                .get(Bucket::Timer(TimerKind::Signal(signal)))
+                                .is_empty()
+                        })
+                    }
+                    ActorSelector::Self_ => e
+                        .templates
+                        .iter()
+                        .all(|&id| event_rules.accepts_signal(Some(id), signal)),
+                    _ => false,
+                }
+        };
         let effects_ok = e.effects.iter().all(|effect| match *effect {
             Effect::SetTag { actor, .. } => actor_ok(actor),
             Effect::AddCounter { actor, counter, .. } => scope_ok(actor, counter),
+            Effect::SignalAfter(actor, signal, delay) => timer_ok(actor, signal, delay),
+            Effect::SignalAfterIf(actor, signal, delay, id) => {
+                timer_ok(actor, signal, delay)
+                    && rules.conditions[id.0 as usize]
+                        .op
+                        .is_some_and(supported_condition)
+            }
             _ => false,
         });
         if !(event_ok && conditions_ok && effects_ok) {

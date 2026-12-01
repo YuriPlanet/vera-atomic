@@ -1,8 +1,11 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use engine_math::SimFixed;
 use engine_schema::{CounterId, EventId, IniLayer, TemplateId, compile_ini, compile_layers};
 use engine_sim::{
-    Command, Diagnostic, DiagnosticKind, EntityId, HouseId, LegacyCommand, LegacyEntityRef,
-    Position, RuntimeUnsupported, ScopeTarget, Sim, StepError,
+    Command, Diagnostic, DiagnosticKind, EntityId, HouseId, Position, RuntimeUnsupported,
+    ScopeTarget, Sim, StepError,
 };
 
 fn sim(ini: &str, houses: u32) -> Sim {
@@ -25,12 +28,14 @@ fn spawn(house: u32) -> Command {
     }
 }
 
-fn legacy_spawn(house: u32) -> LegacyCommand {
-    LegacyCommand::Spawn {
-        template: TemplateId(0),
-        house: HouseId(house),
-        position: pos(),
-    }
+fn probe_ids(rules: &engine_sim::Rules) -> (EntityId, EntityId) {
+    let mut probe = Sim::new(rules.clone(), 1);
+    probe.step(&[spawn(0)]).unwrap();
+    let first = probe.entities().next().unwrap();
+    probe
+        .step(&[Command::Despawn { entity: first }, spawn(0)])
+        .unwrap();
+    (first, probe.entities().next().unwrap())
 }
 
 const BASE: &str = "[Tag:Ready]\n[Counter:Count]\nScope=Entity\nMin=0\nMax=10\nInitial=1\n[Entity:Drone]\nTags=Ready\n";
@@ -123,35 +128,33 @@ fn ini_spawn_threshold_sets_entity_tag_in_one_command() {
 }
 
 #[test]
-fn derived_events_are_fifo_and_preserve_causal_entity() {
-    let ini = "[Tag:Mark]\n[Tag:Seen]\n[Counter:A]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Counter:B]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Counter:C]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nTags=\nEvents=Start,First,Second,Third\n[Event:Start]\nEvent=OnSpawn\nCondition=\nEffect=Eff_AddCounter(OwnerHouse,A,1),Eff_AddCounter(OwnerHouse,B,1)\n[Event:First]\nEvent=OnCounterChanged(A)\nCondition=\nEffect=Eff_AddCounter(OwnerHouse,C,1)\n[Event:Second]\nEvent=OnCounterChanged(B)\nCondition=Cond_HasTag(Self,Mark)\nEffect=Eff_SetTag(OwnerHouse,Seen,true)\n[Event:Third]\nEvent=OnCounterChanged(C)\nCondition=\nEffect=Eff_SetTag(Self,Mark,true)\n";
+fn derived_events_are_fifo_and_follow_the_modified_house() {
+    let ini = "[Tag:Mark]\n[Tag:Seen]\n[Counter:A]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Counter:B]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Counter:C]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nEvents=Start\n[Event:Start]\nEvent=OnSpawn\nEffect=Eff_AddCounter(OwnerHouse,A,1),Eff_AddCounter(OwnerHouse,B,1)\n[Event:First]\nGlobal=yes\nEvent=OnCounterChanged(A)\nEffect=Eff_AddCounter(OwnerHouse,C,1)\n[Event:Second]\nGlobal=yes\nEvent=OnCounterChanged(B)\nCondition=Cond_HasTag(OwnerHouse,Mark)\nEffect=Eff_SetTag(OwnerHouse,Seen,true)\n[Event:Third]\nGlobal=yes\nEvent=OnCounterChanged(C)\nEffect=Eff_SetTag(OwnerHouse,Mark,true)\n";
     let compiled = compile_ini("test.ini", ini).unwrap();
     let mark = compiled.symbols.tag("Mark").unwrap();
     let seen = compiled.symbols.tag("Seen").unwrap();
     let mut s = Sim::new(compiled.rules, 2);
     s.step(&[spawn(0)]).unwrap();
-    let e = s.entities().next().unwrap();
-    assert!(s.has_tag(ScopeTarget::Entity(e), mark));
+    assert!(s.has_tag(ScopeTarget::House(HouseId(0)), mark));
+    assert!(!s.has_tag(ScopeTarget::House(HouseId(1)), mark));
     // B is processed before the C event it follows in the queue.
     assert!(!s.has_tag(ScopeTarget::House(HouseId(0)), seen));
     assert!(!s.has_tag(ScopeTarget::House(HouseId(1)), seen));
 }
 
 #[test]
-fn root_events_are_fifo_and_unchanged_values_emit_nothing() {
-    let ini = "[Tag:Ready]\n[Counter:Count]\nScope=House\nMin=0\nMax=1\nInitial=0\n[Entity:Drone]\nTags=\nEvents=Start,Change\n[Event:Start]\nEvent=OnSpawn\nCondition=\nEffect=Eff_AddCounter(OwnerHouse,Count,1)\n[Event:Change]\nEvent=OnCounterChanged(Count)\nCondition=Cond_HasTag(Self,Ready,false)\nEffect=Eff_SetTag(Self,Ready,true)\n";
+fn clamped_changes_to_house_counter_emit_only_once() {
+    let ini = "[Counter:Count]\nScope=House\nMin=0\nMax=1\nInitial=0\n[Counter:Emitted]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nEvents=Start\n[Event:Start]\nEvent=OnSpawn\nEffect=Eff_AddCounter(OwnerHouse,Count,1)\n[Event:Change]\nGlobal=yes\nEvent=OnCounterChanged(Count)\nEffect=Eff_AddCounter(OwnerHouse,Emitted,1)\n";
     let compiled = compile_ini("test.ini", ini).unwrap();
-    let ready = compiled.symbols.tag("Ready").unwrap();
+    let emitted = compiled.symbols.counter("Emitted").unwrap();
     let mut s = Sim::new(compiled.rules, 1);
     s.step(&[spawn(0), spawn(0)]).unwrap();
-    let entities: Vec<_> = s.entities().collect();
-    assert!(s.has_tag(ScopeTarget::Entity(entities[0]), ready));
-    assert!(!s.has_tag(ScopeTarget::Entity(entities[1]), ready));
+    assert_eq!(s.counter(ScopeTarget::House(HouseId(0)), emitted), Some(1));
 }
 
 #[test]
 fn ini_spawn_threshold_sets_house_tag_in_one_command_and_isolates_houses() {
-    let ini = "[Tag:Ready]\n[Counter:Count]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nTags=\nEvents=Start,Threshold\n[Event:Start]\nEvent=OnSpawn\nCondition=\nEffect=Eff_AddCounter(OwnerHouse,Count,2)\n[Event:Threshold]\nEvent=OnCounterChanged(Count)\nCondition=Cond_CounterGTE(OwnerHouse,Count,2)\nEffect=Eff_SetTag(OwnerHouse,Ready,true)\n";
+    let ini = "[Tag:Ready]\n[Counter:Count]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nEvents=Start\n[Event:Start]\nEvent=OnSpawn\nEffect=Eff_AddCounter(OwnerHouse,Count,2)\n[Event:Threshold]\nGlobal=yes\nEvent=OnCounterChanged(Count)\nCondition=Cond_CounterGTE(OwnerHouse,Count,2)\nEffect=Eff_SetTag(OwnerHouse,Ready,true)\n";
     let compiled = compile_ini("test.ini", ini).unwrap();
     let template = compiled.symbols.template("Drone").unwrap();
     let counter = compiled.symbols.counter("Count").unwrap();
@@ -279,9 +282,11 @@ fn breadth_limit_reports_producing_rule() {
         .collect::<Vec<_>>()
         .join(",");
     let ini = format!(
-        "{counters}[Entity:Drone]\nTags=\nEvents=Many\n[Event:Many]\nEvent=OnSpawn\nCondition=\nEffect={effects}\n"
+        "{counters}[Tag:Partial]\n[Entity:Drone]\nEvents=Many\n[Event:Many]\nEvent=OnSpawn\nEffect=Eff_SetTag(Self,Partial,true),{effects}\n"
     );
-    let mut s = sim(&ini, 1);
+    let compiled = compile_ini("test.ini", &ini).unwrap();
+    let partial = compiled.symbols.tag("Partial").unwrap();
+    let mut s = Sim::new(compiled.rules, 1);
     assert_eq!(s.step(&[spawn(0), spawn(0)]), Ok(1));
     assert_eq!(
         s.diagnostics(),
@@ -292,9 +297,10 @@ fn breadth_limit_reports_producing_rule() {
         }; 2]
     );
     for entity in s.entities() {
+        assert!(!s.has_tag(ScopeTarget::Entity(entity), partial));
         assert_eq!(
             s.counter(ScopeTarget::Entity(entity), CounterId(0)),
-            Some(1)
+            Some(0)
         );
         assert_eq!(
             s.counter(ScopeTarget::Entity(entity), CounterId(256)),
@@ -379,6 +385,7 @@ fn commands_complete_before_root_events_and_stale_roots_are_dropped() {
     let ini = "[Tag:Ready]\n[Counter:Count]\nScope=House\nMin=0\nMax=10\nInitial=0\n[Entity:Drone]\nTags=\nEvents=Start\n[Event:Start]\nEvent=OnSpawn\nCondition=Cond_CounterGTE(OwnerHouse,Count,1)\nEffect=Eff_SetTag(Self,Ready,true)\n";
     let compiled = compile_ini("test.ini", ini).unwrap();
     let ready = compiled.symbols.tag("Ready").unwrap();
+    let (_, next) = probe_ids(&compiled.rules);
     let mut s = Sim::new(compiled.rules, 1);
     s.step(&[
         spawn(0),
@@ -391,21 +398,11 @@ fn commands_complete_before_root_events_and_stale_roots_are_dropped() {
     .unwrap();
     let old = s.entities().next().unwrap();
     assert!(s.has_tag(ScopeTarget::Entity(old), ready));
-    s.step_legacy(&[
-        LegacyCommand::Despawn {
-            entity: LegacyEntityRef {
-                slot: 0,
-                generation: 0,
-            },
-        },
-        legacy_spawn(0),
-        LegacyCommand::Despawn {
-            entity: LegacyEntityRef {
-                slot: 0,
-                generation: 1,
-            },
-        },
-        legacy_spawn(0),
+    s.step(&[
+        Command::Despawn { entity: old },
+        spawn(0),
+        Command::Despawn { entity: next },
+        spawn(0),
     ])
     .unwrap();
     let replacement = s.entities().next().unwrap();
@@ -418,26 +415,18 @@ fn stale_spawn_cannot_mutate_replacement_or_house() {
     let ini = "[Tag:Ready]\n[Entity:Drone]\nTags=\nEvents=Start\n[Entity:Empty]\nTags=\nEvents=Start\n[Event:Start]\nEvent=OnSpawn\nCondition=\nEffect=Eff_SetTag(OwnerHouse,Ready,true)\n";
     let compiled = compile_ini("test.ini", ini).unwrap();
     let ready = compiled.symbols.tag("Ready").unwrap();
+    let (first, next) = probe_ids(&compiled.rules);
     let mut s = Sim::new(compiled.rules, 1);
-    let old = LegacyEntityRef {
-        slot: 0,
-        generation: 0,
-    };
     // Both spawn roots become stale, leaving the house untouched.
-    s.step_legacy(&[
-        legacy_spawn(0),
-        LegacyCommand::Despawn { entity: old },
-        LegacyCommand::Spawn {
+    s.step(&[
+        spawn(0),
+        Command::Despawn { entity: first },
+        Command::Spawn {
             template: TemplateId(1),
             house: HouseId(0),
             position: pos(),
         },
-        LegacyCommand::Despawn {
-            entity: LegacyEntityRef {
-                slot: 0,
-                generation: 1,
-            },
-        },
+        Command::Despawn { entity: next },
     ])
     .unwrap();
     assert!(!s.has_tag(ScopeTarget::House(HouseId(0)), ready));
@@ -517,16 +506,12 @@ fn typed_owner_house_selectors_and_stale_reused_slots() {
     }])
     .unwrap();
     let tag = compiled.symbols.tag("T").unwrap();
+    let (first, _) = probe_ids(&compiled.rules);
     let mut sim = Sim::try_new(compiled.rules, 1).unwrap();
-    sim.step_legacy(&[
-        legacy_spawn(0),
-        LegacyCommand::Despawn {
-            entity: LegacyEntityRef {
-                slot: 0,
-                generation: 0,
-            },
-        },
-        LegacyCommand::Spawn {
+    sim.step(&[
+        spawn(0),
+        Command::Despawn { entity: first },
+        Command::Spawn {
             template: TemplateId(1),
             house: HouseId(0),
             position: pos(),
