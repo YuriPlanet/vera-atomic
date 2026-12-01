@@ -262,6 +262,7 @@ fn field_damage_on_shield_due_frame_delays_shield_recovery() {
 #[test]
 fn living_source_is_preserved_after_moving_away() {
     let input = INPUT
+        .replace("\r\n", "\n")
         .replace(
             "Components=Transform,Vitality,EcaHost,Counters",
             "Components=Transform,Vitality,EcaHost,Counters,Locomotor_Track,CommandQueue",
