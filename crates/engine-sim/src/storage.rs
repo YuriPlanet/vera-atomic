@@ -175,25 +175,6 @@ impl<T> DenseSparseSet<T> {
 #[derive(Clone, Debug, Default)]
 pub(super) struct BitSet(pub(super) Vec<u64>);
 impl BitSet {
-    pub(super) fn is_empty(&self) -> bool {
-        self.0.iter().all(|word| *word == 0)
-    }
-    pub(super) fn len(&self) -> usize {
-        self.0.iter().map(|word| word.count_ones() as usize).sum()
-    }
-    pub(super) fn iter(&self) -> impl Iterator<Item = usize> + '_ {
-        self.0.iter().enumerate().flat_map(|(block, word)| {
-            let mut remaining = *word;
-            std::iter::from_fn(move || {
-                if remaining == 0 {
-                    return None;
-                }
-                let bit = remaining.trailing_zeros() as usize;
-                remaining &= remaining - 1;
-                Some(block * 64 + bit)
-            })
-        })
-    }
     pub(super) fn contains(&self, index: usize) -> bool {
         self.0
             .get(index / 64)
@@ -211,6 +192,80 @@ impl BitSet {
                 *word &= !mask;
             }
         }
+    }
+}
+
+/// Retained scopes grow with their mounted tags, even for large tag IDs.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ScopedTags(Vec<(usize, u64)>);
+
+impl ScopedTags {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.0
+            .iter()
+            .map(|(_, word)| word.count_ones() as usize)
+            .sum()
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0.iter().flat_map(|&(block, mut remaining)| {
+            std::iter::from_fn(move || {
+                if remaining == 0 {
+                    return None;
+                }
+                let bit = remaining.trailing_zeros() as usize;
+                remaining &= remaining - 1;
+                Some(block * 64 + bit)
+            })
+        })
+    }
+
+    pub(super) fn contains(&self, index: usize) -> bool {
+        self.0
+            .binary_search_by_key(&(index / 64), |entry| entry.0)
+            .is_ok_and(|i| self.0[i].1 & (1u64 << (index % 64)) != 0)
+    }
+
+    pub(super) fn set(&mut self, index: usize, present: bool) {
+        let block = index / 64;
+        let mask = 1u64 << (index % 64);
+        match self.0.binary_search_by_key(&block, |entry| entry.0) {
+            Ok(i) if present => self.0[i].1 |= mask,
+            Ok(i) => {
+                self.0[i].1 &= !mask;
+                if self.0[i].1 == 0 {
+                    self.0.remove(i);
+                }
+            }
+            Err(i) if present => self.0.insert(i, (block, mask)),
+            Err(_) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ScopedTags;
+
+    #[test]
+    fn wide_tag_id_retains_only_the_touched_word() {
+        let mut tags = ScopedTags::default();
+        tags.set(1_048_575, true);
+        assert_eq!(tags.0.len(), 1);
+        tags.set(2, true);
+        tags.set(65, true);
+        assert!(tags.contains(1_048_575));
+        assert_eq!(tags.iter().collect::<Vec<_>>(), [2, 65, 1_048_575]);
+        tags.set(65, false);
+        assert_eq!(tags.0.len(), 2);
+        assert_eq!(tags.len(), 2);
+        tags.set(2, false);
+        tags.set(1_048_575, false);
+        assert!(tags.is_empty());
     }
 }
 

@@ -138,6 +138,30 @@ fn competing_motion_commits_the_lower_handle_first() {
 }
 
 #[test]
+fn stale_external_id_rejects_the_whole_selection_after_slot_reuse() {
+    let mut sim = sim();
+    sim.step(&[spawn(0, 0, 0)]).unwrap();
+    let stale = sim.entities().next().unwrap();
+    sim.step(&[Command::Despawn { entity: stale }, spawn(0, 0, 0)])
+        .unwrap();
+    let current = sim.entities().next().unwrap();
+    assert_ne!(stale, current);
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: vec![stale, current],
+        target: coord(2, 0),
+        append: false,
+    }])
+    .unwrap();
+    assert_eq!(
+        sim.movement_diagnostics()[0].kind,
+        MovementDiagnosticKind::Rejected
+    );
+    assert_eq!(sim.movement_work().requests, 0);
+    assert_eq!(sim.position(current), Some(position(0, 0)));
+}
+
+#[test]
 fn half_speed_reserves_both_cells_and_despawn_releases_them_for_reuse() {
     fn moving() -> (Sim, engine_sim::EntityId) {
         let mut sim = sim();

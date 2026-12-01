@@ -42,7 +42,7 @@ pub struct HouseSetup {
 }
 #[derive(Default)]
 struct Group {
-    tags: storage::BitSet,
+    tags: storage::ScopedTags,
     counters: Vec<(CounterId, i64)>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +92,7 @@ pub enum Command<E = EntityId> {
     },
 }
 
+/// A historical v1 recording reference for offline compatibility.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LegacyEntityRef {
     pub slot: u32,
@@ -481,6 +482,8 @@ impl Sim {
     pub fn step(&mut self, commands: &[Command]) -> Result<u64, StepError> {
         self.step_resolved(commands)
     }
+    /// Apply archived v1 commands at their original per-command commit points.
+    /// New player inputs use opaque IDs through [`Self::step`].
     pub fn step_legacy(&mut self, commands: &[LegacyCommand]) -> Result<u64, StepError> {
         self.step_resolved(commands)
     }
