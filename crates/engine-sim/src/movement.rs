@@ -46,10 +46,47 @@ struct Unit {
 #[derive(Default)]
 pub(super) struct Movement {
     units: Vec<Option<Unit>>,
-    occupancy: BTreeSet<(CellCoord, EntityHandle)>,
+    occupancy: Occupancy,
     active: BTreeSet<EntityHandle>,
     requests: BTreeSet<(u64, EntityHandle)>,
     diagnostics: Vec<MovementDiagnostic>,
+}
+
+#[derive(Default)]
+struct Occupancy {
+    bounds: Option<engine_map::CellBounds>,
+    owners: Vec<Option<EntityHandle>>,
+}
+impl Occupancy {
+    fn new(bounds: Option<engine_map::CellBounds>) -> Self {
+        Self {
+            bounds,
+            owners: vec![None; bounds.map_or(0, |b| b.len())],
+        }
+    }
+    fn owner(&self, cell: CellCoord) -> Option<EntityHandle> {
+        self.bounds
+            .and_then(|b| b.index(cell))
+            .and_then(|i| self.owners[i.as_usize()])
+    }
+    fn insert(&mut self, cell: CellCoord, entity: EntityHandle) {
+        let index = self
+            .bounds
+            .and_then(|b| b.index(cell))
+            .expect("occupied cell within map bounds")
+            .as_usize();
+        assert!(self.owners[index].is_none(), "cell already occupied");
+        self.owners[index] = Some(entity);
+    }
+    fn remove(&mut self, cell: CellCoord, entity: EntityHandle) {
+        let index = self
+            .bounds
+            .and_then(|b| b.index(cell))
+            .expect("occupied cell within map bounds")
+            .as_usize();
+        assert_eq!(self.owners[index], Some(entity), "occupancy owner mismatch");
+        self.owners[index] = None;
+    }
 }
 
 fn cell_of(position: Position) -> Option<CellCoord> {
@@ -58,12 +95,15 @@ fn cell_of(position: Position) -> Option<CellCoord> {
     if (x & 0xffff_ffff) != 0x8000_0000 || (y & 0xffff_ffff) != 0x8000_0000 {
         return None;
     }
-    Some(CellCoord {
-        x: (x >> 32) as i32,
-        y: (y >> 32) as i32,
-    })
+    Some(position.cell_floor())
 }
 impl Movement {
+    pub(super) fn new(map: Option<&StaticMap>) -> Self {
+        Self {
+            occupancy: Occupancy::new(map.and_then(StaticMap::bounds)),
+            ..Self::default()
+        }
+    }
     pub(super) fn can_spawn(&self, map: Option<&StaticMap>, position: Position) -> bool {
         let Some(map) = map else {
             return true;
@@ -72,18 +112,7 @@ impl Movement {
             .is_some_and(|cell| map.cell(cell).is_some_and(|c| !c.blocked) && !self.occupied(cell))
     }
     fn occupied(&self, cell: CellCoord) -> bool {
-        self.occupancy
-            .range(
-                (
-                    cell,
-                    EntityHandle {
-                        slot: 0,
-                        generation: 0,
-                    },
-                )..,
-            )
-            .next()
-            .is_some_and(|(c, _)| *c == cell)
+        self.occupancy.owner(cell).is_some()
     }
     pub(super) fn spawn(&mut self, entity: EntityHandle, position: Position) {
         let i = entity.slot as usize;
@@ -96,7 +125,7 @@ impl Movement {
             ..Unit::default()
         });
         if let Some(cell) = cell {
-            self.occupancy.insert((cell, entity));
+            self.occupancy.insert(cell, entity);
         }
     }
     pub(super) fn despawn(&mut self, entity: EntityHandle) {
@@ -106,10 +135,10 @@ impl Movement {
             .and_then(Option::take)
         {
             if let Some(cell) = unit.cell {
-                self.occupancy.remove(&(cell, entity));
+                self.occupancy.remove(cell, entity);
             }
             if let Some(cell) = unit.reserved {
-                self.occupancy.remove(&(cell, entity));
+                self.occupancy.remove(cell, entity);
             }
             if let Some(request) = unit.request {
                 self.requests.remove(&request);
@@ -230,17 +259,8 @@ impl Sim {
                 && self
                     .movement
                     .occupancy
-                    .range(
-                        (
-                            cell,
-                            EntityHandle {
-                                slot: 0,
-                                generation: 0,
-                            },
-                        )..,
-                    )
-                    .take_while(|(c, _)| *c == cell)
-                    .all(|(_, owner)| members.binary_search(owner).is_ok())
+                    .owner(cell)
+                    .is_none_or(|owner| members.binary_search(&owner).is_ok())
         };
         let mut assigned = vec![Vec::with_capacity(points.len()); source.len()];
         for &target in points {
@@ -372,22 +392,7 @@ impl Sim {
             }
             if let Some(next) = unit.path.front().copied() {
                 let current = unit.cell.unwrap();
-                if unit.reserved.is_none()
-                    && self
-                        .movement
-                        .occupancy
-                        .range(
-                            (
-                                next,
-                                EntityHandle {
-                                    slot: 0,
-                                    generation: 0,
-                                },
-                            )..,
-                        )
-                        .next()
-                        .is_some_and(|(c, _)| *c == next)
-                {
+                if unit.reserved.is_none() && self.movement.occupancy.owner(next).is_some() {
                     unit.retries += 1;
                     if unit.retries >= RETRY_LIMIT {
                         unit.retries = 0;
@@ -417,7 +422,7 @@ impl Sim {
                     continue;
                 }
                 if unit.reserved.is_none() {
-                    self.movement.occupancy.insert((next, entity));
+                    self.movement.occupancy.insert(next, entity);
                     unit.reserved = Some(next);
                 }
                 let locomotor = self.rules.templates()[self.templates[i].0 as usize]
@@ -446,7 +451,7 @@ impl Sim {
                     _ => unreachable!(),
                 };
                 if x + step_x == tx && y + step_y == ty {
-                    self.movement.occupancy.remove(&(current, entity));
+                    self.movement.occupancy.remove(current, entity);
                     unit.reserved = None;
                     unit.cell = Some(next);
                     unit.path.pop_front();
@@ -575,23 +580,9 @@ fn find_path(
     map: &StaticMap,
     start: CellCoord,
     target: CellCoord,
-    occupied: Option<&BTreeSet<(CellCoord, EntityHandle)>>,
+    occupied: Option<&Occupancy>,
 ) -> Option<VecDeque<CellCoord>> {
-    if start != target
-        && occupied.is_some_and(|set| {
-            set.range(
-                (
-                    target,
-                    EntityHandle {
-                        slot: 0,
-                        generation: 0,
-                    },
-                )..,
-            )
-            .next()
-            .is_some_and(|(c, _)| *c == target)
-        })
-    {
+    if start != target && occupied.is_some_and(|set| set.owner(target).is_some()) {
         return None;
     }
     let mut open = BinaryHeap::new();
@@ -642,19 +633,7 @@ fn find_path(
             if !map.can_cross(cell, next) {
                 continue;
             }
-            if occupied.is_some_and(|set| {
-                set.range(
-                    (
-                        next,
-                        EntityHandle {
-                            slot: 0,
-                            generation: 0,
-                        },
-                    )..,
-                )
-                .next()
-                .is_some_and(|(c, _)| *c == next)
-            }) {
+            if occupied.is_some_and(|set| set.owner(next).is_some()) {
                 continue;
             }
             let new = Visited {
