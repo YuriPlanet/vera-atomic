@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Immutable, typed rule tables shared by the compiler and simulator.
 
 use crate::{CounterDef, CounterId, TagId, TemplateId};
@@ -134,12 +137,13 @@ pub enum CounterComparison {
     Less,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[repr(u8)]
 pub enum ModifierKind {
-    WeaponDamage,
-    DamageTaken,
-    MoveSpeed,
-    AttackSpeed,
-    Range,
+    WeaponDamage = 0,
+    DamageTaken = 1,
+    MoveSpeed = 2,
+    AttackSpeed = 3,
+    Range = 4,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConditionOp {

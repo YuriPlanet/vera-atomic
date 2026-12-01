@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Authoritative health and one ordered damage transaction at a time.
 
 use super::events::{Bucket, Event};

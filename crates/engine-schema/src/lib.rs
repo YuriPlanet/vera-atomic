@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Deterministic layered compilation into immutable typed simulation rules.
 use std::collections::BTreeMap;
 use std::sync::Arc;

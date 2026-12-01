@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::*;
 use damage::{Hit, Phase};
 use engine_schema::{RuleDef, WarheadId};
@@ -677,7 +680,10 @@ pub(super) fn compute_unsupported(
             || damage_event;
         let supported_primitive = |condition| match condition {
             Condition::Always => true,
-            Condition::EntityAlive(actor) => actor_ok(actor),
+            Condition::EntityAlive(actor) => matches!(
+                actor,
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+            ),
             Condition::TriggeredTimesGte(actor, _, count) => {
                 count >= 0
                     && matches!(
