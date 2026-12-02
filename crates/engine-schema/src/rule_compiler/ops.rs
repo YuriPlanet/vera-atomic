@@ -67,6 +67,9 @@ impl Parse for ConditionOp {
         let result = match (name, args.as_slice()) {
             ("Cond_Always", []) => Self::Always,
             ("Cond_EntityAlive", [a0]) => Self::EntityAlive(ActorSelector::parse(a0, i)?),
+            ("Cond_SameOwner", [a, b]) => {
+                Self::SameOwner(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
+            }
             ("Cond_TriggeredTimesGTE", [a, e, n]) => Self::TriggeredTimesGte(
                 ActorSelector::parse(a, i)?,
                 EventId::parse(e, i)?,
@@ -146,13 +149,34 @@ impl Parse for EffectOp {
             ("Eff_ResetCounter", [a0, a1]) => {
                 Self::ResetCounter(ActorSelector::parse(a0, i)?, CounterId::parse(a1, i)?)
             }
-            ("Eff_TransferCounterScaled", [a0, a1, a2, a3, a4]) => Self::TransferCounterScaled(
-                ActorSelector::parse(a0, i)?,
-                CounterId::parse(a1, i)?,
-                ActorSelector::parse(a2, i)?,
-                CounterId::parse(a3, i)?,
-                i64::parse(a4, i)?,
-            ),
+            ("Eff_TransferCounterScaled", [a0, a1, a2, a3, factor, options @ ..]) => {
+                let factor = i64::parse(factor, i)?;
+                if factor <= 0 {
+                    return Err("transfer factor must be positive".into());
+                }
+                let mut limit = None;
+                for option in options {
+                    let (name, value) = option
+                        .split_once('=')
+                        .ok_or("expected named Limit= argument")?;
+                    if name.trim() != "Limit" || limit.is_some() {
+                        return Err(format!("unknown or duplicate transfer option {name}"));
+                    }
+                    let parsed = i64::parse(value, i)?;
+                    if parsed <= 0 {
+                        return Err("transfer Limit must be positive".into());
+                    }
+                    limit = Some(parsed);
+                }
+                Self::TransferCounterScaled(
+                    ActorSelector::parse(a0, i)?,
+                    CounterId::parse(a1, i)?,
+                    ActorSelector::parse(a2, i)?,
+                    CounterId::parse(a3, i)?,
+                    factor,
+                    limit,
+                )
+            }
             ("Eff_SetDamage", [v]) => Self::SetDamage(ValueInput::parse(v, i)?),
             ("Eff_ApplyTagDuration", [a0, a1, a2]) => Self::ApplyTagDuration(
                 ActorSelector::parse(a0, i)?,

@@ -17,6 +17,16 @@ pub(super) fn condition_supported(rules: &Rules, c: Condition) -> bool {
             values::value_supported(rules, left, false)
                 && values::value_supported(rules, right, false)
         }
+        Condition::SameOwner(a, b) => {
+            let entity = |actor| {
+                matches!(
+                    actor,
+                    ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                )
+            };
+            entity(a) && entity(b)
+        }
+        Condition::OwnerHasEntityWithTag(_) => true,
         _ => false,
     })
 }

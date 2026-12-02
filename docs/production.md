@@ -9,3 +9,9 @@
 普通计时器可以表达到期，生产所需的核心能力还包括容量与扣费的原子准入，以及出口暂时不可用时保存订单。该能力复用已有 House 计数器、定点占位、代际句柄及事件执行器。付费生产、任务奖励和零费用排产都可以声明相同的队列类型。
 
 黄金移动场景记录堵塞期间的已扣费用、恢复后成功出厂与第二笔订单销毁退款。远端生产规模场景在 32 玩家、20,000 实体下让 9,984 笔订单同时等待出口，并分批释放占用，记录工作量、等待和逐帧哈希。[运行回归](../crates/engine-sim/tests/production.rs) · [规模场景](../crates/engine-client/src/bin/support/scale_production.rs)
+
+## 自动奖励与矿车经济
+
+生产能力可用 `TriggerMode=Auto`，配合正数的 House 计数费用和 `StartCondition`。余额增加、条件标签变化或队列腾空时，按槽位挑选首个合格的空闲工厂。自动检查每帧最多 65,536 次工作，单个能力的启动条件合计最多 4,096 次；条件预算不足时从原候选重试。手动生产条件使用独立的每 House 帧预算，耗尽时返回 `AdmissionWorkLimit`。黄金 06 用实际出厂事件累计进度，用同一生产费用扣除一个门槛。待发额度保存在 House 计数器中，工厂销毁时未出厂奖励退回该计数器。[纯 INI 原稿](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) · [运行回归](../crates/engine-sim/tests/production_reward.rs)
+
+`Eff_TransferCounterScaled(来源,源计数器,目的,目的计数器,倍率,Limit=上限)` 同时扣除源计数并增加目标计数。倍率为正整数，`Limit` 可省略，以源计数单位表示。同桶先合并普通计数写入，再按来源、目的和转账参数稳定分配。无法容纳的部分留在来源。黄金 02 用周期区域效果采矿与卸货，同主筛选隔离同一联盟的其他 House。[纯 INI 原稿](../crates/engine-schema/tests/fixtures/rule_compiler/02_harvesting.ini) · [运行回归](../crates/engine-sim/tests/economy_transfer.rs)

@@ -162,6 +162,7 @@ impl Sim {
             }
             Write::PreventDeath => self.damage.prevent_death = true,
             Write::SetDamage(_) => {}
+            Write::Transfer(..) => unreachable!("transfers are resolved before commit"),
             Write::Launch(template, source) => {
                 let SlotTarget::Entity(target) = write.target else {
                     unreachable!("projectile launch target must be an entity");

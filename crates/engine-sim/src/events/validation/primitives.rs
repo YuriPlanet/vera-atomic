@@ -41,6 +41,8 @@ pub(super) fn condition_supported(
 ) -> bool {
     conditions::supported(rules, condition, &|op| match op {
         Condition::Always => true,
+        Condition::SameOwner(a, b) => entity_actor(a) && entity_actor(b),
+        Condition::OwnerHasEntityWithTag(_) => true,
         Condition::EntityAlive(actor) => entity_actor(actor),
         Condition::TriggeredTimesGte(actor, _, count) => {
             count >= 0 && (entity_actor(actor) || actor == ActorSelector::Global)
@@ -71,6 +73,12 @@ pub(super) fn effect_supported(
             counter,
             delta,
         } => values::counter_supported(rules, actor, counter) && value_ok(delta),
+        Effect::TransferCounterScaled(from, source, to, destination, factor, limit) => {
+            factor > 0
+                && limit.is_none_or(|n| n > 0)
+                && values::counter_supported(rules, from, source)
+                && values::counter_supported(rules, to, destination)
+        }
         Effect::Heal(actor, value) => bound_entity(actor) && value_ok(value),
         Effect::DealDamage(actor, value, warhead, source) => {
             entity_actor(actor)

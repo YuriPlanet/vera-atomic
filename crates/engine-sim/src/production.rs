@@ -4,7 +4,7 @@
 //! Sparse single-lane production queues and their deterministic ready schedule.
 
 use super::*;
-use engine_schema::{AbilityCost, AbilityId, CostMode, QueueMode};
+use engine_schema::{AbilityCost, AbilityId, CostMode, QueueMode, TriggerMode};
 use std::collections::VecDeque;
 
 /// Monotonic simulation-local identifier; IDs are never reused.
@@ -61,11 +61,13 @@ pub(super) struct Production {
     produced_notice: Option<ProducedNotice>,
     counter_events: Vec<Event>,
     work: ProductionWork,
+    admission_work: [usize; MAX_PLAYERS as usize],
     diagnostics: Vec<ProductionDiagnostic>,
 }
 
 /// Maximum number of factories that can attempt an exit per frame.
 pub const MAX_PRODUCTION_ATTEMPTS_PER_FRAME: usize = 256;
+const ADMISSION_WORK_PER_HOUSE: usize = 8192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProductionDiagnosticKind {
@@ -78,6 +80,7 @@ pub enum ProductionDiagnosticKind {
     InvalidOrder,
     Unsupported,
     WorldQueueFull,
+    AdmissionWorkLimit,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProductionDiagnostic {
@@ -233,7 +236,14 @@ pub(super) fn ability_supported(rules: &Rules, ability: AbilityId, has_map: bool
         && !manager.exit_offsets.is_empty()
         && manager.exit_offsets.len() <= 256
         && def.charge_time.is_some_and(|n| n > 0)
-        && def.trigger_mode == Some(engine_schema::TriggerMode::Active)
+        && match def.trigger_mode {
+            Some(TriggerMode::Active) => true,
+            Some(TriggerMode::Auto) => {
+                def.cost.is_some() && def.cost_mode == Some(CostMode::Prepay)
+            }
+            _ => false,
+        }
+        && auto_production::start_conditions_supported(rules, ability)
         && def.cost_mode.is_none_or(|mode| mode == CostMode::Prepay)
         && def.cost.is_none_or(|cost| {
             cost.amount > 0
@@ -274,6 +284,9 @@ impl Sim {
     }
     pub(super) fn reset_production_work(&mut self) {
         self.production.work = ProductionWork::default();
+        self.production
+            .admission_work
+            .fill(ADMISSION_WORK_PER_HOUSE);
         self.production.diagnostics.clear();
     }
     fn production_reject(&mut self, kind: ProductionDiagnosticKind) {
@@ -307,6 +320,11 @@ impl Sim {
             .contains(&ability)
         {
             self.production_reject(ProductionDiagnosticKind::AbilityNotMounted);
+            return None;
+        }
+        let def = &self.rules.abilities[ability.0 as usize];
+        if def.trigger_mode != Some(TriggerMode::Active) {
+            self.production_reject(ProductionDiagnosticKind::Unsupported);
             return None;
         }
         if self.production.count >= MAX_ENTITIES {
@@ -345,6 +363,29 @@ impl Sim {
                 self.production_reject(ProductionDiagnosticKind::InsufficientFunds);
                 return None;
             }
+        }
+        let context = Event {
+            bucket: None,
+            subject: SlotTarget::Entity(factory),
+            source: Some(factory),
+            caster_house: Some(house),
+            target: Some(factory),
+            depth: 0,
+            sequence_parent: None,
+        };
+        let remaining = &mut self.production.admission_work[house.0 as usize];
+        let mut budget = *remaining;
+        let allowed = def.start_conditions.iter().try_for_each(|&condition| {
+            match self.target_condition(context, condition, &mut budget) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(ProductionDiagnosticKind::Unsupported),
+                Err(()) => Err(ProductionDiagnosticKind::AdmissionWorkLimit),
+            }
+        });
+        self.production.admission_work[house.0 as usize] = budget;
+        if let Err(reason) = allowed {
+            self.production_reject(reason);
+            return None;
         }
         self.admit_production(factory, ability)
             .and_then(|(_, counter)| {
@@ -402,8 +443,16 @@ impl Sim {
             .collect()
     }
 
-    /// Validate structural admission against the current factory and queue, without writes.
-    pub(super) fn production_candidate(
+    pub(super) fn production_idle(&self, factory: SlotHandle) -> bool {
+        self.production
+            .lanes
+            .get(factory.slot as usize)
+            .and_then(Option::as_ref)
+            .is_none_or(|lane| lane.factory != factory)
+    }
+
+    /// Check live admission for an ability mounted and validated at initialization.
+    fn production_candidate(
         &self,
         factory: SlotHandle,
         ability: AbilityId,
@@ -427,9 +476,6 @@ impl Sim {
                 .get(id.0 as usize)
                 .is_none_or(|l| l.mode != Some(engine_schema::LocomotorMode::GroundTrack))
         }) {
-            return None;
-        }
-        if !ability_supported(&self.rules, ability, true) {
             return None;
         }
         let def = self.rules.abilities.get(ability.0 as usize)?;
@@ -461,7 +507,7 @@ impl Sim {
     }
 
     /// Commit an already arbitrated order. The caller owns the counter write.
-    pub(super) fn enqueue_prepaid(
+    fn enqueue_prepaid(
         &mut self,
         factory: SlotHandle,
         ability: AbilityId,
@@ -500,7 +546,7 @@ impl Sim {
         Some(id)
     }
 
-    /// Atomically admit and charge a command or other independent request.
+    /// Atomically admit and charge a request after its caller checks start conditions.
     pub(super) fn admit_production(
         &mut self,
         factory: SlotHandle,
@@ -585,6 +631,15 @@ impl Sim {
         self.production.lanes[index] = Some(lane);
         self.production.schedule(ready);
     }
+    fn release_production_capacity(&mut self, payer: HouseId, freed: usize) {
+        let was_full = self.production.count == MAX_ENTITIES;
+        self.production.count -= freed;
+        if was_full {
+            self.auto_production.wake_all();
+        } else {
+            self.auto_production.wake(payer);
+        }
+    }
     pub(super) fn cancel_production(&mut self, factory: SlotHandle, id: ProductionOrderId) -> bool {
         let index = factory.slot as usize;
         let Some(mut lane) = self.production.lanes.get_mut(index).and_then(Option::take) else {
@@ -599,7 +654,7 @@ impl Sim {
             return false;
         };
         let order = lane.orders.remove(pos).expect("validated production order");
-        self.production.count -= 1;
+        self.release_production_capacity(order.payer, 1);
         self.refund_orders([order]);
         if pos == 0 {
             self.production.unschedule(Ready {
@@ -629,7 +684,7 @@ impl Sim {
             due: lane.due,
             factory,
         });
-        self.production.count -= lane.orders.len();
+        self.release_production_capacity(lane.orders[0].payer, lane.orders.len());
         if refund {
             self.refund_orders(lane.orders);
         }
@@ -691,7 +746,7 @@ impl Sim {
                     .expect("prevalidated production spawn");
                 self.movement.spawn(child, position);
                 lane.orders.pop_front();
-                self.production.count -= 1;
+                self.release_production_capacity(order.payer, 1);
                 self.production.work.produced += 1;
                 self.reschedule_next(lane);
                 let event = Event {

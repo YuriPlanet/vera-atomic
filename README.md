@@ -13,8 +13,8 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
-| **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V16 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
-| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、同帧 `Sequence`、`SearchArea`、`CasterHouse` 快照、自动武器与飞行、护甲前改写、独立治疗、有界状态验证、圆形或方形溅射、V21 回放 | 跨帧续体、`CasterTemplate` 快照、多格及空中碰撞、统一技能状态机、容器挂点、生产、遭遇战 AI |
+| **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V17 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
+| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、同帧 `Sequence`、`SearchArea`、`CasterHouse` 快照、自动武器与飞行、护甲前改写、独立治疗、有界状态验证、圆形或方形溅射、V22 回放 | 跨帧续体、`CasterTemplate` 快照、多格及空中碰撞、统一技能状态机、容器挂点、生产、遭遇战 AI |
 | **地图与资产** | 原版 `.map` 地形高度与 `GroundTrack` 通行网格导入、A* 有界寻路与局部编队、按需地格信号、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 只读解码 | 桥梁表面、32 玩家战争迷雾、`.vpak` 容器（署名清单与离线内容指纹） |
 | **客户端与联机** | `RenderFramePacket` 只读表现防火墙、静态地形缓冲 + `wgpu` 窗口渲染、框选/移动/追加巡逻、无界面入口 `vera-headless`、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | `UiBindingPacket` 与声明式 UI 画布、硬件深度缓冲批渲染、声明式视觉层、CnCNet 战役启动和 L2 锁步联机 |
 
@@ -119,7 +119,7 @@ Linux 下二进制无 `.exe` 后缀。远端 `M2 scale replay` 运行常态移�
 
 **回放格式与基线刷新原则**
 
-当前录像使用 V21，状态哈希为 V23，规则编码为 V16。仓库保留 `movement-lifecycle` 与 `combat` 两份逐帧基准，各 500 帧。两份回归均验证第 200 帧的输入变化首次在该帧产生差异。仅在仿真语义或编码有明确变更并审查差分后刷新。[战斗验收](docs/tile-effects.md#500-帧战斗录像)
+当前录像使用 V22，状态哈希为 V24，规则编码为 V17。仓库保留 `movement-lifecycle` 与 `combat` 两份逐帧基准，各 500 帧。两份回归均验证第 200 帧的输入变化首次在该帧产生差异。仅在仿真语义或编码有明确变更并审查差分后刷新。[战斗验收](docs/tile-effects.md#500-帧战斗录像)
 
 `CellSpread` 正范围的默认形状为圆。需要旧方形溅射的 INI 应声明 `SplashShape=Square`。[溅射迁移](docs/projectile-flight.md#弹头范围伤害)
 
@@ -143,7 +143,7 @@ M3 的生产玩法门禁要求在无界面场景中完全通过 INI 跑通**生�
 - 最后一座雷达消失时保留已累计进度但不继续累积；重工不可用或队列满时保留待发额度并在条件恢复后自动补发；
 - 相同初始状态与输入序列回放得到的逐帧 `state_hash` 100% 一致。
 
-> 生产队列已覆盖付费入队、出厂、堵塞恢复和退款。奖励夹具的门槛扣减、选择工厂和补发随下一切片验收。[规则编译器说明](docs/rule-compiler.md)
+> 生产运行回归已覆盖扣费、出厂和退款。黄金 06 直接编译并运行雷达与重工奖励配置，黄金 02 用现有移动指令跑通采矿、固定路线和本 House 卸货。[生产与经济回归](docs/production.md)[规则编译器说明](docs/rule-compiler.md)
 
 ---
 

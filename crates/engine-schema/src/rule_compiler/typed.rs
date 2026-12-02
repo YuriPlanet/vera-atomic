@@ -184,6 +184,7 @@ pub enum ConditionOp {
     Ref(ConditionId),
     Always,
     EntityAlive(ActorSelector),
+    SameOwner(ActorSelector, ActorSelector),
     OwnerHasEntityWithTag(TagId),
     TriggeredTimesGte(ActorSelector, EventId, i64),
 }
@@ -203,7 +204,14 @@ pub enum EffectOp {
     SearchArea(ActorSelector, SearchAreaId, EffectId),
     SetCounter(ActorSelector, CounterId, ValueInput),
     ResetCounter(ActorSelector, CounterId),
-    TransferCounterScaled(ActorSelector, CounterId, ActorSelector, CounterId, i64),
+    TransferCounterScaled(
+        ActorSelector,
+        CounterId,
+        ActorSelector,
+        CounterId,
+        i64,
+        Option<i64>,
+    ),
     SetDamage(ValueInput),
     ApplyTagDuration(ActorSelector, TagId, i64),
     EnqueueAbility(ActorSelector, AbilityId),
@@ -333,6 +341,7 @@ pub struct AbilityCost {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AbilityDef {
     pub trigger_mode: Option<TriggerMode>,
+    pub start_conditions: Vec<ConditionOp>,
     pub target_filter: Option<FilterId>,
     pub cooldown: Option<i64>,
     pub effects: Vec<EffectOp>,

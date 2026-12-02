@@ -177,6 +177,7 @@ pub fn compile(
             }
             Kind::Ability => tables.abilities.push(AbilityDef {
                 trigger_mode: r.optional("TriggerMode"),
+                start_conditions: r.optional("StartCondition").unwrap_or_default(),
                 target_filter: r.optional("TargetFilter"),
                 cooldown: r.optional("Cooldown"),
                 effects: r.optional("Effects").unwrap_or_default(),

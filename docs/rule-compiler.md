@@ -22,11 +22,11 @@
 
 实体以 `Locomotor=名称` 引用唯一的移动器，模式由 `Locomotor.Mode` 决定。武器槽以 `SearchArea=名称` 引用范围与形状。`Warhead.Verses` 每项只声明护甲与倍率，例如 `Light(50%)`。采用 `TargetFilter` 编写开火条件。[武器运行回归](../crates/engine-sim/tests/golden_weapons.rs)
 
-生产里程碑的配置片段保留为静态编译夹具。按门槛原子扣减、厂房容量、余量与补发待工厂运行时接入后验收。[生产奖励夹具](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) · [M3 玩法门禁](roadmap.md#m3-技能容器挂点生产与数据链)
+生产里程碑黄金原稿已通过运行验收。同一套生产费用配置处理门槛扣减和订单退款。[生产奖励夹具](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) · [M3 玩法门禁](roadmap.md#m3-技能容器挂点生产与数据链)
 
-## 数值序列版本 16
+## 数值序列版本 17
 
-`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。开头为 `56 41 00 10`，接着是 `u32` 标签数及按固定顺序编码的规则表。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。V15 统一表达式输入、编码同步伤害顺序并简化弹头护甲表。V16 编码技能生产费用及队列容量和出口偏移。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
+`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。开头为 `56 41 00 11`，接着是 `u32` 标签数及按固定顺序编码的规则表。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。V15 统一表达式输入、编码同步伤害顺序并简化弹头护甲表。V16 编码技能生产费用及队列容量和出口偏移。V17 增加启动条件、同主筛选和计数转移上限。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
 
 下面列出十原语在当前静态格式中的表达入口；它们是数据模型映射，不等于对应运行时能力已完成。
 

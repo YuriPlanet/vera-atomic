@@ -166,6 +166,7 @@ impl Encode for ConditionOp {
             Self::Ref(id) => variant!(out, 2, id),
             Self::Always => variant!(out, 3),
             Self::EntityAlive(a) => variant!(out, 4, a),
+            Self::SameOwner(a, b) => variant!(out, 13, a, b),
             Self::OwnerHasEntityWithTag(t) => variant!(out, 10, t),
             Self::TriggeredTimesGte(a, e, n) => variant!(out, 11, a, e, n),
             Self::CompareValue {
@@ -193,7 +194,9 @@ impl Encode for EffectOp {
             Self::SearchArea(a, area, child) => variant!(out, 30, a, area, child),
             Self::SetCounter(a, c, n) => variant!(out, 4, a, c, n),
             Self::ResetCounter(a, c) => variant!(out, 5, a, c),
-            Self::TransferCounterScaled(a, b, c, d, n) => variant!(out, 6, a, b, c, d, n),
+            Self::TransferCounterScaled(a, b, c, d, n, limit) => {
+                variant!(out, 6, a, b, c, d, n, limit)
+            }
             Self::ApplyTagDuration(a, t, n) => variant!(out, 8, a, t, n),
             Self::EnqueueAbility(a, b) => variant!(out, 9, a, b),
             Self::DealDamage(a, v, w, source) => variant!(out, 43, a, v, w, source),
@@ -318,6 +321,7 @@ record!(EffectDef { op, sequence, set });
 record!(AbilityCost { counter, amount });
 record!(AbilityDef {
     trigger_mode,
+    start_conditions,
     target_filter,
     cooldown,
     effects,
@@ -430,7 +434,7 @@ record!(TileEffectDef {
 record!(ValueExprDef { ops });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 16];
+    let mut out = vec![0x56, 0x41, 0, 17];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -482,7 +486,7 @@ mod tests {
             ..AbilityDef::default()
         }
         .encode(&mut bytes);
-        let mut expected = vec![0, 0, 0]; // trigger, filter, cooldown
+        let mut expected = vec![0; 7]; // trigger, empty start conditions, filter, cooldown
         expected.extend_from_slice(&[0; 4]); // effects
         expected.extend_from_slice(&[0, 0, 1, 0, 1]); // charge and cost presence
         expected.extend_from_slice(&[2, 1, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0]);
@@ -506,6 +510,54 @@ mod tests {
                 1, 0, 1, 0, 1, 2, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 192, 255, 255, 255, 64,
                 0, 0, 0
             ]
+        );
+    }
+
+    #[test]
+    fn same_owner_and_limited_transfer_have_explicit_layouts() {
+        let mut bytes = Vec::new();
+        ConditionOp::SameOwner(ActorSelector::Self_, ActorSelector::Target).encode(&mut bytes);
+        assert_eq!(bytes, [13, 0, 1]);
+        bytes.clear();
+        AbilityDef {
+            trigger_mode: Some(TriggerMode::Active),
+            start_conditions: vec![ConditionOp::SameOwner(
+                ActorSelector::Self_,
+                ActorSelector::Target,
+            )],
+            ..AbilityDef::default()
+        }
+        .encode(&mut bytes);
+        assert_eq!(&bytes[..9], &[1, 0, 1, 0, 0, 0, 13, 0, 1]);
+        bytes.clear();
+        EffectOp::TransferCounterScaled(
+            ActorSelector::Self_,
+            CounterId(258),
+            ActorSelector::OwnerHouse,
+            CounterId(3),
+            25,
+            Some(2),
+        )
+        .encode(&mut bytes);
+        assert_eq!(
+            bytes,
+            [
+                6, 0, 2, 1, 0, 0, 3, 3, 0, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0
+            ]
+        );
+        bytes.clear();
+        EffectOp::TransferCounterScaled(
+            ActorSelector::Self_,
+            CounterId(0),
+            ActorSelector::Target,
+            CounterId(1),
+            1,
+            None,
+        )
+        .encode(&mut bytes);
+        assert_eq!(
+            bytes,
+            [6, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
         );
     }
 

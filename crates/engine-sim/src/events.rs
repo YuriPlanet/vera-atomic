@@ -244,6 +244,16 @@ impl Sim {
             Condition::EntityAlive(actor) => {
                 matches!(self.actor_target(event, actor), Some(SlotTarget::Entity(id)) if self.is_alive_slot(id))
             }
+            Condition::SameOwner(a, b) => {
+                let owner = |actor| match self.actor_target(event, actor) {
+                    Some(SlotTarget::Entity(entity)) => self.owner_slot(entity),
+                    _ => None,
+                };
+                owner(a).zip(owner(b)).is_some_and(|(a, b)| a == b)
+            }
+            Condition::OwnerHasEntityWithTag(tag) => event
+                .house(self)
+                .is_some_and(|house| self.house_has_tagged_entity(house, tag)),
             Condition::TriggeredTimesGte(actor, id, count) => self
                 .actor_target(event, actor)
                 .and_then(TimerTarget::from_subject)
@@ -263,7 +273,6 @@ impl Sim {
                 comparison,
             } => self.compare_values(event, left, right, comparison),
             Condition::Always => true,
-            _ => false,
         }
     }
 

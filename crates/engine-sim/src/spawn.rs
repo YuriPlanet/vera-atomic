@@ -34,6 +34,7 @@ impl Sim {
             let tag = self.rules.templates()[template.0 as usize].tags[index];
             self.set_entity_tag(entity.slot, tag, true);
         }
+        self.mount_auto_production(entity, template, house);
         self.event_rules
             .arm_entity(&mut self.timers, entity, template, self.frame);
         Ok(entity)

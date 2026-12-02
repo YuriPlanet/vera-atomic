@@ -253,6 +253,15 @@ impl Sim {
                 };
                 (actor, Write::Heal(i128::from(amount.max(0))))
             }
+            Effect::TransferCounterScaled(from, source, to, destination, factor, limit) => {
+                let Some(target) = self.actor_target(event, to) else {
+                    return Ok(());
+                };
+                (
+                    from,
+                    Write::Transfer(source, target, destination, factor, limit),
+                )
+            }
             Effect::SetTag {
                 actor,
                 tag,

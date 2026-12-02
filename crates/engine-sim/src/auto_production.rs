@@ -1,0 +1,367 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Sparse, event-woken automatic production using the normal production escrow.
+
+use super::*;
+use engine_schema::{AbilityId, TriggerMode};
+
+const AUTO_WORK_PER_FRAME: usize = 65_536;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Mount {
+    factory: SlotHandle,
+    ability: AbilityId,
+}
+impl Mount {
+    fn next_cursor(self) -> u64 {
+        ((u64::from(self.factory.slot) << 32) | u64::from(self.ability.0)) + 1
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SlotMount {
+    factory: SlotHandle,
+    house: HouseId,
+    template: TemplateId,
+}
+
+pub(super) struct AutoProduction {
+    // Slots and ability profiles never move when another factory is removed.
+    slots: Vec<Option<SlotMount>>,
+    mounts: Vec<storage::BitSet>,
+    mount_counts: Vec<usize>,
+    profiles: Vec<Vec<AbilityId>>,
+    // Inclusive lower bound encoded as (slot << 32) | ability.
+    cursors: Vec<u64>,
+    dirty: u32,
+    next_house: usize,
+    tags: Vec<bool>,
+    counters: Vec<bool>,
+}
+
+/// The wakeup index covers this explicitly supported subset of conditions.
+pub(super) fn start_conditions_supported(rules: &Rules, ability: AbilityId) -> bool {
+    conditions::supported_list(
+        rules,
+        &rules.abilities[ability.0 as usize].start_conditions,
+        &|op| match op {
+            Condition::Always => true,
+            Condition::OwnerHasEntityWithTag(tag) => (tag.0 as usize) < rules.tag_count(),
+            _ => false,
+        },
+    )
+}
+
+impl AutoProduction {
+    pub(super) fn new(rules: &Rules, houses: usize) -> Self {
+        let profiles = rules
+            .templates()
+            .iter()
+            .map(|entity| {
+                let mut abilities: Vec<_> = entity
+                    .abilities
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        let def = &rules.abilities[id.0 as usize];
+                        def.trigger_mode == Some(TriggerMode::Auto) && def.produce_entity.is_some()
+                    })
+                    .collect();
+                abilities.sort_unstable();
+                abilities.dedup();
+                abilities
+            })
+            .collect();
+        let mut result = Self {
+            slots: Vec::new(),
+            mounts: vec![storage::BitSet::default(); houses],
+            mount_counts: vec![0; houses],
+            profiles,
+            cursors: vec![0; houses],
+            dirty: 0,
+            next_house: 0,
+            tags: vec![false; rules.tag_count()],
+            counters: vec![false; rules.counters().len()],
+        };
+        for (index, ability) in rules.abilities.iter().enumerate() {
+            if ability.trigger_mode != Some(TriggerMode::Auto) || ability.produce_entity.is_none() {
+                continue;
+            }
+            if let Some(cost) = ability.cost
+                && let Some(watched) = result.counters.get_mut(cost.counter.0 as usize)
+            {
+                *watched = true;
+            }
+            if !start_conditions_supported(rules, AbilityId(index as u32)) {
+                continue;
+            }
+            let mut work = ability.start_conditions.clone();
+            while let Some(condition) = work.pop() {
+                match condition {
+                    Condition::OwnerHasEntityWithTag(tag) => {
+                        if let Some(watched) = result.tags.get_mut(tag.0 as usize) {
+                            *watched = true;
+                        }
+                    }
+                    Condition::Ref(id) => {
+                        let def = &rules.conditions[id.0 as usize];
+                        work.extend(def.op);
+                        work.extend(def.all.iter().copied().map(Condition::Ref));
+                        work.extend(def.any.iter().copied().map(Condition::Ref));
+                        work.extend(def.not.map(Condition::Ref));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        result
+    }
+
+    pub(super) fn wake(&mut self, house: HouseId) {
+        let i = house.0 as usize;
+        if i < self.mounts.len() && self.mount_counts[i] != 0 {
+            self.dirty |= 1u32 << i;
+            self.cursors[i] = 0;
+        }
+    }
+
+    pub(super) fn wake_tag(&mut self, house: HouseId, tag: TagId) {
+        if self.tags.get(tag.0 as usize).copied().unwrap_or(false) {
+            self.wake(house);
+        }
+    }
+
+    pub(super) fn wake_counter(&mut self, house: HouseId, counter: CounterId) {
+        if self
+            .counters
+            .get(counter.0 as usize)
+            .copied()
+            .unwrap_or(false)
+        {
+            self.wake(house);
+        }
+    }
+
+    pub(super) fn wake_all(&mut self) {
+        for i in 0..self.mounts.len() {
+            self.wake(HouseId(i as u32));
+        }
+    }
+
+    pub(super) fn mount(&mut self, house: HouseId, factory: SlotHandle, template: TemplateId) {
+        let slot = factory.slot as usize;
+        if let Some(old) = self.slots.get(slot).copied().flatten() {
+            if old.factory == factory && old.house == house && old.template == template {
+                return;
+            }
+            self.unmount(old.house, old.factory);
+        }
+        if self.profiles[template.0 as usize].is_empty() {
+            return;
+        }
+        if self.slots.len() <= slot {
+            self.slots.resize(slot + 1, None);
+        }
+        self.slots[slot] = Some(SlotMount {
+            factory,
+            house,
+            template,
+        });
+        let i = house.0 as usize;
+        self.mounts[i].set(slot, true);
+        self.mount_counts[i] += 1;
+        self.wake(house);
+    }
+
+    pub(super) fn unmount(&mut self, house: HouseId, factory: SlotHandle) {
+        let slot = factory.slot as usize;
+        let Some(entry) = self.slots.get(slot).copied().flatten() else {
+            return;
+        };
+        if entry.house != house || entry.factory != factory {
+            return;
+        }
+        self.slots[slot] = None;
+        let i = house.0 as usize;
+        self.mounts[i].set(slot, false);
+        self.mount_counts[i] -= 1;
+        if self.mount_counts[i] == 0 {
+            self.cursors[i] = 0;
+            self.dirty &= !(1u32 << i);
+        } else {
+            self.wake(house);
+        }
+    }
+
+    fn next_mount(&self, house: usize, cursor: u64) -> Option<Mount> {
+        let first_slot = (cursor >> 32) as usize;
+        let first_ability = cursor as u32;
+        self.mounts[house].iter_from(first_slot).find_map(|slot| {
+            let entry = self.slots.get(slot).copied().flatten()?;
+            let abilities = &self.profiles[entry.template.0 as usize];
+            let index = if slot == first_slot {
+                abilities.partition_point(|ability| ability.0 < first_ability)
+            } else {
+                0
+            };
+            abilities.get(index).copied().map(|ability| Mount {
+                factory: entry.factory,
+                ability,
+            })
+        })
+    }
+
+    pub(super) fn hash(&self, h: &mut hash::Fnv) {
+        h.u32(self.dirty);
+        h.u64(self.next_house as u64);
+        h.u64(self.cursors.len() as u64);
+        for &cursor in &self.cursors {
+            h.u64(cursor);
+        }
+        // Mounts and the dependency index are derived from live entities and rules.
+    }
+}
+
+impl Sim {
+    pub(super) fn mount_auto_production(
+        &mut self,
+        factory: SlotHandle,
+        template: TemplateId,
+        house: HouseId,
+    ) {
+        self.auto_production.mount(house, factory, template);
+    }
+
+    pub(super) fn advance_auto_production(&mut self, derived: &mut usize, fused: &mut bool) {
+        if self.auto_production.dirty == 0 {
+            return;
+        }
+        let houses = self.auto_production.mounts.len();
+        let first_house = self.auto_production.next_house;
+        self.auto_production.next_house = (first_house + 1) % houses;
+        let mut budget = AUTO_WORK_PER_FRAME;
+        let mut visited = 0;
+        while visited < houses && budget > 0 && !*fused {
+            let house_index = (first_house + visited) % houses;
+            visited += 1;
+            let bit = 1u32 << house_index;
+            if self.auto_production.dirty & bit == 0 {
+                continue;
+            }
+            self.auto_production.dirty &= !bit;
+            let house = HouseId(house_index as u32);
+            loop {
+                if budget == 0 || *fused {
+                    self.auto_production.dirty |= bit;
+                    break;
+                }
+                let cursor = self.auto_production.cursors[house_index];
+                let Some(mount) = self.auto_production.next_mount(house_index, cursor) else {
+                    self.auto_production.cursors[house_index] = 0;
+                    self.auto_production.dirty &= !bit;
+                    break;
+                };
+                budget -= 1;
+                if !self.production_idle(mount.factory) {
+                    self.auto_production.cursors[house_index] = mount.next_cursor();
+                    continue;
+                }
+                let event = Event {
+                    bucket: None,
+                    subject: SlotTarget::Entity(mount.factory),
+                    source: Some(mount.factory),
+                    caster_house: Some(house),
+                    target: Some(mount.factory),
+                    depth: 0,
+                    sequence_parent: None,
+                };
+                let mut eligible = true;
+                for &condition in &self.rules.abilities[mount.ability.0 as usize].start_conditions {
+                    match self.target_condition(event, condition, &mut budget) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            eligible = false;
+                            break;
+                        }
+                        Err(()) => {
+                            self.auto_production.dirty |= bit;
+                            return;
+                        }
+                    }
+                }
+                self.auto_production.cursors[house_index] = mount.next_cursor();
+                if eligible
+                    && let Some((_, changed)) = self.admit_production(mount.factory, mount.ability)
+                    && let Some(counter) = changed
+                {
+                    self.drain_immediate(
+                        Event::counter(SlotTarget::House(house), counter, 0),
+                        derived,
+                        fused,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_schema::compile_ini;
+
+    #[test]
+    fn sparse_mounts_keep_slot_and_ability_order_across_generation_reuse() {
+        let rules = compile_ini("auto-index.ini", "[Entity:Factory]\nComponents=Abilities\nAbilities=Beta,Alpha\n[Entity:Child]\n[QueueManager:Queue]\nMode=SingleThread\n[Ability:Alpha]\nTriggerMode=Auto\nQueueManager=Queue\nProduceEntity=Child\nChargeTime=1\n[Ability:Beta]\nTriggerMode=Auto\nQueueManager=Queue\nProduceEntity=Child\nChargeTime=1\n").expect("rules");
+        let template = rules.symbols.template("Factory").unwrap();
+        let mut auto = AutoProduction::new(&rules.rules, 2);
+        let lower = SlotHandle {
+            slot: 2,
+            generation: 9,
+        };
+        let higher = SlotHandle {
+            slot: 9000,
+            generation: 1,
+        };
+        auto.mount(HouseId(0), higher, template);
+        auto.mount(HouseId(0), lower, template);
+        let mut next = 0;
+        let mut seen = Vec::new();
+        while let Some(mount) = auto.next_mount(0, next) {
+            seen.push((mount.factory, mount.ability));
+            next = mount.next_cursor();
+        }
+        let mut abilities = rules.rules.templates()[template.0 as usize]
+            .abilities
+            .clone();
+        abilities.sort_unstable();
+        abilities.dedup();
+        assert_eq!(
+            seen,
+            vec![
+                (lower, abilities[0]),
+                (lower, abilities[1]),
+                (higher, abilities[0]),
+                (higher, abilities[1])
+            ]
+        );
+        auto.unmount(
+            HouseId(0),
+            SlotHandle {
+                slot: 2,
+                generation: 8,
+            },
+        );
+        assert_eq!(auto.next_mount(0, 0).unwrap().factory, lower);
+        auto.unmount(HouseId(0), lower);
+        let replacement = SlotHandle {
+            slot: 2,
+            generation: 10,
+        };
+        auto.mount(HouseId(1), replacement, template);
+        auto.unmount(HouseId(0), lower);
+        assert_eq!(auto.next_mount(0, 0).unwrap().factory, higher);
+        assert_eq!(auto.next_mount(1, 0).unwrap().factory, replacement);
+    }
+}

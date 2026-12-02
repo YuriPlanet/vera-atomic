@@ -468,7 +468,15 @@ fn unsupported_ability_fields_and_event_enqueue_are_rejected_at_initialization()
 
     for modified in [
         fixture.replacen("CostMode=Prepay", "CostMode=DuringCharge", 1),
-        fixture.replacen("TriggerMode=Active", "TriggerMode=Auto", 1),
+        fixture.replacen("TriggerMode=Active", "TriggerMode=Passive", 1),
+        fixture.replacen(
+            "TriggerMode=Active",
+            &format!(
+                "TriggerMode=Active\nStartCondition={}",
+                vec!["Cond_Always()"; 4097].join(",")
+            ),
+            1,
+        ),
     ] {
         let compiled = compile_ini("unsupported.ini", &modified).unwrap();
         let factory = compiled.symbols.template("Factory").unwrap();
