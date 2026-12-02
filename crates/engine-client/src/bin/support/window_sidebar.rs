@@ -497,19 +497,27 @@ mod tests {
 
     #[test]
     fn house_chooses_ready_caster_and_tracks_only_one_interactive_cast() {
-        let overlay = include_str!("../../../tests/fixtures/sidebar-house.ini")
-            .replace(
-                "[Ability:MarkEntity]\nTriggerMode=Active",
-                "[Ability:MarkEntity]\nTriggerMode=Active\nCooldown=100",
-            )
-            .replace(
-                "CastSteps=PickEntity\n",
-                "CastSteps=PickEntity,PickEntityAgain\n",
-            )
-            .replace("[Ability:BuildPlan]\nTriggerMode=Active", "[Ability:BuildPlan]\nTriggerMode=Active\nStartCondition=Cond_HasTag(Self,FactoryEligible)")
-            + "\n[CastStep:PickEntityAgain]\nInput=Entity\nEffects=Eff_SetTag(Target,Marked,true)\n\
-               [Tag:FactoryEligible]\n[Entity:ScoutReady]\nComponents=Transform,CommandQueue,Abilities,Counters,UiBindings\n\
-               Abilities=BuildPlan,MarkEntity,MarkArea\nCounters=Stock\nUiBindings=StockBar\nTags=FactoryEligible\n";
+        let caster_rules = r#"
+[Ability:MarkEntity]
+Cooldown=100
+CastSteps=PickEntity,PickEntityAgain
+
+[CastStep:PickEntityAgain]
+Input=Entity
+Effects=Eff_SetTag(Target,Marked,true)
+
+[Ability:BuildPlan]
+StartCondition=Cond_HasTag(Self,FactoryEligible)
+
+[Tag:FactoryEligible]
+
+[Entity:ScoutReady]
+Components=Transform,CommandQueue,Abilities,Counters,UiBindings
+Abilities=BuildPlan,MarkEntity,MarkArea
+Counters=Stock
+UiBindings=StockBar
+Tags=FactoryEligible
+"#;
         let compiled = compile_layers(&[
             IniLayer {
                 name: "demo.ini",
@@ -517,7 +525,11 @@ mod tests {
             },
             IniLayer {
                 name: "sidebar-house.ini",
-                text: &overlay,
+                text: include_str!("../../../tests/fixtures/sidebar-house.ini"),
+            },
+            IniLayer {
+                name: "sidebar-caster-conditions.ini",
+                text: caster_rules,
             },
         ])
         .unwrap();
