@@ -7,8 +7,8 @@ use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
 use engine_schema::{AbilityId, CounterId, TagId, TemplateId, compile_ini};
 use engine_sim::{
-    Command, EntityId, HouseId, HouseSetup, Position, ProductionDiagnosticKind, RuntimeUnsupported,
-    ScopeTarget, Sim,
+    Command, EntityId, HouseId, HouseSetup, Position, ProductionDiagnosticKind, RuleTraceEvent,
+    RuntimeUnsupported, ScopeTarget, Sim,
 };
 
 struct Scenario {
@@ -181,6 +181,7 @@ fn admission_is_atomic_and_bad_player_requests_do_not_stop_the_frame() {
 #[test]
 fn insufficient_funds_does_not_claim_a_slot_or_charge_a_partial_fee() {
     let mut s = scenario();
+    s.sim.set_rule_trace_enabled(true);
     s.sim.step(&[spawn(s.factory, 0, 2, 2)]).unwrap();
     let factory = s.sim.entities().next().unwrap();
     s.sim
@@ -199,6 +200,12 @@ fn insufficient_funds_does_not_claim_a_slot_or_charge_a_partial_fee() {
         s.sim.production_diagnostics()[0].kind,
         ProductionDiagnosticKind::InsufficientFunds
     );
+    assert!(s.sim.rule_trace().iter().any(|record| {
+        record.context.subject == Some(ScopeTarget::Entity(factory))
+            && matches!(record.event, RuleTraceEvent::ProductionDiagnostic {
+                ability: Some(ability), kind: ProductionDiagnosticKind::InsufficientFunds,
+            } if ability == s.abilities[0])
+    }));
     s.sim
         .step(&[
             Command::AddCounter {

@@ -7,6 +7,8 @@
 pub mod geometry;
 #[cfg(feature = "window")]
 pub mod gpu;
+#[cfg(feature = "app")]
+pub mod ini;
 pub mod presentation;
 #[cfg(feature = "app")]
 pub mod session;

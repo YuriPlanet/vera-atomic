@@ -134,7 +134,7 @@ fn guided_keeps_last_aim_and_height_after_target_slot_reuse() {
     let old = *sim.entities.projectiles.get(projectile.slot).unwrap();
     assert_eq!(old.aim_z, SimFixed::from_int(7));
     let template = sim.template_slot(target).unwrap();
-    sim.despawn_entity(target);
+    sim.despawn_entity::<false>(target);
     sim.step(&[Command::Spawn {
         template,
         house: HouseId(1),

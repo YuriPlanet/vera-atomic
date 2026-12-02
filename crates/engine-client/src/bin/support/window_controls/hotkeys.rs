@@ -2,11 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Local presentation-only key bindings; never part of simulation or recordings.
-use engine_schema::ini_text;
-use std::{
-    io::{self, Read},
-    path::Path,
-};
+use engine_client::ini;
+use std::io;
 use winit::keyboard::{Key, KeyCode};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,87 +58,66 @@ impl Default for Hotkeys {
 }
 
 impl Hotkeys {
-    pub fn read(path: &Path) -> io::Result<Self> {
-        let mut text = String::new();
-        std::fs::File::open(path)?
-            .take(65_537)
-            .read_to_string(&mut text)?;
-        if text.len() > 65_536 {
-            return Err(io::Error::other("hotkeys INI exceeds 65536 bytes"));
-        }
-        Self::parse(&text)
-    }
+    pub(crate) const MAX_BYTES: usize = 65_536;
 
-    fn parse(text: &str) -> io::Result<Self> {
+    pub(crate) fn parse(source: &str, text: &str) -> io::Result<Self> {
+        let invalid = |line, message: &str| {
+            io::Error::other(ini::diagnostic(source, "Hotkeys", line, message))
+        };
+        if text.len() > Self::MAX_BYTES {
+            return Err(invalid(0, "hotkeys INI exceeds 65536 bytes"));
+        }
         let mut result = Self::default();
-        let mut seen = [false; ACTIONS.len()];
-        let mut section = false;
-        for line in ini_text::lines(text.trim_start_matches('\u{feff}')) {
-            if line.content.is_empty() {
-                continue;
-            }
+        let mut binding_lines = [0; ACTIONS.len()];
+        let mut section_line = 0;
+        for line in ini::lines(text) {
             if line.content.starts_with('[') {
-                if section
+                if section_line != 0
                     || line
                         .section()
                         .is_none_or(|s| !s.trim().eq_ignore_ascii_case("Hotkeys"))
                 {
-                    return Err(io::Error::other(format!(
-                        "hotkeys line {}: expected one [Hotkeys] section",
-                        line.number
-                    )));
+                    return Err(invalid(line.number, "expected one [Hotkeys] section"));
                 }
-                section = true;
+                section_line = line.number;
                 continue;
             }
-            if !section {
-                return Err(io::Error::other(format!(
-                    "hotkeys line {}: field outside section",
-                    line.number
-                )));
+            if section_line == 0 {
+                return Err(invalid(line.number, "field outside section"));
             }
-            let (name, value) = line.pair().ok_or_else(|| {
-                io::Error::other(format!(
-                    "hotkeys line {}: expected Action=Letter",
-                    line.number
-                ))
-            })?;
+            let (name, value) = line
+                .pair()
+                .ok_or_else(|| invalid(line.number, "expected Action=Letter"))?;
             let index = ACTIONS
                 .iter()
                 .position(|(_, action, _)| action.eq_ignore_ascii_case(name.trim()))
-                .ok_or_else(|| {
-                    io::Error::other(format!(
-                        "hotkeys line {}: unknown action {}",
-                        line.number,
-                        name.trim()
-                    ))
-                })?;
-            if seen[index] {
-                return Err(io::Error::other(format!(
-                    "hotkeys line {}: duplicate action {}",
+                .ok_or_else(|| invalid(line.number, &format!("unknown action {}", name.trim())))?;
+            if binding_lines[index] != 0 {
+                return Err(invalid(
                     line.number,
-                    name.trim()
-                )));
+                    &format!("duplicate action {}", name.trim()),
+                ));
             }
             let value = value.trim().as_bytes();
             if value.len() != 1 || !value[0].is_ascii_alphabetic() {
-                return Err(io::Error::other(format!(
-                    "hotkeys line {}: key must be one ASCII letter",
-                    line.number
-                )));
+                return Err(invalid(line.number, "key must be one ASCII letter"));
             }
-            seen[index] = true;
+            binding_lines[index] = line.number;
             result.bindings[index] = char::from(value[0].to_ascii_uppercase());
         }
-        if !section {
-            return Err(io::Error::other("hotkeys INI requires [Hotkeys]"));
+        if section_line == 0 {
+            return Err(invalid(0, "hotkeys INI requires [Hotkeys]"));
         }
         for index in 0..result.bindings.len() {
-            if result.bindings[..index].contains(&result.bindings[index]) {
-                return Err(io::Error::other(format!(
-                    "hotkeys conflict: {}",
-                    result.bindings[index]
-                )));
+            let key = result.bindings[index];
+            if let Some(first) = result.bindings[..index]
+                .iter()
+                .position(|&binding| binding == key)
+            {
+                return Err(invalid(
+                    binding_lines[first].max(binding_lines[index]),
+                    &format!("hotkeys conflict: {key}"),
+                ));
             }
         }
         Ok(result)
@@ -201,7 +177,8 @@ mod tests {
     use super::*;
     #[test]
     fn binding_overrides_are_strict_and_do_not_touch_physical_groups() {
-        let keys = Hotkeys::parse("\u{feff}[Hotkeys]\r\nStop=X\r\nGuard=S\r\n").unwrap();
+        let keys =
+            Hotkeys::parse("keys.ini", "\u{feff}[Hotkeys]\r\nStop=X\r\nGuard=S\r\n").unwrap();
         assert_eq!(
             keys.resolve(KeyCode::KeyQ, &Key::Character("x".into())),
             Some(WindowKey::Action(Action::Stop))
@@ -228,7 +205,14 @@ mod tests {
             "[Hotkeys]\nUnknown=X",
             "[Hotkeys]\n[Hotkeys]",
         ] {
-            assert!(Hotkeys::parse(bad).is_err(), "{bad}");
+            assert!(Hotkeys::parse("keys.ini", bad).is_err(), "{bad}");
         }
+        let Err(conflict) = Hotkeys::parse("edited.keys.ini", "[Hotkeys]\r\nStop=G\r\n") else {
+            panic!("conflicting binding accepted");
+        };
+        assert_eq!(
+            conflict.to_string(),
+            "edited.keys.ini:2 [Hotkeys]: hotkeys conflict: G"
+        );
     }
 }

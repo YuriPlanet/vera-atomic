@@ -19,29 +19,35 @@ mod window_controls;
 mod window_display;
 #[path = "bin/support/window_input.rs"]
 mod window_input;
+#[path = "bin/support/window_inspector.rs"]
+mod window_inspector;
+#[path = "bin/support/window_launch.rs"]
+mod window_launch;
 #[path = "bin/support/window_outcome.rs"]
 mod window_outcome;
+#[path = "bin/support/window_reload.rs"]
+mod window_reload;
 #[path = "bin/support/window_sidebar.rs"]
 mod window_sidebar;
 mod window_visuals;
 use engine_map::CellCoord;
-use engine_net::MAX_RECORDING_FRAMES;
 use engine_render_proto::{Handle, RenderFramePacket};
 use engine_schema::CastInput;
 use engine_sim::{AbilityTarget, EntityId};
 use std::{
     collections::{BTreeSet, VecDeque},
     error::Error,
-    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
-use support::demo::{DemoSession, RuleLayerFile};
+use support::demo::DemoSession;
 use support::scene::SceneFile;
 use window_controls::{
     ControlGroups, Hotkeys, TargetMode, append_cursor, append_rally_points, append_shortcuts,
 };
 use window_input::{PendingInput, queue_target, skill_rejected};
+use window_inspector::Inspector;
+use window_reload::{ReloadNotice, SandboxReload};
 use window_sidebar::{LOCAL_HOUSE, WaitingTarget, WindowSidebar};
 use window_visuals::{
     SceneVisuals, append_effects, append_meters, append_target_indicator, meter_colors,
@@ -51,7 +57,7 @@ use winit::{
     application::ApplicationHandler,
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::PhysicalKey,
+    keyboard::{KeyCode, PhysicalKey},
     platform::modifier_supplement::KeyEventExtModifierSupplement,
     window::{Window, WindowId},
 };
@@ -129,6 +135,9 @@ struct App {
     recording: bool,
     ticks: u64,
     error: Option<String>,
+    reload: Option<SandboxReload>,
+    reload_notice: Option<ReloadNotice>,
+    inspector: Option<Inspector>,
     order_rejected: bool,
     shown_title: Option<TitleState>,
 }
@@ -381,13 +390,37 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && !event.repeat =>
             {
-                if let PhysicalKey::Code(code) = event.physical_key
-                    && let Some(key) = self.hotkeys.resolve(code, &event.key_without_modifiers())
-                {
-                    self.key(key);
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    match code {
+                        KeyCode::F3 if self.reload.is_some() => self.toggle_inspector(),
+                        KeyCode::F5 if self.reload.is_some() => self.reload_sandbox(),
+                        KeyCode::Escape if self.reload_notice.is_some() => {
+                            self.reload_notice = None
+                        }
+                        KeyCode::PageUp | KeyCode::PageDown if self.inspector.is_some() => {
+                            if let Some(inspector) = &mut self.inspector {
+                                inspector.page(code == KeyCode::PageUp);
+                            }
+                        }
+                        code => {
+                            if let Some(key) =
+                                self.hotkeys.resolve(code, &event.key_without_modifiers())
+                            {
+                                self.key(key);
+                            }
+                        }
+                    }
                 }
             }
             WindowEvent::RedrawRequested => {
+                if self
+                    .reload_notice
+                    .as_ref()
+                    .and_then(|notice| notice.expires)
+                    .is_some_and(|end| Instant::now() >= end)
+                {
+                    self.reload_notice = None;
+                }
                 if let Err(error) = self.refresh_sidebar() {
                     self.fail(event_loop, error);
                     return;
@@ -447,6 +480,27 @@ impl ApplicationHandler for App {
                         append_cursor(&mut draws, camera, self.cursor);
                     }
                     window_outcome::append(&mut draws, camera, outcome);
+                    if let Some(notice) = &self.reload_notice {
+                        let title = if notice.failed {
+                            "F5 RELOAD FAILED - ESC DISMISS"
+                        } else {
+                            "F5 SANDBOX RELOAD"
+                        };
+                        window_inspector::append_lines(
+                            &mut draws,
+                            camera,
+                            title,
+                            notice.text.lines(),
+                            notice.failed,
+                        );
+                    } else if let Some(inspector) = &mut self.inspector {
+                        inspector.append(
+                            &mut draws,
+                            camera,
+                            &self.session.host,
+                            self.selected.first().copied(),
+                        );
+                    }
                     if let Err(e) = gpu.render(camera, &draws) {
                         self.fail(event_loop, e);
                         return;
@@ -503,6 +557,9 @@ impl ApplicationHandler for App {
                     return;
                 }
             };
+            if let Some(inspector) = &mut self.inspector {
+                inspector.observe(&self.session.host);
+            }
             if let Some((command, target)) = input {
                 let skill_rejected = skill_rejected(&self.session.host, &command);
                 let mut rejected = skill_rejected;
@@ -567,225 +624,7 @@ impl ApplicationHandler for App {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    if args.len() == 1 && args[0] == "--version" {
-        println!(
-            "VERA Atomic {} - VERA Atomic Contributors (GPL-3.0-only)",
-            env!("CARGO_PKG_VERSION")
-        );
-        return Ok(());
-    }
-    let is_spawn = args
-        .first()
-        .is_some_and(|a| a.eq_ignore_ascii_case("-SPAWN"));
-    if !is_spawn && args.len() < 3 {
-        return Err(
-            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--scene INI] [--frames N] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--hotkeys INI] [--right-click-orders]".into(),
-        );
-    }
-    let mut count = 1000;
-    let mut count_set = false;
-    let mut frames = None;
-    let mut record = None;
-    let mut visual_file = None;
-    let mut rules_file = None;
-    let mut scene_file = None;
-    let mut sidebar_file = None;
-    let mut hotkeys_file = None;
-    let mut right_click_orders = false;
-    let mut i = if is_spawn { 1 } else { 3 };
-    while i < args.len() {
-        if args[i] == "--hotkeys" {
-            i += 1;
-            if hotkeys_file.is_some() {
-                return Err("--hotkeys may only be specified once".into());
-            }
-            hotkeys_file = Some(Path::new(args.get(i).ok_or("--hotkeys requires a path")?));
-        } else if args[i] == "--right-click-orders" {
-            right_click_orders = true;
-        } else if args[i] == "--visuals" {
-            i += 1;
-            if visual_file.is_some() {
-                return Err("--visuals may only be specified once".into());
-            }
-            visual_file = Some(Path::new(args.get(i).ok_or("--visuals requires a path")?));
-        } else if args[i] == "--sidebar" {
-            i += 1;
-            if sidebar_file.is_some() {
-                return Err("--sidebar may only be specified once".into());
-            }
-            sidebar_file = Some(Path::new(args.get(i).ok_or("--sidebar requires a path")?));
-        } else if is_spawn {
-            return Err(
-                "-SPAWN accepts --visuals INI, --sidebar INI, --hotkeys INI and --right-click-orders".into(),
-            );
-        } else if args[i] == "--rules" {
-            i += 1;
-            if rules_file.is_some() {
-                return Err("--rules may only be specified once".into());
-            }
-            rules_file = Some(Path::new(args.get(i).ok_or("--rules requires a path")?));
-        } else if args[i] == "--scene" {
-            i += 1;
-            if scene_file.is_some() {
-                return Err("--scene may only be specified once".into());
-            }
-            scene_file = Some(Path::new(args.get(i).ok_or("--scene requires a path")?));
-        } else if args[i] == "--frames" {
-            i += 1;
-            frames = Some(
-                args.get(i)
-                    .ok_or("--frames requires a value")?
-                    .parse::<u64>()?,
-            );
-        } else if args[i] == "--record" {
-            i += 1;
-            if record.is_some() {
-                return Err("--record may only be specified once".into());
-            }
-            record = Some(std::path::PathBuf::from(
-                args.get(i).ok_or("--record requires a path")?,
-            ));
-        } else {
-            count = args[i].parse()?;
-            count_set = true;
-        }
-        i += 1;
-    }
-    if scene_file.is_some() && count_set {
-        return Err("--scene cannot be combined with an entity count".into());
-    }
-    let hotkeys = hotkeys_file
-        .map(Hotkeys::read)
-        .transpose()?
-        .unwrap_or_default();
-    if record.is_some() {
-        let limit = frames.get_or_insert(1000);
-        if *limit == 0 || *limit > MAX_RECORDING_FRAMES as u64 {
-            return Err(format!("recording frame count must be 1..={MAX_RECORDING_FRAMES}").into());
-        }
-    }
-    let (mut session, window_size, art) = if is_spawn {
-        let (config, session, art) = support::cncnet::load_session_with_art(Path::new("."))?;
-        support::cncnet::report(&config, &session);
-        (session, config.video, art)
-    } else {
-        let (map, art) =
-            support::retail::load_retail_map_with_art(Path::new(&args[0]), &args[1], &args[2])?;
-        let rules = rules_file.map(RuleLayerFile::read).transpose()?;
-        let scene = scene_file.map(SceneFile::read).transpose()?;
-        (
-            if let Some(scene) = &scene {
-                DemoSession::from_map_with_scene(map.map, rules.as_ref(), scene)?
-            } else {
-                DemoSession::from_map_with_layer(map.map, count, rules.as_ref())?
-            },
-            [1280, 800],
-            art,
-        )
-    };
-    if record.is_some() {
-        session.host.start_recording()?;
-    }
-    session.host.enable_presentation();
-    let frame = session.host.snapshot();
-    let visual_alpha = session.host.visual_alpha();
-    let meter_colors = meter_colors(session.host.rules());
-    let sidebar = sidebar_file
-        .map(|path| WindowSidebar::load(path, &session.host))
-        .transpose()?;
-    let mut visuals = if let Some(path) = visual_file {
-        SceneVisuals::load(
-            window_display::read_visual_config(path, &session.host)?,
-            art.source(),
-            session.host.map().bounds(),
-        )?
-    } else {
-        SceneVisuals::new(session.host.map().bounds())
-    };
-    visuals.update(&frame, &frame.transient_fx.cues, &visual_alpha)?;
-    let terrain_index = TerrainIndex::with_art(session.host.terrain(), &art.terrain)?;
-    let cache_stats = CacheStats::default();
-    let terrain_geometry =
-        StaticGeometry::with_art(session.host.terrain(), &art.terrain, &cache_stats)?;
-    drop(art);
-    let mut app = App {
-        window_size,
-        session,
-        frame,
-        presentation: Handoff::new(PRESENTATION_QUEUE_CAPACITY),
-        visuals,
-        sidebar,
-        sidebar_pressed: None,
-        visual_alpha,
-        meter_colors,
-        terrain_index,
-        terrain_geometry,
-        cache_stats,
-        gpu: None,
-        camera: None,
-        selected: BTreeSet::new(),
-        cursor: [0.0, 0.0],
-        world_pressed: None,
-        pan: None,
-        right_pressed: None,
-        right_dragged: false,
-        right_click_orders,
-        hotkeys,
-        center_on_observer: scene_file.is_some(),
-        tactical_mode: None,
-        shift: false,
-        control: false,
-        alt: false,
-        target_mode: None,
-        groups: ControlGroups::default(),
-        last_group: None,
-        patrol: None,
-        orders: VecDeque::new(),
-        next_tick: Instant::now() + TICK,
-        frames,
-        recording: record.is_some(),
-        ticks: 0,
-        error: None,
-        order_rejected: false,
-        shown_title: None,
-    };
-    EventLoop::new()?.run_app(&mut app)?;
-    if let Some(error) = app.error {
-        return Err(error.into());
-    }
-    if let Some(path) = record {
-        let replay = app.session.host.finish_recording()?;
-        if replay.frame_count() == 0 {
-            return Err("no orders were recorded; no replay was saved".into());
-        }
-        replay.write_file(&path)?;
-        let progress = app.session.progress();
-        println!(
-            "selected={} live={} arrived={} cycled={} state_hash={:016x} recorded_frames={} terrain_builds={} terrain_uploads={} sprite_instances={} authored_sprites={} path={}",
-            app.selected.len(),
-            progress.live,
-            progress.arrived,
-            progress.cycled,
-            app.session.host.sim().state_hash(),
-            replay.frame_count(),
-            app.cache_stats.builds(),
-            app.cache_stats.uploads(),
-            app.visuals.sprites.instances.len(),
-            app.visuals.authored_sprites,
-            path.display(),
-        );
-    } else {
-        println!(
-            "ticks={} terrain_builds={} terrain_uploads={} sprite_instances={} authored_sprites={}",
-            app.ticks,
-            app.cache_stats.builds(),
-            app.cache_stats.uploads(),
-            app.visuals.sprites.instances.len(),
-            app.visuals.authored_sprites,
-        );
-    }
-    Ok(())
+    window_launch::run()
 }
 
 #[cfg(test)]

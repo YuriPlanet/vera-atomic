@@ -4,11 +4,15 @@
 use super::*;
 
 impl Sim {
-    pub(crate) fn advance_abilities(&mut self, frame_derived: &mut usize, frame_fused: &mut bool) {
-        self.advance_charges(frame_derived, frame_fused);
+    pub(crate) fn advance_abilities<const TRACE: bool>(
+        &mut self,
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+    ) {
+        self.advance_charges::<TRACE>(frame_derived, frame_fused);
         let mut work = 0;
         while work < MAX_ABILITY_ATTEMPTS_PER_FRAME && !*frame_fused {
-            self.drain_operation_counters(frame_derived, frame_fused);
+            self.drain_operation_counters::<TRACE>(frame_derived, frame_fused);
             if *frame_fused {
                 break;
             }
@@ -64,11 +68,14 @@ impl Sim {
                     .is_some_and(|entity| !self.is_alive_slot(entity))
             {
                 self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
-                self.trace_cast_outcome(
-                    session.id,
-                    session.stage,
-                    CastTraceOutcome::Rejected(AbilityDiagnosticKind::InvalidTarget),
-                );
+                if TRACE {
+                    self.trace_cast_outcome(
+                        self.registry.id(session.caster),
+                        session.id,
+                        session.stage,
+                        CastTraceOutcome::Rejected(AbilityDiagnosticKind::InvalidTarget),
+                    );
+                }
                 self.abilities
                     .session_mut(session.caster)
                     .unwrap()
@@ -84,6 +91,15 @@ impl Sim {
             {
                 self.abilities
                     .reject(AbilityDiagnosticKind::InsufficientFunds);
+                if TRACE {
+                    self.trace_entity(
+                        self.registry.id(session.caster),
+                        RuleTraceEvent::AbilityDiagnostic {
+                            ability: Some(session.ability),
+                            kind: AbilityDiagnosticKind::InsufficientFunds,
+                        },
+                    );
+                }
                 self.abilities.ready.set(Ready {
                     due: self.frame.saturating_add(1),
                     caster: session.caster,
@@ -98,6 +114,15 @@ impl Sim {
                 if let Some(entity) = selection.entity {
                     let Some(position) = self.position_slot(entity) else {
                         self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
+                        if TRACE {
+                            self.trace_entity(
+                                self.registry.id(session.caster),
+                                RuleTraceEvent::AbilityDiagnostic {
+                                    ability: Some(session.ability),
+                                    kind: AbilityDiagnosticKind::InvalidTarget,
+                                },
+                            );
+                        }
                         self.abilities
                             .session_mut(session.caster)
                             .unwrap()
@@ -115,11 +140,14 @@ impl Sim {
                     Ok(captured) => captured,
                     Err(error) => {
                         self.abilities.reject(error);
-                        self.trace_cast_outcome(
-                            session.id,
-                            session.stage,
-                            CastTraceOutcome::Rejected(error),
-                        );
+                        if TRACE {
+                            self.trace_cast_outcome(
+                                self.registry.id(session.caster),
+                                session.id,
+                                session.stage,
+                                CastTraceOutcome::Rejected(error),
+                            );
+                        }
                         self.abilities
                             .session_mut(session.caster)
                             .unwrap()
@@ -136,11 +164,14 @@ impl Sim {
                         .clone();
                     if let Err(error) = self.set_cast_capture(session.caster, captured) {
                         self.abilities.reject(error);
-                        self.trace_cast_outcome(
-                            session.id,
-                            session.stage,
-                            CastTraceOutcome::Rejected(error),
-                        );
+                        if TRACE {
+                            self.trace_cast_outcome(
+                                self.registry.id(session.caster),
+                                session.id,
+                                session.stage,
+                                CastTraceOutcome::Rejected(error),
+                            );
+                        }
                         self.abilities
                             .session_mut(session.caster)
                             .unwrap()
@@ -171,7 +202,7 @@ impl Sim {
                 captured: &captured,
                 pay_on_cast: outstanding,
             };
-            let result = self.execute_cast_step(request, frame_derived, frame_fused);
+            let result = self.execute_cast_step::<TRACE>(request, frame_derived, frame_fused);
             let Some(actual) = self.abilities.session_mut(session.caster) else {
                 continue;
             };
@@ -238,6 +269,6 @@ impl Sim {
                 }
             }
         }
-        self.drain_operation_counters(frame_derived, frame_fused);
+        self.drain_operation_counters::<TRACE>(frame_derived, frame_fused);
     }
 }

@@ -162,35 +162,24 @@ pub(super) fn cast_effect_problem(
 }
 
 impl Sim {
-    fn reject_cast_no_effect(&mut self, cast: CastId, stage: u16) {
+    fn reject_cast_no_effect<const TRACE: bool>(&mut self, cast: CastId, stage: u16) {
         self.reject_ability(AbilityDiagnosticKind::NoEffect);
-        self.trace_cast_outcome(
-            cast,
-            stage,
-            CastTraceOutcome::Rejected(AbilityDiagnosticKind::NoEffect),
-        );
+        if TRACE {
+            self.trace_cast_outcome(
+                None,
+                cast,
+                stage,
+                CastTraceOutcome::Rejected(AbilityDiagnosticKind::NoEffect),
+            );
+        }
     }
 
-    pub(crate) fn execute_cast_step(
+    pub(crate) fn execute_cast_step<const TRACE: bool>(
         &mut self,
         request: CastExecution<'_>,
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) -> CastStepResult {
-        self.trace_cast_stage(&request);
-        if let Some((counter, amount)) = request.pay_on_cast {
-            let target = SlotTarget::House(request.house);
-            let Some(old) = self.counter_slot(target, counter) else {
-                return CastStepResult::Rejected;
-            };
-            let Some(def) = self.rules.counters().get(counter.0 as usize) else {
-                return CastStepResult::Rejected;
-            };
-            if amount <= 0 || i128::from(old) - i128::from(amount) < i128::from(def.min) {
-                self.trace_cast_outcome(request.id, request.stage, CastTraceOutcome::Blocked);
-                return CastStepResult::Blocked;
-            }
-        }
         let event = Event {
             bucket: None,
             subject: SlotTarget::Entity(request.caster),
@@ -201,6 +190,48 @@ impl Sim {
             depth: 0,
             sequence_parent: None,
         };
+        let context = if TRACE {
+            let previous = self.trace_open_bucket(event, true);
+            self.trace_cast_stage(&request);
+            previous
+        } else {
+            RuleTraceContext::default()
+        };
+        let result =
+            self.execute_cast_step_in_bucket::<TRACE>(request, event, frame_derived, frame_fused);
+        if TRACE {
+            self.trace_context(context);
+        }
+        result
+    }
+
+    fn execute_cast_step_in_bucket<const TRACE: bool>(
+        &mut self,
+        request: CastExecution<'_>,
+        event: Event,
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+    ) -> CastStepResult {
+        if let Some((counter, amount)) = request.pay_on_cast {
+            let target = SlotTarget::House(request.house);
+            let Some(old) = self.counter_slot(target, counter) else {
+                return CastStepResult::Rejected;
+            };
+            let Some(def) = self.rules.counters().get(counter.0 as usize) else {
+                return CastStepResult::Rejected;
+            };
+            if amount <= 0 || i128::from(old) - i128::from(amount) < i128::from(def.min) {
+                if TRACE {
+                    self.trace_cast_outcome(
+                        None,
+                        request.id,
+                        request.stage,
+                        CastTraceOutcome::Blocked,
+                    );
+                }
+                return CastStepResult::Blocked;
+            }
+        }
         let origin = EffectOrigin::Cast(request.id, request.stage);
         let mut writes = std::mem::take(&mut self.event_writes);
         let mut queue = std::mem::take(&mut self.chain);
@@ -304,7 +335,9 @@ impl Sim {
             writes.clear();
             self.event_writes = writes;
             self.chain = queue;
-            self.trace_cast_outcome(request.id, request.stage, CastTraceOutcome::Blocked);
+            if TRACE {
+                self.trace_cast_outcome(None, request.id, request.stage, CastTraceOutcome::Blocked);
+            }
             return CastStepResult::Blocked;
         }
         let mut no_effect = false;
@@ -330,7 +363,7 @@ impl Sim {
                     return Ok(false);
                 }
             }
-            self.commit_bucket(
+            self.commit_bucket::<TRACE>(
                 EventContext { event, firepower },
                 &mut writes,
                 lanes,
@@ -343,13 +376,13 @@ impl Sim {
         self.event_writes = writes;
         if no_effect {
             self.chain = queue;
-            self.reject_cast_no_effect(request.id, request.stage);
+            self.reject_cast_no_effect::<TRACE>(request.id, request.stage);
             return CastStepResult::Rejected;
         }
         let immediate = match result {
             Ok(committed) => committed || plan.is_some(),
             Err(error) => {
-                self.fail_bucket(error, &mut chain, frame_fused);
+                self.fail_bucket::<TRACE>(error, &mut chain, frame_fused);
                 self.chain = queue;
                 return CastStepResult::Rejected;
             }
@@ -357,14 +390,14 @@ impl Sim {
         if let Some(plan) = plan {
             self.commit_relocation(&plan);
         }
-        if immediate {
-            self.trace_cast_outcome(request.id, request.stage, CastTraceOutcome::Committed);
+        if TRACE && immediate {
+            self.trace_cast_outcome(None, request.id, request.stage, CastTraceOutcome::Committed);
         }
         let diagnostics_before = self.ability_diagnostics().len();
-        self.drain_queue(&mut queue, &[], frame_derived, frame_fused, &mut chain);
+        self.drain_queue::<TRACE>(&mut queue, &[], frame_derived, frame_fused, &mut chain);
         queue.clear();
         self.chain = queue;
-        let staged = self.settle_own_hits(
+        let staged = self.settle_own_hits::<TRACE>(
             pending_before,
             chains_before,
             chain.token,
@@ -377,11 +410,18 @@ impl Sim {
                     && !*frame_fused
                     && self.ability_diagnostics().len() == diagnostics_before
                 {
-                    self.reject_cast_no_effect(request.id, request.stage);
+                    self.reject_cast_no_effect::<TRACE>(request.id, request.stage);
                 }
                 return CastStepResult::Rejected;
             }
-            self.trace_cast_outcome(request.id, request.stage, CastTraceOutcome::Committed);
+            if TRACE {
+                self.trace_cast_outcome(
+                    None,
+                    request.id,
+                    request.stage,
+                    CastTraceOutcome::Committed,
+                );
+            }
         }
         CastStepResult::Completed
     }

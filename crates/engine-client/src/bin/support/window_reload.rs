@@ -1,0 +1,376 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Stage every changed configuration before replacing a running sandbox.
+use super::*;
+use engine_assets::ArchiveSource;
+use engine_client::{
+    ini,
+    session::SessionHost,
+    visuals::{VisualConfig, VisualError},
+};
+use engine_schema::{Rules, Symbols};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+use support::{
+    demo::{RuleLayerFile, compile_demo_rules},
+    scene::SceneFile,
+};
+
+const MAX_VISUAL_BYTES: usize = 1024 * 1024;
+
+#[derive(Default)]
+pub(super) struct ConfigPaths {
+    pub rules: Option<PathBuf>,
+    pub sidebar: Option<PathBuf>,
+    pub visuals: Option<PathBuf>,
+    pub hotkeys: Option<PathBuf>,
+}
+
+#[derive(PartialEq, Eq)]
+struct IniFile {
+    name: String,
+    text: String,
+}
+
+impl IniFile {
+    fn read(path: Option<&Path>, limit: usize) -> io::Result<Option<Self>> {
+        path.map(|path| {
+            Ok(Self {
+                name: path.display().to_string(),
+                text: engine_client::ini::read(path, limit)?,
+            })
+        })
+        .transpose()
+    }
+
+    fn locate_asset_error(&self, error: VisualError) -> VisualError {
+        if error.line != 0 || error.section != "visual asset" {
+            return error;
+        }
+        let mut section = "";
+        for line in ini::lines(&self.text) {
+            if let Some(name) = line.section() {
+                section = name.trim();
+            } else if let Some((field, value)) = line.pair()
+                && (section.starts_with("Visual:") || section.starts_with("Layer:"))
+                && matches!(field.trim(), "Image" | "Palette" | "HVA" | "VPL")
+                && value.trim().eq_ignore_ascii_case(&error.source)
+            {
+                return ini::diagnostic(
+                    &self.name,
+                    section,
+                    line.number,
+                    format!("{}={}: {}", field.trim(), error.source, error.message),
+                );
+            }
+        }
+        error
+    }
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub(super) struct ConfigFiles {
+    pub rules: Option<RuleLayerFile>,
+    sidebar: Option<IniFile>,
+    visuals: Option<IniFile>,
+    hotkeys: Option<IniFile>,
+}
+
+impl ConfigPaths {
+    pub fn read(&self) -> io::Result<ConfigFiles> {
+        Ok(ConfigFiles {
+            rules: self.rules.as_deref().map(RuleLayerFile::read).transpose()?,
+            sidebar: IniFile::read(self.sidebar.as_deref(), window_sidebar::MAX_LAYOUT_BYTES)?,
+            visuals: IniFile::read(self.visuals.as_deref(), MAX_VISUAL_BYTES)?,
+            hotkeys: IniFile::read(self.hotkeys.as_deref(), Hotkeys::MAX_BYTES)?,
+        })
+    }
+}
+
+impl ConfigFiles {
+    pub fn sidebar(
+        &self,
+        rules: &Rules,
+        symbols: &Symbols,
+        previous: Option<&WindowSidebar>,
+    ) -> Result<Option<WindowSidebar>, engine_client::sidebar::SidebarError> {
+        self.sidebar
+            .as_ref()
+            .map(|file| WindowSidebar::compile(&file.name, &file.text, rules, symbols, previous))
+            .transpose()
+    }
+
+    pub fn visual_config(
+        &self,
+        rules: &Rules,
+        symbols: &Symbols,
+    ) -> Result<Option<VisualConfig>, engine_client::ini::IniError> {
+        self.visuals
+            .as_ref()
+            .map(|file| VisualConfig::compile(&file.name, &file.text, rules, symbols))
+            .transpose()
+    }
+
+    pub fn hotkeys(&self) -> io::Result<Hotkeys> {
+        self.hotkeys.as_ref().map_or_else(
+            || Ok(Hotkeys::default()),
+            |file| Hotkeys::parse(&file.name, &file.text),
+        )
+    }
+
+    fn locate_asset_error(&self, error: VisualError) -> VisualError {
+        match &self.visuals {
+            Some(visuals) => visuals.locate_asset_error(error),
+            None => error,
+        }
+    }
+}
+
+pub(super) struct SandboxReload {
+    pub paths: ConfigPaths,
+    pub accepted: ConfigFiles,
+    pub scene: Option<SceneFile>,
+    pub count: usize,
+    pub asset_dir: PathBuf,
+}
+
+pub(super) struct ReloadNotice {
+    pub text: String,
+    pub failed: bool,
+    pub expires: Option<Instant>,
+}
+
+struct CurrentSandbox<'a> {
+    host: &'a SessionHost,
+    frame: &'a RenderFramePacket,
+    visual_alpha: &'a [Option<i64>],
+    visuals: &'a SceneVisuals,
+    sidebar: Option<&'a WindowSidebar>,
+    selected: &'a BTreeSet<Handle>,
+    viewport: Option<[u32; 2]>,
+    recording: bool,
+}
+
+struct RestartedSandbox {
+    session: DemoSession,
+    frame: RenderFramePacket,
+    visual_alpha: Vec<Option<i64>>,
+}
+
+struct PreparedReload {
+    files: ConfigFiles,
+    world: Option<RestartedSandbox>,
+    symbols: Option<Symbols>,
+    sidebar: Option<WindowSidebar>,
+    visuals: Option<SceneVisuals>,
+    hotkeys: Option<Hotkeys>,
+    message: &'static str,
+}
+
+impl SandboxReload {
+    fn prepare<S: ArchiveSource>(
+        &self,
+        files: ConfigFiles,
+        current: CurrentSandbox<'_>,
+        load_assets: impl FnOnce() -> Result<S, Box<dyn Error>>,
+    ) -> Result<PreparedReload, Box<dyn Error>> {
+        let mut world = None;
+        let mut symbols = None;
+        if files.rules != self.accepted.rules {
+            let compiled = compile_demo_rules(files.rules.as_ref())?;
+            let next_symbols = compiled.symbols.iter();
+            let old_symbols = current.host.symbols().iter();
+            if &compiled.rules == current.host.rules()
+                && next_symbols.len() == old_symbols.len()
+                && next_symbols.zip(old_symbols).all(|(next, old)| {
+                    (next.kind, next.id, &next.name) == (old.kind, old.id, &old.name)
+                })
+            {
+                symbols = Some(compiled.symbols);
+            } else {
+                let mut session = DemoSession::from_compiled(
+                    current.host.shared_map(),
+                    compiled,
+                    self.count,
+                    self.scene.as_ref(),
+                )?;
+                if current.recording {
+                    session.host.start_recording()?;
+                }
+                session.host.enable_presentation();
+                world = Some(RestartedSandbox {
+                    frame: session.host.snapshot(),
+                    visual_alpha: session.host.visual_alpha(),
+                    session,
+                });
+            }
+        }
+        let reset = world.is_some();
+        let host = world
+            .as_ref()
+            .map_or(current.host, |next| &next.session.host);
+        let names = symbols.as_ref().unwrap_or_else(|| host.symbols());
+        let frame = world.as_ref().map_or(current.frame, |next| &next.frame);
+        let mut sidebar = if reset || files.sidebar != self.accepted.sidebar {
+            files.sidebar(host.rules(), names, current.sidebar.filter(|_| !reset))?
+        } else {
+            None
+        };
+        if let (Some(sidebar), Some(viewport)) = (&mut sidebar, current.viewport) {
+            let empty = BTreeSet::new();
+            sidebar.refresh(
+                host,
+                frame,
+                if reset { &empty } else { current.selected },
+                viewport,
+            )?;
+        }
+        let visuals = if reset || files.visuals != self.accepted.visuals {
+            let config = files.visual_config(host.rules(), names)?;
+            if reset || config.as_ref() != current.visuals.config() {
+                let bounds = host.map().bounds();
+                let mut next = match config {
+                    Some(config) => SceneVisuals::load(config, &load_assets()?, bounds)
+                        .map_err(|error| files.locate_asset_error(error))?,
+                    None => SceneVisuals::new(bounds),
+                };
+                if !reset {
+                    next.copy_transients(current.visuals);
+                }
+                let alpha = world
+                    .as_ref()
+                    .map_or(current.visual_alpha, |next| next.visual_alpha.as_slice());
+                let cues = if reset {
+                    frame.transient_fx.cues.as_slice()
+                } else {
+                    &[]
+                };
+                next.update(frame, cues, alpha)
+                    .map_err(|error| files.locate_asset_error(error))?;
+                Some(next)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let hotkeys = (files.hotkeys != self.accepted.hotkeys)
+            .then(|| files.hotkeys())
+            .transpose()?;
+        let message = if reset && current.recording {
+            "Sandbox restarted from the initial scene. Recording starts fresh."
+        } else if reset {
+            "Sandbox restarted from the initial scene."
+        } else if files == self.accepted {
+            "No configuration changes."
+        } else {
+            "Configuration reloaded at the current frame."
+        };
+        Ok(PreparedReload {
+            files,
+            world,
+            symbols,
+            sidebar,
+            visuals,
+            hotkeys,
+            message,
+        })
+    }
+}
+
+impl App {
+    pub(super) fn reload_sandbox(&mut self) {
+        let result = self.try_reload();
+        let (text, failed) = match result {
+            Ok(message) => (message.to_owned(), false),
+            Err(error) => (error.to_string(), true),
+        };
+        if failed {
+            eprintln!("sandbox reload: {text}");
+            self.shown_title = None;
+            if let Some(gpu) = &self.gpu
+                && let Some(first_line) = text.lines().next()
+            {
+                gpu.window
+                    .set_title(&format!("F5 reload failed | {first_line}"));
+            }
+        }
+        self.reload_notice = Some(ReloadNotice {
+            text,
+            failed,
+            expires: (!failed).then(|| Instant::now() + Duration::from_secs(4)),
+        });
+    }
+
+    fn try_reload(&mut self) -> Result<&'static str, Box<dyn Error>> {
+        let reload = self.reload.as_ref().ok_or("no sandbox configuration")?;
+        let next = reload.prepare(
+            reload.paths.read()?,
+            CurrentSandbox {
+                host: &self.session.host,
+                frame: &self.frame,
+                visual_alpha: &self.visual_alpha,
+                visuals: &self.visuals,
+                sidebar: self.sidebar.as_ref(),
+                selected: &self.selected,
+                viewport: self
+                    .camera
+                    .as_ref()
+                    .map(|camera| camera.size.map(|value| value as u32)),
+                recording: self.recording,
+            },
+            || Ok(support::retail::open_visual_sources(&reload.asset_dir)?),
+        )?;
+
+        if let (Some(visuals), Some(gpu)) = (&next.visuals, &mut self.gpu) {
+            gpu.replace_sprite_materials(&visuals.sprites)?;
+        }
+        if let Some(world) = next.world {
+            self.session = world.session;
+            self.frame = world.frame;
+            self.visual_alpha = world.visual_alpha;
+            self.meter_colors = meter_colors(self.session.host.rules());
+            self.presentation = Handoff::new(PRESENTATION_QUEUE_CAPACITY);
+            self.selected.clear();
+            self.orders.clear();
+            self.patrol = None;
+            self.world_pressed = None;
+            self.sidebar_pressed = None;
+            self.right_pressed = None;
+            self.right_dragged = false;
+            self.pan = None;
+            self.target_mode = None;
+            self.tactical_mode = None;
+            self.groups = ControlGroups::default();
+            self.last_group = None;
+            self.order_rejected = false;
+            self.ticks = 0;
+            self.next_tick = Instant::now() + TICK;
+            self.reset_inspector();
+        }
+        if let Some(symbols) = next.symbols {
+            self.session.host.replace_symbols(symbols);
+        }
+        if let Some(sidebar) = next.sidebar {
+            self.sidebar = Some(sidebar);
+            self.sidebar_pressed = None;
+        }
+        if let Some(visuals) = next.visuals {
+            self.visuals = visuals;
+        }
+        if let Some(hotkeys) = next.hotkeys {
+            self.hotkeys = hotkeys;
+        }
+        if let Some(reload) = &mut self.reload {
+            reload.accepted = next.files;
+        }
+        Ok(next.message)
+    }
+}
+
+#[cfg(test)]
+#[path = "window_reload/tests.rs"]
+mod tests;

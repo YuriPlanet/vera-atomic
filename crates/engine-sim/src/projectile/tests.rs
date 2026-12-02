@@ -113,9 +113,9 @@ fn physical_flight_advances_and_retires_even_after_event_fuse() {
         .unwrap();
     let mut derived = 0;
     let mut fused = true;
-    sim.advance_projectiles(&mut derived, &mut fused);
+    sim.advance_projectiles::<false>(&mut derived, &mut fused);
     assert_eq!(sim.position_slot(projectile), Some(pos(1)));
-    sim.advance_projectiles(&mut derived, &mut fused);
+    sim.advance_projectiles::<false>(&mut derived, &mut fused);
     assert!(!sim.is_alive_slot(projectile));
     assert_eq!(sim.entities.health.get(target.slot), Some(&100));
 }
@@ -257,7 +257,7 @@ fn destroy_commits_after_modifiers_and_reused_source_has_no_links() {
             .factor(target, engine_schema::ModifierKind::WeaponDamage),
         1_i64 << 32
     );
-    sim.despawn_entity(reused);
+    sim.despawn_entity::<false>(reused);
 }
 
 #[test]

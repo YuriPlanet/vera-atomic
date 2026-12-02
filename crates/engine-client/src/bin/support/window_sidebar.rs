@@ -1,26 +1,31 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{collections::BTreeSet, error::Error, io, io::Read, path::Path};
+#[cfg(test)]
+use std::path::Path;
+use std::{collections::BTreeSet, error::Error, io};
 
 use engine_client::{
     session::SessionHost,
-    sidebar::{Sidebar, SidebarAction, SidebarConfig, SidebarLayout, TacticalAbility, TacticalTab},
+    sidebar::{
+        Sidebar, SidebarAction, SidebarConfig, SidebarError, SidebarLayout, TacticalAbility,
+        TacticalTab,
+    },
     sidebar_render::PreviewCell,
     terrain::TerrainIndex,
 };
 use engine_map::CellCoord;
 use engine_render_proto::{Handle, RenderFramePacket};
-use engine_schema::AbilityId;
 #[cfg(test)]
 use engine_schema::CastInput;
+use engine_schema::{AbilityId, Rules, Symbols};
 use engine_sim::{
     AbilityTarget, CastId, Command, EntityId, HouseId, UiAbilityPhase, UiButtonContext,
     UiObservationError,
 };
 
 pub const LOCAL_HOUSE: HouseId = HouseId(0);
-const MAX_LAYOUT_BYTES: usize = 1024 * 1024;
+pub(super) const MAX_LAYOUT_BYTES: usize = 1024 * 1024;
 const MAX_OBSERVED_SELECTION: usize = 256;
 const MAX_PRODUCTION_ADMISSION_WORK: usize = 16_384;
 const MAX_TACTICAL_CONDITION_WORK: usize = 16_384;
@@ -47,30 +52,40 @@ pub struct WindowSidebar {
 }
 
 impl WindowSidebar {
+    #[cfg(test)]
     pub fn load(path: &Path, host: &SessionHost) -> Result<Self, Box<dyn Error>> {
-        let mut text = String::new();
-        std::fs::File::open(path)?
-            .take(MAX_LAYOUT_BYTES as u64 + 1)
-            .read_to_string(&mut text)?;
-        if text.len() > MAX_LAYOUT_BYTES {
-            return Err(io::Error::other(format!(
-                "sidebar configuration exceeds the size limit: {}",
-                path.display()
-            ))
-            .into());
-        }
-        let config =
-            SidebarConfig::compile(&path.to_string_lossy(), &text, host.rules(), host.symbols())?;
+        let text = engine_client::ini::read(path, MAX_LAYOUT_BYTES)?;
+        Ok(Self::compile(
+            &path.to_string_lossy(),
+            &text,
+            host.rules(),
+            host.symbols(),
+            None,
+        )?)
+    }
+
+    pub fn compile(
+        source: &str,
+        text: &str,
+        rules: &Rules,
+        symbols: &Symbols,
+        previous: Option<&Self>,
+    ) -> Result<Self, SidebarError> {
+        let config = SidebarConfig::compile(source, text, rules, symbols)?;
+        let sidebar = match previous {
+            Some(previous) => previous.sidebar.reconfigured(config),
+            None => Sidebar::new(config),
+        };
         Ok(Self {
-            sidebar: Sidebar::new(config),
+            sidebar,
             layout: None,
-            preview: None,
-            target: None,
-            tracked: None,
-            request_pending: false,
-            tracked_cast: None,
-            feedback: None,
-            pending_target: None,
+            preview: previous.and_then(|state| state.preview),
+            target: previous.and_then(|state| state.target),
+            tracked: previous.and_then(|state| state.tracked),
+            request_pending: previous.is_some_and(|state| state.request_pending),
+            tracked_cast: previous.and_then(|state| state.tracked_cast),
+            feedback: previous.and_then(|state| state.feedback),
+            pending_target: previous.and_then(|state| state.pending_target),
         })
     }
 

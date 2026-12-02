@@ -385,7 +385,7 @@ mod tests {
         sim.effect_work_remaining = 0;
         let mut derived = 0;
         let mut fused = false;
-        sim.advance_abilities(&mut derived, &mut fused);
+        sim.advance_abilities::<false>(&mut derived, &mut fused);
         assert!(sim.cast_session(caster).is_none());
         assert_eq!(
             sim.counter(ScopeTarget::House(HouseId(0)), credits),

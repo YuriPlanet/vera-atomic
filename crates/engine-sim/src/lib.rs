@@ -257,7 +257,10 @@ pub use abilities::{
     CastSnapshot, MAX_ABILITY_ATTEMPTS_PER_FRAME,
 };
 mod trace;
-pub use trace::{CastTraceOutcome, RuleTraceEvent, RuleTraceRecord};
+pub use trace::{
+    CastTraceOutcome, MAX_RULE_TRACE_PER_FRAME, RuleTraceContext, RuleTraceEvent, RuleTraceRecord,
+    TraceBudget, TraceRuleOutcome, TraceStatusChange, TraceWeaponOutcome,
+};
 mod area_effects;
 mod auto_production;
 mod conditions;
@@ -274,6 +277,7 @@ pub use house_outcome::HouseOutcome;
 mod house_tags;
 mod identity;
 pub use identity::EntityId;
+mod inspection;
 mod modifiers;
 mod movement;
 mod operations;
@@ -362,7 +366,7 @@ pub struct Sim {
     abilities: abilities::Abilities,
     // Derived from immutable rules; UI-only and intentionally excluded from state_hash.
     ui_button_validation: ui_view::UiButtonValidationCache,
-    rule_trace: Option<Vec<RuleTraceRecord>>,
+    rule_trace: Option<trace::RuleTrace>,
     presentation: Option<presentation::PresentationCapture>,
 }
 
@@ -508,23 +512,28 @@ impl Sim {
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
     }
-    fn despawn_entity(&mut self, entity: SlotHandle) {
-        self.despawn_entity_with_refund(entity, true);
+    fn despawn_entity<const TRACE: bool>(&mut self, entity: SlotHandle) {
+        self.despawn_entity_with_refund::<TRACE>(entity, true);
     }
-    fn despawn_entity_with_refund(&mut self, entity: SlotHandle, refund: bool) {
-        self.remove_entity(entity, refund, false);
+    fn despawn_entity_with_refund<const TRACE: bool>(&mut self, entity: SlotHandle, refund: bool) {
+        self.remove_entity::<TRACE>(entity, refund, false);
     }
-    fn destroy_entity_with_refund(&mut self, entity: SlotHandle, refund: bool) {
-        self.remove_entity(entity, refund, true);
+    fn destroy_entity_with_refund<const TRACE: bool>(&mut self, entity: SlotHandle, refund: bool) {
+        self.remove_entity::<TRACE>(entity, refund, true);
     }
-    fn remove_entity(&mut self, entity: SlotHandle, refund: bool, destroyed: bool) {
+    fn remove_entity<const TRACE: bool>(
+        &mut self,
+        entity: SlotHandle,
+        refund: bool,
+        destroyed: bool,
+    ) {
         let observation = if destroyed {
             self.capture_presentation_entity_event(entity, true)
         } else {
             None
         };
         self.retire_entity_operations(entity, refund);
-        self.despawn_topology_children(entity, refund, destroyed);
+        self.despawn_topology_children::<TRACE>(entity, refund, destroyed);
         self.remove_data_links(entity);
         let slot = entity.slot;
         let house = self.entities.owners[slot as usize];
@@ -544,6 +553,20 @@ impl Sim {
         self.release_topology_occupancy(entity);
         if let Some(observation) = observation {
             self.record_presentation(observation);
+        }
+        if TRACE {
+            let id = self.registry.id(entity);
+            for status in self.entities.statuses.ids(entity) {
+                self.trace_entity(
+                    id,
+                    RuleTraceEvent::Status {
+                        status,
+                        change: TraceStatusChange::Removed,
+                        validator: None,
+                        pulse: None,
+                    },
+                );
+            }
         }
         self.registry.remove(entity);
         let speed_targets = self.entities.modifiers.speed_targets(entity);

@@ -646,6 +646,23 @@ impl Sim {
             return self.invalid_ordered_value(rule);
         };
         match op {
+            Write::HouseOutcome(crate::HouseOutcome::Victorious)
+                if target == SlotTarget::Global =>
+            {
+                spend_effect_work(&mut budget.effects, self.house_outcomes.len(), rule)?;
+                for (index, outcome) in self.house_outcomes.iter().enumerate() {
+                    if *outcome == crate::HouseOutcome::Active {
+                        writes.push(PendingWrite {
+                            target: SlotTarget::House(HouseId(index as u32)),
+                            op,
+                            rule,
+                            event,
+                            damage_origin: None,
+                        });
+                    }
+                }
+                return Ok(());
+            }
             Write::TileEffect(_) => {
                 budget.tile_placements = budget
                     .tile_placements

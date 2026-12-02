@@ -160,6 +160,14 @@ impl Gpu {
         self.depth_view = depth_view(&self.device, width, height);
     }
 
+    pub fn replace_sprite_materials(
+        &mut self,
+        scene: &crate::sprite::SpriteScene,
+    ) -> Result<(), Box<dyn Error>> {
+        self.sprites
+            .replace_materials(&self.device, &self.queue, scene)
+    }
+
     pub fn render(&mut self, camera: &Camera, geometry: &Geometry) -> Result<(), Box<dyn Error>> {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,

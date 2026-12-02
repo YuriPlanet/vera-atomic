@@ -161,20 +161,29 @@ impl Sim {
         }
     }
 
-    pub(super) fn resolve_damage(&mut self, frame_derived: &mut usize, fused: &mut bool) {
+    pub(super) fn resolve_damage<const TRACE: bool>(
+        &mut self,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+    ) {
         let mut queue = std::mem::take(&mut self.damage.pending);
         let mut cursor = 0;
         while cursor < queue.len() {
             let hit = queue[cursor];
             cursor += 1;
-            self.apply_hit(hit, frame_derived, fused);
+            self.apply_hit::<TRACE>(hit, frame_derived, fused);
             queue.append(&mut self.damage.pending);
         }
         queue.clear();
         self.damage.pending = queue;
     }
 
-    fn apply_hit(&mut self, hit: Hit, frame_derived: &mut usize, fused: &mut bool) {
+    fn apply_hit<const TRACE: bool>(
+        &mut self,
+        hit: Hit,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+    ) {
         let mut chain = ChainProgress {
             token: hit.chain,
             status: hit
@@ -210,7 +219,7 @@ impl Sim {
         self.damage.remaining = powered;
         self.damage.warhead = hit.warhead;
         self.damage.prevent_death = false;
-        self.damage_event(hit, Phase::PreArmor, frame_derived, fused, &mut chain);
+        self.damage_event::<TRACE>(hit, Phase::PreArmor, frame_derived, fused, &mut chain);
         if !self.is_alive_slot(hit.target) {
             return;
         }
@@ -221,7 +230,7 @@ impl Sim {
             return;
         }
         self.damage.remaining = pending;
-        self.damage_event(hit, Phase::PreTake, frame_derived, fused, &mut chain);
+        self.damage_event::<TRACE>(hit, Phase::PreTake, frame_derived, fused, &mut chain);
         if !self.is_alive_slot(hit.target) {
             return;
         }
@@ -229,7 +238,7 @@ impl Sim {
             return;
         };
         if self.damage.remaining >= before_fatal_hook {
-            self.damage_event(hit, Phase::PreFatal, frame_derived, fused, &mut chain);
+            self.damage_event::<TRACE>(hit, Phase::PreFatal, frame_derived, fused, &mut chain);
             if !self.is_alive_slot(hit.target) {
                 return;
             }
@@ -246,24 +255,24 @@ impl Sim {
             if old > next {
                 self.presentation_entity_event(hit.target, false);
             }
-            self.damage_event(hit, Phase::PostTake, frame_derived, fused, &mut chain);
+            self.damage_event::<TRACE>(hit, Phase::PostTake, frame_derived, fused, &mut chain);
             if old > next
                 && hit.source.is_some_and(|source| {
                     source != hit.target && self.has_post_deal_response(source)
                 })
             {
-                self.damage_event(hit, Phase::PostDeal, frame_derived, fused, &mut chain);
+                self.damage_event::<TRACE>(hit, Phase::PostDeal, frame_derived, fused, &mut chain);
             }
         }
         if next == 0 && self.is_alive_slot(hit.target) {
-            self.damage_event(hit, Phase::Death, frame_derived, fused, &mut chain);
+            self.damage_event::<TRACE>(hit, Phase::Death, frame_derived, fused, &mut chain);
             if self.is_alive_slot(hit.target) {
-                self.destroy_entity_with_refund(hit.target, true);
+                self.destroy_entity_with_refund::<TRACE>(hit.target, true);
             }
         }
     }
 
-    fn damage_event(
+    fn damage_event<const TRACE: bool>(
         &mut self,
         hit: Hit,
         phase: Phase,
@@ -275,7 +284,7 @@ impl Sim {
             return;
         }
         self.damage.context_active = true;
-        self.drain_chain(
+        self.drain_chain::<TRACE>(
             Event {
                 bucket: Some(Bucket::Damage(phase)),
                 subject: SlotTarget::Entity(if phase == Phase::PostDeal {

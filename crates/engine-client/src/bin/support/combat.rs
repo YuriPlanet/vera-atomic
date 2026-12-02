@@ -210,7 +210,9 @@ fn record_combat(
         .map_err(other)?;
     sim.set_rule_trace_enabled(trace);
     sim.set_presentation_enabled(presentation);
+    let mut trace_records = Vec::new();
     sim.step(&setup).map_err(other)?;
+    trace_records.extend_from_slice(sim.rule_trace());
     observe(&sim);
     event_result(&compiled.symbols, sim.diagnostics())?;
     let unit = sim
@@ -276,6 +278,7 @@ fn record_combat(
             _ => Vec::new(),
         };
         recorder.step(&mut sim, &commands)?;
+        trace_records.extend_from_slice(sim.rule_trace());
         observe(&sim);
         event_result(&compiled.symbols, sim.diagnostics())?;
         match frame {
@@ -322,7 +325,7 @@ fn record_combat(
             "combat observations do not match the fixture: {observed:?}"
         )));
     }
-    Ok((recorder.finish()?, observed, sim.rule_trace().to_vec()))
+    Ok((recorder.finish()?, observed, trace_records))
 }
 pub fn verify(replay: &Replay) -> Result<Vec<u64>, ReplayError> {
     replay.verify_on_map(compile().expect("valid combat fixture").rules, map())
@@ -398,21 +401,42 @@ mod tests {
         let (plain, _, disabled) = record_with_trace(false).unwrap();
         let (traced, _, enabled) = record_with_trace(true).unwrap();
         assert_eq!(disabled.capacity(), 0);
-        assert_eq!(verify(&plain).unwrap(), verify(&traced).unwrap());
+        let plain = verify(&plain).unwrap();
+        let traced = verify(&traced).unwrap();
+        assert_eq!(plain.len(), FRAMES);
+        assert_eq!(plain, traced);
+        assert!(matches_golden(&traced));
         use engine_sim::{CastTraceOutcome, RuleTraceEvent};
-        assert!(matches!(enabled[0].event, RuleTraceEvent::Request { .. }));
-        assert!(matches!(enabled[1].event, RuleTraceEvent::Select { .. }));
+        let cast: Vec<_> = enabled
+            .iter()
+            .filter(|record| {
+                matches!(
+                    record.event,
+                    RuleTraceEvent::Request { .. }
+                        | RuleTraceEvent::Select { .. }
+                        | RuleTraceEvent::Stage { .. }
+                        | RuleTraceEvent::Outcome { .. }
+                )
+            })
+            .collect();
+        assert!(matches!(cast[0].event, RuleTraceEvent::Request { .. }));
+        assert!(matches!(cast[1].event, RuleTraceEvent::Select { .. }));
         assert!(matches!(
-            enabled[2].event,
+            cast[2].event,
             RuleTraceEvent::Stage { cell: Some(_), .. }
         ));
         assert!(matches!(
-            enabled[3].event,
+            cast[3].event,
             RuleTraceEvent::Outcome {
                 outcome: CastTraceOutcome::Committed,
                 ..
             }
         ));
+        assert!(enabled.iter().any(|record| record.context.bucket.is_some()
+            && matches!(
+                record.event,
+                RuleTraceEvent::DamageStage { absorbed: 1.., .. }
+            )));
     }
 
     #[test]

@@ -8,11 +8,12 @@ use std::{error::Error, io, sync::Arc};
 use engine_map::StaticMap;
 use engine_net::{Recorder, Replay, ReplayError};
 use engine_render_proto::{Cell, TerrainPacket};
-use engine_schema::{Compilation, Rules, Symbols};
-use engine_sim::{Command, HouseSetup, Sim};
+use engine_schema::{Compilation, RuleKind, Rules, Symbols};
+use engine_sim::{Command, HouseSetup, InitError, RuntimeUnsupported, Sim};
 
 mod cues;
 pub mod input;
+mod inspection;
 mod snapshot;
 pub mod ui;
 
@@ -35,10 +36,18 @@ impl SessionHost {
         houses: Vec<HouseSetup>,
         setup: Vec<Command>,
     ) -> io::Result<Self> {
-        let map = Arc::new(map);
+        Self::new_shared(Arc::new(map), compilation, houses, setup)
+    }
+
+    pub fn new_shared(
+        map: Arc<StaticMap>,
+        compilation: Compilation,
+        houses: Vec<HouseSetup>,
+        setup: Vec<Command>,
+    ) -> io::Result<Self> {
         let mut sim =
             Sim::try_new_on_map(compilation.rules.clone(), houses.clone(), Arc::clone(&map))
-                .map_err(|error| io::Error::other(format!("initialization: {error}")))?;
+                .map_err(|error| describe_initialization(error, &compilation.symbols))?;
         sim.step(&setup)
             .map_err(|error| io::Error::other(format!("setup: {error:?}")))?;
         let terrain = TerrainPacket {
@@ -78,6 +87,11 @@ impl SessionHost {
         &self.symbols
     }
 
+    /// Update source locations after recompiling an equivalent ruleset.
+    pub fn replace_symbols(&mut self, symbols: Symbols) {
+        self.symbols = symbols;
+    }
+
     pub fn houses(&self) -> &[HouseSetup] {
         &self.houses
     }
@@ -92,6 +106,10 @@ impl SessionHost {
 
     pub fn map(&self) -> &StaticMap {
         &self.map
+    }
+
+    pub fn shared_map(&self) -> Arc<StaticMap> {
+        Arc::clone(&self.map)
     }
 
     pub fn step(&mut self, commands: &[Command]) -> Result<(), Box<dyn Error>> {
@@ -134,4 +152,46 @@ impl SessionHost {
     pub fn verify(&self, replay: &Replay) -> Result<Vec<u64>, ReplayError> {
         replay.verify_on_map(self.rules.clone(), Arc::clone(&self.map))
     }
+}
+
+fn describe_initialization(error: InitError, symbols: &Symbols) -> io::Error {
+    let text = error.to_string();
+    let lines = error
+        .details
+        .iter()
+        .zip(text.lines())
+        .map(|(detail, message)| {
+            let subject = detail
+                .referenced_event
+                .map_or(detail.subject, RuntimeUnsupported::Event);
+            let (kind, id) = match subject {
+                RuntimeUnsupported::Event(id) => (RuleKind::Event, id.0),
+                RuntimeUnsupported::Counter(id) => (RuleKind::Counter, id.0),
+                RuntimeUnsupported::Entity(id) => (RuleKind::Entity, id.0),
+                RuntimeUnsupported::Status(id) => (RuleKind::Status, id.0),
+            };
+            if let Some(symbol) = symbols
+                .iter()
+                .find(|item| item.kind == kind && item.id == id)
+            {
+                let location = &symbol.location;
+                format!(
+                    "{}:{} [{}] {}",
+                    location.source, location.line, location.section, message
+                )
+            } else {
+                message.to_owned()
+            }
+        });
+    let mut lines = lines.take(16).collect::<Vec<_>>();
+    if lines.is_empty() {
+        return io::Error::other(format!("simulation initialization: {text}"));
+    }
+    if error.details.len() > lines.len() {
+        lines.push(format!(
+            "{} more initialization diagnostics",
+            error.details.len() - lines.len()
+        ));
+    }
+    io::Error::other(lines.join("\n"))
 }

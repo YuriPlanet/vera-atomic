@@ -482,7 +482,7 @@ fn signal_target_must_have_a_matching_subscription() {
 
 #[test]
 fn frame_budget_rejects_the_whole_bucket_and_consumes_due_one_shots() {
-    use engine_sim::{DiagnosticKind, MAX_FRAME_DERIVED_EVENTS};
+    use engine_sim::{DiagnosticKind, MAX_FRAME_DERIVED_EVENTS, RuleTraceEvent, TraceBudget};
     let ini = "
 [Tag:Partial]
 [Counter:A]
@@ -534,8 +534,18 @@ Effect=Eff_AddCounter(Global,TickCount,1)
     let tick_count = symbols.counter("TickCount").unwrap();
     let signal_count = symbols.counter("SignalCount").unwrap();
     let mut sim = Sim::new(rules, 1);
+    sim.set_rule_trace_enabled(true);
     sim.step(&[spawn(symbols.template("Clock").unwrap())])
         .unwrap();
+    assert!(sim.rule_trace().iter().any(|record| record.context.subject
+        == Some(ScopeTarget::Global)
+        && matches!(
+            record.event,
+            RuleTraceEvent::Bucket {
+                trigger: Some(engine_schema::EventKind::PeriodicTick(1)),
+                ..
+            }
+        )));
     assert_eq!(sim.counter(ScopeTarget::Global, tick_count), Some(1));
     let mut inputs =
         vec![spawn(symbols.template("BurnOne").unwrap()); MAX_FRAME_DERIVED_EVENTS - 1];
@@ -544,6 +554,24 @@ Effect=Eff_AddCounter(Global,TickCount,1)
     let subject = ScopeTarget::Entity(sim.entities().last().unwrap());
     assert_eq!(sim.diagnostics().len(), 1);
     assert_eq!(sim.diagnostics()[0].kind, DiagnosticKind::FrameEventLimit);
+    assert!(sim.rule_trace_dropped() > 0);
+    assert!(
+        sim.rule_trace()
+            .iter()
+            .any(|record| record.context.subject == Some(subject)
+                && matches!(
+                    record.event,
+                    RuleTraceEvent::BucketRejected {
+                        rule: Some(_),
+                        kind: DiagnosticKind::FrameEventLimit
+                    }
+                ))
+    );
+    assert!(
+        sim.rule_trace()
+            .iter()
+            .any(|record| record.event == RuleTraceEvent::Budget(TraceBudget::FrameEvents))
+    );
     assert!(!sim.has_tag(subject, symbols.tag("Partial").unwrap()));
     for name in ["A", "B"] {
         assert_eq!(

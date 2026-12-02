@@ -515,3 +515,40 @@ fn play(map: StaticMap) -> Match {
 fn anytown_ini_completes_a_match_with_the_declared_sidebar() {
     play(flat_map());
 }
+
+#[test]
+fn anytown_victory_waits_for_all_losses_from_the_defeat_frame() {
+    let scene = SceneFile::read(&fixture("scene.ini")).unwrap();
+    let rules = RuleLayerFile::read(&fixture("rules.ini")).unwrap();
+    for simultaneous in [false, true] {
+        let mut host = DemoSession::from_map_with_scene(flat_map(), Some(&rules), &scene)
+            .unwrap()
+            .host;
+        host.step(&[]).unwrap();
+        assert_eq!(counter(&host, ScopeTarget::Global, "LivingHouses"), 2);
+        let mut losses = vec![Command::Despawn {
+            entity: one(&host, OPPONENT, "Yard"),
+        }];
+        if simultaneous {
+            losses.push(Command::Despawn {
+                entity: one(&host, PLAYER, "MCV"),
+            });
+        }
+        host.step(&losses).unwrap();
+        assert_ne!(
+            host.sim().house_outcome(PLAYER),
+            Some(HouseOutcome::Victorious)
+        );
+        host.step(&[]).unwrap();
+        let expected = if simultaneous {
+            HouseOutcome::Defeated
+        } else {
+            HouseOutcome::Victorious
+        };
+        assert_eq!(host.sim().house_outcome(PLAYER), Some(expected));
+        assert_eq!(
+            host.sim().house_outcome(OPPONENT),
+            Some(HouseOutcome::Defeated)
+        );
+    }
+}

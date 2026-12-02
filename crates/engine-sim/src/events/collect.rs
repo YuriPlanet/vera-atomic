@@ -6,7 +6,7 @@
 use super::*;
 
 impl Sim {
-    pub(super) fn collect_effects(
+    pub(super) fn collect_effects<const TRACE: bool>(
         &self,
         event: Event,
         indexes: &[usize],
@@ -24,12 +24,38 @@ impl Sim {
             for &condition in &rule.conditions {
                 match self.target_condition(event, condition, effects_remaining) {
                     Ok(true) => {}
-                    Ok(false) => continue 'rules,
+                    Ok(false) => {
+                        if TRACE {
+                            self.trace_rule(
+                                event,
+                                EventId(index as u32),
+                                order,
+                                TraceRuleOutcome::False(condition),
+                            );
+                        }
+                        continue 'rules;
+                    }
                     Err(()) => {
+                        if TRACE {
+                            self.trace_rule(
+                                event,
+                                EventId(index as u32),
+                                order,
+                                TraceRuleOutcome::Budget(condition),
+                            );
+                        }
                         *effects_remaining = 0;
                         return Err((origin, DiagnosticKind::EffectWorkLimit));
                     }
                 }
+            }
+            if TRACE {
+                self.trace_rule(
+                    event,
+                    EventId(index as u32),
+                    order,
+                    TraceRuleOutcome::Matched,
+                );
             }
             self.collect_effect_list(
                 event,
@@ -74,7 +100,7 @@ impl Sim {
         }
         Ok(())
     }
-    pub(super) fn event_writes(
+    pub(super) fn event_writes<const TRACE: bool>(
         &self,
         event: Event,
         elapsed: &[TimerOccurrence],
@@ -92,7 +118,7 @@ impl Sim {
                 let TimerKind::Signal(id) = occurrence.kind else {
                     unreachable!("status pulses select event IDs");
                 };
-                self.collect_effects(
+                self.collect_effects::<TRACE>(
                     event,
                     &[id.0 as usize],
                     &mut writes.leaves,
@@ -102,7 +128,7 @@ impl Sim {
                 )?;
             }
         } else if let Some(bucket) = event.bucket {
-            self.collect_effects(
+            self.collect_effects::<TRACE>(
                 event,
                 damage_responses,
                 &mut writes.leaves,
@@ -115,7 +141,7 @@ impl Sim {
                 bucket => bucket,
             };
             if bucket != Bucket::Damage(Phase::PostDeal) {
-                self.collect_effects(
+                self.collect_effects::<TRACE>(
                     event,
                     self.event_rules.global.get(bucket),
                     &mut writes.leaves,
@@ -125,7 +151,7 @@ impl Sim {
                 )?;
             }
             if let Some(template) = template {
-                self.collect_effects(
+                self.collect_effects::<TRACE>(
                     event,
                     template.get(bucket),
                     &mut writes.leaves,
@@ -137,7 +163,10 @@ impl Sim {
         } else {
             let buckets = template.unwrap_or(&self.event_rules.global);
             for occurrence in elapsed {
-                self.collect_effects(
+                if TRACE {
+                    self.trace_timer(occurrence.kind, occurrence.source, event.depth);
+                }
+                self.collect_effects::<TRACE>(
                     Event {
                         source: occurrence.source,
                         caster_house: occurrence.caster_house.or_else(|| match occurrence.kind {

@@ -79,7 +79,7 @@ fn deferred_child_update_is_atomic_and_keep_freezes_committed_value() {
 
     sim.entities.data_links.work_remaining = 0;
     sim.set_entity_tag(source.slot, source_tag, false);
-    sim.despawn_entity(source);
+    sim.despawn_entity::<false>(source);
     sim.begin_data_link_frame();
     assert!(sim.has_tag_slot(SlotTarget::Entity(child), child_tag));
     assert_eq!(
@@ -172,7 +172,7 @@ fn refresh_passes_are_fair_and_survive_reverse_index_churn() {
             );
             // Removing an already-scanned child swaps an unscanned one into its
             // place. The pending rescan must eventually visit the moved entry.
-            sim.despawn_entity(handles[2]);
+            sim.despawn_entity::<false>(handles[2]);
             // A newly appended link observes the current source state at birth.
             sim.materialize_data_link(source_a, handles[8], link);
         }

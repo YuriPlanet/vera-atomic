@@ -1,0 +1,305 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use engine_assets::{AssetError, SharedBytes};
+use engine_map::{StaticMap, TerrainCell};
+use engine_schema::RuleKind;
+use engine_sim::Command;
+
+const BASE: &str = "[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed=0.5\n[UiPanel:Lab]\n";
+const HOUSE_COLORS: &str = concat!(
+    "[House:0]\nColors=d1f2ff,afe9ff,8cdafe,6dcafa,4fbaf1,36a8e5,2496d5,1883c3,",
+    "1271ae,0f6199,0d5184,0c4170,0a355c,082a4a,071f38,051528",
+);
+const LAB_SIDEBAR: &str =
+    "[Sidebar]\nWidth=300\n[Panel:Lab]\nRulePanel=Lab\nContext=House\nLabel=Tools\n";
+const UNSUPPORTED: &str = concat!(
+    "[Entity:Factory]\nAbilities=Build\n[Entity:Unit]\n",
+    "[QueueManager:Queue]\nMode=SingleThread\nExitOffsets=Offset(1,0)\n",
+    "[Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=2\n",
+    "ProduceEntity=Unit\nCostMode=DuringCharge\n",
+);
+
+struct NoAssets;
+
+impl ArchiveSource for NoAssets {
+    fn read(&self, _name: &str, _max: usize) -> Result<Option<SharedBytes>, AssetError> {
+        Ok(None)
+    }
+}
+
+fn rule(text: &str) -> Option<RuleLayerFile> {
+    Some(RuleLayerFile::new("sandbox-rules.ini".into(), text.into()))
+}
+
+fn file(name: &str, text: &str) -> Option<IniFile> {
+    Some(IniFile {
+        name: name.into(),
+        text: text.into(),
+    })
+}
+
+fn sandbox() -> (SandboxReload, DemoSession) {
+    let scene = SceneFile::parse(
+        "sandbox-scene.ini",
+        "[House:0]\nSide=0\nAlliance=0\n[Spawn:Start]\nHouse=0\nTemplate=Scout\nCell=0,0\n",
+    )
+    .unwrap();
+    let map = StaticMap::from_cells(vec![(
+        CellCoord { x: 0, y: 0 },
+        TerrainCell {
+            height: 0,
+            blocked: false,
+            edges: 15,
+        },
+    )])
+    .unwrap();
+    let initial = ConfigFiles {
+        rules: rule(BASE),
+        ..Default::default()
+    };
+    let mut session =
+        DemoSession::from_map_with_scene(map, initial.rules.as_ref(), &scene).unwrap();
+    session.host.start_recording().unwrap();
+    session.host.step(&[]).unwrap();
+    session.host.step(&[]).unwrap();
+    let reload = SandboxReload {
+        paths: ConfigPaths::default(),
+        accepted: initial,
+        scene: Some(scene),
+        count: 0,
+        asset_dir: PathBuf::new(),
+    };
+    (reload, session)
+}
+
+fn prepare(
+    reload: &SandboxReload,
+    active: &DemoSession,
+    files: ConfigFiles,
+) -> Result<PreparedReload, Box<dyn Error>> {
+    let host = &active.host;
+    reload.prepare(
+        files,
+        CurrentSandbox {
+            host,
+            frame: &host.snapshot(),
+            visual_alpha: &host.visual_alpha(),
+            visuals: &SceneVisuals::new(host.map().bounds()),
+            sidebar: None,
+            selected: &BTreeSet::new(),
+            viewport: Some([960, 640]),
+            recording: true,
+        },
+        || Ok(NoAssets),
+    )
+}
+
+#[test]
+fn presentation_and_rule_location_edits_keep_the_recording_frame() {
+    let (reload, mut active) = sandbox();
+    let old_hash = active.host.sim().state_hash();
+    let candidate = prepare(
+        &reload,
+        &active,
+        ConfigFiles {
+            rules: rule(&format!("; line moved\n{BASE}")),
+            sidebar: file("sandbox-sidebar.ini", LAB_SIDEBAR),
+            visuals: file("sandbox-visuals.ini", HOUSE_COLORS),
+            hotkeys: file("sandbox-hotkeys.ini", "[Hotkeys]\nStop=T\n"),
+        },
+    )
+    .unwrap();
+    assert!(candidate.world.is_none());
+    assert!(candidate.sidebar.is_some_and(|next| next.layout.is_some()));
+    assert!(
+        candidate
+            .visuals
+            .is_some_and(|next| next.sprites.instances.len() == 1)
+    );
+    assert!(candidate.hotkeys.is_some_and(|next| {
+        next.resolve(KeyCode::KeyT, &winit::keyboard::Key::Character("t".into()))
+            .is_some()
+    }));
+    let symbol = candidate
+        .symbols
+        .unwrap()
+        .iter()
+        .find(|symbol| symbol.kind == RuleKind::Locomotor && symbol.name == "OverlayWalk")
+        .map(|symbol| (symbol.location.source.clone(), symbol.location.line));
+    assert_eq!(symbol, Some(("sandbox-rules.ini".into(), 2)));
+    assert_eq!(active.host.sim().frame(), 3);
+    assert_eq!(active.host.sim().state_hash(), old_hash);
+    active.host.step(&[]).unwrap();
+    let replay = active.host.finish_recording().unwrap();
+    assert_eq!(replay.frame_count(), 3);
+    active.host.verify(&replay).unwrap();
+}
+
+#[test]
+fn invalid_config_preserves_playable_world_and_reports_the_source() {
+    let (reload, mut active) = sandbox();
+    let old_hash = active.host.sim().state_hash();
+    let candidates = [
+        (
+            ConfigFiles {
+                rules: rule("[Locomotor:Ground]\nSpeed=invalid"),
+                ..Default::default()
+            },
+            "sandbox-rules.ini:2",
+        ),
+        (
+            ConfigFiles {
+                rules: rule(UNSUPPORTED),
+                ..Default::default()
+            },
+            "sandbox-rules.ini:1 [Entity:Factory]",
+        ),
+        (
+            ConfigFiles {
+                rules: rule("[Locomotor:Ground]\nSpeed=0.75"),
+                sidebar: file("sandbox-sidebar.ini", "[Sidebar]\nWidth=broken"),
+                ..Default::default()
+            },
+            "sandbox-sidebar.ini:2",
+        ),
+        (
+            ConfigFiles {
+                rules: rule(BASE),
+                visuals: file("sandbox-visuals.ini", "[Visual:Absent]\nKind=SHP"),
+                ..Default::default()
+            },
+            "sandbox-visuals.ini:1",
+        ),
+        (
+            ConfigFiles {
+                rules: rule(BASE),
+                visuals: file(
+                    "sandbox-visuals.ini",
+                    "[Visual:Scout]\nKind=SHP\nImage=missing.shp\nPalette=missing.pal",
+                ),
+                ..Default::default()
+            },
+            "sandbox-visuals.ini:4 [Visual:Scout]: Palette=missing.pal: asset not found",
+        ),
+        (
+            ConfigFiles {
+                rules: rule(BASE),
+                hotkeys: file("sandbox-hotkeys.ini", "[Hotkeys]\nStop=7"),
+                ..Default::default()
+            },
+            "sandbox-hotkeys.ini:2",
+        ),
+    ];
+    for (files, location) in candidates {
+        let error = prepare(&reload, &active, files)
+            .err()
+            .expect("candidate must be rejected");
+        assert!(error.to_string().contains(location), "{error}");
+        assert_eq!(active.host.sim().frame(), 3);
+        assert_eq!(active.host.sim().state_hash(), old_hash);
+    }
+    active.host.step(&[]).unwrap();
+    let replay = active.host.finish_recording().unwrap();
+    assert_eq!(replay.frame_count(), 3);
+    active.host.verify(&replay).unwrap();
+}
+
+#[test]
+fn changing_a_symbol_without_changing_ids_revalidates_existing_references() {
+    let (mut reload, active) = sandbox();
+    let renamed = rule(&BASE.replace("[UiPanel:Lab]", "[UiPanel:Other]"));
+    let compiled = compile_demo_rules(renamed.as_ref()).unwrap();
+    assert_eq!(&compiled.rules, active.host.rules());
+    reload.accepted.sidebar = file("sandbox-sidebar.ini", LAB_SIDEBAR);
+    let error = prepare(
+        &reload,
+        &active,
+        ConfigFiles {
+            rules: renamed,
+            sidebar: file("sandbox-sidebar.ini", LAB_SIDEBAR),
+            ..Default::default()
+        },
+    )
+    .err()
+    .expect("stale sidebar rule name must be rejected");
+    assert!(
+        error
+            .to_string()
+            .contains("sandbox-sidebar.ini:3 [Panel:Lab]"),
+        "{error}"
+    );
+    assert!(error.to_string().contains("unknown UiPanel Lab"), "{error}");
+    assert_eq!(active.host.sim().frame(), 3);
+}
+
+#[test]
+fn equivalent_visual_text_updates_source_without_opening_the_archive() {
+    let (mut reload, active) = sandbox();
+    reload.accepted.visuals = file("sandbox-visuals.ini", HOUSE_COLORS);
+    let host = &active.host;
+    let config = reload
+        .accepted
+        .visual_config(host.rules(), host.symbols())
+        .unwrap()
+        .unwrap();
+    let visuals = SceneVisuals::load(config, &NoAssets, host.map().bounds()).unwrap();
+    let changed = format!("; keep the colors\n{HOUSE_COLORS}");
+    let candidate = reload
+        .prepare(
+            ConfigFiles {
+                rules: rule(BASE),
+                visuals: file("sandbox-visuals.ini", &changed),
+                ..Default::default()
+            },
+            CurrentSandbox {
+                host,
+                frame: &host.snapshot(),
+                visual_alpha: &host.visual_alpha(),
+                visuals: &visuals,
+                sidebar: None,
+                selected: &BTreeSet::new(),
+                viewport: None,
+                recording: true,
+            },
+            || -> Result<NoAssets, Box<dyn Error>> { panic!("equivalent visuals reopened assets") },
+        )
+        .unwrap();
+    assert_eq!(candidate.files.visuals.unwrap().text, changed);
+    assert!(candidate.visuals.is_none());
+    assert!(candidate.world.is_none());
+}
+
+#[test]
+fn gameplay_restart_resolves_scene_names_and_starts_an_independent_replay() {
+    let (reload, mut active) = sandbox();
+    let candidate = prepare(
+        &reload,
+        &active,
+        ConfigFiles {
+            rules: rule("[Entity:A]\n[Locomotor:Ground]\nSpeed=0.75\n"),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut next = candidate.world.expect("gameplay restart").session;
+    assert!(Arc::ptr_eq(
+        &active.host.shared_map(),
+        &next.host.shared_map()
+    ));
+    assert_eq!(next.host.sim().frame(), 1);
+    let scout = next.host.symbols().template("Scout").unwrap();
+    assert_ne!(Some(scout), active.host.symbols().template("Scout"));
+    assert!(
+        matches!(next.host.setup_commands(), [Command::Spawn { template, .. }] if *template == scout)
+    );
+    let old_replay = active.host.finish_recording().unwrap();
+    assert_eq!(old_replay.frame_count(), 2);
+    active.host.verify(&old_replay).unwrap();
+    next.host.step(&[]).unwrap();
+    let new_replay = next.host.finish_recording().unwrap();
+    assert_eq!(new_replay.frame_count(), 1);
+    next.host.verify(&new_replay).unwrap();
+    assert!(next.host.verify(&old_replay).is_err());
+}

@@ -184,7 +184,11 @@ impl Sim {
         }
     }
 
-    pub(super) fn advance_charges(&mut self, derived: &mut usize, fused: &mut bool) {
+    pub(super) fn advance_charges<const TRACE: bool>(
+        &mut self,
+        derived: &mut usize,
+        fused: &mut bool,
+    ) {
         self.abilities.charge_started = true;
         if *fused {
             return;
@@ -225,19 +229,28 @@ impl Sim {
                 continue;
             }
             self.abilities.work.charge_updates += 1;
-            self.advance_charge(ready.caster);
-            self.drain_operation_counters(derived, fused);
+            self.advance_charge::<TRACE>(ready.caster);
+            self.drain_operation_counters::<TRACE>(derived, fused);
         }
         self.abilities.charge_schedule.batch = batch;
     }
 
-    fn advance_charge(&mut self, caster: SlotHandle) {
+    fn advance_charge<const TRACE: bool>(&mut self, caster: SlotHandle) {
         let session = self.abilities.session(caster).unwrap();
         let installment = session.payment_due(self.frame);
         if installment > 0 {
             let counter = session.cost.unwrap().0;
             let house = session.house;
             if !self.can_pay_ability(house, counter, installment) {
+                if TRACE {
+                    self.trace_entity(
+                        self.registry.id(caster),
+                        RuleTraceEvent::AbilityDiagnostic {
+                            ability: Some(session.ability),
+                            kind: AbilityDiagnosticKind::InsufficientFunds,
+                        },
+                    );
+                }
                 let payable = session.next_charge_work().saturating_sub(WORK_PER_FRAME);
                 let session = self.abilities.session_mut(caster).unwrap();
                 session.clock.pause_at(self.frame, payable);

@@ -5,6 +5,9 @@
 use super::{Condition, Event, Rules, Sim};
 use engine_schema::ConditionId;
 
+mod ui;
+pub(super) use ui::{UiButtonValidation, UiConditions};
+
 const MAX_VISITS: usize = 4096;
 
 enum Work {
@@ -67,11 +70,11 @@ pub(super) fn supported_list(
     let mut remaining = MAX_VISITS;
     roots.iter().all(|&root| {
         work.push(Work::Op(root));
-        supported_root(rules, &mut work, &mut remaining, primitive, false, None).is_ok()
+        supported_root(rules, &mut work, &mut remaining, primitive, false).is_ok()
     })
 }
 
-/// UI validation shares one caller-owned budget with subsequent evaluation.
+#[cfg(test)]
 pub(super) fn supported_list_bounded(
     rules: &Rules,
     roots: &[Condition],
@@ -84,36 +87,7 @@ pub(super) fn supported_list_bounded(
     let mut work = Vec::new();
     for &root in roots {
         work.push(Work::Op(root));
-        supported_root(rules, &mut work, remaining, primitive, true, None)?;
-    }
-    Ok(())
-}
-
-/// Profile a bounded UI validation once; `threshold` preserves frontier checks.
-pub(super) struct UiValidationProfile {
-    pub initial: usize,
-    pub threshold: usize,
-}
-impl UiValidationProfile {
-    fn observe(&mut self, remaining: usize, pending: usize) {
-        self.threshold = self.threshold.max(self.initial - remaining + pending);
-    }
-}
-
-pub(super) fn profile_ui_conditions(
-    rules: &Rules,
-    roots: &[Condition],
-    remaining: &mut usize,
-    primitive: &impl Fn(Condition) -> bool,
-    profile: &mut UiValidationProfile,
-) -> Result<(), bool> {
-    if roots.len() > MAX_VISITS {
-        return Err(false);
-    }
-    let mut work = Vec::new();
-    for &root in roots {
-        work.push(Work::Op(root));
-        supported_root(rules, &mut work, remaining, primitive, true, Some(profile))?;
+        supported_root(rules, &mut work, remaining, primitive, true)?;
     }
     Ok(())
 }
@@ -124,16 +98,9 @@ fn supported_root(
     remaining: &mut usize,
     primitive: &impl Fn(Condition) -> bool,
     bound_frontier: bool,
-    mut profile: Option<&mut UiValidationProfile>,
 ) -> Result<(), bool> {
     while let Some(item) = work.pop() {
-        if *remaining == 0 {
-            return Err(true);
-        }
-        *remaining -= 1;
-        if let Some(profile) = &mut profile {
-            profile.observe(*remaining, 0);
-        }
+        *remaining = remaining.checked_sub(1).ok_or(true)?;
         if let Work::Op(op) = item {
             match op {
                 Condition::Ref(id) => {
@@ -147,9 +114,6 @@ fn supported_root(
                         } else {
                             def.any.len().saturating_add(1)
                         };
-                        if let Some(profile) = &mut profile {
-                            profile.observe(*remaining, work.len().saturating_add(children));
-                        }
                         if work.len().saturating_add(children) > *remaining {
                             return Err(true);
                         }
@@ -162,12 +126,8 @@ fn supported_root(
                     if !primitive(op) {
                         return Err(false);
                     }
-                    if super::values::spend_condition_values(rules, op, remaining, false).is_err() {
-                        return Err(true);
-                    }
-                    if let Some(profile) = &mut profile {
-                        profile.observe(*remaining, 0);
-                    }
+                    super::values::spend_condition_values(rules, op, remaining, false)
+                        .map_err(|()| true)?;
                 }
             }
         }

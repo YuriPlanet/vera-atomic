@@ -124,7 +124,7 @@ fn container_capacity_blocked_exit_and_generation_cleanup() {
     let before = sim.state_hash();
     assert!(!apply(&mut sim, &[TopologyOp::Exit { entity: child }]));
     assert_eq!(before, sim.state_hash());
-    sim.despawn_entity(host);
+    sim.despawn_entity::<false>(host);
     assert!(!sim.is_alive_slot(child));
     assert!(sim.is_alive_slot(other));
     let replacement = spawn(&mut sim, ids[2], 3, 3);
@@ -176,7 +176,7 @@ fn attachment_tracks_host_and_placement_claims_every_cell() {
     let blocker = spawn(&mut sim, ids[2], -1, -2);
     assert!(!apply(&mut sim, &[TopologyOp::Place { entity: plan }]));
     assert_eq!(sim.movement.occupant(CellCoord { x: -2, y: -2 }), None);
-    sim.despawn_entity(blocker);
+    sim.despawn_entity::<false>(blocker);
     assert!(apply(&mut sim, &[TopologyOp::Place { entity: plan }]));
     assert_eq!(sim.is_blueprint_pending(plan_id), Some(false));
     assert_eq!(
@@ -187,7 +187,7 @@ fn attachment_tracks_host_and_placement_claims_every_cell() {
         sim.movement.occupant(CellCoord { x: -1, y: -2 }),
         Some(plan)
     );
-    sim.despawn_entity(plan);
+    sim.despawn_entity::<false>(plan);
     assert_eq!(sim.is_blueprint_pending(plan_id), None);
     let replacement = spawn(&mut sim, ids[3], -2, -2);
     assert_eq!(
@@ -290,7 +290,7 @@ fn attachment_population_does_not_consume_container_capacity_or_budget() {
     sim.commit_topology(prepared);
     assert_eq!(sim.container_children(host), &[passenger]);
     assert_eq!(sim.attachment_children(host).len(), 4);
-    sim.despawn_entity(host);
+    sim.despawn_entity::<false>(host);
     assert!(!sim.is_alive_slot(passenger));
     assert!(attachments.iter().all(|&child| !sim.is_alive_slot(child)));
 }
@@ -312,7 +312,7 @@ fn transform_mid_cell_aligns_and_checks_destination_footprint_atomically() {
     let before = sim.state_hash();
     assert!(sim.transform_pose(unit, ids[4]).is_none());
     assert_eq!(sim.state_hash(), before);
-    sim.despawn_entity(blocker);
+    sim.despawn_entity::<false>(blocker);
     assert_eq!(
         sim.transform_pose(unit, ids[4]).unwrap().position,
         pos(0, 0)
@@ -339,7 +339,7 @@ fn reverse_index_tracks_generation_and_cleans_independent_hosts() {
             }
         ]
     ));
-    sim.despawn_entity(first);
+    sim.despawn_entity::<false>(first);
     assert!(!sim.has_children(host));
     assert!(sim.has_children(other_host));
     let replacement = spawn(&mut sim, ids[1], 3, 2);
@@ -352,7 +352,7 @@ fn reverse_index_tracks_generation_and_cleans_independent_hosts() {
             host
         }]
     ));
-    sim.despawn_entity(host);
+    sim.despawn_entity::<false>(host);
     assert!(!sim.is_alive_slot(replacement));
     assert!(sim.is_alive_slot(other));
     assert!(sim.has_children(other_host));
@@ -515,7 +515,7 @@ fn blueprint_preview_matches_single_place_preflight_and_never_moves_the_entity()
     );
     assert_eq!(budget, 5);
     assert_eq!(sim.state_hash(), before);
-    sim.despawn_entity(blocker);
+    sim.despawn_entity::<false>(blocker);
     assert!(
         sim.preview_blueprint_at(HouseId(0), entity, anchor)
             .unwrap()
@@ -530,7 +530,7 @@ fn blueprint_preview_matches_single_place_preflight_and_never_moves_the_entity()
         sim.preview_blueprint_at(HouseId(0), entity, anchor),
         Err(crate::BlueprintPreviewError::NotBlueprint)
     );
-    sim.despawn_entity(plan);
+    sim.despawn_entity::<false>(plan);
     assert_eq!(
         sim.preview_blueprint_at(HouseId(0), entity, anchor),
         Err(crate::BlueprintPreviewError::InvalidEntity)
@@ -701,7 +701,7 @@ fn blueprint_cue_only_follows_successful_placement() {
     sim.set_presentation_enabled(true);
     assert!(!apply(&mut sim, &[TopologyOp::Place { entity: plan }]));
     assert!(sim.presentation_events().is_empty());
-    sim.despawn_entity(blocker);
+    sim.despawn_entity::<false>(blocker);
     assert!(apply(&mut sim, &[TopologyOp::Place { entity: plan }]));
     assert!(
         matches!(sim.presentation_events(), [crate::PresentationEvent::BlueprintPlaced { entity, template, pose }] if *entity == external && *template == ids[3] && pose.position == pos(0, 0))
@@ -725,7 +725,7 @@ fn destroyed_container_children_use_real_optional_pose_and_removal_order() {
         }]
     ));
     sim.set_presentation_enabled(true);
-    sim.destroy_entity_with_refund(host, false);
+    sim.destroy_entity_with_refund::<false>(host, false);
     assert!(matches!(sim.presentation_events(), [
         crate::PresentationEvent::EntityDestroyed { entity: first, pose: None, .. },
         crate::PresentationEvent::EntityDestroyed { entity: second, pose: Some(_), .. },

@@ -6,12 +6,12 @@ use super::SessionHost;
 use engine_render_proto::{EntityMeter, Handle, ui as proto};
 use engine_schema::{CounterId, QueueManagerId, Scope, UiButtonId};
 use engine_sim::{
-    AbilityTarget, EntityId, HouseId, UiAbility, UiAbilityPhase, UiButtonContext,
-    UiObservationError, UiProductionPhase, UiProductionQueue, UiProgress, UiQueueRef,
+    AbilityTarget, EntityId, HouseId, MAX_UI_BUTTON_CONDITION_WORK, UiAbility, UiAbilityPhase,
+    UiButtonContext, UiObservationError, UiProductionPhase, UiProductionQueue, UiProgress,
+    UiQueueRef,
 };
 
 const MAX_UI_ITEMS: usize = 256;
-const MAX_UI_CONDITION_WORK: usize = 16_384;
 const MAX_UI_BINDING_WORK: usize = 65_536;
 const MAX_UI_OPERATION_WORK: usize = 16_384;
 
@@ -231,7 +231,7 @@ impl SessionHost {
         let mut buttons = request.buttons.clone();
         buttons.sort_unstable();
         buttons.dedup();
-        let mut budget = request.condition_budget.min(MAX_UI_CONDITION_WORK);
+        let mut budget = request.condition_budget.min(MAX_UI_BUTTON_CONDITION_WORK);
         for id in buttons {
             let def = self.rules.ui_buttons.get(id.0 as usize);
             let value = match self.sim.observe_ui_button(

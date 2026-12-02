@@ -275,19 +275,19 @@ impl Sim {
     pub fn tile_effect_diagnostic(&self) -> Option<TileEffectDiagnostic> {
         self.tile_effects.diagnostic
     }
-    pub(super) fn advance_tile_effects(
+    pub(super) fn advance_tile_effects<const TRACE: bool>(
         &mut self,
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) {
-        self.advance_tile_effects_with_budget(
+        self.advance_tile_effects_with_budget::<TRACE>(
             frame_derived,
             frame_fused,
             TILE_SPATIAL_WORK_PER_FRAME,
         );
     }
 
-    fn advance_tile_effects_with_budget(
+    fn advance_tile_effects_with_budget<const TRACE: bool>(
         &mut self,
         frame_derived: &mut usize,
         frame_fused: &mut bool,
@@ -336,7 +336,7 @@ impl Sim {
                     if self.spatial_pose_slot(target).is_some_and(|pose| {
                         spatial::is_base_ground(pose) && pose.position.cell_floor() == cell
                     }) {
-                        self.dispatch_tile_signal(
+                        self.dispatch_tile_signal::<TRACE>(
                             target,
                             entry.source,
                             entry.caster_house,
@@ -412,8 +412,8 @@ mod tests {
         let mut derived = 0;
         let mut fused = false;
         // Each query costs one cell and one candidate; only the first fits.
-        sim.advance_tile_effects_with_budget(&mut derived, &mut fused, 3);
-        sim.settle_effects(&mut derived, &mut fused);
+        sim.advance_tile_effects_with_budget::<false>(&mut derived, &mut fused, 3);
+        sim.settle_effects::<false>(&mut derived, &mut fused);
         assert_eq!(sim.health(ids[0]), Some((90, 100)));
         assert_eq!(sim.health(ids[1]), Some((100, 100)));
         assert_eq!(
@@ -426,8 +426,8 @@ mod tests {
 
         sim.frame = 3;
         sim.tile_effects.clear_diagnostic();
-        sim.advance_tile_effects_with_budget(&mut derived, &mut fused, 2);
-        sim.settle_effects(&mut derived, &mut fused);
+        sim.advance_tile_effects_with_budget::<false>(&mut derived, &mut fused, 2);
+        sim.settle_effects::<false>(&mut derived, &mut fused);
         assert_eq!(sim.health(ids[0]), Some((90, 100)));
         assert_eq!(sim.health(ids[1]), Some((90, 100)));
         assert_eq!(sim.tile_effects.entry(deferred).next, 4);
@@ -495,15 +495,15 @@ mod tests {
         sim.frame = 2;
         let mut derived = 0;
         let mut fused = false;
-        sim.advance_tile_effects_with_budget(&mut derived, &mut fused, 2);
-        sim.settle_effects(&mut derived, &mut fused);
+        sim.advance_tile_effects_with_budget::<false>(&mut derived, &mut fused, 2);
+        sim.settle_effects::<false>(&mut derived, &mut fused);
         assert_eq!(sim.health(ids[0]), Some((100, 100)));
         assert_eq!(sim.health(ids[1]), Some((100, 100)));
         assert_eq!(sim.tile_effects.heap[0].frame, 2);
 
         sim.frame = 3;
-        sim.advance_tile_effects_with_budget(&mut derived, &mut fused, 3);
-        sim.settle_effects(&mut derived, &mut fused);
+        sim.advance_tile_effects_with_budget::<false>(&mut derived, &mut fused, 3);
+        sim.settle_effects::<false>(&mut derived, &mut fused);
         assert_eq!(sim.health(ids[0]), Some((90, 100)));
         assert_eq!(sim.health(ids[1]), Some((90, 100)));
     }

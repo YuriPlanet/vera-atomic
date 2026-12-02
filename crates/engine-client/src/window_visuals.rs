@@ -39,11 +39,13 @@ pub struct SceneVisuals {
     effects: Vec<Effect>,
 }
 
+#[derive(Clone)]
 pub enum Shape {
     Flare { center: [f32; 3], radius: f32 },
     Beam { from: [f32; 3], to: [f32; 3] },
 }
 
+#[derive(Clone)]
 pub struct Effect {
     pub shape: Shape,
     pub color: [f32; 3],
@@ -164,6 +166,15 @@ impl SceneVisuals {
 
     pub fn effects(&self) -> &[Effect] {
         &self.effects
+    }
+
+    pub fn config(&self) -> Option<&VisualConfig> {
+        self.assets.as_ref().map(|(config, _)| config)
+    }
+
+    pub fn copy_transients(&mut self, previous: &Self) {
+        self.firing.clone_from(&previous.firing);
+        self.effects.clone_from(&previous.effects);
     }
 
     pub fn update(

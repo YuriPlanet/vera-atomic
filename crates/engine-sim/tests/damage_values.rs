@@ -3,7 +3,7 @@
 
 use engine_math::SimFixed;
 use engine_schema::compile_ini;
-use engine_sim::{Command, DiagnosticKind, HouseId, Position, ScopeTarget, Sim};
+use engine_sim::{Command, DiagnosticKind, HouseId, Position, RuleTraceEvent, ScopeTarget, Sim};
 
 fn run_shield(
     factor: &str,
@@ -147,6 +147,7 @@ Effect=Eff_SetDamage(Large)
         let unit = compiled.symbols.template("Unit").unwrap();
         let marker = compiled.symbols.counter("Marker").unwrap();
         let mut sim = Sim::new(compiled.rules, 1);
+        sim.set_rule_trace_enabled(true);
         sim.step(&[Command::Spawn {
             template: unit,
             house: HouseId(0),
@@ -162,6 +163,25 @@ Effect=Eff_SetDamage(Large)
         assert_eq!(
             sim.diagnostics()[0].kind,
             DiagnosticKind::ConflictingDamageWrites
+        );
+        let mut trace = sim.rule_trace().iter();
+        let staged = trace
+            .find(|record| {
+                matches!(
+                    record.event,
+                    RuleTraceEvent::DamageStage {
+                        order: -5,
+                        before: 20,
+                        after: 15,
+                        absorbed: 5,
+                    }
+                )
+            })
+            .unwrap();
+        assert!(staged.context.bucket.is_some());
+        assert!(
+            trace.any(|record| record.context.bucket == staged.context.bucket
+                && record.event == RuleTraceEvent::DamageRollback)
         );
     }
 }

@@ -109,6 +109,82 @@ fn ordered_attack_uses_hostility_and_static_tower_fires() {
 }
 
 #[test]
+fn traced_automatic_weapon_explains_failed_select_condition() {
+    let rules = RULES.replace(
+        "SearchArea=Range\n",
+        "SearchArea=Range\nSelectCondition=Cond_HasTag(Self,Allowed)\n",
+    ) + "[Tag:Allowed]\n";
+    let (mut sim, ids) = setup(&rules, false);
+    sim.set_rule_trace_enabled(true);
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.health(ids[1]), Some((100, 100)));
+    assert!(sim.rule_trace().iter().any(|record| {
+        record.context.source == Some(ids[0])
+            && record.context.target == Some(ids[1])
+            && matches!(
+                record.event,
+                RuleTraceEvent::Weapon {
+                    ability: Some(_),
+                    outcome: TraceWeaponOutcome::SelectCondition(Condition::HasTag { .. }),
+                }
+            )
+    }));
+}
+
+#[test]
+fn traced_queued_shot_reports_target_destroyed_by_an_earlier_shooter() {
+    let rules = RULES
+        .replace("Eff_DealDamage(Target,20)", "Eff_DestroyEntity(Target)")
+        .replace(
+            "Vitality.MaxHP=100\n",
+            "Vitality.MaxHP=100\nStatuses=Marked\n",
+        )
+        + "[Status:Marked]\nModifiers=DamageTaken(1)\n";
+    let (mut sim, ids) = setup(&rules, true);
+    sim.set_rule_trace_enabled(true);
+    let tower = sim.template(ids[0]).unwrap();
+    sim.step(&[
+        Command::Spawn {
+            template: tower,
+            house: HouseId(0),
+            position: Position {
+                x: SimFixed::from_bits((6 << 32) + (1 << 31)),
+                y: SimFixed::from_bits(1 << 31),
+            },
+        },
+        Command::SetAlliance {
+            house: HouseId(1),
+            alliance: 1,
+        },
+    ])
+    .unwrap();
+    let second = sim.entities().last().unwrap();
+    assert_ne!(second, ids[0]);
+    assert!(!sim.is_alive(ids[1]));
+    assert!(
+        sim.rule_trace()
+            .iter()
+            .any(|record| record.context.source == Some(second)
+                && matches!(
+                    record.event,
+                    RuleTraceEvent::Weapon {
+                        outcome: TraceWeaponOutcome::TargetChanged,
+                        ..
+                    }
+                ))
+    );
+    assert!(sim.rule_trace().iter().any(|record| record.context.subject
+        == Some(ScopeTarget::Entity(ids[1]))
+        && matches!(
+            record.event,
+            RuleTraceEvent::Status {
+                change: TraceStatusChange::Removed,
+                ..
+            }
+        )));
+}
+
+#[test]
 fn ordered_attack_still_respects_explicit_weapon_filters() {
     let rules = RULES.replace(
         "SearchArea=Range\n",

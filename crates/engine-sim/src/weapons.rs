@@ -381,7 +381,7 @@ impl Sim {
     pub fn weapon_diagnostics(&self) -> &[WeaponDiagnostic] {
         &self.weapons.diagnostics
     }
-    fn select_weapon(
+    fn select_weapon<const TRACE: bool>(
         &self,
         shooter: SlotHandle,
         budget: &mut usize,
@@ -392,6 +392,14 @@ impl Sim {
         let combat_move = self.combat_move_enabled(shooter);
         if rate == 0 && !combat_move {
             spend(budget)?;
+            if TRACE {
+                self.trace_weapon(
+                    self.registry.id(shooter),
+                    None,
+                    None,
+                    TraceWeaponOutcome::Disabled,
+                );
+            }
             return Ok(WeaponSelection {
                 shot: None,
                 threat: None,
@@ -399,6 +407,8 @@ impl Sim {
         }
         let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
         let mut threat = None;
+        let mut has_ready = false;
+        let mut condition_failure = None;
         for (weapon_index, id) in entity.weapon_slots.iter().enumerate() {
             if *budget == 0 {
                 return Err(());
@@ -412,6 +422,9 @@ impl Sim {
                 )
                 .is_some_and(|due| due > self.frame);
             let ready = rate != 0 && !cooling;
+            if TRACE {
+                has_ready |= ready;
+            }
             if !ready && (!combat_move || threat.is_some()) {
                 continue;
             }
@@ -453,6 +466,9 @@ impl Sim {
                     }
                     for &condition in &slot.select_conditions {
                         if !self.target_condition(event, condition, budget)? {
+                            if TRACE && ready && condition_failure.is_none() {
+                                condition_failure = Some((ability_id, condition, target));
+                            }
                             return Ok(());
                         }
                     }
@@ -511,9 +527,38 @@ impl Sim {
                 });
             }
         }
+        if TRACE {
+            let (ability, target, outcome) =
+                if let Some((ability, condition, target)) = condition_failure {
+                    (
+                        Some(ability),
+                        self.registry.id(target),
+                        TraceWeaponOutcome::SelectCondition(condition),
+                    )
+                } else {
+                    let outcome = if rate == 0 {
+                        TraceWeaponOutcome::Disabled
+                    } else if !has_ready {
+                        TraceWeaponOutcome::Cooling
+                    } else {
+                        TraceWeaponOutcome::NoTarget
+                    };
+                    let ability = entity
+                        .weapon_slots
+                        .first()
+                        .filter(|_| entity.weapon_slots.len() == 1)
+                        .and_then(|id| self.rules.weapon_slots[id.0 as usize].ability);
+                    (ability, None, outcome)
+                };
+            self.trace_weapon(self.registry.id(shooter), target, ability, outcome);
+        }
         Ok(WeaponSelection { shot: None, threat })
     }
-    pub(super) fn auto_weapons(&mut self, frame_derived: &mut usize, fused: &mut bool) {
+    pub(super) fn auto_weapons<const TRACE: bool>(
+        &mut self,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+    ) {
         if self.weapons.active_count == 0 {
             return;
         }
@@ -545,15 +590,23 @@ impl Sim {
             let selected = match forced {
                 Some(target) if !self.ordered_attack_target_valid(shooter, target) => {
                     expired_orders.push(shooter);
+                    if TRACE {
+                        self.trace_weapon(
+                            self.registry.id(shooter),
+                            None,
+                            None,
+                            TraceWeaponOutcome::NoTarget,
+                        );
+                    }
                     Ok(WeaponSelection {
                         shot: None,
                         threat: None,
                     })
                 }
                 Some(target) => self
-                    .select_forced_weapon(shooter, target, &mut work, &mut shots)
+                    .select_forced_weapon::<TRACE>(shooter, target, &mut work, &mut shots)
                     .map(|shot| WeaponSelection { shot, threat: None }),
-                None => self.select_weapon(shooter, &mut work),
+                None => self.select_weapon::<TRACE>(shooter, &mut work),
             };
             remaining -= allowance - work;
             self.weapons.cursor = Some(slot);
@@ -593,32 +646,54 @@ impl Sim {
         let mut finished_shooter = None;
         for shot in shots.drain(..) {
             if *fused {
+                if TRACE {
+                    if finished_shooter != Some(shot.source) {
+                        self.trace_shot(shot, TraceWeaponOutcome::FrameFused);
+                        finished_shooter = Some(shot.source);
+                    }
+                    continue;
+                }
                 break;
             }
             if finished_shooter == Some(shot.source) {
                 continue;
             }
             let Some(source_pose) = self.spatial_pose_slot(shot.source) else {
+                if TRACE {
+                    self.trace_shot(shot, TraceWeaponOutcome::SourceChanged);
+                }
                 continue;
             };
             if self.owner_slot(shot.source) != Some(shot.source_owner) {
+                if TRACE {
+                    self.trace_shot(shot, TraceWeaponOutcome::SourceChanged);
+                }
                 continue;
             }
             let (target, aim) = match shot.target {
                 ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
                     let Some(pose) = self.spatial_pose_slot(target) else {
+                        if TRACE {
+                            self.trace_shot(shot, TraceWeaponOutcome::TargetChanged);
+                        }
                         continue;
                     };
                     if self.owner_slot(target) != shot.target_owner
                         || (matches!(shot.target, ForceTarget::HostileEntity(_))
                             && !self.hostile_attack_pair(shot.source, target))
                     {
+                        if TRACE {
+                            self.trace_shot(shot, TraceWeaponOutcome::TargetChanged);
+                        }
                         continue;
                     }
                     (Some(target), pose)
                 }
                 ForceTarget::Cell(cell) => {
                     let Some(pose) = self.ground_pose_at_cell(cell) else {
+                        if TRACE {
+                            self.trace_shot(shot, TraceWeaponOutcome::TargetChanged);
+                        }
                         continue;
                     };
                     (None, pose)
@@ -655,16 +730,24 @@ impl Sim {
                     aim,
                 }
             });
+            let (source_id, target_id) = if TRACE {
+                (
+                    self.registry.id(shot.source),
+                    target.and_then(|target| self.registry.id(target)),
+                )
+            } else {
+                (None, None)
+            };
             let accepted = match shot.target {
                 ForceTarget::Entity(_) | ForceTarget::HostileEntity(_) => Ok(self
-                    .dispatch_ability_effects(
+                    .dispatch_ability_effects::<TRACE>(
                         shot.ability,
                         event,
                         shot.firepower,
                         frame_derived,
                         fused,
                     )),
-                ForceTarget::Cell(cell) => self.dispatch_ground_weapon_result(
+                ForceTarget::Cell(cell) => self.dispatch_ground_weapon_result::<TRACE>(
                     shot.source,
                     cell,
                     shot.ability,
@@ -684,6 +767,21 @@ impl Sim {
                     false
                 }
             };
+            if TRACE {
+                if *fused {
+                    finished_shooter = Some(shot.source);
+                }
+                self.trace_weapon(
+                    source_id,
+                    target_id,
+                    Some(shot.ability),
+                    if accepted {
+                        TraceWeaponOutcome::Fired
+                    } else {
+                        TraceWeaponOutcome::Rejected
+                    },
+                );
+            }
             if accepted && let Some(observation) = observation {
                 self.record_presentation(observation);
             }
@@ -696,6 +794,21 @@ impl Sim {
             }
         }
         self.weapons.shots = shots;
+    }
+
+    fn trace_shot(&self, shot: FireIntent, outcome: TraceWeaponOutcome) {
+        let target = match shot.target {
+            ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
+                self.registry.id(target)
+            }
+            ForceTarget::Cell(_) => None,
+        };
+        self.trace_weapon(
+            self.registry.id(shot.source),
+            target,
+            Some(shot.ability),
+            outcome,
+        );
     }
 
     pub(super) fn reject_weapon_effect(&mut self, source: SlotHandle, reason: DiagnosticKind) {

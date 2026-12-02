@@ -55,7 +55,7 @@ fn placement_budget_exhaustion_is_an_error_and_does_not_charge() {
     let mut derived = 0;
     let mut fused = false;
     assert_eq!(
-        sim.execute_cast_step(
+        sim.execute_cast_step::<false>(
             CastExecution {
                 id: CastId(0),
                 caster,
@@ -154,7 +154,7 @@ Op={op}
             let mut derived = 0;
             let mut fused = false;
             assert_eq!(
-                sim.execute_cast_step(
+                sim.execute_cast_step::<false>(
                     CastExecution {
                         id: CastId(0),
                         caster,
@@ -190,7 +190,7 @@ Op={op}
             );
             if op == "Eff_RestoreOwner(Self)" {
                 assert_eq!(
-                    sim.execute_cast_step(
+                    sim.execute_cast_step::<false>(
                         CastExecution {
                             id: CastId(1),
                             caster,
@@ -283,7 +283,7 @@ Effects=Eff_SetTag(Self,Mark,true),Eff_SetTag(TargetGroup,Mark,true)
     let mut derived = 0;
     let mut fused = false;
     assert_eq!(
-        sim.execute_cast_step(
+        sim.execute_cast_step::<false>(
             CastExecution {
                 id: CastId(0),
                 caster,
@@ -391,15 +391,17 @@ Effects=Eff_Heal(Self,1)";
         pay_on_cast: Some((money, 5)),
     };
     sim.set_rule_trace_enabled(true);
+    sim.begin_rule_trace();
     let mut derived = MAX_FRAME_DERIVED_EVENTS - 2;
     let mut fused = false;
     assert_eq!(
-        sim.execute_cast_step(request(), &mut derived, &mut fused),
+        sim.execute_cast_step::<true>(request(), &mut derived, &mut fused),
         CastStepResult::Rejected
     );
     assert!(fused);
     assert_eq!(sim.counter(ScopeTarget::House(house), money), Some(10));
     assert_eq!(sim.counter(ScopeTarget::Entity(caster), fired), Some(0));
+    sim.publish_rule_trace();
     assert!(sim.rule_trace().iter().any(|record| matches!(
         record.event,
         RuleTraceEvent::Outcome {
@@ -413,14 +415,14 @@ Effects=Eff_Heal(Self,1)";
     derived = 0;
     fused = false;
     assert_eq!(
-        sim.execute_cast_step(request(), &mut derived, &mut fused),
+        sim.execute_cast_step::<false>(request(), &mut derived, &mut fused),
         CastStepResult::Completed
     );
     assert_eq!(sim.counter(ScopeTarget::House(house), money), Some(5));
     assert_eq!(sim.counter(ScopeTarget::Entity(caster), fired), Some(1));
     let heal = compiled.symbols.ability("HealOnly").unwrap();
     assert_eq!(
-        sim.execute_cast_step(
+        sim.execute_cast_step::<false>(
             CastExecution {
                 id: CastId(1),
                 ability: heal,

@@ -151,6 +151,13 @@ pub fn load_retail_map_with_art(
     attach_art(imported, sources)
 }
 
+/// Reopen read-only sprite sources without decoding a second map or terrain atlas.
+pub fn open_visual_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapError> {
+    let mut sources = source_stack(asset_dir)?;
+    sources.extend_for_art()?;
+    Ok(sources)
+}
+
 fn attach_art(
     imported: LoadedMap,
     mut sources: Sources,

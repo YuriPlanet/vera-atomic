@@ -1,0 +1,233 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use engine_net::MAX_RECORDING_FRAMES;
+use std::path::{Path, PathBuf};
+use window_reload::{ConfigPaths, SandboxReload};
+
+pub(super) fn run() -> Result<(), Box<dyn Error>> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.len() == 1 && args[0] == "--version" {
+        println!(
+            "VERA Atomic {} - VERA Atomic Contributors (GPL-3.0-only)",
+            env!("CARGO_PKG_VERSION")
+        );
+        return Ok(());
+    }
+    let is_spawn = args
+        .first()
+        .is_some_and(|a| a.eq_ignore_ascii_case("-SPAWN"));
+    if !is_spawn && args.len() < 3 {
+        return Err(
+            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--scene INI] [--frames N] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--hotkeys INI] [--right-click-orders]".into(),
+        );
+    }
+    let mut count = 1000;
+    let mut count_set = false;
+    let mut frames = None;
+    let mut record = None;
+    let mut scene_file = None;
+    let mut config_paths = ConfigPaths::default();
+    let mut right_click_orders = false;
+    let mut i = if is_spawn { 1 } else { 3 };
+    while i < args.len() {
+        if args[i] == "--hotkeys" {
+            i += 1;
+            if config_paths.hotkeys.is_some() {
+                return Err("--hotkeys may only be specified once".into());
+            }
+            config_paths.hotkeys = Some(PathBuf::from(
+                args.get(i).ok_or("--hotkeys requires a path")?,
+            ));
+        } else if args[i] == "--right-click-orders" {
+            right_click_orders = true;
+        } else if args[i] == "--visuals" {
+            i += 1;
+            if config_paths.visuals.is_some() {
+                return Err("--visuals may only be specified once".into());
+            }
+            config_paths.visuals = Some(PathBuf::from(
+                args.get(i).ok_or("--visuals requires a path")?,
+            ));
+        } else if args[i] == "--sidebar" {
+            i += 1;
+            if config_paths.sidebar.is_some() {
+                return Err("--sidebar may only be specified once".into());
+            }
+            config_paths.sidebar = Some(PathBuf::from(
+                args.get(i).ok_or("--sidebar requires a path")?,
+            ));
+        } else if is_spawn {
+            return Err(
+                "-SPAWN accepts --visuals INI, --sidebar INI, --hotkeys INI and --right-click-orders".into(),
+            );
+        } else if args[i] == "--rules" {
+            i += 1;
+            if config_paths.rules.is_some() {
+                return Err("--rules may only be specified once".into());
+            }
+            config_paths.rules = Some(PathBuf::from(args.get(i).ok_or("--rules requires a path")?));
+        } else if args[i] == "--scene" {
+            i += 1;
+            if scene_file.is_some() {
+                return Err("--scene may only be specified once".into());
+            }
+            scene_file = Some(Path::new(args.get(i).ok_or("--scene requires a path")?));
+        } else if args[i] == "--frames" {
+            i += 1;
+            frames = Some(
+                args.get(i)
+                    .ok_or("--frames requires a value")?
+                    .parse::<u64>()?,
+            );
+        } else if args[i] == "--record" {
+            i += 1;
+            if record.is_some() {
+                return Err("--record may only be specified once".into());
+            }
+            record = Some(PathBuf::from(
+                args.get(i).ok_or("--record requires a path")?,
+            ));
+        } else {
+            count = args[i].parse()?;
+            count_set = true;
+        }
+        i += 1;
+    }
+    if scene_file.is_some() && count_set {
+        return Err("--scene cannot be combined with an entity count".into());
+    }
+    let files = config_paths.read()?;
+    let hotkeys = files.hotkeys()?;
+    let scene = scene_file.map(SceneFile::read).transpose()?;
+    if record.is_some() {
+        let limit = frames.get_or_insert(1000);
+        if *limit == 0 || *limit > MAX_RECORDING_FRAMES as u64 {
+            return Err(format!("recording frame count must be 1..={MAX_RECORDING_FRAMES}").into());
+        }
+    }
+    let (mut session, window_size, art) = if is_spawn {
+        let (config, session, art) = support::cncnet::load_session_with_art(Path::new("."))?;
+        support::cncnet::report(&config, &session);
+        (session, config.video, art)
+    } else {
+        let (map, art) =
+            support::retail::load_retail_map_with_art(Path::new(&args[0]), &args[1], &args[2])?;
+        (
+            if let Some(scene) = &scene {
+                DemoSession::from_map_with_scene(map.map, files.rules.as_ref(), scene)?
+            } else {
+                DemoSession::from_map_with_layer(map.map, count, files.rules.as_ref())?
+            },
+            [1280, 800],
+            art,
+        )
+    };
+    if record.is_some() {
+        session.host.start_recording()?;
+    }
+    session.host.enable_presentation();
+    let frame = session.host.snapshot();
+    let visual_alpha = session.host.visual_alpha();
+    let meter_colors = meter_colors(session.host.rules());
+    let sidebar = files.sidebar(session.host.rules(), session.host.symbols(), None)?;
+    let bounds = session.host.map().bounds();
+    let mut visuals = match files.visual_config(session.host.rules(), session.host.symbols())? {
+        Some(config) => SceneVisuals::load(config, art.source(), bounds)?,
+        None => SceneVisuals::new(bounds),
+    };
+    visuals.update(&frame, &frame.transient_fx.cues, &visual_alpha)?;
+    let terrain_index = TerrainIndex::with_art(session.host.terrain(), &art.terrain)?;
+    let cache_stats = CacheStats::default();
+    let terrain_geometry =
+        StaticGeometry::with_art(session.host.terrain(), &art.terrain, &cache_stats)?;
+    drop(art);
+    let reload = (!is_spawn).then(|| SandboxReload {
+        asset_dir: PathBuf::from(&args[0]),
+        paths: config_paths,
+        accepted: files,
+        scene,
+        count,
+    });
+    let mut app = App {
+        window_size,
+        session,
+        frame,
+        presentation: Handoff::new(PRESENTATION_QUEUE_CAPACITY),
+        visuals,
+        sidebar,
+        sidebar_pressed: None,
+        visual_alpha,
+        meter_colors,
+        terrain_index,
+        terrain_geometry,
+        cache_stats,
+        gpu: None,
+        camera: None,
+        selected: BTreeSet::new(),
+        cursor: [0.0, 0.0],
+        world_pressed: None,
+        pan: None,
+        right_pressed: None,
+        right_dragged: false,
+        right_click_orders,
+        hotkeys,
+        center_on_observer: scene_file.is_some(),
+        tactical_mode: None,
+        shift: false,
+        control: false,
+        alt: false,
+        target_mode: None,
+        groups: ControlGroups::default(),
+        last_group: None,
+        patrol: None,
+        orders: VecDeque::new(),
+        next_tick: Instant::now() + TICK,
+        frames,
+        recording: record.is_some(),
+        ticks: 0,
+        error: None,
+        reload,
+        reload_notice: None,
+        inspector: None,
+        order_rejected: false,
+        shown_title: None,
+    };
+    EventLoop::new()?.run_app(&mut app)?;
+    if let Some(error) = app.error {
+        return Err(error.into());
+    }
+    if let Some(path) = record {
+        let replay = app.session.host.finish_recording()?;
+        if replay.frame_count() == 0 {
+            return Err("no orders were recorded; no replay was saved".into());
+        }
+        replay.write_file(&path)?;
+        let progress = app.session.progress();
+        println!(
+            "selected={} live={} arrived={} cycled={} state_hash={:016x} recorded_frames={} terrain_builds={} terrain_uploads={} sprite_instances={} authored_sprites={} path={}",
+            app.selected.len(),
+            progress.live,
+            progress.arrived,
+            progress.cycled,
+            app.session.host.sim().state_hash(),
+            replay.frame_count(),
+            app.cache_stats.builds(),
+            app.cache_stats.uploads(),
+            app.visuals.sprites.instances.len(),
+            app.visuals.authored_sprites,
+            path.display(),
+        );
+    } else {
+        println!(
+            "ticks={} terrain_builds={} terrain_uploads={} sprite_instances={} authored_sprites={}",
+            app.ticks,
+            app.cache_stats.builds(),
+            app.cache_stats.uploads(),
+            app.visuals.sprites.instances.len(),
+            app.visuals.authored_sprites,
+        );
+    }
+    Ok(())
+}

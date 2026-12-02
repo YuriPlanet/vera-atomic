@@ -4,7 +4,11 @@
 use super::*;
 
 impl Sim {
-    pub(super) fn cancel_operation(&mut self, house: HouseId, operation: OperationId) {
+    pub(super) fn cancel_operation<const TRACE: bool>(
+        &mut self,
+        house: HouseId,
+        operation: OperationId,
+    ) {
         match operation {
             OperationId::EntityProduction { entity, order } => {
                 self.request_cancel_production(house, entity, order)
@@ -13,11 +17,16 @@ impl Sim {
                 self.request_cancel_house_production(house, manager, order)
             }
             OperationId::EntityCast { entity, cast } => {
-                self.trace_event(RuleTraceEvent::Cancel {
-                    house,
-                    caster: entity,
-                    cast,
-                });
+                if TRACE {
+                    self.trace_entity(
+                        Some(entity),
+                        RuleTraceEvent::Cancel {
+                            house,
+                            caster: entity,
+                            cast,
+                        },
+                    );
+                }
                 self.cancel_active_ability(house, entity, cast);
             }
         }
@@ -47,15 +56,19 @@ impl Sim {
         self.remove_ability_entity(entity);
     }
 
-    pub(super) fn drain_operation_counters(&mut self, derived: &mut usize, fused: &mut bool) {
+    pub(super) fn drain_operation_counters<const TRACE: bool>(
+        &mut self,
+        derived: &mut usize,
+        fused: &mut bool,
+    ) {
         let mut batch = std::mem::take(&mut self.operation_counter_events);
         while !batch.is_empty() && !*fused {
             for event in batch.drain(..) {
                 if *fused {
                     break;
                 }
-                self.drain(event, &[], derived, fused);
-                self.settle_effects(derived, fused);
+                self.drain::<TRACE>(event, &[], derived, fused);
+                self.settle_effects::<TRACE>(derived, fused);
             }
             std::mem::swap(&mut batch, &mut self.operation_counter_events);
         }
