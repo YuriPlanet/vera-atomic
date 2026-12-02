@@ -108,7 +108,7 @@ fn fixture_layout_requests_house_context_draws_real_progress_and_hits() {
             assigned: Some(true),
         }],
     });
-    let layout = sidebar.layout(&p, [800, 600], &[(caster, build.0)], &[]);
+    let layout = sidebar.layout(&p, [800, 600], &[(caster, build.0)], &[], &[]);
     assert!(layout.contains([799.0, 500.0]));
     assert!(!layout.contains([559.0, 50.0]));
     assert!(layout.draws.iter().any(|draw| matches!(draw, SidebarDraw::Rect { rect, color } if *color == [0.2, 0.75, 0.3, 1.0] && (rect[2] - rect[0] - 54.0).abs() < 1.0)));
@@ -172,7 +172,7 @@ fn entity_queue_and_preview_require_focused_live_pending_entity() {
         capacity: 2,
         orders: vec![],
     });
-    let layout = sidebar.layout(&p, [800, 600], &[], &[]);
+    let layout = sidebar.layout(&p, [800, 600], &[], &[], &[]);
     assert_eq!(
         sidebar.click(&layout, [565.0, 57.0]),
         SidebarAction::RequestAbility {
@@ -195,12 +195,12 @@ fn entity_queue_and_preview_require_focused_live_pending_entity() {
         abilities: vec![],
     };
     let p = packet(&c, &req, vec![selected]);
-    let already_placed = sidebar.layout(&p, [800, 600], &[], &[]);
+    let already_placed = sidebar.layout(&p, [800, 600], &[], &[], &[]);
     assert_eq!(
         sidebar.click(&already_placed, [565.0, 57.0]),
         SidebarAction::Consumed
     );
-    let pending = sidebar.layout(&p, [800, 600], &[], &[Handle(plan.to_wire())]);
+    let pending = sidebar.layout(&p, [800, 600], &[], &[Handle(plan.to_wire())], &[]);
     assert_eq!(
         sidebar.click(&pending, [565.0, 57.0]),
         SidebarAction::PreviewBlueprint {
@@ -226,14 +226,14 @@ fn unknown_disabled_stale_and_foreign_ui_never_produce_commands() {
         orders: vec![],
     });
     p.buttons[0].value = ButtonValue::BudgetExceeded;
-    let layout = sidebar.layout(&p, [800, 600], &[(caster, build.0)], &[]);
+    let layout = sidebar.layout(&p, [800, 600], &[(caster, build.0)], &[], &[]);
     assert_eq!(
         sidebar.click(&layout, [565.0, 45.0]),
         SidebarAction::Consumed
     );
     let mut foreign = p.clone();
     foreign.observer = 1;
-    let wrong = sidebar.layout(&foreign, [800, 600], &[(caster, build.0)], &[]);
+    let wrong = sidebar.layout(&foreign, [800, 600], &[(caster, build.0)], &[], &[]);
     assert_eq!(
         sidebar.click(&wrong, [565.0, 45.0]),
         SidebarAction::Consumed
@@ -312,7 +312,7 @@ fn house_skill_uses_chosen_caster_state_instead_of_focused_entity() {
         vec![selected(a, a_skill), selected(b, ability(mark.0))],
     );
     let candidates = [(Handle(a.to_wire()), mark.0)];
-    let unavailable = sidebar.layout(&packet, [800, 600], &candidates, &[]);
+    let unavailable = sidebar.layout(&packet, [800, 600], &candidates, &[], &[]);
     assert_eq!(
         sidebar.click(&unavailable, [685.0, 45.0]),
         SidebarAction::Consumed
@@ -325,7 +325,7 @@ fn house_skill_uses_chosen_caster_state_instead_of_focused_entity() {
     );
     assert!(unavailable.draws.iter().any(|draw| matches!(draw, SidebarDraw::Rect { rect, color } if *color == [0.2, 0.75, 0.3, 1.0] && (rect[2] - rect[0] - 54.0).abs() < 1.0)));
     packet.selected[0].abilities[0] = ability(mark.0);
-    let available = sidebar.layout(&packet, [800, 600], &candidates, &[]);
+    let available = sidebar.layout(&packet, [800, 600], &candidates, &[], &[]);
     let action = SidebarAction::RequestAbility {
         caster: Handle(a.to_wire()),
         ability: mark,
@@ -347,6 +347,7 @@ fn house_skill_uses_chosen_caster_state_instead_of_focused_entity() {
         [800, 600],
         &[(Handle(a.to_wire()), mark.0), (Handle(a.to_wire()), area.0)],
         &[],
+        &[],
     );
     assert_eq!(
         reordered.identity_at([685.0, 45.0]),
@@ -364,7 +365,7 @@ fn house_skill_uses_chosen_caster_state_instead_of_focused_entity() {
         visible: true,
         enabled: true,
     };
-    let missing = sidebar.layout(&packet, [800, 600], &candidates, &[]);
+    let missing = sidebar.layout(&packet, [800, 600], &candidates, &[], &[]);
     assert_eq!(
         sidebar.click(&missing, [685.0, 45.0]),
         SidebarAction::Consumed
@@ -383,7 +384,7 @@ fn sidebar_bounds_and_identity_do_not_depend_on_revision() {
         Sidebar::new(SidebarConfig::compile("ui", HOUSE_UI, &c.rules, &c.symbols).unwrap());
     let request = sidebar.ui_request(HouseId(0), &[], None).unwrap();
     let packet = packet(&c, &request, vec![]);
-    let layout = sidebar.layout(&packet, [800, 600], &[], &[]);
+    let layout = sidebar.layout(&packet, [800, 600], &[], &[], &[]);
     assert!(sidebar.contains([800, 600], [560.0, 0.0]));
     assert!(!sidebar.contains([800, 600], [800.0, 10.0]));
     assert_eq!(
@@ -411,7 +412,7 @@ fn unavailable_snapshot_preserves_sidebar_and_tab_navigation() {
     assert_eq!(initial.observer, u32::MAX);
     let request = sidebar.ui_request(HouseId(3), &[], None).unwrap();
     let packet = packet(&c, &request, vec![]);
-    let healthy = sidebar.layout(&packet, [800, 600], &[], &[]);
+    let healthy = sidebar.layout(&packet, [800, 600], &[], &[], &[]);
     let unavailable = sidebar.unavailable_layout([800, 600], 11);
     assert_eq!(unavailable.frame, 11);
     assert_eq!(unavailable.observer, 3);
@@ -442,4 +443,92 @@ fn unavailable_snapshot_preserves_sidebar_and_tab_navigation() {
     );
     let next = sidebar.unavailable_layout([800, 600], 12);
     assert_eq!(next.identity_at([565.0, 10.0]), Some(SidebarHit::Panel(0)));
+}
+
+#[test]
+fn default_blueprint_focus_only_applies_to_dedicated_nonempty_preview_pages() {
+    let c = compiled(HOUSE);
+    let config = SidebarConfig::compile("ui", HOUSE_UI, &c.rules, &c.symbols).unwrap();
+    let mut sidebar = Sidebar::new(config.clone());
+    assert!(!sidebar.uses_blueprint_as_default_focus());
+    let req = sidebar.ui_request(HouseId(0), &[], None).unwrap();
+    let p = packet(&c, &req, vec![]);
+    let layout = sidebar.layout(&p, [800, 600], &[], &[], &[]);
+    assert_eq!(
+        sidebar.click(&layout, [740.0, 10.0]),
+        SidebarAction::PanelChanged
+    );
+    assert!(sidebar.uses_blueprint_as_default_focus());
+
+    let mut mixed = config.clone();
+    let mut extra = mixed
+        .buttons
+        .iter()
+        .find(|button| button.panel == 0)
+        .unwrap()
+        .clone();
+    extra.panel = 1;
+    mixed.buttons.push(extra);
+    let mut mixed = Sidebar::new(mixed);
+    mixed.active = 1;
+    assert!(!mixed.uses_blueprint_as_default_focus());
+    let mut empty = config;
+    empty.buttons.retain(|button| button.panel != 1);
+    let mut empty = Sidebar::new(empty);
+    empty.active = 1;
+    assert!(!empty.uses_blueprint_as_default_focus());
+}
+
+#[test]
+fn status_area_limits_lines_and_clips_button_draws_and_hits() {
+    let c = compiled(HOUSE);
+    let mut sidebar =
+        Sidebar::new(SidebarConfig::compile("ui", HOUSE_UI, &c.rules, &c.symbols).unwrap());
+    let req = sidebar.ui_request(HouseId(0), &[], None).unwrap();
+    let build = c.symbols.ability("BuildPlan").unwrap();
+    let caster = Handle((1_u64 << 32) | 7);
+    let mut p = packet(&c, &req, vec![]);
+    p.queues.push(ProductionQueue {
+        key: QueueKey::House {
+            manager: req.house_managers[0].0,
+        },
+        capacity: 2,
+        orders: vec![],
+    });
+    let layout = sidebar.layout(
+        &p,
+        [800, 112],
+        &[(caster, build.0)],
+        &[],
+        &["GREEN = AVAILABLE", "RED = BLOCKED", "PREVIEW", "HIDDEN"],
+    );
+    assert!(
+        layout.draws.iter().any(
+            |draw| matches!(draw, SidebarDraw::Text { text, .. } if text == "GREEN = AVAILABLE")
+        )
+    );
+    assert!(
+        layout
+            .draws
+            .iter()
+            .any(|draw| matches!(draw, SidebarDraw::Text { text, .. } if text == "RED = BLOCKED"))
+    );
+    assert!(
+        !layout
+            .draws
+            .iter()
+            .any(|draw| matches!(draw, SidebarDraw::Text { text, .. } if text == "HIDDEN"))
+    );
+    assert_eq!(
+        sidebar.click(&layout, [565.0, 50.0]),
+        SidebarAction::RequestAbility {
+            caster,
+            ability: build
+        }
+    );
+    assert_eq!(layout.identity_at([565.0, 70.0]), None);
+    assert_eq!(
+        sidebar.click(&layout, [565.0, 70.0]),
+        SidebarAction::Consumed
+    );
 }

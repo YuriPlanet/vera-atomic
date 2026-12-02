@@ -118,23 +118,33 @@ fn text(
     value: &str,
     color: [f32; 4],
 ) {
+    text_scaled(out, bounds, origin, value, color, 1);
+}
+fn text_scaled(
+    out: &mut Vec<SidebarDraw>,
+    bounds: [f32; 4],
+    origin: [f32; 2],
+    value: &str,
+    color: [f32; 4],
+    scale: u32,
+) {
     let origin = origin.map(f32::round);
-    // Renderer uses 6x8 physical-pixel monospaced character cells at scale 1.
+    let glyph = scale as f32;
     if origin[0] < bounds[0]
         || origin[1] < bounds[1]
-        || origin[1] + 8.0 > bounds[3]
+        || origin[1] + 8.0 * glyph > bounds[3]
         || origin[0] >= bounds[2]
     {
         return;
     }
-    let max_chars = ((bounds[2] - origin[0]) / 6.0).floor() as usize;
+    let max_chars = ((bounds[2] - origin[0]) / (6.0 * glyph)).floor() as usize;
     let text: String = value.chars().take(max_chars).collect();
     if !text.is_empty() {
         out.push(SidebarDraw::Text {
             origin,
             text,
             color,
-            scale: 1,
+            scale,
         });
     }
 }
@@ -253,6 +263,7 @@ impl Sidebar {
         viewport: [u32; 2],
         house_abilities: &[(Handle, u32)],
         pending_blueprints: &[Handle],
+        status: &[&str],
     ) -> SidebarLayout {
         let authorized = self.observer == Some(packet.observer);
         let mut out = self.shell(viewport, packet.frame, packet.observer, authorized);
@@ -270,6 +281,19 @@ impl Sidebar {
             return out;
         }
         let tab_height = self.config.tab_height as f32;
+        let lines = status.len().min(3);
+        let roomy = bounds[3] >= 240.0
+            && status
+                .iter()
+                .take(lines)
+                .all(|line| line.chars().count() as f32 * 12.0 <= width - 8.0);
+        let (status_scale, status_stride) = if roomy { (2, 20.0) } else { (1, 12.0) };
+        let status_top = if lines == 0 {
+            bounds[3]
+        } else {
+            (bounds[3] - (lines as f32 * status_stride + 8.0)).max(tab_height.min(bounds[3]))
+        };
+        let body_bounds = [bounds[0], bounds[1], bounds[2], status_top];
         let mut y = tab_height + 4.0;
         for resource in &self.config.resources {
             let value = packet
@@ -282,7 +306,7 @@ impl Sidebar {
             );
             text(
                 &mut out.draws,
-                bounds,
+                body_bounds,
                 [bounds[0] + 4.0, y],
                 &label,
                 foreground,
@@ -303,7 +327,7 @@ impl Sidebar {
             };
             text(
                 &mut out.draws,
-                bounds,
+                body_bounds,
                 [bounds[0] + 4.0, y],
                 &header,
                 foreground,
@@ -331,7 +355,7 @@ impl Sidebar {
         let rows = buttons.len().div_ceil(cols);
         let row_height = self.config.row_height as f32;
         let gap = self.config.gap as f32;
-        let available = ((bounds[3] - y).max(0.0) / (row_height + gap)).floor() as usize;
+        let available = ((body_bounds[3] - y).max(0.0) / (row_height + gap)).floor() as usize;
         self.scroll_rows = self.scroll_rows.min(rows.saturating_sub(available.max(1)));
         let cell_width = (width - gap * (cols + 1) as f32) / cols as f32;
         for (index, (def, value)) in buttons.iter().enumerate().skip(self.scroll_rows * cols) {
@@ -454,7 +478,7 @@ impl Sidebar {
             } else {
                 [0.17, 0.17, 0.17, 1.0]
             };
-            if let Some(visible) = rect(&mut out.draws, bounds, button_rect, color) {
+            if let Some(visible) = rect(&mut out.draws, body_bounds, button_rect, color) {
                 // A partially clipped row is never activated outside its visible area.
                 out.hits.push((
                     visible,
@@ -497,6 +521,23 @@ impl Sidebar {
                         [0.2, 0.75, 0.3, 1.0],
                     );
                 }
+            }
+        }
+        if lines > 0 {
+            let area = [bounds[0], status_top, bounds[2], bounds[3]];
+            rect(&mut out.draws, bounds, area, [0.10, 0.14, 0.12, 1.0]);
+            for (index, line) in status.iter().take(lines).enumerate() {
+                text_scaled(
+                    &mut out.draws,
+                    area,
+                    [
+                        bounds[0] + 4.0,
+                        status_top + 4.0 + index as f32 * status_stride,
+                    ],
+                    line,
+                    foreground,
+                    status_scale,
+                );
             }
         }
         out

@@ -100,7 +100,9 @@ $fixtures = 'crates/engine-client/tests/fixtures'
 cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP 1 --rules "$fixtures/sidebar-house.ini" --sidebar "$fixtures/sidebar-house.ui.ini"
 ```
 
-在侧栏中入队并观察进度，`Mark Entity` 和 `Mark Area` 分别选择实体和地格。选中已出厂的蓝图后，在 `Preview` 页打开红绿占位预览。按 `Esc` 退出预览或取消技能选点。目标格确认落位随核心操控切片交付。重放带额外规则层的窗口录像时，给 `vera-headless verify` 传入同一份 `--rules`。[House 原稿](crates/engine-client/tests/fixtures/sidebar-house.ini) · [侧栏布局原稿](crates/engine-client/tests/fixtures/sidebar-house.ui.ini)
+点击 `Build` 入队，侧栏显示生产进度并在出厂后提示 `BLUEPRINT READY`。打开 `Preview` 页并点击 `Preview`，移动鼠标预览占地。预览页使用选中的待放置蓝图或自动选择一张可用蓝图。绿格可用，红格被占用或地基不符。
+
+点击 `Mark Entity` 后点地图上可见的实体，接受选点时会短暂高亮目标。示例中的 `Mark Area` 请选择步兵附近的格子。按 `Esc` 退出预览或取消技能选点。目标格确认落位随核心操控切片交付。重放带额外规则层的窗口录像时，给 `vera-headless verify` 传入同一份 `--rules`。[House 原稿](crates/engine-client/tests/fixtures/sidebar-house.ini) · [侧栏布局原稿](crates/engine-client/tests/fixtures/sidebar-house.ui.ini)
 
 窗口操作：**左键拖框**选择单位，**右键**移动；按 `P` 进入巡逻草稿模式后**右键**打点，`Enter` 提交、`Shift+Enter` 追加、`Esc` 取消；**滚轮**缩放，**中键拖动**或 `WASD` / 方向键平移。
 

@@ -34,7 +34,10 @@ use std::{
 use support::demo::{DemoSession, Order, RuleLayerFile};
 use window_input::{PendingInput, queue_cancel, queue_target, skill_rejected};
 use window_sidebar::{LOCAL_HOUSE, WaitingTarget, WindowSidebar};
-use window_visuals::{SceneVisuals, append_effects, append_meters, meter_colors, select_visible};
+use window_visuals::{
+    SceneVisuals, append_effects, append_meters, append_target_indicator, meter_colors,
+    select_visible,
+};
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
@@ -227,6 +230,7 @@ impl App {
                 self.sidebar_pressed = None;
                 if let Some(sidebar) = &mut self.sidebar {
                     sidebar.preview = None;
+                    sidebar.clear_feedback();
                     if let Some(request) = sidebar.cancel_pending_cast() {
                         self.orders.retain(|input| {
                             !matches!(input, PendingInput::Ability(command) if *command == request)
@@ -344,6 +348,8 @@ impl App {
         };
         if let Some(picked) = picked {
             queue_target(&mut self.orders, target, picked);
+        } else if let Some(sidebar) = &mut self.sidebar {
+            sidebar.note_target_miss(self.frame.frame);
         }
     }
 
@@ -576,6 +582,9 @@ impl ApplicationHandler for App {
                         &self.selected,
                     );
                     if let Some(sidebar) = &self.sidebar {
+                        if let Some(entity) = sidebar.target_marker(self.frame.frame) {
+                            append_target_indicator(&mut draws, &self.frame, entity);
+                        }
                         if sidebar.preview.is_some()
                             && !sidebar.contains(camera.size.map(|value| value as u32), self.cursor)
                         {
@@ -640,10 +649,14 @@ impl ApplicationHandler for App {
                 }
             };
             if let Some(command) = command {
-                self.order_rejected =
-                    self.session.order_rejected() || skill_rejected(&self.session.host, &command);
+                let skill_rejected = skill_rejected(&self.session.host, &command);
+                self.order_rejected = self.session.order_rejected() || skill_rejected;
                 if let Some(sidebar) = &mut self.sidebar {
-                    sidebar.command_submitted(&command);
+                    sidebar.command_submitted(
+                        &command,
+                        self.session.host.sim().frame(),
+                        skill_rejected,
+                    );
                 }
             }
             self.frame = self.session.host.snapshot();

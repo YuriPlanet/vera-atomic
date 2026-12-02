@@ -109,7 +109,7 @@ fn scenario(layer: &str, house_scope: bool) {
     let casters = [(Handle(caster.to_wire()), build.0)];
     assert!(
         !sidebar
-            .layout(&packet, [960, 600], &casters, &[])
+            .layout(&packet, [960, 600], &casters, &[], &[])
             .draws
             .is_empty()
     );
@@ -379,8 +379,8 @@ fn synthetic_sidebar_offscreen() {
         Camera,
         geometry::{self, CacheStats, StaticGeometry},
         gpu::render_offscreen,
-        sidebar::{Sidebar, SidebarConfig, SidebarDraw},
-        sidebar_render::append_sidebar,
+        sidebar::{Sidebar, SidebarAction, SidebarConfig, SidebarDraw},
+        sidebar_render::{PreviewCell, append_footprint, append_sidebar},
         terrain::TerrainIndex,
     };
     use std::{collections::BTreeSet, io::Write};
@@ -460,27 +460,69 @@ fn synthetic_sidebar_offscreen() {
         (handle, entity_skill.0),
         (handle, area_skill.0),
     ];
-    let layout = sidebar.layout(&packet, [960, 600], &casters, &[]);
+    let layout = sidebar.layout(&packet, [960, 600], &casters, &[], &[]);
     assert!(
         layout.draws.iter().any(
             |draw| matches!(draw, SidebarDraw::Text { text, .. } if text.contains("BUILDING"))
         )
+    );
+    assert_eq!(
+        sidebar.click(&layout, [900.0, 10.0]),
+        SidebarAction::PanelChanged
+    );
+    for _ in 0..24 {
+        host.step(&[]).unwrap();
+    }
+    let frame = host.snapshot();
+    let plan = frame
+        .entities
+        .iter()
+        .find(|entity| entity.blueprint_pending)
+        .unwrap()
+        .handle;
+    let plan_id = EntityId::from_wire(plan.0).unwrap();
+    let request = sidebar
+        .ui_request(HouseId(0), &[plan_id], Some(plan_id))
+        .unwrap();
+    let packet = host.ui_snapshot(&request).unwrap();
+    let layout = sidebar.layout(
+        &packet,
+        [960, 600],
+        &[],
+        &[plan],
+        &["GREEN = AVAILABLE", "RED = BLOCKED", "ESC CLOSES PREVIEW"],
     );
     let terrain = host.terrain();
     let index = TerrainIndex::new(terrain);
     let cached = StaticGeometry::new(terrain, &CacheStats::default());
     let mut camera = Camera::fit(terrain, [960.0, 600.0]);
     camera.center[0] += 110.0 / camera.zoom;
-    let frame = host.snapshot();
     let mut geometry = geometry::build(
         &camera,
         &index,
         &cached,
         (&frame, &[]),
-        &BTreeSet::from([handle]),
+        &BTreeSet::from([plan]),
         None,
         &[],
     );
+    let occupied = host.sim().position(caster).unwrap().cell_floor();
+    let preview = host
+        .sim()
+        .preview_blueprint_at(HouseId(0), plan_id, occupied)
+        .unwrap();
+    let cells: Vec<_> = preview
+        .cells
+        .iter()
+        .map(|cell| PreviewCell {
+            x: cell.cell.x,
+            y: cell.cell.y,
+            height: index.height(cell.cell.x, cell.cell.y),
+            valid: cell.available,
+        })
+        .collect();
+    assert!(cells.iter().any(|cell| cell.valid) && cells.iter().any(|cell| !cell.valid));
+    append_footprint(&mut geometry, &cells);
     append_sidebar(&mut geometry, &camera, &layout.draws);
     let rgba = pollster::block_on(render_offscreen(&camera, &cached, &geometry)).unwrap();
     assert_eq!(rgba.len(), 960 * 600 * 4);

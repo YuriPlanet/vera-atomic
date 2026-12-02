@@ -112,6 +112,19 @@ impl Sidebar {
         abilities
     }
 
+    /// Only a page dedicated entirely to blueprint preview may select a default blueprint.
+    pub fn uses_blueprint_as_default_focus(&self) -> bool {
+        let mut buttons = self
+            .config
+            .buttons
+            .iter()
+            .filter(|button| button.panel == self.active);
+        buttons.next().is_some_and(|first| {
+            matches!(first.action, config::Action::PreviewBlueprint)
+                && buttons.all(|button| matches!(button.action, config::Action::PreviewBlueprint))
+        })
+    }
+
     pub fn scroll(&mut self, rows: i32) {
         self.scroll_rows = if rows < 0 {
             self.scroll_rows
