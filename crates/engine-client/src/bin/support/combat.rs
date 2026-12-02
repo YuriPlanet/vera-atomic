@@ -8,11 +8,11 @@ use engine_schema::{Compilation, Symbols, compile_ini};
 use engine_sim::{Command, Diagnostic, HouseId, HouseSetup, Position, ScopeTarget, Sim};
 use std::{io, sync::Arc};
 
-const RULES: &str = include_str!("../../../tests/fixtures/m2-combat-500.ini");
-const GOLDEN: &str = include_str!("../../../tests/fixtures/m2-combat-500-hashes.txt");
+const RULES: &str = include_str!("../../../tests/fixtures/combat.ini");
+const GOLDEN: &str = include_str!("../../../tests/fixtures/combat-hashes.txt");
 const FRAMES: usize = 500;
 fn compile() -> io::Result<Compilation> {
-    compile_ini("m2-combat-500.ini", RULES).map_err(|e| io::Error::other(format!("{e:?}")))
+    compile_ini("combat.ini", RULES).map_err(|e| io::Error::other(format!("{e:?}")))
 }
 fn map() -> Arc<StaticMap> {
     Arc::new(
@@ -57,6 +57,7 @@ fn position(x: i32, y: i32) -> Position {
 pub struct Observations {
     pub initial_health: i64,
     pub initial_instant_target_health: i64,
+    pub weapon_followup_mounted: bool,
     pub flight_target_health_at_launch: i64,
     pub shell_seen_in_flight: bool,
     pub flight_target_health_after_arrival: i64,
@@ -77,6 +78,7 @@ fn expected() -> Observations {
     Observations {
         initial_health: 250,
         initial_instant_target_health: 75,
+        weapon_followup_mounted: true,
         flight_target_health_at_launch: 100,
         shell_seen_in_flight: true,
         flight_target_health_after_arrival: 55,
@@ -208,6 +210,9 @@ pub fn record() -> io::Result<(Replay, Observations)> {
     let mut observed = Observations {
         initial_health: hp(&sim)?,
         initial_instant_target_health: target_health(&sim, direct)?,
+        weapon_followup_mounted: sim
+            .entities()
+            .any(|id| sim.template(id) == Some(shooter) && sim.status_count(id) == Some(1)),
         initial_fields: sim.active_tile_effects(),
         ..Observations::default()
     };
@@ -314,7 +319,7 @@ mod tests {
             std::fs::write(
                 concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/tests/fixtures/m2-combat-500-hashes.txt"
+                    "/tests/fixtures/combat-hashes.txt"
                 ),
                 actual,
             )

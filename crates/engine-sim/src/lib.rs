@@ -14,8 +14,8 @@ use engine_map::{CellCoord, StaticMap};
 use engine_math::SimFixed;
 pub use engine_schema::Rules;
 use engine_schema::{
-    ActorSelector, Component, Condition, CounterComparison, CounterId, Effect, EventId, EventKind,
-    Scope, TagId, TemplateId,
+    ActorSelector, Component, Condition, CounterId, Effect, EventId, EventKind, Scope, TagId,
+    TemplateId,
 };
 use std::sync::Arc;
 
@@ -157,7 +157,7 @@ pub const MAX_DERIVED_EVENTS: usize = 256;
 pub const MAX_FRAME_DERIVED_EVENTS: usize = 4096;
 /// Maximum occupancy probes and candidate visits by splash effects per frame.
 pub const MAX_FRAME_SPLASH_WORK: usize = 65_536;
-/// Maximum named-effect reference nodes evaluated by event buckets per frame.
+/// Maximum condition, value, named-effect and direct staged/action work per frame.
 pub const MAX_FRAME_EFFECT_WORK: usize = 65_536;
 /// Maximum chunk, candidate and filter work used by event area queries per frame.
 pub const MAX_FRAME_AREA_WORK: usize = 65_536;
@@ -172,9 +172,11 @@ pub enum DiagnosticKind {
     SplashWorkLimit,
     TilePlacementLimit,
     TileCapacityLimit,
+    EntityCapacity,
     EffectWorkLimit,
     AreaWorkLimit,
-    AmbiguousInterception,
+    ConflictingDamageWrites,
+    InvalidDamageRewrite,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

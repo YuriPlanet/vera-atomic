@@ -28,7 +28,7 @@ fn warhead_splash_shape_defaults_to_circle_and_encodes_explicit_square() {
 #[test]
 fn search_area_compiles_all_fields_and_child_reference() {
     let compiled = compile(
-        "[Tag:Eligible]\n[Filter:Hostile]\n[SearchArea:Area]\nRadius=2.5\nShape=Sphere\nSortMode=LowestHP\nMaxTargets=256\nLayer=Air\nSurfaceId=65535\nIndexTag=Eligible\nTargetFilter=Hostile\n[Effect:Child]\nOp=Eff_DestroySelf()\n[Effect:Root]\nOp=Eff_SearchArea(Self,Area,Child)\n[WeaponSlot:Gun]\nSearchArea=Area\n[Warhead:Blast]\nSplashLayer=Air\nSplashSurfaceId=7\n",
+        "[Tag:Eligible]\n[Filter:Hostile]\n[SearchArea:Area]\nRadius=2.5\nShape=Sphere\nSortMode=LowestHP\nMaxTargets=256\nLayer=Air\nSurfaceId=65535\nIndexTag=Eligible\nTargetFilter=Hostile\n[Effect:Child]\nOp=Eff_DestroyEntity(Self)\n[Effect:Root]\nOp=Eff_SearchArea(Self,Area,Child)\n[WeaponSlot:Gun]\nSearchArea=Area\n[Warhead:Blast]\nSplashLayer=Air\nSplashSurfaceId=7\n",
     ).unwrap();
     let area = SearchAreaDef {
         radius: 5_i64 << 31,
@@ -55,25 +55,41 @@ fn search_area_compiles_all_fields_and_child_reference() {
 }
 
 #[test]
-fn legacy_range_and_named_area_have_the_same_weapon_definition() {
-    let legacy = compile("[WeaponSlot:Gun]\nRange=2.5\n[Warhead:Blast]\n").unwrap();
-    let named =
-        compile("[SearchArea:Area]\nRadius=2.5\n[WeaponSlot:Gun]\nSearchArea=Area\n").unwrap();
+fn search_area_is_the_only_weapon_range_configuration() {
+    let named = compile(
+        "[SearchArea:Area]
+Radius=2.5
+[WeaponSlot:Gun]
+SearchArea=Area
+[Warhead:Blast]
+",
+    )
+    .unwrap();
     assert_eq!(
-        legacy.rules.weapon_slots[0].search_area,
-        named.rules.weapon_slots[0].search_area
-    );
-    assert_eq!(
-        legacy.rules.weapon_slots[0].search_area,
+        named.rules.weapon_slots[0].search_area,
         Some(SearchAreaDef {
             radius: 5_i64 << 31,
             ..SearchAreaDef::default()
         })
     );
-    assert_eq!(legacy.rules.warheads[0].splash_layer, AreaLayer::Ground);
-    assert_eq!(legacy.rules.warheads[0].splash_surface_id, 0);
+    assert_eq!(named.rules.warheads[0].splash_layer, AreaLayer::Ground);
+    assert_eq!(named.rules.warheads[0].splash_surface_id, 0);
     assert!(
-        compile("[SearchArea:A]\nRadius=2\n[WeaponSlot:Gun]\nRange=2\nSearchArea=A\n").is_err()
+        compile(
+            "[WeaponSlot:Gun]
+Range=2.5
+"
+        )
+        .is_err()
+    );
+    assert!(
+        compile(
+            "[Warhead:W]
+[WeaponSlot:Gun]
+AcquireWarhead=W
+"
+        )
+        .is_err()
     );
 }
 
@@ -95,7 +111,6 @@ fn search_area_rejects_invalid_bounds_and_references() {
         );
     }
     assert!(compile("[SearchArea:A]\n").is_err());
-    assert!(compile("[WeaponSlot:Gun]\nRange=65\n").is_ok());
     assert!(compile("[Effect:A]\nOp=Eff_SearchArea(Self,Missing,A)\n").is_err());
     assert!(
         compile("[SearchArea:A]\nRadius=1\n[Effect:E]\nOp=Eff_SearchArea(Self,A,Missing)\n")
@@ -118,7 +133,7 @@ fn search_area_child_edges_participate_in_composition_cycles() {
 
 #[test]
 fn unrelated_sections_do_not_renumber_area_or_effect_ids() {
-    let base = "[SearchArea:A]\nRadius=64\nSortMode=DeterministicRandom\n[Effect:Leaf]\nOp=Eff_DestroySelf()\n[Effect:Root]\nOp=Eff_SearchArea(Target,A,Leaf)\n";
+    let base = "[SearchArea:A]\nRadius=64\nSortMode=DeterministicRandom\n[Effect:Leaf]\nOp=Eff_DestroyEntity(Self)\n[Effect:Root]\nOp=Eff_SearchArea(Target,A,Leaf)\n";
     let a = compile(base).unwrap();
     let b = compile(&format!("[Warhead:Earlier]\n{base}")).unwrap();
     assert_eq!(a.rules.search_areas, b.rules.search_areas);
@@ -137,13 +152,13 @@ fn destroy_entity_preserves_its_selector() {
 
 #[test]
 fn set_is_canonical_and_rejects_empty_conflicting_or_cyclic_definitions() {
-    let rules = compile("[Effect:A]\nOp=Eff_DestroySelf()\n[Effect:B]\nOp=Eff_DestroySelf()\n[Effect:C]\nSet=B,A,B\n").unwrap().rules;
+    let rules = compile("[Effect:A]\nOp=Eff_DestroyEntity(Self)\n[Effect:B]\nOp=Eff_DestroyEntity(Self)\n[Effect:C]\nSet=B,A,B\n").unwrap().rules;
     assert_eq!(
         rules.effects[2].set,
         vec![EffectId(0), EffectId(1), EffectId(1)]
     );
-    let a = "[Effect:A]\nOp=Eff_DestroySelf()\n[Effect:B]\nOp=Eff_DestroySelf()\n[Effect:C]\nSet=B,A,B\n[Event:First]\nEvent=OnSpawn()\nEffect=C\n";
-    let b = "[Effect:A]\nOp=Eff_DestroySelf()\n[Effect:B]\nOp=Eff_DestroySelf()\n[Effect:C]\nSet=B,B,A\n[Event:Renamed]\nEvent=OnSpawn()\nEffect=C\n";
+    let a = "[Effect:A]\nOp=Eff_DestroyEntity(Self)\n[Effect:B]\nOp=Eff_DestroyEntity(Self)\n[Effect:C]\nSet=B,A,B\n[Event:First]\nEvent=OnSpawn()\nEffect=C\n";
+    let b = "[Effect:A]\nOp=Eff_DestroyEntity(Self)\n[Effect:B]\nOp=Eff_DestroyEntity(Self)\n[Effect:C]\nSet=B,B,A\n[Event:Renamed]\nEvent=OnSpawn()\nEffect=C\n";
     let a = compile(a).unwrap();
     let b = compile(b).unwrap();
     assert_eq!(a.rules, b.rules);
@@ -151,7 +166,7 @@ fn set_is_canonical_and_rejects_empty_conflicting_or_cyclic_definitions() {
     for definition in [
         "[Effect:A]\nSet=\n",
         "[Effect:A]\nSet=Missing\n",
-        "[Effect:A]\nOp=Eff_DestroySelf()\nSet=A\n",
+        "[Effect:A]\nOp=Eff_DestroyEntity(Self)\nSet=A\n",
         "[Effect:A]\nSet=A\n",
         "[Effect:A]\nSet=B\n[Effect:B]\nSequence=A\n",
     ] {
@@ -161,8 +176,8 @@ fn set_is_canonical_and_rejects_empty_conflicting_or_cyclic_definitions() {
 
 #[test]
 fn compatibility_preset_range_uses_the_same_weapon_normalization() {
-    let compat = "[Preset:Ranged]\nArguments=Radius\nRequired=Radius\nType.Radius=Int\nTemplates=Ranged_Slot\nBindings=Ranged_Bind\n[PresetSection:Ranged_Slot]\nKind=WeaponSlot\nName=${Entity}_Gun\nRange=${Radius}\n[PresetBinding:Ranged_Bind]\nSelect=Self\nField=Weapons.Slots\nValue=${Entity}_Gun\n[PresetCompat:Ranged]\nPreset=Ranged\nMap.Radius=Gun.Range\n[Entity:Unit]\nGun.Range=2\n";
-    let explicit = "[Entity:Unit]\nWeapons.Slots=Unit_Gun\n[WeaponSlot:Unit_Gun]\nRange=2\n";
+    let compat = "[Preset:Ranged]\nArguments=Radius\nRequired=Radius\nType.Radius=Int\nTemplates=Ranged_Area,Ranged_Slot\nBindings=Ranged_Bind\n[PresetSection:Ranged_Area]\nKind=SearchArea\nName=${Entity}_GunArea\nRadius=${Radius}\n[PresetSection:Ranged_Slot]\nKind=WeaponSlot\nName=${Entity}_Gun\nSearchArea=${Entity}_GunArea\n[PresetBinding:Ranged_Bind]\nSelect=Self\nField=Weapons.Slots\nValue=${Entity}_Gun\n[PresetCompat:Ranged]\nPreset=Ranged\nMap.Radius=Gun.Range\n[Entity:Unit]\nGun.Range=2\n";
+    let explicit = "[Entity:Unit]\nWeapons.Slots=Unit_Gun\n[SearchArea:Unit_GunArea]\nRadius=2\n[WeaponSlot:Unit_Gun]\nSearchArea=Unit_GunArea\n";
     assert_eq!(
         compile(compat).unwrap().rules,
         compile(explicit).unwrap().rules

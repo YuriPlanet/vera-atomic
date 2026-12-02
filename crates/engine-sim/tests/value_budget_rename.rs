@@ -54,7 +54,7 @@ fn rejected_value_work_cannot_spend_sibling_placement_budget_after_rename() {
     // exceed the per-frame effect work budget by less than one expression.
     let expression = balanced_sum(5);
     let value_count = engine_sim::MAX_FRAME_EFFECT_WORK / 63 + 1;
-    let values = std::iter::repeat_n("Eff_AddCounterValue(Self,C,Expensive)", value_count)
+    let values = std::iter::repeat_n("Eff_AddCounter(Self,C,Expensive)", value_count)
         .collect::<Vec<_>>()
         .join(",");
     // If these sibling writes are collected before value work rejects the

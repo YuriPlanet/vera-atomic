@@ -41,7 +41,7 @@ fn map() -> Arc<StaticMap> {
     )
 }
 fn rules() -> engine_schema::Rules {
-    compile_ini("move.ini", "[Locomotor:T]\nMode=GroundTrack\nSpeed=0.5\n[Entity:Tank]\nLocomotor=T\nComponents=Transform,Locomotor_Track,CommandQueue\n").unwrap().rules
+    compile_ini("move.ini", "[Locomotor:T]\nMode=GroundTrack\nSpeed=0.5\n[Entity:Tank]\nLocomotor=T\nComponents=Transform,CommandQueue\n").unwrap().rules
 }
 fn spawn(x: i32, y: i32, house: u32) -> Command {
     Command::Spawn {
@@ -74,7 +74,7 @@ fn runtime_accepts_compiler_default_speed() {
         side: 0,
         alliance: 0,
     }];
-    let default = compile_ini("move.ini", "[Locomotor:T]\nMode=GroundTrack\n[Entity:Tank]\nLocomotor=T\nComponents=Transform,Locomotor_Track,CommandQueue\n").unwrap().rules;
+    let default = compile_ini("move.ini", "[Locomotor:T]\nMode=GroundTrack\n[Entity:Tank]\nLocomotor=T\nComponents=Transform,CommandQueue\n").unwrap().rules;
     assert_eq!(default.locomotors[0].speed, Some(1i64 << 32));
     assert!(Sim::try_new_on_map(default, setup, map()).is_ok());
 }
@@ -831,12 +831,12 @@ fn appended_order_runs_after_patrol_cycle_and_patrol_resumes() {
 }
 
 #[test]
-fn mapped_track_component_requires_a_locomotor_definition() {
+fn legacy_locomotor_component_is_rejected() {
     let errors = compile_ini("bad.ini", "[Entity:Tank]\nComponents=Locomotor_Track\n").unwrap_err();
     assert!(
         errors
             .iter()
-            .any(|error| error.message.contains("requires a Locomotor definition"))
+            .any(|error| error.message.contains("Locomotor_Track"))
     );
     let compiled = compile_ini("ok.ini", "[Entity:Tank]\nComponents=CommandQueue\n").unwrap();
     assert!(

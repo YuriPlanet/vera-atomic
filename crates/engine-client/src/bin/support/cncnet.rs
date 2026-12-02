@@ -35,15 +35,15 @@ fn error(message: impl Into<String>) -> io::Error {
 fn ini(text: &str, source: &str) -> io::Result<Sections> {
     let mut sections = Sections::new();
     let mut current = String::new();
-    for (i, raw) in text.trim_start_matches('\u{feff}').lines().enumerate() {
-        let line = raw.split(';').next().unwrap_or("").trim();
+    for entry in engine_schema::ini_text::lines(text.trim_start_matches('\u{feff}')) {
+        let line = entry.content;
+        let i = entry.number - 1;
         if line.is_empty() {
             continue;
         }
         if line.starts_with('[') {
-            let name = line
-                .strip_prefix('[')
-                .and_then(|s| s.strip_suffix(']'))
+            let name = entry
+                .section()
                 .ok_or_else(|| error(format!("{source}:{}: invalid section", i + 1)))?
                 .trim()
                 .to_ascii_lowercase();
@@ -55,8 +55,8 @@ fn ini(text: &str, source: &str) -> io::Result<Sections> {
             }
             current = name;
         } else {
-            let (key, value) = line
-                .split_once('=')
+            let (key, value) = entry
+                .pair()
                 .ok_or_else(|| error(format!("{source}:{}: expected key=value", i + 1)))?;
             let key = key.trim().to_ascii_lowercase();
             let section = sections

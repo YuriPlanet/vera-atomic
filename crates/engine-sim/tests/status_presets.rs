@@ -120,10 +120,10 @@ fn point_defense_compat_and_explicit_preset_compile_and_intercept_the_same_fligh
 
 fn shield_ini(period: u32) -> String {
     format!(
-        "[Armor:ShieldArmor]\n[Warhead:Hit]\nVerses=ShieldArmor(0.5,yes,yes,yes)\n\
+        "[Armor:ShieldArmor]\n[Warhead:Hit]\nVerses=ShieldArmor(0.5)\n\
 [Counter:Trigger]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
 [Entity:Unit]\nVitality.MaxHP=300\n@Preset=ArmoredShield(Max=40,Armor=ShieldArmor,Cap=30,Penetration=0.25,Period={period},Recovery=10)\nEvents=Hit\n\
-[Event:Hit]\nEvent=OnCounterChanged(Trigger)\nEffect=Eff_DealDamage(Self,80,Hit)\n"
+[Event:Hit]\nEvent=OnCounterChanged(Trigger)\nEffect=Eff_DealDamage(Self,80,Warhead=Hit)\n"
     )
 }
 
@@ -198,7 +198,7 @@ fn combat_ini(shooter_preset: &str, victim_preset: &str) -> String {
     format!(
         "[Tag:EnemyTarget]\n[Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\nEvents=Injury\n{shooter_preset}\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=EnemyTarget\n{victim_preset}\n\
-[WeaponSlot:Gun]\nRange=8\nAbility=Fire\nTargetFilter=Enemies\n\
+[SearchArea:GunAcquisition]\nRadius=8\n[WeaponSlot:Gun]\nSearchArea=GunAcquisition\nAbility=Fire\nTargetFilter=Enemies\n\
 [Filter:Enemies]\nAllowRelation=Enemy\nRequireTags=EnemyTarget\n\
 [Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20)\n\
 [Event:Injury]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,40)\n"

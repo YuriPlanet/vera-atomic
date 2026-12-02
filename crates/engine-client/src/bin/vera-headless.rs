@@ -6,10 +6,10 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-#[path = "support/m2.rs"]
-mod m2;
-#[path = "support/m2_combat.rs"]
-mod m2_combat;
+#[path = "support/combat.rs"]
+mod combat;
+#[path = "support/movement_lifecycle.rs"]
+mod movement_lifecycle;
 #[path = "support/scale.rs"]
 mod scale;
 mod support;
@@ -17,8 +17,8 @@ use engine_net::Replay;
 use support::demo::DemoSession;
 
 #[cfg(test)]
-#[path = "support/m1_tests.rs"]
-mod m1_tests;
+#[path = "support/demo_recording_tests.rs"]
+mod demo_recording_tests;
 
 fn main() -> ExitCode {
     match run() {
@@ -49,10 +49,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("vera-headless run ASSET_ROOT ARCHIVE ENTRY [ENTITY_COUNT] [FRAMES]");
         println!("vera-headless record ASSET_ROOT ARCHIVE ENTRY OUTPUT [ENTITY_COUNT] [FRAMES]");
         println!("vera-headless verify ASSET_ROOT ARCHIVE ENTRY INPUT");
-        println!("vera-headless record-synthetic m2-500 OUTPUT");
-        println!("vera-headless verify-synthetic m2-500 INPUT");
-        println!("vera-headless record-synthetic m2-combat-500 OUTPUT");
-        println!("vera-headless verify-synthetic m2-combat-500 INPUT");
+        println!("vera-headless record-synthetic movement-lifecycle OUTPUT");
+        println!("vera-headless verify-synthetic movement-lifecycle INPUT");
+        println!("vera-headless record-synthetic combat OUTPUT");
+        println!("vera-headless verify-synthetic combat INPUT");
         println!("vera-headless bench m2-scale mixed|burst|status HASH_OUTPUT");
         return Ok(());
     }
@@ -111,7 +111,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         let scenario = args
             .next()
             .ok_or_else(|| io::Error::other("missing scenario"))?;
-        if scenario != "m2-500" && scenario != "m2-combat-500" {
+        if scenario != "movement-lifecycle" && scenario != "combat" {
             return Err(io::Error::other("unknown synthetic scenario").into());
         }
         let path = PathBuf::from(
@@ -122,15 +122,15 @@ fn run() -> Result<(), Box<dyn Error>> {
             return Err(io::Error::other("unexpected trailing argument").into());
         }
         if operation == "record-synthetic" {
-            if scenario == "m2-combat-500" {
-                let (replay, observed) = m2_combat::record()?;
+            if scenario == "combat" {
+                let (replay, observed) = combat::record()?;
                 replay.write_file(path)?;
                 println!(
                     "recorded_frames={} combat={observed:?}",
                     replay.frame_count()
                 );
             } else {
-                let (replay, observations) = m2::record()?;
+                let (replay, observations) = movement_lifecycle::record()?;
                 replay.write_file(path)?;
                 println!(
                     "recorded_frames={} congested={} entity_replaced={}",
@@ -144,16 +144,16 @@ fn run() -> Result<(), Box<dyn Error>> {
             if replay.frame_count() != 500 {
                 return Err(io::Error::other("expected exactly 500 frames").into());
             }
-            let hashes = if scenario == "m2-combat-500" {
-                m2_combat::verify(&replay)
+            let hashes = if scenario == "combat" {
+                combat::verify(&replay)
             } else {
-                m2::verify(&replay)
+                movement_lifecycle::verify(&replay)
             }
             .map_err(|e| io::Error::other(format!("{e:?}")))?;
-            let matches = if scenario == "m2-combat-500" {
-                m2_combat::matches_golden(&hashes)
+            let matches = if scenario == "combat" {
+                combat::matches_golden(&hashes)
             } else {
-                m2::matches_golden(&hashes)
+                movement_lifecycle::matches_golden(&hashes)
             };
             if !matches {
                 return Err(io::Error::other(

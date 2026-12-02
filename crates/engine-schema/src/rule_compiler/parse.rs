@@ -6,9 +6,19 @@ use super::{Diagnostic, Field, Kind, Section, error};
 use crate::{CounterId, Scope, TagId, TemplateId};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub type Index = BTreeMap<(Kind, String), u32>;
+#[derive(Default)]
+pub struct Index {
+    pub symbols: BTreeMap<Kind, BTreeMap<String, u32>>,
+    pub named_values: u32,
+    pub inline_values: Vec<ValueExprDef>,
+}
+impl Index {
+    pub fn resolve(&self, kind: Kind, name: &str) -> Option<u32> {
+        self.symbols.get(&kind)?.get(name.trim()).copied()
+    }
+}
 pub trait Parse: Sized {
-    fn parse(s: &str, index: &Index) -> Result<Self, String>;
+    fn parse(s: &str, index: &mut Index) -> Result<Self, String>;
 }
 pub fn list(s: &str) -> Result<Vec<&str>, String> {
     if s.trim().is_empty() {
@@ -51,27 +61,32 @@ pub fn call(s: &str) -> Result<(&str, Vec<&str>), String> {
     }
 }
 impl<T: Parse> Parse for Vec<T> {
-    fn parse(s: &str, i: &Index) -> Result<Self, String> {
+    fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
         list(s)?.into_iter().map(|v| T::parse(v, i)).collect()
     }
 }
+impl Parse for i32 {
+    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
+        s.trim().parse().map_err(|_| format!("invalid i32 {s}"))
+    }
+}
 impl Parse for i64 {
-    fn parse(s: &str, _: &Index) -> Result<Self, String> {
+    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         s.trim().parse().map_err(|_| format!("invalid integer {s}"))
     }
 }
 impl Parse for u64 {
-    fn parse(s: &str, _: &Index) -> Result<Self, String> {
+    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         s.trim().parse().map_err(|_| format!("invalid u64 {s}"))
     }
 }
 impl Parse for u16 {
-    fn parse(s: &str, _: &Index) -> Result<Self, String> {
+    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         s.trim().parse().map_err(|_| format!("invalid u16 {s}"))
     }
 }
 impl Parse for bool {
-    fn parse(s: &str, _: &Index) -> Result<Self, String> {
+    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         match s.trim() {
             "yes" | "true" | "Yes" | "True" => Ok(true),
             "no" | "false" | "No" | "False" => Ok(false),
@@ -79,13 +94,13 @@ impl Parse for bool {
         }
     }
 }
-macro_rules! reference { ($($t:ident => $kind:ident),* $(,)?) => {$(impl Parse for $t { fn parse(s: &str, i: &Index) -> Result<Self, String> { i.get(&(Kind::$kind,s.trim().to_owned())).copied().map(Self).ok_or_else(|| format!("unknown {} reference {}", stringify!($kind).to_lowercase(),s.trim())) } })*}; }
+macro_rules! reference { ($($t:ident => $kind:ident),* $(,)?) => {$(impl Parse for $t { fn parse(s: &str, i: &mut Index) -> Result<Self, String> { i.resolve(Kind::$kind,s).map(Self).ok_or_else(|| format!("unknown {} reference {}", stringify!($kind).to_lowercase(),s.trim())) } })*}; }
 reference!(TagId => Tag, CounterId => Counter, TemplateId => Entity, EventId => Event, ConditionId => Condition, EffectId => Effect, AbilityId => Ability, FilterId => Filter, WeaponSlotId => WeaponSlot, UiBindingId => UiBinding, CastStepId => CastStep, DataLinkId => DataLink, QueueManagerId => QueueManager, UiButtonId => UiButton, LocomotorId => Locomotor, UiSlotId => UiSlot, UiPanelId => UiPanel);
 reference!(StatusId => Status);
 reference!(ValueExprId => ValueExpr, ArmorId => Armor, WarheadId => Warhead, TileEffectId => TileEffect, SearchAreaId => SearchArea);
 
 impl Parse for (ModifierKind, i64) {
-    fn parse(s: &str, index: &Index) -> Result<Self, String> {
+    fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
         let (kind, args) = call(s)?;
         let [factor] = args.as_slice() else {
             return Err("expected Modifier(factor)".into());
@@ -97,36 +112,27 @@ impl Parse for (ModifierKind, i64) {
         Ok((ModifierKind::parse(kind, index)?, factor))
     }
 }
-impl Parse for (ArmorId, DamageResponse) {
-    fn parse(s: &str, index: &Index) -> Result<Self, String> {
+impl Parse for (ArmorId, i64) {
+    fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
         let (armor, args) = call(s)?;
-        let [factor, acquire, retaliate, force] = args.as_slice() else {
-            return Err("expected Armor(factor, acquire, retaliate, force)".into());
+        let [factor] = args.as_slice() else {
+            return Err("expected Armor(factor)".into());
         };
         let factor = Fixed::parse(factor, index)?.0;
         if factor < 0 {
             return Err("damage factor cannot be negative".into());
         }
-        Ok((
-            ArmorId::parse(armor, index)?,
-            DamageResponse {
-                factor,
-                acquire: bool::parse(acquire, index)?,
-                retaliate: bool::parse(retaliate, index)?,
-                force: bool::parse(force, index)?,
-            },
-        ))
+        Ok((ArmorId::parse(armor, index)?, factor))
     }
 }
-macro_rules! enumeration { ($t:ident { $($s:literal => $v:ident),* $(,)? }) => { impl Parse for $t { fn parse(s: &str, _: &Index) -> Result<Self, String> { match s.trim() { $($s => Ok(Self::$v),)* _ => Err(format!("invalid {} value {s}", stringify!($t))) } } } }; }
+macro_rules! enumeration { ($t:ident { $($s:literal => $v:ident),* $(,)? }) => { impl Parse for $t { fn parse(s: &str, _: &mut Index) -> Result<Self, String> { match s.trim() { $($s => Ok(Self::$v),)* _ => Err(format!("invalid {} value {s}", stringify!($t))) } } } }; }
 enumeration!(Scope { "Entity" => Entity, "House" => House, "Ally" => Ally, "Global" => Global });
-enumeration!(Component { "Transform" => Transform, "Vitality" => Vitality, "Locomotor_Track" => LocomotorTrack, "Locomotor_Ballistic" => LocomotorBallistic, "Weapons" => Weapons, "Appearance" => Appearance, "Collider" => Collider, "EcaHost" => EcaHost, "Counters" => Counters, "Abilities" => Abilities, "CommandQueue" => CommandQueue, "UiBindings" => UiBindings, "UiGrants" => UiGrants });
+enumeration!(Component { "Transform" => Transform, "Vitality" => Vitality, "Weapons" => Weapons, "Appearance" => Appearance, "Collider" => Collider, "EcaHost" => EcaHost, "Counters" => Counters, "Abilities" => Abilities, "CommandQueue" => CommandQueue, "UiBindings" => UiBindings, "UiGrants" => UiGrants });
 enumeration!(Relation { "Self" => Self_, "Ally" => Ally, "Enemy" => Enemy, "Neutral" => Neutral });
 enumeration!(TriggerMode { "Active" => Active, "Auto" => Auto, "Passive" => Passive, "Continuous" => Continuous, "ActiveOrAuto" => ActiveOrAuto });
 enumeration!(CostMode { "Prepay" => Prepay, "DuringCharge" => DuringCharge, "PayOnCast" => PayOnCast });
 enumeration!(QueueMode { "SingleThread" => SingleThread, "MultiThread_Parallel" => MultiThreadParallel });
 enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Transfer });
-enumeration!(StepConnect { "BindSourceGroupToDest" => BindSourceGroupToDest });
 enumeration!(LocomotorMode { "GroundTrack" => GroundTrack, "GroundWheel" => GroundWheel, "Infantry" => Infantry, "Flight" => Flight, "Ballistic" => Ballistic });
 enumeration!(Trajectory { "Linear" => Linear, "Arc" => Arc, "Guided" => Guided, "Vertical" => Vertical, "Raise" => Raise });
 enumeration!(SplashShape { "Circle" => Circle, "Square" => Square });
@@ -138,7 +144,7 @@ enumeration!(DestinationSelector { "RallyPoint" => RallyPoint, "Target" => Targe
 
 pub struct Fixed(pub i64);
 impl Parse for Fixed {
-    fn parse(s: &str, _: &Index) -> Result<Self, String> {
+    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         let (s, percent) = s.strip_suffix('%').map_or((s, false), |x| (x, true));
         let (neg, s) = if let Some(x) = s.strip_prefix('-') {
             (true, x)
@@ -174,12 +180,16 @@ impl Parse for Fixed {
 
 pub struct Reader<'a> {
     pub section: &'a Section,
-    pub index: &'a Index,
+    pub index: &'a mut Index,
     pub errors: &'a mut Vec<Diagnostic>,
     seen: BTreeSet<&'static str>,
 }
 impl<'a> Reader<'a> {
-    pub fn new(section: &'a Section, index: &'a Index, errors: &'a mut Vec<Diagnostic>) -> Self {
+    pub fn new(
+        section: &'a Section,
+        index: &'a mut Index,
+        errors: &'a mut Vec<Diagnostic>,
+    ) -> Self {
         Self {
             section,
             index,

@@ -466,7 +466,7 @@ mod tests {
         };
         let mut air = ground;
         air.handle = Handle(2);
-        air.z = 4_i64 << 32;
+        air.z = 2_i64 << 32;
         air.layer = Layer::Air;
         let frame = RenderFramePacket {
             frame: 0,
@@ -485,7 +485,7 @@ mod tests {
         for (low, high) in result.vertices[..27].iter().zip(&result.vertices[27..]) {
             assert_eq!(high.position[0], low.position[0]);
             assert!(
-                (high.position[1] - (low.position[1] - 4.0 * crate::HEIGHT_STEP * 32.0 / 13.0))
+                (high.position[1] - (low.position[1] - 2.0 * crate::HEIGHT_STEP * 32.0 / 13.0))
                     .abs()
                     < 0.0001
             );

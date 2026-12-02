@@ -214,7 +214,7 @@ flowchart TD
 3. 黄金护盾原稿已通过运行验收，覆盖基础拦截、溢出和同帧受击延后恢复。高级护盾使用独立纯 INI 用例验证护甲前改写、盾甲倍率、穿透、单次上限、溢出及受击先于周期恢复。[黄金护盾原稿](../crates/engine-schema/tests/fixtures/rule_compiler/03_shield.ini) · [基础回归](../crates/engine-sim/tests/damage.rs) · [护甲前回归](../crates/engine-sim/tests/damage_values.rs) · [高级预设回归](../crates/engine-sim/tests/status_presets.rs)
 4. [超时空技能](../crates/engine-schema/tests/fixtures/rule_compiler/04_chronosphere.ini)：多段选点及原版超武机制待 M3 验证。
 5. [工厂与数据链](../crates/engine-schema/tests/fixtures/rule_compiler/05_factory.ini)：生产与数据链待 M3 验证；MTNK 是该独立示例中的盟军灰熊。
-6. [生产奖励的静态片段](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini)：苏军动员兵 E2、犀牛 HTNK、雷达 NARADR 和重工 NAWEAP。出厂事件在雷达存在时对 House 计数；独立的门槛、工厂存在条件与奖励技能尚未接成结算。预设 `ProductionMilestoneReward` 与该片段字节等价，并非可运行的完整奖励规则。
+6. [生产奖励的静态片段](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) 覆盖动员兵 E2、犀牛 HTNK、雷达 NARADR 和重工 NAWEAP。它保留出厂事件和 House 计数入口，工厂入队与奖励结算属于 M3 运行时验收。
 
 M3 必须实现并以纯 INI 验证：单次原子扣除一个门槛并选定一座有容量的工厂入队；同帧多次出厂不丢失进度，保留余量、雷达离场后的进度和工厂不可用时的待发奖励。多雷达或多工厂不能重复计数或重复奖励；条件恢复后处理待发奖励，并验证回放。
 
@@ -274,7 +274,7 @@ flowchart LR
 ### 阶段 M2：ECA 事件总线、判定字节码、目标筛选器与原子战斗
 * **目标**为有界的事件与状态调度、通用空间筛选、同步伤害改写、独立治疗，以及可验证的权威提交边界。
 * **已交付**模板事件分桶、共同前态、同帧 `Sequence`、稀疏地格效果、世界姿态、通用 `SearchArea`、五种引擎弹道、状态预算、`ValueExpr` 和 `CasterHouse`。事件写入与出生流程已按职责收拢，普通战斗可组合 INI 武器、护盾、拦截和吸血。[实施证据](roadmap.md#m2-事件目标筛选与战斗)
-* **退出门禁**包括黄金武器与基础护盾的纯 INI 运行、状态与伤害机制回归、事件改名及预算熔断不变性、V19 回放和跨平台移动及状态规模场景。CnCNet L1 覆盖官方客户端启动本地 Scout 场景，保留独立无头入口。跨帧技能续体和叠盾在 M3 验收，原版行为对照随兼容包推进。[阶段验收](roadmap.md) · [CnCNet 本地验收](cncnet-l1.md)
+* **退出门禁**包括黄金武器与基础护盾的纯 INI 运行、状态与伤害机制回归、事件改名及预算熔断不变性、V19 回放和跨平台移动及状态规模场景。CnCNet L1 覆盖官方客户端启动本地 Scout 场景，保留独立无头入口。跨帧技能续体在 M3 验收，原版行为对照随兼容包推进。[阶段验收](roadmap.md) · [CnCNet 本地验收](cncnet-l1.md)
 
 ### 阶段 M3：统一技能、容器与挂点、工厂生产、蓝图实体与父子数据链
 * **目标**：彻底消灭独立的超武、载员与工厂排队代码，全归入统一技能、正交 `Container`/`Attachment`、队列管理器与数据链。

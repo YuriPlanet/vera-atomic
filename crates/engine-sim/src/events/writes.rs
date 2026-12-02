@@ -4,9 +4,10 @@
 use super::*;
 
 mod arbitration;
+mod damage_stages;
 mod expansion;
 mod submission;
-use engine_schema::{ArmorId, DamageOverflow, ModifierKind, StatusId, TileEffectId, WarheadId};
+use engine_schema::{ModifierKind, StatusId, TileEffectId, WarheadId};
 
 /// The variant order is the canonical write order within one target.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -14,15 +15,15 @@ enum Field {
     Tag(TagId),
     Counter(CounterId),
     Signal(EventId),
-    Damage(Option<WarheadId>),
+    Damage(Option<WarheadId>, bool),
     Heal,
     TileEffect(TileEffectId),
     PreventDeath,
     SetDamage,
-    Absorbed,
     Destroy,
     Modifier(ModifierKind, SlotHandle),
     Status(StatusId),
+    Launch(TemplateId, SlotHandle),
 }
 
 #[derive(Clone, Copy)]
@@ -35,28 +36,16 @@ enum Write {
     TileEffect(TileEffectId),
     PreventDeath,
     SetDamage(i64),
-    Absorbed(i64),
     Destroy,
     Modifier(ModifierKind, SlotHandle, ModifierWrite),
     Status(StatusId, bool),
+    Launch(TemplateId, SlotHandle),
 }
 
 #[derive(Clone, Copy)]
 struct CounterWrite {
     amount: i128,
-    intercept: Option<Interception>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Interception {
-    Legacy,
-    Redirect(ArmorId, i64, i64, DamageOverflow),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DamageRewrite {
-    Intercept(SlotTarget, CounterId, Interception),
-    Replace(SlotTarget, i64),
+    set: Option<i64>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -87,15 +76,15 @@ impl Write {
             Self::Tag(id, _) => Field::Tag(id),
             Self::Counter(id, _) => Field::Counter(id),
             Self::Signal(id, _) => Field::Signal(id),
-            Self::Damage(id, _) => Field::Damage(id),
+            Self::Damage(id, damage) => Field::Damage(id, damage < 0),
             Self::Heal(_) => Field::Heal,
             Self::TileEffect(id) => Field::TileEffect(id),
             Self::PreventDeath => Field::PreventDeath,
             Self::SetDamage(_) => Field::SetDamage,
-            Self::Absorbed(_) => Field::Absorbed,
             Self::Destroy => Field::Destroy,
             Self::Modifier(kind, source, _) => Field::Modifier(kind, source),
             Self::Status(id, _) => Field::Status(id),
+            Self::Launch(id, source) => Field::Launch(id, source),
         }
     }
 
@@ -106,7 +95,7 @@ impl Write {
             }
             (Self::Counter(_, a), Self::Counter(_, b)) => {
                 a.amount += b.amount;
-                a.intercept = a.intercept.or(b.intercept);
+                a.set = a.set.or(b.set);
             }
             (Self::Signal(_, a), Self::Signal(_, b)) => {
                 a.reset = match (a.reset, b.reset) {
@@ -118,14 +107,7 @@ impl Write {
             }
             (Self::Damage(_, a), Self::Damage(_, b)) | (Self::Heal(a), Self::Heal(b)) => *a += b,
             (Self::Modifier(_, _, a), Self::Modifier(_, _, b)) => *a = (*a).min(b),
-            (
-                Self::TileEffect(_)
-                | Self::PreventDeath
-                | Self::SetDamage(_)
-                | Self::Absorbed(_)
-                | Self::Destroy,
-                _,
-            ) => {}
+            (Self::TileEffect(_) | Self::PreventDeath | Self::SetDamage(_) | Self::Destroy, _) => {}
             _ => unreachable!("writes are grouped by field"),
         }
     }
@@ -135,7 +117,7 @@ impl Write {
 pub(crate) struct PendingWrite {
     target: SlotTarget,
     op: Write,
-    rule: EventId,
+    rule: EffectOrigin,
     event: Event,
     damage_origin: Option<DamageOrigin>,
 }
@@ -164,7 +146,10 @@ fn damage_group(
     firepower: Option<i64>,
 ) -> (Option<HouseId>, Option<SlotHandle>, Option<i64>) {
     if let Some(origin) = write.damage_origin {
-        (Some(origin.house), Some(origin.source), None)
+        let firepower = firepower.filter(
+            |_| matches!(write.rule, EffectOrigin::Ability(_, caster) if caster == origin.source),
+        );
+        (Some(origin.house), Some(origin.source), firepower)
     } else {
         (
             write.event.caster_house,
@@ -176,12 +161,15 @@ fn damage_group(
 
 #[derive(Default)]
 pub(crate) struct BucketWrites {
-    pub(super) leaves: Vec<(EventId, Effect, Event)>,
-    expanded: Vec<(EventId, Effect, Event)>,
+    pub(super) leaves: Vec<(EffectOrigin, Effect, Event)>,
+    expanded: Vec<(EffectOrigin, Effect, Event)>,
     pub(super) pending: Vec<PendingWrite>,
+    ordered_rules: Vec<(i32, usize)>,
+    stage_rule_ids: Vec<usize>,
+    stage_pending: Vec<PendingWrite>,
 }
 
-fn spend_effect_work(budget: &mut usize, count: usize, rule: EventId) -> BucketResult {
+fn spend_effect_work(budget: &mut usize, count: usize, rule: EffectOrigin) -> BucketResult {
     if count > *budget {
         *budget = 0;
         Err((rule, DiagnosticKind::EffectWorkLimit))
@@ -237,7 +225,7 @@ impl DerivedBudget {
         }
     }
 
-    pub(super) fn reserve(&mut self, rule: EventId) -> BucketResult {
+    pub(super) fn reserve(&mut self, rule: EffectOrigin) -> BucketResult {
         derived_limit(
             self.depth,
             self.chain.saturating_add(self.reserved),

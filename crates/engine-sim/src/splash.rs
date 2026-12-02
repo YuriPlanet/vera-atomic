@@ -11,28 +11,6 @@ pub(super) enum DamageContacts {
 }
 
 impl DamageContacts {
-    pub(super) fn retain(&mut self, mut keep: impl FnMut(&(SlotHandle, i64)) -> bool) {
-        match self {
-            Self::Direct(contact) => {
-                if contact.as_ref().is_some_and(|contact| !keep(contact)) {
-                    *contact = None;
-                }
-            }
-            Self::Splash(contacts) => contacts.retain(keep),
-        }
-    }
-
-    pub(super) fn len(&self) -> usize {
-        match self {
-            Self::Direct(contact) => usize::from(contact.is_some()),
-            Self::Splash(contacts) => contacts.len(),
-        }
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
     pub(super) fn into_iter(self) -> impl Iterator<Item = (SlotHandle, i64)> {
         let (direct, splash) = match self {
             Self::Direct(contact) => (contact, Vec::new()),
@@ -103,8 +81,8 @@ mod tests {
 [Locomotor:Shell]\nMode=Ballistic\nSpeed=1\n\
 [Entity:Attacker]\nComponents=Transform\n\
 [Entity:Victim]\nComponents=Transform,Vitality\nVitality.MaxHP=200\n\
-[Entity:Shot]\nComponents=Transform,Locomotor_Ballistic,EcaHost\nLocomotor=Shell\nEvents=Impact\n\
-[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Self,100,Blast),Eff_DestroySelf\n";
+[Entity:Shot]\nComponents=Transform,EcaHost\nLocomotor=Shell\nEvents=Impact\n\
+[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Self,100,Warhead=Blast),Eff_DestroyEntity(Self)\n";
 
     fn map(width: i32, height: i32) -> Arc<StaticMap> {
         Arc::new(
@@ -184,7 +162,7 @@ mod tests {
     fn square_splash_hits_diagonal_at_the_same_falloff_as_axial_boundary() {
         let ini = "[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5\nSplashShape=Square\n\
 [Entity:Emitter]\nEvents=Blast\n[Entity:Target]\nVitality.MaxHP=100\n\
-[Event:Blast]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,40,Blast)\n";
+[Event:Blast]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,40,Warhead=Blast)\n";
         let compiled = compile_ini("square-splash.ini", ini).unwrap();
         let emitter = compiled.symbols.template("Emitter").unwrap();
         let target = compiled.symbols.template("Target").unwrap();
@@ -221,7 +199,7 @@ mod tests {
     fn default_circle_uses_radial_falloff_and_excludes_square_corners() {
         let ini = "[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5\n\
 [Entity:Emitter]\nEvents=Blast\n[Entity:Target]\nVitality.MaxHP=100\n\
-[Event:Blast]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,40,Blast)\n";
+[Event:Blast]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,40,Warhead=Blast)\n";
         let compiled = compile_ini("circle-splash.ini", ini).unwrap();
         let emitter = compiled.symbols.template("Emitter").unwrap();
         let target = compiled.symbols.template("Target").unwrap();
@@ -277,11 +255,11 @@ mod tests {
 
     #[test]
     fn repeated_splash_uses_chunk_budget_and_low_budget_fails_without_contacts() {
-        let repeated = std::iter::repeat_n("Eff_DealDamage(Self,1,Blast)", 61)
+        let repeated = std::iter::repeat_n("Eff_DealDamage(Self,1,Warhead=Blast)", 61)
             .collect::<Vec<_>>()
             .join(",");
         let ini = format!(
-            "[Tag:Marked]\n[Warhead:Blast]\nCellSpread=16\n[Entity:Heavy]\nEvents=HeavyEvent\n[Entity:Small]\nEvents=SmallEvent\n[Event:HeavyEvent]\nEvent=OnSpawn\nEffect={repeated},Eff_SetTag(Self,Marked,true)\n[Event:SmallEvent]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,1,Blast),Eff_SetTag(Self,Marked,true)\n"
+            "[Tag:Marked]\n[Warhead:Blast]\nCellSpread=16\n[Entity:Heavy]\nEvents=HeavyEvent\n[Entity:Small]\nEvents=SmallEvent\n[Event:HeavyEvent]\nEvent=OnSpawn\nEffect={repeated},Eff_SetTag(Self,Marked,true)\n[Event:SmallEvent]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,1,Warhead=Blast),Eff_SetTag(Self,Marked,true)\n"
         );
         let compiled = compile_ini("work-budget.ini", &ini).unwrap();
         let heavy = compiled.symbols.template("Heavy").unwrap();
@@ -392,7 +370,7 @@ mod tests {
     #[test]
     fn moving_entity_with_two_reserved_cells_is_counted_once() {
         let ini = format!(
-            "{INI}[Locomotor:Track]\nMode=GroundTrack\nSpeed=0.5\n[Entity:Runner]\nComponents=Transform,Vitality,Locomotor_Track,CommandQueue\nVitality.MaxHP=200\nLocomotor=Track\n"
+            "{INI}[Locomotor:Track]\nMode=GroundTrack\nSpeed=0.5\n[Entity:Runner]\nComponents=Transform,Vitality,CommandQueue\nVitality.MaxHP=200\nLocomotor=Track\n"
         );
         let compiled = compile_ini("splash.ini", &ini).unwrap();
         let runner = compiled.symbols.template("Runner").unwrap();

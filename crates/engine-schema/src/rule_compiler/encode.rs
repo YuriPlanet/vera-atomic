@@ -32,6 +32,11 @@ impl Encode for u64 {
         out.extend_from_slice(&self.to_le_bytes());
     }
 }
+impl Encode for i32 {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.to_le_bytes());
+    }
+}
 impl Encode for i64 {
     fn encode(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.to_le_bytes());
@@ -93,13 +98,12 @@ macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => 
     impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { let n: u8 = match self { $($variant => $n,)* }; n.encode(out); } }
 }; }
 plain_enum!(Scope { Scope::Entity => 0, Scope::House => 1, Scope::Ally => 2, Scope::Global => 3 });
-plain_enum!(Component { Component::Transform => 0, Component::Vitality => 1, Component::LocomotorTrack => 2, Component::LocomotorBallistic => 3, Component::Weapons => 4, Component::Appearance => 5, Component::Collider => 6, Component::EcaHost => 7, Component::Counters => 8, Component::Abilities => 9, Component::CommandQueue => 10, Component::UiBindings => 11, Component::UiGrants => 12 });
+plain_enum!(Component { Component::Transform => 0, Component::Vitality => 1, Component::Weapons => 4, Component::Appearance => 5, Component::Collider => 6, Component::EcaHost => 7, Component::Counters => 8, Component::Abilities => 9, Component::CommandQueue => 10, Component::UiBindings => 11, Component::UiGrants => 12 });
 plain_enum!(Relation { Relation::Self_ => 0, Relation::Ally => 1, Relation::Enemy => 2, Relation::Neutral => 3 });
 plain_enum!(TriggerMode { TriggerMode::Active => 0, TriggerMode::Auto => 1, TriggerMode::Passive => 2, TriggerMode::Continuous => 3, TriggerMode::ActiveOrAuto => 4 });
 plain_enum!(CostMode { CostMode::Prepay => 0, CostMode::DuringCharge => 1, CostMode::PayOnCast => 2 });
 plain_enum!(QueueMode { QueueMode::SingleThread => 0, QueueMode::MultiThreadParallel => 1 });
 plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceLost::Transfer => 2 });
-plain_enum!(StepConnect { StepConnect::BindSourceGroupToDest => 0 });
 plain_enum!(LocomotorMode { LocomotorMode::GroundTrack => 0, LocomotorMode::GroundWheel => 1, LocomotorMode::Infantry => 2, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4 });
 plain_enum!(Trajectory { Trajectory::Linear => 0, Trajectory::Arc => 1, Trajectory::Guided => 2, Trajectory::Vertical => 3, Trajectory::Raise => 4 });
 plain_enum!(SplashShape { SplashShape::Circle => 0, SplashShape::Square => 1 });
@@ -108,7 +112,6 @@ plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort
 plain_enum!(AreaLayer { AreaLayer::Ground => 0, AreaLayer::Air => 1, AreaLayer::Subterranean => 2 });
 plain_enum!(Color { Color::Blue => 0, Color::Red => 1, Color::Green => 2, Color::Yellow => 3, Color::White => 4 });
 plain_enum!(CounterComparison { CounterComparison::Greater => 0, CounterComparison::GreaterOrEqual => 1, CounterComparison::Less => 2 });
-plain_enum!(DamageOverflow { DamageOverflow::Spill => 0, DamageOverflow::Discard => 1 });
 impl Encode for ModifierKind {
     fn encode(&self, out: &mut Vec<u8>) {
         (*self as u8).encode(out);
@@ -126,7 +129,6 @@ impl Encode for ActorSelector {
             Self::TargetGroup => variant!(out, 4),
             Self::Child => variant!(out, 5),
             Self::Source => variant!(out, 6),
-            Self::OwnerFactory(tag) => variant!(out, 7, tag),
             Self::OwnerAlliance => variant!(out, 8),
             Self::OwnerSide => variant!(out, 9),
             Self::Global => variant!(out, 10),
@@ -161,12 +163,6 @@ impl Encode for ConditionOp {
                 tag,
                 present,
             } => variant!(out, 0, actor, tag, present),
-            Self::CompareCounter {
-                actor,
-                counter,
-                comparison,
-                value,
-            } => variant!(out, 1, actor, counter, comparison, value),
             Self::Ref(id) => variant!(out, 2, id),
             Self::Always => variant!(out, 3),
             Self::EntityAlive(a) => variant!(out, 4, a),
@@ -198,17 +194,11 @@ impl Encode for EffectOp {
             Self::SetCounter(a, c, n) => variant!(out, 4, a, c, n),
             Self::ResetCounter(a, c) => variant!(out, 5, a, c),
             Self::TransferCounterScaled(a, b, c, d, n) => variant!(out, 6, a, b, c, d, n),
-            Self::InterceptDamageToCounter(a, c) => variant!(out, 7, a, c),
             Self::ApplyTagDuration(a, t, n) => variant!(out, 8, a, t, n),
             Self::EnqueueAbility(a, b) => variant!(out, 9, a, b),
-            Self::NotifyHouseEntitiesWithTag(a, t, e) => variant!(out, 12, a, t, e),
-            Self::EnqueueFreeProduction(a, b) => variant!(out, 13, a, b),
-            Self::DealDamage(a, n, warhead) => variant!(out, 14, a, n, warhead),
+            Self::DealDamage(a, v, w, source) => variant!(out, 43, a, v, w, source),
             Self::Heal(a, v) => variant!(out, 47, a, v),
-            Self::DestroySelf => variant!(out, 15),
             Self::DestroyEntity(actor) => variant!(out, 31, actor),
-            Self::RefundCostIfAny => variant!(out, 16),
-            Self::RelocateGroup(a, b) => variant!(out, 17, a, b),
             Self::MoveTo(a, destination) => variant!(out, 18, a, destination),
             Self::PlayAnimation(a, t) => variant!(out, 19, a, t),
             Self::GrantUiButton(a, b) => variant!(out, 20, a, b),
@@ -226,12 +216,16 @@ impl Encode for EffectOp {
             Self::PreventDeath => variant!(out, 40),
             Self::ApplyStatus(a, status) => variant!(out, 41, a, status),
             Self::RemoveStatus(a, status) => variant!(out, 42, a, status),
-            Self::DealDamageValue(a, v, w, source) => variant!(out, 43, a, v, w, source),
             Self::SetDamage(v) => variant!(out, 44, v),
-            Self::AddCounterValue(a, c, v) => variant!(out, 45, a, c, v),
-            Self::RedirectDamageToCounter(a, c, armor, cap, penetration, overflow) => {
-                variant!(out, 46, a, c, armor, cap, penetration, overflow)
-            }
+        }
+    }
+}
+impl Encode for ValueInput {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Integer(value) => variant!(out, 0, value),
+            Self::Expr(id) => variant!(out, 1, id),
+            Self::Counter(actor, counter) => variant!(out, 2, actor, counter),
         }
     }
 }
@@ -253,6 +247,10 @@ impl Encode for ValueOp {
             Self::Min => variant!(out, 12),
             Self::Max => variant!(out, 13),
             Self::Clamp => variant!(out, 14),
+            Self::ArmorFactor(armor) => variant!(out, 15, armor),
+            Self::Floor => variant!(out, 16),
+            Self::IfGte => variant!(out, 17),
+            Self::Integer(value) => variant!(out, 18, value),
         }
     }
 }
@@ -309,6 +307,7 @@ impl Encode for (ModifierKind, i64) {
 }
 record!(EventDef {
     event,
+    order,
     conditions,
     effects,
     templates,
@@ -326,7 +325,6 @@ record!(AbilityDef {
     cost_mode,
     cast_steps,
     cancel_on_right_click,
-    step_connect,
     on_cancel_effect,
     queue_manager,
     produce_entity,
@@ -352,7 +350,6 @@ record!(SearchAreaDef {
 record!(WeaponSlotDef {
     search_area,
     ability,
-    acquire_warhead,
     select_conditions,
     target_filter
 });
@@ -403,13 +400,7 @@ record!(WarheadDef {
     splash_layer,
     splash_surface_id
 });
-record!(DamageResponse {
-    factor,
-    acquire,
-    retaliate,
-    force
-});
-impl Encode for (ArmorId, DamageResponse) {
+impl Encode for (ArmorId, i64) {
     fn encode(&self, out: &mut Vec<u8>) {
         self.0.encode(out);
         self.1.encode(out);
@@ -427,7 +418,7 @@ record!(TileEffectDef {
 record!(ValueExprDef { ops });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 14];
+    let mut out = vec![0x56, 0x41, 0, 15];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -470,9 +461,6 @@ mod tests {
         EffectOp::DestroyEntity(ActorSelector::Target).encode(&mut bytes);
         assert_eq!(bytes, [31, 1]);
         bytes.clear();
-        EffectOp::DestroySelf.encode(&mut bytes);
-        assert_eq!(bytes, [15]);
-        bytes.clear();
         EffectOp::ApplyStatus(ActorSelector::Target, StatusId(0x12345678)).encode(&mut bytes);
         assert_eq!(bytes, [41, 1, 0x78, 0x56, 0x34, 0x12]);
         bytes.clear();
@@ -487,20 +475,21 @@ mod tests {
         ActorSelector::CasterHouse.encode(&mut bytes);
         ValueOp::Raw.encode(&mut bytes);
         ValueOp::Clamp.encode(&mut bytes);
-        EffectOp::SetDamage(ValueExprId(258)).encode(&mut bytes);
-        assert_eq!(bytes, [35, 11, 5, 14, 44, 2, 1, 0, 0]);
+        EffectOp::SetDamage(ValueInput::Expr(ValueExprId(258))).encode(&mut bytes);
+        assert_eq!(bytes, [35, 11, 5, 14, 44, 1, 2, 1, 0, 0]);
         bytes.clear();
         EventOp::PostDealDamage.encode(&mut bytes);
-        EffectOp::Heal(ActorSelector::Target, ValueExprId(258)).encode(&mut bytes);
-        assert_eq!(bytes, [36, 47, 1, 2, 1, 0, 0]);
+        EffectOp::Heal(ActorSelector::Target, ValueInput::Expr(ValueExprId(258)))
+            .encode(&mut bytes);
+        assert_eq!(bytes, [36, 47, 1, 1, 2, 1, 0, 0]);
         bytes.clear();
-        EffectOp::DealDamageValue(
+        EffectOp::DealDamage(
             ActorSelector::Target,
-            ValueExprId(258),
+            ValueInput::Expr(ValueExprId(258)),
             None,
             Some(ActorSelector::Self_),
         )
         .encode(&mut bytes);
-        assert_eq!(bytes, [43, 1, 2, 1, 0, 0, 0, 1, 0]);
+        assert_eq!(bytes, [43, 1, 1, 2, 1, 0, 0, 0, 1, 0]);
     }
 }

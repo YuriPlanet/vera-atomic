@@ -1,22 +1,51 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+use super::Kind;
 use super::parse::{Fixed, Index, Parse, call};
-use super::typed::{ActorSelector, ValueExprDef, ValueOp};
+use super::typed::{ActorSelector, ArmorId, ValueExprDef, ValueExprId, ValueInput, ValueOp};
 use crate::CounterId;
 
 const MAX_DEPTH: usize = 16;
 const MAX_OPS: usize = 64;
 
+impl Parse for ValueInput {
+    fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
+        if let Ok(value) = s.trim().parse::<i64>() {
+            return Ok(Self::Integer(value));
+        }
+        if let Some(id) = index.resolve(Kind::ValueExpr, s) {
+            return Ok(Self::Expr(ValueExprId(id)));
+        }
+        let expression = ValueExprDef::parse(s, index)?;
+        if let [ValueOp::Counter(actor, counter)] = expression.ops.as_slice() {
+            return Ok(Self::Counter(*actor, *counter));
+        }
+        let offset =
+            u32::try_from(index.inline_values.len()).map_err(|_| "too many value expressions")?;
+        let id = index
+            .named_values
+            .checked_add(offset)
+            .ok_or("too many value expressions")?;
+        index.inline_values.push(expression);
+        Ok(Self::Expr(ValueExprId(id)))
+    }
+}
+
 impl Parse for ValueExprDef {
-    fn parse(s: &str, index: &Index) -> Result<Self, String> {
+    fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
         let mut ops = Vec::new();
         expression(s, index, 1, &mut ops)?;
         Ok(Self { ops })
     }
 }
 
-fn expression(s: &str, index: &Index, depth: usize, out: &mut Vec<ValueOp>) -> Result<(), String> {
+fn expression(
+    s: &str,
+    index: &mut Index,
+    depth: usize,
+    out: &mut Vec<ValueOp>,
+) -> Result<(), String> {
     if depth > MAX_DEPTH {
         return Err("value expression exceeds depth 16".into());
     }
@@ -34,6 +63,17 @@ fn expression(s: &str, index: &Index, depth: usize, out: &mut Vec<ValueOp>) -> R
             ActorSelector::parse(a, index)?,
             ActorSelector::parse(b, index)?,
         ),
+        ("ArmorFactor", [armor]) => ValueOp::ArmorFactor(ArmorId::parse(armor, index)?),
+        ("Floor", [value]) => {
+            expression(value, index, depth + 1, out)?;
+            ValueOp::Floor
+        }
+        ("IfGTE", [left, right, yes, no]) => {
+            for input in [left, right, yes, no] {
+                expression(input, index, depth + 1, out)?;
+            }
+            ValueOp::IfGte
+        }
         ("Raw" | "DamageContext.Raw", []) => ValueOp::Raw,
         ("Absorbed" | "DamageContext.Absorbed", []) => ValueOp::Absorbed,
         ("Final" | "DamageContext.Final", []) => ValueOp::Final,
@@ -55,7 +95,10 @@ fn expression(s: &str, index: &Index, depth: usize, out: &mut Vec<ValueOp>) -> R
             expression(max, index, depth + 1, out)?;
             ValueOp::Clamp
         }
-        (_, []) if !s.contains('(') => ValueOp::Constant(Fixed::parse(s.trim(), index)?.0),
+        (_, []) if !s.contains('(') => match s.trim().parse::<i64>() {
+            Ok(value) => ValueOp::Integer(value),
+            Err(_) => ValueOp::Constant(Fixed::parse(s.trim(), index)?.0),
+        },
         _ => return Err(format!("unknown value operation or invalid arguments: {s}")),
     };
     if out.len() >= MAX_OPS {

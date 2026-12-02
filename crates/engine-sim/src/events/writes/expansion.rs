@@ -125,36 +125,63 @@ impl Sim {
                 }
             }
         }
-        let leaves = writes
-            .expanded
-            .iter()
-            .copied()
-            .chain(writes.leaves.iter().filter(|_| !has_area).copied());
+        let leaves = if has_area {
+            &mut writes.expanded
+        } else {
+            &mut writes.leaves
+        };
         // Resolve the effect-work gate before any leaf consumes spatial budgets.
         // A rejected bucket must have identical costs after rule renaming.
-        for (rule, effect, _) in leaves.clone() {
+        let mut kept = 0;
+        for index in 0..leaves.len() {
+            let (rule, mut effect, event) = leaves[index];
+            if let Effect::SignalAfterIf(actor, signal, delay, condition) = effect {
+                let Some(subject) = self.actor_target(event, actor) else {
+                    self.invalid_ordered_value(rule)?;
+                    continue;
+                };
+                if !self
+                    .target_condition(
+                        Event { subject, ..event },
+                        Condition::Ref(condition),
+                        &mut budget.effects,
+                    )
+                    .map_err(|()| {
+                        budget.effects = 0;
+                        (rule, DiagnosticKind::EffectWorkLimit)
+                    })?
+                {
+                    continue;
+                }
+                effect = Effect::SignalAfter(actor, signal, delay);
+            }
             let value = match effect {
-                Effect::DealDamageValue(_, id, _, _)
+                Effect::DealDamage(_, id, _, _)
                 | Effect::Heal(_, id)
-                | Effect::AddCounterValue(_, _, id)
+                | Effect::AddCounter { delta: id, .. }
+                | Effect::SetCounter(_, _, id)
                 | Effect::SetDamage(id) => Some(id),
                 _ => None,
             };
             if let Some(id) = value {
-                values::spend_value(&self.rules, id, &mut budget.effects)
+                self.spend_value_work(event, id, &mut budget.effects)
                     .map_err(|()| (rule, DiagnosticKind::EffectWorkLimit))?;
             }
+            leaves[kept] = (rule, effect, event);
+            kept += 1;
         }
+        leaves.truncate(kept);
         // Charge the independent spatial budgets even when one rejects the bucket.
-        let mut splash_failure: Option<EventId> = None;
-        let mut placement_failure: Option<EventId> = None;
-        for (rule, effect, event) in leaves {
+        let mut splash_failure: Option<EffectOrigin> = None;
+        let mut placement_failure: Option<EffectOrigin> = None;
+        for &(rule, effect, event) in leaves.iter() {
             if let Err((rule, kind)) =
                 self.collect_leaf(event, rule, effect, &mut writes.pending, budget)
             {
                 let failure = match kind {
                     DiagnosticKind::SplashWorkLimit => &mut splash_failure,
                     DiagnosticKind::TilePlacementLimit => &mut placement_failure,
+                    DiagnosticKind::InvalidDamageRewrite => return Err((rule, kind)),
                     _ => unreachable!("leaf collection only checks its work budgets"),
                 };
                 *failure = Some(failure.map_or(rule, |previous| previous.min(rule)));
@@ -169,53 +196,40 @@ impl Sim {
         }
     }
 
+    fn invalid_ordered_value(&self, rule: EffectOrigin) -> BucketResult {
+        if matches!(rule, EffectOrigin::Event(id) if self.rules.rules()[id.0 as usize].order.is_some())
+        {
+            Err((rule, DiagnosticKind::InvalidDamageRewrite))
+        } else {
+            Ok(())
+        }
+    }
+
     fn collect_leaf(
         &self,
         event: Event,
-        rule: EventId,
+        rule: EffectOrigin,
         effect: Effect,
         writes: &mut Vec<PendingWrite>,
         budget: &mut WriteBudget,
     ) -> BucketResult {
-        let (effect, damage_origin) = match effect {
-            Effect::DealDamageValue(actor, value, warhead, source) => {
-                let Some(value) = self.eval_value(event, value) else {
-                    return Ok(());
-                };
-                let origin = if let Some(source) = source {
-                    let Some(SlotTarget::Entity(source)) = self.actor_target(event, source) else {
-                        return Ok(());
-                    };
-                    let Some(house) = self.owner_slot(source) else {
-                        return Ok(());
-                    };
-                    Some(DamageOrigin { source, house })
-                } else {
-                    None
-                };
-                (
-                    Effect::DealDamage(actor, values::to_integer(value), warhead),
-                    origin,
-                )
-            }
-            Effect::AddCounterValue(actor, counter, value) => {
-                let Some(value) = self.eval_value(event, value) else {
-                    return Ok(());
-                };
-                (
-                    Effect::AddCounter {
-                        actor,
-                        counter,
-                        delta: values::to_integer(value),
-                    },
-                    None,
-                )
-            }
-            effect => (effect, None),
-        };
-        if let Effect::DealDamage(actor, damage, warhead) = effect {
+        if let Effect::DealDamage(actor, input, warhead, source) = effect {
             let Some(SlotTarget::Entity(center)) = self.actor_target(event, actor) else {
                 return Ok(());
+            };
+            let Some(damage) = self.eval_integer(event, input) else {
+                return self.invalid_ordered_value(rule);
+            };
+            let damage_origin = if let Some(source) = source {
+                let Some(SlotTarget::Entity(source)) = self.actor_target(event, source) else {
+                    return Ok(());
+                };
+                let Some(house) = self.owner_slot(source) else {
+                    return Ok(());
+                };
+                Some(DamageOrigin { source, house })
+            } else {
+                None
             };
             let contacts = self
                 .damage_contacts(center, damage, warhead, &mut budget.splash)
@@ -234,13 +248,10 @@ impl Sim {
 
         let (actor, op) = match effect {
             Effect::Heal(actor, value) => {
-                let Some(value) = self.eval_value(event, value) else {
-                    return Ok(());
+                let Some(amount) = self.eval_integer(event, value) else {
+                    return self.invalid_ordered_value(rule);
                 };
-                (
-                    actor,
-                    Write::Heal(i128::from(values::to_integer(value).max(0))),
-                )
+                (actor, Write::Heal(i128::from(amount.max(0))))
             }
             Effect::SetTag {
                 actor,
@@ -251,62 +262,51 @@ impl Sim {
                 actor,
                 counter,
                 delta,
-            } => (
-                actor,
-                Write::Counter(
-                    counter,
-                    CounterWrite {
-                        amount: i128::from(delta),
-                        intercept: None,
-                    },
-                ),
-            ),
-            Effect::InterceptDamageToCounter(actor, counter) => (
-                actor,
-                Write::Counter(
-                    counter,
-                    CounterWrite {
-                        amount: 0,
-                        intercept: Some(Interception::Legacy),
-                    },
-                ),
-            ),
-            Effect::RedirectDamageToCounter(actor, counter, armor, cap, penetration, overflow) => (
-                actor,
-                Write::Counter(
-                    counter,
-                    CounterWrite {
-                        amount: 0,
-                        intercept: Some(Interception::Redirect(armor, cap, penetration, overflow)),
-                    },
-                ),
-            ),
-            Effect::SetDamage(value) => {
-                let Some(value) = self.eval_value(event, value) else {
-                    return Ok(());
+            } => {
+                let Some(amount) = self.eval_amount(event, delta) else {
+                    return self.invalid_ordered_value(rule);
                 };
                 (
-                    ActorSelector::Self_,
-                    Write::SetDamage(values::to_integer(value)),
+                    actor,
+                    Write::Counter(counter, CounterWrite { amount, set: None }),
                 )
+            }
+            Effect::SetCounter(actor, counter, value) => {
+                let Some(value) = self.eval_integer(event, value) else {
+                    return self.invalid_ordered_value(rule);
+                };
+                (
+                    actor,
+                    Write::Counter(
+                        counter,
+                        CounterWrite {
+                            amount: 0,
+                            set: Some(value),
+                        },
+                    ),
+                )
+            }
+            Effect::SetDamage(value) => {
+                let Some(value) = self.eval_integer(event, value) else {
+                    return self.invalid_ordered_value(rule);
+                };
+                (ActorSelector::Self_, Write::SetDamage(value))
+            }
+            Effect::SpawnEntity(template) => {
+                let Some(SlotTarget::Entity(source)) =
+                    self.actor_target(event, ActorSelector::Source)
+                else {
+                    return Ok(());
+                };
+                (ActorSelector::Target, Write::Launch(template, source))
             }
             Effect::ApplyTileEffect(actor, id) => (actor, Write::TileEffect(id)),
             Effect::ApplyStatus(actor, id) => (actor, Write::Status(id, true)),
             Effect::RemoveStatus(actor, id) => (actor, Write::Status(id, false)),
             Effect::PreventDeath => (ActorSelector::Self_, Write::PreventDeath),
-            Effect::DestroySelf => (ActorSelector::Self_, Write::Destroy),
             Effect::DestroyEntity(actor) => (actor, Write::Destroy),
             Effect::SignalAfter(actor, signal, delay)
             | Effect::ResetTimer(actor, signal, delay) => {
-                (actor, Write::Signal(signal, TimerWrite::reset(delay)))
-            }
-            Effect::SignalAfterIf(actor, signal, delay, condition) => {
-                let Some(subject) = self.actor_target(event, actor) else {
-                    return Ok(());
-                };
-                if !self.matches(Event { subject, ..event }, Condition::Ref(condition)) {
-                    return Ok(());
-                }
                 (actor, Write::Signal(signal, TimerWrite::reset(delay)))
             }
             Effect::CancelTimer(actor, signal) => (
@@ -347,7 +347,7 @@ impl Sim {
             _ => unreachable!("unsupported attached effect rejected by try_new"),
         };
         let Some(target) = self.actor_target(event, actor) else {
-            return Ok(());
+            return self.invalid_ordered_value(rule);
         };
         match op {
             Write::TileEffect(_) => {
@@ -363,7 +363,7 @@ impl Sim {
                     _ => unreachable!("unsupported timer target rejected by try_new"),
                 };
                 if !self.event_rules.accepts_signal(template, signal) {
-                    return Ok(());
+                    return self.invalid_ordered_value(rule);
                 }
             }
             _ => {}

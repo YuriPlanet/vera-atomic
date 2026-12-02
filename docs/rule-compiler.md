@@ -20,13 +20,13 @@
 
 `Primary` 展开为武器槽。`Shield.Strength` 等旧字段可等价展开为 `StandardShield`，恢复信号的间隔和延迟使用帧。`Interceptor.Range` 作为 `PointDefense` 的 `Range` 参数展开到 `SearchArea.Radius`。`PointDefense`、`ArmoredShield`、`LifeSteal` 和 `ReflectDamage` 的运行与等价展开已有纯 INI 回归。[基础护盾回归](../crates/engine-sim/tests/damage.rs) · [战斗预设](status.md)
 
-旧 `Locomotor_Track`、`Locomotor_Ballistic` 字段值用于校验与具名 `Locomotor.Mode` 一致，编译后以 `Locomotor` 引用为准。旧操作 `Eff_ModifyWeaponDamage` 归一为按 `Source` 保存的 `Eff_SetModifier`。数据链中的实际执行由 M3 接入。[规则编译回归](../crates/engine-schema/tests/rule_compiler.rs)
+实体以 `Locomotor=名称` 引用唯一的移动器，模式由 `Locomotor.Mode` 决定。武器槽以 `SearchArea=名称` 引用范围与形状。`Warhead.Verses` 每项只声明护甲与倍率，例如 `Light(50%)`。采用 `TargetFilter` 编写开火条件。[武器运行回归](../crates/engine-sim/tests/golden_weapons.rs)
 
-`ProductionMilestoneReward` 目前只展开静态片段：在带触发标签的实体上挂接出厂事件，以雷达存在条件更新 House 计数，并生成独立门槛、工厂存在条件和奖励技能。`RadarTag` 默认为宿主名称标签；这些定义尚未实现奖励结算，工厂存在也不代表队列有容量。生成节名冲突会报错。[生产奖励夹具](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) 与预设通过静态等价测试；按门槛原子扣减、选择一个可用工厂、余量和待发奖励属于 M3 运行时门禁。科技树示例使用 `OwnerFactory(Factory_War)`，其参数引用声明的工厂标签。
+生产里程碑的配置片段保留为静态编译夹具。按门槛原子扣减、厂房容量、余量与补发待工厂运行时接入后验收。[生产奖励夹具](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) · [M3 玩法门禁](roadmap.md#m3-技能容器挂点生产与数据链)
 
-## 数值序列版本 14
+## 数值序列版本 15
 
-`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。开头为 `56 41 00 0E`，接着是 `u32` 标签数及按固定顺序编码的规则表。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
+`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。开头为 `56 41 00 0F`，接着是 `u32` 标签数及按固定顺序编码的规则表。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。V15 统一表达式输入、编码同步伤害顺序并简化弹头护甲表。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
 
 下面列出十原语在当前静态格式中的表达入口；它们是数据模型映射，不等于对应运行时能力已完成。
 
@@ -47,4 +47,4 @@
 
 `compile_ini` 将单份 INI 交给 `compile_layers`。仿真直接读取共用的 `Rules`，并在初始化时报告无法执行的实体、事件、计数器或状态 ID。调用方可从符号表查询 INI 源位置。六份黄金示例均经过静态编译，条件选炮、抛射体和基础护盾另有运行验收。生产、数据链与声明式 UI 的运行支持按路线图推进。[仿真入口](../crates/engine-sim/src/lib.rs) · [黄金示例及证据](atomic-engine-spec.md#4-双层-ini-语法规格与-6-大黄金纯-ini-验证示例)
 
-`[Event:名称]` 的字段为 `Event`、`Condition`、`Effect` 和 `Global`。同一事件的匹配规则读取同一前态。对同一目标的同名标签同时增删时清除优先，同一计数器的增量先合并再按范围限幅。实际变化按目标和计数器 ID 入队，按广度优先分事件处理。先后依赖通过仿真的显式事件阶段或串联事件表达。后续事件读取已提交的状态。[运行时事件行为](../crates/engine-sim/tests/simulation.rs)
+`[Event:名称]` 的字段为 `Event`、`Condition`、`Effect` 和 `Global`。同步伤害事件还支持 `Order`。同一事件的匹配规则读取同一前态。对同一目标的同名标签同时增删时清除优先，同一计数器的增量先合并再按范围限幅。实际变化按目标和计数器 ID 入队，按广度优先分事件处理。先后依赖通过仿真的显式事件阶段或串联事件表达。后续事件读取已提交的状态。[运行时事件行为](../crates/engine-sim/tests/simulation.rs)

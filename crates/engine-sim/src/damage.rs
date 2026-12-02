@@ -6,7 +6,7 @@
 use super::events::{Bucket, Event};
 use super::hash::Fnv;
 use super::{EntityId, HouseId, Sim, SlotHandle, SlotTarget};
-use engine_schema::{DamageOverflow, ModifierKind, WarheadId};
+use engine_schema::{CounterId, ModifierKind, WarheadId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Phase {
@@ -66,36 +66,8 @@ pub(super) struct Damage {
     pub(super) remaining: i64,
     pub(super) warhead: Option<WarheadId>,
     pub(super) prevent_death: bool,
-}
-
-/// Compute the damage removed and counter units spent by a redirect.
-/// Products and inverse conversion truncate down; zero response removes the
-/// eligible segment without spending counter units.
-pub(super) fn redirect_interception(
-    remaining: i64,
-    available: i128,
-    factor: i64,
-    cap: i64,
-    penetration: i64,
-    overflow: DamageOverflow,
-) -> (i128, i128) {
-    let raw = i128::from(remaining);
-    let bypass = raw * i128::from(penetration) / (1_i128 << 32);
-    let eligible = (raw - bypass).min(if cap == 0 { raw } else { i128::from(cap) });
-    let factor = i128::from(factor);
-    let needed = eligible * factor / (1_i128 << 32);
-    let spent = available.min(needed);
-    let paid = if factor == 0 || spent == needed {
-        eligible
-    } else {
-        (spent * (1_i128 << 32) / factor).min(eligible)
-    };
-    let removed = if overflow == DamageOverflow::Discard {
-        eligible
-    } else {
-        paid
-    };
-    (removed, spent)
+    // Ordered damage rules read earlier stages from this transaction overlay.
+    pub(super) stage_counters: Vec<((SlotTarget, CounterId), i64)>,
 }
 
 fn scale_damage(value: i64, factor: i64) -> i64 {
@@ -104,6 +76,14 @@ fn scale_damage(value: i64, factor: i64) -> i64 {
 }
 
 impl Damage {
+    pub(super) fn stage_counter(&self, target: SlotTarget, id: CounterId) -> Option<i64> {
+        let index = self
+            .stage_counters
+            .binary_search_by_key(&(target, id), |entry| entry.0)
+            .ok()?;
+        Some(self.stage_counters[index].1)
+    }
+
     pub(super) fn hash(&self, hash: &mut Fnv) {
         hash.u64(self.pending.len() as u64);
         for hit in &self.pending {
@@ -171,6 +151,16 @@ impl Sim {
         (old > 0).then(|| amount.min(i128::from(max) - i128::from(old)))
     }
 
+    pub(super) fn commit_heal(&mut self, target: SlotHandle, amount: i128) {
+        if self.is_alive_slot(target)
+            && let Some(&old) = self.entities.health.get(target.slot)
+        {
+            self.entities
+                .health
+                .insert(target.slot, (i128::from(old) + amount) as i64);
+        }
+    }
+
     pub(super) fn resolve_damage(&mut self, frame_derived: &mut usize, fused: &mut bool) {
         let mut queue = std::mem::take(&mut self.damage.pending);
         let mut cursor = 0;
@@ -198,7 +188,14 @@ impl Sim {
         let Some(max_hp) = entity.max_hp else {
             return;
         };
-        let response = self.rules.damage_response(hit.warhead, entity.armor);
+        if hit.damage < 0 {
+            let amount = -i128::from(hit.damage);
+            if let Some(healing) = self.heal_candidate(hit.target, amount).filter(|&v| v > 0) {
+                self.commit_heal(hit.target, healing);
+            }
+            return;
+        }
+        let factor = self.rules.armor_factor(hit.warhead, entity.armor);
         let firepower = hit.firepower.unwrap_or_else(|| {
             hit.source
                 .filter(|&source| self.is_alive_slot(source))
@@ -218,7 +215,7 @@ impl Sim {
             return;
         }
         let damage_taken = self.combined_modifier(hit.target, ModifierKind::DamageTaken);
-        let armored = scale_damage(self.damage.remaining, response.factor);
+        let armored = scale_damage(self.damage.remaining, factor);
         let pending = scale_damage(armored, damage_taken);
         if pending == 0 {
             return;

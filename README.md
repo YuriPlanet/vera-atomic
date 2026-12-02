@@ -5,7 +5,7 @@
 VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mod 创作者**的 **原子化 INI 驱动 RTS 引擎**。它保留红警经典的格网微操手感，直接复用现有 `MIX / SHP / VXL / HVA / TMP / PAL / .map` 资源与双层 INI 习惯；Mod 作者无需编写任何编程语言，也不再受限于 C++ 补丁钩子，即可通过标签、计数器、条件、状态、效果链与高层预设自由拼装新玩法，而不追逐 1:1 复刻 `gamemd.exe` 或历史冷门包袱。
 
 > [!NOTE]
-> **当前阶段**为 M2 收口，下一阶段开始 M3 技能、容器与工厂。M2 交付同帧事件、空间查询、伤害与治疗、有界状态以及 V19 回放。32 玩家、20,000 活实体规模验收覆盖移动、生命周期和单独的超额状态负载。商业 RA2/YR 素材由本机正版安装提供。[路线图](docs/roadmap.md)
+> **当前阶段**为 M3。审查整改统一了数值表达式、同步伤害改写和自动武器的效果入口。M3 继续完成技能、容器与工厂。32 玩家、20,000 活实体规模场景覆盖移动、生命周期和超额状态验证。商业 RA2/YR 素材由本机正版安装提供。[路线图](docs/roadmap.md)
 
 ---
 
@@ -13,8 +13,8 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
-| **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V14 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
-| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、同帧 `Sequence`、`SearchArea`、`CasterHouse` 快照、自动武器与飞行、护甲前改写、独立治疗、有界状态验证、圆形或方形溅射、V19 回放 | 跨帧续体、`CasterTemplate` 快照、多格及空中碰撞、统一技能状态机、容器挂点、生产、遭遇战 AI |
+| **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V15 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
+| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、同帧 `Sequence`、`SearchArea`、`CasterHouse` 快照、自动武器与飞行、护甲前改写、独立治疗、有界状态验证、圆形或方形溅射、V20 回放 | 跨帧续体、`CasterTemplate` 快照、多格及空中碰撞、统一技能状态机、容器挂点、生产、遭遇战 AI |
 | **地图与资产** | 原版 `.map` 地形高度与 `GroundTrack` 通行网格导入、A* 有界寻路与局部编队、按需地格信号、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 只读解码 | 桥梁表面、32 玩家战争迷雾、`.vpak` 容器（署名清单与离线内容指纹） |
 | **客户端与联机** | `RenderFramePacket` 只读表现防火墙、静态地形缓冲 + `wgpu` 窗口渲染、框选/移动/追加巡逻、无界面入口 `vera-headless`、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | `UiBindingPacket` 与声明式 UI 画布、硬件深度缓冲批渲染、声明式视觉层、CnCNet 战役启动和 L2 锁步联机 |
 
@@ -103,9 +103,9 @@ Anytown 窗口缓存验收可加 `--frames 500`：缩放平移并框选 1,000 �
 **500 帧战斗场景录制与跨进程校验**
 
 ```powershell
-$recording = 'target/m2-combat-500-{0}.vareplay' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
-cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record-synthetic m2-combat-500 $recording
-cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-synthetic m2-combat-500 $recording
+$recording = 'target/combat-{0}.vareplay' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record-synthetic combat $recording
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-synthetic combat $recording
 ```
 
 **32 玩家 × 20,000 活实体 Release 规模验收**
@@ -119,19 +119,16 @@ Linux 下二进制无 `.exe` 后缀。远端 `M2 scale replay` 运行常态移�
 
 **回放格式与基线刷新原则**
 
-当前录像格式为 **V19**，状态哈希为 V21，规则编码为 V14。V19 战斗末帧为 `214baa6765d56674`，第 200 帧输入差分从该帧开始。另有一份 500 帧移动场景及两份 1,000 帧历史场景的当前格式基准。仅在仿真语义或编码有明确变更并审查差分后刷新原场景。[战斗验收](docs/tile-effects.md#500-帧战斗录像)
+当前录像使用 V20，状态哈希为 V22，规则编码为 V15。仓库保留 `movement-lifecycle` 与 `combat` 两份逐帧基准，各 500 帧。两份回归均验证第 200 帧的输入变化首次在该帧产生差异。仅在仿真语义或编码有明确变更并审查差分后刷新。[战斗验收](docs/tile-effects.md#500-帧战斗录像)
 
 `CellSpread` 正范围的默认形状为圆。需要旧方形溅射的 INI 应声明 `SplashShape=Square`。[溅射迁移](docs/projectile-flight.md#弹头范围伤害)
 
 ```powershell
-$env:UPDATE_REPLAY_FIXTURE = '1'
-cargo test -p engine-net --test replay --locked -- --exact replay_baseline
-Remove-Item Env:UPDATE_REPLAY_FIXTURE
-$env:UPDATE_M1_REPLAY_FIXTURE = '1'
-$env:UPDATE_M2_REPLAY_FIXTURE = '1'
+$env:UPDATE_MOVEMENT_REPLAY_FIXTURE = '1'
 $env:UPDATE_COMBAT_REPLAY_FIXTURE = '1'
 cargo test --locked -p engine-client --no-default-features --features app --bin vera-headless
-Remove-Item Env:UPDATE_M1_REPLAY_FIXTURE, Env:UPDATE_M2_REPLAY_FIXTURE, Env:UPDATE_COMBAT_REPLAY_FIXTURE
+Remove-Item Env:UPDATE_MOVEMENT_REPLAY_FIXTURE, Env:UPDATE_COMBAT_REPLAY_FIXTURE
+cargo test --locked -p engine-client --no-default-features --features app --bin vera-headless
 ```
 
 ---

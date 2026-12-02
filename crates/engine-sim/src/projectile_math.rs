@@ -66,22 +66,13 @@ fn direction_for_delta(dx: i128, dy: i128, distance: i128) -> (i64, i64) {
 }
 
 pub(super) fn linear(from: Position, to: Position, speed: i64) -> (Position, bool) {
-    step_toward(from, to, speed, distance)
+    step_toward(from, to, speed)
 }
 
-pub(super) fn vertical_approach(from: Position, to: Position, speed: i64) -> (Position, bool) {
-    step_toward(from, to, speed, |dx, dy| dx.abs().max(dy.abs()))
-}
-
-fn step_toward(
-    from: Position,
-    to: Position,
-    speed: i64,
-    measure: impl FnOnce(i128, i128) -> i128,
-) -> (Position, bool) {
+fn step_toward(from: Position, to: Position, speed: i64) -> (Position, bool) {
     let dx = i128::from(to.x.to_bits()) - i128::from(from.x.to_bits());
     let dy = i128::from(to.y.to_bits()) - i128::from(from.y.to_bits());
-    let distance = measure(dx, dy);
+    let distance = distance(dx, dy);
     if distance <= i128::from(speed) {
         return (to, true);
     }
@@ -247,7 +238,6 @@ mod tests {
             !reached,
             "a nearby target behind the flight still needs a turn"
         );
-        assert_eq!(vertical_approach(pos(0, 0), pos(2, 2), one).0, pos(1, 1));
     }
     #[test]
     fn euclidean_steps_and_turns_obey_speed_and_arrive() {

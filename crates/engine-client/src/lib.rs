@@ -12,11 +12,11 @@ pub mod terrain;
 use engine_math::{TERRAIN_LEVEL_Q32, terrain_level_z};
 use engine_render_proto::{Entity, Handle, TerrainPacket};
 use std::collections::BTreeSet;
-use terrain::TerrainIndex;
 
-pub const HALF_WIDTH: f32 = 32.0;
-pub const HALF_HEIGHT: f32 = 16.0;
-pub const HEIGHT_STEP: f32 = 8.0;
+// Retail TMP diamonds are 60 by 30 pixels; one terrain level is 15 pixels.
+pub const HALF_WIDTH: f32 = 30.0;
+pub const HALF_HEIGHT: f32 = 15.0;
+pub const HEIGHT_STEP: f32 = 15.0;
 const Q32: f64 = 4_294_967_296.0;
 
 /// Orthographic isometric camera. World X points southeast and Y southwest.
@@ -122,11 +122,9 @@ impl Camera {
 }
 
 /// Select projected centers in a rectangle or the nearest unit for a click.
-/// The terrain argument preserves the selection API. Entities supply world height.
 pub fn select(
     camera: &Camera,
     entities: &[Entity],
-    _terrain: &TerrainIndex,
     start: [f32; 2],
     end: [f32; 2],
 ) -> BTreeSet<Handle> {
@@ -157,6 +155,7 @@ pub fn select(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terrain::TerrainIndex;
     use engine_render_proto::{Cell, Entity, Layer};
 
     fn terrain() -> TerrainPacket {
@@ -184,8 +183,12 @@ mod tests {
     }
     #[test]
     fn projection_and_pick_follow_axes_and_height() {
-        assert_eq!(project(1.0, 0.0, 0.0), [32.0, 16.0]);
-        assert_eq!(project(0.0, 1.0, 0.0), [-32.0, 16.0]);
+        assert_eq!(project(1.0, 0.0, 0.0), [30.0, 15.0]);
+        assert_eq!(project(0.0, 1.0, 0.0), [-30.0, 15.0]);
+        assert_eq!(project_cell(0, 0, 0), [0.0, 15.0]);
+        assert_eq!(project_cell(1, 0, 0), [30.0, 30.0]);
+        assert_eq!(project_cell(0, 1, 0), [-30.0, 30.0]);
+        assert_eq!(project_cell(0, 0, 1), [0.0, 0.0]);
         let camera = Camera::fit(&terrain(), [800.0, 600.0]);
         assert_eq!(
             TerrainIndex::new(&terrain()).pick_cell(&camera, camera.screen(project_cell(2, 3, 1))),
@@ -227,7 +230,7 @@ mod tests {
             let center = camera.screen(projected);
             assert_eq!(index.pick_cell(&camera, center), Some((2, 3)));
             assert_eq!(
-                select(&camera, &[ground], &index, center, center),
+                select(&camera, &[ground], center, center),
                 BTreeSet::from([ground.handle])
             );
         }
@@ -237,7 +240,7 @@ mod tests {
         for level in [i16::MIN, 7, i16::MAX] {
             assert_eq!(
                 project_cell(0, 0, level)[1],
-                16.0 - f32::from(level) * HEIGHT_STEP
+                15.0 - f32::from(level) * HEIGHT_STEP
             );
         }
     }
@@ -258,7 +261,7 @@ mod tests {
             size: [800.0, 600.0],
         };
         assert_eq!(
-            TerrainIndex::new(&terrain).pick_cell(&camera, [400.0, 276.0]),
+            TerrainIndex::new(&terrain).pick_cell(&camera, [400.0, 225.0]),
             Some((0, 0))
         );
     }
@@ -328,7 +331,6 @@ mod tests {
         let selected = select(
             &camera,
             &[entity(1, 2, 3), entity(2, 4, 3)],
-            &TerrainIndex::new(&terrain()),
             [center[0] - 8.0, center[1] - 8.0],
             [center[0] + 8.0, center[1] + 8.0],
         );
@@ -342,13 +344,7 @@ mod tests {
             size: [800.0, 600.0],
         };
         let entities: Vec<_> = (0..1000).map(|slot| entity(slot, 0, 0)).collect();
-        let selected = select(
-            &camera,
-            &entities,
-            &TerrainIndex::new(&terrain()),
-            [390.0, 290.0],
-            [410.0, 310.0],
-        );
+        let selected = select(&camera, &entities, [390.0, 290.0], [410.0, 310.0]);
         assert_eq!(selected.len(), 1000);
     }
 
@@ -364,24 +360,22 @@ mod tests {
         air.z = 4_i64 << 32;
         air.layer = Layer::Air;
         let entities = [ground, air];
-        let index = TerrainIndex::new(&terrain());
         let low = camera.screen(project_entity(&ground));
         let high = camera.screen(project_entity(&air));
         assert_eq!(low[0], high[0]);
         assert!((low[1] - high[1] - 4.0 * HEIGHT_STEP * 32.0 / 13.0).abs() < 0.0001);
         assert_eq!(
-            select(&camera, &entities, &index, high, high),
+            select(&camera, &entities, high, high),
             BTreeSet::from([air.handle])
         );
         assert_eq!(
-            select(&camera, &entities, &index, low, low),
+            select(&camera, &entities, low, low),
             BTreeSet::from([ground.handle])
         );
         assert_eq!(
             select(
                 &camera,
                 &entities,
-                &index,
                 [high[0] - 4.0, high[1] - 4.0],
                 [high[0] + 4.0, high[1] + 4.0]
             ),

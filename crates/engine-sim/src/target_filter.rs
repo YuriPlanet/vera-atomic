@@ -13,14 +13,6 @@ pub(super) fn condition_supported(rules: &Rules, c: Condition) -> bool {
             actor: ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
             ..
         } => true,
-        Condition::CompareCounter {
-            actor: ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
-            counter,
-            ..
-        } => rules
-            .counters()
-            .get(counter.0 as usize)
-            .is_some_and(|c| c.scope == Scope::Entity),
         Condition::CompareValue { left, right, .. } => {
             values::value_supported(rules, left, false)
                 && values::value_supported(rules, right, false)
@@ -46,7 +38,7 @@ impl Sim {
             conditions::evaluate_bounded(self, event, id, budget)
         } else {
             spend(budget)?;
-            values::spend_condition_values(&self.rules, condition, budget)?;
+            self.spend_condition_work(event, condition, budget, false)?;
             Ok(self.matches(event, condition))
         }
     }

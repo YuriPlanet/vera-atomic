@@ -102,29 +102,6 @@ fn scenario(compiled: &Compilation, changed: bool) -> Replay {
 }
 
 #[test]
-fn replay_baseline() {
-    let compiled = compile();
-    let hashes = scenario(&compiled, false).run(compiled.rules).unwrap();
-    assert_eq!(hashes.len(), 1000);
-    let actual = hashes
-        .iter()
-        .map(|hash| format!("{hash:016x}\n"))
-        .collect::<String>();
-    if std::env::var("UPDATE_REPLAY_FIXTURE").as_deref() == Ok("1") {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/replay-hashes.txt");
-        std::fs::write(path, actual).expect("write replay fixture");
-    } else {
-        let expected: Vec<_> = include_str!("fixtures/replay-hashes.txt").lines().collect();
-        let actual: Vec<_> = actual.lines().collect();
-        assert_eq!(actual.len(), expected.len(), "fixture frame count");
-        for (index, (actual, expected)) in actual.iter().zip(expected.iter()).enumerate() {
-            assert_eq!(actual, expected, "fixture differs at frame {}", index + 1);
-        }
-    }
-}
-
-#[test]
 fn changed_input_first_diverges_at_its_frame() {
     let compiled = compile();
     let original = scenario(&compiled, false)

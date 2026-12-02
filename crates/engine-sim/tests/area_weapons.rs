@@ -52,7 +52,7 @@ Weapons.Slots=Gun
 Vitality.MaxHP=100
 [WeaponSlot:Gun]
 Ability=Fire
-Range=3
+SearchArea=Acquisition
 [Ability:Fire]
 TriggerMode=Auto
 Cooldown=100
@@ -76,10 +76,8 @@ fn health_after_shot(input: &str) -> [i64; 2] {
 }
 
 #[test]
-fn range_compatibility_and_named_shapes_share_weapon_selection() {
-    let named = WEAPON.replace("Range=3", "SearchArea=Acquisition");
-    let nearest = format!("{named}\n[SearchArea:Acquisition]\nRadius=3\n");
-    assert_eq!(health_after_shot(WEAPON), [80, 100]);
+fn named_shapes_share_weapon_selection() {
+    let nearest = format!("{WEAPON}\n[SearchArea:Acquisition]\nRadius=3\n");
     assert_eq!(health_after_shot(&nearest), [80, 100]);
 
     let cylinder = format!("{nearest}SortMode=Farthest\nShape=Cylinder\n");
@@ -90,9 +88,8 @@ fn range_compatibility_and_named_shapes_share_weapon_selection() {
 
 #[test]
 fn lowest_hp_weapon_selects_the_wounded_target_instead_of_the_nearest() {
-    let named = WEAPON.replace("Range=3", "SearchArea=Acquisition");
     let ini = format!(
-        "{named}\n[SearchArea:Acquisition]\nRadius=3\nSortMode=LowestHP\n\
+        "{WEAPON}\n[SearchArea:Acquisition]\nRadius=3\nSortMode=LowestHP\n\
          [Entity:Wounded]\nVitality.MaxHP=100\nEvents=Injury\n\
          [Event:Injury]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,70)\n",
     );
@@ -211,10 +208,11 @@ Vitality.MaxHP=100
 [Locomotor:Flight]
 Mode=Ballistic
 Speed=1
+[SearchArea:LaunchRange]
+Radius=12
 [WeaponSlot:Gun]
 Ability=Launch
-Range=12
-AcquireWarhead=Burst
+SearchArea=LaunchRange
 TargetFilter=Destination
 [Filter:Destination]
 RequireTags=Destination
@@ -227,7 +225,7 @@ Vitality.MaxHP=100
 Events=Burst
 [Event:Burst]
 Event=OnSpawn
-Effect=Eff_DealDamage(Self,20,Burst)
+Effect=Eff_DealDamage(Self,20,Warhead=Burst)
 [Warhead:Burst]
 CellSpread=1
 ";

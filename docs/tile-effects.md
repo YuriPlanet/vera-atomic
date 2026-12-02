@@ -23,13 +23,13 @@
 
 ## 500 帧战斗录像
 
-[战斗原稿](../crates/engine-client/tests/fixtures/m2-combat-500.ini) 以 INI 配置自动即时武器、抛物线投射物、护盾吸收及延迟恢复、地格脉冲和免疫实体。[执行与录像验收](../crates/engine-client/src/bin/support/m2_combat.rs) 直接编译该原稿，检查源于 INI 的意外事件诊断时定位到节和行。
+[战斗原稿](../crates/engine-client/tests/fixtures/combat.ini) 以 INI 配置自动即时武器、抛物线投射物、护盾吸收及延迟恢复、地格脉冲和免疫实体。[执行与录像验收](../crates/engine-client/src/bin/support/combat.rs) 直接编译该原稿，检查源于 INI 的意外事件诊断时定位到节和行。
 
 ```powershell
-cargo run -p engine-client --no-default-features --features app --bin vera-headless --locked -- record-synthetic m2-combat-500 combat.vareplay
-cargo run -p engine-client --no-default-features --features app --bin vera-headless --locked -- verify-synthetic m2-combat-500 combat.vareplay
+cargo run -p engine-client --no-default-features --features app --bin vera-headless --locked -- record-synthetic combat combat.vareplay
+cargo run -p engine-client --no-default-features --features app --bin vera-headless --locked -- verify-synthetic combat combat.vareplay
 ```
 
-即时武器使目标生命从 100 降到 75。投射物飞行时另一目标仍有 100 点生命。到达后，串联阶段依次结算命中、释放投射物、用原事件的 `Source` 标记发射者，目标剩 55 点生命。护盾实体初始生命 250、地格脉冲后为 230，录像第 200 帧再次命中后生命 200 且护盾为 0。500 帧时护盾恢复至 150，免疫实体保持 300 点生命，两个地格效果按期消失。新进程逐帧比较 [500 个哈希](../crates/engine-client/tests/fixtures/m2-combat-500-hashes.txt)。回归把第 200 帧的计数增量改为 0，要求前 199 帧一致，第 200 帧首次分歧。
+即时武器先使目标生命从 100 降到 75，再为攻击者挂载状态。投射物飞行时另一目标仍有 100 点生命。到达后，串联阶段依次结算命中、释放投射物、用原事件的 `Source` 标记发射者，目标剩 55 点生命。护盾实体初始生命 250、地格脉冲后为 230，录像第 200 帧再次命中后生命 200 且护盾为 0。500 帧时护盾恢复至 150，免疫实体保持 300 点生命，两个地格效果按期消失。新进程逐帧比较 [500 个哈希](../crates/engine-client/tests/fixtures/combat-hashes.txt)。回归把第 200 帧的计数增量改为 0，要求前 199 帧一致，第 200 帧首次分歧。
 
-历史 V17 验收末帧为 `add58332fdad51b6`。当前 V19 战斗录像使用规则 V14 与状态 V21，末帧为 `214baa6765d56674`。Windows 与 Linux CI 均在独立进程录制和读回这一场景。新版战斗预设另由纯 INI 测试覆盖。[历史 V17 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/46696391221) · [V19 PR](https://github.com/YuriPlanet/vera-atomic/pull/33) · [状态与战斗预设](status.md)
+历史 V17 验收末帧为 `add58332fdad51b6`。历史 V19 战斗录像使用规则 V14 与状态 V21，末帧为 `214baa6765d56674`。Windows 与 Linux CI 均在独立进程录制和读回这一场景。新版战斗预设另由纯 INI 测试覆盖。[历史 V17 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/46696391221) · [V19 PR](https://github.com/YuriPlanet/vera-atomic/pull/33) · [状态与战斗预设](status.md)

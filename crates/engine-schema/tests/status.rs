@@ -148,7 +148,7 @@ fn status_ids_are_not_affected_by_other_section_kinds() {
     let base = compile_ini("base", "[Status:A]\n[Status:Z]\n[Entity:U]\nStatuses=Z\n").unwrap();
     let extra = compile_ini(
         "extra",
-        "[Effect:A]\nOp=Eff_DestroySelf()\n[Status:A]\n[Status:Z]\n[Entity:U]\nStatuses=Z\n",
+        "[Effect:A]\nOp=Eff_DestroyEntity(Self)\n[Status:A]\n[Status:Z]\n[Entity:U]\nStatuses=Z\n",
     )
     .unwrap();
     assert_eq!(

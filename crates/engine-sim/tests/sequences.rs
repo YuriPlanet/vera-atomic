@@ -92,10 +92,7 @@ fn event_id(c: &engine_schema::Compilation, name: &str) -> EventId {
 fn staged_synchronous_damage_adjustments_are_rejected_with_event_id() {
     for (event, operation) in [
         ("OnPreFatalDamage", "Eff_PreventDeath()"),
-        (
-            "OnPreTakeDamage",
-            "Eff_InterceptDamageToCounter(Self,Shield)",
-        ),
+        ("OnPreTakeDamage", "Eff_SetDamage(0)"),
     ] {
         let ini = format!(
             "[Counter:Shield]\nScope=Entity\nMin=0\nMax=10\nInitial=10\n[Entity:Unit]\nVitality.MaxHP=100\nEvents=Hook\n[Event:Hook]\nEvent={event}\nEffect=Alias\n[Effect:Alias]\nOp=Outer\n[Effect:Outer]\nSequence=Inner\n[Effect:Inner]\nSequence=Leaf\n[Effect:Leaf]\nOp={operation}\n"
@@ -261,7 +258,7 @@ fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
     // A 33x33 radius-16 query visits 25 chunks and these five occupants.
     // Exhaust the splash work without consuming named-effect work during this
     // independent priming root.
-    let repeated_splash = std::iter::repeat_n("Eff_DealDamage(Self,1,Blast)", 2185)
+    let repeated_splash = std::iter::repeat_n("Eff_DealDamage(Self,1,Warhead=Blast)", 2185)
         .collect::<Vec<_>>()
         .join(",");
     let mut priming = vec!["E0000"; 15];
@@ -286,7 +283,7 @@ fn failed_parallel_lanes_charge_all_named_work_independent_of_event_names() {
 [Event:{long_event}]\nEvent=OnSpawn\nEffect=LongSequence\n\
 [Event:ProbeEvent]\nEvent=OnSpawn\nEffect=ProbeLeaf\n\
 [Effect:SplashSequence]\nSequence=SplashLeaf\n\
-[Effect:SplashLeaf]\nOp=Eff_DealDamage(Self,1,Blast)\n\
+[Effect:SplashLeaf]\nOp=Eff_DealDamage(Self,1,Warhead=Blast)\n\
 [Effect:LongSequence]\nSequence=E0001\n\
 [Effect:ProbeLeaf]\nOp=Eff_SetTag(Self,ProbeTag,true)\n{definitions}",
             priming.join(",")

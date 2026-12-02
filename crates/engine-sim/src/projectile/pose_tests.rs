@@ -17,7 +17,7 @@ fn setup(profile: &str) -> (Sim, SlotHandle, SlotHandle, TemplateId) {
         "[Locomotor:Shot]\nMode=Ballistic\n{profile}\n\
 [Entity:Source]\nComponents=Transform\n\
 [Entity:Target]\nComponents=Transform,Vitality\nVitality.MaxHP=100\n\
-[Entity:Shot]\nComponents=Transform,Locomotor_Ballistic,Collider,EcaHost\nLocomotor=Shot\nEvents=Hit\n\
+[Entity:Shot]\nComponents=Transform,Collider,EcaHost\nLocomotor=Shot\nEvents=Hit\n\
 [Event:Hit]\nEvent=OnReachTarget\nCondition=Cond_Always\nEffect=Eff_DealDamage(Target,40)\n"
     );
     let compiled = compile_ini("projectile-pose.ini", &ini).unwrap();

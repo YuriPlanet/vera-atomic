@@ -14,7 +14,6 @@ pub(super) enum ResolvedEffect {
     Sequence(EffectId),
     Set(EffectId),
 }
-
 pub(super) fn resolve_event(
     rules: &Rules,
     mut effect: Effect,
@@ -187,17 +186,5 @@ impl EventValidation {
             }
         }
         true
-    }
-}
-
-pub(super) fn resolve_leaf(
-    rules: &Rules,
-    effect: Effect,
-    budget: &mut usize,
-) -> Result<Effect, ()> {
-    match resolve_event(rules, effect, budget)? {
-        ResolvedEffect::Leaf(effect) => Ok(effect),
-        // Automatic weapon intents currently accept one prevalidated leaf only.
-        ResolvedEffect::Sequence(_) | ResolvedEffect::Set(_) => Err(()),
     }
 }

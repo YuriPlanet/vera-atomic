@@ -100,6 +100,7 @@ impl Sim {
     /// Launch from two live handles. The projectile does not occupy a ground cell.
     /// Non-guided projectiles aim at the target's launch position. Impact binds
     /// Target only if the same generation is still in the destination cell.
+    /// The submitting bucket validates statuses after all writes are visible.
     pub(super) fn launch_projectile(
         &mut self,
         source: SlotHandle,
@@ -176,7 +177,6 @@ impl Sim {
                 spawned: false,
             },
         );
-        self.flush_pending_statuses();
         Ok(entity)
     }
 
@@ -304,11 +304,7 @@ impl Sim {
                     } else if flight.phase < 2 {
                         let z = current_z.saturating_add(flight.speed).min(cruise);
                         let (position, horizontal_arrived) =
-                            if profile.trajectory == Trajectory::Raise {
-                                math::linear(current.position, flight.aim, flight.speed)
-                            } else {
-                                math::vertical_approach(current.position, flight.aim, flight.speed)
-                            };
+                            math::linear(current.position, flight.aim, flight.speed);
                         if horizontal_arrived && z == cruise {
                             flight.phase = 2;
                         }
@@ -341,11 +337,11 @@ impl Sim {
         }
         // Every trajectory above reads one world snapshot. Publish all movement
         // before any spawn or arrival event can change another projectile.
+        for (stored, update) in self.entities.projectiles.values.iter_mut().zip(&updates) {
+            *stored = update.flight;
+        }
         for update in &updates {
             self.commit_spatial_pose(update.entity, update.next);
-            self.entities
-                .projectiles
-                .insert(update.entity.slot, update.flight);
         }
         // Only roots and terminal flights need canonical ordering; ordinary
         // motion is independent and already committed from the snapshot.

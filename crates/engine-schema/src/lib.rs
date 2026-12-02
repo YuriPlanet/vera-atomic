@@ -4,21 +4,21 @@
 //! Deterministic layered compilation into immutable typed simulation rules.
 use std::collections::BTreeMap;
 use std::sync::Arc;
+pub mod ini_text;
 mod rule_compiler;
 pub use rule_compiler::{
-    AbilityDef, AreaLayer, AreaShape, AreaSort, ArmorDef, CastStepDef, ConditionDef,
-    DamageResponse, DataLinkDef, EffectDef, EntityDef, EventDef, FilterDef, LocomotorDef,
-    ProjectileFlightDef, QueueManagerDef, SearchAreaDef, SplashShape, StatusDef, TileEffectDef,
-    TypedTables, UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef, ValueExprDef, WarheadDef,
-    WeaponSlotDef,
+    AbilityDef, AreaLayer, AreaShape, AreaSort, ArmorDef, CastStepDef, ConditionDef, DataLinkDef,
+    EffectDef, EntityDef, EventDef, FilterDef, LocomotorDef, ProjectileFlightDef, QueueManagerDef,
+    SearchAreaDef, SplashShape, StatusDef, TileEffectDef, TypedTables, UiBindingDef, UiButtonDef,
+    UiPanelDef, UiSlotDef, ValueExprDef, WarheadDef, WeaponSlotDef,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, CastStepId, Color, Component, ConditionId, ConditionOp,
-    CostMode, CounterComparison, DamageOverflow, DataLinkId, DestinationSelector, EffectId,
-    EffectOp, EventId, EventOp, FilterId, FilterOp, LocomotorId, LocomotorMode, ModifierKind,
-    QueueManagerId, QueueMode, Relation, SearchAreaId, SourceLost, SourceOp, StatusId, StepConnect,
-    TileEffectId, Trajectory, TriggerMode, UiBindingId, UiButtonId, UiPanelId, UiSlotId,
-    ValueExprId, ValueOp, WarheadId, WeaponSlotId,
+    CostMode, CounterComparison, DataLinkId, DestinationSelector, EffectId, EffectOp, EventId,
+    EventOp, FilterId, FilterOp, LocomotorId, LocomotorMode, ModifierKind, QueueManagerId,
+    QueueMode, Relation, SearchAreaId, SourceLost, SourceOp, StatusId, TileEffectId, Trajectory,
+    TriggerMode, UiBindingId, UiButtonId, UiPanelId, UiSlotId, ValueExprId, ValueInput, ValueOp,
+    WarheadId, WeaponSlotId,
 };
 pub use rule_compiler::{IniLayer, Kind as RuleKind, Symbol as RuleSymbol, compile_layers};
 pub type EventKind = EventOp;
@@ -102,30 +102,26 @@ impl Rules {
     pub fn rules(&self) -> &[RuleDef] {
         &self.0.events
     }
-    /// Resolves the nearest authored armor response for both targeting and damage.
-    pub fn damage_response(
-        &self,
-        warhead: Option<WarheadId>,
-        armor: Option<ArmorId>,
-    ) -> DamageResponse {
-        self.resolve_damage_response(warhead, armor, None)
+    /// Resolves the nearest authored armor factor in Q32.32.
+    pub fn armor_factor(&self, warhead: Option<WarheadId>, armor: Option<ArmorId>) -> i64 {
+        self.resolve_armor_factor(warhead, armor, None)
             .expect("unbounded lookup")
     }
-    /// The same response lookup with a deterministic per-armor-step budget.
-    pub fn damage_response_bounded(
+    /// Resolves the factor with a deterministic per-armor-step budget.
+    pub fn armor_factor_bounded(
         &self,
         warhead: Option<WarheadId>,
         armor: Option<ArmorId>,
         budget: &mut usize,
-    ) -> Option<DamageResponse> {
-        self.resolve_damage_response(warhead, armor, Some(budget))
+    ) -> Option<i64> {
+        self.resolve_armor_factor(warhead, armor, Some(budget))
     }
-    fn resolve_damage_response(
+    fn resolve_armor_factor(
         &self,
         warhead: Option<WarheadId>,
         mut armor: Option<ArmorId>,
         mut budget: Option<&mut usize>,
-    ) -> Option<DamageResponse> {
+    ) -> Option<i64> {
         if let Some(warhead) = warhead.and_then(|id| self.warheads.get(id.0 as usize)) {
             while let Some(id) = armor {
                 if let Some(left) = budget.as_deref_mut() {
@@ -143,7 +139,7 @@ impl Rules {
                     .and_then(|armor| armor.parent);
             }
         }
-        Some(DamageResponse::default())
+        Some(1_i64 << 32)
     }
     pub fn to_bytes(&self) -> Vec<u8> {
         rule_compiler::encode_tables(&self.0)
@@ -194,11 +190,10 @@ mod tests {
                     tag: TagId(1),
                     present: true
                 },
-                ConditionOp::CompareCounter {
-                    actor: ActorSelector::Self_,
-                    counter: CounterId(0),
+                ConditionOp::CompareValue {
+                    left: ValueInput::Counter(ActorSelector::Self_, CounterId(0)),
                     comparison: CounterComparison::GreaterOrEqual,
-                    value: 2
+                    right: ValueInput::Integer(2)
                 }
             ]
         );
@@ -213,11 +208,11 @@ mod tests {
                 EffectOp::AddCounter {
                     actor: ActorSelector::Self_,
                     counter: CounterId(0),
-                    delta: -1
+                    delta: ValueInput::Integer(-1)
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 14]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 15]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

@@ -7,17 +7,17 @@ use engine_schema::compile_ini;
 use engine_sim::{Command, HouseId, HouseSetup, Position, Sim};
 use std::sync::Arc;
 
-const INI: &str = "[Tag:Target]\n[Warhead:Acquire]\n[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5\n\
+const INI: &str = "[Tag:Target]\n[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5\n\
 [Locomotor:Shell]\nMode=Ballistic\nTrajectory=Arc\nHeight=1\nFlightTime=4\n\
 [Entity:Shooter]\nComponents=Transform,Vitality,Weapons,EcaHost\nVitality.MaxHP=100\nWeapons.Slots=Gun\nEvents=Boost,Expire\n\
 [Entity:Victim]\nComponents=Transform,Vitality\nVitality.MaxHP=100\nTags=Target\n\
-[Entity:Shot]\nComponents=Transform,Locomotor_Ballistic,EcaHost\nLocomotor=Shell\nEvents=Impact\n\
-[WeaponSlot:Gun]\nRange=8\nAbility=Fire\nAcquireWarhead=Acquire\nTargetFilter=Enemy\n\
+[Entity:Shot]\nComponents=Transform,EcaHost\nLocomotor=Shell\nEvents=Impact\n\
+[SearchArea:Acquisition]\nRadius=8\n[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
 [Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Shot)\n\
 [Event:Boost]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,WeaponDamage,2)\n\
 [Event:Expire]\nEvent=OnPeriodicTick(1)\nEffect=Eff_RemoveModifier(Self,Self,WeaponDamage)\n\
-[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,20),Eff_DestroySelf\n";
+[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,20),Eff_DestroyEntity(Self)\n";
 
 fn map() -> Arc<StaticMap> {
     Arc::new(
@@ -104,7 +104,10 @@ fn impact_uses_launch_firepower_after_source_modifier_expires_or_source_despawns
 
 #[test]
 fn impact_splash_shares_the_launch_snapshot_for_all_contacts() {
-    let ini = INI.replace("Eff_DealDamage(Target,20)", "Eff_DealDamage(Self,20,Blast)");
+    let ini = INI.replace(
+        "Eff_DealDamage(Target,20)",
+        "Eff_DealDamage(Self,20,Warhead=Blast)",
+    );
     for despawn in [false, true] {
         let (mut sim, ids) = setup(&ini);
         if despawn {
@@ -124,7 +127,7 @@ fn impact_splash_shares_the_launch_snapshot_for_all_contacts() {
 fn later_derived_eca_damage_keeps_its_own_dynamic_source() {
     let ini = format!("[Counter:C]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n{}[Event:TargetBoost]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,WeaponDamage,3)\n[Event:Changed]\nEvent=OnCounterChanged(C)\nEffect=Eff_DealDamage(Self,10)\n", INI
         .replace("[Entity:Victim]\nComponents=Transform,Vitality\nVitality.MaxHP=100\nTags=Target", "[Entity:Victim]\nComponents=Transform,Vitality,EcaHost\nVitality.MaxHP=100\nTags=Target\nEvents=TargetBoost,Changed")
-        .replace("Eff_DealDamage(Target,20),Eff_DestroySelf", "Eff_AddCounter(Target,C,1),Eff_DealDamage(Target,20),Eff_DestroySelf"));
+        .replace("Eff_DealDamage(Target,20),Eff_DestroyEntity(Self)", "Eff_AddCounter(Target,C,1),Eff_DealDamage(Target,20),Eff_DestroyEntity(Self)"));
     let (mut sim, ids) = setup(&ini);
     sim.step(&[Command::Despawn { entity: ids[0] }]).unwrap();
     for _ in 0..3 {

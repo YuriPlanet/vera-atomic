@@ -4,14 +4,18 @@
 //! Sparse status components and due-frame scheduling.
 use super::*;
 use engine_schema::{ModifierKind, StatusId};
+use std::num::NonZeroUsize;
 use storage::DenseSparseSet;
 use timers::{TimerKind, TimerTarget};
+
+mod queue;
 
 #[derive(Clone, Copy)]
 struct Entry {
     id: StatusId,
     active: bool,
     pending: bool,
+    ready_index: Option<NonZeroUsize>,
 }
 
 #[derive(Default)]
@@ -19,11 +23,11 @@ pub(super) struct Statuses {
     entries: DenseSparseSet<Vec<Entry>>,
     // Derived index of active statuses with damage hooks, ordered by status ID.
     responses: DenseSparseSet<Vec<StatusId>>,
-    validation: timers::Timers,
-    ready: timers::Timers,
+    validation: queue::Queue,
+    ready: Vec<(SlotHandle, StatusId)>,
     scratch: conditions::Scratch,
     changes: Vec<(SlotHandle, StatusId, bool, bool, bool)>,
-    timers: timers::Timers,
+    timers: queue::Queue,
     due: Vec<timers::TimerOccurrence>,
     pulses: Vec<(SlotHandle, EventId)>,
     signals: Vec<EventId>,
@@ -48,55 +52,82 @@ impl Statuses {
             self.entries.insert(entity.slot, Vec::new());
         }
         let entries = self.entries.get_mut(entity.slot).expect("status component");
-        match (entries.binary_search_by_key(&id, |entry| entry.id), present) {
+        let def = &rules.statuses[id.0 as usize];
+        let has_validator = def.disable_validator.is_some() || def.remove_validator.is_some();
+        let removed_ready = match (entries.binary_search_by_key(&id, |entry| entry.id), present) {
             (Err(i), true) => {
+                let ready_index = if has_validator {
+                    self.validation.set(
+                        TimerTarget::Entity(entity),
+                        TimerKind::Signal(EventId(id.0)),
+                        frame,
+                    );
+                    None
+                } else {
+                    self.ready.push((entity, id));
+                    NonZeroUsize::new(self.ready.len())
+                };
                 entries.insert(
                     i,
                     Entry {
                         id,
                         active: false,
                         pending: true,
+                        ready_index,
                     },
                 );
-                let def = &rules.statuses[id.0 as usize];
-                let queue = if def.disable_validator.is_some() || def.remove_validator.is_some() {
-                    &mut self.validation
-                } else {
-                    &mut self.ready
-                };
-                queue.set(
-                    TimerTarget::Entity(entity),
-                    TimerKind::Signal(EventId(id.0)),
-                    frame,
-                );
+                None
             }
             (Ok(i), false) => {
-                entries.remove(i);
+                let entry = entries.remove(i);
                 set_response(&mut self.responses, entity.slot, id, false);
-                self.timers.cancel(
-                    TimerTarget::Entity(entity),
-                    TimerKind::Signal(EventId(id.0)),
-                );
-                self.validation.cancel(
-                    TimerTarget::Entity(entity),
-                    TimerKind::Signal(EventId(id.0)),
-                );
-                self.ready.cancel(
-                    TimerTarget::Entity(entity),
-                    TimerKind::Signal(EventId(id.0)),
-                );
+                if def.period.is_some() {
+                    self.timers.cancel(
+                        TimerTarget::Entity(entity),
+                        TimerKind::Signal(EventId(id.0)),
+                    );
+                }
+                if has_validator {
+                    self.validation.cancel(
+                        TimerTarget::Entity(entity),
+                        TimerKind::Signal(EventId(id.0)),
+                    );
+                }
+                entry.ready_index
             }
-            _ => {}
-        }
+            _ => None,
+        };
         if entries.is_empty() {
             self.entries.remove(entity.slot);
+        }
+        if let Some(index) = removed_ready {
+            self.remove_ready(index);
+        }
+    }
+
+    fn remove_ready(&mut self, index: NonZeroUsize) {
+        let offset = index.get() - 1;
+        self.ready.swap_remove(offset);
+        if let Some(&(entity, id)) = self.ready.get(offset) {
+            let entries = self
+                .entries
+                .get_mut(entity.slot)
+                .expect("ready status entity");
+            let i = entries
+                .binary_search_by_key(&id, |entry| entry.id)
+                .expect("ready status");
+            entries[i].ready_index = Some(index);
         }
     }
 
     pub(super) fn clear_entity(&mut self, entity: SlotHandle) {
+        while let Some(entry) = self.entries.get_mut(entity.slot).and_then(Vec::pop) {
+            if let Some(index) = entry.ready_index {
+                self.remove_ready(index);
+            }
+        }
         self.entries.remove(entity.slot);
         self.validation.remove_entity(entity);
-        self.ready.remove_entity(entity);
         self.responses.remove(entity.slot);
         self.timers.remove_entity(entity);
     }
@@ -174,7 +205,7 @@ impl Statuses {
     pub(super) fn hash(&self, h: &mut hash::Fnv) {
         self.timers.hash(h);
         self.validation.hash(h);
-        self.ready.hash(h);
+        // Ready records are derived from pending entries without validators.
     }
 }
 
@@ -262,12 +293,9 @@ impl Sim {
         let mut changes = std::mem::take(&mut self.entities.statuses.changes);
         let mut remaining = self.entities.statuses.work_remaining;
         let next_validation = self.frame.checked_add(1);
-        while let Some((_, target, kind)) = self.entities.statuses.ready.pop_due(self.frame) {
-            let (TimerTarget::Entity(entity), TimerKind::Signal(EventId(raw))) = (target, kind)
-            else {
-                unreachable!("status ready queue contains only entity statuses")
-            };
-            let id = StatusId(raw);
+        let mut ready = std::mem::take(&mut self.entities.statuses.ready);
+        ready.sort_unstable();
+        for &(entity, id) in &ready {
             if self.is_alive_slot(entity)
                 && let Some(entry) =
                     self.entities
@@ -284,6 +312,8 @@ impl Sim {
                 changes.push((entity, id, true, true, entry.active));
             }
         }
+        ready.clear();
+        self.entities.statuses.ready = ready;
         while !self.entities.statuses.exhausted
             && let Some((_, target, kind)) = self.entities.statuses.validation.peek_due(self.frame)
         {
@@ -376,6 +406,7 @@ impl Sim {
                 .expect("status entry");
             let entry = &mut entries[index];
             entry.pending = false;
+            entry.ready_index = None;
             entry.active = active;
             let def = &self.rules.statuses[id.0 as usize];
             if def.damage_response.is_some() && active != was_active {
@@ -469,5 +500,49 @@ impl Sim {
         self.entities.statuses.pulses = pulses;
         self.entities.statuses.signals = signals;
         self.entities.statuses.selected = selected;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ready_statuses_support_reverse_slots_removal_and_generation_reuse() {
+        let rules = engine_schema::compile_ini("ready.ini", "[Status:New]\n[Status:Old]\n")
+            .unwrap()
+            .rules;
+        let mut statuses = Statuses::default();
+        let old = StatusId(1);
+        let new = StatusId(0);
+        for slot in (0..MAX_ENTITIES as u32).rev() {
+            let entity = SlotHandle {
+                slot,
+                generation: 0,
+            };
+            statuses.set(&rules, entity, old, true, 1);
+            statuses.set(&rules, entity, new, true, 1);
+        }
+        for slot in 0..MAX_ENTITIES as u32 {
+            let previous = SlotHandle {
+                slot,
+                generation: 0,
+            };
+            statuses.set(&rules, previous, old, false, 1);
+            statuses.clear_entity(previous);
+            let replacement = SlotHandle {
+                slot,
+                generation: 1,
+            };
+            statuses.set(&rules, replacement, new, true, 1);
+        }
+        assert_eq!(statuses.ready.len(), MAX_ENTITIES);
+        for (index, &(entity, id)) in statuses.ready.iter().enumerate() {
+            assert_eq!(entity.generation, 1);
+            assert_eq!(id, new);
+            let entries = statuses.entries.get(entity.slot).unwrap();
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].ready_index.unwrap().get(), index + 1);
+        }
     }
 }

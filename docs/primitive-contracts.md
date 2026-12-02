@@ -12,7 +12,7 @@
 
 `compile_ini` 与分层 `compile_layers` 共用同一编译流程，产出唯一的不可变强类型 `Rules` 和独立符号信息。`Rules` 内各类别的 ID 是 `u32` 类型化索引，名称和源位置属于符号表。同类别按名称分配 ID，新增其他类别不改变已有类别的分配顺序。实体模板自动获得同名标签。预设在编译期展开，生成节经过同一套验证。静态检查涵盖类型、引用、字段约束及同步条件和效果组合环。[编译入口与预设](rule-compiler.md) · [编译回归](../crates/engine-schema/tests/rule_compiler.rs)
 
-`Rules` 使用单一强类型表。数值编码为 V14，使用小端整数、显式枚举值和类型化 ID。编码布局变化须更新版本及回归基准，符号信息独立保存。[当前格式](rule-compiler.md)
+`Rules` 使用单一强类型表。数值编码为 V15，使用小端整数、显式枚举值和类型化 ID。编码布局变化须更新版本及回归基准，符号信息独立保存。[当前格式](rule-compiler.md)
 
 规则表中的整数一般是 `i64`。计数值和增量的量纲由具体规则决定。已运行的 ECA 周期和信号延迟使用帧，执行时序见事件契约。自动武器的冷却使用帧，射程使用 Q32.32 格数。主动技能的充能等时序目前静态编译。`Appearance.Alpha` 是范围为 0 至 1 的 Q32.32 无量纲值，以 `i64` 原始位存储。仿真位置的 `x`、`y` 使用有符号 Q32.32 `SimFixed`，一个水平世界坐标单位等于一个格边长，地图交接见下文。[定点算术](../crates/engine-math/src/lib.rs)
 
@@ -34,7 +34,7 @@ INI 入口为 `[Entity:名称]`，包含 `Tags`、`Components` 及各能力引�
 
 INI 的 `Entity.Components` 编译为 `Vec<Component>`，其他实体字段按 `Option` 或 ID 列表表达。组件枚举及字段见[类型定义](../crates/engine-schema/src/rule_compiler/typed.rs)。
 
-**已实现**的实体标签使用分页位集，非默认实体计数值与 `Status` 按需挂载，销毁时清理对应条目。初始化支持 `Transform`、`Counters`、`EcaHost`、带生命上限的 `Vitality`、声明式状态及自动 `Weapons`。投射物和地面移动分别读取 `Locomotor.Mode=Ballistic` 和 `GroundTrack`。旧的 `Locomotor_Ballistic`、`Locomotor_Track` 组件名由编译器与 `Locomotor.Mode` 校验一致后归一化。`CommandQueue` 支持地图移动命令，UI 绑定和外观声明的执行由各自运行器接入。[状态契约](status.md) · [规则编译](rule-compiler.md)
+**已实现**的实体标签使用分页位集，非默认实体计数值与 `Status` 按需挂载，销毁时清理对应条目。初始化支持 `Transform`、`Counters`、`EcaHost`、带生命上限的 `Vitality`、声明式状态及自动 `Weapons`。实体通过 `Locomotor` 引用移动器，投射物和地面移动分别读取 `Mode=Ballistic` 和 `Mode=GroundTrack`。`CommandQueue` 支持地图移动命令，UI 绑定和外观声明的执行由各自运行器接入。[状态契约](status.md) · [规则编译](rule-compiler.md)
 
 ### 3. 作用域标签
 
@@ -62,9 +62,9 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 ### 7. 事件、条件与效果
 
-`[Event:名称]` 定义 `Event`、`Condition`、`Effect` 和可选 `Global`，可由 `Entity.Events` 挂载。`[Effect:名称]` 恰选 `Op`、`Set` 或 `Sequence`。`Set` 将子效果合入同桶，`Sequence` 显式分隔阶段。编译产出 `EventDef`、`EffectDef`、具名操作及类型化 ID，事件的模板订阅在编译链接时建立。事件与操作定义属于 `Rules`，事件队列、诊断和被效果修改的状态属于 `engine-sim`。
+`[Event:名称]` 定义 `Event`、`Condition`、`Effect` 和可选 `Global`，可由 `Entity.Events` 挂载。同步伤害事件还支持 `Order`。`[Effect:名称]` 恰选 `Op`、`Set` 或 `Sequence`。`Set` 将子效果合入同桶，`Sequence` 显式分隔阶段。编译产出 `EventDef`、`EffectDef`、具名操作及类型化 ID，事件的模板订阅在编译链接时建立。事件与操作定义属于 `Rules`，事件队列、诊断和被效果修改的状态属于 `engine-sim`。
 
-事件和自动武器可以引用由 `Op` 链接到运行器已支持叶操作的具名效果；引用保留原事件角色和桶前态。事件解析的具名节点受到每条路径与每帧工作预算约束。事件还可引用 `Sequence`。同桶启动的多个序列按阶段合并，阶段内提交产生的事件和伤害全部结算后再进入下一阶段。序列使用原事件角色并按代际校验实体。自动武器仍执行单一开火叶；跨帧续体单独验收。[串联效果契约](effect-sequences.md)
+事件与自动武器共用效果执行器，具名引用保留原事件角色与桶前态。具名节点受路径和每帧工作预算约束。同桶启动的多个序列按阶段合并。每个阶段产生的事件和伤害结算后才进入下一阶段。序列按代际校验其原始实体角色。跨帧续体单独验收。[串联效果契约](effect-sequences.md)
 
 **运行时验收**涵盖 `OnSpawn`、`OnCounterChanged`、`OnPeriodicTick`、`OnCustomSignal`、同步伤害钩子和投射物到达。生成和计数变化匹配全局规则及实体模板规则。计数变化使用实际被修改的作用域。延迟自定义信号保留排程时的 `Source` 句柄和 `CasterHouse`，到期主体是接收者。通用续体所需的原始 `Target` 保留仍待实现。所有实体角色在使用时校验存活和代际。[延迟信号归属回归](../crates/engine-sim/tests/caster_attribution.rs)
 
@@ -74,13 +74,13 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 #### 生命与伤害阶段
 
-`Vitality.MaxHP` 用正整数声明生命上限，`Vitality.Armor` 引用可声明 `Parent` 的护甲，父链至多包含 256 个定义。弹头以 `Verses=Armor(factor,acquire,retaliate,force)` 分别表达倍率和三种许可。继承查表取最近一层的声明，缺省为倍率 1 和允许。`Eff_DealDamage` 可携带弹头引用，负值恢复生命并按上限截断。
+`Vitality.MaxHP` 用正整数声明生命上限，`Vitality.Armor` 引用可声明 `Parent` 的护甲，父链至多包含 256 个定义。弹头以 `Verses=Armor(factor)` 表达倍率，继承查表取最近一层的声明，缺省倍率为 1。开火许可来自筛选器。`Eff_DealDamage` 可指定 `Warhead=名称`，负值使用直接恢复语义。
 
 命中按火力、护甲前改写、护甲及受伤倍率、受伤前钩子和可能的致死前拦截推进。同桶不兼容的改写会撤销，`Eff_PreventDeath()` 可保留至少 1 点生命。生命变化触发受击方的 `OnPostTakeDamage`。正生命损失随后触发有效来源模板上的 `OnPostDealDamage`，其 `Self` 和 `Source` 指向攻击者，`Target` 仍绑定受击句柄。死亡钩子在来源侧处理之后执行。`Eff_Heal` 直接在存活目标的生命上限内恢复。`CasterHouse` 可用于来源销毁后的阵营级效果。派生命中沿用原事件根的预算，状态周期恢复在普通伤害结算之后。[伤害契约](damage-primitives.md) · [状态与治疗](status.md)
 
 ### 8. 技能
 
-`[Ability:名称]`、`[CastStep:名称]`、`[DataLink:名称]`、`[QueueManager:名称]` 和 `[WeaponSlot:名称]` 表达触发模式、筛选器、冷却和充能、费用模式、多步效果、队列、生产模板与数据链。编译结果是相应 `Def`，字段为可选枚举、布尔值、非负 `i64`、操作列表和类型化 ID。自动武器冷却以帧计，旧 `Range` 编译成圆柱 `SearchArea` 的 Q32.32 半径。
+`[Ability:名称]`、`[CastStep:名称]`、`[DataLink:名称]`、`[QueueManager:名称]` 和 `[WeaponSlot:名称]` 表达触发模式、筛选器、冷却和充能、费用模式、多步效果、队列、生产模板与数据链。编译结果是相应 `Def`，字段为可选枚举、布尔值、非负 `i64`、操作列表和类型化 ID。自动武器冷却以帧计，范围使用具名 `SearchArea` 的 Q32.32 半径。
 
 挂载在武器槽中的自动瞬时伤害和发射实体能力已进入运行时。槽位筛选在移动后基于同一前态求值，冷却使用到期帧计时器。活动飞行从同一位置快照计算，提交位置后按槽位处理到达事件。正半径范围伤害共享每帧 65,536 次分块和候选访问预算，耗尽时诊断并丢弃当前事件桶或自动开火意图。主动施放、付费、取消、技能状态机和数据链在 M3 定义并验收。[自动武器契约](automatic-weapons.md) [飞行契约](projectile-flight.md)
 
@@ -103,7 +103,7 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 | 数据 | 所有者 | 消费和写入边界 |
 | --- | --- | --- |
 | 格网坐标、地面高度、静态通行性 | `engine-map` | 格网 `x`、`y` 各为有符号 `i32`，地面高度为有符号 `i16` 离散高度级，地面静态阻挡为 `bool`，`true` 表示阻挡。地图加载后向仿真提供只读查询，仿真不修改静态地图。导入器负责将源地图几何、轴向和高度转换到此约定。 |
-| 世界位置、动态占用、指令队列 | `engine-sim` | `x`、`y`、绝对 `z` 都是有符号 Q32.32 世界格数，一级地图高度等于 13/32 世界格。该比例是 VERA 的选择，不代表原版兼容性。客户端每级投影 8 像素，实体与地形共用标尺。`Layer` 区分地面、空中和预留的地下层，`surface_id` 目前取 0。地面高度在实际位置跨格提交时对齐所在格。仿真独占状态写入并按确定性顺序处理移动和占用，`Sim::spatial_pose` 返回完整实体姿态。 |
+| 世界位置、动态占用、指令队列 | `engine-sim` | `x`、`y`、绝对 `z` 都是有符号 Q32.32 世界格数，一级地图高度等于 13/32 世界格。该比例是 VERA 的选择，不代表原版兼容性。客户端每级投影 15 像素，实体与地形共用标尺。`Layer` 区分地面、空中和预留的地下层，`surface_id` 目前取 0。地面高度在实际位置跨格提交时对齐所在格。仿真独占状态写入并按确定性顺序处理移动和占用，`Sim::spatial_pose` 返回完整实体姿态。 |
 | 帧号、实体 ID、位置、朝向、所属 House、外观资源引用的快照 | `engine-render-proto` | 帧号为 `u64`，实体 ID 是供选择与提交命令使用的不透明 `u64`。`x`、`y`、绝对 `z` 各为有符号 Q32.32，空间层和 `u16` 表面 ID 随实体透传，House ID 为 `u32`，外观资源引用为可选的本局 `u32` 索引。朝向为 `u16` 周角，0 指向格网正 `x`，数值增加时转向格网正 `y`，65536 个等分为一整周。应用在完整帧提交后发布只读快照，保留仿真的规范枚举顺序。 |
 
 世界坐标原点 `(0,0)` 位于格子 `(0,0)` 的双轴低坐标角点。格子 `(i,j)` 覆盖 `[i,i+1) × [j,j+1)`，中心为 `(i+0.5,j+0.5)`。世界坐标分别沿两轴向负无穷取整得到格坐标，负数也遵守该规则。坐标恰在整数边界时归入该轴正方向的下一个格子。源地图几何、轴向和高度到此坐标系的实际转换由导入器负责。

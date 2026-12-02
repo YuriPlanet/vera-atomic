@@ -3,27 +3,24 @@
 //! Bounded automatic weapon selection on a map-indexed spatial snapshot.
 use super::spatial::spend;
 use super::{
-    damage::Hit,
-    events::Event,
+    events::{Event, EventRules},
     hash::Fnv,
     storage::BitSet,
     timers::{TimerKind, TimerTarget},
     *,
 };
-use engine_schema::{ModifierKind, Relation, TriggerMode};
+use engine_schema::{AbilityId, ModifierKind, Relation, TriggerMode};
 
 const PER_SHOOTER: usize = 2048;
 const PER_FRAME: usize = 65536;
-// At least one slot and chunk plus two units of candidate/relation work:
-// shooter and target, or shooter and an explicit self-relation check.
-const MIN_SELECTION_WORK: usize = 4;
-
 #[derive(Clone, Copy)]
-pub(super) struct FireIntent {
-    pub(super) source: SlotHandle,
-    pub(super) target: SlotHandle,
-    pub(super) effect: Effect,
-    pub(super) firepower: i64,
+struct FireIntent {
+    source: SlotHandle,
+    target: SlotHandle,
+    ability: AbilityId,
+    firepower: i64,
+    weapon_index: u32,
+    cooldown: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +36,7 @@ pub enum WeaponDiagnosticKind {
     EventLimit,
     FrameEventLimit,
     SplashWorkLimit,
+    EffectRejected(DiagnosticKind),
 }
 
 pub(super) struct Weapons {
@@ -46,6 +44,7 @@ pub(super) struct Weapons {
     active_count: usize,
     cursor: Option<u32>,
     diagnostics: Vec<WeaponDiagnostic>,
+    shots: Vec<FireIntent>,
 }
 impl Weapons {
     pub(super) fn new() -> Self {
@@ -54,6 +53,7 @@ impl Weapons {
             active_count: 0,
             cursor: None,
             diagnostics: Vec::new(),
+            shots: Vec::new(),
         }
     }
     pub(super) fn clear_diagnostics(&mut self) {
@@ -89,7 +89,14 @@ impl Weapons {
     }
 }
 
-pub(super) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_map: bool) -> bool {
+pub(super) fn supported(
+    rules: &Rules,
+    event_rules: &EventRules,
+    template: TemplateId,
+    entity: &engine_schema::EntityDef,
+    has_map: bool,
+    validation: &mut effects::EventValidation,
+) -> bool {
     if entity.weapon_slots.is_empty() {
         return !entity.components.contains(&Component::Weapons);
     }
@@ -104,18 +111,8 @@ pub(super) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_ma
             else {
                 return false;
             };
-            let [effect] = ability.effects.as_slice() else {
-                return false;
-            };
-            let mut effect_budget = PER_SHOOTER - MIN_SELECTION_WORK;
-            let Ok(effect) = effects::resolve_leaf(rules, *effect, &mut effect_budget) else {
-                return false;
-            };
             slot.search_area
                 .is_some_and(|area| area_effects::supported(rules, area))
-                && slot
-                    .acquire_warhead
-                    .is_none_or(|id| rules.warheads.get(id.0 as usize).is_some())
                 && slot
                     .select_conditions
                     .iter()
@@ -128,24 +125,18 @@ pub(super) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_ma
                     .is_none_or(|f| target_filter::supported(rules, f))
                 && ability.trigger_mode == Some(TriggerMode::Auto)
                 && ability.cooldown.is_some_and(|v| v > 0)
-                && match effect {
-                    Effect::DealDamage(ActorSelector::Target, _, _) => true,
-                    Effect::SpawnEntity(template) => rules
-                        .templates()
-                        .get(template.0 as usize)
-                        .is_some_and(|def| {
-                            def.locomotor
-                                .and_then(|id| rules.locomotors.get(id.0 as usize))
-                                .is_some_and(crate::projectile::valid_locomotor)
-                        }),
-                    _ => false,
-                }
+                && events::ability_effects_supported(
+                    rules,
+                    event_rules,
+                    template,
+                    ability,
+                    validation,
+                )
                 && ability.auto_charge.is_none()
                 && ability.charge_time.is_none()
                 && ability.cost_mode.is_none()
                 && ability.cast_steps.is_empty()
                 && ability.cancel_on_right_click.is_none()
-                && ability.step_connect.is_none()
                 && ability.on_cancel_effect.is_empty()
                 && ability.queue_manager.is_none()
                 && ability.produce_entity.is_none()
@@ -162,7 +153,7 @@ impl Sim {
         &self,
         shooter: SlotHandle,
         budget: &mut usize,
-    ) -> Result<Option<(usize, FireIntent, u64)>, ()> {
+    ) -> Result<Option<FireIntent>, ()> {
         let entity =
             &self.rules.templates()[self.entities.templates[shooter.slot as usize].0 as usize];
         let rate = self.combined_modifier_bounded(shooter, ModifierKind::AttackSpeed, budget)?;
@@ -187,15 +178,8 @@ impl Sim {
                 continue;
             }
             let slot = &self.rules.weapon_slots[id.0 as usize];
-            let ability = &self.rules.abilities[slot.ability.unwrap().0 as usize];
-            let [effect] = ability.effects.as_slice() else {
-                unreachable!()
-            };
-            let effect = effects::resolve_leaf(&self.rules, *effect, budget)?;
-            let acquire_warhead = slot.acquire_warhead.or(match effect {
-                Effect::DealDamage(_, _, warhead) => warhead,
-                _ => None,
-            });
+            let ability_id = slot.ability.unwrap();
+            let ability = &self.rules.abilities[ability_id.0 as usize];
             let mut area = slot.search_area.unwrap();
             area.radius = ((i128::from(area.radius) * i128::from(range)) >> 32)
                 .clamp(0, i128::from(area_effects::MAX_RADIUS)) as i64;
@@ -217,9 +201,6 @@ impl Sim {
                 budget,
                 |candidate, event, budget| {
                     let target = candidate.entity;
-                    let Some(template) = self.template_slot(target) else {
-                        return Ok(());
-                    };
                     if area.target_filter.is_none()
                         && slot.target_filter.is_none()
                         && ability.target_filter.is_none()
@@ -256,19 +237,6 @@ impl Sim {
                     )? {
                         return Ok(());
                     }
-                    if let Some(warhead) = acquire_warhead {
-                        let response = self
-                            .rules
-                            .damage_response_bounded(
-                                Some(warhead),
-                                self.rules.templates()[template.0 as usize].armor,
-                                budget,
-                            )
-                            .ok_or(())?;
-                        if !response.acquire {
-                            return Ok(());
-                        }
-                    }
                     if best.is_none_or(|previous| candidate < previous) {
                         best = Some(candidate);
                     }
@@ -279,17 +247,18 @@ impl Sim {
                 let target = candidate.entity;
                 let firepower =
                     self.combined_modifier_bounded(shooter, ModifierKind::WeaponDamage, budget)?;
-                let hit = FireIntent {
-                    source: shooter,
-                    target,
-                    effect,
-                    firepower,
-                };
                 let base = ability.cooldown.unwrap() as u128;
                 let cooldown = (base << 32)
                     .div_ceil(rate as u128)
                     .min(u128::from(u64::MAX));
-                return Ok(Some((weapon_index, hit, cooldown as u64)));
+                return Ok(Some(FireIntent {
+                    source: shooter,
+                    target,
+                    ability: ability_id,
+                    firepower,
+                    weapon_index: weapon_index as u32,
+                    cooldown: cooldown as u64,
+                }));
             }
         }
         Ok(None)
@@ -300,7 +269,7 @@ impl Sim {
         }
         let start = self.weapons.cursor.map_or(0, |slot| slot as usize + 1);
         let mut remaining = PER_FRAME;
-        let mut shots = Vec::new();
+        let mut shots = std::mem::take(&mut self.weapons.shots);
         let active = &self.weapons.active;
         for slot in active
             .iter_from(start)
@@ -324,7 +293,7 @@ impl Sim {
             remaining -= allowance - work;
             self.weapons.cursor = Some(slot);
             match selected {
-                Ok(Some((index, hit, cooldown))) => shots.push((slot, index, hit, cooldown)),
+                Ok(Some(shot)) => shots.push(shot),
                 Ok(None) => {}
                 Err(()) => self.weapons.diagnostics.push(WeaponDiagnostic {
                     entity: self.registry.id(shooter),
@@ -337,102 +306,52 @@ impl Sim {
             }
         }
         // Arbitrate in stable entity order after all decisions use the same snapshot.
-        shots.sort_unstable_by_key(|shot| shot.0);
-        for (slot, index, hit, cooldown) in shots {
+        shots.sort_unstable_by_key(|shot| shot.source);
+        for shot in shots.drain(..) {
             if *fused {
                 break;
             }
-            let shooter = SlotHandle {
-                slot,
-                generation: self.entities.generations[slot as usize],
+            if !self.is_alive_slot(shot.source) || !self.is_alive_slot(shot.target) {
+                continue;
+            }
+            let event = Event {
+                bucket: None,
+                subject: SlotTarget::Entity(shot.source),
+                source: Some(shot.source),
+                caster_house: self.owner_slot(shot.source),
+                target: Some(shot.target),
+                depth: 0,
+                sequence_parent: None,
             };
-            if self.dispatch_fire(hit, frame_derived, fused) {
+            if self.dispatch_ability_effects(
+                shot.ability,
+                event,
+                shot.firepower,
+                frame_derived,
+                fused,
+            ) && self.is_alive_slot(shot.source)
+            {
                 self.timers.set(
-                    TimerTarget::Entity(shooter),
-                    TimerKind::AbilityCooldown(index as u32),
-                    self.frame.saturating_add(cooldown),
+                    TimerTarget::Entity(shot.source),
+                    TimerKind::AbilityCooldown(shot.weapon_index),
+                    self.frame.saturating_add(shot.cooldown),
                 );
             }
         }
+        self.weapons.shots = shots;
     }
-    /// Commit one selected firing primitive after all shooters have selected.
-    pub(super) fn dispatch_fire(
-        &mut self,
-        intent: FireIntent,
-        frame_derived: &mut usize,
-        fused: &mut bool,
-    ) -> bool {
-        match intent.effect {
-            Effect::SpawnEntity(template) => {
-                if self
-                    .launch_projectile(intent.source, intent.target, template, intent.firepower)
-                    .is_err()
-                {
-                    self.weapons.diagnostics.push(WeaponDiagnostic {
-                        entity: self.registry.id(intent.source),
-                        kind: WeaponDiagnosticKind::EntityCapacity,
-                    });
-                    return false;
-                }
-            }
-            Effect::DealDamage(ActorSelector::Target, damage, warhead) => {
-                let mut splash_budget = self.splash_work_remaining;
-                let result =
-                    self.damage_contacts(intent.target, damage, warhead, &mut splash_budget);
-                self.splash_work_remaining = splash_budget;
-                let mut contacts = match result {
-                    Ok(contacts) => contacts,
-                    Err(()) => {
-                        self.weapons.diagnostics.push(WeaponDiagnostic {
-                            entity: self.registry.id(intent.source),
-                            kind: WeaponDiagnosticKind::SplashWorkLimit,
-                        });
-                        return false;
-                    }
-                };
-                contacts.retain(|(target, amount)| {
-                    *amount != 0 && self.entities.health.get(target.slot).is_some()
-                });
-                if let Err(reason) = events::derived_limit(0, 0, *frame_derived, contacts.len()) {
-                    let kind = match reason {
-                        DiagnosticKind::EventLimit => WeaponDiagnosticKind::EventLimit,
-                        DiagnosticKind::FrameEventLimit => {
-                            *fused = true;
-                            WeaponDiagnosticKind::FrameEventLimit
-                        }
-                        _ => unreachable!("root hits have no depth limit"),
-                    };
-                    self.weapons.diagnostics.push(WeaponDiagnostic {
-                        entity: self.registry.id(intent.source),
-                        kind,
-                    });
-                    return false;
-                }
-                if !contacts.is_empty() {
-                    *frame_derived += contacts.len();
-                    let token = self.damage.chains.len();
-                    self.damage.chains.push(damage::ChainStatus {
-                        derived: contacts.len(),
-                        stopped: false,
-                    });
-                    let caster_house = self.owner_slot(intent.source);
-                    for (target, amount) in contacts.into_iter() {
-                        self.damage.pending.push(Hit {
-                            source: Some(intent.source),
-                            caster_house,
-                            target,
-                            damage: amount,
-                            firepower: Some(intent.firepower),
-                            warhead,
-                            depth: 0,
-                            sequence_parent: None,
-                            chain: Some(token),
-                        });
-                    }
-                }
-            }
-            _ => unreachable!("unsupported firing effect rejected by initialization"),
-        }
-        true
+
+    pub(super) fn reject_weapon_effect(&mut self, source: SlotHandle, reason: DiagnosticKind) {
+        let kind = match reason {
+            DiagnosticKind::EntityCapacity => WeaponDiagnosticKind::EntityCapacity,
+            DiagnosticKind::EventLimit => WeaponDiagnosticKind::EventLimit,
+            DiagnosticKind::FrameEventLimit => WeaponDiagnosticKind::FrameEventLimit,
+            DiagnosticKind::SplashWorkLimit => WeaponDiagnosticKind::SplashWorkLimit,
+            reason => WeaponDiagnosticKind::EffectRejected(reason),
+        };
+        self.weapons.diagnostics.push(WeaponDiagnostic {
+            entity: self.registry.id(source),
+            kind,
+        });
     }
 }
