@@ -8,6 +8,7 @@ mod advance;
 mod house;
 mod request;
 mod validation;
+mod view;
 pub(super) use validation::{ability_supported, validate_ability};
 
 use super::*;

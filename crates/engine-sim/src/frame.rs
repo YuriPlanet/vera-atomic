@@ -12,10 +12,16 @@ impl Sim {
         let result = self.step_inner(commands);
         if result.is_err() {
             self.halted = true;
+            if let Some(capture) = &mut self.presentation {
+                capture.begin_frame();
+            }
         }
         result
     }
     fn step_inner(&mut self, commands: &[Command]) -> Result<u64, StepError> {
+        if let Some(capture) = &mut self.presentation {
+            capture.begin_frame();
+        }
         self.diagnostics.clear();
         self.splash_work_remaining = MAX_FRAME_SPLASH_WORK;
         self.effect_work_remaining = MAX_FRAME_EFFECT_WORK;

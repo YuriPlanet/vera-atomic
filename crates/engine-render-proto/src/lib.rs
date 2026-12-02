@@ -5,6 +5,9 @@
 //! Q32.32 world-cell coordinates; one terrain height level is 13/32 of a cell.
 #![forbid(unsafe_code)]
 
+pub mod fx;
+pub mod ui;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub x: i32,
@@ -28,6 +31,32 @@ pub enum Layer {
     Subterranean,
 }
 
+/// Current and maximum logical health, in the rule's native integer units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gauge {
+    pub current: i64,
+    pub maximum: i64,
+}
+
+/// One authored counter binding for an entity visible to the application.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntityMeter {
+    pub entity: Handle,
+    pub binding: u32,
+    pub slot: u32,
+    pub counter: u32,
+    pub value: i64,
+    pub min: i64,
+    pub max: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeterError {
+    pub entity: Handle,
+    /// None indicates failure before a particular binding could be inspected.
+    pub binding: Option<u32>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entity {
     pub handle: Handle,
@@ -43,10 +72,21 @@ pub struct Entity {
     pub template_id: u32,
     /// True while this blueprint awaits placement.
     pub blueprint_pending: bool,
+    pub health: Option<Gauge>,
+    /// None until independent turret facing is supported by the simulation.
+    pub turret_facing: Option<u16>,
+    /// Observation-local discontinuity counter, scoped to the complete handle.
+    pub teleport_seq: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RenderFramePacket {
     pub frame: u64,
     pub entities: Vec<Entity>,
+    pub meters: Vec<EntityMeter>,
+    /// Handles whose configured meter bindings could not be observed.
+    pub meter_errors: Vec<MeterError>,
+    pub meter_budget_exhausted: bool,
+    /// Immutable observations for this frame; applications move them to a handoff.
+    pub transient_fx: fx::CueFrame,
 }

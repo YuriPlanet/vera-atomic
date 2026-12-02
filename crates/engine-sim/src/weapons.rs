@@ -313,9 +313,13 @@ impl Sim {
             if *fused {
                 break;
             }
-            if self.spatial_pose_slot(shot.source).is_none()
-                || self.spatial_pose_slot(shot.target).is_none()
-                || self.owner_slot(shot.source) != Some(shot.source_owner)
+            let (Some(source_pose), Some(target_pose)) = (
+                self.spatial_pose_slot(shot.source),
+                self.spatial_pose_slot(shot.target),
+            ) else {
+                continue;
+            };
+            if self.owner_slot(shot.source) != Some(shot.source_owner)
                 || self.owner_slot(shot.target) != Some(shot.target_owner)
             {
                 continue;
@@ -329,14 +333,39 @@ impl Sim {
                 depth: 0,
                 sequence_parent: None,
             };
-            if self.dispatch_ability_effects(
+            // Capture before dispatch: a successful effect can destroy either
+            // endpoint before the accepted shot is reported.
+            let observation = self.presentation.as_ref().map(|_| {
+                let source_template = self.entities.templates[shot.source.slot as usize];
+                let weapon_slot = self.rules.templates()[source_template.0 as usize].weapon_slots
+                    [shot.weapon_index as usize];
+                PresentationEvent::WeaponFired {
+                    source: self.registry.id(shot.source).expect("validated shooter"),
+                    source_template,
+                    weapon_slot,
+                    weapon_index: shot.weapon_index,
+                    ability: shot.ability,
+                    source_pose,
+                    facing: self
+                        .facing_slot(shot.source)
+                        .expect("validated shooter facing"),
+                    target: Some((
+                        self.registry.id(shot.target).expect("validated target"),
+                        target_pose,
+                    )),
+                }
+            });
+            let accepted = self.dispatch_ability_effects(
                 shot.ability,
                 event,
                 shot.firepower,
                 frame_derived,
                 fused,
-            ) && self.is_alive_slot(shot.source)
-            {
+            );
+            if accepted && let Some(observation) = observation {
+                self.record_presentation(observation);
+            }
+            if accepted && self.is_alive_slot(shot.source) {
                 self.timers.set(
                     TimerTarget::Entity(shot.source),
                     TimerKind::AbilityCooldown(shot.weapon_index),

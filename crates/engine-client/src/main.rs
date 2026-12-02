@@ -5,6 +5,7 @@ use engine_client::{
     Camera,
     geometry::{self, CacheStats, StaticGeometry},
     gpu::Gpu,
+    presentation::{Handoff, PublishError},
     select,
     terrain::TerrainIndex,
 };
@@ -29,6 +30,7 @@ use winit::{
 };
 
 const TICK: Duration = Duration::from_millis(50);
+const PRESENTATION_QUEUE_CAPACITY: usize = 65_536;
 
 fn waits_for_first_order(recording: bool, ticks: u64, has_order: bool) -> bool {
     recording && ticks == 0 && !has_order
@@ -46,6 +48,7 @@ struct App {
     session: DemoSession,
     window_size: [u32; 2],
     frame: RenderFramePacket,
+    presentation: Handoff,
     visual_alpha: Vec<Option<i64>>,
     terrain_index: TerrainIndex,
     terrain_geometry: StaticGeometry,
@@ -69,6 +72,21 @@ struct App {
 }
 
 impl App {
+    fn deliver_cues(&mut self) {
+        let batch = self.presentation.take();
+        if batch.dropped != 0 {
+            eprintln!("presentation cues dropped: {}", batch.dropped);
+        }
+        if batch.missed_frames != 0 {
+            eprintln!(
+                "presentation producer frames missed: {}",
+                batch.missed_frames
+            );
+        }
+        // This slice transfers raw cues once; visual/audio playback is a later consumer.
+        drop(batch);
+    }
+
     fn title(&self) -> String {
         let mode = self.patrol.as_ref().map_or(String::new(), |points| {
             format!(
@@ -297,6 +315,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
+                self.deliver_cues();
                 if let (Some(camera), Some(gpu)) = (&self.camera, &mut self.gpu) {
                     let vertices = geometry::build(
                         camera,
@@ -349,6 +368,27 @@ impl ApplicationHandler for App {
                 self.order_rejected = self.session.order_rejected();
             }
             self.frame = self.session.snapshot();
+            let frame_number = self.frame.frame;
+            let cues = std::mem::replace(
+                &mut self.frame.transient_fx,
+                engine_render_proto::fx::CueFrame {
+                    frame: frame_number,
+                    ..Default::default()
+                },
+            );
+            let result = self.presentation.publish(&cues);
+            let result = if result == Err(PublishError::FrameGap) {
+                self.presentation
+                    .skip_gap(cues.frame)
+                    .and_then(|()| self.presentation.publish(&cues))
+            } else {
+                result
+            };
+            if let Err(error) = result
+                && error != PublishError::Capacity
+            {
+                eprintln!("presentation cue delivery error: {error:?}");
+            }
             let live: BTreeSet<_> = self
                 .frame
                 .entities
@@ -360,6 +400,7 @@ impl ApplicationHandler for App {
             self.next_tick = now + TICK;
             self.update_title();
             if self.recording && self.frames.is_some_and(|limit| self.ticks >= limit) {
+                self.deliver_cues();
                 event_loop.exit();
                 return;
             }
@@ -435,6 +476,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if record.is_some() {
         session.start_recording()?;
     }
+    session.enable_presentation();
     let frame = session.snapshot();
     let visual_alpha = session.visual_alpha();
     let terrain_index = TerrainIndex::new(session.terrain());
@@ -444,6 +486,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         window_size,
         session,
         frame,
+        presentation: Handoff::new(PRESENTATION_QUEUE_CAPACITY),
         visual_alpha,
         terrain_index,
         terrain_geometry,

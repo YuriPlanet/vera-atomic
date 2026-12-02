@@ -79,6 +79,7 @@ impl Sim {
                 .as_mut()
                 .unwrap()
                 .facing = facing;
+            self.presentation_teleport(entity);
         }
     }
 }

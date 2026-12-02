@@ -129,6 +129,14 @@ pub fn record() -> io::Result<(Replay, Observations)> {
 pub fn record_with_trace(
     enabled: bool,
 ) -> io::Result<(Replay, Observations, Vec<RuleTraceRecord>)> {
+    record_combat(enabled, false, |_| {})
+}
+
+fn record_combat(
+    trace: bool,
+    presentation: bool,
+    mut observe: impl FnMut(&Sim),
+) -> io::Result<(Replay, Observations, Vec<RuleTraceRecord>)> {
     let compiled = compile()?;
     let rally = compiled
         .symbols
@@ -200,8 +208,10 @@ pub fn record_with_trace(
     let houses = houses();
     let mut sim = Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&world))
         .map_err(other)?;
-    sim.set_rule_trace_enabled(enabled);
+    sim.set_rule_trace_enabled(trace);
+    sim.set_presentation_enabled(presentation);
     sim.step(&setup).map_err(other)?;
+    observe(&sim);
     event_result(&compiled.symbols, sim.diagnostics())?;
     let unit = sim
         .entities()
@@ -266,6 +276,7 @@ pub fn record_with_trace(
             _ => Vec::new(),
         };
         recorder.step(&mut sim, &commands)?;
+        observe(&sim);
         event_result(&compiled.symbols, sim.diagnostics())?;
         match frame {
             1 => {
@@ -402,5 +413,29 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn combat_presentation_events_preserve_the_existing_golden_replay() {
+        use engine_sim::PresentationEvent;
+
+        let mut fired = false;
+        let mut launched = false;
+        let mut arrived = false;
+        let (replay, observed, _) = record_combat(false, true, |sim| {
+            assert_eq!(sim.presentation_dropped(), 0);
+            for event in sim.presentation_events() {
+                match event {
+                    PresentationEvent::WeaponFired { .. } => fired = true,
+                    PresentationEvent::ProjectileLaunched { .. } => launched = true,
+                    PresentationEvent::ProjectileArrived { .. } => arrived = true,
+                }
+            }
+        })
+        .unwrap();
+
+        assert!(fired && launched && arrived);
+        assert_eq!(observed, expected());
+        assert!(matches_golden(&verify(&replay).unwrap()));
     }
 }

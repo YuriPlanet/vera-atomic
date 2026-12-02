@@ -240,6 +240,8 @@ pub use movement::{
     MovementDiagnostic, MovementDiagnosticKind, MovementStatus, MovementWork, PATHS_PER_FRAME,
 };
 mod path_queue;
+mod presentation;
+pub use presentation::{MAX_PRESENTATION_EVENTS_PER_FRAME, PresentationEvent};
 mod production;
 pub use production::{
     MAX_PRODUCTION_ATTEMPTS_PER_FRAME, ProductionDiagnostic, ProductionDiagnosticKind,
@@ -261,6 +263,8 @@ mod target_filter;
 mod tile_effects;
 mod timers;
 mod topology;
+mod ui_view;
+pub use ui_view::*;
 mod values;
 mod weapons;
 mod work_clock;
@@ -313,6 +317,7 @@ pub struct Sim {
     production: production::Production,
     abilities: abilities::Abilities,
     rule_trace: Option<Vec<RuleTraceRecord>>,
+    presentation: Option<presentation::PresentationCapture>,
 }
 
 impl Sim {
@@ -445,6 +450,7 @@ impl Sim {
             production: production::Production::default(),
             abilities: abilities::Abilities::default(),
             rule_trace: None,
+            presentation: None,
         })
     }
     /// Diagnostics from the most recent attempted frame, in deterministic order.
