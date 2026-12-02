@@ -490,6 +490,13 @@ impl Default for DamageResponse {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SplashShape {
+    #[default]
+    Circle,
+    Square,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct WarheadDef {
     pub verses: Vec<(ArmorId, DamageResponse)>,
@@ -497,6 +504,7 @@ pub struct WarheadDef {
     pub cell_spread: i64,
     /// Q32.32 multiplier at the radius boundary.
     pub percent_at_max: i64,
+    pub splash_shape: SplashShape,
     pub splash_layer: AreaLayer,
     pub splash_surface_id: u16,
 }

@@ -3,7 +3,7 @@
 
 use engine_schema::{
     ActorSelector, AreaLayer, AreaShape, AreaSort, EffectId, EffectOp, FilterId, IniLayer,
-    SearchAreaDef, SearchAreaId, TagId, compile_layers,
+    SearchAreaDef, SearchAreaId, SplashShape, TagId, compile_layers,
 };
 
 fn compile(text: &str) -> Result<engine_schema::Compilation, Vec<engine_schema::Diagnostic>> {
@@ -11,6 +11,18 @@ fn compile(text: &str) -> Result<engine_schema::Compilation, Vec<engine_schema::
         name: "area.ini",
         text,
     }])
+}
+
+#[test]
+fn warhead_splash_shape_defaults_to_circle_and_encodes_explicit_square() {
+    let default = compile("[Warhead:W]\nCellSpread=2\n").unwrap();
+    let circle = compile("[Warhead:W]\nCellSpread=2\nSplashShape=Circle\n").unwrap();
+    let square = compile("[Warhead:W]\nCellSpread=2\nSplashShape=Square\n").unwrap();
+    assert_eq!(default.rules.warheads[0].splash_shape, SplashShape::Circle);
+    assert_eq!(square.rules.warheads[0].splash_shape, SplashShape::Square);
+    assert_eq!(default.rules.to_bytes(), circle.rules.to_bytes());
+    assert_ne!(default.rules.to_bytes(), square.rules.to_bytes());
+    assert!(compile("[Warhead:W]\nSplashShape=Triangle\n").is_err());
 }
 
 #[test]

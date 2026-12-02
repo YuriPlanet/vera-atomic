@@ -245,7 +245,7 @@ fn zero_direct_damage_does_not_spend_a_derived_hit() {
 
 #[test]
 fn oversized_splash_rejects_all_hits_then_retries_after_targets_leave() {
-    let ini = "[Tag:Target]\n[Warhead:Blast]\nCellSpread=16\nPercentAtMax=1\n\
+    let ini = "[Tag:Target]\n[Warhead:Blast]\nCellSpread=16\nPercentAtMax=1\nSplashShape=Square\n\
 [Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
 [WeaponSlot:Gun]\nAbility=Fire\nRange=64\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\

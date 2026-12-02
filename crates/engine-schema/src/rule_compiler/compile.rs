@@ -417,6 +417,7 @@ pub fn compile(
                     verses,
                     cell_spread,
                     percent_at_max,
+                    splash_shape: r.optional("SplashShape").unwrap_or_default(),
                     splash_layer: r.optional("SplashLayer").unwrap_or_default(),
                     splash_surface_id: r.optional("SplashSurfaceId").unwrap_or_default(),
                 });

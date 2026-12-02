@@ -434,7 +434,8 @@ fn guided_turns_toward_moving_target_with_limit() {
     );
     sim.step(&[]).unwrap();
     let flight = sim.entities.projectiles.get(projectile.slot).unwrap();
-    assert_eq!(flight.heading, (1_i64 << 32, 1_i64 << 30));
+    assert!(flight.heading.0 < 1_i64 << 32);
+    assert_eq!(flight.heading.1, 1_i64 << 30);
     for _ in 0..199 {
         if !sim.is_alive_slot(projectile) {
             break;
@@ -442,6 +443,42 @@ fn guided_turns_toward_moving_target_with_limit() {
         sim.step(&[]).unwrap();
     }
     assert_eq!(sim.entities.health.get(target.slot), Some(&60));
+}
+
+#[test]
+fn diagonal_flights_keep_euclidean_speed_and_reach_the_target() {
+    for profile in [
+        "Trajectory=Linear\nSpeed=1",
+        "Trajectory=Guided\nSpeed=1\nTurnRate=1",
+        "Trajectory=Vertical\nHeight=2\nSpeed=1",
+        "Trajectory=Raise\nHeight=2\nSpeed=1",
+    ] {
+        let (mut sim, source, target, shot) = setup_with(profile);
+        set_position(
+            &mut sim,
+            target,
+            Position {
+                x: SimFixed::from_int(2),
+                y: SimFixed::from_int(2),
+            },
+        );
+        let projectile = sim
+            .launch_projectile(source, target, shot, 1_i64 << 32)
+            .unwrap();
+        let mut previous = sim.position_slot(projectile).unwrap();
+        for _ in 0..16 {
+            sim.step(&[]).unwrap();
+            let Some(next) = sim.position_slot(projectile) else {
+                break;
+            };
+            let dx = i128::from(next.x.to_bits()) - i128::from(previous.x.to_bits());
+            let dy = i128::from(next.y.to_bits()) - i128::from(previous.y.to_bits());
+            assert!(dx * dx + dy * dy <= (1_i128 << 64), "{profile}");
+            previous = next;
+        }
+        assert!(!sim.is_alive_slot(projectile), "{profile}");
+        assert_eq!(sim.entities.health.get(target.slot), Some(&60), "{profile}");
+    }
 }
 
 #[test]

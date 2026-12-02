@@ -93,18 +93,45 @@ fn golden_weapon_slots_select_launch_fly_and_apply_named_impact_events() {
 }
 
 #[test]
-fn spawned_weapon_requires_explicit_acquisition_response() {
+fn spawned_weapon_without_acquire_warhead_selects_the_nearest_target() {
     let input = INPUT.replace("AcquireWarhead=GroundAcquire", "");
     let compiled = compile_ini("01_weapons.ini", &input).unwrap();
-    assert!(
-        Sim::try_new_on_map(
-            compiled.rules,
-            vec![HouseSetup {
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![
+            HouseSetup {
                 side: 0,
-                alliance: 0
-            }],
-            map()
-        )
-        .is_err()
+                alliance: 0,
+            },
+            HouseSetup {
+                side: 0,
+                alliance: 1,
+            },
+        ],
+        map(),
+    )
+    .unwrap();
+    let commands: Vec<_> = [
+        ("HTNK_EX", 0, 0),
+        ("ProtectedTarget", 1, 1),
+        ("GroundTarget", 1, 3),
+    ]
+    .into_iter()
+    .map(|(name, house, x)| Command::Spawn {
+        template: compiled.symbols.template(name).unwrap(),
+        house: HouseId(house),
+        position: position(x),
+    })
+    .collect();
+    sim.step(&commands).unwrap();
+    let ids: Vec<_> = sim.entities().collect();
+    assert!(
+        sim.entities()
+            .any(|id| sim.template(id) == compiled.symbols.template("Proj_120mm_Entity"))
     );
+    for _ in 0..4 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.health(ids[1]), Some((380, 500)));
+    assert_eq!(sim.health(ids[2]), Some((500, 500)));
 }
