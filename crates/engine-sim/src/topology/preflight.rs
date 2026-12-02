@@ -89,12 +89,9 @@ impl Capacities {
             let max = sim.rules.templates()[sim.entities.templates[slot].0 as usize]
                 .container_capacity
                 .ok_or(TopologyPreflightError::Invalid)? as usize;
-            let children = sim.topology_children(host);
+            let children = sim.container_children(host);
             work.charge(children.len())?;
-            let current = children
-                .iter()
-                .filter(|&&child| sim.topology_state(child).parent == Some(Parent::Container(host)))
-                .count();
+            let current = children.len();
             *entry = Some(Capacity {
                 host,
                 remaining: max.saturating_sub(current),

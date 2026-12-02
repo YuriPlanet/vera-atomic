@@ -77,11 +77,12 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] 交付稀疏容器和在图挂点，验收运兵装卸与独立受击的旋转部件。驻军、甲板、寄生和其他复杂组合按各玩法推进。[容器与挂点](topology.md)
 - [x] 交付保留生命比例的同格新代际变形，以及 `TransferOwner`、`RecordOwner`、`RestoreOwner` 归属组合。经验、计数器、挂载态和其他控制原语留待后续切片。[变形与归属](topology.md)
 - [x] 交付单厂 FIFO 生产队列、成功入队扣费、堵塞等待、真实出厂事件与销毁退款。规则 V16、状态 V23、录像 V21。[运行契约与回归](production.md)
-- [ ] 扩展 `QueueManager` 支持双模生产配置（`Scope=Entity` 每厂独立产线为默认，`Scope=House` 阵营共享队列配主厂失效回退，均支持 `SingleThread` / `MultiThread(Concurrency)`）与 `ModifierStack` 速率倍乘（`BuildSpeed` / `RechargeSpeed`，支持归零暂停与变更时惰性重算进度）。
+- [x] 扩展 `QueueManager` 支持双模生产配置（`Scope=Entity` 每厂独立产线为默认，`Scope=House` 阵营共享队列配主厂失效回退，均支持 `SingleThread` / `MultiThread_Parallel` 与 `Concurrency`）与 `ModifierStack` 速率倍乘（`BuildSpeed` / `RechargeSpeed`，支持归零暂停与变更时惰性重算进度）。
 - [x] 验收陆地多格建筑蓝图确认、出厂集结与父子数据链失联的 `Keep` 和 `Detach`。海陆混合占地、`Bib`、最近边缘测距、碾压与 `Transfer` 随后续切片交付。[黄金 05](production.md#工厂数据链与集结)
 - [ ] 友军局部主动让格（闲置且未锁定的友军在阻塞友军通道、工厂出口或狭窄路口时确定性让出 1 格，同时保留离散停格与敌我卡位）。
 - [x] 黄金 06 按 House 累计实际出厂并完成奖励排产，覆盖余量、工厂等待、退款补发和阵营隔离。黄金 02 验收固定路线、原子采矿转移及本 House 卸货。规则 V17、状态 V24、录像 V22。[生产与经济回归](production.md)
-- [x] 黄金 02、04、05、06 原稿进入运行时回归。规则 V19、状态 V26、录像 V24。M4a 从真实 TMP/SHP 资源和最小对局开始。
+- [x] 黄金 02、04、05、06 原稿进入运行时回归。规则 V19、状态 V26、录像 V24。
+- [x] M3 审查整改统一调度与取消，支持区域目标组、事件入队、出厂效果链与动态数据链，修正变形锚点和蓝图显示。规则 V20、状态 V27、录像 V25。M4a 从真实 TMP/SHP 资源和最小对局开始。[技能](abilities.md) · [生产](production.md) · [拓扑](topology.md)
 
 ## M4a 最小可玩垂直切片
 

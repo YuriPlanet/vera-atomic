@@ -142,7 +142,6 @@ pub fn compile(
                     abilities: r.optional("Abilities").unwrap_or_default(),
                     ui_bindings: r.optional("UiBindings").unwrap_or_default(),
                     alpha: r.optional::<Fixed>("Appearance.Alpha").map(|v| v.0),
-                    collider_enabled: r.optional("Collider.Enabled"),
                 });
             }
             Kind::Status => {
@@ -202,17 +201,14 @@ pub fn compile(
                 target_filter: r.optional("TargetFilter"),
                 cooldown: r.optional("Cooldown"),
                 effects: r.optional("Effects").unwrap_or_default(),
-                auto_charge: r.optional("AutoCharge"),
                 charge_time: r.optional("ChargeTime"),
                 cost_mode: r.optional("CostMode"),
                 cost: r.optional("Cost"),
                 cast_steps: r.optional("CastSteps").unwrap_or_default(),
-                cancel_on_right_click: r.optional("CancelOnRightClick"),
-                on_cancel_effect: r.optional("OnCancelEffect").unwrap_or_default(),
                 queue_manager: r.optional("QueueManager"),
                 produce_entity: r.optional("ProduceEntity"),
                 eject_effect: r.optional("EjectEffect").unwrap_or_default(),
-                data_link: r.optional("DataLink"),
+                data_links: r.optional("DataLink").unwrap_or_default(),
             }),
             Kind::Filter => tables.filters.push(FilterDef {
                 allow_relation: r.optional("AllowRelation").unwrap_or_default(),
@@ -262,9 +258,6 @@ pub fn compile(
                 input: r.optional("Input"),
                 capture_area: r.optional("CaptureArea"),
                 target_filter: r.optional("TargetFilter"),
-                range: r.optional("Range"),
-                inhibitor_filter: r.optional("InhibitorFilter"),
-                guide_filter: r.optional("GuideFilter"),
                 effects: r.optional("Effects").unwrap_or_default(),
             }),
             Kind::DataLink => tables.data_links.push(DataLinkDef {
@@ -273,6 +266,18 @@ pub fn compile(
                 apply_to_child: r.optional("ApplyToChild").unwrap_or_default(),
             }),
             Kind::QueueManager => {
+                let scope = r.optional("Scope");
+                if scope.is_some_and(|value| !matches!(value, Scope::Entity | Scope::House))
+                    && let Some(field) = s.fields.get("Scope")
+                {
+                    r.report(field, "Scope must be Entity or House");
+                }
+                let concurrency = r.optional("Concurrency");
+                if concurrency.is_some_and(|value| !(1..=256).contains(&value))
+                    && let Some(field) = s.fields.get("Concurrency")
+                {
+                    r.report(field, "Concurrency must be between 1 and 256");
+                }
                 let capacity = r.optional("Capacity");
                 if capacity.is_some_and(|value| !(1..=256).contains(&value))
                     && let Some(field) = s.fields.get("Capacity")
@@ -291,6 +296,8 @@ pub fn compile(
                 }
                 tables.queue_managers.push(QueueManagerDef {
                     mode: r.optional("Mode"),
+                    scope,
+                    concurrency,
                     capacity,
                     exit_offsets,
                     rally_offset: r.optional::<RallyOffset>("RallyOffset").map(|v| v.0),
@@ -629,10 +636,6 @@ fn check_entity_components(
             (
                 "Appearance.Alpha",
                 entity.alpha.map(|_| Component::Appearance),
-            ),
-            (
-                "Collider.Enabled",
-                entity.collider_enabled.map(|_| Component::Collider),
             ),
         ];
         let explicit = section.fields.contains_key("Components");

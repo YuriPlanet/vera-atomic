@@ -11,6 +11,8 @@ impl Parse for ModifierKind {
             "WeaponDamage" => Ok(Self::WeaponDamage),
             "DamageTaken" => Ok(Self::DamageTaken),
             "MoveSpeed" => Ok(Self::MoveSpeed),
+            "BuildSpeed" => Ok(Self::BuildSpeed),
+            "RechargeSpeed" => Ok(Self::RechargeSpeed),
             "AttackSpeed" => Ok(Self::AttackSpeed),
             "Range" => Ok(Self::Range),
             _ => Err(format!("invalid modifier kind {s}")),
@@ -144,13 +146,13 @@ impl Parse for EffectOp {
             ("Eff_RestoreOwner", [a]) => Self::RestoreOwner(ActorSelector::parse(a, i)?),
             ("Eff_TransformEntity", [actor, template, options @ ..]) => {
                 let inherit = match options {
-                    [] => false,
+                    [] => TransformInherit::NONE,
                     [option]
                         if option.split_once('=').is_some_and(|(key, value)| {
                             key.trim() == "Inherit" && value.trim() == "HealthRatio"
                         }) =>
                     {
-                        true
+                        TransformInherit::LIFE_RATIO
                     }
                     _ => return Err("expected optional Inherit=HealthRatio".into()),
                 };
@@ -212,11 +214,6 @@ impl Parse for EffectOp {
                 )
             }
             ("Eff_SetDamage", [v]) => Self::SetDamage(ValueInput::parse(v, i)?),
-            ("Eff_ApplyTagDuration", [a0, a1, a2]) => Self::ApplyTagDuration(
-                ActorSelector::parse(a0, i)?,
-                TagId::parse(a1, i)?,
-                i64::parse(a2, i)?,
-            ),
             ("Eff_EnqueueAbility", [a0, a1]) => {
                 Self::EnqueueAbility(ActorSelector::parse(a0, i)?, AbilityId::parse(a1, i)?)
             }
@@ -246,12 +243,6 @@ impl Parse for EffectOp {
                 ActorSelector::parse(actor, i)?,
                 DestinationSelector::parse(destination, i)?,
             ),
-            ("Eff_PlayAnimation", [a0, a1]) => {
-                Self::PlayAnimation(ActorSelector::parse(a0, i)?, TagId::parse(a1, i)?)
-            }
-            ("Eff_GrantUiButton", [a0, a1]) => {
-                Self::GrantUiButton(ActorSelector::parse(a0, i)?, UiButtonId::parse(a1, i)?)
-            }
             ("Eff_SpawnEntity", [a0]) => Self::SpawnEntity(TemplateId::parse(a0, i)?),
             ("Eff_SignalAfter", [a0, a1, a2]) => Self::SignalAfter(
                 ActorSelector::parse(a0, i)?,

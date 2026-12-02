@@ -81,8 +81,9 @@ pub(in crate::events) fn effect_supported(
                     ActorSelector::OwnerHouse | ActorSelector::CasterHouse
                 )
         }
-        Effect::TransformEntity(entity, template, _) => {
-            context.has_map
+        Effect::TransformEntity(entity, template, inherit) => {
+            inherit.0 & !engine_schema::TransformInherit::LIFE_RATIO.0 == 0
+                && context.has_map
                 && bound_entity(entity)
                 && rules
                     .templates()
@@ -102,6 +103,10 @@ pub(in crate::events) fn effect_supported(
             counter,
             delta,
         } => values::counter_supported(rules, actor, counter) && value_ok(delta),
+        Effect::SetCounter(actor, counter, value) => {
+            values::counter_supported(rules, actor, counter) && value_ok(value)
+        }
+        Effect::ResetCounter(actor, counter) => values::counter_supported(rules, actor, counter),
         Effect::TransferCounterScaled(from, source, to, destination, factor, limit) => {
             factor > 0
                 && limit.is_none_or(|n| n > 0)
@@ -150,6 +155,11 @@ pub(in crate::events) fn effect_supported(
                 })
         }
         Effect::DestroyEntity(actor) => bound_entity(actor),
+        Effect::EnqueueAbility(actor, ability) => {
+            context.has_map
+                && bound_entity(actor)
+                && production::ability_supported(rules, ability, true)
+        }
         Effect::SignalAfter(actor, signal, delay)
         | Effect::ResetTimer(actor, signal, delay)
         | Effect::AddTimerDuration(actor, signal, delay) => timer_ok(actor, signal, delay),

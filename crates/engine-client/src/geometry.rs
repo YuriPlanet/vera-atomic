@@ -237,7 +237,7 @@ pub fn build(
         // Spread the 32 player slots evenly around the hue wheel.
         let hue = (entity.house % 32) as f32 / 32.0 * 6.0;
         let mid = 0.25 + 0.65 * (1.0 - (hue % 2.0 - 1.0).abs());
-        let color = match hue as u32 {
+        let mut color = match hue as u32 {
             0 => [0.9, mid, 0.25, 1.0],
             1 => [mid, 0.9, 0.25, 1.0],
             2 => [0.25, 0.9, mid, 1.0],
@@ -245,6 +245,7 @@ pub fn build(
             4 => [mid, 0.25, 0.9, 1.0],
             _ => [0.9, 0.25, mid, 1.0],
         };
+        color[3] = (entity.opacity.clamp(0, 1_i64 << 32) as f64 / (1_u64 << 32) as f64) as f32;
         let dir = facing_direction(entity.facing);
         let side = [-dir[1], dir[0]];
         polygon(
@@ -360,6 +361,7 @@ mod tests {
                 facing: 0,
                 house: 0,
                 appearance: None,
+                opacity: 1_i64 << 31,
             }],
         };
         let mut camera = Camera {
@@ -376,6 +378,7 @@ mod tests {
             None,
             &[],
         );
+        assert!(first.vertices.iter().all(|v| v.color[3] == 0.5));
         assert_eq!(
             first.commands,
             vec![
@@ -396,6 +399,8 @@ mod tests {
             Some(([10.0, 10.0], [30.0, 30.0])),
             &[(0, 0)],
         );
+        assert!(next.vertices[..24].iter().all(|v| v.color[3] == 1.0));
+        assert!(next.vertices[24..27].iter().all(|v| v.color[3] == 0.5));
         assert_eq!(next.commands[0], Draw::Terrain(0..6));
         assert_eq!(next.commands[1], Draw::Dynamic(0..27));
         assert_eq!(next.commands[2], Draw::Terrain(6..12));
@@ -463,6 +468,7 @@ mod tests {
             facing: 0,
             house: 0,
             appearance: None,
+            opacity: 1_i64 << 32,
         };
         let mut air = ground;
         air.handle = Handle(2);

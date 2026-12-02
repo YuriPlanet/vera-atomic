@@ -207,7 +207,7 @@ fn legacy_rule_and_prototype_operations_are_rejected() {
 #[test]
 fn encodes_actor_aware_operations_and_global_event() {
     let c = compile("[Tag:T]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Event:R]\nEvent=OnSpawn()\nGlobal=yes\nCondition=Cond_HasTag(Self,T,false),Cond_CounterGTE(OwnerHouse,C,5)\nEffect=Eff_SetTag(OwnerHouse,T,true),Eff_AddCounter(Self,C,-2)\n").unwrap();
-    let mut expected = vec![0x56, 0x41, 0, 19];
+    let mut expected = vec![0x56, 0x41, 0, 20];
     expected.extend_from_slice(&1u32.to_le_bytes()); // tag count
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(0); // Entity scope
@@ -345,27 +345,22 @@ fn reports_each_independent_eager_cycle_once() {
 #[test]
 fn entity_fields_and_components_are_consistent() {
     use engine_schema::Component;
-    let err =
-        compile("[Entity:E]\nComponents=Transform\nVitality.MaxHP=100\nCollider.Enabled=no\n")
-            .unwrap_err();
+    let removed = compile("[Entity:E]\nCollider.Enabled=no\n").unwrap_err();
+    assert!(
+        removed
+            .iter()
+            .any(|e| e.message.contains("unknown key Collider.Enabled"))
+    );
+    let err = compile("[Entity:E]\nComponents=Transform\nVitality.MaxHP=100\n").unwrap_err();
     assert!(
         err.iter()
             .any(|e| e.line == 3 && e.message.contains("Vitality")),
         "{err:?}"
     );
-    assert!(
-        err.iter()
-            .any(|e| e.line == 4 && e.message.contains("Collider")),
-        "{err:?}"
-    );
-    let inferred = compile("[Locomotor:L]\nMode=GroundTrack\n[Entity:E]\nVitality.MaxHP=100\nLocomotor=L\nAppearance.Alpha=0.5\nCollider.Enabled=no\n").unwrap();
+    let inferred = compile("[Locomotor:L]\nMode=GroundTrack\n[Entity:E]\nVitality.MaxHP=100\nLocomotor=L\nAppearance.Alpha=0.5\n").unwrap();
     assert_eq!(
         inferred.rules.entities[0].components,
-        vec![
-            Component::Vitality,
-            Component::Appearance,
-            Component::Collider
-        ]
+        vec![Component::Vitality, Component::Appearance]
     );
     let explicit =
         compile("[Entity:E]\nComponents=Transform,Vitality,CommandQueue\nVitality.MaxHP=100\n")

@@ -39,6 +39,8 @@ pub struct Entity {
     pub facing: u16,
     pub house: u32,
     pub appearance: Option<u32>,
+    /// Opacity in Q32.32, from zero to one.
+    pub opacity: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -1,0 +1,104 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::validation::primitives::{EffectContext, ability_timer_supported, effect_supported};
+use super::*;
+use engine_schema::DestinationSelector;
+
+// Child is the stable subject of a production ejection, including in an area.
+fn actor(actor: ActorSelector) -> ActorSelector {
+    if actor == ActorSelector::Child {
+        ActorSelector::Self_
+    } else {
+        actor
+    }
+}
+
+fn ordinary(effect: Effect) -> Effect {
+    match effect {
+        Effect::SetTag {
+            actor: a,
+            tag,
+            present,
+        } => Effect::SetTag {
+            actor: actor(a),
+            tag,
+            present,
+        },
+        Effect::AddCounter {
+            actor: a,
+            counter,
+            delta,
+        } => Effect::AddCounter {
+            actor: actor(a),
+            counter,
+            delta,
+        },
+        Effect::SearchArea(a, id, effect) => Effect::SearchArea(actor(a), id, effect),
+        Effect::EnqueueAbility(a, id) => Effect::EnqueueAbility(actor(a), id),
+        Effect::Heal(a, value) => Effect::Heal(actor(a), value),
+        Effect::DealDamage(a, value, warhead, source) => {
+            Effect::DealDamage(actor(a), value, warhead, source.map(actor))
+        }
+        Effect::ApplyTileEffect(a, id) => Effect::ApplyTileEffect(actor(a), id),
+        Effect::DestroyEntity(a) => Effect::DestroyEntity(actor(a)),
+        Effect::SetModifier(a, b, kind, value) => {
+            Effect::SetModifier(actor(a), actor(b), kind, value)
+        }
+        Effect::RemoveModifier(a, b, kind) => Effect::RemoveModifier(actor(a), actor(b), kind),
+        Effect::ApplyStatus(a, id) => Effect::ApplyStatus(actor(a), id),
+        Effect::RemoveStatus(a, id) => Effect::RemoveStatus(actor(a), id),
+        Effect::EnterContainer(a, b) => Effect::EnterContainer(actor(a), actor(b)),
+        Effect::ExitContainer(a) => Effect::ExitContainer(actor(a)),
+        Effect::AttachEntity(a, b) => Effect::AttachEntity(actor(a), actor(b)),
+        Effect::DetachEntity(a) => Effect::DetachEntity(actor(a)),
+        Effect::PlaceBlueprint(a) => Effect::PlaceBlueprint(actor(a)),
+        Effect::TransformEntity(a, id, inherit) => Effect::TransformEntity(actor(a), id, inherit),
+        Effect::RecordOwner(a) => Effect::RecordOwner(actor(a)),
+        Effect::TransferOwner(a, b) => Effect::TransferOwner(actor(a), actor(b)),
+        Effect::RestoreOwner(a) => Effect::RestoreOwner(actor(a)),
+        other => other,
+    }
+}
+
+pub(super) fn supported(
+    rules: &Rules,
+    event_rules: &EventRules,
+    ability: AbilityId,
+    validation: &mut effects::EventValidation,
+) -> bool {
+    let Some(def) = rules.abilities.get(ability.0 as usize) else {
+        return false;
+    };
+    let Some(child) = def.produce_entity else {
+        return false;
+    };
+    let context = EffectContext {
+        has_map: true,
+        entity_subject: true,
+        damage_values: false,
+        self_damage_source: true,
+        launch: false,
+    };
+    let timer_ok =
+        |a, signal, delay| ability_timer_supported(event_rules, child, actor(a), signal, delay);
+    validation.event_supported(rules, &def.eject_effect, &|effect, _| {
+        if let Effect::MoveTo(a, destination) = effect {
+            return a == ActorSelector::Child
+                && destination == DestinationSelector::RallyPoint
+                && rules
+                    .templates()
+                    .get(child.0 as usize)
+                    .and_then(|t| t.locomotor)
+                    .is_some()
+                && def
+                    .queue_manager
+                    .and_then(|id| rules.queue_managers.get(id.0 as usize))
+                    .is_some_and(|m| {
+                        m.rally_offset
+                            .is_none_or(|(x, y)| (-64..=64).contains(&x) && (-64..=64).contains(&y))
+                    });
+        }
+        effect_supported(rules, event_rules, context, ordinary(effect), timer_ok)
+    })
+}

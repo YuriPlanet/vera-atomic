@@ -34,7 +34,11 @@ fn typed_topology_fields_and_effects_are_preserved() {
             E::AttachEntity(A::Child, A::Source),
             E::DetachEntity(A::Child),
             E::PlaceBlueprint(A::Self_),
-            E::TransformEntity(A::Self_, TemplateId(0), true),
+            E::TransformEntity(
+                A::Self_,
+                TemplateId(0),
+                engine_schema::TransformInherit::LIFE_RATIO
+            ),
             E::RecordOwner(A::Self_),
             E::TransferOwner(A::Target, A::OwnerHouse),
             E::RestoreOwner(A::Target),
@@ -55,7 +59,11 @@ fn typed_topology_fields_and_effects_are_preserved() {
     assert!(entity.footprint.is_empty());
     assert_eq!(
         default.rules.events[0].effects,
-        [E::TransformEntity(A::Self_, TemplateId(0), false)]
+        [E::TransformEntity(
+            A::Self_,
+            TemplateId(0),
+            engine_schema::TransformInherit::NONE
+        )]
     );
     let queue = compile("[QueueManager:Factory]\nRallyOffset=Offset(-64,64)\n").unwrap();
     assert_eq!(queue.rules.queue_managers[0].rally_offset, Some((-64, 64)));

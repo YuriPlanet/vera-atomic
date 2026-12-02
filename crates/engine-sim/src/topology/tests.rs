@@ -12,8 +12,8 @@ fn pos(x: i32, y: i32) -> Position {
     }
 }
 fn fixture() -> (Sim, Vec<TemplateId>) {
-    let compiled = compile_ini("topology.ini", "[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\n[Locomotor:Slow]\nMode=GroundTrack\nSpeed=0.25\n[Entity:Host]\nContainer.Capacity=1\nLocomotor=Track\n[Entity:Child]\nLocomotor=Slow\nAttachment.Offset=Offset3(1,0,1)\n[Entity:Block]\n[Entity:Plan]\nBlueprint=yes\nFootprint=Offset(0,0),Offset(1,0)\n").unwrap();
-    let ids = ["Host", "Child", "Block", "Plan"]
+    let compiled = compile_ini("topology.ini", "[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\n[Locomotor:Slow]\nMode=GroundTrack\nSpeed=0.25\n[Entity:Host]\nContainer.Capacity=1\nLocomotor=Track\n[Entity:Child]\nLocomotor=Slow\nAttachment.Offset=Offset3(1,0,1)\n[Entity:Block]\n[Entity:Plan]\nBlueprint=yes\nFootprint=Offset(0,0),Offset(1,0)\n[Entity:Wide]\nFootprint=Offset(0,0),Offset(2,0)\n[Entity:CustomPlan]\nBlueprint=yes\nFootprint=Offset(0,0)\nAppearance.Alpha=25%\n").unwrap();
+    let ids = ["Host", "Child", "Block", "Plan", "Wide", "CustomPlan"]
         .iter()
         .map(|name| {
             TemplateId(
@@ -166,11 +166,19 @@ fn attachment_tracks_host_and_placement_claims_every_cell() {
     );
     assert_eq!(sim.facing_slot(child), Some(16384));
     let plan = spawn(&mut sim, ids[3], -2, -2);
+    let plan_id = sim.registry.id(plan).unwrap();
+    assert_eq!(sim.visual_opacity(plan_id), Some(1_i64 << 31));
+    let custom = spawn(&mut sim, ids[5], 3, 3);
+    let custom_id = sim.registry.id(custom).unwrap();
+    assert_eq!(sim.visual_opacity(custom_id), Some(1_i64 << 30));
+    assert!(apply(&mut sim, &[TopologyOp::Place { entity: custom }]));
+    assert_eq!(sim.visual_opacity(custom_id), Some(1_i64 << 32));
     let blocker = spawn(&mut sim, ids[2], -1, -2);
     assert!(!apply(&mut sim, &[TopologyOp::Place { entity: plan }]));
     assert_eq!(sim.movement.occupant(CellCoord { x: -2, y: -2 }), None);
     sim.despawn_entity(blocker);
     assert!(apply(&mut sim, &[TopologyOp::Place { entity: plan }]));
+    assert_eq!(sim.visual_opacity(plan_id), Some(1_i64 << 32));
     assert_eq!(
         sim.movement.occupant(CellCoord { x: -2, y: -2 }),
         Some(plan)
@@ -184,7 +192,7 @@ fn attachment_tracks_host_and_placement_claims_every_cell() {
 }
 
 #[test]
-fn host_edge_stops_before_an_attachment_leaves_the_map() {
+fn off_map_attachment_tracks_host_and_reenters_spatial_index() {
     let (mut sim, ids) = fixture();
     let host = spawn(&mut sim, ids[0], 1, 0);
     let child = spawn(&mut sim, ids[1], -2, 0);
@@ -199,38 +207,109 @@ fn host_edge_stops_before_an_attachment_leaves_the_map() {
     sim.step(&[Command::Move {
         house: HouseId(0),
         entities: vec![host_id],
-        target: CellCoord { x: 2, y: 0 },
-        append: false,
-    }])
-    .unwrap();
-    assert_eq!(sim.spatial_pose_slot(child).unwrap().position, pos(3, 0));
-    sim.step(&[Command::Move {
-        house: HouseId(0),
-        entities: vec![host_id],
         target: CellCoord { x: 3, y: 0 },
         append: false,
     }])
     .unwrap();
-    assert_eq!(sim.spatial_pose_slot(host).unwrap().position, pos(2, 0));
-    assert_eq!(sim.spatial_pose_slot(child).unwrap().position, pos(3, 0));
-    assert_eq!(sim.movement.occupant(CellCoord { x: 3, y: 0 }), None);
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.spatial_pose_slot(host).unwrap().position, pos(3, 0));
+    assert_eq!(sim.spatial_pose_slot(child).unwrap().position, pos(4, 0));
+    let mut hits = Vec::new();
+    sim.spatial
+        .ground_in_cell(CellCoord { x: 3, y: 0 }, &mut 8, &mut hits)
+        .unwrap();
+    assert!(!hits.contains(&child));
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: vec![host_id],
+        target: CellCoord { x: 2, y: 0 },
+        append: false,
+    }])
+    .unwrap();
+    // Facing west rotates the local offset to the left of the host.
+    assert_eq!(sim.spatial_pose_slot(child).unwrap().position, pos(1, 0));
+    hits.clear();
+    sim.spatial
+        .ground_in_cell(CellCoord { x: 1, y: 0 }, &mut 8, &mut hits)
+        .unwrap();
+    assert!(hits.contains(&child));
 }
 
 #[test]
-fn attachment_that_starts_outside_the_map_is_rejected_without_writes() {
+fn attachment_can_begin_outside_the_map_and_detach() {
     let (mut sim, ids) = fixture();
     let host = spawn(&mut sim, ids[0], 3, 0);
     let child = spawn(&mut sim, ids[1], -2, 0);
-    let before = sim.state_hash();
-    assert!(!apply(
+    assert!(apply(
         &mut sim,
         &[TopologyOp::Attach {
             entity: child,
             host
         }]
     ));
+    assert_eq!(sim.spatial_pose_slot(child).unwrap().position, pos(4, 0));
+    assert!(apply(&mut sim, &[TopologyOp::Detach { entity: child }]));
+    assert_eq!(sim.spatial_pose_slot(child).unwrap().position, pos(3, -1));
+}
+
+#[test]
+fn attachment_population_does_not_consume_container_capacity_or_budget() {
+    let (mut sim, ids) = fixture();
+    let host = spawn(&mut sim, ids[0], 0, 0);
+    let attachments: Vec<_> = [(-3, -3), (-2, -3), (-1, -3), (0, -3)]
+        .into_iter()
+        .map(|(x, y)| spawn(&mut sim, ids[1], x, y))
+        .collect();
+    for &child in &attachments {
+        assert!(apply(
+            &mut sim,
+            &[TopologyOp::Attach {
+                entity: child,
+                host
+            }]
+        ));
+    }
+    let passenger = spawn(&mut sim, ids[1], 2, 2);
+    let mut remaining = 5;
+    let prepared = sim
+        .prepare_topology_bounded(
+            &[TopologyOp::Enter {
+                entity: passenger,
+                host,
+            }],
+            &mut remaining,
+        )
+        .unwrap();
+    sim.commit_topology(prepared);
+    assert_eq!(sim.container_children(host), &[passenger]);
+    assert_eq!(sim.attachment_children(host).len(), 4);
+    sim.despawn_entity(host);
+    assert!(!sim.is_alive_slot(passenger));
+    assert!(attachments.iter().all(|&child| !sim.is_alive_slot(child)));
+}
+
+#[test]
+fn transform_mid_cell_aligns_and_checks_destination_footprint_atomically() {
+    let (mut sim, ids) = fixture();
+    let unit = spawn(&mut sim, ids[1], 0, 0);
+    let blocker = spawn(&mut sim, ids[2], 2, 0);
+    let id = sim.registry.id(unit).unwrap();
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: vec![id],
+        target: CellCoord { x: 1, y: 0 },
+        append: false,
+    }])
+    .unwrap();
+    assert_ne!(sim.spatial_pose_slot(unit).unwrap().position, pos(0, 0));
+    let before = sim.state_hash();
+    assert!(sim.transform_pose(unit, ids[4]).is_none());
     assert_eq!(sim.state_hash(), before);
-    assert_eq!(sim.spatial_pose_slot(child).unwrap().position, pos(-2, 0));
+    sim.despawn_entity(blocker);
+    assert_eq!(
+        sim.transform_pose(unit, ids[4]).unwrap().position,
+        pos(0, 0)
+    );
 }
 
 #[test]
@@ -299,8 +378,30 @@ fn attachment_offsets_reject_fixed_point_overflow() {
     let (mut sim, ids) = fixture();
     let host = spawn(&mut sim, ids[0], 0, 0);
     let child = spawn(&mut sim, ids[1], -2, 0);
+    assert!(apply(
+        &mut sim,
+        &[TopologyOp::Attach {
+            entity: child,
+            host
+        }]
+    ));
     let mut pose = sim.spatial_pose_slot(host).unwrap();
+    pose.position = pos(3, 0);
+    assert!(attachment_positions_representable(
+        &sim.rules,
+        &sim.entities,
+        host,
+        pose,
+        0
+    ));
     pose.position.x = SimFixed::from_bits(i64::MAX - 1);
+    assert!(!attachment_positions_representable(
+        &sim.rules,
+        &sim.entities,
+        host,
+        pose,
+        0
+    ));
     assert!(
         attachment_pose_from(
             &sim.rules,

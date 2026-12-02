@@ -1,10 +1,14 @@
 # 生产入队与出厂
 
-地面工厂通过 `Entity.Abilities` 挂载生产能力。能力使用 `TriggerMode=Active`、正整数帧 `ChargeTime`、`ProduceEntity` 和 `QueueManager`。生产能力可通过 `Cost=House计数器(正整数)` 与 `CostMode=Prepay` 在入队时扣费。每厂使用一个 `Mode=SingleThread` 队列。`Capacity` 缺省为 1，包含生产中与等待出厂的订单。`ExitOffsets` 按声明顺序相对工厂格探查出口。[纯 INI 原稿](../crates/engine-sim/tests/fixtures/production.ini)
+地面工厂通过 `Entity.Abilities` 挂载生产能力。能力使用 `TriggerMode=Active`、正整数帧 `ChargeTime`、`ProduceEntity` 和 `QueueManager`。生产能力可通过 `Cost=House计数器(正整数)` 与 `CostMode=Prepay` 在入队时扣费。`Scope=Entity` 是缺省值；`Mode=SingleThread` 一次处理一笔订单，`Mode=MultiThread_Parallel` 配合 `Concurrency` 可同时处理多笔。`Capacity` 缺省为 1，包含生产中与等待出厂的订单。`ExitOffsets` 按声明顺序相对工厂格探查出口。[纯 INI 原稿](../crates/engine-sim/tests/fixtures/production.ini) · [并发与变速运行回归](../crates/engine-sim/tests/production_parallel.rs)
 
-`RequestAbility` 绑定玩家 House、工厂句柄和已挂载能力。`CancelProduction` 用工厂句柄与订单 ID 定位订单。错误请求返回诊断，当帧仍可执行其他命令。成功入队才扣款。取消或工厂销毁将未出厂订单的实扣金额退给原付款 House，并按计数器上限限幅。
+`RequestAbility` 绑定玩家 House、工厂句柄和已挂载能力。`CancelOperation` 接收工厂句柄和带生产类型的订单 ID。错误请求返回诊断，当帧仍可执行其他命令。成功入队才扣款。取消订单或销毁 Entity 队列的工厂时，将未出厂订单的实扣金额退给原付款 House，并按计数器上限限幅。
 
-每厂先处理队头。到期后，落点缺失、占用或世界实体数达到上限时保留已完成订单，等待后续帧重新尝试。世界最多保留 20,000 笔未出厂订单，每帧按到期帧和工厂槽位检查至多 256 个队头。单位完成实体登记与出生结算且仍存活后，`OnProducedFromFactory` 派发一次。出生结算耗尽全帧派生额度时，待发通知随状态保留到下一可用帧。该事件的 `Self` 与 `Target` 为新单位，`Source` 为仍有效的工厂，`CasterHouse` 为本笔订单的 House。规则销毁造成的退款随该桶仲裁，生产相关伤害死亡造成的退款通知在下笔出厂前结算。
+`Scope=House` 按 House 和队列管理器共享容量与订单。每笔订单优先使用自己的工厂；工厂不可用时，按槽位选择同 House、挂载对应能力且可用的后备工厂，并按该工厂的 `BuildSpeed` 结算进度。没有合格工厂的订单暂停并保留进度，不占用并发槽；工厂重新出现或恢复占位后唤醒。其他 House 的工厂不能接手。通过同队列的任何己方工厂可以查询或取消订单。[House 队列运行回归](../crates/engine-sim/tests/house_production.rs)
+
+事件效果 `Eff_EnqueueAbility(Self|Source|Target,能力)` 使用选择器绑定工厂，并验证工厂挂载、启动条件、队列容量和费用。同桶竞争按队列、工厂槽位和能力 ID 仲裁；预付费用与其他计数器写入合并，事件改名不影响结果。[入队竞争运行回归](../crates/engine-sim/tests/event_enqueue.rs)
+
+队列按入队顺序启动至并发上限，到期订单按到期帧和订单 ID 选择。`BuildSpeed` 在倍率改变时结算已完成的定点工作量，剩余工作按新倍率重新安排；零倍率暂停进度。到期后，落点缺失、占用或世界实体数达到上限时保留已完成订单，等待后续帧重新尝试。世界最多保留 20,000 笔未出厂订单，每帧至多尝试 256 笔到期订单。单位完成实体登记与出生结算且仍存活后，`OnProducedFromFactory` 派发一次。出生结算耗尽全帧派生额度时，待发通知随状态保留到下一可用帧。该事件的 `Self` 与 `Target` 为新单位，`Source` 为仍有效的工厂，`CasterHouse` 为本笔订单的 House。规则销毁造成的退款随该桶仲裁，生产相关伤害死亡造成的退款通知在下笔出厂前结算。
 
 普通计时器可以表达到期，生产所需的核心能力还包括容量与扣费的原子准入，以及出口暂时不可用时保存订单。该能力复用已有 House 计数器、定点占位、代际句柄及事件执行器。付费生产、任务奖励和零费用排产都可以声明相同的队列类型。
 
@@ -12,12 +16,18 @@
 
 ## 工厂数据链与集结
 
-黄金 05 使用生产能力的 `DataLink` 和 `EjectEffect=Eff_MoveTo(Child,RallyPoint)`；`RallyOffset` 相对工厂格定义集结目标。运行器支持 `OnSourceLost=Keep` 与 `Detach`，并将数据链提供的标签和武器伤害倍率作为子体的独立贡献。`Keep` 在来源销毁后保留贡献；`Detach` 移除该链贡献，不清除子体独立拥有的标签或修饰器。`Transfer` 等其他失联策略在初始化时报不支持。[黄金原稿](../crates/engine-schema/tests/fixtures/rule_compiler/05_factory.ini) · [运行测试](../crates/engine-sim/tests/factory_data_link.rs)
+黄金 05 使用 `DataLink` 和 `EjectEffect=Eff_MoveTo(Child,RallyPoint)`。`RallyOffset` 相对工厂格定义集结目标。出厂效果可组合集结和普通叶效果，移动落点在同桶占位预检中确定。缺集结点时移动叶跳过，其余效果继续执行。运行器支持 `OnSourceLost=Keep` 与 `Detach`，并将数据链提供的标签和武器伤害倍率作为子体的独立贡献。`Keep` 在来源销毁后保留贡献；`Detach` 移除该链贡献，不清除子体独立拥有的标签或修饰器。`Transfer` 等其他失联策略在初始化时报不支持。[黄金原稿](../crates/engine-schema/tests/fixtures/rule_compiler/05_factory.ini) · [运行测试](../crates/engine-sim/tests/factory_data_link.rs)
 
-数据链在单位登记后、出生事件前采集工厂的贡献。工厂进入离图容器时保留队列、付款和原到期帧，暂停出厂调度。重新占位后恢复调度，已到期的队头可以尝试出厂。在图挂点使用随宿主变换后的坐标探查出口。多格单位的全部占地必须可用，每帧的出口工作按候选足迹预留并计费。[容器内工厂回归](../crates/engine-sim/tests/contained_production.rs)
+`EjectEffect` 使用共享效果执行器，`Child` 是产出的单位，`Source` 是工厂。增益和移动可放在同一效果桶；无集结点时移动为空操作，目标不可用导致桶预检失败时整桶不提交。[组合效果运行回归](../crates/engine-sim/tests/eject_effects.rs)
+
+`DataLink` 可配置以逗号分隔的多个定义，按配置顺序组合倍率，标签取并集，单个能力最多挂载 16 条。运行时在单位登记后、出生事件前建立全部数据链，条件初始不满足的链也保留。来源有效标签变化后，关联子体的条件与贡献按确定性队列重算；单帧最多消耗 65,536 工作单位，条件、标签合并和扫描均计费。预算耗尽时整个子体的更新留待后续帧，期间继续使用上一次已提交的标签与倍率；来源按轮转顺序扫描，变化期间先完成当前轮，再安排下一轮；预算紧张时更新可能跨帧。来源销毁时 `Keep` 冻结最近一次已提交的贡献，`Detach` 移除贡献。待处理队列及扫描位置纳入状态哈希。[多链和条件变化运行回归](../crates/engine-sim/tests/multiple_data_links.rs)
+
+工厂进入离图容器时保留队列、付款和原到期帧，暂停出厂调度。重新占位后恢复调度，已到期的队头可以尝试出厂。在图挂点使用随宿主变换后的坐标探查出口。多格单位的全部占地必须可用，每帧的出口工作按候选足迹预留并计费。[容器内工厂回归](../crates/engine-sim/tests/contained_production.rs)
 
 ## 自动奖励与矿车经济
 
-生产能力可用 `TriggerMode=Auto`，配合正数的 House 计数费用和 `StartCondition`。余额增加、条件标签变化或队列腾空时，按槽位挑选首个合格的空闲工厂。自动检查每帧最多 65,536 次工作，单个能力的启动条件合计最多 4,096 次；条件预算不足时从原候选重试。手动生产条件使用独立的每 House 帧预算，耗尽时返回 `AdmissionWorkLimit`。黄金 06 用实际出厂事件累计进度，用同一生产费用扣除一个门槛。待发额度保存在 House 计数器中，工厂销毁时未出厂奖励退回该计数器。[纯 INI 原稿](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) · [运行回归](../crates/engine-sim/tests/production_reward.rs)
+生产能力可用 `TriggerMode=Auto`，配合正数的 House 计数费用和 `StartCondition`。余额增加、条件标签变化或队列腾空时，按槽位挑选首个合格的空闲工厂。自动检查每帧最多 65,536 次工作，单个能力的启动条件合计最多 4,096 次；条件预算不足时从原候选重试。手动生产条件使用独立的每 House 帧预算，耗尽时返回 `AdmissionWorkLimit`。事件也可用 `Eff_EnqueueAbility(工厂,能力)` 请求同一队列，预付费用和入队占槽一起仲裁。黄金 06 用实际出厂事件累计进度，用同一生产费用扣除一个门槛。待发额度保存在 House 计数器中，工厂销毁时未出厂奖励退回该计数器。[纯 INI 原稿](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) · [运行回归](../crates/engine-sim/tests/production_reward.rs)
+
+自动启动条件还支持工厂实体和所属 House 的计数比较，以及只依赖这些计数器和算术运算的值表达式；计数增减均可唤醒对应候选。血量、距离和联盟或全局计数依赖尚无完整唤醒链，自动生产在初始化时拒绝这些条件。主动生产在请求时使用通用条件验证。[条件唤醒运行回归](../crates/engine-sim/tests/auto_conditions.rs)
 
 `Eff_TransferCounterScaled(来源,源计数器,目的,目的计数器,倍率,Limit=上限)` 同时扣除源计数并增加目标计数。倍率为正整数，`Limit` 可省略，以源计数单位表示。同桶先合并普通计数写入，再按来源、目的和转账参数稳定分配。无法容纳的部分留在来源。黄金 02 用周期区域效果采矿与卸货，同主筛选隔离同一联盟的其他 House。[纯 INI 原稿](../crates/engine-schema/tests/fixtures/rule_compiler/02_harvesting.ini) · [运行回归](../crates/engine-sim/tests/economy_transfer.rs)

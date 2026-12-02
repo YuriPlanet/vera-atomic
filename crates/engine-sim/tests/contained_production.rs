@@ -259,10 +259,10 @@ fn cancel_in_container_refunds_once_and_leaves_next_order_dormant() {
     s.sim.step(&[enter]).unwrap();
     assert!(s.sim.position(s.factory).is_none());
     s.sim
-        .step(&[Command::CancelProduction {
+        .step(&[Command::CancelOperation {
             house: HouseId(0),
-            factory: s.factory,
-            order: first,
+            entity: s.factory,
+            operation: engine_sim::OperationId::Production(first),
         }])
         .unwrap();
     assert_eq!(balance(&s), 90);

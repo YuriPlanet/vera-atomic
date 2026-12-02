@@ -135,16 +135,13 @@ pub(super) fn supported(
                     ability,
                     validation,
                 )
-                && ability.auto_charge.is_none()
                 && ability.charge_time.is_none()
                 && ability.cost_mode.is_none()
                 && ability.cast_steps.is_empty()
-                && ability.cancel_on_right_click.is_none()
-                && ability.on_cancel_effect.is_empty()
                 && ability.queue_manager.is_none()
                 && ability.produce_entity.is_none()
                 && ability.eject_effect.is_empty()
-                && ability.data_link.is_none()
+                && ability.data_links.is_empty()
         })
 }
 

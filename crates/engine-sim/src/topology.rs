@@ -104,36 +104,40 @@ impl Sim {
         self.topology_state_at(entity.slot)
     }
     fn topology_state_at(&self, slot: u32) -> TopologyState {
-        if let Some(&host) = self.entities.attachments.get(slot) {
-            TopologyState {
-                parent: Some(Parent::Attachment(host)),
-                blueprint: false,
-            }
-        } else {
-            self.entities
-                .topology
-                .get(slot)
-                .copied()
-                .unwrap_or_default()
-        }
+        self.entities
+            .topology
+            .get(slot)
+            .copied()
+            .unwrap_or_default()
     }
     fn set_topology_state(&mut self, entity: SlotHandle, state: TopologyState) {
         let previous = self.topology_state(entity).parent;
         if previous != state.parent {
-            if let Some(Parent::Container(host) | Parent::Attachment(host)) = previous
-                && let Some(index) = self.entities.topology_children.get_mut(host.slot)
-                && index.host == host
-            {
-                if let Ok(i) = index.children.binary_search(&entity) {
-                    index.children.remove(i);
-                }
-                if index.children.is_empty() {
-                    self.entities.topology_children.remove(host.slot);
+            if let Some(parent) = previous {
+                let (host, index) = match parent {
+                    Parent::Container(host) => (host, &mut self.entities.container_children),
+                    Parent::Attachment(host) => (host, &mut self.entities.attachment_children),
+                };
+                if let Some(children) = index.get_mut(host.slot)
+                    && children.host == host
+                {
+                    let i = children
+                        .children
+                        .binary_search(&entity)
+                        .expect("indexed child");
+                    children.children.remove(i);
+                    if children.children.is_empty() {
+                        index.remove(host.slot);
+                    }
                 }
             }
-            if let Some(Parent::Container(host) | Parent::Attachment(host)) = state.parent {
-                if self.entities.topology_children.get(host.slot).is_none() {
-                    self.entities.topology_children.insert(
+            if let Some(parent) = state.parent {
+                let (host, index) = match parent {
+                    Parent::Container(host) => (host, &mut self.entities.container_children),
+                    Parent::Attachment(host) => (host, &mut self.entities.attachment_children),
+                };
+                if index.get(host.slot).is_none() {
+                    index.insert(
                         host.slot,
                         TopologyChildren {
                             host,
@@ -141,29 +145,19 @@ impl Sim {
                         },
                     );
                 }
-                let index = self
-                    .entities
-                    .topology_children
-                    .get_mut(host.slot)
-                    .expect("index inserted");
-                assert_eq!(index.host, host, "stale topology host index");
-                let i = index
+                let children = index.get_mut(host.slot).expect("index inserted");
+                assert_eq!(children.host, host, "stale topology host index");
+                let i = children
                     .children
                     .binary_search(&entity)
                     .expect_err("duplicate topology child");
-                index.children.insert(i, entity);
+                children.children.insert(i, entity);
             }
         }
-        if let Some(Parent::Attachment(host)) = state.parent {
+        if state.parent.is_none() && !state.blueprint {
             self.entities.topology.remove(entity.slot);
-            self.entities.attachments.insert(entity.slot, host);
         } else {
-            self.entities.attachments.remove(entity.slot);
-            if state.parent.is_none() && !state.blueprint {
-                self.entities.topology.remove(entity.slot);
-            } else {
-                self.entities.topology.insert(entity.slot, state);
-            }
+            self.entities.topology.insert(entity.slot, state);
         }
     }
     pub(super) fn is_spatial(&self, entity: SlotHandle) -> bool {
@@ -172,6 +166,15 @@ impl Sim {
             .topology
             .get(entity.slot)
             .is_some_and(|state| matches!(state.parent, Some(Parent::Container(_))))
+    }
+    pub(super) fn topology_opacity(&self, entity: SlotHandle) -> i64 {
+        if self.topology_state(entity).blueprint {
+            self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize]
+                .alpha
+                .unwrap_or(1_i64 << 31)
+        } else {
+            1_i64 << 32
+        }
     }
     pub(super) fn topology_facing(&self, entity: SlotHandle) -> u16 {
         match self.topology_state(entity).parent {
@@ -244,34 +247,41 @@ impl Sim {
                     })
             })
     }
-    /// Transform may reuse its own cells, but never another entity's reservation.
-    pub(super) fn can_transform_topology(&self, entity: SlotHandle, template: TemplateId) -> bool {
-        if self
-            .spatial_pose_slot(entity)
-            .is_none_or(|pose| pose.layer != Layer::Ground || pose.surface_id != 0)
+    /// A replacement claims a centered anchor in the current cell, even in transit.
+    pub(super) fn transform_pose(
+        &self,
+        entity: SlotHandle,
+        template: TemplateId,
+    ) -> Option<SpatialPose> {
+        let mut pose = self.spatial_pose_slot(entity)?;
+        if pose.layer != Layer::Ground
+            || pose.surface_id != 0
             || self.entities.projectiles.get(entity.slot).is_some()
             || self.topology_state(entity).parent.is_some()
             || self.has_children(entity)
             || self.rules.templates().get(template.0 as usize).is_none()
         {
-            return false;
+            return None;
         }
-        let position = self.entities.positions[entity.slot as usize];
         if self.map.is_none() {
-            return true;
+            return Some(pose);
         }
-        if position.x.to_bits() & 0xffff_ffff != 0x8000_0000
-            || position.y.to_bits() & 0xffff_ffff != 0x8000_0000
-        {
-            return false;
-        }
-        self.template_cells(template, position.cell_floor())
-            .is_some_and(|cells| {
-                cells.iter().all(|&cell| {
-                    self.movement
-                        .cell_available_to(self.map.as_deref(), cell, entity)
-                })
+        let cell = pose.position.cell_floor();
+        pose.position = Position {
+            x: SimFixed::from_bits((i64::from(cell.x) << 32) + (1 << 31)),
+            y: SimFixed::from_bits((i64::from(cell.y) << 32) + (1 << 31)),
+        };
+        pose.z = self.terrain_z(pose.position)?;
+        self.template_cells(template, cell)?
+            .iter()
+            .all(|&cell| {
+                self.movement
+                    .cell_available_to(self.map.as_deref(), cell, entity)
             })
+            .then_some(pose)
+    }
+    pub(super) fn can_transform_topology(&self, entity: SlotHandle, template: TemplateId) -> bool {
+        self.transform_pose(entity, template).is_some()
     }
     pub(super) fn spawn_topology(
         &mut self,
@@ -332,39 +342,37 @@ impl Sim {
             self.set_topology_state(entity, TopologyState::default());
         }
     }
-    pub(super) fn topology_children(&self, host: SlotHandle) -> &[SlotHandle] {
+    pub(super) fn container_children(&self, host: SlotHandle) -> &[SlotHandle] {
         self.entities
-            .topology_children
+            .container_children
             .get(host.slot)
             .filter(|index| index.host == host)
             .map_or(&[], |index| index.children.as_slice())
     }
-
-    pub(super) fn despawn_topology_children(&mut self, host: SlotHandle, refund: bool) {
-        if self
-            .entities
-            .topology_children
+    pub(super) fn attachment_children(&self, host: SlotHandle) -> &[SlotHandle] {
+        self.entities
+            .attachment_children
             .get(host.slot)
-            .is_some_and(|index| index.host == host)
+            .filter(|index| index.host == host)
+            .map_or(&[], |index| index.children.as_slice())
+    }
+    pub(super) fn despawn_topology_children(&mut self, host: SlotHandle, refund: bool) {
+        while let Some(child) = self
+            .container_children(host)
+            .first()
+            .into_iter()
+            .chain(self.attachment_children(host).first())
+            .copied()
+            .min()
         {
-            let index = self
-                .entities
-                .topology_children
-                .remove(host.slot)
-                .expect("index present");
-            for child in index.children {
-                if !refund {
-                    self.mark_ability_refunds_for_destroy(child);
-                }
-                self.despawn_entity_with_refund(child, refund);
+            if !refund {
+                self.mark_ability_refunds_for_destroy(child);
             }
+            self.despawn_entity_with_refund(child, refund);
         }
     }
     fn has_children(&self, host: SlotHandle) -> bool {
-        self.entities
-            .topology_children
-            .get(host.slot)
-            .is_some_and(|index| index.host == host && !index.children.is_empty())
+        !self.container_children(host).is_empty() || !self.attachment_children(host).is_empty()
     }
     fn remove_spatial_membership(&mut self, entity: SlotHandle) {
         let pose = self.stored_spatial_pose(entity.slot as usize);
@@ -399,7 +407,7 @@ impl Sim {
             let entity = op.entity();
             match op {
                 TopologyOp::Enter { host, .. } => {
-                    self.pause_factory_production(entity);
+                    self.suspend_entity_operations(entity);
                     self.remove_spatial_membership(entity);
                     self.release_topology_occupancy(entity);
                     self.set_topology_state(
@@ -431,7 +439,7 @@ impl Sim {
                     self.entities.surfaces[i] = pose.surface_id;
                     self.insert_spatial_membership(entity);
                     self.occupy_cells(entity, pose.position, &cells);
-                    self.resume_factory_production(entity);
+                    self.resume_entity_operations(entity);
                 }
                 TopologyOp::Detach { .. } => {
                     self.set_topology_state(entity, TopologyState::default());
@@ -448,21 +456,21 @@ impl Sim {
     }
     pub(super) fn refresh_attachments(&mut self) {
         let mut slots = std::mem::take(&mut self.attachment_slots);
-        slots.extend_from_slice(&self.entities.attachments.slots);
+        for index in &self.entities.attachment_children.values {
+            slots.extend(index.children.iter().map(|child| child.slot));
+        }
         slots.sort_unstable();
         for slot in slots.drain(..) {
             let entity = SlotHandle {
                 slot,
                 generation: self.entities.generations[slot as usize],
             };
-            let host = *self
-                .entities
-                .attachments
-                .get(slot)
-                .expect("registered attachment");
+            let Some(Parent::Attachment(host)) = self.topology_state(entity).parent else {
+                unreachable!("registered attachment");
+            };
             let pose = self
                 .attachment_pose(entity, host)
-                .expect("attachment pose remains valid after admitted movement");
+                .expect("validated attachment offset");
             self.commit_spatial_pose(entity, pose);
         }
         self.attachment_slots = slots;
@@ -488,7 +496,7 @@ impl Sim {
 fn attachment_pose_from(
     rules: &Rules,
     entities: &EntityStore,
-    map: Option<&StaticMap>,
+    _map: Option<&StaticMap>,
     entity: SlotHandle,
     host_pose: SpatialPose,
     facing: u16,
@@ -517,7 +525,6 @@ fn attachment_pose_from(
             i64::try_from(i128::from(host_pose.position.y.to_bits()) + ry).ok()?,
         ),
     };
-    map?.cell(position.cell_floor())?;
     Some(SpatialPose {
         position,
         z: SimFixed::from_bits(host_pose.z.to_bits().checked_add(z)?),
@@ -525,41 +532,24 @@ fn attachment_pose_from(
     })
 }
 
-pub(super) fn motion_attachments_fit(
+// A map edge is not a collision boundary for attachments. Only Q32.32
+// arithmetic overflow can prevent an otherwise legal host movement.
+pub(super) fn attachment_positions_representable(
     rules: &Rules,
     entities: &EntityStore,
-    map: Option<&StaticMap>,
     host: SlotHandle,
     pose: SpatialPose,
     facing: u16,
 ) -> bool {
-    let Some(index) = entities
-        .topology_children
+    entities
+        .attachment_children
         .get(host.slot)
         .filter(|index| index.host == host)
-    else {
-        return true;
-    };
-    index.children.iter().all(|&child| {
-        if !entities
-            .live
-            .get(child.slot as usize)
-            .copied()
-            .unwrap_or(false)
-            || entities.generations[child.slot as usize] != child.generation
-        {
-            return false;
-        }
-        if let Some(&attached) = entities.attachments.get(child.slot) {
-            attached == host
-                && attachment_pose_from(rules, entities, map, child, pose, facing).is_some()
-        } else {
-            entities
-                .topology
-                .get(child.slot)
-                .is_some_and(|state| state.parent == Some(Parent::Container(host)))
-        }
-    })
+        .is_none_or(|index| {
+            index.children.iter().all(|&child| {
+                attachment_pose_from(rules, entities, None, child, pose, facing).is_some()
+            })
+        })
 }
 
 pub(super) fn template_supported(

@@ -221,10 +221,10 @@ pub fn record() -> io::Result<(Replay, Observations)> {
             18 => vec![Command::Despawn {
                 entity: blocked_exit,
             }],
-            56 => vec![Command::CancelProduction {
+            56 => vec![Command::CancelOperation {
                 house: HouseId(0),
-                factory,
-                order: sim.production_queue(factory)[0].id,
+                entity: factory,
+                operation: engine_sim::OperationId::Production(sim.production_queue(factory)[0].id),
             }],
             95 => vec![Command::Despawn { entity: factory }],
             100 => vec![

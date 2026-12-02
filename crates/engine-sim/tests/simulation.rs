@@ -618,3 +618,48 @@ fn comparisons_and_tag_removal_follow_explicit_actors() {
         Some(4)
     );
 }
+#[test]
+fn conflicting_counter_assignments_reject_the_bucket_and_reset_uses_initial() {
+    let input = "\
+[Counter:Amount]\nScope=Entity\nMin=0\nMax=10\nInitial=3\n\
+[Counter:Signal]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
+[Tag:Submitted]\n[Entity:Unit]\nEvents=First,Second,Reset\n\
+[Event:First]\nEvent=OnSpawn\nEffect=Eff_SetCounter(Self,Amount,7),Eff_SetTag(Self,Submitted,yes)\n\
+[Event:Second]\nEvent=OnSpawn\nEffect=Eff_SetCounter(Self,Amount,6)\n\
+[Event:Reset]\nEvent=OnCounterChanged(Signal)\nEffect=Eff_ResetCounter(Self,Amount)\n";
+    let compiled = engine_schema::compile_ini("counter-writes.ini", input).unwrap();
+    let amount = compiled.symbols.counter("Amount").unwrap();
+    let signal = compiled.symbols.counter("Signal").unwrap();
+    let tag = compiled.symbols.tag("Submitted").unwrap();
+    let template = compiled.symbols.template("Unit").unwrap();
+    let mut sim = Sim::new(compiled.rules, 1);
+    sim.step(&[Command::Spawn {
+        template,
+        house: HouseId(0),
+        position: Position {
+            x: SimFixed::from_bits(0),
+            y: SimFixed::from_bits(0),
+        },
+    }])
+    .unwrap();
+    let target = ScopeTarget::Entity(sim.entities().next().unwrap());
+    assert!(sim.diagnostics().iter().any(|diagnostic| {
+        diagnostic.kind == engine_sim::DiagnosticKind::ConflictingCounterWrites
+    }));
+    assert_eq!(sim.counter(target, amount), Some(3));
+    assert!(!sim.has_tag(target, tag));
+    sim.step(&[Command::AddCounter {
+        target,
+        counter: amount,
+        delta: 3,
+    }])
+    .unwrap();
+    assert_eq!(sim.counter(target, amount), Some(6));
+    sim.step(&[Command::AddCounter {
+        target,
+        counter: signal,
+        delta: 1,
+    }])
+    .unwrap();
+    assert_eq!(sim.counter(target, amount), Some(3));
+}

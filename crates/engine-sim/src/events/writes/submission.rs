@@ -138,13 +138,20 @@ impl Sim {
                         ModifierWrite::Set(factor) => Some(factor),
                     };
                     self.entities.modifiers.set(target, source, kind, factor);
+                    if modifiers::is_operation_speed(kind) {
+                        self.operation_speed_changed(target);
+                    }
                 }
             }
             Write::Status(id, present) => {
                 if let SlotTarget::Entity(target) = write.target {
+                    let updates_speed = !present && self.status_updates_operation_speed(id);
                     self.entities
                         .statuses
                         .set(&self.rules, target, id, present, self.frame);
+                    if updates_speed {
+                        self.operation_speed_changed(target);
+                    }
                 }
             }
             Write::Heal(amount) => {
@@ -206,6 +213,19 @@ impl Sim {
                 }
             }
             Write::PreventDeath => self.damage.prevent_death = true,
+            Write::Enqueue(ability) => {
+                let SlotTarget::Entity(factory) = write.target else {
+                    unreachable!()
+                };
+                self.enqueue_prepaid(factory, ability)
+                    .expect("preflighted production admission");
+            }
+            Write::Move(cell) => {
+                let SlotTarget::Entity(entity) = write.target else {
+                    unreachable!()
+                };
+                self.commit_prepared_movement(entity, cell);
+            }
             Write::SetDamage(_) => {}
             Write::Transfer(..) => unreachable!("transfers are resolved before commit"),
             Write::Topology(_) => unreachable!("topology committed as a batch"),
@@ -236,10 +256,10 @@ impl Sim {
                     unreachable!()
                 };
                 let pose = self
-                    .spatial_pose_slot(entity)
+                    .transform_pose(entity, template)
                     .expect("preflighted transform");
                 let house = self.owner_slot(entity).expect("live transform owner");
-                let hp = if inherit {
+                let hp = if inherit.contains(engine_schema::TransformInherit::LIFE_RATIO) {
                     let old_template = self.entities.templates[entity.slot as usize];
                     let old_max = self.rules.templates()[old_template.0 as usize]
                         .max_hp

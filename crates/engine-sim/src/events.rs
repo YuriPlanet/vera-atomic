@@ -7,6 +7,7 @@ use engine_schema::{AbilityId, EffectId, RuleDef};
 pub(super) use writes::BucketWrites;
 use writes::{DerivedBudget, PendingWrite};
 mod cast;
+mod eject;
 mod sequence;
 mod writes;
 pub(super) use sequence::Sequences;
@@ -226,6 +227,12 @@ impl Sim {
                 .map(SlotTarget::Entity),
             ActorSelector::Target => event
                 .target
+                .filter(|&id| self.is_alive_slot(id))
+                .map(SlotTarget::Entity),
+            // Child is admitted only by production's ejection context, whose
+            // subject remains the produced child even inside area effects.
+            ActorSelector::Child => event
+                .entity()
                 .filter(|&id| self.is_alive_slot(id))
                 .map(SlotTarget::Entity),
             ActorSelector::CasterHouse => event.caster_house.map(SlotTarget::House),
@@ -587,6 +594,35 @@ impl Sim {
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) -> bool {
+        self.dispatch_ability_effect_list(
+            ability,
+            event,
+            Some(firepower),
+            false,
+            frame_derived,
+            frame_fused,
+        )
+    }
+
+    pub(super) fn dispatch_eject_effects(
+        &mut self,
+        ability: AbilityId,
+        event: Event,
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+    ) -> bool {
+        self.dispatch_ability_effect_list(ability, event, None, true, frame_derived, frame_fused)
+    }
+
+    fn dispatch_ability_effect_list(
+        &mut self,
+        ability: AbilityId,
+        event: Event,
+        firepower: Option<i64>,
+        eject: bool,
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+    ) -> bool {
         let source = event.source.expect("ability source is bound");
         let pending_before = self.damage.pending.len();
         let chains_before = self.damage.chains.len();
@@ -596,7 +632,12 @@ impl Sim {
         let mut lanes = Vec::new();
         let mut chain = ChainProgress::default();
         let origin = EffectOrigin::Ability(ability, source);
-        let requested = &self.rules.abilities[ability.0 as usize].effects;
+        let def = &self.rules.abilities[ability.0 as usize];
+        let requested = if eject {
+            &def.eject_effect
+        } else {
+            &def.effects
+        };
         let result = self
             .collect_effect_list(
                 event,
@@ -610,10 +651,7 @@ impl Sim {
         self.save_write_budget(budget);
         let accepted = result.and_then(|()| {
             self.commit_bucket(
-                EventContext {
-                    event,
-                    firepower: Some(firepower),
-                },
+                EventContext { event, firepower },
                 &mut writes,
                 lanes,
                 &mut queue,

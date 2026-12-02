@@ -179,6 +179,7 @@ mod tests {
             facing: 0,
             house: 0,
             appearance: None,
+            opacity: 1_i64 << 32,
         }
     }
     #[test]

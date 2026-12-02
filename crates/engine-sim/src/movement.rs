@@ -215,6 +215,73 @@ impl Movement {
 }
 
 impl Sim {
+    /// Resolve once against existing occupancy and cells claimed by this bucket.
+    pub(super) fn preflight_single_movement(
+        &self,
+        entity: SlotHandle,
+        target: CellCoord,
+        claims: &[CellCoord],
+        remaining: &mut usize,
+    ) -> Result<Option<CellCoord>, ()> {
+        let Some(map) = self.map.as_ref() else {
+            return Ok(None);
+        };
+        if !self.is_alive_slot(entity)
+            || !self.can_move_topology(entity)
+            || !map.cell(target).is_some_and(|cell| !cell.blocked)
+        {
+            return Ok(None);
+        }
+        let template =
+            &self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize];
+        if template
+            .locomotor
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+            .is_none_or(|locomotor| {
+                locomotor.mode != Some(engine_schema::LocomotorMode::GroundTrack)
+            })
+            || self
+                .movement
+                .anchors
+                .get(entity.slot as usize)
+                .and_then(Option::as_ref)
+                .and_then(|anchor| anchor.cell)
+                .is_none()
+        {
+            return Ok(None);
+        }
+        let available = |cell| {
+            claims.binary_search(&cell).is_err()
+                && map.cell(cell).is_some_and(|c| !c.blocked)
+                && self
+                    .movement
+                    .occupancy
+                    .owner(cell)
+                    .is_none_or(|owner| owner == entity)
+        };
+        let Some(bounds) = map.bounds() else {
+            return Ok(None);
+        };
+        let mut found = None;
+        let mut checked = 0;
+        let mut exhausted = false;
+        let mut visit = |cell| {
+            if *remaining == 0 || checked == FORMATION_LIMIT {
+                exhausted = true;
+                return false;
+            }
+            *remaining -= 1;
+            checked += 1;
+            if available(cell) {
+                found = Some(cell);
+            }
+            found.is_none()
+        };
+        if visit(target) {
+            formation_candidates(bounds, target, visit);
+        }
+        if exhausted { Err(()) } else { Ok(found) }
+    }
     pub fn movement_status(&self, id: EntityId) -> Option<MovementStatus> {
         let entity = self.registry.get(id)?;
         if !self.is_alive_slot(entity) {
@@ -392,36 +459,51 @@ impl Sim {
             }
         }
         for (entity, destinations) in source.into_iter().zip(assigned) {
-            if self.movement.units.get(entity.slot).is_none() {
-                self.movement.units.insert(entity.slot, Unit::default());
-            }
-            let unit = self.movement.units.get_mut(entity.slot).unwrap();
-            if !append {
-                if let Some(request) = unit.request.take() {
-                    self.movement.requests.remove(&request);
-                }
-                if unit.reserved.is_some() {
-                    unit.path.truncate(1);
-                } else {
-                    unit.path.clear();
-                }
-                unit.orders.clear();
-                unit.retries = 0;
-                unit.replans = 0;
-            }
-            unit.orders.push_back(Order {
-                points: destinations,
-                patrol,
-                index: 0,
-            });
-            self.movement.active.set(entity.slot as usize, true);
-            if unit.path.is_empty() && unit.request.is_none() {
-                let request = (self.frame, entity);
-                unit.request = Some(request);
-                self.movement.requests.insert(request);
-            }
+            self.install_movement_order(entity, destinations, append, patrol);
         }
         self.movement.work.orders_accepted += 1;
+    }
+
+    pub(super) fn commit_prepared_movement(&mut self, entity: SlotHandle, destination: CellCoord) {
+        self.install_movement_order(entity, vec![destination], false, false);
+        self.movement.work.orders_accepted += 1;
+    }
+
+    fn install_movement_order(
+        &mut self,
+        entity: SlotHandle,
+        points: Vec<CellCoord>,
+        append: bool,
+        patrol: bool,
+    ) {
+        if self.movement.units.get(entity.slot).is_none() {
+            self.movement.units.insert(entity.slot, Unit::default());
+        }
+        let unit = self.movement.units.get_mut(entity.slot).unwrap();
+        if !append {
+            if let Some(request) = unit.request.take() {
+                self.movement.requests.remove(&request);
+            }
+            if unit.reserved.is_some() {
+                unit.path.truncate(1);
+            } else {
+                unit.path.clear();
+            }
+            unit.orders.clear();
+            unit.retries = 0;
+            unit.replans = 0;
+        }
+        unit.orders.push_back(Order {
+            points,
+            patrol,
+            index: 0,
+        });
+        self.movement.active.set(entity.slot as usize, true);
+        if unit.path.is_empty() && unit.request.is_none() {
+            let request = (self.frame, entity);
+            unit.request = Some(request);
+            self.movement.requests.insert(request);
+        }
     }
     fn reject_move(&mut self) {
         self.movement.diagnostics.push(MovementDiagnostic {
@@ -539,7 +621,7 @@ impl Sim {
                     let base_factor = self
                         .entities
                         .data_links
-                        .factor_bounded(entity, kind, base_factor, &mut budget)
+                        .factor_bounded(&self.rules, entity, kind, base_factor, &mut budget)
                         .expect("unlimited movement data-link modifier work");
                     let factor = self
                         .entities
@@ -580,43 +662,31 @@ impl Sim {
                             y: SimFixed::from_bits(y),
                         };
                         let attachments_fit =
-                            if self.entities.topology_children.get(entity.slot).is_none() {
+                            if self.entities.attachment_children.get(entity.slot).is_none() {
                                 true
                             } else {
-                                let destination = Position {
-                                    x: SimFixed::from_bits(tx),
-                                    y: SimFixed::from_bits(ty),
+                                let z = if self.entities.positions[i].cell_floor()
+                                    != position.cell_floor()
+                                {
+                                    self.map
+                                        .as_ref()
+                                        .and_then(|map| map.cell(position.cell_floor()))
+                                        .map(|cell| engine_math::terrain_level_z(cell.height))
+                                        .expect("ground movement stays on terrain")
+                                } else {
+                                    self.entities.heights[i]
                                 };
-                                let current_pose = SpatialPose {
-                                    position: self.entities.positions[i],
-                                    z: self.entities.heights[i],
+                                let pose = SpatialPose {
+                                    position,
+                                    z,
                                     layer: self.entities.layers[i],
                                     surface_id: self.entities.surfaces[i],
                                 };
-                                let destination_z = self
-                                    .map
-                                    .as_ref()
-                                    .and_then(|map| map.cell(to))
-                                    .map(|cell| engine_math::terrain_level_z(cell.height))
-                                    .expect("path stays on terrain");
-                                let destination_pose = SpatialPose {
-                                    position: destination,
-                                    z: destination_z,
-                                    ..current_pose
-                                };
-                                topology::motion_attachments_fit(
+                                topology::attachment_positions_representable(
                                     &self.rules,
                                     &self.entities,
-                                    self.map.as_deref(),
                                     entity,
-                                    current_pose,
-                                    facing,
-                                ) && topology::motion_attachments_fit(
-                                    &self.rules,
-                                    &self.entities,
-                                    self.map.as_deref(),
-                                    entity,
-                                    destination_pose,
+                                    pose,
                                     facing,
                                 )
                             };

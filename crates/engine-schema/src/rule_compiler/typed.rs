@@ -3,7 +3,7 @@
 
 //! Immutable, typed rule tables shared by the compiler and simulator.
 
-use crate::{CounterDef, CounterId, TagId, TemplateId};
+use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
 
 macro_rules! ids { ($($name:ident),* $(,)?) => {$ (
     #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -84,7 +84,6 @@ pub enum TriggerMode {
     Auto,
     Passive,
     Continuous,
-    ActiveOrAuto,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CostMode {
@@ -176,6 +175,8 @@ pub enum ModifierKind {
     MoveSpeed = 2,
     AttackSpeed = 3,
     Range = 4,
+    BuildSpeed = 5,
+    RechargeSpeed = 6,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConditionOp {
@@ -196,6 +197,17 @@ pub enum ConditionOp {
     OwnerHasEntityWithTag(TagId),
     TriggeredTimesGte(ActorSelector, EventId, i64),
 }
+/// Explicit inheritance bits for entity replacement. Unimplemented properties have no bits yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TransformInherit(pub u16);
+impl TransformInherit {
+    pub const NONE: Self = Self(0);
+    pub const LIFE_RATIO: Self = Self(1);
+    pub fn contains(self, flag: Self) -> bool {
+        self.0 & flag.0 == flag.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EffectOp {
     SetTag {
@@ -221,7 +233,6 @@ pub enum EffectOp {
         Option<i64>,
     ),
     SetDamage(ValueInput),
-    ApplyTagDuration(ActorSelector, TagId, i64),
     EnqueueAbility(ActorSelector, AbilityId),
     Heal(ActorSelector, ValueInput),
     DealDamage(
@@ -235,8 +246,6 @@ pub enum EffectOp {
     PreventDeath,
     MoveTo(ActorSelector, DestinationSelector),
     Relocate(ActorSelector, DestinationSelector),
-    PlayAnimation(ActorSelector, TagId),
-    GrantUiButton(ActorSelector, UiButtonId),
     SpawnEntity(TemplateId),
     SignalAfter(ActorSelector, EventId, i64),
     SignalAfterIf(ActorSelector, EventId, i64, ConditionId),
@@ -252,7 +261,7 @@ pub enum EffectOp {
     AttachEntity(ActorSelector, ActorSelector),
     DetachEntity(ActorSelector),
     PlaceBlueprint(ActorSelector),
-    TransformEntity(ActorSelector, TemplateId, bool),
+    TransformEntity(ActorSelector, TemplateId, TransformInherit),
     RecordOwner(ActorSelector),
     TransferOwner(ActorSelector, ActorSelector),
     RestoreOwner(ActorSelector),
@@ -322,7 +331,6 @@ pub struct EntityDef {
     pub abilities: Vec<AbilityId>,
     pub ui_bindings: Vec<UiBindingId>,
     pub alpha: Option<i64>,
-    pub collider_enabled: Option<bool>,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct StatusDef {
@@ -368,17 +376,14 @@ pub struct AbilityDef {
     pub target_filter: Option<FilterId>,
     pub cooldown: Option<i64>,
     pub effects: Vec<EffectOp>,
-    pub auto_charge: Option<bool>,
     pub charge_time: Option<i64>,
     pub cost_mode: Option<CostMode>,
     pub cost: Option<AbilityCost>,
     pub cast_steps: Vec<CastStepId>,
-    pub cancel_on_right_click: Option<bool>,
-    pub on_cancel_effect: Vec<EffectOp>,
     pub queue_manager: Option<QueueManagerId>,
     pub produce_entity: Option<TemplateId>,
     pub eject_effect: Vec<EffectOp>,
-    pub data_link: Option<DataLinkId>,
+    pub data_links: Vec<DataLinkId>,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct FilterDef {
@@ -451,9 +456,6 @@ pub struct CastStepDef {
     pub input: Option<CastInput>,
     pub capture_area: Option<SearchAreaId>,
     pub target_filter: Option<FilterId>,
-    pub range: Option<i64>,
-    pub inhibitor_filter: Option<FilterOp>,
-    pub guide_filter: Option<FilterOp>,
     pub effects: Vec<EffectOp>,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -465,6 +467,8 @@ pub struct DataLinkDef {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct QueueManagerDef {
     pub mode: Option<QueueMode>,
+    pub scope: Option<Scope>,
+    pub concurrency: Option<u16>,
     pub capacity: Option<u16>,
     pub exit_offsets: Vec<(i32, i32)>,
     pub rally_offset: Option<(i32, i32)>,

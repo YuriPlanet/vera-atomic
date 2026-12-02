@@ -17,6 +17,11 @@ impl Encode for u8 {
         out.push(*self);
     }
 }
+impl Encode for TransformInherit {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+    }
+}
 impl Encode for u16 {
     fn encode(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.to_le_bytes());
@@ -100,7 +105,7 @@ macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => 
 plain_enum!(Scope { Scope::Entity => 0, Scope::House => 1, Scope::Ally => 2, Scope::Global => 3 });
 plain_enum!(Component { Component::Transform => 0, Component::Vitality => 1, Component::Weapons => 4, Component::Appearance => 5, Component::Collider => 6, Component::EcaHost => 7, Component::Counters => 8, Component::Abilities => 9, Component::CommandQueue => 10, Component::UiBindings => 11, Component::UiGrants => 12 });
 plain_enum!(Relation { Relation::Self_ => 0, Relation::Ally => 1, Relation::Enemy => 2, Relation::Neutral => 3 });
-plain_enum!(TriggerMode { TriggerMode::Active => 0, TriggerMode::Auto => 1, TriggerMode::Passive => 2, TriggerMode::Continuous => 3, TriggerMode::ActiveOrAuto => 4 });
+plain_enum!(TriggerMode { TriggerMode::Active => 0, TriggerMode::Auto => 1, TriggerMode::Passive => 2, TriggerMode::Continuous => 3 });
 plain_enum!(CostMode { CostMode::Prepay => 0, CostMode::DuringCharge => 1, CostMode::PayOnCast => 2 });
 plain_enum!(QueueMode { QueueMode::SingleThread => 0, QueueMode::MultiThreadParallel => 1 });
 plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceLost::Transfer => 2 });
@@ -200,15 +205,12 @@ impl Encode for EffectOp {
             Self::TransferCounterScaled(a, b, c, d, n, limit) => {
                 variant!(out, 6, a, b, c, d, n, limit)
             }
-            Self::ApplyTagDuration(a, t, n) => variant!(out, 8, a, t, n),
             Self::EnqueueAbility(a, b) => variant!(out, 9, a, b),
             Self::DealDamage(a, v, w, source) => variant!(out, 43, a, v, w, source),
             Self::Heal(a, v) => variant!(out, 47, a, v),
             Self::DestroyEntity(actor) => variant!(out, 31, actor),
             Self::MoveTo(a, destination) => variant!(out, 18, a, destination),
             Self::Relocate(a, destination) => variant!(out, 48, a, destination),
-            Self::PlayAnimation(a, t) => variant!(out, 19, a, t),
-            Self::GrantUiButton(a, b) => variant!(out, 20, a, b),
             Self::SpawnEntity(e) => variant!(out, 21, e),
             Self::SignalAfter(a, e, n) => variant!(out, 22, a, e, n),
             Self::SignalAfterIf(a, e, n, c) => variant!(out, 23, a, e, n, c),
@@ -304,7 +306,6 @@ impl Encode for EntityDef {
         self.abilities.encode(out);
         self.ui_bindings.encode(out);
         self.alpha.encode(out);
-        self.collider_enabled.encode(out);
         self.armor.encode(out);
         self.statuses.encode(out);
         self.container_capacity.encode(out);
@@ -358,17 +359,14 @@ record!(AbilityDef {
     target_filter,
     cooldown,
     effects,
-    auto_charge,
     charge_time,
     cost_mode,
     cost,
     cast_steps,
-    cancel_on_right_click,
-    on_cancel_effect,
     queue_manager,
     produce_entity,
     eject_effect,
-    data_link
+    data_links
 });
 record!(FilterDef {
     allow_relation,
@@ -400,9 +398,6 @@ record!(CastStepDef {
     input,
     capture_area,
     target_filter,
-    range,
-    inhibitor_filter,
-    guide_filter,
     effects
 });
 record!(DataLinkDef {
@@ -418,6 +413,8 @@ impl Encode for (i32, i32) {
 }
 record!(QueueManagerDef {
     mode,
+    scope,
+    concurrency,
     capacity,
     exit_offsets,
     rally_offset
@@ -470,7 +467,7 @@ record!(TileEffectDef {
 record!(ValueExprDef { ops });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 19];
+    let mut out = vec![0x56, 0x41, 0, 20];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -524,18 +521,18 @@ mod tests {
         .encode(&mut bytes);
         let mut expected = vec![0; 7]; // trigger, empty start conditions, filter, cooldown
         expected.extend_from_slice(&[0; 4]); // effects
-        expected.extend_from_slice(&[0, 0, 1, 0, 1]); // charge and cost presence
+        expected.extend_from_slice(&[0, 1, 0, 1]); // charge and cost presence
         expected.extend_from_slice(&[2, 1, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0]);
         expected.extend_from_slice(&[0; 4]); // cast steps
-        expected.push(0); // cancel flag
-        expected.extend_from_slice(&[0; 4]); // cancel effects
         expected.extend_from_slice(&[0, 0]); // queue and entity
         expected.extend_from_slice(&[0; 4]); // eject effects
-        expected.push(0); // data link
+        expected.extend_from_slice(&[0; 4]); // data links
         assert_eq!(bytes, expected);
         bytes.clear();
         QueueManagerDef {
             mode: Some(QueueMode::SingleThread),
+            scope: None,
+            concurrency: None,
             capacity: Some(256),
             exit_offsets: vec![(1, -2), (-64, 64)],
             rally_offset: None,
@@ -544,8 +541,8 @@ mod tests {
         assert_eq!(
             bytes,
             [
-                1, 0, 1, 0, 1, 2, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 192, 255, 255, 255, 64,
-                0, 0, 0, 0
+                1, 0, 0, 0, 1, 0, 1, 2, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 192, 255, 255,
+                255, 64, 0, 0, 0, 0
             ]
         );
     }
@@ -611,7 +608,7 @@ mod tests {
             ..CastStepDef::default()
         }
         .encode(&mut bytes);
-        assert_eq!(bytes, [1, 1, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(bytes, [1, 1, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]
@@ -624,7 +621,12 @@ mod tests {
         EffectOp::AttachEntity(ActorSelector::Child, ActorSelector::Source).encode(&mut bytes);
         EffectOp::DetachEntity(ActorSelector::Child).encode(&mut bytes);
         EffectOp::PlaceBlueprint(ActorSelector::Self_).encode(&mut bytes);
-        EffectOp::TransformEntity(ActorSelector::Self_, TemplateId(258), true).encode(&mut bytes);
+        EffectOp::TransformEntity(
+            ActorSelector::Self_,
+            TemplateId(258),
+            TransformInherit::LIFE_RATIO,
+        )
+        .encode(&mut bytes);
         EffectOp::RecordOwner(ActorSelector::Self_).encode(&mut bytes);
         EffectOp::TransferOwner(ActorSelector::Target, ActorSelector::OwnerHouse)
             .encode(&mut bytes);
@@ -632,8 +634,8 @@ mod tests {
         assert_eq!(
             bytes,
             [
-                37, 38, 49, 0, 1, 50, 0, 51, 5, 6, 52, 5, 53, 0, 54, 0, 2, 1, 0, 0, 1, 55, 0, 56,
-                1, 3, 57, 1
+                37, 38, 49, 0, 1, 50, 0, 51, 5, 6, 52, 5, 53, 0, 54, 0, 2, 1, 0, 0, 1, 0, 55, 0,
+                56, 1, 3, 57, 1
             ]
         );
         bytes.clear();
@@ -645,7 +647,7 @@ mod tests {
             ..EntityDef::default()
         }
         .encode(&mut bytes);
-        let mut expected = vec![0; 37];
+        let mut expected = vec![0; 36];
         expected.extend_from_slice(&[1, 0, 1, 1]); // capacity, offset presence
         expected.extend_from_slice(&1i64.to_le_bytes());
         expected.extend_from_slice(&(-2i64).to_le_bytes());
@@ -661,7 +663,10 @@ mod tests {
             ..QueueManagerDef::default()
         }
         .encode(&mut bytes);
-        assert_eq!(bytes, [0, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 2, 0, 0, 0]);
+        assert_eq!(
+            bytes,
+            [0, 0, 0, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 2, 0, 0, 0]
+        );
     }
 
     #[test]

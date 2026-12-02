@@ -12,15 +12,6 @@ struct ProjectedCounter {
     origin: PendingWrite,
 }
 
-fn preferred(event: Event) -> (bool, Option<HouseId>, bool, Option<SlotHandle>) {
-    (
-        event.caster_house.is_none(),
-        event.caster_house,
-        event.source.is_none(),
-        event.source,
-    )
-}
-
 impl Sim {
     /// Resolve ordinary counter writes first, then allocate transfers in canonical
     /// key order against one private ledger. No world state is changed here.
@@ -47,7 +38,7 @@ impl Sim {
             }
             _ => true,
         });
-        candidates.sort_unstable_by_key(|(key, write)| (*key, preferred(write.event)));
+        candidates.sort_unstable_by_key(|(key, write)| (*key, preferred_event(write.event)));
         candidates.dedup_by_key(|(key, _)| *key);
         let mut ledger: Vec<_> = candidates
             .into_iter()
@@ -77,8 +68,9 @@ impl Sim {
             let at = index(&ledger, (write.target, id));
             ledger[at].value = counter.amount as i64;
         }
-        transfers
-            .sort_unstable_by_key(|write| (write.target, write.op.field(), preferred(write.event)));
+        transfers.sort_unstable_by_key(|write| {
+            (write.target, write.op.field(), preferred_event(write.event))
+        });
         for write in transfers {
             let Write::Transfer(source, target, destination, factor, limit) = write.op else {
                 unreachable!()

@@ -4,6 +4,66 @@
 use super::*;
 
 #[test]
+fn equal_timer_enqueues_choose_caster_independently_of_signal_names() {
+    let ini = "\
+        [Counter:Money]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
+        [Counter:Mark]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
+        [Entity:Factory]\nAbilities=Build\nEvents=A,Y\n[Entity:Child]\n\
+        [QueueManager:Queue]\nMode=SingleThread\nExitOffsets=Offset(1,0)\n\
+        [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=5\n\
+        ProduceEntity=Child\nCostMode=Prepay\nCost=Money(50)\n\
+        [Event:A]\nEvent=OnCustomSignal(A)\nEffect=Eff_EnqueueAbility(Self,Build)\n\
+        [Event:Y]\nEvent=OnCustomSignal(Y)\nEffect=Eff_EnqueueAbility(Self,Build)\n\
+        [Event:ZMark]\nGlobal=yes\nEvent=OnCounterChanged(Money)\nEffect=Eff_AddCounter(CasterHouse,Mark,1)\n";
+    let compiled = engine_schema::compile_ini("enqueue-signals.ini", ini).unwrap();
+    let template = compiled.symbols.template("Factory").unwrap();
+    let mark = compiled.symbols.counter("Mark").unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(vec![(
+            CellCoord { x: 0, y: 0 },
+            engine_map::TerrainCell {
+                height: 0,
+                blocked: false,
+                edges: 15,
+            },
+        )])
+        .unwrap(),
+    );
+    for renamed in [false, true] {
+        let houses = (0..2)
+            .map(|alliance| HouseSetup { side: 0, alliance })
+            .collect();
+        let mut sim =
+            Sim::try_new_on_map(compiled.rules.clone(), houses, Arc::clone(&map)).unwrap();
+        sim.step(&[Command::Spawn {
+            template,
+            house: HouseId(0),
+            position: Position {
+                x: SimFixed::from_bits(1 << 31),
+                y: SimFixed::from_bits(1 << 31),
+            },
+        }])
+        .unwrap();
+        let factory = sim.entities().next().unwrap();
+        let handle = sim.registry.get(factory).unwrap();
+        for rule in 0..2 {
+            let caster = HouseId(rule ^ u32::from(renamed));
+            sim.timers.set_with_caster(
+                TimerTarget::Entity(handle),
+                TimerKind::Signal(EventId(rule)),
+                2,
+                Some(caster),
+                None,
+            );
+        }
+        sim.step(&[]).unwrap();
+        assert_eq!(sim.production_queue(factory).len(), 1);
+        assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), mark), Some(1));
+        assert_eq!(sim.counter(ScopeTarget::House(HouseId(1)), mark), Some(0));
+    }
+}
+
+#[test]
 fn event_bindings_are_explicit_and_generation_checked() {
     let compiled = engine_schema::compile_ini("binding.ini", "[Entity:Drone]\n").unwrap();
     let template = compiled.symbols.template("Drone").unwrap();
