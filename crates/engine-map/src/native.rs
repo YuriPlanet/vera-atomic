@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Bounded parsing of retail map records. Geometry is not yet a navigation map.
 use crate::{CellCoord, MapError, base64, lcw, lzo};
 use engine_assets::ArchiveSource;

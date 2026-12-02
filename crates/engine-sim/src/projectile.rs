@@ -126,20 +126,16 @@ impl Sim {
             .filter(|l| valid_locomotor(l))
             .ok_or(StepError::InvalidProjectileTemplate(template))?;
         let speed = locomotor.speed.unwrap_or(1_i64 << 32);
-        let profile = locomotor
+        let scatter = locomotor
             .projectile
             .as_ref()
             .ok_or(StepError::InvalidProjectileTemplate(template))?
-            .clone();
-        if !(1..=(1_i64 << 32)).contains(&speed) || !self.registry.can_allocate() {
-            return Err(if speed <= 0 || speed > (1_i64 << 32) {
-                StepError::InvalidProjectileTemplate(template)
-            } else {
-                StepError::EntityCapacity
-            });
+            .scatter;
+        if !(1..=(1_i64 << 32)).contains(&speed) {
+            return Err(StepError::InvalidProjectileTemplate(template));
         }
         let owner = self.owner_slot(source).expect("live source");
-        let entity = self.entities.allocate(
+        let entity = self.register_spawn(
             template,
             owner,
             SpatialPose {
@@ -149,35 +145,17 @@ impl Sim {
                 surface_id: 0,
             },
         )?;
-        self.registry.insert(entity).expect("capacity checked");
-        self.mount_template_statuses(entity, template);
-        self.weapons.spawn(
-            entity,
-            self.rules.templates()[template.0 as usize]
-                .weapon_slots
-                .len(),
-        );
         let seed =
             engine_math::mix_u64(
                 self.frame ^ (u64::from(source.slot) << 32) ^ u64::from(source.generation),
             ) ^ engine_math::mix_u64((u64::from(entity.slot) << 32) ^ u64::from(entity.generation));
-        let scatter_x = math::scatter(seed, profile.scatter);
-        let scatter_y = math::scatter(seed ^ 0xd1b54a32d192ed03, profile.scatter);
+        let scatter_x = math::scatter(seed, scatter);
+        let scatter_y = math::scatter(seed ^ 0xd1b54a32d192ed03, scatter);
         let aim = Position {
             x: SimFixed::from_bits(math::offset(target_position.x.to_bits(), scatter_x)),
             y: SimFixed::from_bits(math::offset(target_position.y.to_bits(), scatter_y)),
         };
-        if let Some(max_hp) = self.rules.templates()[template.0 as usize].max_hp {
-            self.entities.health.insert(entity.slot, max_hp);
-        }
-        self.register_spatial_pose(entity);
         let aim_z = self.projectile_aim_z(target_pose, aim);
-        let tags = self.rules.templates()[template.0 as usize].tags.clone();
-        for tag in tags {
-            self.set_entity_tag(entity.slot, tag, true);
-        }
-        self.event_rules
-            .arm_entity(&mut self.timers, entity, template, self.frame);
         self.entities.projectiles.insert(
             entity.slot,
             Flight {
@@ -233,19 +211,22 @@ impl Sim {
     pub(super) fn advance_projectiles(&mut self, frame_derived: &mut usize, fused: &mut bool) {
         let mut updates = std::mem::take(&mut self.projectile_updates);
         updates.clear();
-        for &slot in &self.entities.projectiles.slots {
-            let Some(mut flight) = self.entities.projectiles.get(slot).copied() else {
-                continue;
-            };
+        for (&slot, &stored_flight) in self
+            .entities
+            .projectiles
+            .slots
+            .iter()
+            .zip(&self.entities.projectiles.values)
+        {
+            let mut flight = stored_flight;
             let entity = SlotHandle {
                 slot,
                 generation: self.entities.generations[slot as usize],
             };
             let spawn = !flight.spawned;
             flight.spawned = true;
-            let current = self
-                .spatial_pose_slot(entity)
-                .expect("live projectile pose");
+            debug_assert!(self.is_alive_slot(entity));
+            let current = self.stored_spatial_pose(slot as usize);
             let template = self.entities.templates[slot as usize];
             let def = &self.rules.templates()[template.0 as usize];
             let profile = self.rules.locomotors

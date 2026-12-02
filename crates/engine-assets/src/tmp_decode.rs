@@ -1,3 +1,7 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// Upstream authorship and VERA20K provenance are recorded in the crate NOTICE.md.
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Internal decode helpers for TMP terrain tile parsing.
 //! Handles per-tile cell parsing, diamond pixel unpacking, and extra data overlay.
 //! Part of assets/ — no dependencies on game modules.

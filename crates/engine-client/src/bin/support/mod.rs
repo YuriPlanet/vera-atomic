@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 #![allow(dead_code)]
 pub mod demo;
 pub mod retail;

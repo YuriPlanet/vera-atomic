@@ -1,3 +1,7 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// Upstream authorship and VERA20K provenance are recorded in the crate NOTICE.md.
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! No-dependency SHA-1, the digest of gamemd's `SHAEngine`
 //! (`SHAPipe::Result` `0x0069E9E0`, init words `67452301..C3D2E1F0`), which
 //! `CCINIClass::GetCRC` (`0x00476D80`) runs over an INI's `SaveToPipe` bytes.

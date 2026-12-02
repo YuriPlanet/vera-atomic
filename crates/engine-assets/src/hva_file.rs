@@ -1,3 +1,7 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// Upstream authorship and VERA20K provenance are recorded in the crate NOTICE.md.
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Parser for RA2 .hva voxel animation files.
 //!
 //! HVA files store per-frame bone transformation matrices for VXL voxel models.

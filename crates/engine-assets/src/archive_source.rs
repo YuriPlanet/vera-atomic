@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Read-only access to assets by portable logical name.
 use std::collections::BTreeMap;
 use std::fs::{self, File, Metadata};

@@ -86,6 +86,17 @@ foreach ($package in $members) {
 }
 Write-Host 'Workspace members, licenses, and dependency boundaries verified.'
 
+$workspaceRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$rustSources = git -C $workspaceRoot ls-files -- '*.rs'
+if ($LASTEXITCODE -ne 0) { throw 'git ls-files failed' }
+foreach ($path in $rustSources) {
+    $header = Get-Content -LiteralPath (Join-Path $workspaceRoot $path) -TotalCount 12
+    if ($header -cnotcontains '// SPDX-License-Identifier: GPL-3.0-only') {
+        throw "Rust source needs a GPL-3.0-only SPDX header: $path"
+    }
+}
+Write-Host 'Tracked Rust SPDX headers verified.'
+
 $forbiddenSimNames = '\b(String|BTreeMap|BTreeSet|HashMap|HashSet|f32|f64|unsafe|rand|rand_core)\b'
 $forbiddenSimTime = '\bstd\s*::\s*time\b|\buse\s+std\s*::\s*\{[^;]*\btime\b[^;]*\}'
 

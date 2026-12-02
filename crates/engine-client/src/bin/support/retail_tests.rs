@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 /// Run with VERA_RETAIL_ASSET_DIR set to a local installation.
 #[test]
 #[ignore = "requires local original game assets"]

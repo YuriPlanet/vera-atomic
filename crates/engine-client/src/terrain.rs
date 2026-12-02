@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Map-lifetime height and projected picking indices.
 use crate::{Camera, HALF_HEIGHT, HALF_WIDTH, project_cell};
 use engine_render_proto::{Cell, TerrainPacket};

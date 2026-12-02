@@ -1,3 +1,7 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// Upstream authorship and VERA20K provenance are recorded in the crate NOTICE.md.
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Read a CSF string table from supplied bytes. Adapted from VERA20K.
 use crate::error::AssetError;
 use crate::util::lookup_hash::LookupMap;

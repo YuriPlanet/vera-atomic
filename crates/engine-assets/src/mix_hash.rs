@@ -1,3 +1,7 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// Upstream authorship and VERA20K provenance are recorded in the crate NOTICE.md.
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Filename hashing for MIX archives.
 //!
 //! MIX archives store 32-bit hash IDs instead of filenames. Two different

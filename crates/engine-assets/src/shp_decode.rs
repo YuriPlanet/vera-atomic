@@ -1,3 +1,7 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// Upstream authorship and VERA20K provenance are recorded in the crate NOTICE.md.
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Row-framed RLE-Zero decompression for SHP(TS) sprite frames.
 //!
 //! Frame-header byte 8 is a bitfield. When bit 1 is set, the active YR draw

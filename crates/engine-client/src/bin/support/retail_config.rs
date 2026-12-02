@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Default retail archive precedence, in first-match order.
 
 pub(super) const OUTER_ARCHIVES: &[&str] = &["ra2md.mix", "ra2.mix"];

@@ -203,6 +203,7 @@ mod projectile_spatial_tests;
 mod scopes;
 mod search;
 mod spatial;
+mod spawn;
 mod splash;
 mod status;
 mod storage;
@@ -453,16 +454,16 @@ impl Sim {
             .then(|| self.entities.positions[entity.slot as usize])
     }
     fn spatial_pose_slot(&self, entity: SlotHandle) -> Option<SpatialPose> {
-        if !self.is_alive_slot(entity) {
-            return None;
-        }
-        let i = entity.slot as usize;
-        Some(SpatialPose {
+        self.is_alive_slot(entity)
+            .then(|| self.stored_spatial_pose(entity.slot as usize))
+    }
+    fn stored_spatial_pose(&self, i: usize) -> SpatialPose {
+        SpatialPose {
             position: self.entities.positions[i],
             z: self.entities.heights[i],
             layer: self.entities.layers[i],
             surface_id: self.entities.surfaces[i],
-        })
+        }
     }
     fn indexed_pose(&self, slot: u32) -> Option<(SlotHandle, SpatialPose)> {
         let entity = SlotHandle {
@@ -474,12 +475,6 @@ impl Sim {
     fn terrain_z(&self, position: Position) -> Option<SimFixed> {
         let cell = self.map.as_ref()?.cell(position.cell_floor())?;
         Some(engine_math::terrain_level_z(cell.height))
-    }
-    fn register_spatial_pose(&mut self, entity: SlotHandle) {
-        let pose = self.spatial_pose_slot(entity).expect("live entity");
-        let membership =
-            spatial::Membership::for_pose(pose, self.entities.health.get(entity.slot).is_some());
-        self.spatial.insert(entity, pose.position, membership);
     }
     fn commit_spatial_pose(&mut self, entity: SlotHandle, pose: SpatialPose) {
         let old = self.spatial_pose_slot(entity).expect("live entity");
@@ -621,39 +616,16 @@ impl Sim {
                     if !self.movement.can_spawn(self.map.as_deref(), position) {
                         return Err(StepError::InvalidPosition);
                     }
-                    if !self.registry.can_allocate() {
-                        return Err(StepError::EntityCapacity);
-                    }
                     let pose = SpatialPose {
                         position,
                         z: self.terrain_z(position).unwrap_or(SimFixed::from_bits(0)),
                         layer: Layer::Ground,
                         surface_id: 0,
                     };
-                    let entity = self.entities.allocate(template, house, pose)?;
-                    self.registry.insert(entity).expect("capacity checked");
-                    self.mount_template_statuses(entity, template);
-                    let slot = entity.slot;
-                    self.weapons.spawn(
-                        entity,
-                        self.rules.templates()[template.0 as usize]
-                            .weapon_slots
-                            .len(),
-                    );
-                    if let Some(max_hp) = self.rules.templates()[template.0 as usize].max_hp {
-                        self.entities.health.insert(slot, max_hp);
-                    }
-                    self.register_spatial_pose(entity);
+                    let entity = self.register_spawn(template, house, pose)?;
                     if self.map.is_some() {
                         self.movement.spawn(entity, position);
                     }
-                    let tag_count = self.rules.templates()[template.0 as usize].tags.len();
-                    for index in 0..tag_count {
-                        let tag = self.rules.templates()[template.0 as usize].tags[index];
-                        self.set_entity_tag(slot, tag, true);
-                    }
-                    self.event_rules
-                        .arm_entity(&mut self.timers, entity, template, self.frame);
                     Some(Event {
                         bucket: Some(Bucket::Spawn),
                         subject: SlotTarget::Entity(entity),
