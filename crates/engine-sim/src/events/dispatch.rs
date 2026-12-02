@@ -6,6 +6,7 @@
 use super::*;
 
 impl Sim {
+    #[cfg(test)]
     pub(crate) fn dispatch_ground_weapon(
         &mut self,
         shooter: SlotHandle,
@@ -15,8 +16,22 @@ impl Sim {
         frame_derived: &mut usize,
         fused: &mut bool,
     ) -> bool {
+        self.dispatch_ground_weapon_result(shooter, cell, ability, firepower, frame_derived, fused)
+            .unwrap_or(false)
+    }
+
+    /// `Ok(false)` is an empty ground effect; `Err` is a rejected bucket.
+    pub(crate) fn dispatch_ground_weapon_result(
+        &mut self,
+        shooter: SlotHandle,
+        cell: CellCoord,
+        ability: AbilityId,
+        firepower: i64,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+    ) -> Result<bool, ()> {
         let Some(house) = self.owner_slot(shooter) else {
-            return false;
+            return Err(());
         };
         let event = Event {
             bucket: None,
@@ -28,7 +43,19 @@ impl Sim {
             depth: 0,
             sequence_parent: None,
         };
-        self.dispatch_ability_effects(ability, event, firepower, frame_derived, fused)
+        let weapon_diagnostics = self.weapon_diagnostics().len();
+        let event_diagnostics = self.diagnostics.len();
+        let accepted =
+            self.dispatch_ability_effects(ability, event, firepower, frame_derived, fused);
+        if !accepted
+            && (*fused
+                || weapon_diagnostics != self.weapon_diagnostics().len()
+                || event_diagnostics != self.diagnostics.len())
+        {
+            Err(())
+        } else {
+            Ok(accepted)
+        }
     }
 
     pub(crate) fn drain(
@@ -144,6 +171,8 @@ impl Sim {
                 &mut budget.effects,
             )
             .and_then(|()| self.collect_leaves(event, &mut writes, &mut budget));
+        let ground = !eject && event.target.is_none() && event.target_cell.is_some();
+        let ground_impact = ground && result.is_ok() && budget.ground_impact;
         self.save_write_budget(budget);
         let accepted = result.and_then(|()| {
             self.commit_bucket(
@@ -155,10 +184,17 @@ impl Sim {
                 frame_derived,
             )
         });
+        let ground_committed = ground_impact || !writes.pending.is_empty();
         writes.clear();
         self.event_writes = writes;
         let immediate = match accepted {
-            Ok(committed) => committed,
+            Ok(committed) => {
+                if ground {
+                    ground_committed
+                } else {
+                    committed
+                }
+            }
             Err(error) => {
                 self.fail_bucket(error, &mut chain, frame_fused);
                 self.chain = queue;

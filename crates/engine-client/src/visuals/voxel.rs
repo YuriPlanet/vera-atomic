@@ -1,11 +1,13 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Bounded CPU voxel preview for the client. This uses the supplied palette
-//! directly: native VPL lighting and exact retail rasterization are not modeled.
+//! Bounded CPU voxel rendering. Optional VPL shading uses native flat-facing
+//! light pages; the cube rasterizer remains an approximation of retail.
+mod lighting;
 use engine_assets::{
     hva_file::HvaFile,
     pal_file::Palette,
+    vpl_file::VplFile,
     vxl_file::{VxlDecodeLimits, VxlFile},
 };
 use std::{error::Error, fmt};
@@ -41,6 +43,7 @@ pub enum VoxelError {
     InvalidGeometry,
     VoxelBudget,
     PixelBudget,
+    InvalidLighting,
 }
 impl fmt::Display for VoxelError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -101,13 +104,21 @@ fn project(p: [f32; 3], matrix: &[f32; 12], scale: f32, heading: (f32, f32)) -> 
     let x = matrix[0] * p[0] + matrix[1] * p[1] + matrix[2] * p[2] + matrix[3] * scale;
     let y = matrix[4] * p[0] + matrix[5] * p[1] + matrix[6] * p[2] + matrix[7] * scale;
     let z = matrix[8] * p[0] + matrix[9] * p[1] + matrix[10] * p[2] + matrix[11] * scale;
+    // Atomic facing zero points along map +X. Retail's body direction uses
+    // a different zero, so convert by +90° before its +90°-facing rotation.
+    // The camera uses the retail 60° pitch / 45° yaw basis; screen Y negates
+    // camera Y.
+    // Its rounded basis matches the numeric camera used by Vera's VXL path.
     let (cos, sin) = heading;
-    let (x, y) = (cos * x - sin * y, sin * x + cos * y);
-    let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+    let (x, y) = (cos * x + sin * y, -sin * x + cos * y);
     Point {
-        x: (x - y) * diagonal,
-        y: (x + y) * (diagonal * 0.5) - z * 0.866_025_4,
-        depth: (x + y) * 0.612_372_46 + z * 0.5,
+        x: f32::from_bits(0x3f35_4bfb) * x + f32::from_bits(0x3f34_bdcf) * y,
+        y: -(f32::from_bits(0xbeb4_d24b) * x
+            + f32::from_bits(0x3eb5_6087) * y
+            + f32::from_bits(0x3f5d_ab76) * z),
+        depth: f32::from_bits(0x3f1c_80e9) * x
+            + f32::from_bits(0xbf1c_fc05) * y
+            + f32::from_bits(0x3f00_0e82) * z,
     }
 }
 
@@ -116,13 +127,26 @@ fn valid(value: f32) -> bool {
 }
 
 /// Rasterize section cubes in a fixed isometric camera. HVA section names and
-/// order must match the VXL. This deliberately does not claim VPL/native parity.
+/// order must match the VXL. Uses unlit palette indices.
 pub fn rasterize(
     vxl: &VxlFile,
     hva: &HvaFile,
     palette: &Palette,
     frame: u32,
     facing: u16,
+) -> Result<VoxelFrame, VoxelError> {
+    rasterize_with_lighting(vxl, hva, palette, frame, facing, None)
+}
+
+/// Apply optional VPL indices before the caller's palette/House remap.
+/// Light pages match ordinary flat native bodies; rasterization is approximate.
+pub fn rasterize_with_lighting(
+    vxl: &VxlFile,
+    hva: &HvaFile,
+    palette: &Palette,
+    frame: u32,
+    facing: u16,
+    vpl: Option<&VplFile>,
 ) -> Result<VoxelFrame, VoxelError> {
     let count = vxl.limbs.len();
     if count == 0
@@ -147,6 +171,9 @@ pub fn rasterize(
     let scale = vxl.limbs[0].scale;
     if !valid(scale) || scale <= 0.0 {
         return Err(VoxelError::InvalidGeometry);
+    }
+    if vpl.is_some_and(|file| file.section_count() == 0) {
+        return Err(VoxelError::InvalidLighting);
     }
     let (cx, sy) = HEADING[usize::from(facing_index(facing))];
     let heading = (cx as f32 / 32768.0, sy as f32 / 32768.0);
@@ -231,10 +258,21 @@ pub fn rasterize(
             if (0..3).any(|i| coords[i] >= dims[i]) {
                 return Err(VoxelError::InvalidGeometry);
             }
-            if voxel.color_index == 0 {
+            if vpl.is_none() && voxel.color_index == 0 {
                 continue;
             }
-            let color = palette.color(voxel.color_index);
+            let index = if let Some(vpl) = vpl {
+                let page = usize::from(lighting::page(
+                    vxl.limbs[0].normals_mode,
+                    facing,
+                    voxel.normal_index,
+                ));
+                vpl.lookup(page.min(vpl.section_count() - 1), voxel.color_index)
+                    .ok_or(VoxelError::InvalidLighting)?
+            } else {
+                voxel.color_index
+            };
+            let color = palette.color(index);
             let corners: [Point; 8] = std::array::from_fn(|corner| {
                 let p = std::array::from_fn(|i| {
                     limb.bounds[i]
@@ -243,7 +281,11 @@ pub fn rasterize(
                 });
                 project(p, matrix, scale, heading)
             });
-            let rgba = [color.r, color.g, color.b, 255];
+            let rgba = if index == 0 {
+                [0, 0, 0, 0]
+            } else {
+                [color.r, color.g, color.b, 255]
+            };
             for triangle in TRIANGLES {
                 canvas.triangle(
                     [
@@ -258,6 +300,13 @@ pub fn rasterize(
             let center =
                 std::array::from_fn(|i| limb.bounds[i] + (f32::from(coords[i]) + 0.5) * step[i]);
             canvas.point(project(center, matrix, scale, heading), rgba)?;
+        }
+    }
+    // A zero index clears any farther voxel in the local visibility map, then
+    // remains a transparent hole for terrain and other scene sprites.
+    for (pixel, depth) in canvas.rgba.as_chunks::<4>().0.iter().zip(&mut canvas.depth) {
+        if pixel[3] == 0 {
+            *depth = f32::NEG_INFINITY;
         }
     }
     Ok(VoxelFrame {

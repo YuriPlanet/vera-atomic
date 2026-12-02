@@ -15,8 +15,12 @@ use engine_client::{
 mod support;
 #[path = "bin/support/window_controls.rs"]
 mod window_controls;
+#[path = "bin/support/window_display.rs"]
+mod window_display;
 #[path = "bin/support/window_input.rs"]
 mod window_input;
+#[path = "bin/support/window_outcome.rs"]
+mod window_outcome;
 #[path = "bin/support/window_sidebar.rs"]
 mod window_sidebar;
 mod window_visuals;
@@ -28,14 +32,14 @@ use engine_sim::{AbilityTarget, EntityId};
 use std::{
     collections::{BTreeSet, VecDeque},
     error::Error,
-    io::Read,
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
 use support::demo::{DemoSession, RuleLayerFile};
+use support::scene::SceneFile;
 use window_controls::{
-    ControlGroups, TargetMode, append_cursor, append_rally_points, append_shortcuts,
+    ControlGroups, Hotkeys, TargetMode, append_cursor, append_rally_points, append_shortcuts,
 };
 use window_input::{PendingInput, queue_target, skill_rejected};
 use window_sidebar::{LOCAL_HOUSE, WaitingTarget, WindowSidebar};
@@ -54,31 +58,6 @@ use winit::{
 
 const TICK: Duration = Duration::from_millis(50);
 const PRESENTATION_QUEUE_CAPACITY: usize = 65_536;
-const MAX_VISUAL_CONFIG_BYTES: usize = 1024 * 1024;
-
-fn read_visual_config(
-    path: &Path,
-    host: &engine_client::session::SessionHost,
-) -> Result<engine_client::visuals::VisualConfig, Box<dyn Error>> {
-    let mut content = String::new();
-    std::fs::File::open(path)?
-        .take(MAX_VISUAL_CONFIG_BYTES as u64 + 1)
-        .read_to_string(&mut content)?;
-    if content.len() > MAX_VISUAL_CONFIG_BYTES {
-        return Err(format!(
-            "visual configuration exceeds the size limit: {}",
-            path.display()
-        )
-        .into());
-    }
-    Ok(engine_client::visuals::VisualConfig::compile(
-        &path.to_string_lossy(),
-        &content,
-        host.rules(),
-        host.symbols(),
-    )?)
-}
-
 fn waits_for_first_order(recording: bool, ticks: u64, has_order: bool) -> bool {
     recording && ticks == 0 && !has_order
 }
@@ -91,6 +70,7 @@ struct TitleState {
     order_rejected: bool,
     sidebar_hint: &'static str,
     target_mode: Option<TargetMode>,
+    outcome: Option<engine_sim::HouseOutcome>,
 }
 
 enum WorldPress {
@@ -133,6 +113,8 @@ struct App {
     right_pressed: Option<[f32; 2]>,
     right_dragged: bool,
     right_click_orders: bool,
+    hotkeys: Hotkeys,
+    center_on_observer: bool,
     tactical_mode: Option<engine_client::sidebar::TacticalAbility>,
     shift: bool,
     control: bool,
@@ -170,81 +152,6 @@ impl App {
             eprintln!("presentation effects dropped: {dropped}");
         }
         Ok(())
-    }
-
-    fn title(&self) -> String {
-        let mode = self.patrol.as_ref().map_or(String::new(), |points| {
-            format!(
-                " | Patrol: {} points, Enter to send, Esc to cancel",
-                points.len()
-            )
-        });
-        format!(
-            "VERA Atomic | frame {} | selected {}{} | S: stop G: guard D: deploy K: repair L: sell Z: route | Ctrl+click: fire Alt+click: move | Ctrl+1..0: group | arrows: pan wheel: zoom{}{}",
-            self.frame.frame,
-            self.selected.len(),
-            format_args!(
-                "{}{}",
-                mode,
-                if self.order_rejected {
-                    " | order rejected"
-                } else {
-                    ""
-                }
-            ),
-            self.sidebar_hint(),
-            self.target_mode.map_or("", |mode| mode.hint()),
-        )
-    }
-
-    fn sidebar_hint(&self) -> &'static str {
-        if let Some(sidebar) = &self.sidebar {
-            if let Some(target) = sidebar.target {
-                return match target.input {
-                    CastInput::Cell => " | Select a target cell, Esc cancels",
-                    CastInput::Entity => " | Select a target entity, Esc cancels",
-                };
-            }
-            if sidebar.preview.is_some() {
-                return " | Footprint preview, Esc closes";
-            }
-            if sidebar.cast_active() {
-                return " | Skill in progress";
-            }
-        }
-        if let Some(mode) = self.tactical_mode {
-            return match mode {
-                engine_client::sidebar::TacticalAbility::Repair => {
-                    " | Repair: click an owned entity, Esc cancels"
-                }
-                engine_client::sidebar::TacticalAbility::Sell => {
-                    " | Sell: click an owned entity, Esc cancels"
-                }
-                engine_client::sidebar::TacticalAbility::Deploy => "",
-            };
-        }
-        ""
-    }
-
-    fn title_state(&self) -> TitleState {
-        TitleState {
-            frame: self.frame.frame,
-            selected: self.selected.len(),
-            patrol_points: self.patrol.as_ref().map(Vec::len),
-            order_rejected: self.order_rejected,
-            sidebar_hint: self.sidebar_hint(),
-            target_mode: self.target_mode,
-        }
-    }
-
-    fn update_title(&mut self) {
-        let state = self.title_state();
-        if self.shown_title != Some(state)
-            && let Some(gpu) = &self.gpu
-        {
-            gpu.window.set_title(&self.title());
-            self.shown_title = Some(state);
-        }
     }
 
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: impl std::fmt::Display) {
@@ -357,7 +264,7 @@ impl ApplicationHandler for App {
             self.session.host.terrain(),
             [size.width.max(1) as f32, size.height.max(1) as f32],
         );
-        if self.sidebar.is_some()
+        if (self.sidebar.is_some() || self.center_on_observer)
             && let Some(unit) = self
                 .frame
                 .entities
@@ -474,11 +381,10 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && !event.repeat =>
             {
-                if let PhysicalKey::Code(code) = event.physical_key {
-                    self.key(window_controls::logical_key(
-                        code,
-                        &event.key_without_modifiers(),
-                    ));
+                if let PhysicalKey::Code(code) = event.physical_key
+                    && let Some(key) = self.hotkeys.resolve(code, &event.key_without_modifiers())
+                {
+                    self.key(key);
                 }
             }
             WindowEvent::RedrawRequested => {
@@ -486,6 +392,7 @@ impl ApplicationHandler for App {
                     self.fail(event_loop, error);
                     return;
                 }
+                let outcome = self.session.host.sim().house_outcome(LOCAL_HOUSE);
                 if let (Some(camera), Some(gpu)) = (&self.camera, &mut self.gpu) {
                     let mut draws = geometry::build_with_sprites(
                         camera,
@@ -514,7 +421,7 @@ impl ApplicationHandler for App {
                         &self.terrain_index,
                         &self.selected,
                     );
-                    append_shortcuts(&mut draws, camera);
+                    append_shortcuts(&mut draws, camera, &self.hotkeys);
                     if let Some(sidebar) = &self.sidebar {
                         if let Some(entity) = sidebar.target_marker(self.frame.frame) {
                             append_target_indicator(&mut draws, &self.frame, entity);
@@ -539,6 +446,7 @@ impl ApplicationHandler for App {
                     } else if self.target_mode.is_some() || self.tactical_mode.is_some() {
                         append_cursor(&mut draws, camera, self.cursor);
                     }
+                    window_outcome::append(&mut draws, camera, outcome);
                     if let Err(e) = gpu.render(camera, &draws) {
                         self.fail(event_loop, e);
                         return;
@@ -672,19 +580,28 @@ fn main() -> Result<(), Box<dyn Error>> {
         .is_some_and(|a| a.eq_ignore_ascii_case("-SPAWN"));
     if !is_spawn && args.len() < 3 {
         return Err(
-            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--frames N] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--right-click-orders]".into(),
+            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--scene INI] [--frames N] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--hotkeys INI] [--right-click-orders]".into(),
         );
     }
     let mut count = 1000;
+    let mut count_set = false;
     let mut frames = None;
     let mut record = None;
     let mut visual_file = None;
     let mut rules_file = None;
+    let mut scene_file = None;
     let mut sidebar_file = None;
+    let mut hotkeys_file = None;
     let mut right_click_orders = false;
     let mut i = if is_spawn { 1 } else { 3 };
     while i < args.len() {
-        if args[i] == "--right-click-orders" {
+        if args[i] == "--hotkeys" {
+            i += 1;
+            if hotkeys_file.is_some() {
+                return Err("--hotkeys may only be specified once".into());
+            }
+            hotkeys_file = Some(Path::new(args.get(i).ok_or("--hotkeys requires a path")?));
+        } else if args[i] == "--right-click-orders" {
             right_click_orders = true;
         } else if args[i] == "--visuals" {
             i += 1;
@@ -700,7 +617,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             sidebar_file = Some(Path::new(args.get(i).ok_or("--sidebar requires a path")?));
         } else if is_spawn {
             return Err(
-                "-SPAWN accepts --visuals INI, --sidebar INI and --right-click-orders".into(),
+                "-SPAWN accepts --visuals INI, --sidebar INI, --hotkeys INI and --right-click-orders".into(),
             );
         } else if args[i] == "--rules" {
             i += 1;
@@ -708,6 +625,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return Err("--rules may only be specified once".into());
             }
             rules_file = Some(Path::new(args.get(i).ok_or("--rules requires a path")?));
+        } else if args[i] == "--scene" {
+            i += 1;
+            if scene_file.is_some() {
+                return Err("--scene may only be specified once".into());
+            }
+            scene_file = Some(Path::new(args.get(i).ok_or("--scene requires a path")?));
         } else if args[i] == "--frames" {
             i += 1;
             frames = Some(
@@ -725,9 +648,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             ));
         } else {
             count = args[i].parse()?;
+            count_set = true;
         }
         i += 1;
     }
+    if scene_file.is_some() && count_set {
+        return Err("--scene cannot be combined with an entity count".into());
+    }
+    let hotkeys = hotkeys_file
+        .map(Hotkeys::read)
+        .transpose()?
+        .unwrap_or_default();
     if record.is_some() {
         let limit = frames.get_or_insert(1000);
         if *limit == 0 || *limit > MAX_RECORDING_FRAMES as u64 {
@@ -742,8 +673,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         let (map, art) =
             support::retail::load_retail_map_with_art(Path::new(&args[0]), &args[1], &args[2])?;
         let rules = rules_file.map(RuleLayerFile::read).transpose()?;
+        let scene = scene_file.map(SceneFile::read).transpose()?;
         (
-            DemoSession::from_map_with_layer(map.map, count, rules.as_ref())?,
+            if let Some(scene) = &scene {
+                DemoSession::from_map_with_scene(map.map, rules.as_ref(), scene)?
+            } else {
+                DemoSession::from_map_with_layer(map.map, count, rules.as_ref())?
+            },
             [1280, 800],
             art,
         )
@@ -760,7 +696,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .transpose()?;
     let mut visuals = if let Some(path) = visual_file {
         SceneVisuals::load(
-            read_visual_config(path, &session.host)?,
+            window_display::read_visual_config(path, &session.host)?,
             art.source(),
             session.host.map().bounds(),
         )?
@@ -795,6 +731,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         right_pressed: None,
         right_dragged: false,
         right_click_orders,
+        hotkeys,
+        center_on_observer: scene_file.is_some(),
         tactical_mode: None,
         shift: false,
         control: false,

@@ -10,7 +10,7 @@ use engine_client::{
     project, select,
     sprite::{SpriteInstance, SpriteScene, pick},
     terrain::TerrainIndex,
-    visuals::{AssetLimits, VisualAssets, VisualConfig, VisualError, VisualPose},
+    visuals::{AssetLimits, VisualAssets, VisualConfig, VisualError},
 };
 use engine_map::CellBounds;
 use engine_math::SimFixed;
@@ -21,6 +21,8 @@ use engine_render_proto::{
 
 mod gauges;
 mod markers;
+#[cfg(test)]
+mod skirmish_tests;
 pub use gauges::{append_meters, meter_colors};
 
 const MAX_ACTIVE_EFFECTS: usize = 2_048;
@@ -184,9 +186,8 @@ impl SceneVisuals {
                 ..
             } = cue.kind
                 && let Some((config, _)) = &self.assets
-                && let Some(fire) = config.definition(source_template).and_then(|def| def.fire)
+                && let Some(duration) = config.fire_duration(source_template)
             {
-                let duration = u64::from(fire.frames) * u64::from(fire.ticks_per_frame);
                 let end = cue.frame.saturating_add(duration);
                 if now < end
                     && (self.firing.len() < engine_sim::MAX_ENTITIES
@@ -209,38 +210,71 @@ impl SceneVisuals {
         self.sprites.instances.clear();
         self.authored_sprites = 0;
         for entity in &frame.entities {
-            let (sprite, opacity) = if let Some((config, assets)) = &mut self.assets
-                && config.definition(entity.template_id).is_some()
+            let position = world(Point {
+                x: entity.x,
+                y: entity.y,
+                z: entity.z,
+            });
+            if let Some((config, assets)) = &mut self.assets
+                && let Some(def) = config.definition(entity.template_id)
             {
-                let pose = self.firing.get(&entity.handle).map_or(
-                    VisualPose::Idle {
-                        elapsed_frames: now,
-                    },
-                    |(started, _)| VisualPose::Firing {
-                        elapsed_frames: now.saturating_sub(*started),
-                    },
-                );
+                let started = self.firing.get(&entity.handle).map(|(started, _)| *started);
+                let layers = config.layers(entity.template_id);
+                for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
+                    layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
+                }) {
+                    let layer_pose = layer.pose(now, started);
+                    let resolved = assets.resolve_layer(config, entity, index, layer_pose)?;
+                    self.sprites.instances.push(SpriteInstance {
+                        entity: entity.handle,
+                        frame: resolved.frame,
+                        position,
+                        opacity: resolved.opacity,
+                        primary: false,
+                        pickable: layer.pickable,
+                    });
+                }
+                let pose = def.pose(now, started);
                 let resolved = assets.resolve_frame(config, entity, pose)?;
+                self.sprites.instances.push(SpriteInstance {
+                    entity: entity.handle,
+                    frame: resolved.frame,
+                    position,
+                    opacity: resolved.opacity,
+                    primary: true,
+                    pickable: true,
+                });
+                for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
+                    !layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
+                }) {
+                    let layer_pose = layer.pose(now, started);
+                    let resolved = assets.resolve_layer(config, entity, index, layer_pose)?;
+                    self.sprites.instances.push(SpriteInstance {
+                        entity: entity.handle,
+                        frame: resolved.frame,
+                        position,
+                        opacity: resolved.opacity,
+                        primary: false,
+                        pickable: layer.pickable,
+                    });
+                }
                 self.authored_sprites += 1;
-                (resolved.frame, resolved.opacity)
+                continue;
             } else {
                 let frame = if entity.blueprint_pending {
                     self.markers.blueprint()
                 } else {
                     self.markers.frame(entity.facing, entity.house)
                 };
-                (frame, marker_opacity(entity, visual_alpha))
-            };
-            self.sprites.instances.push(SpriteInstance {
-                entity: entity.handle,
-                frame: sprite,
-                position: world(Point {
-                    x: entity.x,
-                    y: entity.y,
-                    z: entity.z,
-                }),
-                opacity,
-            });
+                self.sprites.instances.push(SpriteInstance {
+                    entity: entity.handle,
+                    frame,
+                    position,
+                    opacity: marker_opacity(entity, visual_alpha),
+                    primary: true,
+                    pickable: true,
+                });
+            }
         }
         Ok(dropped)
     }
@@ -489,5 +523,152 @@ mod tests {
                 .all(|vertex| vertex.color == [1.0, 0.8, 0.1, 1.0])
         );
         assert!(sprites.instances.is_empty());
+    }
+
+    #[test]
+    fn attached_parts_follow_blueprint_visibility_alpha_and_primary_anchor() {
+        use engine_assets::{ArchiveSource, AssetError, SharedBytes};
+        use engine_schema::compile_ini;
+        use std::sync::Arc;
+        struct Source;
+        impl ArchiveSource for Source {
+            fn read(&self, name: &str, _: usize) -> Result<Option<SharedBytes>, AssetError> {
+                let bytes = if name.eq_ignore_ascii_case("unit.pal") {
+                    vec![10; 768]
+                } else if name.eq_ignore_ascii_case("unit.shp") {
+                    let mut bytes = Vec::new();
+                    for value in [0_u16, 2, 2, 1, 1, 1, 2, 2] {
+                        bytes.extend_from_slice(&value.to_le_bytes());
+                    }
+                    bytes.extend_from_slice(&[0; 12]);
+                    bytes.extend_from_slice(&32_u32.to_le_bytes());
+                    bytes.extend_from_slice(&[0, 16, 31, 10]);
+                    bytes
+                } else {
+                    return Ok(None);
+                };
+                Ok(Some(Arc::<[u8]>::from(bytes).into()))
+            }
+        }
+        let compiled = compile_ini(
+            "rules",
+            "[Entity:Plan]\nBlueprint=yes\nFootprint=Offset(0,0)\n",
+        )
+        .unwrap();
+        let config = VisualConfig::compile("visual", "[Visual:Plan]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\n[Layer:Plan:Bib]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nOrder=Behind\n[Layer:Plan:Light]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nBlueprint=Show\nPickable=yes\n", &compiled.rules, &compiled.symbols).unwrap();
+        let mut visuals = SceneVisuals::load(config, &Source, None).unwrap();
+        let mut entity = blueprint();
+        entity.template_id = compiled.symbols.template("Plan").unwrap().0;
+        let mut frame = RenderFramePacket {
+            entities: vec![entity],
+            ..Default::default()
+        };
+        visuals.update(&frame, &[], &[]).unwrap();
+        assert_eq!(visuals.authored_sprites, 1);
+        assert_eq!(visuals.sprites.instances.len(), 2);
+        assert!(visuals.sprites.instances[0].primary);
+        assert!(!visuals.sprites.instances[1].primary && visuals.sprites.instances[1].pickable);
+        assert!(
+            visuals
+                .sprites
+                .instances
+                .iter()
+                .all(|part| part.entity == entity.handle && part.opacity == 0.5)
+        );
+        frame.entities[0].blueprint_pending = false;
+        visuals.update(&frame, &[], &[]).unwrap();
+        let parts = &visuals.sprites.instances;
+        assert_eq!(parts.len(), 3);
+        assert!(!parts[0].primary && !parts[0].pickable);
+        assert!(parts[1].primary && parts[1].pickable);
+        assert!(!parts[2].primary && parts[2].pickable);
+        assert!(
+            parts
+                .iter()
+                .all(|part| part.opacity == 1.0 && part.position == parts[1].position)
+        );
+        assert!(Arc::ptr_eq(&parts[0].frame, &parts[1].frame));
+    }
+
+    #[test]
+    fn firing_parts_return_to_global_idle_after_their_own_windows() {
+        use engine_assets::{AssetError, SharedBytes};
+        use engine_schema::compile_ini;
+        use std::sync::Arc;
+        struct Source;
+        impl ArchiveSource for Source {
+            fn read(&self, name: &str, _: usize) -> Result<Option<SharedBytes>, AssetError> {
+                let bytes = if name == "unit.pal" {
+                    vec![10; 768]
+                } else if name == "unit.shp" {
+                    let mut bytes = Vec::new();
+                    for value in [0_u16, 1, 1, 6] {
+                        bytes.extend_from_slice(&value.to_le_bytes());
+                    }
+                    for index in 0..6_u32 {
+                        for value in [0_u16, 0, 1, 1] {
+                            bytes.extend_from_slice(&value.to_le_bytes());
+                        }
+                        bytes.extend_from_slice(&[0; 12]);
+                        bytes.extend_from_slice(&(152 + index).to_le_bytes());
+                    }
+                    bytes.extend_from_slice(&[1, 2, 3, 4, 5, 6]);
+                    bytes
+                } else {
+                    return Ok(None);
+                };
+                Ok(Some(Arc::<[u8]>::from(bytes).into()))
+            }
+        }
+        let compiled = compile_ini("rules", "[Entity:Unit]\n").unwrap();
+        let config = VisualConfig::compile("visual", "[Visual:Unit]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nIdle.Frames=2\n[Layer:Unit:Long]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nIdle.Frames=2\nFire.Start=2\nFire.Frames=4\n[Layer:Unit:Short]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nIdle.Frames=2\nFire.Start=2\nFire.Frames=2\n", &compiled.rules, &compiled.symbols).unwrap();
+        let mut visuals = SceneVisuals::load(config, &Source, None).unwrap();
+        let mut entity = blueprint();
+        entity.blueprint_pending = false;
+        entity.template_id = compiled.symbols.template("Unit").unwrap().0;
+        let pose = Pose {
+            position: Point { x: 0, y: 0, z: 0 },
+            layer: Layer::Ground,
+            surface_id: 0,
+        };
+        let cue = Cue {
+            frame: 5,
+            sequence: 0,
+            kind: CueKind::WeaponFired {
+                source: entity.handle,
+                source_template: entity.template_id,
+                weapon_slot: 0,
+                weapon_index: 0,
+                ability: 0,
+                source_pose: pose,
+                facing: 0,
+                target: None,
+                aim: pose,
+            },
+        };
+        let mut frame = RenderFramePacket {
+            frame: 5,
+            entities: vec![entity],
+            ..Default::default()
+        };
+        visuals.update(&frame, &[cue], &[]).unwrap();
+        let parts = &visuals.sprites.instances;
+        assert!(!Arc::ptr_eq(&parts[0].frame, &parts[1].frame));
+        assert!(Arc::ptr_eq(&parts[1].frame, &parts[2].frame));
+        let idle_at_five = parts[0].frame.clone();
+        frame.frame = 7;
+        visuals.update(&frame, &[], &[]).unwrap();
+        let parts = &visuals.sprites.instances;
+        assert!(Arc::ptr_eq(&parts[0].frame, &idle_at_five));
+        assert!(!Arc::ptr_eq(&parts[0].frame, &parts[1].frame));
+        assert!(Arc::ptr_eq(&parts[0].frame, &parts[2].frame));
+        frame.frame = 9;
+        visuals.update(&frame, &[], &[]).unwrap();
+        let parts = &visuals.sprites.instances;
+        assert!(
+            parts
+                .iter()
+                .all(|part| Arc::ptr_eq(&part.frame, &idle_at_five))
+        );
     }
 }

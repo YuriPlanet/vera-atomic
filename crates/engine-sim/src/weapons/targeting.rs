@@ -191,21 +191,25 @@ impl Sim {
         ) else {
             return Ok(false);
         };
-        let Some(ability) = slot
-            .ability
-            .and_then(|id| self.rules.abilities.get(id.0 as usize))
-        else {
+        let Some(ability) = slot.ability else {
             return Ok(false);
         };
-        if area.index_tag.is_some()
-            || area.target_filter.is_some()
-            || slot.target_filter.is_some()
-            || ability.target_filter.is_some()
-            || area
-                .layer
-                .is_some_and(|l| area_effects::layer(l) != Layer::Ground)
+        // IndexTag and target filters select entities. A cell order has no
+        // candidate entity; splash applies its own hit rules at commit time.
+        if area
+            .layer
+            .is_some_and(|l| area_effects::layer(l) != Layer::Ground)
             || area.surface_id.is_some_and(|id| id != 0)
             || (require_range && !inside_area(area, origin, pose))
+        {
+            return Ok(false);
+        }
+        if !self
+            .weapons
+            .ground_possible
+            .get(ability.0 as usize)
+            .copied()
+            .unwrap_or(true)
         {
             return Ok(false);
         }
@@ -256,6 +260,7 @@ impl Sim {
         shooter: SlotHandle,
         target: ForceTarget,
         budget: &mut usize,
+        ground_shots: &mut Vec<FireIntent>,
     ) -> Result<Option<FireIntent>, ()> {
         if self.spatial_pose_slot(shooter).is_none() {
             return Ok(None);
@@ -327,7 +332,7 @@ impl Sim {
             let cooldown = ((ability.cooldown.unwrap() as u128) << 32)
                 .div_ceil(rate as u128)
                 .min(u128::from(u64::MAX));
-            return Ok(Some(FireIntent {
+            let intent = FireIntent {
                 source: shooter,
                 target,
                 source_owner: owner,
@@ -341,7 +346,12 @@ impl Sim {
                 firepower,
                 weapon_index: weapon_index as u32,
                 cooldown: cooldown as u64,
-            }));
+            };
+            if matches!(target, ForceTarget::Cell(_)) {
+                ground_shots.push(intent);
+            } else {
+                return Ok(Some(intent));
+            }
         }
         Ok(None)
     }

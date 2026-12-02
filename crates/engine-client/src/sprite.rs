@@ -110,6 +110,10 @@ pub struct SpriteInstance {
     /// Absolute world x, y, z in cell units.
     pub position: [f32; 3],
     pub opacity: f32,
+    /// Primary artwork anchors entity selection and health bars exactly once.
+    pub primary: bool,
+    /// A non-pickable part still occludes items behind its visible pixels.
+    pub pickable: bool,
 }
 
 impl SpriteInstance {
@@ -189,9 +193,20 @@ pub fn pick(
                 .total_cmp(&depth_mode.at(scene.instances[b.1].position))
                 .then(a.1.cmp(&b.1))
         });
-    transparent
-        .or(opaque)
-        .map(|(_, index)| scene.instances[index].entity)
+    let (_, index) = transparent.or(opaque)?;
+    let top = &scene.instances[index];
+    if top.pickable {
+        return Some(top.entity);
+    }
+    // Decorative pixels may cover their own primary, but must not make the
+    // underlying entity unselectable. They never select an unrelated entity.
+    scene
+        .instances
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.pickable && item.entity == top.entity)
+        .any(|entry| candidate(entry).is_some())
+        .then_some(top.entity)
 }
 
 #[cfg(test)]
@@ -214,6 +229,8 @@ mod tests {
             frame: Arc::new(SpriteFrame::new(3, 1, 0, offset_y, rgba, depth.into())),
             position,
             opacity,
+            primary: true,
+            pickable: true,
         }
     }
 
@@ -242,6 +259,40 @@ mod tests {
         assert_eq!(
             pick(&camera, &terrain, &scene, [12.5, 10.5]),
             Some(Handle(2))
+        );
+    }
+
+    #[test]
+    fn decorative_parts_occlude_without_picking_and_preserve_own_body_pick() {
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [20.0; 2],
+        };
+        let terrain = TerrainIndex::new(&TerrainPacket::default());
+        let body = item(1, [0.0; 3], 0, [255; 3], [0.0; 3], 1.0);
+        let mut decoration = item(1, [0.0; 3], 0, [255; 3], [2.0; 3], 1.0);
+        decoration.primary = false;
+        decoration.pickable = false;
+        let scene = SpriteScene {
+            instances: vec![body, decoration.clone()],
+        };
+        assert_eq!(
+            pick(&camera, &terrain, &scene, [10.5, 10.5]),
+            Some(Handle(1))
+        );
+        let other = item(2, [0.0; 3], 0, [255; 3], [0.0; 3], 1.0);
+        let scene = SpriteScene {
+            instances: vec![other, decoration.clone()],
+        };
+        assert_eq!(pick(&camera, &terrain, &scene, [10.5, 10.5]), None);
+        decoration.pickable = true;
+        let scene = SpriteScene {
+            instances: vec![decoration],
+        };
+        assert_eq!(
+            pick(&camera, &terrain, &scene, [10.5, 10.5]),
+            Some(Handle(1))
         );
     }
 

@@ -43,6 +43,81 @@ fn sample() -> (VxlFile, HvaFile, Palette) {
     (vxl, hva, palette)
 }
 
+fn vpl_fixture(zero: bool) -> VplFile {
+    let mut bytes = vec![0_u8; 16 + 768 + 32 * 256];
+    bytes[8..12].copy_from_slice(&32_u32.to_le_bytes());
+    for page in 0..32 {
+        for index in 0..256 {
+            bytes[16 + 768 + page * 256 + index] = if zero { 0 } else { (page + 16) as u8 };
+        }
+    }
+    VplFile::from_bytes(&bytes).unwrap()
+}
+
+#[test]
+fn vpl_shading_precedes_palette_remap_and_varies_by_facing_and_normal_mode() {
+    let (mut vxl, hva, _) = sample();
+    let palette = Palette::from_rgb(|index| {
+        if index == 27 {
+            [231, 17, 9]
+        } else {
+            [index, 0, 255 - index]
+        }
+    });
+    let vpl = vpl_fixture(false);
+    let raw = rasterize(&vxl, &hva, &palette, 0, 0).unwrap();
+    let shaded = rasterize_with_lighting(&vxl, &hva, &palette, 0, 0, Some(&vpl)).unwrap();
+    let turned = rasterize_with_lighting(&vxl, &hva, &palette, 0, 16384, Some(&vpl)).unwrap();
+    assert!(
+        raw.rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] == 255 && (p[0] == 10 || p[0] == 50))
+    );
+    assert!(shaded.rgba.as_chunks::<4>().0.contains(&[231, 17, 9, 255]));
+    assert!(
+        shaded
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[3] == 0 || *p == [231, 17, 9, 255])
+    );
+    assert!(turned.rgba.as_chunks::<4>().0.contains(&[26, 0, 229, 255]));
+    vxl.limbs[0].normals_mode = 2;
+    let ts = rasterize_with_lighting(&vxl, &hva, &palette, 0, 0, Some(&vpl)).unwrap();
+    assert!(ts.rgba.as_chunks::<4>().0.contains(&[19, 0, 236, 255]));
+    let mut single_page = vec![42_u8; 16 + 768 + 256];
+    single_page[8..12].copy_from_slice(&1_u32.to_le_bytes());
+    let single_page = VplFile::from_bytes(&single_page).unwrap();
+    let clamped = rasterize_with_lighting(&vxl, &hva, &palette, 0, 0, Some(&single_page)).unwrap();
+    assert!(clamped.rgba.as_chunks::<4>().0.contains(&[42, 0, 213, 255]));
+    let empty =
+        rasterize_with_lighting(&vxl, &hva, &palette, 0, 0, Some(&vpl_fixture(true))).unwrap();
+    assert!(empty.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0));
+    assert!(empty.depth.iter().all(|&z| z == f32::NEG_INFINITY));
+}
+
+#[test]
+fn zero_vpl_result_erases_a_farther_voxel_before_the_frame_becomes_transparent() {
+    let p = |x, y, depth| Point { x, y, depth };
+    let triangle = |depth| [p(0.0, 0.0, depth), p(4.0, 0.0, depth), p(0.0, 4.0, depth)];
+    let mut canvas = Canvas {
+        width: 4,
+        height: 4,
+        origin: [0, 0],
+        rgba: vec![0; 64],
+        depth: vec![f32::NEG_INFINITY; 16],
+        work: 100,
+    };
+    canvas.triangle(triangle(1.0), [10, 0, 0, 255]).unwrap();
+    canvas.triangle(triangle(2.0), [0, 0, 0, 0]).unwrap();
+    canvas.triangle(triangle(1.5), [20, 0, 0, 255]).unwrap();
+    assert_eq!(&canvas.rgba[..4], &[0, 0, 0, 0]);
+    assert_eq!(canvas.depth[0], 2.0);
+}
+
 #[test]
 fn heading_quantization_wraps_and_raster_changes_with_rotation_and_hva() {
     assert_eq!(
@@ -83,6 +158,28 @@ fn heading_quantization_wraps_and_raster_changes_with_rotation_and_hva() {
     for (pixel, depth) in first.rgba.as_chunks::<4>().0.iter().zip(&first.depth) {
         assert_eq!(pixel[3] == 0, *depth == f32::NEG_INFINITY);
     }
+}
+
+#[test]
+fn cardinal_body_projection_uses_retail_camera_axes_and_limb_zero_scaled_translation() {
+    let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let southeast = project([4.0, 0.0, 0.0], &identity, 1.0, (1.0, 0.0));
+    assert!((southeast.x - 4.0 * f32::from_bits(0x3f35_4bfb)).abs() < 0.00001);
+    assert!((southeast.y + 4.0 * f32::from_bits(0xbeb4_d24b)).abs() < 0.00001);
+    assert!((southeast.depth - 4.0 * f32::from_bits(0x3f1c_80e9)).abs() < 0.00001);
+    let southwest = project([4.0, 0.0, 0.0], &identity, 1.0, (0.0, 1.0));
+    assert!((southwest.x + 4.0 * f32::from_bits(0x3f34_bdcf)).abs() < 0.00001);
+    assert!((southwest.y - 4.0 * f32::from_bits(0x3eb5_6087)).abs() < 0.00001);
+    assert!((southwest.depth + 4.0 * f32::from_bits(0xbf1c_fc05)).abs() < 0.00001);
+    assert!(southeast.x > 0.0 && southeast.y > 0.0);
+    assert!(southwest.x < 0.0 && southwest.y > 0.0);
+
+    let translated = [1.0, 0.0, 0.0, 6.0, 0.0, 1.0, 0.0, -4.0, 0.0, 0.0, 1.0, 2.0];
+    let moved = project([1.0, 2.0, 3.0], &translated, 0.5, (1.0, 0.0));
+    let expected = project([4.0, 0.0, 4.0], &identity, 1.0, (1.0, 0.0));
+    assert!((moved.x - expected.x).abs() < 0.00001);
+    assert!((moved.y - expected.y).abs() < 0.00001);
+    assert!((moved.depth - expected.depth).abs() < 0.00001);
 }
 
 #[test]

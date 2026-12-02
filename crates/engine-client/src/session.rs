@@ -12,6 +12,7 @@ use engine_schema::{Compilation, Rules, Symbols};
 use engine_sim::{Command, HouseSetup, Sim};
 
 mod cues;
+pub mod input;
 mod snapshot;
 pub mod ui;
 
@@ -23,6 +24,7 @@ pub struct SessionHost {
     houses: Vec<HouseSetup>,
     setup: Vec<Command>,
     terrain: TerrainPacket,
+    input_templates: Vec<input::TemplateCapabilities>,
     capture: Option<Recorder>,
 }
 
@@ -50,6 +52,7 @@ impl SessionHost {
                 })
                 .collect(),
         };
+        let input_templates = input::template_capabilities(&compilation.rules);
         Ok(Self {
             sim,
             rules: compilation.rules,
@@ -58,6 +61,7 @@ impl SessionHost {
             houses,
             setup,
             terrain,
+            input_templates,
             capture: None,
         })
     }

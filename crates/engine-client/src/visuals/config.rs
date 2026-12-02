@@ -24,6 +24,15 @@ pub enum Remap {
     House,
 }
 
+/// Per-pixel SHP depth approximation in screen-pixel units.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum ShpDepthMode {
+    Vertical,
+    Flat,
+    /// Follow the projected ground plane: lower image rows are nearer.
+    Ground,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameLayout {
     pub start: u32,
@@ -42,6 +51,17 @@ pub enum VisualPose {
 }
 
 impl FrameLayout {
+    pub(crate) fn max_frame(self, vxl: bool) -> Option<u32> {
+        let facing = if vxl {
+            0
+        } else {
+            u32::from(self.facings.checked_sub(1)?).checked_mul(self.facing_stride)?
+        };
+        self.start
+            .checked_add(facing)?
+            .checked_add(self.frames.checked_sub(1)?)
+    }
+
     pub fn frame(self, facing: u16, elapsed: u64) -> Option<u32> {
         if self.facings == 0 || self.frames == 0 || self.ticks_per_frame == 0 {
             return None;
@@ -55,6 +75,24 @@ impl FrameLayout {
     }
 }
 
+impl VisualDef {
+    /// Pick this part's firing window independently, falling back to global idle time.
+    pub fn pose(&self, now: u64, firing_started: Option<u64>) -> VisualPose {
+        if let Some(elapsed) = firing_started.and_then(|started| now.checked_sub(started))
+            && let Some(fire) = self.fire
+            && elapsed < u64::from(fire.frames) * u64::from(fire.ticks_per_frame)
+        {
+            VisualPose::Firing {
+                elapsed_frames: elapsed,
+            }
+        } else {
+            VisualPose::Idle {
+                elapsed_frames: now,
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct VisualDef {
     pub template_id: u32,
@@ -62,8 +100,12 @@ pub struct VisualDef {
     pub kind: VisualKind,
     pub image: String,
     pub palette: String,
+    /// Optional voxel lighting table, independent of the gameplay rules.
+    pub vpl: Option<String>,
     /// Pixels subtracted from the SHP canvas or VXL raster's foot-relative origin.
     pub anchor: [i32; 2],
+    pub(crate) depth_mode: ShpDepthMode,
+    pub(crate) depth_bias: i32,
     pub idle: FrameLayout,
     pub fire: Option<FrameLayout>,
     pub remap: Remap,
@@ -73,9 +115,25 @@ pub struct VisualDef {
     pub fire_beam: BTreeSet<u32>,
 }
 
+/// An independently cached image attached to the same logical entity.
+#[derive(Clone, Debug)]
+pub struct VisualLayer {
+    pub(crate) visual: VisualDef,
+    pub behind: bool,
+    pub turret_facing: bool,
+    pub show_blueprint: bool,
+    pub pickable: bool,
+}
+impl VisualLayer {
+    pub fn pose(&self, now: u64, firing_started: Option<u64>) -> VisualPose {
+        self.visual.pose(now, firing_started)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct VisualConfig {
     pub(crate) defs: Vec<Option<VisualDef>>,
+    pub(crate) layers: Vec<Vec<VisualLayer>>,
     pub(crate) rules_alpha: Vec<Option<f32>>,
     pub(crate) houses: [Option<[Color; 16]>; 32],
 }
@@ -216,15 +274,8 @@ fn layout(
     if !(1..=256).contains(&f.facings)
         || f.frames == 0
         || f.ticks_per_frame == 0
-        || (!vxl && f.facing_stride < f.frames)
-        || (if vxl {
-            Some(0)
-        } else {
-            u32::from(f.facings.saturating_sub(1)).checked_mul(f.facing_stride)
-        })
-        .and_then(|v| f.start.checked_add(v))
-        .and_then(|v| v.checked_add(f.frames.saturating_sub(1)))
-        .is_none()
+        || (!vxl && f.facings > 1 && f.facing_stride < f.frames)
+        || f.max_frame(vxl).is_none()
     {
         return Err(error(
             source,
@@ -293,6 +344,7 @@ impl VisualConfig {
         }
         let mut result = Self {
             defs: vec![None; rules.templates().len()],
+            layers: vec![Vec::new(); rules.templates().len()],
             rules_alpha: rules
                 .templates()
                 .iter()
@@ -329,12 +381,31 @@ impl VisualConfig {
                 result.houses[house] = Some(parsed.try_into().map_err(|_| {
                     error(source, &section, line, "Colors requires 16 RGB hex colors")
                 })?);
-            } else if let Some(name) = section.strip_prefix("Visual:") {
+            } else if section.starts_with("Visual:") || section.starts_with("Layer:") {
+                let layer_name = section.strip_prefix("Layer:");
+                let name = if let Some(layer) = layer_name {
+                    let (name, part) = layer.split_once(':').ok_or_else(|| {
+                        error(source, &section, line, "Layer requires template:name")
+                    })?;
+                    if name.is_empty() || part.is_empty() || part.contains(':') {
+                        return Err(error(
+                            source,
+                            &section,
+                            line,
+                            "Layer requires nonempty template:name",
+                        ));
+                    }
+                    name
+                } else {
+                    section.strip_prefix("Visual:").unwrap()
+                };
                 let template = symbols.template(name).ok_or_else(|| {
                     error(source, &section, line, format!("unknown template {name}"))
                 })?;
                 let index = template.0 as usize;
-                if result.defs.get(index).is_none_or(Option::is_some) {
+                if result.defs.get(index).is_none()
+                    || (layer_name.is_none() && result.defs[index].is_some())
+                {
                     return Err(error(
                         source,
                         &section,
@@ -352,6 +423,17 @@ impl VisualConfig {
                     },
                     _ => return Err(error(source, &section, line, "Kind must be SHP or VXL")),
                 };
+                let vpl = take(&mut fields, "VPL")
+                    .map(|(at, name)| {
+                        if name.is_empty() {
+                            return Err(error(source, &section, at, "empty VPL"));
+                        }
+                        if !matches!(kind, VisualKind::Vxl { .. }) {
+                            return Err(error(source, &section, at, "VPL requires VXL"));
+                        }
+                        Ok(name)
+                    })
+                    .transpose()?;
                 let anchor = take(&mut fields, "Anchor")
                     .map(|(at, v)| array(source, &section, at, "Anchor", &v))
                     .transpose()?
@@ -377,6 +459,49 @@ impl VisualConfig {
                     facing_offset: 0,
                 };
                 let vxl = matches!(kind, VisualKind::Vxl { .. });
+                let depth_field = take(&mut fields, "DepthMode");
+                let bias_field = take(&mut fields, "DepthBias");
+                if vxl && (depth_field.is_some() || bias_field.is_some()) {
+                    return Err(error(
+                        source,
+                        &section,
+                        line,
+                        "DepthMode and DepthBias require SHP",
+                    ));
+                }
+                let (depth_line, depth_text) = depth_field
+                    .as_ref()
+                    .map_or((line, "Vertical"), |(at, value)| (*at, value.as_str()));
+                let depth_mode = match depth_text {
+                    "Vertical" => ShpDepthMode::Vertical,
+                    "Flat" => ShpDepthMode::Flat,
+                    "Ground" => ShpDepthMode::Ground,
+                    _ => {
+                        return Err(error(
+                            source,
+                            &section,
+                            depth_line,
+                            "DepthMode must be Vertical, Flat or Ground",
+                        ));
+                    }
+                };
+                let depth_bias = bias_field
+                    .as_ref()
+                    .map(|(at, value)| {
+                        value.parse::<i32>().map_err(|_| {
+                            error(source, &section, *at, "DepthBias must be a signed integer")
+                        })
+                    })
+                    .transpose()?
+                    .unwrap_or(0);
+                if depth_bias.unsigned_abs() > 8192 {
+                    return Err(error(
+                        source,
+                        &section,
+                        bias_field.as_ref().map_or(line, |(at, _)| *at),
+                        "DepthBias is outside the supported range",
+                    ));
+                }
                 if vxl && (fields.contains_key("Idle.Stride") || fields.contains_key("Fire.Stride"))
                 {
                     return Err(error(
@@ -478,37 +603,164 @@ impl VisualConfig {
                         fire_flh.insert(slot.id, array(source, &section, at, &key, &value)?);
                     }
                 }
-                result.defs[index] = Some(VisualDef {
+                let visual = VisualDef {
                     template_id: template.0,
                     template_name: name.into(),
                     kind,
                     image,
                     palette,
+                    vpl,
                     anchor,
+                    depth_mode,
+                    depth_bias,
                     idle,
                     fire,
                     remap,
                     alpha,
                     fire_flh,
                     fire_beam,
-                });
+                };
+                if layer_name.is_some() {
+                    if visual.alpha.is_some()
+                        || !visual.fire_flh.is_empty()
+                        || !visual.fire_beam.is_empty()
+                    {
+                        return Err(error(
+                            source,
+                            &section,
+                            line,
+                            "Layer inherits Alpha and cannot define FireFLH or FireBeam",
+                        ));
+                    }
+                    let behind = match take(&mut fields, "Order")
+                        .as_ref()
+                        .map(|(_, v)| v.as_str())
+                        .unwrap_or("Above")
+                    {
+                        "Behind" => true,
+                        "Above" => false,
+                        _ => {
+                            return Err(error(
+                                source,
+                                &section,
+                                line,
+                                "Order must be Behind or Above",
+                            ));
+                        }
+                    };
+                    let turret_facing = match take(&mut fields, "Facing")
+                        .as_ref()
+                        .map(|(_, v)| v.as_str())
+                        .unwrap_or("Body")
+                    {
+                        "Body" => false,
+                        "Turret" => true,
+                        _ => {
+                            return Err(error(
+                                source,
+                                &section,
+                                line,
+                                "Facing must be Body or Turret",
+                            ));
+                        }
+                    };
+                    let show_blueprint = match take(&mut fields, "Blueprint")
+                        .as_ref()
+                        .map(|(_, v)| v.as_str())
+                        .unwrap_or("Hide")
+                    {
+                        "Show" => true,
+                        "Hide" => false,
+                        _ => {
+                            return Err(error(
+                                source,
+                                &section,
+                                line,
+                                "Blueprint must be Show or Hide",
+                            ));
+                        }
+                    };
+                    let pickable = match take(&mut fields, "Pickable")
+                        .as_ref()
+                        .map(|(_, v)| v.as_str())
+                        .unwrap_or("no")
+                    {
+                        "yes" => true,
+                        "no" => false,
+                        _ => {
+                            return Err(error(
+                                source,
+                                &section,
+                                line,
+                                "Pickable must be yes or no",
+                            ));
+                        }
+                    };
+                    if result.layers[index].len() >= 8 {
+                        return Err(error(
+                            source,
+                            &section,
+                            line,
+                            "maximum eight layers per template",
+                        ));
+                    }
+                    result.layers[index].push(VisualLayer {
+                        visual,
+                        behind,
+                        turret_facing,
+                        show_blueprint,
+                        pickable,
+                    });
+                } else {
+                    result.defs[index] = Some(visual);
+                }
             } else {
                 return Err(error(
                     source,
                     &section,
                     line,
-                    "expected Visual:template or House:id",
+                    "expected Visual:template, Layer:template:name or House:id",
                 ));
             }
             if let Some((key, (at, _))) = fields.into_iter().next() {
                 return Err(error(source, &section, at, format!("unknown field {key}")));
             }
         }
+        if result
+            .layers
+            .iter()
+            .enumerate()
+            .any(|(index, layers)| !layers.is_empty() && result.defs[index].is_none())
+        {
+            return Err(error(
+                source,
+                "Layer",
+                0,
+                "layer requires a Visual for the same template",
+            ));
+        }
         Ok(result)
     }
 
     pub fn definition(&self, template: u32) -> Option<&VisualDef> {
         self.defs.get(template as usize)?.as_ref()
+    }
+    pub fn layers(&self, template: u32) -> &[VisualLayer] {
+        self.layers
+            .get(template as usize)
+            .map_or(&[], Vec::as_slice)
+    }
+    pub fn fire_duration(&self, template: u32) -> Option<u64> {
+        self.definition(template)
+            .and_then(|def| def.fire)
+            .into_iter()
+            .chain(
+                self.layers(template)
+                    .iter()
+                    .filter_map(|layer| layer.visual.fire),
+            )
+            .map(|layout| u64::from(layout.frames) * u64::from(layout.ticks_per_frame))
+            .max()
     }
     pub fn alpha(&self, entity: &Entity) -> f32 {
         self.definition(entity.template_id)

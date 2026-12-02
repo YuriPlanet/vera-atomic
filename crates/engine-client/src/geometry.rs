@@ -616,7 +616,7 @@ pub fn build_with_sprites<'a>(
         let range = instance.frame.depth_range();
         geometry.depth_range[0] = geometry.depth_range[0].min(base + range[0]);
         geometry.depth_range[1] = geometry.depth_range[1].max(base + range[1]);
-        if selected.contains(&instance.entity) {
+        if instance.primary && selected.contains(&instance.entity) {
             let p = crate::project(
                 instance.position[0],
                 instance.position[1],

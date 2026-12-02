@@ -78,6 +78,7 @@ struct WriteBudget {
     tile_placements: usize,
     effects: usize,
     area: usize,
+    ground_impact: bool,
 }
 
 impl TimerTarget {
@@ -196,6 +197,7 @@ impl Sim {
             tile_placements: self.tile_placements_remaining,
             effects: self.effect_work_remaining,
             area: self.area_work_remaining,
+            ground_impact: false,
         }
     }
     fn save_write_budget(&mut self, budget: WriteBudget) {

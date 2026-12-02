@@ -1,6 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 //! Bounded automatic weapon selection on a map-indexed spatial snapshot.
+mod ground;
 mod targeting;
 #[cfg(test)]
 mod tests;
@@ -59,6 +60,8 @@ pub enum WeaponDiagnosticKind {
 }
 
 pub(super) struct Weapons {
+    // Derived once from immutable rules; it is not simulation state.
+    ground_possible: Vec<bool>,
     active: BitSet,
     active_count: usize,
     cursor: Option<u32>,
@@ -68,8 +71,26 @@ pub(super) struct Weapons {
     expired_orders: Vec<SlotHandle>,
 }
 impl Weapons {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(rules: &Rules) -> Self {
+        let mut graph = ground::GroundGraph::default();
+        let mut ground_possible = vec![true; rules.abilities.len()];
+        let mut examined = vec![false; rules.abilities.len()];
+        for slot in &rules.weapon_slots {
+            let Some(id) = slot.ability else {
+                continue;
+            };
+            let index = id.0 as usize;
+            let Some(ability) = rules.abilities.get(index) else {
+                continue;
+            };
+            if examined[index] {
+                continue;
+            }
+            examined[index] = true;
+            ground_possible[index] = graph.possible(rules, &ability.effects);
+        }
         Self {
+            ground_possible,
             active: BitSet::default(),
             active_count: 0,
             cursor: None,
@@ -530,7 +551,7 @@ impl Sim {
                     })
                 }
                 Some(target) => self
-                    .select_forced_weapon(shooter, target, &mut work)
+                    .select_forced_weapon(shooter, target, &mut work, &mut shots)
                     .map(|shot| WeaponSelection { shot, threat: None }),
                 None => self.select_weapon(shooter, &mut work),
             };
@@ -545,14 +566,18 @@ impl Sim {
                         shots.push(shot);
                     }
                 }
-                Err(()) => self.weapons.diagnostics.push(WeaponDiagnostic {
-                    entity: self.registry.id(shooter),
-                    kind: if remaining == 0 {
-                        WeaponDiagnosticKind::FrameBudget
-                    } else {
-                        WeaponDiagnosticKind::ShooterBudget
-                    },
-                }),
+                Err(()) => {
+                    // Ground intents already appended are a fully checked
+                    // priority prefix; only this and later slots are unknown.
+                    self.weapons.diagnostics.push(WeaponDiagnostic {
+                        entity: self.registry.id(shooter),
+                        kind: if remaining == 0 {
+                            WeaponDiagnosticKind::FrameBudget
+                        } else {
+                            WeaponDiagnosticKind::ShooterBudget
+                        },
+                    });
+                }
             }
         }
         for (shooter, target) in observations.drain(..) {
@@ -564,10 +589,14 @@ impl Sim {
         }
         self.weapons.expired_orders = expired_orders;
         // Arbitrate in stable entity order after all decisions use the same snapshot.
-        shots.sort_unstable_by_key(|shot| shot.source);
+        shots.sort_unstable_by_key(|shot| (shot.source, shot.weapon_index));
+        let mut finished_shooter = None;
         for shot in shots.drain(..) {
             if *fused {
                 break;
+            }
+            if finished_shooter == Some(shot.source) {
+                continue;
             }
             let Some(source_pose) = self.spatial_pose_slot(shot.source) else {
                 continue;
@@ -627,15 +656,15 @@ impl Sim {
                 }
             });
             let accepted = match shot.target {
-                ForceTarget::Entity(_) | ForceTarget::HostileEntity(_) => self
+                ForceTarget::Entity(_) | ForceTarget::HostileEntity(_) => Ok(self
                     .dispatch_ability_effects(
                         shot.ability,
                         event,
                         shot.firepower,
                         frame_derived,
                         fused,
-                    ),
-                ForceTarget::Cell(cell) => self.dispatch_ground_weapon(
+                    )),
+                ForceTarget::Cell(cell) => self.dispatch_ground_weapon_result(
                     shot.source,
                     cell,
                     shot.ability,
@@ -643,6 +672,17 @@ impl Sim {
                     frame_derived,
                     fused,
                 ),
+            };
+            let accepted = match accepted {
+                Ok(true) => {
+                    finished_shooter = Some(shot.source);
+                    true
+                }
+                Ok(false) => false,
+                Err(()) => {
+                    finished_shooter = Some(shot.source);
+                    false
+                }
             };
             if accepted && let Some(observation) = observation {
                 self.record_presentation(observation);

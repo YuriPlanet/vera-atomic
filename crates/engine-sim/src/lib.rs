@@ -443,7 +443,7 @@ impl Sim {
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
         let movement = movement::Movement::new(map.as_deref());
         let tile_effects = tile_effects::TileEffects::new(map.as_deref());
-        let weapons = weapons::Weapons::new();
+        let weapons = weapons::Weapons::new(&rules);
         let mut spatial = spatial::SpatialIndex::new(map.as_deref());
         spatial.configure_tags(
             rules.tag_count(),

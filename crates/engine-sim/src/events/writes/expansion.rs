@@ -20,6 +20,7 @@ impl Sim {
         budget: &mut WriteBudget,
         captured: Option<&[(SlotHandle, i32, i32)]>,
     ) -> BucketResult {
+        budget.ground_impact = false;
         // A Set is a single stage, so flatten its named children before area
         // ordering and before collecting any writes from the shared pre-state.
         if writes
@@ -442,6 +443,15 @@ impl Sim {
             let Some(damage) = self.eval_integer(event, input) else {
                 return self.invalid_ordered_value(rule);
             };
+            // A ground weapon's zero Target damage has no contacts to apply.
+            // Do not spend splash work before trying the next weapon slot.
+            if damage == 0
+                && ground.is_some()
+                && actor == ActorSelector::Target
+                && matches!(rule, EffectOrigin::Ability(..))
+            {
+                return Ok(());
+            }
             let damage_origin = if let Some(source) = source {
                 let Some(SlotTarget::Entity(source)) = self.actor_target(event, source) else {
                     return Ok(());
@@ -465,6 +475,13 @@ impl Sim {
                 ),
             }
             .map_err(|()| (rule, DiagnosticKind::SplashWorkLimit))?;
+            if damage != 0
+                && ground.is_some()
+                && matches!(rule, EffectOrigin::Ability(..))
+                && warhead.is_some_and(|id| self.rules.warheads[id.0 as usize].cell_spread > 0)
+            {
+                budget.ground_impact = true;
+            }
             for (entity, amount) in contacts.into_iter() {
                 writes.push(PendingWrite {
                     target: SlotTarget::Entity(entity),

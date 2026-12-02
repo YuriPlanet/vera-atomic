@@ -162,6 +162,13 @@ impl Sim {
                 status: self.damage.chains[group.token],
             };
             if !*fused && !chain.status.stopped {
+                let ground_action = action_token == Some(group.token)
+                    && group.context.event.target.is_none()
+                    && group.context.event.target_cell.is_some()
+                    && group
+                        .lanes
+                        .iter()
+                        .any(|lane| matches!(lane.rule, EffectOrigin::Ability(..)));
                 let mut writes = std::mem::take(&mut self.event_writes);
                 let mut queue = std::mem::take(&mut self.chain);
                 let mut work = self.write_budget();
@@ -189,6 +196,7 @@ impl Sim {
                         &mut work,
                         captured,
                     )?;
+                    let ground_impact = ground_action && work.ground_impact;
                     group.lanes.retain_mut(|lane| lane.remaining(&self.rules));
                     if let Some(lane) = group.lanes.first() {
                         budget.reserve(lane.rule)?;
@@ -223,7 +231,7 @@ impl Sim {
                         &mut queue,
                         &mut chain,
                     );
-                    Ok(accepted)
+                    Ok(accepted && (!ground_action || ground_impact || !writes.pending.is_empty()))
                 })();
                 self.topology_work_remaining = budget.topology_remaining;
                 self.save_write_budget(work);

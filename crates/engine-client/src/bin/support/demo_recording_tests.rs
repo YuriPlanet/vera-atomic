@@ -75,7 +75,7 @@ fn on_disk_round_trip_and_truncated_recording() {
     let path = recording_path();
     replay.write_file(&path).unwrap();
     let original = fs::read(&path).unwrap();
-    assert_eq!(&original[..8], b"VAREPL\0\x1b");
+    assert_eq!(&original[..8], b"VAREPL\0\x1c");
     assert_eq!(
         replay.write_file(&path).unwrap_err().kind(),
         std::io::ErrorKind::AlreadyExists
@@ -83,7 +83,7 @@ fn on_disk_round_trip_and_truncated_recording() {
     assert_eq!(fs::read(&path).unwrap(), original);
     let saved = Replay::read_file(&path).unwrap();
     assert_eq!(scene.host.verify(&saved).unwrap().len(), 80);
-    let mut bytes = fs::read(&path).unwrap();
+    let mut bytes = original;
     bytes.pop();
     fs::write(&path, bytes).unwrap();
     assert!(Replay::read_file(&path).is_err());

@@ -48,6 +48,31 @@ pub(super) fn compile_demo_rules(layer: Option<&RuleLayerFile>) -> io::Result<Co
 }
 
 impl DemoSession {
+    /// Assemble exactly the houses and spawns declared in the application scene.
+    pub fn from_map_with_scene(
+        map: StaticMap,
+        layer: Option<&RuleLayerFile>,
+        scene: &super::super::scene::SceneFile,
+    ) -> Result<Self, Box<dyn Error>> {
+        let compiled = compile_demo_rules(layer)?;
+        let (houses, setup) = scene.assemble(&map, &compiled.symbols)?;
+        Ok(Self {
+            host: SessionHost::new(map, compiled, houses, setup)?,
+            waypoints: [(0, 0); 3],
+        })
+    }
+
+    pub fn load_scene(
+        root: &Path,
+        archive: &str,
+        entry: &str,
+        layer: Option<&RuleLayerFile>,
+        scene: &super::super::scene::SceneFile,
+    ) -> Result<Self, Box<dyn Error>> {
+        let imported = retail::load_retail_map(root, archive, entry)?;
+        Self::from_map_with_scene(imported.map, layer, scene)
+    }
+
     pub fn load(
         root: &Path,
         archive: &str,
