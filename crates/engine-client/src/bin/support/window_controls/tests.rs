@@ -71,7 +71,7 @@ fn double_tap_prunes_stale_members_and_does_not_center_empty_groups() {
     let mut group = BTreeSet::from([Handle(1), Handle(2)]);
     assert!(group_matches_selection(
         &mut group,
-        &BTreeSet::from([Handle(2)]),
+        &BTreeSet::from([Handle(1), Handle(2)]),
         |id| id == Handle(2)
     ));
     assert!(!group_matches_selection(
@@ -116,8 +116,10 @@ fn ordinary_click_uses_configured_order_button_and_preserves_shift_selection() {
         (true, true, false, true, false, OrdinaryClick::Context),
         (false, false, true, true, false, OrdinaryClick::Select),
         (true, true, true, true, false, OrdinaryClick::Ignore),
-        (false, false, true, false, false, OrdinaryClick::Context),
-        (true, true, true, false, false, OrdinaryClick::Context),
+        (false, false, true, false, false, OrdinaryClick::Move),
+        (true, true, true, false, false, OrdinaryClick::Move),
+        (false, false, true, false, true, OrdinaryClick::Patrol),
+        (true, true, true, false, true, OrdinaryClick::Patrol),
     ] {
         assert_eq!(
             ordinary_click(right_orders, right_button, shift, entity, patrol),
@@ -146,6 +148,14 @@ fn group_modifiers_and_center_selection_follow_team_bindings() {
     selected = BTreeSet::from([Handle(3)]);
     groups.apply(9, GroupAction::Center, &mut selected, |_| true, |_| true);
     assert_eq!(selected, BTreeSet::from([Handle(1), Handle(2)]));
+    groups.apply(
+        9,
+        GroupAction::Center,
+        &mut selected,
+        |id| id == Handle(2),
+        |_| true,
+    );
+    assert_eq!(selected, BTreeSet::from([Handle(2)]));
 }
 
 #[test]

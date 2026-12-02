@@ -280,6 +280,7 @@ impl App {
                 self.world_pressed = None;
                 if clicked_in_panel {
                     self.target_mode = None;
+                    self.tactical_mode = None;
                     if let Some(command) = sidebar.click(self.cursor, &self.session.host) {
                         self.orders.push_back(PendingInput::Ability(command));
                     }

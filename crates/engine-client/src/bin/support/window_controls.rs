@@ -161,7 +161,11 @@ fn group_matches_selection(
     valid: impl Fn(Handle) -> bool,
 ) -> bool {
     group.retain(|&entity| valid(entity));
-    !group.is_empty() && group == selection
+    !group.is_empty()
+        && group
+            .iter()
+            .copied()
+            .eq(selection.iter().copied().filter(|&entity| valid(entity)))
 }
 
 fn exclusive_pointer(right_button: bool, pressed: bool, right_down: bool, left_down: bool) -> bool {
@@ -226,6 +230,7 @@ enum OrdinaryClick {
     Cancel,
     Context,
     Patrol,
+    Move,
 }
 
 fn ordinary_click(
@@ -251,6 +256,8 @@ fn ordinary_click(
     }
     if patrol {
         OrdinaryClick::Patrol
+    } else if shift {
+        OrdinaryClick::Move
     } else {
         OrdinaryClick::Context
     }
@@ -278,6 +285,7 @@ impl ControlGroups {
             *group = selected.iter().copied().filter(|&id| valid(id)).collect();
             return;
         }
+        selected.retain(|&id| valid(id));
         group.retain(|&id| valid(id));
         if action == GroupAction::Recall
             || (action == GroupAction::Center
@@ -490,6 +498,14 @@ impl super::App {
         }
     }
 
+    fn apply_ordinary_order(&mut self, camera: &Camera, route: OrdinaryClick) -> bool {
+        match route {
+            OrdinaryClick::Context | OrdinaryClick::Patrol => self.context_order(camera),
+            OrdinaryClick::Move => self.issue_move(camera),
+            _ => false,
+        }
+    }
+
     pub(super) fn click(
         &mut self,
         button: winit::event::MouseButton,
@@ -526,7 +542,11 @@ impl super::App {
             (MouseButton::Left, ElementState::Pressed) => {
                 self.world_pressed = target
                     .map(WorldPress::Target)
-                    .or_else(|| self.tactical_mode.map(WorldPress::Tactical))
+                    .or_else(|| {
+                        self.tactical_mode
+                            .filter(|_| !preview)
+                            .map(WorldPress::Tactical)
+                    })
                     .or_else(|| self.target_mode.map(WorldPress::Control))
                     .or_else(|| {
                         (!preview)
@@ -546,6 +566,8 @@ impl super::App {
                 let start = match pressed {
                     WorldPress::Tactical(role) => {
                         if self.tactical_mode == Some(role)
+                            && target.is_none()
+                            && !preview
                             && let Some(entity) = self.pick_entity(&camera)
                             && let Some(sidebar) = &mut self.sidebar
                             && let Some(command) =
@@ -588,25 +610,15 @@ impl super::App {
                 };
                 let click = (start[0] - self.cursor[0]).hypot(start[1] - self.cursor[1]) < 5.0;
                 if click {
-                    match ordinary_click(
+                    let route = ordinary_click(
                         self.right_click_orders,
                         false,
                         self.shift,
                         self.pick_entity(&camera).is_some(),
                         self.patrol.is_some(),
-                    ) {
-                        OrdinaryClick::Context | OrdinaryClick::Patrol
-                            if self.shift && !self.selected.is_empty() =>
-                        {
-                            self.issue_move(&camera);
-                            return;
-                        }
-                        OrdinaryClick::Context | OrdinaryClick::Patrol
-                            if self.context_order(&camera) =>
-                        {
-                            return;
-                        }
-                        _ => {}
+                    );
+                    if self.apply_ordinary_order(&camera, route) {
+                        return;
                     }
                 }
                 let found = select_visible(
@@ -656,21 +668,14 @@ impl super::App {
                             }
                         }
                     } else {
-                        match ordinary_click(
+                        let route = ordinary_click(
                             true,
                             true,
                             self.shift,
                             self.pick_entity(&camera).is_some(),
                             self.patrol.is_some(),
-                        ) {
-                            OrdinaryClick::Context | OrdinaryClick::Patrol if self.shift => {
-                                self.issue_move(&camera);
-                            }
-                            OrdinaryClick::Context | OrdinaryClick::Patrol => {
-                                self.context_order(&camera);
-                            }
-                            _ => {}
-                        }
+                        );
+                        self.apply_ordinary_order(&camera, route);
                     }
                 } else {
                     if self.patrol.is_some() {
