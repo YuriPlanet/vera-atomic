@@ -7,7 +7,7 @@ use engine_client::{Camera, geometry::Geometry, project, sprite::SpriteScene};
 use engine_render_proto::{Handle, RenderFramePacket, fx::Point};
 use engine_schema::{Color, Rules};
 
-use super::{append_quad, world};
+use super::{effects::append_quad, world};
 
 #[derive(Clone, Copy)]
 struct BarAnchor {

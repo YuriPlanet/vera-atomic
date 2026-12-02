@@ -5,6 +5,8 @@
 use engine_render_proto::Handle;
 use std::sync::Arc;
 
+pub(crate) const MAX_SPRITE_FRAME_EXTENT: u32 = 2048;
+
 /// Placeholder-scene view-depth. Use `Geometry::depth_at` for a live scene.
 pub fn world_depth([x, y, z]: [f32; 3]) -> f32 {
     (x + y) * 15.0 + z * (15.0 / (13.0 / 32.0))
@@ -91,8 +93,8 @@ impl SpriteFrame {
         let pixels = (self.width as usize).checked_mul(self.height as usize);
         self.width > 0
             && self.height > 0
-            && self.width <= 2048
-            && self.height <= 2048
+            && self.width <= MAX_SPRITE_FRAME_EXTENT
+            && self.height <= MAX_SPRITE_FRAME_EXTENT
             && pixels == Some(self.depth.len())
             && pixels.and_then(|n| n.checked_mul(4)) == Some(self.rgba.len())
             && self

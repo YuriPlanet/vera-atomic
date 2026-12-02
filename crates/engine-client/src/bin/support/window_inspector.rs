@@ -1,7 +1,10 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{collections::VecDeque, path::Path};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::Path,
+};
 
 use engine_client::{
     Camera, geometry::Geometry, session::SessionHost, sidebar::SidebarDraw,
@@ -11,7 +14,7 @@ use engine_render_proto::{
     Handle,
     inspection::{TraceRecord, TraceSubject},
 };
-use engine_schema::{Condition, EventKind, RuleKind, Symbols, ValueInput};
+use engine_schema::{Condition, EventKind, RuleKind, RuleSymbol, Symbols, ValueInput};
 use engine_sim::{RuleTraceEvent as Event, TraceRuleOutcome, TraceWeaponOutcome};
 
 const HISTORY: usize = 4_096;
@@ -23,9 +26,32 @@ pub(super) struct Inspector {
     dropped: usize,
     selected: Option<Handle>,
     offset: usize,
+    symbol_slots: BTreeMap<(RuleKind, u32), usize>,
 }
 
 impl Inspector {
+    fn new(symbols: &Symbols) -> Self {
+        let mut inspector = Self::default();
+        inspector.update_symbols(symbols);
+        inspector
+    }
+
+    pub(super) fn update_symbols(&mut self, symbols: &Symbols) {
+        self.symbol_slots = symbols
+            .iter()
+            .enumerate()
+            .map(|(index, symbol)| ((symbol.kind, symbol.id), index))
+            .collect();
+    }
+
+    #[cfg(test)]
+    fn lookup<'a>(&'a self, symbols: &'a Symbols) -> IndexedSymbols<'a> {
+        IndexedSymbols {
+            entries: symbols.iter().as_slice(),
+            slots: &self.symbol_slots,
+        }
+    }
+
     pub(super) fn observe(&mut self, host: &SessionHost) {
         let (dropped, records) = host.inspection_trace();
         self.dropped = self.dropped.saturating_add(dropped);
@@ -55,6 +81,10 @@ impl Inspector {
         }
         let mut lines = Vec::new();
         let symbols = host.symbols();
+        let symbols = IndexedSymbols {
+            entries: symbols.iter().as_slice(),
+            slots: &self.symbol_slots,
+        };
         let scope = if let Some(entity) = selected.and_then(|handle| host.inspect_entity(handle)) {
             lines.push(format!(
                 "{} | H{} | #{:X}",
@@ -147,31 +177,39 @@ impl Inspector {
     }
 }
 
-fn name(symbols: &Symbols, kind: RuleKind, id: u32) -> String {
+#[derive(Clone, Copy)]
+struct IndexedSymbols<'a> {
+    entries: &'a [RuleSymbol],
+    slots: &'a BTreeMap<(RuleKind, u32), usize>,
+}
+
+impl<'a> IndexedSymbols<'a> {
+    fn get(self, kind: RuleKind, id: u32) -> Option<&'a RuleSymbol> {
+        self.entries.get(*self.slots.get(&(kind, id))?)
+    }
+}
+
+fn name(symbols: IndexedSymbols<'_>, kind: RuleKind, id: u32) -> String {
     symbols
-        .iter()
-        .find(|symbol| symbol.kind == kind && symbol.id == id)
+        .get(kind, id)
         .map_or_else(|| format!("{kind:?}#{id}"), |symbol| symbol.name.clone())
 }
 
-fn label(symbols: &Symbols, kind: RuleKind, id: u32) -> String {
-    symbols
-        .iter()
-        .find(|symbol| symbol.kind == kind && symbol.id == id)
-        .map_or_else(
-            || format!("{kind:?}#{id}"),
-            |symbol| {
-                let location = &symbol.location;
-                let file = Path::new(&location.source)
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or(&location.source);
-                format!("[{}] {file}:{}", location.section, location.line)
-            },
-        )
+fn label(symbols: IndexedSymbols<'_>, kind: RuleKind, id: u32) -> String {
+    symbols.get(kind, id).map_or_else(
+        || format!("{kind:?}#{id}"),
+        |symbol| {
+            let location = &symbol.location;
+            let file = Path::new(&location.source)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(&location.source);
+            format!("[{}] {file}:{}", location.section, location.line)
+        },
+    )
 }
 
-fn condition(symbols: &Symbols, condition: Condition) -> String {
+fn condition(symbols: IndexedSymbols<'_>, condition: Condition) -> String {
     let value = |value| match value {
         ValueInput::Integer(value) => value.to_string(),
         ValueInput::Counter(actor, id) => {
@@ -206,7 +244,7 @@ fn condition(symbols: &Symbols, condition: Condition) -> String {
     }
 }
 
-fn describe(symbols: &Symbols, record: &TraceRecord<Event>) -> String {
+fn describe(symbols: IndexedSymbols<'_>, record: &TraceRecord<Event>) -> String {
     let resolve = |kind, id| label(symbols, kind, id);
     let ability = |id: Option<engine_schema::AbilityId>| {
         id.map_or_else(String::new, |id| resolve(RuleKind::Ability, id.0))
@@ -395,7 +433,10 @@ pub(super) fn append_lines(
 
 impl super::App {
     pub(super) fn toggle_inspector(&mut self) {
-        self.inspector = self.inspector.is_none().then(Inspector::default);
+        self.inspector = self
+            .inspector
+            .is_none()
+            .then(|| Inspector::new(self.session.host.symbols()));
         self.session
             .host
             .set_inspection_enabled(self.inspector.is_some());
@@ -403,7 +444,7 @@ impl super::App {
 
     pub(super) fn reset_inspector(&mut self) {
         if let Some(inspector) = &mut self.inspector {
-            *inspector = Inspector::default();
+            *inspector = Inspector::new(self.session.host.symbols());
             self.session.host.set_inspection_enabled(true);
         }
     }

@@ -113,6 +113,7 @@ pub struct StaticGeometry {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Draw {
     Terrain(Range<u32>),
+    SurfaceEffect(Range<u32>),
     Dynamic(Range<u32>),
     Effect(Range<u32>),
 }
@@ -158,20 +159,31 @@ impl<'a> Geometry<'a> {
         if !depth.is_finite() || vertices.is_empty() {
             return;
         }
-        self.append_depth_vertices(vertices.iter().map(|vertex| Vertex { depth, ..*vertex }));
+        self.append_depth_vertices(
+            vertices.iter().map(|vertex| Vertex { depth, ..*vertex }),
+            Draw::Effect,
+        );
     }
 
-    fn append_depth_vertices(&mut self, vertices: impl IntoIterator<Item = Vertex>) {
+    /// Append a depth-tested surface effect whose vertices carry sampled depth.
+    pub fn append_surface_effect(&mut self, vertices: &[Vertex]) {
+        if !vertices.is_empty() && vertices.iter().all(|vertex| vertex.depth.is_finite()) {
+            self.append_depth_vertices(vertices.iter().copied(), Draw::SurfaceEffect);
+        }
+    }
+
+    fn append_depth_vertices(
+        &mut self,
+        vertices: impl IntoIterator<Item = Vertex>,
+        pass: impl FnOnce(Range<u32>) -> Draw,
+    ) {
         let start = self.vertices.len() as u32;
         for vertex in vertices {
             self.depth_range[0] = self.depth_range[0].min(vertex.depth);
             self.depth_range[1] = self.depth_range[1].max(vertex.depth);
             self.vertices.push(vertex);
         }
-        push_draw(
-            &mut self.commands,
-            Draw::Effect(start..self.vertices.len() as u32),
-        );
+        push_draw(&mut self.commands, pass(start..self.vertices.len() as u32));
     }
 }
 
@@ -358,6 +370,7 @@ impl StaticGeometry {
 fn push_draw(commands: &mut Vec<Draw>, draw: Draw) {
     match (commands.last_mut(), &draw) {
         (Some(Draw::Terrain(a)), Draw::Terrain(b))
+        | (Some(Draw::SurfaceEffect(a)), Draw::SurfaceEffect(b))
         | (Some(Draw::Dynamic(a)), Draw::Dynamic(b))
         | (Some(Draw::Effect(a)), Draw::Effect(b))
             if a.end == b.start =>
@@ -638,10 +651,13 @@ pub fn build_with_sprites<'a>(
                     [1.0, 1.0, 0.2, 1.0],
                 );
             }
-            geometry.append_depth_vertices(outline.into_iter().map(|vertex| Vertex {
-                depth: base + vertex.position[1] - p[1] + 1.5,
-                ..vertex
-            }));
+            geometry.append_depth_vertices(
+                outline.into_iter().map(|vertex| Vertex {
+                    depth: base + vertex.position[1] - p[1] + 1.5,
+                    ..vertex
+                }),
+                Draw::Effect,
+            );
         }
     }
     geometry

@@ -7,7 +7,10 @@ use engine_render_proto::Entity;
 use engine_render_proto::fx::{CueKind, Point};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod effects;
 mod parse;
+use effects::Triggered;
+pub use effects::{ParticleStyle, Recoil, SmudgeStyle};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum VisualKind {
@@ -44,10 +47,16 @@ pub struct FrameLayout {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VisualPose {
     Idle { elapsed_frames: u64 },
+    Moving { elapsed_frames: u64 },
     Firing { elapsed_frames: u64 },
+    Death { elapsed_frames: u64 },
 }
 
 impl FrameLayout {
+    pub(crate) fn duration(self) -> u64 {
+        u64::from(self.frames) * u64::from(self.ticks_per_frame)
+    }
+
     pub(crate) fn max_frame(self, vxl: bool) -> Option<u32> {
         let facing = if vxl {
             0
@@ -75,11 +84,26 @@ impl FrameLayout {
 impl VisualDef {
     /// Pick this part's firing window independently, falling back to global idle time.
     pub fn pose(&self, now: u64, firing_started: Option<u64>) -> VisualPose {
+        self.pose_with_motion(now, firing_started, None)
+    }
+
+    pub fn pose_with_motion(
+        &self,
+        now: u64,
+        firing_started: Option<u64>,
+        moving_since: Option<u64>,
+    ) -> VisualPose {
         if let Some(elapsed) = firing_started.and_then(|started| now.checked_sub(started))
             && let Some(fire) = self.fire
-            && elapsed < u64::from(fire.frames) * u64::from(fire.ticks_per_frame)
+            && elapsed < fire.duration()
         {
             VisualPose::Firing {
+                elapsed_frames: elapsed,
+            }
+        } else if self.has_move()
+            && let Some(elapsed) = moving_since.and_then(|started| now.checked_sub(started))
+        {
+            VisualPose::Moving {
                 elapsed_frames: elapsed,
             }
         } else {
@@ -87,6 +111,20 @@ impl VisualDef {
                 elapsed_frames: now,
             }
         }
+    }
+
+    pub fn has_move(&self) -> bool {
+        self.moving.is_some()
+    }
+
+    pub fn death_duration(&self) -> Option<u64> {
+        self.inf_death.map(FrameLayout::duration)
+    }
+
+    pub(crate) fn layouts(&self) -> impl Iterator<Item = FrameLayout> {
+        [Some(self.idle), self.moving, self.fire, self.inf_death]
+            .into_iter()
+            .flatten()
     }
 }
 
@@ -104,12 +142,16 @@ pub struct VisualDef {
     pub(crate) depth_mode: ShpDepthMode,
     pub(crate) depth_bias: i32,
     pub idle: FrameLayout,
+    pub(crate) moving: Option<FrameLayout>,
     pub fire: Option<FrameLayout>,
+    pub(crate) inf_death: Option<FrameLayout>,
     pub remap: Remap,
     pub alpha: Option<f32>,
     /// F/L/H in leptons, indexed by logical weapon-slot ID.
     pub fire_flh: BTreeMap<u32, [i32; 3]>,
     pub fire_beam: BTreeSet<u32>,
+    particle: Option<Triggered<ParticleStyle>>,
+    smudge: Option<Triggered<SmudgeStyle>>,
 }
 
 /// An independently cached image attached to the same logical entity.
@@ -120,10 +162,25 @@ pub struct VisualLayer {
     pub turret_facing: bool,
     pub show_blueprint: bool,
     pub pickable: bool,
+    pub recoil: Option<Recoil>,
 }
 impl VisualLayer {
     pub fn pose(&self, now: u64, firing_started: Option<u64>) -> VisualPose {
         self.visual.pose(now, firing_started)
+    }
+
+    pub fn pose_with_motion(
+        &self,
+        now: u64,
+        firing_started: Option<u64>,
+        moving_since: Option<u64>,
+    ) -> VisualPose {
+        self.visual
+            .pose_with_motion(now, firing_started, moving_since)
+    }
+
+    pub fn has_move(&self) -> bool {
+        self.visual.has_move()
     }
 }
 
@@ -153,7 +210,7 @@ impl VisualConfig {
                     .iter()
                     .filter_map(|layer| layer.visual.fire),
             )
-            .map(|layout| u64::from(layout.frames) * u64::from(layout.ticks_per_frame))
+            .map(FrameLayout::duration)
             .max()
     }
     pub fn alpha(&self, entity: &Entity) -> f32 {
@@ -184,9 +241,24 @@ impl VisualConfig {
             .is_some_and(|def| def.fire_beam.contains(&weapon_slot))
     }
 
+    pub fn particles(&self, cue: &CueKind) -> Option<ParticleStyle> {
+        let (trigger, template) = effects::cue_owner(cue);
+        self.definition(template)?.particle?.matching(trigger)
+    }
+
+    pub fn smudge(&self, cue: &CueKind) -> Option<SmudgeStyle> {
+        let (trigger, template) = effects::cue_owner(cue);
+        self.definition(template)?.smudge?.matching(trigger)
+    }
+
     /// Resolve a configured visual-only FLH from the committed shot pose.
     /// Leptons use 256 per world cell. Positive L is left of the facing.
     pub fn muzzle(&self, cue: &CueKind) -> Option<Point> {
+        self.muzzle_facing(cue, None)
+    }
+
+    /// Use the observed presentation facing when an independent turret is available.
+    pub fn muzzle_facing(&self, cue: &CueKind, facing_override: Option<u16>) -> Option<Point> {
         let CueKind::WeaponFired {
             source_template,
             weapon_slot,
@@ -201,7 +273,7 @@ impl VisualConfig {
             .definition(source_template)?
             .fire_flh
             .get(&weapon_slot)?;
-        let angle = f64::from(facing) * std::f64::consts::TAU / 65_536.0;
+        let angle = f64::from(facing_override.unwrap_or(facing)) * std::f64::consts::TAU / 65_536.0;
         let (sin, cos) = angle.sin_cos();
         let scale = (1_u64 << 24) as f64;
         let dx = ((f64::from(forward) * cos + f64::from(left) * sin) * scale).round() as i64;

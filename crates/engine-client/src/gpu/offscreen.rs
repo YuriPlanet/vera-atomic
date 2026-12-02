@@ -229,7 +229,7 @@ async fn render_profile(
     for command in &geometry.commands {
         match command {
             Draw::Terrain(_) => draw_calls.terrain += 1,
-            Draw::Effect(_) => draw_calls.effects += 1,
+            Draw::Effect(_) | Draw::SurfaceEffect(_) => draw_calls.effects += 1,
             Draw::Dynamic(_) => draw_calls.dynamic += 1,
         }
     }
@@ -578,6 +578,52 @@ mod tests {
             crate::sprite::pick(&camera, &index, &transparent, [10.5, 10.5]),
             Some(Handle(4))
         );
+    }
+
+    #[test]
+    #[ignore = "requires a working hardware or software GPU adapter"]
+    fn surface_effect_is_composited_beneath_transparent_and_opaque_sprites() {
+        use crate::geometry::Vertex;
+
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [20.0; 2],
+        };
+        let terrain = StaticGeometry::new(&TerrainPacket::default(), &CacheStats::default());
+        let scene = SpriteScene {
+            instances: [(1, 0, 0.5), (2, 2, 1.0)]
+                .into_iter()
+                .map(|(id, offset, opacity)| SpriteInstance {
+                    entity: Handle(id),
+                    position: [0.0; 3],
+                    opacity,
+                    primary: true,
+                    pickable: true,
+                    frame: Arc::new(SpriteFrame::new(
+                        1,
+                        1,
+                        offset,
+                        0,
+                        vec![255, 0, 0, 255],
+                        vec![0.0],
+                    )),
+                })
+                .collect(),
+        };
+        let mut geometry = Geometry::empty(&scene);
+        let corners = [[-1.0, -1.0], [4.0, -1.0], [4.0, 3.0], [-1.0, 3.0]];
+        geometry.append_surface_effect(&[0, 1, 2, 0, 2, 3].map(|index| Vertex {
+            position: corners[index],
+            color: [0.0, 0.0, 1.0, 1.0],
+            depth: -1.0,
+        }));
+        let pixels = pollster::block_on(render_offscreen(&camera, &terrain, &geometry)).unwrap();
+        let pixel = |x: usize| pixels.as_chunks::<4>().0[10 * 20 + x];
+        let blend = pixel(10);
+        assert!(blend[0] > 50 && blend[2] > 50, "{blend:?}");
+        assert_eq!(pixel(11), [0, 0, 255, 255]);
+        assert_eq!(pixel(12), [255, 0, 0, 255]);
     }
 
     #[test]

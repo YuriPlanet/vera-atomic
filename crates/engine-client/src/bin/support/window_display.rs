@@ -11,6 +11,15 @@ impl App {
                 points.len()
             )
         });
+        let sidebar_hint = self
+            .sidebar_hint()
+            .map_or_else(String::new, |(key, fallback)| {
+                let text = self
+                    .sidebar
+                    .as_ref()
+                    .map_or(fallback, |sidebar| sidebar.text(key, fallback));
+                format!(" | {text}")
+            });
         format!(
             "VERA Atomic{} | frame {} | selected {}{} | shortcuts in HUD | Ctrl+click: fire Alt+click: move | Ctrl+1..0: group | arrows: pan wheel: zoom{}{}",
             match window_outcome::label(self.session.host.sim().house_outcome(LOCAL_HOUSE)) {
@@ -29,38 +38,41 @@ impl App {
                     ""
                 }
             ),
-            self.sidebar_hint(),
+            sidebar_hint,
             self.target_mode.map_or("", |mode| mode.hint()),
         )
     }
 
-    fn sidebar_hint(&self) -> &'static str {
+    fn sidebar_hint(&self) -> Option<(&'static str, &'static str)> {
         if let Some(sidebar) = &self.sidebar {
             if let Some(target) = sidebar.target {
-                return match target.input {
-                    CastInput::Cell => " | Select a target cell, Esc cancels",
-                    CastInput::Entity => " | Select a target entity, Esc cancels",
-                };
+                return Some(match target.input {
+                    CastInput::Cell => ("UI:TARGETCELLHINT", "Select a target cell, Esc cancels"),
+                    CastInput::Entity => {
+                        ("UI:TARGETENTITYHINT", "Select a target entity, Esc cancels")
+                    }
+                });
             }
             if sidebar.preview.is_some() {
-                return " | Footprint preview, Esc closes";
+                return Some(("UI:FOOTPRINTHINT", "Footprint preview, Esc closes"));
             }
             if sidebar.cast_active() {
-                return " | Skill in progress";
+                return Some(("UI:SKILLHINT", "Skill in progress"));
             }
         }
         if let Some(mode) = self.tactical_mode {
             return match mode {
-                engine_client::sidebar::TacticalAbility::Repair => {
-                    " | Repair: click an owned entity, Esc cancels"
-                }
+                engine_client::sidebar::TacticalAbility::Repair => Some((
+                    "UI:REPAIRHINT",
+                    "Repair: click an owned entity, Esc cancels",
+                )),
                 engine_client::sidebar::TacticalAbility::Sell => {
-                    " | Sell: click an owned entity, Esc cancels"
+                    Some(("UI:SELLHINT", "Sell: click an owned entity, Esc cancels"))
                 }
-                engine_client::sidebar::TacticalAbility::Deploy => "",
+                engine_client::sidebar::TacticalAbility::Deploy => None,
             };
         }
-        ""
+        None
     }
 
     pub(super) fn title_state(&self) -> TitleState {
@@ -69,7 +81,7 @@ impl App {
             selected: self.selected.len(),
             patrol_points: self.patrol.as_ref().map(Vec::len),
             order_rejected: self.order_rejected,
-            sidebar_hint: self.sidebar_hint(),
+            sidebar_hint: self.sidebar_hint().map_or("", |(key, _)| key),
             target_mode: self.target_mode,
             outcome: self.session.host.sim().house_outcome(LOCAL_HOUSE),
         }

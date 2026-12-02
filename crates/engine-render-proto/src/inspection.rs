@@ -31,5 +31,5 @@ pub struct EntityInspection<Modifier> {
     pub tags: Vec<u32>,
     pub counters: Vec<(u32, i64)>,
     pub statuses: Vec<u32>,
-    pub modifiers_q32: [(Modifier, i64); 7],
+    pub modifiers_q32: Vec<(Modifier, i64)>,
 }

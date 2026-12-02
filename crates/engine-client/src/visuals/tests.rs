@@ -36,18 +36,27 @@ fn shp() -> Vec<u8> {
 }
 
 fn two_frame_shp() -> Vec<u8> {
+    shp_frames(&[[1, 1]; 2])
+}
+
+fn shp_frames(sizes: &[[u16; 2]]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    for value in [0_u16, 1, 1, 2] {
+    for value in [0_u16, 1, 1, sizes.len() as u16] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    for offset in [56_u32, 57] {
-        for value in [0_u16, 0, 1, 1] {
+    let mut offset = 8 + sizes.len() as u32 * 24;
+    let mut pixels = Vec::new();
+    for (index, &[width, height]) in sizes.iter().enumerate() {
+        for value in [0_u16, 0, width, height] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
+        let count = u32::from(width) * u32::from(height);
         bytes.extend_from_slice(&[0; 12]);
-        bytes.extend_from_slice(&offset.to_le_bytes());
+        bytes.extend_from_slice(&(if count == 0 { 0 } else { offset }).to_le_bytes());
+        pixels.extend(std::iter::repeat_n(index as u8 + 1, count as usize));
+        offset += count;
     }
-    bytes.extend_from_slice(&[1, 2]);
+    bytes.extend_from_slice(&pixels);
     bytes
 }
 
@@ -201,6 +210,10 @@ fn shot_flh_uses_committed_pose_facing_and_logical_slot() {
             y: 5_i64 << 32,
             z: (5_i64 << 32) + (1_i64 << 30)
         })
+    );
+    assert_eq!(
+        config.muzzle_facing(&cue(0), Some(16384)),
+        config.muzzle(&cue(16384))
     );
     assert_eq!(
         config.muzzle(&cue(32768)),
@@ -522,6 +535,231 @@ fn layer_animation_and_optional_turret_facing_select_authored_frames() {
     tank.turret_facing = None;
     let fallback = assets.resolve_layer(&config, &tank, 1, at_zero).unwrap();
     assert!(Arc::ptr_eq(&fallback.frame, &body.frame));
+}
+
+#[test]
+fn layers_resolve_relative_depth_and_anchor_again_when_recompiled() {
+    let compiled = rules();
+    let compile =
+        |text: &str| VisualConfig::compile("layers.ini", text, &compiled.rules, &compiled.symbols);
+    let base =
+        "[Visual:Tank]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\nAnchor=5,8\nDepthBias=10\n";
+    let layer = "[Layer:Tank:Part]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\n";
+    let relative = base.to_owned() + layer + "DepthOffset=2\n";
+    let explicit = base.to_owned() + layer + "Anchor=5,8\nDepthBias=12\n";
+    assert_eq!(compile(&relative).unwrap(), compile(&explicit).unwrap());
+    let changed = relative
+        .replace("Anchor=5,8", "Anchor=13,21")
+        .replace("DepthBias=10", "DepthBias=-10");
+    let changed = compile(&changed).unwrap();
+    let template = compiled.symbols.template("Tank").unwrap().0;
+    let part = &changed.layers(template)[0];
+    assert_eq!(part.visual.anchor, [13, 21]);
+    assert_eq!(part.visual.depth_bias, -8);
+    let overridden = compile(&(relative + "Anchor=1,2\n")).unwrap();
+    assert_eq!(overridden.layers(template)[0].visual.anchor, [1, 2]);
+
+    for bad in [
+        base.to_owned() + layer + "DepthOffset=2\nDepthBias=11\n",
+        base.to_owned() + "DepthOffset=2\n" + layer,
+        base.to_owned() + layer + "DepthOffset=257\n",
+        base.replace("DepthBias=10", "DepthBias=8192") + layer + "DepthOffset=2\n",
+    ] {
+        let error = compile(&bad).unwrap_err();
+        assert!(error.message.contains("DepthOffset") || error.message.contains("depth bias"));
+        assert!(error.line > 0, "{error}");
+    }
+}
+
+#[test]
+fn named_shp_sequence_switches_clips_and_checks_all_asset_ranges() {
+    let compiled = rules();
+    let compile = |text: &str| {
+        VisualConfig::compile("sequence.ini", text, &compiled.rules, &compiled.symbols)
+    };
+    let text = "[Visual:Tank]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nSequence=WalkAndFire\n\
+[Sequence:WalkAndFire]\nMove.Frames=2\nMove.Ticks=2\nFire.Start=1\nFire.Ticks=3\nInfDeath.Frames=2\nInfDeath.Ticks=2\n";
+    let config = compile(text).unwrap();
+    let template = compiled.symbols.template("Tank").unwrap().0;
+    let unit = entity(template, false);
+    let visual = config.definition(template).unwrap();
+    assert!(visual.has_move());
+    assert_eq!(visual.death_duration(), Some(4));
+    assert_eq!(
+        visual.pose_with_motion(10, Some(9), Some(5)),
+        VisualPose::Firing { elapsed_frames: 1 }
+    );
+    assert_eq!(
+        visual.pose_with_motion(12, Some(9), Some(10)),
+        VisualPose::Moving { elapsed_frames: 2 }
+    );
+    assert_eq!(
+        visual.pose_with_motion(20, None, None),
+        VisualPose::Idle { elapsed_frames: 20 }
+    );
+
+    let source = Source(BTreeMap::from([
+        ("unit.shp".into(), two_frame_shp()),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let idle = assets
+        .resolve_frame(&config, &unit, visual.pose(0, None))
+        .unwrap();
+    let walking = assets
+        .resolve_frame(&config, &unit, VisualPose::Moving { elapsed_frames: 2 })
+        .unwrap();
+    let firing = assets
+        .resolve_frame(&config, &unit, visual.pose(12, Some(11)))
+        .unwrap();
+    let death = assets
+        .resolve_frame(&config, &unit, VisualPose::Death { elapsed_frames: 50 })
+        .unwrap();
+    assert!(!Arc::ptr_eq(&idle.frame, &walking.frame));
+    assert!(Arc::ptr_eq(&firing.frame, &walking.frame));
+    assert!(Arc::ptr_eq(&death.frame, &walking.frame));
+
+    for prefix in ["Move", "InfDeath"] {
+        let invalid =
+            compile(&text.replace(&format!("{prefix}.Frames=2"), &format!("{prefix}.Frames=3")))
+                .unwrap();
+        assert!(VisualAssets::load(&invalid, &source, AssetLimits::default()).is_err());
+    }
+    for bad in [
+        text.replace("Sequence=WalkAndFire", "Sequence=Missing"),
+        text.replace("Sequence=WalkAndFire", "Sequence=WalkAndFire\nIdle.Start=0"),
+        text.replace("Kind=SHP", "Kind=VXL\nHVA=unit.hva"),
+    ] {
+        assert!(compile(&bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn shp_load_checks_reachable_shapes_and_keeps_legitimate_blank_frames() {
+    let compiled = rules();
+    let text = "[Visual:Tank]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nSequence=Rig\n\
+[Sequence:Rig]\nMove.Facings=2\nMove.Stride=2\nInfDeath.Start=3\n";
+    let compile = |text: &str| {
+        VisualConfig::compile("sequence.ini", text, &compiled.rules, &compiled.symbols)
+    };
+    let source = Source(BTreeMap::from([
+        (
+            "unit.shp".into(),
+            shp_frames(&[[1, 1], [2049, 1], [1, 1], [0, 2]]),
+        ),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    // The bad frame lies in the stride gap. The shape table may contain it,
+    // but no declared clip actually asks for it.
+    let config = compile(text).unwrap();
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let unit = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let blank = assets
+        .resolve_frame(&config, &unit, VisualPose::Death { elapsed_frames: 0 })
+        .unwrap();
+    assert!(blank.frame.valid());
+    assert_eq!(blank.frame.rgba(), &[0; 4]);
+    assert_eq!(blank.opacity, 0.0);
+    let again = assets
+        .resolve_frame(&config, &unit, VisualPose::Death { elapsed_frames: 0 })
+        .unwrap();
+    assert!(Arc::ptr_eq(&blank.frame, &again.frame));
+
+    for changed in [
+        text.replace("Move.Stride=2", "Move.Stride=2\nMove.Start=1"),
+        text.replace("InfDeath.Start=3", "InfDeath.Start=1"),
+    ] {
+        let changed = compile(&changed).unwrap();
+        let error = VisualAssets::load(&changed, &source, AssetLimits::default())
+            .err()
+            .unwrap();
+        assert!(
+            error.message.contains("frame 1") && error.message.contains("2049x1"),
+            "{error}"
+        );
+    }
+
+    let source = Source(BTreeMap::from([
+        (
+            "unit.shp".into(),
+            shp_frames(&[[1, 1], [0, 0], [2, 1], [0, 2]]),
+        ),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    let limits = AssetLimits {
+        max_frame_pixels: 1,
+        ..AssetLimits::default()
+    };
+    let error = VisualAssets::load(&config, &source, limits).err().unwrap();
+    assert!(
+        error.message.contains("frame 2 exceeds frame pixel budget"),
+        "{error}"
+    );
+}
+
+#[test]
+fn configured_transients_select_only_their_declared_template_and_cue() {
+    let compiled = rules();
+    let text = "[Visual:Tank]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\n\
+Particle.Trigger=DamageApplied\nParticle.Count=7\nParticle.Ticks=9\nParticle.Speed=18\nParticle.Color=ffba70\n\
+Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
+[Layer:Tank:Barrel]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nRecoil.Distance=20\nRecoil.Ticks=6\n";
+    let compile =
+        |text: &str| VisualConfig::compile("effects.ini", text, &compiled.rules, &compiled.symbols);
+    let config = compile(text).unwrap();
+    let template = compiled.symbols.template("Tank").unwrap().0;
+    let entity = Handle(99);
+    let impact = CueKind::DamageApplied {
+        template,
+        entity,
+        pose: None,
+    };
+    let death = CueKind::EntityDestroyed {
+        template,
+        entity,
+        pose: None,
+    };
+    let unrelated = CueKind::DamageApplied {
+        template: u32::MAX,
+        entity,
+        pose: None,
+    };
+    assert_eq!(
+        config.particles(&impact),
+        Some(ParticleStyle {
+            count: 7,
+            ticks: 9,
+            speed_leptons: 18,
+            color: [255, 186, 112],
+        })
+    );
+    assert_eq!(config.smudge(&death).unwrap().radius_leptons, 80);
+    assert_eq!(config.smudge(&impact), None);
+    assert_eq!(config.particles(&death), None);
+    assert_eq!(config.particles(&unrelated), None);
+    assert_eq!(
+        config.layers(template)[0].recoil,
+        Some(Recoil {
+            distance_leptons: 20,
+            ticks: 6
+        })
+    );
+    for (old, replacement) in [
+        ("Particle.Count=7", "Particle.Count=17"),
+        ("Particle.Color=ffba70", "Particle.Color=red"),
+        ("Particle.Trigger=DamageApplied", "Particle.Trigger=OnFire"),
+        ("Smudge.Radius=80", "Smudge.Radius=0"),
+        ("Smudge.Radius=80", "Smudge.Radius=126"),
+        ("Recoil.Ticks=6", "Recoil.Ticks=0"),
+    ] {
+        let bad = text.replace(old, replacement);
+        let error = compile(&bad).unwrap_err();
+        assert_eq!(
+            bad.lines().nth(error.line - 1),
+            Some(replacement),
+            "{error}"
+        );
+    }
 }
 
 #[test]

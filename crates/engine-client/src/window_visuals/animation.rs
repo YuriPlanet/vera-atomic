@@ -1,0 +1,416 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Presentation-owned animation clocks keyed by the full observed entity handle.
+use super::world;
+use engine_client::{
+    presentation::can_interpolate,
+    sprite::{SpriteInstance, SpriteScene},
+    visuals::{Remap, VisualAssets, VisualConfig, VisualError, VisualLayer, VisualPose},
+};
+use engine_render_proto::{
+    Entity, Handle, RenderFramePacket,
+    fx::{Cue, CueKind, Point},
+};
+use std::collections::BTreeMap;
+
+const AIM_TICKS: u64 = 12;
+const TURN_PER_FRAME: u64 = 4_096;
+const MAX_DEATH_CLIPS: usize = 512;
+
+#[derive(Clone, Copy)]
+struct Shot {
+    template: u32,
+    frame: u64,
+    sequence: u32,
+    expires: u64,
+    target: Option<Handle>,
+    aim: [i64; 2],
+    origin: [i64; 2],
+    last_seen: Option<u64>,
+}
+
+#[derive(Clone, Copy)]
+struct Observation {
+    entity: Entity,
+    frame: u64,
+    move_heading: Option<u16>,
+    moving_since: Option<u64>,
+}
+
+#[derive(Clone, Copy)]
+struct Death {
+    entity: Entity,
+    frame: u64,
+}
+
+#[derive(Default)]
+pub(super) struct Animation {
+    shots: BTreeMap<Handle, Shot>,
+    observed: BTreeMap<Handle, Observation>,
+    deaths: Vec<Death>,
+    targets: Vec<(Handle, [i64; 2])>,
+}
+
+pub(super) struct Animated {
+    pub entity: Entity,
+    pub firing_since: Option<u64>,
+    pub moving_since: Option<u64>,
+}
+
+impl Animated {
+    pub fn layer_anchor(&self, layer: &VisualLayer, now: u64, mut position: [f32; 3]) -> [f32; 3] {
+        if let Some(recoil) = layer.recoil
+            && let Some(elapsed) = self.firing_since.and_then(|start| now.checked_sub(start))
+            && elapsed < u64::from(recoil.ticks)
+        {
+            let facing = if layer.turret_facing {
+                self.entity.turret_facing.unwrap_or(self.entity.facing)
+            } else {
+                self.entity.facing
+            };
+            let angle = f32::from(facing) * std::f32::consts::TAU / 65_536.0;
+            let (sin, cos) = angle.sin_cos();
+            let fraction = 1.0 - elapsed as f32 / f32::from(recoil.ticks);
+            let offset = f32::from(recoil.distance_leptons) * fraction / 256.0;
+            position[0] -= cos * offset;
+            position[1] -= sin * offset;
+        }
+        position
+    }
+}
+
+/// The shortest signed arc, including a stable half-turn tie.
+fn turn(previous: u16, desired: u16, frames: u64) -> u16 {
+    let delta = i32::from(desired.wrapping_sub(previous) as i16);
+    let limit = frames.saturating_mul(TURN_PER_FRAME).min(32_768) as i32;
+    previous.wrapping_add(delta.clamp(-limit, limit) as u16)
+}
+
+fn heading(from: [i64; 2], to: [i64; 2]) -> Option<u16> {
+    let [dx, dy] = std::array::from_fn(|axis| i128::from(to[axis]) - i128::from(from[axis]));
+    if dx == 0 && dy == 0 {
+        return None;
+    }
+    let angle = (dy as f64).atan2(dx as f64);
+    Some((angle * (65_536.0 / std::f64::consts::TAU)).round() as i32 as u16)
+}
+
+impl Animation {
+    pub fn copy_transients(&mut self, previous: &Self) {
+        self.shots.clone_from(&previous.shots);
+        self.observed.clone_from(&previous.observed);
+        self.deaths.clone_from(&previous.deaths);
+    }
+
+    pub fn begin(&mut self, now: u64, config: Option<&VisualConfig>) {
+        if let Some(config) = config {
+            self.shots.retain(|_, shot| {
+                shot.frame <= now
+                    && now < shot.expires
+                    && config.definition(shot.template).is_some()
+            });
+            self.deaths.retain(|death| {
+                now.checked_sub(death.frame)
+                    .zip(
+                        config
+                            .definition(death.entity.template_id)
+                            .and_then(|def| def.death_duration()),
+                    )
+                    .is_some_and(|(elapsed, duration)| elapsed < duration)
+            });
+        } else {
+            self.shots.clear();
+            self.observed.clear();
+            self.deaths.clear();
+        }
+    }
+
+    pub fn capture(&mut self, config: &VisualConfig, cue: &Cue, now: u64, on_map: bool) -> usize {
+        let Some(elapsed) = now.checked_sub(cue.frame) else {
+            return 0;
+        };
+        match cue.kind {
+            CueKind::WeaponFired {
+                source,
+                source_template,
+                source_pose,
+                target,
+                aim,
+                ..
+            } => {
+                let layers = config.layers(source_template);
+                let recoil = layers
+                    .iter()
+                    .filter_map(|layer| layer.recoil.map(|kick| u64::from(kick.ticks)))
+                    .max()
+                    .unwrap_or(0);
+                let aiming = if layers.iter().any(|layer| layer.turret_facing) {
+                    AIM_TICKS
+                } else {
+                    0
+                };
+                let duration = config
+                    .fire_duration(source_template)
+                    .unwrap_or(0)
+                    .max(recoil)
+                    .max(aiming);
+                if elapsed < duration {
+                    if self.shots.len() >= engine_sim::MAX_ENTITIES
+                        && !self.shots.contains_key(&source)
+                    {
+                        return 1;
+                    }
+                    let Point { x, y, .. } = aim.position;
+                    self.shots.insert(
+                        source,
+                        Shot {
+                            template: source_template,
+                            frame: cue.frame,
+                            sequence: cue.sequence,
+                            expires: cue.frame.saturating_add(duration),
+                            target: target.filter(|_| aiming != 0),
+                            aim: [x, y],
+                            origin: [source_pose.position.x, source_pose.position.y],
+                            last_seen: None,
+                        },
+                    );
+                }
+            }
+            CueKind::EntityDestroyed {
+                entity: handle,
+                template,
+                pose,
+            } => {
+                self.shots.remove(&handle);
+                let previous = self.observed.remove(&handle);
+                let Some((def, pose)) = config.definition(template).zip(pose) else {
+                    return 0;
+                };
+                if !on_map
+                    || def
+                        .death_duration()
+                        .is_none_or(|duration| elapsed >= duration)
+                {
+                    return 0;
+                }
+                let previous = previous.filter(|sample| sample.entity.template_id == template);
+                if previous.is_none() && def.remap == Remap::House {
+                    // A cue for a unit created and removed between observations
+                    // does not identify its faction. Its optional flare still plays.
+                    return 0;
+                }
+                if self.deaths.len() == MAX_DEATH_CLIPS {
+                    return 1;
+                }
+                self.deaths.push(Death {
+                    entity: Entity {
+                        handle,
+                        x: pose.position.x,
+                        y: pose.position.y,
+                        z: pose.position.z,
+                        layer: pose.layer,
+                        surface_id: pose.surface_id,
+                        facing: previous.map_or(0, |sample| sample.entity.facing),
+                        house: previous.map_or(0, |sample| sample.entity.house),
+                        template_id: template,
+                        blueprint_pending: false,
+                        health: None,
+                        turret_facing: None,
+                        teleport_seq: None,
+                    },
+                    frame: cue.frame,
+                });
+            }
+            _ => {}
+        }
+        0
+    }
+
+    pub fn index_targets(&mut self, frame: &RenderFramePacket) {
+        self.targets.clear();
+        if self
+            .shots
+            .values()
+            .any(|shot| shot.target.is_some() && frame.frame.saturating_sub(shot.frame) < AIM_TICKS)
+        {
+            self.targets.extend(
+                frame
+                    .entities
+                    .iter()
+                    .map(|entity| (entity.handle, [entity.x, entity.y])),
+            );
+            self.targets.sort_unstable_by_key(|&(handle, _)| handle);
+        }
+    }
+
+    pub fn sample(&mut self, config: &VisualConfig, mut entity: Entity, now: u64) -> Animated {
+        let def = config
+            .definition(entity.template_id)
+            .expect("observed visual definition");
+        let layers = config.layers(entity.template_id);
+        let turret = layers.iter().any(|layer| layer.turret_facing);
+        let track = turret
+            || def.has_move()
+            || def.death_duration().is_some()
+            || layers.iter().any(VisualLayer::has_move);
+        let handle = entity.handle;
+        let xy = [entity.x, entity.y];
+        let previous = track.then(|| self.observed.get(&handle).copied()).flatten();
+        let continuous = previous.filter(|sample| {
+            sample.frame <= now
+                && sample.entity.template_id == entity.template_id
+                && can_interpolate(&sample.entity, &entity)
+        });
+        let shot = self
+            .shots
+            .get_mut(&handle)
+            .filter(|shot| {
+                shot.template == entity.template_id
+                    && (previous.is_none()
+                        || continuous.is_some()
+                        || (shot.frame == now && shot.origin == xy))
+            })
+            .map(|shot| {
+                shot.last_seen = Some(now);
+                *shot
+            });
+        let mut moving_since = None;
+        if track {
+            let move_heading = continuous.and_then(|old| {
+                if old.frame == now {
+                    old.move_heading
+                } else {
+                    heading([old.entity.x, old.entity.y], xy)
+                }
+            });
+            moving_since =
+                move_heading.map(|_| continuous.and_then(|old| old.moving_since).unwrap_or(now));
+            if turret && entity.turret_facing.is_none() {
+                let desired = shot
+                    .filter(|shot| now.saturating_sub(shot.frame) < AIM_TICKS)
+                    .and_then(|shot| heading(xy, self.target(shot.target).unwrap_or(shot.aim)))
+                    .or(move_heading)
+                    .unwrap_or(entity.facing);
+                let yaw = continuous
+                    .and_then(|old| old.entity.turret_facing)
+                    .unwrap_or(entity.facing);
+                entity.turret_facing = Some(turn(
+                    yaw,
+                    desired,
+                    continuous.map_or(1, |old| now - old.frame),
+                ));
+            }
+            self.observed.insert(
+                handle,
+                Observation {
+                    entity,
+                    frame: now,
+                    move_heading,
+                    moving_since,
+                },
+            );
+        }
+        Animated {
+            entity,
+            firing_since: shot.map(|shot| shot.frame),
+            moving_since,
+        }
+    }
+
+    fn target(&self, target: Option<Handle>) -> Option<[i64; 2]> {
+        let handle = target?;
+        let index = self
+            .targets
+            .binary_search_by_key(&handle, |&(target, _)| target)
+            .ok()?;
+        Some(self.targets[index].1)
+    }
+
+    /// Use the rendered muzzle direction for the newest shot. Queued earlier
+    /// cues keep their committed origin and use their own captured aim.
+    pub fn muzzle_facing(&self, config: &VisualConfig, cue: &Cue, now: u64) -> Option<u16> {
+        let CueKind::WeaponFired {
+            source,
+            source_template,
+            source_pose,
+            aim,
+            ..
+        } = cue.kind
+        else {
+            return None;
+        };
+        if !config
+            .layers(source_template)
+            .iter()
+            .any(|layer| layer.turret_facing)
+        {
+            return None;
+        }
+        if cue.frame == now
+            && self
+                .shots
+                .get(&source)
+                .is_some_and(|shot| shot.frame == now && shot.sequence == cue.sequence)
+            && let Some(sample) = self.observed.get(&source)
+            && let Some(yaw) = sample.entity.turret_facing
+        {
+            return Some(yaw);
+        }
+        heading(
+            [source_pose.position.x, source_pose.position.y],
+            [aim.position.x, aim.position.y],
+        )
+    }
+
+    pub fn finish(&mut self, now: u64) {
+        self.observed.retain(|_, previous| previous.frame == now);
+        self.shots.retain(|_, shot| shot.last_seen == Some(now));
+    }
+
+    pub fn append_deaths(
+        &self,
+        config: &VisualConfig,
+        assets: &mut VisualAssets,
+        scene: &mut SpriteScene,
+        now: u64,
+    ) -> Result<(), VisualError> {
+        for death in &self.deaths {
+            let entity = &death.entity;
+            let resolved = assets.resolve_frame(
+                config,
+                entity,
+                VisualPose::Death {
+                    elapsed_frames: now - death.frame,
+                },
+            )?;
+            scene.instances.push(SpriteInstance {
+                entity: entity.handle,
+                frame: resolved.frame,
+                position: world(Point {
+                    x: entity.x,
+                    y: entity.y,
+                    z: entity.z,
+                }),
+                opacity: resolved.opacity,
+                primary: false,
+                pickable: false,
+            });
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turn;
+
+    #[test]
+    fn turning_across_zero_takes_the_short_arc_without_skipping_a_frame_limit() {
+        assert_eq!(turn(65_000, 500, 1), 500);
+        assert_eq!(turn(500, 65_000, 1), 65_000);
+        assert_eq!(turn(65_000, 8_000, 1), 3_560);
+        assert_eq!(turn(65_000, 8_000, 0), 65_000);
+        assert_eq!(turn(65_000, 8_000, u64::MAX), 8_000);
+    }
+}

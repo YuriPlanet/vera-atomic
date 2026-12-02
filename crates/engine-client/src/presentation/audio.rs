@@ -1,0 +1,547 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Schedule presentation audio on logical frame boundaries.
+
+use super::{AudioKey, mapped_audio_triggers};
+use engine_render_proto::fx::{AudioTrigger, Cue};
+use std::{cmp::Reverse, collections::BTreeMap};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioChannel {
+    Effect,
+    Eva,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum AudioPriority {
+    Lowest,
+    Low,
+    Normal,
+    High,
+    Critical,
+}
+
+impl AudioPriority {
+    const DESCENDING: [Self; 5] = [
+        Self::Critical,
+        Self::High,
+        Self::Normal,
+        Self::Low,
+        Self::Lowest,
+    ];
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioSound {
+    pub asset: String,
+    pub channel: AudioChannel,
+    pub duration: u16,
+    pub(crate) priority: AudioPriority,
+    pub(crate) limit: u16,
+    pub(crate) cooldown: u16,
+    pub(crate) dedup: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioConfig {
+    pub(crate) effect_limit: u16,
+    pub(crate) eva_queue: u16,
+    pub(crate) sounds: Vec<AudioSound>,
+    pub(crate) rules: BTreeMap<AudioKey, u32>,
+}
+
+impl Default for AudioConfig {
+    fn default() -> Self {
+        Self {
+            effect_limit: 32,
+            eva_queue: 16,
+            sounds: Vec::new(),
+            rules: BTreeMap::new(),
+        }
+    }
+}
+
+impl AudioConfig {
+    pub const MAX_BYTES: usize = 1024 * 1024;
+
+    pub fn sound(&self, id: u32) -> Option<&AudioSound> {
+        self.sounds.get(id as usize)
+    }
+
+    /// Resolve logical cues against the precompiled lookup table.
+    pub fn triggers(&self, cues: &[Cue]) -> Vec<AudioTrigger> {
+        if self.rules.is_empty() {
+            return Vec::new();
+        }
+        mapped_audio_triggers(cues, |key| self.rules.get(&key).copied())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioStart {
+    pub trigger: AudioTrigger,
+    /// May be later than the cue frame when an EVA announcement was queued.
+    pub start_frame: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AudioBatch {
+    pub starts: Vec<AudioStart>,
+    pub dropped: usize,
+}
+
+#[derive(Clone, Copy, Default)]
+struct SoundState {
+    last_start: Option<u64>,
+    playing: u16,
+    pending: u16,
+}
+
+impl SoundState {
+    fn cooling(self, frame: u64, cooldown: u16) -> bool {
+        self.last_start
+            .is_some_and(|started| frame.saturating_sub(started) < u64::from(cooldown))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Voice {
+    sound: u32,
+    end: Option<u64>,
+}
+
+impl Voice {
+    fn active(self, frame: u64) -> bool {
+        self.end.is_none_or(|end| frame < end)
+    }
+}
+
+pub struct AudioScheduler {
+    config: AudioConfig,
+    last_frame: Option<u64>,
+    sounds: Vec<SoundState>,
+    effects: Vec<Voice>,
+    eva: Option<Voice>,
+    pending: Vec<AudioTrigger>,
+}
+
+impl AudioScheduler {
+    pub fn new(config: AudioConfig) -> Self {
+        Self {
+            sounds: vec![SoundState::default(); config.sounds.len()],
+            config,
+            last_frame: None,
+            effects: Vec::new(),
+            eva: None,
+            pending: Vec::new(),
+        }
+    }
+
+    pub fn config(&self) -> &AudioConfig {
+        &self.config
+    }
+
+    /// Derive window-local audio after cue delivery so sound mappings do not
+    /// consume the producer's shared cue capacity.
+    pub fn advance_cues(&mut self, frame: u64, cues: &[Cue]) -> AudioBatch {
+        let triggers = self.config.triggers(cues);
+        self.advance(frame, &triggers)
+    }
+
+    /// Consume Handoff-ordered input through the given frame, including idle
+    /// frames. Coalescing deliveries preserves the same logical start times.
+    pub fn advance(&mut self, frame: u64, triggers: &[AudioTrigger]) -> AudioBatch {
+        let mut output = AudioBatch::default();
+        if self.last_frame.is_some_and(|last| last >= frame) {
+            output.dropped = triggers.len();
+            return output;
+        }
+
+        let valid = triggers.iter().all(|trigger| {
+            trigger.frame <= frame && self.last_frame.is_none_or(|last| trigger.frame > last)
+        }) && triggers
+            .windows(2)
+            .all(|pair| (pair[0].frame, pair[0].sequence) <= (pair[1].frame, pair[1].sequence));
+        if valid {
+            for group in triggers.chunk_by(|a, b| a.frame == b.frame) {
+                self.accept_frame(group, &mut output);
+            }
+        } else {
+            output.dropped = triggers.len();
+        }
+        self.start_eva_through(frame, &mut output);
+        self.expire_effects(frame);
+        self.last_frame = Some(frame);
+        output
+            .starts
+            .sort_by_key(|start| (start.start_frame, self.order(start.trigger)));
+        output
+    }
+
+    fn accept_frame(&mut self, group: &[AudioTrigger], output: &mut AudioBatch) {
+        let frame = group[0].frame;
+        if let Some(before) = frame.checked_sub(1) {
+            self.start_eva_through(before, output);
+        }
+        self.expire_effects(frame);
+        output.dropped += group
+            .iter()
+            .filter(|trigger| self.config.sound(trigger.sound).is_none())
+            .count();
+        for priority in AudioPriority::DESCENDING {
+            for &trigger in group {
+                if self.config.sound(trigger.sound).map(|sound| sound.priority) == Some(priority) {
+                    self.accept(trigger, output);
+                }
+            }
+        }
+        self.start_eva_through(frame, output);
+    }
+
+    fn expire_effects(&mut self, frame: u64) {
+        self.effects.retain(|voice| {
+            if voice.active(frame) {
+                true
+            } else {
+                self.sounds[voice.sound as usize].playing -= 1;
+                false
+            }
+        });
+    }
+
+    fn accept(&mut self, trigger: AudioTrigger, output: &mut AudioBatch) {
+        let index = trigger.sound as usize;
+        let sound = &self.config.sounds[index];
+        let state = self.sounds[index];
+        let repeated = state.last_start == Some(trigger.frame)
+            || (sound.channel == AudioChannel::Eva
+                && (state.pending != 0
+                    || self.eva.is_some_and(|voice| {
+                        voice.sound == trigger.sound && voice.active(trigger.frame)
+                    })));
+        if state.cooling(trigger.frame, sound.cooldown) || (sound.dedup && repeated) {
+            output.dropped += 1;
+            return;
+        }
+        match sound.channel {
+            AudioChannel::Effect
+                if state.playing < sound.limit
+                    && self.effects.len() < usize::from(self.config.effect_limit) =>
+            {
+                let voice = self.start(trigger, trigger.frame, output);
+                self.sounds[index].playing += 1;
+                self.effects.push(voice);
+            }
+            AudioChannel::Effect => output.dropped += 1,
+            AudioChannel::Eva => self.enqueue_eva(trigger, output),
+        }
+    }
+
+    fn order(&self, trigger: AudioTrigger) -> (Reverse<AudioPriority>, u64, u32, u32) {
+        (
+            Reverse(self.config.sounds[trigger.sound as usize].priority),
+            trigger.frame,
+            trigger.sequence,
+            trigger.sound,
+        )
+    }
+
+    fn enqueue_eva(&mut self, trigger: AudioTrigger, output: &mut AudioBatch) {
+        let order = self.order(trigger);
+        let index = self
+            .pending
+            .partition_point(|queued| self.order(*queued) <= order);
+        let occupied = self.eva.is_some_and(|voice| voice.active(trigger.frame));
+        // A free lane can choose one additional arrival to start this frame.
+        let capacity = usize::from(self.config.eva_queue) + usize::from(!occupied);
+        if self.pending.len() == capacity {
+            output.dropped += 1;
+            if index == self.pending.len() {
+                return;
+            }
+            let evicted = self
+                .pending
+                .pop()
+                .expect("replacement requires a queued cue");
+            self.sounds[evicted.sound as usize].pending -= 1;
+        }
+        self.sounds[trigger.sound as usize].pending += 1;
+        self.pending.insert(index, trigger);
+    }
+
+    fn start_eva_through(&mut self, frame: u64, output: &mut AudioBatch) {
+        while let Some(trigger) = self.pending.first().copied() {
+            let Some(available) = self.eva.map_or(Some(0), |voice| voice.end) else {
+                return;
+            };
+            let start_frame = available.max(trigger.frame);
+            if start_frame > frame {
+                return;
+            }
+            self.pending.remove(0);
+            let index = trigger.sound as usize;
+            self.sounds[index].pending -= 1;
+            if self.sounds[index].cooling(start_frame, self.config.sounds[index].cooldown) {
+                output.dropped += 1;
+            } else {
+                self.eva = Some(self.start(trigger, start_frame, output));
+            }
+        }
+    }
+
+    fn start(&mut self, trigger: AudioTrigger, frame: u64, output: &mut AudioBatch) -> Voice {
+        let index = trigger.sound as usize;
+        self.sounds[index].last_start = Some(frame);
+        output.starts.push(AudioStart {
+            trigger,
+            start_frame: frame,
+        });
+        Voice {
+            sound: trigger.sound,
+            end: frame.checked_add(u64::from(self.config.sounds[index].duration)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_render_proto::fx::Point;
+
+    fn effect(priority: AudioPriority) -> AudioSound {
+        AudioSound {
+            asset: "effect".into(),
+            channel: AudioChannel::Effect,
+            duration: 2,
+            priority,
+            limit: 1,
+            cooldown: 0,
+            dedup: false,
+        }
+    }
+
+    fn trigger(frame: u64, sequence: u32, sound: u32) -> AudioTrigger {
+        AudioTrigger {
+            frame,
+            sequence,
+            sound,
+            position: Point { x: 1, y: 2, z: 3 },
+        }
+    }
+
+    #[test]
+    fn effect_limits_cooldown_and_priority_have_exact_boundaries() {
+        let mut scheduler = AudioScheduler::new(AudioConfig {
+            effect_limit: 1,
+            sounds: vec![
+                effect(AudioPriority::Low),
+                AudioSound {
+                    cooldown: 5,
+                    ..effect(AudioPriority::High)
+                },
+            ],
+            ..Default::default()
+        });
+        let first = scheduler.advance(1, &[trigger(1, 0, 0), trigger(1, 1, 1)]);
+        assert_eq!(first.starts[0].trigger.sound, 1);
+        assert_eq!(first.dropped, 1);
+        assert_eq!(scheduler.advance(2, &[trigger(2, 0, 0)]).dropped, 1);
+        let third = scheduler.advance(3, &[trigger(3, 0, 0), trigger(3, 1, 1)]);
+        assert_eq!(third.starts[0].trigger.sound, 0);
+        assert_eq!(third.dropped, 1);
+        assert_eq!(scheduler.advance(5, &[trigger(5, 0, 1)]).dropped, 1);
+        assert_eq!(scheduler.advance(6, &[trigger(6, 0, 1)]).starts.len(), 1);
+    }
+
+    #[test]
+    fn sound_limit_and_same_frame_dedup_do_not_share_other_sound_slots() {
+        let mut scheduler = AudioScheduler::new(AudioConfig {
+            effect_limit: 4,
+            sounds: vec![
+                effect(AudioPriority::Normal),
+                AudioSound {
+                    limit: 2,
+                    dedup: true,
+                    ..effect(AudioPriority::Normal)
+                },
+            ],
+            ..Default::default()
+        });
+        let first = scheduler.advance(
+            1,
+            &[
+                trigger(1, 0, 0),
+                trigger(1, 1, 0),
+                trigger(1, 2, 1),
+                trigger(1, 3, 1),
+            ],
+        );
+        assert_eq!(
+            first
+                .starts
+                .iter()
+                .map(|start| start.trigger.sequence)
+                .collect::<Vec<_>>(),
+            [0, 2]
+        );
+        assert_eq!(first.dropped, 2);
+        let next = scheduler.advance(2, &[trigger(2, 0, 1)]);
+        assert_eq!(next.starts.len(), 1);
+        assert_eq!(next.dropped, 0);
+    }
+
+    #[test]
+    fn eva_is_exclusive_and_coalescing_preserves_priority_and_start_times() {
+        let eva = |priority| AudioSound {
+            channel: AudioChannel::Eva,
+            duration: 3,
+            ..effect(priority)
+        };
+        let config = AudioConfig {
+            eva_queue: 2,
+            sounds: vec![
+                eva(AudioPriority::Low),
+                eva(AudioPriority::Normal),
+                eva(AudioPriority::High),
+            ],
+            ..Default::default()
+        };
+        let triggers = [
+            trigger(1, 0, 0),
+            trigger(2, 0, 0),
+            trigger(2, 1, 1),
+            trigger(3, 0, 2),
+        ];
+        let mut scheduler = AudioScheduler::new(config.clone());
+        let whole = scheduler.advance(12, &triggers);
+        let mut scheduler = AudioScheduler::new(config);
+        let mut stepped = AudioBatch::default();
+        for (frame, slice) in [
+            (1, &triggers[..1]),
+            (2, &triggers[1..3]),
+            (3, &triggers[3..]),
+            (6, &[]),
+            (12, &[]),
+        ] {
+            let next = scheduler.advance(frame, slice);
+            stepped.starts.extend(next.starts);
+            stepped.dropped += next.dropped;
+        }
+        assert_eq!(whole, stepped);
+        assert_eq!(
+            whole
+                .starts
+                .iter()
+                .map(|start| (start.start_frame, start.trigger.sound))
+                .collect::<Vec<_>>(),
+            [(1, 0), (4, 2), (7, 1)]
+        );
+        assert_eq!(whole.dropped, 1);
+    }
+
+    #[test]
+    fn eva_waiting_capacity_does_not_include_the_immediately_available_voice() {
+        let eva = |priority| AudioSound {
+            channel: AudioChannel::Eva,
+            duration: 3,
+            dedup: true,
+            ..effect(priority)
+        };
+        let config = AudioConfig {
+            eva_queue: 1,
+            sounds: vec![eva(AudioPriority::Normal), eva(AudioPriority::High)],
+            ..Default::default()
+        };
+        let mut scheduler = AudioScheduler::new(config);
+        let first = scheduler.advance(1, &[trigger(1, 0, 0), trigger(1, 1, 1), trigger(1, 2, 0)]);
+        assert_eq!(first.starts[0].trigger.sound, 1);
+        assert_eq!(first.dropped, 1);
+        let waiting = scheduler.advance(2, &[trigger(2, 0, 0), trigger(2, 1, 1)]);
+        assert_eq!(
+            waiting,
+            AudioBatch {
+                starts: vec![],
+                dropped: 2
+            }
+        );
+        let next = scheduler.advance(4, &[]);
+        assert_eq!(next.starts[0].trigger.sound, 0);
+        assert_eq!(next.starts[0].start_frame, 4);
+    }
+
+    #[test]
+    fn frame_overflow_does_not_release_a_voice_at_the_wrong_boundary() {
+        let sound = AudioSound {
+            channel: AudioChannel::Eva,
+            ..effect(AudioPriority::Normal)
+        };
+        let mut scheduler = AudioScheduler::new(AudioConfig {
+            sounds: vec![sound],
+            ..Default::default()
+        });
+        assert_eq!(
+            scheduler
+                .advance(u64::MAX - 1, &[trigger(u64::MAX - 1, 0, 0)])
+                .starts
+                .len(),
+            1
+        );
+        assert!(
+            scheduler
+                .advance(u64::MAX, &[trigger(u64::MAX, 0, 0)])
+                .starts
+                .is_empty()
+        );
+        assert_eq!(
+            scheduler
+                .advance(u64::MAX, &[trigger(u64::MAX, 0, 0)])
+                .dropped,
+            1
+        );
+    }
+    #[test]
+    fn window_audio_maps_cues_after_the_handoff_capacity_check() {
+        use crate::presentation::Handoff;
+        use engine_render_proto::{
+            Handle, Layer,
+            fx::{CueFrame, CueKind, Point, Pose},
+        };
+
+        let cues: Vec<_> = (0..2)
+            .map(|sequence| Cue {
+                frame: 1,
+                sequence,
+                kind: CueKind::UnitProduced {
+                    entity: Handle(u64::from(sequence)),
+                    template: 2,
+                    pose: Pose {
+                        position: Point { x: 0, y: 0, z: 0 },
+                        layer: Layer::Ground,
+                        surface_id: 0,
+                    },
+                    factory: Handle(4),
+                },
+            })
+            .collect();
+        let mut handoff = Handoff::new(2);
+        handoff
+            .publish(&CueFrame {
+                frame: 1,
+                cues,
+                ..Default::default()
+            })
+            .unwrap();
+        let batch = handoff.take();
+        let config = AudioConfig {
+            sounds: vec![effect(AudioPriority::Normal)],
+            rules: BTreeMap::from([(AudioKey::UnitProduced(2), 0)]),
+            ..Default::default()
+        };
+        let played = AudioScheduler::new(config).advance_cues(1, &batch.cues);
+        assert_eq!(batch.cues.len(), 2);
+        assert_eq!(batch.dropped, 0);
+        assert!(!played.starts.is_empty());
+        assert_eq!(played.starts.len() + played.dropped, 2);
+    }
+}

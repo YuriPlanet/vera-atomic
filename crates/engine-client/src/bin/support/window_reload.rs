@@ -3,15 +3,20 @@
 
 //! Stage every changed configuration before replacing a running sandbox.
 use super::*;
-use engine_assets::ArchiveSource;
+use engine_assets::{
+    ArchiveSource,
+    csf_file::{CsfFile, MAX_CSF_BYTES},
+};
 use engine_client::{
     ini,
+    presentation::audio::{AudioConfig, AudioScheduler},
     session::SessionHost,
+    sidebar::{MAX_STRING_INI_BYTES, StringTable},
     visuals::{VisualConfig, VisualError},
 };
 use engine_schema::{Rules, Symbols};
 use std::{
-    io,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 use support::{
@@ -27,12 +32,28 @@ pub(super) struct ConfigPaths {
     pub sidebar: Option<PathBuf>,
     pub visuals: Option<PathBuf>,
     pub hotkeys: Option<PathBuf>,
+    pub strings: Option<PathBuf>,
+    pub csf: Option<PathBuf>,
+    pub audio: Option<PathBuf>,
 }
 
 #[derive(PartialEq, Eq)]
 struct IniFile {
     name: String,
     text: String,
+}
+
+fn csf(path: &Path) -> io::Result<Arc<CsfFile>> {
+    let read = || {
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)?
+            .take((MAX_CSF_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)?;
+        CsfFile::from_bytes(&bytes)
+            .map(Arc::new)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    };
+    read().map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))
 }
 
 impl IniFile {
@@ -77,6 +98,9 @@ pub(super) struct ConfigFiles {
     sidebar: Option<IniFile>,
     visuals: Option<IniFile>,
     hotkeys: Option<IniFile>,
+    strings: Option<IniFile>,
+    csf: Option<Arc<CsfFile>>,
+    audio: Option<IniFile>,
 }
 
 impl ConfigPaths {
@@ -86,6 +110,9 @@ impl ConfigPaths {
             sidebar: IniFile::read(self.sidebar.as_deref(), window_sidebar::MAX_LAYOUT_BYTES)?,
             visuals: IniFile::read(self.visuals.as_deref(), MAX_VISUAL_BYTES)?,
             hotkeys: IniFile::read(self.hotkeys.as_deref(), Hotkeys::MAX_BYTES)?,
+            strings: IniFile::read(self.strings.as_deref(), MAX_STRING_INI_BYTES)?,
+            csf: self.csf.as_deref().map(csf).transpose()?,
+            audio: IniFile::read(self.audio.as_deref(), AudioConfig::MAX_BYTES)?,
         })
     }
 }
@@ -96,11 +123,22 @@ impl ConfigFiles {
         rules: &Rules,
         symbols: &Symbols,
         previous: Option<&WindowSidebar>,
-    ) -> Result<Option<WindowSidebar>, engine_client::sidebar::SidebarError> {
-        self.sidebar
+    ) -> Result<Option<WindowSidebar>, Box<dyn Error>> {
+        let strings = StringTable::compile(
+            self.csf.clone(),
+            self.strings
+                .as_ref()
+                .map(|file| (file.name.as_str(), file.text.as_str())),
+        )?;
+        Ok(self
+            .sidebar
             .as_ref()
-            .map(|file| WindowSidebar::compile(&file.name, &file.text, rules, symbols, previous))
-            .transpose()
+            .map(|file| {
+                WindowSidebar::compile_with_strings(
+                    &file.name, &file.text, rules, symbols, previous, &strings,
+                )
+            })
+            .transpose()?)
     }
 
     pub fn visual_config(
@@ -119,6 +157,13 @@ impl ConfigFiles {
             || Ok(Hotkeys::default()),
             |file| Hotkeys::parse(&file.name, &file.text),
         )
+    }
+
+    pub fn audio(&self, symbols: &Symbols) -> Result<Option<AudioConfig>, ini::IniError> {
+        self.audio
+            .as_ref()
+            .map(|file| AudioConfig::compile(&file.name, &file.text, symbols))
+            .transpose()
     }
 
     fn locate_asset_error(&self, error: VisualError) -> VisualError {
@@ -149,6 +194,7 @@ struct CurrentSandbox<'a> {
     visual_alpha: &'a [Option<i64>],
     visuals: &'a SceneVisuals,
     sidebar: Option<&'a WindowSidebar>,
+    audio: Option<&'a AudioConfig>,
     selected: &'a BTreeSet<Handle>,
     viewport: Option<[u32; 2]>,
     recording: bool,
@@ -167,6 +213,7 @@ struct PreparedReload {
     sidebar: Option<WindowSidebar>,
     visuals: Option<SceneVisuals>,
     hotkeys: Option<Hotkeys>,
+    audio: Option<AudioScheduler>,
     message: &'static str,
 }
 
@@ -214,7 +261,11 @@ impl SandboxReload {
             .map_or(current.host, |next| &next.session.host);
         let names = symbols.as_ref().unwrap_or_else(|| host.symbols());
         let frame = world.as_ref().map_or(current.frame, |next| &next.frame);
-        let mut sidebar = if reset || files.sidebar != self.accepted.sidebar {
+        let mut sidebar = if reset
+            || files.sidebar != self.accepted.sidebar
+            || files.strings != self.accepted.strings
+            || files.csf != self.accepted.csf
+        {
             files.sidebar(host.rules(), names, current.sidebar.filter(|_| !reset))?
         } else {
             None
@@ -260,6 +311,14 @@ impl SandboxReload {
         let hotkeys = (files.hotkeys != self.accepted.hotkeys)
             .then(|| files.hotkeys())
             .transpose()?;
+        let audio = if reset || files.audio != self.accepted.audio {
+            files
+                .audio(names)?
+                .filter(|config| reset || current.audio != Some(config))
+                .map(AudioScheduler::new)
+        } else {
+            None
+        };
         let message = if reset && current.recording {
             "Sandbox restarted from the initial scene. Recording starts fresh."
         } else if reset {
@@ -276,6 +335,7 @@ impl SandboxReload {
             sidebar,
             visuals,
             hotkeys,
+            audio,
             message,
         })
     }
@@ -315,6 +375,7 @@ impl App {
                 visual_alpha: &self.visual_alpha,
                 visuals: &self.visuals,
                 sidebar: self.sidebar.as_ref(),
+                audio: self.audio.as_ref().map(AudioScheduler::config),
                 selected: &self.selected,
                 viewport: self
                     .camera
@@ -348,21 +409,30 @@ impl App {
             self.last_group = None;
             self.order_rejected = false;
             self.ticks = 0;
+            self.audio_started = 0;
+            self.audio_dropped = 0;
             self.next_tick = Instant::now() + TICK;
             self.reset_inspector();
         }
         if let Some(symbols) = next.symbols {
             self.session.host.replace_symbols(symbols);
+            if let Some(inspector) = &mut self.inspector {
+                inspector.update_symbols(self.session.host.symbols());
+            }
         }
         if let Some(sidebar) = next.sidebar {
             self.sidebar = Some(sidebar);
             self.sidebar_pressed = None;
+            self.shown_title = None;
         }
         if let Some(visuals) = next.visuals {
             self.visuals = visuals;
         }
         if let Some(hotkeys) = next.hotkeys {
             self.hotkeys = hotkeys;
+        }
+        if let Some(audio) = next.audio {
+            self.audio = Some(audio);
         }
         if let Some(reload) = &mut self.reload {
             reload.accepted = next.files;

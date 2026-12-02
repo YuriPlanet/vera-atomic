@@ -17,15 +17,20 @@ const STRING_MAGIC: u32 = 0x5354_5220;
 const STRING_EXTRA_MAGIC: u32 = 0x5354_5257;
 /// Minimum file size: 24-byte header.
 const MIN_FILE_SIZE: usize = 24;
+/// Maximum input accepted by the CSF reader and its file adapters.
+pub const MAX_CSF_BYTES: usize = 16 * 1024 * 1024;
+const MAX_LABELS: u32 = 131_072;
+const LABEL_HEADER_SIZE: usize = 12;
+const VALUE_HEADER_SIZE: usize = 8;
 
 /// Parsed CSF string table.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CsfFile {
     pub version: u32,
     pub language: u32,
     entries: LookupMap<String, CsfText>,
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct CsfText {
     value: String,
     raw: String,
@@ -34,6 +39,9 @@ struct CsfText {
 impl CsfFile {
     /// Parse a CSF file from raw bytes.
     pub fn from_bytes(data: &[u8]) -> Result<Self, AssetError> {
+        if data.len() > MAX_CSF_BYTES {
+            return Err(parse_error("file exceeds the CSF byte limit"));
+        }
         // +0x10 is reserved.
         let (
             Some(magic),
@@ -69,34 +77,43 @@ impl CsfFile {
             });
         }
 
-        if label_count == 0 || string_count == 0 {
-            return Err(AssetError::ParseError {
-                format: "CSF".to_string(),
-                detail: "header label and string counts must both be nonzero".to_string(),
-            });
+        let body = data.len() - MIN_FILE_SIZE;
+        if label_count > MAX_LABELS
+            || (label_count == 0 && string_count != 0)
+            || (label_count as usize)
+                .saturating_mul(LABEL_HEADER_SIZE)
+                .saturating_add((string_count as usize).saturating_mul(VALUE_HEADER_SIZE))
+                > body
+        {
+            return Err(parse_error(
+                "header counts do not fit the CSF body or label limit",
+            ));
         }
         // Version 2+ stores the language DWORD at +0x14; older tables force
         // language 0.
         let language = if version >= 2 { stored_language } else { 0 };
 
-        // The header counts are validated but are not the loop bound: retail
-        // walks records until the next read/magic check fails. Bound the map
-        // reservation by what the buffer could hold — one entry needs at least
-        // its 12-byte label header plus a 10-byte one-character string value —
-        // so a malformed count cannot steer the allocation before any record
-        // is parsed.
-        let possible_entries = (data.len() / 22) as u32;
-        let mut entries = LookupMap::with_capacity_and_hasher(
-            label_count.min(possible_entries) as usize,
-            Default::default(),
-        );
-        let mut offset: usize = 24;
-
-        // Retail walks records until the next read/magic check fails;
-        // header counts are validated but are not the loop bound.
-        while let Ok((key, value, next_offset)) = parse_label_entry(data, offset) {
+        // Grow only after a complete record. A bad suffix rejects the table so
+        // a caller can keep its previous translations during reload.
+        let mut entries = LookupMap::default();
+        let mut offset = MIN_FILE_SIZE;
+        let mut remaining_strings = string_count;
+        for index in 0..label_count {
+            let (key, value, count, next_offset) =
+                parse_label_entry(data, offset, remaining_strings).ok_or_else(|| {
+                    parse_error(format!(
+                        "invalid or truncated label {} at byte {offset}",
+                        index + 1
+                    ))
+                })?;
             entries.insert(key, value);
+            remaining_strings -= count;
             offset = next_offset;
+        }
+        if remaining_strings != 0 || offset != data.len() {
+            return Err(parse_error(
+                "header counts do not account for the entire CSF body",
+            ));
         }
 
         Ok(Self {
@@ -130,84 +147,103 @@ impl CsfFile {
             .map(|(k, v)| (k.as_str(), v.value.as_str()))
     }
 }
-/// Parse one label entry starting at `offset`. Returns (key, value, next_offset).
-fn parse_label_entry(data: &[u8], offset: usize) -> Result<(String, CsfText, usize), ()> {
+
+fn parse_error(detail: impl Into<String>) -> AssetError {
+    AssetError::ParseError {
+        format: "CSF".into(),
+        detail: detail.into(),
+    }
+}
+
+/// Parse one label entry, with its pair count and verified ending offset.
+fn parse_label_entry(
+    data: &[u8],
+    offset: usize,
+    remaining_strings: u32,
+) -> Option<(String, CsfText, u32, usize)> {
     let (label_name, pair_count, mut pos) = parse_label_header(data, offset)?;
-    let mut value = CsfText {
-        value: String::new(),
-        raw: String::new(),
-        stored_key: label_name.clone(),
-    };
+    if pair_count > remaining_strings
+        || pair_count as usize > (data.len() - pos) / VALUE_HEADER_SIZE
+    {
+        return None;
+    }
+    let mut value = String::new();
+    let mut raw = String::new();
     for _ in 0..pair_count {
-        let (parsed, next) = parse_value(data, pos, &label_name)?;
-        if value.value.is_empty() {
-            value = parsed;
+        let (encoded, next) = parse_value(data, pos)?;
+        let (text, original) = decode_csf_string(encoded)?;
+        if value.is_empty() {
+            value = text;
+            raw = original;
         }
         pos = next;
     }
-    Ok((label_name.to_ascii_uppercase(), value, pos))
+    let key = label_name.to_ascii_uppercase();
+    let entry = CsfText {
+        value,
+        raw,
+        stored_key: label_name,
+    };
+    Some((key, entry, pair_count, pos))
 }
 
-/// One header/value decoder serves base tables and in-place Ares overrides.
-fn parse_label_header(data: &[u8], offset: usize) -> Result<(String, u32, usize), ()> {
+fn parse_label_header(data: &[u8], offset: usize) -> Option<(String, u32, usize)> {
     // 12 bytes, 4 (LBL magic) + 4 (pair count) + 4 (name length), then the
     // name. A header or name the buffer does not hold is an error.
-    let header = || {
-        let rest = data.get(offset..)?;
-        if read_u32_le(rest, 0)? != LABEL_MAGIC {
-            return None;
-        }
-        let pair_count: u32 = read_u32_le(rest, 4)?;
-        let name_len = read_u32_le(rest, 8)? as usize;
-        let name = rest.get(12..)?.get(..name_len)?;
-        let label_name = crate::util::native_string::widen_bytes(name);
-        Some((label_name, pair_count, offset + 12 + name_len))
-    };
-    header().ok_or(())
+    let rest = data.get(offset..)?;
+    if read_u32_le(rest, 0)? != LABEL_MAGIC {
+        return None;
+    }
+    let pair_count = read_u32_le(rest, 4)?;
+    let name_len = read_u32_le(rest, 8)? as usize;
+    let name = rest.get(LABEL_HEADER_SIZE..)?.get(..name_len)?;
+    if name.is_empty() || name.contains(&0) {
+        return None;
+    }
+    let label_name = crate::util::native_string::widen_bytes(name);
+    Some((
+        label_name,
+        pair_count,
+        offset + LABEL_HEADER_SIZE + name_len,
+    ))
 }
 
-fn parse_value(data: &[u8], pos: usize, stored_key: &str) -> Result<(CsfText, usize), ()> {
-    let value = || {
-        let rest = data.get(pos..)?;
-        let str_magic: u32 = read_u32_le(rest, 0)?;
-        let has_extra = str_magic == STRING_EXTRA_MAGIC;
-        if str_magic != STRING_MAGIC && str_magic != STRING_EXTRA_MAGIC {
+fn parse_value(data: &[u8], pos: usize) -> Option<(&[u8], usize)> {
+    let rest = data.get(pos..)?;
+    let str_magic = read_u32_le(rest, 0)?;
+    let has_extra = str_magic == STRING_EXTRA_MAGIC;
+    if str_magic != STRING_MAGIC && !has_extra {
+        return None;
+    }
+
+    // UTF-16-LE: 2 bytes per code unit.
+    let byte_count = (read_u32_le(rest, 4)? as usize).checked_mul(2)?;
+    let text = rest.get(VALUE_HEADER_SIZE..)?.get(..byte_count)?;
+    let mut next = pos + VALUE_HEADER_SIZE + byte_count;
+
+    // Consume the auxiliary value (e.g. a voiceover label) with bounds checks.
+    if has_extra {
+        let extra_len = read_u32_le(data, next)? as usize;
+        next = next.checked_add(4)?.checked_add(extra_len)?;
+        if next > data.len() {
             return None;
         }
-
-        // UTF-16-LE: 2 bytes per char.
-        let byte_count = (read_u32_le(rest, 4)? as usize).checked_mul(2)?;
-        let text = rest.get(8..)?.get(..byte_count)?;
-        let mut next = pos + 8 + byte_count;
-
-        // Skip the extra value if present (used for audio cue names, not display text).
-        if has_extra {
-            let extra_len = read_u32_le(data, next)? as usize;
-            next = next.checked_add(4)?.checked_add(extra_len)?;
-            if next > data.len() {
-                return None;
-            }
-        }
-        Some((decode_csf_string(text, stored_key), next))
-    };
-    value().ok_or(())
+    }
+    Some((text, next))
 }
 
 /// Decode a CSF-encoded string: bitwise-NOT each byte, interpret as UTF-16-LE,
 /// then apply the engine's load-time whitespace normalization.
-fn decode_csf_string(encoded: &[u8], stored_key: &str) -> CsfText {
-    let decoded_bytes: Vec<u8> = encoded.iter().map(|b| !b).collect();
-    let u16_values: Vec<u16> = decoded_bytes
+fn decode_csf_string(encoded: &[u8]) -> Option<(String, String)> {
+    let u16_values: Vec<u16> = encoded
         .as_chunks::<2>()
         .0
         .iter()
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .map(|&[lo, hi]| u16::from_le_bytes([!lo, !hi]))
         .collect();
-    CsfText {
-        value: String::from_utf16_lossy(&normalize_whitespace(&u16_values)),
-        raw: String::from_utf16_lossy(&u16_values),
-        stored_key: stored_key.to_owned(),
-    }
+    let raw = String::from_utf16(&u16_values).ok()?;
+    let text = String::from_utf16(&normalize_whitespace(&u16_values)).ok()?;
+    Some((text, raw))
 }
 
 /// The original engine normalizes whitespace in every CSF string at load

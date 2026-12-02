@@ -13,6 +13,22 @@ use engine_sim::{Command, HouseId, HouseSetup, Position};
 use std::{collections::BTreeSet, io::Write};
 
 #[test]
+fn symbol_index_follows_new_source_locations_after_reload() {
+    let old = engine_schema::compile_ini("before.ini", "[Status:Active]\n").unwrap();
+    let next = engine_schema::compile_ini("after.ini", "\n[Status:Active]\n").unwrap();
+    let mut inspector = Inspector::new(&old.symbols);
+    assert_eq!(
+        label(inspector.lookup(&old.symbols), RuleKind::Status, 0),
+        "[Status:Active] before.ini:1"
+    );
+    inspector.update_symbols(&next.symbols);
+    assert_eq!(
+        label(inspector.lookup(&next.symbols), RuleKind::Status, 0),
+        "[Status:Active] after.ini:2"
+    );
+}
+
+#[test]
 fn inspector_resolves_live_values_and_a_real_shield_order() {
     let compiled = compile_layers(&[
         IniLayer {
@@ -68,11 +84,15 @@ fn inspector_resolves_live_values_and_a_real_shield_order() {
     let view = host.inspect_entity(entity).unwrap();
     assert_eq!(view.template, defender.0);
     assert!(view.counters.contains(&(shield, 0)));
+    let mut inspector = Inspector::new(host.symbols());
     assert_eq!(
-        label(host.symbols(), RuleKind::Status, view.statuses[0]),
+        label(
+            inspector.lookup(host.symbols()),
+            RuleKind::Status,
+            view.statuses[0]
+        ),
         "[Status:Slow] inspector.ini:3"
     );
-    let mut inspector = Inspector::default();
     inspector.observe(&host);
     let order = inspector
         .history
@@ -90,13 +110,11 @@ fn inspector_resolves_live_values_and_a_real_shield_order() {
         })
         .unwrap();
     assert_eq!(order.subject, Some(TraceSubject::Entity(entity)));
-    assert!(
-        inspector
-            .history
-            .iter()
-            .any(|record| record.bucket == order.bucket
-                && describe(host.symbols(), record).contains("[Event:ShieldAbsorb] combat.ini:63"))
-    );
+    assert!(inspector.history.iter().any(|record| {
+        record.bucket == order.bucket
+            && describe(inspector.lookup(host.symbols()), record)
+                .contains("[Event:ShieldAbsorb] combat.ini:63")
+    }));
 
     let camera = Camera {
         center: [-360.0, 0.0],

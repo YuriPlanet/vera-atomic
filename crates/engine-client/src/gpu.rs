@@ -320,10 +320,17 @@ fn draw_geometry(
             pass.draw(range.clone(), 0..1);
         }
     }
+    for command in &geometry.commands {
+        if let Draw::SurfaceEffect(range) = command {
+            pass.set_pipeline(effect_pipeline);
+            pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
+            pass.draw(range.clone(), 0..1);
+        }
+    }
     sprites.draw(pass, camera);
     for command in &geometry.commands {
         match command {
-            Draw::Terrain(_) => {}
+            Draw::Terrain(_) | Draw::SurfaceEffect(_) => {}
             Draw::Dynamic(range) => {
                 pass.set_pipeline(pipeline);
                 pass.set_vertex_buffer(0, dynamic_buffer.slice(..));

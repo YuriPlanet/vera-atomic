@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use engine_assets::ArchiveSource;
 use engine_client::{
@@ -12,17 +12,22 @@ use engine_client::{
     terrain::TerrainIndex,
     visuals::{AssetLimits, VisualAssets, VisualConfig, VisualError},
 };
-use engine_map::CellBounds;
-use engine_math::SimFixed;
+use engine_map::{CellBounds, CellCoord};
 use engine_render_proto::{
     Entity, Handle, RenderFramePacket,
     fx::{Cue, CueKind, Point},
 };
 
+mod animation;
+mod effects;
 mod gauges;
 mod markers;
 #[cfg(test)]
+mod runtime_tests;
+#[cfg(test)]
 mod skirmish_tests;
+pub use effects::append_effects;
+use effects::{Effect, Shape, Smudges};
 pub use gauges::{append_meters, meter_colors};
 
 const MAX_ACTIVE_EFFECTS: usize = 2_048;
@@ -35,28 +40,9 @@ pub struct SceneVisuals {
     markers: markers::MarkerFrames,
     pub sprites: SpriteScene,
     pub authored_sprites: usize,
-    firing: BTreeMap<Handle, (u64, u64)>,
+    animation: animation::Animation,
     effects: Vec<Effect>,
-}
-
-#[derive(Clone)]
-pub enum Shape {
-    Flare { center: [f32; 3], radius: f32 },
-    Beam { from: [f32; 3], to: [f32; 3] },
-}
-
-#[derive(Clone)]
-pub struct Effect {
-    pub shape: Shape,
-    pub color: [f32; 3],
-    frame: u64,
-    duration: u64,
-}
-
-impl Effect {
-    pub fn opacity(&self, frame: u64) -> f32 {
-        1.0 - frame.saturating_sub(self.frame) as f32 / self.duration as f32
-    }
+    smudges: Smudges,
 }
 
 fn world(point: Point) -> [f32; 3] {
@@ -76,72 +62,6 @@ pub fn select_visible(
         return select(camera, entities, start, end);
     }
     pick(camera, terrain, sprites, end).into_iter().collect()
-}
-
-pub fn append_effects(geometry: &mut Geometry, effects: &[Effect], frame: u64) {
-    for effect in effects {
-        let [r, g, b] = effect.color;
-        let color = [r, g, b, effect.opacity(frame)];
-        match effect.shape {
-            Shape::Flare { center, radius } => {
-                let [wx, wy, wz] = center;
-                let [x, y] = project(wx, wy, wz + 0.25);
-                let depth = geometry.depth_at([wx, wy, wz]) + 0.25 * (15.0 / (13.0 / 32.0));
-                append_quad(
-                    geometry,
-                    [
-                        [x - radius, y],
-                        [x, y - radius],
-                        [x + radius, y],
-                        [x, y + radius],
-                    ],
-                    color,
-                    depth,
-                );
-            }
-            Shape::Beam { from, to } => {
-                let [ax, ay] = project(from[0], from[1], from[2]);
-                let [bx, by] = project(to[0], to[1], to[2]);
-                let [dx, dy] = [bx - ax, by - ay];
-                let length = dx.hypot(dy);
-                if length < 0.1 {
-                    continue;
-                }
-                let [nx, ny] = [-dy / length, dx / length];
-                let segments = ((length / 20.0).ceil() as u32).clamp(1, 16);
-                for i in 0..segments {
-                    let start = i as f32 / segments as f32;
-                    let end = (i + 1) as f32 / segments as f32;
-                    let middle = (start + end) * 0.5;
-                    let [x0, y0] = [ax + dx * start, ay + dy * start];
-                    let [x1, y1] = [ax + dx * end, ay + dy * end];
-                    let depth = geometry.depth_at(std::array::from_fn(|axis| {
-                        from[axis] + (to[axis] - from[axis]) * middle
-                    }));
-                    append_quad(
-                        geometry,
-                        [
-                            [x0 - nx, y0 - ny],
-                            [x0 + nx, y0 + ny],
-                            [x1 + nx, y1 + ny],
-                            [x1 - nx, y1 - ny],
-                        ],
-                        color,
-                        depth,
-                    );
-                }
-            }
-        }
-    }
-}
-
-fn append_quad(geometry: &mut Geometry, corners: [[f32; 2]; 4], color: [f32; 4], depth: f32) {
-    let vertices = [0, 1, 2, 0, 2, 3].map(|i| Vertex {
-        position: corners[i],
-        color,
-        depth: 0.0,
-    });
-    geometry.append_effect(&vertices, depth);
 }
 
 impl SceneVisuals {
@@ -164,7 +84,8 @@ impl SceneVisuals {
         })
     }
 
-    pub fn effects(&self) -> &[Effect] {
+    #[cfg(test)]
+    fn effects(&self) -> &[Effect] {
         &self.effects
     }
 
@@ -173,8 +94,9 @@ impl SceneVisuals {
     }
 
     pub fn copy_transients(&mut self, previous: &Self) {
-        self.firing.clone_from(&previous.firing);
+        self.animation.copy_transients(&previous.animation);
         self.effects.clone_from(&previous.effects);
+        self.smudges.copy_from(&previous.smudges);
     }
 
     pub fn update(
@@ -185,41 +107,25 @@ impl SceneVisuals {
     ) -> Result<usize, VisualError> {
         let now = frame.frame;
         self.effects.retain(|effect| effect.opacity(now) > 0.0);
-        self.firing.retain(|_, (_, end)| now < *end);
+        self.smudges.retain_at(now);
+        self.animation
+            .begin(now, self.assets.as_ref().map(|(config, _)| config));
         let mut dropped = 0;
-        for cue in cues {
-            if let CueKind::EntityDestroyed { entity, .. } = cue.kind {
-                self.firing.remove(&entity);
-            }
-            if let CueKind::WeaponFired {
-                source,
-                source_template,
-                ..
-            } = cue.kind
-                && let Some((config, _)) = &self.assets
-                && let Some(duration) = config.fire_duration(source_template)
-            {
-                let end = cue.frame.saturating_add(duration);
-                if now < end
-                    && (self.firing.len() < engine_sim::MAX_ENTITIES
-                        || self.firing.contains_key(&source))
-                {
-                    self.firing.insert(source, (cue.frame, end));
-                }
-            }
-            if let Some(effect) = self.effect(cue)
-                && effect.opacity(now) > 0.0
-            {
-                if self.effects.len() < MAX_ACTIVE_EFFECTS {
-                    self.effects.push(effect);
-                } else {
-                    dropped += 1;
-                }
+        if let Some((config, _)) = &self.assets {
+            for cue in cues {
+                let death_on_map = matches!(cue.kind, CueKind::EntityDestroyed { pose: Some(pose), .. }
+                    if self.in_map(pose.position));
+                dropped += self.animation.capture(config, cue, now, death_on_map);
             }
         }
 
         self.sprites.instances.clear();
         self.authored_sprites = 0;
+        self.animation.index_targets(frame);
+        if let Some((config, assets)) = &mut self.assets {
+            self.animation
+                .append_deaths(config, assets, &mut self.sprites, now)?;
+        }
         for entity in &frame.entities {
             let position = world(Point {
                 x: entity.x,
@@ -229,23 +135,26 @@ impl SceneVisuals {
             if let Some((config, assets)) = &mut self.assets
                 && let Some(def) = config.definition(entity.template_id)
             {
-                let started = self.firing.get(&entity.handle).map(|(started, _)| *started);
+                let sprite = self.animation.sample(config, *entity, now);
+                let entity = &sprite.entity;
+                let started = sprite.firing_since;
+                let moving = sprite.moving_since;
                 let layers = config.layers(entity.template_id);
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
                 }) {
-                    let layer_pose = layer.pose(now, started);
+                    let layer_pose = layer.pose_with_motion(now, started, moving);
                     let resolved = assets.resolve_layer(config, entity, index, layer_pose)?;
                     self.sprites.instances.push(SpriteInstance {
                         entity: entity.handle,
                         frame: resolved.frame,
-                        position,
+                        position: sprite.layer_anchor(layer, now, position),
                         opacity: resolved.opacity,
                         primary: false,
                         pickable: layer.pickable,
                     });
                 }
-                let pose = def.pose(now, started);
+                let pose = def.pose_with_motion(now, started, moving);
                 let resolved = assets.resolve_frame(config, entity, pose)?;
                 self.sprites.instances.push(SpriteInstance {
                     entity: entity.handle,
@@ -258,12 +167,12 @@ impl SceneVisuals {
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     !layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
                 }) {
-                    let layer_pose = layer.pose(now, started);
+                    let layer_pose = layer.pose_with_motion(now, started, moving);
                     let resolved = assets.resolve_layer(config, entity, index, layer_pose)?;
                     self.sprites.instances.push(SpriteInstance {
                         entity: entity.handle,
                         frame: resolved.frame,
-                        position,
+                        position: sprite.layer_anchor(layer, now, position),
                         opacity: resolved.opacity,
                         primary: false,
                         pickable: layer.pickable,
@@ -287,10 +196,59 @@ impl SceneVisuals {
                 });
             }
         }
+        self.animation.finish(now);
+        for cue in cues {
+            dropped += self.apply_effects(cue, now);
+        }
         Ok(dropped)
     }
 
-    fn effect(&self, cue: &Cue) -> Option<Effect> {
+    fn apply_effects(&mut self, cue: &Cue, now: u64) -> usize {
+        let Some(age) = now.checked_sub(cue.frame) else {
+            return 0;
+        };
+        let config = self.assets.as_ref().map(|(config, _)| config);
+        let muzzle = config.and_then(|config| {
+            let facing = self.animation.muzzle_facing(config, cue, now);
+            config.muzzle_facing(&cue.kind, facing)
+        });
+        let mut dropped = 0;
+        if let Some(effect) = self.effect(cue, muzzle)
+            && effect.opacity(now) > 0.0
+        {
+            if self.effects.len() < MAX_ACTIVE_EFFECTS {
+                self.effects.push(effect);
+            } else {
+                dropped += 1;
+            }
+        }
+        if let Some(config) = config
+            && let Some(point) = cue_point(cue.kind).filter(|&point| self.in_map(point))
+        {
+            if let Some(style) = config.particles(&cue.kind)
+                && age < u64::from(style.ticks)
+            {
+                let emitter = muzzle.unwrap_or(point);
+                if self.in_map(emitter) {
+                    let available = MAX_ACTIVE_EFFECTS - self.effects.len();
+                    let count = usize::from(style.count).min(available);
+                    self.effects.extend(
+                        (0..count as u8).map(|index| Effect::particle(cue, emitter, style, index)),
+                    );
+                    dropped += usize::from(style.count) - count;
+                }
+            }
+            if let Some(style) = config.smudge(&cue.kind)
+                && age < u64::from(style.ticks)
+                && !self.smudges.insert(point, cue, style)
+            {
+                dropped += 1;
+            }
+        }
+        dropped
+    }
+
+    fn effect(&self, cue: &Cue, muzzle: Option<Point>) -> Option<Effect> {
         let config = self.assets.as_ref().map(|(config, _)| config);
         let flare = |position, radius, color, duration| {
             self.in_map(position).then(|| Effect {
@@ -310,9 +268,7 @@ impl SceneVisuals {
                 if !self.in_map(source_pose.position) {
                     return None;
                 }
-                let muzzle = config
-                    .and_then(|config| config.muzzle(&cue.kind))
-                    .unwrap_or(source_pose.position);
+                let muzzle = muzzle.unwrap_or(source_pose.position);
                 if config.is_some_and(|config| config.is_beam(&cue.kind))
                     && self.in_map(aim.position)
                 {
@@ -343,12 +299,26 @@ impl SceneVisuals {
     }
 
     fn in_map(&self, point: Point) -> bool {
-        let position = engine_sim::Position {
-            x: SimFixed::from_bits(point.x),
-            y: SimFixed::from_bits(point.y),
+        let cell = CellCoord {
+            x: (point.x >> 32) as i32,
+            y: (point.y >> 32) as i32,
         };
         self.bounds
-            .is_some_and(|bounds| bounds.index(position.cell_floor()).is_some())
+            .is_some_and(|bounds| bounds.index(cell).is_some())
+    }
+}
+
+fn cue_point(cue: CueKind) -> Option<Point> {
+    use CueKind::*;
+    match cue {
+        WeaponFired {
+            source_pose: pose, ..
+        }
+        | ProjectileLaunched { pose, .. }
+        | ProjectileArrived { pose, .. }
+        | UnitProduced { pose, .. }
+        | BlueprintPlaced { pose, .. } => Some(pose.position),
+        EntityDestroyed { pose, .. } | DamageApplied { pose, .. } => pose.map(|pose| pose.position),
     }
 }
 
