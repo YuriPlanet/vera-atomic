@@ -1,0 +1,130 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Event subscription buckets and periodic timer indexing.
+
+use super::*;
+
+/// Rule names are IDs, never priorities within a commit.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum Bucket {
+    Spawn,
+    ProducedFromFactory,
+    EnterContainer,
+    ExitContainer,
+    ReachTarget,
+    Counter(CounterId),
+    Timer(TimerKind),
+    TilePulse(EventId),
+    StatusPulse,
+    Damage(Phase),
+}
+
+#[derive(Default)]
+pub(super) struct Buckets(Vec<(Bucket, Vec<usize>)>);
+
+impl Buckets {
+    fn add(&mut self, bucket: Bucket, rule: usize) {
+        let index = self
+            .0
+            .binary_search_by_key(&bucket, |entry| entry.0)
+            .unwrap_or_else(|index| {
+                self.0.insert(index, (bucket, Vec::new()));
+                index
+            });
+        let ids = &mut self.0[index].1;
+        if ids.last() != Some(&rule) {
+            ids.push(rule);
+        }
+    }
+
+    pub(super) fn get(&self, bucket: Bucket) -> &[usize] {
+        self.0
+            .binary_search_by_key(&bucket, |entry| entry.0)
+            .map_or(&[], |index| &self.0[index].1)
+    }
+
+    fn arm_periodic(&self, timers: &mut timers::Timers, target: TimerTarget, frame: u64) {
+        let first = self
+            .0
+            .partition_point(|entry| entry.0 < Bucket::Timer(TimerKind::Periodic(0)));
+        for &(bucket, _) in &self.0[first..] {
+            let Bucket::Timer(kind @ TimerKind::Periodic(interval)) = bucket else {
+                break;
+            };
+            if let Some(due) = frame.checked_add(interval) {
+                timers.set(target, kind, due);
+            }
+        }
+    }
+}
+
+pub(crate) struct EventRules {
+    pub(super) global: Buckets,
+    pub(super) templates: Vec<Buckets>,
+}
+
+impl EventRules {
+    pub(crate) fn new(rules: &Rules) -> Self {
+        let mut result = Self {
+            global: Buckets::default(),
+            templates: (0..rules.templates().len())
+                .map(|_| Buckets::default())
+                .collect(),
+        };
+        for (index, rule) in rules.rules().iter().enumerate() {
+            let bucket = match rule.event {
+                EventKind::Spawn => Bucket::Spawn,
+                EventKind::ProducedFromFactory => Bucket::ProducedFromFactory,
+                EventKind::EnterContainer => Bucket::EnterContainer,
+                EventKind::ExitContainer => Bucket::ExitContainer,
+                EventKind::ReachTarget => Bucket::ReachTarget,
+                EventKind::CounterChanged(id) => Bucket::Counter(id),
+                EventKind::PeriodicTick(interval) if interval > 0 => {
+                    Bucket::Timer(TimerKind::Periodic(interval as u64))
+                }
+                EventKind::CustomSignal(id) => Bucket::Timer(TimerKind::Signal(id)),
+                EventKind::PreArmorDamage => Bucket::Damage(Phase::PreArmor),
+                EventKind::PreTakeDamage => Bucket::Damage(Phase::PreTake),
+                EventKind::PreFatalDamage => Bucket::Damage(Phase::PreFatal),
+                EventKind::PostTakeDamage => Bucket::Damage(Phase::PostTake),
+                EventKind::PostDealDamage => Bucket::Damage(Phase::PostDeal),
+                EventKind::Death => Bucket::Damage(Phase::Death),
+                _ => continue,
+            };
+            if rule.global {
+                result.global.add(bucket, index);
+            } else {
+                for template in &rule.templates {
+                    result.templates[template.0 as usize].add(bucket, index);
+                }
+            }
+        }
+        result
+    }
+
+    pub(crate) fn arm_global(&self, timers: &mut timers::Timers) {
+        self.global.arm_periodic(timers, TimerTarget::Global, 0);
+    }
+
+    pub(crate) fn arm_entity(
+        &self,
+        timers: &mut timers::Timers,
+        entity: SlotHandle,
+        template: TemplateId,
+        frame: u64,
+    ) {
+        self.templates[template.0 as usize].arm_periodic(
+            timers,
+            TimerTarget::Entity(entity),
+            frame,
+        );
+    }
+
+    pub(super) fn accepts_signal(&self, template: Option<TemplateId>, signal: EventId) -> bool {
+        let buckets = template.map_or(&self.global, |id| &self.templates[id.0 as usize]);
+        !buckets
+            .get(Bucket::Timer(TimerKind::Signal(signal)))
+            .is_empty()
+    }
+}
