@@ -513,7 +513,7 @@ impl Sim {
         if let (Some(template), Some(house)) =
             (self.template_slot(factory), self.owner_slot(factory))
         {
-            self.wake_house_factory_queues(template, house);
+            self.wake_house_factory_queues(template, house, Some(factory));
         }
         let speed = self.combined_modifier(factory, engine_schema::ModifierKind::BuildSpeed);
         let index = factory.slot as usize;

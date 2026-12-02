@@ -35,9 +35,14 @@ Scope=Entity
 Min=0
 Max=1
 Initial=0
+[Counter:Credit]
+Scope=Entity
+Min=0
+Max=1
+Initial=0
 [Entity:Caster]
 Abilities=Cast
-Events=Pause,Resume,Enter,Exit
+Events=Pause,Resume,Enter,Exit,ScheduleCredit,Credit
 [Entity:Transport]
 Tags=TransportTag
 Container.Capacity=1
@@ -67,6 +72,12 @@ Effect=Eff_SetModifier(Self,Self,RechargeSpeed,0)
 [Event:Resume]
 Event=OnCounterChanged(Resume)
 Effect=Eff_SetModifier(Self,Self,RechargeSpeed,200%)
+[Event:ScheduleCredit]
+Event=OnCounterChanged(Credit)
+Effect=Eff_SignalAfter(Self,Credit,1)
+[Event:Credit]
+Event=OnCustomSignal(Credit)
+Effect=Eff_AddCounter(OwnerHouse,Money,10)
 ";
 
 fn position(x: i32, y: i32) -> Position {
@@ -153,6 +164,40 @@ fn more_than_the_effect_budget_can_pay_their_installment_at_the_same_frame() {
         let session = sim.cast_session(caster).unwrap();
         assert_eq!((session.charged_frames, session.paid), (1, 10));
     }
+}
+
+#[test]
+fn timer_credit_after_the_charge_phase_funds_one_tick_of_progress() {
+    let (mut sim, ids) = fixture();
+    let template = ids.template("Caster").unwrap();
+    let ability = ids.ability("Cast").unwrap();
+    let money = ids.counter("Money").unwrap();
+    let credit = ids.counter("Credit").unwrap();
+    let account = ScopeTarget::House(HouseId(0));
+    sim.step(&[spawn(template, 2, 2)]).unwrap();
+    let caster = sim.entities().next().unwrap();
+    sim.step(&[
+        Command::AddCounter {
+            target: account,
+            counter: money,
+            delta: -29995,
+        },
+        cast(caster, ability),
+        change(caster, credit),
+    ])
+    .unwrap();
+    sim.step(&[]).unwrap();
+    let held = sim.cast_session(caster).unwrap();
+    assert_eq!(
+        (held.charged_frames, held.paid, sim.counter(account, money)),
+        (0, 0, Some(15))
+    );
+    sim.step(&[]).unwrap();
+    let next = sim.cast_session(caster).unwrap();
+    assert_eq!(
+        (next.charged_frames, next.paid, sim.counter(account, money)),
+        (1, 10, Some(5))
+    );
 }
 
 #[test]

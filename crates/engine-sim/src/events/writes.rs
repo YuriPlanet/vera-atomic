@@ -256,7 +256,7 @@ impl BucketWrites {
     pub(super) fn preview_gameplay_writes(
         &mut self,
         sim: &Sim,
-        budget: DerivedBudget,
+        budget: &mut DerivedBudget,
         debit: PendingWrite,
     ) -> BucketResult<bool> {
         if self.pending.is_empty() {
@@ -273,6 +273,7 @@ impl BucketWrites {
         let def = &sim.rules.counters()[counter.0 as usize];
         let fee_only = (i128::from(fee.set.unwrap_or(current)) + fee.amount)
             .clamp(i128::from(def.min), i128::from(def.max));
+        let mut all_budget = *budget;
         let result = (|| {
             // Compare the result with the fee alone. Counter writes can merge
             // with the fee, so merely excluding a fee-tagged write is unsound.
@@ -292,13 +293,15 @@ impl BucketWrites {
             };
             self.stage_pending.clone_from(&self.pending);
             self.stage_pending.push(debit);
-            let mut all_budget = budget;
             sim.prepare_writes(&mut self.stage_pending, &mut all_budget, None)?;
             let other = self.stage_pending.iter().any(|write| {
                 !matches!(write.op, Write::Counter(id, _) if write.target == debit.target && id == counter)
             });
             Ok(other || value(&self.stage_pending) != fee_only)
         })();
+        // Preview work is real work, even when preparation fails. Derived
+        // event reservations remain provisional until the actual commit.
+        budget.topology_remaining = all_budget.topology_remaining;
         self.stage_pending.clear();
         result
     }

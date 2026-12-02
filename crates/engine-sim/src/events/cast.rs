@@ -250,8 +250,17 @@ impl Sim {
         let result = result.and_then(|firepower| {
             if let Some((counter, amount)) = request.pay_on_cast {
                 let debit = PendingWrite::cast_debit(event, origin, request.house, counter, amount);
-                let preview = DerivedBudget::new(event.depth, chain.status.derived, *frame_derived);
-                if plan.is_some() || writes.preview_gameplay_writes(self, preview, debit)? {
+                let has_gameplay = if plan.is_some() {
+                    true
+                } else {
+                    let mut preview =
+                        DerivedBudget::new(event.depth, chain.status.derived, *frame_derived);
+                    preview.topology_remaining = self.topology_work_remaining;
+                    let result = writes.preview_gameplay_writes(self, &mut preview, debit);
+                    self.topology_work_remaining = preview.topology_remaining;
+                    result?
+                };
+                if has_gameplay {
                     writes.pending.push(debit);
                 } else if let Some(first) = lanes.first_mut() {
                     first.initial_debit = Some(debit);
@@ -320,6 +329,137 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paid_topology_preflight_charges_shared_frame_work_on_success_and_failure() {
+        for sequence in [false, true] {
+            for (op, work, expected, remaining) in [
+                ("Eff_RecordOwner(Self)", 1, CastStepResult::Rejected, 0),
+                ("Eff_RecordOwner(Self)", 2, CastStepResult::Completed, 0),
+                ("Eff_RestoreOwner(Self)", 2, CastStepResult::Rejected, 1),
+            ] {
+                let effect = if sequence { "Chain" } else { op };
+                let ini = format!(
+                    "\
+[Counter:Money]
+Scope=House
+Min=0
+Max=100
+Initial=100
+[Entity:Caster]
+Abilities=Use
+[Ability:Use]
+TriggerMode=Active
+CostMode=PayOnCast
+Cost=Money(5)
+Effects={effect}
+[Effect:Chain]
+Sequence=Leaf
+[Effect:Leaf]
+Op={op}
+"
+                );
+                let compiled = engine_schema::compile_ini("paid-topology.ini", &ini).unwrap();
+                let template = compiled.symbols.template("Caster").unwrap();
+                let ability = compiled.symbols.ability("Use").unwrap();
+                let money = compiled.symbols.counter("Money").unwrap();
+                let map = std::sync::Arc::new(
+                    engine_map::StaticMap::from_cells(vec![(
+                        CellCoord { x: 0, y: 0 },
+                        engine_map::TerrainCell {
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                        },
+                    )])
+                    .unwrap(),
+                );
+                let mut sim = Sim::try_new_on_map(
+                    compiled.rules,
+                    vec![HouseSetup {
+                        side: 0,
+                        alliance: 0,
+                    }],
+                    map,
+                )
+                .unwrap();
+                sim.step(&[Command::Spawn {
+                    template,
+                    house: HouseId(0),
+                    position: Position {
+                        x: SimFixed::from_bits(1 << 31),
+                        y: SimFixed::from_bits(1 << 31),
+                    },
+                }])
+                .unwrap();
+                let entity = sim.entities().next().unwrap();
+                let caster = sim.registry.get(entity).unwrap();
+                sim.topology_work_remaining = work;
+                let mut derived = 0;
+                let mut fused = false;
+                assert_eq!(
+                    sim.execute_cast_step(
+                        CastExecution {
+                            id: CastId(0),
+                            caster,
+                            house: HouseId(0),
+                            ability,
+                            stage: 0,
+                            target: None,
+                            target_cell: None,
+                            captured: &[],
+                            pay_on_cast: Some((money, 5)),
+                        },
+                        &mut derived,
+                        &mut fused
+                    ),
+                    expected,
+                    "{sequence} {op} {work}"
+                );
+                assert_eq!(
+                    sim.topology_work_remaining, remaining,
+                    "{sequence} {op} {work}"
+                );
+                assert_eq!(
+                    sim.counter(ScopeTarget::House(HouseId(0)), money),
+                    Some(if expected == CastStepResult::Completed {
+                        95
+                    } else {
+                        100
+                    })
+                );
+                assert_eq!(
+                    sim.saved_owner(caster),
+                    (expected == CastStepResult::Completed).then_some(HouseId(0))
+                );
+                if op == "Eff_RestoreOwner(Self)" {
+                    assert_eq!(
+                        sim.execute_cast_step(
+                            CastExecution {
+                                id: CastId(1),
+                                caster,
+                                house: HouseId(0),
+                                ability,
+                                stage: 0,
+                                target: None,
+                                target_cell: None,
+                                captured: &[],
+                                pay_on_cast: Some((money, 5)),
+                            },
+                            &mut derived,
+                            &mut fused
+                        ),
+                        CastStepResult::Rejected
+                    );
+                    assert_eq!(sim.topology_work_remaining, 0);
+                    assert_eq!(
+                        sim.counter(ScopeTarget::House(HouseId(0)), money),
+                        Some(100)
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn group_expansion_budget_failure_discards_the_whole_stage() {

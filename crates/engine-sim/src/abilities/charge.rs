@@ -157,6 +157,9 @@ impl Sim {
     }
 
     pub(crate) fn wake_ability_funds(&mut self, house: HouseId, counter: CounterId) {
+        let resume_at = self
+            .frame
+            .saturating_sub(u64::from(!self.abilities.charge_started));
         let schedule = &mut self.abilities.charge_schedule;
         let Ok(row) = schedule
             .funds
@@ -175,13 +178,14 @@ impl Sim {
                     .session_mut(caster)
                     .unwrap()
                     .clock
-                    .change_rate(self.frame.saturating_sub(1), rate);
+                    .change_rate(resume_at, rate);
                 self.schedule_charge(caster);
             }
         }
     }
 
     pub(super) fn advance_charges(&mut self, derived: &mut usize, fused: &mut bool) {
+        self.abilities.charge_started = true;
         if *fused {
             return;
         }

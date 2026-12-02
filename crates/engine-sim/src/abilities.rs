@@ -169,6 +169,7 @@ pub(super) struct Abilities {
     cooldowns: Vec<Option<Cooldowns>>,
     ready: SlotDeadlineHeap<Ready>,
     charge_schedule: charge::ChargeSchedule,
+    charge_started: bool,
     next_id: u64,
     exhausted: bool,
     diagnostics: Vec<AbilityDiagnostic>,
@@ -261,6 +262,7 @@ impl Sim {
     pub(super) fn reset_ability_diagnostics(&mut self) {
         self.abilities.diagnostics.clear();
         self.abilities.work = AbilityWork::default();
+        self.abilities.charge_started = false;
     }
     pub(super) fn request_active_ability(
         &mut self,
