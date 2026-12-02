@@ -111,7 +111,7 @@ foreach ($package in $members) {
             $relativePath = [IO.Path]::GetRelativePath($sourceRoot, $file.FullName).Replace('\', '/')
             # Session and visual asset adapters are compiled only through the app feature.
             $applicationSource = $relativePath -ceq 'main.rs' -or $relativePath.StartsWith('bin/') -or
-                $relativePath -cmatch '^(session|visuals|window_visuals)(\.rs$|/)'
+                $relativePath -cmatch '^(session|sidebar|visuals|window_visuals)(\.rs$|/)'
             if (!$applicationSource -and
                 ($lines -cmatch '\bengine_(assets|map|net|schema|sim)\b')) {
                 throw "engine-client presentation depends on application assembly: $($file.FullName)"

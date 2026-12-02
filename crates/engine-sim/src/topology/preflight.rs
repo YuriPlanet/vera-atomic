@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bounded, deterministic preflight for simultaneous topology changes.
+use super::preview::{BlueprintPreview, BlueprintPreviewCell, BlueprintPreviewError};
 use super::*;
 use engine_map::CellBounds;
 
@@ -107,6 +108,66 @@ impl Capacities {
 }
 
 impl Sim {
+    /// Preview a hypothetical anchor without changing the blueprint or world.
+    /// Confirmation still uses the current blueprint position and revalidates.
+    pub fn preview_blueprint_at(
+        &self,
+        observer: HouseId,
+        entity: EntityId,
+        anchor: CellCoord,
+    ) -> std::result::Result<BlueprintPreview, BlueprintPreviewError> {
+        let mut remaining = MAX_TOPOLOGY_WORK;
+        self.preview_blueprint_at_bounded(observer, entity, anchor, &mut remaining)
+    }
+
+    pub fn preview_blueprint_at_bounded(
+        &self,
+        observer: HouseId,
+        entity: EntityId,
+        anchor: CellCoord,
+        remaining: &mut usize,
+    ) -> std::result::Result<BlueprintPreview, BlueprintPreviewError> {
+        use BlueprintPreviewError as E;
+        let entity = self
+            .ui_owned(observer, entity)
+            .map_err(|error| match error {
+                crate::UiObservationError::InvalidHouse => E::InvalidHouse,
+                crate::UiObservationError::InvalidEntity => E::InvalidEntity,
+                crate::UiObservationError::NotOwner => E::NotOwner,
+                _ => E::InvalidEntity,
+            })?;
+        let state = self.topology_state(entity);
+        if !state.blueprint || state.parent.is_some() || self.spatial_pose_slot(entity).is_none() {
+            return Err(E::NotBlueprint);
+        }
+        if self.map.is_none() {
+            return Err(E::NoMap);
+        }
+        let mut work = Work {
+            remaining,
+            spent: 0,
+        };
+        // The existing single-operation preflight charges four units first.
+        work.charge(4).map_err(|_| E::BudgetExceeded)?;
+        let cells = self
+            .preflight_footprint(entity, anchor, &mut work)
+            .map_err(|_| E::BudgetExceeded)?
+            .ok_or(E::CoordinateOverflow)?;
+        let cells: Vec<_> = cells
+            .into_iter()
+            .map(|cell| BlueprintPreviewCell {
+                cell,
+                available: self.preflight_cell_available(cell, None),
+            })
+            .collect();
+        let valid = cells.iter().all(|cell| cell.available);
+        Ok(BlueprintPreview {
+            anchor,
+            cells,
+            valid,
+        })
+    }
+
     /// Test helper for a standalone topology bucket.
     #[cfg(test)]
     pub(crate) fn prepare_topology(&self, ops: &[TopologyOp]) -> Option<Vec<PreparedTopology>> {
@@ -219,22 +280,37 @@ impl Sim {
         reserved: &Reservations,
         work: &mut Work<'_>,
     ) -> Result<Option<Vec<CellCoord>>> {
+        let Some(cells) = self.preflight_footprint(entity, center, work)? else {
+            return Ok(None);
+        };
+        if cells
+            .iter()
+            .all(|&cell| self.preflight_cell_available(cell, Some(reserved)))
+        {
+            Ok(Some(cells))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn preflight_footprint(
+        &self,
+        entity: SlotHandle,
+        center: CellCoord,
+        work: &mut Work<'_>,
+    ) -> Result<Option<Vec<CellCoord>>> {
         let template = self.entities.templates[entity.slot as usize];
         let len = self.rules.templates()[template.0 as usize]
             .footprint
             .len()
             .max(1);
         work.charge(len * 3)?;
-        let Some(cells) = self.template_cells(template, center) else {
-            return Ok(None);
-        };
-        if cells.iter().all(|&cell| {
-            self.movement.cell_available(self.map.as_deref(), cell) && !reserved.contains(cell)
-        }) {
-            Ok(Some(cells))
-        } else {
-            Ok(None)
-        }
+        Ok(self.template_cells(template, center))
+    }
+
+    fn preflight_cell_available(&self, cell: CellCoord, reserved: Option<&Reservations>) -> bool {
+        self.movement.cell_available(self.map.as_deref(), cell)
+            && !reserved.is_some_and(|reserved| reserved.contains(cell))
     }
 
     fn preflight_exit(

@@ -148,6 +148,130 @@ fn house_orders_remain_queryable_and_cancellable_after_last_factory_loss() {
     }
     assert!(c.sim.entities().any(|e| c.sim.template(e) == Some(c.child)));
 }
+
+#[test]
+fn production_admission_observes_each_factory_condition_without_mutating_state() {
+    let ini = "[Counter:Gate]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+        [Counter:Money]\nScope=House\nMin=0\nMax=10\nInitial=10\n\
+        [Entity:Factory]\nAbilities=Build\nCounters=Gate\n[Entity:Child]\n\
+        [QueueManager:Q]\nScope=House\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
+        [Ability:Build]\nTriggerMode=Active\nStartCondition=Cond_CounterGTE(Self,Gate,1)\n\
+        QueueManager=Q\nChargeTime=100\nProduceEntity=Child\nCostMode=Prepay\nCost=Money(10)\n";
+    let compiled = compile_ini("per-factory-admission.ini", ini).unwrap();
+    let template = compiled.symbols.template("Factory").unwrap();
+    let ability = compiled.symbols.ability("Build").unwrap();
+    let gate = compiled.symbols.counter("Gate").unwrap();
+    let money = compiled.symbols.counter("Money").unwrap();
+    let cells = (0..8)
+        .map(|x| {
+            (
+                CellCoord { x, y: 0 },
+                TerrainCell {
+                    height: 0,
+                    blocked: false,
+                    edges: 15,
+                },
+            )
+        })
+        .collect();
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![
+            HouseSetup {
+                side: 0,
+                alliance: 0,
+            },
+            HouseSetup {
+                side: 1,
+                alliance: 1,
+            },
+        ],
+        Arc::new(StaticMap::from_cells(cells).unwrap()),
+    )
+    .unwrap();
+    sim.step(&[
+        spawn(template, 0, 0, 0),
+        spawn(template, 0, 2, 0),
+        spawn(template, 1, 4, 0),
+    ])
+    .unwrap();
+    let factories: Vec<_> = sim.entities().collect();
+    sim.step(&[Command::AddCounter {
+        target: ScopeTarget::Entity(factories[1]),
+        counter: gate,
+        delta: 1,
+    }])
+    .unwrap();
+    let hash = sim.state_hash();
+    let mut budget = 20;
+    assert_eq!(
+        sim.observe_production_admission(HouseId(0), factories[0], ability, &mut budget),
+        Ok(false)
+    );
+    assert_eq!(
+        sim.observe_production_admission(HouseId(0), factories[1], ability, &mut budget),
+        Ok(true)
+    );
+    assert_eq!(budget, 18);
+    assert_eq!(
+        sim.observe_production_admission(HouseId(0), factories[1], ability, &mut 0),
+        Err(engine_sim::UiObservationError::BudgetExceeded)
+    );
+    assert_eq!(
+        sim.observe_production_admission(HouseId(1), factories[1], ability, &mut budget),
+        Err(engine_sim::UiObservationError::NotOwner)
+    );
+    assert_eq!(
+        sim.observe_production_admission(HouseId(2), factories[1], ability, &mut budget),
+        Err(engine_sim::UiObservationError::InvalidHouse)
+    );
+    assert_eq!(
+        sim.observe_production_admission(
+            HouseId(0),
+            factories[1],
+            AbilityId(u32::MAX),
+            &mut budget
+        ),
+        Err(engine_sim::UiObservationError::InvalidReference)
+    );
+    assert_eq!(sim.state_hash(), hash);
+    assert!(sim.production_diagnostics().is_empty());
+    sim.step(&[Command::AddCounter {
+        target: ScopeTarget::House(HouseId(0)),
+        counter: money,
+        delta: -10,
+    }])
+    .unwrap();
+    assert_eq!(
+        sim.observe_production_admission(HouseId(0), factories[1], ability, &mut 0),
+        Ok(false)
+    );
+    sim.step(&[
+        Command::AddCounter {
+            target: ScopeTarget::House(HouseId(0)),
+            counter: money,
+            delta: 10,
+        },
+        request(ability, factories[1]),
+    ])
+    .unwrap();
+    assert_eq!(sim.production_queue(factories[1]).len(), 1);
+    assert_eq!(
+        sim.observe_production_admission(HouseId(0), factories[1], ability, &mut 0),
+        Ok(false)
+    );
+    sim.step(&[
+        Command::Despawn {
+            entity: factories[2],
+        },
+        spawn(template, 1, 4, 0),
+    ])
+    .unwrap();
+    assert_eq!(
+        sim.observe_production_admission(HouseId(1), factories[2], ability, &mut budget),
+        Err(engine_sim::UiObservationError::InvalidEntity)
+    );
+}
 fn spawn(template: TemplateId, house: u32, x: i32, y: i32) -> Command {
     Command::Spawn {
         template,

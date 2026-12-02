@@ -53,6 +53,8 @@ flowchart TB
 
 `SessionHost` 经仿真的单遍只读访问组装实体快照与本 House 的界面绑定。窗口和无界面入口共享宿主，场景脚本负责初始命令和演示巡逻。瞬态事件保留实际提交顺序，实体快照采用最新状态。客户端使用独立的视觉 INI 绑定 SHP、VXL/HVA、调色板与开火偏移。开启或关闭观察使用同一录像和状态哈希。[会话宿主](../crates/engine-client/src/session.rs) · [表现协议](../crates/engine-render-proto/src/lib.rs)
 
+侧栏按可信观察 House 和当前面板读取资源、队列和技能。绘制和命中使用同一组物理像素矩形，玩家操作由会话入口转换成既有技能与选点命令。蓝图红绿预览读取与实际落位共享的格子判定，保留仿真的占用仲裁与预算。[侧栏布局](../crates/engine-client/src/sidebar/layout.rs) · [蓝图预览](../crates/engine-sim/src/topology/preview.rs)
+
 工作区统一采用 `GPL-3.0-only`。门禁允许 `engine-map` 和 `engine-client` 的 `app` 特性单向依赖 `engine-assets`。资产解码库保留上游版权和来源声明。[依赖门禁](../.github/scripts/check-workspace.ps1) · [许可证](../LICENSE) · [资产说明](../crates/engine-assets/NOTICE.md)
 
 索敌、区域效果、溅射和地格信号读取由 `EntityStore` 世界姿态派生的共享空间索引。稀疏状态的验证和脉冲由仿真调度，活跃的伤害响应与同顺序的伤害改写共享前态，后续顺序读取已累计的临时改写。录像校验通过重放输入逐帧核对状态哈希，表现包在已完成的仿真帧上读出。[空间查询](adr-search-filter-cooldown.md) · [状态调度](status.md) · [离线回放测试](../crates/engine-net/tests/replay.rs)

@@ -10,6 +10,10 @@ pub mod gpu;
 pub mod presentation;
 #[cfg(feature = "app")]
 pub mod session;
+#[cfg(feature = "app")]
+pub mod sidebar;
+#[cfg(feature = "app")]
+pub mod sidebar_render;
 pub mod sprite;
 pub mod terrain;
 mod terrain_art;

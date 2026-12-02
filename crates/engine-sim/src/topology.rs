@@ -5,6 +5,7 @@
 use super::*;
 
 pub(super) mod preflight;
+pub(super) mod preview;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Parent {

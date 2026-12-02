@@ -124,6 +124,19 @@ pub struct Geometry<'a> {
 }
 
 impl Geometry<'_> {
+    /// Append already-projected triangles to the final, depth-independent overlay.
+    pub fn append_overlay(&mut self, vertices: &[Vertex]) {
+        if vertices.is_empty() {
+            return;
+        }
+        let start = self.vertices.len() as u32;
+        self.vertices.extend_from_slice(vertices);
+        push_draw(
+            &mut self.commands,
+            Draw::Dynamic(start..self.vertices.len() as u32),
+        );
+    }
+
     /// Append already-projected triangles to the depth-tested transparent stage.
     pub fn append_effect(&mut self, vertices: &[Vertex], depth: f32) {
         if !depth.is_finite() || vertices.is_empty() {

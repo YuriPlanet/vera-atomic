@@ -264,6 +264,7 @@ mod target_filter;
 mod tile_effects;
 mod timers;
 mod topology;
+pub use topology::preview::{BlueprintPreview, BlueprintPreviewCell, BlueprintPreviewError};
 mod ui_view;
 pub use ui_view::*;
 mod values;
@@ -317,6 +318,8 @@ pub struct Sim {
     spatial: spatial::SpatialIndex,
     production: production::Production,
     abilities: abilities::Abilities,
+    // Derived from immutable rules; UI-only and intentionally excluded from state_hash.
+    ui_button_validation: ui_view::UiButtonValidationCache,
     rule_trace: Option<Vec<RuleTraceRecord>>,
     presentation: Option<presentation::PresentationCapture>,
 }
@@ -372,6 +375,7 @@ impl Sim {
         if !unsupported.details.is_empty() {
             return Err(unsupported);
         }
+        let ui_button_validation = ui_view::UiButtonValidationCache::new(&rules);
         let tag_count = rules.tag_count();
         let counter_count = rules.counters().len();
         let mut timers = timers::Timers::default();
@@ -450,6 +454,7 @@ impl Sim {
             spatial,
             production: production::Production::default(),
             abilities: abilities::Abilities::default(),
+            ui_button_validation,
             rule_trace: None,
             presentation: None,
         })

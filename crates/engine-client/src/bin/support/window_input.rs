@@ -1,0 +1,80 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::{collections::VecDeque, io};
+
+use engine_client::session::SessionHost;
+use engine_sim::{AbilityTarget, Command, OperationId};
+
+use crate::{support::demo::Order, window_sidebar::WaitingTarget};
+
+pub(super) enum PendingInput {
+    Map(Order),
+    Ability(Command),
+    CastTarget {
+        step: WaitingTarget,
+        target: AbilityTarget,
+    },
+}
+
+impl PendingInput {
+    pub(super) fn resolve(self, host: &SessionHost) -> io::Result<Option<Command>> {
+        Ok(match self {
+            Self::Map(order) => Some(order.command()?),
+            Self::Ability(command) => Some(command),
+            Self::CastTarget { step, target } => step.is_current(host).then(|| step.choose(target)),
+        })
+    }
+}
+
+pub(super) fn queue_target(
+    queue: &mut VecDeque<PendingInput>,
+    step: WaitingTarget,
+    target: AbilityTarget,
+) {
+    let cancel = step.cancel();
+    if !queue.iter().any(|input| match input {
+        PendingInput::CastTarget { step: queued, .. } => *queued == step,
+        PendingInput::Ability(queued) => *queued == cancel,
+        PendingInput::Map(_) => false,
+    }) {
+        queue.push_back(PendingInput::CastTarget { step, target });
+    }
+}
+
+pub(super) fn queue_cancel(queue: &mut VecDeque<PendingInput>, cancel: Command) {
+    queue.retain(
+        |input| !matches!(input, PendingInput::CastTarget { step, .. } if step.cancel() == cancel),
+    );
+    if !queue
+        .iter()
+        .any(|input| matches!(input, PendingInput::Ability(queued) if *queued == cancel))
+    {
+        queue.push_back(PendingInput::Ability(cancel));
+    }
+}
+
+pub(super) fn skill_rejected(host: &SessionHost, command: &Command) -> bool {
+    let production = match command {
+        Command::RequestAbility { ability, .. } => host
+            .rules()
+            .abilities
+            .get(ability.0 as usize)
+            .is_some_and(|ability| ability.queue_manager.is_some()),
+        Command::CancelOperation { operation, .. } => {
+            !matches!(operation, OperationId::EntityCast { .. })
+        }
+        Command::SelectAbilityTarget { .. } => false,
+        _ => return false,
+    };
+    if production {
+        if let Some(rejection) = host.sim().production_diagnostics().first() {
+            eprintln!("production order rejected ({:?})", rejection.kind);
+            return true;
+        }
+    } else if let Some(rejection) = host.sim().ability_diagnostics().first() {
+        eprintln!("ability order rejected ({:?})", rejection.kind);
+        return true;
+    }
+    false
+}

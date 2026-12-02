@@ -222,6 +222,60 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
+    #[cfg(feature = "app")]
+    #[ignore = "requires a working hardware or software GPU adapter"]
+    fn sidebar_and_footprint_overlay_world_in_order() {
+        use crate::sidebar::SidebarDraw;
+        use crate::sidebar_render::{PreviewCell, append_footprint, append_sidebar};
+        let terrain = TerrainPacket {
+            cells: vec![Cell {
+                x: 0,
+                y: 0,
+                height: 0,
+                blocked: false,
+            }],
+        };
+        let index = TerrainIndex::new(&terrain);
+        let cached = StaticGeometry::new(&terrain, &CacheStats::default());
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [80.0; 2],
+        };
+        let frame = RenderFramePacket::default();
+        let mut geometry = geometry::build(
+            &camera,
+            &index,
+            &cached,
+            (&frame, &[]),
+            &BTreeSet::new(),
+            None,
+            &[],
+        );
+        append_footprint(
+            &mut geometry,
+            &[PreviewCell {
+                x: 0,
+                y: 0,
+                height: 0,
+                valid: false,
+            }],
+        );
+        append_sidebar(
+            &mut geometry,
+            &camera,
+            &[SidebarDraw::Rect {
+                rect: [35.0, 50.0, 45.0, 60.0],
+                color: [0.0, 0.0, 1.0, 1.0],
+            }],
+        );
+        let pixels = pollster::block_on(render_offscreen(&camera, &cached, &geometry)).unwrap();
+        let at = |x: usize, y: usize| &pixels[(y * 80 + x) * 4..(y * 80 + x) * 4 + 4];
+        assert_eq!(at(40, 55), [0, 0, 255, 255]);
+        assert!(at(30, 55)[0] > at(30, 55)[1]);
+    }
+
+    #[test]
     #[ignore = "requires a working hardware or software GPU adapter"]
     fn terrain_sprite_and_alpha_obey_same_pixel_depth_for_pick_and_draw() {
         let terrain = TerrainPacket {

@@ -14,7 +14,7 @@ mod movement_lifecycle;
 mod scale;
 mod support;
 use engine_net::Replay;
-use support::demo::DemoSession;
+use support::demo::{DemoSession, RuleLayerFile};
 
 #[cfg(test)]
 #[path = "support/demo_recording_tests.rs"]
@@ -46,9 +46,13 @@ fn run() -> Result<(), Box<dyn Error>> {
     if operation == "--help" || operation == "-h" {
         println!("vera-headless inspect-spawn DIRECTORY");
         println!("vera-headless check-spawn DIRECTORY");
-        println!("vera-headless run ASSET_ROOT ARCHIVE ENTRY [ENTITY_COUNT] [FRAMES]");
-        println!("vera-headless record ASSET_ROOT ARCHIVE ENTRY OUTPUT [ENTITY_COUNT] [FRAMES]");
-        println!("vera-headless verify ASSET_ROOT ARCHIVE ENTRY INPUT");
+        println!(
+            "vera-headless run ASSET_ROOT ARCHIVE ENTRY [ENTITY_COUNT] [FRAMES] [--rules INI]"
+        );
+        println!(
+            "vera-headless record ASSET_ROOT ARCHIVE ENTRY OUTPUT [ENTITY_COUNT] [FRAMES] [--rules INI]"
+        );
+        println!("vera-headless verify ASSET_ROOT ARCHIVE ENTRY INPUT [--rules INI]");
         println!("vera-headless record-synthetic movement-lifecycle OUTPUT");
         println!("vera-headless verify-synthetic movement-lifecycle INPUT");
         println!("vera-headless record-synthetic combat OUTPUT");
@@ -224,6 +228,18 @@ fn run() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
+    let mut options = args.collect::<Vec<_>>();
+    let rules = if let Some(index) = options.iter().position(|arg| arg == "--rules") {
+        let path = options
+            .get(index + 1)
+            .ok_or_else(|| io::Error::other("--rules requires a path"))?;
+        let layer = RuleLayerFile::read(std::path::Path::new(path))?;
+        options.drain(index..index + 2);
+        Some(layer)
+    } else {
+        None
+    };
+    let mut args = options.into_iter();
     if operation == "verify" {
         if args.next().is_some() {
             return Err(io::Error::other("unexpected trailing argument").into());
@@ -234,6 +250,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             &archive.to_string_lossy(),
             &entry.to_string_lossy(),
             &replay,
+            rules.as_ref(),
         )?;
         println!(
             "verified_frames={} final_hash={:016x}",
@@ -260,6 +277,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         &archive.to_string_lossy(),
         &entry.to_string_lossy(),
         count,
+        rules.as_ref(),
     )?;
     let (rules, map) = session.host.scenario_fingerprints();
     let houses = session.host.houses().len();

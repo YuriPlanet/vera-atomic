@@ -2,6 +2,50 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use engine_schema::Compilation;
+use std::io::Read;
+
+const MAX_RULE_LAYER_BYTES: usize = 1024 * 1024;
+
+pub struct RuleLayerFile {
+    name: String,
+    text: String,
+}
+
+impl RuleLayerFile {
+    pub fn read(path: &Path) -> io::Result<Self> {
+        let name = path.to_string_lossy().into_owned();
+        let mut text = String::new();
+        std::fs::File::open(path)?
+            .take(MAX_RULE_LAYER_BYTES as u64 + 1)
+            .read_to_string(&mut text)?;
+        if text.len() > MAX_RULE_LAYER_BYTES {
+            return Err(io::Error::other(format!(
+                "rule layer exceeds the size limit: {name}"
+            )));
+        }
+        Ok(Self { name, text })
+    }
+}
+
+pub(super) fn compile_demo_rules(layer: Option<&RuleLayerFile>) -> io::Result<Compilation> {
+    let base = IniLayer {
+        name: "demo.ini",
+        text: DEMO_RULES,
+    };
+    let result = if let Some(layer) = layer {
+        compile_layers(&[
+            base,
+            IniLayer {
+                name: &layer.name,
+                text: &layer.text,
+            },
+        ])
+    } else {
+        compile_ini(base.name, base.text)
+    };
+    result.map_err(|errors| io::Error::other(format!("{errors:?}")))
+}
 
 impl DemoSession {
     pub fn load(
@@ -9,17 +53,25 @@ impl DemoSession {
         archive: &str,
         entry: &str,
         count: usize,
+        layer: Option<&RuleLayerFile>,
     ) -> Result<Self, Box<dyn Error>> {
         let imported = retail::load_retail_map(root, archive, entry)?;
-        Self::from_map(imported.map, count)
+        Self::from_map_with_layer(imported.map, count, layer)
     }
 
     pub fn from_map(map: StaticMap, count: usize) -> Result<Self, Box<dyn Error>> {
+        Self::from_map_with_layer(map, count, None)
+    }
+
+    pub fn from_map_with_layer(
+        map: StaticMap,
+        count: usize,
+        layer: Option<&RuleLayerFile>,
+    ) -> Result<Self, Box<dyn Error>> {
         if count == 0 || count > MAX_ENTITIES {
             return Err(io::Error::other(format!("expected 1–{MAX_ENTITIES} entities")).into());
         }
-        let compiled = compile_ini("demo.ini", DEMO_RULES)
-            .map_err(|errors| io::Error::other(format!("{errors:?}")))?;
+        let compiled = compile_demo_rules(layer)?;
         let template = compiled
             .symbols
             .template("Scout")

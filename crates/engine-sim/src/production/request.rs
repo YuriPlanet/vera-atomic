@@ -4,6 +4,75 @@
 use super::*;
 
 impl Sim {
+    /// Inspect one factory's current admission using a caller-owned work budget.
+    /// The observer identity must be bound by the trusted input/presentation entry.
+    pub fn observe_production_admission(
+        &self,
+        observer: HouseId,
+        entity: EntityId,
+        ability: AbilityId,
+        remaining: &mut usize,
+    ) -> Result<bool, crate::UiObservationError> {
+        let factory = self.ui_owned(observer, entity)?;
+        let def = self
+            .rules
+            .abilities
+            .get(ability.0 as usize)
+            .ok_or(crate::UiObservationError::InvalidReference)?;
+        let template = self
+            .template_slot(factory)
+            .ok_or(crate::UiObservationError::InvalidEntity)?;
+        if !self.rules.templates()[template.0 as usize]
+            .abilities
+            .contains(&ability)
+            || def.trigger_mode != Some(TriggerMode::Active)
+        {
+            return Ok(false);
+        }
+        let Some((payer, cost)) = self.production_candidate(factory, ability) else {
+            return Ok(false);
+        };
+        if !self.production_can_pay(payer, cost) {
+            return Ok(false);
+        }
+        self.production_start_conditions(observer, factory, ability, remaining)
+            .map_err(|()| crate::UiObservationError::BudgetExceeded)
+    }
+
+    fn production_can_pay(&self, payer: HouseId, cost: Option<AbilityCost>) -> bool {
+        cost.is_none_or(|AbilityCost { counter, amount }| {
+            let old = self
+                .counter_slot(SlotTarget::House(payer), counter)
+                .expect("validated house counter");
+            i128::from(old) - i128::from(amount)
+                >= i128::from(self.rules.counters()[counter.0 as usize].min)
+        })
+    }
+
+    fn production_start_conditions(
+        &self,
+        house: HouseId,
+        factory: SlotHandle,
+        ability: AbilityId,
+        remaining: &mut usize,
+    ) -> Result<bool, ()> {
+        let context = Event {
+            bucket: None,
+            subject: SlotTarget::Entity(factory),
+            source: Some(factory),
+            caster_house: Some(house),
+            target: Some(factory),
+            depth: 0,
+            sequence_parent: None,
+        };
+        for &condition in &self.rules.abilities[ability.0 as usize].start_conditions {
+            if !self.target_condition(context, condition, remaining)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     fn production_reject(&mut self, kind: ProductionDiagnosticKind) {
         self.production
             .diagnostics
@@ -57,39 +126,23 @@ impl Sim {
             });
             return None;
         };
-        if let Some(AbilityCost { counter, amount }) = cost {
-            let old = self
-                .counter_slot(SlotTarget::House(payer), counter)
-                .expect("validated house counter");
-            if i128::from(old) - i128::from(amount)
-                < i128::from(self.rules.counters()[counter.0 as usize].min)
-            {
-                self.production_reject(ProductionDiagnosticKind::InsufficientFunds);
+        if !self.production_can_pay(payer, cost) {
+            self.production_reject(ProductionDiagnosticKind::InsufficientFunds);
+            return None;
+        }
+        let mut budget = self.production.admission_work[house.0 as usize];
+        let allowed = self.production_start_conditions(house, factory, ability, &mut budget);
+        self.production.admission_work[house.0 as usize] = budget;
+        match allowed {
+            Ok(true) => {}
+            Ok(false) => {
+                self.production_reject(ProductionDiagnosticKind::Unsupported);
                 return None;
             }
-        }
-        let context = Event {
-            bucket: None,
-            subject: SlotTarget::Entity(factory),
-            source: Some(factory),
-            caster_house: Some(house),
-            target: Some(factory),
-            depth: 0,
-            sequence_parent: None,
-        };
-        let remaining = &mut self.production.admission_work[house.0 as usize];
-        let mut budget = *remaining;
-        let allowed = def.start_conditions.iter().try_for_each(|&condition| {
-            match self.target_condition(context, condition, &mut budget) {
-                Ok(true) => Ok(()),
-                Ok(false) => Err(ProductionDiagnosticKind::Unsupported),
-                Err(()) => Err(ProductionDiagnosticKind::AdmissionWorkLimit),
+            Err(()) => {
+                self.production_reject(ProductionDiagnosticKind::AdmissionWorkLimit);
+                return None;
             }
-        });
-        self.production.admission_work[house.0 as usize] = budget;
-        if let Err(reason) = allowed {
-            self.production_reject(reason);
-            return None;
         }
         self.admit_production(factory, ability)
             .and_then(|(_, counter)| {
