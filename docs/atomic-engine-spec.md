@@ -150,7 +150,7 @@ flowchart TD
 以下 9 项设计契约参考 RA2/YR `rulesmd` / `artmd` 词典、武器、超武与 AI 机制，以及 Kratos 的触发与效果器实践。已交付能力和验收范围见[路线图](roadmap.md)与[原语契约](primitive-contracts.md)。
 
 1. **显式同步可改写伤害管线、定点数值表达式与统一 `Verses` 继承查表**
-   - 严格定序：`基础伤害 → 火力倍率 → OnPreArmorDamage 同步改写拦截（如护盾按自身护甲/Verses 吸收、单次伤害上限截断、穿透与破盾溢出控制）→ 本体 Armor/Verses（支持自定义护甲继承回溯）→ OnPreTakeDamage 同步改写拦截（本体减伤/反弹/转能）→ OnPreFatalDamage（PreventDeath 阻止死亡）→ 扣血 → OnPostTakeDamage（解除隐形/反击/复仇触发）→ OnDeath`。
+   - 命中依次应用火力、护甲前改写、本体 `Armor`/`Verses` 和受伤倍率，再进入受伤前及可能的致死前钩子。生命写入后先派发受击方的 `OnPostTakeDamage`，有效来源的 `OnPostDealDamage` 读取实际正向生命损失，随后执行死亡钩子。`Eff_Heal` 用于独立恢复生命。[伤害契约](primitive-contracts.md#生命与伤害阶段) · [状态与治疗](status.md)
    - 伤害拦截钩子（`OnPreArmorDamage` / `OnPreTakeDamage` / `OnPreFatalDamage`）按确定性顺序**同步执行**并直接读写改写当次 `DamageContext` 数值与标记，而非事后只读通知。`TargetFilter` 索敌准入与伤害结算共用同一套 `Armor`/`Verses` 继承查表函数，彻底根除旧平台“自动武器按继承护甲开火判断出错”的历史缺陷；负数医疗伤害、是否解除隐形、是否清除寄生、对空/建筑/铁幕/隐形边界与 `CellSpread`/`PercentAtMax` 均由原子参数与微调开关显式控制。
    - **有界无循环定点数值表达式（`ValueExpr`）**：提供非图灵完备、确定性的 Q32.32 算术表达式（仅支持常量、计数器、`HP`/`MaxHP`、`DamageContext.Raw`/`Absorbed`/`Final`、`Distance` 读取与 `+ - * / min max clamp`，限制表达式深度且除零按确定规则饱和），避免为吸血、反伤、百分比扣血、双计数器比较或电量比例缩放硬编码几十种特化效果器。
 2. **分离正交的 `Container`（离散容器）与 `Attachment`（在图挂点）组件**

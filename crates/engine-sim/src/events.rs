@@ -282,6 +282,14 @@ impl Sim {
         };
         EventContext { event, firepower }
     }
+
+    pub(super) fn has_post_deal_response(&self, source: SlotHandle) -> bool {
+        self.template_slot(source).is_some_and(|template| {
+            !self.event_rules.templates[template.0 as usize]
+                .get(Bucket::Damage(Phase::PostDeal))
+                .is_empty()
+        })
+    }
     fn collect_effects(
         &self,
         event: Event,

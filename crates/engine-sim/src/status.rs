@@ -261,6 +261,7 @@ impl Sim {
         let mut scratch = std::mem::take(&mut self.entities.statuses.scratch);
         let mut changes = std::mem::take(&mut self.entities.statuses.changes);
         let mut remaining = self.entities.statuses.work_remaining;
+        let next_validation = self.frame.checked_add(1);
         while let Some((_, target, kind)) = self.entities.statuses.ready.pop_due(self.frame) {
             let (TimerTarget::Entity(entity), TimerKind::Signal(EventId(raw))) = (target, kind)
             else {
@@ -346,7 +347,13 @@ impl Sim {
                 self.entities.statuses.exhausted = true;
                 break;
             };
-            self.entities.statuses.validation.pop_due(self.frame);
+            if let Some(next) = next_validation.filter(|_| keep) {
+                // Reschedule in place. Removing the last entry would release
+                // this entity's timer storage before allocating it again.
+                self.entities.statuses.validation.set(target, kind, next);
+            } else {
+                self.entities.statuses.validation.pop_due(self.frame);
+            }
             changes.push((entity, id, keep, active, entry.active));
         }
         self.entities.statuses.work_remaining = remaining;
@@ -371,15 +378,6 @@ impl Sim {
             entry.pending = false;
             entry.active = active;
             let def = &self.rules.statuses[id.0 as usize];
-            if def.disable_validator.is_some() || def.remove_validator.is_some() {
-                if let Some(next) = self.frame.checked_add(1) {
-                    self.entities.statuses.validation.set(
-                        TimerTarget::Entity(entity),
-                        TimerKind::Signal(EventId(id.0)),
-                        next,
-                    );
-                }
-            }
             if def.damage_response.is_some() && active != was_active {
                 set_response(
                     &mut self.entities.statuses.responses,

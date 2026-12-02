@@ -17,7 +17,6 @@ impl Sim {
         {
             self.commit_write(write, context, queue, chain);
         }
-        self.flush_pending_statuses();
         // Despawn after all writes so lifecycle cleanup removes any newly set links.
         for &write in writes
             .iter()
@@ -25,6 +24,7 @@ impl Sim {
         {
             self.commit_write(write, context, queue, chain);
         }
+        self.flush_pending_statuses();
     }
 
     fn commit_write(

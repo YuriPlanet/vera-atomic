@@ -228,15 +228,18 @@ impl Sim {
         if !self.is_alive_slot(hit.target) {
             return;
         }
-        let Some(&old) = self.entities.health.get(hit.target.slot) else {
+        let Some(&before_fatal_hook) = self.entities.health.get(hit.target.slot) else {
             return;
         };
-        if self.damage.remaining >= old {
+        if self.damage.remaining >= before_fatal_hook {
             self.damage_event(hit, Phase::PreFatal, frame_derived, fused, &mut chain);
             if !self.is_alive_slot(hit.target) {
                 return;
             }
         }
+        let Some(&old) = self.entities.health.get(hit.target.slot) else {
+            return;
+        };
         let minimum = i128::from(self.damage.prevent_death);
         let next = (i128::from(old) - i128::from(self.damage.remaining))
             .clamp(minimum, i128::from(max_hp)) as i64;
@@ -245,17 +248,14 @@ impl Sim {
             self.damage.remaining = old.saturating_sub(next);
             self.damage_event(hit, Phase::PostTake, frame_derived, fused, &mut chain);
             if old > next
-                && hit
-                    .source
-                    .is_some_and(|source| source != hit.target && self.is_alive_slot(source))
+                && hit.source.is_some_and(|source| {
+                    source != hit.target && self.has_post_deal_response(source)
+                })
             {
                 self.damage_event(hit, Phase::PostDeal, frame_derived, fused, &mut chain);
             }
         }
-        if next == 0
-            && self.is_alive_slot(hit.target)
-            && self.entities.health.get(hit.target.slot) == Some(&0)
-        {
+        if next == 0 && self.is_alive_slot(hit.target) {
             self.damage_event(hit, Phase::Death, frame_derived, fused, &mut chain);
             if self.is_alive_slot(hit.target) {
                 self.despawn_entity(hit.target);

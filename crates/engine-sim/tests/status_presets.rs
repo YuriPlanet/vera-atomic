@@ -334,3 +334,42 @@ fn lethal_hit_runs_post_take_then_post_deal_then_death_with_actual_loss() {
     assert_eq!(sim.health(shooter), Some((before + 7, 100)));
     assert!(sim.has_tag(ScopeTarget::Global, symbols.tag("Observed").unwrap()));
 }
+
+#[test]
+fn a_pre_fatal_heal_updates_the_health_seen_by_hit_settlement() {
+    let ini = "\
+[Counter:Trigger]
+Scope=Entity
+Min=0
+Max=1
+Initial=0
+[ValueExpr:Healing]
+Expr=20
+[Tag:Saved]
+[Entity:Unit]
+Vitality.MaxHP=100
+Events=Injury,Strike,Recover
+[Event:Injury]
+Event=OnSpawn
+Effect=Eff_DealDamage(Self,70)
+[Event:Strike]
+Event=OnCounterChanged(Trigger)
+Effect=Eff_DealDamage(Self,40)
+[Event:Recover]
+Event=OnPreFatalDamage
+Effect=Eff_Heal(Self,Healing),Eff_SetTag(Self,Saved,true)
+";
+    let (mut sim, symbols) = setup(ini);
+    sim.step(&[spawn(&symbols, "Unit", 0, 0)]).unwrap();
+    let unit = by_template(&sim, &symbols, "Unit");
+    assert_eq!(sim.health(unit), Some((30, 100)));
+    let target = ScopeTarget::Entity(unit);
+    sim.step(&[Command::AddCounter {
+        target,
+        counter: symbols.counter("Trigger").unwrap(),
+        delta: 1,
+    }])
+    .unwrap();
+    assert_eq!(sim.health(unit), Some((10, 100)));
+    assert!(sim.has_tag(target, symbols.tag("Saved").unwrap()));
+}
