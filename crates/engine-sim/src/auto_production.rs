@@ -126,6 +126,14 @@ impl AutoProduction {
         }
     }
 
+    pub(super) fn wake_factory(&mut self, factory: SlotHandle) {
+        if let Some(entry) = self.slots.get(factory.slot as usize).copied().flatten()
+            && entry.factory == factory
+        {
+            self.wake(entry.house);
+        }
+    }
+
     pub(super) fn wake_tag(&mut self, house: HouseId, tag: TagId) {
         if self.tags.get(tag.0 as usize).copied().unwrap_or(false) {
             self.wake(house);

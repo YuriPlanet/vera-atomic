@@ -144,6 +144,8 @@ impl Encode for EventOp {
             Self::ProducedFromFactory => variant!(out, 1),
             Self::ReachTarget => variant!(out, 2),
             Self::EntityEnterArea => variant!(out, 3),
+            Self::EnterContainer => variant!(out, 37),
+            Self::ExitContainer => variant!(out, 38),
             Self::PreTakeDamage => variant!(out, 4),
             Self::PeriodicTick(n) => variant!(out, 5, n),
             Self::CustomSignal(e) => variant!(out, 6, e),
@@ -222,6 +224,15 @@ impl Encode for EffectOp {
             Self::ApplyStatus(a, status) => variant!(out, 41, a, status),
             Self::RemoveStatus(a, status) => variant!(out, 42, a, status),
             Self::SetDamage(v) => variant!(out, 44, v),
+            Self::EnterContainer(a, b) => variant!(out, 49, a, b),
+            Self::ExitContainer(a) => variant!(out, 50, a),
+            Self::AttachEntity(a, b) => variant!(out, 51, a, b),
+            Self::DetachEntity(a) => variant!(out, 52, a),
+            Self::PlaceBlueprint(a) => variant!(out, 53, a),
+            Self::TransformEntity(a, template, inherit) => variant!(out, 54, a, template, inherit),
+            Self::RecordOwner(a) => variant!(out, 55, a),
+            Self::TransferOwner(a, b) => variant!(out, 56, a, b),
+            Self::RestoreOwner(a) => variant!(out, 57, a),
         }
     }
 }
@@ -281,21 +292,41 @@ record!(CounterDef {
     max,
     initial
 });
-record!(EntityDef {
-    components,
-    tags,
-    max_hp,
-    locomotor,
-    weapon_slots,
-    events,
-    counters,
-    abilities,
-    ui_bindings,
-    alpha,
-    collider_enabled,
-    armor,
-    statuses
-});
+impl Encode for EntityDef {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.components.encode(out);
+        self.tags.encode(out);
+        self.max_hp.encode(out);
+        self.locomotor.encode(out);
+        self.weapon_slots.encode(out);
+        self.events.encode(out);
+        self.counters.encode(out);
+        self.abilities.encode(out);
+        self.ui_bindings.encode(out);
+        self.alpha.encode(out);
+        self.collider_enabled.encode(out);
+        self.armor.encode(out);
+        self.statuses.encode(out);
+        self.container_capacity.encode(out);
+        match self.attachment_offset {
+            Some((x, y, z)) => {
+                1u8.encode(out);
+                x.encode(out);
+                y.encode(out);
+                z.encode(out);
+            }
+            None => 0u8.encode(out),
+        }
+        u32::try_from(self.footprint.len())
+            .expect("footprint length exceeds u32")
+            .encode(out);
+        for &(x, y) in &self.footprint {
+            x.encode(out);
+            y.encode(out);
+        }
+        self.blueprint.encode(out);
+    }
+}
 record!(StatusDef {
     modifiers,
     period,
@@ -388,7 +419,8 @@ impl Encode for (i32, i32) {
 record!(QueueManagerDef {
     mode,
     capacity,
-    exit_offsets
+    exit_offsets,
+    rally_offset
 });
 record!(UiButtonDef {
     panel,
@@ -438,7 +470,7 @@ record!(TileEffectDef {
 record!(ValueExprDef { ops });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 18];
+    let mut out = vec![0x56, 0x41, 0, 19];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -506,13 +538,14 @@ mod tests {
             mode: Some(QueueMode::SingleThread),
             capacity: Some(256),
             exit_offsets: vec![(1, -2), (-64, 64)],
+            rally_offset: None,
         }
         .encode(&mut bytes);
         assert_eq!(
             bytes,
             [
                 1, 0, 1, 0, 1, 2, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 192, 255, 255, 255, 64,
-                0, 0, 0
+                0, 0, 0, 0
             ]
         );
     }
@@ -579,6 +612,56 @@ mod tests {
         }
         .encode(&mut bytes);
         assert_eq!(bytes, [1, 1, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn topology_operations_have_explicit_encodings() {
+        let mut bytes = Vec::new();
+        EventOp::EnterContainer.encode(&mut bytes);
+        EventOp::ExitContainer.encode(&mut bytes);
+        EffectOp::EnterContainer(ActorSelector::Self_, ActorSelector::Target).encode(&mut bytes);
+        EffectOp::ExitContainer(ActorSelector::Self_).encode(&mut bytes);
+        EffectOp::AttachEntity(ActorSelector::Child, ActorSelector::Source).encode(&mut bytes);
+        EffectOp::DetachEntity(ActorSelector::Child).encode(&mut bytes);
+        EffectOp::PlaceBlueprint(ActorSelector::Self_).encode(&mut bytes);
+        EffectOp::TransformEntity(ActorSelector::Self_, TemplateId(258), true).encode(&mut bytes);
+        EffectOp::RecordOwner(ActorSelector::Self_).encode(&mut bytes);
+        EffectOp::TransferOwner(ActorSelector::Target, ActorSelector::OwnerHouse)
+            .encode(&mut bytes);
+        EffectOp::RestoreOwner(ActorSelector::Target).encode(&mut bytes);
+        assert_eq!(
+            bytes,
+            [
+                37, 38, 49, 0, 1, 50, 0, 51, 5, 6, 52, 5, 53, 0, 54, 0, 2, 1, 0, 0, 1, 55, 0, 56,
+                1, 3, 57, 1
+            ]
+        );
+        bytes.clear();
+        EntityDef {
+            container_capacity: Some(256),
+            attachment_offset: Some((1, -2, 3)),
+            footprint: vec![(0, 0)],
+            blueprint: Some(true),
+            ..EntityDef::default()
+        }
+        .encode(&mut bytes);
+        let mut expected = vec![0; 37];
+        expected.extend_from_slice(&[1, 0, 1, 1]); // capacity, offset presence
+        expected.extend_from_slice(&1i64.to_le_bytes());
+        expected.extend_from_slice(&(-2i64).to_le_bytes());
+        expected.extend_from_slice(&3i64.to_le_bytes());
+        expected.extend_from_slice(&[1, 0, 0, 0]); // footprint length
+        expected.extend_from_slice(&[0; 8]);
+        expected.extend_from_slice(&[1, 1]); // blueprint presence and value
+        assert_eq!(bytes, expected);
+        bytes.clear();
+        QueueManagerDef {
+            mode: None,
+            rally_offset: Some((-1, 2)),
+            ..QueueManagerDef::default()
+        }
+        .encode(&mut bytes);
+        assert_eq!(bytes, [0, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 2, 0, 0, 0]);
     }
 
     #[test]

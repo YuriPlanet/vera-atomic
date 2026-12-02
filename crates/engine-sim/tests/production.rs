@@ -667,3 +667,88 @@ fn eca_destroyed_same_due_factory_cannot_launch_or_refund_twice() {
 fn eca_destroy_refund_and_same_bucket_debit_merge_before_clamping() {
     production_destruction_case(true, true);
 }
+
+#[test]
+fn footprint_exit_budget_defers_an_entire_ready_order() {
+    let offsets = |first_x| {
+        (0..16)
+            .flat_map(move |y| (first_x..first_x + 16).map(move |x| format!("Offset({x},{y})")))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let ini = format!(
+        "\
+[Entity:Factory]
+Abilities=Build
+[Entity:Large]
+Footprint={}
+[Ability:Build]
+TriggerMode=Active
+QueueManager=Queue
+ChargeTime=1
+ProduceEntity=Large
+[QueueManager:Queue]
+Mode=SingleThread
+ExitOffsets={}",
+        offsets(0),
+        offsets(1)
+    );
+    let compiled = compile_ini("footprint-exit-budget.ini", &ini).unwrap();
+    let factory = compiled.symbols.template("Factory").unwrap();
+    let large = compiled.symbols.template("Large").unwrap();
+    let ability = compiled.symbols.ability("Build").unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..32)
+                .flat_map(|y| {
+                    (0..64).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                height: 0,
+                                blocked: (2..=17).contains(&x) && (1..=16).contains(&y),
+                                edges: 15,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map,
+    )
+    .unwrap();
+    sim.step(&[spawn(factory, 0, 1, 1), spawn(factory, 0, 40, 1)])
+        .unwrap();
+    let factories: Vec<_> = sim.entities().collect();
+    sim.step(&[
+        request(0, factories[0], ability),
+        request(0, factories[1], ability),
+    ])
+    .unwrap();
+    let original_due = sim.production_queue(factories[1])[0].due_frame;
+    sim.step(&[]).unwrap();
+    let work = sim.production_work();
+    assert_eq!(work.exit_cell_budget_used, 65_536);
+    assert!(work.exit_budget_deferred);
+    assert_eq!(
+        sim.production_queue(factories[1])[0].due_frame,
+        original_due
+    );
+    assert!(sim.entities().all(|id| sim.template(id) != Some(large)));
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.production_queue(factories[0]).len(), 1);
+    assert!(sim.production_queue(factories[1]).is_empty());
+    let child = sim
+        .entities()
+        .find(|&id| sim.template(id) == Some(large))
+        .unwrap();
+    assert_eq!(sim.position(child), Some(position(41, 1)));
+}

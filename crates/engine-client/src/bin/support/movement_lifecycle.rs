@@ -24,6 +24,7 @@ Abilities=Build
 Events=CountProduction
 [Entity:ExitBlocker]
 [Tag:Radar]
+[Tag:FactoryLinked]
 [Entity:RadarState]
 Tags=Radar
 [Entity:RewardFactory]
@@ -51,6 +52,11 @@ ChargeTime=3
 CostMode=Prepay
 Cost=Funds(50)
 ProduceEntity=Output
+DataLink=FactoryLink
+[DataLink:FactoryLink]
+OnSourceLost=Keep
+Condition=Cond_HasTag(Source,Factory)
+ApplyToChild=Eff_SetTag(Child,FactoryLinked,true)
 [QueueManager:Single]
 Mode=SingleThread
 Capacity=1
@@ -110,6 +116,7 @@ pub struct Observations {
     pub reward_produced: bool,
     pub cancelled_refunded: bool,
     pub removed_factory_refunded: bool,
+    pub factory_link_kept: bool,
 }
 pub fn record() -> io::Result<(Replay, Observations)> {
     let compiled = compile_ini("movement-lifecycle.ini", RULES)
@@ -126,6 +133,7 @@ pub fn record() -> io::Result<(Replay, Observations)> {
     let funds = compiled.symbols.counter("Funds").unwrap();
     let produced = compiled.symbols.counter("Produced").unwrap();
     let progress = compiled.symbols.counter("Progress").unwrap();
+    let link_tag = compiled.symbols.tag("FactoryLinked").unwrap();
     let spawn_wall = || Command::Spawn {
         template: wall,
         house: HouseId(0),
@@ -189,6 +197,7 @@ pub fn record() -> io::Result<(Replay, Observations)> {
         reward_produced: false,
         cancelled_refunded: false,
         removed_factory_refunded: false,
+        factory_link_kept: false,
     };
     for frame in 1..=500 {
         let commands = match frame {
@@ -263,6 +272,11 @@ pub fn record() -> io::Result<(Replay, Observations)> {
             95 => {
                 observations.removed_factory_refunded = sim.counter(scope, funds) == Some(50)
                     && sim.counter(scope, produced) == Some(1);
+                observations.factory_link_kept = !sim.is_alive(factory)
+                    && sim.entities().any(|entity| {
+                        sim.template(entity) == Some(output)
+                            && sim.has_tag(ScopeTarget::Entity(entity), link_tag)
+                    });
             }
             _ => {}
         }
@@ -277,7 +291,8 @@ pub fn record() -> io::Result<(Replay, Observations)> {
         && observations.produced
         && observations.reward_produced
         && observations.cancelled_refunded
-        && observations.removed_factory_refunded)
+        && observations.removed_factory_refunded
+        && observations.factory_link_kept)
     {
         return Err(io::Error::other(
             "production observations do not match the movement replay scenario",

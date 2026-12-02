@@ -18,6 +18,11 @@ jobs:
         run: |
           $binary = './target/release/vera-headless' + $(if ($IsWindows) { '.exe' })
           ./.github/scripts/run-m2-scale.ps1 -Binary $binary -OutputDirectory scale-results
+      - name: Verify in-place transformation at the live entity limit
+        shell: pwsh
+        run: |
+          cargo test --release --locked -p engine-sim --test topology_write_conflicts full_world_transform_reuses_storage_and_external_id_slots -- --ignored --exact --nocapture | Tee-Object -FilePath scale-results/transform.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -40,3 +45,9 @@ jobs:
             diff -u "$linux" "$windows"
             sha256sum "$linux"
           done
+          linux="scale-results/m2-scale-ubuntu-latest/transform.log"
+          windows="scale-results/m2-scale-windows-latest/transform.log"
+          linux_transform="$(grep -Eo 'full_world_transform=[0-9a-f]{16}' "$linux")"
+          windows_transform="$(grep -Eo 'full_world_transform=[0-9a-f]{16}' "$windows")"
+          test "$linux_transform" = "$windows_transform"
+          echo "$linux_transform"

@@ -20,22 +20,25 @@ pub(crate) fn compute_unsupported(
             .locomotor
             .and_then(|id| rules.locomotors.get(id.0 as usize))
             .is_some_and(|l| l.mode == Some(engine_schema::LocomotorMode::Ballistic));
-        if e.components.iter().any(|c| {
-            !matches!(
-                c,
-                Component::Transform
-                    | Component::Counters
-                    | Component::EcaHost
-                    | Component::Vitality
-                    | Component::UiBindings
-                    | Component::Weapons
-                    | Component::Appearance
-            ) && !(has_map && matches!(c, Component::CommandQueue | Component::Abilities))
-                && !(*c == Component::Collider && ballistic)
-        }) || e
-            .counters
-            .iter()
-            .any(|counter| rules.counters()[counter.0 as usize].scope != Scope::Entity)
+        if !topology::template_supported(e, has_map, ballistic)
+            || e.components.iter().any(|c| {
+                !matches!(
+                    c,
+                    Component::Transform
+                        | Component::Counters
+                        | Component::EcaHost
+                        | Component::Vitality
+                        | Component::UiBindings
+                        | Component::Weapons
+                        | Component::Appearance
+                ) && !(has_map && matches!(c, Component::CommandQueue | Component::Abilities))
+                    && !(*c == Component::Collider
+                        && (ballistic
+                            || (e.blueprint == Some(true) && e.collider_enabled == Some(false))))
+            })
+            || e.counters
+                .iter()
+                .any(|counter| rules.counters()[counter.0 as usize].scope != Scope::Entity)
             || (e.components.contains(&Component::Vitality) && e.max_hp.is_none_or(|hp| hp <= 0))
             || e.locomotor.is_some_and(|id| {
                 rules
@@ -93,8 +96,11 @@ pub(crate) fn compute_unsupported(
                     .next()
                     .is_some_and(|first| managers.any(|manager| manager != first))
             }
-            || e.alpha.is_some()
-            || e.collider_enabled.is_some()
+            || e.alpha.is_some_and(|alpha| {
+                e.blueprint != Some(true) || !(0..=(1_i64 << 32)).contains(&alpha)
+            })
+            || e.collider_enabled
+                .is_some_and(|enabled| e.blueprint != Some(true) || enabled)
         {
             unsupported.push(RuntimeUnsupported::Entity(TemplateId(id as u32)));
         }
@@ -182,6 +188,8 @@ pub(crate) fn compute_unsupported(
                 e.event,
                 EventKind::Spawn
                     | EventKind::ProducedFromFactory
+                    | EventKind::EnterContainer
+                    | EventKind::ExitContainer
                     | EventKind::CounterChanged(_)
                     | EventKind::CustomSignal(_)
             ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
@@ -193,7 +201,10 @@ pub(crate) fn compute_unsupported(
             .copied()
             .all(|condition| primitives::condition_supported(rules, condition, damage_event));
         let entity_subject = match e.event {
-            EventKind::Spawn | EventKind::ProducedFromFactory => true,
+            EventKind::Spawn
+            | EventKind::ProducedFromFactory
+            | EventKind::EnterContainer
+            | EventKind::ExitContainer => true,
             EventKind::CounterChanged(id) => scope_ok(ActorSelector::Self_, id),
             EventKind::CustomSignal(_) | EventKind::PeriodicTick(_) => !e.global || status_event,
             _ if damage_event || e.event == EventKind::ReachTarget => true,

@@ -7,6 +7,90 @@ use engine_sim::{Command, EntityId, HouseId, HouseSetup, Position, Sim};
 use std::sync::Arc;
 
 const INPUT: &str = include_str!("fixtures/auto-weapons.ini");
+
+#[test]
+fn earlier_weapon_can_invalidate_the_targets_of_later_intents() {
+    let input = "\
+[Entity:Carrier]
+Container.Capacity=1
+Weapons.Slots=Board
+[Entity:Launcher]
+Weapons.Slots=Launch
+[Entity:Victim]
+Vitality.MaxHP=10
+[Entity:Bolt]
+Locomotor=Arc
+[Locomotor:Arc]
+Mode=Ballistic
+Trajectory=Arc
+FlightTime=4
+Height=1
+[SearchArea:Nearby]
+Radius=5
+[Filter:Enemies]
+AllowRelation=Enemy
+RequireTags=Victim
+[WeaponSlot:Board]
+Ability=BoardEnemy
+SearchArea=Nearby
+TargetFilter=Enemies
+[WeaponSlot:Launch]
+Ability=LaunchBolt
+SearchArea=Nearby
+TargetFilter=Enemies
+[Ability:BoardEnemy]
+TriggerMode=Auto
+Cooldown=10
+Effects=Eff_EnterContainer(Target,Self)
+[Ability:LaunchBolt]
+TriggerMode=Auto
+Cooldown=10
+Effects=Eff_SpawnEntity(Bolt)";
+    for (input, spatial, owner) in [
+        (input.to_owned(), false, HouseId(1)),
+        (
+            input.replace(
+                "Eff_EnterContainer(Target,Self)",
+                "Eff_TransferOwner(Target,OwnerHouse)",
+            ),
+            true,
+            HouseId(0),
+        ),
+    ] {
+        let compiled = compile_ini("invalidated-intent.ini", &input).unwrap();
+        let symbols = compiled.symbols;
+        let houses = (0..2)
+            .map(|i| HouseSetup {
+                side: i,
+                alliance: i,
+            })
+            .collect();
+        let mut sim = Sim::try_new_on_map(compiled.rules, houses, map()).unwrap();
+        let spawn = |name, house, x| Command::Spawn {
+            template: symbols.template(name).unwrap(),
+            house: HouseId(house),
+            position: pos(x, 2),
+        };
+        sim.step(&[
+            spawn("Carrier", 0, 1),
+            spawn("Launcher", 0, 2),
+            spawn("Victim", 1, 3),
+        ])
+        .unwrap();
+        let victim = sim
+            .entities()
+            .find(|&id| sim.template(id) == symbols.template("Victim"))
+            .unwrap();
+        assert_eq!(sim.health(victim), Some((10, 10)));
+        assert_eq!(sim.spatial_pose(victim).is_some(), spatial);
+        assert_eq!(sim.owner(victim), Some(owner));
+        assert!(
+            sim.entities()
+                .all(|id| sim.template(id) != symbols.template("Bolt"))
+        );
+        assert!(sim.weapon_diagnostics().is_empty());
+    }
+}
 fn map() -> Arc<StaticMap> {
     Arc::new(
         StaticMap::from_cells(

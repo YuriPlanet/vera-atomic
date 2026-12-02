@@ -125,6 +125,8 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
     let mut waiting_peak = 0;
     let mut attempts = 0;
     let mut exit_probes = 0;
+    let mut exit_cells = 0;
+    let mut exit_deferred_frames = 0;
     let mut finished = 0;
     let mut released = 0;
     let mut minimum_live = MAX_ENTITIES;
@@ -162,6 +164,8 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
         assert!(work.attempts <= MAX_PRODUCTION_ATTEMPTS_PER_FRAME);
         attempts += work.attempts;
         exit_probes += work.exit_probes;
+        exit_cells += work.exit_cell_budget_used;
+        exit_deferred_frames += usize::from(work.exit_budget_deferred);
         if frame >= 5 {
             waiting_total += waiting;
             waiting_peak = waiting_peak.max(waiting);
@@ -180,7 +184,7 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
         hashes[FRAMES - 1]
     );
     println!(
-        "step_p50_ns={} step_p95_ns={} step_p99_ns={} orders={orders} completed={finished} attempts={attempts} exit_probes={exit_probes} due_waiting_total={waiting_total} due_waiting_peak={waiting_peak}",
+        "step_p50_ns={} step_p95_ns={} step_p99_ns={} orders={orders} completed={finished} attempts={attempts} exit_probes={exit_probes} exit_cell_budget_used={exit_cells} exit_budget_deferred_frames={exit_deferred_frames} due_waiting_total={waiting_total} due_waiting_peak={waiting_peak}",
         nanos(50),
         nanos(95),
         nanos(99)

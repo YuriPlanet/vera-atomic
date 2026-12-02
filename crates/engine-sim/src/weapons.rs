@@ -17,6 +17,8 @@ const PER_FRAME: usize = 65536;
 struct FireIntent {
     source: SlotHandle,
     target: SlotHandle,
+    source_owner: HouseId,
+    target_owner: HouseId,
     ability: AbilityId,
     firepower: i64,
     weapon_index: u32,
@@ -255,6 +257,8 @@ impl Sim {
                 return Ok(Some(FireIntent {
                     source: shooter,
                     target,
+                    source_owner: self.entities.owners[shooter.slot as usize],
+                    target_owner: self.entities.owners[target.slot as usize],
                     ability: ability_id,
                     firepower,
                     weapon_index: weapon_index as u32,
@@ -312,7 +316,11 @@ impl Sim {
             if *fused {
                 break;
             }
-            if !self.is_alive_slot(shot.source) || !self.is_alive_slot(shot.target) {
+            if self.spatial_pose_slot(shot.source).is_none()
+                || self.spatial_pose_slot(shot.target).is_none()
+                || self.owner_slot(shot.source) != Some(shot.source_owner)
+                || self.owner_slot(shot.target) != Some(shot.target_owner)
+            {
                 continue;
             }
             let event = Event {

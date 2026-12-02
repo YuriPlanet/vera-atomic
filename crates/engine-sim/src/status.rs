@@ -252,6 +252,10 @@ impl Sim {
             .entities
             .modifiers
             .factor_bounded(entity, kind, budget)?;
+        let base = self
+            .entities
+            .data_links
+            .factor_bounded(entity, kind, base, budget)?;
         self.entities
             .statuses
             .factor_bounded(&self.rules, entity, kind, base, budget)

@@ -150,6 +150,8 @@ pub enum EventOp {
     ProducedFromFactory,
     ReachTarget,
     EntityEnterArea,
+    EnterContainer,
+    ExitContainer,
     PreTakeDamage,
     PreArmorDamage,
     PreFatalDamage,
@@ -245,6 +247,15 @@ pub enum EffectOp {
     RemoveModifier(ActorSelector, ActorSelector, ModifierKind),
     ApplyStatus(ActorSelector, StatusId),
     RemoveStatus(ActorSelector, StatusId),
+    EnterContainer(ActorSelector, ActorSelector),
+    ExitContainer(ActorSelector),
+    AttachEntity(ActorSelector, ActorSelector),
+    DetachEntity(ActorSelector),
+    PlaceBlueprint(ActorSelector),
+    TransformEntity(ActorSelector, TemplateId, bool),
+    RecordOwner(ActorSelector),
+    TransferOwner(ActorSelector, ActorSelector),
+    RestoreOwner(ActorSelector),
 }
 /// A numeric operand. Direct integers and counters retain their full signed range.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -294,6 +305,11 @@ pub enum SourceOp {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct EntityDef {
+    pub container_capacity: Option<u16>,
+    /// Offset from attachment host in Q32.32 cells.
+    pub attachment_offset: Option<(i64, i64, i64)>,
+    pub footprint: Vec<(i32, i32)>,
+    pub blueprint: Option<bool>,
     pub components: Vec<Component>,
     pub tags: Vec<TagId>,
     pub max_hp: Option<i64>,
@@ -451,6 +467,7 @@ pub struct QueueManagerDef {
     pub mode: Option<QueueMode>,
     pub capacity: Option<u16>,
     pub exit_offsets: Vec<(i32, i32)>,
+    pub rally_offset: Option<(i32, i32)>,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiButtonDef {

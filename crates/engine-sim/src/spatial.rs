@@ -343,6 +343,7 @@ impl SpatialIndex {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn update_tag(
         &mut self,
         entity: SlotHandle,
@@ -350,6 +351,18 @@ impl SpatialIndex {
         tag: engine_schema::TagId,
         old: bool,
         present: bool,
+    ) {
+        self.update_tag_indexed(entity, pos, tag, old, present, true);
+    }
+
+    pub(super) fn update_tag_indexed(
+        &mut self,
+        entity: SlotHandle,
+        pos: Position,
+        tag: engine_schema::TagId,
+        old: bool,
+        present: bool,
+        indexed: bool,
     ) {
         if old == present
             || !self
@@ -372,7 +385,7 @@ impl SpatialIndex {
             }
             _ => return,
         }
-        if let Some(index) = self.chunk(pos.cell_floor()) {
+        if indexed && let Some(index) = self.chunk(pos.cell_floor()) {
             Self::set_chunk_tag(&mut self.tagged[index], tag, entity.slot, present);
         }
     }

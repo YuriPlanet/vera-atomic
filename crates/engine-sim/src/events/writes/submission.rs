@@ -7,13 +7,54 @@ impl Sim {
     pub(in crate::events) fn commit_writes(
         &mut self,
         writes: &[PendingWrite],
+        topology: Vec<crate::topology::PreparedTopology>,
         context: EventContext,
         queue: &mut Vec<Event>,
         chain: &mut ChainProgress,
     ) {
+        if !topology.is_empty() {
+            let notifications: Vec<_> = writes
+                .iter()
+                .filter_map(|write| {
+                    let Write::Topology(op) = write.op else {
+                        return None;
+                    };
+                    let (bucket, entity, host) = match op {
+                        crate::topology::TopologyOp::Enter { entity, host } => {
+                            (Bucket::EnterContainer, entity, host)
+                        }
+                        crate::topology::TopologyOp::Exit { entity } => {
+                            (Bucket::ExitContainer, entity, self.topology_host(entity)?)
+                        }
+                        _ => return None,
+                    };
+                    Some(Event {
+                        bucket: Some(bucket),
+                        subject: SlotTarget::Entity(entity),
+                        source: Some(host),
+                        target: Some(entity),
+                        caster_house: write.event.caster_house,
+                        depth: write.event.depth + 1,
+                        sequence_parent: context.event.sequence_parent,
+                    })
+                })
+                .collect();
+            self.commit_topology(topology);
+            queue.extend(notifications);
+        }
+        for &write in writes.iter().filter(|write| {
+            !matches!(
+                write.op,
+                Write::Destroy | Write::Topology(..) | Write::Transform(..)
+            )
+        }) {
+            self.commit_write(write, context, queue, chain);
+        }
+        // Lifecycle changes follow ordinary writes so cleanup sees links and
+        // modifiers created by other targets in this same bucket.
         for &write in writes
             .iter()
-            .filter(|write| !matches!(write.op, Write::Destroy))
+            .filter(|write| matches!(write.op, Write::Transform(..)))
         {
             self.commit_write(write, context, queue, chain);
         }
@@ -167,6 +208,70 @@ impl Sim {
             Write::PreventDeath => self.damage.prevent_death = true,
             Write::SetDamage(_) => {}
             Write::Transfer(..) => unreachable!("transfers are resolved before commit"),
+            Write::Topology(_) => unreachable!("topology committed as a batch"),
+            Write::RecordOwner => {
+                let SlotTarget::Entity(entity) = write.target else {
+                    unreachable!()
+                };
+                self.record_owner(entity);
+            }
+            Write::TransferOwner(house) => {
+                let SlotTarget::Entity(entity) = write.target else {
+                    unreachable!()
+                };
+                self.commit_owner_change(entity, house);
+            }
+            Write::RestoreOwner => {
+                let SlotTarget::Entity(entity) = write.target else {
+                    unreachable!()
+                };
+                let house = self
+                    .saved_owner(entity)
+                    .expect("preflighted owner snapshot");
+                self.commit_owner_change(entity, house);
+                self.clear_saved_owner(entity);
+            }
+            Write::Transform(template, inherit) => {
+                let SlotTarget::Entity(entity) = write.target else {
+                    unreachable!()
+                };
+                let pose = self
+                    .spatial_pose_slot(entity)
+                    .expect("preflighted transform");
+                let house = self.owner_slot(entity).expect("live transform owner");
+                let hp = if inherit {
+                    let old_template = self.entities.templates[entity.slot as usize];
+                    let old_max = self.rules.templates()[old_template.0 as usize]
+                        .max_hp
+                        .unwrap();
+                    let new_max = self.rules.templates()[template.0 as usize].max_hp.unwrap();
+                    let old_hp = *self.entities.health.get(entity.slot).unwrap();
+                    Some(
+                        ((i128::from(old_hp) * i128::from(new_max)) / i128::from(old_max))
+                            .clamp(1, i128::from(new_max)) as i64,
+                    )
+                } else {
+                    None
+                };
+                self.mark_ability_refunds_for_destroy(entity);
+                self.despawn_entity_with_refund(entity, false);
+                let child = self
+                    .register_spawn(template, house, pose)
+                    .expect("preflighted birth capacity");
+                self.spawn_topology(child, template, pose.position);
+                if let Some(hp) = hp {
+                    self.entities.health.insert(child.slot, hp);
+                }
+                queue.push(Event {
+                    bucket: Some(Bucket::Spawn),
+                    subject: SlotTarget::Entity(child),
+                    source: None,
+                    caster_house: event.caster_house,
+                    target: None,
+                    depth: event.depth + 1,
+                    sequence_parent: event.sequence_parent,
+                });
+            }
             Write::Launch(template, source) => {
                 let SlotTarget::Entity(target) = write.target else {
                     unreachable!("projectile launch target must be an entity");
@@ -174,7 +279,10 @@ impl Sim {
                 let firepower = context
                     .firepower
                     .expect("selected ability has a firepower factor");
-                self.launch_projectile(source, target, template, firepower)
+                let owner = event
+                    .caster_house
+                    .expect("firing house captured in the event");
+                self.launch_projectile_for_house(source, target, template, firepower, owner)
                     .expect("validated projectile and reserved birth capacity");
             }
             Write::Destroy => {

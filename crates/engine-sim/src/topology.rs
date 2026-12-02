@@ -1,0 +1,606 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Sparse, generation-checked relationships and atomic spatial placement.
+use super::*;
+
+pub(super) mod preflight;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Parent {
+    Container(SlotHandle),
+    Attachment(SlotHandle),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct TopologyState {
+    parent: Option<Parent>,
+    blueprint: bool,
+}
+
+pub(super) struct TopologyChildren {
+    host: SlotHandle,
+    children: Vec<SlotHandle>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum TopologyOp {
+    Enter {
+        entity: SlotHandle,
+        host: SlotHandle,
+    },
+    Exit {
+        entity: SlotHandle,
+    },
+    Attach {
+        entity: SlotHandle,
+        host: SlotHandle,
+    },
+    Detach {
+        entity: SlotHandle,
+    },
+    Place {
+        entity: SlotHandle,
+    },
+}
+impl TopologyOp {
+    pub(super) fn entity(self) -> SlotHandle {
+        match self {
+            Self::Enter { entity, .. }
+            | Self::Exit { entity }
+            | Self::Attach { entity, .. }
+            | Self::Detach { entity }
+            | Self::Place { entity } => entity,
+        }
+    }
+}
+
+pub(super) struct PreparedTopology {
+    op: TopologyOp,
+    pose: Option<SpatialPose>,
+    cells: Vec<CellCoord>,
+}
+
+impl Sim {
+    pub(super) fn prepared_topology_cells(&self, prepared: &[PreparedTopology]) -> Vec<CellCoord> {
+        prepared
+            .iter()
+            .flat_map(|entry| entry.cells.iter().copied())
+            .collect()
+    }
+    pub(super) fn topology_host(&self, entity: SlotHandle) -> Option<SlotHandle> {
+        if !self.is_alive_slot(entity) {
+            return None;
+        }
+        match self.topology_state(entity).parent {
+            Some(Parent::Container(host) | Parent::Attachment(host)) => Some(host),
+            None => None,
+        }
+    }
+    pub(super) fn topology_participants(&self, ops: &[TopologyOp]) -> Vec<SlotHandle> {
+        let mut participants = Vec::with_capacity(ops.len() * 2);
+        for &op in ops {
+            let entity = op.entity();
+            participants.push(entity);
+            let parent = match op {
+                TopologyOp::Enter { host, .. } | TopologyOp::Attach { host, .. } => Some(host),
+                TopologyOp::Exit { .. } | TopologyOp::Detach { .. } => {
+                    match self.topology_state(entity).parent {
+                        Some(Parent::Container(host) | Parent::Attachment(host)) => Some(host),
+                        None => None,
+                    }
+                }
+                TopologyOp::Place { .. } => None,
+            };
+            if let Some(parent) = parent {
+                participants.push(parent);
+            }
+        }
+        participants.sort_unstable();
+        participants.dedup();
+        participants
+    }
+    fn topology_state(&self, entity: SlotHandle) -> TopologyState {
+        self.topology_state_at(entity.slot)
+    }
+    fn topology_state_at(&self, slot: u32) -> TopologyState {
+        if let Some(&host) = self.entities.attachments.get(slot) {
+            TopologyState {
+                parent: Some(Parent::Attachment(host)),
+                blueprint: false,
+            }
+        } else {
+            self.entities
+                .topology
+                .get(slot)
+                .copied()
+                .unwrap_or_default()
+        }
+    }
+    fn set_topology_state(&mut self, entity: SlotHandle, state: TopologyState) {
+        let previous = self.topology_state(entity).parent;
+        if previous != state.parent {
+            if let Some(Parent::Container(host) | Parent::Attachment(host)) = previous
+                && let Some(index) = self.entities.topology_children.get_mut(host.slot)
+                && index.host == host
+            {
+                if let Ok(i) = index.children.binary_search(&entity) {
+                    index.children.remove(i);
+                }
+                if index.children.is_empty() {
+                    self.entities.topology_children.remove(host.slot);
+                }
+            }
+            if let Some(Parent::Container(host) | Parent::Attachment(host)) = state.parent {
+                if self.entities.topology_children.get(host.slot).is_none() {
+                    self.entities.topology_children.insert(
+                        host.slot,
+                        TopologyChildren {
+                            host,
+                            children: Vec::new(),
+                        },
+                    );
+                }
+                let index = self
+                    .entities
+                    .topology_children
+                    .get_mut(host.slot)
+                    .expect("index inserted");
+                assert_eq!(index.host, host, "stale topology host index");
+                let i = index
+                    .children
+                    .binary_search(&entity)
+                    .expect_err("duplicate topology child");
+                index.children.insert(i, entity);
+            }
+        }
+        if let Some(Parent::Attachment(host)) = state.parent {
+            self.entities.topology.remove(entity.slot);
+            self.entities.attachments.insert(entity.slot, host);
+        } else {
+            self.entities.attachments.remove(entity.slot);
+            if state.parent.is_none() && !state.blueprint {
+                self.entities.topology.remove(entity.slot);
+            } else {
+                self.entities.topology.insert(entity.slot, state);
+            }
+        }
+    }
+    pub(super) fn is_spatial(&self, entity: SlotHandle) -> bool {
+        !self
+            .entities
+            .topology
+            .get(entity.slot)
+            .is_some_and(|state| matches!(state.parent, Some(Parent::Container(_))))
+    }
+    pub(super) fn topology_facing(&self, entity: SlotHandle) -> u16 {
+        match self.topology_state(entity).parent {
+            Some(Parent::Attachment(host)) => self.movement.facing(host),
+            _ => self.movement.facing(entity),
+        }
+    }
+    pub(super) fn can_move_topology(&self, entity: SlotHandle) -> bool {
+        let state = self.topology_state(entity);
+        state.parent.is_none()
+            && !state.blueprint
+            && self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize]
+                .footprint
+                .len()
+                <= 1
+    }
+    pub(crate) fn can_relocate_topology(&self, entity: SlotHandle) -> bool {
+        self.can_move_topology(entity) && !self.has_children(entity)
+    }
+    fn footprint_cells(&self, entity: SlotHandle, center: CellCoord) -> Option<Vec<CellCoord>> {
+        self.template_cells(self.entities.templates[entity.slot as usize], center)
+    }
+    pub(super) fn template_cells(
+        &self,
+        template: TemplateId,
+        center: CellCoord,
+    ) -> Option<Vec<CellCoord>> {
+        let footprint = &self.rules.templates()[template.0 as usize].footprint;
+        if footprint.is_empty() {
+            return Some(vec![center]);
+        }
+        footprint
+            .iter()
+            .map(|&(x, y)| {
+                Some(CellCoord {
+                    x: center.x.checked_add(x)?,
+                    y: center.y.checked_add(y)?,
+                })
+            })
+            .collect()
+    }
+    pub(super) fn can_spawn_topology(&self, template: TemplateId, position: Position) -> bool {
+        if self.map.is_none() {
+            return true;
+        }
+        let def = &self.rules.templates()[template.0 as usize];
+        if def.blueprint.unwrap_or(false) {
+            // Blueprints retain a legal anchor without claiming ground.
+            return position.x.to_bits() & 0xffff_ffff == 0x8000_0000
+                && position.y.to_bits() & 0xffff_ffff == 0x8000_0000
+                && self.map.as_ref().is_some_and(|map| {
+                    map.cell(position.cell_floor()).is_some_and(|c| !c.blocked)
+                });
+        }
+        if !self.movement.can_spawn(self.map.as_deref(), position) {
+            return false;
+        }
+        let center = position.cell_floor();
+        def.footprint
+            .iter()
+            .filter(|&&offset| offset != (0, 0))
+            .all(|&(x, y)| {
+                center
+                    .x
+                    .checked_add(x)
+                    .zip(center.y.checked_add(y))
+                    .is_some_and(|(x, y)| {
+                        self.movement
+                            .cell_available(self.map.as_deref(), CellCoord { x, y })
+                    })
+            })
+    }
+    /// Transform may reuse its own cells, but never another entity's reservation.
+    pub(super) fn can_transform_topology(&self, entity: SlotHandle, template: TemplateId) -> bool {
+        if self
+            .spatial_pose_slot(entity)
+            .is_none_or(|pose| pose.layer != Layer::Ground || pose.surface_id != 0)
+            || self.entities.projectiles.get(entity.slot).is_some()
+            || self.topology_state(entity).parent.is_some()
+            || self.has_children(entity)
+            || self.rules.templates().get(template.0 as usize).is_none()
+        {
+            return false;
+        }
+        let position = self.entities.positions[entity.slot as usize];
+        if self.map.is_none() {
+            return true;
+        }
+        if position.x.to_bits() & 0xffff_ffff != 0x8000_0000
+            || position.y.to_bits() & 0xffff_ffff != 0x8000_0000
+        {
+            return false;
+        }
+        self.template_cells(template, position.cell_floor())
+            .is_some_and(|cells| {
+                cells.iter().all(|&cell| {
+                    self.movement
+                        .cell_available_to(self.map.as_deref(), cell, entity)
+                })
+            })
+    }
+    pub(super) fn spawn_topology(
+        &mut self,
+        entity: SlotHandle,
+        template: TemplateId,
+        position: Position,
+    ) {
+        if self.rules.templates()[template.0 as usize]
+            .blueprint
+            .unwrap_or(false)
+        {
+            self.set_topology_state(
+                entity,
+                TopologyState {
+                    blueprint: true,
+                    parent: None,
+                },
+            );
+        } else if self.map.is_some() {
+            if self.rules.templates()[template.0 as usize].footprint.len() <= 1 {
+                self.movement.spawn(entity, position);
+                return;
+            }
+            let cells = self
+                .template_cells(template, position.cell_floor())
+                .expect("validated footprint");
+            self.occupy_cells(entity, position, &cells);
+        }
+    }
+    fn occupy_cells(&mut self, entity: SlotHandle, position: Position, cells: &[CellCoord]) {
+        self.movement.spawn(entity, position);
+        let center = position.cell_floor();
+        for &cell in cells.iter().filter(|&&cell| cell != center) {
+            self.movement.occupy_extra(entity, cell);
+        }
+    }
+    pub(super) fn release_topology_occupancy(&mut self, entity: SlotHandle) {
+        let state = self.topology_state(entity);
+        if self.map.is_some()
+            && state.parent.is_none()
+            && !state.blueprint
+            && self.movement.has_anchor(entity)
+        {
+            let template = self.entities.templates[entity.slot as usize];
+            if self.rules.templates()[template.0 as usize].footprint.len() > 1 {
+                let center = self.entities.positions[entity.slot as usize].cell_floor();
+                // Multi-cell structures cannot move, so their anchor remains the stored position.
+                let cells = self
+                    .footprint_cells(entity, center)
+                    .expect("validated footprint");
+                for &cell in cells.iter().filter(|&&cell| cell != center) {
+                    self.movement.release_extra(entity, cell);
+                }
+            }
+        }
+        self.movement.despawn(entity);
+        if state.parent.is_some() {
+            self.set_topology_state(entity, TopologyState::default());
+        }
+    }
+    pub(super) fn topology_children(&self, host: SlotHandle) -> &[SlotHandle] {
+        self.entities
+            .topology_children
+            .get(host.slot)
+            .filter(|index| index.host == host)
+            .map_or(&[], |index| index.children.as_slice())
+    }
+
+    pub(super) fn despawn_topology_children(&mut self, host: SlotHandle, refund: bool) {
+        if self
+            .entities
+            .topology_children
+            .get(host.slot)
+            .is_some_and(|index| index.host == host)
+        {
+            let index = self
+                .entities
+                .topology_children
+                .remove(host.slot)
+                .expect("index present");
+            for child in index.children {
+                if !refund {
+                    self.mark_ability_refunds_for_destroy(child);
+                }
+                self.despawn_entity_with_refund(child, refund);
+            }
+        }
+    }
+    fn has_children(&self, host: SlotHandle) -> bool {
+        self.entities
+            .topology_children
+            .get(host.slot)
+            .is_some_and(|index| index.host == host && !index.children.is_empty())
+    }
+    fn remove_spatial_membership(&mut self, entity: SlotHandle) {
+        let pose = self.stored_spatial_pose(entity.slot as usize);
+        self.spatial.remove(
+            entity,
+            pose.position,
+            spatial::Membership::for_pose(pose, self.entities.health.get(entity.slot).is_some()),
+        );
+    }
+    fn insert_spatial_membership(&mut self, entity: SlotHandle) {
+        let pose = self.stored_spatial_pose(entity.slot as usize);
+        self.spatial.insert(
+            entity,
+            pose.position,
+            spatial::Membership::for_pose(pose, self.entities.health.get(entity.slot).is_some()),
+        );
+    }
+    fn attachment_pose(&self, entity: SlotHandle, host: SlotHandle) -> Option<SpatialPose> {
+        let host_pose = self.spatial_pose_slot(host)?;
+        attachment_pose_from(
+            &self.rules,
+            &self.entities,
+            self.map.as_deref(),
+            entity,
+            host_pose,
+            self.movement.facing(host),
+        )
+    }
+
+    pub(super) fn commit_topology(&mut self, prepared: Vec<PreparedTopology>) {
+        for PreparedTopology { op, pose, cells } in prepared {
+            let entity = op.entity();
+            match op {
+                TopologyOp::Enter { host, .. } => {
+                    self.pause_factory_production(entity);
+                    self.remove_spatial_membership(entity);
+                    self.release_topology_occupancy(entity);
+                    self.set_topology_state(
+                        entity,
+                        TopologyState {
+                            parent: Some(Parent::Container(host)),
+                            blueprint: false,
+                        },
+                    );
+                }
+                TopologyOp::Attach { host, .. } => {
+                    self.release_topology_occupancy(entity);
+                    self.set_topology_state(
+                        entity,
+                        TopologyState {
+                            parent: Some(Parent::Attachment(host)),
+                            blueprint: false,
+                        },
+                    );
+                    self.commit_spatial_pose(entity, pose.expect("prepared pose"));
+                }
+                TopologyOp::Exit { .. } => {
+                    self.set_topology_state(entity, TopologyState::default());
+                    let pose = pose.expect("prepared pose");
+                    let i = entity.slot as usize;
+                    self.entities.positions[i] = pose.position;
+                    self.entities.heights[i] = pose.z;
+                    self.entities.layers[i] = pose.layer;
+                    self.entities.surfaces[i] = pose.surface_id;
+                    self.insert_spatial_membership(entity);
+                    self.occupy_cells(entity, pose.position, &cells);
+                    self.resume_factory_production(entity);
+                }
+                TopologyOp::Detach { .. } => {
+                    self.set_topology_state(entity, TopologyState::default());
+                    let pose = pose.expect("prepared pose");
+                    self.commit_spatial_pose(entity, pose);
+                    self.occupy_cells(entity, pose.position, &cells);
+                }
+                TopologyOp::Place { .. } => {
+                    self.set_topology_state(entity, TopologyState::default());
+                    self.occupy_cells(entity, pose.expect("prepared pose").position, &cells);
+                }
+            }
+        }
+    }
+    pub(super) fn refresh_attachments(&mut self) {
+        let mut slots = std::mem::take(&mut self.attachment_slots);
+        slots.extend_from_slice(&self.entities.attachments.slots);
+        slots.sort_unstable();
+        for slot in slots.drain(..) {
+            let entity = SlotHandle {
+                slot,
+                generation: self.entities.generations[slot as usize],
+            };
+            let host = *self
+                .entities
+                .attachments
+                .get(slot)
+                .expect("registered attachment");
+            let pose = self
+                .attachment_pose(entity, host)
+                .expect("attachment pose remains valid after admitted movement");
+            self.commit_spatial_pose(entity, pose);
+        }
+        self.attachment_slots = slots;
+    }
+    pub(super) fn hash_topology_slot(&self, slot: u32, hash: &mut hash::Fnv) {
+        let state = self.topology_state_at(slot);
+        hash.u8(u8::from(state.blueprint));
+        match state.parent {
+            None => hash.u8(0),
+            Some(Parent::Container(host)) | Some(Parent::Attachment(host)) => {
+                hash.u8(if matches!(state.parent, Some(Parent::Container(_))) {
+                    1
+                } else {
+                    2
+                });
+                hash.u32(host.slot);
+                hash.u32(host.generation);
+            }
+        }
+    }
+}
+
+fn attachment_pose_from(
+    rules: &Rules,
+    entities: &EntityStore,
+    map: Option<&StaticMap>,
+    entity: SlotHandle,
+    host_pose: SpatialPose,
+    facing: u16,
+) -> Option<SpatialPose> {
+    let (x, y, z) =
+        rules.templates()[entities.templates[entity.slot as usize].0 as usize].attachment_offset?;
+    let heading = (u32::from(facing) + 4096) / 8192 % 8;
+    const D: i64 = 3_037_000_500;
+    let (c, s) = [
+        (1_i64 << 32, 0),
+        (D, D),
+        (0, 1_i64 << 32),
+        (-D, D),
+        (-1_i64 << 32, 0),
+        (-D, -D),
+        (0, -1_i64 << 32),
+        (D, -D),
+    ][heading as usize];
+    let rx = (i128::from(x) * i128::from(c) - i128::from(y) * i128::from(s)) >> 32;
+    let ry = (i128::from(x) * i128::from(s) + i128::from(y) * i128::from(c)) >> 32;
+    let position = Position {
+        x: SimFixed::from_bits(
+            i64::try_from(i128::from(host_pose.position.x.to_bits()) + rx).ok()?,
+        ),
+        y: SimFixed::from_bits(
+            i64::try_from(i128::from(host_pose.position.y.to_bits()) + ry).ok()?,
+        ),
+    };
+    map?.cell(position.cell_floor())?;
+    Some(SpatialPose {
+        position,
+        z: SimFixed::from_bits(host_pose.z.to_bits().checked_add(z)?),
+        ..host_pose
+    })
+}
+
+pub(super) fn motion_attachments_fit(
+    rules: &Rules,
+    entities: &EntityStore,
+    map: Option<&StaticMap>,
+    host: SlotHandle,
+    pose: SpatialPose,
+    facing: u16,
+) -> bool {
+    let Some(index) = entities
+        .topology_children
+        .get(host.slot)
+        .filter(|index| index.host == host)
+    else {
+        return true;
+    };
+    index.children.iter().all(|&child| {
+        if !entities
+            .live
+            .get(child.slot as usize)
+            .copied()
+            .unwrap_or(false)
+            || entities.generations[child.slot as usize] != child.generation
+        {
+            return false;
+        }
+        if let Some(&attached) = entities.attachments.get(child.slot) {
+            attached == host
+                && attachment_pose_from(rules, entities, map, child, pose, facing).is_some()
+        } else {
+            entities
+                .topology
+                .get(child.slot)
+                .is_some_and(|state| state.parent == Some(Parent::Container(host)))
+        }
+    })
+}
+
+pub(super) fn template_supported(
+    def: &engine_schema::EntityDef,
+    has_map: bool,
+    ballistic: bool,
+) -> bool {
+    let footprint = &def.footprint;
+    if (!has_map || ballistic)
+        && (def.container_capacity.is_some()
+            || def.attachment_offset.is_some()
+            || !footprint.is_empty()
+            || def.blueprint == Some(true))
+    {
+        return false;
+    }
+    if def
+        .container_capacity
+        .is_some_and(|capacity| capacity == 0 || capacity > 256)
+        || def.attachment_offset.is_some_and(|(x, y, z)| {
+            [x, y, z]
+                .iter()
+                .any(|v| !(-(64_i64 << 32)..=(64_i64 << 32)).contains(v))
+        })
+        || footprint.len() > 256
+        || (def.blueprint == Some(true) && footprint.is_empty())
+        || (footprint.len() > 1 && def.locomotor.is_some())
+    {
+        return false;
+    }
+    if footprint.is_empty() {
+        return true;
+    }
+    let mut sorted = footprint.clone();
+    sorted.sort_unstable();
+    sorted.contains(&(0, 0))
+        && sorted
+            .iter()
+            .all(|&(x, y)| (-64..=64).contains(&x) && (-64..=64).contains(&y))
+        && !sorted.windows(2).any(|pair| pair[0] == pair[1])
+}
+
+#[cfg(test)]
+mod tests;

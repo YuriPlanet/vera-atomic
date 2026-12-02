@@ -213,6 +213,74 @@ impl Sim {
         writes: &mut Vec<PendingWrite>,
         budget: &mut WriteBudget,
     ) -> BucketResult {
+        use crate::topology::TopologyOp;
+        let owner_or_transform = match effect {
+            Effect::RecordOwner(actor) => Some((actor, Write::RecordOwner)),
+            Effect::RestoreOwner(actor) => Some((actor, Write::RestoreOwner)),
+            Effect::TransferOwner(actor, house) => {
+                let Some(SlotTarget::House(house)) = self.actor_target(event, house) else {
+                    return Ok(());
+                };
+                Some((actor, Write::TransferOwner(house)))
+            }
+            Effect::TransformEntity(actor, template, inherit) => {
+                Some((actor, Write::Transform(template, inherit)))
+            }
+            _ => None,
+        };
+        if let Some((actor, op)) = owner_or_transform {
+            let Some(SlotTarget::Entity(entity)) = self.actor_target(event, actor) else {
+                return Ok(());
+            };
+            writes.push(PendingWrite {
+                target: SlotTarget::Entity(entity),
+                op,
+                rule,
+                event,
+                damage_origin: None,
+            });
+            return Ok(());
+        }
+        let topology = match effect {
+            Effect::EnterContainer(actor, host) | Effect::AttachEntity(actor, host) => {
+                match (
+                    self.actor_target(event, actor),
+                    self.actor_target(event, host),
+                ) {
+                    (Some(SlotTarget::Entity(entity)), Some(SlotTarget::Entity(host))) => {
+                        Some(if matches!(effect, Effect::EnterContainer(..)) {
+                            TopologyOp::Enter { entity, host }
+                        } else {
+                            TopologyOp::Attach { entity, host }
+                        })
+                    }
+                    _ => return Ok(()),
+                }
+            }
+            Effect::ExitContainer(actor)
+            | Effect::DetachEntity(actor)
+            | Effect::PlaceBlueprint(actor) => {
+                let Some(SlotTarget::Entity(entity)) = self.actor_target(event, actor) else {
+                    return Ok(());
+                };
+                Some(match effect {
+                    Effect::ExitContainer(_) => TopologyOp::Exit { entity },
+                    Effect::DetachEntity(_) => TopologyOp::Detach { entity },
+                    _ => TopologyOp::Place { entity },
+                })
+            }
+            _ => None,
+        };
+        if let Some(op) = topology {
+            writes.push(PendingWrite {
+                target: SlotTarget::Entity(op.entity()),
+                op: Write::Topology(op),
+                rule,
+                event,
+                damage_origin: None,
+            });
+            return Ok(());
+        }
         if let Effect::DealDamage(actor, input, warhead, source) = effect {
             let Some(SlotTarget::Entity(center)) = self.actor_target(event, actor) else {
                 return Ok(());

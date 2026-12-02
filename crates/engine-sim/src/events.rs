@@ -17,6 +17,8 @@ use timers::{TimerKind, TimerOccurrence, TimerTarget};
 pub(super) enum Bucket {
     Spawn,
     ProducedFromFactory,
+    EnterContainer,
+    ExitContainer,
     ReachTarget,
     Counter(CounterId),
     Timer(TimerKind),
@@ -81,6 +83,8 @@ impl EventRules {
             let bucket = match rule.event {
                 EventKind::Spawn => Bucket::Spawn,
                 EventKind::ProducedFromFactory => Bucket::ProducedFromFactory,
+                EventKind::EnterContainer => Bucket::EnterContainer,
+                EventKind::ExitContainer => Bucket::ExitContainer,
                 EventKind::ReachTarget => Bucket::ReachTarget,
                 EventKind::CounterChanged(id) => Bucket::Counter(id),
                 EventKind::PeriodicTick(interval) if interval > 0 => {
@@ -495,14 +499,17 @@ impl Sim {
     ) -> BucketResult<bool> {
         let mut budget =
             DerivedBudget::new(context.event.depth, chain.status.derived, *frame_derived);
+        budget.topology_remaining = self.topology_work_remaining;
         if let Some(lane) = lanes.first() {
             budget.reserve(lane.rule)?;
         }
-        let remaining = self.prepare_writes(&mut writes.pending, &mut budget, context.firepower)?;
+        let prepared = self.prepare_writes(&mut writes.pending, &mut budget, context.firepower);
+        self.topology_work_remaining = budget.topology_remaining;
+        let prepared = prepared?;
         let committed = lanes.is_empty() || !writes.pending.is_empty();
         chain.status.derived += budget.reserved;
         *frame_derived += budget.reserved;
-        self.damage.remaining = remaining;
+        self.damage.remaining = prepared.remaining;
         let mut commit_context = context;
         if !lanes.is_empty() {
             let token = chain.token(&mut self.damage);
@@ -512,7 +519,13 @@ impl Sim {
                 .push(sequence::Group::new(context, lanes, token), parent);
             commit_context.event.sequence_parent = Some(id);
         }
-        self.commit_writes(&writes.pending, commit_context, queue, chain);
+        self.commit_writes(
+            &writes.pending,
+            prepared.topology,
+            commit_context,
+            queue,
+            chain,
+        );
         Ok(committed)
     }
     pub(super) fn drain(
