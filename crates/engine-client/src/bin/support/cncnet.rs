@@ -447,12 +447,43 @@ fn load_session_with_asset_root(
     directory: &Path,
     configured: Option<OsString>,
 ) -> Result<(MatchConfig, super::demo::DemoSession), Box<dyn std::error::Error>> {
+    let (config, session, ()) = assemble_session(directory, configured, |root, name, bytes| {
+        super::retail::load_map_bytes(root, name, bytes).map(|map| (map, ()))
+    })?;
+    Ok((config, session))
+}
+
+pub fn load_session_with_art(
+    directory: &Path,
+) -> Result<
+    (
+        MatchConfig,
+        super::demo::DemoSession,
+        engine_render_proto::terrain_art::TerrainArt,
+    ),
+    Box<dyn std::error::Error>,
+> {
+    assemble_session(
+        directory,
+        std::env::var_os("VERA_ASSET_ROOT"),
+        super::retail::load_map_bytes_with_art,
+    )
+}
+
+fn assemble_session<T>(
+    directory: &Path,
+    configured: Option<OsString>,
+    load_map: impl FnOnce(
+        &Path,
+        &str,
+        &[u8],
+    ) -> Result<(engine_map::retail::LoadedMap, T), engine_map::MapError>,
+) -> Result<(MatchConfig, super::demo::DemoSession, T), Box<dyn std::error::Error>> {
     let asset_root = asset_root(directory, configured)?;
     let (config, bytes) = read(directory)?;
-    let imported =
-        super::retail::load_map_bytes(&asset_root, &config.scenario.to_string_lossy(), &bytes)?;
+    let (imported, art) = load_map(&asset_root, &config.scenario.to_string_lossy(), &bytes)?;
     let session = super::demo::DemoSession::from_match(imported.map, &config, &bytes)?;
-    Ok((config, session))
+    Ok((config, session, art))
 }
 
 fn asset_root(directory: &Path, configured: Option<OsString>) -> io::Result<PathBuf> {

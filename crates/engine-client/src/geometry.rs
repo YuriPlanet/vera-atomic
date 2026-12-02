@@ -8,7 +8,7 @@ use crate::{
 };
 #[cfg(feature = "window")]
 use bytemuck::{Pod, Zeroable};
-use engine_render_proto::{Handle, RenderFramePacket, TerrainPacket};
+use engine_render_proto::{Handle, RenderFramePacket, TerrainPacket, terrain_art::TerrainArt};
 use std::{
     collections::BTreeSet,
     ops::Range,
@@ -24,6 +24,20 @@ use std::{
 pub struct Vertex {
     pub position: [f32; 2],
     pub color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "window", derive(Pod, Zeroable))]
+pub struct TextureVertex {
+    pub position: [f32; 2],
+    pub uv: [f32; 2],
+}
+
+pub struct TerrainTexture {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
 }
 
 fn vertex(world: [f32; 2], color: [f32; 4]) -> Vertex {
@@ -86,6 +100,8 @@ impl CacheStats {
 /// Immutable projected terrain geometry, sorted by the original painter key.
 pub struct StaticGeometry {
     vertices: Vec<Vertex>,
+    texture_vertices: Vec<TextureVertex>,
+    texture: Option<TerrainTexture>,
     keys: Vec<(i64, u8, usize)>,
     bounds: Vec<([f32; 2], [f32; 2])>,
 }
@@ -98,20 +114,112 @@ pub struct Geometry {
     pub vertices: Vec<Vertex>,
     pub commands: Vec<Draw>,
 }
+
+fn terrain_keys(terrain: &TerrainPacket) -> Vec<(i64, u8, usize)> {
+    let mut keys: Vec<_> = terrain
+        .cells
+        .iter()
+        .enumerate()
+        .map(|(i, c)| ((i64::from(c.x) + i64::from(c.y) + 1) * 1024, 0, i))
+        .collect();
+    keys.sort_unstable();
+    keys
+}
+
 impl StaticGeometry {
     pub fn vertices(&self) -> &[Vertex] {
         &self.vertices
     }
 
+    pub fn texture_vertices(&self) -> &[TextureVertex] {
+        &self.texture_vertices
+    }
+
+    pub fn texture(&self) -> Option<&TerrainTexture> {
+        self.texture.as_ref()
+    }
+
+    /// Number of vertices addressed by terrain draw ranges in either path.
+    pub fn terrain_vertex_count(&self) -> usize {
+        self.keys.len() * 6
+    }
+
+    /// Pack one bounded map-lifetime atlas and retain the existing painter order.
+    pub fn with_art(
+        terrain: &TerrainPacket,
+        art: &TerrainArt,
+        stats: &CacheStats,
+    ) -> Result<Self, crate::TerrainArtError> {
+        crate::terrain_art::validate(terrain, art)?;
+        let atlas = crate::terrain_art::pack(art)?;
+        let keys = terrain_keys(terrain);
+        let mut vertices = Vec::with_capacity(keys.len() * 6);
+        for &(_, _, i) in &keys {
+            let tile_index = art.cells[i] as usize;
+            let tile = &art.tiles[tile_index];
+            let (min, max) = crate::terrain_art::rect(&terrain.cells[i], tile);
+            let [x, y] = atlas.origins[tile_index];
+            let uv_min = [
+                x as f32 / atlas.width as f32,
+                y as f32 / atlas.height as f32,
+            ];
+            let uv_max = [
+                (x + tile.width) as f32 / atlas.width as f32,
+                (y + tile.height) as f32 / atlas.height as f32,
+            ];
+            let corners = [
+                TextureVertex {
+                    position: min,
+                    uv: uv_min,
+                },
+                TextureVertex {
+                    position: [max[0], min[1]],
+                    uv: [uv_max[0], uv_min[1]],
+                },
+                TextureVertex {
+                    position: max,
+                    uv: uv_max,
+                },
+                TextureVertex {
+                    position: [min[0], max[1]],
+                    uv: [uv_min[0], uv_max[1]],
+                },
+            ];
+            vertices.extend_from_slice(&[
+                corners[0], corners[1], corners[2], corners[0], corners[2], corners[3],
+            ]);
+        }
+        let bounds = vertices
+            .chunks(128 * 6)
+            .map(|chunk| {
+                let mut min = [f32::INFINITY; 2];
+                let mut max = [f32::NEG_INFINITY; 2];
+                for v in chunk {
+                    for axis in 0..2 {
+                        min[axis] = min[axis].min(v.position[axis]);
+                        max[axis] = max[axis].max(v.position[axis]);
+                    }
+                }
+                (min, max)
+            })
+            .collect();
+        stats.0.builds.fetch_add(1, Ordering::Relaxed);
+        Ok(Self {
+            vertices: Vec::new(),
+            texture_vertices: vertices,
+            texture: Some(TerrainTexture {
+                width: atlas.width,
+                height: atlas.height,
+                rgba: atlas.rgba,
+            }),
+            keys,
+            bounds,
+        })
+    }
+
     pub fn new(terrain: &TerrainPacket, stats: &CacheStats) -> Self {
         stats.0.builds.fetch_add(1, Ordering::Relaxed);
-        let mut keys: Vec<_> = terrain
-            .cells
-            .iter()
-            .enumerate()
-            .map(|(i, c)| ((i64::from(c.x) + i64::from(c.y) + 1) * 1024, 0, i))
-            .collect();
-        keys.sort_unstable();
+        let keys = terrain_keys(terrain);
         let mut vertices = Vec::with_capacity(keys.len() * 6);
         for &(_, _, i) in &keys {
             let c = &terrain.cells[i];
@@ -149,6 +257,8 @@ impl StaticGeometry {
             .collect();
         Self {
             vertices,
+            texture_vertices: Vec::new(),
+            texture: None,
             keys,
             bounds,
         }
@@ -333,7 +443,110 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine_render_proto::{Cell, Entity, Layer};
+    use engine_render_proto::{Cell, Entity, Layer, terrain_art::TileImage};
+
+    #[test]
+    fn artwork_atlas_has_guard_and_uses_decoded_offsets_at_cell_height() {
+        let terrain = TerrainPacket {
+            cells: vec![Cell {
+                x: 0,
+                y: 0,
+                height: 2,
+                blocked: false,
+            }],
+        };
+        let tile = TileImage {
+            width: 2,
+            height: 3,
+            offset_x: -3,
+            offset_y: -12,
+            rgba: vec![123; 2 * 3 * 4],
+        };
+        let art = TerrainArt {
+            tiles: vec![tile],
+            cells: vec![0],
+        };
+        let stats = CacheStats::default();
+        let cached = StaticGeometry::with_art(&terrain, &art, &stats).unwrap();
+        let texture = cached.texture().unwrap();
+        assert_eq!((texture.width, texture.height), (4096, 5));
+        assert_eq!(&texture.rgba[..4], &[0, 0, 0, 0]);
+        let pixel = (texture.width as usize + 1) * 4;
+        assert_eq!(&texture.rgba[pixel..pixel + 4], &[123; 4]);
+        let vertices = cached.texture_vertices();
+        assert_eq!(vertices.len(), 6);
+        assert_eq!(cached.terrain_vertex_count(), 6);
+        assert!(cached.vertices().is_empty());
+        let p = project_cell(0, 0, 2);
+        assert_eq!(
+            vertices[0].position,
+            [p[0] - 30.0 - 3.0, p[1] - 15.0 - 12.0]
+        );
+        assert_eq!(
+            vertices[2].position,
+            [vertices[0].position[0] + 2.0, vertices[0].position[1] + 3.0]
+        );
+        assert_eq!(vertices[0].uv, [1.0 / 4096.0, 1.0 / 5.0]);
+        assert_eq!(stats.builds(), 1);
+    }
+
+    #[test]
+    fn artwork_culling_uses_expanded_image_bounds() {
+        let terrain = TerrainPacket {
+            cells: vec![Cell {
+                x: 6,
+                y: 0,
+                height: 0,
+                blocked: false,
+            }],
+        };
+        let art = TerrainArt {
+            tiles: vec![TileImage {
+                width: 60,
+                height: 30,
+                offset_x: -160,
+                offset_y: -90,
+                rgba: vec![255; 60 * 30 * 4],
+            }],
+            cells: vec![0],
+        };
+        let index = TerrainIndex::with_art(&terrain, &art).unwrap();
+        let cached = StaticGeometry::with_art(&terrain, &art, &CacheStats::default()).unwrap();
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [20.0, 20.0],
+        };
+        let geometry = build(
+            &camera,
+            &index,
+            &cached,
+            (&RenderFramePacket::default(), &[]),
+            &BTreeSet::new(),
+            None,
+            &[],
+        );
+        assert_eq!(geometry.commands, vec![Draw::Terrain(0..6)]);
+        assert_eq!(
+            index.pick_cell(&camera, camera.screen([0.5, 0.5])),
+            Some((6, 0))
+        );
+    }
+
+    #[test]
+    fn invalid_artwork_is_rejected_before_static_geometry_is_built() {
+        let terrain = TerrainPacket {
+            cells: vec![Cell {
+                x: 0,
+                y: 0,
+                height: 0,
+                blocked: false,
+            }],
+        };
+        let stats = CacheStats::default();
+        assert!(StaticGeometry::with_art(&terrain, &TerrainArt::default(), &stats).is_err());
+        assert_eq!(stats.builds(), 0);
+    }
 
     #[test]
     fn rules_control_alpha_without_affecting_selection() {
@@ -422,6 +635,8 @@ mod tests {
         let index = TerrainIndex::new(&terrain);
         let stats = CacheStats::default();
         let cached = StaticGeometry::new(&terrain, &stats);
+        assert_eq!(cached.vertices().len(), cached.terrain_vertex_count());
+        assert!(cached.texture_vertices().is_empty());
         assert_eq!(stats.builds(), 1);
         let initial = cached.vertices.clone();
         let handle = Handle(17);

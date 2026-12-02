@@ -23,6 +23,7 @@ flowchart TB
     Map["engine-map<br/>静态地形、格子与通行数据"] --> Sim
     Sim -->|已提交姿态、操作进度与可选瞬态观察| Session["应用装配与快照适配<br/>engine-client 可执行入口"]
     Rules -->|视觉声明、UI 绑定和按钮| Session
+    Map -->|TerrainVisuals 的剧场、瓦片和子图标识| Session
     Session --> Protocol["engine-render-proto<br/>地形、实体状态、瞬态事件和本 House 绑定"]
     Protocol --> Client["engine-client<br/>窗口、框选、移动与巡逻"]
     Math -->|地形与世界高度标尺| Client
@@ -47,6 +48,8 @@ flowchart TB
 | `engine-client` 可执行入口的 `app` 特性 | `engine-assets`、`engine-map`、`engine-net`、`engine-schema`、`engine-sim` |
 
 应用入口的 `app` 特性用 `engine-assets` 组合目录和 MIX 读取器，并把有序资产源交给地图导入器。地图提供格坐标、地面高度和静态通行数据，仿真持有可变世界状态。表现库读取表现数据包，并共用 `engine-math` 的地形高度标尺。`vera-headless` 只需要 `app`，`vera-client` 同时启用 `app` 和 `window`。[应用资产装配](../crates/engine-client/src/bin/support/retail.rs) · [接口规范](primitive-contracts.md)
+
+零售地图一次导入同时产出 `StaticMap` 和独立的 `TerrainVisuals`。后者保留可玩格的剧场、地块、子图与坡面标识。窗口入口从本局资产栈解析对应的 TMP 与 ISO 调色板，`vera-client` 在场景加载时构建并上传单份地形图集。绘制和地格拾取共用投影矩形、透明度与绘制顺序。[地图导入](../crates/engine-map/src/retail.rs) · [地形图集](../crates/engine-client/src/terrain_art.rs)
 
 应用从仿真的只读查询组装实体快照与本 House 的界面绑定。启用观察的会话在每个成功提交的帧读出逻辑瞬态事件，表现交接在连续帧间保留事件顺序，实体快照采用最新状态。资源、声音和透明度映射由客户端持有。关闭观察的会话沿用相同的录像与状态哈希。[表现协议](../crates/engine-render-proto/src/lib.rs) · [表现边界](primitive-contracts.md#10-数据驱动-ui-与视觉)
 

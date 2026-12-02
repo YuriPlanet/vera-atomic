@@ -4,7 +4,7 @@
 //! Read-only theater registry and TMP terrain headers.
 use crate::{
     MapError,
-    native::{ini, value},
+    native::{Sections, ini, value},
 };
 use engine_assets::{ArchiveSource, tmp_file::TmpFile};
 use std::sync::Arc;
@@ -23,6 +23,12 @@ pub struct Theater {
 impl Theater {
     /// Parse numbered TileSet sections and their legacy index translation.
     pub fn from_ini(source: &str, bytes: &[u8], extension: &str) -> Result<Self, MapError> {
+        Self::validate_extension(source, extension)?;
+        let sections = ini(bytes, source)?;
+        Self::from_sections(source, &sections, extension)
+    }
+
+    fn validate_extension(source: &str, extension: &str) -> Result<(), MapError> {
         if extension.is_empty()
             || extension.len() > 8
             || !extension.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -34,13 +40,21 @@ impl Theater {
                 "invalid TMP extension",
             ));
         }
-        let sections = ini(bytes, source)?;
+        Ok(())
+    }
+
+    pub(crate) fn from_sections(
+        source: &str,
+        sections: &Sections,
+        extension: &str,
+    ) -> Result<Self, MapError> {
+        Self::validate_extension(source, extension)?;
         let mut tiles = Vec::new();
         let mut legacy = Vec::new();
         let mut cursor = 0i32;
         for ordinal in 0..=65535u32 {
             let section = format!("tileset{ordinal:04}");
-            let Some(count) = value(&sections, &section, "tilesinset") else {
+            let Some(count) = value(sections, &section, "tilesinset") else {
                 break;
             };
             let count: i32 = count
@@ -49,7 +63,7 @@ impl Theater {
             if count == -1 {
                 break;
             }
-            let previous: i32 = value(&sections, &section, "lasttilesinset")
+            let previous: i32 = value(sections, &section, "lasttilesinset")
                 .unwrap_or("-1")
                 .parse()
                 .map_err(|_| MapError::new(source, &section, None, "invalid LastTilesInSet"))?;
@@ -71,7 +85,7 @@ impl Theater {
             if tiles.len().saturating_add(count) > 65535 {
                 return Err(MapError::new(source, &section, None, "too many tiles"));
             }
-            let prefix = value(&sections, &section, "filename").unwrap_or("");
+            let prefix = value(sections, &section, "filename").unwrap_or("");
             if prefix.len() > 63
                 || !prefix.bytes().all(|b| {
                     (b.is_ascii_graphic() || b == b' ') && !matches!(b, b'/' | b'\\' | b':')
@@ -116,6 +130,10 @@ impl Theater {
             .get(tile)?
             .as_ref()
             .map(|(prefix, i)| format!("{prefix}{i:02}.{}", self.extension))
+    }
+    /// The validated theater suffix shared by TMP filenames and ISO palettes.
+    pub fn extension(&self) -> &str {
+        &self.extension
     }
     pub fn len(&self) -> usize {
         self.tiles.len()

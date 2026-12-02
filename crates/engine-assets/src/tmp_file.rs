@@ -163,6 +163,28 @@ impl TmpFile {
 
     /// Parse a TMP file from raw bytes.
     pub fn from_bytes(data: &[u8]) -> Result<Self, AssetError> {
+        Self::from_bytes_bounded(data, usize::MAX)
+    }
+
+    /// Decode with a shared pixel budget across all populated subtiles.
+    pub fn from_bytes_bounded(data: &[u8], max_pixels: usize) -> Result<Self, AssetError> {
+        Self::decode(data, None, max_pixels)
+    }
+
+    /// Decode only the requested subtiles. Other entries are treated as absent.
+    pub fn from_bytes_subtiles(
+        data: &[u8],
+        subtiles: &[usize],
+        max_pixels: usize,
+    ) -> Result<Self, AssetError> {
+        Self::decode(data, Some(subtiles), max_pixels)
+    }
+
+    fn decode(
+        data: &[u8],
+        selection: Option<&[usize]>,
+        max_pixels: usize,
+    ) -> Result<Self, AssetError> {
         let (
             Some(raw_template_width),
             Some(raw_template_height),
@@ -245,15 +267,44 @@ impl TmpFile {
             });
         };
 
-        let mut tiles: Vec<Option<TmpTile>> = Vec::with_capacity(cell_count);
-        for offset in offsets.iter().copied().map(u32::from_le_bytes) {
-            if offset == 0 {
-                tiles.push(None);
-                continue;
+        let decoded_slots = if let Some(selection) = selection {
+            match selection.iter().copied().max() {
+                Some(index) if index < cell_count => index + 1,
+                Some(index) => {
+                    return Err(AssetError::TmpTileOutOfRange {
+                        index,
+                        count: cell_count,
+                    });
+                }
+                None => 0,
             }
-            let tile: TmpTile =
-                tmp_decode::parse_tile_cell(data, offset as usize, tile_width, tile_height)?;
-            tiles.push(Some(tile));
+        } else {
+            cell_count
+        };
+        let mut tiles = Vec::with_capacity(decoded_slots);
+        tiles.resize_with(decoded_slots, || None);
+        let mut remaining = max_pixels;
+        let mut decode_slot = |index: usize| -> Result<(), AssetError> {
+            let offset = u32::from_le_bytes(offsets[index]);
+            if offset != 0 && tiles[index].is_none() {
+                tiles[index] = Some(tmp_decode::parse_tile_cell(
+                    data,
+                    offset as usize,
+                    tile_width,
+                    tile_height,
+                    &mut remaining,
+                )?);
+            }
+            Ok(())
+        };
+        if let Some(selection) = selection {
+            for &index in selection {
+                decode_slot(index)?;
+            }
+        } else {
+            for index in 0..decoded_slots {
+                decode_slot(index)?;
+            }
         }
 
         Ok(TmpFile {
@@ -285,12 +336,13 @@ impl TmpFile {
                 count: cell_count,
             });
         }
-        let tile: &TmpTile =
-            self.tiles[tile_index]
-                .as_ref()
-                .ok_or_else(|| AssetError::InvalidTmpFile {
-                    reason: format!("Tile {} is an empty cell", tile_index),
-                })?;
+        let tile: &TmpTile = self
+            .tiles
+            .get(tile_index)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| AssetError::InvalidTmpFile {
+                reason: format!("Tile {} is an empty cell", tile_index),
+            })?;
 
         let pixel_count: usize = tile.pixel_width as usize * tile.pixel_height as usize;
         let mut rgba: Vec<u8> = Vec::with_capacity(pixel_count * 4);

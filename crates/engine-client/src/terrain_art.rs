@@ -1,0 +1,143 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Shared bounds, validation and packing for map-lifetime terrain artwork.
+use crate::{HALF_HEIGHT, HALF_WIDTH, project_cell};
+use engine_render_proto::{
+    Cell, TerrainPacket,
+    terrain_art::{TerrainArt, TileImage},
+};
+use std::{error::Error, fmt};
+
+const ATLAS_SIDE: u32 = 4096;
+const MAX_TILE_SIDE: u32 = 512;
+const MAX_IMAGES: usize = 65_536;
+const MAX_ORIGIN: u32 = 8192;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TerrainArtError {
+    CellCount { expected: usize, actual: usize },
+    TooManyImages,
+    InvalidImage { index: usize },
+    MissingImage { cell: usize, index: u32 },
+    AtlasFull,
+}
+impl fmt::Display for TerrainArtError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid terrain artwork: {self:?}")
+    }
+}
+impl Error for TerrainArtError {}
+
+pub(crate) fn validate(terrain: &TerrainPacket, art: &TerrainArt) -> Result<(), TerrainArtError> {
+    if art.cells.len() != terrain.cells.len() {
+        return Err(TerrainArtError::CellCount {
+            expected: terrain.cells.len(),
+            actual: art.cells.len(),
+        });
+    }
+    if art.tiles.len() > MAX_IMAGES {
+        return Err(TerrainArtError::TooManyImages);
+    }
+    for (index, tile) in art.tiles.iter().enumerate() {
+        let bytes = (tile.width as usize)
+            .checked_mul(tile.height as usize)
+            .and_then(|pixels| pixels.checked_mul(4));
+        if tile.width == 0
+            || tile.height == 0
+            || tile.width > MAX_TILE_SIDE
+            || tile.height > MAX_TILE_SIDE
+            || tile.offset_x.unsigned_abs() > MAX_ORIGIN
+            || tile.offset_y.unsigned_abs() > MAX_ORIGIN
+            || bytes != Some(tile.rgba.len())
+        {
+            return Err(TerrainArtError::InvalidImage { index });
+        }
+    }
+    for (cell, &index) in art.cells.iter().enumerate() {
+        if art.tiles.get(index as usize).is_none() {
+            return Err(TerrainArtError::MissingImage { cell, index });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn rect(cell: &Cell, tile: &TileImage) -> ([f32; 2], [f32; 2]) {
+    let center = project_cell(cell.x, cell.y, cell.height);
+    let min = [
+        center[0] - HALF_WIDTH + tile.offset_x as f32,
+        center[1] - HALF_HEIGHT + tile.offset_y as f32,
+    ];
+    (
+        min,
+        [min[0] + tile.width as f32, min[1] + tile.height as f32],
+    )
+}
+
+pub(crate) struct Atlas {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+    pub origins: Vec<[u32; 2]>,
+}
+
+/// Shelf pack with one transparent guard pixel surrounding every image.
+pub(crate) fn pack(art: &TerrainArt) -> Result<Atlas, TerrainArtError> {
+    let mut origins = Vec::with_capacity(art.tiles.len());
+    let (mut x, mut y, mut shelf_height) = (0_u32, 0_u32, 0_u32);
+    for tile in &art.tiles {
+        let width = tile.width + 2;
+        let height = tile.height + 2;
+        if x + width > ATLAS_SIDE {
+            x = 0;
+            y += shelf_height;
+            shelf_height = 0;
+        }
+        if y + height > ATLAS_SIDE {
+            return Err(TerrainArtError::AtlasFull);
+        }
+        origins.push([x + 1, y + 1]);
+        x += width;
+        shelf_height = shelf_height.max(height);
+    }
+    let height = (y + shelf_height).max(1);
+    let mut rgba = vec![0; ATLAS_SIDE as usize * height as usize * 4];
+    for (tile, &[x, y]) in art.tiles.iter().zip(&origins) {
+        let row_bytes = tile.width as usize * 4;
+        for row in 0..tile.height as usize {
+            let source = row * row_bytes;
+            let dest = ((y as usize + row) * ATLAS_SIDE as usize + x as usize) * 4;
+            rgba[dest..dest + row_bytes].copy_from_slice(&tile.rgba[source..source + row_bytes]);
+        }
+    }
+    Ok(Atlas {
+        width: ATLAS_SIDE,
+        height,
+        rgba,
+        origins,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shelf_rejects_a_full_atlas_before_allocating_pixels() {
+        // Packing rejects before copying; actual image-size validation is separate.
+        let tiles = (0..50)
+            .map(|_| TileImage {
+                width: 512,
+                height: 512,
+                offset_x: 0,
+                offset_y: 0,
+                rgba: Vec::new(),
+            })
+            .collect();
+        let art = TerrainArt {
+            tiles,
+            cells: Vec::new(),
+        };
+        assert!(matches!(pack(&art), Err(TerrainArtError::AtlasFull)));
+    }
+}

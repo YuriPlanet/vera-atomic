@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod fx;
+pub mod terrain_art;
 pub mod ui;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

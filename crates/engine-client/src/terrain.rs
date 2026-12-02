@@ -3,7 +3,7 @@
 
 //! Map-lifetime height and projected picking indices.
 use crate::{Camera, HALF_HEIGHT, HALF_WIDTH, project_cell};
-use engine_render_proto::{Cell, TerrainPacket};
+use engine_render_proto::{Cell, TerrainPacket, terrain_art::TerrainArt};
 use std::collections::HashMap;
 const CHUNK: f32 = 128.0;
 struct IndexedCell {
@@ -14,11 +14,36 @@ pub struct TerrainIndex {
     heights: HashMap<(i32, i32), IndexedCell>,
     chunks: HashMap<(i32, i32), Vec<usize>>,
     cells: Vec<Cell>,
+    artwork: Option<Artwork>,
+}
+struct Mask {
+    width: u32,
+    height: u32,
+    alpha: Vec<u8>,
+}
+struct Artwork {
+    masks: Vec<Mask>,
+    tiles: Vec<u32>,
+    bounds: Vec<([f32; 2], [f32; 2])>,
 }
 impl TerrainIndex {
     pub fn new(terrain: &TerrainPacket) -> Self {
+        Self::build(terrain, None)
+    }
+
+    /// Build picking coverage from the same tile bounds and alpha used for drawing.
+    pub fn with_art(
+        terrain: &TerrainPacket,
+        art: &TerrainArt,
+    ) -> Result<Self, crate::TerrainArtError> {
+        crate::terrain_art::validate(terrain, art)?;
+        Ok(Self::build(terrain, Some(art)))
+    }
+
+    fn build(terrain: &TerrainPacket, art: Option<&TerrainArt>) -> Self {
         let mut heights: HashMap<_, IndexedCell> = HashMap::with_capacity(terrain.cells.len());
         let mut chunks: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        let mut bounds = Vec::with_capacity(terrain.cells.len());
         for (i, c) in terrain.cells.iter().enumerate() {
             heights
                 .entry((c.x, c.y))
@@ -31,13 +56,23 @@ impl TerrainIndex {
                     walkable: !c.blocked,
                 });
             let p = project_cell(c.x, c.y, c.height);
+            let (min, max) = art.map_or_else(
+                || {
+                    (
+                        [p[0] - HALF_WIDTH, p[1] - HALF_HEIGHT],
+                        [p[0] + HALF_WIDTH, p[1] + HALF_HEIGHT],
+                    )
+                },
+                |art| crate::terrain_art::rect(c, &art.tiles[art.cells[i] as usize]),
+            );
+            bounds.push((min, max));
             let lo = [
-                ((p[0] - HALF_WIDTH) / CHUNK).floor() as i32,
-                ((p[1] - HALF_HEIGHT) / CHUNK).floor() as i32,
+                (min[0] / CHUNK).floor() as i32,
+                (min[1] / CHUNK).floor() as i32,
             ];
             let hi = [
-                ((p[0] + HALF_WIDTH) / CHUNK).floor() as i32,
-                ((p[1] + HALF_HEIGHT) / CHUNK).floor() as i32,
+                (max[0] / CHUNK).floor() as i32,
+                (max[1] / CHUNK).floor() as i32,
             ];
             for x in lo[0]..=hi[0] {
                 for y in lo[1]..=hi[1] {
@@ -49,6 +84,25 @@ impl TerrainIndex {
             heights,
             chunks,
             cells: terrain.cells.clone(),
+            artwork: art.map(|art| Artwork {
+                masks: art
+                    .tiles
+                    .iter()
+                    .map(|tile| Mask {
+                        width: tile.width,
+                        height: tile.height,
+                        alpha: tile
+                            .rgba
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|pixel| pixel[3])
+                            .collect(),
+                    })
+                    .collect(),
+                tiles: art.cells.clone(),
+                bounds,
+            }),
         }
     }
     pub fn height(&self, x: i32, y: i32) -> i16 {
@@ -60,26 +114,229 @@ impl TerrainIndex {
         self.chunks
             .get(&key)?
             .iter()
-            .map(|&i| &self.cells[i])
-            .filter(|c| {
+            .copied()
+            .filter(|&i| {
+                if let Some(art) = &self.artwork {
+                    let (min, max) = art.bounds[i];
+                    if p[0] < min[0] || p[1] < min[1] || p[0] >= max[0] || p[1] >= max[1] {
+                        return false;
+                    }
+                    let mask = &art.masks[art.tiles[i] as usize];
+                    let x = (p[0] - min[0]).floor() as usize;
+                    let y = (p[1] - min[1]).floor() as usize;
+                    return x < mask.width as usize
+                        && y < mask.height as usize
+                        && mask.alpha[y * mask.width as usize + x] != 0;
+                }
+                let c = &self.cells[i];
                 let center = project_cell(c.x, c.y, c.height);
                 (p[0] - center[0]).abs() / HALF_WIDTH + (p[1] - center[1]).abs() / HALF_HEIGHT
                     <= 1.0
             })
-            .max_by_key(|c| (i64::from(c.x) + i64::from(c.y), c.x, c.y))
+            .max_by_key(|&i| {
+                let c = &self.cells[i];
+                if self.artwork.is_some() {
+                    (i64::from(c.x) + i64::from(c.y), 0, 0, i)
+                } else {
+                    (i64::from(c.x) + i64::from(c.y), c.x, c.y, i)
+                }
+            })
+            .map(|i| &self.cells[i])
     }
     pub fn pick_cell(&self, camera: &Camera, screen: [f32; 2]) -> Option<(i32, i32)> {
         self.pick(camera, screen).map(|c| (c.x, c.y))
     }
     pub fn pick_walkable(&self, camera: &Camera, screen: [f32; 2]) -> Option<(i32, i32)> {
-        let cell = self.pick_cell(camera, screen)?;
-        self.heights.get(&cell)?.walkable.then_some(cell)
+        let cell = self.pick(camera, screen)?;
+        if self.artwork.is_some() {
+            return (!cell.blocked).then_some((cell.x, cell.y));
+        }
+        self.heights
+            .get(&(cell.x, cell.y))?
+            .walkable
+            .then_some((cell.x, cell.y))
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine_render_proto::Cell;
+    use engine_render_proto::{Cell, terrain_art::TileImage};
+
+    fn tile(width: u32, height: u32, offset_x: i32, offset_y: i32, alpha: &[u8]) -> TileImage {
+        let rgba = alpha.iter().flat_map(|&a| [30, 60, 90, a]).collect();
+        TileImage {
+            width,
+            height,
+            offset_x,
+            offset_y,
+            rgba,
+        }
+    }
+
+    #[test]
+    fn artwork_pick_uses_alpha_height_offset_and_painter_order() {
+        let terrain = TerrainPacket {
+            cells: vec![
+                Cell {
+                    x: 0,
+                    y: 0,
+                    height: 0,
+                    blocked: false,
+                },
+                Cell {
+                    x: 1,
+                    y: 1,
+                    height: 2,
+                    blocked: true,
+                },
+            ],
+        };
+        let mut front = vec![255; 16];
+        front[0] = 0;
+        let art = TerrainArt {
+            tiles: vec![tile(4, 4, 0, -10, &[255; 16]), tile(4, 4, 0, -10, &front)],
+            cells: vec![0, 1],
+        };
+        let index = TerrainIndex::with_art(&terrain, &art).unwrap();
+        let camera = Camera {
+            center: [20.0, -10.0],
+            zoom: 2.0,
+            size: [800.0, 600.0],
+        };
+        let min = crate::terrain_art::rect(&terrain.cells[0], &art.tiles[0]).0;
+        let transparent = camera.screen([min[0] + 0.5, min[1] + 0.5]);
+        let opaque = camera.screen([min[0] + 1.5, min[1] + 0.5]);
+        assert_eq!(index.pick_cell(&camera, transparent), Some((0, 0)));
+        assert_eq!(index.pick_walkable(&camera, transparent), Some((0, 0)));
+        assert_eq!(index.pick_cell(&camera, opaque), Some((1, 1)));
+        assert_eq!(index.pick_walkable(&camera, opaque), None);
+        assert_eq!(
+            index.pick_cell(&camera, camera.screen([min[0] + 4.0, min[1] + 0.5])),
+            None
+        );
+    }
+
+    #[test]
+    fn artwork_ties_follow_draw_index_and_overhang_is_indexed() {
+        let terrain = TerrainPacket {
+            cells: vec![
+                Cell {
+                    x: 1,
+                    y: 0,
+                    height: 0,
+                    blocked: false,
+                },
+                Cell {
+                    x: 0,
+                    y: 1,
+                    height: 0,
+                    blocked: false,
+                },
+            ],
+        };
+        let art = TerrainArt {
+            tiles: vec![tile(64, 32, 0, 0, &[255; 64 * 32])],
+            cells: vec![0, 0],
+        };
+        let index = TerrainIndex::with_art(&terrain, &art).unwrap();
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [800.0, 600.0],
+        };
+        assert_eq!(
+            index.pick_cell(&camera, camera.screen([1.5, 16.5])),
+            Some((0, 1))
+        );
+
+        let one = TerrainPacket {
+            cells: vec![Cell {
+                x: 0,
+                y: 0,
+                height: 0,
+                blocked: false,
+            }],
+        };
+        let overhang = TerrainArt {
+            tiles: vec![tile(2, 2, 0, -150, &[255; 4])],
+            cells: vec![0],
+        };
+        let index = TerrainIndex::with_art(&one, &overhang).unwrap();
+        let min = crate::terrain_art::rect(&one.cells[0], &overhang.tiles[0]).0;
+        assert_eq!(
+            index.pick_cell(&camera, camera.screen([min[0] + 0.5, min[1] + 0.5])),
+            Some((0, 0))
+        );
+    }
+
+    #[test]
+    fn artwork_validation_rejects_inconsistent_inputs() {
+        let terrain = TerrainPacket {
+            cells: vec![Cell {
+                x: 0,
+                y: 0,
+                height: 0,
+                blocked: false,
+            }],
+        };
+        assert!(matches!(
+            TerrainIndex::with_art(&terrain, &TerrainArt::default()),
+            Err(crate::TerrainArtError::CellCount { .. })
+        ));
+        let missing = TerrainArt {
+            tiles: vec![],
+            cells: vec![0],
+        };
+        assert!(matches!(
+            TerrainIndex::with_art(&terrain, &missing),
+            Err(crate::TerrainArtError::MissingImage { .. })
+        ));
+        let bad = TerrainArt {
+            tiles: vec![tile(2, 2, 0, 0, &[255; 3])],
+            cells: vec![0],
+        };
+        assert!(matches!(
+            TerrainIndex::with_art(&terrain, &bad),
+            Err(crate::TerrainArtError::InvalidImage { .. })
+        ));
+    }
+
+    #[test]
+    fn artwork_pick_uses_front_duplicate_cell_blocking() {
+        let cell = Cell {
+            x: 0,
+            y: 0,
+            height: 0,
+            blocked: false,
+        };
+        let terrain = TerrainPacket {
+            cells: vec![
+                cell,
+                Cell {
+                    blocked: true,
+                    ..cell
+                },
+            ],
+        };
+        let art = TerrainArt {
+            tiles: vec![tile(2, 2, 0, 0, &[255; 4])],
+            cells: vec![0, 0],
+        };
+        let index = TerrainIndex::with_art(&terrain, &art).unwrap();
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [800.0, 600.0],
+        };
+        assert_eq!(
+            index.pick_cell(&camera, camera.screen([-29.5, 0.5])),
+            Some((0, 0))
+        );
+        assert_eq!(
+            index.pick_walkable(&camera, camera.screen([-29.5, 0.5])),
+            None
+        );
+    }
 
     #[test]
     fn walkability_checks_the_picked_coordinate_with_duplicate_records() {

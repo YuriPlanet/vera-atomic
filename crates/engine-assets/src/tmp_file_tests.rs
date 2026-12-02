@@ -56,6 +56,33 @@ fn make_test_tmp() -> Vec<u8> {
     data
 }
 
+#[test]
+fn decoded_pixel_budget_counts_each_populated_subtile() {
+    let mut data = make_test_tmp();
+    data[0..4].copy_from_slice(&2u32.to_le_bytes());
+    // Both slots point at the same source bytes, but occupy two decoded planes.
+    data.splice(
+        TMP_HEADER_SIZE..TMP_HEADER_SIZE + 4,
+        [24u32, 24].map(u32::to_le_bytes).concat(),
+    );
+    assert!(
+        matches!(TmpFile::from_bytes_bounded(&data, 63), Err(AssetError::InvalidTmpFile { reason }) if reason.contains("template pixel budget"))
+    );
+    assert_eq!(
+        TmpFile::from_bytes_bounded(&data, 64).unwrap().tiles.len(),
+        2
+    );
+    let subset = TmpFile::from_bytes_subtiles(&data, &[0, 0], 32).unwrap();
+    assert_eq!(subset.tiles.len(), 1);
+    assert!(subset.tiles[0].is_some());
+    let palette = Palette::from_bytes(&[0; 768]).unwrap();
+    assert!(subset.tile_to_rgba(1, &palette).is_err());
+    assert!(matches!(
+        TmpFile::from_bytes_subtiles(&data, &[2], 64),
+        Err(AssetError::TmpTileOutOfRange { index: 2, count: 2 })
+    ));
+}
+
 /// Header-only file: present cells have no image planes at all.
 fn draw_height_headers(slots: &[Option<(i32, i32)>]) -> Vec<u8> {
     let mut data = vec![0; TMP_HEADER_SIZE + slots.len() * 4];

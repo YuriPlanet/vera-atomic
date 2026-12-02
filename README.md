@@ -85,6 +85,8 @@ cargo run --locked -p engine-client --no-default-features --features app --bin v
 cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP 1000
 ```
 
+窗口从本机 MIX 读取真实 TMP 地形与剧场调色板。图集在打开场景时构建并上传，窗口内的平移、缩放和地格拾取共用投影与地形像素。Anytown 零售回归覆盖一处真实坡面接缝和 GI 样本锚点。[地形回归](crates/engine-client/src/bin/support/retail_tests.rs)
+
 窗口操作：**左键拖框**选择单位，**右键**移动；按 `P` 进入巡逻草稿模式后**右键**打点，`Enter` 提交、`Shift+Enter` 追加、`Esc` 取消；**滚轮**缩放，**中键拖动**或 `WASD` / 方向键平移。
 
 **窗口录制与无界面逐帧核验**（从首次下达指令开始计帧，默认录 1,000 帧）：
