@@ -39,6 +39,9 @@ pub fn compile(
             Kind::Counter => {
                 symbols.counters.insert(s.name.clone(), CounterId(*id));
             }
+            Kind::Ability => {
+                symbols.abilities.insert(s.name.clone(), AbilityId(*id));
+            }
             Kind::Entity => {
                 symbols.templates.insert(s.name.clone(), TemplateId(*id));
             }
@@ -180,6 +183,7 @@ pub fn compile(
                 auto_charge: r.optional("AutoCharge"),
                 charge_time: r.optional("ChargeTime"),
                 cost_mode: r.optional("CostMode"),
+                cost: r.optional("Cost"),
                 cast_steps: r.optional("CastSteps").unwrap_or_default(),
                 cancel_on_right_click: r.optional("CancelOnRightClick"),
                 on_cancel_effect: r.optional("OnCancelEffect").unwrap_or_default(),
@@ -244,9 +248,29 @@ pub fn compile(
                 conditions: r.optional("Condition").unwrap_or_default(),
                 apply_to_child: r.optional("ApplyToChild").unwrap_or_default(),
             }),
-            Kind::QueueManager => tables.queue_managers.push(QueueManagerDef {
-                mode: r.optional("Mode"),
-            }),
+            Kind::QueueManager => {
+                let capacity = r.optional("Capacity");
+                if capacity.is_some_and(|value| !(1..=256).contains(&value))
+                    && let Some(field) = s.fields.get("Capacity")
+                {
+                    r.report(field, "Capacity must be between 1 and 256");
+                }
+                let exit_offsets: Vec<(i32, i32)> = r.optional("ExitOffsets").unwrap_or_default();
+                if let Some(field) = s.fields.get("ExitOffsets") {
+                    if exit_offsets.len() > 256 {
+                        r.report(field, "ExitOffsets must contain at most 256 offsets");
+                    }
+                    let mut seen = BTreeSet::new();
+                    if exit_offsets.iter().any(|offset| !seen.insert(*offset)) {
+                        r.report(field, "duplicate ExitOffsets entry");
+                    }
+                }
+                tables.queue_managers.push(QueueManagerDef {
+                    mode: r.optional("Mode"),
+                    capacity,
+                    exit_offsets,
+                });
+            }
             Kind::UiButton => tables.ui_buttons.push(UiButtonDef {
                 panel: r.optional("Panel"),
                 sort_weight: r.optional("SortWeight"),
@@ -469,6 +493,31 @@ pub fn compile(
         r.finish();
     }
     check_entity_components(&mut tables, &ordered, &mut errors);
+    for (ability, section) in tables
+        .abilities
+        .iter()
+        .zip(ordered.iter().filter(|s| s.kind == "Ability"))
+    {
+        if let Some(cost) = ability.cost {
+            let field = &section.fields["Cost"];
+            if tables.counters[cost.counter.0 as usize].scope != Scope::House {
+                errors.push(error(
+                    &field.location.source,
+                    &field.location.section,
+                    field.location.line,
+                    "Cost counter must have House scope",
+                ));
+            }
+            if !section.fields.contains_key("CostMode") {
+                errors.push(error(
+                    &field.location.source,
+                    &field.location.section,
+                    field.location.line,
+                    "Cost requires CostMode",
+                ));
+            }
+        }
+    }
     if !errors.is_empty() {
         return Err(errors);
     }

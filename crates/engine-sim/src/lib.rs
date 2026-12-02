@@ -117,6 +117,16 @@ pub enum Command {
         points: Vec<CellCoord>,
         append: bool,
     },
+    RequestAbility {
+        house: HouseId,
+        caster: EntityId,
+        ability: engine_schema::AbilityId,
+    },
+    CancelProduction {
+        house: HouseId,
+        factory: EntityId,
+        order: ProductionOrderId,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,6 +210,11 @@ pub use movement::{
     MovementDiagnostic, MovementDiagnosticKind, MovementStatus, MovementWork, PATHS_PER_FRAME,
 };
 mod path_queue;
+mod production;
+pub use production::{
+    MAX_PRODUCTION_ATTEMPTS_PER_FRAME, ProductionDiagnostic, ProductionDiagnosticKind,
+    ProductionOrderId, ProductionOrderSnapshot, ProductionWork,
+};
 mod projectile;
 mod projectile_math;
 #[cfg(test)]
@@ -257,6 +272,7 @@ pub struct Sim {
     tile_placements_remaining: usize,
     weapons: weapons::Weapons,
     spatial: spatial::SpatialIndex,
+    production: production::Production,
 }
 
 impl Sim {
@@ -384,6 +400,7 @@ impl Sim {
             tile_placements_remaining: TILE_PLACEMENTS_PER_FRAME,
             weapons,
             spatial,
+            production: production::Production::default(),
         })
     }
     pub fn entities(&self) -> impl Iterator<Item = EntityId> + '_ {
@@ -593,6 +610,7 @@ impl Sim {
         self.movement.clear_diagnostics();
         self.tile_effects.clear_diagnostic();
         self.weapons.clear_diagnostics();
+        self.reset_production_work();
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
         for command in commands {
@@ -688,6 +706,19 @@ impl Sim {
                     }
                     None
                 }
+                Command::RequestAbility {
+                    house,
+                    caster,
+                    ability,
+                } => self.request_production(house, caster, ability),
+                Command::CancelProduction {
+                    house,
+                    factory,
+                    order,
+                } => {
+                    self.request_cancel_production(house, factory, order);
+                    None
+                }
                 Command::Move {
                     house,
                     ref entities,
@@ -712,6 +743,7 @@ impl Sim {
             if let Some(root) = root {
                 self.roots.push(root);
             }
+            self.collect_production_counter_roots();
         }
         self.begin_status_frame();
         let mut roots = std::mem::take(&mut self.roots);
@@ -727,6 +759,8 @@ impl Sim {
         self.advance_projectiles(&mut frame_derived, &mut frame_fused);
         self.advance_tile_effects(&mut frame_derived, &mut frame_fused);
         self.settle_effects(&mut frame_derived, &mut frame_fused);
+        self.drain_production_counters(&mut frame_derived, &mut frame_fused);
+        self.advance_production(&mut frame_derived, &mut frame_fused);
         if !frame_fused {
             self.auto_weapons(&mut frame_derived, &mut frame_fused);
             self.settle_effects(&mut frame_derived, &mut frame_fused);
@@ -735,9 +769,14 @@ impl Sim {
         self.settle_effects(&mut frame_derived, &mut frame_fused);
         self.drain_due_statuses(&mut frame_derived, &mut frame_fused);
         self.settle_effects(&mut frame_derived, &mut frame_fused);
+        self.drain_production_counters(&mut frame_derived, &mut frame_fused);
         Ok(self.frame)
     }
     fn despawn_entity(&mut self, entity: SlotHandle) {
+        self.despawn_entity_with_refund(entity, true);
+    }
+    fn despawn_entity_with_refund(&mut self, entity: SlotHandle, refund: bool) {
+        self.remove_factory_production(entity, refund);
         let slot = entity.slot;
         let pose = self.spatial_pose_slot(entity).expect("live entity");
         let membership =

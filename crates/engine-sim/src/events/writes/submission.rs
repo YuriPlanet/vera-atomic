@@ -176,7 +176,7 @@ impl Sim {
                 if let SlotTarget::Entity(entity) = write.target
                     && self.is_alive_slot(entity)
                 {
-                    self.despawn_entity(entity);
+                    self.despawn_entity_with_refund(entity, false);
                 }
             }
         }

@@ -315,6 +315,7 @@ record!(EventDef {
 });
 record!(ConditionDef { op, all, any, not });
 record!(EffectDef { op, sequence, set });
+record!(AbilityCost { counter, amount });
 record!(AbilityDef {
     trigger_mode,
     target_filter,
@@ -323,6 +324,7 @@ record!(AbilityDef {
     auto_charge,
     charge_time,
     cost_mode,
+    cost,
     cast_steps,
     cancel_on_right_click,
     on_cancel_effect,
@@ -369,7 +371,17 @@ record!(DataLinkDef {
     conditions,
     apply_to_child
 });
-record!(QueueManagerDef { mode });
+impl Encode for (i32, i32) {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+        self.1.encode(out);
+    }
+}
+record!(QueueManagerDef {
+    mode,
+    capacity,
+    exit_offsets
+});
 record!(UiButtonDef {
     panel,
     sort_weight,
@@ -418,7 +430,7 @@ record!(TileEffectDef {
 record!(ValueExprDef { ops });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 15];
+    let mut out = vec![0x56, 0x41, 0, 16];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -450,6 +462,52 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn production_records_have_stable_encodings() {
+        let mut bytes = Vec::new();
+        AbilityCost {
+            counter: CounterId(258),
+            amount: 100,
+        }
+        .encode(&mut bytes);
+        assert_eq!(bytes, [2, 1, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.clear();
+        AbilityDef {
+            cost_mode: Some(CostMode::Prepay),
+            cost: Some(AbilityCost {
+                counter: CounterId(258),
+                amount: 100,
+            }),
+            ..AbilityDef::default()
+        }
+        .encode(&mut bytes);
+        let mut expected = vec![0, 0, 0]; // trigger, filter, cooldown
+        expected.extend_from_slice(&[0; 4]); // effects
+        expected.extend_from_slice(&[0, 0, 1, 0, 1]); // charge and cost presence
+        expected.extend_from_slice(&[2, 1, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0]);
+        expected.extend_from_slice(&[0; 4]); // cast steps
+        expected.push(0); // cancel flag
+        expected.extend_from_slice(&[0; 4]); // cancel effects
+        expected.extend_from_slice(&[0, 0]); // queue and entity
+        expected.extend_from_slice(&[0; 4]); // eject effects
+        expected.push(0); // data link
+        assert_eq!(bytes, expected);
+        bytes.clear();
+        QueueManagerDef {
+            mode: Some(QueueMode::SingleThread),
+            capacity: Some(256),
+            exit_offsets: vec![(1, -2), (-64, 64)],
+        }
+        .encode(&mut bytes);
+        assert_eq!(
+            bytes,
+            [
+                1, 0, 1, 0, 1, 2, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 192, 255, 255, 255, 64,
+                0, 0, 0
+            ]
+        );
+    }
 
     #[test]
     fn area_effects_have_explicit_stable_encodings() {

@@ -1,16 +1,53 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Fixed, asset-independent movement and allocator replay scenario.
+//! Fixed, asset-independent movement, production and allocator replay scenario.
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
 use engine_net::{Recorder, Replay, ReplayError};
 use engine_schema::compile_ini;
-use engine_sim::{Command, HouseId, HouseSetup, MovementDiagnosticKind, Position, Sim};
+use engine_sim::{
+    Command, HouseId, HouseSetup, MovementDiagnosticKind, Position, ScopeTarget, Sim,
+};
 use std::{io, sync::Arc};
 
-const RULES: &str =
-    "[Locomotor:T]\nMode=GroundTrack\nSpeed=1\n[Entity:Tank]\nLocomotor=T\n[Entity:Wall]\n";
+const RULES: &str = "\
+[Locomotor:T]
+Mode=GroundTrack
+Speed=1
+[Entity:Tank]
+Locomotor=T
+[Entity:Wall]
+[Entity:Factory]
+Abilities=Build
+[Entity:Output]
+Events=CountProduction
+[Entity:ExitBlocker]
+[Counter:Funds]
+Scope=House
+Min=0
+Max=100
+Initial=100
+[Counter:Produced]
+Scope=House
+Min=0
+Max=4
+Initial=0
+[Ability:Build]
+TriggerMode=Active
+QueueManager=Single
+ChargeTime=3
+CostMode=Prepay
+Cost=Funds(50)
+ProduceEntity=Output
+[QueueManager:Single]
+Mode=SingleThread
+Capacity=1
+ExitOffsets=Offset(1,0)
+[Event:CountProduction]
+Event=OnProducedFromFactory
+Effect=Eff_AddCounter(CasterHouse,Produced,1)
+";
 fn map() -> Arc<StaticMap> {
     Arc::new(
         StaticMap::from_cells(
@@ -49,12 +86,22 @@ fn house() -> Vec<HouseSetup> {
 pub struct Observations {
     pub congested: bool,
     pub replaced: bool,
+    pub paid_while_exit_blocked: bool,
+    pub produced: bool,
+    pub cancelled_refunded: bool,
+    pub removed_factory_refunded: bool,
 }
 pub fn record() -> io::Result<(Replay, Observations)> {
     let compiled = compile_ini("movement-lifecycle.ini", RULES)
         .map_err(|e| io::Error::other(format!("{e:?}")))?;
     let wall = compiled.symbols.template("Wall").unwrap();
     let tank_template = compiled.symbols.template("Tank").unwrap();
+    let factory_template = compiled.symbols.template("Factory").unwrap();
+    let exit_blocker = compiled.symbols.template("ExitBlocker").unwrap();
+    let output = compiled.symbols.template("Output").unwrap();
+    let build = compiled.symbols.ability("Build").unwrap();
+    let funds = compiled.symbols.counter("Funds").unwrap();
+    let produced = compiled.symbols.counter("Produced").unwrap();
     let spawn_wall = || Command::Spawn {
         template: wall,
         house: HouseId(0),
@@ -67,6 +114,16 @@ pub fn record() -> io::Result<(Replay, Observations)> {
             position: position(0, 1),
         },
         spawn_wall(),
+        Command::Spawn {
+            template: factory_template,
+            house: HouseId(0),
+            position: position(6, -2),
+        },
+        Command::Spawn {
+            template: exit_blocker,
+            house: HouseId(0),
+            position: position(7, -2),
+        },
     ];
     let map = map();
     let mut sim = Sim::try_new_on_map(compiled.rules.clone(), house(), Arc::clone(&map))
@@ -81,10 +138,22 @@ pub fn record() -> io::Result<(Replay, Observations)> {
         .entities()
         .find(|&id| sim.template(id) == Some(wall))
         .unwrap();
+    let factory = sim
+        .entities()
+        .find(|&id| sim.template(id) == Some(factory_template))
+        .unwrap();
+    let blocked_exit = sim
+        .entities()
+        .find(|&id| sim.template(id) == Some(exit_blocker))
+        .unwrap();
     let mut recorder = Recorder::new(&compiled.rules, Arc::clone(&map), house(), setup)?;
     let mut observations = Observations {
         congested: false,
         replaced: false,
+        paid_while_exit_blocked: false,
+        produced: false,
+        cancelled_refunded: false,
+        removed_factory_refunded: false,
     };
     for frame in 1..=500 {
         let commands = match frame {
@@ -100,6 +169,20 @@ pub fn record() -> io::Result<(Replay, Observations)> {
                 points: vec![CellCoord { x: 3, y: 2 }, CellCoord { x: 2, y: 1 }],
                 append: true,
             }],
+            10 | 55 | 90 => vec![Command::RequestAbility {
+                house: HouseId(0),
+                caster: factory,
+                ability: build,
+            }],
+            18 => vec![Command::Despawn {
+                entity: blocked_exit,
+            }],
+            56 => vec![Command::CancelProduction {
+                house: HouseId(0),
+                factory,
+                order: sim.production_queue(factory)[0].id,
+            }],
+            95 => vec![Command::Despawn { entity: factory }],
             100 => vec![
                 Command::Despawn {
                     entity: wall_handle,
@@ -119,12 +202,44 @@ pub fn record() -> io::Result<(Replay, Observations)> {
             .movement_diagnostics()
             .iter()
             .any(|d| d.kind == MovementDiagnosticKind::Congested);
+        let scope = ScopeTarget::House(HouseId(0));
+        match frame {
+            17 => {
+                observations.paid_while_exit_blocked = sim.counter(scope, funds) == Some(50)
+                    && sim.counter(scope, produced) == Some(0);
+            }
+            30 => {
+                observations.produced = sim.counter(scope, produced) == Some(1)
+                    && sim.entities().any(|entity| {
+                        sim.template(entity) == Some(output)
+                            && sim.position(entity) == Some(position(7, -2))
+                    });
+            }
+            56 => {
+                observations.cancelled_refunded = sim.counter(scope, funds) == Some(50)
+                    && sim.production_queue(factory).is_empty();
+            }
+            95 => {
+                observations.removed_factory_refunded = sim.counter(scope, funds) == Some(50)
+                    && sim.counter(scope, produced) == Some(1);
+            }
+            _ => {}
+        }
         if frame == 100 {
             observations.replaced = !sim.is_alive(wall_handle)
                 && sim.entities().any(|id| {
                     sim.template(id) == Some(wall) && sim.position(id) == Some(position(1, 1))
                 });
         }
+    }
+    if !(observations.paid_while_exit_blocked
+        && observations.produced
+        && observations.cancelled_refunded
+        && observations.removed_factory_refunded)
+    {
+        return Err(io::Error::other(
+            "production observations do not match the movement replay scenario",
+        ));
     }
     Ok((recorder.finish()?, observations))
 }
@@ -158,6 +273,10 @@ mod tests {
             observed.replaced,
             "expected a replacement and a stale old ID"
         );
+        assert!(observed.paid_while_exit_blocked);
+        assert!(observed.produced);
+        assert!(observed.cancelled_refunded);
+        assert!(observed.removed_factory_refunded);
         let hashes = verify(&replay).unwrap();
         assert_eq!(hashes.len(), 500);
         let crlf = hashes

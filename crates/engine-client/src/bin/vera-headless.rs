@@ -53,7 +53,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("vera-headless verify-synthetic movement-lifecycle INPUT");
         println!("vera-headless record-synthetic combat OUTPUT");
         println!("vera-headless verify-synthetic combat INPUT");
-        println!("vera-headless bench m2-scale mixed|burst|status HASH_OUTPUT");
+        println!("vera-headless bench m2-scale mixed|burst|status|production HASH_OUTPUT");
         return Ok(());
     }
     if operation == "inspect-spawn" {
@@ -133,10 +133,14 @@ fn run() -> Result<(), Box<dyn Error>> {
                 let (replay, observations) = movement_lifecycle::record()?;
                 replay.write_file(path)?;
                 println!(
-                    "recorded_frames={} congested={} entity_replaced={}",
+                    "recorded_frames={} congested={} entity_replaced={} production_waited={} produced={} cancel_refund={} destroy_refund={}",
                     replay.frame_count(),
                     observations.congested,
-                    observations.replaced
+                    observations.replaced,
+                    observations.paid_while_exit_blocked,
+                    observations.produced,
+                    observations.cancelled_refunded,
+                    observations.removed_factory_refunded
                 );
             }
         } else {

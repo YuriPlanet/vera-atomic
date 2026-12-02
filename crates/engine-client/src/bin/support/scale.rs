@@ -21,6 +21,8 @@ const PATROLLERS: usize = 16;
 
 #[path = "scale_status.rs"]
 mod conditioned_status;
+#[path = "scale_production.rs"]
+mod production;
 
 fn center(x: i32, y: i32) -> Position {
     let coordinate = |axis| SimFixed::from_bits((i64::from(axis) << 32) + (1 << 31));
@@ -50,7 +52,13 @@ pub fn run(profile: &str, output: &Path) -> Result<(), Box<dyn Error>> {
         "mixed" => false,
         "burst" => true,
         "status" => return conditioned_status::run(output),
-        _ => return Err(io::Error::other("expected scale profile mixed, burst or status").into()),
+        "production" => return production::run(output),
+        _ => {
+            return Err(io::Error::other(
+                "expected scale profile mixed, burst, status or production",
+            )
+            .into());
+        }
     };
     let map = Arc::new(StaticMap::from_cells(
         (-128..128)

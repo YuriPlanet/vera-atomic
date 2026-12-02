@@ -10,6 +10,39 @@ impl Sim {
         budget: &mut DerivedBudget,
         firepower: Option<i64>,
     ) -> BucketResult<i64> {
+        // Escrow belongs to the same bucket as destruction: merge it with
+        // ordinary counter writes before clamping and reserving derived events.
+        let mut destroyed: Vec<_> = writes
+            .iter()
+            .copied()
+            .filter(|write| {
+                matches!(write.op, Write::Destroy) && matches!(write.target, SlotTarget::Entity(_))
+            })
+            .collect();
+        destroyed.sort_unstable_by_key(|write| (write.target, write.rule));
+        destroyed.dedup_by_key(|write| write.target);
+        for write in destroyed {
+            let SlotTarget::Entity(factory) = write.target else {
+                unreachable!()
+            };
+            if self.is_alive_slot(factory) {
+                self.production_refunds(factory, |payer, counter, amount| {
+                    writes.push(PendingWrite {
+                        target: SlotTarget::House(payer),
+                        op: Write::Counter(
+                            counter,
+                            CounterWrite {
+                                amount: i128::from(amount),
+                                set: None,
+                            },
+                        ),
+                        rule: write.rule,
+                        event: write.event,
+                        damage_origin: None,
+                    })
+                });
+            }
+        }
         let mut rewrite = None;
         for write in writes.iter() {
             if let Write::SetDamage(value) = write.op {
