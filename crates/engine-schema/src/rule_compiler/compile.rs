@@ -238,6 +238,8 @@ pub fn compile(
                 visual_slot: r.optional("VisualSlot"),
             }),
             Kind::CastStep => tables.cast_steps.push(CastStepDef {
+                input: r.optional("Input"),
+                capture_area: r.optional("CaptureArea"),
                 target_filter: r.optional("TargetFilter"),
                 range: r.optional("Range"),
                 inhibitor_filter: r.optional("InhibitorFilter"),

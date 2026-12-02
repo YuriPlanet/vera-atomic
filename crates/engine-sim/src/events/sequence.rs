@@ -12,6 +12,7 @@ pub(super) struct Lane {
     stack: Vec<Cursor>,
     pub(super) rule: EffectOrigin,
     event: Event,
+    pub(super) initial_debit: Option<PendingWrite>,
 }
 impl Lane {
     pub(super) fn new(id: EffectId, rule: EffectOrigin, event: Event) -> Self {
@@ -19,6 +20,7 @@ impl Lane {
             stack: vec![Cursor { id, next: 0 }],
             rule,
             event,
+            initial_debit: None,
         }
     }
     fn next(&mut self, rules: &Rules, budget: &mut usize) -> BucketResult<Option<Effect>> {
@@ -61,17 +63,20 @@ pub(super) struct Group {
     context: EventContext,
     lanes: Vec<Lane>,
     token: usize,
+    pending_cast_debit: Option<PendingWrite>,
     previous_sibling: Option<usize>,
     last_child: Option<usize>,
 }
 impl Group {
-    pub(super) fn new(mut context: EventContext, lanes: Vec<Lane>, token: usize) -> Self {
+    pub(super) fn new(mut context: EventContext, mut lanes: Vec<Lane>, token: usize) -> Self {
         context.event.depth += 1;
         context.event.sequence_parent = None;
+        let pending_cast_debit = lanes.first_mut().and_then(|lane| lane.initial_debit.take());
         Self {
             context,
             lanes,
             token,
+            pending_cast_debit,
             previous_sibling: None,
             last_child: None,
         }
@@ -179,6 +184,16 @@ impl Sim {
                     if let Some(lane) = group.lanes.first() {
                         budget.reserve(lane.rule)?;
                     }
+                    let accepted = if let Some(debit) = group.pending_cast_debit {
+                        let has_gameplay = writes.preview_gameplay_writes(self, budget)?;
+                        if has_gameplay {
+                            writes.pending.push(debit);
+                            group.pending_cast_debit = None;
+                        }
+                        has_gameplay
+                    } else {
+                        true
+                    };
                     let remaining = self.prepare_writes(
                         &mut writes.pending,
                         &mut budget,
@@ -188,15 +203,16 @@ impl Sim {
                     *frame_derived += budget.reserved;
                     self.damage.remaining = remaining;
                     self.commit_writes(&writes.pending, group.context, &mut queue, &mut chain);
-                    Ok(())
+                    Ok(accepted)
                 })();
                 self.save_write_budget(work);
                 writes.clear();
                 self.event_writes = writes;
-                if let Err(error) = result {
-                    self.fail_bucket(error, &mut chain, fused);
-                } else {
-                    action_committed |= action_token == Some(group.token);
+                match result {
+                    Err(error) => self.fail_bucket(error, &mut chain, fused),
+                    Ok(accepted) => {
+                        action_committed |= accepted && action_token == Some(group.token)
+                    }
                 }
                 self.drain_queue(&mut queue, &[], frame_derived, fused, &mut chain);
                 queue.clear();

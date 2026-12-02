@@ -208,6 +208,10 @@ impl Parse for EffectOp {
                 ActorSelector::parse(a0, i)?,
                 DestinationSelector::parse(a1, i)?,
             ),
+            ("Eff_Relocate", [actor, destination]) => Self::Relocate(
+                ActorSelector::parse(actor, i)?,
+                DestinationSelector::parse(destination, i)?,
+            ),
             ("Eff_PlayAnimation", [a0, a1]) => {
                 Self::PlayAnimation(ActorSelector::parse(a0, i)?, TagId::parse(a1, i)?)
             }

@@ -185,7 +185,48 @@ fn spend_effect_work(budget: &mut usize, count: usize, rule: EffectOrigin) -> Bu
     }
 }
 
+impl PendingWrite {
+    pub(super) fn cast_debit(
+        event: Event,
+        origin: EffectOrigin,
+        house: HouseId,
+        counter: CounterId,
+        amount: i64,
+    ) -> Self {
+        Self {
+            target: SlotTarget::House(house),
+            op: Write::Counter(
+                counter,
+                CounterWrite {
+                    amount: -i128::from(amount),
+                    set: None,
+                },
+            ),
+            rule: origin,
+            event,
+            damage_origin: None,
+        }
+    }
+}
+
 impl BucketWrites {
+    /// A proposed cast fee must not turn an otherwise empty stage into a cast.
+    pub(super) fn preview_gameplay_writes(
+        &mut self,
+        sim: &Sim,
+        mut budget: DerivedBudget,
+    ) -> BucketResult<bool> {
+        if self.pending.is_empty() {
+            return Ok(false);
+        }
+        self.stage_pending.clone_from(&self.pending);
+        let result = sim
+            .prepare_writes(&mut self.stage_pending, &mut budget, None)
+            .map(|_| !self.stage_pending.is_empty());
+        self.stage_pending.clear();
+        result
+    }
+
     pub(super) fn clear(&mut self) {
         self.leaves.clear();
         self.expanded.clear();

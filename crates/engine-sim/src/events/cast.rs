@@ -1,0 +1,438 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::validation::primitives::{EffectContext, ability_timer_supported, effect_supported};
+use super::*;
+use crate::abilities::{CastExecution, CastStepResult};
+use engine_schema::{CastInput, DestinationSelector, ModifierKind};
+
+fn group_leaf(effect: Effect) -> Option<Effect> {
+    match effect {
+        Effect::SetTag {
+            actor: ActorSelector::TargetGroup,
+            tag,
+            present,
+        } => Some(Effect::SetTag {
+            actor: ActorSelector::Target,
+            tag,
+            present,
+        }),
+        Effect::AddCounter {
+            actor: ActorSelector::TargetGroup,
+            counter,
+            delta,
+        } => Some(Effect::AddCounter {
+            actor: ActorSelector::Target,
+            counter,
+            delta,
+        }),
+        Effect::Heal(ActorSelector::TargetGroup, value) => {
+            Some(Effect::Heal(ActorSelector::Target, value))
+        }
+        _ => None,
+    }
+}
+
+/// Session-specific leaves may bind captured members directly at the stage.
+/// Named effect graphs have the ordinary event bindings.
+pub(super) fn cast_effects_supported(
+    rules: &Rules,
+    event_rules: &EventRules,
+    template: TemplateId,
+    ability: AbilityId,
+    validation: &mut effects::EventValidation,
+) -> bool {
+    let Some(def) = rules.abilities.get(ability.0 as usize) else {
+        return false;
+    };
+    let validate =
+        |stage: &[Effect], ending: &[Effect], input, validation: &mut effects::EventValidation| {
+            let mut ordinary = Vec::new();
+            let mut relocates = false;
+            for effect in stage.iter().chain(ending).copied() {
+                if let Effect::Relocate(actor, destination) = effect {
+                    if actor != ActorSelector::TargetGroup
+                        || destination != DestinationSelector::TargetCell
+                        || input != Some(CastInput::Cell)
+                        || relocates
+                    {
+                        return false;
+                    }
+                    relocates = true;
+                } else {
+                    ordinary.push(group_leaf(effect).unwrap_or(effect));
+                }
+            }
+            let context = EffectContext {
+                has_map: true,
+                entity_subject: true,
+                damage_values: false,
+                self_damage_source: true,
+                launch: input == Some(CastInput::Entity),
+            };
+            let timer_ok =
+                |actor, id, delay| ability_timer_supported(event_rules, template, actor, id, delay);
+            validation.event_supported(rules, &ordinary, &|effect, staged| {
+                (!relocates || staged || !matches!(effect, Effect::DestroyEntity(_)))
+                    && effect_supported(rules, event_rules, context, effect, timer_ok)
+            })
+        };
+    if def.cast_steps.is_empty() {
+        return validate(&[], &def.effects, None, validation);
+    }
+    for (index, id) in def.cast_steps.iter().enumerate() {
+        let Some(step) = rules.cast_steps.get(id.0 as usize) else {
+            return false;
+        };
+        let ending = if index + 1 == def.cast_steps.len() {
+            &def.effects[..]
+        } else {
+            &[]
+        };
+        if step.capture_area.is_some()
+            && (index + 1 == def.cast_steps.len() || !step.effects.is_empty())
+        {
+            return false;
+        }
+        if !validate(&step.effects, ending, step.input, validation) {
+            return false;
+        }
+    }
+    true
+}
+
+impl Sim {
+    fn reject_cast_no_effect(&mut self, cast: CastId, stage: u16) {
+        self.reject_ability(AbilityDiagnosticKind::NoEffect);
+        self.trace_cast_outcome(
+            cast,
+            stage,
+            CastTraceOutcome::Rejected(AbilityDiagnosticKind::NoEffect),
+        );
+    }
+
+    pub(crate) fn execute_cast_step(
+        &mut self,
+        request: CastExecution<'_>,
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+    ) -> CastStepResult {
+        self.trace_cast_stage(&request);
+        if let Some((counter, amount)) = request.pay_on_cast {
+            let target = SlotTarget::House(request.house);
+            let Some(old) = self.counter_slot(target, counter) else {
+                return CastStepResult::Rejected;
+            };
+            let Some(def) = self.rules.counters().get(counter.0 as usize) else {
+                return CastStepResult::Rejected;
+            };
+            if amount <= 0 || i128::from(old) - i128::from(amount) < i128::from(def.min) {
+                self.trace_cast_outcome(request.id, request.stage, CastTraceOutcome::Blocked);
+                return CastStepResult::Blocked;
+            }
+        }
+        let event = Event {
+            bucket: None,
+            subject: SlotTarget::Entity(request.caster),
+            source: Some(request.caster),
+            caster_house: Some(request.house),
+            target: request.target,
+            depth: 0,
+            sequence_parent: None,
+        };
+        let origin = EffectOrigin::Cast(request.id, request.stage);
+        let mut writes = std::mem::take(&mut self.event_writes);
+        let mut queue = std::mem::take(&mut self.chain);
+        let mut budget = self.write_budget();
+        let mut chain = ChainProgress::default();
+        let mut lanes = Vec::new();
+        let pending_before = self.damage.pending.len();
+        let chains_before = self.damage.chains.len();
+        let mut plan = None;
+        let mut blocked = false;
+        let ability = &self.rules.abilities[request.ability.0 as usize];
+        let stage = usize::from(request.stage);
+        let local = ability
+            .cast_steps
+            .get(stage)
+            .map_or(&[][..], |id| &self.rules.cast_steps[id.0 as usize].effects);
+        let ending = if stage + 1 >= ability.cast_steps.len() {
+            &ability.effects[..]
+        } else {
+            &[]
+        };
+        let result = request
+            .target
+            .map(|_| {
+                self.combined_modifier_bounded(
+                    request.caster,
+                    ModifierKind::WeaponDamage,
+                    &mut budget.effects,
+                )
+                .map_err(|()| (origin, DiagnosticKind::EffectWorkLimit))
+            })
+            .transpose()
+            .and_then(|firepower| {
+                for effects in [local, ending] {
+                    self.collect_effect_list(
+                        event,
+                        origin,
+                        effects,
+                        &mut writes.leaves,
+                        &mut lanes,
+                        &mut budget.effects,
+                    )?;
+                }
+                Ok(firepower)
+            })
+            .and_then(|firepower| {
+                let original = std::mem::take(&mut writes.leaves);
+                for (rule, effect, context) in original {
+                    if matches!(effect, Effect::Relocate(..)) {
+                        let Some(cell) = request.target_cell else {
+                            blocked = true;
+                            continue;
+                        };
+                        plan = self.plan_relocation(request.captured, cell);
+                        blocked |= plan.as_ref().is_none_or(Vec::is_empty);
+                    } else if let Some(effect) = group_leaf(effect) {
+                        budget.effects = budget
+                            .effects
+                            .checked_sub(request.captured.len())
+                            .ok_or((rule, DiagnosticKind::EffectWorkLimit))?;
+                        for &(member, _, _) in request.captured {
+                            if !self.is_alive_slot(member) {
+                                blocked = true;
+                                break;
+                            }
+                            writes.leaves.push((
+                                rule,
+                                effect,
+                                Event {
+                                    target: Some(member),
+                                    ..context
+                                },
+                            ));
+                        }
+                    } else {
+                        writes.leaves.push((rule, effect, context));
+                    }
+                }
+                if blocked {
+                    return Ok(firepower);
+                }
+                self.collect_leaves(event, &mut writes, &mut budget)?;
+                Ok(firepower)
+            });
+        self.save_write_budget(budget);
+        if blocked && result.is_ok() {
+            writes.clear();
+            self.event_writes = writes;
+            self.chain = queue;
+            self.trace_cast_outcome(request.id, request.stage, CastTraceOutcome::Blocked);
+            return CastStepResult::Blocked;
+        }
+        let mut no_effect = false;
+        let result = result.and_then(|firepower| {
+            if let Some((counter, amount)) = request.pay_on_cast {
+                let debit = PendingWrite::cast_debit(event, origin, request.house, counter, amount);
+                let preview = DerivedBudget::new(event.depth, chain.status.derived, *frame_derived);
+                if plan.is_some() || writes.preview_gameplay_writes(self, preview)? {
+                    writes.pending.push(debit);
+                } else if let Some(first) = lanes.first_mut() {
+                    first.initial_debit = Some(debit);
+                } else {
+                    no_effect = true;
+                    return Ok(false);
+                }
+            }
+            self.commit_bucket(
+                EventContext { event, firepower },
+                &mut writes,
+                lanes,
+                &mut queue,
+                &mut chain,
+                frame_derived,
+            )
+        });
+        writes.clear();
+        self.event_writes = writes;
+        if no_effect {
+            self.chain = queue;
+            self.reject_cast_no_effect(request.id, request.stage);
+            return CastStepResult::Rejected;
+        }
+        let immediate = match result {
+            Ok(committed) => committed || plan.is_some(),
+            Err(error) => {
+                self.fail_bucket(error, &mut chain, frame_fused);
+                self.chain = queue;
+                return CastStepResult::Rejected;
+            }
+        };
+        if let Some(plan) = plan {
+            self.commit_relocation(&plan);
+        }
+        if immediate {
+            self.trace_cast_outcome(request.id, request.stage, CastTraceOutcome::Committed);
+        }
+        let diagnostics_before = self.ability_diagnostics().len();
+        self.drain_queue(&mut queue, &[], frame_derived, frame_fused, &mut chain);
+        queue.clear();
+        self.chain = queue;
+        let staged = self.settle_own_hits(
+            pending_before,
+            chains_before,
+            chain.token,
+            frame_derived,
+            frame_fused,
+        );
+        if !immediate {
+            if !staged {
+                if request.pay_on_cast.is_some()
+                    && !*frame_fused
+                    && self.ability_diagnostics().len() == diagnostics_before
+                {
+                    self.reject_cast_no_effect(request.id, request.stage);
+                }
+                return CastStepResult::Rejected;
+            }
+            self.trace_cast_outcome(request.id, request.stage, CastTraceOutcome::Committed);
+        }
+        CastStepResult::Completed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cast_with_no_effective_root_writes_charges_in_its_first_committed_stage() {
+        let ini = "\
+[Entity:Caster]
+Components=Abilities,Counters,Vitality
+Abilities=Use,HealOnly
+Counters=Fired
+Vitality.MaxHP=10
+[Counter:Fired]
+Scope=Entity
+Min=0
+Max=1
+Initial=0
+[Counter:Money]
+Scope=House
+Min=0
+Max=10
+Initial=10
+[Ability:Use]
+TriggerMode=Active
+CostMode=PayOnCast
+Cost=Money(5)
+Effects=Eff_Heal(Self,1),Fire
+[Effect:Fire]
+Sequence=Mark
+[Effect:Mark]
+Op=Eff_AddCounter(Self,Fired,1)
+[Ability:HealOnly]
+TriggerMode=Active
+CostMode=PayOnCast
+Cost=Money(5)
+Effects=Eff_Heal(Self,1)";
+        let compiled = engine_schema::compile_ini("sequence-cost.ini", ini).unwrap();
+        let template = compiled.symbols.template("Caster").unwrap();
+        let ability = compiled.symbols.ability("Use").unwrap();
+        let money = compiled.symbols.counter("Money").unwrap();
+        let fired = compiled.symbols.counter("Fired").unwrap();
+        let house = HouseId(0);
+        let map = std::sync::Arc::new(
+            engine_map::StaticMap::from_cells(vec![(
+                CellCoord { x: 0, y: 0 },
+                engine_map::TerrainCell {
+                    height: 0,
+                    blocked: false,
+                    edges: 15,
+                },
+            )])
+            .unwrap(),
+        );
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map,
+        )
+        .unwrap();
+        sim.step(&[Command::Spawn {
+            template,
+            house,
+            position: Position {
+                x: SimFixed::from_bits(1 << 31),
+                y: SimFixed::from_bits(1 << 31),
+            },
+        }])
+        .unwrap();
+        let caster = sim.entities().next().unwrap();
+        let handle = sim.registry.get(caster).unwrap();
+        let request = || CastExecution {
+            id: CastId(0),
+            caster: handle,
+            house,
+            ability,
+            stage: 0,
+            target: None,
+            target_cell: None,
+            captured: &[],
+            pay_on_cast: Some((money, 5)),
+        };
+        sim.set_rule_trace_enabled(true);
+        let mut derived = MAX_FRAME_DERIVED_EVENTS - 2;
+        let mut fused = false;
+        assert_eq!(
+            sim.execute_cast_step(request(), &mut derived, &mut fused),
+            CastStepResult::Rejected
+        );
+        assert!(fused);
+        assert_eq!(sim.counter(ScopeTarget::House(house), money), Some(10));
+        assert_eq!(sim.counter(ScopeTarget::Entity(caster), fired), Some(0));
+        assert!(sim.rule_trace().iter().any(|record| matches!(
+            record.event,
+            RuleTraceEvent::Outcome {
+                outcome: CastTraceOutcome::Rejected(AbilityDiagnosticKind::EffectFailure(
+                    DiagnosticKind::FrameEventLimit
+                )),
+                ..
+            }
+        )));
+
+        derived = 0;
+        fused = false;
+        assert_eq!(
+            sim.execute_cast_step(request(), &mut derived, &mut fused),
+            CastStepResult::Completed
+        );
+        assert_eq!(sim.counter(ScopeTarget::House(house), money), Some(5));
+        assert_eq!(sim.counter(ScopeTarget::Entity(caster), fired), Some(1));
+        let heal = compiled.symbols.ability("HealOnly").unwrap();
+        assert_eq!(
+            sim.execute_cast_step(
+                CastExecution {
+                    id: CastId(1),
+                    ability: heal,
+                    ..request()
+                },
+                &mut derived,
+                &mut fused,
+            ),
+            CastStepResult::Rejected
+        );
+        assert_eq!(sim.counter(ScopeTarget::House(house), money), Some(5));
+        assert!(
+            sim.ability_diagnostics()
+                .iter()
+                .any(|d| d.kind == AbilityDiagnosticKind::NoEffect)
+        );
+    }
+}

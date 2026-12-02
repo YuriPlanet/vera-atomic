@@ -53,7 +53,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("vera-headless verify-synthetic movement-lifecycle INPUT");
         println!("vera-headless record-synthetic combat OUTPUT");
         println!("vera-headless verify-synthetic combat INPUT");
-        println!("vera-headless bench m2-scale mixed|burst|status|production HASH_OUTPUT");
+        println!("vera-headless trace-synthetic combat OUTPUT");
+        println!(
+            "vera-headless bench m2-scale mixed|burst|status|production|abilities HASH_OUTPUT"
+        );
         return Ok(());
     }
     if operation == "inspect-spawn" {
@@ -106,6 +109,31 @@ fn run() -> Result<(), Box<dyn Error>> {
             return Err(io::Error::other("unexpected trailing argument").into());
         }
         return scale::run(&profile.to_string_lossy(), &output);
+    }
+    if operation == "trace-synthetic" {
+        if args.next().as_deref() != Some(std::ffi::OsStr::new("combat")) {
+            return Err(io::Error::other("expected combat scenario").into());
+        }
+        let path = PathBuf::from(
+            args.next()
+                .ok_or_else(|| io::Error::other("missing trace path"))?,
+        );
+        if args.next().is_some() {
+            return Err(io::Error::other("unexpected trailing argument").into());
+        }
+        use std::io::Write;
+        let (_, _, trace) = combat::record_with_trace(true)?;
+        let mut output = io::BufWriter::new(
+            std::fs::File::options()
+                .write(true)
+                .create_new(true)
+                .open(path)?,
+        );
+        for record in trace {
+            writeln!(output, "frame={} {:?}", record.frame, record.event)?;
+        }
+        output.flush()?;
+        return Ok(());
     }
     if operation == "record-synthetic" || operation == "verify-synthetic" {
         let scenario = args

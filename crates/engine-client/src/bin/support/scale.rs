@@ -19,6 +19,8 @@ const FRAMES: usize = 500;
 const PER_HOUSE: usize = 625;
 const PATROLLERS: usize = 16;
 
+#[path = "scale_abilities.rs"]
+mod active_abilities;
 #[path = "scale_status.rs"]
 mod conditioned_status;
 #[path = "scale_production.rs"]
@@ -51,11 +53,12 @@ pub fn run(profile: &str, output: &Path) -> Result<(), Box<dyn Error>> {
     let burst = match profile {
         "mixed" => false,
         "burst" => true,
+        "abilities" => return active_abilities::run(output),
         "status" => return conditioned_status::run(output),
         "production" => return production::run(output),
         _ => {
             return Err(io::Error::other(
-                "expected scale profile mixed, burst, status or production",
+                "expected scale profile mixed, burst, status, production or abilities",
             )
             .into());
         }
