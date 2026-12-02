@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::topology::preflight::TopologyPreflightError;
 
 impl Sim {
     pub(in crate::events) fn prepare_writes(
@@ -9,8 +10,9 @@ impl Sim {
         writes: &mut Vec<PendingWrite>,
         budget: &mut DerivedBudget,
         firepower: Option<i64>,
-    ) -> BucketResult<i64> {
-        // Refund sessions invalidated by this entire bucket exactly once.
+    ) -> BucketResult<PreparedWrites> {
+        // A host's children are destroyed by the same commit. Resolve this
+        // complete set before preparing any competing identity operation or refund.
         let mut destroyed: Vec<_> = writes
             .iter()
             .filter_map(|write| {
@@ -23,7 +25,90 @@ impl Sim {
             .collect();
         destroyed.sort_unstable_by_key(|(entity, write)| (*entity, write.rule));
         destroyed.dedup_by_key(|(entity, _)| *entity);
-        for &(factory, write) in &destroyed {
+        let explicit = destroyed.len();
+        for index in 0..explicit {
+            let (entity, write) = destroyed[index];
+            let children = self.topology_children(entity);
+            budget.spend_topology(children.len(), write.rule)?;
+            destroyed.extend(children.iter().copied().map(|child| (child, write)));
+        }
+        destroyed.sort_unstable_by_key(|(entity, write)| (*entity, write.rule));
+        destroyed.dedup_by_key(|(entity, _)| *entity);
+        let destroyed_entities: Vec<_> = destroyed.iter().map(|(entity, _)| *entity).collect();
+        let mut invalidated =
+            self.prepare_ownership_and_transforms(writes, budget, &destroyed_entities)?;
+        let topology: Vec<_> = writes
+            .iter()
+            .filter_map(|write| {
+                if let Write::Topology(op) = write.op {
+                    Some((op, write.rule))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let prepared_topology = if topology.is_empty() {
+            Vec::new()
+        } else {
+            let ops: Vec<_> = topology.iter().map(|(op, _)| *op).collect();
+            let origin = topology.iter().map(|(_, rule)| *rule).min().unwrap();
+            let prepared = self
+                .prepare_topology_bounded(&ops, &mut budget.topology_remaining)
+                .map_err(|error| {
+                    (
+                        origin,
+                        match error {
+                            TopologyPreflightError::Invalid => DiagnosticKind::InvalidTopology,
+                            TopologyPreflightError::Budget => DiagnosticKind::TopologyWorkLimit,
+                        },
+                    )
+                })?;
+            let participants = self.topology_participants(&ops);
+            let mut claims = self.prepared_topology_cells(&prepared);
+            for write in writes.iter() {
+                if let (SlotTarget::Entity(entity), Write::Transform(template, _)) =
+                    (write.target, write.op)
+                {
+                    let position = self.position_slot(entity).expect("preflighted transform");
+                    claims.extend(
+                        self.template_cells(template, position.cell_floor())
+                            .expect("preflighted footprint"),
+                    );
+                }
+            }
+            claims.sort_unstable();
+            if claims.windows(2).any(|pair| pair[0] == pair[1])
+                || participants.iter().any(|entity| destroyed_entities.binary_search(entity).is_ok())
+                || writes.iter().any(|write| match write.op {
+                    Write::Launch(_, source) => {
+                        participants.binary_search(&source).is_ok()
+                            || matches!(write.target, SlotTarget::Entity(target) if participants.binary_search(&target).is_ok())
+                    }
+                    Write::TileEffect(_) => matches!(write.target, SlotTarget::Entity(target) if participants.binary_search(&target).is_ok()),
+                    _ => false,
+                })
+                || writes.iter().any(|write| matches!(write.op, Write::Destroy | Write::Transform(..) | Write::RecordOwner | Write::TransferOwner(_) | Write::RestoreOwner)
+                    && matches!(write.target, SlotTarget::Entity(entity) if participants.binary_search(&entity).is_ok()))
+            {
+                return Err((origin, DiagnosticKind::InvalidTopology));
+            }
+            for (op, rule) in topology {
+                if matches!(
+                    op,
+                    crate::topology::TopologyOp::Enter { .. }
+                        | crate::topology::TopologyOp::Exit { .. }
+                ) {
+                    budget.reserve(rule)?;
+                }
+            }
+            prepared
+        };
+        // Derive all production and ability refunds only after conflict checks.
+        let mut refundable = destroyed;
+        refundable.append(&mut invalidated);
+        refundable.sort_unstable_by_key(|(entity, write)| (*entity, write.rule));
+        refundable.dedup_by_key(|(entity, _)| *entity);
+        for &(factory, write) in &refundable {
             if self.is_alive_slot(factory) {
                 self.production_refunds(factory, |payer, counter, amount| {
                     writes.push(PendingWrite {
@@ -42,9 +127,12 @@ impl Sim {
                 });
             }
         }
-        if let Some((_, origin)) = destroyed.first().copied() {
-            let entities: Vec<_> = destroyed.iter().map(|(entity, _)| *entity).collect();
-            for (_, _, house, counter, amount) in self.ability_refunds_for_destroy(&entities) {
+        if let Some(&(_, origin)) = refundable
+            .iter()
+            .min_by_key(|(_, write)| (write.target, write.rule))
+        {
+            let invalidated: Vec<_> = refundable.iter().map(|(entity, _)| *entity).collect();
+            for (_, _, house, counter, amount) in self.ability_refunds_for_destroy(&invalidated) {
                 writes.push(PendingWrite {
                     target: SlotTarget::House(house),
                     op: Write::Counter(
@@ -93,12 +181,23 @@ impl Sim {
         });
         let mut read = 0;
         let mut kept = 0;
-        let mut launch_capacity = self.registry.available().min(self.entities.available());
+        let (retired_storage, retired_external) = self.transform_retired_slots(writes);
+        let mut launch_capacity = (self.registry.available() - retired_external)
+            .min(self.entities.available() - retired_storage);
         while read < writes.len() {
             let mut merged = writes[read];
             read += 1;
             while let Some(next) = writes.get(read)
-                && !matches!(merged.op, Write::Launch(..) | Write::Transfer(..))
+                && !matches!(
+                    merged.op,
+                    Write::Launch(..)
+                        | Write::Transfer(..)
+                        | Write::Topology(..)
+                        | Write::RecordOwner
+                        | Write::TransferOwner(_)
+                        | Write::RestoreOwner
+                        | Write::Transform(..)
+                )
                 && (next.target, next.op.field()) == (merged.target, merged.op.field())
                 && (!matches!(merged.op, Write::Damage(..))
                     || damage_group(next, firepower) == damage_group(&merged, firepower))
@@ -168,10 +267,25 @@ impl Sim {
                     }
                     budget.reserve(merged.rule)?;
                 }
-                Write::Launch(..) => {
+                Write::Launch(_, source) => {
+                    let SlotTarget::Entity(target) = merged.target else {
+                        unreachable!("launch requires an entity target");
+                    };
+                    if self.spatial_pose_slot(*source).is_none()
+                        || self.spatial_pose_slot(target).is_none()
+                    {
+                        return Err((merged.rule, DiagnosticKind::InvalidTopology));
+                    }
                     launch_capacity = launch_capacity
                         .checked_sub(1)
                         .ok_or((merged.rule, DiagnosticKind::EntityCapacity))?;
+                }
+                Write::TileEffect(_) => {
+                    if let SlotTarget::Entity(entity) = merged.target
+                        && self.position_slot(entity).is_none()
+                    {
+                        continue;
+                    }
                 }
                 _ => {}
             }
@@ -183,7 +297,10 @@ impl Sim {
         if has_transfers {
             self.prepare_transfers(writes, budget, firepower)?;
         }
-        Ok(rewrite.map_or(self.damage.remaining, |(remaining, _)| remaining))
+        Ok(PreparedWrites {
+            remaining: rewrite.map_or(self.damage.remaining, |(remaining, _)| remaining),
+            topology: prepared_topology,
+        })
     }
 
     fn counter_write_candidate(

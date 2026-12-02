@@ -161,7 +161,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 let (replay, observations) = movement_lifecycle::record()?;
                 replay.write_file(path)?;
                 println!(
-                    "recorded_frames={} congested={} entity_replaced={} production_waited={} produced={} reward_produced={} cancel_refund={} destroy_refund={}",
+                    "recorded_frames={} congested={} entity_replaced={} production_waited={} produced={} reward_produced={} cancel_refund={} destroy_refund={} factory_link_kept={}",
                     replay.frame_count(),
                     observations.congested,
                     observations.replaced,
@@ -169,7 +169,8 @@ fn run() -> Result<(), Box<dyn Error>> {
                     observations.produced,
                     observations.reward_produced,
                     observations.cancelled_refunded,
-                    observations.removed_factory_refunded
+                    observations.removed_factory_refunded,
+                    observations.factory_link_kept
                 );
             }
         } else {

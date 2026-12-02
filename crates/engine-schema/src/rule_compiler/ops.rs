@@ -45,6 +45,8 @@ impl Parse for EventOp {
             ("OnProducedFromFactory", []) => Self::ProducedFromFactory,
             ("OnReachTarget", []) => Self::ReachTarget,
             ("OnEntityEnterArea", []) => Self::EntityEnterArea,
+            ("OnEnterContainer", []) => Self::EnterContainer,
+            ("OnExitContainer", []) => Self::ExitContainer,
             ("OnPreTakeDamage", []) => Self::PreTakeDamage,
             ("OnPreArmorDamage", []) => Self::PreArmorDamage,
             ("OnPreFatalDamage", []) => Self::PreFatalDamage,
@@ -125,6 +127,38 @@ impl Parse for EffectOp {
             }
             ("Eff_RemoveStatus", [actor, status]) => {
                 Self::RemoveStatus(ActorSelector::parse(actor, i)?, StatusId::parse(status, i)?)
+            }
+            ("Eff_EnterContainer", [a, b]) => {
+                Self::EnterContainer(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
+            }
+            ("Eff_ExitContainer", [a]) => Self::ExitContainer(ActorSelector::parse(a, i)?),
+            ("Eff_AttachEntity", [a, b]) => {
+                Self::AttachEntity(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
+            }
+            ("Eff_DetachEntity", [a]) => Self::DetachEntity(ActorSelector::parse(a, i)?),
+            ("Eff_PlaceBlueprint", [a]) => Self::PlaceBlueprint(ActorSelector::parse(a, i)?),
+            ("Eff_RecordOwner", [a]) => Self::RecordOwner(ActorSelector::parse(a, i)?),
+            ("Eff_TransferOwner", [a, b]) => {
+                Self::TransferOwner(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
+            }
+            ("Eff_RestoreOwner", [a]) => Self::RestoreOwner(ActorSelector::parse(a, i)?),
+            ("Eff_TransformEntity", [actor, template, options @ ..]) => {
+                let inherit = match options {
+                    [] => false,
+                    [option]
+                        if option.split_once('=').is_some_and(|(key, value)| {
+                            key.trim() == "Inherit" && value.trim() == "HealthRatio"
+                        }) =>
+                    {
+                        true
+                    }
+                    _ => return Err("expected optional Inherit=HealthRatio".into()),
+                };
+                Self::TransformEntity(
+                    ActorSelector::parse(actor, i)?,
+                    TemplateId::parse(template, i)?,
+                    inherit,
+                )
             }
             ("Eff_SearchArea", [actor, area, child]) => Self::SearchArea(
                 ActorSelector::parse(actor, i)?,

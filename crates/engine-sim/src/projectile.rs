@@ -101,12 +101,27 @@ impl Sim {
     /// Non-guided projectiles aim at the target's launch position. Impact binds
     /// Target only if the same generation is still in the destination cell.
     /// The submitting bucket validates statuses after all writes are visible.
+    #[cfg(test)]
     pub(super) fn launch_projectile(
         &mut self,
         source: SlotHandle,
         target: SlotHandle,
         template: TemplateId,
         firepower: i64,
+    ) -> Result<SlotHandle, StepError> {
+        let owner = self
+            .owner_slot(source)
+            .ok_or(StepError::InvalidProjectileSource)?;
+        self.launch_projectile_for_house(source, target, template, firepower, owner)
+    }
+
+    pub(super) fn launch_projectile_for_house(
+        &mut self,
+        source: SlotHandle,
+        target: SlotHandle,
+        template: TemplateId,
+        firepower: i64,
+        owner: HouseId,
     ) -> Result<SlotHandle, StepError> {
         let source_pose = self
             .spatial_pose_slot(source)
@@ -135,7 +150,6 @@ impl Sim {
         if !(1..=(1_i64 << 32)).contains(&speed) {
             return Err(StepError::InvalidProjectileTemplate(template));
         }
-        let owner = self.owner_slot(source).expect("live source");
         let entity = self.register_spawn(
             template,
             owner,

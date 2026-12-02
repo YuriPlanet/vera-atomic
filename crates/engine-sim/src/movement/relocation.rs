@@ -21,6 +21,9 @@ impl Sim {
         let mut cells = Vec::with_capacity(captured.len());
         let mut plan = Vec::with_capacity(captured.len());
         for &(entity, dx, dy) in captured {
+            if !self.can_relocate_topology(entity) {
+                return None;
+            }
             let pose = self.spatial_pose_slot(entity)?;
             if pose.layer != Layer::Ground || pose.surface_id != 0 {
                 return None;

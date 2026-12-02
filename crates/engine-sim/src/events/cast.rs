@@ -73,7 +73,20 @@ pub(super) fn cast_effects_supported(
             let timer_ok =
                 |actor, id, delay| ability_timer_supported(event_rules, template, actor, id, delay);
             validation.event_supported(rules, &ordinary, &|effect, staged| {
-                (!relocates || staged || !matches!(effect, Effect::DestroyEntity(_)))
+                (!relocates
+                    || staged
+                    || !matches!(
+                        effect,
+                        Effect::DestroyEntity(_)
+                            | Effect::EnterContainer(..)
+                            | Effect::ExitContainer(_)
+                            | Effect::AttachEntity(..)
+                            | Effect::DetachEntity(_)
+                            | Effect::PlaceBlueprint(_)
+                            | Effect::TransformEntity(..)
+                            | Effect::TransferOwner(..)
+                            | Effect::RestoreOwner(_)
+                    ))
                     && effect_supported(rules, event_rules, context, effect, timer_ok)
             })
         };

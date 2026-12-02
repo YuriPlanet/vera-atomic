@@ -67,6 +67,35 @@ pub(in crate::events) fn effect_supported(
         |actor| entity_actor(actor) && (actor != ActorSelector::Self_ || context.entity_subject);
     let value_ok = |value| values::value_supported(rules, value, context.damage_values);
     match effect {
+        Effect::EnterContainer(entity, host) | Effect::AttachEntity(entity, host) => {
+            context.has_map && bound_entity(entity) && bound_entity(host)
+        }
+        Effect::ExitContainer(entity)
+        | Effect::DetachEntity(entity)
+        | Effect::PlaceBlueprint(entity) => context.has_map && bound_entity(entity),
+        Effect::RecordOwner(entity) | Effect::RestoreOwner(entity) => bound_entity(entity),
+        Effect::TransferOwner(entity, house) => {
+            bound_entity(entity)
+                && matches!(
+                    house,
+                    ActorSelector::OwnerHouse | ActorSelector::CasterHouse
+                )
+        }
+        Effect::TransformEntity(entity, template, _) => {
+            context.has_map
+                && bound_entity(entity)
+                && rules
+                    .templates()
+                    .get(template.0 as usize)
+                    .is_some_and(|target| {
+                        target
+                            .locomotor
+                            .and_then(|id| rules.locomotors.get(id.0 as usize))
+                            .is_none_or(|locomotor| {
+                                locomotor.mode != Some(engine_schema::LocomotorMode::Ballistic)
+                            })
+                    })
+        }
         Effect::SetTag { actor, .. } => tag_actor(actor),
         Effect::AddCounter {
             actor,

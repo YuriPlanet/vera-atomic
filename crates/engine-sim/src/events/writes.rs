@@ -6,6 +6,7 @@ use super::*;
 mod arbitration;
 mod damage_stages;
 mod expansion;
+mod ownership;
 mod submission;
 mod transfer;
 use engine_schema::{ModifierKind, StatusId, TileEffectId, WarheadId};
@@ -26,6 +27,9 @@ enum Field {
     Status(StatusId),
     Launch(TemplateId, SlotHandle),
     Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
+    Topology(u8, Option<SlotHandle>),
+    Owner(u8, Option<HouseId>),
+    Transform(TemplateId, bool),
 }
 
 #[derive(Clone, Copy)]
@@ -43,6 +47,11 @@ enum Write {
     Status(StatusId, bool),
     Launch(TemplateId, SlotHandle),
     Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
+    Topology(crate::topology::TopologyOp),
+    RecordOwner,
+    TransferOwner(HouseId),
+    RestoreOwner,
+    Transform(TemplateId, bool),
 }
 
 #[derive(Clone, Copy)]
@@ -91,6 +100,17 @@ impl Write {
             Self::Transfer(from, target, to, factor, limit) => {
                 Field::Transfer(from, target, to, factor, limit)
             }
+            Self::Topology(op) => match op {
+                crate::topology::TopologyOp::Enter { host, .. } => Field::Topology(0, Some(host)),
+                crate::topology::TopologyOp::Exit { .. } => Field::Topology(1, None),
+                crate::topology::TopologyOp::Attach { host, .. } => Field::Topology(2, Some(host)),
+                crate::topology::TopologyOp::Detach { .. } => Field::Topology(3, None),
+                crate::topology::TopologyOp::Place { .. } => Field::Topology(4, None),
+            },
+            Self::RecordOwner => Field::Owner(0, None),
+            Self::TransferOwner(house) => Field::Owner(1, Some(house)),
+            Self::RestoreOwner => Field::Owner(2, None),
+            Self::Transform(template, inherit) => Field::Transform(template, inherit),
         }
     }
 
@@ -126,6 +146,11 @@ pub(crate) struct PendingWrite {
     rule: EffectOrigin,
     event: Event,
     damage_origin: Option<DamageOrigin>,
+}
+
+pub(super) struct PreparedWrites {
+    pub(super) remaining: i64,
+    pub(super) topology: Vec<crate::topology::PreparedTopology>,
 }
 
 #[derive(Clone, Copy)]
@@ -219,6 +244,19 @@ impl BucketWrites {
         if self.pending.is_empty() {
             return Ok(false);
         }
+        if self.pending.iter().any(|write| {
+            matches!(
+                write.op,
+                Write::Topology(..)
+                    | Write::Transform(..)
+                    | Write::RecordOwner
+                    | Write::TransferOwner(_)
+                    | Write::RestoreOwner
+            )
+        }) {
+            // These writes can be rejected, but never reduced to a no-op.
+            return Ok(true);
+        }
         self.stage_pending.clone_from(&self.pending);
         let result = sim
             .prepare_writes(&mut self.stage_pending, &mut budget, None)
@@ -260,6 +298,7 @@ pub(super) struct DerivedBudget {
     chain: usize,
     frame: usize,
     pub(super) reserved: usize,
+    pub(super) topology_remaining: usize,
 }
 
 impl DerivedBudget {
@@ -269,6 +308,7 @@ impl DerivedBudget {
             chain,
             frame,
             reserved: 0,
+            topology_remaining: crate::topology::preflight::MAX_TOPOLOGY_WORK,
         }
     }
 
@@ -281,6 +321,14 @@ impl DerivedBudget {
         )
         .map_err(|kind| (rule, kind))?;
         self.reserved += 1;
+        Ok(())
+    }
+
+    pub(super) fn spend_topology(&mut self, work: usize, origin: EffectOrigin) -> BucketResult {
+        self.topology_remaining = self
+            .topology_remaining
+            .checked_sub(work)
+            .ok_or((origin, DiagnosticKind::TopologyWorkLimit))?;
         Ok(())
     }
 }

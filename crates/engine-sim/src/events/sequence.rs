@@ -163,6 +163,12 @@ impl Sim {
                 let mut writes = std::mem::take(&mut self.event_writes);
                 let mut queue = std::mem::take(&mut self.chain);
                 let mut work = self.write_budget();
+                let mut budget = DerivedBudget::new(
+                    group.context.event.depth,
+                    chain.status.derived,
+                    *frame_derived,
+                );
+                budget.topology_remaining = self.topology_work_remaining;
                 let result = (|| {
                     for lane in &mut group.lanes {
                         if let Some(effect) = lane.next(&self.rules, &mut work.effects)? {
@@ -176,11 +182,6 @@ impl Sim {
                     }
                     self.collect_leaves(group.context.event, &mut writes, &mut work)?;
                     group.lanes.retain_mut(|lane| lane.remaining(&self.rules));
-                    let mut budget = DerivedBudget::new(
-                        group.context.event.depth,
-                        chain.status.derived,
-                        *frame_derived,
-                    );
                     if let Some(lane) = group.lanes.first() {
                         budget.reserve(lane.rule)?;
                     }
@@ -194,17 +195,24 @@ impl Sim {
                     } else {
                         true
                     };
-                    let remaining = self.prepare_writes(
+                    let prepared = self.prepare_writes(
                         &mut writes.pending,
                         &mut budget,
                         group.context.firepower,
                     )?;
                     chain.status.derived += budget.reserved;
                     *frame_derived += budget.reserved;
-                    self.damage.remaining = remaining;
-                    self.commit_writes(&writes.pending, group.context, &mut queue, &mut chain);
+                    self.damage.remaining = prepared.remaining;
+                    self.commit_writes(
+                        &writes.pending,
+                        prepared.topology,
+                        group.context,
+                        &mut queue,
+                        &mut chain,
+                    );
                     Ok(accepted)
                 })();
+                self.topology_work_remaining = budget.topology_remaining;
                 self.save_write_budget(work);
                 writes.clear();
                 self.event_writes = writes;

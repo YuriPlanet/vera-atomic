@@ -134,6 +134,37 @@ impl Movement {
         ground_spawn_cell_at_center(position)
             .is_some_and(|cell| map.cell(cell).is_some_and(|c| !c.blocked) && !self.occupied(cell))
     }
+    pub(super) fn cell_available(&self, map: Option<&StaticMap>, cell: CellCoord) -> bool {
+        map.is_some_and(|map| map.cell(cell).is_some_and(|c| !c.blocked)) && !self.occupied(cell)
+    }
+    pub(super) fn cell_available_to(
+        &self,
+        map: Option<&StaticMap>,
+        cell: CellCoord,
+        entity: SlotHandle,
+    ) -> bool {
+        map.is_some_and(|map| map.cell(cell).is_some_and(|c| !c.blocked))
+            && self
+                .occupancy
+                .owner(cell)
+                .is_none_or(|owner| owner == entity)
+    }
+    pub(super) fn occupy_extra(&mut self, entity: SlotHandle, cell: CellCoord) {
+        self.occupancy.insert(cell, entity);
+    }
+    pub(super) fn release_extra(&mut self, entity: SlotHandle, cell: CellCoord) {
+        self.occupancy.remove(cell, entity);
+    }
+    pub(super) fn has_anchor(&self, entity: SlotHandle) -> bool {
+        self.anchors
+            .get(entity.slot as usize)
+            .is_some_and(Option::is_some)
+    }
+    pub(super) fn in_transit(&self, entity: SlotHandle) -> bool {
+        self.units
+            .get(entity.slot)
+            .is_some_and(|unit| unit.reserved.is_some())
+    }
     fn occupied(&self, cell: CellCoord) -> bool {
         self.occupancy.owner(cell).is_some()
     }
@@ -239,6 +270,9 @@ impl Sim {
         if source.windows(2).any(|w| w[0] == w[1])
             || source.iter().any(|&e| {
                 if !self.is_alive_slot(e) || self.entities.owners[e.slot as usize] != house {
+                    return true;
+                }
+                if !self.can_move_topology(e) {
                     return true;
                 }
                 let template =
@@ -502,6 +536,11 @@ impl Sim {
                     let kind = engine_schema::ModifierKind::MoveSpeed;
                     let base_factor = self.entities.modifiers.factor(entity, kind);
                     let mut budget = usize::MAX;
+                    let base_factor = self
+                        .entities
+                        .data_links
+                        .factor_bounded(entity, kind, base_factor, &mut budget)
+                        .expect("unlimited movement data-link modifier work");
                     let factor = self
                         .entities
                         .statuses
@@ -521,9 +560,6 @@ impl Sim {
                     if reserve && movement.reservations.occupied(&movement.occupancy, to) {
                         MotionAction::Blocked
                     } else {
-                        if reserve {
-                            movement.reservations.set(&movement.occupancy, to, true);
-                        }
                         let tx = (i64::from(to.x) << 32) + (1 << 31);
                         let ty = (i64::from(to.y) << 32) + (1 << 31);
                         let (x, y) = (
@@ -532,10 +568,6 @@ impl Sim {
                         );
                         let x = x + (tx - x).clamp(-speed, speed);
                         let y = y + (ty - y).clamp(-speed, speed);
-                        let arrived = x == tx && y == ty;
-                        if arrived {
-                            movement.reservations.set(&movement.occupancy, from, false);
-                        }
                         let facing = match (to.x - from.x, to.y - from.y) {
                             (1, 0) => 0,
                             (0, 1) => 16384,
@@ -543,16 +575,69 @@ impl Sim {
                             (0, -1) => 49152,
                             _ => unreachable!("path moves to a neighboring cell"),
                         };
-                        MotionAction::Travel {
-                            from,
-                            to,
-                            position: Position {
-                                x: SimFixed::from_bits(x),
-                                y: SimFixed::from_bits(y),
-                            },
-                            facing,
-                            reserve,
-                            arrived,
+                        let position = Position {
+                            x: SimFixed::from_bits(x),
+                            y: SimFixed::from_bits(y),
+                        };
+                        let attachments_fit =
+                            if self.entities.topology_children.get(entity.slot).is_none() {
+                                true
+                            } else {
+                                let destination = Position {
+                                    x: SimFixed::from_bits(tx),
+                                    y: SimFixed::from_bits(ty),
+                                };
+                                let current_pose = SpatialPose {
+                                    position: self.entities.positions[i],
+                                    z: self.entities.heights[i],
+                                    layer: self.entities.layers[i],
+                                    surface_id: self.entities.surfaces[i],
+                                };
+                                let destination_z = self
+                                    .map
+                                    .as_ref()
+                                    .and_then(|map| map.cell(to))
+                                    .map(|cell| engine_math::terrain_level_z(cell.height))
+                                    .expect("path stays on terrain");
+                                let destination_pose = SpatialPose {
+                                    position: destination,
+                                    z: destination_z,
+                                    ..current_pose
+                                };
+                                topology::motion_attachments_fit(
+                                    &self.rules,
+                                    &self.entities,
+                                    self.map.as_deref(),
+                                    entity,
+                                    current_pose,
+                                    facing,
+                                ) && topology::motion_attachments_fit(
+                                    &self.rules,
+                                    &self.entities,
+                                    self.map.as_deref(),
+                                    entity,
+                                    destination_pose,
+                                    facing,
+                                )
+                            };
+                        if !attachments_fit {
+                            MotionAction::Blocked
+                        } else {
+                            if reserve {
+                                movement.reservations.set(&movement.occupancy, to, true);
+                            }
+                            let arrived = x == tx && y == ty;
+                            if arrived {
+                                movement.reservations.set(&movement.occupancy, from, false);
+                            }
+                            MotionAction::Travel {
+                                from,
+                                to,
+                                position,
+                                facing,
+                                reserve,
+                                arrived,
+                            }
                         }
                     }
                 } else {

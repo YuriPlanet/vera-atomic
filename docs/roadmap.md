@@ -74,13 +74,12 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 - [x] 完成 M3 开工前审查整改。规则支持内联数值和具名伤害来源，有序同步阶段组合护盾并在失败时回滚本钩子，自动武器接入共享效果执行器。回放基准收敛到移动生命周期与综合战斗。规则 V15、状态 V22、录像 V20。[伤害](damage-primitives.md) · [自动武器](automatic-weapons.md) · [回放](../README.md#合成回放规模压测与基线维护)
 - [x] 接入有地图的主动技能充能、冷却、取消、多段选点与三种付费模式。黄金 04 验收跨帧捕获和重定位。无头合成战斗验收技能追踪、关闭时零记录分配与逐帧哈希一致。[主动技能契约](abilities.md)
-- [ ] 分离实现两个正交稀疏组件 `Container`（离散槽位/离图进出）与 `Attachment`（在图空间挂点，支持随 `heading` 旋转的局部三维偏移 `(local_x, local_y, local_z)` 挂载独立炮台、可毁部件与甲板起降点），通过 `OnEnterContainer`、`OnExitContainer` 和 `DataLink` 组合覆盖运兵、驻军、IFV 换炮塔、子机、停机位、奴隶池、寄生、建筑插件与替身。
-- [ ] 实现 `TransformEntity(Inherit=...)`，验收按配置继承血量比例、经验、计数器、标签、归属和挂载态。
-- [ ] 接入控制效果 `ForceMission`、`ClearTarget`、`TransferOwner`/`RecordOwner`/`RestoreOwner`、`SetLocomotorOverride` 与 `SetControlFlags`。死亡拦截随 M2 的 `PreventDeath` 验收。
+- [x] 交付稀疏容器和在图挂点，验收运兵装卸与独立受击的旋转部件。驻军、甲板、寄生和其他复杂组合按各玩法推进。[容器与挂点](topology.md)
+- [x] 交付保留生命比例的同格新代际变形，以及 `TransferOwner`、`RecordOwner`、`RestoreOwner` 归属组合。经验、计数器、挂载态和其他控制原语留待后续切片。[变形与归属](topology.md)
 - [x] 交付单厂 FIFO 生产队列、成功入队扣费、堵塞等待、真实出厂事件与销毁退款。规则 V16、状态 V23、录像 V21。[运行契约与回归](production.md)
-- [ ] 验收陆地多格建筑蓝图、出厂集结与父子数据链失联的 `Keep` 和 `Detach`。海陆混合占地、`Bib` 扩展、最近边缘测距、碾压与 `Transfer` 随后续切片交付。
+- [x] 验收陆地多格建筑蓝图确认、出厂集结与父子数据链失联的 `Keep` 和 `Detach`。海陆混合占地、`Bib`、最近边缘测距、碾压与 `Transfer` 随后续切片交付。[黄金 05](production.md#工厂数据链与集结)
 - [x] 黄金 06 按 House 累计实际出厂并完成奖励排产，覆盖余量、工厂等待、退款补发和阵营隔离。黄金 02 验收固定路线、原子采矿转移及本 House 卸货。规则 V17、状态 V24、录像 V22。[生产与经济回归](production.md)
-- [ ] 以纯 INI 运行黄金 05 验收工厂数据链，完成 M3 交接。黄金 02、04、06 随上述切片交付。
+- [x] 黄金 02、04、05、06 原稿进入运行时回归。规则 V19、状态 V26、录像 V24。M4a 从真实 TMP/SHP 资源和最小对局开始。
 
 ## M4a 最小可玩垂直切片
 

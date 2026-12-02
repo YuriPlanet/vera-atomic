@@ -69,7 +69,12 @@ impl Sim {
             debug_assert!(lanes.is_empty(), "ordered damage rules cannot suspend");
             self.collect_leaves(event, writes, budget)?;
             let old = self.damage.remaining;
-            let remaining = self.prepare_writes(&mut writes.pending, derived, None)?;
+            let prepared_stage = self.prepare_writes(&mut writes.pending, derived, None)?;
+            debug_assert!(
+                prepared_stage.topology.is_empty(),
+                "ordered damage stages cannot change topology"
+            );
+            let remaining = prepared_stage.remaining;
             self.damage.remaining = remaining;
             self.damage.absorbed = self
                 .damage
@@ -115,7 +120,7 @@ impl Sim {
         chain: &mut ChainProgress,
     ) {
         if !writes.stage_pending.is_empty() {
-            self.commit_writes(&writes.stage_pending, context, queue, chain);
+            self.commit_writes(&writes.stage_pending, Vec::new(), context, queue, chain);
             writes.stage_pending.clear();
         }
     }

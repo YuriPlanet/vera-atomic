@@ -42,11 +42,14 @@ struct ProducedNotice {
     factory: SlotHandle,
     child: SlotHandle,
     payer: HouseId,
+    ability: AbilityId,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProductionWork {
     pub attempts: usize,
     pub exit_probes: usize,
+    pub exit_cell_budget_used: usize,
+    pub exit_budget_deferred: bool,
     pub produced: usize,
     pub pending_orders: usize,
 }
@@ -67,6 +70,7 @@ pub(super) struct Production {
 
 /// Maximum number of factories that can attempt an exit per frame.
 pub const MAX_PRODUCTION_ATTEMPTS_PER_FRAME: usize = 256;
+pub const MAX_PRODUCTION_EXIT_CELL_WORK: usize = 65_536;
 const ADMISSION_WORK_PER_HOUSE: usize = 8192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,6 +211,7 @@ impl Production {
             h.u32(notice.factory.generation);
             h.u32(notice.child.slot);
             h.u32(notice.child.generation);
+            h.u32(notice.ability.0);
             h.u32(notice.payer.0);
         } else {
             h.u8(0);
@@ -268,8 +273,10 @@ pub(super) fn ability_supported(rules: &Rules, ability: AbilityId, has_map: bool
         && def.cast_steps.is_empty()
         && def.cancel_on_right_click.is_none()
         && def.on_cancel_effect.is_empty()
-        && def.eject_effect.is_empty()
-        && def.data_link.is_none()
+        && data_link::rally_supported(rules, ability)
+        && def
+            .data_link
+            .is_none_or(|id| data_link::supported(rules, id))
 }
 
 impl Sim {
@@ -451,6 +458,42 @@ impl Sim {
             .is_none_or(|lane| lane.factory != factory)
     }
 
+    /// Remove an off-map factory from the ready heap without changing its escrow or deadline.
+    pub(super) fn pause_factory_production(&mut self, factory: SlotHandle) {
+        let ready = self
+            .production
+            .lanes
+            .get(factory.slot as usize)
+            .and_then(Option::as_ref)
+            .filter(|lane| lane.factory == factory)
+            .map(|lane| Ready {
+                due: lane.due,
+                factory,
+            });
+        if let Some(ready) = ready {
+            self.production.unschedule(ready);
+        }
+        self.auto_production.wake_factory(factory);
+    }
+
+    /// Reinsert the preserved deadline after the factory has regained map occupancy.
+    pub(super) fn resume_factory_production(&mut self, factory: SlotHandle) {
+        let ready = self
+            .production
+            .lanes
+            .get(factory.slot as usize)
+            .and_then(Option::as_ref)
+            .filter(|lane| lane.factory == factory)
+            .map(|lane| Ready {
+                due: lane.due,
+                factory,
+            });
+        if let Some(ready) = ready {
+            self.production.schedule(ready);
+        }
+        self.auto_production.wake_factory(factory);
+    }
+
     /// Check live admission for an ability mounted and validated at initialization.
     fn production_candidate(
         &self,
@@ -629,7 +672,9 @@ impl Sim {
         };
         let index = lane.factory.slot as usize;
         self.production.lanes[index] = Some(lane);
-        self.production.schedule(ready);
+        if self.is_spatial(ready.factory) {
+            self.production.schedule(ready);
+        }
     }
     fn release_production_capacity(&mut self, payer: HouseId, freed: usize) {
         let was_full = self.production.count == MAX_ENTITIES;
@@ -709,32 +754,55 @@ impl Sim {
             if !valid {
                 continue;
             }
+            // The normal enter hook removes this deadline; defensively leave an
+            // unexpected off-map lane dormant until its exit hook restores it.
+            if !self.is_spatial(ready.factory) {
+                continue;
+            }
             self.production.work.attempts += 1;
             let mut lane = self.production.lanes[index]
                 .take()
                 .expect("validated production lane");
             let order = lane.orders[0];
             let def = &self.rules.abilities[order.ability.0 as usize];
+            let template = def.produce_entity.unwrap();
             let manager = &self.rules.queue_managers[def.queue_manager.unwrap().0 as usize];
             let origin = self.position_slot(ready.factory).unwrap().cell_floor();
-            let mut probes = 0;
-            let position = manager.exit_offsets.iter().find_map(|&(dx, dy)| {
-                probes += 1;
-                let x = origin.x.checked_add(dx)?;
-                let y = origin.y.checked_add(dy)?;
+            let cells = self.rules.templates()[template.0 as usize]
+                .footprint
+                .len()
+                .max(1);
+            let mut position = None;
+            for &(dx, dy) in &manager.exit_offsets {
+                if cells
+                    > MAX_PRODUCTION_EXIT_CELL_WORK - self.production.work.exit_cell_budget_used
+                {
+                    self.production.work.exit_budget_deferred = true;
+                    break;
+                }
+                self.production.work.exit_probes += 1;
+                self.production.work.exit_cell_budget_used += cells;
+                let Some((x, y)) = origin.x.checked_add(dx).zip(origin.y.checked_add(dy)) else {
+                    continue;
+                };
                 let pos = Position {
                     x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
                     y: SimFixed::from_bits((i64::from(y) << 32) + (1 << 31)),
                 };
-                self.movement
-                    .can_spawn(self.map.as_deref(), pos)
-                    .then_some(pos)
-            });
-            self.production.work.exit_probes += probes;
+                if self.can_spawn_topology(template, pos) {
+                    position = Some(pos);
+                    break;
+                }
+            }
+            if self.production.work.exit_budget_deferred {
+                self.production.lanes[index] = Some(lane);
+                self.production.schedule(ready);
+                break;
+            }
             if let Some(position) =
                 position.filter(|_| self.registry.can_allocate() && self.entities.available() > 0)
             {
-                let template = def.produce_entity.unwrap();
+                let link = def.data_link;
                 let pose = SpatialPose {
                     position,
                     z: self.terrain_z(position).unwrap_or(SimFixed::from_bits(0)),
@@ -744,7 +812,10 @@ impl Sim {
                 let child = self
                     .register_spawn(template, order.payer, pose)
                     .expect("prevalidated production spawn");
-                self.movement.spawn(child, position);
+                self.spawn_topology(child, template, position);
+                if let Some(link) = link {
+                    self.materialize_data_link(ready.factory, child, link);
+                }
                 lane.orders.pop_front();
                 self.release_production_capacity(order.payer, 1);
                 self.production.work.produced += 1;
@@ -764,6 +835,7 @@ impl Sim {
                     factory: ready.factory,
                     child,
                     payer: order.payer,
+                    ability: order.ability,
                 };
                 if *fused {
                     if self.is_alive_slot(child) {
@@ -785,6 +857,9 @@ impl Sim {
     fn notify_produced(&mut self, notice: ProducedNotice, derived: &mut usize, fused: &mut bool) {
         if !self.is_alive_slot(notice.child) {
             return;
+        }
+        if self.is_alive_slot(notice.factory) {
+            self.issue_factory_rally(notice.factory, notice.child, notice.ability);
         }
         let event = Event {
             bucket: Some(Bucket::ProducedFromFactory),

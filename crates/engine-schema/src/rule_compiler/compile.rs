@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::parse::{Fixed, Index, Reader};
+use super::parse::{AttachmentOffset, Fixed, Footprint, Index, RallyOffset, Reader};
 use super::schema;
 use super::typed::*;
 use super::{Diagnostic, Kind, Section, Symbol, error};
@@ -109,21 +109,42 @@ pub fn compile(
                     global,
                 });
             }
-            Kind::Entity => tables.entities.push(EntityDef {
-                components: r.optional("Components").unwrap_or_default(),
-                tags: r.optional("Tags").unwrap_or_default(),
-                max_hp: r.optional("Vitality.MaxHP"),
-                armor: r.optional("Vitality.Armor"),
-                locomotor: r.optional("Locomotor"),
-                weapon_slots: r.optional("Weapons.Slots").unwrap_or_default(),
-                events: r.optional("Events").unwrap_or_default(),
-                statuses: r.optional("Statuses").unwrap_or_default(),
-                counters: r.optional("Counters").unwrap_or_default(),
-                abilities: r.optional("Abilities").unwrap_or_default(),
-                ui_bindings: r.optional("UiBindings").unwrap_or_default(),
-                alpha: r.optional::<Fixed>("Appearance.Alpha").map(|v| v.0),
-                collider_enabled: r.optional("Collider.Enabled"),
-            }),
+            Kind::Entity => {
+                let container_capacity: Option<u16> = r.optional("Container.Capacity");
+                if container_capacity.is_some_and(|n| !(1..=256).contains(&n))
+                    && let Some(field) = s.fields.get("Container.Capacity")
+                {
+                    r.report(field, "Container.Capacity must be between 1 and 256");
+                }
+                let footprint = r
+                    .optional::<Footprint>("Footprint")
+                    .map_or_else(Vec::new, |p| p.0);
+                let blueprint = r.optional("Blueprint");
+                if blueprint == Some(true) && !s.fields.contains_key("Footprint") {
+                    r.report(&s.fields["Blueprint"], "Blueprint=yes requires Footprint");
+                }
+                tables.entities.push(EntityDef {
+                    container_capacity,
+                    attachment_offset: r
+                        .optional::<AttachmentOffset>("Attachment.Offset")
+                        .map(|v| v.0),
+                    footprint,
+                    blueprint,
+                    components: r.optional("Components").unwrap_or_default(),
+                    tags: r.optional("Tags").unwrap_or_default(),
+                    max_hp: r.optional("Vitality.MaxHP"),
+                    armor: r.optional("Vitality.Armor"),
+                    locomotor: r.optional("Locomotor"),
+                    weapon_slots: r.optional("Weapons.Slots").unwrap_or_default(),
+                    events: r.optional("Events").unwrap_or_default(),
+                    statuses: r.optional("Statuses").unwrap_or_default(),
+                    counters: r.optional("Counters").unwrap_or_default(),
+                    abilities: r.optional("Abilities").unwrap_or_default(),
+                    ui_bindings: r.optional("UiBindings").unwrap_or_default(),
+                    alpha: r.optional::<Fixed>("Appearance.Alpha").map(|v| v.0),
+                    collider_enabled: r.optional("Collider.Enabled"),
+                });
+            }
             Kind::Status => {
                 let mut modifiers: Vec<(ModifierKind, i64)> =
                     r.optional("Modifiers").unwrap_or_default();
@@ -272,6 +293,7 @@ pub fn compile(
                     mode: r.optional("Mode"),
                     capacity,
                     exit_offsets,
+                    rally_offset: r.optional::<RallyOffset>("RallyOffset").map(|v| v.0),
                 });
             }
             Kind::UiButton => tables.ui_buttons.push(UiButtonDef {

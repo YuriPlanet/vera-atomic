@@ -131,6 +131,79 @@ impl Parse for (i32, i32) {
         Ok(offset)
     }
 }
+pub struct Footprint(pub Vec<(i32, i32)>);
+pub struct RallyOffset(pub (i32, i32));
+impl Parse for RallyOffset {
+    fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
+        let (name, args) = call(s)?;
+        let [x, y] = args.as_slice() else {
+            return Err("expected Offset(x,y)".into());
+        };
+        if name != "Offset" {
+            return Err("expected Offset(x,y)".into());
+        }
+        let point = (i32::parse(x, index)?, i32::parse(y, index)?);
+        if !(-64..=64).contains(&point.0) || !(-64..=64).contains(&point.1) {
+            return Err("RallyOffset coordinates must be between -64 and 64".into());
+        }
+        Ok(Self(point))
+    }
+}
+impl Parse for Footprint {
+    fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
+        let mut points = Vec::new();
+        let mut seen = BTreeSet::new();
+        for item in list(s)? {
+            let (name, args) = call(item)?;
+            let [x, y] = args.as_slice() else {
+                return Err("expected Offset(x,y)".into());
+            };
+            if name != "Offset" {
+                return Err("expected Offset(x,y)".into());
+            }
+            let point = (i32::parse(x, index)?, i32::parse(y, index)?);
+            if !(-64..=64).contains(&point.0) || !(-64..=64).contains(&point.1) {
+                return Err("Footprint coordinates must be between -64 and 64".into());
+            }
+            if !seen.insert(point) {
+                return Err("duplicate Footprint offset".into());
+            }
+            points.push(point);
+        }
+        if points.is_empty() || !seen.contains(&(0, 0)) {
+            return Err("Footprint must contain Offset(0,0)".into());
+        }
+        if points.len() > 256 {
+            return Err("Footprint must contain at most 256 offsets".into());
+        }
+        Ok(Self(points))
+    }
+}
+pub struct AttachmentOffset(pub (i64, i64, i64));
+impl Parse for AttachmentOffset {
+    fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
+        let (name, args) = call(s)?;
+        let [x, y, z] = args.as_slice() else {
+            return Err("expected Offset3(x,y,z)".into());
+        };
+        if name != "Offset3" {
+            return Err("expected Offset3(x,y,z)".into());
+        }
+        let offset = (
+            Fixed::parse(x, index)?.0,
+            Fixed::parse(y, index)?.0,
+            Fixed::parse(z, index)?.0,
+        );
+        if [offset.0, offset.1, offset.2]
+            .iter()
+            .any(|v| !(-(64_i64 << 32)..=(64_i64 << 32)).contains(v))
+        {
+            return Err("Attachment.Offset coordinates must be between -64 and 64 cells".into());
+        }
+        Ok(Self(offset))
+    }
+}
+
 impl Parse for (ModifierKind, i64) {
     fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
         let (kind, args) = call(s)?;

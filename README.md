@@ -5,7 +5,7 @@
 VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mod 创作者**的 **原子化 INI 驱动 RTS 引擎**。它保留红警经典的格网微操手感，直接复用现有 `MIX / SHP / VXL / HVA / TMP / PAL / .map` 资源与双层 INI 习惯；Mod 作者无需编写任何编程语言，也不再受限于 C++ 补丁钩子，即可通过标签、计数器、条件、状态、效果链与高层预设自由拼装新玩法，而不追逐 1:1 复刻 `gamemd.exe` 或历史冷门包袱。
 
 > [!NOTE]
-> **当前阶段**为 M3。审查整改统一了数值表达式、同步伤害改写和自动武器的效果入口。M3 继续完成技能、容器与工厂。32 玩家、20,000 活实体规模场景覆盖移动、生命周期和超额状态验证。商业 RA2/YR 素材由本机正版安装提供。[路线图](docs/roadmap.md)
+> **当前阶段**进入 M4a。M3 已交付生产与经济、主动技能、容器挂点和工厂数据链。32 玩家、20,000 活实体规模场景覆盖移动、生命周期、状态验证、出厂和施法积压。商业 RA2/YR 素材由本机正版安装提供。[路线图](docs/roadmap.md)
 
 ---
 
@@ -13,8 +13,8 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
-| **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V18 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
-| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、同帧 `Sequence`、`SearchArea`、`CasterHouse` 快照、自动武器与飞行、生产队列、主动技能多段选点、V23 回放 | 跨帧角色续体、`CasterTemplate` 快照、多格及空中碰撞、容器挂点、遭遇战 AI |
+| **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V19 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
+| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`、自动武器与飞行、生产与经济、多段选点技能、容器与挂点、陆地蓝图占地、V24 回放 | 混合地形占地、复杂容器组合、空中碰撞、遭遇战 AI |
 | **地图与资产** | 原版 `.map` 地形高度与 `GroundTrack` 通行网格导入、A* 有界寻路与局部编队、按需地格信号、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 只读解码 | 桥梁表面、32 玩家战争迷雾、`.vpak` 容器（署名清单与离线内容指纹） |
 | **客户端与联机** | `RenderFramePacket` 只读表现防火墙、静态地形缓冲 + `wgpu` 窗口渲染、框选/移动/追加巡逻、无界面入口 `vera-headless`、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | `UiBindingPacket` 与声明式 UI 画布、硬件深度缓冲批渲染、声明式视觉层、CnCNet 战役启动和 L2 锁步联机 |
 
@@ -30,6 +30,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 | [原语接口契约](docs/primitive-contracts.md) | 十类原语的运行能力、所有权、阶段顺序与坐标交接 |
 | [规则静态编译器说明](docs/rule-compiler.md) | INI 层叠语法、数据驱动预设展开、数值编码格式与当前仿真可执行范围 |
 | [主动技能](docs/abilities.md) | 有地图的多段选点、费用、捕获组和因果追踪 |
+| [生产与经济](docs/production.md) · [容器、挂点与建筑](docs/topology.md) | 出厂和退款、工厂数据链、占地、变形与归属 |
 | [区域与筛选](docs/adr-search-filter-cooldown.md) · [伤害与数值](docs/damage-primitives.md) · [状态与战斗预设](docs/status.md) | 战斗原语的配置、运行时序与纯 INI 回归入口 |
 
 ---
@@ -120,7 +121,7 @@ Linux 下二进制无 `.exe` 后缀。远端 `M2 scale replay` 运行常态移�
 
 **回放格式与基线刷新原则**
 
-当前录像使用 V23，状态哈希为 V25，规则编码为 V18。仓库保留 `movement-lifecycle` 与 `combat` 两份逐帧基准，各 500 帧。两份回归均验证第 200 帧的输入变化首次在该帧产生差异。仅在仿真语义或编码有明确变更并审查差分后刷新。[战斗验收](docs/tile-effects.md#500-帧战斗录像) · [主动技能契约](docs/abilities.md)
+当前录像使用 V24，状态哈希为 V26，规则编码为 V19。仓库保留 `movement-lifecycle` 与 `combat` 两份逐帧基准，各 500 帧。两份回归均验证第 200 帧的输入变化首次在该帧产生差异。仅在仿真语义或编码有明确变更并审查差分后刷新。[战斗验收](docs/tile-effects.md#500-帧战斗录像) · [主动技能契约](docs/abilities.md)
 
 `CellSpread` 正范围的默认形状为圆。需要旧方形溅射的 INI 应声明 `SplashShape=Square`。[溅射迁移](docs/projectile-flight.md#弹头范围伤害)
 

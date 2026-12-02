@@ -187,6 +187,8 @@ pub const MAX_FRAME_STATUS_WORK: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagnosticKind {
+    InvalidTopology,
+    TopologyWorkLimit,
     DepthLimit,
     EventLimit,
     FrameEventLimit,
@@ -218,6 +220,7 @@ mod area_effects;
 mod auto_production;
 mod conditions;
 mod damage;
+mod data_link;
 mod effects;
 mod events;
 mod hash;
@@ -226,6 +229,7 @@ mod identity;
 pub use identity::EntityId;
 mod modifiers;
 mod movement;
+mod owner;
 pub use movement::{
     MovementDiagnostic, MovementDiagnosticKind, MovementStatus, MovementWork, PATHS_PER_FRAME,
 };
@@ -249,6 +253,7 @@ mod storage;
 mod target_filter;
 mod tile_effects;
 mod timers;
+mod topology;
 mod values;
 mod weapons;
 use events::{Bucket, Event};
@@ -290,6 +295,8 @@ pub struct Sim {
     projectile_updates: Vec<projectile::FlightUpdate>,
     splash_work_remaining: usize,
     effect_work_remaining: usize,
+    topology_work_remaining: usize,
+    attachment_slots: Vec<u32>,
     area_work_remaining: usize,
     tile_placements_remaining: usize,
     weapons: weapons::Weapons,
@@ -423,6 +430,8 @@ impl Sim {
             projectile_updates: Vec::new(),
             splash_work_remaining: MAX_FRAME_SPLASH_WORK,
             effect_work_remaining: MAX_FRAME_EFFECT_WORK,
+            topology_work_remaining: topology::preflight::MAX_TOPOLOGY_WORK,
+            attachment_slots: Vec::new(),
             area_work_remaining: MAX_FRAME_AREA_WORK,
             tile_placements_remaining: TILE_PLACEMENTS_PER_FRAME,
             weapons,
@@ -500,11 +509,11 @@ impl Sim {
             && self.entities.generations[entity.slot as usize] == entity.generation
     }
     fn position_slot(&self, entity: SlotHandle) -> Option<Position> {
-        self.is_alive_slot(entity)
+        (self.is_alive_slot(entity) && self.is_spatial(entity))
             .then(|| self.entities.positions[entity.slot as usize])
     }
     fn spatial_pose_slot(&self, entity: SlotHandle) -> Option<SpatialPose> {
-        self.is_alive_slot(entity)
+        (self.is_alive_slot(entity) && self.is_spatial(entity))
             .then(|| self.stored_spatial_pose(entity.slot as usize))
     }
     fn stored_spatial_pose(&self, i: usize) -> SpatialPose {
@@ -565,7 +574,7 @@ impl Sim {
     }
     fn facing_slot(&self, entity: SlotHandle) -> Option<u16> {
         self.is_alive_slot(entity)
-            .then(|| self.movement.facing(entity))
+            .then(|| self.topology_facing(entity))
     }
     fn has_tag_slot(&self, target: SlotTarget, tag: TagId) -> bool {
         let i = tag.0 as usize;
@@ -634,6 +643,7 @@ impl Sim {
         self.diagnostics.clear();
         self.splash_work_remaining = MAX_FRAME_SPLASH_WORK;
         self.effect_work_remaining = MAX_FRAME_EFFECT_WORK;
+        self.topology_work_remaining = topology::preflight::MAX_TOPOLOGY_WORK;
         self.area_work_remaining = MAX_FRAME_AREA_WORK;
         self.tile_placements_remaining = TILE_PLACEMENTS_PER_FRAME;
         self.movement.clear_diagnostics();
@@ -665,7 +675,7 @@ impl Sim {
                     {
                         return Err(StepError::InvalidProjectileTemplate(template));
                     }
-                    if !self.movement.can_spawn(self.map.as_deref(), position) {
+                    if !self.can_spawn_topology(template, position) {
                         return Err(StepError::InvalidPosition);
                     }
                     let pose = SpatialPose {
@@ -675,9 +685,7 @@ impl Sim {
                         surface_id: 0,
                     };
                     let entity = self.register_spawn(template, house, pose)?;
-                    if self.map.is_some() {
-                        self.movement.spawn(entity, position);
-                    }
+                    self.spawn_topology(entity, template, position);
                     Some(Event {
                         bucket: Some(Bucket::Spawn),
                         subject: SlotTarget::Entity(entity),
@@ -834,6 +842,7 @@ impl Sim {
         }
         self.roots = roots;
         self.advance_movement();
+        self.refresh_attachments();
         self.advance_projectiles(&mut frame_derived, &mut frame_fused);
         self.advance_tile_effects(&mut frame_derived, &mut frame_fused);
         self.settle_effects(&mut frame_derived, &mut frame_fused);
@@ -859,6 +868,8 @@ impl Sim {
     fn despawn_entity_with_refund(&mut self, entity: SlotHandle, refund: bool) {
         self.remove_factory_production(entity, refund);
         self.remove_ability_entity(entity);
+        self.despawn_topology_children(entity, refund);
+        self.remove_data_links(entity);
         let slot = entity.slot;
         let house = self.entities.owners[slot as usize];
         self.auto_production.unmount(house, entity);
@@ -866,14 +877,15 @@ impl Sim {
             self.house_tags.change(house, TagId(tag), false);
             self.auto_production.wake_tag(house, TagId(tag));
         }
-        let pose = self.spatial_pose_slot(entity).expect("live entity");
-        let membership =
-            spatial::Membership::for_pose(pose, self.entities.health.get(slot).is_some());
-        self.spatial.remove(entity, pose.position, membership);
+        if let Some(pose) = self.spatial_pose_slot(entity) {
+            let membership =
+                spatial::Membership::for_pose(pose, self.entities.health.get(slot).is_some());
+            self.spatial.remove(entity, pose.position, membership);
+        }
         self.spatial.clear_tags(entity);
         self.weapons.despawn(entity);
         self.timers.remove_entity(entity);
-        self.movement.despawn(entity);
+        self.release_topology_occupancy(entity);
         self.registry.remove(entity);
         self.entities.despawn(entity);
     }
@@ -897,14 +909,8 @@ impl Sim {
             generation: self.entities.generations[slot as usize],
         };
         let old = self.has_tag_slot(SlotTarget::Entity(entity), tag);
-        if old != present {
-            let house = self.entities.owners[slot as usize];
-            self.house_tags.change(house, tag, present);
-            self.auto_production.wake_tag(house, tag);
-        }
-        let position = self.entities.positions[slot as usize];
         self.entities.set_tag(slot, tag.0, present);
-        self.spatial.update_tag(entity, position, tag, old, present);
+        self.sync_link_tag(entity, tag, old);
     }
     fn set_counter(&mut self, target: SlotTarget, id: CounterId, value: i64) {
         let nondefault = value != self.rules.counters()[id.0 as usize].initial;
