@@ -29,6 +29,9 @@ impl Sim {
             return;
         }
         self.retire_entity_operations(entity, false);
+        self.clear_force_attack(entity);
+        self.cancel_combat_movement(entity);
+        self.entities.rally_points.remove(entity.slot);
         self.auto_production.unmount(old, entity);
         let mut tags: Vec<_> = self.entities.entity_components[slot]
             .tags

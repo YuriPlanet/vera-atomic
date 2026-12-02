@@ -120,8 +120,9 @@ impl Sidebar {
             .iter()
             .filter(|button| button.panel == self.active);
         buttons.next().is_some_and(|first| {
-            matches!(first.action, config::Action::PreviewBlueprint)
-                && buttons.all(|button| matches!(button.action, config::Action::PreviewBlueprint))
+            matches!(first.action, config::Action::PreviewBlueprint(_))
+                && buttons
+                    .all(|button| matches!(button.action, config::Action::PreviewBlueprint(_)))
         })
     }
 
@@ -130,7 +131,7 @@ impl Sidebar {
         self.config
             .buttons
             .iter()
-            .any(|button| matches!(button.action, config::Action::PreviewBlueprint))
+            .any(|button| matches!(button.action, config::Action::PreviewBlueprint(_)))
     }
 
     pub fn scroll(&mut self, rows: i32) {

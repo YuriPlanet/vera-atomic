@@ -1,6 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 //! Bounded automatic weapon selection on a map-indexed spatial snapshot.
+mod targeting;
 use super::spatial::spend;
 use super::{
     events::{Event, EventRules},
@@ -13,16 +14,26 @@ use engine_schema::{AbilityId, ModifierKind, Relation, TriggerMode};
 
 const PER_SHOOTER: usize = 2048;
 const PER_FRAME: usize = 65536;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ForceTarget {
+    Entity(SlotHandle),
+    Cell(CellCoord),
+}
 #[derive(Clone, Copy)]
 struct FireIntent {
     source: SlotHandle,
-    target: SlotHandle,
+    target: ForceTarget,
     source_owner: HouseId,
-    target_owner: HouseId,
+    target_owner: Option<HouseId>,
     ability: AbilityId,
     firepower: i64,
     weapon_index: u32,
     cooldown: u64,
+}
+
+struct WeaponSelection {
+    shot: Option<FireIntent>,
+    threat: Option<SlotHandle>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +50,9 @@ pub enum WeaponDiagnosticKind {
     FrameEventLimit,
     SplashWorkLimit,
     EffectRejected(DiagnosticKind),
+    InvalidTarget,
+    InvalidShooter,
+    NotOwner,
 }
 
 pub(super) struct Weapons {
@@ -47,6 +61,8 @@ pub(super) struct Weapons {
     cursor: Option<u32>,
     diagnostics: Vec<WeaponDiagnostic>,
     shots: Vec<FireIntent>,
+    observations: Vec<(SlotHandle, Option<SlotHandle>)>,
+    expired_orders: Vec<SlotHandle>,
 }
 impl Weapons {
     pub(super) fn new() -> Self {
@@ -56,6 +72,8 @@ impl Weapons {
             cursor: None,
             diagnostics: Vec::new(),
             shots: Vec::new(),
+            observations: Vec::new(),
+            expired_orders: Vec::new(),
         }
     }
     pub(super) fn clear_diagnostics(&mut self) {
@@ -146,6 +164,103 @@ pub(super) fn supported(
 }
 
 impl Sim {
+    pub(crate) fn force_attack_target(&self, shooter: SlotHandle) -> Option<ForceTarget> {
+        self.is_alive_slot(shooter)
+            .then(|| self.entities.force_attack.get(shooter.slot).copied())
+            .flatten()
+    }
+    /// Clears only the weapon order; movement and its reservations are untouched.
+    pub(super) fn clear_force_attack(&mut self, shooter: SlotHandle) {
+        if self.entities.force_attack.remove(shooter.slot).is_some() {
+            self.force_movement_end(shooter);
+        }
+    }
+
+    pub(super) fn issue_force_attack(
+        &mut self,
+        house: HouseId,
+        shooters: &[SlotHandle],
+        target: AbilityTarget,
+    ) {
+        if house.0 as usize >= self.house_setup.len()
+            || shooters.is_empty()
+            || shooters.len() > MAX_ENTITIES
+        {
+            self.weapons.diagnostics.push(WeaponDiagnostic {
+                entity: None,
+                kind: WeaponDiagnosticKind::InvalidShooter,
+            });
+            return;
+        }
+        for &shooter in shooters {
+            let kind = if self.owner_slot(shooter).is_none()
+                || self.spatial_pose_slot(shooter).is_none()
+                || !self.weapons.active.contains(shooter.slot as usize)
+            {
+                Some(WeaponDiagnosticKind::InvalidShooter)
+            } else if self.owner_slot(shooter) != Some(house) {
+                Some(WeaponDiagnosticKind::NotOwner)
+            } else {
+                None
+            };
+            if let Some(kind) = kind {
+                self.weapons.diagnostics.push(WeaponDiagnostic {
+                    entity: self.registry.id(shooter),
+                    kind,
+                });
+                return;
+            }
+        }
+        let target = match target {
+            AbilityTarget::Entity(id) => self
+                .registry
+                .get(id)
+                .filter(|&target| self.spatial_pose_slot(target).is_some())
+                .map(ForceTarget::Entity),
+            AbilityTarget::Cell(cell) => self
+                .map
+                .as_ref()
+                .and_then(|map| map.cell(cell))
+                .map(|_| ForceTarget::Cell(cell)),
+        };
+        let Some(target) = target else {
+            self.weapons.diagnostics.push(WeaponDiagnostic {
+                entity: None,
+                kind: WeaponDiagnosticKind::InvalidTarget,
+            });
+            return;
+        };
+        for &shooter in shooters {
+            self.entities.force_attack.insert(shooter.slot, target);
+            self.force_movement_start(shooter);
+        }
+    }
+
+    pub(super) fn hash_force_attacks(&self, h: &mut Fnv) {
+        let order_count = self.entities.force_attack.slots.len();
+        h.u64(order_count as u64);
+        if order_count == 0 {
+            return;
+        }
+        for slot in self.weapons.active.iter_from(0) {
+            let Some(target) = self.entities.force_attack.get(slot as u32) else {
+                continue;
+            };
+            h.u32(slot as u32);
+            match target {
+                ForceTarget::Entity(target) => {
+                    h.u8(0);
+                    h.u32(target.slot);
+                    h.u32(target.generation);
+                }
+                ForceTarget::Cell(cell) => {
+                    h.u8(1);
+                    h.u32(cell.x as u32);
+                    h.u32(cell.y as u32);
+                }
+            }
+        }
+    }
     pub fn weapon_diagnostics(&self) -> &[WeaponDiagnostic] {
         &self.weapons.diagnostics
     }
@@ -153,28 +268,34 @@ impl Sim {
         &self,
         shooter: SlotHandle,
         budget: &mut usize,
-    ) -> Result<Option<FireIntent>, ()> {
+    ) -> Result<WeaponSelection, ()> {
         let entity =
             &self.rules.templates()[self.entities.templates[shooter.slot as usize].0 as usize];
         let rate = self.combined_modifier_bounded(shooter, ModifierKind::AttackSpeed, budget)?;
-        if rate == 0 {
+        let combat_move = self.combat_move_enabled(shooter);
+        if rate == 0 && !combat_move {
             spend(budget)?;
-            return Ok(None);
+            return Ok(WeaponSelection {
+                shot: None,
+                threat: None,
+            });
         }
         let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
+        let mut threat = None;
         for (weapon_index, id) in entity.weapon_slots.iter().enumerate() {
             if *budget == 0 {
                 return Err(());
             }
             *budget -= 1;
-            if self
+            let cooling = self
                 .timers
                 .due(
                     TimerTarget::Entity(shooter),
                     TimerKind::AbilityCooldown(weapon_index as u32),
                 )
-                .is_some_and(|due| due > self.frame)
-            {
+                .is_some_and(|due| due > self.frame);
+            let ready = rate != 0 && !cooling;
+            if !ready && (!combat_move || threat.is_some()) {
                 continue;
             }
             let slot = &self.rules.weapon_slots[id.0 as usize];
@@ -189,6 +310,7 @@ impl Sim {
                 source: Some(shooter),
                 caster_house: self.owner_slot(shooter),
                 target: None,
+                target_cell: None,
                 depth: 0,
                 sequence_parent: None,
             };
@@ -245,25 +367,34 @@ impl Sim {
             )?;
             if let Some(candidate) = best {
                 let target = candidate.entity;
+                if combat_move && threat.is_none() {
+                    threat = Some(target);
+                }
+                if !ready {
+                    continue;
+                }
                 let firepower =
                     self.combined_modifier_bounded(shooter, ModifierKind::WeaponDamage, budget)?;
                 let base = ability.cooldown.unwrap() as u128;
                 let cooldown = (base << 32)
                     .div_ceil(rate as u128)
                     .min(u128::from(u64::MAX));
-                return Ok(Some(FireIntent {
-                    source: shooter,
-                    target,
-                    source_owner: self.entities.owners[shooter.slot as usize],
-                    target_owner: self.entities.owners[target.slot as usize],
-                    ability: ability_id,
-                    firepower,
-                    weapon_index: weapon_index as u32,
-                    cooldown: cooldown as u64,
-                }));
+                return Ok(WeaponSelection {
+                    shot: Some(FireIntent {
+                        source: shooter,
+                        target: ForceTarget::Entity(target),
+                        source_owner: self.entities.owners[shooter.slot as usize],
+                        target_owner: self.owner_slot(target),
+                        ability: ability_id,
+                        firepower,
+                        weapon_index: weapon_index as u32,
+                        cooldown: cooldown as u64,
+                    }),
+                    threat,
+                });
             }
         }
-        Ok(None)
+        Ok(WeaponSelection { shot: None, threat })
     }
     pub(super) fn auto_weapons(&mut self, frame_derived: &mut usize, fused: &mut bool) {
         if self.weapons.active_count == 0 {
@@ -272,6 +403,8 @@ impl Sim {
         let start = self.weapons.cursor.map_or(0, |slot| slot as usize + 1);
         let mut remaining = PER_FRAME;
         let mut shots = std::mem::take(&mut self.weapons.shots);
+        let mut observations = std::mem::take(&mut self.weapons.observations);
+        let mut expired_orders = std::mem::take(&mut self.weapons.expired_orders);
         let active = &self.weapons.active;
         for slot in active
             .iter_from(start)
@@ -291,12 +424,31 @@ impl Sim {
             }
             let allowance = remaining.min(PER_SHOOTER);
             let mut work = allowance;
-            let selected = self.select_weapon(shooter, &mut work);
+            let forced = self.entities.force_attack.get(shooter.slot).copied();
+            let selected = match forced {
+                Some(ForceTarget::Entity(target)) if self.spatial_pose_slot(target).is_none() => {
+                    expired_orders.push(shooter);
+                    Ok(WeaponSelection {
+                        shot: None,
+                        threat: None,
+                    })
+                }
+                Some(target) => self
+                    .select_forced_weapon(shooter, target, &mut work)
+                    .map(|shot| WeaponSelection { shot, threat: None }),
+                None => self.select_weapon(shooter, &mut work),
+            };
             remaining -= allowance - work;
             self.weapons.cursor = Some(slot);
             match selected {
-                Ok(Some(shot)) => shots.push(shot),
-                Ok(None) => {}
+                Ok(selection) => {
+                    if forced.is_none() && self.combat_move_enabled(shooter) {
+                        observations.push((shooter, selection.threat));
+                    }
+                    if let Some(shot) = selection.shot {
+                        shots.push(shot);
+                    }
+                }
                 Err(()) => self.weapons.diagnostics.push(WeaponDiagnostic {
                     entity: self.registry.id(shooter),
                     kind: if remaining == 0 {
@@ -307,29 +459,50 @@ impl Sim {
                 }),
             }
         }
+        for (shooter, target) in observations.drain(..) {
+            self.combat_move_observe(shooter, target);
+        }
+        self.weapons.observations = observations;
+        for shooter in expired_orders.drain(..) {
+            self.clear_force_attack(shooter);
+        }
+        self.weapons.expired_orders = expired_orders;
         // Arbitrate in stable entity order after all decisions use the same snapshot.
         shots.sort_unstable_by_key(|shot| shot.source);
         for shot in shots.drain(..) {
             if *fused {
                 break;
             }
-            let (Some(source_pose), Some(target_pose)) = (
-                self.spatial_pose_slot(shot.source),
-                self.spatial_pose_slot(shot.target),
-            ) else {
+            let Some(source_pose) = self.spatial_pose_slot(shot.source) else {
                 continue;
             };
-            if self.owner_slot(shot.source) != Some(shot.source_owner)
-                || self.owner_slot(shot.target) != Some(shot.target_owner)
-            {
+            if self.owner_slot(shot.source) != Some(shot.source_owner) {
                 continue;
             }
+            let (target, aim) = match shot.target {
+                ForceTarget::Entity(target) => {
+                    let Some(pose) = self.spatial_pose_slot(target) else {
+                        continue;
+                    };
+                    if self.owner_slot(target) != shot.target_owner {
+                        continue;
+                    }
+                    (Some(target), pose)
+                }
+                ForceTarget::Cell(cell) => {
+                    let Some(pose) = self.ground_pose_at_cell(cell) else {
+                        continue;
+                    };
+                    (None, pose)
+                }
+            };
             let event = Event {
                 bucket: None,
                 subject: SlotTarget::Entity(shot.source),
                 source: Some(shot.source),
                 caster_house: self.owner_slot(shot.source),
-                target: Some(shot.target),
+                target,
+                target_cell: None,
                 depth: 0,
                 sequence_parent: None,
             };
@@ -349,19 +522,28 @@ impl Sim {
                     facing: self
                         .facing_slot(shot.source)
                         .expect("validated shooter facing"),
-                    target: Some((
-                        self.registry.id(shot.target).expect("validated target"),
-                        target_pose,
-                    )),
+                    target: target
+                        .map(|target| self.registry.id(target).expect("validated target")),
+                    aim,
                 }
             });
-            let accepted = self.dispatch_ability_effects(
-                shot.ability,
-                event,
-                shot.firepower,
-                frame_derived,
-                fused,
-            );
+            let accepted = match shot.target {
+                ForceTarget::Entity(_) => self.dispatch_ability_effects(
+                    shot.ability,
+                    event,
+                    shot.firepower,
+                    frame_derived,
+                    fused,
+                ),
+                ForceTarget::Cell(cell) => self.dispatch_ground_weapon(
+                    shot.source,
+                    cell,
+                    shot.ability,
+                    shot.firepower,
+                    frame_derived,
+                    fused,
+                ),
+            };
             if accepted && let Some(observation) = observation {
                 self.record_presentation(observation);
             }

@@ -25,6 +25,7 @@ pub(super) struct Event {
     pub(super) source: Option<SlotHandle>,
     pub(super) caster_house: Option<HouseId>,
     pub(super) target: Option<SlotHandle>,
+    pub(super) target_cell: Option<CellCoord>,
     pub(super) depth: u8,
     pub(super) sequence_parent: Option<usize>,
 }
@@ -37,6 +38,7 @@ impl Event {
             source: None,
             caster_house: None,
             target: None,
+            target_cell: None,
             depth,
             sequence_parent: None,
         }

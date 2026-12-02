@@ -43,6 +43,10 @@ pub(super) enum TopologyOp {
     Place {
         entity: SlotHandle,
     },
+    PlaceAt {
+        entity: SlotHandle,
+        cell: CellCoord,
+    },
 }
 impl TopologyOp {
     pub(super) fn entity(self) -> SlotHandle {
@@ -51,7 +55,8 @@ impl TopologyOp {
             | Self::Exit { entity }
             | Self::Attach { entity, .. }
             | Self::Detach { entity }
-            | Self::Place { entity } => entity,
+            | Self::Place { entity }
+            | Self::PlaceAt { entity, .. } => entity,
         }
     }
 }
@@ -91,7 +96,7 @@ impl Sim {
                         None => None,
                     }
                 }
-                TopologyOp::Place { .. } => None,
+                TopologyOp::Place { .. } | TopologyOp::PlaceAt { .. } => None,
             };
             if let Some(parent) = parent {
                 participants.push(parent);
@@ -332,6 +337,7 @@ impl Sim {
                 }
             }
         }
+        self.clear_force_attack(entity);
         self.movement.despawn(entity);
         if state.parent.is_some() {
             self.set_topology_state(entity, TopologyState::default());
@@ -458,6 +464,23 @@ impl Sim {
                     self.set_topology_state(entity, TopologyState::default());
                     let pose = pose.expect("prepared pose");
                     self.occupy_cells(entity, pose.position, &cells);
+                    if self.presentation.is_some() {
+                        self.record_presentation(crate::PresentationEvent::BlueprintPlaced {
+                            entity: self.registry.id(entity).expect("placed entity"),
+                            template: self.entities.templates[entity.slot as usize],
+                            pose,
+                        });
+                    }
+                }
+                TopologyOp::PlaceAt { .. } => {
+                    let pose = pose.expect("prepared pose");
+                    let moved = self.position_slot(entity) != Some(pose.position);
+                    self.set_topology_state(entity, TopologyState::default());
+                    self.commit_spatial_pose(entity, pose);
+                    self.occupy_cells(entity, pose.position, &cells);
+                    if moved {
+                        self.presentation_teleport(entity);
+                    }
                     if self.presentation.is_some() {
                         self.record_presentation(crate::PresentationEvent::BlueprintPlaced {
                             entity: self.registry.id(entity).expect("placed entity"),

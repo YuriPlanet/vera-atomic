@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{
-    HouseId, Layer, MAX_ENTITIES, Position, SimFixed, SlotHandle, SpatialPose, StepError,
-    TemplateId,
+    CellCoord, HouseId, Layer, MAX_ENTITIES, Position, SimFixed, SlotHandle, SpatialPose,
+    StepError, TemplateId,
 };
 
 /// Owns entity allocation and all slot-indexed component lifecycle data.
@@ -22,6 +22,8 @@ pub(super) struct EntityStore {
     pub(super) entity_components: Vec<Components>,
     pub(super) health: DenseSparseSet<i64>,
     pub(super) projectiles: DenseSparseSet<super::projectile::Flight>,
+    pub(super) force_attack: DenseSparseSet<super::weapons::ForceTarget>,
+    pub(super) rally_points: DenseSparseSet<CellCoord>,
     pub(super) topology: DenseSparseSet<super::topology::TopologyState>,
     // Derived reverse index. The authoritative relationship is on each child.
     pub(super) container_children: DenseSparseSet<super::topology::TopologyChildren>,
@@ -49,6 +51,8 @@ impl EntityStore {
             entity_components: Vec::new(),
             health: DenseSparseSet::default(),
             projectiles: DenseSparseSet::default(),
+            force_attack: DenseSparseSet::default(),
+            rally_points: DenseSparseSet::default(),
             topology: DenseSparseSet::default(),
             container_children: DenseSparseSet::default(),
             attachment_children: DenseSparseSet::default(),
@@ -108,6 +112,8 @@ impl EntityStore {
         self.live[i] = false;
         self.health.remove(entity.slot);
         self.projectiles.remove(entity.slot);
+        self.force_attack.remove(entity.slot);
+        self.rally_points.remove(entity.slot);
         self.topology.remove(entity.slot);
         self.recorded_owner.remove(entity.slot);
         for tag in self.entity_components[i].tags.drain(..) {

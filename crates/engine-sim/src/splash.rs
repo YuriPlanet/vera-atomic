@@ -34,14 +34,29 @@ impl Sim {
             let Some(position) = self.position_slot(center) else {
                 return Ok(DamageContacts::Direct(None));
             };
-            let mut contacts = self.splash_contacts(position, id, budget)?;
-            for (_, factor) in &mut contacts {
-                *factor = (i128::from(damage) * i128::from(*factor) / (1_i128 << 32)) as i64;
-            }
-            Ok(DamageContacts::Splash(contacts))
+            self.ground_damage_contacts(position, damage, Some(id), budget)
         } else {
             Ok(DamageContacts::Direct(Some((center, damage))))
         }
+    }
+
+    /// Ground targets have no direct entity; only positive-radius splash contacts apply.
+    pub(super) fn ground_damage_contacts(
+        &self,
+        center: Position,
+        damage: i64,
+        warhead: Option<WarheadId>,
+        budget: &mut usize,
+    ) -> Result<DamageContacts, ()> {
+        let Some(id) = warhead.filter(|id| self.rules.warheads[id.0 as usize].cell_spread > 0)
+        else {
+            return Ok(DamageContacts::Direct(None));
+        };
+        let mut contacts = self.splash_contacts(center, id, budget)?;
+        for (_, factor) in &mut contacts {
+            *factor = (i128::from(damage) * i128::from(*factor) / (1_i128 << 32)) as i64;
+        }
+        Ok(DamageContacts::Splash(contacts))
     }
 
     /// Positive-radius warheads only. Scale is Q32.32, before armor response.
@@ -110,6 +125,174 @@ mod tests {
         Position {
             x: SimFixed::from_bits((i64::from(x) << 32) + (1_i64 << 31)),
             y: SimFixed::from_bits((i64::from(y) << 32) + (1_i64 << 31)),
+        }
+    }
+
+    #[test]
+    fn empty_ground_hitscan_and_projectile_share_bounded_splash() {
+        let ini = format!(
+            "{INI}\n[Ability:Ground]\nTriggerMode=Active\nEffects=Eff_DealDamage(Target,100,Warhead=Blast)\n[Ability:GroundProjectile]\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_SpawnEntity(Shot)\n"
+        );
+        let compiled = compile_ini("ground-splash.ini", &ini).unwrap();
+        let attacker = compiled.symbols.template("Attacker").unwrap();
+        let victim = compiled.symbols.template("Victim").unwrap();
+        let shot = compiled.symbols.template("Shot").unwrap();
+        let ability = compiled.symbols.ability("Ground").unwrap();
+        let projectile_ability = compiled.symbols.ability("GroundProjectile").unwrap();
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![
+                HouseSetup {
+                    side: 0,
+                    alliance: 0
+                };
+                2
+            ],
+            map(7, 1),
+        )
+        .unwrap();
+        sim.step(&[
+            Command::Spawn {
+                template: attacker,
+                house: HouseId(0),
+                position: center(0, 0),
+            },
+            Command::Spawn {
+                template: victim,
+                house: HouseId(1),
+                position: center(4, 0),
+            },
+        ])
+        .unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        let source = sim.registry.get(ids[0]).unwrap();
+        let target = ids[1];
+        let cell = CellCoord { x: 3, y: 0 };
+        let blast = WarheadId(0);
+        assert_eq!(
+            sim.ground_damage_contacts(center(3, 0), 100, None, &mut 0)
+                .unwrap()
+                .into_iter()
+                .count(),
+            0
+        );
+        assert!(
+            sim.ground_damage_contacts(center(3, 0), 100, Some(blast), &mut 0)
+                .is_err()
+        );
+        let mut derived = 0;
+        let mut fused = false;
+        assert!(sim.dispatch_ground_weapon(
+            source,
+            cell,
+            ability,
+            1_i64 << 32,
+            &mut derived,
+            &mut fused
+        ));
+        sim.step(&[]).unwrap();
+        assert_eq!(sim.health(target), Some((125, 200)));
+
+        sim.set_presentation_enabled(true);
+        assert!(sim.dispatch_ground_weapon(
+            source,
+            cell,
+            projectile_ability,
+            1_i64 << 32,
+            &mut derived,
+            &mut fused
+        ));
+        let projectile = sim
+            .entities()
+            .find(|&id| sim.template(id) == Some(shot))
+            .and_then(|id| sim.registry.get(id))
+            .unwrap();
+        assert!(sim.is_ground_projectile(projectile));
+        assert!(sim.presentation_events().iter().any(|event| matches!(event, PresentationEvent::ProjectileLaunched { target: None, aim, .. } if *aim == center(3, 0))));
+        for _ in 0..3 {
+            sim.step(&[]).unwrap();
+        }
+        assert!(!sim.is_alive_slot(projectile));
+        assert_eq!(sim.health(target), Some((50, 200)));
+    }
+
+    #[test]
+    fn scattered_ground_projectile_splashes_at_scattered_cell_center() {
+        let ini = INI.replace("Speed=1", "Speed=1\nScatter=1");
+        let compiled = compile_ini("ground-scatter.ini", &ini).unwrap();
+        let attacker = compiled.symbols.template("Attacker").unwrap();
+        let victim = compiled.symbols.template("Victim").unwrap();
+        let shot = compiled.symbols.template("Shot").unwrap();
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![
+                HouseSetup {
+                    side: 0,
+                    alliance: 0
+                };
+                2
+            ],
+            map(12, 12),
+        )
+        .unwrap();
+        let mut spawns = vec![Command::Spawn {
+            template: attacker,
+            house: HouseId(0),
+            position: center(0, 0),
+        }];
+        for y in 3..=9 {
+            for x in 3..=9 {
+                spawns.push(Command::Spawn {
+                    template: victim,
+                    house: HouseId(1),
+                    position: center(x, y),
+                });
+            }
+        }
+        sim.step(&spawns).unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        let source = sim.registry.get(ids[0]).unwrap();
+        sim.set_presentation_enabled(true);
+        let projectile = sim
+            .launch_projectile_at_cell(
+                source,
+                CellCoord { x: 6, y: 6 },
+                shot,
+                1_i64 << 32,
+                HouseId(0),
+            )
+            .unwrap();
+        let aim = sim
+            .presentation_events()
+            .iter()
+            .find_map(|event| match event {
+                PresentationEvent::ProjectileLaunched {
+                    target: None, aim, ..
+                } => Some(*aim),
+                _ => None,
+            })
+            .unwrap();
+        let snapped = Position::at_cell_center(aim.cell_floor());
+        assert_ne!(aim, snapped);
+        let expected: Vec<_> = sim
+            .ground_damage_contacts(snapped, 100, Some(WarheadId(0)), &mut 100_000)
+            .unwrap()
+            .into_iter()
+            .collect();
+        for _ in 0..20 {
+            sim.step(&[]).unwrap();
+            if !sim.is_alive_slot(projectile) {
+                break;
+            }
+        }
+        assert!(!sim.is_alive_slot(projectile));
+        for &id in &ids[1..] {
+            let handle = sim.registry.get(id).unwrap();
+            let amount = expected
+                .iter()
+                .find(|(entity, _)| *entity == handle)
+                .map_or(0, |(_, amount)| *amount);
+            assert_eq!(sim.health(id), Some((200 - amount, 200)));
         }
     }
 

@@ -13,6 +13,8 @@ use engine_client::{
 };
 #[path = "bin/support/mod.rs"]
 mod support;
+#[path = "bin/support/window_controls.rs"]
+mod window_controls;
 #[path = "bin/support/window_input.rs"]
 mod window_input;
 #[path = "bin/support/window_sidebar.rs"]
@@ -32,7 +34,10 @@ use std::{
     time::{Duration, Instant},
 };
 use support::demo::{DemoSession, Order, RuleLayerFile};
-use window_input::{PendingInput, queue_cancel, queue_target, skill_rejected};
+use window_controls::{
+    ControlGroups, TargetMode, append_cursor, append_rally_points, append_shortcuts,
+};
+use window_input::{PendingInput, queue_target, skill_rejected};
 use window_sidebar::{LOCAL_HOUSE, WaitingTarget, WindowSidebar};
 use window_visuals::{
     SceneVisuals, append_effects, append_meters, append_target_indicator, meter_colors,
@@ -42,7 +47,7 @@ use winit::{
     application::ApplicationHandler,
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::{KeyCode, PhysicalKey},
+    keyboard::PhysicalKey,
     window::{Window, WindowId},
 };
 
@@ -84,18 +89,21 @@ struct TitleState {
     patrol_points: Option<usize>,
     order_rejected: bool,
     sidebar_hint: &'static str,
+    target_mode: Option<TargetMode>,
 }
 
 enum WorldPress {
     Select([f32; 2]),
     Target(WaitingTarget),
+    Control(TargetMode),
+    Chord(TargetMode, [f32; 2]),
 }
 
 impl WorldPress {
     fn selection_origin(&self) -> Option<[f32; 2]> {
         match self {
-            Self::Select(start) => Some(*start),
-            Self::Target(_) => None,
+            Self::Select(start) | Self::Chord(_, start) => Some(*start),
+            Self::Target(_) | Self::Control(_) => None,
         }
     }
 }
@@ -120,6 +128,10 @@ struct App {
     world_pressed: Option<WorldPress>,
     pan: Option<[f32; 2]>,
     shift: bool,
+    control: bool,
+    alt: bool,
+    target_mode: Option<TargetMode>,
+    groups: ControlGroups,
     patrol: Option<Vec<(i32, i32)>>,
     orders: VecDeque<PendingInput>,
     next_tick: Instant,
@@ -160,7 +172,7 @@ impl App {
             )
         });
         format!(
-            "VERA Atomic | frame {} | selected {}{} | drag: select | right: move | Shift: append | P: patrol | wheel: zoom | middle drag/WASD: pan{}",
+            "VERA Atomic | frame {} | selected {}{} | A: attack-move S: stop G: guard F: force-fire R: rally P: patrol | Ctrl+click: fire Alt+right: move | Ctrl+1..9: group | arrows: pan wheel: zoom{}{}",
             self.frame.frame,
             self.selected.len(),
             format_args!(
@@ -173,6 +185,7 @@ impl App {
                 }
             ),
             self.sidebar_hint(),
+            self.target_mode.map_or("", |mode| mode.hint()),
         )
     }
 
@@ -201,6 +214,7 @@ impl App {
             patrol_points: self.patrol.as_ref().map(Vec::len),
             order_rejected: self.order_rejected,
             sidebar_hint: self.sidebar_hint(),
+            target_mode: self.target_mode,
         }
     }
 
@@ -217,62 +231,6 @@ impl App {
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: impl std::fmt::Display) {
         self.error = Some(error.to_string());
         event_loop.exit();
-    }
-
-    fn key(&mut self, code: KeyCode) {
-        match code {
-            KeyCode::KeyP => {
-                self.patrol = Some(Vec::new());
-            }
-            KeyCode::Escape => {
-                self.patrol = None;
-                self.world_pressed = None;
-                self.sidebar_pressed = None;
-                if let Some(sidebar) = &mut self.sidebar {
-                    sidebar.preview = None;
-                    sidebar.clear_feedback();
-                    if let Some(request) = sidebar.cancel_pending_cast() {
-                        self.orders.retain(|input| {
-                            !matches!(input, PendingInput::Ability(command) if *command == request)
-                        });
-                    }
-                    if let Some(cancel) = sidebar.cancel_cast() {
-                        queue_cancel(&mut self.orders, cancel);
-                    }
-                }
-            }
-            KeyCode::Enter => {
-                if let Some(points) = self.patrol.take()
-                    && !self.selected.is_empty()
-                    && points.len() >= 2
-                {
-                    self.orders.push_back(PendingInput::Map(Order::Patrol {
-                        entities: self.selected.iter().copied().collect(),
-                        points,
-                        append: self.shift,
-                    }));
-                }
-            }
-            KeyCode::KeyW
-            | KeyCode::ArrowUp
-            | KeyCode::KeyS
-            | KeyCode::ArrowDown
-            | KeyCode::KeyA
-            | KeyCode::ArrowLeft
-            | KeyCode::KeyD
-            | KeyCode::ArrowRight => {
-                if let Some(camera) = &mut self.camera {
-                    let d = 80.0 / camera.zoom;
-                    match code {
-                        KeyCode::KeyW | KeyCode::ArrowUp => camera.center[1] -= d,
-                        KeyCode::KeyS | KeyCode::ArrowDown => camera.center[1] += d,
-                        KeyCode::KeyA | KeyCode::ArrowLeft => camera.center[0] -= d,
-                        _ => camera.center[0] += d,
-                    }
-                }
-            }
-            _ => {}
-        }
     }
 
     fn sidebar_input(&mut self, button: MouseButton, state: ElementState) -> bool {
@@ -301,10 +259,11 @@ impl App {
                     });
                 self.sidebar_pressed = None;
                 self.world_pressed = None;
-                if clicked_in_panel
-                    && let Some(command) = sidebar.click(self.cursor, &self.session.host)
-                {
-                    self.orders.push_back(PendingInput::Ability(command));
+                if clicked_in_panel {
+                    self.target_mode = None;
+                    if let Some(command) = sidebar.click(self.cursor, &self.session.host) {
+                        self.orders.push_back(PendingInput::Ability(command));
+                    }
                 }
                 true
             }
@@ -369,6 +328,13 @@ impl App {
             (MouseButton::Left, ElementState::Pressed) => {
                 self.world_pressed = target
                     .map(WorldPress::Target)
+                    .or_else(|| self.target_mode.map(WorldPress::Control))
+                    .or_else(|| {
+                        (self.control && !preview).then_some(WorldPress::Chord(
+                            TargetMode::control_click(self.shift, self.alt),
+                            self.cursor,
+                        ))
+                    })
                     .or_else(|| (!preview).then_some(WorldPress::Select(self.cursor)));
             }
             (MouseButton::Left, ElementState::Released) => {
@@ -380,6 +346,20 @@ impl App {
                             }
                             return;
                         }
+                        WorldPress::Control(mode) => {
+                            if self.target_mode == Some(mode) && self.issue_target(&camera, mode) {
+                                self.target_mode = None;
+                            }
+                            return;
+                        }
+                        WorldPress::Chord(mode, start) if target.is_none() && !preview => {
+                            if (start[0] - self.cursor[0]).hypot(start[1] - self.cursor[1]) < 5.0 {
+                                self.issue_target(&camera, mode);
+                                return;
+                            }
+                            start
+                        }
+                        WorldPress::Chord(_, _) => return,
                         WorldPress::Select(start) if target.is_none() && !preview => start,
                         WorldPress::Select(_) => return,
                     };
@@ -411,8 +391,15 @@ impl App {
                 if target.is_some() || preview {
                     return;
                 }
+                if self.control {
+                    let mode = TargetMode::control_click(self.shift, self.alt);
+                    self.target_mode = None;
+                    self.issue_target(&camera, mode);
+                    return;
+                }
+                self.target_mode = None;
                 if let Some(target) = self.terrain_index.pick_walkable(&camera, self.cursor) {
-                    if let Some(points) = &mut self.patrol {
+                    if let Some(points) = self.patrol.as_mut().filter(|_| !self.alt) {
                         if points.len() < MAX_WAYPOINTS {
                             points.push(target);
                         }
@@ -488,6 +475,8 @@ impl ApplicationHandler for App {
                 self.world_pressed = None;
                 self.pan = None;
                 self.shift = false;
+                self.control = false;
+                self.alt = false;
                 self.sidebar_pressed = None;
             }
             WindowEvent::Resized(size) => {
@@ -515,6 +504,11 @@ impl ApplicationHandler for App {
                     .and_then(WorldPress::selection_origin)
                     .is_some()
                     || self.pan.is_some()
+                    || self.target_mode.is_some()
+                    || self
+                        .sidebar
+                        .as_ref()
+                        .is_some_and(|sidebar| sidebar.target.is_some())
                     || self
                         .sidebar
                         .as_ref()
@@ -546,7 +540,11 @@ impl ApplicationHandler for App {
                     camera.zoom_at(self.cursor, 1.2_f32.powf(amount));
                 }
             }
-            WindowEvent::ModifiersChanged(m) => self.shift = m.state().shift_key(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.shift = m.state().shift_key();
+                self.control = m.state().control_key();
+                self.alt = m.state().alt_key();
+            }
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && !event.repeat =>
             {
@@ -581,6 +579,13 @@ impl ApplicationHandler for App {
                         &self.meter_colors,
                         &self.selected,
                     );
+                    append_rally_points(
+                        &mut draws,
+                        &self.session.host,
+                        &self.terrain_index,
+                        &self.selected,
+                    );
+                    append_shortcuts(&mut draws, camera);
                     if let Some(sidebar) = &self.sidebar {
                         if let Some(entity) = sidebar.target_marker(self.frame.frame) {
                             append_target_indicator(&mut draws, &self.frame, entity);
@@ -593,9 +598,14 @@ impl ApplicationHandler for App {
                                 sidebar.footprint(&self.session.host, &self.terrain_index, anchor);
                             append_footprint(&mut draws, &cells);
                         }
+                        if self.target_mode.is_some() || sidebar.target.is_some() {
+                            append_cursor(&mut draws, camera, self.cursor);
+                        }
                         if let Some(layout) = &sidebar.layout {
                             append_sidebar(&mut draws, camera, &layout.draws);
                         }
+                    } else if self.target_mode.is_some() {
+                        append_cursor(&mut draws, camera, self.cursor);
                     }
                     if let Err(e) = gpu.render(camera, &draws) {
                         self.fail(event_loop, e);
@@ -849,6 +859,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         world_pressed: None,
         pan: None,
         shift: false,
+        control: false,
+        alt: false,
+        target_mode: None,
+        groups: ControlGroups::default(),
         patrol: None,
         orders: VecDeque::new(),
         next_tick: Instant::now() + TICK,

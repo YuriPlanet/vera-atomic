@@ -98,21 +98,21 @@ fn observed_and_unobserved_worlds_match_with_launch_and_arrival() {
             PresentationEvent::WeaponFired {
                 source: fired,
                 source_template,
-                target: Some((fired_target, _)),
+                target: Some(fired_target),
                 ..
             },
         ] => {
             assert_eq!(*template, shot);
             assert_eq!(*source_template, shooter);
             assert_eq!(*source, *fired);
-            assert_eq!(*target, *fired_target);
+            assert_eq!(*target, Some(*fired_target));
             (*projectile, *source, *target, *aim)
         }
         other => panic!("expected committed launch and weapon fire: {other:?}"),
     };
     assert_eq!(
         (launch_source, launch_target, aim),
-        (source, target, position(2))
+        (source, Some(target), position(2))
     );
     let mut arrived_at = None;
     for _ in 0..5 {

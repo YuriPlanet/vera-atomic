@@ -32,8 +32,14 @@ pub enum SidebarAction {
     Ignored,
     Consumed,
     PanelChanged,
-    RequestAbility { caster: Handle, ability: AbilityId },
-    PreviewBlueprint { entity: Handle },
+    RequestAbility {
+        caster: Handle,
+        ability: AbilityId,
+    },
+    PreviewBlueprint {
+        entity: Handle,
+        ability: Option<AbilityId>,
+    },
 }
 
 /// Semantic identity of an actionable press in a particular layout.
@@ -379,7 +385,7 @@ impl Sidebar {
             let mut ratio = None;
             let mut enabled = can_rule;
             let action = match def.action {
-                Action::PreviewBlueprint => {
+                Action::PreviewBlueprint(ability) => {
                     let entity = focused.filter(|entity| {
                         self.config
                             .blueprint
@@ -389,8 +395,23 @@ impl Sidebar {
                             && pending_blueprints.contains(&entity.entity)
                     });
                     enabled &= entity.is_some();
+                    if let Some(ability) = ability {
+                        enabled &= entity.is_some_and(|entity| {
+                            self.config
+                                .mounted_abilities
+                                .get(entity.template as usize)
+                                .is_some_and(|ids| ids.contains(&ability))
+                                && entity.abilities.iter().any(|view| {
+                                    view.ability == ability.0
+                                        && view.phase == AbilityPhase::Idle
+                                        && !view.busy
+                                        && !view.suspended
+                                })
+                        });
+                    }
                     entity.map(|entity| SidebarAction::PreviewBlueprint {
                         entity: entity.entity,
+                        ability,
                     })
                 }
                 Action::RequestAbility(ability) => {

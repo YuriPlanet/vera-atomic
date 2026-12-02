@@ -248,10 +248,18 @@ impl WindowSidebar {
         blueprint_page: bool,
         blueprint_ready: bool,
     ) -> &'static [&'static str] {
-        if self.preview.is_some() {
-            return &["GREEN = AVAILABLE", "RED = BLOCKED", "ESC CLOSES PREVIEW"];
-        }
         let feedback = self.feedback_at(frame);
+        if self.preview.is_some() {
+            return match feedback {
+                Some(Feedback::TargetRejected) => {
+                    &["TARGET REJECTED", "TRY ANOTHER CELL", "ESC TO CANCEL"]
+                }
+                Some(Feedback::TargetMissed) => {
+                    &["NO CELL AT CURSOR", "CLICK A MAP CELL", "ESC TO CANCEL"]
+                }
+                _ => &["GREEN = AVAILABLE", "RED = BLOCKED", "ESC CLOSES PREVIEW"],
+            };
+        }
         if let Some(target) = self.target {
             return match (target.input, feedback) {
                 (CastInput::Cell, Some(Feedback::TargetRejected)) => {
@@ -352,6 +360,14 @@ impl WindowSidebar {
             && self.tracked == Some((caster, ability))
         {
             self.request_pending = false;
+            if rejected {
+                self.tracked = None;
+                self.tracked_cast = None;
+                self.target = None;
+                if self.preview == Some(caster) {
+                    self.preview = None;
+                }
+            }
         }
         let feedback = match command {
             _ if rejected => Feedback::OrderRejected,
@@ -449,7 +465,7 @@ impl WindowSidebar {
                     ability,
                 })
             }
-            SidebarAction::PreviewBlueprint { entity } => {
+            SidebarAction::PreviewBlueprint { entity, ability } => {
                 if self.target.is_some() || self.cast_active() {
                     return None;
                 }
@@ -457,7 +473,25 @@ impl WindowSidebar {
                 if host.sim().is_blueprint_pending(entity) == Some(true)
                     && host.sim().owner(entity) == Some(LOCAL_HOUSE)
                 {
-                    self.preview = (self.preview != Some(entity)).then_some(entity);
+                    if let Some(ability) = ability {
+                        let template = host.sim().template(entity)?;
+                        if !host.rules().templates()[template.0 as usize]
+                            .abilities
+                            .contains(&ability)
+                        {
+                            return None;
+                        }
+                        self.preview = Some(entity);
+                        self.tracked = Some((entity, ability));
+                        self.request_pending = true;
+                        return Some(Command::RequestAbility {
+                            house: LOCAL_HOUSE,
+                            caster: entity,
+                            ability,
+                        });
+                    } else {
+                        self.preview = (self.preview != Some(entity)).then_some(entity);
+                    }
                 }
                 None
             }

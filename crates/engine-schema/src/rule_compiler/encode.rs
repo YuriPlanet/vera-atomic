@@ -105,7 +105,7 @@ macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => 
 plain_enum!(Scope { Scope::Entity => 0, Scope::House => 1, Scope::Ally => 2, Scope::Global => 3 });
 plain_enum!(Component { Component::Transform => 0, Component::Vitality => 1, Component::Weapons => 4, Component::Appearance => 5, Component::Collider => 6, Component::EcaHost => 7, Component::Counters => 8, Component::Abilities => 9, Component::CommandQueue => 10, Component::UiBindings => 11, Component::UiGrants => 12 });
 plain_enum!(Relation { Relation::Self_ => 0, Relation::Ally => 1, Relation::Enemy => 2, Relation::Neutral => 3 });
-plain_enum!(TriggerMode { TriggerMode::Active => 0, TriggerMode::Auto => 1, TriggerMode::Passive => 2, TriggerMode::Continuous => 3 });
+plain_enum!(TriggerMode { TriggerMode::Active => 0, TriggerMode::Auto => 1 });
 plain_enum!(CostMode { CostMode::Prepay => 0, CostMode::DuringCharge => 1, CostMode::PayOnCast => 2 });
 plain_enum!(QueueMode { QueueMode::SingleThread => 0, QueueMode::MultiThreadParallel => 1 });
 plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceLost::Transfer => 2 });
@@ -155,6 +155,8 @@ impl Encode for EventOp {
             Self::PeriodicTick(n) => variant!(out, 5, n),
             Self::CustomSignal(e) => variant!(out, 6, e),
             Self::CounterChanged(c) => variant!(out, 7, c),
+            Self::HouseDefeated => variant!(out, 39),
+            Self::HouseTagLost(tag) => variant!(out, 40, tag),
             Self::PreFatalDamage => variant!(out, 32),
             Self::PostTakeDamage => variant!(out, 33),
             Self::PostDealDamage => variant!(out, 36),
@@ -231,6 +233,9 @@ impl Encode for EffectOp {
             Self::AttachEntity(a, b) => variant!(out, 51, a, b),
             Self::DetachEntity(a) => variant!(out, 52, a),
             Self::PlaceBlueprint(a) => variant!(out, 53, a),
+            Self::PlaceBlueprintAt(a, destination) => variant!(out, 58, a, destination),
+            Self::DefeatHouse(a) => variant!(out, 59, a),
+            Self::VictoryHouse(a) => variant!(out, 60, a),
             Self::TransformEntity(a, template, inherit) => variant!(out, 54, a, template, inherit),
             Self::RecordOwner(a) => variant!(out, 55, a),
             Self::TransferOwner(a, b) => variant!(out, 56, a, b),
@@ -467,7 +472,7 @@ record!(TileEffectDef {
 record!(ValueExprDef { ops });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 20];
+    let mut out = vec![0x56, 0x41, 0, 21];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -602,6 +607,10 @@ mod tests {
             .encode(&mut bytes);
         assert_eq!(bytes, [48, 4, 2]);
         bytes.clear();
+        EffectOp::PlaceBlueprintAt(ActorSelector::Self_, DestinationSelector::TargetCell)
+            .encode(&mut bytes);
+        assert_eq!(bytes, [58, 0, 2]);
+        bytes.clear();
         CastStepDef {
             input: Some(CastInput::Cell),
             capture_area: Some(SearchAreaId(258)),
@@ -667,6 +676,15 @@ mod tests {
             bytes,
             [0, 0, 0, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 2, 0, 0, 0]
         );
+    }
+
+    #[test]
+    fn house_outcomes_have_explicit_encodings() {
+        let mut bytes = Vec::new();
+        EventOp::HouseDefeated.encode(&mut bytes);
+        EffectOp::DefeatHouse(ActorSelector::OwnerHouse).encode(&mut bytes);
+        EffectOp::VictoryHouse(ActorSelector::CasterHouse).encode(&mut bytes);
+        assert_eq!(bytes, [39, 59, 3, 60, 11]);
     }
 
     #[test]

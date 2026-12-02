@@ -86,6 +86,7 @@ fn event_bindings_are_explicit_and_generation_checked() {
         source: Some(source),
         caster_house: None,
         target: Some(target),
+        target_cell: None,
         depth: 0,
         sequence_parent: None,
     };

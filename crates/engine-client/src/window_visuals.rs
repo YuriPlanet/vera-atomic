@@ -260,9 +260,7 @@ impl SceneVisuals {
         };
         match cue.kind {
             CueKind::WeaponFired {
-                source_pose,
-                target,
-                ..
+                source_pose, aim, ..
             } => {
                 if !self.in_map(source_pose.position) {
                     return None;
@@ -270,8 +268,7 @@ impl SceneVisuals {
                 let muzzle = config
                     .and_then(|config| config.muzzle(&cue.kind))
                     .unwrap_or(source_pose.position);
-                if let Some((_, aim)) = target
-                    && config.is_some_and(|config| config.is_beam(&cue.kind))
+                if config.is_some_and(|config| config.is_beam(&cue.kind))
                     && self.in_map(aim.position)
                 {
                     Some(Effect {

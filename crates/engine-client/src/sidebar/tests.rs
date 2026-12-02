@@ -204,7 +204,8 @@ fn entity_queue_and_preview_require_focused_live_pending_entity() {
     assert_eq!(
         sidebar.click(&pending, [565.0, 57.0]),
         SidebarAction::PreviewBlueprint {
-            entity: Handle(plan.to_wire())
+            entity: Handle(plan.to_wire()),
+            ability: None,
         }
     );
 }
@@ -253,6 +254,14 @@ fn invalid_names_scopes_actions_and_selection_are_reported() {
         HOUSE_UI.replace("Counter=Funds", "Counter=Stock"),
         HOUSE_UI.replace("Action=RequestAbility", "Action=Untrusted"),
         HOUSE_UI.replace("Context=Entity", "Context=House"),
+        HOUSE_UI.replace(
+            "Action=PreviewBlueprint",
+            "Action=PreviewBlueprint\nAbility=MarkEntity",
+        ),
+        HOUSE_UI.replace(
+            "Action=PreviewBlueprint",
+            "Action=PreviewBlueprint\nAbility=MarkArea",
+        ),
     ] {
         assert!(SidebarConfig::compile("bad.ui.ini", &bad, &c.rules, &c.symbols).is_err());
     }
@@ -264,6 +273,38 @@ fn invalid_names_scopes_actions_and_selection_are_reported() {
             .ui_request(HouseId(0), &vec![id(1); 257], None)
             .is_err()
     );
+}
+
+#[test]
+fn placement_preview_requires_immediate_placement_including_nested_sets() {
+    let ui = HOUSE_UI.replace(
+        "Action=PreviewBlueprint",
+        "Action=PreviewBlueprint\nAbility=PlacePlan",
+    );
+    for (effect, definitions, accepted) in [
+        ("Eff_PlaceBlueprintAt(Self,TargetCell)", "", true),
+        (
+            "Bundle",
+            "\n[Effect:Bundle]\nSet=Nested\n[Effect:Nested]\nSet=Placement\n[Effect:Placement]\nOp=Eff_PlaceBlueprintAt(Self,TargetCell)\n",
+            true,
+        ),
+        (
+            "Later",
+            "\n[Effect:Later]\nSequence=Placement\n[Effect:Placement]\nOp=Eff_PlaceBlueprintAt(Self,TargetCell)\n",
+            false,
+        ),
+    ] {
+        let rules = HOUSE.replace("\r\n", "\n").replace(
+            "[Ability:PlacePlan]\nTriggerMode=Active\nEffects=Eff_PlaceBlueprint(Self)",
+            &format!("[Ability:PlacePlan]\nTriggerMode=Active\nCastSteps=PlaceCell\n[CastStep:PlaceCell]\nInput=Cell\nEffects={effect}"),
+        ) + definitions;
+        let c = compiled(&rules);
+        assert_eq!(
+            SidebarConfig::compile("ui", &ui, &c.rules, &c.symbols).is_ok(),
+            accepted,
+            "{effect}"
+        );
+    }
 }
 
 #[test]

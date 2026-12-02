@@ -65,7 +65,7 @@ pub(super) struct Panel {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
     RequestAbility(AbilityId),
-    PreviewBlueprint,
+    PreviewBlueprint(Option<AbilityId>),
 }
 #[derive(Clone, Debug)]
 pub(super) struct Button {
@@ -79,7 +79,7 @@ impl Button {
     pub fn ability(&self) -> Option<AbilityId> {
         match self.action {
             Action::RequestAbility(id) => Some(id),
-            Action::PreviewBlueprint => None,
+            Action::PreviewBlueprint(id) => id,
         }
     }
     pub fn house_manager(&self) -> Option<QueueManagerId> {
@@ -109,6 +109,41 @@ pub struct SidebarConfig {
 
 type Fields = BTreeMap<String, (usize, String)>;
 type Sections = BTreeMap<String, (usize, Fields)>;
+
+// Follow only same-bucket references and Set children. Sequence runs later.
+fn has_immediate_placement(rules: &Rules, effects: &[engine_schema::EffectOp]) -> bool {
+    use engine_schema::{ActorSelector, DestinationSelector, EffectOp};
+    let mut stack = effects.to_vec();
+    let mut seen = vec![false; rules.effects.len()];
+    while let Some(op) = stack.pop() {
+        match op {
+            EffectOp::PlaceBlueprintAt(ActorSelector::Self_, DestinationSelector::TargetCell) => {
+                return true;
+            }
+            EffectOp::Ref(id) => {
+                let Some(visited) = seen.get_mut(id.0 as usize) else {
+                    continue;
+                };
+                if *visited {
+                    continue;
+                }
+                *visited = true;
+                let Some(def) = rules.effects.get(id.0 as usize) else {
+                    continue;
+                };
+                if !def.sequence.is_empty() {
+                    continue;
+                }
+                if let Some(op) = def.op {
+                    stack.push(op);
+                }
+                stack.extend(def.set.iter().copied().map(EffectOp::Ref));
+            }
+            _ => {}
+        }
+    }
+    false
+}
 fn remove(fields: &mut Fields, key: &str) -> Option<(usize, String)> {
     fields.remove(key)
 }
@@ -391,7 +426,30 @@ impl SidebarConfig {
                                 "PreviewBlueprint requires Entity context",
                             ));
                         }
-                        (Action::PreviewBlueprint, None)
+                        let ability = remove(&mut fields, "Ability")
+                            .map(|(_, name)| {
+                                let id = symbols.ability(&name).ok_or_else(|| {
+                                    err(source, &section, line, format!("unknown Ability {name}"))
+                                })?;
+                                let def = rules.abilities.get(id.0 as usize).ok_or_else(|| {
+                                    err(source, &section, line, "invalid Ability ID")
+                                })?;
+                            let step = def.cast_steps.first().and_then(|id| rules.cast_steps.get(id.0 as usize));
+                                if def.trigger_mode != Some(engine_schema::TriggerMode::Active)
+                                || step.is_none_or(|step| step.input != Some(engine_schema::CastInput::Cell)
+                                    || !has_immediate_placement(rules, &step.effects))
+                                {
+                                    return Err(err(
+                                        source,
+                                        &section,
+                                        line,
+                                    "PreviewBlueprint Ability requires immediate placement in its first Cell step",
+                                    ));
+                                }
+                                Ok(id)
+                            })
+                            .transpose()?;
+                        (Action::PreviewBlueprint(ability), None)
                     }
                     _ => return Err(err(source, &section, line, "unsupported Action")),
                 };

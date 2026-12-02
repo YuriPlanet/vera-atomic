@@ -161,6 +161,15 @@ impl Sim {
         let cell = self.map.as_ref()?.cell(position.cell_floor())?;
         Some(engine_math::terrain_level_z(cell.height))
     }
+    pub(super) fn ground_pose_at_cell(&self, cell: CellCoord) -> Option<SpatialPose> {
+        let position = Position::at_cell_center(cell);
+        Some(SpatialPose {
+            position,
+            z: self.terrain_z(position)?,
+            layer: Layer::Ground,
+            surface_id: 0,
+        })
+    }
     pub(super) fn commit_spatial_pose(&mut self, entity: SlotHandle, pose: SpatialPose) {
         let old = self.spatial_pose_slot(entity).expect("live entity");
         let moved = old.position != pose.position;

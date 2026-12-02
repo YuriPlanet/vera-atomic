@@ -4,7 +4,7 @@
 use std::{collections::VecDeque, io};
 
 use engine_client::session::SessionHost;
-use engine_sim::{AbilityTarget, Command, OperationId};
+use engine_sim::{AbilityTarget, Command, OperationId, WeaponDiagnosticKind};
 
 use crate::{support::demo::Order, window_sidebar::WaitingTarget};
 
@@ -60,7 +60,22 @@ pub(super) fn queue_cancel(queue: &mut VecDeque<PendingInput>, cancel: Command) 
 }
 
 pub(super) fn skill_rejected(host: &SessionHost, command: &Command) -> bool {
+    if matches!(command, Command::ForceAttack { .. }) {
+        if let Some(rejection) = host.sim().weapon_diagnostics().iter().find(|diagnostic| {
+            matches!(
+                diagnostic.kind,
+                WeaponDiagnosticKind::InvalidTarget
+                    | WeaponDiagnosticKind::InvalidShooter
+                    | WeaponDiagnosticKind::NotOwner
+            )
+        }) {
+            eprintln!("attack order rejected ({:?})", rejection.kind);
+            return true;
+        }
+        return false;
+    }
     let production = match command {
+        Command::SetRallyPoint { .. } => true,
         Command::RequestAbility { ability, .. } => host
             .rules()
             .abilities

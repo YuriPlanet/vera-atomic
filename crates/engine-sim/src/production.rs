@@ -126,6 +126,7 @@ pub enum ProductionDiagnosticKind {
     Unsupported,
     WorldQueueFull,
     AdmissionWorkLimit,
+    InvalidRallyTarget,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProductionDiagnostic {

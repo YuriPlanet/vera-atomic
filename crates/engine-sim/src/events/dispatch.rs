@@ -6,6 +6,31 @@
 use super::*;
 
 impl Sim {
+    pub(crate) fn dispatch_ground_weapon(
+        &mut self,
+        shooter: SlotHandle,
+        cell: CellCoord,
+        ability: AbilityId,
+        firepower: i64,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+    ) -> bool {
+        let Some(house) = self.owner_slot(shooter) else {
+            return false;
+        };
+        let event = Event {
+            bucket: None,
+            subject: SlotTarget::Entity(shooter),
+            source: Some(shooter),
+            caster_house: Some(house),
+            target: None,
+            target_cell: Some(cell),
+            depth: 0,
+            sequence_parent: None,
+        };
+        self.dispatch_ability_effects(ability, event, firepower, frame_derived, fused)
+    }
+
     pub(crate) fn drain(
         &mut self,
         root: Event,
@@ -299,6 +324,7 @@ impl Sim {
                 source: None,
                 caster_house: None,
                 target: None,
+                target_cell: None,
                 depth: 0,
                 sequence_parent: None,
             };
@@ -345,6 +371,7 @@ impl Sim {
                 source,
                 caster_house,
                 target: Some(target),
+                target_cell: None,
                 depth: 0,
                 sequence_parent: None,
             },

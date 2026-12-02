@@ -286,6 +286,7 @@ impl Sim {
                 source: hit.source,
                 caster_house: hit.caster_house,
                 target: Some(hit.target),
+                target_cell: None,
                 depth: hit.depth,
                 sequence_parent: hit.sequence_parent,
             },

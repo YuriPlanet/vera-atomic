@@ -157,8 +157,8 @@ fn guided_projectiles_read_the_same_pre_movement_positions() {
     let b = sim
         .launch_projectile(right, left, shot, 1_i64 << 32)
         .unwrap();
-    sim.entities.projectiles.get_mut(a.slot).unwrap().target = b;
-    sim.entities.projectiles.get_mut(b.slot).unwrap().target = a;
+    sim.entities.projectiles.get_mut(a.slot).unwrap().target = Some(b);
+    sim.entities.projectiles.get_mut(b.slot).unwrap().target = Some(a);
     sim.step(&[]).unwrap();
     assert_eq!(sim.entities.projectiles.get(a.slot).unwrap().aim, pos(2));
     assert_eq!(sim.entities.projectiles.get(b.slot).unwrap().aim, pos(0));

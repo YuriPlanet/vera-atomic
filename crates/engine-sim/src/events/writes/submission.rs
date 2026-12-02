@@ -34,6 +34,7 @@ impl Sim {
                         source: Some(host),
                         target: Some(entity),
                         caster_house: write.event.caster_house,
+                        target_cell: None,
                         depth: write.event.depth + 1,
                         sequence_parent: context.event.sequence_parent,
                     })
@@ -80,6 +81,24 @@ impl Sim {
             ..write.event
         };
         match write.op {
+            Write::HouseOutcome(outcome) => {
+                let SlotTarget::House(house) = write.target else {
+                    unreachable!("house outcome requires a house target");
+                };
+                self.house_outcomes[house.0 as usize] = outcome;
+                if outcome == crate::HouseOutcome::Defeated {
+                    queue.push(Event {
+                        bucket: Some(Bucket::HouseDefeated),
+                        subject: SlotTarget::House(house),
+                        source: None,
+                        caster_house: event.caster_house,
+                        target: None,
+                        target_cell: None,
+                        depth: event.depth + 1,
+                        sequence_parent: event.sequence_parent,
+                    });
+                }
+            }
             Write::Tag(tag, present) => match write.target {
                 SlotTarget::Entity(entity) => self.set_entity_tag(entity.slot, tag, present),
                 SlotTarget::House(id) => {
@@ -288,22 +307,32 @@ impl Sim {
                     source: None,
                     caster_house: event.caster_house,
                     target: None,
+                    target_cell: None,
                     depth: event.depth + 1,
                     sequence_parent: event.sequence_parent,
                 });
             }
             Write::Launch(template, source) => {
-                let SlotTarget::Entity(target) = write.target else {
-                    unreachable!("projectile launch target must be an entity");
-                };
                 let firepower = context
                     .firepower
                     .expect("selected ability has a firepower factor");
                 let owner = event
                     .caster_house
                     .expect("firing house captured in the event");
-                self.launch_projectile_for_house(source, target, template, firepower, owner)
-                    .expect("validated projectile and reserved birth capacity");
+                match write.target {
+                    SlotTarget::Entity(target) => {
+                        self.launch_projectile_for_house(source, target, template, firepower, owner)
+                    }
+                    SlotTarget::Global => self.launch_projectile_at_cell(
+                        source,
+                        event.target_cell.expect("validated ground target"),
+                        template,
+                        firepower,
+                        owner,
+                    ),
+                    _ => unreachable!("validated projectile target"),
+                }
+                .expect("validated projectile and reserved birth capacity");
             }
             Write::Destroy => {
                 if let SlotTarget::Entity(entity) = write.target

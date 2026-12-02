@@ -172,6 +172,7 @@ impl Sim {
                     source: None,
                     caster_house: Some(order.payer),
                     target: None,
+                    target_cell: None,
                     depth: 0,
                     sequence_parent: None,
                 };
@@ -213,6 +214,7 @@ impl Sim {
                 source: Some(notice.factory),
                 caster_house: Some(notice.payer),
                 target: Some(notice.child),
+                target_cell: None,
                 depth: 0,
                 sequence_parent: None,
             };
@@ -231,6 +233,7 @@ impl Sim {
             source: self.is_alive_slot(notice.factory).then_some(notice.factory),
             caster_house: Some(notice.payer),
             target: Some(notice.child),
+            target_cell: None,
             depth: 0,
             sequence_parent: None,
         };

@@ -382,6 +382,7 @@ impl Sim {
                     source: Some(mount.factory),
                     caster_house: Some(house),
                     target: Some(mount.factory),
+                    target_cell: None,
                     depth: 0,
                     sequence_parent: None,
                 };

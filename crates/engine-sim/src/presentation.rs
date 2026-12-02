@@ -18,7 +18,8 @@ pub enum PresentationEvent {
         ability: AbilityId,
         source_pose: SpatialPose,
         facing: u16,
-        target: Option<(EntityId, SpatialPose)>,
+        target: Option<EntityId>,
+        aim: SpatialPose,
     },
     ProjectileLaunched {
         projectile: EntityId,
@@ -26,7 +27,7 @@ pub enum PresentationEvent {
         source: EntityId,
         source_pose: SpatialPose,
         source_facing: u16,
-        target: EntityId,
+        target: Option<EntityId>,
         pose: SpatialPose,
         aim: Position,
         aim_z: SimFixed,

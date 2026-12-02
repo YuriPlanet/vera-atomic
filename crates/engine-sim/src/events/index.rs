@@ -14,6 +14,8 @@ pub(crate) enum Bucket {
     ExitContainer,
     ReachTarget,
     Counter(CounterId),
+    HouseDefeated,
+    HouseTagLost(TagId),
     Timer(TimerKind),
     TilePulse(EventId),
     StatusPulse,
@@ -80,6 +82,8 @@ impl EventRules {
                 EventKind::ExitContainer => Bucket::ExitContainer,
                 EventKind::ReachTarget => Bucket::ReachTarget,
                 EventKind::CounterChanged(id) => Bucket::Counter(id),
+                EventKind::HouseDefeated => Bucket::HouseDefeated,
+                EventKind::HouseTagLost(tag) => Bucket::HouseTagLost(tag),
                 EventKind::PeriodicTick(interval) if interval > 0 => {
                     Bucket::Timer(TimerKind::Periodic(interval as u64))
                 }

@@ -361,6 +361,7 @@ impl Sim {
                 source: None,
                 caster_house: self.owner_slot(entity),
                 target: None,
+                target_cell: None,
                 depth: 0,
                 sequence_parent: None,
             };
@@ -504,6 +505,7 @@ impl Sim {
                     source: None,
                     caster_house: self.owner_slot(entity),
                     target: None,
+                    target_cell: None,
                     depth: 0,
                     sequence_parent: None,
                 },

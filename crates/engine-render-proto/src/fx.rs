@@ -30,7 +30,8 @@ pub enum CueKind {
         ability: u32,
         source_pose: Pose,
         facing: u16,
-        target: Option<(Handle, Pose)>,
+        target: Option<Handle>,
+        aim: Pose,
     },
     ProjectileLaunched {
         projectile: Handle,
@@ -38,7 +39,7 @@ pub enum CueKind {
         source: Handle,
         source_pose: Pose,
         source_facing: u16,
-        target: Handle,
+        target: Option<Handle>,
         pose: Pose,
         aim: Point,
     },
