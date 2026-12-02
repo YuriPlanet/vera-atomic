@@ -125,6 +125,16 @@ impl Sim {
                     counter.amount = i128::from(value);
                     budget.reserve(merged.rule)?;
                 }
+                Write::Heal(amount) => {
+                    let SlotTarget::Entity(entity) = merged.target else {
+                        unreachable!("heal target must be an entity");
+                    };
+                    let Some(healing) = self.heal_candidate(entity, *amount).filter(|&v| v > 0)
+                    else {
+                        continue;
+                    };
+                    *amount = healing;
+                }
                 Write::SetDamage(value) => remaining = *value,
                 Write::Damage(_, damage) => {
                     let SlotTarget::Entity(entity) = merged.target else {

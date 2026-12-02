@@ -181,20 +181,24 @@ fn damage_value_source_is_optional_and_encoded() {
 }
 
 #[test]
-fn reflect_preset_sets_source_while_life_steal_keeps_inherited_source() {
+fn life_steal_binds_source_event_and_heal_while_reflection_sets_source() {
     let c = compile("[Entity:Unit]\n@Preset=ReflectDamage(0.5),LifeSteal(0.5)\n").unwrap();
-    for (name, expected) in [
-        ("Unit_ReflectDamage", Some(A::Self_)),
-        ("Unit_LifeSteal", None),
-    ] {
+    let event = |name| {
         let id = c
             .symbols
             .iter()
             .find(|symbol| symbol.kind == RuleKind::Event && symbol.name == name)
             .unwrap()
             .id;
-        assert!(
-            matches!(c.rules.events[id as usize].effects[0], E::DealDamageValue(A::Source, _, None, source) if source == expected)
-        );
-    }
+        &c.rules.events[id as usize]
+    };
+    let life = event("Unit_LifeSteal");
+    assert_eq!(life.event, EventOp::PostDealDamage);
+    assert!(!life.global);
+    assert_eq!(life.templates.len(), 1);
+    assert!(matches!(life.effects[0], E::Heal(A::Self_, _)));
+    assert!(matches!(
+        event("Unit_ReflectDamage").effects[0],
+        E::DealDamageValue(A::Source, _, None, Some(A::Self_))
+    ));
 }

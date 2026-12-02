@@ -19,6 +19,9 @@ const FRAMES: usize = 500;
 const PER_HOUSE: usize = 625;
 const PATROLLERS: usize = 16;
 
+#[path = "scale_status.rs"]
+mod conditioned_status;
+
 fn center(x: i32, y: i32) -> Position {
     let coordinate = |axis| SimFixed::from_bits((i64::from(axis) << 32) + (1 << 31));
     Position {
@@ -46,7 +49,8 @@ pub fn run(profile: &str, output: &Path) -> Result<(), Box<dyn Error>> {
     let burst = match profile {
         "mixed" => false,
         "burst" => true,
-        _ => return Err(io::Error::other("expected scale profile mixed or burst").into()),
+        "status" => return conditioned_status::run(output),
+        _ => return Err(io::Error::other("expected scale profile mixed, burst or status").into()),
     };
     let map = Arc::new(StaticMap::from_cells(
         (-128..128)
@@ -236,13 +240,7 @@ pub fn run(profile: &str, output: &Path) -> Result<(), Box<dyn Error>> {
             );
         }
     }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(output)?;
-    for hash in &hashes {
-        writeln!(file, "{hash:016x}")?;
-    }
+    write_hashes(output, &hashes)?;
     times.sort_unstable();
     let nanos = |percent| times[(FRAMES * percent / 100) - 1];
     println!(
@@ -257,5 +255,16 @@ pub fn run(profile: &str, output: &Path) -> Result<(), Box<dyn Error>> {
         nanos(95),
         nanos(99)
     );
+    Ok(())
+}
+
+fn write_hashes(output: &Path, hashes: &[u64]) -> io::Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)?;
+    for hash in hashes {
+        writeln!(file, "{hash:016x}")?;
+    }
     Ok(())
 }

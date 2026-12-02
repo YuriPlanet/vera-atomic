@@ -322,6 +322,23 @@ impl Timers {
         }
     }
 
+    pub(super) fn peek_due(&self, frame: u64) -> Option<(u64, TimerTarget, TimerKind)> {
+        self.heap
+            .first()
+            .filter(|node| node.due <= frame)
+            .map(|node| (node.due, node.target, node.kind))
+    }
+
+    pub(super) fn pop_due(&mut self, frame: u64) -> Option<(u64, TimerTarget, TimerKind)> {
+        let node = self.peek_due(frame)?;
+        self.remove(node.1, node.2);
+        Some(node)
+    }
+
+    pub(super) fn due_count(&self, frame: u64) -> usize {
+        self.heap.iter().filter(|node| node.due <= frame).count()
+    }
+
     pub(super) fn take_due(&mut self, frame: u64, out: &mut Vec<TimerOccurrence>) {
         let start = out.len();
         while let Some(node) = self.heap.first().copied().filter(|node| node.due <= frame) {

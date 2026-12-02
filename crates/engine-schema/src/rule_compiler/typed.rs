@@ -155,6 +155,7 @@ pub enum EventOp {
     PreArmorDamage,
     PreFatalDamage,
     PostTakeDamage,
+    PostDealDamage,
     Death,
     PeriodicTick(i64),
     CustomSignal(EventId),
@@ -225,6 +226,7 @@ pub enum EffectOp {
     NotifyHouseEntitiesWithTag(ActorSelector, TagId, EventId),
     EnqueueFreeProduction(ActorSelector, AbilityId),
     DealDamage(ActorSelector, i64, Option<WarheadId>),
+    Heal(ActorSelector, ValueExprId),
     DealDamageValue(
         ActorSelector,
         ValueExprId,

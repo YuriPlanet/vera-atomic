@@ -135,6 +135,7 @@ impl Sim {
         for (rule, effect, _) in leaves.clone() {
             let value = match effect {
                 Effect::DealDamageValue(_, id, _, _)
+                | Effect::Heal(_, id)
                 | Effect::AddCounterValue(_, _, id)
                 | Effect::SetDamage(id) => Some(id),
                 _ => None,
@@ -232,6 +233,15 @@ impl Sim {
         }
 
         let (actor, op) = match effect {
+            Effect::Heal(actor, value) => {
+                let Some(value) = self.eval_value(event, value) else {
+                    return Ok(());
+                };
+                (
+                    actor,
+                    Write::Heal(i128::from(values::to_integer(value).max(0))),
+                )
+            }
             Effect::SetTag {
                 actor,
                 tag,

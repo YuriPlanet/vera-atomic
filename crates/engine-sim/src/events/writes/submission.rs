@@ -24,6 +24,7 @@ impl Sim {
         {
             self.commit_write(write, context, queue, chain);
         }
+        self.flush_pending_statuses();
     }
 
     fn commit_write(
@@ -100,7 +101,19 @@ impl Sim {
             }
             Write::Status(id, present) => {
                 if let SlotTarget::Entity(target) = write.target {
-                    self.entities.statuses.set(&self.rules, target, id, present);
+                    self.entities
+                        .statuses
+                        .set(&self.rules, target, id, present, self.frame);
+                }
+            }
+            Write::Heal(amount) => {
+                if let SlotTarget::Entity(target) = write.target
+                    && self.is_alive_slot(target)
+                    && let Some(&old) = self.entities.health.get(target.slot)
+                {
+                    self.entities
+                        .health
+                        .insert(target.slot, (i128::from(old) + amount) as i64);
                 }
             }
             Write::Damage(warhead, damage) => {

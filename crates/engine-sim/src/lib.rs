@@ -161,6 +161,8 @@ pub const MAX_FRAME_SPLASH_WORK: usize = 65_536;
 pub const MAX_FRAME_EFFECT_WORK: usize = 65_536;
 /// Maximum chunk, candidate and filter work used by event area queries per frame.
 pub const MAX_FRAME_AREA_WORK: usize = 65_536;
+/// Maximum status validation candidate, condition and value instruction work per frame.
+pub const MAX_FRAME_STATUS_WORK: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagnosticKind {
@@ -709,6 +711,7 @@ impl Sim {
                 self.roots.push(root);
             }
         }
+        self.begin_status_frame();
         let mut roots = std::mem::take(&mut self.roots);
         let mut frame_derived = 0;
         let mut frame_fused = false;
@@ -718,7 +721,6 @@ impl Sim {
             }
         }
         self.roots = roots;
-        self.advance_statuses();
         self.advance_movement();
         self.advance_projectiles(&mut frame_derived, &mut frame_fused);
         self.advance_tile_effects(&mut frame_derived, &mut frame_fused);
