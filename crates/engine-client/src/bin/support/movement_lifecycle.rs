@@ -23,12 +23,23 @@ Abilities=Build
 [Entity:Output]
 Events=CountProduction
 [Entity:ExitBlocker]
+[Tag:Radar]
+[Entity:RadarState]
+Tags=Radar
+[Entity:RewardFactory]
+Abilities=Reward
+[Entity:RewardOutput]
 [Counter:Funds]
 Scope=House
 Min=0
 Max=100
 Initial=100
 [Counter:Produced]
+Scope=House
+Min=0
+Max=4
+Initial=0
+[Counter:Progress]
 Scope=House
 Min=0
 Max=4
@@ -44,9 +55,17 @@ ProduceEntity=Output
 Mode=SingleThread
 Capacity=1
 ExitOffsets=Offset(1,0)
+[Ability:Reward]
+TriggerMode=Auto
+StartCondition=Cond_OwnerHasEntityWithTag(Radar)
+QueueManager=Single
+ChargeTime=2
+CostMode=Prepay
+Cost=Progress(1)
+ProduceEntity=RewardOutput
 [Event:CountProduction]
 Event=OnProducedFromFactory
-Effect=Eff_AddCounter(CasterHouse,Produced,1)
+Effect=Eff_AddCounter(CasterHouse,Produced,1),Eff_AddCounter(CasterHouse,Progress,1)
 ";
 fn map() -> Arc<StaticMap> {
     Arc::new(
@@ -88,6 +107,7 @@ pub struct Observations {
     pub replaced: bool,
     pub paid_while_exit_blocked: bool,
     pub produced: bool,
+    pub reward_produced: bool,
     pub cancelled_refunded: bool,
     pub removed_factory_refunded: bool,
 }
@@ -99,9 +119,13 @@ pub fn record() -> io::Result<(Replay, Observations)> {
     let factory_template = compiled.symbols.template("Factory").unwrap();
     let exit_blocker = compiled.symbols.template("ExitBlocker").unwrap();
     let output = compiled.symbols.template("Output").unwrap();
+    let reward_output = compiled.symbols.template("RewardOutput").unwrap();
+    let reward_factory = compiled.symbols.template("RewardFactory").unwrap();
+    let radar = compiled.symbols.template("RadarState").unwrap();
     let build = compiled.symbols.ability("Build").unwrap();
     let funds = compiled.symbols.counter("Funds").unwrap();
     let produced = compiled.symbols.counter("Produced").unwrap();
+    let progress = compiled.symbols.counter("Progress").unwrap();
     let spawn_wall = || Command::Spawn {
         template: wall,
         house: HouseId(0),
@@ -123,6 +147,16 @@ pub fn record() -> io::Result<(Replay, Observations)> {
             template: exit_blocker,
             house: HouseId(0),
             position: position(7, -2),
+        },
+        Command::Spawn {
+            template: reward_factory,
+            house: HouseId(0),
+            position: position(6, -4),
+        },
+        Command::Spawn {
+            template: radar,
+            house: HouseId(0),
+            position: position(4, -4),
         },
     ];
     let map = map();
@@ -152,6 +186,7 @@ pub fn record() -> io::Result<(Replay, Observations)> {
         replaced: false,
         paid_while_exit_blocked: false,
         produced: false,
+        reward_produced: false,
         cancelled_refunded: false,
         removed_factory_refunded: false,
     };
@@ -214,6 +249,12 @@ pub fn record() -> io::Result<(Replay, Observations)> {
                         sim.template(entity) == Some(output)
                             && sim.position(entity) == Some(position(7, -2))
                     });
+                observations.reward_produced = sim.counter(scope, progress) == Some(0)
+                    && sim
+                        .entities()
+                        .filter(|&id| sim.template(id) == Some(reward_output))
+                        .count()
+                        == 1;
             }
             56 => {
                 observations.cancelled_refunded = sim.counter(scope, funds) == Some(50)
@@ -234,6 +275,7 @@ pub fn record() -> io::Result<(Replay, Observations)> {
     }
     if !(observations.paid_while_exit_blocked
         && observations.produced
+        && observations.reward_produced
         && observations.cancelled_refunded
         && observations.removed_factory_refunded)
     {
@@ -275,6 +317,7 @@ mod tests {
         );
         assert!(observed.paid_while_exit_blocked);
         assert!(observed.produced);
+        assert!(observed.reward_produced);
         assert!(observed.cancelled_refunded);
         assert!(observed.removed_factory_refunded);
         let hashes = verify(&replay).unwrap();

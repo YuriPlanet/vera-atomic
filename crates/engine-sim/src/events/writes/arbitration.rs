@@ -43,6 +43,9 @@ impl Sim {
                 });
             }
         }
+        let has_transfers = writes
+            .iter()
+            .any(|write| matches!(write.op, Write::Transfer(..)));
         let mut rewrite = None;
         for write in writes.iter() {
             if let Write::SetDamage(value) = write.op {
@@ -78,7 +81,7 @@ impl Sim {
             let mut merged = writes[read];
             read += 1;
             while let Some(next) = writes.get(read)
-                && !matches!(merged.op, Write::Launch(..))
+                && !matches!(merged.op, Write::Launch(..) | Write::Transfer(..))
                 && (next.target, next.op.field()) == (merged.target, merged.op.field())
                 && (!matches!(merged.op, Write::Damage(..))
                     || damage_group(next, firepower) == damage_group(&merged, firepower))
@@ -124,7 +127,9 @@ impl Sim {
                         continue;
                     };
                     counter.amount = i128::from(value);
-                    budget.reserve(merged.rule)?;
+                    if !has_transfers {
+                        budget.reserve(merged.rule)?;
+                    }
                 }
                 Write::Heal(amount) => {
                     let SlotTarget::Entity(entity) = merged.target else {
@@ -158,6 +163,9 @@ impl Sim {
         }
         writes.truncate(kept);
         self.reserve_tile_capacity(writes)?;
+        if has_transfers {
+            self.prepare_transfers(writes, budget, firepower)?;
+        }
         Ok(rewrite.map_or(self.damage.remaining, |(remaining, _)| remaining))
     }
 

@@ -52,22 +52,45 @@ pub(super) fn supported(
     op: Condition,
     primitive: &impl Fn(Condition) -> bool,
 ) -> bool {
-    let mut work = vec![Work::Op(op)];
+    supported_list(rules, &[op], primitive)
+}
+
+pub(super) fn supported_list(
+    rules: &Rules,
+    roots: &[Condition],
+    primitive: &impl Fn(Condition) -> bool,
+) -> bool {
+    if roots.len() > MAX_VISITS {
+        return false;
+    }
+    let mut work = Vec::new();
     let mut remaining = MAX_VISITS;
+    roots.iter().all(|&root| {
+        work.push(Work::Op(root));
+        supported_root(rules, &mut work, &mut remaining, primitive)
+    })
+}
+
+fn supported_root(
+    rules: &Rules,
+    work: &mut Vec<Work>,
+    remaining: &mut usize,
+    primitive: &impl Fn(Condition) -> bool,
+) -> bool {
     while let Some(item) = work.pop() {
-        if remaining == 0 {
+        if *remaining == 0 {
             return false;
         }
-        remaining -= 1;
+        *remaining -= 1;
         if let Work::Op(op) = item {
             match op {
                 Condition::Ref(id) => {
-                    if !expand(rules, id, &mut work) {
+                    if !expand(rules, id, work) {
                         return false;
                     }
                 }
                 _ if !primitive(op)
-                    || super::values::spend_condition_values(rules, op, &mut remaining, false)
+                    || super::values::spend_condition_values(rules, op, remaining, false)
                         .is_err() =>
                 {
                     return false;

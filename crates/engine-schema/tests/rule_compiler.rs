@@ -69,7 +69,7 @@ fn six_independent_fixtures_produce_deterministic_programs() {
 #[test]
 fn numeric_binary_version_and_little_endian_layout_are_stable() {
     let bytes = compile("empty.ini", "").rules.to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 16];
+    let mut expected = vec![0x56, 0x41, 0, 17];
     // Zero tags, followed by twenty-two empty tables.
     expected.extend_from_slice(&[0; 23 * 4]);
     assert_eq!(bytes, expected);
@@ -80,7 +80,7 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     )
     .rules
     .to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 16];
+    let mut expected = vec![0x56, 0x41, 0, 17];
     expected.extend_from_slice(&0u32.to_le_bytes()); // tags
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(1); // House
@@ -114,16 +114,31 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
     let c = compile(FIXTURES[1].0, FIXTURES[1].1);
     let refinery = &c.rules.entities[id(&c, RuleKind::Entity, "PROC_EX")];
     let docked = &c.rules.events[refinery.events[0].0 as usize];
-    let harvester = id(&c, RuleKind::Tag, "Harvester") as u32;
-    assert!(docked.conditions.contains(&C::HasTag {
-        actor: A::Actor,
-        tag: engine_schema::TagId(harvester),
-        present: true
-    }));
-    assert!(docked.effects.iter().any(|op| matches!(
-        op,
-        E::TransferCounterScaled(A::Actor, _, A::OwnerHouse, _, 25)
+    assert_eq!(docked.event, EventOp::PeriodicTick(1));
+    let unload = id(&c, RuleKind::Effect, "UnloadTransfer") as u32;
+    let area = id(&c, RuleKind::SearchArea, "Area_Unload") as u32;
+    assert!(docked.effects.contains(&E::SearchArea(
+        A::Self_,
+        engine_schema::SearchAreaId(area),
+        engine_schema::EffectId(unload)
     )));
+    assert!(matches!(
+        c.rules.effects[unload as usize].op,
+        Some(E::TransferCounterScaled(
+            A::Target,
+            _,
+            A::OwnerHouse,
+            _,
+            25,
+            None
+        ))
+    ));
+    let filter = &c.rules.filters[id(&c, RuleKind::Filter, "Filter_OwnHarvester")];
+    assert!(
+        filter
+            .conditions
+            .contains(&C::SameOwner(A::Self_, A::Target))
+    );
 
     let c = compile(FIXTURES[2].0, FIXTURES[2].1);
     let unit = &c.rules.entities[id(&c, RuleKind::Entity, "Shield_Unit")];
@@ -284,7 +299,11 @@ fn compile_with_milestone(
 
 #[test]
 fn milestone_preset_is_available_only_if_authored_as_a_layer() {
-    let preset = "[Tag:Tech_Radar]\n[Tag:BuildingTypes]\n[Tag:Factory_War]\n[Entity:E2]\n[Entity:NARADR]\nTags=BuildingTypes,Tech_Radar\n@Preset=ProductionMilestoneReward(TriggerTag=E2,Count=10,TargetFactoryTag=Factory_War,RewardUnit=HTNK,RadarTag=Tech_Radar)\n[Entity:NAWEAP]\nTags=BuildingTypes,Factory_War\n[Entity:HTNK]\n";
+    let preset = "[Tag:Tech_Radar]\n[Tag:BuildingTypes]\n[Tag:Factory_War]\n[Entity:E2]\n\
+[Entity:NARADR]\nTags=BuildingTypes,Tech_Radar\n@Preset=ProductionMilestoneReward(TriggerTag=E2,Count=10,TargetFactoryTag=Factory_War,RewardUnit=HTNK,RadarTag=Tech_Radar)\n\
+[Entity:NAWEAP]\nComponents=Abilities\nTags=BuildingTypes,Factory_War\nAbilities=NARADR_ProduceE2\n[Entity:HTNK]\n\
+[Ability:NARADR_ProduceE2]\nTriggerMode=Active\nQueueManager=NARADR_ProductionQueue\nChargeTime=1\nProduceEntity=E2\n\
+[QueueManager:NARADR_ProductionQueue]\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0),Offset(0,1)\n";
     assert!(engine_schema::compile_ini("preview.ini", preset).is_err());
     assert_eq!(
         compile(FIXTURES[5].0, FIXTURES[5].1).rules.to_bytes(),
@@ -304,7 +323,7 @@ fn multiple_presets_expand_in_authored_order_and_allow_other_compatibility_field
     let shield = "StandardShield(300)";
     let milestone = "ProductionMilestoneReward(TriggerTag=E2,Count=10,TargetFactoryTag=Factory_War,RewardUnit=HTNK)";
     let input = format!(
-        "[Tag:Factory_War]\n[Entity:E2]\n[Entity:Factory]\nTags=Factory_War\n[Entity:HTNK]\n[Entity:HQ]\n@Preset={shield},{milestone}\n"
+        "[Tag:Factory_War]\n[Entity:E2]\n[Entity:Factory]\nTags=Factory_War\n[Entity:HTNK]\n[Entity:HQ]\n@Preset={shield},{milestone}\n[QueueManager:HQ_ProductionQueue]\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n"
     );
     let compiled = compile_with_milestone("combined.ini", &input).unwrap();
     let entity = &compiled.rules.entities[id(&compiled, RuleKind::Entity, "HQ")];

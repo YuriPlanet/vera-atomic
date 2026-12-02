@@ -7,6 +7,7 @@ mod arbitration;
 mod damage_stages;
 mod expansion;
 mod submission;
+mod transfer;
 use engine_schema::{ModifierKind, StatusId, TileEffectId, WarheadId};
 
 /// The variant order is the canonical write order within one target.
@@ -24,6 +25,7 @@ enum Field {
     Modifier(ModifierKind, SlotHandle),
     Status(StatusId),
     Launch(TemplateId, SlotHandle),
+    Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
 }
 
 #[derive(Clone, Copy)]
@@ -40,6 +42,7 @@ enum Write {
     Modifier(ModifierKind, SlotHandle, ModifierWrite),
     Status(StatusId, bool),
     Launch(TemplateId, SlotHandle),
+    Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
 }
 
 #[derive(Clone, Copy)]
@@ -85,6 +88,9 @@ impl Write {
             Self::Modifier(kind, source, _) => Field::Modifier(kind, source),
             Self::Status(id, _) => Field::Status(id),
             Self::Launch(id, source) => Field::Launch(id, source),
+            Self::Transfer(from, target, to, factor, limit) => {
+                Field::Transfer(from, target, to, factor, limit)
+            }
         }
     }
 

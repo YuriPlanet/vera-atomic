@@ -124,6 +124,7 @@ pub(super) fn supported(
                     .target_filter
                     .is_none_or(|f| target_filter::supported(rules, f))
                 && ability.trigger_mode == Some(TriggerMode::Auto)
+                && ability.start_conditions.is_empty()
                 && ability.cooldown.is_some_and(|v| v > 0)
                 && events::ability_effects_supported(
                     rules,

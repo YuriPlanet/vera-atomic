@@ -112,6 +112,10 @@ fn runtime_rejects_unmapped_or_incomplete_weapons() {
     for invalid in [
         INPUT.replace("Cooldown=2", "Cooldown=0"),
         INPUT.replace(
+            "Cooldown=2",
+            "Cooldown=2\nStartCondition=Cond_OwnerHasEntityWithTag(MissingPrerequisite)",
+        ) + "\n[Tag:MissingPrerequisite]\n",
+        INPUT.replace(
             "Eff_DealDamage(Target,20,Warhead=Round)",
             "Eff_SpawnEntity(GroundUnit)",
         ),

@@ -197,11 +197,13 @@ pub struct Diagnostic {
 }
 
 mod area_effects;
+mod auto_production;
 mod conditions;
 mod damage;
 mod effects;
 mod events;
 mod hash;
+mod house_tags;
 mod identity;
 pub use identity::EntityId;
 mod modifiers;
@@ -247,6 +249,8 @@ pub struct Sim {
     entities: EntityStore,
     registry: identity::EntityRegistry,
     houses: Vec<House>,
+    house_tags: house_tags::HouseTags,
+    auto_production: auto_production::AutoProduction,
     house_setup: Vec<HouseSetup>,
     alliances: Vec<(u32, Group)>,
     sides: Vec<(u32, Group)>,
@@ -349,6 +353,7 @@ impl Sim {
             })
             .collect();
         let rules_fingerprint = rules.fingerprint();
+        let auto_production = auto_production::AutoProduction::new(&rules, house_count as usize);
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
         let movement = movement::Movement::new(map.as_deref());
         let tile_effects = tile_effects::TileEffects::new(map.as_deref());
@@ -375,6 +380,8 @@ impl Sim {
             entities: EntityStore::new(tag_count, counter_count),
             registry: identity::EntityRegistry::default(),
             houses,
+            house_tags: house_tags::HouseTags::new(house_count as usize),
+            auto_production,
             alliances: scopes::new_groups(setups.iter().map(|h| h.alliance)),
             sides: scopes::new_groups(setups.iter().map(|h| h.side)),
             house_setup: setups,
@@ -770,6 +777,7 @@ impl Sim {
         self.drain_due_statuses(&mut frame_derived, &mut frame_fused);
         self.settle_effects(&mut frame_derived, &mut frame_fused);
         self.drain_production_counters(&mut frame_derived, &mut frame_fused);
+        self.advance_auto_production(&mut frame_derived, &mut frame_fused);
         Ok(self.frame)
     }
     fn despawn_entity(&mut self, entity: SlotHandle) {
@@ -778,6 +786,12 @@ impl Sim {
     fn despawn_entity_with_refund(&mut self, entity: SlotHandle, refund: bool) {
         self.remove_factory_production(entity, refund);
         let slot = entity.slot;
+        let house = self.entities.owners[slot as usize];
+        self.auto_production.unmount(house, entity);
+        for &tag in &self.entities.entity_components[slot as usize].tags {
+            self.house_tags.change(house, TagId(tag), false);
+            self.auto_production.wake_tag(house, TagId(tag));
+        }
         let pose = self.spatial_pose_slot(entity).expect("live entity");
         let membership =
             spatial::Membership::for_pose(pose, self.entities.health.get(slot).is_some());
@@ -809,6 +823,11 @@ impl Sim {
             generation: self.entities.generations[slot as usize],
         };
         let old = self.has_tag_slot(SlotTarget::Entity(entity), tag);
+        if old != present {
+            let house = self.entities.owners[slot as usize];
+            self.house_tags.change(house, tag, present);
+            self.auto_production.wake_tag(house, tag);
+        }
         let position = self.entities.positions[slot as usize];
         self.entities.set_tag(slot, tag.0, present);
         self.spatial.update_tag(entity, position, tag, old, present);
@@ -821,7 +840,12 @@ impl Sim {
             }
             SlotTarget::House(h) => {
                 let house = &mut self.houses[h.0 as usize];
-                house.counters[self.house_counter_index[id.0 as usize].unwrap()] = value;
+                let old = &mut house.counters[self.house_counter_index[id.0 as usize].unwrap()];
+                // Only increased balances can make a new automatic order affordable.
+                if value > *old {
+                    self.auto_production.wake_counter(h, id);
+                }
+                *old = value;
                 track(&mut house.changed_counters, id.0, nondefault);
             }
             target => {
