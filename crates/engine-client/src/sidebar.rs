@@ -1,0 +1,148 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Client-owned sidebar presentation and hit testing over read-only UI packets.
+
+mod config;
+mod layout;
+
+pub use config::{PanelContext, SidebarConfig, SidebarError};
+pub use layout::{SidebarAction, SidebarDraw, SidebarHit, SidebarLayout};
+
+use crate::session::ui::UiRequest;
+use engine_render_proto::Handle;
+use engine_schema::AbilityId;
+use engine_sim::{EntityId, HouseId, UiButtonContext};
+
+pub struct Sidebar {
+    config: SidebarConfig,
+    active: usize,
+    focus: Option<Handle>,
+    scroll_rows: usize,
+    observer: Option<u32>,
+    revision: u64,
+}
+
+impl Sidebar {
+    pub fn new(config: SidebarConfig) -> Self {
+        Self {
+            config,
+            active: 0,
+            focus: None,
+            scroll_rows: 0,
+            observer: None,
+            revision: 0,
+        }
+    }
+
+    /// The host supplies its trusted observer, owned selection and focused entity.
+    pub fn ui_request(
+        &mut self,
+        observer: HouseId,
+        selection: &[EntityId],
+        focus: Option<EntityId>,
+    ) -> Result<UiRequest, SidebarError> {
+        if selection.len() > 256 {
+            return Err(SidebarError::runtime(
+                "selection exceeds UI observation limit",
+            ));
+        }
+        if focus.is_some_and(|id| !selection.contains(&id)) {
+            return Err(SidebarError::runtime("focused entity is not selected"));
+        }
+        self.focus = focus.map(|id| Handle(id.to_wire()));
+        self.observer = Some(observer.0);
+        self.revision = self.revision.wrapping_add(1);
+        let panel = &self.config.panels[self.active];
+        let button_context = match (panel.context, focus) {
+            (PanelContext::Entity, Some(entity)) => UiButtonContext::Entity(entity),
+            _ => UiButtonContext::House,
+        };
+        let buttons = if panel.context == PanelContext::Entity && focus.is_none() {
+            Vec::new()
+        } else {
+            self.config
+                .buttons
+                .iter()
+                .filter(|button| button.panel == self.active)
+                .map(|button| button.rule_button)
+                .collect()
+        };
+        let mut managers: Vec<_> = self
+            .config
+            .buttons
+            .iter()
+            .filter(|button| button.panel == self.active)
+            .filter_map(|button| button.house_manager())
+            .collect();
+        managers.sort_unstable();
+        managers.dedup();
+        Ok(UiRequest {
+            observer,
+            selection: selection.to_vec(),
+            house_counters: self
+                .config
+                .resources
+                .iter()
+                .map(|resource| resource.counter)
+                .collect(),
+            house_managers: managers,
+            button_context,
+            buttons,
+            condition_budget: 16_384,
+            binding_budget: 65_536,
+            operation_budget: 16_384,
+        })
+    }
+
+    /// Abilities for which a House page needs a currently eligible caster.
+    pub fn house_abilities(&self) -> Vec<AbilityId> {
+        if self.config.panels[self.active].context != PanelContext::House {
+            return Vec::new();
+        }
+        let mut abilities: Vec<_> = self
+            .config
+            .buttons
+            .iter()
+            .filter(|button| button.panel == self.active)
+            .filter_map(|button| button.ability())
+            .collect();
+        abilities.sort_unstable();
+        abilities.dedup();
+        abilities
+    }
+
+    /// Only a page dedicated entirely to blueprint preview may select a default blueprint.
+    pub fn uses_blueprint_as_default_focus(&self) -> bool {
+        let mut buttons = self
+            .config
+            .buttons
+            .iter()
+            .filter(|button| button.panel == self.active);
+        buttons.next().is_some_and(|first| {
+            matches!(first.action, config::Action::PreviewBlueprint)
+                && buttons.all(|button| matches!(button.action, config::Action::PreviewBlueprint))
+        })
+    }
+
+    /// Whether the layout provides any blueprint preview action.
+    pub fn has_blueprint_preview_page(&self) -> bool {
+        self.config
+            .buttons
+            .iter()
+            .any(|button| matches!(button.action, config::Action::PreviewBlueprint))
+    }
+
+    pub fn scroll(&mut self, rows: i32) {
+        self.scroll_rows = if rows < 0 {
+            self.scroll_rows
+                .saturating_sub(rows.unsigned_abs() as usize)
+        } else {
+            self.scroll_rows.saturating_add(rows as usize)
+        };
+        self.revision = self.revision.wrapping_add(1);
+    }
+}
+
+#[cfg(test)]
+mod tests;

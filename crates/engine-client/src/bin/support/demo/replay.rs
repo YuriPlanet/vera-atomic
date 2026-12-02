@@ -20,11 +20,10 @@ impl DemoSession {
         archive: &str,
         entry: &str,
         replay: &Replay,
+        layer: Option<&RuleLayerFile>,
     ) -> Result<Vec<u64>, Box<dyn Error>> {
         let imported = retail::load_retail_map(root, archive, entry)?;
-        let rules = compile_ini("demo.ini", DEMO_RULES)
-            .map_err(|errors| io::Error::other(format!("{errors:?}")))?
-            .rules;
+        let rules = compile_demo_rules(layer)?.rules;
         replay
             .verify_on_map(rules, Arc::new(imported.map))
             .map_err(|error| io::Error::other(format!("{error:?}")).into())

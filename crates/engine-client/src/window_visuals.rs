@@ -8,7 +8,7 @@ use engine_client::{
     Camera,
     geometry::{Geometry, Vertex, marker_opacity},
     project, select,
-    sprite::{SpriteInstance, SpriteScene, pick, world_depth},
+    sprite::{SpriteInstance, SpriteScene, pick},
     terrain::TerrainIndex,
     visuals::{AssetLimits, VisualAssets, VisualConfig, VisualError, VisualPose},
 };
@@ -82,6 +82,7 @@ pub fn append_effects(geometry: &mut Geometry, effects: &[Effect], frame: u64) {
             Shape::Flare { center, radius } => {
                 let [wx, wy, wz] = center;
                 let [x, y] = project(wx, wy, wz + 0.25);
+                let depth = geometry.depth_at([wx, wy, wz]) + 0.25 * (15.0 / (13.0 / 32.0));
                 append_quad(
                     geometry,
                     [
@@ -91,7 +92,7 @@ pub fn append_effects(geometry: &mut Geometry, effects: &[Effect], frame: u64) {
                         [x, y + radius],
                     ],
                     color,
-                    world_depth([wx, wy, wz + 0.25]),
+                    depth,
                 );
             }
             Shape::Beam { from, to } => {
@@ -110,6 +111,9 @@ pub fn append_effects(geometry: &mut Geometry, effects: &[Effect], frame: u64) {
                     let middle = (start + end) * 0.5;
                     let [x0, y0] = [ax + dx * start, ay + dy * start];
                     let [x1, y1] = [ax + dx * end, ay + dy * end];
+                    let depth = geometry.depth_at(std::array::from_fn(|axis| {
+                        from[axis] + (to[axis] - from[axis]) * middle
+                    }));
                     append_quad(
                         geometry,
                         [
@@ -119,9 +123,7 @@ pub fn append_effects(geometry: &mut Geometry, effects: &[Effect], frame: u64) {
                             [x1 - nx, y1 - ny],
                         ],
                         color,
-                        world_depth(std::array::from_fn(|axis| {
-                            from[axis] + (to[axis] - from[axis]) * middle
-                        })),
+                        depth,
                     );
                 }
             }
@@ -222,10 +224,12 @@ impl SceneVisuals {
                 self.authored_sprites += 1;
                 (resolved.frame, resolved.opacity)
             } else {
-                (
-                    self.markers.frame(entity.facing, entity.house),
-                    marker_opacity(entity, visual_alpha),
-                )
+                let frame = if entity.blueprint_pending {
+                    self.markers.blueprint()
+                } else {
+                    self.markers.frame(entity.facing, entity.house)
+                };
+                (frame, marker_opacity(entity, visual_alpha))
             };
             self.sprites.instances.push(SpriteInstance {
                 entity: entity.handle,
@@ -306,12 +310,53 @@ impl SceneVisuals {
     }
 }
 
+/// A short-lived visual-only confirmation around an entity selected as a target.
+/// Duration and successful-command detection are owned by the window.
+pub fn append_target_indicator(geometry: &mut Geometry, frame: &RenderFramePacket, handle: Handle) {
+    let Some(entity) = frame.entities.iter().find(|entity| entity.handle == handle) else {
+        return;
+    };
+    let position = world(Point {
+        x: entity.x,
+        y: entity.y,
+        z: entity.z,
+    });
+    let p = project(position[0], position[1], position[2]);
+    let points = [
+        [p[0], p[1] - 12.0],
+        [p[0] + 19.0, p[1]],
+        [p[0], p[1] + 12.0],
+        [p[0] - 19.0, p[1]],
+    ];
+    let mut vertices = Vec::with_capacity(24);
+    for index in 0..4 {
+        let a = points[index];
+        let b = points[(index + 1) % 4];
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let length = d[0].hypot(d[1]);
+        let n = [-d[1] / length * 1.5, d[0] / length * 1.5];
+        let corners = [
+            [a[0] + n[0], a[1] + n[1]],
+            [b[0] + n[0], b[1] + n[1]],
+            [b[0] - n[0], b[1] - n[1]],
+            [a[0] - n[0], a[1] - n[1]],
+        ];
+        vertices.extend([0, 1, 2, 0, 2, 3].map(|i| Vertex {
+            position: corners[i],
+            color: [1.0, 0.8, 0.1, 1.0],
+            depth: 0.0,
+        }));
+    }
+    geometry.append_overlay(&vertices);
+}
+
 #[cfg(test)]
 mod retail_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine_client::geometry::Draw;
     use engine_map::{CellCoord, StaticMap, TerrainCell};
     use engine_render_proto::{Layer, fx::Pose};
 
@@ -373,5 +418,79 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    fn blueprint() -> Entity {
+        Entity {
+            handle: Handle(7),
+            x: 0,
+            y: 0,
+            z: 0,
+            layer: Layer::Ground,
+            surface_id: 0,
+            facing: 0,
+            house: 0,
+            template_id: 0,
+            blueprint_pending: true,
+            health: None,
+            turret_facing: None,
+            teleport_seq: None,
+        }
+    }
+
+    #[test]
+    fn unmapped_blueprint_uses_visible_cached_sprite_and_alpha_picking() {
+        let entity = blueprint();
+        let frame = RenderFramePacket {
+            entities: vec![entity],
+            ..Default::default()
+        };
+        let mut visuals = SceneVisuals::default();
+        visuals.update(&frame, &[], &[Some(1_i64 << 30)]).unwrap();
+        assert_eq!(visuals.authored_sprites, 0);
+        assert_eq!(visuals.sprites.instances[0].opacity, 0.25);
+        let first = visuals.sprites.instances[0].frame.clone();
+        visuals.update(&frame, &[], &[Some(1_i64 << 30)]).unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            &first,
+            &visuals.sprites.instances[0].frame
+        ));
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [80.0; 2],
+        };
+        let terrain = TerrainIndex::new(&engine_render_proto::TerrainPacket::default());
+        assert_eq!(
+            pick(&camera, &terrain, &visuals.sprites, [40.5, 40.5]),
+            Some(entity.handle)
+        );
+        assert_eq!(
+            pick(&camera, &terrain, &visuals.sprites, [27.5, 23.5]),
+            None
+        );
+    }
+
+    #[test]
+    fn target_indicator_is_visual_only_and_ignores_missing_entities() {
+        let entity = blueprint();
+        let frame = RenderFramePacket {
+            entities: vec![entity],
+            ..Default::default()
+        };
+        let sprites = SpriteScene::default();
+        let mut geometry = Geometry::empty(&sprites);
+        append_target_indicator(&mut geometry, &frame, Handle(99));
+        assert!(geometry.vertices.is_empty());
+        append_target_indicator(&mut geometry, &frame, entity.handle);
+        assert_eq!(geometry.vertices.len(), 24);
+        assert_eq!(geometry.commands, vec![Draw::Dynamic(0..24)]);
+        assert!(
+            geometry
+                .vertices
+                .iter()
+                .all(|vertex| vertex.color == [1.0, 0.8, 0.1, 1.0])
+        );
+        assert!(sprites.instances.is_empty());
     }
 }

@@ -3,7 +3,7 @@
 
 //! Cached sprite materials and depth-tested world-space quads.
 use super::*;
-use crate::sprite::{SpriteFrame, SpriteScene, world_depth};
+use crate::sprite::{DepthMode, SpriteFrame, SpriteScene};
 use std::collections::HashMap;
 
 const SHADER: &str = r#"
@@ -158,6 +158,7 @@ impl Sprites {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         scene: &SpriteScene,
+        mode: DepthMode,
     ) -> Result<(), Box<dyn Error>> {
         self.batches.clear();
         let mut vertices = Vec::with_capacity(scene.instances.len() * 6);
@@ -189,7 +190,7 @@ impl Sprites {
             ta.cmp(tb)
                 .then_with(|| {
                     if *ta {
-                        world_depth(a.position).total_cmp(&world_depth(b.position))
+                        mode.at(a.position).total_cmp(&mode.at(b.position))
                     } else {
                         std::cmp::Ordering::Equal
                     }
@@ -209,7 +210,7 @@ impl Sprites {
             let make = |position, uv| SpriteVertex {
                 position,
                 uv,
-                depth: world_depth(item.position),
+                depth: mode.at(item.position),
                 opacity: item.opacity.clamp(0.0, 1.0),
             };
             let corners = [

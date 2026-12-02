@@ -16,7 +16,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 | **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V20 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
 | **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`、自动武器与飞行、生产与经济、多段选点技能、容器与挂点、陆地蓝图占地、局部友军让格、V26 回放 | 混合地形占地、复杂容器组合、空中碰撞、遭遇战 AI |
 | **地图与资产** | 原版 `.map` 地形高度与 `GroundTrack` 通行网格导入、A* 有界寻路与局部编队、按需地格信号、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 只读解码 | 桥梁表面、32 玩家战争迷雾、`.vpak` 容器（署名清单与离线内容指纹） |
-| **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，TMP/SHP/VXL 的 `wgpu` 深度渲染与瞬态效果，框选/移动/追加巡逻，无界面入口 `vera-headless`，[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 声明式侧栏、完整对局操作、VPL 光照、CnCNet 战役启动和 L2 锁步联机 |
+| **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，TMP/SHP/VXL 深度渲染，声明式生产和技能侧栏，框选/移动/追加巡逻，无界面入口 `vera-headless`，[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 完整对局操作、任意目标格建造确认、VPL 光照、CnCNet 战役启动和 L2 锁步联机 |
 
 ---
 
@@ -90,6 +90,19 @@ cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03
 窗口入口接受 `--visuals INI`。可将 [Scout 零售外观示例](crates/engine-client/tests/fixtures/retail-scout-visuals.ini) 传给示例场景，使用本机 MIX 的 GI 素材。`[Visual:模板名]` 绑定图像、调色板、锚点和朝向帧。VXL 另指定 HVA，`FireFLH.武器槽` 使用前、左、上三个 lepton 偏移，`FireBeam.武器槽=yes` 绘制即时光束。视觉文件由客户端加载，修改它不会改变已编译规则或录像。[视觉配置](crates/engine-client/src/visuals/config.rs)
 
 真实 TMP 的局部深度参与绘制和地格拾取。不透明实体写入硬件深度，蓝图、计量条及瞬态光束通过透明层绘制。VXL/HVA 朝向帧使用有界体素光栅和 PAL 基色。[深度读回测试](crates/engine-client/src/gpu/offscreen.rs) · [零售同屏回归](crates/engine-client/src/window_visuals/retail_tests.rs)
+
+#### 声明式侧栏示例
+
+从仓库根目录运行 House 共享队列示例。将两个文件名中的 `sidebar-house` 换成 `sidebar-entity` 可运行按工厂独立排队的示例。
+
+```powershell
+$fixtures = 'crates/engine-client/tests/fixtures'
+cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP 1 --rules "$fixtures/sidebar-house.ini" --sidebar "$fixtures/sidebar-house.ui.ini"
+```
+
+点击 `Build` 入队，侧栏显示生产进度并在出厂后提示 `BLUEPRINT READY`。打开 `Preview` 页并点击 `Preview`，移动鼠标预览占地。预览页使用选中的待放置蓝图或自动选择一张可用蓝图。绿格可用，红格被占用或地基不符。
+
+点击 `Mark Entity` 后点地图上可见的实体，提交目标时会短暂高亮。示例中的 `Mark Area` 请选择步兵附近的格子。按 `Esc` 退出预览或取消技能选点。目标格确认落位随核心操控切片交付。重放带额外规则层的窗口录像时，给 `vera-headless verify` 传入同一份 `--rules`。[House 原稿](crates/engine-client/tests/fixtures/sidebar-house.ini) · [侧栏布局原稿](crates/engine-client/tests/fixtures/sidebar-house.ui.ini)
 
 窗口操作：**左键拖框**选择单位，**右键**移动；按 `P` 进入巡逻草稿模式后**右键**打点，`Enter` 提交、`Shift+Enter` 追加、`Esc` 取消；**滚轮**缩放，**中键拖动**或 `WASD` / 方向键平移。
 

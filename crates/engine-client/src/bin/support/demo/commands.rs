@@ -19,7 +19,7 @@ pub enum Order {
 }
 
 impl Order {
-    pub(super) fn command(self) -> io::Result<Command> {
+    pub(crate) fn command(self) -> io::Result<Command> {
         let house = HouseId(0);
         let handles = |values: Vec<Handle>| -> io::Result<Vec<EntityId>> {
             values

@@ -121,9 +121,38 @@ pub struct Geometry<'a> {
     pub commands: Vec<Draw>,
     pub sprites: &'a crate::sprite::SpriteScene,
     pub depth_range: [f32; 2],
+    pub(crate) depth_mode: crate::sprite::DepthMode,
 }
 
-impl Geometry<'_> {
+impl<'a> Geometry<'a> {
+    /// Empty placeholder-scene geometry, useful when composing overlays.
+    pub fn empty(sprites: &'a crate::sprite::SpriteScene) -> Self {
+        Self {
+            vertices: Vec::new(),
+            commands: Vec::new(),
+            sprites,
+            depth_range: [0.0, 1.0],
+            depth_mode: crate::sprite::DepthMode::Placeholder,
+        }
+    }
+
+    /// The scene's view-depth baseline; world projection still uses absolute z.
+    pub fn depth_at(&self, position: [f32; 3]) -> f32 {
+        self.depth_mode.at(position)
+    }
+    /// Append already-projected triangles to the final, depth-independent overlay.
+    pub fn append_overlay(&mut self, vertices: &[Vertex]) {
+        if vertices.is_empty() {
+            return;
+        }
+        let start = self.vertices.len() as u32;
+        self.vertices.extend_from_slice(vertices);
+        push_draw(
+            &mut self.commands,
+            Draw::Dynamic(start..self.vertices.len() as u32),
+        );
+    }
+
     /// Append already-projected triangles to the depth-tested transparent stage.
     pub fn append_effect(&mut self, vertices: &[Vertex], depth: f32) {
         if !depth.is_finite() || vertices.is_empty() {
@@ -146,14 +175,9 @@ impl Geometry<'_> {
     }
 }
 
-fn depth_range(terrain: &TerrainPacket) -> [f32; 2] {
+fn depth_range(depths: impl Iterator<Item = f32>) -> [f32; 2] {
     let mut range = [f32::INFINITY, f32::NEG_INFINITY];
-    for cell in &terrain.cells {
-        let z = crate::sprite::world_depth([
-            cell.x as f32 + 0.5,
-            cell.y as f32 + 0.5,
-            f32::from(cell.height) * (13.0 / 32.0),
-        ]);
+    for z in depths {
         range[0] = range[0].min(z - 240.0);
         range[1] = range[1].max(z + 15.0);
     }
@@ -208,11 +232,7 @@ impl StaticGeometry {
             let tile = &art.tiles[tile_index];
             let (min, max) = crate::terrain_art::rect(&terrain.cells[i], tile);
             let [x, y] = atlas.origins[tile_index];
-            let depth = crate::sprite::world_depth([
-                terrain.cells[i].x as f32 + 0.5,
-                terrain.cells[i].y as f32 + 0.5,
-                f32::from(terrain.cells[i].height) * (13.0 / 32.0),
-            ]);
+            let depth = crate::terrain_art::base_depth(&terrain.cells[i]);
             let uv_min = [
                 x as f32 / atlas.width as f32,
                 y as f32 / atlas.height as f32,
@@ -273,7 +293,7 @@ impl StaticGeometry {
             }),
             keys,
             bounds,
-            depth_range: depth_range(terrain),
+            depth_range: depth_range(terrain.cells.iter().map(crate::terrain_art::base_depth)),
         })
     }
 
@@ -301,11 +321,7 @@ impl StaticGeometry {
                 ],
                 color,
             );
-            let depth = crate::sprite::world_depth([
-                c.x as f32 + 0.5,
-                c.y as f32 + 0.5,
-                f32::from(c.height) * (13.0 / 32.0),
-            ]);
+            let depth = crate::terrain_art::placeholder_depth(c);
             for vertex in &mut vertices[start..] {
                 vertex.depth = depth;
             }
@@ -330,7 +346,12 @@ impl StaticGeometry {
             texture: None,
             keys,
             bounds,
-            depth_range: depth_range(terrain),
+            depth_range: depth_range(
+                terrain
+                    .cells
+                    .iter()
+                    .map(crate::terrain_art::placeholder_depth),
+            ),
         }
     }
 }
@@ -515,6 +536,11 @@ fn build_inner<'a>(
         commands,
         sprites,
         depth_range: terrain.depth_range,
+        depth_mode: if terrain.texture.is_some() {
+            crate::sprite::DepthMode::Art
+        } else {
+            crate::sprite::DepthMode::Placeholder
+        },
     }
 }
 
@@ -586,7 +612,7 @@ pub fn build_with_sprites<'a>(
         patrol,
     );
     for instance in &sprites.instances {
-        let base = crate::sprite::world_depth(instance.position);
+        let base = geometry.depth_at(instance.position);
         let range = instance.frame.depth_range();
         geometry.depth_range[0] = geometry.depth_range[0].min(base + range[0]);
         geometry.depth_range[1] = geometry.depth_range[1].max(base + range[1]);

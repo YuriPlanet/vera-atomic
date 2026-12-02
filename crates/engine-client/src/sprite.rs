@@ -5,9 +5,24 @@
 use engine_render_proto::Handle;
 use std::sync::Arc;
 
-/// Monotonic view-depth shared by terrain, sprite rendering and picking.
+/// Placeholder-scene view-depth. Use `Geometry::depth_at` for a live scene.
 pub fn world_depth([x, y, z]: [f32; 3]) -> f32 {
     (x + y) * 15.0 + z * (15.0 / (13.0 / 32.0))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DepthMode {
+    Art,
+    Placeholder,
+}
+
+impl DepthMode {
+    pub(crate) fn at(self, position: [f32; 3]) -> f32 {
+        match self {
+            Self::Art => (position[0] + position[1]) * 15.0,
+            Self::Placeholder => world_depth(position),
+        }
+    }
 }
 
 /// Transform view-depth to wgpu's 0..1 range. Smaller values are nearer.
@@ -118,6 +133,7 @@ pub fn pick(
     screen: [f32; 2],
 ) -> Option<Handle> {
     let point = camera.world(screen);
+    let depth_mode = terrain.depth_mode();
     let ground = terrain
         .visible_depth(camera, screen)
         .unwrap_or(f32::NEG_INFINITY);
@@ -138,7 +154,7 @@ pub fn pick(
         if item.frame.rgba.get(pixel * 4 + 3).copied().unwrap_or(0) == 0 {
             return None;
         }
-        let depth = world_depth(item.position) + item.frame.depth.get(pixel).copied()?;
+        let depth = depth_mode.at(item.position) + item.frame.depth.get(pixel).copied()?;
         if !depth.is_finite() {
             return None;
         }
@@ -168,8 +184,9 @@ pub fn pick(
         .filter_map(candidate)
         .filter(|(depth, index)| scene.instances[*index].transparent() && *depth >= threshold)
         .max_by(|a, b| {
-            world_depth(scene.instances[a.1].position)
-                .total_cmp(&world_depth(scene.instances[b.1].position))
+            depth_mode
+                .at(scene.instances[a.1].position)
+                .total_cmp(&depth_mode.at(scene.instances[b.1].position))
                 .then(a.1.cmp(&b.1))
         });
     transparent
@@ -255,6 +272,75 @@ mod tests {
         assert_eq!(
             pick(&camera, &terrain, &tied, [10.5, 10.5]),
             Some(Handle(4))
+        );
+    }
+
+    #[test]
+    fn art_ground_and_sprite_share_depth_on_elevated_tiles() {
+        use engine_render_proto::{
+            Cell,
+            terrain_art::{TerrainArt, TileImage},
+        };
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [20.0; 2],
+        };
+        for height in [0_i16, 1] {
+            let terrain = TerrainPacket {
+                cells: vec![Cell {
+                    x: 0,
+                    y: 0,
+                    height,
+                    blocked: false,
+                }],
+            };
+            let art = TerrainArt {
+                cells: vec![0],
+                tiles: vec![TileImage {
+                    width: 3,
+                    height: 1,
+                    offset_x: 30,
+                    offset_y: 15,
+                    rgba: [0, 255, 0, 255].repeat(3),
+                    depth: vec![29, 1, 15],
+                }],
+            };
+            let index = TerrainIndex::with_art(&terrain, &art).unwrap();
+            let z = f32::from(height) * (13.0 / 32.0);
+            let scene = SpriteScene {
+                instances: vec![item(1, [0.5, 0.5, z], 0, [255; 3], [0.0; 3], 1.0)],
+            };
+            let anchor = crate::project(0.5, 0.5, z);
+            assert_eq!(
+                pick(
+                    &camera,
+                    &index,
+                    &scene,
+                    camera.screen([anchor[0] + 0.5, anchor[1] + 0.5])
+                ),
+                Some(Handle(1))
+            );
+            assert_eq!(
+                pick(
+                    &camera,
+                    &index,
+                    &scene,
+                    camera.screen([anchor[0] + 1.5, anchor[1] + 0.5])
+                ),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn placeholder_depth_retains_height_while_art_compensates_it() {
+        let low = [2.5, 3.5, 0.0];
+        let high = [2.5, 3.5, 13.0 / 32.0];
+        assert_eq!(DepthMode::Art.at(low), DepthMode::Art.at(high));
+        assert_eq!(
+            DepthMode::Placeholder.at(high) - DepthMode::Placeholder.at(low),
+            15.0
         );
     }
 }

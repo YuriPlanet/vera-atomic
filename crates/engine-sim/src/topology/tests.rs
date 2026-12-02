@@ -464,6 +464,115 @@ fn preflight_budget_and_overlapping_footprints_reject_without_mutation() {
     ));
 }
 
+#[test]
+fn blueprint_preview_matches_single_place_preflight_and_never_moves_the_entity() {
+    let (mut sim, ids) = fixture();
+    let blocker = spawn(&mut sim, ids[2], -1, -2);
+    let plan = spawn(&mut sim, ids[3], -2, -2);
+    let entity = sim.registry.id(plan).unwrap();
+    let anchor = CellCoord { x: -2, y: -2 };
+    let before = sim.state_hash();
+    let preview = sim
+        .preview_blueprint_at(HouseId(0), entity, anchor)
+        .unwrap();
+    assert!(!preview.valid);
+    assert_eq!(
+        preview.cells,
+        vec![
+            crate::BlueprintPreviewCell {
+                cell: anchor,
+                available: true
+            },
+            crate::BlueprintPreviewCell {
+                cell: CellCoord { x: -1, y: -2 },
+                available: false
+            },
+        ]
+    );
+    assert!(
+        sim.prepare_topology(&[TopologyOp::Place { entity: plan }])
+            .is_none()
+    );
+    let other = sim
+        .preview_blueprint_at(HouseId(0), entity, CellCoord { x: 1, y: 1 })
+        .unwrap();
+    assert!(other.valid);
+    assert_eq!(sim.position(entity), Some(pos(-2, -2)));
+    assert_eq!(sim.state_hash(), before);
+    let edge = sim
+        .preview_blueprint_at(HouseId(0), entity, CellCoord { x: 3, y: 0 })
+        .unwrap();
+    assert!(!edge.valid);
+    assert!(edge.cells[0].available && !edge.cells[1].available);
+    assert_eq!(
+        sim.preview_blueprint_at(HouseId(0), entity, CellCoord { x: i32::MAX, y: 0 }),
+        Err(crate::BlueprintPreviewError::CoordinateOverflow)
+    );
+    let mut budget = 9;
+    assert_eq!(
+        sim.preview_blueprint_at_bounded(HouseId(0), entity, anchor, &mut budget),
+        Err(crate::BlueprintPreviewError::BudgetExceeded)
+    );
+    assert_eq!(budget, 5);
+    assert_eq!(sim.state_hash(), before);
+    sim.despawn_entity(blocker);
+    assert!(
+        sim.preview_blueprint_at(HouseId(0), entity, anchor)
+            .unwrap()
+            .valid
+    );
+    assert!(
+        sim.prepare_topology(&[TopologyOp::Place { entity: plan }])
+            .is_some()
+    );
+    assert!(apply(&mut sim, &[TopologyOp::Place { entity: plan }]));
+    assert_eq!(
+        sim.preview_blueprint_at(HouseId(0), entity, anchor),
+        Err(crate::BlueprintPreviewError::NotBlueprint)
+    );
+    sim.despawn_entity(plan);
+    assert_eq!(
+        sim.preview_blueprint_at(HouseId(0), entity, anchor),
+        Err(crate::BlueprintPreviewError::InvalidEntity)
+    );
+}
+
+#[test]
+fn blueprint_preview_checks_observer_ownership() {
+    let (source, ids) = fixture();
+    let mut sim = Sim::try_new_on_map(
+        source.rules.clone(),
+        vec![
+            HouseSetup {
+                side: 0,
+                alliance: 0,
+            },
+            HouseSetup {
+                side: 1,
+                alliance: 1,
+            },
+        ],
+        Arc::clone(source.map.as_ref().unwrap()),
+    )
+    .unwrap();
+    sim.step(&[Command::Spawn {
+        template: ids[3],
+        house: HouseId(0),
+        position: pos(0, 0),
+    }])
+    .unwrap();
+    let entity = sim.entities().next().unwrap();
+    let anchor = CellCoord { x: 0, y: 0 };
+    assert_eq!(
+        sim.preview_blueprint_at(HouseId(1), entity, anchor),
+        Err(crate::BlueprintPreviewError::NotOwner)
+    );
+    assert_eq!(
+        sim.preview_blueprint_at(HouseId(2), entity, anchor),
+        Err(crate::BlueprintPreviewError::InvalidHouse)
+    );
+}
+
 fn wide_container_fixture() -> (Sim, TemplateId, TemplateId, TemplateId) {
     let input = "[Entity:Wide]\nContainer.Capacity=2\nFootprint=Offset(0,0),Offset(1,0),Offset(-1,0),Offset(0,1),Offset(0,-1),Offset(1,1),Offset(1,-1),Offset(-1,1),Offset(-1,-1)\n[Entity:Passenger]\n[Entity:Obstacle]\n";
     let compiled = compile_ini("wide-container.ini", input).unwrap();

@@ -209,8 +209,12 @@ impl Gpu {
         if !bytes.is_empty() {
             self.queue.write_buffer(&self.buffer, 0, bytes);
         }
-        self.sprites
-            .prepare(&self.device, &self.queue, geometry.sprites)?;
+        self.sprites.prepare(
+            &self.device,
+            &self.queue,
+            geometry.sprites,
+            geometry.depth_mode,
+        )?;
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());

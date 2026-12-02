@@ -246,6 +246,16 @@ fn retail_units_render_in_anytown() {
         zoom: 1.5,
         size: [900.0, 560.0],
     };
+    let selected = BTreeSet::from([packet.entities[0].handle]);
+    let mut draws = geometry::build_with_sprites(
+        &camera,
+        &index,
+        &cached,
+        (&packet, &[], &visuals.sprites),
+        &selected,
+        None,
+        &[],
+    );
     let mut all_visible = true;
     for item in &visuals.sprites.instances {
         let [x, y, z] = item.position;
@@ -287,7 +297,7 @@ fn retail_units_render_in_anytown() {
             item.frame.height,
             item.frame.offset_x,
             item.frame.offset_y,
-            sprite::world_depth(item.position),
+            draws.depth_at(item.position),
             local_depth.clone().min(),
             local_depth.max()
         );
@@ -296,16 +306,6 @@ fn retail_units_render_in_anytown() {
     assert!(
         all_visible,
         "flat terrain obscured a sprite in an open position"
-    );
-    let selected = BTreeSet::from([packet.entities[0].handle]);
-    let mut draws = geometry::build_with_sprites(
-        &camera,
-        &index,
-        &cached,
-        (&packet, &[], &visuals.sprites),
-        &selected,
-        None,
-        &[],
     );
     super::append_effects(&mut draws, visuals.effects(), packet.frame);
     let bars = super::append_meters(

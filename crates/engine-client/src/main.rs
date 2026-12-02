@@ -6,13 +6,23 @@ use engine_client::{
     geometry::{self, CacheStats, StaticGeometry},
     gpu::Gpu,
     presentation::{Handoff, PublishError},
+    project_entity,
+    sidebar::SidebarHit,
+    sidebar_render::{append_footprint, append_sidebar},
     terrain::TerrainIndex,
 };
 #[path = "bin/support/mod.rs"]
 mod support;
+#[path = "bin/support/window_input.rs"]
+mod window_input;
+#[path = "bin/support/window_sidebar.rs"]
+mod window_sidebar;
 mod window_visuals;
+use engine_map::CellCoord;
 use engine_net::{MAX_RECORDING_FRAMES, MAX_WAYPOINTS};
 use engine_render_proto::{Handle, RenderFramePacket};
+use engine_schema::CastInput;
+use engine_sim::{AbilityTarget, EntityId};
 use std::{
     collections::{BTreeSet, VecDeque},
     error::Error,
@@ -21,8 +31,13 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use support::demo::{DemoSession, Order};
-use window_visuals::{SceneVisuals, append_effects, append_meters, meter_colors, select_visible};
+use support::demo::{DemoSession, Order, RuleLayerFile};
+use window_input::{PendingInput, queue_cancel, queue_target, skill_rejected};
+use window_sidebar::{LOCAL_HOUSE, WaitingTarget, WindowSidebar};
+use window_visuals::{
+    SceneVisuals, append_effects, append_meters, append_target_indicator, meter_colors,
+    select_visible,
+};
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
@@ -68,6 +83,21 @@ struct TitleState {
     selected: usize,
     patrol_points: Option<usize>,
     order_rejected: bool,
+    sidebar_hint: &'static str,
+}
+
+enum WorldPress {
+    Select([f32; 2]),
+    Target(WaitingTarget),
+}
+
+impl WorldPress {
+    fn selection_origin(&self) -> Option<[f32; 2]> {
+        match self {
+            Self::Select(start) => Some(*start),
+            Self::Target(_) => None,
+        }
+    }
 }
 
 struct App {
@@ -76,6 +106,8 @@ struct App {
     frame: RenderFramePacket,
     presentation: Handoff,
     visuals: SceneVisuals,
+    sidebar: Option<WindowSidebar>,
+    sidebar_pressed: Option<([f32; 2], Option<SidebarHit>)>,
     visual_alpha: Vec<Option<i64>>,
     meter_colors: Vec<[f32; 3]>,
     terrain_index: TerrainIndex,
@@ -85,11 +117,11 @@ struct App {
     camera: Option<Camera>,
     selected: BTreeSet<Handle>,
     cursor: [f32; 2],
-    drag: Option<[f32; 2]>,
+    world_pressed: Option<WorldPress>,
     pan: Option<[f32; 2]>,
     shift: bool,
     patrol: Option<Vec<(i32, i32)>>,
-    orders: VecDeque<Order>,
+    orders: VecDeque<PendingInput>,
     next_tick: Instant,
     frames: Option<u64>,
     recording: bool,
@@ -128,7 +160,7 @@ impl App {
             )
         });
         format!(
-            "VERA Atomic | frame {} | selected {}{} | drag: select | right: move | Shift: append | P: patrol | wheel: zoom | middle drag/WASD: pan",
+            "VERA Atomic | frame {} | selected {}{} | drag: select | right: move | Shift: append | P: patrol | wheel: zoom | middle drag/WASD: pan{}",
             self.frame.frame,
             self.selected.len(),
             format_args!(
@@ -139,8 +171,27 @@ impl App {
                 } else {
                     ""
                 }
-            )
+            ),
+            self.sidebar_hint(),
         )
+    }
+
+    fn sidebar_hint(&self) -> &'static str {
+        if let Some(sidebar) = &self.sidebar {
+            if let Some(target) = sidebar.target {
+                return match target.input {
+                    CastInput::Cell => " | Select a target cell, Esc cancels",
+                    CastInput::Entity => " | Select a target entity, Esc cancels",
+                };
+            }
+            if sidebar.preview.is_some() {
+                return " | Footprint preview, Esc closes";
+            }
+            if sidebar.cast_active() {
+                return " | Skill in progress";
+            }
+        }
+        ""
     }
 
     fn title_state(&self) -> TitleState {
@@ -149,6 +200,7 @@ impl App {
             selected: self.selected.len(),
             patrol_points: self.patrol.as_ref().map(Vec::len),
             order_rejected: self.order_rejected,
+            sidebar_hint: self.sidebar_hint(),
         }
     }
 
@@ -174,18 +226,31 @@ impl App {
             }
             KeyCode::Escape => {
                 self.patrol = None;
-                self.drag = None;
+                self.world_pressed = None;
+                self.sidebar_pressed = None;
+                if let Some(sidebar) = &mut self.sidebar {
+                    sidebar.preview = None;
+                    sidebar.clear_feedback();
+                    if let Some(request) = sidebar.cancel_pending_cast() {
+                        self.orders.retain(|input| {
+                            !matches!(input, PendingInput::Ability(command) if *command == request)
+                        });
+                    }
+                    if let Some(cancel) = sidebar.cancel_cast() {
+                        queue_cancel(&mut self.orders, cancel);
+                    }
+                }
             }
             KeyCode::Enter => {
                 if let Some(points) = self.patrol.take()
                     && !self.selected.is_empty()
                     && points.len() >= 2
                 {
-                    self.orders.push_back(Order::Patrol {
+                    self.orders.push_back(PendingInput::Map(Order::Patrol {
                         entities: self.selected.iter().copied().collect(),
                         points,
                         append: self.shift,
-                    });
+                    }));
                 }
             }
             KeyCode::KeyW
@@ -210,14 +275,114 @@ impl App {
         }
     }
 
+    fn sidebar_input(&mut self, button: MouseButton, state: ElementState) -> bool {
+        let (Some(sidebar), Some(camera)) = (&mut self.sidebar, &self.camera) else {
+            return false;
+        };
+        let over_panel = sidebar.contains(camera.size.map(|value| value as u32), self.cursor);
+        let hit = sidebar
+            .layout
+            .as_ref()
+            .and_then(|layout| layout.identity_at(self.cursor));
+        match (button, state) {
+            (MouseButton::Left, ElementState::Pressed) if over_panel => {
+                self.sidebar_pressed = Some((self.cursor, hit));
+                self.world_pressed = None;
+                true
+            }
+            (MouseButton::Left, ElementState::Released)
+                if self.sidebar_pressed.is_some() || over_panel =>
+            {
+                let clicked_in_panel = over_panel
+                    && self.sidebar_pressed.take().is_some_and(|(start, armed)| {
+                        armed.is_some()
+                            && hit == armed
+                            && (start[0] - self.cursor[0]).hypot(start[1] - self.cursor[1]) < 5.0
+                    });
+                self.sidebar_pressed = None;
+                self.world_pressed = None;
+                if clicked_in_panel
+                    && let Some(command) = sidebar.click(self.cursor, &self.session.host)
+                {
+                    self.orders.push_back(PendingInput::Ability(command));
+                }
+                true
+            }
+            (MouseButton::Middle, ElementState::Released) if over_panel => {
+                self.pan = None;
+                true
+            }
+            _ => over_panel,
+        }
+    }
+
+    fn refresh_sidebar(&mut self) -> Result<(), Box<dyn Error>> {
+        if let (Some(sidebar), Some(camera)) = (&mut self.sidebar, &self.camera) {
+            sidebar.refresh(
+                &self.session.host,
+                &self.frame,
+                &self.selected,
+                camera.size.map(|value| value as u32),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn pick_active_target(&mut self, camera: &Camera, target: WaitingTarget) {
+        let picked = match target.input {
+            CastInput::Cell => self
+                .terrain_index
+                .pick_cell(camera, self.cursor)
+                .map(|(x, y)| AbilityTarget::Cell(CellCoord { x, y })),
+            CastInput::Entity => select_visible(
+                camera,
+                &self.terrain_index,
+                &self.frame.entities,
+                &self.visuals.sprites,
+                self.cursor,
+                self.cursor,
+            )
+            .first()
+            .and_then(|id| EntityId::from_wire(id.0))
+            .map(AbilityTarget::Entity),
+        };
+        if let Some(picked) = picked {
+            queue_target(&mut self.orders, target, picked);
+        } else if let Some(sidebar) = &mut self.sidebar {
+            sidebar.note_target_miss(self.frame.frame);
+        }
+    }
+
     fn click(&mut self, button: MouseButton, state: ElementState) {
+        if self.sidebar_input(button, state) {
+            return;
+        }
         let Some(camera) = self.camera else {
             return;
         };
+        let target = self.sidebar.as_ref().and_then(|sidebar| sidebar.target);
+        let preview = self
+            .sidebar
+            .as_ref()
+            .is_some_and(|sidebar| sidebar.preview.is_some());
         match (button, state) {
-            (MouseButton::Left, ElementState::Pressed) => self.drag = Some(self.cursor),
+            (MouseButton::Left, ElementState::Pressed) => {
+                self.world_pressed = target
+                    .map(WorldPress::Target)
+                    .or_else(|| (!preview).then_some(WorldPress::Select(self.cursor)));
+            }
             (MouseButton::Left, ElementState::Released) => {
-                if let Some(start) = self.drag.take() {
+                if let Some(pressed) = self.world_pressed.take() {
+                    let start = match pressed {
+                        WorldPress::Target(step) => {
+                            if target == Some(step) {
+                                self.pick_active_target(&camera, step);
+                            }
+                            return;
+                        }
+                        WorldPress::Select(start) if target.is_none() && !preview => start,
+                        WorldPress::Select(_) => return,
+                    };
                     let found = select_visible(
                         &camera,
                         &self.terrain_index,
@@ -233,7 +398,7 @@ impl App {
                         .frame
                         .entities
                         .iter()
-                        .filter(|entity| entity.house == 0)
+                        .filter(|entity| entity.house == LOCAL_HOUSE.0)
                         .map(|entity| entity.handle)
                         .collect();
                     self.selected
@@ -243,17 +408,20 @@ impl App {
             (MouseButton::Middle, ElementState::Pressed) => self.pan = Some(self.cursor),
             (MouseButton::Middle, ElementState::Released) => self.pan = None,
             (MouseButton::Right, ElementState::Pressed) => {
+                if target.is_some() || preview {
+                    return;
+                }
                 if let Some(target) = self.terrain_index.pick_walkable(&camera, self.cursor) {
                     if let Some(points) = &mut self.patrol {
                         if points.len() < MAX_WAYPOINTS {
                             points.push(target);
                         }
                     } else if !self.selected.is_empty() {
-                        self.orders.push_back(Order::Move {
+                        self.orders.push_back(PendingInput::Map(Order::Move {
                             entities: self.selected.iter().copied().collect(),
                             target,
                             append: self.shift,
-                        });
+                        }));
                     }
                 }
             }
@@ -282,10 +450,21 @@ impl ApplicationHandler for App {
             }
         };
         let size = window.inner_size();
-        self.camera = Some(Camera::fit(
+        let mut camera = Camera::fit(
             self.session.host.terrain(),
             [size.width.max(1) as f32, size.height.max(1) as f32],
-        ));
+        );
+        if self.sidebar.is_some()
+            && let Some(unit) = self
+                .frame
+                .entities
+                .iter()
+                .find(|entity| entity.house == LOCAL_HOUSE.0)
+        {
+            camera.center = project_entity(unit);
+            camera.zoom = camera.zoom.max(1.5);
+        }
+        self.camera = Some(camera);
         match pollster::block_on(Gpu::new(
             event_loop.owned_display_handle(),
             window,
@@ -306,9 +485,10 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Focused(false) => {
-                self.drag = None;
+                self.world_pressed = None;
                 self.pan = None;
                 self.shift = false;
+                self.sidebar_pressed = None;
             }
             WindowEvent::Resized(size) => {
                 if let Some(gpu) = &mut self.gpu {
@@ -329,20 +509,40 @@ impl ApplicationHandler for App {
                     *old = next;
                 }
                 self.cursor = next;
-                if (self.drag.is_some() || self.pan.is_some())
+                if (self
+                    .world_pressed
+                    .as_ref()
+                    .and_then(WorldPress::selection_origin)
+                    .is_some()
+                    || self.pan.is_some()
+                    || self
+                        .sidebar
+                        .as_ref()
+                        .is_some_and(|sidebar| sidebar.preview.is_some()))
                     && let Some(gpu) = &self.gpu
                 {
                     gpu.window.request_redraw();
                 }
                 return;
             }
-            WindowEvent::MouseInput { button, state, .. } => self.click(button, state),
+            WindowEvent::MouseInput { button, state, .. } => {
+                if let Err(error) = self.refresh_sidebar() {
+                    self.fail(event_loop, error);
+                    return;
+                }
+                self.click(button, state);
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 let amount = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 80.0,
                 };
-                if let Some(camera) = &mut self.camera {
+                if let Some(sidebar) = &mut self.sidebar
+                    && let Some(camera) = &self.camera
+                    && sidebar.contains(camera.size.map(|value| value as u32), self.cursor)
+                {
+                    sidebar.scroll((-amount).round() as i32);
+                } else if let Some(camera) = &mut self.camera {
                     camera.zoom_at(self.cursor, 1.2_f32.powf(amount));
                 }
             }
@@ -355,6 +555,10 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
+                if let Err(error) = self.refresh_sidebar() {
+                    self.fail(event_loop, error);
+                    return;
+                }
                 if let (Some(camera), Some(gpu)) = (&self.camera, &mut self.gpu) {
                     let mut draws = geometry::build_with_sprites(
                         camera,
@@ -362,7 +566,10 @@ impl ApplicationHandler for App {
                         &self.terrain_geometry,
                         (&self.frame, &self.visual_alpha, &self.visuals.sprites),
                         &self.selected,
-                        self.drag.map(|start| (start, self.cursor)),
+                        self.world_pressed
+                            .as_ref()
+                            .and_then(WorldPress::selection_origin)
+                            .map(|start| (start, self.cursor)),
                         self.patrol.as_deref().unwrap_or(&[]),
                     );
                     append_effects(&mut draws, self.visuals.effects(), self.frame.frame);
@@ -374,11 +581,28 @@ impl ApplicationHandler for App {
                         &self.meter_colors,
                         &self.selected,
                     );
+                    if let Some(sidebar) = &self.sidebar {
+                        if let Some(entity) = sidebar.target_marker(self.frame.frame) {
+                            append_target_indicator(&mut draws, &self.frame, entity);
+                        }
+                        if sidebar.preview.is_some()
+                            && !sidebar.contains(camera.size.map(|value| value as u32), self.cursor)
+                        {
+                            let anchor = self.terrain_index.pick_cell(camera, self.cursor);
+                            let cells =
+                                sidebar.footprint(&self.session.host, &self.terrain_index, anchor);
+                            append_footprint(&mut draws, &cells);
+                        }
+                        if let Some(layout) = &sidebar.layout {
+                            append_sidebar(&mut draws, camera, &layout.draws);
+                        }
+                    }
                     if let Err(e) = gpu.render(camera, &draws) {
                         self.fail(event_loop, e);
                         return;
                     }
                 }
+                self.update_title();
                 if self.frames.is_some_and(|limit| self.ticks >= limit) {
                     event_loop.exit();
                 }
@@ -406,14 +630,46 @@ impl ApplicationHandler for App {
         }
         let now = Instant::now();
         if now >= self.next_tick && self.gpu.is_some() {
-            let order = self.orders.pop_front();
-            let submitted = order.is_some();
-            if let Err(e) = self.session.step(order) {
-                self.fail(event_loop, e);
-                return;
+            let result = self
+                .orders
+                .pop_front()
+                .map(|input| input.resolve(&self.session.host))
+                .transpose()
+                .map(Option::flatten)
+                .map_err(Box::<dyn Error>::from)
+                .and_then(|input| {
+                    let command = input.as_ref().map(|(command, _)| command);
+                    if let Some(command) = command {
+                        self.session.host.step(std::slice::from_ref(command))?;
+                    } else {
+                        self.session.host.step(&[])?;
+                    }
+                    Ok(input)
+                });
+            let input = match result {
+                Ok(input) => input,
+                Err(e) => {
+                    self.fail(event_loop, e);
+                    return;
+                }
+            };
+            if let Some((command, target)) = input {
+                let skill_rejected = skill_rejected(&self.session.host, &command);
+                self.order_rejected =
+                    target.is_none() && (self.session.order_rejected() || skill_rejected);
+                if let Some(sidebar) = &mut self.sidebar {
+                    sidebar.command_submitted(
+                        &command,
+                        self.session.host.sim().frame(),
+                        skill_rejected,
+                    );
+                    if let Some((step, target)) = target {
+                        sidebar.target_submitted(step, target);
+                    }
+                }
             }
-            if submitted {
-                self.order_rejected = self.session.order_rejected();
+            if let Some(sidebar) = &mut self.sidebar {
+                sidebar.observe_target_submission(&self.session.host);
             }
             self.frame = self.session.host.snapshot();
             let frame_number = self.frame.frame;
@@ -477,13 +733,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         .is_some_and(|a| a.eq_ignore_ascii_case("-SPAWN"));
     if !is_spawn && args.len() < 3 {
         return Err(
-            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--frames N] [--record PATH] [--visuals INI]".into(),
+            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--frames N] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI]".into(),
         );
     }
     let mut count = 1000;
     let mut frames = None;
     let mut record = None;
     let mut visual_file = None;
+    let mut rules_file = None;
+    let mut sidebar_file = None;
     let mut i = if is_spawn { 1 } else { 3 };
     while i < args.len() {
         if args[i] == "--visuals" {
@@ -492,8 +750,20 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return Err("--visuals may only be specified once".into());
             }
             visual_file = Some(Path::new(args.get(i).ok_or("--visuals requires a path")?));
+        } else if args[i] == "--sidebar" {
+            i += 1;
+            if sidebar_file.is_some() {
+                return Err("--sidebar may only be specified once".into());
+            }
+            sidebar_file = Some(Path::new(args.get(i).ok_or("--sidebar requires a path")?));
         } else if is_spawn {
-            return Err("-SPAWN accepts only an optional --visuals INI argument".into());
+            return Err("-SPAWN accepts optional --visuals INI and --sidebar INI arguments".into());
+        } else if args[i] == "--rules" {
+            i += 1;
+            if rules_file.is_some() {
+                return Err("--rules may only be specified once".into());
+            }
+            rules_file = Some(Path::new(args.get(i).ok_or("--rules requires a path")?));
         } else if args[i] == "--frames" {
             i += 1;
             frames = Some(
@@ -527,7 +797,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         let (map, art) =
             support::retail::load_retail_map_with_art(Path::new(&args[0]), &args[1], &args[2])?;
-        (DemoSession::from_map(map.map, count)?, [1280, 800], art)
+        let rules = rules_file.map(RuleLayerFile::read).transpose()?;
+        (
+            DemoSession::from_map_with_layer(map.map, count, rules.as_ref())?,
+            [1280, 800],
+            art,
+        )
     };
     if record.is_some() {
         session.host.start_recording()?;
@@ -536,6 +811,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let frame = session.host.snapshot();
     let visual_alpha = session.host.visual_alpha();
     let meter_colors = meter_colors(session.host.rules());
+    let sidebar = sidebar_file
+        .map(|path| WindowSidebar::load(path, &session.host))
+        .transpose()?;
     let mut visuals = if let Some(path) = visual_file {
         SceneVisuals::load(
             read_visual_config(path, &session.host)?,
@@ -557,6 +835,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         frame,
         presentation: Handoff::new(PRESENTATION_QUEUE_CAPACITY),
         visuals,
+        sidebar,
+        sidebar_pressed: None,
         visual_alpha,
         meter_colors,
         terrain_index,
@@ -566,7 +846,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         camera: None,
         selected: BTreeSet::new(),
         cursor: [0.0, 0.0],
-        drag: None,
+        world_pressed: None,
         pan: None,
         shift: false,
         patrol: None,

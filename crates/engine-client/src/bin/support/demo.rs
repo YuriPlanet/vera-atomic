@@ -27,6 +27,8 @@ mod replay;
 mod scenario;
 pub use commands::Order;
 use map::{center_coordinate, layout};
+pub use scenario::RuleLayerFile;
+use scenario::compile_demo_rules;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DemoProgress {

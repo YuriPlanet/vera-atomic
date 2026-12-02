@@ -3,12 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use engine_client::{
-    Camera,
-    geometry::Geometry,
-    project,
-    sprite::{SpriteScene, world_depth},
-};
+use engine_client::{Camera, geometry::Geometry, project, sprite::SpriteScene};
 use engine_render_proto::{Handle, RenderFramePacket, fx::Point};
 use engine_schema::{Color, Rules};
 
@@ -75,7 +70,7 @@ pub fn append_meters(
             .min(-12.0);
         let mut anchor = BarAnchor {
             point: [x, y + offset - 5.0],
-            depth: world_depth(position) - offset + 2.0,
+            depth: geometry.depth_at(position) - offset + 2.0,
         };
         let [sx, sy] = camera.screen(anchor.point);
         if sx < -24.0 || sx > camera.size[0] + 24.0 || sy < -24.0 || sy > camera.size[1] + 24.0 {

@@ -15,6 +15,7 @@ const FACING_STEP: u16 = 2048;
 #[derive(Default)]
 pub struct MarkerFrames {
     frames: BTreeMap<(u16, u32), Arc<SpriteFrame>>,
+    blueprint: Option<Arc<SpriteFrame>>,
 }
 
 impl MarkerFrames {
@@ -25,6 +26,14 @@ impl MarkerFrames {
             self.frames
                 .entry((direction, house))
                 .or_insert_with(|| Arc::new(raster_marker(direction, house))),
+        )
+    }
+
+    /// A common, transparent-masked building silhouette for unmapped blueprints.
+    pub fn blueprint(&mut self) -> Arc<SpriteFrame> {
+        Arc::clone(
+            self.blueprint
+                .get_or_insert_with(|| Arc::new(raster_blueprint())),
         )
     }
 }
@@ -64,6 +73,34 @@ fn raster_marker(facing: u16, house: u32) -> SpriteFrame {
     SpriteFrame::new(SIZE as u32, SIZE as u32, ORIGIN[0], ORIGIN[1], rgba, depth)
 }
 
+fn raster_blueprint() -> SpriteFrame {
+    let mut rgba = vec![0; SIZE * SIZE * 4];
+    let mut depth = vec![0.0; SIZE * SIZE];
+    for y in 4..24 {
+        let inset = 10_usize.saturating_sub(y);
+        let left = 3 + inset;
+        let right = 24 - inset;
+        for x in left..=right {
+            let outline = x == left
+                || x == right
+                || y == 4
+                || y == 23
+                || y == 10
+                || ((12..=20).contains(&y) && (x == 9 || x == 18));
+            let color = if outline {
+                [55, 235, 255, 255]
+            } else {
+                [18, 71, 105, 255]
+            };
+            let pixel = y * SIZE + x;
+            rgba[pixel * 4..pixel * 4 + 4].copy_from_slice(&color);
+            // Upright silhouette: upper pixels remain visible above the ground.
+            depth[pixel] = -(ORIGIN[1] as f32 + y as f32 + 0.5);
+        }
+    }
+    SpriteFrame::new(SIZE as u32, SIZE as u32, ORIGIN[0], ORIGIN[1], rgba, depth)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,5 +121,17 @@ mod tests {
             .count();
         assert!(opaque_pixels > 80);
         assert!(opaque_pixels < SIZE * SIZE);
+    }
+
+    #[test]
+    fn blueprint_marker_is_cached_distinct_and_has_transparent_holes() {
+        let mut cache = MarkerFrames::default();
+        let blueprint = cache.blueprint();
+        assert!(Arc::ptr_eq(&blueprint, &cache.blueprint()));
+        assert_ne!(blueprint.rgba(), cache.frame(0, 0).rgba());
+        assert_eq!(blueprint.rgba()[3], 0);
+        let center = (14 * SIZE + 14) * 4;
+        assert_eq!(blueprint.rgba()[center + 3], 255);
+        assert!(blueprint.rgba()[center + 2] > blueprint.rgba()[center]);
     }
 }

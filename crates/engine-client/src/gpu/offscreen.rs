@@ -56,7 +56,7 @@ pub async fn render_offscreen(
     let scene_depth = depth_view(&device, width, height);
     let textured = terrain::TexturedTerrain::new(&device, &queue, &camera_layout, format, terrain)?;
     let mut sprites = sprite::Sprites::new(&device, &camera_layout, format);
-    sprites.prepare(&device, &queue, geometry.sprites)?;
+    sprites.prepare(&device, &queue, geometry.sprites, geometry.depth_mode)?;
     let static_data = if textured.is_some() {
         &[][..]
     } else {
@@ -222,8 +222,11 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
+    #[cfg(feature = "app")]
     #[ignore = "requires a working hardware or software GPU adapter"]
-    fn terrain_sprite_and_alpha_obey_same_pixel_depth_for_pick_and_draw() {
+    fn sidebar_and_footprint_overlay_world_in_order() {
+        use crate::sidebar::SidebarDraw;
+        use crate::sidebar_render::{PreviewCell, append_footprint, append_sidebar};
         let terrain = TerrainPacket {
             cells: vec![Cell {
                 x: 0,
@@ -232,6 +235,49 @@ mod tests {
                 blocked: false,
             }],
         };
+        let index = TerrainIndex::new(&terrain);
+        let cached = StaticGeometry::new(&terrain, &CacheStats::default());
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [80.0; 2],
+        };
+        let frame = RenderFramePacket::default();
+        let mut geometry = geometry::build(
+            &camera,
+            &index,
+            &cached,
+            (&frame, &[]),
+            &BTreeSet::new(),
+            None,
+            &[],
+        );
+        append_footprint(
+            &mut geometry,
+            &[PreviewCell {
+                x: 0,
+                y: 0,
+                height: 0,
+                valid: false,
+            }],
+        );
+        append_sidebar(
+            &mut geometry,
+            &camera,
+            &[SidebarDraw::Rect {
+                rect: [35.0, 50.0, 45.0, 60.0],
+                color: [0.0, 0.0, 1.0, 1.0],
+            }],
+        );
+        let pixels = pollster::block_on(render_offscreen(&camera, &cached, &geometry)).unwrap();
+        let at = |x: usize, y: usize| &pixels[(y * 80 + x) * 4..(y * 80 + x) * 4 + 4];
+        assert_eq!(at(40, 55), [0, 0, 255, 255]);
+        assert!(at(30, 55)[0] > at(30, 55)[1]);
+    }
+
+    #[test]
+    #[ignore = "requires a working hardware or software GPU adapter"]
+    fn terrain_sprite_and_alpha_obey_same_pixel_depth_for_pick_and_draw() {
         let mut terrain_depth = vec![29; 60 * 30];
         for row in terrain_depth.as_chunks_mut::<60>().0 {
             row[30..].fill(1);
@@ -256,50 +302,67 @@ mod tests {
                 }
             }
         }
-        let scene = SpriteScene {
-            instances: vec![SpriteInstance {
-                entity: Handle(17),
-                frame: Arc::new(SpriteFrame::new(60, 30, -30, -15, rgba, depth)),
-                position: [0.5, 0.5, 0.0],
-                opacity: 1.0,
-            }],
-        };
-        let camera = Camera {
-            center: [0.0, 15.0],
-            zoom: 1.0,
-            size: [120.0, 60.0],
-        };
-        let index = TerrainIndex::with_art(&terrain, &art).unwrap();
-        let static_geometry =
-            StaticGeometry::with_art(&terrain, &art, &CacheStats::default()).unwrap();
-        let frame = RenderFramePacket::default();
-        let geometry = geometry::build_with_sprites(
-            &camera,
-            &index,
-            &static_geometry,
-            (&frame, &[], &scene),
-            &BTreeSet::new(),
-            None,
-            &[],
-        );
-        let pixels =
-            pollster::block_on(render_offscreen(&camera, &static_geometry, &geometry)).unwrap();
-        let at = |x: usize, y: usize| &pixels[(y * 120 + x) * 4..(y * 120 + x) * 4 + 4];
-        assert_eq!(at(35, 25), [255, 0, 0, 255]);
-        assert_eq!(at(80, 25), [0, 255, 0, 255]);
-        assert_eq!(at(52, 25), [0, 255, 0, 255]);
-        assert_eq!(
-            crate::sprite::pick(&camera, &index, &scene, [35.0, 25.0]),
-            Some(Handle(17))
-        );
-        assert_eq!(
-            crate::sprite::pick(&camera, &index, &scene, [80.0, 25.0]),
-            None
-        );
-        assert_eq!(
-            crate::sprite::pick(&camera, &index, &scene, [52.0, 25.0]),
-            None
-        );
+        for height in [0_i16, 1] {
+            let terrain = TerrainPacket {
+                cells: vec![Cell {
+                    x: 0,
+                    y: 0,
+                    height,
+                    blocked: false,
+                }],
+            };
+            let scene = SpriteScene {
+                instances: vec![SpriteInstance {
+                    entity: Handle(17),
+                    frame: Arc::new(SpriteFrame::new(
+                        60,
+                        30,
+                        -30,
+                        -15,
+                        rgba.clone(),
+                        depth.clone(),
+                    )),
+                    position: [0.5, 0.5, f32::from(height) * (13.0 / 32.0)],
+                    opacity: 1.0,
+                }],
+            };
+            let camera = Camera {
+                center: [0.0, 15.0 - f32::from(height) * 15.0],
+                zoom: 1.0,
+                size: [120.0, 60.0],
+            };
+            let index = TerrainIndex::with_art(&terrain, &art).unwrap();
+            let static_geometry =
+                StaticGeometry::with_art(&terrain, &art, &CacheStats::default()).unwrap();
+            let frame = RenderFramePacket::default();
+            let geometry = geometry::build_with_sprites(
+                &camera,
+                &index,
+                &static_geometry,
+                (&frame, &[], &scene),
+                &BTreeSet::new(),
+                None,
+                &[],
+            );
+            let pixels =
+                pollster::block_on(render_offscreen(&camera, &static_geometry, &geometry)).unwrap();
+            let at = |x: usize, y: usize| &pixels[(y * 120 + x) * 4..(y * 120 + x) * 4 + 4];
+            assert_eq!(at(35, 25), [255, 0, 0, 255]);
+            assert_eq!(at(80, 25), [0, 255, 0, 255]);
+            assert_eq!(at(52, 25), [0, 255, 0, 255]);
+            assert_eq!(
+                crate::sprite::pick(&camera, &index, &scene, [35.0, 25.0]),
+                Some(Handle(17))
+            );
+            assert_eq!(
+                crate::sprite::pick(&camera, &index, &scene, [80.0, 25.0]),
+                None
+            );
+            assert_eq!(
+                crate::sprite::pick(&camera, &index, &scene, [52.0, 25.0]),
+                None
+            );
+        }
     }
 
     #[test]
