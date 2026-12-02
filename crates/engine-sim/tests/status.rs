@@ -3,7 +3,7 @@
 
 use engine_math::SimFixed;
 use engine_schema::{ModifierKind, compile_ini};
-use engine_sim::{Command, HouseId, Position, ScopeTarget, Sim};
+use engine_sim::{Command, HouseId, Position, RuleTraceEvent, ScopeTarget, Sim, TraceStatusChange};
 
 fn position() -> Position {
     Position {
@@ -29,6 +29,7 @@ fn validator_pause_resume_restarts_period_and_remove_wins() {
     let remove = c.symbols.counter("Remove").unwrap();
     let pulses = c.symbols.counter("Pulses").unwrap();
     let mut sim = Sim::new(c.rules, 1);
+    sim.set_rule_trace_enabled(true);
     sim.step(&[Command::Spawn {
         template,
         house: HouseId(0),
@@ -37,6 +38,16 @@ fn validator_pause_resume_restarts_period_and_remove_wins() {
     .unwrap();
     let unit = sim.entities().next().unwrap();
     let target = ScopeTarget::Entity(unit);
+    let traced = |sim: &Sim, change, has_validator| {
+        assert!(
+            sim.rule_trace()
+                .iter()
+                .any(|record| record.context.subject == Some(target)
+                    && matches!(record.event, RuleTraceEvent::Status {
+                change: actual, validator, ..
+            } if actual == change && validator.is_some() == has_validator))
+        );
+    };
     assert_eq!(sim.status_count(unit), Some(1));
     assert_eq!(
         sim.modifier_factor(unit, ModifierKind::MoveSpeed),
@@ -45,12 +56,14 @@ fn validator_pause_resume_restarts_period_and_remove_wins() {
     sim.step(&[]).unwrap();
     sim.step(&[]).unwrap();
     assert_eq!(sim.counter(target, pulses), Some(1));
+    traced(&sim, TraceStatusChange::Pulse, false);
     sim.step(&[Command::AddCounter {
         target,
         counter: off,
         delta: 1,
     }])
     .unwrap();
+    traced(&sim, TraceStatusChange::Disabled, true);
     assert_eq!(
         sim.modifier_factor(unit, ModifierKind::MoveSpeed),
         Some(1_i64 << 32)
@@ -82,6 +95,7 @@ fn validator_pause_resume_restarts_period_and_remove_wins() {
         },
     ])
     .unwrap();
+    traced(&sim, TraceStatusChange::Removed, true);
     sim.step(&[
         Command::AddCounter {
             target,

@@ -4,7 +4,7 @@
 use super::*;
 
 impl Sim {
-    pub(in crate::events) fn commit_writes(
+    pub(in crate::events) fn commit_writes<const TRACE: bool>(
         &mut self,
         writes: &[PendingWrite],
         topology: Vec<crate::topology::PreparedTopology>,
@@ -49,7 +49,7 @@ impl Sim {
                 Write::Destroy | Write::Topology(..) | Write::Transform(..)
             )
         }) {
-            self.commit_write(write, context, queue, chain);
+            self.commit_write::<TRACE>(write, context, queue, chain);
         }
         // Lifecycle changes follow ordinary writes so cleanup sees links and
         // modifiers created by other targets in this same bucket.
@@ -57,19 +57,19 @@ impl Sim {
             .iter()
             .filter(|write| matches!(write.op, Write::Transform(..)))
         {
-            self.commit_write(write, context, queue, chain);
+            self.commit_write::<TRACE>(write, context, queue, chain);
         }
         // Despawn after all writes so lifecycle cleanup removes any newly set links.
         for &write in writes
             .iter()
             .filter(|write| matches!(write.op, Write::Destroy))
         {
-            self.commit_write(write, context, queue, chain);
+            self.commit_write::<TRACE>(write, context, queue, chain);
         }
-        self.flush_pending_statuses();
+        self.flush_pending_statuses::<TRACE>();
     }
 
-    fn commit_write(
+    fn commit_write<const TRACE: bool>(
         &mut self,
         write: PendingWrite,
         context: EventContext,
@@ -164,6 +164,17 @@ impl Sim {
             }
             Write::Status(id, present) => {
                 if let SlotTarget::Entity(target) = write.target {
+                    if TRACE && !present && self.entities.statuses.contains(target, id) {
+                        self.trace_entity(
+                            self.registry.id(target),
+                            RuleTraceEvent::Status {
+                                status: id,
+                                change: TraceStatusChange::Removed,
+                                validator: None,
+                                pulse: None,
+                            },
+                        );
+                    }
                     let updates_speed = !present && self.status_updates_operation_speed(id);
                     self.entities
                         .statuses
@@ -293,7 +304,7 @@ impl Sim {
                     None
                 };
                 self.mark_ability_refunds_for_destroy(entity);
-                self.despawn_entity_with_refund(entity, false);
+                self.despawn_entity_with_refund::<TRACE>(entity, false);
                 let child = self
                     .register_spawn(template, house, pose)
                     .expect("preflighted birth capacity");
@@ -339,7 +350,7 @@ impl Sim {
                     && self.is_alive_slot(entity)
                 {
                     self.mark_ability_refunds_for_destroy(entity);
-                    self.destroy_entity_with_refund(entity, false);
+                    self.destroy_entity_with_refund::<TRACE>(entity, false);
                 }
             }
         }

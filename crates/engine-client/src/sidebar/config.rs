@@ -2,53 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bind a presentation-only layout to explicitly named compiled rule IDs.
+pub use crate::ini::IniError as SidebarError;
+use crate::ini::{self, Fields, Section, diagnostic as err, number, required};
 use engine_schema::{
     AbilityId, CounterId, QueueManagerId, RuleKind, Rules, Scope, Symbols, UiButtonId, UiPanelId,
-    ini_text,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    error::Error,
-    fmt,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_TEXT: usize = 1024 * 1024;
 const MAX_ITEMS: usize = 256;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SidebarError {
-    pub source: String,
-    pub section: String,
-    pub line: usize,
-    pub message: String,
-}
-impl SidebarError {
-    pub(super) fn runtime(message: &str) -> Self {
-        Self {
-            source: "sidebar".into(),
-            section: String::new(),
-            line: 0,
-            message: message.into(),
-        }
-    }
-}
-impl fmt::Display for SidebarError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}:{} [{}]: {}",
-            self.source, self.line, self.section, self.message
-        )
-    }
-}
-impl Error for SidebarError {}
-fn err(source: &str, section: &str, line: usize, message: impl Into<String>) -> SidebarError {
-    SidebarError {
-        source: source.into(),
-        section: section.into(),
-        line,
-        message: message.into(),
-    }
+pub(super) fn runtime_error(message: &str) -> SidebarError {
+    err("sidebar", "", 0, message)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,7 +87,6 @@ pub struct SidebarConfig {
     pub(super) mounted_abilities: Vec<Vec<AbilityId>>,
 }
 
-type Fields = BTreeMap<String, (usize, String)>;
 type Sections = BTreeMap<String, (usize, Fields)>;
 
 // Follow only same-bucket references and Set children. Sequence runs later.
@@ -161,37 +125,6 @@ fn has_immediate_placement(rules: &Rules, effects: &[engine_schema::EffectOp]) -
         }
     }
     false
-}
-fn remove(fields: &mut Fields, key: &str) -> Option<(usize, String)> {
-    fields.remove(key)
-}
-fn required(
-    fields: &mut Fields,
-    source: &str,
-    section: &str,
-    line: usize,
-    key: &str,
-) -> Result<String, SidebarError> {
-    let (at, value) =
-        remove(fields, key).ok_or_else(|| err(source, section, line, format!("missing {key}")))?;
-    if value.is_empty() {
-        return Err(err(source, section, at, format!("empty {key}")));
-    }
-    Ok(value)
-}
-fn number(
-    fields: &mut Fields,
-    source: &str,
-    section: &str,
-    key: &str,
-    default: u32,
-) -> Result<u32, SidebarError> {
-    match remove(fields, key) {
-        None => Ok(default),
-        Some((line, value)) => value
-            .parse()
-            .map_err(|_| err(source, section, line, format!("invalid {key}"))),
-    }
 }
 fn label(
     fields: &mut Fields,
@@ -237,50 +170,10 @@ impl SidebarConfig {
         if text.len() > MAX_TEXT {
             return Err(err(source, "", 0, "sidebar INI exceeds size limit"));
         }
-        let mut sections = Sections::new();
-        let mut current = None;
-        for line in ini_text::lines(text) {
-            if line.content.is_empty() {
-                continue;
-            }
-            if line.content.starts_with('[') {
-                let name = line
-                    .section()
-                    .ok_or_else(|| err(source, "", line.number, "invalid section"))?
-                    .trim()
-                    .to_owned();
-                if sections
-                    .insert(name.clone(), (line.number, Fields::new()))
-                    .is_some()
-                {
-                    return Err(err(source, &name, line.number, "duplicate section"));
-                }
-                current = Some(name);
-            } else {
-                let section = current
-                    .as_ref()
-                    .ok_or_else(|| err(source, "", line.number, "field outside section"))?;
-                let (key, value) = line
-                    .pair()
-                    .ok_or_else(|| err(source, section, line.number, "expected key=value"))?;
-                let key = key.trim();
-                if key.is_empty()
-                    || sections
-                        .get_mut(section)
-                        .expect("current section")
-                        .1
-                        .insert(key.into(), (line.number, value.trim().into()))
-                        .is_some()
-                {
-                    return Err(err(
-                        source,
-                        section,
-                        line.number,
-                        format!("empty or duplicate field {key}"),
-                    ));
-                }
-            }
-        }
+        let mut sections: Sections = ini::sections(source, text, usize::MAX)?
+            .into_iter()
+            .map(|Section { name, line, fields }| (name, (line, fields)))
+            .collect();
         let (at, mut settings) = sections
             .remove("Sidebar")
             .ok_or_else(|| err(source, "Sidebar", 0, "missing Sidebar section"))?;
@@ -342,14 +235,17 @@ impl SidebarConfig {
                     ));
                 }
             };
-            let tactical_tab = remove(&mut fields, "TacticalTab")
+            let tactical_tab = fields
+                .remove("TacticalTab")
                 .map(|(at, value)| {
                     let tab = match value.as_str() {
                         "Structure" => TacticalTab::Structure,
                         "Defense" => TacticalTab::Defense,
                         "Infantry" => TacticalTab::Infantry,
                         "Unit" => TacticalTab::Unit,
-                        _ => return Err(err(source, &section, at, "invalid TacticalTab")),
+                        _ => {
+                            return Err(err(source, &section, at, "invalid TacticalTab"));
+                        }
                     };
                     if !tactical_tabs.insert(tab) {
                         return Err(err(source, &section, at, "duplicate TacticalTab"));
@@ -461,7 +357,7 @@ impl SidebarConfig {
                                 "PreviewBlueprint requires Entity context",
                             ));
                         }
-                        let ability = remove(&mut fields, "Ability")
+                        let ability = fields.remove("Ability")
                             .map(|(_, name)| {
                                 let id = symbols.ability(&name).ok_or_else(|| {
                                     err(source, &section, line, format!("unknown Ability {name}"))
@@ -486,15 +382,20 @@ impl SidebarConfig {
                             .transpose()?;
                         (Action::PreviewBlueprint(ability), None)
                     }
-                    _ => return Err(err(source, &section, line, "unsupported Action")),
+                    _ => {
+                        return Err(err(source, &section, line, "unsupported Action"));
+                    }
                 };
-                let tactical_action = remove(&mut fields, "TacticalAction")
+                let tactical_action = fields
+                    .remove("TacticalAction")
                     .map(|(at, value)| {
                         let role = match value.as_str() {
                             "Deploy" => TacticalAbility::Deploy,
                             "Repair" => TacticalAbility::Repair,
                             "Sell" => TacticalAbility::Sell,
-                            _ => return Err(err(source, &section, at, "invalid TacticalAction")),
+                            _ => {
+                                return Err(err(source, &section, at, "invalid TacticalAction"));
+                            }
                         };
                         if panels[panel].context != PanelContext::Entity
                             || !matches!(action, Action::RequestAbility(_))

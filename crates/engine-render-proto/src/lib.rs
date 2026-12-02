@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod fx;
+pub mod inspection;
 pub mod terrain_art;
 pub mod ui;
 

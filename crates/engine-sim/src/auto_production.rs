@@ -342,7 +342,11 @@ impl Sim {
         self.auto_production.mount(house, factory, template);
     }
 
-    pub(super) fn advance_auto_production(&mut self, derived: &mut usize, fused: &mut bool) {
+    pub(super) fn advance_auto_production<const TRACE: bool>(
+        &mut self,
+        derived: &mut usize,
+        fused: &mut bool,
+    ) {
         if self.auto_production.dirty == 0 {
             return;
         }
@@ -405,7 +409,7 @@ impl Sim {
                     && let Some((_, changed)) = self.admit_production(mount.factory, mount.ability)
                     && let Some(counter) = changed
                 {
-                    self.drain_immediate(
+                    self.drain_immediate::<TRACE>(
                         Event::counter(SlotTarget::House(house), counter, 0),
                         derived,
                         fused,

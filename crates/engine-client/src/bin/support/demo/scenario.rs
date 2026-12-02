@@ -3,10 +3,10 @@
 
 use super::*;
 use engine_schema::Compilation;
-use std::io::Read;
 
 const MAX_RULE_LAYER_BYTES: usize = 1024 * 1024;
 
+#[derive(PartialEq, Eq)]
 pub struct RuleLayerFile {
     name: String,
     text: String,
@@ -15,20 +15,16 @@ pub struct RuleLayerFile {
 impl RuleLayerFile {
     pub fn read(path: &Path) -> io::Result<Self> {
         let name = path.to_string_lossy().into_owned();
-        let mut text = String::new();
-        std::fs::File::open(path)?
-            .take(MAX_RULE_LAYER_BYTES as u64 + 1)
-            .read_to_string(&mut text)?;
-        if text.len() > MAX_RULE_LAYER_BYTES {
-            return Err(io::Error::other(format!(
-                "rule layer exceeds the size limit: {name}"
-            )));
-        }
-        Ok(Self { name, text })
+        let text = engine_client::ini::read(path, MAX_RULE_LAYER_BYTES)?;
+        Ok(Self::new(name, text))
+    }
+
+    pub fn new(name: String, text: String) -> Self {
+        Self { name, text }
     }
 }
 
-pub(super) fn compile_demo_rules(layer: Option<&RuleLayerFile>) -> io::Result<Compilation> {
+pub fn compile_demo_rules(layer: Option<&RuleLayerFile>) -> io::Result<Compilation> {
     let base = IniLayer {
         name: "demo.ini",
         text: DEMO_RULES,
@@ -44,7 +40,22 @@ pub(super) fn compile_demo_rules(layer: Option<&RuleLayerFile>) -> io::Result<Co
     } else {
         compile_ini(base.name, base.text)
     };
-    result.map_err(|errors| io::Error::other(format!("{errors:?}")))
+    result.map_err(|errors| {
+        let messages = errors.iter().take(16).map(|error| {
+            format!(
+                "{}:{} [{}] {}",
+                error.source, error.line, error.section, error.message
+            )
+        });
+        let mut messages = messages.collect::<Vec<_>>();
+        if errors.len() > messages.len() {
+            messages.push(format!(
+                "{} more rule diagnostics",
+                errors.len() - messages.len()
+            ));
+        }
+        io::Error::other(messages.join("\n"))
+    })
 }
 
 impl DemoSession {
@@ -54,12 +65,7 @@ impl DemoSession {
         layer: Option<&RuleLayerFile>,
         scene: &super::super::scene::SceneFile,
     ) -> Result<Self, Box<dyn Error>> {
-        let compiled = compile_demo_rules(layer)?;
-        let (houses, setup) = scene.assemble(&map, &compiled.symbols)?;
-        Ok(Self {
-            host: SessionHost::new(map, compiled, houses, setup)?,
-            waypoints: [(0, 0); 3],
-        })
+        Self::from_compiled(Arc::new(map), compile_demo_rules(layer)?, 0, Some(scene))
     }
 
     pub fn load_scene(
@@ -93,10 +99,25 @@ impl DemoSession {
         count: usize,
         layer: Option<&RuleLayerFile>,
     ) -> Result<Self, Box<dyn Error>> {
+        Self::from_compiled(Arc::new(map), compile_demo_rules(layer)?, count, None)
+    }
+
+    pub fn from_compiled(
+        map: Arc<StaticMap>,
+        compiled: Compilation,
+        count: usize,
+        scene: Option<&super::super::scene::SceneFile>,
+    ) -> Result<Self, Box<dyn Error>> {
+        if let Some(scene) = scene {
+            let (houses, setup) = scene.assemble(&map, &compiled.symbols)?;
+            return Ok(Self {
+                host: SessionHost::new_shared(map, compiled, houses, setup)?,
+                waypoints: [(0, 0); 3],
+            });
+        }
         if count == 0 || count > MAX_ENTITIES {
             return Err(io::Error::other(format!("expected 1–{MAX_ENTITIES} entities")).into());
         }
-        let compiled = compile_demo_rules(layer)?;
         let template = compiled
             .symbols
             .template("Scout")
@@ -118,7 +139,7 @@ impl DemoSession {
             alliance: 0,
         }];
         Ok(Self {
-            host: SessionHost::new(map, compiled, houses, setup)?,
+            host: SessionHost::new_shared(map, compiled, houses, setup)?,
             waypoints,
         })
     }

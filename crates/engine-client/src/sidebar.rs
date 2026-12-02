@@ -35,6 +35,19 @@ impl Sidebar {
         }
     }
 
+    pub fn reconfigured(&self, config: SidebarConfig) -> Self {
+        let panel = self.config.panels[self.active].rule;
+        let active = config.panels.iter().position(|item| item.rule == panel);
+        Self {
+            config,
+            active: active.unwrap_or(0),
+            focus: self.focus,
+            scroll_rows: active.map_or(0, |_| self.scroll_rows),
+            observer: self.observer,
+            revision: self.revision,
+        }
+    }
+
     /// The host supplies its trusted observer, owned selection and focused entity.
     pub fn ui_request(
         &mut self,
@@ -43,12 +56,12 @@ impl Sidebar {
         focus: Option<EntityId>,
     ) -> Result<UiRequest, SidebarError> {
         if selection.len() > 256 {
-            return Err(SidebarError::runtime(
+            return Err(config::runtime_error(
                 "selection exceeds UI observation limit",
             ));
         }
         if focus.is_some_and(|id| !selection.contains(&id)) {
-            return Err(SidebarError::runtime("focused entity is not selected"));
+            return Err(config::runtime_error("focused entity is not selected"));
         }
         self.focus = focus.map(|id| Handle(id.to_wire()));
         self.observer = Some(observer.0);

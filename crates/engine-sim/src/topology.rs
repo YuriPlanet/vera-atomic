@@ -357,7 +357,7 @@ impl Sim {
             .filter(|index| index.host == host)
             .map_or(&[], |index| index.children.as_slice())
     }
-    pub(super) fn despawn_topology_children(
+    pub(super) fn despawn_topology_children<const TRACE: bool>(
         &mut self,
         host: SlotHandle,
         refund: bool,
@@ -375,9 +375,9 @@ impl Sim {
                 self.mark_ability_refunds_for_destroy(child);
             }
             if destroyed {
-                self.destroy_entity_with_refund(child, refund);
+                self.destroy_entity_with_refund::<TRACE>(child, refund);
             } else {
-                self.despawn_entity_with_refund(child, refund);
+                self.despawn_entity_with_refund::<TRACE>(child, refund);
             }
         }
     }

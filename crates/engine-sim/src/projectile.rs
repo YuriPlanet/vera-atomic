@@ -283,7 +283,11 @@ impl Sim {
     }
 
     /// Advances flights present before auto weapons run. New shots start next frame.
-    pub(super) fn advance_projectiles(&mut self, frame_derived: &mut usize, fused: &mut bool) {
+    pub(super) fn advance_projectiles<const TRACE: bool>(
+        &mut self,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+    ) {
         let mut updates = std::mem::take(&mut self.projectile_updates);
         updates.clear();
         for (&slot, &stored_flight) in self
@@ -436,7 +440,7 @@ impl Sim {
                 continue;
             }
             if spawn && !*fused {
-                self.drain(
+                self.drain::<TRACE>(
                     Event {
                         bucket: Some(Bucket::Spawn),
                         subject: SlotTarget::Entity(entity),
@@ -471,7 +475,7 @@ impl Sim {
                     });
                 }
                 if !*fused {
-                    self.drain(
+                    self.drain::<TRACE>(
                         Event {
                             bucket: Some(Bucket::ReachTarget),
                             subject: SlotTarget::Entity(entity),
@@ -489,7 +493,7 @@ impl Sim {
                 }
             }
             if (arrived || expired) && self.is_alive_slot(entity) {
-                self.despawn_entity(entity);
+                self.despawn_entity::<TRACE>(entity);
             }
         }
         self.projectile_updates = updates;

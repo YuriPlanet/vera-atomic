@@ -136,6 +136,27 @@ impl Statuses {
         self.entries.get(entity.slot).map_or(0, Vec::len)
     }
 
+    pub(super) fn active(&self, entity: SlotHandle) -> impl Iterator<Item = StatusId> + '_ {
+        self.entries_for(entity)
+            .filter_map(|entry| entry.active.then_some(entry.id))
+    }
+
+    pub(super) fn ids(&self, entity: SlotHandle) -> impl Iterator<Item = StatusId> + '_ {
+        self.entries_for(entity).map(|entry| entry.id)
+    }
+
+    fn entries_for(&self, entity: SlotHandle) -> impl Iterator<Item = &Entry> {
+        self.entries.get(entity.slot).into_iter().flatten()
+    }
+
+    pub(super) fn contains(&self, entity: SlotHandle, status: StatusId) -> bool {
+        self.entries.get(entity.slot).is_some_and(|entries| {
+            entries
+                .binary_search_by_key(&status, |entry| entry.id)
+                .is_ok()
+        })
+    }
+
     pub(super) fn factor_bounded(
         &self,
         rules: &Rules,
@@ -291,15 +312,15 @@ impl Sim {
         }
     }
 
-    pub(super) fn begin_status_frame(&mut self) {
+    pub(super) fn begin_status_frame<const TRACE: bool>(&mut self) {
         self.entities.statuses.work_remaining = MAX_FRAME_STATUS_WORK;
         self.entities.statuses.exhausted = false;
-        self.flush_pending_statuses();
+        self.flush_pending_statuses::<TRACE>();
     }
 
     /// Evaluate due records against one snapshot, then commit all transitions.
     /// An incomplete candidate retains its original due frame and prior result.
-    pub(super) fn flush_pending_statuses(&mut self) {
+    pub(super) fn flush_pending_statuses<const TRACE: bool>(&mut self) {
         let mut scratch = std::mem::take(&mut self.entities.statuses.scratch);
         let mut changes = std::mem::take(&mut self.entities.statuses.changes);
         let mut remaining = self.entities.statuses.work_remaining;
@@ -403,6 +424,17 @@ impl Sim {
         for (entity, id, keep, active, was_active) in changes.drain(..) {
             let updates_speed = active != was_active && self.status_updates_operation_speed(id);
             if !keep {
+                if TRACE {
+                    self.trace_entity(
+                        self.registry.id(entity),
+                        RuleTraceEvent::Status {
+                            status: id,
+                            change: TraceStatusChange::Removed,
+                            validator: self.rules.statuses[id.0 as usize].remove_validator,
+                            pulse: None,
+                        },
+                    );
+                }
                 self.entities
                     .statuses
                     .set(&self.rules, entity, id, false, self.frame);
@@ -421,10 +453,26 @@ impl Sim {
                 .binary_search_by_key(&id, |entry| entry.id)
                 .expect("status entry");
             let entry = &mut entries[index];
+            let pending = TRACE && entry.pending;
             entry.pending = false;
             entry.ready_index = None;
             entry.active = active;
             let def = &self.rules.statuses[id.0 as usize];
+            if TRACE && (active != was_active || pending) {
+                self.trace_entity(
+                    self.registry.id(entity),
+                    RuleTraceEvent::Status {
+                        status: id,
+                        change: if active {
+                            TraceStatusChange::Activated
+                        } else {
+                            TraceStatusChange::Disabled
+                        },
+                        validator: def.disable_validator,
+                        pulse: None,
+                    },
+                );
+            }
             if def.damage_response.is_some() && active != was_active {
                 set_response(
                     &mut self.entities.statuses.responses,
@@ -449,11 +497,15 @@ impl Sim {
         }
         self.entities.statuses.changes = changes;
     }
-    pub(super) fn drain_due_statuses(&mut self, frame_derived: &mut usize, fused: &mut bool) {
+    pub(super) fn drain_due_statuses<const TRACE: bool>(
+        &mut self,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+    ) {
         let mut due = std::mem::take(&mut self.entities.statuses.due);
         self.entities.statuses.timers.take_due(self.frame, &mut due);
         let mut pulses = std::mem::take(&mut self.entities.statuses.pulses);
-        for occurrence in due.drain(..) {
+        for occurrence in &due {
             let (TimerTarget::Entity(entity), TimerKind::Signal(EventId(raw))) =
                 (occurrence.target, occurrence.kind)
             else {
@@ -470,6 +522,10 @@ impl Sim {
                     .set(occurrence.target, occurrence.kind, next);
             }
         }
+        if TRACE {
+            // The due buffer retains the status IDs after pulse coalescing.
+            due.sort_unstable_by_key(|occurrence| (occurrence.target, occurrence.kind));
+        }
         // Each wearer's due rules share one pre-state and one write commit.
         pulses.sort_unstable();
         pulses.dedup();
@@ -481,6 +537,27 @@ impl Sim {
                 continue;
             }
             let target = TimerTarget::Entity(entity);
+            if TRACE {
+                let first = due.partition_point(|occurrence| occurrence.target < target);
+                for occurrence in due[first..]
+                    .iter()
+                    .take_while(|entry| entry.target == target)
+                {
+                    if let TimerKind::Signal(EventId(raw)) = occurrence.kind
+                        && let Some(event) = self.rules.statuses[raw as usize].pulse
+                    {
+                        self.trace_entity(
+                            self.registry.id(entity),
+                            RuleTraceEvent::Status {
+                                status: StatusId(raw),
+                                change: TraceStatusChange::Pulse,
+                                validator: None,
+                                pulse: Some(event),
+                            },
+                        );
+                    }
+                }
+            }
             signals.extend(group.iter().filter_map(|&(_, id)| {
                 match self.rules.rules()[id.0 as usize].event {
                     EventKind::CustomSignal(signal) => Some(signal),
@@ -498,7 +575,7 @@ impl Sim {
                 caster_house: None,
                 source: None,
             }));
-            self.drain(
+            self.drain::<TRACE>(
                 Event {
                     bucket: Some(Bucket::StatusPulse),
                     subject: SlotTarget::Entity(entity),
@@ -515,6 +592,7 @@ impl Sim {
             );
             selected.clear();
         }
+        due.clear();
         pulses.clear();
         self.entities.statuses.due = due;
         self.entities.statuses.pulses = pulses;
@@ -526,6 +604,50 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_status_group_that_reaches_dispatch_traces_its_pulse() {
+        let rules = engine_schema::compile_ini(
+            "pulse-fuse.ini",
+            "[Counter:Count]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Entity:Unit]\nStatuses=Tick\n\
+             [Status:Tick]\nPeriod=1\nPulse=Pulse\n\
+             [Event:Pulse]\nEvent=OnCustomSignal(Pulse)\nEffect=Eff_AddCounter(Self,Count,1)\n",
+        )
+        .unwrap();
+        let unit = rules.symbols.template("Unit").unwrap();
+        let mut sim = Sim::new(rules.rules, 1);
+        let spawn = || Command::Spawn {
+            template: unit,
+            house: HouseId(0),
+            position: Position {
+                x: SimFixed::from_int(0),
+                y: SimFixed::from_int(0),
+            },
+        };
+        sim.step(&[spawn(), spawn()]).unwrap();
+        let first = sim.entities().next().unwrap();
+        sim.frame += 1;
+        sim.set_rule_trace_enabled(true);
+        sim.begin_rule_trace();
+        let mut derived = MAX_FRAME_DERIVED_EVENTS;
+        let mut fused = false;
+        sim.drain_due_statuses::<true>(&mut derived, &mut fused);
+        sim.publish_rule_trace();
+        assert!(fused);
+        let mut pulses = sim
+            .rule_trace()
+            .iter()
+            .filter_map(|record| match record.event {
+                RuleTraceEvent::Status {
+                    change: TraceStatusChange::Pulse,
+                    pulse: Some(_),
+                    ..
+                } => record.context.subject,
+                _ => None,
+            });
+        assert_eq!(pulses.next(), Some(ScopeTarget::Entity(first)));
+        assert_eq!(pulses.next(), None);
+    }
 
     #[test]
     fn ready_statuses_support_reverse_slots_removal_and_generation_reuse() {

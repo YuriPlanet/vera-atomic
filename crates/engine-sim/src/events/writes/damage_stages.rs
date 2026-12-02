@@ -4,7 +4,7 @@
 use super::*;
 
 impl Sim {
-    pub(in crate::events) fn prepare_damage_stages(
+    pub(in crate::events) fn prepare_damage_stages<const TRACE: bool>(
         &mut self,
         event: Event,
         responses: &[usize],
@@ -58,7 +58,7 @@ impl Sim {
             let order = stage[0].0;
             writes.clear();
             let mut lanes = Vec::new();
-            self.collect_effects(
+            self.collect_effects::<TRACE>(
                 event,
                 &stage_rules,
                 &mut writes.leaves,
@@ -75,11 +75,17 @@ impl Sim {
                 "ordered damage stages cannot change topology"
             );
             let remaining = prepared_stage.remaining;
+            let absorbed = old.saturating_sub(remaining).max(0);
             self.damage.remaining = remaining;
-            self.damage.absorbed = self
-                .damage
-                .absorbed
-                .saturating_add(old.saturating_sub(remaining).max(0));
+            self.damage.absorbed = self.damage.absorbed.saturating_add(absorbed);
+            if TRACE {
+                self.trace_event(RuleTraceEvent::DamageStage {
+                    order,
+                    before: old,
+                    after: remaining,
+                    absorbed,
+                });
+            }
             for write in &writes.pending {
                 if let Write::Counter(id, value) = write.op {
                     let key = (write.target, id);
@@ -101,6 +107,9 @@ impl Sim {
         });
         self.damage.stage_counters.clear();
         if result.is_err() {
+            if TRACE {
+                self.trace_event(RuleTraceEvent::DamageRollback);
+            }
             (self.damage.remaining, self.damage.absorbed) = damage_before;
             prepared.clear();
         }
@@ -112,7 +121,7 @@ impl Sim {
         result
     }
 
-    pub(in crate::events) fn commit_damage_stages(
+    pub(in crate::events) fn commit_damage_stages<const TRACE: bool>(
         &mut self,
         writes: &mut BucketWrites,
         context: EventContext,
@@ -120,7 +129,7 @@ impl Sim {
         chain: &mut ChainProgress,
     ) {
         if !writes.stage_pending.is_empty() {
-            self.commit_writes(&writes.stage_pending, Vec::new(), context, queue, chain);
+            self.commit_writes::<TRACE>(&writes.stage_pending, Vec::new(), context, queue, chain);
             writes.stage_pending.clear();
         }
     }

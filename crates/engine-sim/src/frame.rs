@@ -9,7 +9,16 @@ impl Sim {
         if self.halted {
             return Err(StepError::Halted);
         }
-        let result = self.step_inner(commands);
+        // Specialize once per frame so loops in the default path contain no
+        // dynamic trace checks or calls to the developer buffer.
+        let result = if self.rule_trace.is_some() {
+            self.begin_rule_trace();
+            let result = self.step_inner::<true>(commands);
+            self.publish_rule_trace();
+            result
+        } else {
+            self.step_inner::<false>(commands)
+        };
         if result.is_err() {
             self.halted = true;
             if let Some(capture) = &mut self.presentation {
@@ -18,7 +27,7 @@ impl Sim {
         }
         result
     }
-    fn step_inner(&mut self, commands: &[Command]) -> Result<u64, StepError> {
+    fn step_inner<const TRACE: bool>(&mut self, commands: &[Command]) -> Result<u64, StepError> {
         if let Some(capture) = &mut self.presentation {
             capture.begin_frame();
         }
@@ -36,6 +45,7 @@ impl Sim {
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
         self.begin_data_link_frame();
+        let mut operation_diagnostics = (0, 0);
         for command in commands {
             let root = match *command {
                 Command::Spawn {
@@ -85,7 +95,7 @@ impl Sim {
                         .registry
                         .get(entity)
                         .ok_or(StepError::InvalidEntity(entity))?;
-                    self.despawn_entity(entity);
+                    self.despawn_entity::<TRACE>(entity);
                     None
                 }
                 Command::AddCounter {
@@ -133,6 +143,16 @@ impl Sim {
                     caster,
                     ability,
                 } => {
+                    if TRACE {
+                        self.trace_entity(
+                            Some(caster),
+                            RuleTraceEvent::Request {
+                                house,
+                                caster,
+                                ability,
+                            },
+                        );
+                    }
                     if self
                         .rules
                         .abilities
@@ -143,17 +163,12 @@ impl Sim {
                     {
                         self.request_production(house, caster, ability)
                     } else {
-                        self.trace_event(RuleTraceEvent::Request {
-                            house,
-                            caster,
-                            ability,
-                        });
                         self.request_active_ability(house, caster, ability);
                         None
                     }
                 }
                 Command::CancelOperation { house, operation } => {
-                    self.cancel_operation(house, operation);
+                    self.cancel_operation::<TRACE>(house, operation);
                     None
                 }
                 Command::SelectAbilityTarget {
@@ -162,12 +177,17 @@ impl Sim {
                     cast,
                     target,
                 } => {
-                    self.trace_event(RuleTraceEvent::Select {
-                        house,
-                        caster,
-                        cast,
-                        target,
-                    });
+                    if TRACE {
+                        self.trace_entity(
+                            Some(caster),
+                            RuleTraceEvent::Select {
+                                house,
+                                caster,
+                                cast,
+                                target,
+                            },
+                        );
+                    }
                     self.select_active_target(house, caster, cast, target);
                     None
                 }
@@ -250,37 +270,43 @@ impl Sim {
                 self.roots.push(root);
             }
             self.roots.append(&mut self.operation_counter_events);
+            if TRACE {
+                self.trace_command_diagnostics(command, &mut operation_diagnostics);
+            }
         }
-        self.begin_status_frame();
+        self.begin_status_frame::<TRACE>();
         let mut roots = std::mem::take(&mut self.roots);
         let mut frame_derived = 0;
         let mut frame_fused = false;
         for root in roots.drain(..) {
             if !frame_fused {
-                self.drain(root, &[], &mut frame_derived, &mut frame_fused);
+                self.drain::<TRACE>(root, &[], &mut frame_derived, &mut frame_fused);
             }
         }
         self.roots = roots;
         self.advance_movement();
         self.refresh_attachments();
-        self.advance_projectiles(&mut frame_derived, &mut frame_fused);
-        self.advance_tile_effects(&mut frame_derived, &mut frame_fused);
-        self.settle_effects(&mut frame_derived, &mut frame_fused);
-        self.drain_operation_counters(&mut frame_derived, &mut frame_fused);
-        self.advance_production(&mut frame_derived, &mut frame_fused);
-        self.advance_abilities(&mut frame_derived, &mut frame_fused);
+        self.advance_projectiles::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.advance_tile_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.drain_operation_counters::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.advance_production::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.advance_abilities::<TRACE>(&mut frame_derived, &mut frame_fused);
         if !frame_fused {
-            self.auto_weapons(&mut frame_derived, &mut frame_fused);
-            self.settle_effects(&mut frame_derived, &mut frame_fused);
+            self.auto_weapons::<TRACE>(&mut frame_derived, &mut frame_fused);
+            self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
         }
-        self.drain_due_events(&mut frame_derived, &mut frame_fused);
-        self.settle_effects(&mut frame_derived, &mut frame_fused);
-        self.drain_due_statuses(&mut frame_derived, &mut frame_fused);
-        self.settle_effects(&mut frame_derived, &mut frame_fused);
-        self.drain_operation_counters(&mut frame_derived, &mut frame_fused);
-        self.advance_auto_production(&mut frame_derived, &mut frame_fused);
-        self.drain_operation_counters(&mut frame_derived, &mut frame_fused);
-        self.settle_house_tag_lost(&mut frame_derived, &mut frame_fused);
+        self.drain_due_events::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.drain_due_statuses::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.drain_operation_counters::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.advance_auto_production::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.drain_operation_counters::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.settle_house_tag_lost::<TRACE>(&mut frame_derived, &mut frame_fused);
+        if TRACE {
+            self.trace_frame_diagnostics(frame_fused);
+        }
         Ok(self.frame)
     }
 }

@@ -189,7 +189,11 @@ impl Sim {
 
     /// Processes at most the remaining frame-derived budget; pending pairs are
     /// retained until delivered or their tag is restored at a later barrier.
-    pub(crate) fn settle_house_tag_lost(&mut self, derived: &mut usize, fused: &mut bool) {
+    pub(crate) fn settle_house_tag_lost<const TRACE: bool>(
+        &mut self,
+        derived: &mut usize,
+        fused: &mut bool,
+    ) {
         if self.house_tags.watched.is_empty() {
             return;
         }
@@ -210,7 +214,7 @@ impl Sim {
                 continue;
             }
             *derived += 1;
-            self.drain_immediate(
+            self.drain_immediate::<TRACE>(
                 Event {
                     bucket: Some(Bucket::HouseTagLost(tag)),
                     subject: super::SlotTarget::House(house),
@@ -224,7 +228,7 @@ impl Sim {
                 derived,
                 fused,
             );
-            self.drain_operation_counters(derived, fused);
+            self.drain_operation_counters::<TRACE>(derived, fused);
         }
     }
 }
@@ -302,7 +306,7 @@ mod tests {
         sim.house_tags.change(HouseId(0), tag, false);
         let mut used = crate::MAX_FRAME_DERIVED_EVENTS;
         let mut fused = false;
-        sim.settle_house_tag_lost(&mut used, &mut fused);
+        sim.settle_house_tag_lost::<false>(&mut used, &mut fused);
         assert!(sim.house_tags.first.is_some());
         assert_ne!(sim.state_hash(), before_loss);
         assert_eq!(
@@ -311,7 +315,7 @@ mod tests {
         );
         sim.house_tags.change(HouseId(0), tag, true);
         used = 0;
-        sim.settle_house_tag_lost(&mut used, &mut fused);
+        sim.settle_house_tag_lost::<false>(&mut used, &mut fused);
         assert!(sim.house_tags.first.is_none());
         assert_eq!(sim.state_hash(), before_loss);
         assert_eq!(
@@ -319,7 +323,7 @@ mod tests {
             Some(0)
         );
         sim.house_tags.change(HouseId(0), tag, false);
-        sim.settle_house_tag_lost(&mut used, &mut fused);
+        sim.settle_house_tag_lost::<false>(&mut used, &mut fused);
         assert_eq!(
             sim.counter(ScopeTarget::House(HouseId(0)), notices),
             Some(1)

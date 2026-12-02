@@ -3,8 +3,10 @@
 
 //! Cached sprite materials and depth-tested world-space quads.
 use super::*;
-use crate::sprite::{DepthMode, SpriteFrame, SpriteScene};
-use std::collections::HashMap;
+use crate::sprite::{DepthMode, SpriteFrame, SpriteInstance, SpriteScene};
+use std::collections::{HashMap, hash_map::Entry};
+
+const MATERIAL_BYTES: usize = 128 * 1024 * 1024;
 
 const SHADER: &str = r#"
 struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
@@ -54,13 +56,46 @@ struct Batch {
     transparent: bool,
 }
 
+#[derive(Default)]
+struct Materials {
+    entries: HashMap<usize, Material>,
+    bytes: usize,
+}
+
+impl Materials {
+    fn prepare(
+        &mut self,
+        item: &SpriteInstance,
+        upload: impl FnOnce(Arc<SpriteFrame>) -> Material,
+    ) -> Result<Option<usize>, Box<dyn Error>> {
+        if item.position.iter().any(|p| !p.is_finite()) || !item.opacity.is_finite() {
+            return Err("invalid sprite frame or world position".into());
+        }
+        if item.opacity <= 0.0 {
+            return Ok(None);
+        }
+        let key = Arc::as_ptr(&item.frame) as usize;
+        if let Entry::Vacant(entry) = self.entries.entry(key) {
+            if !item.frame.valid() {
+                return Err("invalid sprite frame".into());
+            }
+            let size = item.frame.rgba.len() + item.frame.depth.len() * 4;
+            if self.bytes.saturating_add(size) > MATERIAL_BYTES {
+                return Err("sprite GPU cache budget exhausted".into());
+            }
+            entry.insert(upload(Arc::clone(&item.frame)));
+            self.bytes += size;
+        }
+        Ok(Some(key))
+    }
+}
+
 pub(super) struct Sprites {
     layout: wgpu::BindGroupLayout,
     opaque: wgpu::RenderPipeline,
     transparent: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
-    materials: HashMap<usize, Material>,
-    bytes: usize,
+    materials: Materials,
     buffer: wgpu::Buffer,
     capacity: u64,
     batches: Vec<Batch>,
@@ -155,12 +190,41 @@ impl Sprites {
             opaque: pipeline(true),
             transparent: pipeline(false),
             sampler,
-            materials: HashMap::new(),
-            bytes: 0,
+            materials: Materials::default(),
             buffer,
             capacity,
             batches: Vec::new(),
         }
+    }
+
+    /// Upload the replacement materials under an independent budget. The old
+    /// generation remains available if the candidate cannot be drawn.
+    pub(super) fn replace_materials(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &SpriteScene,
+    ) -> Result<(), Box<dyn Error>> {
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let mut next = Materials::default();
+        let loaded = scene.instances.iter().try_for_each(|item| {
+            next.prepare(item, |frame| {
+                Self::material(device, queue, &self.layout, &self.sampler, frame)
+            })
+            .map(|_| ())
+        });
+        let internal = pollster::block_on(internal.pop());
+        let memory = pollster::block_on(memory.pop());
+        let validation = pollster::block_on(validation.pop());
+        loaded?;
+        if let Some(error) = internal.or(memory).or(validation) {
+            return Err(Box::new(error));
+        }
+        self.materials = next;
+        self.batches.clear();
+        Ok(())
     }
 
     pub(super) fn prepare(
@@ -173,26 +237,15 @@ impl Sprites {
         self.batches.clear();
         let mut vertices = Vec::with_capacity(scene.instances.len() * 6);
         let mut instances = Vec::with_capacity(scene.instances.len());
+        let layout = &self.layout;
+        let sampler = &self.sampler;
         for (index, item) in scene.instances.iter().enumerate() {
-            if item.position.iter().any(|p| !p.is_finite()) || !item.opacity.is_finite() {
-                return Err("invalid sprite frame or world position".into());
-            }
-            if item.opacity <= 0.0 {
+            let Some(key) = self.materials.prepare(item, |frame| {
+                Self::material(device, queue, layout, sampler, frame)
+            })?
+            else {
                 continue;
-            }
-            let key = Arc::as_ptr(&item.frame) as usize;
-            if !self.materials.contains_key(&key) {
-                if !item.frame.valid() {
-                    return Err("invalid sprite frame".into());
-                }
-                let size = item.frame.rgba.len() + item.frame.depth.len() * 4;
-                if self.bytes.saturating_add(size) > 128 * 1024 * 1024 {
-                    return Err("sprite GPU cache budget exhausted".into());
-                }
-                let material = self.material(device, queue, Arc::clone(&item.frame));
-                self.materials.insert(key, material);
-                self.bytes += size;
-            }
+            };
             let transparent = item.transparent();
             instances.push((index, item, key, transparent));
         }
@@ -262,9 +315,10 @@ impl Sprites {
     }
 
     fn material(
-        &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
         frame: Arc<SpriteFrame>,
     ) -> Material {
         let dimensions = wgpu::Extent3d {
@@ -314,7 +368,7 @@ impl Sprites {
         let depth_view = depth.create_view(&Default::default());
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sprite image"),
-            layout: &self.layout,
+            layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -322,7 +376,7 @@ impl Sprites {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    resource: wgpu::BindingResource::Sampler(sampler),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -337,7 +391,7 @@ impl Sprites {
         pass.set_bind_group(0, camera, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         for batch in &self.batches {
-            let material = &self.materials[&batch.material];
+            let material = &self.materials.entries[&batch.material];
             let _keep_frame_alive = &material.frame;
             pass.set_pipeline(if batch.transparent {
                 &self.transparent
@@ -347,5 +401,80 @@ impl Sprites {
             pass.set_bind_group(1, &material.bind_group, &[]);
             pass.draw(batch.range.clone(), 0..1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_render_proto::Handle;
+
+    fn instance(shade: u8) -> SpriteInstance {
+        SpriteInstance {
+            entity: Handle(1),
+            frame: Arc::new(SpriteFrame::new(
+                1,
+                1,
+                0,
+                0,
+                vec![shade, shade, shade, 255],
+                vec![0.0],
+            )),
+            position: [0.5, 0.5, 0.0],
+            opacity: 1.0,
+            primary: true,
+            pickable: true,
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn reload_stages_a_fresh_material_budget_and_retains_cache_on_failure() {
+        let adapter = pollster::block_on(
+            wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default()),
+        )
+        .unwrap();
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        let (_, layout, _) = camera_bindings(&device);
+        let mut sprites = Sprites::new(&device, &layout, wgpu::TextureFormat::Rgba8UnormSrgb);
+
+        let old = instance(50);
+        let old_frame = Arc::downgrade(&old.frame);
+        let first = SpriteScene {
+            instances: vec![old],
+        };
+        sprites
+            .prepare(&device, &queue, &first, DepthMode::Placeholder)
+            .unwrap();
+        drop(first);
+        // Model a full old-generation budget without allocating large textures.
+        sprites.materials.bytes = MATERIAL_BYTES;
+        let mut invalid = instance(100);
+        invalid.position[0] = f32::NAN;
+        let rejected = SpriteScene {
+            instances: vec![instance(70), invalid],
+        };
+        assert!(
+            sprites
+                .replace_materials(&device, &queue, &rejected)
+                .is_err()
+        );
+        assert_eq!(sprites.materials.bytes, MATERIAL_BYTES);
+        assert!(old_frame.upgrade().is_some());
+        assert_eq!(sprites.draw_counts(), (1, 0));
+
+        let second = SpriteScene {
+            instances: vec![instance(200)],
+        };
+        sprites.replace_materials(&device, &queue, &second).unwrap();
+        assert_eq!(sprites.materials.bytes, 8);
+        assert_eq!(sprites.materials.entries.len(), 1);
+        assert!(old_frame.upgrade().is_none());
+        sprites
+            .prepare(&device, &queue, &second, DepthMode::Placeholder)
+            .unwrap();
+        assert_eq!(sprites.materials.bytes, 8);
+        assert_eq!(sprites.draw_counts(), (1, 0));
     }
 }

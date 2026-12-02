@@ -67,6 +67,7 @@ pub(in crate::events) fn effect_supported(
         |actor| entity_actor(actor) && (actor != ActorSelector::Self_ || context.entity_subject);
     let value_ok = |value| values::value_supported(rules, value, context.damage_values);
     match effect {
+        Effect::VictoryHouse(ActorSelector::Global) => true,
         Effect::DefeatHouse(actor) | Effect::VictoryHouse(actor) => {
             matches!(
                 actor,

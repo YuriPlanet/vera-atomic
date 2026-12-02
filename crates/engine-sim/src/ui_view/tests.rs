@@ -5,7 +5,7 @@ use super::*;
 use engine_schema::{RuleKind, compile_ini};
 
 #[test]
-fn cached_and_deferred_validation_preserve_errors_and_budget_for_both_contexts() {
+fn cached_button_validation_keeps_context_errors_and_charges_successful_queries() {
     let ini = "[Entity:Unit]\n[Condition:Yes]\nOp=Cond_Always\n\
         [Condition:No]\nNot=Yes\n[Condition:Either]\nAny=Yes,No\n\
         [Condition:Wide]\nAll=Either,Either,Either\n\
@@ -33,44 +33,107 @@ fn cached_and_deferred_validation_preserve_errors_and_budget_for_both_contexts()
     .unwrap();
     let entity = sim.entities().next().unwrap();
     let hash = sim.state_hash();
+    let cache = &sim.ui_button_validation;
     for &button in &buttons {
-        for context in [UiButtonContext::House, UiButtonContext::Entity(entity)] {
-            let index = usize::from(matches!(context, UiButtonContext::Entity(_)));
-            let cached = sim.ui_button_validation.0[button.0 as usize][index];
-            assert!(matches!(cached, CachedUiValidation::Ready { .. }));
-            for amount in 0..=100 {
-                let mut cached_budget = amount;
-                let actual = sim.observe_ui_button(HouseId(0), context, button, &mut cached_budget);
-                sim.ui_button_validation.0[button.0 as usize][index] = CachedUiValidation::Deferred;
-                let mut fallback_budget = amount;
-                let expected =
-                    sim.observe_ui_button(HouseId(0), context, button, &mut fallback_budget);
-                sim.ui_button_validation.0[button.0 as usize][index] = cached;
-                assert_eq!(
-                    (actual, cached_budget),
-                    (expected, fallback_budget),
-                    "button {button:?}, context {context:?}, budget {amount}"
-                );
+        let def = &sim.rules.ui_buttons[button.0 as usize];
+        for index in 0..2 {
+            let supports =
+                |condition| Sim::ui_condition_supported(&sim.rules, condition, index != 0);
+            for available in 0..=100 {
+                let mut expected = available;
+                let result = conditions::supported_list_bounded(
+                    &sim.rules,
+                    &def.visible_conditions,
+                    &mut expected,
+                    &supports,
+                )
+                .and_then(|()| {
+                    conditions::supported_list_bounded(
+                        &sim.rules,
+                        &def.enabled_conditions,
+                        &mut expected,
+                        &supports,
+                    )
+                });
+                let mut remaining = available;
+                let cached = cache.buttons[button.0 as usize][index]
+                    .charge(&sim.rules, &cache.conditions[index], &mut remaining)
+                    .map(|_| ());
+                assert_eq!((cached, remaining), (result, expected));
             }
         }
     }
-    sim.ui_button_validation = UiButtonValidationCache::with_budget(&sim.rules, 0);
-    assert!(
-        sim.ui_button_validation
-            .0
-            .iter()
-            .flatten()
-            .all(|entry| matches!(entry, CachedUiValidation::Deferred))
+    let unit = UiButtonContext::Entity(entity);
+    let mut budget = 100;
+    let observe = |context, button, budget: &mut usize| {
+        sim.observe_ui_button(HouseId(0), context, buttons[button], budget)
+            .map(|button| button.visible && button.enabled)
+    };
+    assert_eq!(observe(unit, 0, &mut budget), Ok(true));
+    assert!(budget < 100);
+    assert_eq!(
+        observe(unit, 1, &mut 100),
+        Err(UiObservationError::Unsupported)
     );
-    assert!(
-        sim.observe_ui_button(
-            HouseId(0),
-            UiButtonContext::Entity(entity),
-            buttons[0],
-            &mut 100
-        )
-        .unwrap()
-        .visible
+    assert_eq!(
+        observe(UiButtonContext::House, 2, &mut 100),
+        Err(UiObservationError::Unsupported)
     );
+    assert_eq!(observe(unit, 2, &mut 2), Ok(true));
+    let mut insufficient = 1;
+    assert_eq!(
+        observe(unit, 0, &mut insufficient),
+        Err(UiObservationError::BudgetExceeded)
+    );
+    assert_eq!(insufficient, 0);
     assert_eq!(sim.state_hash(), hash);
+}
+
+#[test]
+fn unrelated_button_roots_share_the_same_deep_condition_profile() {
+    use std::cell::Cell;
+    use std::fmt::Write;
+    let mut ini = "[Condition:C0]\nOp=Cond_Always\n".to_owned();
+    for i in 1..=14 {
+        writeln!(
+            ini,
+            "[Condition:C{i}]\nAll=C{previous},C{previous}",
+            previous = i - 1
+        )
+        .unwrap();
+    }
+    for i in 0..512 {
+        writeln!(
+            ini,
+            "[Condition:W{i}]\nAll=C14\n[UiButton:B{i}]\nVisibleCondition=W{i}"
+        )
+        .unwrap();
+    }
+    let rules = compile_ini("wide-ui.ini", &ini).unwrap().rules;
+    let mut cache = conditions::UiConditions::new(rules.conditions.len());
+    let calls = Cell::new(0);
+    for (index, def) in rules.ui_buttons.iter().enumerate() {
+        let check = cache.button(
+            &rules,
+            [&def.visible_conditions, &def.enabled_conditions],
+            |_| {
+                calls.set(calls.get() + 1);
+                true
+            },
+        );
+        assert_eq!(check.charge(&rules, &cache, &mut 100_000), Ok(65_536));
+        if index == 0 {
+            let mut expected = 16_383;
+            let result = conditions::supported_list_bounded(
+                &rules,
+                &def.visible_conditions,
+                &mut expected,
+                &|_| true,
+            );
+            let mut remaining = 16_383;
+            let cached = check.charge(&rules, &cache, &mut remaining).map(|_| ());
+            assert_eq!((cached, remaining), (result, expected));
+        }
+    }
+    assert_eq!(calls.get(), 1);
 }

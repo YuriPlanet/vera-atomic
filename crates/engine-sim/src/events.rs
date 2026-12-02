@@ -206,7 +206,7 @@ impl Sim {
         self.effect_work_remaining = budget.effects;
         self.area_work_remaining = budget.area;
     }
-    fn fail_bucket(
+    fn fail_bucket<const TRACE: bool>(
         &mut self,
         error: (EffectOrigin, DiagnosticKind),
         chain: &mut ChainProgress,
@@ -214,6 +214,15 @@ impl Sim {
     ) {
         chain.status.stopped = true;
         *fused |= error.1 == DiagnosticKind::FrameEventLimit;
+        if TRACE {
+            self.trace_event(RuleTraceEvent::BucketRejected {
+                rule: match error.0 {
+                    EffectOrigin::Event(id) => Some(id),
+                    _ => None,
+                },
+                kind: error.1,
+            });
+        }
         match error.0 {
             EffectOrigin::Event(rule) => self.diagnostics.push(Diagnostic {
                 frame: self.frame,
@@ -224,11 +233,13 @@ impl Sim {
             EffectOrigin::Cast(cast, stage) => {
                 let reason = AbilityDiagnosticKind::EffectFailure(error.1);
                 self.reject_ability(reason);
-                self.trace_cast_outcome(cast, stage, CastTraceOutcome::Rejected(reason));
+                if TRACE {
+                    self.trace_cast_outcome(None, cast, stage, CastTraceOutcome::Rejected(reason));
+                }
             }
         }
     }
-    fn commit_bucket(
+    fn commit_bucket<const TRACE: bool>(
         &mut self,
         context: EventContext,
         writes: &mut BucketWrites,
@@ -259,7 +270,7 @@ impl Sim {
                 .push(sequence::Group::new(context, lanes, token), parent);
             commit_context.event.sequence_parent = Some(id);
         }
-        self.commit_writes(
+        self.commit_writes::<TRACE>(
             &writes.pending,
             prepared.topology,
             commit_context,

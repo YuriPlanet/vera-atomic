@@ -4,9 +4,13 @@
 use super::*;
 
 impl Sim {
-    pub(crate) fn advance_production(&mut self, derived: &mut usize, fused: &mut bool) {
+    pub(crate) fn advance_production<const TRACE: bool>(
+        &mut self,
+        derived: &mut usize,
+        fused: &mut bool,
+    ) {
         if !*fused && let Some(notice) = self.production.produced_notice.take() {
-            self.notify_produced(notice, derived, fused);
+            self.notify_produced::<TRACE>(notice, derived, fused);
         }
         while self.production.work.attempts < MAX_PRODUCTION_ATTEMPTS_PER_FRAME && !*fused {
             let Some(mut ready) = self.production.ready.pop_due(self.frame) else {
@@ -176,8 +180,8 @@ impl Sim {
                     depth: 0,
                     sequence_parent: None,
                 };
-                self.drain_immediate(event, derived, fused);
-                self.drain_operation_counters(derived, fused);
+                self.drain_immediate::<TRACE>(event, derived, fused);
+                self.drain_operation_counters::<TRACE>(derived, fused);
                 let notice = ProducedNotice {
                     factory: ready.factory,
                     child,
@@ -190,7 +194,7 @@ impl Sim {
                         self.production.produced_notice = Some(notice);
                     }
                 } else {
-                    self.notify_produced(notice, derived, fused);
+                    self.notify_produced::<TRACE>(notice, derived, fused);
                 }
             } else {
                 lane.orders[order_index].retry_due = Some(self.frame.saturating_add(1));
@@ -198,7 +202,7 @@ impl Sim {
             }
         }
     }
-    fn notify_produced(
+    fn notify_produced<const TRACE: bool>(
         &mut self,
         mut notice: ProducedNotice,
         derived: &mut usize,
@@ -218,7 +222,7 @@ impl Sim {
                 depth: 0,
                 sequence_parent: None,
             };
-            self.dispatch_eject_effects(notice.ability, event, derived, fused);
+            self.dispatch_eject_effects::<TRACE>(notice.ability, event, derived, fused);
         }
         notice.eject_pending = false;
         if *fused {
@@ -237,8 +241,8 @@ impl Sim {
             depth: 0,
             sequence_parent: None,
         };
-        self.drain_immediate(event, derived, fused);
-        self.drain_operation_counters(derived, fused);
+        self.drain_immediate::<TRACE>(event, derived, fused);
+        self.drain_operation_counters::<TRACE>(derived, fused);
     }
 }
 
@@ -324,7 +328,7 @@ mod tests {
         };
         let mut derived = MAX_FRAME_DERIVED_EVENTS;
         let mut fused = false;
-        sim.notify_produced(notice, &mut derived, &mut fused);
+        sim.notify_produced::<false>(notice, &mut derived, &mut fused);
         assert!(fused);
         assert!(!sim.production.produced_notice.unwrap().eject_pending);
         assert_eq!(
@@ -333,7 +337,7 @@ mod tests {
         );
         derived = 0;
         fused = false;
-        sim.advance_production(&mut derived, &mut fused);
+        sim.advance_production::<false>(&mut derived, &mut fused);
         assert!(!fused);
         assert!(sim.production.produced_notice.is_none());
         assert_eq!(

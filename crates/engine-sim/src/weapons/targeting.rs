@@ -255,7 +255,7 @@ impl Sim {
         Ok(false)
     }
 
-    pub(super) fn select_forced_weapon(
+    pub(super) fn select_forced_weapon<const TRACE: bool>(
         &self,
         shooter: SlotHandle,
         target: ForceTarget,
@@ -271,11 +271,31 @@ impl Sim {
         let entity =
             &self.rules.templates()[self.entities.templates[shooter.slot as usize].0 as usize];
         let rate = self.combined_modifier_bounded(shooter, ModifierKind::AttackSpeed, budget)?;
+        let target_id = if TRACE {
+            match target {
+                ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
+                    self.registry.id(target)
+                }
+                ForceTarget::Cell(_) => None,
+            }
+        } else {
+            None
+        };
         if rate == 0 {
             spend(budget)?;
+            if TRACE {
+                self.trace_weapon(
+                    self.registry.id(shooter),
+                    target_id,
+                    None,
+                    TraceWeaponOutcome::Disabled,
+                );
+            }
             return Ok(None);
         }
         let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
+        let mut has_ready = false;
+        let initial_ground_shots = if TRACE { ground_shots.len() } else { 0 };
         for (weapon_index, id) in entity.weapon_slots.iter().enumerate() {
             spend(budget)?;
             if self
@@ -287,6 +307,9 @@ impl Sim {
                 .is_some_and(|due| due > self.frame)
             {
                 continue;
+            }
+            if TRACE {
+                has_ready = true;
             }
             let slot = &self.rules.weapon_slots[id.0 as usize];
             let ability_id = slot.ability.unwrap();
@@ -352,6 +375,14 @@ impl Sim {
             } else {
                 return Ok(Some(intent));
             }
+        }
+        if TRACE && ground_shots.len() == initial_ground_shots {
+            let outcome = if !has_ready {
+                TraceWeaponOutcome::Cooling
+            } else {
+                TraceWeaponOutcome::NoTarget
+            };
+            self.trace_weapon(self.registry.id(shooter), target_id, None, outcome);
         }
         Ok(None)
     }

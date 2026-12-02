@@ -18,75 +18,42 @@ pub enum UiObservationError {
     BudgetExceeded,
 }
 
-const UI_PRECHECK_WORK: usize = 262_144;
-const UI_PRECHECK_PER_CONTEXT: usize = 16_384;
-
-#[derive(Clone, Copy, Default)]
-enum CachedUiValidation {
-    #[default]
-    Deferred,
-    Ready {
-        supported: bool,
-        cost: usize,
-        threshold: usize,
-    },
-}
+/// Work allowance for the application's button observation batch.
+pub const MAX_UI_BUTTON_CONDITION_WORK: usize = 16_384;
 
 /// Derived from immutable rules, never part of logical simulation state.
-pub(super) struct UiButtonValidationCache(Vec<[CachedUiValidation; 2]>);
+pub(super) struct UiButtonValidationCache {
+    buttons: Vec<[conditions::UiButtonValidation; 2]>,
+    conditions: [conditions::UiConditions; 2],
+}
 
 impl UiButtonValidationCache {
     pub(super) fn new(rules: &Rules) -> Self {
-        Self::with_budget(rules, UI_PRECHECK_WORK)
-    }
-
-    fn with_budget(rules: &Rules, mut global: usize) -> Self {
-        let mut entries = Vec::with_capacity(rules.ui_buttons.len());
-        for button in &rules.ui_buttons {
-            let mut cached = [CachedUiValidation::Deferred; 2];
-            for (index, entry) in cached.iter_mut().enumerate() {
-                if global == 0 {
-                    break;
-                }
-                // Bound even empty definitions, independently of expression work.
-                global -= 1;
-                let initial = global.min(UI_PRECHECK_PER_CONTEXT);
-                let mut remaining = initial;
-                let mut profile = conditions::UiValidationProfile {
-                    initial,
-                    threshold: 0,
-                };
-                let supported =
-                    |condition| Sim::ui_condition_supported(rules, condition, index == 1);
-                let result = conditions::profile_ui_conditions(
-                    rules,
-                    &button.visible_conditions,
-                    &mut remaining,
-                    &supported,
-                    &mut profile,
-                )
-                .and_then(|()| {
-                    conditions::profile_ui_conditions(
+        let count = if rules.ui_buttons.is_empty() {
+            0
+        } else {
+            rules.conditions.len()
+        };
+        let mut conditions = [(); 2].map(|()| conditions::UiConditions::new(count));
+        let buttons = rules
+            .ui_buttons
+            .iter()
+            .map(|button| {
+                std::array::from_fn(|index| {
+                    let supported =
+                        |condition| Sim::ui_condition_supported(rules, condition, index == 1);
+                    conditions[index].button(
                         rules,
-                        &button.enabled_conditions,
-                        &mut remaining,
-                        &supported,
-                        &mut profile,
+                        [&button.visible_conditions, &button.enabled_conditions],
+                        supported,
                     )
-                });
-                let cost = initial - remaining;
-                global -= cost;
-                if let Ok(()) | Err(false) = result {
-                    *entry = CachedUiValidation::Ready {
-                        supported: result.is_ok(),
-                        cost,
-                        threshold: profile.threshold,
-                    };
-                }
-            }
-            entries.push(cached);
+                })
+            })
+            .collect();
+        Self {
+            buttons,
+            conditions,
         }
-        Self(entries)
     }
 }
 
@@ -374,36 +341,19 @@ impl Sim {
             depth: 0,
             sequence_parent: None,
         };
-        let supported =
-            |condition| Self::ui_condition_supported(&self.rules, condition, entity.is_some());
-        let before_validation = *budget;
-        let cached = self.ui_button_validation.0[button.0 as usize][usize::from(entity.is_some())];
-        if let CachedUiValidation::Ready {
-            supported,
-            cost,
-            threshold,
-        } = cached
-            && *budget >= threshold
-        {
-            *budget -= cost;
-            if !supported {
-                return Err(UiObservationError::Unsupported);
-            }
-        } else {
-            for roots in [&def.visible_conditions, &def.enabled_conditions] {
-                conditions::supported_list_bounded(&self.rules, roots, budget, &supported)
-                    .map_err(|exhausted| {
-                        if exhausted {
-                            UiObservationError::BudgetExceeded
-                        } else {
-                            UiObservationError::Unsupported
-                        }
-                    })?;
-            }
-        }
+        let cache = &self.ui_button_validation;
+        let context = usize::from(entity.is_some());
+        let cost = cache.buttons[button.0 as usize][context]
+            .charge(&self.rules, &cache.conditions[context], budget)
+            .map_err(|exhausted| {
+                if exhausted {
+                    UiObservationError::BudgetExceeded
+                } else {
+                    UiObservationError::Unsupported
+                }
+            })?;
         // Validation eagerly visits the same nodes and value operations as evaluation.
-        let evaluation_cost = before_validation - *budget;
-        if *budget < evaluation_cost {
+        if *budget < cost {
             return Err(UiObservationError::BudgetExceeded);
         }
         let mut evaluate = |roots: &[Condition]| -> Result<bool, UiObservationError> {

@@ -2,32 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use std::io::Read;
-
-const MAX_VISUAL_CONFIG_BYTES: usize = 1024 * 1024;
-
-pub(super) fn read_visual_config(
-    path: &Path,
-    host: &engine_client::session::SessionHost,
-) -> Result<engine_client::visuals::VisualConfig, Box<dyn Error>> {
-    let mut content = String::new();
-    std::fs::File::open(path)?
-        .take(MAX_VISUAL_CONFIG_BYTES as u64 + 1)
-        .read_to_string(&mut content)?;
-    if content.len() > MAX_VISUAL_CONFIG_BYTES {
-        return Err(format!(
-            "visual configuration exceeds the size limit: {}",
-            path.display()
-        )
-        .into());
-    }
-    Ok(engine_client::visuals::VisualConfig::compile(
-        &path.to_string_lossy(),
-        &content,
-        host.rules(),
-        host.symbols(),
-    )?)
-}
 
 impl App {
     pub(super) fn title(&self) -> String {
@@ -102,6 +76,13 @@ impl App {
     }
 
     pub(super) fn update_title(&mut self) {
+        if self
+            .reload_notice
+            .as_ref()
+            .is_some_and(|notice| notice.failed)
+        {
+            return;
+        }
         let state = self.title_state();
         if self.shown_title != Some(state)
             && let Some(gpu) = &self.gpu

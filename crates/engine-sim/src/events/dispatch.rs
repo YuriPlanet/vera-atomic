@@ -16,12 +16,19 @@ impl Sim {
         frame_derived: &mut usize,
         fused: &mut bool,
     ) -> bool {
-        self.dispatch_ground_weapon_result(shooter, cell, ability, firepower, frame_derived, fused)
-            .unwrap_or(false)
+        self.dispatch_ground_weapon_result::<false>(
+            shooter,
+            cell,
+            ability,
+            firepower,
+            frame_derived,
+            fused,
+        )
+        .unwrap_or(false)
     }
 
     /// `Ok(false)` is an empty ground effect; `Err` is a rejected bucket.
-    pub(crate) fn dispatch_ground_weapon_result(
+    pub(crate) fn dispatch_ground_weapon_result<const TRACE: bool>(
         &mut self,
         shooter: SlotHandle,
         cell: CellCoord,
@@ -46,7 +53,7 @@ impl Sim {
         let weapon_diagnostics = self.weapon_diagnostics().len();
         let event_diagnostics = self.diagnostics.len();
         let accepted =
-            self.dispatch_ability_effects(ability, event, firepower, frame_derived, fused);
+            self.dispatch_ability_effects::<TRACE>(ability, event, firepower, frame_derived, fused);
         if !accepted
             && (*fused
                 || weapon_diagnostics != self.weapon_diagnostics().len()
@@ -58,26 +65,26 @@ impl Sim {
         }
     }
 
-    pub(crate) fn drain(
+    pub(crate) fn drain<const TRACE: bool>(
         &mut self,
         root: Event,
         elapsed: &[TimerOccurrence],
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) {
-        self.drain_root(root, elapsed, frame_derived, frame_fused, false);
+        self.drain_root::<TRACE>(root, elapsed, frame_derived, frame_fused, false);
     }
 
-    pub(crate) fn drain_immediate(
+    pub(crate) fn drain_immediate<const TRACE: bool>(
         &mut self,
         root: Event,
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) {
-        self.drain_root(root, &[], frame_derived, frame_fused, true);
+        self.drain_root::<TRACE>(root, &[], frame_derived, frame_fused, true);
     }
 
-    fn drain_root(
+    fn drain_root<const TRACE: bool>(
         &mut self,
         root: Event,
         elapsed: &[TimerOccurrence],
@@ -89,7 +96,7 @@ impl Sim {
         // by earlier roots which are still waiting for the normal frame phase.
         let pending_before = self.damage.pending.len();
         let chains_before = self.damage.chains.len();
-        self.drain_chain(
+        self.drain_chain::<TRACE>(
             root,
             elapsed,
             frame_derived,
@@ -97,7 +104,7 @@ impl Sim {
             &mut ChainProgress::default(),
         );
         if settle_hits || !self.sequences.is_empty() {
-            self.settle_own_hits(
+            self.settle_own_hits::<TRACE>(
                 pending_before,
                 chains_before,
                 None,
@@ -109,7 +116,7 @@ impl Sim {
 
     /// Submit a selected ability through the same bucket as an event's effects.
     /// Callers bind the source and target once, before action arbitration.
-    pub(crate) fn dispatch_ability_effects(
+    pub(crate) fn dispatch_ability_effects<const TRACE: bool>(
         &mut self,
         ability: AbilityId,
         event: Event,
@@ -117,7 +124,7 @@ impl Sim {
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) -> bool {
-        self.dispatch_ability_effect_list(
+        self.dispatch_ability_effect_list::<TRACE>(
             ability,
             event,
             Some(firepower),
@@ -127,17 +134,24 @@ impl Sim {
         )
     }
 
-    pub(crate) fn dispatch_eject_effects(
+    pub(crate) fn dispatch_eject_effects<const TRACE: bool>(
         &mut self,
         ability: AbilityId,
         event: Event,
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) -> bool {
-        self.dispatch_ability_effect_list(ability, event, None, true, frame_derived, frame_fused)
+        self.dispatch_ability_effect_list::<TRACE>(
+            ability,
+            event,
+            None,
+            true,
+            frame_derived,
+            frame_fused,
+        )
     }
 
-    fn dispatch_ability_effect_list(
+    fn dispatch_ability_effect_list<const TRACE: bool>(
         &mut self,
         ability: AbilityId,
         event: Event,
@@ -146,6 +160,11 @@ impl Sim {
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) -> bool {
+        let context = if TRACE {
+            self.trace_open_bucket(event, true)
+        } else {
+            RuleTraceContext::default()
+        };
         let source = event.source.expect("ability source is bound");
         let pending_before = self.damage.pending.len();
         let chains_before = self.damage.chains.len();
@@ -175,7 +194,7 @@ impl Sim {
         let ground_impact = ground && result.is_ok() && budget.ground_impact;
         self.save_write_budget(budget);
         let accepted = result.and_then(|()| {
-            self.commit_bucket(
+            self.commit_bucket::<TRACE>(
                 EventContext { event, firepower },
                 &mut writes,
                 lanes,
@@ -196,25 +215,31 @@ impl Sim {
                 }
             }
             Err(error) => {
-                self.fail_bucket(error, &mut chain, frame_fused);
+                self.fail_bucket::<TRACE>(error, &mut chain, frame_fused);
                 self.chain = queue;
+                if TRACE {
+                    self.trace_context(context);
+                }
                 return false;
             }
         };
-        self.drain_queue(&mut queue, &[], frame_derived, frame_fused, &mut chain);
+        self.drain_queue::<TRACE>(&mut queue, &[], frame_derived, frame_fused, &mut chain);
         queue.clear();
         self.chain = queue;
-        let staged = self.settle_after_root(
+        let staged = self.settle_after_root::<TRACE>(
             pending_before,
             chains_before,
             chain.token,
             frame_derived,
             frame_fused,
         );
+        if TRACE {
+            self.trace_context(context);
+        }
         immediate || staged
     }
 
-    fn settle_after_root(
+    fn settle_after_root<const TRACE: bool>(
         &mut self,
         pending_before: usize,
         chains_before: usize,
@@ -225,7 +250,7 @@ impl Sim {
         if self.sequences.is_empty() {
             return false;
         }
-        self.settle_own_hits(
+        self.settle_own_hits::<TRACE>(
             pending_before,
             chains_before,
             action_token,
@@ -234,7 +259,7 @@ impl Sim {
         )
     }
 
-    pub(super) fn settle_own_hits(
+    pub(super) fn settle_own_hits<const TRACE: bool>(
         &mut self,
         pending_before: usize,
         chains_before: usize,
@@ -246,13 +271,13 @@ impl Sim {
             .root_hits
             .extend(self.damage.pending.drain(pending_before..));
         std::mem::swap(&mut self.damage.pending, &mut self.damage.root_hits);
-        let staged = self.settle_root_effects(frame_derived, frame_fused, action_token);
+        let staged = self.settle_root_effects::<TRACE>(frame_derived, frame_fused, action_token);
         debug_assert!(self.damage.pending.is_empty());
         std::mem::swap(&mut self.damage.pending, &mut self.damage.root_hits);
         self.damage.chains.truncate(chains_before);
         staged
     }
-    pub(crate) fn drain_chain(
+    pub(crate) fn drain_chain<const TRACE: bool>(
         &mut self,
         root: Event,
         elapsed: &[TimerOccurrence],
@@ -262,11 +287,11 @@ impl Sim {
     ) {
         let mut queue = std::mem::take(&mut self.chain);
         queue.push(root);
-        self.drain_queue(&mut queue, elapsed, frame_derived, frame_fused, chain);
+        self.drain_queue::<TRACE>(&mut queue, elapsed, frame_derived, frame_fused, chain);
         queue.clear();
         self.chain = queue;
     }
-    pub(super) fn drain_queue(
+    pub(super) fn drain_queue<const TRACE: bool>(
         &mut self,
         queue: &mut Vec<Event>,
         elapsed: &[TimerOccurrence],
@@ -285,6 +310,14 @@ impl Sim {
             {
                 continue;
             }
+            let context = if TRACE {
+                self.trace_open_bucket(
+                    event,
+                    event.bucket.is_some() || cursor != 1 || elapsed.is_empty(),
+                )
+            } else {
+                RuleTraceContext::default()
+            };
             writes.clear();
             let mut lanes = Vec::new();
             let mut budget = self.write_budget();
@@ -305,7 +338,7 @@ impl Sim {
                 ) {
                     let mut derived =
                         DerivedBudget::new(event.depth, chain.status.derived, *frame_derived);
-                    self.prepare_damage_stages(
+                    self.prepare_damage_stages::<TRACE>(
                         event,
                         &damage_responses,
                         &mut writes,
@@ -314,9 +347,14 @@ impl Sim {
                     )?;
                     chain.status.derived += derived.reserved;
                     *frame_derived += derived.reserved;
-                    self.commit_damage_stages(&mut writes, self.event_context(event), queue, chain);
+                    self.commit_damage_stages::<TRACE>(
+                        &mut writes,
+                        self.event_context(event),
+                        queue,
+                        chain,
+                    );
                 }
-                self.event_writes(
+                self.event_writes::<TRACE>(
                     event,
                     elapsed,
                     &damage_responses,
@@ -327,7 +365,7 @@ impl Sim {
             })();
             self.save_write_budget(budget);
             let result = collected.and_then(|()| {
-                self.commit_bucket(
+                self.commit_bucket::<TRACE>(
                     self.event_context(event),
                     &mut writes,
                     lanes,
@@ -337,7 +375,10 @@ impl Sim {
                 )
             });
             if let Err(error) = result {
-                self.fail_bucket(error, chain, frame_fused);
+                self.fail_bucket::<TRACE>(error, chain, frame_fused);
+            }
+            if TRACE {
+                self.trace_context(context);
             }
         }
         writes.clear();
@@ -347,7 +388,11 @@ impl Sim {
         }
     }
 
-    pub(crate) fn drain_due_events(&mut self, frame_derived: &mut usize, frame_fused: &mut bool) {
+    pub(crate) fn drain_due_events<const TRACE: bool>(
+        &mut self,
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+    ) {
         let mut elapsed = std::mem::take(&mut self.elapsed_timers);
         self.timers.take_due(self.frame, &mut elapsed);
         for occurrences in elapsed.chunk_by(|first, next| first.target == next.target) {
@@ -375,13 +420,13 @@ impl Sim {
                     self.timers.record_dispatch(occurrence.target, id);
                 }
             }
-            self.drain(root, occurrences, frame_derived, frame_fused);
+            self.drain::<TRACE>(root, occurrences, frame_derived, frame_fused);
         }
         elapsed.clear();
         self.elapsed_timers = elapsed;
     }
 
-    pub(crate) fn dispatch_tile_signal(
+    pub(crate) fn dispatch_tile_signal<const TRACE: bool>(
         &mut self,
         target: SlotHandle,
         source: Option<SlotHandle>,
@@ -400,7 +445,7 @@ impl Sim {
         }
         self.timers
             .record_dispatch(TimerTarget::Entity(target), signal);
-        self.drain(
+        self.drain::<TRACE>(
             Event {
                 bucket: Some(Bucket::TilePulse(signal)),
                 subject: SlotTarget::Entity(target),

@@ -4,18 +4,17 @@
 //! Bounded application-owned scenario setup, separate from gameplay rules.
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::{self, Read},
+    io,
     path::Path,
 };
 
+use engine_client::ini::{self, Section, required};
 use engine_map::{CellCoord, StaticMap};
 use engine_math::SimFixed;
-use engine_schema::{Symbols, ini_text};
+use engine_schema::Symbols;
 use engine_sim::{Command, HouseId, HouseSetup, MAX_ENTITIES, MAX_PLAYERS, Position};
 
 const MAX_SCENE_BYTES: usize = 4 * 1024 * 1024;
-
-type Fields = BTreeMap<String, (usize, String)>;
 
 #[derive(Clone, Debug)]
 struct Spawn {
@@ -35,26 +34,7 @@ pub struct SceneFile {
 }
 
 fn invalid(source: &str, section: &str, line: usize, message: &str) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!("{source}:{line} [{section}]: {message}"),
-    )
-}
-
-fn field(
-    fields: &mut Fields,
-    source: &str,
-    section: &str,
-    line: usize,
-    key: &str,
-) -> io::Result<String> {
-    let (at, value) = fields
-        .remove(key)
-        .ok_or_else(|| invalid(source, section, line, &format!("missing {key}")))?;
-    if value.is_empty() {
-        return Err(invalid(source, section, at, &format!("empty {key}")));
-    }
-    Ok(value)
+    ini::diagnostic(source, section, line, message).into()
 }
 
 fn number(value: &str, source: &str, section: &str, line: usize, key: &str) -> io::Result<u32> {
@@ -65,68 +45,23 @@ fn number(value: &str, source: &str, section: &str, line: usize, key: &str) -> i
 
 impl SceneFile {
     pub fn read(path: &Path) -> io::Result<Self> {
-        let source = path.to_string_lossy().into_owned();
-        let mut text = String::new();
-        std::fs::File::open(path)?
-            .take(MAX_SCENE_BYTES as u64 + 1)
-            .read_to_string(&mut text)?;
-        Self::parse(&source, &text)
+        Self::parse(&path.to_string_lossy(), &ini::read(path, MAX_SCENE_BYTES)?)
     }
 
     pub fn parse(source: &str, text: &str) -> io::Result<Self> {
         if text.len() > MAX_SCENE_BYTES {
             return Err(invalid(source, "", 0, "scene exceeds byte limit"));
         }
-        let mut sections: Vec<(String, usize, Fields)> = Vec::new();
-        let mut names = BTreeSet::new();
-        for line in ini_text::lines(text.trim_start_matches('\u{feff}')) {
-            if line.content.is_empty() {
-                continue;
-            }
-            if line.content.starts_with('[') {
-                let name = line
-                    .section()
-                    .ok_or_else(|| invalid(source, "", line.number, "invalid section"))?
-                    .trim()
-                    .to_owned();
-                if !names.insert(name.clone()) {
-                    return Err(invalid(source, &name, line.number, "duplicate section"));
-                }
-                if sections.len() >= MAX_ENTITIES + MAX_PLAYERS as usize {
-                    return Err(invalid(
-                        source,
-                        &name,
-                        line.number,
-                        "scene section limit exceeded",
-                    ));
-                }
-                sections.push((name, line.number, Fields::new()));
-            } else {
-                let (section, _, fields) = sections
-                    .last_mut()
-                    .ok_or_else(|| invalid(source, "", line.number, "field outside section"))?;
-                let (key, value) = line
-                    .pair()
-                    .ok_or_else(|| invalid(source, section, line.number, "expected key=value"))?;
-                let key = key.trim();
-                if key.is_empty()
-                    || fields
-                        .insert(key.to_owned(), (line.number, value.trim().to_owned()))
-                        .is_some()
-                {
-                    return Err(invalid(
-                        source,
-                        section,
-                        line.number,
-                        "empty or duplicate field",
-                    ));
-                }
-            }
-        }
+        let sections = ini::sections(source, text, MAX_ENTITIES + MAX_PLAYERS as usize)?;
         let mut houses = BTreeMap::new();
         let mut spawns = Vec::new();
         let mut occupied = BTreeSet::new();
-        for (section, line, mut fields) in sections {
+        for Section {
+            name: section,
+            line,
+            mut fields,
+        } in sections
+        {
             if let Some(name) = section.strip_prefix("House:") {
                 let id = number(name, source, &section, line, "House ID")?;
                 if id >= MAX_PLAYERS || name != id.to_string() {
@@ -138,14 +73,14 @@ impl SceneFile {
                     ));
                 }
                 let side = number(
-                    &field(&mut fields, source, &section, line, "Side")?,
+                    &required(&mut fields, source, &section, line, "Side")?,
                     source,
                     &section,
                     line,
                     "Side",
                 )?;
                 let alliance = number(
-                    &field(&mut fields, source, &section, line, "Alliance")?,
+                    &required(&mut fields, source, &section, line, "Alliance")?,
                     source,
                     &section,
                     line,
@@ -159,15 +94,15 @@ impl SceneFile {
                 if spawns.len() >= MAX_ENTITIES {
                     return Err(invalid(source, &section, line, "spawn count exceeds limit"));
                 }
-                let template = field(&mut fields, source, &section, line, "Template")?;
+                let template = required(&mut fields, source, &section, line, "Template")?;
                 let house = number(
-                    &field(&mut fields, source, &section, line, "House")?,
+                    &required(&mut fields, source, &section, line, "House")?,
                     source,
                     &section,
                     line,
                     "House",
                 )?;
-                let coords = field(&mut fields, source, &section, line, "Cell")?;
+                let coords = required(&mut fields, source, &section, line, "Cell")?;
                 let (x, y) = coords
                     .split_once(',')
                     .ok_or_else(|| invalid(source, &section, line, "Cell must be x,y"))?;

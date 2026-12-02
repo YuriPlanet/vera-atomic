@@ -141,19 +141,23 @@ impl Sequences {
 
 impl Sim {
     /// Resolve all accepted damage and complete newly spawned sequences iteratively.
-    pub(crate) fn settle_effects(&mut self, frame_derived: &mut usize, fused: &mut bool) {
-        self.settle_root_effects(frame_derived, fused, None);
+    pub(crate) fn settle_effects<const TRACE: bool>(
+        &mut self,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+    ) {
+        self.settle_root_effects::<TRACE>(frame_derived, fused, None);
         self.damage.chains.clear();
     }
 
     /// Settle the active root without invalidating chain IDs in deferred hits.
-    pub(super) fn settle_root_effects(
+    pub(super) fn settle_root_effects<const TRACE: bool>(
         &mut self,
         frame_derived: &mut usize,
         fused: &mut bool,
         action_token: Option<usize>,
     ) -> bool {
-        self.resolve_damage(frame_derived, fused);
+        self.resolve_damage::<TRACE>(frame_derived, fused);
         self.sequences.enqueue_discovered();
         let mut action_committed = false;
         while let Some(mut group) = self.sequences.ready.pop() {
@@ -162,6 +166,17 @@ impl Sim {
                 status: self.damage.chains[group.token],
             };
             if !*fused && !chain.status.stopped {
+                let trace = if TRACE {
+                    self.trace_open_bucket(
+                        Event {
+                            bucket: None,
+                            ..group.context.event
+                        },
+                        true,
+                    )
+                } else {
+                    RuleTraceContext::default()
+                };
                 let ground_action = action_token == Some(group.token)
                     && group.context.event.target.is_none()
                     && group.context.event.target_cell.is_some()
@@ -224,7 +239,7 @@ impl Sim {
                     chain.status.derived += budget.reserved;
                     *frame_derived += budget.reserved;
                     self.damage.remaining = prepared.remaining;
-                    self.commit_writes(
+                    self.commit_writes::<TRACE>(
                         &writes.pending,
                         prepared.topology,
                         group.context,
@@ -238,15 +253,18 @@ impl Sim {
                 writes.clear();
                 self.event_writes = writes;
                 match result {
-                    Err(error) => self.fail_bucket(error, &mut chain, fused),
+                    Err(error) => self.fail_bucket::<TRACE>(error, &mut chain, fused),
                     Ok(accepted) => {
                         action_committed |= accepted && action_token == Some(group.token)
                     }
                 }
-                self.drain_queue(&mut queue, &[], frame_derived, fused, &mut chain);
+                self.drain_queue::<TRACE>(&mut queue, &[], frame_derived, fused, &mut chain);
                 queue.clear();
                 self.chain = queue;
-                self.resolve_damage(frame_derived, fused);
+                self.resolve_damage::<TRACE>(frame_derived, fused);
+                if TRACE {
+                    self.trace_context(trace);
+                }
                 if !group.lanes.is_empty() && !*fused && !self.damage.chains[group.token].stopped {
                     group.context.event.depth += 1;
                     self.sequences.ready.push(group);
@@ -404,7 +422,7 @@ mod tests {
             ),
             None,
         );
-        sim.settle_effects(&mut 0, &mut false);
+        sim.settle_effects::<false>(&mut 0, &mut false);
         for id in replacement {
             assert!(!sim.has_tag(ScopeTarget::Entity(id), tag));
         }
