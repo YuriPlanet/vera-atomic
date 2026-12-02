@@ -8,7 +8,7 @@ use engine_client::{
     Camera,
     geometry::{Geometry, Vertex, marker_opacity},
     project, select,
-    sprite::{SpriteInstance, SpriteScene, pick, world_depth},
+    sprite::{SpriteInstance, SpriteScene, pick},
     terrain::TerrainIndex,
     visuals::{AssetLimits, VisualAssets, VisualConfig, VisualError, VisualPose},
 };
@@ -82,6 +82,7 @@ pub fn append_effects(geometry: &mut Geometry, effects: &[Effect], frame: u64) {
             Shape::Flare { center, radius } => {
                 let [wx, wy, wz] = center;
                 let [x, y] = project(wx, wy, wz + 0.25);
+                let depth = geometry.depth_at([wx, wy, wz]) + 0.25 * (15.0 / (13.0 / 32.0));
                 append_quad(
                     geometry,
                     [
@@ -91,7 +92,7 @@ pub fn append_effects(geometry: &mut Geometry, effects: &[Effect], frame: u64) {
                         [x, y + radius],
                     ],
                     color,
-                    world_depth([wx, wy, wz + 0.25]),
+                    depth,
                 );
             }
             Shape::Beam { from, to } => {
@@ -110,6 +111,9 @@ pub fn append_effects(geometry: &mut Geometry, effects: &[Effect], frame: u64) {
                     let middle = (start + end) * 0.5;
                     let [x0, y0] = [ax + dx * start, ay + dy * start];
                     let [x1, y1] = [ax + dx * end, ay + dy * end];
+                    let depth = geometry.depth_at(std::array::from_fn(|axis| {
+                        from[axis] + (to[axis] - from[axis]) * middle
+                    }));
                     append_quad(
                         geometry,
                         [
@@ -119,9 +123,7 @@ pub fn append_effects(geometry: &mut Geometry, effects: &[Effect], frame: u64) {
                             [x1 - nx, y1 - ny],
                         ],
                         color,
-                        world_depth(std::array::from_fn(|axis| {
-                            from[axis] + (to[axis] - from[axis]) * middle
-                        })),
+                        depth,
                     );
                 }
             }
@@ -477,12 +479,7 @@ mod tests {
             ..Default::default()
         };
         let sprites = SpriteScene::default();
-        let mut geometry = Geometry {
-            vertices: Vec::new(),
-            commands: Vec::new(),
-            sprites: &sprites,
-            depth_range: [0.0, 1.0],
-        };
+        let mut geometry = Geometry::empty(&sprites);
         append_target_indicator(&mut geometry, &frame, Handle(99));
         assert!(geometry.vertices.is_empty());
         append_target_indicator(&mut geometry, &frame, entity.handle);

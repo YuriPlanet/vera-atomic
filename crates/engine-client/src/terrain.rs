@@ -110,6 +110,13 @@ impl TerrainIndex {
     pub fn height(&self, x: i32, y: i32) -> i16 {
         self.heights.get(&(x, y)).map_or(0, |cell| cell.height)
     }
+    pub(crate) fn depth_mode(&self) -> crate::sprite::DepthMode {
+        if self.artwork.is_some() {
+            crate::sprite::DepthMode::Art
+        } else {
+            crate::sprite::DepthMode::Placeholder
+        }
+    }
     fn pick_with_depth(&self, camera: &Camera, screen: [f32; 2]) -> Option<(&Cell, f32)> {
         let p = camera.world(screen);
         let key = ((p[0] / CHUNK).floor() as i32, (p[1] / CHUNK).floor() as i32);

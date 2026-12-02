@@ -49,7 +49,7 @@ flowchart TB
 
 应用入口的 `app` 特性用 `engine-assets` 组合目录和 MIX 读取器，并把有序资产源交给地图导入器。地图提供格坐标、地面高度和静态通行数据，仿真持有可变世界状态。表现库读取表现数据包，并共用 `engine-math` 的地形高度标尺。`vera-headless` 只需要 `app`，`vera-client` 同时启用 `app` 和 `window`。[应用资产装配](../crates/engine-client/src/bin/support/retail.rs) · [接口规范](primitive-contracts.md)
 
-零售地图一次导入同时产出 `StaticMap` 和独立的 `TerrainVisuals`。后者保留可玩格的剧场、地块、子图与坡面标识。窗口入口从本局资产栈解析对应的 TMP 与 ISO 调色板，`vera-client` 在场景加载时构建并上传单份地形图集。地形片元从屏幕位置逆投影到统一的世界像素，再读取图集的颜色与深度以保持分数缩放时的接缝。TMP 的遮挡以未抬高的等距格行为基准，再应用素材的逐像素深度。高程决定瓦片的屏幕位置。CPU 拾取与 `Depth32Float` 渲染共用地形和精灵的逐像素深度、透明度和投影。蓝图等透明覆盖层读取深度，实体外观和计量条由客户端组装。[地图导入](../crates/engine-map/src/retail.rs) · [硬件读回](../crates/engine-client/src/gpu/offscreen.rs)
+零售地图一次导入同时产出 `StaticMap` 和独立的 `TerrainVisuals`。后者保留可玩格的剧场、地块、子图与坡面标识。窗口入口从本局资产栈解析对应的 TMP 与 ISO 调色板，`vera-client` 在场景加载时构建并上传单份地形图集。地形片元从屏幕位置逆投影到统一的世界像素，再读取图集的颜色与深度以保持分数缩放时的接缝。真实 TMP 场景以未抬高的等距格行为深度基准，地形、精灵和效果分别应用自身的深度偏移。绝对高程参与屏幕投影。CPU 拾取与 `Depth32Float` 渲染共用地形和精灵的逐像素深度、透明度和投影。蓝图等透明覆盖层读取深度，实体外观和计量条由客户端组装。[地图导入](../crates/engine-map/src/retail.rs) · [硬件读回](../crates/engine-client/src/gpu/offscreen.rs)
 
 `SessionHost` 经仿真的单遍只读访问组装实体快照与本 House 的界面绑定。窗口和无界面入口共享宿主，场景脚本负责初始命令和演示巡逻。瞬态事件保留实际提交顺序，实体快照采用最新状态。客户端使用独立的视觉 INI 绑定 SHP、VXL/HVA、调色板与开火偏移。开启或关闭观察使用同一录像和状态哈希。[会话宿主](../crates/engine-client/src/session.rs) · [表现协议](../crates/engine-render-proto/src/lib.rs)
 

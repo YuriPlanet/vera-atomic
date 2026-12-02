@@ -7,12 +7,7 @@ use crate::{geometry::Draw, sprite::SpriteScene};
 #[test]
 fn overlay_respects_physical_pixels_and_draws_missing_glyphs() {
     let scene = SpriteScene::default();
-    let mut geometry = Geometry {
-        vertices: Vec::new(),
-        commands: Vec::new(),
-        sprites: &scene,
-        depth_range: [0.0, 1.0],
-    };
+    let mut geometry = Geometry::empty(&scene);
     let camera = Camera {
         center: [120.25, 30.75],
         zoom: 1.5,
@@ -45,12 +40,7 @@ fn overlay_respects_physical_pixels_and_draws_missing_glyphs() {
 #[test]
 fn footprint_uses_each_cell_height_validity_and_overlay_order() {
     let scene = SpriteScene::default();
-    let mut geometry = Geometry {
-        vertices: Vec::new(),
-        commands: Vec::new(),
-        sprites: &scene,
-        depth_range: [0.0, 1.0],
-    };
+    let mut geometry = Geometry::empty(&scene);
     append_footprint(
         &mut geometry,
         &[

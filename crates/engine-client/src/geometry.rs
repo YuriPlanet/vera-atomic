@@ -121,9 +121,25 @@ pub struct Geometry<'a> {
     pub commands: Vec<Draw>,
     pub sprites: &'a crate::sprite::SpriteScene,
     pub depth_range: [f32; 2],
+    pub(crate) depth_mode: crate::sprite::DepthMode,
 }
 
-impl Geometry<'_> {
+impl<'a> Geometry<'a> {
+    /// Empty placeholder-scene geometry, useful when composing overlays.
+    pub fn empty(sprites: &'a crate::sprite::SpriteScene) -> Self {
+        Self {
+            vertices: Vec::new(),
+            commands: Vec::new(),
+            sprites,
+            depth_range: [0.0, 1.0],
+            depth_mode: crate::sprite::DepthMode::Placeholder,
+        }
+    }
+
+    /// The scene's view-depth baseline; world projection still uses absolute z.
+    pub fn depth_at(&self, position: [f32; 3]) -> f32 {
+        self.depth_mode.at(position)
+    }
     /// Append already-projected triangles to the final, depth-independent overlay.
     pub fn append_overlay(&mut self, vertices: &[Vertex]) {
         if vertices.is_empty() {
@@ -520,6 +536,11 @@ fn build_inner<'a>(
         commands,
         sprites,
         depth_range: terrain.depth_range,
+        depth_mode: if terrain.texture.is_some() {
+            crate::sprite::DepthMode::Art
+        } else {
+            crate::sprite::DepthMode::Placeholder
+        },
     }
 }
 
@@ -591,7 +612,7 @@ pub fn build_with_sprites<'a>(
         patrol,
     );
     for instance in &sprites.instances {
-        let base = crate::sprite::world_depth(instance.position);
+        let base = geometry.depth_at(instance.position);
         let range = instance.frame.depth_range();
         geometry.depth_range[0] = geometry.depth_range[0].min(base + range[0]);
         geometry.depth_range[1] = geometry.depth_range[1].max(base + range[1]);
