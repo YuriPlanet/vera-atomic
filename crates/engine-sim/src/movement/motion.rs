@@ -279,6 +279,10 @@ impl Sim {
         let current_target = unit
             .chase_destination
             .or_else(|| unit.orders.front().map(|order| order.points[order.index]));
+        if current_target.is_none() {
+            movement.active.set(i, false);
+            return;
+        }
         if current_target != anchor.cell {
             let request = (self.frame, entity);
             unit.request = Some(request);
@@ -314,7 +318,14 @@ impl Sim {
                 unit.orders.pop_front();
             }
         }
-        if unit.orders.is_empty() {
+        if unit.orders.is_empty() && unit.force_movement {
+            unit.orders.push_back(Order {
+                points: vec![anchor.cell.expect("active anchor")],
+                kind: OrderKind::ForceHold,
+                index: 0,
+            });
+            movement.active.set(i, false);
+        } else if unit.orders.is_empty() {
             movement.active.set(i, false);
         } else {
             let request = (self.frame, entity);

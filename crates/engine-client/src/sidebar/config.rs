@@ -56,11 +56,25 @@ pub enum PanelContext {
     House,
     Entity,
 }
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum TacticalAbility {
+    Deploy,
+    Repair,
+    Sell,
+}
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum TacticalTab {
+    Structure,
+    Defense,
+    Infantry,
+    Unit,
+}
 #[derive(Clone, Debug)]
 pub(super) struct Panel {
     pub rule: UiPanelId,
     pub context: PanelContext,
     pub label: String,
+    pub tactical_tab: Option<TacticalTab>,
 }
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
@@ -74,6 +88,7 @@ pub(super) struct Button {
     pub label: String,
     pub action: Action,
     pub manager: Option<(QueueManagerId, Scope)>,
+    pub tactical_action: Option<TacticalAbility>,
 }
 impl Button {
     pub fn ability(&self) -> Option<AbilityId> {
@@ -117,7 +132,10 @@ fn has_immediate_placement(rules: &Rules, effects: &[engine_schema::EffectOp]) -
     let mut seen = vec![false; rules.effects.len()];
     while let Some(op) = stack.pop() {
         match op {
-            EffectOp::PlaceBlueprintAt(ActorSelector::Self_, DestinationSelector::TargetCell) => {
+            EffectOp::PlaceBlueprintAt(
+                ActorSelector::Self_ | ActorSelector::Source,
+                DestinationSelector::TargetCell,
+            ) => {
                 return true;
             }
             EffectOp::Ref(id) => {
@@ -293,6 +311,7 @@ impl SidebarConfig {
         let mut panels = Vec::with_capacity(panels_raw.len());
         let mut panel_names = BTreeMap::new();
         let mut rule_panels = BTreeSet::new();
+        let mut tactical_tabs = BTreeSet::new();
         for (_, section) in panels_raw {
             let (line, mut fields) = sections.remove(&section).expect("indexed panel");
             let local = section.strip_prefix("Panel:").unwrap();
@@ -323,6 +342,21 @@ impl SidebarConfig {
                     ));
                 }
             };
+            let tactical_tab = remove(&mut fields, "TacticalTab")
+                .map(|(at, value)| {
+                    let tab = match value.as_str() {
+                        "Structure" => TacticalTab::Structure,
+                        "Defense" => TacticalTab::Defense,
+                        "Infantry" => TacticalTab::Infantry,
+                        "Unit" => TacticalTab::Unit,
+                        _ => return Err(err(source, &section, at, "invalid TacticalTab")),
+                    };
+                    if !tactical_tabs.insert(tab) {
+                        return Err(err(source, &section, at, "duplicate TacticalTab"));
+                    }
+                    Ok(tab)
+                })
+                .transpose()?;
             let label = label(&mut fields, source, &section, line)?;
             no_fields(fields, source, &section)?;
             panel_names.insert(local.to_owned(), panels.len());
@@ -330,6 +364,7 @@ impl SidebarConfig {
                 rule,
                 context,
                 label,
+                tactical_tab,
             });
         }
         let mut buttons = Vec::new();
@@ -453,6 +488,27 @@ impl SidebarConfig {
                     }
                     _ => return Err(err(source, &section, line, "unsupported Action")),
                 };
+                let tactical_action = remove(&mut fields, "TacticalAction")
+                    .map(|(at, value)| {
+                        let role = match value.as_str() {
+                            "Deploy" => TacticalAbility::Deploy,
+                            "Repair" => TacticalAbility::Repair,
+                            "Sell" => TacticalAbility::Sell,
+                            _ => return Err(err(source, &section, at, "invalid TacticalAction")),
+                        };
+                        if panels[panel].context != PanelContext::Entity
+                            || !matches!(action, Action::RequestAbility(_))
+                        {
+                            return Err(err(
+                                source,
+                                &section,
+                                at,
+                                "TacticalAction requires Entity context and RequestAbility",
+                            ));
+                        }
+                        Ok(role)
+                    })
+                    .transpose()?;
                 let label = label(&mut fields, source, &section, line)?;
                 no_fields(fields, source, &section)?;
                 buttons.push(Button {
@@ -461,6 +517,7 @@ impl SidebarConfig {
                     label,
                     action,
                     manager,
+                    tactical_action,
                 });
             } else if section.starts_with("Resource:") {
                 let name = required(&mut fields, source, &section, line, "Counter")?;

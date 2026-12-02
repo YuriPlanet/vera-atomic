@@ -75,6 +75,12 @@ impl Sim {
     pub fn owner(&self, id: EntityId) -> Option<HouseId> {
         self.owner_slot(self.registry.get(id)?)
     }
+    /// Read the current alliance of both Houses, including in-frame changes.
+    pub fn houses_are_allied(&self, first: HouseId, second: HouseId) -> Option<bool> {
+        let first = self.house_setup.get(first.0 as usize)?;
+        let second = self.house_setup.get(second.0 as usize)?;
+        Some(first.alliance == second.alliance)
+    }
     pub fn template(&self, id: EntityId) -> Option<TemplateId> {
         self.template_slot(self.registry.get(id)?)
     }

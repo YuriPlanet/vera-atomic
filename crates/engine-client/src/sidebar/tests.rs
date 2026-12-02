@@ -276,6 +276,56 @@ fn invalid_names_scopes_actions_and_selection_are_reported() {
 }
 
 #[test]
+fn tactical_bindings_are_explicit_validated_and_tabs_are_unique() {
+    let c = compiled(ENTITY);
+    let source = ENTITY_UI
+        .replace("\r\n", "\n")
+        .replace(
+            "Context=Entity\nLabel=Commands",
+            "Context=Entity\nTacticalTab=Structure\nLabel=Commands",
+        )
+        .replace(
+            "Context=Entity\nLabel=Preview",
+            "Context=Entity\nTacticalTab=Unit\nLabel=Preview",
+        )
+        .replace(
+            "RuleButton=MarkEntityButton",
+            "TacticalAction=Deploy\nRuleButton=MarkEntityButton",
+        );
+    let config = SidebarConfig::compile("ui", &source, &c.rules, &c.symbols).unwrap();
+    let mut sidebar = Sidebar::new(config);
+    assert_eq!(sidebar.tactical_bindings(TacticalAbility::Deploy).len(), 1);
+    assert!(
+        sidebar
+            .tactical_bindings(TacticalAbility::Repair)
+            .is_empty()
+    );
+    assert!(sidebar.select_tactical_tab(TacticalTab::Unit));
+    assert!(!sidebar.select_tactical_tab(TacticalTab::Defense));
+    assert!(sidebar.select_tactical_tab(TacticalTab::Structure));
+    let duplicate = source.replace("TacticalTab=Unit", "TacticalTab=Structure");
+    assert!(
+        SidebarConfig::compile("ui", &duplicate, &c.rules, &c.symbols)
+            .unwrap_err()
+            .message
+            .contains("duplicate TacticalTab")
+    );
+    let bad_action = source.replace("TacticalAction=Deploy", "TacticalAction=Unknown");
+    assert!(SidebarConfig::compile("ui", &bad_action, &c.rules, &c.symbols).is_err());
+    let preview = source.replace(
+        "Action=PreviewBlueprint",
+        "TacticalAction=Sell\nAction=PreviewBlueprint",
+    );
+    assert!(SidebarConfig::compile("ui", &preview, &c.rules, &c.symbols).is_err());
+    let c = compiled(HOUSE);
+    let house = HOUSE_UI.replace(
+        "RuleButton=MarkEntityButton",
+        "TacticalAction=Deploy\nRuleButton=MarkEntityButton",
+    );
+    assert!(SidebarConfig::compile("ui", &house, &c.rules, &c.symbols).is_err());
+}
+
+#[test]
 fn placement_preview_requires_immediate_placement_including_nested_sets() {
     let ui = HOUSE_UI.replace(
         "Action=PreviewBlueprint",
@@ -283,6 +333,7 @@ fn placement_preview_requires_immediate_placement_including_nested_sets() {
     );
     for (effect, definitions, accepted) in [
         ("Eff_PlaceBlueprintAt(Self,TargetCell)", "", true),
+        ("Eff_PlaceBlueprintAt(Source,TargetCell)", "", true),
         (
             "Bundle",
             "\n[Effect:Bundle]\nSet=Nested\n[Effect:Nested]\nSet=Placement\n[Effect:Placement]\nOp=Eff_PlaceBlueprintAt(Self,TargetCell)\n",

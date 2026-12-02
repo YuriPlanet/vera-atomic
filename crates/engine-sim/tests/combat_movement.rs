@@ -346,3 +346,136 @@ fn guard_chases_around_an_unreachable_neighbor() {
     assert!(sim.position(ids[0]).unwrap().x.to_bits() > before.x.to_bits());
     assert!(sim.health(ids[1]).unwrap().0 < health_before);
 }
+
+#[test]
+fn force_chase_keeps_its_reachable_destination_in_a_branched_corridor() {
+    let rules = RULES
+        .replace("Speed=0.5", "Speed=1")
+        .replace("Radius=2", "Radius=1.5");
+    let compiled = compile_ini("branched-corridor.ini", &rules).unwrap();
+    let cells = [
+        cell(3, 8),
+        cell(4, 8),
+        cell(4, 7),
+        cell(4, 6),
+        cell(4, 5),
+        cell(5, 6),
+        cell(5, 5),
+        cell(5, 4),
+        cell(5, 3),
+        cell(4, 3),
+        cell(4, 4),
+        cell(3, 4),
+    ];
+    let map = Arc::new(
+        StaticMap::from_cells(
+            cells
+                .into_iter()
+                .map(|coord| {
+                    (
+                        coord,
+                        TerrainCell {
+                            height: 0,
+                            blocked: false,
+                            edges: if coord == cell(3, 4) { 0 } else { 15 },
+                        },
+                    )
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let houses = (0..2)
+        .map(|alliance| HouseSetup { side: 0, alliance })
+        .collect();
+    let mut sim = Sim::try_new_on_map(compiled.rules, houses, map).unwrap();
+    sim.step(&[
+        Command::Spawn {
+            template: compiled.symbols.template("Tank").unwrap(),
+            house: HouseId(0),
+            position: position(3, 8),
+        },
+        Command::Spawn {
+            template: compiled.symbols.template("Unarmed").unwrap(),
+            house: HouseId(1),
+            position: position(4, 4),
+        },
+    ])
+    .unwrap();
+    let ids: Vec<_> = sim.entities().collect();
+    sim.step(&[Command::ForceAttack {
+        house: HouseId(0),
+        entities: vec![ids[0]],
+        target: AbilityTarget::Entity(ids[1]),
+    }])
+    .unwrap();
+    let mut visited_post = false;
+    for _ in 0..40 {
+        sim.step(&[]).unwrap();
+        visited_post |= sim.position(ids[0]) == Some(position(4, 6));
+    }
+    assert!(visited_post, "the shooter must reach the corridor branch");
+    assert!(
+        sim.health(ids[1]).unwrap().0 < 1000,
+        "the shooter must reach a firing position"
+    );
+}
+
+#[test]
+fn force_chase_after_original_move_finishes_handles_target_loss() {
+    let rules = RULES
+        .replace(
+            "Components=Transform,CommandQueue,Vitality\nVitality.MaxHP=1000",
+            "Components=Transform,CommandQueue,Vitality,EcaHost\nVitality.MaxHP=1000\nEvents=Arm,Enable",
+        )
+        .replace(
+            "Ability=Fire\nSearchArea=Range",
+            "Ability=Fire\nSearchArea=Range\nSelectCondition=Cond_HasTag(Target,Aimable)",
+        )
+        + "[Tag:Aimable]\n[Event:Arm]\nEvent=OnSpawn\nEffect=Eff_SignalAfter(Self,Enable,8)\n[Event:Enable]\nEvent=OnCustomSignal(Enable)\nEffect=Eff_SetTag(Self,Aimable,true)\n";
+    for during_reserved_step in [true, false] {
+        let (mut sim, symbols) = setup_with_rules(&rules);
+        sim.step(&[
+            spawn(&symbols, "Tank", 0, 0),
+            spawn(&symbols, "Unarmed", 9, 1),
+        ])
+        .unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        sim.step(&[
+            move_to(ids[0], 2),
+            Command::ForceAttack {
+                house: HouseId(0),
+                entities: vec![ids[0]],
+                target: AbilityTarget::Entity(ids[1]),
+            },
+        ])
+        .unwrap();
+        for _ in 0..4 {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(sim.position(ids[0]), Some(position(2, 1)));
+        if during_reserved_step {
+            for _ in 0..20 {
+                sim.step(&[]).unwrap();
+                if sim.position(ids[0]).unwrap().x.to_bits() > position(2, 1).x.to_bits() {
+                    break;
+                }
+            }
+            assert_eq!(sim.position(ids[0]).unwrap().x.to_bits(), 3_i64 << 32);
+        } else {
+            for _ in 0..30 {
+                sim.step(&[]).unwrap();
+            }
+            assert_eq!(sim.position(ids[0]), Some(position(7, 1)));
+        }
+        sim.step(&[Command::Despawn { entity: ids[1] }]).unwrap();
+        let stopped = sim.position(ids[0]).unwrap();
+        if during_reserved_step {
+            assert_eq!(stopped, position(3, 1));
+        }
+        for _ in 0..4 {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(sim.position(ids[0]), Some(stopped));
+    }
+}

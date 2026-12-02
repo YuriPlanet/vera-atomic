@@ -104,7 +104,7 @@ cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03
 
 点击 `Mark Entity` 后点地图上可见的实体，提交目标时会短暂高亮。`Mark Area` 请选择步兵附近的格子。按 `Esc` 退出预览或取消技能选点。重放带额外规则层的窗口录像时，给 `vera-headless verify` 传入同一份 `--rules`。[House 原稿](crates/engine-client/tests/fixtures/sidebar-house.ini) · [侧栏布局原稿](crates/engine-client/tests/fixtures/sidebar-house.ui.ini)
 
-左键拖框选择单位，右键移动。按 `P` 可用右键画巡逻路线，`Enter` 提交，`Shift+Enter` 追加。将两份示例文件改为 `rts-controls.ini` 和 `rts-controls.ui.ini` 可体验部署、维修和变卖。选中部署后的工厂，在 `Build` 页生产蓝图。生产完成后切到 `Placement` 页，点 `Place Annex` 后选择一组可用地格确认。[核心操控与规则契约](docs/rts-controls.md)
+默认左键选择或下令，右键取消，右拖平移。可用 `--right-click-orders` 切换到 Vera20k 可选的右键下令模式。按 `Z` 打开巡逻草稿，选点后按 `Enter` 提交。将两份示例文件改为 `rts-controls.ini` 和 `rts-controls.ui.ini`，即可用 `D` 部署，`K` 维修，`L` 变卖。选中部署后的工厂，按 `Q` 打开建造页，生产完成后在 `Placement` 页点 `Place Annex` 并选择可用地格。[默认键表与规则契约](docs/rts-controls.md)
 
 **窗口录制与无界面逐帧核验**（从首次下达指令开始计帧，默认录 1,000 帧）：
 

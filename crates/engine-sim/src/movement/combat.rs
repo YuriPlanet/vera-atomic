@@ -145,10 +145,11 @@ impl Sim {
             return;
         }
         unit.force_movement = false;
-        let synthetic = unit
-            .orders
-            .front()
-            .is_some_and(|order| order.kind == OrderKind::ForceHold);
+        let synthetic = unit.orders.is_empty()
+            || unit
+                .orders
+                .front()
+                .is_some_and(|order| order.kind == OrderKind::ForceHold);
         if synthetic {
             self.cancel_combat_movement(entity);
             return;
@@ -471,6 +472,20 @@ impl Sim {
             .as_ref()?
             .cell?;
         let unit = self.movement.units.get_mut(entity.slot)?;
+        let same_target = unit.chase_candidate_target == Some((target, include_center));
+        if same_target
+            && unit.guard_retry_at.is_none()
+            && let Some(destination) = unit.chase_destination
+            && destination != current
+            && map.cell(destination).is_some_and(|cell| !cell.blocked)
+            && self
+                .movement
+                .occupancy
+                .owner(destination)
+                .is_none_or(|owner| owner == entity)
+        {
+            return Some(destination);
+        }
         if unit.chase_candidate_target != Some((target, include_center)) {
             unit.chase_candidate_target = Some((target, include_center));
             unit.chase_attempt = 0;
@@ -547,6 +562,7 @@ impl Sim {
             && unit.request.is_none()
             && unit.path.is_empty()
             && self.movement.active.contains(entity.slot as usize)
+            && (unit.chase_destination.is_some() || !unit.orders.is_empty())
         {
             let request = (self.frame, entity);
             unit.request = Some(request);
@@ -560,9 +576,34 @@ impl Sim {
         entity: SlotHandle,
         destination: Option<CellCoord>,
     ) {
+        if self.movement.units.get(entity.slot).is_some_and(|unit| {
+            unit.orders.is_empty() && !unit.force_movement && destination.is_none()
+        }) {
+            self.cancel_combat_movement(entity);
+            return;
+        }
+        let anchor = self
+            .movement
+            .anchors
+            .get(entity.slot as usize)
+            .and_then(Option::as_ref)
+            .and_then(|anchor| anchor.cell);
         let Some(unit) = self.movement.units.get_mut(entity.slot) else {
             return;
         };
+        if unit.orders.is_empty() && unit.force_movement {
+            let Some(anchor) = anchor else {
+                return;
+            };
+            unit.orders.push_back(Order {
+                points: vec![anchor],
+                kind: OrderKind::ForceHold,
+                index: 0,
+            });
+        }
+        if unit.orders.is_empty() && destination.is_none() {
+            return;
+        }
         if destination.is_none() {
             unit.chase_candidate_target = None;
             unit.chase_attempt = 0;
