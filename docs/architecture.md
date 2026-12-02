@@ -21,7 +21,7 @@ flowchart TB
     AssetInputs["本地目录 / MIX"] --> Archive["engine-assets · ArchiveSource<br/>按逻辑名称限量读取"]
     Archive --> Assets["只读资产解码<br/>SHP / VXL / HVA / TMP / PAL / CSF"]
     Map["engine-map<br/>静态地形、格子与通行数据"] --> Sim
-    Sim -->|已提交姿态、操作进度与可选瞬态观察| Session["应用装配与快照适配<br/>engine-client 可执行入口"]
+    Sim -->|批量姿态、操作进度与已提交的瞬态观察| Session["SessionHost<br/>engine-client app"]
     Rules -->|视觉声明、UI 绑定和按钮| Session
     Map -->|TerrainVisuals 的剧场、瓦片和子图标识| Session
     Session --> Protocol["engine-render-proto<br/>地形、实体状态、瞬态事件和本 House 绑定"]
@@ -49,9 +49,9 @@ flowchart TB
 
 应用入口的 `app` 特性用 `engine-assets` 组合目录和 MIX 读取器，并把有序资产源交给地图导入器。地图提供格坐标、地面高度和静态通行数据，仿真持有可变世界状态。表现库读取表现数据包，并共用 `engine-math` 的地形高度标尺。`vera-headless` 只需要 `app`，`vera-client` 同时启用 `app` 和 `window`。[应用资产装配](../crates/engine-client/src/bin/support/retail.rs) · [接口规范](primitive-contracts.md)
 
-零售地图一次导入同时产出 `StaticMap` 和独立的 `TerrainVisuals`。后者保留可玩格的剧场、地块、子图与坡面标识。窗口入口从本局资产栈解析对应的 TMP 与 ISO 调色板，`vera-client` 在场景加载时构建并上传单份地形图集。绘制和地格拾取共用投影矩形、透明度与绘制顺序。[地图导入](../crates/engine-map/src/retail.rs) · [地形图集](../crates/engine-client/src/terrain_art.rs)
+零售地图一次导入同时产出 `StaticMap` 和独立的 `TerrainVisuals`。后者保留可玩格的剧场、地块、子图与坡面标识。窗口入口从本局资产栈解析对应的 TMP 与 ISO 调色板，`vera-client` 在场景加载时构建并上传单份地形图集。地形片元从屏幕位置逆投影到统一的世界像素，再读取图集的颜色与深度以保持分数缩放时的接缝。CPU 拾取与 `Depth32Float` 渲染共用地形和精灵的逐像素深度、透明度和投影。蓝图等透明覆盖层读取深度，实体外观和计量条由客户端组装。[地图导入](../crates/engine-map/src/retail.rs) · [硬件读回](../crates/engine-client/src/gpu/offscreen.rs)
 
-应用从仿真的只读查询组装实体快照与本 House 的界面绑定。启用观察的会话在每个成功提交的帧读出逻辑瞬态事件，表现交接在连续帧间保留事件顺序，实体快照采用最新状态。资源、声音和透明度映射由客户端持有。关闭观察的会话沿用相同的录像与状态哈希。[表现协议](../crates/engine-render-proto/src/lib.rs) · [表现边界](primitive-contracts.md#10-数据驱动-ui-与视觉)
+`SessionHost` 经仿真的单遍只读访问组装实体快照与本 House 的界面绑定。窗口和无界面入口共享宿主，场景脚本负责初始命令和演示巡逻。瞬态事件保留实际提交顺序，实体快照采用最新状态。客户端使用独立的视觉 INI 绑定 SHP、VXL/HVA、调色板与开火偏移。开启或关闭观察使用同一录像和状态哈希。[会话宿主](../crates/engine-client/src/session.rs) · [表现协议](../crates/engine-render-proto/src/lib.rs)
 
 工作区统一采用 `GPL-3.0-only`。门禁允许 `engine-map` 和 `engine-client` 的 `app` 特性单向依赖 `engine-assets`。资产解码库保留上游版权和来源声明。[依赖门禁](../.github/scripts/check-workspace.ps1) · [许可证](../LICENSE) · [资产说明](../crates/engine-assets/NOTICE.md)
 

@@ -348,6 +348,7 @@ pub(crate) fn parse_tile_cell(
         radar_right,
         pixels,
         depth,
+        has_z_data,
         pixel_width,
         pixel_height,
         relative_extra_y: extra_y,

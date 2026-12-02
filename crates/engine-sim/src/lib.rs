@@ -226,6 +226,7 @@ mod damage;
 mod data_link;
 mod effects;
 mod entity_view;
+pub use entity_view::RenderEntityView;
 mod events;
 mod frame;
 mod hash;
@@ -461,8 +462,19 @@ impl Sim {
         self.despawn_entity_with_refund(entity, true);
     }
     fn despawn_entity_with_refund(&mut self, entity: SlotHandle, refund: bool) {
+        self.remove_entity(entity, refund, false);
+    }
+    fn destroy_entity_with_refund(&mut self, entity: SlotHandle, refund: bool) {
+        self.remove_entity(entity, refund, true);
+    }
+    fn remove_entity(&mut self, entity: SlotHandle, refund: bool, destroyed: bool) {
+        let observation = if destroyed {
+            self.capture_presentation_entity_event(entity, true)
+        } else {
+            None
+        };
         self.retire_entity_operations(entity, refund);
-        self.despawn_topology_children(entity, refund);
+        self.despawn_topology_children(entity, refund, destroyed);
         self.remove_data_links(entity);
         let slot = entity.slot;
         let house = self.entities.owners[slot as usize];
@@ -480,6 +492,9 @@ impl Sim {
         self.weapons.despawn(entity);
         self.timers.remove_entity(entity);
         self.release_topology_occupancy(entity);
+        if let Some(observation) = observation {
+            self.record_presentation(observation);
+        }
         self.registry.remove(entity);
         let speed_targets = self.entities.modifiers.speed_targets(entity);
         self.entities.despawn(entity);

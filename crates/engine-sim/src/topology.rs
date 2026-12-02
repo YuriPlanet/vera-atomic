@@ -350,7 +350,12 @@ impl Sim {
             .filter(|index| index.host == host)
             .map_or(&[], |index| index.children.as_slice())
     }
-    pub(super) fn despawn_topology_children(&mut self, host: SlotHandle, refund: bool) {
+    pub(super) fn despawn_topology_children(
+        &mut self,
+        host: SlotHandle,
+        refund: bool,
+        destroyed: bool,
+    ) {
         while let Some(child) = self
             .container_children(host)
             .first()
@@ -362,7 +367,11 @@ impl Sim {
             if !refund {
                 self.mark_ability_refunds_for_destroy(child);
             }
-            self.despawn_entity_with_refund(child, refund);
+            if destroyed {
+                self.destroy_entity_with_refund(child, refund);
+            } else {
+                self.despawn_entity_with_refund(child, refund);
+            }
         }
     }
     fn has_children(&self, host: SlotHandle) -> bool {
@@ -446,7 +455,15 @@ impl Sim {
                 }
                 TopologyOp::Place { .. } => {
                     self.set_topology_state(entity, TopologyState::default());
-                    self.occupy_cells(entity, pose.expect("prepared pose").position, &cells);
+                    let pose = pose.expect("prepared pose");
+                    self.occupy_cells(entity, pose.position, &cells);
+                    if self.presentation.is_some() {
+                        self.record_presentation(crate::PresentationEvent::BlueprintPlaced {
+                            entity: self.registry.id(entity).expect("placed entity"),
+                            template: self.entities.templates[entity.slot as usize],
+                            pose,
+                        });
+                    }
                 }
             }
         }

@@ -86,6 +86,13 @@ fn authored_bindings_and_button_conditions_are_bounded_and_read_only() {
         UiObservationError::Unsupported
     );
     assert_eq!(values[2].as_ref().unwrap().max, 30);
+    let mut via_view = Vec::new();
+    sim.visit_render_entities(|view| {
+        assert_eq!(view.entity, entity);
+        view.visit_bindings(&mut 3, |value| via_view.push(value))
+            .unwrap();
+    });
+    assert_eq!(via_view, values);
     let mut limited = 1;
     let mut first = 0;
     assert_eq!(

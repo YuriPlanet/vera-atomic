@@ -20,6 +20,7 @@ struct Mask {
     width: u32,
     height: u32,
     alpha: Vec<u8>,
+    depth: Vec<u8>,
 }
 struct Artwork {
     masks: Vec<Mask>,
@@ -98,6 +99,7 @@ impl TerrainIndex {
                             .iter()
                             .map(|pixel| pixel[3])
                             .collect(),
+                        depth: tile.depth.clone(),
                     })
                     .collect(),
                 tiles: art.cells.clone(),
@@ -108,46 +110,66 @@ impl TerrainIndex {
     pub fn height(&self, x: i32, y: i32) -> i16 {
         self.heights.get(&(x, y)).map_or(0, |cell| cell.height)
     }
-    fn pick(&self, camera: &Camera, screen: [f32; 2]) -> Option<&Cell> {
+    fn pick_with_depth(&self, camera: &Camera, screen: [f32; 2]) -> Option<(&Cell, f32)> {
         let p = camera.world(screen);
         let key = ((p[0] / CHUNK).floor() as i32, (p[1] / CHUNK).floor() as i32);
         self.chunks
             .get(&key)?
             .iter()
             .copied()
-            .filter(|&i| {
+            .filter_map(|i| {
+                let c = &self.cells[i];
+                let base = crate::sprite::world_depth([
+                    c.x as f32 + 0.5,
+                    c.y as f32 + 0.5,
+                    f32::from(c.height) * (13.0 / 32.0),
+                ]);
                 if let Some(art) = &self.artwork {
                     let (min, max) = art.bounds[i];
                     if p[0] < min[0] || p[1] < min[1] || p[0] >= max[0] || p[1] >= max[1] {
-                        return false;
+                        return None;
                     }
                     let mask = &art.masks[art.tiles[i] as usize];
                     let x = (p[0] - min[0]).floor() as usize;
                     let y = (p[1] - min[1]).floor() as usize;
-                    return x < mask.width as usize
-                        && y < mask.height as usize
-                        && mask.alpha[y * mask.width as usize + x] != 0;
+                    if x >= mask.width as usize || y >= mask.height as usize {
+                        return None;
+                    }
+                    let pixel = y * mask.width as usize + x;
+                    // TMP's depth byte increases away from the viewer. Its
+                    // flat diamond centre is byte 15 on the 30-row grid.
+                    return (mask.alpha[pixel] != 0)
+                        .then_some((i, base + 15.0 - f32::from(mask.depth[pixel])));
                 }
-                let c = &self.cells[i];
                 let center = project_cell(c.x, c.y, c.height);
-                (p[0] - center[0]).abs() / HALF_WIDTH + (p[1] - center[1]).abs() / HALF_HEIGHT
-                    <= 1.0
+                ((p[0] - center[0]).abs() / HALF_WIDTH + (p[1] - center[1]).abs() / HALF_HEIGHT
+                    <= 1.0)
+                    .then_some((i, base))
             })
-            .max_by_key(|&i| {
-                let c = &self.cells[i];
-                if self.artwork.is_some() {
-                    (i64::from(c.x) + i64::from(c.y), 0, 0, i)
-                } else {
-                    (i64::from(c.x) + i64::from(c.y), c.x, c.y, i)
-                }
+            .max_by(|&(a, da), &(b, db)| {
+                da.total_cmp(&db).then_with(|| {
+                    let key = |i: usize| {
+                        let c = &self.cells[i];
+                        if self.artwork.is_some() {
+                            (i64::from(c.x) + i64::from(c.y), 0, 0, i)
+                        } else {
+                            (i64::from(c.x) + i64::from(c.y), c.x, c.y, i)
+                        }
+                    };
+                    key(a).cmp(&key(b))
+                })
             })
-            .map(|i| &self.cells[i])
+            .map(|(i, depth)| (&self.cells[i], depth))
+    }
+    pub fn visible_depth(&self, camera: &Camera, screen: [f32; 2]) -> Option<f32> {
+        self.pick_with_depth(camera, screen).map(|(_, depth)| depth)
     }
     pub fn pick_cell(&self, camera: &Camera, screen: [f32; 2]) -> Option<(i32, i32)> {
-        self.pick(camera, screen).map(|c| (c.x, c.y))
+        self.pick_with_depth(camera, screen)
+            .map(|(c, _)| (c.x, c.y))
     }
     pub fn pick_walkable(&self, camera: &Camera, screen: [f32; 2]) -> Option<(i32, i32)> {
-        let cell = self.pick(camera, screen)?;
+        let (cell, _) = self.pick_with_depth(camera, screen)?;
         if self.artwork.is_some() {
             return (!cell.blocked).then_some((cell.x, cell.y));
         }
@@ -170,6 +192,37 @@ mod tests {
             offset_x,
             offset_y,
             rgba,
+            depth: vec![0; (width * height) as usize],
+        }
+    }
+
+    #[test]
+    fn tmp_depth_is_relative_to_cell_centre_and_larger_bytes_are_farther() {
+        let terrain = TerrainPacket {
+            cells: vec![Cell {
+                x: 0,
+                y: 0,
+                height: 0,
+                blocked: false,
+            }],
+        };
+        let mut image = tile(3, 1, 0, 0, &[255; 3]);
+        image.depth = vec![1, 15, 29];
+        let art = TerrainArt {
+            tiles: vec![image],
+            cells: vec![0],
+        };
+        let index = TerrainIndex::with_art(&terrain, &art).unwrap();
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [100.0; 2],
+        };
+        let min = crate::terrain_art::rect(&terrain.cells[0], &art.tiles[0]).0;
+        let base = crate::sprite::world_depth([0.5, 0.5, 0.0]);
+        for (x, delta) in [14.0, 0.0, -14.0].into_iter().enumerate() {
+            let point = camera.screen([min[0] + x as f32 + 0.5, min[1] + 0.5]);
+            assert_eq!(index.visible_depth(&camera, point), Some(base + delta));
         }
     }
 

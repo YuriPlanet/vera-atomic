@@ -261,8 +261,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         &entry.to_string_lossy(),
         count,
     )?;
-    let (rules, map) = session.scenario_fingerprints();
-    let (houses, setup_commands) = session.setup_sizes();
+    let (rules, map) = session.host.scenario_fingerprints();
+    let houses = session.host.houses().len();
+    let setup_commands = session.host.setup_commands().len();
     println!("map={map:016x} rules={rules:016x} houses={houses} setup={setup_commands}");
     if let Some(output) = output {
         let replay = session.record_scripted(frames)?;
@@ -278,7 +279,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         progress.live,
         progress.arrived,
         progress.cycled,
-        session.state_hash()
+        session.host.sim().state_hash()
     );
     Ok(())
 }

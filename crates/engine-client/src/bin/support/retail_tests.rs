@@ -112,7 +112,7 @@ fn retail_anytown_art_and_anchors() {
         .map(|cell| cell.coord)
         .collect();
     let session = crate::support::demo::DemoSession::from_map(imported.map, 1).unwrap();
-    let terrain = session.terrain();
+    let terrain = session.host.terrain();
     let stats = CacheStats::default();
     let static_geometry = StaticGeometry::with_art(terrain, &art, &stats).unwrap();
     let index = TerrainIndex::with_art(terrain, &art).unwrap();
@@ -156,10 +156,10 @@ fn retail_anytown_art_and_anchors() {
                         x: cell.x + dx,
                         y: cell.y + dy,
                     };
-                    let flat = session.map.cell(neighbor)?;
+                    let flat = session.host.map().cell(neighbor)?;
                     if flat.height == cell.height
                         || occupied_ramps.contains(&neighbor)
-                        || !session.map.can_cross(coord, neighbor)
+                        || !session.host.map().can_cross(coord, neighbor)
                     {
                         return None;
                     }
@@ -221,7 +221,7 @@ fn retail_anytown_art_and_anchors() {
     );
     assert!(u32::from(frame.frame_x) + u32::from(frame.frame_width) <= u32::from(shape.width));
     assert!(u32::from(frame.frame_y) + u32::from(frame.frame_height) <= u32::from(shape.height));
-    let mut pose = session.snapshot().entities[0];
+    let mut pose = session.host.snapshot().entities[0];
     pose.x = (i64::from(ramp.x) << 32) + (1 << 31);
     pose.y = (i64::from(ramp.y) << 32) + (1 << 31);
     pose.z = engine_math::terrain_level_z(ramp.height).to_bits();
@@ -235,7 +235,7 @@ fn retail_anytown_art_and_anchors() {
     let atlas = static_geometry.texture().unwrap();
     println!(
         "map={:016x} cells={} tile_images={} ramps={} atlas={}x{} tested_ramp=({},{};h={}) flat_neighbor=({},{}) shp=gi.shp frame0={}x{} canvas=({},{};{}x{}) anchored_offset={shp_offset:?} builds={}",
-        session.scenario_fingerprints().1,
+        session.host.scenario_fingerprints().1,
         art.cells.len(),
         art.tiles.len(),
         occupied_ramps.len(),
@@ -337,6 +337,7 @@ fn retail_anytown_art_and_anchors() {
                 height: u32::from(frame.frame_height),
                 offset_x: 30 + shp_offset[0],
                 offset_y: 15 + shp_offset[1],
+                depth: vec![0; usize::from(frame.frame_width) * usize::from(frame.frame_height)],
                 rgba: pixels,
             }],
         };

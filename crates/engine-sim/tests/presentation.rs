@@ -119,14 +119,15 @@ fn observed_and_unobserved_worlds_match_with_launch_and_arrival() {
         observed.step(&[]).unwrap();
         plain.step(&[]).unwrap();
         assert_eq!(observed.state_hash(), plain.state_hash());
-        if let [
-            PresentationEvent::ProjectileArrived {
-                projectile: id,
-                template,
-                pose,
-                target: bound,
-            },
-        ] = observed.presentation_events()
+        if let Some(PresentationEvent::ProjectileArrived {
+            projectile: id,
+            template,
+            pose,
+            target: bound,
+        }) = observed
+            .presentation_events()
+            .iter()
+            .find(|event| matches!(event, PresentationEvent::ProjectileArrived { .. }))
         {
             assert_eq!(
                 (*id, *template, pose.position, *bound),
@@ -147,13 +148,14 @@ fn weapon_fire_captures_source_even_if_dispatch_kills_it() {
     sim.set_presentation_enabled(true);
     sim.step(&[spawn(shooter, 0, 0), spawn(victim, 1, 2)])
         .unwrap();
-    let [
-        PresentationEvent::WeaponFired {
-            source,
-            source_pose,
-            ..
-        },
-    ] = sim.presentation_events()
+    let Some(PresentationEvent::WeaponFired {
+        source,
+        source_pose,
+        ..
+    }) = sim
+        .presentation_events()
+        .iter()
+        .find(|event| matches!(event, PresentationEvent::WeaponFired { .. }))
     else {
         panic!(
             "expected accepted weapon fire: {:?}",
@@ -176,11 +178,20 @@ fn selected_shooter_killed_by_an_earlier_shot_does_not_fire() {
     sim.set_presentation_enabled(true);
     sim.step(&[spawn(shooter, 0, 0), spawn(shooter, 1, 2)])
         .unwrap();
-    assert_eq!(sim.presentation_events().len(), 1);
-    assert!(matches!(
-        sim.presentation_events()[0],
-        PresentationEvent::WeaponFired { .. }
-    ));
+    assert_eq!(
+        sim.presentation_events()
+            .iter()
+            .filter(|event| matches!(event, PresentationEvent::WeaponFired { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(
+        sim.presentation_events()
+            .iter()
+            .filter(|event| matches!(event, PresentationEvent::EntityDestroyed { .. }))
+            .count(),
+        1
+    );
     assert_eq!(sim.entities().count(), 1);
 }
 

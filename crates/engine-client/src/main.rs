@@ -6,21 +6,23 @@ use engine_client::{
     geometry::{self, CacheStats, StaticGeometry},
     gpu::Gpu,
     presentation::{Handoff, PublishError},
-    select,
     terrain::TerrainIndex,
 };
 #[path = "bin/support/mod.rs"]
 mod support;
+mod window_visuals;
 use engine_net::{MAX_RECORDING_FRAMES, MAX_WAYPOINTS};
 use engine_render_proto::{Handle, RenderFramePacket};
 use std::{
     collections::{BTreeSet, VecDeque},
     error::Error,
+    io::Read,
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
 use support::demo::{DemoSession, Order};
+use window_visuals::{SceneVisuals, append_effects, append_meters, meter_colors, select_visible};
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
@@ -31,6 +33,30 @@ use winit::{
 
 const TICK: Duration = Duration::from_millis(50);
 const PRESENTATION_QUEUE_CAPACITY: usize = 65_536;
+const MAX_VISUAL_CONFIG_BYTES: usize = 1024 * 1024;
+
+fn read_visual_config(
+    path: &Path,
+    host: &engine_client::session::SessionHost,
+) -> Result<engine_client::visuals::VisualConfig, Box<dyn Error>> {
+    let mut content = String::new();
+    std::fs::File::open(path)?
+        .take(MAX_VISUAL_CONFIG_BYTES as u64 + 1)
+        .read_to_string(&mut content)?;
+    if content.len() > MAX_VISUAL_CONFIG_BYTES {
+        return Err(format!(
+            "visual configuration exceeds the size limit: {}",
+            path.display()
+        )
+        .into());
+    }
+    Ok(engine_client::visuals::VisualConfig::compile(
+        &path.to_string_lossy(),
+        &content,
+        host.rules(),
+        host.symbols(),
+    )?)
+}
 
 fn waits_for_first_order(recording: bool, ticks: u64, has_order: bool) -> bool {
     recording && ticks == 0 && !has_order
@@ -49,7 +75,9 @@ struct App {
     window_size: [u32; 2],
     frame: RenderFramePacket,
     presentation: Handoff,
+    visuals: SceneVisuals,
     visual_alpha: Vec<Option<i64>>,
+    meter_colors: Vec<[f32; 3]>,
     terrain_index: TerrainIndex,
     terrain_geometry: StaticGeometry,
     cache_stats: CacheStats,
@@ -72,7 +100,7 @@ struct App {
 }
 
 impl App {
-    fn deliver_cues(&mut self) {
+    fn deliver_cues(&mut self) -> Result<(), engine_client::visuals::VisualError> {
         let batch = self.presentation.take();
         if batch.dropped != 0 {
             eprintln!("presentation cues dropped: {}", batch.dropped);
@@ -83,8 +111,13 @@ impl App {
                 batch.missed_frames
             );
         }
-        // This slice transfers raw cues once; visual/audio playback is a later consumer.
-        drop(batch);
+        let dropped = self
+            .visuals
+            .update(&self.frame, &batch.cues, &self.visual_alpha)?;
+        if dropped != 0 {
+            eprintln!("presentation effects dropped: {dropped}");
+        }
+        Ok(())
     }
 
     fn title(&self) -> String {
@@ -185,7 +218,14 @@ impl App {
             (MouseButton::Left, ElementState::Pressed) => self.drag = Some(self.cursor),
             (MouseButton::Left, ElementState::Released) => {
                 if let Some(start) = self.drag.take() {
-                    let found = select(&camera, &self.frame.entities, start, self.cursor);
+                    let found = select_visible(
+                        &camera,
+                        &self.terrain_index,
+                        &self.frame.entities,
+                        &self.visuals.sprites,
+                        start,
+                        self.cursor,
+                    );
                     if !self.shift {
                         self.selected.clear();
                     }
@@ -243,7 +283,7 @@ impl ApplicationHandler for App {
         };
         let size = window.inner_size();
         self.camera = Some(Camera::fit(
-            self.session.terrain(),
+            self.session.host.terrain(),
             [size.width.max(1) as f32, size.height.max(1) as f32],
         ));
         match pollster::block_on(Gpu::new(
@@ -315,18 +355,26 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
-                self.deliver_cues();
                 if let (Some(camera), Some(gpu)) = (&self.camera, &mut self.gpu) {
-                    let vertices = geometry::build(
+                    let mut draws = geometry::build_with_sprites(
                         camera,
                         &self.terrain_index,
                         &self.terrain_geometry,
-                        (&self.frame, &self.visual_alpha),
+                        (&self.frame, &self.visual_alpha, &self.visuals.sprites),
                         &self.selected,
                         self.drag.map(|start| (start, self.cursor)),
                         self.patrol.as_deref().unwrap_or(&[]),
                     );
-                    if let Err(e) = gpu.render(camera, &vertices) {
+                    append_effects(&mut draws, self.visuals.effects(), self.frame.frame);
+                    append_meters(
+                        &mut draws,
+                        camera,
+                        &self.frame,
+                        &self.visuals.sprites,
+                        &self.meter_colors,
+                        &self.selected,
+                    );
+                    if let Err(e) = gpu.render(camera, &draws) {
                         self.fail(event_loop, e);
                         return;
                     }
@@ -367,7 +415,7 @@ impl ApplicationHandler for App {
             if submitted {
                 self.order_rejected = self.session.order_rejected();
             }
-            self.frame = self.session.snapshot();
+            self.frame = self.session.host.snapshot();
             let frame_number = self.frame.frame;
             let cues = std::mem::replace(
                 &mut self.frame.transient_fx,
@@ -389,6 +437,10 @@ impl ApplicationHandler for App {
             {
                 eprintln!("presentation cue delivery error: {error:?}");
             }
+            if let Err(error) = self.deliver_cues() {
+                self.fail(event_loop, error);
+                return;
+            }
             let live: BTreeSet<_> = self
                 .frame
                 .entities
@@ -400,7 +452,6 @@ impl ApplicationHandler for App {
             self.next_tick = now + TICK;
             self.update_title();
             if self.recording && self.frames.is_some_and(|limit| self.ticks >= limit) {
-                self.deliver_cues();
                 event_loop.exit();
                 return;
             }
@@ -424,20 +475,26 @@ fn main() -> Result<(), Box<dyn Error>> {
     let is_spawn = args
         .first()
         .is_some_and(|a| a.eq_ignore_ascii_case("-SPAWN"));
-    if is_spawn && args.len() != 1 {
-        return Err("-SPAWN does not accept additional arguments".into());
-    }
     if !is_spawn && args.len() < 3 {
         return Err(
-            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--frames N] [--record PATH]".into(),
+            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--frames N] [--record PATH] [--visuals INI]".into(),
         );
     }
     let mut count = 1000;
     let mut frames = None;
     let mut record = None;
-    let mut i = 3;
+    let mut visual_file = None;
+    let mut i = if is_spawn { 1 } else { 3 };
     while i < args.len() {
-        if args[i] == "--frames" {
+        if args[i] == "--visuals" {
+            i += 1;
+            if visual_file.is_some() {
+                return Err("--visuals may only be specified once".into());
+            }
+            visual_file = Some(Path::new(args.get(i).ok_or("--visuals requires a path")?));
+        } else if is_spawn {
+            return Err("-SPAWN accepts only an optional --visuals INI argument".into());
+        } else if args[i] == "--frames" {
             i += 1;
             frames = Some(
                 args.get(i)
@@ -473,21 +530,35 @@ fn main() -> Result<(), Box<dyn Error>> {
         (DemoSession::from_map(map.map, count)?, [1280, 800], art)
     };
     if record.is_some() {
-        session.start_recording()?;
+        session.host.start_recording()?;
     }
-    session.enable_presentation();
-    let frame = session.snapshot();
-    let visual_alpha = session.visual_alpha();
-    let terrain_index = TerrainIndex::with_art(session.terrain(), &art)?;
+    session.host.enable_presentation();
+    let frame = session.host.snapshot();
+    let visual_alpha = session.host.visual_alpha();
+    let meter_colors = meter_colors(session.host.rules());
+    let mut visuals = if let Some(path) = visual_file {
+        SceneVisuals::load(
+            read_visual_config(path, &session.host)?,
+            art.source(),
+            session.host.map().bounds(),
+        )?
+    } else {
+        SceneVisuals::new(session.host.map().bounds())
+    };
+    visuals.update(&frame, &frame.transient_fx.cues, &visual_alpha)?;
+    let terrain_index = TerrainIndex::with_art(session.host.terrain(), &art.terrain)?;
     let cache_stats = CacheStats::default();
-    let terrain_geometry = StaticGeometry::with_art(session.terrain(), &art, &cache_stats)?;
+    let terrain_geometry =
+        StaticGeometry::with_art(session.host.terrain(), &art.terrain, &cache_stats)?;
     drop(art);
     let mut app = App {
         window_size,
         session,
         frame,
         presentation: Handoff::new(PRESENTATION_QUEUE_CAPACITY),
+        visuals,
         visual_alpha,
+        meter_colors,
         terrain_index,
         terrain_geometry,
         cache_stats,
@@ -513,30 +584,34 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err(error.into());
     }
     if let Some(path) = record {
-        let replay = app.session.finish_recording()?;
+        let replay = app.session.host.finish_recording()?;
         if replay.frame_count() == 0 {
             return Err("no orders were recorded; no replay was saved".into());
         }
         replay.write_file(&path)?;
         let progress = app.session.progress();
         println!(
-            "selected={} live={} arrived={} cycled={} state_hash={:016x} recorded_frames={} terrain_builds={} terrain_uploads={} path={}",
+            "selected={} live={} arrived={} cycled={} state_hash={:016x} recorded_frames={} terrain_builds={} terrain_uploads={} sprite_instances={} authored_sprites={} path={}",
             app.selected.len(),
             progress.live,
             progress.arrived,
             progress.cycled,
-            app.session.state_hash(),
+            app.session.host.sim().state_hash(),
             replay.frame_count(),
             app.cache_stats.builds(),
             app.cache_stats.uploads(),
+            app.visuals.sprites.instances.len(),
+            app.visuals.authored_sprites,
             path.display(),
         );
     } else {
         println!(
-            "ticks={} terrain_builds={} terrain_uploads={}",
+            "ticks={} terrain_builds={} terrain_uploads={} sprite_instances={} authored_sprites={}",
             app.ticks,
             app.cache_stats.builds(),
             app.cache_stats.uploads(),
+            app.visuals.sprites.instances.len(),
+            app.visuals.authored_sprites,
         );
     }
     Ok(())

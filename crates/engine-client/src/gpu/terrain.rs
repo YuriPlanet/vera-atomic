@@ -10,18 +10,38 @@ const SHADER: &str = r#"
 struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(0) var terrain: texture_2d<f32>;
-@group(1) @binding(1) var terrain_sampler: sampler;
-struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32> };
-struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> };
+@group(1) @binding(1) var terrain_depth: texture_2d<f32>;
+struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32 };
+struct Output {
+    @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(flat) anchor_uv: vec2<f32>,
+    @location(1) @interpolate(flat) anchor_world: vec2<f32>,
+    @location(2) depth: f32,
+};
+struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
 @vertex fn vs_main(v: Input) -> Output {
     var o: Output;
     let p = (v.position - camera.center_zoom.xy) * camera.center_zoom.z;
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, 0.0, 1.0);
-    o.uv = v.uv;
+    o.anchor_uv = v.uv;
+    o.anchor_world = v.position;
+    o.depth = v.depth;
     return o;
 }
-@fragment fn fs_main(v: Output) -> @location(0) vec4<f32> {
-    return textureSample(terrain, terrain_sampler, v.uv);
+@fragment fn fs_main(v: Output) -> Fragment {
+    var out: Fragment;
+    // All tiles sample the same integer world pixel, even when rasterized at
+    // fractional zoom. The atlas-to-world offset is integral per tile.
+    let world = (v.position.xy - camera.size.xy * 0.5) / camera.center_zoom.z + camera.center_zoom.xy;
+    let atlas_size = vec2<f32>(textureDimensions(terrain));
+    let offset = vec2<i32>(round(v.anchor_uv * atlas_size - v.anchor_world));
+    let texel = vec2<i32>(floor(world)) + offset;
+    out.color = textureLoad(terrain, texel, 0);
+    if (out.color.a == 0.0) { discard; }
+    // TMP Z grows away from the viewer; the flat 30-row diamond centre is 15.
+    let local = round(textureLoad(terrain_depth, texel, 0).r * 255.0);
+    out.depth = clamp(1.0 - (v.depth + 15.0 - local - camera.size.z) * camera.size.w, 0.0, 1.0);
+    return out;
 }
 "#;
 
@@ -54,6 +74,7 @@ impl TexturedTerrain {
             || atlas.width > limit
             || atlas.height > limit
             || expected != atlas.rgba.len() as u64
+            || u64::from(atlas.width) * u64::from(atlas.height) != atlas.depth.len() as u64
             || terrain.texture_vertices().len() != terrain.terrain_vertex_count()
         {
             return Err("terrain atlas dimensions or geometry do not match the GPU limits".into());
@@ -84,16 +105,32 @@ impl TexturedTerrain {
             dimensions,
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("terrain nearest sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
-            ..Default::default()
+        let depth_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("terrain depth atlas"),
+            size: dimensions,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
         });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &depth_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &atlas.depth,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(atlas.width),
+                rows_per_image: Some(atlas.height),
+            },
+            dimensions,
+        );
+        let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let atlas_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("terrain atlas layout"),
             entries: &[
@@ -110,7 +147,11 @@ impl TexturedTerrain {
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -125,7 +166,7 @@ impl TexturedTerrain {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
+                    resource: wgpu::BindingResource::TextureView(&depth_view),
                 },
             ],
         });
@@ -148,7 +189,7 @@ impl TexturedTerrain {
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<TextureVertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32],
                 })],
             },
             fragment: Some(wgpu::FragmentState {
@@ -162,7 +203,7 @@ impl TexturedTerrain {
                 })],
             }),
             primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
+            depth_stencil: Some(super::depth_state(true, wgpu::CompareFunction::LessEqual)),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,

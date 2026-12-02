@@ -16,7 +16,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 | **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V20 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
 | **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`、自动武器与飞行、生产与经济、多段选点技能、容器与挂点、陆地蓝图占地、局部友军让格、V26 回放 | 混合地形占地、复杂容器组合、空中碰撞、遭遇战 AI |
 | **地图与资产** | 原版 `.map` 地形高度与 `GroundTrack` 通行网格导入、A* 有界寻路与局部编队、按需地格信号、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 只读解码 | 桥梁表面、32 玩家战争迷雾、`.vpak` 容器（署名清单与离线内容指纹） |
-| **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议与瞬态事件交接、静态地形缓冲 + `wgpu` 窗口渲染、框选/移动/追加巡逻、无界面入口 `vera-headless`、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 声明式侧栏、硬件深度缓冲批渲染、真实素材与瞬态效果、CnCNet 战役启动和 L2 锁步联机 |
+| **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，TMP/SHP/VXL 的 `wgpu` 深度渲染与瞬态效果，框选/移动/追加巡逻，无界面入口 `vera-headless`，[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 声明式侧栏、完整对局操作、VPL 光照、CnCNet 战役启动和 L2 锁步联机 |
 
 ---
 
@@ -86,6 +86,10 @@ cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03
 ```
 
 窗口从本机 MIX 读取真实 TMP 地形与剧场调色板。图集在打开场景时构建并上传，窗口内的平移、缩放和地格拾取共用投影与地形像素。Anytown 零售回归覆盖一处真实坡面接缝和 GI 样本锚点。[地形回归](crates/engine-client/src/bin/support/retail_tests.rs)
+
+窗口入口接受 `--visuals INI`。可将 [Scout 零售外观示例](crates/engine-client/tests/fixtures/retail-scout-visuals.ini) 传给示例场景，使用本机 MIX 的 GI 素材。`[Visual:模板名]` 绑定图像、调色板、锚点和朝向帧。VXL 另指定 HVA，`FireFLH.武器槽` 使用前、左、上三个 lepton 偏移，`FireBeam.武器槽=yes` 绘制即时光束。视觉文件由客户端加载，修改它不会改变已编译规则或录像。[视觉配置](crates/engine-client/src/visuals/config.rs)
+
+真实 TMP 的局部深度参与绘制和地格拾取。不透明实体写入硬件深度，蓝图、计量条及瞬态光束通过透明层绘制。VXL/HVA 朝向帧使用有界体素光栅和 PAL 基色。[深度读回测试](crates/engine-client/src/gpu/offscreen.rs) · [零售同屏回归](crates/engine-client/src/window_visuals/retail_tests.rs)
 
 窗口操作：**左键拖框**选择单位，**右键**移动；按 `P` 进入巡逻草稿模式后**右键**打点，`Enter` 提交、`Shift+Enter` 追加、`Esc` 取消；**滚轮**缩放，**中键拖动**或 `WASD` / 方向键平移。
 

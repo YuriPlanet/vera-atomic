@@ -126,9 +126,48 @@ pub struct VxlFile {
     pub limbs: Vec<VxlLimb>,
 }
 
+/// Independent total work limits for decoding one VXL file.
+#[derive(Clone, Copy, Debug)]
+pub struct VxlDecodeLimits {
+    pub max_limbs: usize,
+    pub max_voxels: usize,
+    pub max_columns: usize,
+    pub max_spans: usize,
+}
+
+/// Work actually consumed, for sharing a budget across several assets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VxlDecodeWork {
+    pub limbs: usize,
+    pub voxels: usize,
+    pub columns: usize,
+    pub spans: usize,
+}
+
 impl VxlFile {
     /// Parse a VXL file from raw bytes.
     pub fn from_bytes(data: &[u8]) -> Result<Self, AssetError> {
+        Self::from_bytes_bounded(
+            data,
+            VxlDecodeLimits {
+                max_limbs: usize::MAX,
+                max_voxels: usize::MAX,
+                max_columns: usize::MAX,
+                max_spans: usize::MAX,
+            },
+        )
+    }
+
+    /// Parse using cumulative budgets, including repeated references to spans.
+    pub fn from_bytes_bounded(data: &[u8], limits: VxlDecodeLimits) -> Result<Self, AssetError> {
+        Self::from_bytes_bounded_with_work(data, limits).map(|(file, _)| file)
+    }
+
+    /// As `from_bytes_bounded`, also returning the work used for aggregate budgets.
+    pub fn from_bytes_bounded_with_work(
+        data: &[u8],
+        limits: VxlDecodeLimits,
+    ) -> Result<(Self, VxlDecodeWork), AssetError> {
         let (
             Some(magic),
             Some(palette_count),
@@ -162,6 +201,11 @@ impl VxlFile {
         if limb_count == 0 {
             return Err(AssetError::InvalidVxlFile {
                 reason: "Limb count is zero".to_string(),
+            });
+        }
+        if limb_count as usize > limits.max_limbs {
+            return Err(AssetError::InvalidVxlFile {
+                reason: "limb decode budget exceeded".to_owned(),
             });
         }
 
@@ -209,26 +253,38 @@ impl VxlFile {
 
         // Parse each limb: header + tailer + voxel data.
         let mut limbs: Vec<VxlLimb> = Vec::with_capacity(limb_count as usize);
+        let mut work = vxl_decode::DecodeWork {
+            voxels: limits.max_voxels,
+            columns: limits.max_columns,
+            spans: limits.max_spans,
+        };
+        let layout = LimbLayout {
+            tailer_count,
+            sections_start,
+            body_start,
+            tailers_start,
+        };
         for i in 0..limb_count as usize {
-            let limb: VxlLimb = parse_limb(
-                data,
-                i,
-                tailer_count,
-                sections_start,
-                body_start,
-                tailers_start,
-                &native_body,
-            )?;
+            let limb: VxlLimb = parse_limb(data, i, layout, &native_body, &mut work)?;
             limbs.push(limb);
         }
 
-        Ok(VxlFile {
-            limb_count,
-            body_size,
-            #[cfg(any(test, feature = "test-support"))]
-            palette,
-            limbs,
-        })
+        let usage = VxlDecodeWork {
+            limbs: limbs.len(),
+            voxels: limits.max_voxels - work.voxels,
+            columns: limits.max_columns - work.columns,
+            spans: limits.max_spans - work.spans,
+        };
+        Ok((
+            VxlFile {
+                limb_count,
+                body_size,
+                #[cfg(any(test, feature = "test-support"))]
+                palette,
+                limbs,
+            },
+            usage,
+        ))
     }
 }
 
@@ -273,16 +329,28 @@ impl SectionTailer {
     }
 }
 
-/// Parse a single limb from its header + tailer + voxel data.
-fn parse_limb(
-    data: &[u8],
-    index: usize,
+#[derive(Clone, Copy)]
+struct LimbLayout {
     tailer_count: u32,
     sections_start: usize,
     body_start: usize,
     tailers_start: usize,
+}
+
+/// Parse a single limb from its header + tailer + voxel data.
+fn parse_limb(
+    data: &[u8],
+    index: usize,
+    layout: LimbLayout,
     native_body: &std::sync::Arc<[u8]>,
+    work: &mut vxl_decode::DecodeWork,
 ) -> Result<VxlLimb, AssetError> {
+    let LimbLayout {
+        tailer_count,
+        sections_start,
+        body_start,
+        tailers_start,
+    } = layout;
     let past_the_file = || AssetError::InvalidVxlFile {
         reason: format!("Limb {index} lies past the end of the file"),
     };
@@ -324,12 +392,9 @@ fn parse_limb(
     let voxels: Vec<VxlVoxel> = vxl_decode::decode_limb_voxels(
         data,
         body_start,
-        span_start_off,
-        span_end_off,
-        data_span_off,
-        size_x,
-        size_y,
-        size_z,
+        [span_start_off, span_end_off, data_span_off],
+        [size_x, size_y, size_z],
+        work,
     )?;
 
     Ok(VxlLimb {

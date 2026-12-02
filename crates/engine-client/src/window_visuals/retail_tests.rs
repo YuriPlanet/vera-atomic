@@ -1,0 +1,357 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::{
+    collections::BTreeSet,
+    io::{BufWriter, Write},
+    path::PathBuf,
+};
+
+use engine_client::{
+    Camera, HALF_HEIGHT, HALF_WIDTH, HEIGHT_STEP,
+    geometry::{self, CacheStats, StaticGeometry},
+    gpu::render_offscreen,
+    project, project_cell,
+    session::SessionHost,
+    sprite,
+    terrain::TerrainIndex,
+};
+use engine_map::CellCoord;
+use engine_math::SimFixed;
+use engine_render_proto::{RenderFramePacket, fx::CueKind};
+use engine_schema::compile_ini;
+use engine_sim::{Command, HouseId, HouseSetup, Position};
+
+use super::{SceneVisuals, Shape, VisualConfig};
+use crate::support::retail;
+
+const VISUALS: &str = concat!(
+    include_str!("../../tests/fixtures/retail-scout-visuals.ini"),
+    r#"
+FireFLH.Gun=60,0,110
+FireBeam.Gun=yes
+[Visual:Tank]
+Kind=VXL
+Image=gtnk.vxl
+HVA=gtnk.hva
+Palette=unittem.pal
+Anchor=0,0
+Idle.Facings=32
+[Visual:Plant]
+Kind=SHP
+Image=ggpowr.shp
+Palette=unittem.pal
+Anchor=70,106
+[Visual:Plan]
+Kind=SHP
+Image=ggpowr.shp
+Palette=unittem.pal
+Anchor=70,106
+Alpha=35%
+"#
+);
+
+const RULES: &str = r#"
+[Tag:Target]
+[Counter:Shield]
+Scope=Entity
+Min=0
+Max=20
+Initial=12
+[UiSlot:ShieldBar]
+Color=Blue
+[UiBinding:ShieldMeter]
+Source=EntityCounter(Shield)
+VisualSlot=ShieldBar
+[Entity:Scout]
+Vitality.MaxHP=100
+Weapons.Slots=Gun
+[Entity:Tank]
+Vitality.MaxHP=200
+Tags=Target
+Counters=Shield
+UiBindings=ShieldMeter
+[Entity:Plant]
+Vitality.MaxHP=200
+[Entity:Plan]
+Blueprint=yes
+Footprint=Offset(0,0)
+[SearchArea:Acquisition]
+Radius=8
+[WeaponSlot:Gun]
+Ability=Fire
+SearchArea=Acquisition
+TargetFilter=Enemy
+[Filter:Enemy]
+AllowRelation=Enemy
+RequireTags=Target
+[Ability:Fire]
+TriggerMode=Auto
+Cooldown=100
+Effects=Eff_DealDamage(Target,20)
+"#;
+
+fn center(cell: CellCoord) -> Position {
+    let coordinate = |value| SimFixed::from_bits((i64::from(value) << 32) + (1 << 31));
+    Position {
+        x: coordinate(cell.x),
+        y: coordinate(cell.y),
+    }
+}
+
+fn assert_flat_terrain_has_no_seam_holes(
+    camera: &Camera,
+    index: &TerrainIndex,
+    rgba: &[u8],
+    anchor: CellCoord,
+    height: i16,
+) {
+    let width = camera.size[0] as usize;
+    let mut holes = 0;
+    let mut covered_on_cpu = 0;
+    for (offset, pixel) in rgba.as_chunks::<4>().0.iter().enumerate() {
+        if *pixel != [53, 60, 66, 255] {
+            continue;
+        }
+        let screen = [(offset % width) as f32 + 0.5, (offset / width) as f32 + 0.5];
+        let [world_x, world_y] = camera.world(screen);
+        let sum = (world_y + f32::from(height) * HEIGHT_STEP) / HALF_HEIGHT;
+        let difference = world_x / HALF_WIDTH;
+        let [x, y] = [(sum + difference) * 0.5, (sum - difference) * 0.5];
+        if (x - anchor.x as f32 - 0.5).abs() < 3.0 && (y - anchor.y as f32 - 0.5).abs() < 3.0 {
+            holes += 1;
+            covered_on_cpu += usize::from(index.pick_cell(camera, screen).is_some());
+        }
+    }
+    println!(
+        "zoom={} flat_ground_seam_holes={holes} cpu_still_picks={covered_on_cpu}",
+        camera.zoom
+    );
+    assert_eq!(
+        holes, 0,
+        "the hardware render exposes the clear color inside a fully tiled plateau"
+    );
+}
+
+#[test]
+#[ignore = "requires existing retail YR assets and a GPU adapter"]
+fn retail_units_render_in_anytown() {
+    let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
+    let (loaded, art) =
+        retail::load_retail_map_with_art(&root, "multimd.mix", "XMP03T4.MAP").unwrap();
+    let compiled = compile_ini("retail-units.ini", RULES).unwrap();
+    let nominated = [
+        ("Scout", 0, -3, 0),
+        ("Tank", 1, 0, 0),
+        ("Plant", 0, 2, -3),
+        ("Plan", 0, -4, 3),
+    ];
+    let (anchor, plateau) = loaded
+        .map
+        .cells()
+        .filter(|(cell, surface)| {
+            (-4..=4).all(|dx| {
+                (-4..=4).all(|dy| {
+                    loaded
+                        .map
+                        .cell(CellCoord {
+                            x: cell.x + dx,
+                            y: cell.y + dy,
+                        })
+                        .is_some_and(|other| !other.blocked && other.height == surface.height)
+                })
+            })
+        })
+        .min_by_key(|(cell, _)| (cell.x.abs_diff(88) + cell.y.abs_diff(91), cell.x, cell.y))
+        .unwrap();
+    let height = plateau.height;
+    let setup = nominated.map(|(name, house, x, y)| Command::Spawn {
+        template: compiled.symbols.template(name).unwrap(),
+        house: HouseId(house),
+        position: center(CellCoord {
+            x: anchor.x + x,
+            y: anchor.y + y,
+        }),
+    });
+    let houses = vec![
+        HouseSetup {
+            side: 0,
+            alliance: 0,
+        },
+        HouseSetup {
+            side: 1,
+            alliance: 1,
+        },
+    ];
+    let mut host = SessionHost::new(loaded.map, compiled, houses, Vec::new()).unwrap();
+    host.enable_presentation();
+    host.step(&setup).unwrap();
+    let packet = host.snapshot();
+    assert_eq!(packet.entities.len(), 4);
+    assert_eq!(packet.meters.len(), 1);
+    assert!(
+        packet
+            .entities
+            .iter()
+            .any(|e| e.health.is_some_and(|g| g.current == 180))
+    );
+    assert!(
+        packet
+            .transient_fx
+            .cues
+            .iter()
+            .any(|cue| matches!(cue.kind, CueKind::DamageApplied { .. }))
+    );
+
+    let config =
+        VisualConfig::compile("retail-visuals.ini", VISUALS, host.rules(), host.symbols()).unwrap();
+    let mut visuals = SceneVisuals::load(config, art.source(), host.map().bounds()).unwrap();
+    assert_eq!(
+        visuals
+            .update(&packet, &packet.transient_fx.cues, &[])
+            .unwrap(),
+        0
+    );
+    assert_eq!(visuals.sprites.instances.len(), 4);
+    assert_eq!(visuals.authored_sprites, 4);
+    assert!(
+        visuals.sprites.instances.iter().all(|s| s
+            .frame
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] > 0))
+    );
+    assert!(
+        visuals
+            .sprites
+            .instances
+            .iter()
+            .any(|s| (s.opacity - 0.35).abs() < 0.0001)
+    );
+    assert!(
+        visuals
+            .effects()
+            .iter()
+            .any(|effect| matches!(effect.shape, Shape::Beam { from, to } if from != to))
+    );
+
+    let terrain = host.terrain();
+    let index = TerrainIndex::with_art(terrain, &art.terrain).unwrap();
+    let stats = CacheStats::default();
+    let cached = StaticGeometry::with_art(terrain, &art.terrain, &stats).unwrap();
+    let camera = Camera {
+        center: project_cell(anchor.x, anchor.y, height),
+        zoom: 1.5,
+        size: [900.0, 560.0],
+    };
+    let mut all_visible = true;
+    for item in &visuals.sprites.instances {
+        let [x, y, z] = item.position;
+        let [left, top] = project(x, y, z);
+        let depth_at_anchor = index.visible_depth(&camera, camera.screen([left, top]));
+        let tile = terrain
+            .cells
+            .iter()
+            .position(|cell| cell.x == x.floor() as i32 && cell.y == y.floor() as i32)
+            .unwrap();
+        let art_tile = &art.terrain.tiles[art.terrain.cells[tile] as usize];
+        let local_depth = art_tile
+            .depth
+            .iter()
+            .zip(art_tile.rgba.as_chunks::<4>().0)
+            .filter_map(|(d, pixel)| (pixel[3] > 0).then_some(*d));
+        let mut visible = 0;
+        let mut solid = 0;
+        let mut below_anchor = 0;
+        for (i, pixel) in item.frame.rgba().as_chunks::<4>().0.iter().enumerate() {
+            if pixel[3] == 0 {
+                continue;
+            }
+            solid += 1;
+            let width = item.frame.width as usize;
+            below_anchor += usize::from(item.frame.offset_y + (i / width) as i32 >= 0);
+            let sample = camera.screen([
+                left + item.frame.offset_x as f32 + (i % width) as f32 + 0.5,
+                top + item.frame.offset_y as f32 + (i / width) as f32 + 0.5,
+            ]);
+            if sprite::pick(&camera, &index, &visuals.sprites, sample) == Some(item.entity) {
+                visible += 1;
+            }
+        }
+        println!(
+            "sprite={:016x} at=({x},{y},{z}) terrain_level={height} visible_pixels={visible}/{solid} below_anchor={below_anchor} frame={}x{} offset=({}, {}) actor_depth={} ground_depth={depth_at_anchor:?} tmp_depth={:?}..{:?}",
+            item.entity.0,
+            item.frame.width,
+            item.frame.height,
+            item.frame.offset_x,
+            item.frame.offset_y,
+            sprite::world_depth(item.position),
+            local_depth.clone().min(),
+            local_depth.max()
+        );
+        all_visible &= visible * 4 >= solid * 3;
+    }
+    assert!(
+        all_visible,
+        "flat terrain obscured a sprite in an open position"
+    );
+    let selected = BTreeSet::from([packet.entities[0].handle]);
+    let mut draws = geometry::build_with_sprites(
+        &camera,
+        &index,
+        &cached,
+        (&packet, &[], &visuals.sprites),
+        &selected,
+        None,
+        &[],
+    );
+    super::append_effects(&mut draws, visuals.effects(), packet.frame);
+    let bars = super::append_meters(
+        &mut draws,
+        &camera,
+        &packet,
+        &visuals.sprites,
+        &super::meter_colors(host.rules()),
+        &selected,
+    );
+    assert_eq!(bars, 3);
+    let rgba = pollster::block_on(render_offscreen(&camera, &cached, &draws)).unwrap();
+    let empty = geometry::build(
+        &camera,
+        &index,
+        &cached,
+        (&RenderFramePacket::default(), &[]),
+        &BTreeSet::new(),
+        None,
+        &[],
+    );
+    let without_units = pollster::block_on(render_offscreen(&camera, &cached, &empty)).unwrap();
+    assert_flat_terrain_has_no_seam_holes(&camera, &index, &without_units, anchor, height);
+    let changed = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(without_units.as_chunks::<4>().0)
+        .filter(|(world, terrain)| world != terrain)
+        .count();
+    assert!(
+        changed > 500,
+        "only {changed} pixels affected by actual entity/effect draws"
+    );
+    if let Some(path) = std::env::var_os("VERA_RETAIL_ENTITY_PPM") {
+        let mut file = BufWriter::new(std::fs::File::create_new(path).unwrap());
+        writeln!(file, "P6\n900 560\n255").unwrap();
+        for pixel in rgba.as_chunks::<4>().0 {
+            file.write_all(&pixel[..3]).unwrap();
+        }
+        file.flush().unwrap();
+    }
+    println!(
+        "map={:016x} sprites={} bars={bars} contextual_effects={} changed_pixels={changed}",
+        host.scenario_fingerprints().1,
+        visuals.sprites.instances.len(),
+        visuals.effects().len()
+    );
+}

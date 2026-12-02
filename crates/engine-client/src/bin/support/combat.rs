@@ -422,6 +422,7 @@ mod tests {
         let mut fired = false;
         let mut launched = false;
         let mut arrived = false;
+        let mut damaged = false;
         let (replay, observed, _) = record_combat(false, true, |sim| {
             assert_eq!(sim.presentation_dropped(), 0);
             for event in sim.presentation_events() {
@@ -429,12 +430,16 @@ mod tests {
                     PresentationEvent::WeaponFired { .. } => fired = true,
                     PresentationEvent::ProjectileLaunched { .. } => launched = true,
                     PresentationEvent::ProjectileArrived { .. } => arrived = true,
+                    PresentationEvent::DamageApplied { .. } => damaged = true,
+                    PresentationEvent::EntityDestroyed { .. }
+                    | PresentationEvent::UnitProduced { .. }
+                    | PresentationEvent::BlueprintPlaced { .. } => {}
                 }
             }
         })
         .unwrap();
 
-        assert!(fired && launched && arrived);
+        assert!(fired && launched && arrived && damaged);
         assert_eq!(observed, expected());
         assert!(matches_golden(&verify(&replay).unwrap()));
     }

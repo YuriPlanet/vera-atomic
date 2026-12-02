@@ -3,20 +3,6 @@
 
 use super::*;
 
-pub(super) fn terrain_packet(map: &StaticMap) -> TerrainPacket {
-    TerrainPacket {
-        cells: map
-            .cells()
-            .map(|(coord, terrain)| Cell {
-                x: coord.x,
-                y: coord.y,
-                height: terrain.height,
-                blocked: terrain.blocked,
-            })
-            .collect(),
-    }
-}
-
 pub(super) fn center_coordinate(value: i32) -> SimFixed {
     SimFixed::from_bits((i64::from(value) << 32) + (1 << 31))
 }

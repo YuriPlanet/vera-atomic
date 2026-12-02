@@ -3,6 +3,7 @@
 
 //! wgpu presentation of cached terrain and ordered entity geometry.
 mod offscreen;
+mod sprite;
 mod terrain;
 use crate::{
     Camera,
@@ -16,12 +17,13 @@ use winit::{event_loop::OwnedDisplayHandle, window::Window};
 const SHADER: &str = r#"
 struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(0) @binding(0) var<uniform> camera: Camera;
-struct Input { @location(0) position: vec2<f32>, @location(1) color: vec4<f32> };
+struct Input { @location(0) position: vec2<f32>, @location(1) color: vec4<f32>, @location(2) depth: f32 };
 struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4<f32> };
 @vertex fn vs_main(v: Input) -> Output {
     var o: Output;
     let p = (v.position - camera.center_zoom.xy) * camera.center_zoom.z;
-    o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, 0.0, 1.0);
+    let z = clamp(1.0 - (v.depth - camera.size.z) * camera.size.w, 0.0, 1.0);
+    o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, z, 1.0);
     o.color = v.color; return o;
 }
 @fragment fn fs_main(v: Output) -> @location(0) vec4<f32> { return v.color; }
@@ -35,12 +37,16 @@ pub struct Gpu {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
+    ground_pipeline: wgpu::RenderPipeline,
+    effect_pipeline: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     capacity: u64,
     terrain_buffer: wgpu::Buffer,
     terrain_texture: Option<terrain::TexturedTerrain>,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
+    depth_view: wgpu::TextureView,
+    sprites: sprite::Sprites,
 }
 
 impl Gpu {
@@ -93,7 +99,29 @@ impl Gpu {
         if terrain.terrain_vertex_count() != 0 {
             stats.uploaded();
         }
-        let pipeline = colored_pipeline(&device, &camera_layout, config.format);
+        let pipeline = colored_pipeline(
+            &device,
+            &camera_layout,
+            config.format,
+            false,
+            wgpu::CompareFunction::Always,
+        );
+        let ground_pipeline = colored_pipeline(
+            &device,
+            &camera_layout,
+            config.format,
+            true,
+            wgpu::CompareFunction::LessEqual,
+        );
+        let effect_pipeline = colored_pipeline(
+            &device,
+            &camera_layout,
+            config.format,
+            false,
+            wgpu::CompareFunction::LessEqual,
+        );
+        let depth_view = depth_view(&device, config.width, config.height);
+        let sprites = sprite::Sprites::new(&device, &camera_layout, config.format);
         let capacity = 256;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("geometry"),
@@ -109,12 +137,16 @@ impl Gpu {
             queue,
             config,
             pipeline,
+            ground_pipeline,
+            effect_pipeline,
             buffer,
             capacity,
             terrain_buffer,
             terrain_texture,
             camera_buffer,
             camera_bind_group,
+            depth_view,
+            sprites,
         })
     }
 
@@ -125,6 +157,7 @@ impl Gpu {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
+        self.depth_view = depth_view(&self.device, width, height);
     }
 
     pub fn render(&mut self, camera: &Camera, geometry: &Geometry) -> Result<(), Box<dyn Error>> {
@@ -158,8 +191,8 @@ impl Gpu {
             0.0,
             camera.size[0],
             camera.size[1],
-            0.0,
-            0.0,
+            geometry.depth_range[0] - 1.0,
+            1.0 / (geometry.depth_range[1] - geometry.depth_range[0] + 2.0).max(1.0),
         ];
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&uniform));
@@ -176,6 +209,8 @@ impl Gpu {
         if !bytes.is_empty() {
             self.queue.write_buffer(&self.buffer, 0, bytes);
         }
+        self.sprites
+            .prepare(&self.device, &self.queue, geometry.sprites)?;
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -199,7 +234,14 @@ impl Gpu {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: None,
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
@@ -207,11 +249,16 @@ impl Gpu {
             draw_geometry(
                 &mut pass,
                 geometry,
-                &self.pipeline,
-                &self.camera_bind_group,
-                &self.terrain_buffer,
-                self.terrain_texture.as_ref(),
-                &self.buffer,
+                DrawResources {
+                    pipeline: &self.pipeline,
+                    ground_pipeline: &self.ground_pipeline,
+                    effect_pipeline: &self.effect_pipeline,
+                    camera: &self.camera_bind_group,
+                    terrain_buffer: &self.terrain_buffer,
+                    terrain_texture: self.terrain_texture.as_ref(),
+                    dynamic_buffer: &self.buffer,
+                    sprites: &self.sprites,
+                },
             );
         }
         self.queue.submit([encoder.finish()]);
@@ -221,31 +268,57 @@ impl Gpu {
     }
 }
 
+struct DrawResources<'a> {
+    pipeline: &'a wgpu::RenderPipeline,
+    ground_pipeline: &'a wgpu::RenderPipeline,
+    effect_pipeline: &'a wgpu::RenderPipeline,
+    camera: &'a wgpu::BindGroup,
+    terrain_buffer: &'a wgpu::Buffer,
+    terrain_texture: Option<&'a terrain::TexturedTerrain>,
+    dynamic_buffer: &'a wgpu::Buffer,
+    sprites: &'a sprite::Sprites,
+}
+
 fn draw_geometry(
     pass: &mut wgpu::RenderPass<'_>,
     geometry: &Geometry,
-    pipeline: &wgpu::RenderPipeline,
-    camera: &wgpu::BindGroup,
-    terrain_buffer: &wgpu::Buffer,
-    terrain_texture: Option<&terrain::TexturedTerrain>,
-    dynamic_buffer: &wgpu::Buffer,
+    resources: DrawResources<'_>,
 ) {
+    let DrawResources {
+        pipeline,
+        ground_pipeline,
+        effect_pipeline,
+        camera,
+        terrain_buffer,
+        terrain_texture,
+        dynamic_buffer,
+        sprites,
+    } = resources;
     pass.set_bind_group(0, camera, &[]);
     for command in &geometry.commands {
-        match command {
-            Draw::Terrain(range) => {
-                if let Some(terrain) = terrain_texture {
-                    pass.set_pipeline(&terrain.pipeline);
-                    pass.set_bind_group(1, &terrain.bind_group, &[]);
-                    pass.set_vertex_buffer(0, terrain.buffer.slice(..));
-                } else {
-                    pass.set_pipeline(pipeline);
-                    pass.set_vertex_buffer(0, terrain_buffer.slice(..));
-                }
-                pass.draw(range.clone(), 0..1);
+        if let Draw::Terrain(range) = command {
+            if let Some(terrain) = terrain_texture {
+                pass.set_pipeline(&terrain.pipeline);
+                pass.set_bind_group(1, &terrain.bind_group, &[]);
+                pass.set_vertex_buffer(0, terrain.buffer.slice(..));
+            } else {
+                pass.set_pipeline(ground_pipeline);
+                pass.set_vertex_buffer(0, terrain_buffer.slice(..));
             }
+            pass.draw(range.clone(), 0..1);
+        }
+    }
+    sprites.draw(pass, camera);
+    for command in &geometry.commands {
+        match command {
+            Draw::Terrain(_) => {}
             Draw::Dynamic(range) => {
                 pass.set_pipeline(pipeline);
+                pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
+                pass.draw(range.clone(), 0..1);
+            }
+            Draw::Effect(range) => {
+                pass.set_pipeline(effect_pipeline);
                 pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
                 pass.draw(range.clone(), 0..1);
             }
@@ -266,7 +339,7 @@ fn camera_bindings(
         label: Some("camera layout"),
         entries: &[wgpu::BindGroupLayoutEntry {
             binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX,
+            visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
                 has_dynamic_offset: false,
@@ -286,10 +359,41 @@ fn camera_bindings(
     (camera_buffer, camera_layout, camera_bind_group)
 }
 
+fn depth_state(write: bool, compare: wgpu::CompareFunction) -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: wgpu::TextureFormat::Depth32Float,
+        depth_write_enabled: Some(write),
+        depth_compare: Some(compare),
+        stencil: Default::default(),
+        bias: Default::default(),
+    }
+}
+
+fn depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("scene depth"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
 fn colored_pipeline(
     device: &wgpu::Device,
     camera_layout: &wgpu::BindGroupLayout,
     target_format: wgpu::TextureFormat,
+    write_depth: bool,
+    compare: wgpu::CompareFunction,
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("colored geometry"),
@@ -310,7 +414,7 @@ fn colored_pipeline(
             buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<Vertex>() as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
+                attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4, 2 => Float32],
             })],
         },
         fragment: Some(wgpu::FragmentState {
@@ -324,7 +428,7 @@ fn colored_pipeline(
             })],
         }),
         primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
+        depth_stencil: Some(depth_state(write_depth, compare)),
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
         cache: None,

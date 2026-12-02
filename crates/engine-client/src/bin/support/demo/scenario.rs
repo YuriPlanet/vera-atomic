@@ -36,25 +36,13 @@ impl DemoSession {
                 },
             })
             .collect();
-        let terrain = terrain_packet(&map);
         let houses = vec![HouseSetup {
             side: 0,
             alliance: 0,
         }];
-        let map = Arc::new(map);
-        let mut sim = Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&map))
-            .map_err(|error| io::Error::other(format!("initialization: {error}")))?;
-        sim.step(&setup)
-            .map_err(|error| io::Error::other(format!("setup: {error:?}")))?;
         Ok(Self {
-            sim,
-            rules: compiled.rules,
-            map,
-            setup,
-            houses,
-            terrain,
+            host: SessionHost::new(map, compiled, houses, setup)?,
             waypoints,
-            capture: None,
         })
     }
 
@@ -150,21 +138,9 @@ impl DemoSession {
                 },
             });
         }
-        let terrain = terrain_packet(&map);
-        let map = Arc::new(map);
-        let mut sim = Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&map))
-            .map_err(|e| io::Error::other(format!("initialization: {e}")))?;
-        sim.step(&setup)
-            .map_err(|e| io::Error::other(format!("setup: {e:?}")))?;
         Ok(Self {
-            sim,
-            rules: compiled.rules,
-            map,
-            setup,
-            houses,
-            terrain,
+            host: SessionHost::new(map, compiled, houses, setup)?,
             waypoints: [(0, 0); 3],
-            capture: None,
         })
     }
 }

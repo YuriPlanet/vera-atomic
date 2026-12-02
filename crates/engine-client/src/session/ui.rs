@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Assembly of an observer-bound UI snapshot from read-only simulation views.
-use super::*;
-use engine_render_proto::{EntityMeter, ui as proto};
+use super::SessionHost;
+use engine_render_proto::{EntityMeter, Handle, ui as proto};
 use engine_schema::{CounterId, QueueManagerId, Scope, UiButtonId};
 use engine_sim::{
-    AbilityTarget, UiAbility, UiAbilityPhase, UiButtonContext, UiObservationError,
-    UiProductionPhase, UiProductionQueue, UiProgress, UiQueueRef,
+    AbilityTarget, EntityId, HouseId, UiAbility, UiAbilityPhase, UiButtonContext,
+    UiObservationError, UiProductionPhase, UiProductionQueue, UiProgress, UiQueueRef,
 };
 
 const MAX_UI_ITEMS: usize = 256;
@@ -93,7 +93,7 @@ fn queue(q: UiProductionQueue) -> proto::ProductionQueue {
             .collect(),
     }
 }
-impl DemoSession {
+impl SessionHost {
     /// Caller supplies a trusted observer; this method rejects foreign selections.
     pub fn ui_snapshot(
         &self,
@@ -266,8 +266,10 @@ impl DemoSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine_map::{CellCoord, TerrainCell};
-    use engine_schema::{RuleKind, UiButtonId};
+    use engine_map::{CellCoord, StaticMap, TerrainCell};
+    use engine_math::SimFixed;
+    use engine_schema::{RuleKind, UiButtonId, compile_ini};
+    use engine_sim::{Command, HouseSetup, Position};
 
     #[test]
     fn packet_is_observer_bound_and_preserves_authored_binding_errors() {
@@ -306,7 +308,7 @@ mod tests {
                 )
             })
             .collect();
-        let map = Arc::new(StaticMap::from_cells(cells).unwrap());
+        let map = StaticMap::from_cells(cells).unwrap();
         let houses = vec![
             HouseSetup {
                 side: 0,
@@ -317,34 +319,24 @@ mod tests {
                 alliance: 1,
             },
         ];
-        let mut sim =
-            Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&map)).unwrap();
         let spawn = |house, x| Command::Spawn {
             template,
             house: HouseId(house),
             position: Position {
-                x: center_coordinate(x),
-                y: center_coordinate(0),
+                x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
+                y: SimFixed::from_bits(1 << 31),
             },
         };
-        sim.step(&[spawn(0, 0), spawn(1, 4)]).unwrap();
-        let ids: Vec<_> = sim.entities().collect();
-        sim.step(&[Command::RequestAbility {
-            house: HouseId(0),
-            caster: ids[0],
-            ability: build,
-        }])
-        .unwrap();
-        let session = DemoSession {
-            sim,
-            rules: compiled.rules,
-            map,
-            setup: Vec::new(),
-            houses,
-            terrain: TerrainPacket::default(),
-            waypoints: [(0, 0); 3],
-            capture: None,
-        };
+        let setup = vec![spawn(0, 0), spawn(1, 4)];
+        let mut session = SessionHost::new(map, compiled, houses, setup).unwrap();
+        let ids: Vec<_> = session.sim().entities().collect();
+        session
+            .step(&[Command::RequestAbility {
+                house: HouseId(0),
+                caster: ids[0],
+                ability: build,
+            }])
+            .unwrap();
         let request = UiRequest {
             observer: HouseId(0),
             selection: vec![ids[0], ids[0]],

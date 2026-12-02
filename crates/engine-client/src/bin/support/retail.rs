@@ -18,6 +18,17 @@ struct Sources {
     archives: Vec<MixArchive>,
     art_archives: Vec<MixArchive>,
 }
+
+pub struct RetailArt {
+    pub terrain: TerrainArt,
+    sources: Sources,
+}
+
+impl RetailArt {
+    pub fn source(&self) -> &impl ArchiveSource {
+        &self.sources
+    }
+}
 impl ArchiveSource for Sources {
     fn read(
         &self,
@@ -134,12 +145,19 @@ pub fn load_retail_map_with_art(
     asset_dir: &Path,
     mix_name: &str,
     entry_name: &str,
-) -> Result<(LoadedMap, TerrainArt), MapError> {
-    let mut sources = source_stack(asset_dir)?;
+) -> Result<(LoadedMap, RetailArt), MapError> {
+    let sources = source_stack(asset_dir)?;
     let imported = project_retail_entry(&sources, mix_name, entry_name)?;
+    attach_art(imported, sources)
+}
+
+fn attach_art(
+    imported: LoadedMap,
+    mut sources: Sources,
+) -> Result<(LoadedMap, RetailArt), MapError> {
     sources.extend_for_art()?;
-    let art = art::decode_terrain(&imported, &sources)?;
-    Ok((imported, art))
+    let terrain = art::decode_terrain(&imported, &sources)?;
+    Ok((imported, RetailArt { terrain, sources }))
 }
 
 fn project_retail_entry(
@@ -183,10 +201,8 @@ pub fn load_map_bytes_with_art(
     asset_dir: &Path,
     name: &str,
     bytes: &[u8],
-) -> Result<(LoadedMap, TerrainArt), MapError> {
-    let mut sources = source_stack(asset_dir)?;
+) -> Result<(LoadedMap, RetailArt), MapError> {
+    let sources = source_stack(asset_dir)?;
     let imported = engine_map::retail::project_map(name, bytes, &sources)?;
-    sources.extend_for_art()?;
-    let art = art::decode_terrain(&imported, &sources)?;
-    Ok((imported, art))
+    attach_art(imported, sources)
 }
