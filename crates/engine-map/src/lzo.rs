@@ -1,3 +1,7 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// Upstream authorship and VERA20K provenance are recorded in the crate NOTICE.md.
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Modified from VERA20K (GPL-3.0-only), commit 2b49b6823e1c627791533f2c183bc63c14ee5458. See NOTICE.md.
 //! LZO1X decompressor for IsoMapPack5 terrain data in RA2 .map files, and
 //! the chunk writer for the LAN `Preview.bin`.

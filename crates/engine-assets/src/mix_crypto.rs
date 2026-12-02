@@ -1,3 +1,7 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// Upstream authorship and VERA20K provenance are recorded in the crate NOTICE.md.
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Cryptographic decryption for RA2 MIX archive headers.
 //!
 //! RA2 MIX files encrypt their file index (the table of contents) using

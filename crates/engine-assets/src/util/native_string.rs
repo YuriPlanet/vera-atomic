@@ -1,3 +1,7 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// Upstream authorship and VERA20K provenance are recorded in the crate NOTICE.md.
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Active gamemd narrow/wide string boundary helpers.
 
 /// Zero-extend each narrow byte to one Unicode scalar.

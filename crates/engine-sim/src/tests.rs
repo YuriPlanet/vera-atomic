@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::*;
 use crate::storage::{DenseSparseSet, PagedBitSet};
 use engine_schema::compile_ini;

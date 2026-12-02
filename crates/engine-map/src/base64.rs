@@ -1,3 +1,7 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// Upstream authorship and VERA20K provenance are recorded in the crate NOTICE.md.
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Modified from VERA20K (GPL-3.0-only), commit 2b49b6823e1c627791533f2c183bc63c14ee5458. See NOTICE.md.
 //! Base64 decoder for IsoMapPack5 and other binary sections in RA2 .map files.
 //!

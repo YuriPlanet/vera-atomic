@@ -1,3 +1,7 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// Upstream authorship and VERA20K provenance are recorded in the crate NOTICE.md.
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Parser for RA2 .shp(ts) sprite files.
 //!
 //! SHP files contain multiple frames of 8-bit indexed color data.

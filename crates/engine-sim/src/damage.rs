@@ -6,7 +6,7 @@
 use super::events::{Bucket, Event};
 use super::hash::Fnv;
 use super::{EntityId, HouseId, Sim, SlotHandle, SlotTarget};
-use engine_schema::{ModifierKind, WarheadId};
+use engine_schema::{DamageOverflow, ModifierKind, WarheadId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Phase {
@@ -65,6 +65,36 @@ pub(super) struct Damage {
     pub(super) remaining: i64,
     pub(super) warhead: Option<WarheadId>,
     pub(super) prevent_death: bool,
+}
+
+/// Compute the damage removed and counter units spent by a redirect.
+/// Products and inverse conversion truncate down; zero response removes the
+/// eligible segment without spending counter units.
+pub(super) fn redirect_interception(
+    remaining: i64,
+    available: i128,
+    factor: i64,
+    cap: i64,
+    penetration: i64,
+    overflow: DamageOverflow,
+) -> (i128, i128) {
+    let raw = i128::from(remaining);
+    let bypass = raw * i128::from(penetration) / (1_i128 << 32);
+    let eligible = (raw - bypass).min(if cap == 0 { raw } else { i128::from(cap) });
+    let factor = i128::from(factor);
+    let needed = eligible * factor / (1_i128 << 32);
+    let spent = available.min(needed);
+    let paid = if factor == 0 || spent == needed {
+        eligible
+    } else {
+        (spent * (1_i128 << 32) / factor).min(eligible)
+    };
+    let removed = if overflow == DamageOverflow::Discard {
+        eligible
+    } else {
+        paid
+    };
+    (removed, spent)
 }
 
 fn scale_damage(value: i64, factor: i64) -> i64 {

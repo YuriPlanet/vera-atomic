@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 use engine_map::native::parse_native_map;
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 

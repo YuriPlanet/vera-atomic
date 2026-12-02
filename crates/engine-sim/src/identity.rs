@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! External entity IDs use an allocator independent of simulation storage slots.
 use crate::{MAX_ENTITIES, SlotHandle};
 use std::collections::VecDeque;

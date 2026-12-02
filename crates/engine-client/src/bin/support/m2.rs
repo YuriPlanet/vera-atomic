@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Fixed, asset-independent movement and allocator replay scenario.
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;

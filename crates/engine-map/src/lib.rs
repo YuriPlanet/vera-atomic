@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Immutable chunked terrain for deterministic simulation.
 #![forbid(unsafe_code)]
 

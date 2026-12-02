@@ -1,3 +1,7 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// Upstream authorship and VERA20K provenance are recorded in the crate NOTICE.md.
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The crate's hasher for maps that are only looked up: FxHash's multiply,
 //! far cheaper than the standard library's SipHash on the short ids and type
 //! names these maps hold, and the same in every process. A map hashed with it

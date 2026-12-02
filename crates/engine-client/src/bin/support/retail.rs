@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Application-owned retail archive stack and map loading.
 use engine_assets::{ArchiveSource, DirectorySource, SharedBytes, mix_archive::MixArchive};
 use engine_map::{MapError, retail::LoadedMap};

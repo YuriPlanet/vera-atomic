@@ -1,3 +1,6 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! wgpu presentation of a single colored triangle batch.
 use crate::{
     Camera,
