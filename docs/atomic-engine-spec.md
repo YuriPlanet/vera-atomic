@@ -183,7 +183,7 @@ flowchart TD
      - **`Attachment`** 支持随 `heading` 旋转的局部三维挂点偏移 `(local_x, local_y, local_z)`（M3）：船首/船中/船尾受击与近距测距部位、独立近防炮/舰炮、可击毁局部模块与甲板起降点直接用标准子实体 + `DataLink` 表达；
      - `engine-map` 按地形层预计算 `1 B/格` 静态 **`Clearance` 净空距离图**（M5）。有净空约束的单位沿用 YR 格网 A*，通过 `O(1)` 判定 `clearance >= unit.nav_clearance` 选择足够宽的航道。寻路状态仍按格记录。
 9. **因果诊断、确定性快照、音频节流与迷雾/操控边界**
-   - **开发态因果诊断**：严格隔离在只读/开发开关下（关闭时零分配、不影响 `state_hash`）——M2 提供无头规则因果追踪（经 `symbols` 定位 `文件:行号` 阻塞/失效原因），M4 提供客户端因果检查面板与沙盒规则热重载。
+   - **开发态因果诊断**。当前事件预算诊断可通过 `symbols` 定位源位置。完整无头因果追踪随 M3 首个复杂技能编排验收，关闭时要求零分配与零哈希影响。客户端检查面板与热重载随 M4 推进。
    - **规范态确定性快照**：`engine-sim` 所有参与 `state_hash` 的状态保持平坦、无指针、可完整导出；M4/M5 交付二进制快照序列化（读档后逐帧 `state_hash` 与连续运行 100% 一致，支撑存档/读档、录像快进与断线重连）。
    - **音频节流、迷雾隔离与完整操控集**：声明式音频/EVA 规则带同音效并发上限与冷却节流；`TargetFilter` 预留 `RequireVisibleToCaster`，迷雾下建筑残影记忆只留在客户端表现层（不进 32 玩家仿真状态，且显式声明纯锁步不防本机内存全图挂）；区分底层 RTS 命令（攻移/停/警戒/强攻/强移/部署/变卖/维修/集结点/姿态）与客户端编组宏，并在 `.csf` 之外同步支持 UTF-8 INI 字符串表。
 
@@ -272,15 +272,9 @@ flowchart LR
 * **硬退出门禁**：加载真实红警地图，框选 1,000 个统一实体编队排队巡逻，录像回放 1,000 帧哈希 100% 一致，增量单 Crate 测试 `< 5s`。
 
 ### 阶段 M2：ECA 事件总线、判定字节码、目标筛选器与原子战斗
-* **目标**：跑通整套引擎的中枢神经网络——顺序无关且零轮询的事件总线、筛选器与同步可改写伤害管线，并夯实平行架构接口。
-* **已验收基础**为同帧 `Sequence`、共享空间候选查询、实体世界姿态与五种引擎弹道。通用 `SearchArea` INI、跨帧续体、原版弹道兼容与完整伤害改写仍各有验收项。[实施状态](roadmap.md#m2-事件目标筛选与战斗)
-* **前置架构整改与关键任务**：
-  0. **M2 前置底座加固**。拒绝实体与显式同名标签的冲突，保持 `EntityDef` 单一真相并报告全部静态循环组。收拢 `EntityStore`，使用不透明实体 ID，验证玩家移动与巡逻的 House 归属。确立局部缓冲、确定性仲裁与权威提交接口。
-  1. **按交互类别拆分空间分桶 & 还清 `adr-search-filter-cooldown` 临时债务**：把 `spatial.rs` 拆为战斗实体 / 带交互标签（如 `Interceptable`）抛射体 / 资源等独立稀疏分桶（不可交互实体不入战斗搜索索引）；落地通用 `SearchArea` INI + `PresetCompat` 取代临时 `WeaponSlot.Range` 别名，并将效果执行器从单一即时 `Eff_DealDamage` 泛化为可嵌套效果链；补全 `Validator`、`TargetFilter`（`SearchArea` 2D/3D 与 `SortMode`、预留 `RequireVisibleToCaster`、抑制者/指引者/表面检查、共享 `Armor`/`Verses` 继承查表，吞并 `MovementZone`）。
-  2. 按模板与事件分桶，同桶基于共同前态求值，先后依赖使用显式事件阶段或串联事件。广度优先队列限制深度、单链和全帧派生数，并确定性合并同帧叠层。按到期帧索引的一等计时器提供 `Reset`、`Cancel`、`AddDuration`、`TriggeredTimes`。
-  3. **核心武器与战斗链**。在数据定义的武器槽、条件选炮和实体弹道基础上接入 A 射 B 导、`BurstDelay` 和负伤害医疗，并验收原版弹道、距离缩放 `BallisticScatter` 与 `CellSpread`/`PercentAtMax`。完善**同步可改写伤害管线**（含 `OnPreArmorDamage` / `OnPreTakeDamage` / `OnPreFatalDamage`、有界定点 `ValueExpr`、`ModifierStack`、`PreventDeath`）、**可嵌套 `(Caster, Source, Target)` 效果链**（含 `CasterHouse`/`CasterTemplate` 死后归属快照、`SearchArea` / `Set` / 叶效果器）、**声明式 `Status`**（`DisableValidator` / `RemoveValidator`）、**稀疏瓦片 AE 表**（辐射挂瓦片）和**开发态无头规则因果追踪**（关闭时零分配，不影响状态哈希）。长尾武器扩展包括 `V3 子机巡航抬升`、`IsGattling`、`Airburst`/`Splits`。
-  4. **CnCNet L1 本地/遭遇战/战役接入**：在 `engine-client` 解析 `-SPAWN`、`spawn.ini`、`spawnmap.ini` 覆盖层与 `RA2MD.INI` 基础配置并映射为 `MatchConfig`（完整保留独立 CLI/无头启动）。
-* **硬退出门禁**：0 行硬编码跑通 §4 **示例 1（条件双武器+炮弹实体）**、**示例 3（纯 INI 护盾，覆盖护盾自身护甲/改写拦截/恢复与受击顺序）**、**纯 INI 导弹拦截**（底层 `Status + Timer + SearchArea + TargetFilter + Effect` 组合与 `PresetCompat` 如 `Interceptor.Range → SearchArea.Radius` 等价编译与运行，按需扩展 `Preset` 参数类型 `Fixed`/`Bool`/`List`）、`ValueExpr` 与死后 `CasterHouse` 归属回归、瓦片辐射 AE、恶意循环/全帧超预算熔断与无头因果定位测试、**事件重命名结果不变性回归测试**，以及可通过现有 CnCNet 客户端直接拉起本地遭遇战（同时不破坏无头 CLI 启动）。
+* **目标**为有界的事件与状态调度、通用空间筛选、同步伤害改写、独立治疗，以及可验证的权威提交边界。
+* **已交付**模板事件分桶、共同前态、同帧 `Sequence`、稀疏地格效果、世界姿态、通用 `SearchArea`、五种引擎弹道、状态预算、`ValueExpr` 和 `CasterHouse`。事件写入与出生流程已按职责收拢，普通战斗可组合 INI 武器、护盾、拦截和吸血。[实施证据](roadmap.md#m2-事件目标筛选与战斗)
+* **退出门禁**包括黄金武器与基础护盾的纯 INI 运行、状态与伤害机制回归、事件改名及预算熔断不变性、V19 回放和跨平台移动及状态规模场景。CnCNet L1 覆盖官方客户端启动本地 Scout 场景，保留独立无头入口。跨帧技能续体和叠盾在 M3 验收，原版行为对照随兼容包推进。[阶段验收](roadmap.md) · [CnCNet 本地验收](cncnet-l1.md)
 
 ### 阶段 M3：统一技能、容器与挂点、工厂生产、蓝图实体与父子数据链
 * **目标**：彻底消灭独立的超武、载员与工厂排队代码，全归入统一技能、正交 `Container`/`Attachment`、队列管理器与数据链。

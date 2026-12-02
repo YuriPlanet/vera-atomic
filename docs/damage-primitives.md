@@ -25,4 +25,6 @@
 
 `Eff_DealDamageValue` 可显式给出第四项来源实体选择器。`Eff_DealDamageValue(Source,Backlash,None,Self)` 从原事件读取目标和数值，将命中归属及火力取自存活的 `Self`，并使用默认弹头。第三项也可指定弹头。省略第四项时沿用原事件来源及已捕获的弹道火力。[反伤运行回归](../crates/engine-sim/tests/status_presets.rs)
 
+`OnPostDealDamage` 在受击方 `OnPostTakeDamage` 之后、死亡清理之前派发给有效来源的模板。`Self` 和 `Source` 都指向攻击者，`Target` 绑定原受击实体句柄。事件只读取实际正向生命损失。纯恢复用 `Eff_Heal(目标,表达式)`，同桶治疗合并后按生命上限截断，跳过受伤倍率及伤害钩子。既有负伤害仍按伤害管线结算。[治疗和来源回归](../crates/engine-sim/tests/heal_attribution.rs)
+
 发射与延期信号保存施法者 House，同目标同帧到期的信号仍从共同前态收集写入。伤害按目标、弹头、施法者 House 和包含代际的来源合并，各来源的命中独立计算火力。重置定时器保留最早到期请求及其归属。已失效的 `Source` 不能指向复用槽位，`CasterHouse` 仍可用于阵营级奖励。投射物、地格和延迟信号的持久快照进入状态哈希。[延迟归属回归](../crates/engine-sim/tests/caster_attribution.rs) [多来源伤害回归](../crates/engine-sim/tests/damage_sources.rs)
