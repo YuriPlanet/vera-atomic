@@ -14,6 +14,7 @@ pub(super) enum Phase {
     PreTake,
     PreFatal,
     PostTake,
+    PostDeal,
     Death,
 }
 
@@ -163,6 +164,13 @@ impl Sim {
         self.entities.health.get(handle.slot).map(|&hp| (hp, max))
     }
 
+    pub(super) fn heal_candidate(&self, entity: SlotHandle, amount: i128) -> Option<i128> {
+        let template = self.template_slot(entity)?;
+        let max = self.rules.templates()[template.0 as usize].max_hp?;
+        let old = *self.entities.health.get(entity.slot)?;
+        (old > 0).then(|| amount.min(i128::from(max) - i128::from(old)))
+    }
+
     pub(super) fn resolve_damage(&mut self, frame_derived: &mut usize, fused: &mut bool) {
         let mut queue = std::mem::take(&mut self.damage.pending);
         let mut cursor = 0;
@@ -236,8 +244,18 @@ impl Sim {
             self.entities.health.insert(hit.target.slot, next);
             self.damage.remaining = old.saturating_sub(next);
             self.damage_event(hit, Phase::PostTake, frame_derived, fused, &mut chain);
+            if old > next
+                && hit
+                    .source
+                    .is_some_and(|source| source != hit.target && self.is_alive_slot(source))
+            {
+                self.damage_event(hit, Phase::PostDeal, frame_derived, fused, &mut chain);
+            }
         }
-        if next == 0 && self.is_alive_slot(hit.target) {
+        if next == 0
+            && self.is_alive_slot(hit.target)
+            && self.entities.health.get(hit.target.slot) == Some(&0)
+        {
             self.damage_event(hit, Phase::Death, frame_derived, fused, &mut chain);
             if self.is_alive_slot(hit.target) {
                 self.despawn_entity(hit.target);
@@ -260,7 +278,11 @@ impl Sim {
         self.drain_chain(
             Event {
                 bucket: Some(Bucket::Damage(phase)),
-                subject: SlotTarget::Entity(hit.target),
+                subject: SlotTarget::Entity(if phase == Phase::PostDeal {
+                    hit.source.expect("post-deal requires a live source")
+                } else {
+                    hit.target
+                }),
                 source: hit.source,
                 caster_house: hit.caster_house,
                 target: Some(hit.target),

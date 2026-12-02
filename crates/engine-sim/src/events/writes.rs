@@ -15,6 +15,7 @@ enum Field {
     Counter(CounterId),
     Signal(EventId),
     Damage(Option<WarheadId>),
+    Heal,
     TileEffect(TileEffectId),
     PreventDeath,
     SetDamage,
@@ -30,6 +31,7 @@ enum Write {
     Counter(CounterId, CounterWrite),
     Signal(EventId, TimerWrite),
     Damage(Option<WarheadId>, i128),
+    Heal(i128),
     TileEffect(TileEffectId),
     PreventDeath,
     SetDamage(i64),
@@ -86,6 +88,7 @@ impl Write {
             Self::Counter(id, _) => Field::Counter(id),
             Self::Signal(id, _) => Field::Signal(id),
             Self::Damage(id, _) => Field::Damage(id),
+            Self::Heal(_) => Field::Heal,
             Self::TileEffect(id) => Field::TileEffect(id),
             Self::PreventDeath => Field::PreventDeath,
             Self::SetDamage(_) => Field::SetDamage,
@@ -113,7 +116,7 @@ impl Write {
                 a.extend = a.extend.saturating_add(b.extend);
                 a.cancel |= b.cancel;
             }
-            (Self::Damage(_, a), Self::Damage(_, b)) => *a += b,
+            (Self::Damage(_, a), Self::Damage(_, b)) | (Self::Heal(a), Self::Heal(b)) => *a += b,
             (Self::Modifier(_, _, a), Self::Modifier(_, _, b)) => *a = (*a).min(b),
             (
                 Self::TileEffect(_)

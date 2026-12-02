@@ -176,6 +176,7 @@ impl Sim {
                 spawned: false,
             },
         );
+        self.flush_pending_statuses();
         Ok(entity)
     }
 

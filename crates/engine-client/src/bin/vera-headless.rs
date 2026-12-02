@@ -53,7 +53,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("vera-headless verify-synthetic m2-500 INPUT");
         println!("vera-headless record-synthetic m2-combat-500 OUTPUT");
         println!("vera-headless verify-synthetic m2-combat-500 INPUT");
-        println!("vera-headless bench m2-scale mixed|burst HASH_OUTPUT");
+        println!("vera-headless bench m2-scale mixed|burst|status HASH_OUTPUT");
         return Ok(());
     }
     if operation == "inspect-spawn" {

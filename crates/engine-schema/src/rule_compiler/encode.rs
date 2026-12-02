@@ -146,6 +146,7 @@ impl Encode for EventOp {
             Self::CounterChanged(c) => variant!(out, 7, c),
             Self::PreFatalDamage => variant!(out, 32),
             Self::PostTakeDamage => variant!(out, 33),
+            Self::PostDealDamage => variant!(out, 36),
             Self::Death => variant!(out, 34),
             Self::PreArmorDamage => variant!(out, 35),
         }
@@ -202,6 +203,7 @@ impl Encode for EffectOp {
             Self::NotifyHouseEntitiesWithTag(a, t, e) => variant!(out, 12, a, t, e),
             Self::EnqueueFreeProduction(a, b) => variant!(out, 13, a, b),
             Self::DealDamage(a, n, warhead) => variant!(out, 14, a, n, warhead),
+            Self::Heal(a, v) => variant!(out, 47, a, v),
             Self::DestroySelf => variant!(out, 15),
             Self::DestroyEntity(actor) => variant!(out, 31, actor),
             Self::RefundCostIfAny => variant!(out, 16),
@@ -423,7 +425,7 @@ record!(TileEffectDef {
 record!(ValueExprDef { ops });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 12];
+    let mut out = vec![0x56, 0x41, 0, 13];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -485,6 +487,10 @@ mod tests {
         ValueOp::Clamp.encode(&mut bytes);
         EffectOp::SetDamage(ValueExprId(258)).encode(&mut bytes);
         assert_eq!(bytes, [35, 11, 5, 14, 44, 2, 1, 0, 0]);
+        bytes.clear();
+        EventOp::PostDealDamage.encode(&mut bytes);
+        EffectOp::Heal(ActorSelector::Target, ValueExprId(258)).encode(&mut bytes);
+        assert_eq!(bytes, [36, 47, 1, 2, 1, 0, 0]);
         bytes.clear();
         EffectOp::DealDamageValue(
             ActorSelector::Target,

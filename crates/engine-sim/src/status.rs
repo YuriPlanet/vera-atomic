@@ -17,15 +17,30 @@ struct Entry {
 #[derive(Default)]
 pub(super) struct Statuses {
     entries: DenseSparseSet<Vec<Entry>>,
-    validators: DenseSparseSet<Vec<StatusId>>,
     // Derived index of active statuses with damage hooks, ordered by status ID.
     responses: DenseSparseSet<Vec<StatusId>>,
-    pending: Vec<(SlotHandle, StatusId)>,
+    validation: timers::Timers,
+    ready: timers::Timers,
+    scratch: conditions::Scratch,
+    changes: Vec<(SlotHandle, StatusId, bool, bool, bool)>,
     timers: timers::Timers,
+    due: Vec<timers::TimerOccurrence>,
+    pulses: Vec<(SlotHandle, EventId)>,
+    signals: Vec<EventId>,
+    selected: Vec<timers::TimerOccurrence>,
+    work_remaining: usize,
+    exhausted: bool,
 }
 
 impl Statuses {
-    pub(super) fn set(&mut self, rules: &Rules, entity: SlotHandle, id: StatusId, present: bool) {
+    pub(super) fn set(
+        &mut self,
+        rules: &Rules,
+        entity: SlotHandle,
+        id: StatusId,
+        present: bool,
+        frame: u64,
+    ) {
         if self.entries.get(entity.slot).is_none() {
             if !present {
                 return;
@@ -43,19 +58,17 @@ impl Statuses {
                         pending: true,
                     },
                 );
-                self.pending.push((entity, id));
                 let def = &rules.statuses[id.0 as usize];
-                if def.disable_validator.is_some() || def.remove_validator.is_some() {
-                    if self.validators.get(entity.slot).is_none() {
-                        self.validators.insert(entity.slot, Vec::new());
-                    }
-                    let ids = self
-                        .validators
-                        .get_mut(entity.slot)
-                        .expect("validator component");
-                    let i = ids.binary_search(&id).unwrap_err();
-                    ids.insert(i, id);
-                }
+                let queue = if def.disable_validator.is_some() || def.remove_validator.is_some() {
+                    &mut self.validation
+                } else {
+                    &mut self.ready
+                };
+                queue.set(
+                    TimerTarget::Entity(entity),
+                    TimerKind::Signal(EventId(id.0)),
+                    frame,
+                );
             }
             (Ok(i), false) => {
                 entries.remove(i);
@@ -64,14 +77,14 @@ impl Statuses {
                     TimerTarget::Entity(entity),
                     TimerKind::Signal(EventId(id.0)),
                 );
-                if let Some(ids) = self.validators.get_mut(entity.slot) {
-                    if let Ok(i) = ids.binary_search(&id) {
-                        ids.remove(i);
-                    }
-                    if ids.is_empty() {
-                        self.validators.remove(entity.slot);
-                    }
-                }
+                self.validation.cancel(
+                    TimerTarget::Entity(entity),
+                    TimerKind::Signal(EventId(id.0)),
+                );
+                self.ready.cancel(
+                    TimerTarget::Entity(entity),
+                    TimerKind::Signal(EventId(id.0)),
+                );
             }
             _ => {}
         }
@@ -82,7 +95,8 @@ impl Statuses {
 
     pub(super) fn clear_entity(&mut self, entity: SlotHandle) {
         self.entries.remove(entity.slot);
-        self.validators.remove(entity.slot);
+        self.validation.remove_entity(entity);
+        self.ready.remove_entity(entity);
         self.responses.remove(entity.slot);
         self.timers.remove_entity(entity);
     }
@@ -159,6 +173,8 @@ impl Statuses {
     }
     pub(super) fn hash(&self, h: &mut hash::Fnv) {
         self.timers.hash(h);
+        self.validation.hash(h);
+        self.ready.hash(h);
     }
 }
 
@@ -190,7 +206,9 @@ impl Sim {
 
     pub(super) fn mount_template_statuses(&mut self, entity: SlotHandle, template: TemplateId) {
         for &id in &self.rules.templates()[template.0 as usize].statuses {
-            self.entities.statuses.set(&self.rules, entity, id, true);
+            self.entities
+                .statuses
+                .set(&self.rules, entity, id, true, self.frame);
         }
     }
     pub(super) fn combined_modifier_bounded(
@@ -212,32 +230,73 @@ impl Sim {
         self.combined_modifier_bounded(entity, kind, &mut budget)
             .expect("bounded status modifiers")
     }
-    pub(super) fn advance_statuses(&mut self) {
-        // Build and evaluate the complete validator set before committing transitions.
-        let mut candidates = std::mem::take(&mut self.entities.statuses.pending);
-        for &slot in &self.entities.statuses.validators.slots {
-            let entity = SlotHandle {
-                slot,
-                generation: self.entities.generations[slot as usize],
-            };
-            candidates.extend(
-                self.entities
-                    .statuses
-                    .validators
-                    .get(slot)
-                    .expect("validator component")
-                    .iter()
-                    .map(|&id| (entity, id)),
-            );
+    /// Number of overdue validation records, including newly mounted statuses.
+    pub fn status_validation_pending(&self) -> usize {
+        self.entities.statuses.validation.due_count(self.frame)
+    }
+
+    /// Whether a validation was deferred for lack of work in this frame.
+    pub fn status_validation_diagnostic(&self) -> bool {
+        self.entities.statuses.exhausted
+    }
+
+    /// Status candidate, condition-node and value-instruction work used this frame.
+    pub fn status_validation_work(&self) -> usize {
+        if self.frame == 0 {
+            0
+        } else {
+            MAX_FRAME_STATUS_WORK - self.entities.statuses.work_remaining
         }
-        candidates.sort_unstable();
-        candidates.dedup();
-        let mut changes = Vec::new();
-        for &(entity, id) in &candidates {
-            if !self.is_alive_slot(entity) {
-                continue;
+    }
+
+    pub(super) fn begin_status_frame(&mut self) {
+        self.entities.statuses.work_remaining = MAX_FRAME_STATUS_WORK;
+        self.entities.statuses.exhausted = false;
+        self.flush_pending_statuses();
+    }
+
+    /// Evaluate due records against one snapshot, then commit all transitions.
+    /// An incomplete candidate retains its original due frame and prior result.
+    pub(super) fn flush_pending_statuses(&mut self) {
+        let mut scratch = std::mem::take(&mut self.entities.statuses.scratch);
+        let mut changes = std::mem::take(&mut self.entities.statuses.changes);
+        let mut remaining = self.entities.statuses.work_remaining;
+        while let Some((_, target, kind)) = self.entities.statuses.ready.pop_due(self.frame) {
+            let (TimerTarget::Entity(entity), TimerKind::Signal(EventId(raw))) = (target, kind)
+            else {
+                unreachable!("status ready queue contains only entity statuses")
+            };
+            let id = StatusId(raw);
+            if self.is_alive_slot(entity)
+                && let Some(entry) =
+                    self.entities
+                        .statuses
+                        .entries
+                        .get(entity.slot)
+                        .and_then(|entries| {
+                            entries
+                                .binary_search_by_key(&id, |entry| entry.id)
+                                .ok()
+                                .map(|i| entries[i])
+                        })
+            {
+                changes.push((entity, id, true, true, entry.active));
             }
-            let Some(entry) = self
+        }
+        while !self.entities.statuses.exhausted
+            && let Some((_, target, kind)) = self.entities.statuses.validation.peek_due(self.frame)
+        {
+            if remaining == 0 {
+                self.entities.statuses.exhausted = true;
+                break;
+            }
+            remaining -= 1;
+            let (TimerTarget::Entity(entity), TimerKind::Signal(EventId(raw))) = (target, kind)
+            else {
+                unreachable!("status validation queue contains only entity statuses")
+            };
+            let id = StatusId(raw);
+            let entry = self
                 .entities
                 .statuses
                 .entries
@@ -246,11 +305,13 @@ impl Sim {
                     entries
                         .binary_search_by_key(&id, |entry| entry.id)
                         .ok()
-                        .map(|i| &entries[i])
-                })
-            else {
+                        .map(|i| entries[i])
+                });
+            if !self.is_alive_slot(entity) || entry.is_none() {
+                self.entities.statuses.validation.pop_due(self.frame);
                 continue;
-            };
+            }
+            let entry = entry.expect("checked status entry");
             let def = &self.rules.statuses[id.0 as usize];
             let event = Event {
                 bucket: None,
@@ -261,18 +322,40 @@ impl Sim {
                 depth: 0,
                 sequence_parent: None,
             };
-            let keep = def
-                .remove_validator
-                .is_none_or(|id| self.matches(event, Condition::Ref(id)));
-            let active = keep
-                && def
-                    .disable_validator
-                    .is_none_or(|id| self.matches(event, Condition::Ref(id)));
+            let result = (|| {
+                let keep = match def.remove_validator {
+                    Some(id) => {
+                        conditions::evaluate_reusing(self, event, id, &mut remaining, &mut scratch)?
+                    }
+                    None => true,
+                };
+                let active = keep
+                    && match def.disable_validator {
+                        Some(id) => conditions::evaluate_reusing(
+                            self,
+                            event,
+                            id,
+                            &mut remaining,
+                            &mut scratch,
+                        )?,
+                        None => true,
+                    };
+                Ok::<_, ()>((keep, active))
+            })();
+            let Ok((keep, active)) = result else {
+                self.entities.statuses.exhausted = true;
+                break;
+            };
+            self.entities.statuses.validation.pop_due(self.frame);
             changes.push((entity, id, keep, active, entry.active));
         }
-        for (entity, id, keep, active, was_active) in changes {
+        self.entities.statuses.work_remaining = remaining;
+        self.entities.statuses.scratch = scratch;
+        for (entity, id, keep, active, was_active) in changes.drain(..) {
             if !keep {
-                self.entities.statuses.set(&self.rules, entity, id, false);
+                self.entities
+                    .statuses
+                    .set(&self.rules, entity, id, false, self.frame);
                 continue;
             }
             let entries = self
@@ -287,8 +370,17 @@ impl Sim {
             let entry = &mut entries[index];
             entry.pending = false;
             entry.active = active;
-            if self.rules.statuses[id.0 as usize].damage_response.is_some() && active != was_active
-            {
+            let def = &self.rules.statuses[id.0 as usize];
+            if def.disable_validator.is_some() || def.remove_validator.is_some() {
+                if let Some(next) = self.frame.checked_add(1) {
+                    self.entities.statuses.validation.set(
+                        TimerTarget::Entity(entity),
+                        TimerKind::Signal(EventId(id.0)),
+                        next,
+                    );
+                }
+            }
+            if def.damage_response.is_some() && active != was_active {
                 set_response(
                     &mut self.entities.statuses.responses,
                     entity.slot,
@@ -301,19 +393,19 @@ impl Sim {
             if !active {
                 self.entities.statuses.timers.cancel(target, kind);
             } else if !was_active
-                && let Some(period) = self.rules.statuses[id.0 as usize].period
+                && let Some(period) = def.period
                 && let Some(due) = self.frame.checked_add(period)
             {
                 self.entities.statuses.timers.set(target, kind, due);
             }
         }
+        self.entities.statuses.changes = changes;
     }
-
     pub(super) fn drain_due_statuses(&mut self, frame_derived: &mut usize, fused: &mut bool) {
-        let mut due = Vec::new();
+        let mut due = std::mem::take(&mut self.entities.statuses.due);
         self.entities.statuses.timers.take_due(self.frame, &mut due);
-        let mut pulses = Vec::new();
-        for occurrence in due {
+        let mut pulses = std::mem::take(&mut self.entities.statuses.pulses);
+        for occurrence in due.drain(..) {
             let (TimerTarget::Entity(entity), TimerKind::Signal(EventId(raw))) =
                 (occurrence.target, occurrence.kind)
             else {
@@ -333,33 +425,31 @@ impl Sim {
         // Each wearer's due rules share one pre-state and one write commit.
         pulses.sort_unstable();
         pulses.dedup();
+        let mut signals = std::mem::take(&mut self.entities.statuses.signals);
+        let mut selected = std::mem::take(&mut self.entities.statuses.selected);
         for group in pulses.chunk_by(|a, b| a.0 == b.0) {
             let entity = group[0].0;
             if *fused || !self.is_alive_slot(entity) {
                 continue;
             }
             let target = TimerTarget::Entity(entity);
-            let mut signals: Vec<_> = group
-                .iter()
-                .filter_map(|&(_, id)| match self.rules.rules()[id.0 as usize].event {
+            signals.extend(group.iter().filter_map(|&(_, id)| {
+                match self.rules.rules()[id.0 as usize].event {
                     EventKind::CustomSignal(signal) => Some(signal),
                     _ => None,
-                })
-                .collect();
+                }
+            }));
             signals.sort_unstable();
             signals.dedup();
-            for signal in signals {
+            for signal in signals.drain(..) {
                 self.timers.record_dispatch(target, signal);
             }
-            let selected: Vec<_> = group
-                .iter()
-                .map(|&(_, id)| timers::TimerOccurrence {
-                    target,
-                    kind: TimerKind::Signal(id),
-                    caster_house: None,
-                    source: None,
-                })
-                .collect();
+            selected.extend(group.iter().map(|&(_, id)| timers::TimerOccurrence {
+                target,
+                kind: TimerKind::Signal(id),
+                caster_house: None,
+                source: None,
+            }));
             self.drain(
                 Event {
                     bucket: Some(Bucket::StatusPulse),
@@ -374,6 +464,12 @@ impl Sim {
                 frame_derived,
                 fused,
             );
+            selected.clear();
         }
+        pulses.clear();
+        self.entities.statuses.due = due;
+        self.entities.statuses.pulses = pulses;
+        self.entities.statuses.signals = signals;
+        self.entities.statuses.selected = selected;
     }
 }

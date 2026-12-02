@@ -55,6 +55,7 @@ impl Parse for EventOp {
             ("OnPreArmorDamage", []) => Self::PreArmorDamage,
             ("OnPreFatalDamage", []) => Self::PreFatalDamage,
             ("OnPostTakeDamage", []) => Self::PostTakeDamage,
+            ("OnPostDealDamage", []) => Self::PostDealDamage,
             ("OnDeath", []) => Self::Death,
             ("OnPeriodicTick", [a0]) => Self::PeriodicTick(i64::parse(a0, i)?),
             ("OnCustomSignal", [a0]) => Self::CustomSignal(EventId::parse(a0, i)?),
@@ -220,6 +221,10 @@ impl Parse for EffectOp {
             ("Eff_EnqueueFreeProduction", [a0, a1]) => {
                 Self::EnqueueFreeProduction(ActorSelector::parse(a0, i)?, AbilityId::parse(a1, i)?)
             }
+            ("Eff_Heal", [actor, value]) => Self::Heal(
+                ActorSelector::parse(actor, i)?,
+                ValueExprId::parse(value, i)?,
+            ),
             ("Eff_DealDamage", [a0, a1]) => {
                 Self::DealDamage(ActorSelector::parse(a0, i)?, i64::parse(a1, i)?, None)
             }

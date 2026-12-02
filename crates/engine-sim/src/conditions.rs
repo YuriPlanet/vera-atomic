@@ -90,8 +90,38 @@ pub(super) fn evaluate_bounded(
     id: ConditionId,
     remaining: &mut usize,
 ) -> Result<bool, ()> {
-    let mut work = vec![Work::Op(Condition::Ref(id))];
-    let mut values = Vec::new();
+    evaluate_impl(sim, event, id, remaining, &mut Scratch::default(), false)
+}
+
+#[derive(Default)]
+pub(super) struct Scratch {
+    work: Vec<Work>,
+    values: Vec<bool>,
+}
+
+pub(super) fn evaluate_reusing(
+    sim: &Sim,
+    event: Event,
+    id: ConditionId,
+    remaining: &mut usize,
+    scratch: &mut Scratch,
+) -> Result<bool, ()> {
+    evaluate_impl(sim, event, id, remaining, scratch, true)
+}
+
+fn evaluate_impl(
+    sim: &Sim,
+    event: Event,
+    id: ConditionId,
+    remaining: &mut usize,
+    scratch: &mut Scratch,
+    preserve_unused: bool,
+) -> Result<bool, ()> {
+    let work = &mut scratch.work;
+    let values = &mut scratch.values;
+    work.clear();
+    values.clear();
+    work.push(Work::Op(Condition::Ref(id)));
     let mut visits = 0;
     while let Some(item) = work.pop() {
         visits += 1;
@@ -101,12 +131,21 @@ pub(super) fn evaluate_bounded(
         *remaining -= 1;
         match item {
             Work::Op(Condition::Ref(id)) => {
-                if !expand(&sim.rules, id, &mut work) {
+                if !expand(&sim.rules, id, work) {
                     return Err(());
                 }
             }
             Work::Op(op) => {
-                super::values::spend_condition_values(&sim.rules, op, remaining)?;
+                if preserve_unused {
+                    if let Condition::CompareValue { left, right, .. } = op {
+                        let left = sim.rules.value_exprs.get(left.0 as usize).ok_or(())?;
+                        let right = sim.rules.value_exprs.get(right.0 as usize).ok_or(())?;
+                        let cost = left.ops.len().checked_add(right.ops.len()).ok_or(())?;
+                        *remaining = remaining.checked_sub(cost).ok_or(())?;
+                    }
+                } else {
+                    super::values::spend_condition_values(&sim.rules, op, remaining)?;
+                }
                 values.push(sim.matches(event, op));
             }
             Work::Not => {
@@ -129,5 +168,5 @@ pub(super) fn evaluate_bounded(
             }
         }
     }
-    Ok(values == [true])
+    Ok(values.as_slice() == [true])
 }

@@ -88,6 +88,7 @@ impl EventRules {
                 EventKind::PreTakeDamage => Bucket::Damage(Phase::PreTake),
                 EventKind::PreFatalDamage => Bucket::Damage(Phase::PreFatal),
                 EventKind::PostTakeDamage => Bucket::Damage(Phase::PostTake),
+                EventKind::PostDealDamage => Bucket::Damage(Phase::PostDeal),
                 EventKind::Death => Bucket::Damage(Phase::Death),
                 _ => continue,
             };
@@ -337,7 +338,9 @@ impl Sim {
                 )?;
             }
         } else if let Some(bucket) = event.bucket {
-            if let (Bucket::Damage(phase), Some(entity)) = (bucket, event.entity()) {
+            if let (Bucket::Damage(phase), Some(entity)) = (bucket, event.entity())
+                && phase != Phase::PostDeal
+            {
                 let ids = self
                     .entities
                     .statuses
@@ -349,13 +352,15 @@ impl Sim {
                 Bucket::TilePulse(id) => Bucket::Timer(TimerKind::Signal(id)),
                 bucket => bucket,
             };
-            self.collect_effects(
-                event,
-                self.event_rules.global.get(bucket),
-                &mut writes.leaves,
-                lanes,
-                &mut budget.effects,
-            )?;
+            if bucket != Bucket::Damage(Phase::PostDeal) {
+                self.collect_effects(
+                    event,
+                    self.event_rules.global.get(bucket),
+                    &mut writes.leaves,
+                    lanes,
+                    &mut budget.effects,
+                )?;
+            }
             if let Some(template) = template {
                 self.collect_effects(
                     event,

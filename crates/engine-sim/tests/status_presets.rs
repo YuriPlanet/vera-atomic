@@ -225,7 +225,7 @@ fn lifesteal_heals_the_damage_source_and_reflect_damages_the_attacker() {
 }
 
 #[test]
-fn lifesteal_uses_actual_loss_then_scales_through_the_normal_damage_pipeline() {
+fn lifesteal_uses_actual_loss_without_scaling_through_the_damage_pipeline() {
     let ini = combat_ini("@Preset=LifeSteal(Rate=0.5)\nStatuses=Resistant", "")
         + "\n[Status:Resistant]\nModifiers=DamageTaken(0.5)\n";
     let (mut sim, symbols) = setup(&ini);
@@ -235,7 +235,7 @@ fn lifesteal_uses_actual_loss_then_scales_through_the_normal_damage_pipeline() {
     sim.step(&[spawn(&symbols, "Victim", 3, 1)]).unwrap();
     let victim = by_template(&sim, &symbols, "Victim");
     assert_eq!(sim.health(victim), Some((80, 100)));
-    assert_eq!(sim.health(shooter), Some((before + 5, 100)));
+    assert_eq!(sim.health(shooter), Some((before + 10, 100)));
 }
 
 #[test]
@@ -252,4 +252,85 @@ fn lethal_reflection_credits_the_reflector_house() {
     let kills = symbols.counter("Kills").unwrap();
     assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), kills), Some(0));
     assert_eq!(sim.counter(ScopeTarget::House(HouseId(1)), kills), Some(1));
+}
+
+#[test]
+fn heal_merges_in_a_bucket_caps_and_does_not_invoke_damage_hooks() {
+    for (first, second) in [("AHeal", "ZHeal"), ("ZHeal", "AHeal")] {
+        let ini = format!(
+            "[Counter:Trigger]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+[Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
+[ValueExpr:Amount]\nExpr=30\n[ValueExpr:Negative]\nExpr=-100\n\
+[Entity:Unit]\nVitality.MaxHP=100\nEvents=Injury,Count,{first},{second}\n\
+[Event:Injury]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,40)\n\
+[Event:Count]\nEvent=OnPostTakeDamage\nEffect=Eff_AddCounter(Self,Hits,1)\n\
+[Event:{first}]\nEvent=OnCounterChanged(Trigger)\nEffect=Eff_Heal(Self,Amount),Eff_Heal(Self,Negative)\n\
+[Event:{second}]\nEvent=OnCounterChanged(Trigger)\nEffect=Eff_Heal(Self,Amount)\n"
+        );
+        let (mut sim, symbols) = setup(&ini);
+        sim.step(&[spawn(&symbols, "Unit", 0, 0)]).unwrap();
+        let unit = by_template(&sim, &symbols, "Unit");
+        let target = ScopeTarget::Entity(unit);
+        assert_eq!(sim.health(unit), Some((60, 100)));
+        sim.step(&[Command::AddCounter {
+            target,
+            counter: symbols.counter("Trigger").unwrap(),
+            delta: 1,
+        }])
+        .unwrap();
+        assert_eq!(sim.health(unit), Some((100, 100)));
+        assert_eq!(
+            sim.counter(target, symbols.counter("Hits").unwrap()),
+            Some(1)
+        );
+    }
+}
+
+#[test]
+fn post_deal_fires_for_full_health_attacker() {
+    let ini = combat_ini("Events=Injury,Dealt", "")
+        .replace("Events=Injury\nEvents=Injury,Dealt", "Events=Injury,Dealt")
+        .replace("Eff_DealDamage(Self,40)", "Eff_DealDamage(Self,0)")
+        + "\n[Counter:Dealt]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
+           [Event:Dealt]\nEvent=OnPostDealDamage\nEffect=Eff_AddCounter(Self,Dealt,1)\n";
+    let (mut sim, symbols) = setup(&ini);
+    sim.step(&[spawn(&symbols, "Shooter", 0, 0)]).unwrap();
+    let shooter = by_template(&sim, &symbols, "Shooter");
+    let target = ScopeTarget::Entity(shooter);
+    assert_eq!(
+        sim.counter(target, symbols.counter("Dealt").unwrap()),
+        Some(0)
+    );
+    sim.step(&[spawn(&symbols, "Victim", 3, 1)]).unwrap();
+    assert_eq!(
+        sim.counter(target, symbols.counter("Dealt").unwrap()),
+        Some(1)
+    );
+    assert_eq!(sim.health(shooter), Some((100, 100)));
+}
+
+#[test]
+fn lethal_hit_runs_post_take_then_post_deal_then_death_with_actual_loss() {
+    let ini = combat_ini(
+        "@Preset=LifeSteal(Rate=0.5)\nEvents=Injury,Dealt",
+        "Events=Taken,Death",
+    )
+    .replace(
+        "Events=Injury\n@Preset=LifeSteal(Rate=0.5)\nEvents=Injury,Dealt",
+        "Events=Injury,Dealt\n@Preset=LifeSteal(Rate=0.5)",
+    )
+    .replace(
+        "[Entity:Victim]\nVitality.MaxHP=100",
+        "[Entity:Victim]\nVitality.MaxHP=15",
+    ) + "\n[Tag:Taken]\n[Tag:Dealt]\n[Tag:Observed]\n\
+           [Event:Taken]\nEvent=OnPostTakeDamage\nEffect=Eff_SetTag(Self,Taken,true)\n\
+           [Event:Dealt]\nEvent=OnPostDealDamage\nCondition=Cond_HasTag(Target,Taken)\nEffect=Eff_SetTag(Target,Dealt,true)\n\
+           [Event:Death]\nEvent=OnDeath\nCondition=Cond_HasTag(Self,Dealt)\nEffect=Eff_SetTag(Global,Observed,true)\n";
+    let (mut sim, symbols) = setup(&ini);
+    sim.step(&[spawn(&symbols, "Shooter", 0, 0)]).unwrap();
+    let shooter = by_template(&sim, &symbols, "Shooter");
+    let before = sim.health(shooter).unwrap().0;
+    sim.step(&[spawn(&symbols, "Victim", 3, 1)]).unwrap();
+    assert_eq!(sim.health(shooter), Some((before + 7, 100)));
+    assert!(sim.has_tag(ScopeTarget::Global, symbols.tag("Observed").unwrap()));
 }

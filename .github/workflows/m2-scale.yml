@@ -32,7 +32,7 @@ jobs:
           path: scale-results
       - name: Compare 500 hashes in each profile
         run: |
-          for profile in mixed burst; do
+          for profile in mixed burst status; do
             linux="scale-results/m2-scale-ubuntu-latest/$profile.hashes"
             windows="scale-results/m2-scale-windows-latest/$profile.hashes"
             test "$(wc -l < "$linux")" -eq 500

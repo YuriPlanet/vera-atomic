@@ -155,14 +155,16 @@ pub(crate) fn compute_unsupported(
                 | EventKind::PreTakeDamage
                 | EventKind::PreFatalDamage
                 | EventKind::PostTakeDamage
+                | EventKind::PostDealDamage
                 | EventKind::Death
         );
-        let event_ok = matches!(
-            e.event,
-            EventKind::Spawn | EventKind::CounterChanged(_) | EventKind::CustomSignal(_)
-        ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
-            || damage_event
-            || e.event == EventKind::ReachTarget;
+        let event_ok = (e.event != EventKind::PostDealDamage || !e.global)
+            && (matches!(
+                e.event,
+                EventKind::Spawn | EventKind::CounterChanged(_) | EventKind::CustomSignal(_)
+            ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
+                || damage_event
+                || e.event == EventKind::ReachTarget);
         let supported_primitive = |condition, allow_damage_context| match condition {
             Condition::Always => true,
             Condition::EntityAlive(actor) => matches!(
@@ -295,6 +297,11 @@ pub(crate) fn compute_unsupported(
                                         .is_empty()
                                 }))
                     })
+            }
+            Effect::Heal(actor, value) => {
+                matches!(actor, ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target)
+                    && (actor != ActorSelector::Self_ || entity_subject)
+                    && values::value_supported(rules, value, damage_event && !staged)
             }
             Effect::DealDamage(actor, _, warhead) => {
                 actor_ok(actor)
