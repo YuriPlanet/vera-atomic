@@ -37,6 +37,56 @@ fn shows(sidebar: &WindowSidebar, expected: &str) -> bool {
 }
 
 #[test]
+fn target_feedback_uses_its_cast_and_stage_without_global_diagnostics() {
+    let step = WaitingTarget {
+        caster: EntityId::from_wire((1_u64 << 32) | 1).unwrap(),
+        cast: CastId(4),
+        ability: AbilityId(2),
+        input: CastInput::Cell,
+        stage: 1,
+    };
+    let target = AbilityTarget::Cell(CellCoord { x: 2, y: 3 });
+    let mut view = engine_sim::UiAbility {
+        ability: step.ability,
+        cast: Some(step.cast),
+        phase: UiAbilityPhase::Resolving,
+        progress: None,
+        stage: Some(step.stage),
+        selected: Some(target),
+        cooldown_until: None,
+        waiting_for_funds: false,
+        suspended: false,
+        zero_speed: false,
+        busy: true,
+    };
+    assert_eq!(
+        target_outcome(step, target, Some(view)),
+        (Feedback::TargetProcessing(target), true)
+    );
+    // Blocked effects may return to this state without any diagnostic.
+    view.phase = UiAbilityPhase::WaitingTarget;
+    view.selected = None;
+    assert_eq!(
+        target_outcome(step, target, Some(view)),
+        (Feedback::TargetRejected, false)
+    );
+    view.stage = Some(step.stage + 1);
+    assert_eq!(
+        target_outcome(step, target, Some(view)),
+        (Feedback::TargetAccepted(target), false)
+    );
+    view.cast = Some(CastId(step.cast.0 + 1));
+    assert_eq!(
+        target_outcome(step, target, Some(view)),
+        (Feedback::TargetSubmitted(target), false)
+    );
+    assert_eq!(
+        target_outcome(step, target, None),
+        (Feedback::TargetSubmitted(target), false)
+    );
+}
+
+#[test]
 fn house_chooses_ready_caster_and_tracks_only_one_interactive_cast() {
     let caster_rules = r#"
 [Ability:MarkEntity]
@@ -129,6 +179,7 @@ Tags=FactoryEligible
         request_pending: false,
         tracked_cast: None,
         feedback: None,
+        pending_target: None,
     };
     let frame = host.snapshot();
     let mut handles: Vec<_> = frame.entities.iter().map(|e| e.handle).collect();
@@ -179,8 +230,14 @@ Tags=FactoryEligible
     crate::window_input::queue_target(&mut queue, target, selected);
     crate::window_input::queue_target(&mut queue, target, selected);
     assert_eq!(queue.len(), 1);
-    let command = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+    let (command, token) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+    assert_eq!(token, Some((target, selected)));
     host.step(&[command]).unwrap();
+    sidebar.target_submitted(target, selected);
+    sidebar.observe_target_submission(&host);
+    assert!(
+        matches!(sidebar.feedback_at(host.sim().frame()), Some(Feedback::TargetAccepted(actual)) if actual == selected)
+    );
     assert!(!target.is_current(&host));
     sidebar
         .refresh(&host, &host.snapshot(), &empty, [800, 600])
@@ -197,8 +254,11 @@ Tags=FactoryEligible
     assert_eq!(queue.len(), 1);
     queue.clear();
     crate::window_input::queue_target(&mut queue, next, selected);
-    let command = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+    let (command, token) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+    assert_eq!(token, Some((next, selected)));
     host.step(&[command]).unwrap();
+    sidebar.target_submitted(next, selected);
+    sidebar.observe_target_submission(&host);
     sidebar
         .refresh(&host, &host.snapshot(), &empty, [800, 600])
         .unwrap();
@@ -297,11 +357,12 @@ fn configured_hits_submit_trusted_production_and_targeting_then_preview_read_onl
     assert!(shows(&sidebar, "NO TARGET AT CURSOR"));
     let selected = next.choose(AbilityTarget::Entity(unit));
     host.step(std::slice::from_ref(&selected)).unwrap();
-    sidebar.command_submitted(&selected, host.sim().frame(), false);
+    sidebar.target_submitted(next, AbilityTarget::Entity(unit));
+    sidebar.observe_target_submission(host);
     sidebar
         .refresh(host, &host.snapshot(), &no_selection, viewport)
         .unwrap();
-    assert!(shows(&sidebar, "TARGET ACCEPTED"));
+    assert!(shows(&sidebar, "TARGET SUBMITTED"));
     assert_eq!(
         sidebar.target_marker(host.sim().frame()),
         Some(Handle(unit.to_wire()))
@@ -323,7 +384,8 @@ fn configured_hits_submit_trusted_production_and_targeting_then_preview_read_onl
         x: if unit_cell.x < 12 { 23 } else { 0 },
         y: if unit_cell.y < 12 { 23 } else { 0 },
     };
-    let rejected = sidebar.target.unwrap().choose(AbilityTarget::Cell(far));
+    let step = sidebar.target.unwrap();
+    let rejected = step.choose(AbilityTarget::Cell(far));
     host.step(std::slice::from_ref(&rejected)).unwrap();
     assert!(
         host.sim()
@@ -331,7 +393,8 @@ fn configured_hits_submit_trusted_production_and_targeting_then_preview_read_onl
             .iter()
             .any(|diagnostic| diagnostic.kind == engine_sim::AbilityDiagnosticKind::InvalidTarget)
     );
-    sidebar.command_submitted(&rejected, host.sim().frame(), true);
+    sidebar.target_submitted(step, AbilityTarget::Cell(far));
+    sidebar.observe_target_submission(host);
     sidebar
         .refresh(host, &host.snapshot(), &no_selection, viewport)
         .unwrap();

@@ -637,27 +637,39 @@ impl ApplicationHandler for App {
                 .transpose()
                 .map(Option::flatten)
                 .map_err(Box::<dyn Error>::from)
-                .and_then(|command| {
-                    self.session.host.step(command.as_slice())?;
-                    Ok(command)
+                .and_then(|input| {
+                    let command = input.as_ref().map(|(command, _)| command);
+                    if let Some(command) = command {
+                        self.session.host.step(std::slice::from_ref(command))?;
+                    } else {
+                        self.session.host.step(&[])?;
+                    }
+                    Ok(input)
                 });
-            let command = match result {
-                Ok(command) => command,
+            let input = match result {
+                Ok(input) => input,
                 Err(e) => {
                     self.fail(event_loop, e);
                     return;
                 }
             };
-            if let Some(command) = command {
+            if let Some((command, target)) = input {
                 let skill_rejected = skill_rejected(&self.session.host, &command);
-                self.order_rejected = self.session.order_rejected() || skill_rejected;
+                self.order_rejected =
+                    target.is_none() && (self.session.order_rejected() || skill_rejected);
                 if let Some(sidebar) = &mut self.sidebar {
                     sidebar.command_submitted(
                         &command,
                         self.session.host.sim().frame(),
                         skill_rejected,
                     );
+                    if let Some((step, target)) = target {
+                        sidebar.target_submitted(step, target);
+                    }
                 }
+            }
+            if let Some(sidebar) = &mut self.sidebar {
+                sidebar.observe_target_submission(&self.session.host);
             }
             self.frame = self.session.host.snapshot();
             let frame_number = self.frame.frame;

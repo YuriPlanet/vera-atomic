@@ -125,6 +125,14 @@ impl Sidebar {
         })
     }
 
+    /// Whether the layout provides any blueprint preview action.
+    pub fn has_blueprint_preview_page(&self) -> bool {
+        self.config
+            .buttons
+            .iter()
+            .any(|button| matches!(button.action, config::Action::PreviewBlueprint))
+    }
+
     pub fn scroll(&mut self, rows: i32) {
         self.scroll_rows = if rows < 0 {
             self.scroll_rows

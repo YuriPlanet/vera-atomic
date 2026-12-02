@@ -75,6 +75,16 @@ pub(crate) fn rect(cell: &Cell, tile: &TileImage) -> ([f32; 2], [f32; 2]) {
     )
 }
 
+pub(crate) fn base_depth(cell: &Cell) -> f32 {
+    // The TMP blitter compensates for the elevation in the projected row
+    // before applying its per-pixel depth byte. Height still moves the quad.
+    (cell.x as f32 + cell.y as f32 + 1.0) * HALF_HEIGHT
+}
+
+pub(crate) fn placeholder_depth(cell: &Cell) -> f32 {
+    base_depth(cell) + f32::from(cell.height) * HALF_HEIGHT
+}
+
 pub(crate) struct Atlas {
     pub width: u32,
     pub height: u32,

@@ -8,6 +8,9 @@ use engine_sim::{AbilityTarget, Command, OperationId};
 
 use crate::{support::demo::Order, window_sidebar::WaitingTarget};
 
+type TargetSubmission = (WaitingTarget, AbilityTarget);
+type ResolvedInput = (Command, Option<TargetSubmission>);
+
 pub(super) enum PendingInput {
     Map(Order),
     Ability(Command),
@@ -18,11 +21,13 @@ pub(super) enum PendingInput {
 }
 
 impl PendingInput {
-    pub(super) fn resolve(self, host: &SessionHost) -> io::Result<Option<Command>> {
+    pub(super) fn resolve(self, host: &SessionHost) -> io::Result<Option<ResolvedInput>> {
         Ok(match self {
-            Self::Map(order) => Some(order.command()?),
-            Self::Ability(command) => Some(command),
-            Self::CastTarget { step, target } => step.is_current(host).then(|| step.choose(target)),
+            Self::Map(order) => Some((order.command()?, None)),
+            Self::Ability(command) => Some((command, None)),
+            Self::CastTarget { step, target } => step
+                .is_current(host)
+                .then(|| (step.choose(target), Some((step, target)))),
         })
     }
 }
@@ -64,7 +69,7 @@ pub(super) fn skill_rejected(host: &SessionHost, command: &Command) -> bool {
         Command::CancelOperation { operation, .. } => {
             !matches!(operation, OperationId::EntityCast { .. })
         }
-        Command::SelectAbilityTarget { .. } => false,
+        Command::SelectAbilityTarget { .. } => return false,
         _ => return false,
     };
     if production {

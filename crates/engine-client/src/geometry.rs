@@ -159,14 +159,9 @@ impl Geometry<'_> {
     }
 }
 
-fn depth_range(terrain: &TerrainPacket) -> [f32; 2] {
+fn depth_range(depths: impl Iterator<Item = f32>) -> [f32; 2] {
     let mut range = [f32::INFINITY, f32::NEG_INFINITY];
-    for cell in &terrain.cells {
-        let z = crate::sprite::world_depth([
-            cell.x as f32 + 0.5,
-            cell.y as f32 + 0.5,
-            f32::from(cell.height) * (13.0 / 32.0),
-        ]);
+    for z in depths {
         range[0] = range[0].min(z - 240.0);
         range[1] = range[1].max(z + 15.0);
     }
@@ -221,11 +216,7 @@ impl StaticGeometry {
             let tile = &art.tiles[tile_index];
             let (min, max) = crate::terrain_art::rect(&terrain.cells[i], tile);
             let [x, y] = atlas.origins[tile_index];
-            let depth = crate::sprite::world_depth([
-                terrain.cells[i].x as f32 + 0.5,
-                terrain.cells[i].y as f32 + 0.5,
-                f32::from(terrain.cells[i].height) * (13.0 / 32.0),
-            ]);
+            let depth = crate::terrain_art::base_depth(&terrain.cells[i]);
             let uv_min = [
                 x as f32 / atlas.width as f32,
                 y as f32 / atlas.height as f32,
@@ -286,7 +277,7 @@ impl StaticGeometry {
             }),
             keys,
             bounds,
-            depth_range: depth_range(terrain),
+            depth_range: depth_range(terrain.cells.iter().map(crate::terrain_art::base_depth)),
         })
     }
 
@@ -314,11 +305,7 @@ impl StaticGeometry {
                 ],
                 color,
             );
-            let depth = crate::sprite::world_depth([
-                c.x as f32 + 0.5,
-                c.y as f32 + 0.5,
-                f32::from(c.height) * (13.0 / 32.0),
-            ]);
+            let depth = crate::terrain_art::placeholder_depth(c);
             for vertex in &mut vertices[start..] {
                 vertex.depth = depth;
             }
@@ -343,7 +330,12 @@ impl StaticGeometry {
             texture: None,
             keys,
             bounds,
-            depth_range: depth_range(terrain),
+            depth_range: depth_range(
+                terrain
+                    .cells
+                    .iter()
+                    .map(crate::terrain_art::placeholder_depth),
+            ),
         }
     }
 }

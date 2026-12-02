@@ -374,6 +374,107 @@ fn retail_anytown_art_and_anchors() {
     }
 }
 
+#[test]
+#[ignore = "requires local original game assets and a GPU adapter"]
+fn retail_anytown_ramp_overlap_matches_picking() {
+    use engine_client::{
+        Camera,
+        geometry::{self, CacheStats, StaticGeometry},
+        gpu::render_offscreen,
+        project_cell,
+        terrain::TerrainIndex,
+    };
+
+    let root = std::env::var_os("VERA_RETAIL_ASSET_DIR").expect("set VERA_RETAIL_ASSET_DIR");
+    let mut sources = super::source_stack(std::path::Path::new(&root)).unwrap();
+    let imported = super::project_retail_entry(&sources, "multimd.mix", "XMP03T4.MAP").unwrap();
+    sources.extend_for_art().unwrap();
+    let art = super::art::decode_terrain(&imported, &sources).unwrap();
+    let session = crate::support::demo::DemoSession::from_map(imported.map, 1).unwrap();
+    let terrain = session.host.terrain();
+    let index = TerrainIndex::with_art(terrain, &art).unwrap();
+    let cached = StaticGeometry::with_art(terrain, &art, &CacheStats::default()).unwrap();
+
+    // This road-side crop previously showed the palette's index-zero blue on ramps.
+    let zoom = 1.5;
+    let size = [850.0, 332.0];
+    let camera = Camera {
+        center: [
+            -247.5 + (size[0] / 2.0 - 103.5) / zoom,
+            2543.5 + (size[1] / 2.0 - 85.5) / zoom,
+        ],
+        size,
+        zoom,
+    };
+    let scene = geometry::build(
+        &camera,
+        &index,
+        &cached,
+        (&Default::default(), &[]),
+        &Default::default(),
+        None,
+        &[],
+    );
+    let rgba = pollster::block_on(render_offscreen(&camera, &cached, &scene)).unwrap();
+    let [width, height] = size.map(|value| value as usize);
+    let samples = [
+        (103, 85),
+        (110, 80),
+        (84, 102),
+        (130, 96),
+        (493, 188),
+        (544, 194),
+        (449, 234),
+        (615, 306),
+        (758, 301),
+    ];
+    for (x, y) in samples {
+        let at = [x as f32 + 0.5, y as f32 + 0.5];
+        let coords = index
+            .pick_cell(&camera, at)
+            .expect("a tile covers the former blue patch");
+        let tile_index = terrain
+            .cells
+            .iter()
+            .position(|cell| (cell.x, cell.y) == coords)
+            .unwrap();
+        let cell = &terrain.cells[tile_index];
+        let tile = &art.tiles[art.cells[tile_index] as usize];
+        let [px, py] = camera.world(at);
+        let [cx, cy] = project_cell(cell.x, cell.y, cell.height);
+        let col = (px - cx + 30.0 - tile.offset_x as f32).floor() as usize;
+        let row = (py - cy + 15.0 - tile.offset_y as f32).floor() as usize;
+        let source = tile.rgba.as_chunks::<4>().0[row * tile.width as usize + col];
+        let drawn = rgba.as_chunks::<4>().0[y * width + x];
+        assert_eq!(source[3], 255, "opaque coverage at {x},{y}");
+        assert_ne!(
+            &source[..3],
+            &[0, 0, 124],
+            "visible TMP palette key at {x},{y}"
+        );
+        assert!(
+            drawn
+                .iter()
+                .zip(source)
+                .all(|(&got, want)| got.abs_diff(want) <= 1)
+        );
+    }
+    println!(
+        "zoom={zoom} crop={width}x{height} former_blue_pixels={} matches_cpu_tile_colors=true",
+        samples.len()
+    );
+    if let Some(path) = std::env::var_os("VERA_RAMP_OVERLAP_PPM") {
+        use std::io::{BufWriter, Write};
+
+        let mut file = BufWriter::new(std::fs::File::create_new(path).unwrap());
+        writeln!(file, "P6\n{width} {height}\n255").unwrap();
+        for pixel in rgba.as_chunks::<4>().0 {
+            file.write_all(&pixel[..3]).unwrap();
+        }
+        file.flush().unwrap();
+    }
+}
+
 fn mix(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut result = Vec::new();
     result.extend_from_slice(&0u16.to_le_bytes());

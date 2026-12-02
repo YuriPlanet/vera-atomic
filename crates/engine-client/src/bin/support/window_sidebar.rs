@@ -32,12 +32,37 @@ const MAX_OBSERVED_SELECTION: usize = 256;
 const MAX_PRODUCTION_ADMISSION_WORK: usize = 16_384;
 const FEEDBACK_FRAMES: u64 = 50;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Feedback {
     TargetAccepted(AbilityTarget),
+    TargetSubmitted(AbilityTarget),
+    TargetProcessing(AbilityTarget),
     TargetRejected,
     TargetMissed,
     OrderRejected,
+}
+
+fn target_outcome(
+    step: WaitingTarget,
+    target: AbilityTarget,
+    view: Option<engine_sim::UiAbility>,
+) -> (Feedback, bool) {
+    match view {
+        Some(view) if view.cast == Some(step.cast) && view.stage == Some(step.stage) => {
+            if view.phase == UiAbilityPhase::WaitingTarget {
+                (Feedback::TargetRejected, false)
+            } else {
+                (Feedback::TargetProcessing(target), true)
+            }
+        }
+        Some(view)
+            if view.cast == Some(step.cast)
+                && view.stage.is_some_and(|stage| stage > step.stage) =>
+        {
+            (Feedback::TargetAccepted(target), false)
+        }
+        _ => (Feedback::TargetSubmitted(target), false),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -90,6 +115,7 @@ pub struct WindowSidebar {
     request_pending: bool,
     tracked_cast: Option<CastId>,
     feedback: Option<(u64, Feedback)>,
+    pending_target: Option<(WaitingTarget, AbilityTarget)>,
 }
 
 impl WindowSidebar {
@@ -116,6 +142,7 @@ impl WindowSidebar {
             request_pending: false,
             tracked_cast: None,
             feedback: None,
+            pending_target: None,
         })
     }
 
@@ -251,9 +278,15 @@ impl WindowSidebar {
         }
         match feedback {
             Some(Feedback::TargetAccepted(_)) => &["TARGET ACCEPTED"],
-            Some(Feedback::TargetRejected | Feedback::OrderRejected) => &["ORDER REJECTED"],
+            Some(Feedback::TargetSubmitted(_)) => &["TARGET SUBMITTED"],
+            Some(Feedback::TargetProcessing(_)) => &["TARGET PROCESSING"],
+            Some(Feedback::TargetRejected) => &["TARGET REJECTED"],
+            Some(Feedback::OrderRejected) => &["ORDER REJECTED"],
             _ if blueprint_ready && blueprint_page => &["BLUEPRINT READY", "CHOOSE PREVIEW"],
-            _ if blueprint_ready => &["BLUEPRINT READY", "OPEN PREVIEW TAB"],
+            _ if blueprint_ready && self.sidebar.has_blueprint_preview_page() => {
+                &["BLUEPRINT READY", "OPEN PREVIEW TAB"]
+            }
+            _ if blueprint_ready => &["BLUEPRINT READY"],
             _ if blueprint_page => &["BUILD A BLUEPRINT FIRST"],
             _ => &[],
         }
@@ -267,8 +300,11 @@ impl WindowSidebar {
 
     pub fn target_marker(&self, frame: u64) -> Option<Handle> {
         if self.preview.is_none()
-            && let Some(Feedback::TargetAccepted(AbilityTarget::Entity(entity))) =
-                self.feedback_at(frame)
+            && let Some(
+                Feedback::TargetAccepted(AbilityTarget::Entity(entity))
+                | Feedback::TargetSubmitted(AbilityTarget::Entity(entity))
+                | Feedback::TargetProcessing(AbilityTarget::Entity(entity)),
+            ) = self.feedback_at(frame)
         {
             return Some(Handle(entity.to_wire()));
         }
@@ -284,6 +320,7 @@ impl WindowSidebar {
 
     pub fn clear_feedback(&mut self) {
         self.feedback = None;
+        self.pending_target = None;
     }
 
     pub fn contains(&self, viewport: [u32; 2], point: [f32; 2]) -> bool {
@@ -317,12 +354,31 @@ impl WindowSidebar {
             self.request_pending = false;
         }
         let feedback = match command {
-            Command::SelectAbilityTarget { .. } if rejected => Feedback::TargetRejected,
-            Command::SelectAbilityTarget { target, .. } => Feedback::TargetAccepted(*target),
             _ if rejected => Feedback::OrderRejected,
             _ => return,
         };
         self.feedback = Some((frame.saturating_add(FEEDBACK_FRAMES), feedback));
+    }
+
+    /// Track exactly the target command that actually passed the queue's current-step check.
+    pub fn target_submitted(&mut self, step: WaitingTarget, target: AbilityTarget) {
+        self.pending_target = Some((step, target));
+    }
+
+    /// Recheck after every simulation step until the same stage rejects, advances or ends.
+    pub fn observe_target_submission(&mut self, host: &SessionHost) {
+        let Some((step, target)) = self.pending_target else {
+            return;
+        };
+        let view = host
+            .sim()
+            .observe_ability(LOCAL_HOUSE, step.caster, step.ability)
+            .ok();
+        let (feedback, pending) = target_outcome(step, target, view);
+        self.feedback = Some((host.sim().frame().saturating_add(FEEDBACK_FRAMES), feedback));
+        if !pending {
+            self.pending_target = None;
+        }
     }
 
     pub fn cast_active(&self) -> bool {

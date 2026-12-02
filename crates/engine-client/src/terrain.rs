@@ -119,11 +119,6 @@ impl TerrainIndex {
             .copied()
             .filter_map(|i| {
                 let c = &self.cells[i];
-                let base = crate::sprite::world_depth([
-                    c.x as f32 + 0.5,
-                    c.y as f32 + 0.5,
-                    f32::from(c.height) * (13.0 / 32.0),
-                ]);
                 if let Some(art) = &self.artwork {
                     let (min, max) = art.bounds[i];
                     if p[0] < min[0] || p[1] < min[1] || p[0] >= max[0] || p[1] >= max[1] {
@@ -138,13 +133,14 @@ impl TerrainIndex {
                     let pixel = y * mask.width as usize + x;
                     // TMP's depth byte increases away from the viewer. Its
                     // flat diamond centre is byte 15 on the 30-row grid.
+                    let base = crate::terrain_art::base_depth(c);
                     return (mask.alpha[pixel] != 0)
-                        .then_some((i, base + 15.0 - f32::from(mask.depth[pixel])));
+                        .then_some((i, base + HALF_HEIGHT - f32::from(mask.depth[pixel])));
                 }
                 let center = project_cell(c.x, c.y, c.height);
                 ((p[0] - center[0]).abs() / HALF_WIDTH + (p[1] - center[1]).abs() / HALF_HEIGHT
                     <= 1.0)
-                    .then_some((i, base))
+                    .then_some((i, crate::terrain_art::placeholder_depth(c)))
             })
             .max_by(|&(a, da), &(b, db)| {
                 da.total_cmp(&db).then_with(|| {
@@ -197,12 +193,12 @@ mod tests {
     }
 
     #[test]
-    fn tmp_depth_is_relative_to_cell_centre_and_larger_bytes_are_farther() {
+    fn tmp_depth_uses_the_unelevated_cell_centre_and_larger_bytes_are_farther() {
         let terrain = TerrainPacket {
             cells: vec![Cell {
                 x: 0,
                 y: 0,
-                height: 0,
+                height: 3,
                 blocked: false,
             }],
         };
