@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Evidence for simultaneous completed production orders waiting at occupied exits.
+//! Evidence for simultaneous installment payments and completed orders at occupied exits.
 
 use super::{FRAMES, MAX_ENTITIES, MAX_PLAYERS, PER_HOUSE, offset, spawn, write_hashes};
 use engine_map::{CellCoord, StaticMap, TerrainCell};
@@ -12,6 +12,8 @@ use engine_sim::{
 use std::{error::Error, io, path::Path, sync::Arc, time::Instant};
 
 const FACTORIES_PER_HOUSE: usize = PER_HOUSE / 2;
+const INITIAL_MONEY: i64 = 1250;
+const INSTALLMENTS: usize = 4;
 const RELEASE_FRAMES: [usize; 4] = [80, 190, 300, 415];
 const RULES: &str = "\
 [Entity:Factory]
@@ -22,8 +24,8 @@ Events=Produced
 [Ability:Build]
 TriggerMode=Active
 ChargeTime=4
-CostMode=Prepay
-Cost=Money(1)
+CostMode=DuringCharge
+Cost=Money(4)
 QueueManager=Single
 ProduceEntity=Output
 [QueueManager:Single]
@@ -33,8 +35,8 @@ ExitOffsets=Offset(1,0)
 [Counter:Money]
 Scope=House
 Min=0
-Max=625
-Initial=625
+Max=1250
+Initial=1250
 [Counter:Produced]
 Scope=House
 Min=0
@@ -146,12 +148,13 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
             .map_err(|error| io::Error::other(format!("production frame {frame}: {error:?}")))?;
         times.push(start.elapsed().as_nanos());
         finished = 0;
+        let paid_per_order = frame.saturating_sub(1).min(INSTALLMENTS);
         for index in 0..MAX_PLAYERS {
             let target = ScopeTarget::House(HouseId(index));
             assert_eq!(
                 sim.counter(target, money),
-                Some((PER_HOUSE - FACTORIES_PER_HOUSE) as i64),
-                "factory fees changed after admission at frame {frame}, house {index}"
+                Some(INITIAL_MONEY - (paid_per_order * FACTORIES_PER_HOUSE) as i64),
+                "wrong installments at frame {frame}, house {index}"
             );
             finished += sim.counter(target, produced).unwrap() as usize;
         }
@@ -184,7 +187,7 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
         hashes[FRAMES - 1]
     );
     println!(
-        "step_p50_ns={} step_p95_ns={} step_p99_ns={} orders={orders} completed={finished} attempts={attempts} exit_probes={exit_probes} exit_cell_budget_used={exit_cells} exit_budget_deferred_frames={exit_deferred_frames} due_waiting_total={waiting_total} due_waiting_peak={waiting_peak}",
+        "step_p50_ns={} step_p95_ns={} step_p99_ns={} orders={orders} installments_per_order={INSTALLMENTS} completed={finished} attempts={attempts} exit_probes={exit_probes} exit_cell_budget_used={exit_cells} exit_budget_deferred_frames={exit_deferred_frames} due_waiting_total={waiting_total} due_waiting_peak={waiting_peak}",
         nanos(50),
         nanos(95),
         nanos(99)

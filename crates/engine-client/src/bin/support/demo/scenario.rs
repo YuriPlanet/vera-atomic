@@ -2,25 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use engine_schema::Compilation;
-
-const MAX_RULE_LAYER_BYTES: usize = 1024 * 1024;
+use engine_schema::{Compilation, Diagnostic, RuleSources};
 
 #[derive(PartialEq, Eq)]
-pub struct RuleLayerFile {
-    name: String,
-    text: String,
-}
+pub struct RuleLayerFile(RuleSources);
 
 impl RuleLayerFile {
     pub fn read(path: &Path) -> io::Result<Self> {
-        let name = path.to_string_lossy().into_owned();
-        let text = engine_client::ini::read(path, MAX_RULE_LAYER_BYTES)?;
-        Ok(Self::new(name, text))
+        RuleSources::read(path).map(Self).map_err(rule_errors)
     }
 
+    #[cfg(test)]
     pub fn new(name: String, text: String) -> Self {
-        Self { name, text }
+        Self(RuleSources::inline(name, text))
     }
 }
 
@@ -29,33 +23,32 @@ pub fn compile_demo_rules(layer: Option<&RuleLayerFile>) -> io::Result<Compilati
         name: "demo.ini",
         text: DEMO_RULES,
     };
-    let result = if let Some(layer) = layer {
-        compile_layers(&[
-            base,
-            IniLayer {
-                name: &layer.name,
-                text: &layer.text,
-            },
-        ])
+    if let Some(layer) = layer {
+        let layers = std::iter::once(base)
+            .chain(layer.0.layers())
+            .collect::<Vec<_>>();
+        compile_layers(&layers)
     } else {
         compile_ini(base.name, base.text)
-    };
-    result.map_err(|errors| {
-        let messages = errors.iter().take(16).map(|error| {
-            format!(
-                "{}:{} [{}] {}",
-                error.source, error.line, error.section, error.message
-            )
-        });
-        let mut messages = messages.collect::<Vec<_>>();
-        if errors.len() > messages.len() {
-            messages.push(format!(
-                "{} more rule diagnostics",
-                errors.len() - messages.len()
-            ));
-        }
-        io::Error::other(messages.join("\n"))
-    })
+    }
+    .map_err(rule_errors)
+}
+
+fn rule_errors(errors: Vec<Diagnostic>) -> io::Error {
+    let messages = errors.iter().take(16).map(|error| {
+        format!(
+            "{}:{} [{}] {}",
+            error.source, error.line, error.section, error.message
+        )
+    });
+    let mut messages = messages.collect::<Vec<_>>();
+    if errors.len() > messages.len() {
+        messages.push(format!(
+            "{} more rule diagnostics",
+            errors.len() - messages.len()
+        ));
+    }
+    io::Error::other(messages.join("\n"))
 }
 
 impl DemoSession {

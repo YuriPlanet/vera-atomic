@@ -85,6 +85,11 @@ impl Parse for u16 {
         s.trim().parse().map_err(|_| format!("invalid u16 {s}"))
     }
 }
+impl Parse for u32 {
+    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
+        s.trim().parse().map_err(|_| format!("invalid u32 {s}"))
+    }
+}
 impl Parse for bool {
     fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
         match s.trim() {
@@ -98,6 +103,7 @@ macro_rules! reference { ($($t:ident => $kind:ident),* $(,)?) => {$(impl Parse f
 reference!(TagId => Tag, CounterId => Counter, TemplateId => Entity, EventId => Event, ConditionId => Condition, EffectId => Effect, AbilityId => Ability, FilterId => Filter, WeaponSlotId => WeaponSlot, UiBindingId => UiBinding, CastStepId => CastStep, DataLinkId => DataLink, QueueManagerId => QueueManager, UiButtonId => UiButton, LocomotorId => Locomotor, UiSlotId => UiSlot, UiPanelId => UiPanel);
 reference!(StatusId => Status);
 reference!(ValueExprId => ValueExpr, ArmorId => Armor, WarheadId => Warhead, TileEffectId => TileEffect, SearchAreaId => SearchArea);
+reference!(TileResourceId => TileResource);
 
 impl Parse for AbilityCost {
     fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
@@ -156,19 +162,36 @@ impl Parse for Footprint {
         for item in list(s)? {
             let (name, args) = call(item)?;
             let [x, y] = args.as_slice() else {
-                return Err("expected Offset(x,y)".into());
+                return Err("expected Offset(x,y) or Rect(width,height)".into());
             };
-            if name != "Offset" {
-                return Err("expected Offset(x,y)".into());
+            let x = i32::parse(x, index)?;
+            let y = i32::parse(y, index)?;
+            let offsets: Vec<(i32, i32)> = match name {
+                "Offset" => {
+                    if !(-64..=64).contains(&x) || !(-64..=64).contains(&y) {
+                        return Err("Footprint coordinates must be between -64 and 64".into());
+                    }
+                    vec![(x, y)]
+                }
+                "Rect" => {
+                    if !(1..=65).contains(&x) || !(1..=65).contains(&y) || x * y > 256 {
+                        return Err("Rect dimensions must be positive, at most 65, and have at most 256 cells".into());
+                    }
+                    (0..y)
+                        .flat_map(|row| (0..x).map(move |column| (column, row)))
+                        .collect()
+                }
+                _ => return Err("expected Offset(x,y) or Rect(width,height)".into()),
+            };
+            for point in offsets {
+                if !seen.insert(point) {
+                    return Err("duplicate Footprint offset".into());
+                }
+                points.push(point);
+                if points.len() > 256 {
+                    return Err("Footprint must contain at most 256 offsets".into());
+                }
             }
-            let point = (i32::parse(x, index)?, i32::parse(y, index)?);
-            if !(-64..=64).contains(&point.0) || !(-64..=64).contains(&point.1) {
-                return Err("Footprint coordinates must be between -64 and 64".into());
-            }
-            if !seen.insert(point) {
-                return Err("duplicate Footprint offset".into());
-            }
-            points.push(point);
         }
         if points.is_empty() || !seen.contains(&(0, 0)) {
             return Err("Footprint must contain Offset(0,0)".into());
@@ -232,7 +255,7 @@ impl Parse for (ArmorId, i64) {
 }
 macro_rules! enumeration { ($t:ident { $($s:literal => $v:ident),* $(,)? }) => { impl Parse for $t { fn parse(s: &str, _: &mut Index) -> Result<Self, String> { match s.trim() { $($s => Ok(Self::$v),)* _ => Err(format!("invalid {} value {s}", stringify!($t))) } } } }; }
 enumeration!(Scope { "Entity" => Entity, "House" => House, "Ally" => Ally, "Global" => Global });
-enumeration!(Component { "Transform" => Transform, "Vitality" => Vitality, "Weapons" => Weapons, "Appearance" => Appearance, "Collider" => Collider, "EcaHost" => EcaHost, "Counters" => Counters, "Abilities" => Abilities, "CommandQueue" => CommandQueue, "UiBindings" => UiBindings, "UiGrants" => UiGrants });
+enumeration!(Component { "Transform" => Transform, "Vitality" => Vitality, "Weapons" => Weapons, "Appearance" => Appearance, "Collider" => Collider, "EcaHost" => EcaHost, "Counters" => Counters, "Abilities" => Abilities, "CommandQueue" => CommandQueue, "UiBindings" => UiBindings });
 enumeration!(Relation { "Self" => Self_, "Ally" => Ally, "Enemy" => Enemy, "Neutral" => Neutral });
 enumeration!(TriggerMode { "Active" => Active, "Auto" => Auto });
 enumeration!(CostMode { "Prepay" => Prepay, "DuringCharge" => DuringCharge, "PayOnCast" => PayOnCast });

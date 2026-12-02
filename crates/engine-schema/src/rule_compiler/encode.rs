@@ -97,13 +97,14 @@ ids!(
     ArmorId,
     TileEffectId,
     WarheadId,
-    ValueExprId
+    ValueExprId,
+    TileResourceId
 );
 macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => {
     impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { let n: u8 = match self { $($variant => $n,)* }; n.encode(out); } }
 }; }
 plain_enum!(Scope { Scope::Entity => 0, Scope::House => 1, Scope::Ally => 2, Scope::Global => 3 });
-plain_enum!(Component { Component::Transform => 0, Component::Vitality => 1, Component::Weapons => 4, Component::Appearance => 5, Component::Collider => 6, Component::EcaHost => 7, Component::Counters => 8, Component::Abilities => 9, Component::CommandQueue => 10, Component::UiBindings => 11, Component::UiGrants => 12 });
+plain_enum!(Component { Component::Transform => 0, Component::Vitality => 1, Component::Weapons => 4, Component::Appearance => 5, Component::Collider => 6, Component::EcaHost => 7, Component::Counters => 8, Component::Abilities => 9, Component::CommandQueue => 10, Component::UiBindings => 11 });
 plain_enum!(Relation { Relation::Self_ => 0, Relation::Ally => 1, Relation::Enemy => 2, Relation::Neutral => 3 });
 plain_enum!(TriggerMode { TriggerMode::Active => 0, TriggerMode::Auto => 1 });
 plain_enum!(CostMode { CostMode::Prepay => 0, CostMode::DuringCharge => 1, CostMode::PayOnCast => 2 });
@@ -148,7 +149,9 @@ impl Encode for EventOp {
             Self::Spawn => variant!(out, 0),
             Self::ProducedFromFactory => variant!(out, 1),
             Self::ReachTarget => variant!(out, 2),
-            Self::EntityEnterArea => variant!(out, 3),
+            Self::CellEntered => variant!(out, 43),
+            Self::Fire => variant!(out, 41),
+            Self::StatusExpired(status) => variant!(out, 42, status),
             Self::EnterContainer => variant!(out, 37),
             Self::ExitContainer => variant!(out, 38),
             Self::PreTakeDamage => variant!(out, 4),
@@ -184,6 +187,7 @@ impl Encode for ConditionOp {
                 right,
                 comparison,
             } => variant!(out, 12, left, right, comparison),
+            Self::Chance { pct, salt } => variant!(out, 14, pct, salt),
         }
     }
 }
@@ -206,6 +210,9 @@ impl Encode for EffectOp {
             Self::ResetCounter(a, c) => variant!(out, 5, a, c),
             Self::TransferCounterScaled(a, b, c, d, n, limit) => {
                 variant!(out, 6, a, b, c, d, n, limit)
+            }
+            Self::TransferTileCounter(resource, actor, counter, factor, limit) => {
+                variant!(out, 61, resource, actor, counter, factor, limit)
             }
             Self::EnqueueAbility(a, b) => variant!(out, 9, a, b),
             Self::DealDamage(a, v, w, source) => variant!(out, 43, a, v, w, source),
@@ -277,14 +284,6 @@ impl Encode for ValueOp {
         }
     }
 }
-impl Encode for FilterOp {
-    fn encode(&self, out: &mut Vec<u8>) {
-        match self {
-            Self::Ref(x) => variant!(out, 0, x),
-            Self::HasTag(x) => variant!(out, 1, x),
-        }
-    }
-}
 impl Encode for SourceOp {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
@@ -335,6 +334,7 @@ impl Encode for EntityDef {
 }
 record!(StatusDef {
     modifiers,
+    duration,
     period,
     pulse,
     damage_response,
@@ -393,7 +393,9 @@ record!(WeaponSlotDef {
     search_area,
     ability,
     select_conditions,
-    target_filter
+    target_filter,
+    burst,
+    burst_delay
 });
 record!(UiBindingDef {
     source,
@@ -428,8 +430,7 @@ record!(UiButtonDef {
     panel,
     sort_weight,
     visible_conditions,
-    enabled_conditions,
-    on_click_effects
+    enabled_conditions
 });
 record!(ProjectileFlightDef {
     trajectory,
@@ -470,9 +471,34 @@ record!(TileEffectDef {
     signal
 });
 record!(ValueExprDef { ops });
+impl Encode for (i32, i64) {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+        self.1.encode(out);
+    }
+}
+impl Encode for (i32, i32, i64) {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+        self.1.encode(out);
+        self.2.encode(out);
+    }
+}
+record!(ElevationModelDef {
+    damage_by_delta,
+    range_by_delta
+});
+record!(TileResourceDef {
+    capacity,
+    interval,
+    growth,
+    spread,
+    pulse,
+    cells
+});
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 21];
+    let mut out = vec![0x56, 0x41, 0, 22];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -498,12 +524,50 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.tile_effects.encode(&mut out);
     tables.value_exprs.encode(&mut out);
     tables.statuses.encode(&mut out);
+    tables.elevation_model.encode(&mut out);
+    tables.tile_resources.encode(&mut out);
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn m4b_operations_use_explicit_codes_and_numeric_operands() {
+        let mut bytes = Vec::new();
+        EventOp::Fire.encode(&mut bytes);
+        EventOp::StatusExpired(StatusId(258)).encode(&mut bytes);
+        EventOp::CellEntered.encode(&mut bytes);
+        assert_eq!(bytes, [41, 42, 2, 1, 0, 0, 43]);
+        bytes.clear();
+        ConditionOp::Chance {
+            pct: 50_i64 << 32,
+            salt: 7,
+        }
+        .encode(&mut bytes);
+        let mut expected = vec![14];
+        expected.extend_from_slice(&(50_i64 << 32).to_le_bytes());
+        expected.extend_from_slice(&7_u64.to_le_bytes());
+        assert_eq!(bytes, expected);
+        bytes.clear();
+        EffectOp::TransferTileCounter(
+            TileResourceId(2),
+            ActorSelector::Self_,
+            CounterId(3),
+            4,
+            Some(5),
+        )
+        .encode(&mut bytes);
+        let mut expected = vec![61];
+        expected.extend_from_slice(&2_u32.to_le_bytes());
+        expected.push(0);
+        expected.extend_from_slice(&3_u32.to_le_bytes());
+        expected.extend_from_slice(&4_i64.to_le_bytes());
+        expected.push(1);
+        expected.extend_from_slice(&5_i64.to_le_bytes());
+        assert_eq!(bytes, expected);
+    }
 
     #[test]
     fn production_records_have_stable_encodings() {

@@ -1,5 +1,9 @@
 # 自动武器基线
 
+槽位可配置 `Burst` 和 `BurstDelay`，缺省为单发。连发次数为 2 至 256 时，帧间隔须为正数。每一发都重新验证目标并提交效果，最后一发成功后开始槽位的普通冷却。目标离开射程或不再通过筛选时，自动武器在完成检查后清除剩余连发，并用当帧剩余预算重新索敌。已完成的效果没有产生写入时，剩余连发也会清除。预算耗尽或攻速为零时保留连发等待重试。失效目标、归属变化、销毁或新的强攻命令也会清除剩余连发。新命令沿用该槽已经设置的到期时间。每次成功开火且发射实体仍然有效时，实体上的 `OnFire` 事件会在对应效果提交后派发。开火效果直接销毁发射实体时，已记录的表现线索仍有效。
+
+可用 `[ElevationModel]` 的 `DamageByDelta=Delta(1,1.5),Delta(-1,0.5)` 与 `RangeByDelta=Delta(1,1.25)` 配置高差倍率。差值为发射者高度级减目标高度级，未配置的差值使用 1。每个高度级按引擎的地形级高度换算，负高度向负无穷取整。射程依次乘射程修饰与高差倍率，最终裁剪至 64 格。索敌先按最大的配置倍率扩大候选查询，再按每个目标的实际高度差检查射程。命中伤害对同桶前态的实际受击者计算倍率，投射物使用发射时的源高度，溅射分别计算各个受击者的高度差。[高差和连发运行回归](../crates/engine-sim/tests/m4b_weapons.rs)
+
 实体用 `Weapons.Slots` 挂载槽位。`SearchArea` 指定选敌范围，`TargetFilter` 可追加筛选。能力使用 `TriggerMode=Auto` 和正整数帧 `Cooldown`。`Effects` 进入共享的效果执行器，可组合 `Set`、`SearchArea`、`ApplyStatus` 和 `Sequence`。直击用 `Eff_DealDamage`，发射用 `Eff_SpawnEntity`。当前自动武器需要地图，初始化以实体模板 ID 报告不可执行配置。[纯 INI 回归](../crates/engine-sim/tests/weapons.rs) · [录像回归](../crates/engine-net/tests/weapons_replay.rs)
 
 `SelectCondition` 与区域、武器槽和能力的 `TargetFilter` 对同一候选取交集。筛选支持实体标签与 `Self`、`Ally`、`Enemy`，关系缺省为敌方。关系按当前 House 的 alliance 判断。候选默认来自生命值索引，也可通过区域的 `IndexTag` 读取标签索引。弹头的 `Verses` 只提供命中时的护甲倍率，主动索敌限制写在筛选器中。

@@ -478,7 +478,7 @@ fn unsupported_ability_fields_and_event_enqueue_are_rejected_at_initialization()
     );
 
     for modified in [
-        fixture.replacen("CostMode=Prepay", "CostMode=DuringCharge", 1),
+        fixture.replacen("CostMode=Prepay", "CostMode=PayOnCast", 1),
         fixture.replacen(
             "TriggerMode=Active",
             &format!(

@@ -25,6 +25,7 @@ pub(super) struct Hit {
     pub(super) target: SlotHandle,
     pub(super) damage: i64,
     pub(super) firepower: Option<i64>,
+    pub(super) elevation: i64,
     pub(super) warhead: Option<WarheadId>,
     pub(super) depth: u8,
     pub(super) chain: Option<usize>,
@@ -68,6 +69,8 @@ pub(super) struct Damage {
     pub(super) prevent_death: bool,
     // Ordered damage rules read earlier stages from this transaction overlay.
     pub(super) stage_counters: Vec<((SlotTarget, CounterId), i64)>,
+    // Reused only within a bucket commit.
+    pub(super) elevation_factors: Vec<i64>,
 }
 
 fn scale_damage(value: i64, factor: i64) -> i64 {
@@ -109,6 +112,7 @@ impl Damage {
             } else {
                 hash.u8(0);
             }
+            hash.i64(hit.elevation);
             hash.u8(hit.depth);
             if let Some(warhead) = hit.warhead {
                 hash.u8(1);
@@ -210,7 +214,7 @@ impl Sim {
                 .filter(|&source| self.is_alive_slot(source))
                 .map_or(1 << 32, |source| self.weapon_damage_factor(source))
         });
-        let powered = scale_damage(hit.damage, firepower);
+        let powered = scale_damage(scale_damage(hit.damage, firepower), hit.elevation);
         if powered == 0 {
             return;
         }

@@ -12,6 +12,13 @@ struct ProjectedCounter {
     origin: PendingWrite,
 }
 
+struct ProjectedTile {
+    key: (CellCoord, TileResourceId),
+    before: i64,
+    value: i64,
+    origin: PendingWrite,
+}
+
 impl Sim {
     /// Resolve ordinary counter writes first, then allocate transfers in canonical
     /// key order against one private ledger. No world state is changed here.
@@ -24,6 +31,7 @@ impl Sim {
         let mut candidates: Vec<(CounterKey, PendingWrite)> = Vec::new();
         let mut transfers = Vec::new();
         let mut counters = Vec::new();
+        let mut tiles = Vec::new();
         writes.retain(|write| match write.op {
             Write::Counter(id, _) => {
                 candidates.push(((write.target, id), *write));
@@ -33,6 +41,12 @@ impl Sim {
             Write::Transfer(source, target, destination, _, _) => {
                 candidates.push(((write.target, source), *write));
                 candidates.push(((target, destination), *write));
+                transfers.push(*write);
+                false
+            }
+            Write::TileTransfer(resource, cell, destination, _, _) => {
+                candidates.push(((write.target, destination), *write));
+                tiles.push(((cell, resource), *write));
                 transfers.push(*write);
                 false
             }
@@ -56,6 +70,23 @@ impl Sim {
                 }
             })
             .collect();
+        tiles.sort_unstable_by_key(|(key, write)| (*key, preferred_event(write.event)));
+        tiles.dedup_by_key(|(key, _)| *key);
+        let mut tile_ledger: Vec<_> = tiles
+            .into_iter()
+            .map(|(key, origin)| {
+                let before = self
+                    .tile_resources
+                    .amount(key.0, key.1)
+                    .expect("validated resource cell");
+                ProjectedTile {
+                    key,
+                    before,
+                    value: before,
+                    origin,
+                }
+            })
+            .collect();
         let index = |ledger: &[ProjectedCounter], key| {
             ledger
                 .binary_search_by_key(&key, |entry| entry.key)
@@ -72,24 +103,43 @@ impl Sim {
             (write.target, write.op.field(), preferred_event(write.event))
         });
         for write in transfers {
-            let Write::Transfer(source, target, destination, factor, limit) = write.op else {
-                unreachable!()
-            };
-            let from = index(&ledger, (write.target, source));
-            let to = index(&ledger, (target, destination));
-            if from == to {
-                continue;
+            match write.op {
+                Write::Transfer(source, target, destination, factor, limit) => {
+                    let from = index(&ledger, (write.target, source));
+                    let to = index(&ledger, (target, destination));
+                    if from == to {
+                        continue;
+                    }
+                    let source_min = self.rules.counters()[source.0 as usize].min;
+                    let destination_max = self.rules.counters()[destination.0 as usize].max;
+                    let available = i128::from(ledger[from].value) - i128::from(source_min);
+                    let space = i128::from(destination_max) - i128::from(ledger[to].value);
+                    let amount = available
+                        .min(space / i128::from(factor))
+                        .min(limit.map_or(i128::MAX, i128::from));
+                    debug_assert!(amount >= 0 && factor > 0);
+                    ledger[from].value = (i128::from(ledger[from].value) - amount) as i64;
+                    ledger[to].value =
+                        (i128::from(ledger[to].value) + amount * i128::from(factor)) as i64;
+                }
+                Write::TileTransfer(resource, cell, destination, factor, limit) => {
+                    let from = tile_ledger
+                        .binary_search_by_key(&(cell, resource), |entry| entry.key)
+                        .expect("ledger resource exists");
+                    let to = index(&ledger, (write.target, destination));
+                    let destination_max = self.rules.counters()[destination.0 as usize].max;
+                    let available = i128::from(tile_ledger[from].value);
+                    let space = i128::from(destination_max) - i128::from(ledger[to].value);
+                    let amount = available
+                        .min(space / i128::from(factor))
+                        .min(limit.map_or(i128::MAX, i128::from));
+                    debug_assert!(amount >= 0 && factor > 0);
+                    tile_ledger[from].value = (available - amount) as i64;
+                    ledger[to].value =
+                        (i128::from(ledger[to].value) + amount * i128::from(factor)) as i64;
+                }
+                _ => unreachable!("only transfer writes are retained"),
             }
-            let source_min = self.rules.counters()[source.0 as usize].min;
-            let destination_max = self.rules.counters()[destination.0 as usize].max;
-            let available = i128::from(ledger[from].value) - i128::from(source_min);
-            let space = i128::from(destination_max) - i128::from(ledger[to].value);
-            let amount = available
-                .min(space / i128::from(factor))
-                .min(limit.map_or(i128::MAX, i128::from));
-            debug_assert!(amount >= 0 && factor > 0);
-            ledger[from].value = (i128::from(ledger[from].value) - amount) as i64;
-            ledger[to].value = (i128::from(ledger[to].value) + amount * i128::from(factor)) as i64;
         }
         for entry in ledger {
             if entry.before == entry.value {
@@ -107,6 +157,15 @@ impl Sim {
                 ),
                 ..entry.origin
             });
+        }
+        for entry in tile_ledger {
+            if entry.before != entry.value {
+                budget.reserve(entry.origin.rule)?;
+                writes.push(PendingWrite {
+                    op: Write::TileSet(entry.key.1, entry.key.0, entry.value),
+                    ..entry.origin
+                });
+            }
         }
         writes.sort_unstable_by_key(|write| {
             (

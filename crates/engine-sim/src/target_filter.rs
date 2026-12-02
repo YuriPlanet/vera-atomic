@@ -6,6 +6,7 @@ use engine_schema::{FilterDef, Relation};
 pub(super) fn condition_supported(rules: &Rules, c: Condition) -> bool {
     conditions::supported(rules, c, &|op| match op {
         Condition::Always
+        | Condition::Chance { .. }
         | Condition::EntityAlive(
             ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
         )

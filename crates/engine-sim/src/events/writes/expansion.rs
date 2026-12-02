@@ -530,6 +530,31 @@ impl Sim {
                     Write::Transfer(source, target, destination, factor, limit),
                 )
             }
+            Effect::TransferTileCounter(resource, actor, counter, factor, limit) => {
+                let cell = event.target_cell.or_else(|| {
+                    event
+                        .entity()
+                        .and_then(|entity| self.position_slot(entity).map(Position::cell_floor))
+                });
+                let Some(cell) = cell else {
+                    return Ok(());
+                };
+                let Some(target) = bound_target
+                    .map(SlotTarget::Entity)
+                    .or_else(|| self.actor_target(event, actor))
+                else {
+                    return Ok(());
+                };
+                if self.tile_resources.amount(cell, resource).is_none()
+                    || self.counter_slot(target, counter).is_none()
+                {
+                    return Ok(());
+                }
+                (
+                    actor,
+                    Write::TileTransfer(resource, cell, counter, factor, limit),
+                )
+            }
             Effect::SetTag {
                 actor,
                 tag,

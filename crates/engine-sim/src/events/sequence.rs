@@ -177,13 +177,14 @@ impl Sim {
                 } else {
                     RuleTraceContext::default()
                 };
-                let ground_action = action_token == Some(group.token)
-                    && group.context.event.target.is_none()
-                    && group.context.event.target_cell.is_some()
+                let ability_action = action_token == Some(group.token)
                     && group
                         .lanes
                         .iter()
                         .any(|lane| matches!(lane.rule, EffectOrigin::Ability(..)));
+                let ground_action = ability_action
+                    && group.context.event.target.is_none()
+                    && group.context.event.target_cell.is_some();
                 let mut writes = std::mem::take(&mut self.event_writes);
                 let mut queue = std::mem::take(&mut self.chain);
                 let mut work = self.write_budget();
@@ -193,61 +194,63 @@ impl Sim {
                     *frame_derived,
                 );
                 budget.topology_remaining = self.topology_work_remaining;
-                let result = (|| {
-                    for lane in &mut group.lanes {
-                        if let Some(effect) = lane.next(&self.rules, &mut work.effects)? {
-                            let event = Event {
-                                depth: group.context.event.depth,
-                                sequence_parent: group.context.event.sequence_parent,
-                                ..lane.event
-                            };
-                            writes.leaves.push((lane.rule, effect, event));
+                let result =
+                    (|| {
+                        for lane in &mut group.lanes {
+                            if let Some(effect) = lane.next(&self.rules, &mut work.effects)? {
+                                let event = Event {
+                                    depth: group.context.event.depth,
+                                    sequence_parent: group.context.event.sequence_parent,
+                                    ..lane.event
+                                };
+                                writes.leaves.push((lane.rule, effect, event));
+                            }
                         }
-                    }
-                    let captured = group.lanes.iter().find_map(|lane| lane.captured.as_deref());
-                    self.collect_leaves_with_group(
-                        group.context.event,
-                        &mut writes,
-                        &mut work,
-                        captured,
-                    )?;
-                    let ground_impact = ground_action && work.ground_impact;
-                    group.lanes.retain_mut(|lane| lane.remaining(&self.rules));
-                    if let Some(lane) = group.lanes.first() {
-                        budget.reserve(lane.rule)?;
-                    }
-                    let accepted = if let Some(debit) = group.pending_cast_debit {
-                        let has_gameplay =
-                            writes.preview_gameplay_writes(self, &mut budget, debit)?;
-                        if has_gameplay {
-                            writes.pending.push(debit);
-                            group.pending_cast_debit = None;
+                        let captured = group.lanes.iter().find_map(|lane| lane.captured.as_deref());
+                        self.collect_leaves_with_group(
+                            group.context.event,
+                            &mut writes,
+                            &mut work,
+                            captured,
+                        )?;
+                        let ground_impact = ground_action && work.ground_impact;
+                        group.lanes.retain_mut(|lane| lane.remaining(&self.rules));
+                        if let Some(lane) = group.lanes.first() {
+                            budget.reserve(lane.rule)?;
+                        }
+                        let accepted = if let Some(debit) = group.pending_cast_debit {
+                            let has_gameplay =
+                                writes.preview_gameplay_writes(self, &mut budget, debit)?;
+                            if has_gameplay {
+                                writes.pending.push(debit);
+                                group.pending_cast_debit = None;
+                            } else {
+                                // The stage may be effective only when the fee is
+                                // omitted (for example, an unaffordable enqueue).
+                                writes.pending.clear();
+                            }
+                            has_gameplay
                         } else {
-                            // The stage may be effective only when the fee is
-                            // omitted (for example, an unaffordable enqueue).
-                            writes.pending.clear();
-                        }
-                        has_gameplay
-                    } else {
-                        true
-                    };
-                    let prepared = self.prepare_writes(
-                        &mut writes.pending,
-                        &mut budget,
-                        group.context.firepower,
-                    )?;
-                    chain.status.derived += budget.reserved;
-                    *frame_derived += budget.reserved;
-                    self.damage.remaining = prepared.remaining;
-                    self.commit_writes::<TRACE>(
-                        &writes.pending,
-                        prepared.topology,
-                        group.context,
-                        &mut queue,
-                        &mut chain,
-                    );
-                    Ok(accepted && (!ground_action || ground_impact || !writes.pending.is_empty()))
-                })();
+                            true
+                        };
+                        let prepared = self.prepare_writes(
+                            &mut writes.pending,
+                            &mut budget,
+                            group.context.firepower,
+                        )?;
+                        chain.status.derived += budget.reserved;
+                        *frame_derived += budget.reserved;
+                        self.damage.remaining = prepared.remaining;
+                        self.commit_writes::<TRACE>(
+                            &writes.pending,
+                            prepared.topology,
+                            group.context,
+                            &mut queue,
+                            &mut chain,
+                        );
+                        Ok(accepted
+                            && (!ability_action || ground_impact || !writes.pending.is_empty()))
+                    })();
                 self.topology_work_remaining = budget.topology_remaining;
                 self.save_write_budget(work);
                 writes.clear();

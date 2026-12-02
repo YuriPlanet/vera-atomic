@@ -13,8 +13,8 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
-| **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V21 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
-| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`、自动武器与飞行、生产与经济、多段选点技能、容器与挂点、陆地蓝图占地、局部友军让格、RTS 操控与数据化胜负、V28 回放 | 混合地形占地、复杂容器组合、空中碰撞、遭遇战 AI |
+| **规则与编译** | 分层 INI、相对文件包含、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V22 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
+| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`、自动武器与弹道、分期生产与稀疏瓦片资源、多段选点技能、容器与挂点、陆地蓝图占地、局部友军让格、RTS 操控与数据化胜负、V29 回放 | 混合地形占地、复杂容器组合、空中碰撞、遭遇战 AI |
 | **地图与资产** | 原版 `.map` 地形高度与 `GroundTrack` 通行网格导入、A* 有界寻路与局部编队、按需地格信号、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 只读解码 | 桥梁表面、32 玩家战争迷雾、`.vpak` 容器（署名清单与离线内容指纹） |
 | **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，TMP/SHP/VXL 深度渲染、附属图层与平面 VPL 光照、可重绑热键、声明式侧栏、[Anytown 完整对局](docs/anytown-skirmish.md)、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 完整视觉动画、CnCNet 战役启动、L2 锁步联机 |
 
@@ -140,7 +140,7 @@ Linux 下二进制无 `.exe` 后缀。远端 `M2 scale replay` 运行常态移�
 
 **回放格式与基线刷新原则**
 
-当前基线使用录像 V28、状态哈希 V30、规则编码 V21。仓库保留 `movement-lifecycle` 与 `combat` 两份逐帧基准，各 500 帧。两份回归均验证第 200 帧的输入变化首次在该帧产生差异。仅在仿真语义或编码有明确变更并审查差分后刷新。[战斗验收](docs/tile-effects.md#500-帧战斗录像) · [主动技能契约](docs/abilities.md)
+当前基线使用录像 V29、状态哈希 V31、规则编码 V22。仓库保留 `movement-lifecycle` 与 `combat` 两份逐帧基准，各 500 帧。两份回归均验证第 200 帧的输入变化首次在该帧产生差异。仅在仿真语义或编码有明确变更并审查差分后刷新。[遭遇战底座](docs/skirmish-foundation.md) · [战斗验收](docs/tile-effects.md#500-帧战斗录像)
 
 `CellSpread` 正范围的默认形状为圆。需要旧方形溅射的 INI 应声明 `SplashShape=Square`。[溅射迁移](docs/projectile-flight.md#弹头范围伤害)
 

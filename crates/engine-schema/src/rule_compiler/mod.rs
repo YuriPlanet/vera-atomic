@@ -4,11 +4,13 @@
 //! Layered loader and typed rule compilation.
 mod compile;
 mod cycles;
+mod elevation;
 mod encode;
 mod ops;
 mod parse;
 mod preset;
 mod schema;
+mod tile_resource;
 mod typed;
 mod value_expr;
 use crate::{Compilation, Diagnostic, SourceLocation};
@@ -63,6 +65,8 @@ pub enum Kind {
     SearchArea,
     ValueExpr,
     Status,
+    ElevationModel,
+    TileResource,
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)
@@ -88,11 +92,17 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                     errors.push(error(layer.name, "", line, "invalid section header"));
                     continue;
                 };
-                let Some((kind, name)) = inner.split_once(':') else {
+                let Some((kind, name)) = inner.split_once(':').or_else(|| {
+                    (inner == "ElevationModel").then_some(("ElevationModel", "Global"))
+                }) else {
                     errors.push(error(layer.name, inner, line, "expected Kind:Name"));
                     continue;
                 };
                 let (kind, name) = (kind.trim(), name.trim());
+                if kind == "ElevationModel" && inner != "ElevationModel" {
+                    errors.push(error(layer.name, inner, line, "expected [ElevationModel]"));
+                    continue;
+                }
                 if (schema::kind(kind).is_none()
                     && !matches!(
                         kind,

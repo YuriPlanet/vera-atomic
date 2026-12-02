@@ -171,13 +171,20 @@ impl Sim {
         if let MotionAction::Travel { position, .. } = &action {
             self.movement.moved_this_frame.set(i, true);
             let mut pose = self.spatial_pose_slot(entity).expect("active unit");
-            if pose.position.cell_floor() != position.cell_floor() {
+            let destination_cell = position.cell_floor();
+            let entered_cell = pose.position.cell_floor() != destination_cell
+                && pose.layer == Layer::Ground
+                && pose.surface_id == 0;
+            if pose.position.cell_floor() != destination_cell {
                 pose.z = self
                     .terrain_z(*position)
                     .expect("ground movement stays on terrain");
             }
             pose.position = *position;
             self.commit_spatial_pose(entity, pose);
+            if entered_cell {
+                self.note_cell_entry(entity, destination_cell);
+            }
         }
         let movement = &mut self.movement;
         let unit = movement.units.get_mut(i as u32).expect("active unit");

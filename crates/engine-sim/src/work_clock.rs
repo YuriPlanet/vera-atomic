@@ -34,6 +34,23 @@ impl WorkClock {
         u128::from(self.duration) * WORK_PER_FRAME
     }
 
+    /// Work at which the next whole unit of a charge becomes due.
+    pub(super) fn next_payment_work(self, total: i64, paid: i64) -> u128 {
+        if paid >= total {
+            return self.duration_units();
+        }
+        ((paid as u128 + 1) * u128::from(self.duration)).div_ceil(total as u128) * WORK_PER_FRAME
+    }
+
+    /// Whole units owed at the current work position, excluding earlier payments.
+    pub(super) fn payment_due(self, frame: u64, total: i64, paid: i64) -> i64 {
+        if self.duration == 0 {
+            return total - paid;
+        }
+        let charged = self.progress_at(frame) / WORK_PER_FRAME;
+        (total as u128 * charged / u128::from(self.duration)) as i64 - paid
+    }
+
     pub(super) fn progress_at(self, frame: u64) -> u128 {
         let elapsed = frame.saturating_sub(self.anchor);
         self.progress

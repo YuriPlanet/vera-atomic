@@ -6,7 +6,7 @@ use super::*;
 use engine_schema::{AbilityId, CastInput, CostMode, TriggerMode};
 mod advance;
 mod capture;
-mod charge;
+pub(crate) mod charge;
 mod hash;
 use crate::slot_deadline::{SlotDeadline, SlotDeadlineHeap};
 use crate::work_clock::WorkClock;
@@ -144,9 +144,9 @@ impl Session {
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Ready {
-    due: u64,
-    caster: SlotHandle,
+pub(crate) struct Ready {
+    pub(crate) due: u64,
+    pub(crate) caster: SlotHandle,
 }
 impl SlotDeadline for Ready {
     fn owner(self) -> SlotHandle {

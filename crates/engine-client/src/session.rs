@@ -169,6 +169,7 @@ fn describe_initialization(error: InitError, symbols: &Symbols) -> io::Error {
                 RuntimeUnsupported::Counter(id) => (RuleKind::Counter, id.0),
                 RuntimeUnsupported::Entity(id) => (RuleKind::Entity, id.0),
                 RuntimeUnsupported::Status(id) => (RuleKind::Status, id.0),
+                RuntimeUnsupported::TileResource(id) => (RuleKind::TileResource, id.0),
             };
             if let Some(symbol) = symbols
                 .iter()

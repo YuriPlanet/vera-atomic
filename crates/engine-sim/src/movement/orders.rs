@@ -29,9 +29,7 @@ impl Sim {
         if template
             .locomotor
             .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-            .is_none_or(|locomotor| {
-                locomotor.mode != Some(engine_schema::LocomotorMode::GroundTrack)
-            })
+            .is_none_or(|locomotor| !is_ground_mode(locomotor.mode))
             || self
                 .movement
                 .anchors
@@ -111,10 +109,9 @@ impl Sim {
         }
         let template =
             &self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize];
-        template.locomotor.is_some_and(|id| {
-            self.rules.locomotors[id.0 as usize].mode
-                == Some(engine_schema::LocomotorMode::GroundTrack)
-        })
+        template
+            .locomotor
+            .is_some_and(|id| is_ground_mode(self.rules.locomotors[id.0 as usize].mode))
     }
 
     pub(super) fn issue_movement_kind(

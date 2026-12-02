@@ -228,7 +228,7 @@ impl Sim {
         self.prepare_enqueues(writes, &enqueue_blocked)?;
         let has_transfers = writes
             .iter()
-            .any(|write| matches!(write.op, Write::Transfer(..)));
+            .any(|write| matches!(write.op, Write::Transfer(..) | Write::TileTransfer(..)));
         let mut rewrite = None;
         for write in writes.iter() {
             if let Write::SetDamage(value) = write.op {
@@ -272,6 +272,7 @@ impl Sim {
                         | Write::Enqueue(..)
                         | Write::Move(..)
                         | Write::Transfer(..)
+                        | Write::TileTransfer(..)
                         | Write::Topology(..)
                         | Write::RecordOwner
                         | Write::TransferOwner(_)

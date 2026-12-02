@@ -29,7 +29,8 @@ ids!(
     UiButtonId,
     LocomotorId,
     UiSlotId,
-    UiPanelId
+    UiPanelId,
+    TileResourceId
 );
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,7 +70,6 @@ pub enum Component {
     Abilities,
     CommandQueue,
     UiBindings,
-    UiGrants,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Relation {
@@ -146,7 +146,9 @@ pub enum EventOp {
     Spawn,
     ProducedFromFactory,
     ReachTarget,
-    EntityEnterArea,
+    CellEntered,
+    Fire,
+    StatusExpired(StatusId),
     EnterContainer,
     ExitContainer,
     PreTakeDamage,
@@ -196,6 +198,11 @@ pub enum ConditionOp {
     SameOwner(ActorSelector, ActorSelector),
     OwnerHasEntityWithTag(TagId),
     TriggeredTimesGte(ActorSelector, EventId, i64),
+    /// Percentage in Q32.32 and caller-defined deterministic salt.
+    Chance {
+        pct: i64,
+        salt: u64,
+    },
 }
 /// Explicit inheritance bits for entity replacement. Unimplemented properties have no bits yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -232,6 +239,7 @@ pub enum EffectOp {
         i64,
         Option<i64>,
     ),
+    TransferTileCounter(TileResourceId, ActorSelector, CounterId, i64, Option<i64>),
     SetDamage(ValueInput),
     EnqueueAbility(ActorSelector, AbilityId),
     Heal(ActorSelector, ValueInput),
@@ -306,11 +314,6 @@ pub struct ValueExprDef {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum FilterOp {
-    Ref(FilterId),
-    HasTag(TagId),
-}
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SourceOp {
     EntityCounter(CounterId),
 }
@@ -338,6 +341,7 @@ pub struct EntityDef {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct StatusDef {
     pub modifiers: Vec<(ModifierKind, i64)>,
+    pub duration: Option<u64>,
     pub period: Option<u64>,
     pub pulse: Option<EventId>,
     pub damage_response: Option<EventId>,
@@ -442,12 +446,26 @@ impl Default for SearchAreaDef {
         }
     }
 }
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WeaponSlotDef {
     pub search_area: Option<SearchAreaDef>,
     pub ability: Option<AbilityId>,
     pub select_conditions: Vec<ConditionOp>,
     pub target_filter: Option<FilterId>,
+    pub burst: u16,
+    pub burst_delay: u32,
+}
+impl Default for WeaponSlotDef {
+    fn default() -> Self {
+        Self {
+            search_area: None,
+            ability: None,
+            select_conditions: Vec::new(),
+            target_filter: None,
+            burst: 1,
+            burst_delay: 0,
+        }
+    }
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiBindingDef {
@@ -482,7 +500,6 @@ pub struct UiButtonDef {
     pub sort_weight: Option<i64>,
     pub visible_conditions: Vec<ConditionOp>,
     pub enabled_conditions: Vec<ConditionOp>,
-    pub on_click_effects: Vec<EffectOp>,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LocomotorDef {
@@ -529,6 +546,22 @@ pub struct TileEffectDef {
     pub interval: i64,
     pub signal: EventId,
 }
+/// Multipliers keyed by signed differences of discrete world height levels.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ElevationModelDef {
+    pub damage_by_delta: Vec<(i32, i64)>,
+    pub range_by_delta: Vec<(i32, i64)>,
+}
+/// A sparse map resource with deterministic growth and spreading.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TileResourceDef {
+    pub capacity: i64,
+    pub interval: u64,
+    pub growth: i64,
+    pub spread: i64,
+    pub pulse: Option<EventId>,
+    pub cells: Vec<(i32, i32, i64)>,
+}
 /// A single immutable compilation consumed directly by the simulation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TypedTables {
@@ -555,4 +588,6 @@ pub struct TypedTables {
     pub warheads: Vec<WarheadDef>,
     pub tile_effects: Vec<TileEffectDef>,
     pub value_exprs: Vec<ValueExprDef>,
+    pub elevation_model: ElevationModelDef,
+    pub tile_resources: Vec<TileResourceDef>,
 }

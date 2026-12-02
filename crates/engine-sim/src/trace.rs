@@ -125,6 +125,7 @@ pub enum TraceStatusChange {
     Pulse,
     Disabled,
     Removed,
+    Expired,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,6 +249,9 @@ impl Sim {
             Bucket::EnterContainer => EventKind::EnterContainer,
             Bucket::ExitContainer => EventKind::ExitContainer,
             Bucket::ReachTarget => EventKind::ReachTarget,
+            Bucket::CellEntered => EventKind::CellEntered,
+            Bucket::Fire => EventKind::Fire,
+            Bucket::StatusExpired(id) => EventKind::StatusExpired(id),
             Bucket::Counter(counter) => EventKind::CounterChanged(counter),
             Bucket::HouseDefeated => EventKind::HouseDefeated,
             Bucket::HouseTagLost(tag) => EventKind::HouseTagLost(tag),

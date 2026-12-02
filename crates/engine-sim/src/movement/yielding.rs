@@ -50,7 +50,7 @@ impl Sim {
         else {
             return false;
         };
-        if locomotor.mode != Some(engine_schema::LocomotorMode::GroundTrack) {
+        if !is_ground_mode(locomotor.mode) {
             return false;
         }
         let speed = locomotor.speed.unwrap_or(0);

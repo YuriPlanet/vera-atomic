@@ -45,6 +45,7 @@ impl Sim {
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
         self.begin_data_link_frame();
+        self.remove_expired_statuses::<TRACE>();
         let mut operation_diagnostics = (0, 0);
         for command in commands {
             let root = match *command {
@@ -278,6 +279,7 @@ impl Sim {
         let mut roots = std::mem::take(&mut self.roots);
         let mut frame_derived = 0;
         let mut frame_fused = false;
+        self.drain_status_expirations::<TRACE>(&mut frame_derived, &mut frame_fused);
         for root in roots.drain(..) {
             if !frame_fused {
                 self.drain::<TRACE>(root, &[], &mut frame_derived, &mut frame_fused);
@@ -286,8 +288,16 @@ impl Sim {
         self.roots = roots;
         self.advance_movement();
         self.refresh_attachments();
+        let mut cell_entries = std::mem::take(&mut self.cell_entry_events);
+        for event in cell_entries.drain(..) {
+            if !frame_fused {
+                self.drain::<TRACE>(event, &[], &mut frame_derived, &mut frame_fused);
+            }
+        }
+        self.cell_entry_events = cell_entries;
         self.advance_projectiles::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_tile_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.advance_tile_resources::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.drain_operation_counters::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_production::<TRACE>(&mut frame_derived, &mut frame_fused);

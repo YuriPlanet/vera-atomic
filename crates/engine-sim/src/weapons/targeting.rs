@@ -11,7 +11,7 @@ struct EntityTargetCheck {
     default_relation: Option<Relation>,
 }
 
-fn inside_area(area: SearchAreaDef, origin: SpatialPose, target: SpatialPose) -> bool {
+pub(super) fn inside_area(area: SearchAreaDef, origin: SpatialPose, target: SpatialPose) -> bool {
     let dx = i128::from(origin.position.x.to_bits()) - i128::from(target.position.x.to_bits());
     let dy = i128::from(origin.position.y.to_bits()) - i128::from(target.position.y.to_bits());
     let Some(mut distance) = dx
@@ -38,11 +38,12 @@ impl Sim {
         shooter: SlotHandle,
         target: SlotHandle,
         slot: &WeaponSlotDef,
-        area: SearchAreaDef,
+        area: (SearchAreaDef, i128),
         check: EntityTargetCheck,
         budget: &mut usize,
     ) -> Result<bool, ()> {
         spend(budget)?;
+        let (area, base_range) = area;
         let (Some(origin), Some(target_pose)) = (
             self.spatial_pose_slot(shooter),
             self.spatial_pose_slot(target),
@@ -62,7 +63,16 @@ impl Sim {
         {
             return Ok(false);
         }
-        if check.require_range && !inside_area(area, origin, target_pose) {
+        let mut target_area = area;
+        target_area.radius = elevation_radius(
+            base_range,
+            elevation_factor(
+                &self.rules.elevation_model.range_by_delta,
+                origin.z,
+                target_pose.z,
+            ),
+        );
+        if check.require_range && !inside_area(target_area, origin, target_pose) {
             return Ok(false);
         }
         let Some(ability) = slot
@@ -164,9 +174,8 @@ impl Sim {
         for &id in &self.rules.templates()[template.0 as usize].weapon_slots {
             spend(budget)?;
             let slot = &self.rules.weapon_slots[id.0 as usize];
-            let mut area = slot.search_area.unwrap();
-            area.radius = ((i128::from(area.radius) * i128::from(range)) >> 32)
-                .clamp(0, i128::from(area_effects::MAX_RADIUS)) as i64;
+            let area = slot.search_area.unwrap();
+            let area = (area, range_base(area.radius, range));
             if self.weapon_cell_matches(shooter, cell, slot, area, require_range, budget)? {
                 return Ok(true);
             }
@@ -179,11 +188,12 @@ impl Sim {
         shooter: SlotHandle,
         cell: CellCoord,
         slot: &WeaponSlotDef,
-        area: SearchAreaDef,
+        area: (SearchAreaDef, i128),
         require_range: bool,
         budget: &mut usize,
     ) -> Result<bool, ()> {
         spend(budget)?;
+        let (area, base_range) = area;
         let (Some(origin), Some(pose), Some(owner)) = (
             self.spatial_pose_slot(shooter),
             self.ground_pose_at_cell(cell),
@@ -200,7 +210,22 @@ impl Sim {
             .layer
             .is_some_and(|l| area_effects::layer(l) != Layer::Ground)
             || area.surface_id.is_some_and(|id| id != 0)
-            || (require_range && !inside_area(area, origin, pose))
+            || (require_range
+                && !inside_area(
+                    SearchAreaDef {
+                        radius: elevation_radius(
+                            base_range,
+                            elevation_factor(
+                                &self.rules.elevation_model.range_by_delta,
+                                origin.z,
+                                pose.z,
+                            ),
+                        ),
+                        ..area
+                    },
+                    origin,
+                    pose,
+                ))
         {
             return Ok(false);
         }
@@ -245,9 +270,8 @@ impl Sim {
         for &id in &self.rules.templates()[template.0 as usize].weapon_slots {
             spend(budget)?;
             let slot = &self.rules.weapon_slots[id.0 as usize];
-            let mut area = slot.search_area.unwrap();
-            area.radius = ((i128::from(area.radius) * i128::from(range)) >> 32)
-                .clamp(0, i128::from(area_effects::MAX_RADIUS)) as i64;
+            let area = slot.search_area.unwrap();
+            let area = (area, range_base(area.radius, range));
             if self.weapon_target_matches(shooter, target, slot, area, check, budget)? {
                 return Ok(true);
             }
@@ -261,12 +285,13 @@ impl Sim {
         target: ForceTarget,
         budget: &mut usize,
         ground_shots: &mut Vec<FireIntent>,
-    ) -> Result<Option<FireIntent>, ()> {
+        burst: Option<(u32, bool)>,
+    ) -> Result<ForcedSelection, ()> {
         if self.spatial_pose_slot(shooter).is_none() {
-            return Ok(None);
+            return Ok(ForcedSelection::Ready(None));
         }
         let Some(owner) = self.owner_slot(shooter) else {
-            return Ok(None);
+            return Ok(ForcedSelection::Ready(None));
         };
         let entity =
             &self.rules.templates()[self.entities.templates[shooter.slot as usize].0 as usize];
@@ -291,12 +316,16 @@ impl Sim {
                     TraceWeaponOutcome::Disabled,
                 );
             }
-            return Ok(None);
+            return Ok(ForcedSelection::Disabled);
         }
         let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
         let mut has_ready = false;
         let initial_ground_shots = if TRACE { ground_shots.len() } else { 0 };
-        for (weapon_index, id) in entity.weapon_slots.iter().enumerate() {
+        let start = burst.map_or(0, |(index, _)| index as usize);
+        let end = burst.map_or(entity.weapon_slots.len(), |_| start.saturating_add(1));
+        let slots = entity.weapon_slots.get(start..end).unwrap_or(&[]);
+        for (offset, id) in slots.iter().enumerate() {
+            let weapon_index = start + offset;
             spend(budget)?;
             if self
                 .timers
@@ -314,9 +343,8 @@ impl Sim {
             let slot = &self.rules.weapon_slots[id.0 as usize];
             let ability_id = slot.ability.unwrap();
             let ability = &self.rules.abilities[ability_id.0 as usize];
-            let mut area = slot.search_area.unwrap();
-            area.radius = ((i128::from(area.radius) * i128::from(range)) >> 32)
-                .clamp(0, i128::from(area_effects::MAX_RADIUS)) as i64;
+            let area = slot.search_area.unwrap();
+            let area = (area, range_base(area.radius, range));
             let allowed = match target {
                 ForceTarget::Entity(entity) => self.weapon_target_matches(
                     shooter,
@@ -325,7 +353,9 @@ impl Sim {
                     area,
                     EntityTargetCheck {
                         require_range: true,
-                        default_relation: None,
+                        default_relation: burst
+                            .is_some_and(|(_, automatic)| automatic)
+                            .then_some(Relation::Enemy),
                     },
                     budget,
                 )?,
@@ -369,11 +399,12 @@ impl Sim {
                 firepower,
                 weapon_index: weapon_index as u32,
                 cooldown: cooldown as u64,
+                automatic: burst.is_some_and(|(_, automatic)| automatic),
             };
             if matches!(target, ForceTarget::Cell(_)) {
                 ground_shots.push(intent);
             } else {
-                return Ok(Some(intent));
+                return Ok(ForcedSelection::Ready(Some(intent)));
             }
         }
         if TRACE && ground_shots.len() == initial_ground_shots {
@@ -384,6 +415,6 @@ impl Sim {
             };
             self.trace_weapon(self.registry.id(shooter), target_id, None, outcome);
         }
-        Ok(None)
+        Ok(ForcedSelection::Ready(None))
     }
 }
