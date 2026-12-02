@@ -218,6 +218,15 @@ impl Sim {
                     self.issue_guard(house, &entities, target);
                     None
                 }
+                Command::Attack {
+                    house,
+                    ref entities,
+                    target,
+                } => {
+                    let entities = self.movement_entities(entities);
+                    self.issue_attack_order(house, &entities, target);
+                    None
+                }
                 Command::ForceAttack {
                     house,
                     ref entities,

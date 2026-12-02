@@ -48,6 +48,7 @@ use winit::{
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::PhysicalKey,
+    platform::modifier_supplement::KeyEventExtModifierSupplement,
     window::{Window, WindowId},
 };
 
@@ -98,13 +99,14 @@ enum WorldPress {
     Control(TargetMode),
     Chord(TargetMode, [f32; 2]),
     ForceMove([f32; 2]),
+    Tactical(engine_client::sidebar::TacticalAbility),
 }
 
 impl WorldPress {
     fn selection_origin(&self) -> Option<[f32; 2]> {
         match self {
             Self::Select(start) | Self::Chord(_, start) | Self::ForceMove(start) => Some(*start),
-            Self::Target(_) | Self::Control(_) => None,
+            Self::Target(_) | Self::Control(_) | Self::Tactical(_) => None,
         }
     }
 }
@@ -387,6 +389,8 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(false) => {
                 self.world_pressed = None;
                 self.pan = None;
+                self.right_pressed = None;
+                self.right_dragged = false;
                 self.shift = false;
                 self.control = false;
                 self.alt = false;
@@ -470,7 +474,10 @@ impl ApplicationHandler for App {
                 if event.state == ElementState::Pressed && !event.repeat =>
             {
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    self.key(window_controls::logical_key(code, &event.logical_key));
+                    self.key(window_controls::logical_key(
+                        code,
+                        &event.key_without_modifiers(),
+                    ));
                 }
             }
             WindowEvent::RedrawRequested => {

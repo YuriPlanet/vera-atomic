@@ -183,7 +183,13 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
                 out.push(11);
                 u32_to(out, house.0);
                 handles_to(out, entities)?;
-                cell_to(out, *target);
+                match target {
+                    None => out.push(0),
+                    Some(cell) => {
+                        out.push(1);
+                        cell_to(out, *cell);
+                    }
+                }
             }
             Command::ForceAttack {
                 house,
@@ -204,6 +210,16 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
                 u32_to(out, house.0);
                 handles_to(out, factories)?;
                 cell_to(out, *target);
+            }
+            Command::Attack {
+                house,
+                entities,
+                target,
+            } => {
+                out.push(14);
+                u32_to(out, house.0);
+                handles_to(out, entities)?;
+                u64_to(out, target.to_wire());
             }
         }
         if out.len() as u64 > MAX_BYTES {
@@ -248,6 +264,11 @@ fn validate_references(command: &Command) -> io::Result<()> {
                 || entities.iter().any(bad_handle)
                 || matches!(target, AbilityTarget::Entity(entity) if bad_handle(entity))
         }
+        Command::Attack {
+            house,
+            entities,
+            target,
+        } => bad_house(house) || entities.iter().any(bad_handle) || bad_handle(target),
         Command::SetRallyPoint {
             house, factories, ..
         } => bad_house(house) || factories.iter().any(bad_handle),
@@ -395,7 +416,11 @@ impl Input<'_> {
             11 => Ok(Command::Guard {
                 house: self.house()?,
                 entities: self.list(MAX_ENTITIES, Self::handle)?,
-                target: self.cell()?,
+                target: if self.bool()? {
+                    Some(self.cell()?)
+                } else {
+                    None
+                },
             }),
             12 => Ok(Command::ForceAttack {
                 house: self.house()?,
@@ -406,6 +431,11 @@ impl Input<'_> {
                 house: self.house()?,
                 factories: self.list(MAX_ENTITIES, Self::handle)?,
                 target: self.cell()?,
+            }),
+            14 => Ok(Command::Attack {
+                house: self.house()?,
+                entities: self.list(MAX_ENTITIES, Self::handle)?,
+                target: self.handle()?,
             }),
             _ => Err(invalid("unknown replay command")),
         }
@@ -436,7 +466,12 @@ mod tests {
             Command::Guard {
                 house,
                 entities: vec![entity],
-                target: cell,
+                target: None,
+            },
+            Command::Guard {
+                house,
+                entities: vec![entity],
+                target: Some(cell),
             },
             Command::ForceAttack {
                 house,
@@ -453,9 +488,14 @@ mod tests {
                 factories: vec![entity],
                 target: cell,
             },
+            Command::Attack {
+                house,
+                entities: vec![entity],
+                target: target_entity,
+            },
         ];
         for (i, command) in cases.iter().enumerate() {
-            let opcode = [9, 10, 11, 12, 12, 13][i];
+            let opcode = [9, 10, 11, 11, 12, 12, 13, 14][i];
             let mut expected = vec![1, 0, 0, 0, opcode];
             expected.extend_from_slice(&house.0.to_le_bytes());
             if opcode == 9 {
@@ -464,15 +504,21 @@ mod tests {
             expected.extend_from_slice(&1_u32.to_le_bytes());
             expected.extend_from_slice(&entity.to_wire().to_le_bytes());
             match i {
-                0 | 2 | 5 => cell_to(&mut expected, cell),
+                0 | 6 => cell_to(&mut expected, cell),
+                2 => expected.push(0),
                 3 => {
-                    expected.push(0);
-                    expected.extend_from_slice(&target_entity.to_wire().to_le_bytes());
-                }
-                4 => {
                     expected.push(1);
                     cell_to(&mut expected, cell);
                 }
+                4 => {
+                    expected.push(0);
+                    expected.extend_from_slice(&target_entity.to_wire().to_le_bytes());
+                }
+                5 => {
+                    expected.push(1);
+                    cell_to(&mut expected, cell);
+                }
+                7 => expected.extend_from_slice(&target_entity.to_wire().to_le_bytes()),
                 _ => {}
             }
             let mut encoded = Vec::new();
@@ -520,12 +566,27 @@ mod tests {
                 bad_bool[9] = 2;
                 assert!(Input(&bad_bool).list(MAX_COMMANDS, Input::command).is_err());
             }
-            if i == 3 {
+            if opcode == 11 {
+                let mut bad_tag = encoded.clone();
+                bad_tag[21] = 2;
+                assert!(Input(&bad_tag).list(MAX_COMMANDS, Input::command).is_err());
+            }
+            if i == 4 {
                 let mut bad_tag = encoded.clone();
                 bad_tag[21] = 2;
                 assert!(Input(&bad_tag).list(MAX_COMMANDS, Input::command).is_err());
                 let mut bad_target = encoded.clone();
                 bad_target[22..30].copy_from_slice(&(MAX_ENTITIES as u64).to_le_bytes());
+                assert!(
+                    Input(&bad_target)
+                        .list(MAX_COMMANDS, Input::command)
+                        .is_err()
+                );
+            }
+            if opcode == 14 {
+                let mut bad_target = encoded.clone();
+                let invalid = (u64::from(u32::MAX) << 32) | MAX_ENTITIES as u64;
+                bad_target[21..29].copy_from_slice(&invalid.to_le_bytes());
                 assert!(
                     Input(&bad_target)
                         .list(MAX_COMMANDS, Input::command)
@@ -552,6 +613,39 @@ mod tests {
                 }]
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn guard_and_attack_preserve_generation_and_cell_boundaries() {
+        let first = EntityId::from_wire(0).unwrap();
+        let last =
+            EntityId::from_wire((u64::from(u32::MAX) << 32) | (MAX_ENTITIES as u64 - 1)).unwrap();
+        let commands = [
+            Command::Guard {
+                house: HouseId(MAX_PLAYERS - 1),
+                entities: vec![first, last],
+                target: Some(CellCoord {
+                    x: i32::MIN,
+                    y: i32::MAX,
+                }),
+            },
+            Command::Attack {
+                house: HouseId(0),
+                entities: vec![last],
+                target: first,
+            },
+            Command::Attack {
+                house: HouseId(0),
+                entities: vec![],
+                target: last,
+            },
+        ];
+        let mut encoded = Vec::new();
+        commands_to(&mut encoded, &commands).unwrap();
+        assert_eq!(
+            Input(&encoded).list(MAX_COMMANDS, Input::command).unwrap(),
+            commands
         );
     }
 }

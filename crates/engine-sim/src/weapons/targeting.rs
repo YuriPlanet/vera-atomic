@@ -301,6 +301,20 @@ impl Sim {
                     },
                     budget,
                 )?,
+                ForceTarget::HostileEntity(entity) => {
+                    self.hostile_attack_pair(shooter, entity)
+                        && self.weapon_target_matches(
+                            shooter,
+                            entity,
+                            slot,
+                            area,
+                            EntityTargetCheck {
+                                require_range: true,
+                                default_relation: Some(Relation::Enemy),
+                            },
+                            budget,
+                        )?
+                }
                 ForceTarget::Cell(cell) => {
                     self.weapon_cell_matches(shooter, cell, slot, area, true, budget)?
                 }
@@ -318,7 +332,9 @@ impl Sim {
                 target,
                 source_owner: owner,
                 target_owner: match target {
-                    ForceTarget::Entity(target) => self.owner_slot(target),
+                    ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
+                        self.owner_slot(target)
+                    }
                     ForceTarget::Cell(_) => None,
                 },
                 ability: ability_id,

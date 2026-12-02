@@ -377,6 +377,28 @@ impl Sim {
         );
     }
 
+    fn movement_actor_valid(&self, house: HouseId, entity: SlotHandle) -> bool {
+        if !self.is_alive_slot(entity)
+            || self.entities.owners[entity.slot as usize] != house
+            || !self.can_move_topology(entity)
+            || self
+                .movement
+                .anchors
+                .get(entity.slot as usize)
+                .and_then(Option::as_ref)
+                .and_then(|anchor| anchor.cell)
+                .is_none()
+        {
+            return false;
+        }
+        let template =
+            &self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize];
+        template.locomotor.is_some_and(|id| {
+            self.rules.locomotors[id.0 as usize].mode
+                == Some(engine_schema::LocomotorMode::GroundTrack)
+        })
+    }
+
     fn issue_movement_kind(
         &mut self,
         house: HouseId,
@@ -404,30 +426,7 @@ impl Sim {
         source.sort_unstable();
         if source.windows(2).any(|w| w[0] == w[1])
             || source.iter().any(|&e| {
-                if !self.is_alive_slot(e) || self.entities.owners[e.slot as usize] != house {
-                    return true;
-                }
-                if !self.can_move_topology(e) {
-                    return true;
-                }
-                if self
-                    .movement
-                    .anchors
-                    .get(e.slot as usize)
-                    .and_then(Option::as_ref)
-                    .and_then(|anchor| anchor.cell)
-                    .is_none()
-                {
-                    return true;
-                }
-                let template =
-                    &self.rules.templates()[self.entities.templates[e.slot as usize].0 as usize];
-                let Some(locomotor) = template.locomotor else {
-                    return true;
-                };
-                if self.rules.locomotors[locomotor.0 as usize].mode
-                    != Some(engine_schema::LocomotorMode::GroundTrack)
-                {
+                if !self.movement_actor_valid(house, e) {
                     return true;
                 }
                 let queued = self.movement.units.get(e.slot).map_or(0, |unit| {

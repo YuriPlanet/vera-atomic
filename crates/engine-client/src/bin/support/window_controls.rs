@@ -113,7 +113,7 @@ impl TargetMode {
             Self::Guard => Command::Guard {
                 house,
                 entities,
-                target: cell?,
+                target: Some(cell?),
             },
             Self::ForceAttack => Command::ForceAttack {
                 house,
@@ -155,6 +155,39 @@ fn group_action(control: bool, shift: bool, alt: bool, repeat: bool) -> Option<G
     }
 }
 
+fn group_matches_selection(
+    group: &mut BTreeSet<Handle>,
+    selection: &BTreeSet<Handle>,
+    valid: impl Fn(Handle) -> bool,
+) -> bool {
+    group.retain(|&entity| valid(entity));
+    !group.is_empty() && group == selection
+}
+
+fn exclusive_pointer(right_button: bool, pressed: bool, right_down: bool, left_down: bool) -> bool {
+    if right_button {
+        !(pressed && left_down)
+    } else {
+        !right_down
+    }
+}
+
+fn guard_here(entities: Vec<EntityId>) -> Option<Command> {
+    (!entities.is_empty()).then_some(Command::Guard {
+        house: LOCAL_HOUSE,
+        entities,
+        target: None,
+    })
+}
+
+fn attack_order(entities: Vec<EntityId>, target: EntityId) -> Option<Command> {
+    (!entities.is_empty()).then_some(Command::Attack {
+        house: LOCAL_HOUSE,
+        entities,
+        target,
+    })
+}
+
 fn command_key_allowed(code: KeyCode, control: bool, shift: bool, alt: bool) -> bool {
     !matches!(
         code,
@@ -167,23 +200,7 @@ fn command_key_allowed(code: KeyCode, control: bool, shift: bool, alt: bool) -> 
             | KeyCode::KeyE
             | KeyCode::KeyR
             | KeyCode::KeyS
-            | KeyCode::KeyZ
     ) || !(control || shift || alt)
-}
-
-fn group_center(cells: &[CellCoord]) -> Option<CellCoord> {
-    let first = *cells.first()?;
-    let (mut min_x, mut max_x, mut min_y, mut max_y) = (first.x, first.x, first.y, first.y);
-    for cell in cells.iter().skip(1) {
-        min_x = min_x.min(cell.x);
-        max_x = max_x.max(cell.x);
-        min_y = min_y.min(cell.y);
-        max_y = max_y.max(cell.y);
-    }
-    Some(CellCoord {
-        x: ((i64::from(min_x) + i64::from(max_x)).div_euclid(2)) as i32,
-        y: ((i64::from(min_y) + i64::from(max_y)).div_euclid(2)) as i32,
-    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -195,10 +212,47 @@ enum Chord {
 fn click_chord(control: bool, shift: bool, alt: bool) -> Option<Chord> {
     if control {
         Some(Chord::Order(TargetMode::control_click(shift, alt)))
-    } else if alt {
+    } else if alt && !shift {
         Some(Chord::ForceMove)
     } else {
         None
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OrdinaryClick {
+    Select,
+    Ignore,
+    Cancel,
+    Context,
+    Patrol,
+}
+
+fn ordinary_click(
+    right_orders: bool,
+    right_button: bool,
+    shift: bool,
+    entity: bool,
+    patrol: bool,
+) -> OrdinaryClick {
+    if right_button != right_orders {
+        return if right_button {
+            OrdinaryClick::Cancel
+        } else {
+            OrdinaryClick::Select
+        };
+    }
+    if shift && entity {
+        return if right_button {
+            OrdinaryClick::Ignore
+        } else {
+            OrdinaryClick::Select
+        };
+    }
+    if patrol {
+        OrdinaryClick::Patrol
+    } else {
+        OrdinaryClick::Context
     }
 }
 impl Default for ControlGroups {
@@ -331,6 +385,19 @@ pub fn append_shortcuts(geometry: &mut Geometry<'_>, camera: &Camera) {
 }
 
 impl super::App {
+    fn finish_patrol(&mut self, append: bool) {
+        if let Some(points) = self.patrol.take()
+            && !self.selected.is_empty()
+            && points.len() >= 2
+        {
+            self.orders.push_back(PendingInput::Map(Order::Patrol {
+                entities: self.selected.iter().copied().collect(),
+                points,
+                append,
+            }));
+        }
+    }
+
     fn tactical_selected(&mut self, role: engine_client::sidebar::TacticalAbility) {
         let entities = self.owned_selected(false);
         if let Some(sidebar) = &mut self.sidebar {
@@ -369,7 +436,7 @@ impl super::App {
                 .map(|entity| Handle(entity.to_wire()))
                 .collect(),
             target,
-            append: self.shift,
+            append: false,
         }));
         true
     }
@@ -395,20 +462,24 @@ impl super::App {
             if sim.houses_are_allied(LOCAL_HOUSE, owner) != Some(false) {
                 return false;
             }
-            let Some(target) = sim.position(entity).map(|position| position.cell_floor()) else {
-                return false;
-            };
-            let entities = self.movable_selected();
-            if entities.is_empty() {
-                return false;
+            let entities = self
+                .owned_selected(false)
+                .into_iter()
+                .filter(|&id| {
+                    sim.template(id)
+                        .and_then(|template| {
+                            self.session
+                                .host
+                                .rules()
+                                .templates()
+                                .get(template.0 as usize)
+                        })
+                        .is_some_and(|def| !def.weapon_slots.is_empty())
+                })
+                .collect::<Vec<_>>();
+            if let Some(command) = attack_order(entities, entity) {
+                self.orders.push_back(PendingInput::Ability(command));
             }
-            self.orders
-                .push_back(PendingInput::Ability(Command::AttackMove {
-                    house: LOCAL_HOUSE,
-                    entities,
-                    target,
-                    append: false,
-                }));
             return true;
         }
         let all = self.owned_selected(false);
@@ -426,6 +497,16 @@ impl super::App {
     ) {
         use super::WorldPress;
         use winit::event::{ElementState, MouseButton};
+        if matches!(button, MouseButton::Left | MouseButton::Right)
+            && !exclusive_pointer(
+                button == MouseButton::Right,
+                state == ElementState::Pressed,
+                self.right_pressed.is_some(),
+                self.world_pressed.is_some() || self.sidebar_pressed.is_some(),
+            )
+        {
+            return;
+        }
         if self.sidebar_input(button, state) {
             if button == MouseButton::Right && state == ElementState::Released {
                 self.right_pressed = None;
@@ -445,6 +526,7 @@ impl super::App {
             (MouseButton::Left, ElementState::Pressed) => {
                 self.world_pressed = target
                     .map(WorldPress::Target)
+                    .or_else(|| self.tactical_mode.map(WorldPress::Tactical))
                     .or_else(|| self.target_mode.map(WorldPress::Control))
                     .or_else(|| {
                         (!preview)
@@ -462,6 +544,17 @@ impl super::App {
                     return;
                 };
                 let start = match pressed {
+                    WorldPress::Tactical(role) => {
+                        if self.tactical_mode == Some(role)
+                            && let Some(entity) = self.pick_entity(&camera)
+                            && let Some(sidebar) = &mut self.sidebar
+                            && let Some(command) =
+                                sidebar.tactical_ability(&self.session.host, entity, role)
+                        {
+                            self.orders.push_back(PendingInput::Ability(command));
+                        }
+                        return;
+                    }
                     WorldPress::Target(step) => {
                         if target == Some(step) {
                             self.pick_active_target(&camera, step);
@@ -494,21 +587,27 @@ impl super::App {
                     _ => return,
                 };
                 let click = (start[0] - self.cursor[0]).hypot(start[1] - self.cursor[1]) < 5.0;
-                if click && let Some(role) = self.tactical_mode {
-                    if let Some(entity) = self.pick_entity(&camera)
-                        && let Some(sidebar) = &mut self.sidebar
-                        && let Some(command) =
-                            sidebar.tactical_ability(&self.session.host, entity, role)
-                    {
-                        self.orders.push_back(PendingInput::Ability(command));
+                if click {
+                    match ordinary_click(
+                        self.right_click_orders,
+                        false,
+                        self.shift,
+                        self.pick_entity(&camera).is_some(),
+                        self.patrol.is_some(),
+                    ) {
+                        OrdinaryClick::Context | OrdinaryClick::Patrol
+                            if self.shift && !self.selected.is_empty() =>
+                        {
+                            self.issue_move(&camera);
+                            return;
+                        }
+                        OrdinaryClick::Context | OrdinaryClick::Patrol
+                            if self.context_order(&camera) =>
+                        {
+                            return;
+                        }
+                        _ => {}
                     }
-                    return;
-                }
-                if click
-                    && (!self.right_click_orders || self.patrol.is_some())
-                    && self.context_order(&camera)
-                {
-                    return;
                 }
                 let found = select_visible(
                     &camera,
@@ -544,16 +643,41 @@ impl super::App {
                     self.right_dragged = false;
                     return;
                 }
-                if target.is_some()
-                    || preview
-                    || self.tactical_mode.is_some()
-                    || self.patrol.is_some()
-                {
+                if target.is_some() || preview || self.tactical_mode.is_some() {
                     self.key(KeyCode::Escape);
                 } else if self.right_click_orders {
-                    self.context_order(&camera);
+                    if let Some(chord) = click_chord(self.control, self.shift, self.alt) {
+                        match chord {
+                            Chord::Order(mode) => {
+                                self.issue_target(&camera, mode, false);
+                            }
+                            Chord::ForceMove => {
+                                self.issue_move(&camera);
+                            }
+                        }
+                    } else {
+                        match ordinary_click(
+                            true,
+                            true,
+                            self.shift,
+                            self.pick_entity(&camera).is_some(),
+                            self.patrol.is_some(),
+                        ) {
+                            OrdinaryClick::Context | OrdinaryClick::Patrol if self.shift => {
+                                self.issue_move(&camera);
+                            }
+                            OrdinaryClick::Context | OrdinaryClick::Patrol => {
+                                self.context_order(&camera);
+                            }
+                            _ => {}
+                        }
+                    }
                 } else {
-                    self.selected.clear();
+                    if self.patrol.is_some() {
+                        self.key(KeyCode::Escape);
+                    } else {
+                        self.selected.clear();
+                    }
                 }
             }
             _ => {}
@@ -577,14 +701,23 @@ impl super::App {
             let sim = self.session.host.sim();
             let rules = self.session.host.rules();
             let now = Instant::now();
+            let same_selection =
+                group_matches_selection(&mut self.groups.groups[group], &self.selected, |handle| {
+                    EntityId::from_wire(handle.0).is_some_and(|id| {
+                        sim.owner(id) == Some(LOCAL_HOUSE) && sim.position(id).is_some()
+                    })
+                });
             let repeat = self.last_group.is_some_and(|(last, at)| {
                 last == group && now.duration_since(at) < Duration::from_millis(800)
-            }) && self.groups.groups[group] == self.selected;
+            }) && same_selection;
             let Some(action) = group_action(self.control, self.shift, self.alt, repeat) else {
                 return;
             };
             if action == GroupAction::Recall {
                 self.last_group = Some((group, now));
+            }
+            if action != GroupAction::Assign {
+                self.tactical_mode = None;
             }
             self.groups.apply(
                 group,
@@ -625,40 +758,9 @@ impl super::App {
         }
         match code {
             KeyCode::KeyG => {
-                let units: Vec<_> = self
-                    .movable_selected()
-                    .into_iter()
-                    .filter_map(|entity| {
-                        self.session
-                            .host
-                            .sim()
-                            .position(entity)
-                            .map(|position| (entity, position.cell_floor()))
-                    })
-                    .collect();
-                let cells: Vec<_> = units.iter().map(|(_, cell)| *cell).collect();
-                if let Some(target) = group_center(&cells) {
-                    if self
-                        .session
-                        .host
-                        .map()
-                        .cell(target)
-                        .is_some_and(|cell| !cell.blocked)
-                    {
-                        self.orders.push_back(PendingInput::Ability(Command::Guard {
-                            house: LOCAL_HOUSE,
-                            entities: units.iter().map(|(id, _)| *id).collect(),
-                            target,
-                        }));
-                    } else {
-                        for (entity, target) in units {
-                            self.orders.push_back(PendingInput::Ability(Command::Guard {
-                                house: LOCAL_HOUSE,
-                                entities: vec![entity],
-                                target,
-                            }));
-                        }
-                    }
+                let entities = self.movable_selected();
+                if let Some(command) = guard_here(entities) {
+                    self.orders.push_back(PendingInput::Ability(command));
                 }
             }
             KeyCode::KeyD => {
@@ -706,7 +808,11 @@ impl super::App {
             }
             KeyCode::KeyZ => {
                 self.target_mode = None;
-                self.patrol = self.patrol.is_none().then(Vec::new);
+                if self.patrol.is_some() {
+                    self.finish_patrol(false);
+                } else {
+                    self.patrol = Some(Vec::new());
+                }
             }
             KeyCode::Escape => {
                 self.patrol = None;
@@ -728,16 +834,7 @@ impl super::App {
                 }
             }
             KeyCode::Enter => {
-                if let Some(points) = self.patrol.take()
-                    && !self.selected.is_empty()
-                    && points.len() >= 2
-                {
-                    self.orders.push_back(PendingInput::Map(Order::Patrol {
-                        entities: self.selected.iter().copied().collect(),
-                        points,
-                        append: self.shift,
-                    }));
-                }
+                self.finish_patrol(self.shift);
             }
             KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight => {
                 if let Some(camera) = &mut self.camera {

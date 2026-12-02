@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Bounded automatic weapon selection on a map-indexed spatial snapshot.
 mod targeting;
+#[cfg(test)]
+mod tests;
 use super::spatial::spend;
 use super::{
     events::{Event, EventRules},
@@ -18,6 +20,7 @@ const PER_FRAME: usize = 65536;
 pub(super) enum ForceTarget {
     Entity(SlotHandle),
     Cell(CellCoord),
+    HostileEntity(SlotHandle),
 }
 #[derive(Clone, Copy)]
 struct FireIntent {
@@ -164,6 +167,94 @@ pub(super) fn supported(
 }
 
 impl Sim {
+    fn hostile_attack_pair(&self, shooter: SlotHandle, target: SlotHandle) -> bool {
+        let (Some(source), Some(target)) = (self.owner_slot(shooter), self.owner_slot(target))
+        else {
+            return false;
+        };
+        self.house_setup[source.0 as usize].alliance != self.house_setup[target.0 as usize].alliance
+    }
+
+    /// Validity independent of range, cooldown and bounded authored weapon checks.
+    pub(crate) fn ordered_attack_target_valid(
+        &self,
+        shooter: SlotHandle,
+        target: ForceTarget,
+    ) -> bool {
+        if self.spatial_pose_slot(shooter).is_none() {
+            return false;
+        }
+        match target {
+            ForceTarget::Entity(target) => self.spatial_pose_slot(target).is_some(),
+            ForceTarget::HostileEntity(target) => {
+                self.spatial_pose_slot(target).is_some()
+                    && self.hostile_attack_pair(shooter, target)
+            }
+            ForceTarget::Cell(cell) => self.ground_pose_at_cell(cell).is_some(),
+        }
+    }
+
+    pub(super) fn issue_attack_order(
+        &mut self,
+        house: HouseId,
+        shooters: &[SlotHandle],
+        target: EntityId,
+    ) {
+        if house.0 as usize >= self.house_setup.len()
+            || shooters.is_empty()
+            || shooters.len() > MAX_ENTITIES
+        {
+            self.weapons.diagnostics.push(WeaponDiagnostic {
+                entity: None,
+                kind: WeaponDiagnosticKind::InvalidShooter,
+            });
+            return;
+        }
+        for &shooter in shooters {
+            let kind = if self.owner_slot(shooter).is_none()
+                || self.spatial_pose_slot(shooter).is_none()
+            {
+                Some(WeaponDiagnosticKind::InvalidShooter)
+            } else if self.owner_slot(shooter) != Some(house) {
+                Some(WeaponDiagnosticKind::NotOwner)
+            } else {
+                None
+            };
+            if let Some(kind) = kind {
+                self.weapons.diagnostics.push(WeaponDiagnostic {
+                    entity: self.registry.id(shooter),
+                    kind,
+                });
+                return;
+            }
+        }
+        let Some(target) = self
+            .registry
+            .get(target)
+            .filter(|&target| self.spatial_pose_slot(target).is_some())
+        else {
+            self.weapons.diagnostics.push(WeaponDiagnostic {
+                entity: None,
+                kind: WeaponDiagnosticKind::InvalidTarget,
+            });
+            return;
+        };
+        if !self.hostile_attack_pair(shooters[0], target) {
+            self.weapons.diagnostics.push(WeaponDiagnostic {
+                entity: None,
+                kind: WeaponDiagnosticKind::InvalidTarget,
+            });
+            return;
+        }
+        for &shooter in shooters {
+            if self.weapons.active.contains(shooter.slot as usize) {
+                self.entities
+                    .force_attack
+                    .insert(shooter.slot, ForceTarget::HostileEntity(target));
+                self.force_movement_start(shooter);
+            }
+        }
+    }
     pub(crate) fn force_attack_target(&self, shooter: SlotHandle) -> Option<ForceTarget> {
         self.is_alive_slot(shooter)
             .then(|| self.entities.force_attack.get(shooter.slot).copied())
@@ -257,6 +348,11 @@ impl Sim {
                     h.u8(1);
                     h.u32(cell.x as u32);
                     h.u32(cell.y as u32);
+                }
+                ForceTarget::HostileEntity(target) => {
+                    h.u8(2);
+                    h.u32(target.slot);
+                    h.u32(target.generation);
                 }
             }
         }
@@ -426,7 +522,7 @@ impl Sim {
             let mut work = allowance;
             let forced = self.entities.force_attack.get(shooter.slot).copied();
             let selected = match forced {
-                Some(ForceTarget::Entity(target)) if self.spatial_pose_slot(target).is_none() => {
+                Some(target) if !self.ordered_attack_target_valid(shooter, target) => {
                     expired_orders.push(shooter);
                     Ok(WeaponSelection {
                         shot: None,
@@ -480,11 +576,14 @@ impl Sim {
                 continue;
             }
             let (target, aim) = match shot.target {
-                ForceTarget::Entity(target) => {
+                ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
                     let Some(pose) = self.spatial_pose_slot(target) else {
                         continue;
                     };
-                    if self.owner_slot(target) != shot.target_owner {
+                    if self.owner_slot(target) != shot.target_owner
+                        || (matches!(shot.target, ForceTarget::HostileEntity(_))
+                            && !self.hostile_attack_pair(shot.source, target))
+                    {
                         continue;
                     }
                     (Some(target), pose)
@@ -528,13 +627,14 @@ impl Sim {
                 }
             });
             let accepted = match shot.target {
-                ForceTarget::Entity(_) => self.dispatch_ability_effects(
-                    shot.ability,
-                    event,
-                    shot.firepower,
-                    frame_derived,
-                    fused,
-                ),
+                ForceTarget::Entity(_) | ForceTarget::HostileEntity(_) => self
+                    .dispatch_ability_effects(
+                        shot.ability,
+                        event,
+                        shot.firepower,
+                        frame_derived,
+                        fused,
+                    ),
                 ForceTarget::Cell(cell) => self.dispatch_ground_weapon(
                     shot.source,
                     cell,

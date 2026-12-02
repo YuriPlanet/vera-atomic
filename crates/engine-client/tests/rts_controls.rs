@@ -127,7 +127,7 @@ fn rules_drive_deploy_repair_placement_and_sell_through_a_saved_recording() {
         Command::Guard {
             house: HOUSE,
             entities: vec![scout],
-            target: CellCoord { x: 3, y: 4 },
+            target: Some(CellCoord { x: 3, y: 4 }),
         },
         Command::SetRallyPoint {
             house: HOUSE,

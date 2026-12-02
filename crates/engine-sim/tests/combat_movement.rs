@@ -109,6 +109,47 @@ fn stop_finishes_reserved_cell_and_rejects_foreign_group_atomically() {
 }
 
 #[test]
+fn guard_without_post_uses_each_units_position_and_finishes_reserved_cell() {
+    let (mut sim, symbols) = setup();
+    sim.step(&[
+        spawn(&symbols, "Unarmed", 0, 0),
+        spawn(&symbols, "Unarmed", 4, 0),
+        spawn(&symbols, "Unarmed", 8, 1),
+    ])
+    .unwrap();
+    let ids: Vec<_> = sim.entities().collect();
+    sim.step(&[move_to(ids[0], 3)]).unwrap();
+    sim.step(&[Command::Guard {
+        house: HouseId(0),
+        entities: vec![ids[0], ids[2]],
+        target: None,
+    }])
+    .unwrap();
+    assert_eq!(
+        sim.position(ids[0]),
+        Some(position(1, 1)),
+        "foreign selection must reject the whole order"
+    );
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.position(ids[0]).unwrap().x.to_bits(), 2_i64 << 32);
+    sim.step(&[Command::Guard {
+        house: HouseId(0),
+        entities: vec![ids[0], ids[1]],
+        target: None,
+    }])
+    .unwrap();
+    assert_eq!(sim.position(ids[0]), Some(position(2, 1)));
+    assert_eq!(sim.position(ids[1]), Some(position(4, 1)));
+    for _ in 0..8 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.position(ids[0]), Some(position(2, 1)));
+    assert_eq!(sim.position(ids[1]), Some(position(4, 1)));
+    assert!(!sim.movement_status(ids[0]).unwrap().ready);
+    assert!(!sim.movement_status(ids[1]).unwrap().ready);
+}
+
+#[test]
 fn attack_move_resumes_after_enemy_disappears_and_unarmed_unit_moves() {
     let (mut sim, symbols) = setup();
     sim.step(&[
@@ -259,7 +300,7 @@ fn guard_chases_within_post_radius_and_returns_after_target_leaves() {
     sim.step(&[Command::Guard {
         house: HouseId(0),
         entities: vec![ids[0]],
-        target: cell(5, 1),
+        target: Some(cell(5, 1)),
     }])
     .unwrap();
     for _ in 0..12 {
@@ -325,7 +366,7 @@ fn guard_chases_around_an_unreachable_neighbor() {
     sim.step(&[Command::Guard {
         house: HouseId(0),
         entities: vec![ids[0]],
-        target: cell(6, 1),
+        target: Some(cell(6, 1)),
     }])
     .unwrap();
     for _ in 0..12 {

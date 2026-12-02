@@ -23,6 +23,7 @@ fn control_shift_precedes_control_alt_when_both_are_held() {
 fn pointer_chords_and_logical_letters_match_the_declared_defaults() {
     assert_eq!(click_chord(false, false, false), None);
     assert_eq!(click_chord(false, false, true), Some(Chord::ForceMove));
+    assert_eq!(click_chord(false, true, true), None);
     assert_eq!(
         click_chord(true, false, false),
         Some(Chord::Order(TargetMode::ForceAttack))
@@ -50,16 +51,79 @@ fn pointer_chords_and_logical_letters_match_the_declared_defaults() {
 }
 
 #[test]
-fn bare_commands_ignore_modified_keys_and_guard_uses_floor_center() {
+fn bare_commands_ignore_modified_keys_but_z_allows_modifiers() {
     assert!(!command_key_allowed(KeyCode::KeyD, true, false, false));
-    assert!(!command_key_allowed(KeyCode::KeyZ, false, true, false));
+    for (control, shift, alt) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+        (true, true, true),
+    ] {
+        assert!(command_key_allowed(KeyCode::KeyZ, control, shift, alt));
+    }
     assert!(command_key_allowed(KeyCode::KeyG, false, false, false));
     assert!(command_key_allowed(KeyCode::Enter, false, true, false));
-    assert_eq!(
-        group_center(&[CellCoord { x: -4, y: 2 }, CellCoord { x: -1, y: 5 }]),
-        Some(CellCoord { x: -3, y: 3 })
+}
+
+#[test]
+fn double_tap_prunes_stale_members_and_does_not_center_empty_groups() {
+    let mut group = BTreeSet::from([Handle(1), Handle(2)]);
+    assert!(group_matches_selection(
+        &mut group,
+        &BTreeSet::from([Handle(2)]),
+        |id| id == Handle(2)
+    ));
+    assert!(!group_matches_selection(
+        &mut group,
+        &BTreeSet::new(),
+        |_| false
+    ));
+    assert!(group.is_empty());
+}
+
+#[test]
+fn guard_here_and_pointer_capture_are_unambiguous() {
+    let unit = EntityId::from_wire(1).unwrap();
+    let enemy = EntityId::from_wire(2).unwrap();
+    assert!(
+        matches!(attack_order(vec![unit], enemy), Some(Command::Attack { target, .. }) if target == enemy)
     );
-    assert_eq!(group_center(&[]), None);
+    assert!(attack_order(vec![], enemy).is_none());
+    assert!(matches!(
+        guard_here(vec![unit]),
+        Some(Command::Guard { target: None, .. })
+    ));
+    assert!(guard_here(vec![]).is_none());
+    assert!(!exclusive_pointer(false, true, true, false));
+    assert!(!exclusive_pointer(false, false, true, false));
+    assert!(!exclusive_pointer(true, true, false, true));
+    assert!(exclusive_pointer(true, false, true, false));
+    let cell = CellCoord { x: 3, y: 4 };
+    assert!(
+        matches!(TargetMode::Guard.command(HouseId(0), vec![unit], Some(cell), None, false), Some(Command::Guard { target: Some(target), .. }) if target == cell)
+    );
+}
+
+#[test]
+fn ordinary_click_uses_configured_order_button_and_preserves_shift_selection() {
+    for (right_orders, right_button, shift, entity, patrol, expected) in [
+        (false, false, false, false, false, OrdinaryClick::Context),
+        (false, true, false, false, false, OrdinaryClick::Cancel),
+        (false, false, false, false, true, OrdinaryClick::Patrol),
+        (true, false, false, false, true, OrdinaryClick::Select),
+        (true, true, false, false, true, OrdinaryClick::Patrol),
+        (true, true, false, true, false, OrdinaryClick::Context),
+        (false, false, true, true, false, OrdinaryClick::Select),
+        (true, true, true, true, false, OrdinaryClick::Ignore),
+        (false, false, true, false, false, OrdinaryClick::Context),
+        (true, true, true, false, false, OrdinaryClick::Context),
+    ] {
+        assert_eq!(
+            ordinary_click(right_orders, right_button, shift, entity, patrol),
+            expected
+        );
+    }
 }
 
 #[test]

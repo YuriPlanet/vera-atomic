@@ -60,7 +60,10 @@ pub(super) fn queue_cancel(queue: &mut VecDeque<PendingInput>, cancel: Command) 
 }
 
 pub(super) fn skill_rejected(host: &SessionHost, command: &Command) -> bool {
-    if matches!(command, Command::ForceAttack { .. }) {
+    if matches!(
+        command,
+        Command::Attack { .. } | Command::ForceAttack { .. }
+    ) {
         if let Some(rejection) = host.sim().weapon_diagnostics().iter().find(|diagnostic| {
             matches!(
                 diagnostic.kind,

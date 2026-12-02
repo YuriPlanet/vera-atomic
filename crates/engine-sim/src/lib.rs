@@ -137,7 +137,13 @@ pub enum Command {
     Guard {
         house: HouseId,
         entities: Vec<EntityId>,
-        target: CellCoord,
+        /// With no destination, each unit guards its own movement anchor.
+        target: Option<CellCoord>,
+    },
+    Attack {
+        house: HouseId,
+        entities: Vec<EntityId>,
+        target: EntityId,
     },
     ForceAttack {
         house: HouseId,

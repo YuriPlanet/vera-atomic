@@ -21,9 +21,40 @@ impl Sim {
         &mut self,
         house: HouseId,
         entities: &[SlotHandle],
-        target: CellCoord,
+        target: Option<CellCoord>,
     ) {
-        self.issue_movement_kind(house, entities, &[target], false, OrderKind::Guard);
+        if let Some(target) = target {
+            self.issue_movement_kind(house, entities, &[target], false, OrderKind::Guard);
+            return;
+        }
+        if self.map.is_none() || house.0 as usize >= self.houses.len() || entities.is_empty() {
+            self.reject_move();
+            return;
+        }
+        let mut sorted = entities.to_vec();
+        sorted.sort_unstable();
+        if sorted.windows(2).any(|w| w[0] == w[1])
+            || sorted
+                .iter()
+                .any(|&entity| !self.movement_actor_valid(house, entity))
+        {
+            self.reject_move();
+            return;
+        }
+        for entity in sorted {
+            let anchor = self.movement.anchors[entity.slot as usize]
+                .as_ref()
+                .and_then(|anchor| anchor.cell)
+                .expect("validated ground anchor");
+            let post = self
+                .movement
+                .units
+                .get(entity.slot)
+                .and_then(|unit| unit.reserved)
+                .unwrap_or(anchor);
+            self.install_movement_order(entity, vec![post], false, OrderKind::Guard);
+        }
+        self.movement.work.orders_accepted += 1;
     }
 
     pub(crate) fn issue_stop(&mut self, house: HouseId, entities: &[SlotHandle]) {
@@ -328,8 +359,15 @@ impl Sim {
             self.force_movement_end(entity);
             return;
         };
+        if matches!(target, crate::weapons::ForceTarget::HostileEntity(_))
+            && !self.ordered_attack_target_valid(entity, target)
+        {
+            self.clear_force_attack(entity);
+            return;
+        }
         let target_cell = match target {
-            crate::weapons::ForceTarget::Entity(target) => {
+            crate::weapons::ForceTarget::Entity(target)
+            | crate::weapons::ForceTarget::HostileEntity(target) => {
                 if !self.is_alive_slot(target) || self.spatial_pose_slot(target).is_none() {
                     self.clear_force_attack(entity);
                     return;
@@ -400,6 +438,9 @@ impl Sim {
         match target {
             crate::weapons::ForceTarget::Entity(target) => {
                 self.force_attack_entity_valid(entity, target, budget, require_range)
+            }
+            crate::weapons::ForceTarget::HostileEntity(target) => {
+                self.combat_move_target_valid(entity, target, budget, require_range)
             }
             crate::weapons::ForceTarget::Cell(cell) => {
                 self.force_attack_cell_valid(entity, cell, budget, require_range)
