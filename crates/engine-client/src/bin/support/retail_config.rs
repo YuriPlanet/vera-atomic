@@ -5,7 +5,14 @@
 
 pub(super) const OUTER_ARCHIVES: &[&str] = &["ra2md.mix", "ra2.mix"];
 pub(super) const PATCH_ARCHIVES: &[&str] = &["expandmd01.mix"];
-pub(super) const ART_ARCHIVES: &[&str] = &["cachemd.mix", "cache.mix"];
+pub(super) const ART_ARCHIVES: &[&str] = &[
+    "cachemd.mix",
+    "cache.mix",
+    "conquermd.mix",
+    "conquer.mix",
+    "genermd.mix",
+    "generic.mix",
+];
 pub(super) const CHILD_ARCHIVES: &[&str] = &[
     "localmd.mix",
     "local.mix",

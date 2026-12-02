@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Map simulation observations into client-independent presentation cues.
-use super::*;
+use super::{SessionHost, snapshot::render_layer};
+use engine_math::SimFixed;
+use engine_render_proto::Handle;
 use engine_render_proto::fx::{Cue, CueFrame, CueKind, Point, Pose};
-use engine_sim::PresentationEvent;
+use engine_sim::{EntityId, Position, PresentationEvent};
 
 fn point(position: Position, z: SimFixed) -> Point {
     Point {
@@ -78,10 +80,48 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             pose: pose(projectile_pose),
             target: target.map(handle),
         },
+        PresentationEvent::EntityDestroyed {
+            entity,
+            template,
+            pose: place,
+        } => CueKind::EntityDestroyed {
+            entity: handle(entity),
+            template: template.0,
+            pose: place.map(pose),
+        },
+        PresentationEvent::DamageApplied {
+            entity,
+            template,
+            pose: place,
+        } => CueKind::DamageApplied {
+            entity: handle(entity),
+            template: template.0,
+            pose: place.map(pose),
+        },
+        PresentationEvent::UnitProduced {
+            entity,
+            template,
+            pose: place,
+            factory,
+        } => CueKind::UnitProduced {
+            entity: handle(entity),
+            template: template.0,
+            pose: pose(place),
+            factory: handle(factory),
+        },
+        PresentationEvent::BlueprintPlaced {
+            entity,
+            template,
+            pose: place,
+        } => CueKind::BlueprintPlaced {
+            entity: handle(entity),
+            template: template.0,
+            pose: pose(place),
+        },
     }
 }
 
-impl DemoSession {
+impl SessionHost {
     /// Start a new observer epoch before publishing any subsequent frames.
     pub fn enable_presentation(&mut self) {
         self.sim.set_presentation_enabled(true);
@@ -114,6 +154,7 @@ impl DemoSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine_render_proto::Layer;
     use engine_schema::{AbilityId, TemplateId, WeaponSlotId};
 
     #[test]
@@ -191,8 +232,11 @@ mod tests {
 
     #[test]
     fn snapshot_exports_health_meters_and_authored_audio_from_real_fire() {
-        use engine_client::presentation::{AudioKey, AudioRule};
-        use engine_map::TerrainCell;
+        use crate::presentation::{AudioKey, AudioRule};
+        use engine_map::{CellCoord, StaticMap, TerrainCell};
+        use engine_render_proto::Gauge;
+        use engine_schema::compile_ini;
+        use engine_sim::{Command, HouseId, HouseSetup};
         let map = StaticMap::from_cells(
             (0..8)
                 .flat_map(|y| {
@@ -210,15 +254,14 @@ mod tests {
                 .collect(),
         )
         .unwrap();
-        let mut session = DemoSession::from_map(map, 1).unwrap();
         let ini = "[Tag:Target]\n[Counter:Charge]\nScope=Entity\nMin=0\nMax=20\nInitial=7\n[UiBinding:Broken]\n[UiBinding:Meter]\nSource=EntityCounter(Charge)\nVisualSlot=Bar\n[UiSlot:Bar]\nColor=Blue\n[Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=100\nTags=Target\nCounters=Charge\nUiBindings=Broken,Meter\n[SearchArea:Acquisition]\nRadius=8\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Acquisition\nTargetFilter=Enemy\n[Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,10)\n";
         let compiled = compile_ini("presentation.ini", ini).unwrap();
         let shooter = compiled.symbols.template("Shooter").unwrap();
         let victim = compiled.symbols.template("Victim").unwrap();
         let weapon = compiled.rules.templates()[shooter.0 as usize].weapon_slots[0].0;
-        session.rules = compiled.rules.clone();
-        session.sim = Sim::try_new_on_map(
-            compiled.rules,
+        let mut session = SessionHost::new(
+            map,
+            compiled,
             vec![
                 HouseSetup {
                     side: 0,
@@ -229,7 +272,7 @@ mod tests {
                     alliance: 1,
                 },
             ],
-            Arc::clone(&session.map),
+            Vec::new(),
         )
         .unwrap();
         session.enable_presentation();
@@ -242,21 +285,20 @@ mod tests {
             },
         };
         session
-            .sim
             .step(&[
                 spawn(shooter, 0, 1),
                 spawn(victim, 1, 3),
                 spawn(victim, 1, 5),
             ])
             .unwrap();
-        let hash = session.state_hash();
+        let hash = session.sim().state_hash();
         let rules = [AudioRule {
             key: AudioKey::Weapon(weapon),
             sound: 42,
         }];
         let frame = session.snapshot_with_audio(&rules);
         assert_eq!(frame, session.snapshot_with_audio(&rules));
-        assert_eq!(session.state_hash(), hash);
+        assert_eq!(session.sim().state_hash(), hash);
         let shooter_view = frame
             .entities
             .iter()

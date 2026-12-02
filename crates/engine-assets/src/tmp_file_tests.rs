@@ -57,6 +57,19 @@ fn make_test_tmp() -> Vec<u8> {
 }
 
 #[test]
+fn distinguishes_an_absent_depth_plane_from_authored_zero_depth() {
+    let mut data = make_test_tmp();
+    let absent = TmpFile::from_bytes(&data).unwrap();
+    assert!(!absent.tiles[0].as_ref().unwrap().has_z_data);
+    let flags = TMP_HEADER_SIZE + 4 + 36;
+    data[flags..flags + 4].copy_from_slice(&2u32.to_le_bytes());
+    let present = TmpFile::from_bytes(&data).unwrap();
+    let present = present.tiles[0].as_ref().unwrap();
+    assert!(present.has_z_data);
+    assert_eq!(present.depth, absent.tiles[0].as_ref().unwrap().depth);
+}
+
+#[test]
 fn decoded_pixel_budget_counts_each_populated_subtile() {
     let mut data = make_test_tmp();
     data[0..4].copy_from_slice(&2u32.to_le_bytes());

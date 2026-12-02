@@ -12,6 +12,9 @@ pub struct TileImage {
     pub offset_y: i32,
     /// Straight-alpha row-major RGBA8.
     pub rgba: Vec<u8>,
+    /// TMP Z bytes, same dimensions as colour. The cell-centre depth is 15;
+    /// larger values are farther away. An absent plane uses a flat-row fallback.
+    pub depth: Vec<u8>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

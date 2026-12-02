@@ -8,8 +8,13 @@ pub mod geometry;
 #[cfg(feature = "window")]
 pub mod gpu;
 pub mod presentation;
+#[cfg(feature = "app")]
+pub mod session;
+pub mod sprite;
 pub mod terrain;
 mod terrain_art;
+#[cfg(feature = "app")]
+pub mod visuals;
 pub use terrain_art::TerrainArtError;
 
 use engine_math::{TERRAIN_LEVEL_Q32, terrain_level_z};
@@ -181,7 +186,6 @@ mod tests {
             surface_id: 0,
             facing: 0,
             house: 0,
-            appearance: None,
             template_id: 0,
             blueprint_pending: false,
             health: None,

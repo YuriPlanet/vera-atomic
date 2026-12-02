@@ -57,6 +57,8 @@ pub struct TmpTile {
     pub pixels: Vec<u8>,
     /// Depth buffer, same layout as pixels.
     pub depth: Vec<u8>,
+    /// Marks an authored depth plane. An absent plane is decoded as zeros.
+    pub has_z_data: bool,
     pub pixel_width: u32,
     pub pixel_height: u32,
     /// Extra-plane Y origin relative to the stored diamond origin. This is

@@ -4,6 +4,76 @@
 
 use super::*;
 
+#[test]
+fn bounded_decode_charges_repeated_limbs_columns_spans_and_voxels() {
+    let limits = VxlDecodeLimits {
+        max_limbs: 1,
+        max_voxels: 3,
+        max_columns: 4,
+        max_spans: 2,
+    };
+    let data = minimal_test_vxl();
+    let (file, work) = VxlFile::from_bytes_bounded_with_work(&data, limits).unwrap();
+    assert_eq!(file.limbs[0].voxels.len(), 3);
+    assert_eq!(
+        work,
+        VxlDecodeWork {
+            limbs: 1,
+            voxels: 3,
+            columns: 4,
+            spans: 2
+        }
+    );
+    for insufficient in [
+        VxlDecodeLimits {
+            max_limbs: 0,
+            ..limits
+        },
+        VxlDecodeLimits {
+            max_voxels: 2,
+            ..limits
+        },
+        VxlDecodeLimits {
+            max_columns: 3,
+            ..limits
+        },
+        VxlDecodeLimits {
+            max_spans: 1,
+            ..limits
+        },
+    ] {
+        assert!(VxlFile::from_bytes_bounded(&data, insufficient).is_err());
+    }
+    let mut repeated = data;
+    repeated[20..24].copy_from_slice(&2_u32.to_le_bytes());
+    let start = VXL_FILE_HEADER_SIZE + VXL_PALETTE_PAGE_SIZE;
+    let header = repeated[start..start + SECTION_HEADER_SIZE].to_vec();
+    repeated.splice(
+        start + SECTION_HEADER_SIZE..start + SECTION_HEADER_SIZE,
+        header,
+    );
+    let limits = VxlDecodeLimits {
+        max_limbs: 2,
+        max_voxels: 5,
+        max_columns: 8,
+        max_spans: 4,
+    };
+    assert!(VxlFile::from_bytes_bounded(&repeated, limits).is_err());
+    assert_eq!(
+        VxlFile::from_bytes_bounded(
+            &repeated,
+            VxlDecodeLimits {
+                max_voxels: 6,
+                ..limits
+            }
+        )
+        .unwrap()
+        .limbs
+        .len(),
+        2
+    );
+}
+
 /// Header 0 selects tailer 1 while the file retains one header and two
 /// independently sized tailers.
 fn make_test_vxl_with_nonidentity_tailer() -> Vec<u8> {

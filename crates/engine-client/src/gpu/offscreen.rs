@@ -9,7 +9,7 @@ use super::*;
 pub async fn render_offscreen(
     camera: &Camera,
     terrain: &StaticGeometry,
-    geometry: &Geometry,
+    geometry: &Geometry<'_>,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
     let [width, height] = camera.size;
     if !width.is_finite()
@@ -32,8 +32,31 @@ pub async fn render_offscreen(
         .await?;
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     let (camera_buffer, camera_layout, camera_bind_group) = camera_bindings(&device);
-    let pipeline = colored_pipeline(&device, &camera_layout, format);
+    let pipeline = colored_pipeline(
+        &device,
+        &camera_layout,
+        format,
+        false,
+        wgpu::CompareFunction::Always,
+    );
+    let ground_pipeline = colored_pipeline(
+        &device,
+        &camera_layout,
+        format,
+        true,
+        wgpu::CompareFunction::LessEqual,
+    );
+    let effect_pipeline = colored_pipeline(
+        &device,
+        &camera_layout,
+        format,
+        false,
+        wgpu::CompareFunction::LessEqual,
+    );
+    let scene_depth = depth_view(&device, width, height);
     let textured = terrain::TexturedTerrain::new(&device, &queue, &camera_layout, format, terrain)?;
+    let mut sprites = sprite::Sprites::new(&device, &camera_layout, format);
+    sprites.prepare(&device, &queue, geometry.sprites)?;
     let static_data = if textured.is_some() {
         &[][..]
     } else {
@@ -52,8 +75,8 @@ pub async fn render_offscreen(
         0.0,
         camera.size[0],
         camera.size[1],
-        0.0,
-        0.0,
+        geometry.depth_range[0] - 1.0,
+        1.0 / (geometry.depth_range[1] - geometry.depth_range[0] + 2.0).max(1.0),
     ];
     queue.write_buffer(&camera_buffer, 0, bytemuck::cast_slice(&uniform));
     let size = wgpu::Extent3d {
@@ -101,7 +124,14 @@ pub async fn render_offscreen(
                     store: wgpu::StoreOp::Store,
                 },
             })],
-            depth_stencil_attachment: None,
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &scene_depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
@@ -109,11 +139,16 @@ pub async fn render_offscreen(
         draw_geometry(
             &mut pass,
             geometry,
-            &pipeline,
-            &camera_bind_group,
-            &static_buffer,
-            textured.as_ref(),
-            &dynamic_buffer,
+            DrawResources {
+                pipeline: &pipeline,
+                ground_pipeline: &ground_pipeline,
+                effect_pipeline: &effect_pipeline,
+                camera: &camera_bind_group,
+                terrain_buffer: &static_buffer,
+                terrain_texture: textured.as_ref(),
+                dynamic_buffer: &dynamic_buffer,
+                sprites: &sprites,
+            },
         );
     }
     encoder.copy_texture_to_buffer(
@@ -169,5 +204,260 @@ fn vertex_buffer(device: &wgpu::Device, data: &[u8], label: &str) -> wgpu::Buffe
             contents: data,
             usage: wgpu::BufferUsages::VERTEX,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        geometry::{self, CacheStats},
+        sprite::{SpriteFrame, SpriteInstance, SpriteScene},
+        terrain::TerrainIndex,
+    };
+    use engine_render_proto::{
+        Cell, Handle, RenderFramePacket, TerrainPacket,
+        terrain_art::{TerrainArt, TileImage},
+    };
+    use std::collections::BTreeSet;
+
+    #[test]
+    #[ignore = "requires a working hardware or software GPU adapter"]
+    fn terrain_sprite_and_alpha_obey_same_pixel_depth_for_pick_and_draw() {
+        let terrain = TerrainPacket {
+            cells: vec![Cell {
+                x: 0,
+                y: 0,
+                height: 0,
+                blocked: false,
+            }],
+        };
+        let mut terrain_depth = vec![29; 60 * 30];
+        for row in terrain_depth.as_chunks_mut::<60>().0 {
+            row[30..].fill(1);
+        }
+        let art = TerrainArt {
+            cells: vec![0],
+            tiles: vec![TileImage {
+                width: 60,
+                height: 30,
+                offset_x: 0,
+                offset_y: 0,
+                rgba: [0, 255, 0, 255].repeat(60 * 30),
+                depth: terrain_depth,
+            }],
+        };
+        let mut rgba = [255, 0, 0, 255].repeat(60 * 30);
+        let depth = vec![0.0; 60 * 30];
+        for y in 0..30 {
+            for x in 0..60 {
+                if (20..25).contains(&x) {
+                    rgba[(y * 60 + x) * 4 + 3] = 0;
+                }
+            }
+        }
+        let scene = SpriteScene {
+            instances: vec![SpriteInstance {
+                entity: Handle(17),
+                frame: Arc::new(SpriteFrame::new(60, 30, -30, -15, rgba, depth)),
+                position: [0.5, 0.5, 0.0],
+                opacity: 1.0,
+            }],
+        };
+        let camera = Camera {
+            center: [0.0, 15.0],
+            zoom: 1.0,
+            size: [120.0, 60.0],
+        };
+        let index = TerrainIndex::with_art(&terrain, &art).unwrap();
+        let static_geometry =
+            StaticGeometry::with_art(&terrain, &art, &CacheStats::default()).unwrap();
+        let frame = RenderFramePacket::default();
+        let geometry = geometry::build_with_sprites(
+            &camera,
+            &index,
+            &static_geometry,
+            (&frame, &[], &scene),
+            &BTreeSet::new(),
+            None,
+            &[],
+        );
+        let pixels =
+            pollster::block_on(render_offscreen(&camera, &static_geometry, &geometry)).unwrap();
+        let at = |x: usize, y: usize| &pixels[(y * 120 + x) * 4..(y * 120 + x) * 4 + 4];
+        assert_eq!(at(35, 25), [255, 0, 0, 255]);
+        assert_eq!(at(80, 25), [0, 255, 0, 255]);
+        assert_eq!(at(52, 25), [0, 255, 0, 255]);
+        assert_eq!(
+            crate::sprite::pick(&camera, &index, &scene, [35.0, 25.0]),
+            Some(Handle(17))
+        );
+        assert_eq!(
+            crate::sprite::pick(&camera, &index, &scene, [80.0, 25.0]),
+            None
+        );
+        assert_eq!(
+            crate::sprite::pick(&camera, &index, &scene, [52.0, 25.0]),
+            None
+        );
+    }
+
+    #[test]
+    #[ignore = "requires a working hardware or software GPU adapter"]
+    fn transparent_pick_matches_gpu_blend_order_and_depth_tests() {
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [20.0; 2],
+        };
+        let terrain = TerrainPacket::default();
+        let index = TerrainIndex::new(&terrain);
+        let static_geometry = StaticGeometry::new(&terrain, &CacheStats::default());
+        let item =
+            |id, position, offset_y, color: [u8; 3], alpha: [u8; 3], depth: [f32; 3], opacity| {
+                let rgba = alpha
+                    .into_iter()
+                    .flat_map(|a| [color[0], color[1], color[2], a])
+                    .collect();
+                SpriteInstance {
+                    entity: Handle(id),
+                    frame: Arc::new(SpriteFrame::new(3, 1, 0, offset_y, rgba, depth.into())),
+                    position,
+                    opacity,
+                }
+            };
+        let render = |scene: &SpriteScene| {
+            let frame = RenderFramePacket::default();
+            let geometry = geometry::build_with_sprites(
+                &camera,
+                &index,
+                &static_geometry,
+                (&frame, &[], scene),
+                &BTreeSet::new(),
+                None,
+                &[],
+            );
+            pollster::block_on(render_offscreen(&camera, &static_geometry, &geometry)).unwrap()
+        };
+        let mixed = SpriteScene {
+            instances: vec![
+                item(
+                    1,
+                    [0.0; 3],
+                    0,
+                    [0, 0, 255],
+                    [128, 0, 128],
+                    [0.0, 0.0, -1.0],
+                    1.0,
+                ),
+                item(2, [0.0; 3], 0, [255, 0, 0], [255; 3], [0.0; 3], 1.0),
+            ],
+        };
+        let pixels = render(&mixed);
+        let at = |x: usize| &pixels[(10 * 20 + x) * 4..(10 * 20 + x) * 4 + 4];
+        assert!(at(10)[0] > 50 && at(10)[2] > 50);
+        assert_eq!(at(11), [255, 0, 0, 255]);
+        assert_eq!(at(12), [255, 0, 0, 255]);
+        assert_eq!(
+            crate::sprite::pick(&camera, &index, &mixed, [10.5, 10.5]),
+            Some(Handle(1))
+        );
+        assert_eq!(
+            crate::sprite::pick(&camera, &index, &mixed, [11.5, 10.5]),
+            Some(Handle(2))
+        );
+        assert_eq!(
+            crate::sprite::pick(&camera, &index, &mixed, [12.5, 10.5]),
+            Some(Handle(2))
+        );
+        let transparent = SpriteScene {
+            instances: vec![
+                item(3, [0.0; 3], 0, [255, 0, 0], [255; 3], [100.0; 3], 0.5),
+                item(
+                    4,
+                    [0.5, 0.5, 0.0],
+                    -15,
+                    [0, 0, 255],
+                    [255; 3],
+                    [0.0; 3],
+                    0.5,
+                ),
+            ],
+        };
+        let pixels = render(&transparent);
+        let pixel = &pixels[(10 * 20 + 10) * 4..(10 * 20 + 10) * 4 + 4];
+        assert!(pixel[2] > pixel[0]);
+        assert_eq!(
+            crate::sprite::pick(&camera, &index, &transparent, [10.5, 10.5]),
+            Some(Handle(4))
+        );
+    }
+
+    #[test]
+    #[ignore = "requires a working hardware or software GPU adapter"]
+    fn fractional_zoom_uses_the_same_tile_pixels_as_cpu_picking() {
+        let terrain = TerrainPacket {
+            cells: (-4..=4)
+                .flat_map(|y| {
+                    (-4..=4).map(move |x| Cell {
+                        x,
+                        y,
+                        height: 0,
+                        blocked: false,
+                    })
+                })
+                .collect(),
+        };
+        let mut rgba = vec![0; 60 * 30 * 4];
+        for y in 0..30 {
+            let width = if y < 15 { 4 * (y + 1) } else { 4 * (29 - y) };
+            for x in (60 - width) / 2..(60 + width) / 2 {
+                rgba[(y * 60 + x) * 4..(y * 60 + x) * 4 + 4].copy_from_slice(&[192, 96, 32, 255]);
+            }
+        }
+        let art = TerrainArt {
+            cells: vec![0; terrain.cells.len()],
+            tiles: vec![TileImage {
+                width: 60,
+                height: 30,
+                offset_x: 0,
+                offset_y: 0,
+                rgba,
+                depth: vec![15; 60 * 30],
+            }],
+        };
+        let index = TerrainIndex::with_art(&terrain, &art).unwrap();
+        let static_geometry =
+            StaticGeometry::with_art(&terrain, &art, &CacheStats::default()).unwrap();
+        let camera = Camera {
+            center: [0.25, 0.25],
+            zoom: 1.5,
+            size: [80.0; 2],
+        };
+        let geometry = geometry::build(
+            &camera,
+            &index,
+            &static_geometry,
+            (&RenderFramePacket::default(), &[]),
+            &BTreeSet::new(),
+            None,
+            &[],
+        );
+        let pixels =
+            pollster::block_on(render_offscreen(&camera, &static_geometry, &geometry)).unwrap();
+        for y in 20..60 {
+            for x in 20..60 {
+                let screen = [x as f32 + 0.5, y as f32 + 0.5];
+                assert!(
+                    index.pick_cell(&camera, screen).is_some(),
+                    "CPU gap at {x},{y}"
+                );
+                assert_eq!(
+                    &pixels[(y * 80 + x) * 4..(y * 80 + x) * 4 + 4],
+                    &[192, 96, 32, 255],
+                    "GPU gap at {x},{y}"
+                );
+            }
+        }
     }
 }

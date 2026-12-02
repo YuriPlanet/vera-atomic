@@ -459,7 +459,7 @@ pub fn load_session_with_art(
     (
         MatchConfig,
         super::demo::DemoSession,
-        engine_render_proto::terrain_art::TerrainArt,
+        super::retail::RetailArt,
     ),
     Box<dyn std::error::Error>,
 > {
@@ -498,7 +498,7 @@ fn asset_root(directory: &Path, configured: Option<OsString>) -> io::Result<Path
 }
 
 pub fn report(config: &MatchConfig, session: &super::demo::DemoSession) {
-    let (rules, map) = session.scenario_fingerprints();
+    let (rules, map) = session.host.scenario_fingerprints();
     println!(
         "spawn baseline: map={map:016x} rules={rules:016x} houses={} scout_per_house=1",
         config.players.len()

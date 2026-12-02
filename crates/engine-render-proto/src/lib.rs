@@ -68,7 +68,6 @@ pub struct Entity {
     pub surface_id: u16,
     pub facing: u16,
     pub house: u32,
-    pub appearance: Option<u32>,
     /// Logical template ID for client presentation rules.
     pub template_id: u32,
     /// True while this blueprint awaits placement.

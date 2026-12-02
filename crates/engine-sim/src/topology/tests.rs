@@ -582,3 +582,43 @@ fn single_cell_exit_keeps_original_neighbor_order() {
     assert!(apply(&mut sim, &[TopologyOp::Exit { entity: child }]));
     assert_eq!(sim.spatial_pose_slot(child).unwrap().position, pos(0, -1));
 }
+
+#[test]
+fn blueprint_cue_only_follows_successful_placement() {
+    let (mut sim, ids) = fixture();
+    let blocker = spawn(&mut sim, ids[2], 1, 0);
+    let plan = spawn(&mut sim, ids[3], 0, 0);
+    let external = sim.registry.id(plan).unwrap();
+    sim.set_presentation_enabled(true);
+    assert!(!apply(&mut sim, &[TopologyOp::Place { entity: plan }]));
+    assert!(sim.presentation_events().is_empty());
+    sim.despawn_entity(blocker);
+    assert!(apply(&mut sim, &[TopologyOp::Place { entity: plan }]));
+    assert!(
+        matches!(sim.presentation_events(), [crate::PresentationEvent::BlueprintPlaced { entity, template, pose }] if *entity == external && *template == ids[3] && pose.position == pos(0, 0))
+    );
+    assert!(!apply(&mut sim, &[TopologyOp::Place { entity: plan }]));
+    assert_eq!(sim.presentation_events().len(), 1);
+}
+
+#[test]
+fn destroyed_container_children_use_real_optional_pose_and_removal_order() {
+    let (mut sim, ids) = fixture();
+    let host = spawn(&mut sim, ids[0], 0, 0);
+    let child = spawn(&mut sim, ids[1], 2, 2);
+    let host_id = sim.registry.id(host).unwrap();
+    let child_id = sim.registry.id(child).unwrap();
+    assert!(apply(
+        &mut sim,
+        &[TopologyOp::Enter {
+            entity: child,
+            host
+        }]
+    ));
+    sim.set_presentation_enabled(true);
+    sim.destroy_entity_with_refund(host, false);
+    assert!(matches!(sim.presentation_events(), [
+        crate::PresentationEvent::EntityDestroyed { entity: first, pose: None, .. },
+        crate::PresentationEvent::EntityDestroyed { entity: second, pose: Some(_), .. },
+    ] if *first == child_id && *second == host_id));
+}

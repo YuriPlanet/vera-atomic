@@ -109,7 +109,10 @@ foreach ($package in $members) {
         if ($lines.Count -gt 1000) { throw "Rust source exceeds 1000 lines: $($file.FullName) ($($lines.Count))" }
         if ($package.name -eq 'engine-client') {
             $relativePath = [IO.Path]::GetRelativePath($sourceRoot, $file.FullName).Replace('\', '/')
-            if ($relativePath -ne 'main.rs' -and !$relativePath.StartsWith('bin/') -and
+            # Session and visual asset adapters are compiled only through the app feature.
+            $applicationSource = $relativePath -ceq 'main.rs' -or $relativePath.StartsWith('bin/') -or
+                $relativePath -cmatch '^(session|visuals|window_visuals)(\.rs$|/)'
+            if (!$applicationSource -and
                 ($lines -cmatch '\bengine_(assets|map|net|schema|sim)\b')) {
                 throw "engine-client presentation depends on application assembly: $($file.FullName)"
             }

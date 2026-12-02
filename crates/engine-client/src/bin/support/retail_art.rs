@@ -70,6 +70,19 @@ pub(super) fn decode_terrain(
             let rgba = tmp
                 .tile_to_rgba(index, &palette)
                 .map_err(|error| at_cell(&name, cell.coord, error.to_string()))?;
+            // Without an authored Z plane, use a flat diamond whose depth
+            // advances with the projected screen row. Preserve real zeroes.
+            let depth = if image.has_z_data {
+                image.depth.clone()
+            } else {
+                (0..image.pixel_height)
+                    .flat_map(|row| {
+                        let raw = (30_i64 - i64::from(image.offset_y) - i64::from(row))
+                            .clamp(0, 255) as u8;
+                        std::iter::repeat_n(raw, image.pixel_width as usize)
+                    })
+                    .collect()
+            };
             indices.insert((cell.tile_index, cell.subtile), tiles.len() as u32);
             tiles.push(TileImage {
                 width: image.pixel_width,
@@ -77,6 +90,7 @@ pub(super) fn decode_terrain(
                 offset_x: image.offset_x,
                 offset_y: image.offset_y,
                 rgba,
+                depth,
             });
         }
     }

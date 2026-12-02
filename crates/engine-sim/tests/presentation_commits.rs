@@ -1,0 +1,158 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use engine_map::{CellCoord, StaticMap, TerrainCell};
+use engine_math::SimFixed;
+use engine_schema::compile_ini;
+use engine_sim::{Command, HouseId, HouseSetup, Position, PresentationEvent, ScopeTarget, Sim};
+use std::sync::Arc;
+
+fn position(x: i32) -> Position {
+    Position {
+        x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
+        y: SimFixed::from_bits(1 << 31),
+    }
+}
+fn world(rules: engine_schema::Rules) -> Sim {
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..5)
+                .map(|x| {
+                    (
+                        CellCoord { x, y: 0 },
+                        TerrainCell {
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                        },
+                    )
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    Sim::try_new_on_map(
+        rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map,
+    )
+    .unwrap()
+}
+
+#[test]
+fn lethal_damage_and_death_hook_emit_once_at_their_actual_commits() {
+    let ini = "[Counter:Pulse]\nScope=Entity\nMin=0\nMax=2\nInitial=0\n\
+        [Entity:Subject]\nVitality.MaxHP=10\nEvents=Hurt,Death\n\
+        [Event:Hurt]\nEvent=OnCounterChanged(Pulse)\nEffect=Eff_DealDamage(Self,10)\n\
+        [Event:Death]\nEvent=OnDeath\nEffect=Eff_DestroyEntity(Self)\n";
+    let c = compile_ini("presentation-death.ini", ini).unwrap();
+    let template = c.symbols.template("Subject").unwrap();
+    let pulse = c.symbols.counter("Pulse").unwrap();
+    let mut observed = world(c.rules.clone());
+    let mut plain = world(c.rules);
+    observed.set_presentation_enabled(true);
+    let spawn = [Command::Spawn {
+        template,
+        house: HouseId(0),
+        position: position(0),
+    }];
+    observed.step(&spawn).unwrap();
+    plain.step(&spawn).unwrap();
+    let entity = observed.entities().next().unwrap();
+    let hit = [Command::AddCounter {
+        target: ScopeTarget::Entity(entity),
+        counter: pulse,
+        delta: 1,
+    }];
+    observed.step(&hit).unwrap();
+    plain.step(&hit).unwrap();
+    assert_eq!(observed.state_hash(), plain.state_hash());
+    assert!(matches!(observed.presentation_events(), [
+        PresentationEvent::DamageApplied { entity: damaged, template: dt, pose: Some(_) },
+        PresentationEvent::EntityDestroyed { entity: removed, template: rt, pose: Some(_) },
+    ] if *damaged == entity && *removed == entity && *dt == template && *rt == template));
+    assert!(!observed.is_alive(entity));
+    assert!(plain.presentation_events().is_empty());
+}
+
+#[test]
+fn produced_cue_precedes_spawn_effect_destruction_and_is_not_replayed() {
+    let ini = "[Entity:Factory]\nAbilities=Build\n[Entity:Child]\nEvents=Born\n\
+        [Event:Born]\nEvent=OnSpawn\nEffect=Eff_DestroyEntity(Self)\n\
+        [QueueManager:Q]\nMode=SingleThread\nExitOffsets=Offset(1,0)\n\
+        [Ability:Build]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=1\nProduceEntity=Child\n";
+    let c = compile_ini("presentation-produced.ini", ini).unwrap();
+    let factory_type = c.symbols.template("Factory").unwrap();
+    let child_type = c.symbols.template("Child").unwrap();
+    let ability = c.symbols.ability("Build").unwrap();
+    let mut observed = world(c.rules.clone());
+    let mut plain = world(c.rules);
+    observed.set_presentation_enabled(true);
+    let spawn = [Command::Spawn {
+        template: factory_type,
+        house: HouseId(0),
+        position: position(0),
+    }];
+    observed.step(&spawn).unwrap();
+    plain.step(&spawn).unwrap();
+    let factory = observed.entities().next().unwrap();
+    let request = [Command::RequestAbility {
+        house: HouseId(0),
+        caster: factory,
+        ability,
+    }];
+    observed.step(&request).unwrap();
+    plain.step(&request).unwrap();
+    observed.step(&[]).unwrap();
+    plain.step(&[]).unwrap();
+    assert_eq!(observed.state_hash(), plain.state_hash());
+    assert!(matches!(observed.presentation_events(), [
+        PresentationEvent::UnitProduced { entity, template, factory: source, pose },
+        PresentationEvent::EntityDestroyed { entity: removed, template: removed_type, pose: Some(_) },
+    ] if entity == removed && *template == child_type && removed_type == template && *source == factory && pose.position == position(1)));
+    observed.step(&[]).unwrap();
+    plain.step(&[]).unwrap();
+    assert_eq!(observed.state_hash(), plain.state_hash());
+    assert!(observed.presentation_events().is_empty());
+}
+
+#[test]
+fn absorbed_damage_transform_and_controlled_despawn_do_not_report_destruction() {
+    let ini = "[Counter:Pulse]\nScope=Entity\nMin=0\nMax=2\nInitial=0\n\
+        [Armor:Immune]\n[Warhead:Round]\nVerses=Immune(0%)\n\
+        [Entity:Subject]\nVitality.MaxHP=10\nVitality.Armor=Immune\nEvents=Hurt,Morph\n\
+        [Entity:Replacement]\nVitality.MaxHP=8\n\
+        [Event:Hurt]\nEvent=OnCounterChanged(Pulse)\nCondition=Cond_CounterLT(Self,Pulse,2)\nEffect=Eff_DealDamage(Self,10,Warhead=Round)\n\
+        [Event:Morph]\nEvent=OnCounterChanged(Pulse)\nCondition=Cond_CounterGTE(Self,Pulse,2)\nEffect=Eff_TransformEntity(Self,Replacement)\n";
+    let c = compile_ini("presentation-removal.ini", ini).unwrap();
+    let subject = c.symbols.template("Subject").unwrap();
+    let replacement = c.symbols.template("Replacement").unwrap();
+    let pulse = c.symbols.counter("Pulse").unwrap();
+    let mut sim = world(c.rules);
+    sim.set_presentation_enabled(true);
+    sim.step(&[Command::Spawn {
+        template: subject,
+        house: HouseId(0),
+        position: position(0),
+    }])
+    .unwrap();
+    let old = sim.entities().next().unwrap();
+    let increment = Command::AddCounter {
+        target: ScopeTarget::Entity(old),
+        counter: pulse,
+        delta: 1,
+    };
+    sim.step(std::slice::from_ref(&increment)).unwrap();
+    assert_eq!(sim.health(old), Some((10, 10)));
+    assert!(sim.presentation_events().is_empty());
+    sim.step(&[increment]).unwrap();
+    assert!(sim.presentation_events().is_empty());
+    let new = sim.entities().next().unwrap();
+    assert_ne!(old, new);
+    assert_eq!(sim.template(new), Some(replacement));
+    sim.step(&[Command::Despawn { entity: new }]).unwrap();
+    assert!(sim.presentation_events().is_empty());
+}

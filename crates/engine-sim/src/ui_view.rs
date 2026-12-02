@@ -157,12 +157,21 @@ impl Sim {
         &self,
         entity: EntityId,
         remaining: &mut usize,
-        mut visitor: impl FnMut(Result<EntityBindingValue, EntityBindingError>),
+        visitor: impl FnMut(Result<EntityBindingValue, EntityBindingError>),
     ) -> Result<(), UiObservationError> {
         let slot = self
             .registry
             .get(entity)
             .ok_or(UiObservationError::InvalidEntity)?;
+        self.visit_entity_bindings_slot(slot, remaining, visitor)
+    }
+
+    pub(super) fn visit_entity_bindings_slot(
+        &self,
+        slot: SlotHandle,
+        remaining: &mut usize,
+        mut visitor: impl FnMut(Result<EntityBindingValue, EntityBindingError>),
+    ) -> Result<(), UiObservationError> {
         let template = self
             .template_slot(slot)
             .ok_or(UiObservationError::InvalidEntity)?;

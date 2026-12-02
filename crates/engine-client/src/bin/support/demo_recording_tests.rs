@@ -39,7 +39,7 @@ fn scripted_demo_moves_units_and_reports_first_changed_frame() {
     assert!(progress.arrived > 0 && progress.cycled > 0, "{progress:?}");
 
     let fresh = DemoSession::from_map(synthetic_map(false), 128).unwrap();
-    let hashes = fresh.verify(&replay).unwrap();
+    let hashes = fresh.host.verify(&replay).unwrap();
     assert_eq!(hashes.len(), 500);
     let mut edited = replay.clone();
     let commands = edited.frame_commands_mut(1).unwrap();
@@ -48,12 +48,12 @@ fn scripted_demo_moves_units_and_reports_first_changed_frame() {
     };
     points[0].x += 1;
     assert!(matches!(
-        fresh.verify(&edited),
+        fresh.host.verify(&edited),
         Err(ReplayError::Diverged { frame: 2, .. })
     ));
     let changed_map = DemoSession::from_map(synthetic_map(true), 128).unwrap();
     assert!(matches!(
-        changed_map.verify(&replay),
+        changed_map.host.verify(&replay),
         Err(ReplayError::MapMismatch { .. })
     ));
 }
@@ -82,7 +82,7 @@ fn on_disk_round_trip_and_truncated_recording() {
     );
     assert_eq!(fs::read(&path).unwrap(), original);
     let saved = Replay::read_file(&path).unwrap();
-    assert_eq!(scene.verify(&saved).unwrap().len(), 80);
+    assert_eq!(scene.host.verify(&saved).unwrap().len(), 80);
     let mut bytes = fs::read(&path).unwrap();
     bytes.pop();
     fs::write(&path, bytes).unwrap();
@@ -94,8 +94,8 @@ fn on_disk_round_trip_and_truncated_recording() {
 fn empty_or_out_of_range_recording_does_not_advance_simulation() {
     use engine_render_proto::Handle;
     let mut scene = DemoSession::from_map(synthetic_map(false), 8).unwrap();
-    scene.start_recording().unwrap();
-    let before = scene.state_hash();
+    scene.host.start_recording().unwrap();
+    let before = scene.host.sim().state_hash();
     let target = scene.waypoints()[0];
     let result = scene.step(Some(Order::Move {
         entities: vec![Handle(engine_sim::MAX_ENTITIES as u64)],
@@ -103,6 +103,6 @@ fn empty_or_out_of_range_recording_does_not_advance_simulation() {
         append: false,
     }));
     assert!(result.is_err());
-    assert_eq!(scene.state_hash(), before);
-    assert!(scene.finish_recording().is_err());
+    assert_eq!(scene.host.sim().state_hash(), before);
+    assert!(scene.host.finish_recording().is_err());
 }

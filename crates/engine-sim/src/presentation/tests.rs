@@ -60,11 +60,56 @@ fn topology_sim() -> (Sim, engine_schema::TemplateId, engine_schema::TemplateId)
     (sim, host, child)
 }
 
+fn assert_render_view_matches_existing_queries(sim: &Sim) {
+    let expected: Vec<_> = sim
+        .entities()
+        .filter_map(|entity| {
+            let pose = sim.spatial_pose(entity)?;
+            let mut bindings = Vec::new();
+            let mut budget = 65_536;
+            sim.visit_entity_bindings(entity, &mut budget, |value| bindings.push(value))
+                .unwrap();
+            Some((
+                entity,
+                pose,
+                sim.facing(entity).unwrap(),
+                sim.owner(entity).unwrap(),
+                sim.template(entity).unwrap(),
+                sim.is_blueprint_pending(entity).unwrap(),
+                sim.health(entity),
+                sim.teleport_seq(entity),
+                bindings,
+            ))
+        })
+        .collect();
+    let mut actual = Vec::new();
+    sim.visit_render_entities(|view| {
+        let mut bindings = Vec::new();
+        let mut budget = 65_536;
+        view.visit_bindings(&mut budget, |value| bindings.push(value))
+            .unwrap();
+        actual.push((
+            view.entity,
+            view.pose,
+            view.facing,
+            view.owner,
+            view.template,
+            view.blueprint_pending,
+            view.health,
+            view.teleport_seq,
+            bindings,
+        ));
+    });
+    assert_eq!(actual, expected);
+}
+
 #[test]
 fn topology_sequences_are_generation_safe_and_do_not_change_hashes() {
     let (mut observed, _, child_template) = topology_sim();
     let (mut plain, _, _) = topology_sim();
     observed.set_presentation_enabled(true);
+    assert_render_view_matches_existing_queries(&observed);
+    assert_render_view_matches_existing_queries(&plain);
     let ids: Vec<_> = observed.entities().collect();
     let host = observed.registry.get(ids[0]).unwrap();
     let child = observed.registry.get(ids[1]).unwrap();
@@ -102,6 +147,8 @@ fn topology_sequences_are_generation_safe_and_do_not_change_hashes() {
         apply(&mut plain, op);
         assert_eq!(observed.teleport_seq(ids[1]), Some(expected));
         assert_eq!(observed.state_hash(), plain.state_hash());
+        assert_render_view_matches_existing_queries(&observed);
+        assert_render_view_matches_existing_queries(&plain);
     }
     let destination = CellCoord { x: 3, y: 3 };
     for sim in [&mut observed, &mut plain] {
@@ -128,6 +175,7 @@ fn topology_sequences_are_generation_safe_and_do_not_change_hashes() {
     assert_ne!(replacement, ids[1]);
     assert_eq!(observed.teleport_seq(ids[1]), None);
     assert_eq!(observed.teleport_seq(replacement), Some(0));
+    assert_render_view_matches_existing_queries(&observed);
     assert_eq!(observed.state_hash(), plain.state_hash());
     observed.set_presentation_enabled(false);
     assert!(observed.presentation.is_none());

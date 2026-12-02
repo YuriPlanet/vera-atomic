@@ -3,7 +3,62 @@
 
 use super::*;
 
+/// Borrowed render projection of a live, spatial entity. The internal slot is
+/// never exposed and stays valid for the duration of the immutable visit.
+pub struct RenderEntityView<'a> {
+    pub entity: EntityId,
+    pub pose: SpatialPose,
+    pub facing: u16,
+    pub owner: HouseId,
+    pub template: TemplateId,
+    pub blueprint_pending: bool,
+    pub health: Option<(i64, i64)>,
+    pub teleport_seq: Option<u64>,
+    sim: &'a Sim,
+    slot: SlotHandle,
+}
+
+impl RenderEntityView<'_> {
+    /// Visit authored bindings with the same shared budget and diagnostics as
+    /// `Sim::visit_entity_bindings`, without resolving the external ID again.
+    pub fn visit_bindings(
+        &self,
+        remaining: &mut usize,
+        visitor: impl FnMut(Result<crate::EntityBindingValue, crate::EntityBindingError>),
+    ) -> Result<(), crate::UiObservationError> {
+        self.sim
+            .visit_entity_bindings_slot(self.slot, remaining, visitor)
+    }
+}
+
 impl Sim {
+    /// Visit spatial live entities in stable slot order with one opaque-ID
+    /// lookup per entity. This does not perform visibility or map filtering.
+    pub fn visit_render_entities(&self, mut visitor: impl FnMut(RenderEntityView<'_>)) {
+        for slot in self.slot_handles() {
+            if !self.is_spatial(slot) {
+                continue;
+            }
+            let i = slot.slot as usize;
+            let template = self.entities.templates[i];
+            let health = self.rules.templates()[template.0 as usize]
+                .max_hp
+                .and_then(|max| self.entities.health.get(slot.slot).map(|&hp| (hp, max)));
+            visitor(RenderEntityView {
+                entity: self.registry.id(slot).expect("registered live entity"),
+                pose: self.stored_spatial_pose(i),
+                facing: self.topology_facing(slot),
+                owner: self.entities.owners[i],
+                template,
+                blueprint_pending: self.topology_blueprint_pending(slot),
+                health,
+                teleport_seq: self.teleport_seq_slot(slot),
+                sim: self,
+                slot,
+            });
+        }
+    }
+
     pub fn entities(&self) -> impl Iterator<Item = EntityId> + '_ {
         self.slot_handles()
             .map(|handle| self.registry.id(handle).expect("registered live entity"))

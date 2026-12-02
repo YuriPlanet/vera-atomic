@@ -24,6 +24,7 @@ use std::{
 pub struct Vertex {
     pub position: [f32; 2],
     pub color: [f32; 4],
+    pub depth: f32,
 }
 
 #[repr(C)]
@@ -32,18 +33,21 @@ pub struct Vertex {
 pub struct TextureVertex {
     pub position: [f32; 2],
     pub uv: [f32; 2],
+    pub depth: f32,
 }
 
 pub struct TerrainTexture {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+    pub depth: Vec<u8>,
 }
 
 fn vertex(world: [f32; 2], color: [f32; 4]) -> Vertex {
     Vertex {
         position: world,
         color,
+        depth: 0.0,
     }
 }
 
@@ -104,15 +108,60 @@ pub struct StaticGeometry {
     texture: Option<TerrainTexture>,
     keys: Vec<(i64, u8, usize)>,
     bounds: Vec<([f32; 2], [f32; 2])>,
+    depth_range: [f32; 2],
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Draw {
     Terrain(Range<u32>),
     Dynamic(Range<u32>),
+    Effect(Range<u32>),
 }
-pub struct Geometry {
+pub struct Geometry<'a> {
     pub vertices: Vec<Vertex>,
     pub commands: Vec<Draw>,
+    pub sprites: &'a crate::sprite::SpriteScene,
+    pub depth_range: [f32; 2],
+}
+
+impl Geometry<'_> {
+    /// Append already-projected triangles to the depth-tested transparent stage.
+    pub fn append_effect(&mut self, vertices: &[Vertex], depth: f32) {
+        if !depth.is_finite() || vertices.is_empty() {
+            return;
+        }
+        self.append_depth_vertices(vertices.iter().map(|vertex| Vertex { depth, ..*vertex }));
+    }
+
+    fn append_depth_vertices(&mut self, vertices: impl IntoIterator<Item = Vertex>) {
+        let start = self.vertices.len() as u32;
+        for vertex in vertices {
+            self.depth_range[0] = self.depth_range[0].min(vertex.depth);
+            self.depth_range[1] = self.depth_range[1].max(vertex.depth);
+            self.vertices.push(vertex);
+        }
+        push_draw(
+            &mut self.commands,
+            Draw::Effect(start..self.vertices.len() as u32),
+        );
+    }
+}
+
+fn depth_range(terrain: &TerrainPacket) -> [f32; 2] {
+    let mut range = [f32::INFINITY, f32::NEG_INFINITY];
+    for cell in &terrain.cells {
+        let z = crate::sprite::world_depth([
+            cell.x as f32 + 0.5,
+            cell.y as f32 + 0.5,
+            f32::from(cell.height) * (13.0 / 32.0),
+        ]);
+        range[0] = range[0].min(z - 240.0);
+        range[1] = range[1].max(z + 15.0);
+    }
+    if range[0].is_finite() {
+        range
+    } else {
+        [0.0, 1.0]
+    }
 }
 
 fn terrain_keys(terrain: &TerrainPacket) -> Vec<(i64, u8, usize)> {
@@ -159,6 +208,11 @@ impl StaticGeometry {
             let tile = &art.tiles[tile_index];
             let (min, max) = crate::terrain_art::rect(&terrain.cells[i], tile);
             let [x, y] = atlas.origins[tile_index];
+            let depth = crate::sprite::world_depth([
+                terrain.cells[i].x as f32 + 0.5,
+                terrain.cells[i].y as f32 + 0.5,
+                f32::from(terrain.cells[i].height) * (13.0 / 32.0),
+            ]);
             let uv_min = [
                 x as f32 / atlas.width as f32,
                 y as f32 / atlas.height as f32,
@@ -171,18 +225,22 @@ impl StaticGeometry {
                 TextureVertex {
                     position: min,
                     uv: uv_min,
+                    depth,
                 },
                 TextureVertex {
                     position: [max[0], min[1]],
                     uv: [uv_max[0], uv_min[1]],
+                    depth,
                 },
                 TextureVertex {
                     position: max,
                     uv: uv_max,
+                    depth,
                 },
                 TextureVertex {
                     position: [min[0], max[1]],
                     uv: [uv_min[0], uv_max[1]],
+                    depth,
                 },
             ];
             vertices.extend_from_slice(&[
@@ -211,9 +269,11 @@ impl StaticGeometry {
                 width: atlas.width,
                 height: atlas.height,
                 rgba: atlas.rgba,
+                depth: atlas.depth,
             }),
             keys,
             bounds,
+            depth_range: depth_range(terrain),
         })
     }
 
@@ -230,6 +290,7 @@ impl StaticGeometry {
             } else {
                 [0.24 + shade, 0.41 + shade, 0.28 + shade, 1.0]
             };
+            let start = vertices.len();
             polygon(
                 &mut vertices,
                 &[
@@ -240,6 +301,14 @@ impl StaticGeometry {
                 ],
                 color,
             );
+            let depth = crate::sprite::world_depth([
+                c.x as f32 + 0.5,
+                c.y as f32 + 0.5,
+                f32::from(c.height) * (13.0 / 32.0),
+            ]);
+            for vertex in &mut vertices[start..] {
+                vertex.depth = depth;
+            }
         }
         let bounds = vertices
             .chunks(128 * 6)
@@ -261,12 +330,15 @@ impl StaticGeometry {
             texture: None,
             keys,
             bounds,
+            depth_range: depth_range(terrain),
         }
     }
 }
 fn push_draw(commands: &mut Vec<Draw>, draw: Draw) {
     match (commands.last_mut(), &draw) {
-        (Some(Draw::Terrain(a)), Draw::Terrain(b)) | (Some(Draw::Dynamic(a)), Draw::Dynamic(b))
+        (Some(Draw::Terrain(a)), Draw::Terrain(b))
+        | (Some(Draw::Dynamic(a)), Draw::Dynamic(b))
+        | (Some(Draw::Effect(a)), Draw::Effect(b))
             if a.end == b.start =>
         {
             a.end = b.end
@@ -307,10 +379,41 @@ pub fn build(
     selected: &BTreeSet<Handle>,
     drag: Option<([f32; 2], [f32; 2])>,
     patrol: &[(i32, i32)],
-) -> Geometry {
-    let (frame, visual_alpha) = scene;
+) -> Geometry<'static> {
+    static EMPTY: crate::sprite::SpriteScene = crate::sprite::SpriteScene {
+        instances: Vec::new(),
+    };
+    build_inner(
+        camera,
+        index,
+        terrain,
+        (scene.0, scene.1, &EMPTY, None),
+        selected,
+        drag,
+        patrol,
+    )
+}
+
+fn build_inner<'a>(
+    camera: &Camera,
+    index: &TerrainIndex,
+    terrain: &StaticGeometry,
+    scene: (
+        &RenderFramePacket,
+        &[Option<i64>],
+        &'a crate::sprite::SpriteScene,
+        Option<&BTreeSet<Handle>>,
+    ),
+    selected: &BTreeSet<Handle>,
+    drag: Option<([f32; 2], [f32; 2])>,
+    patrol: &[(i32, i32)],
+) -> Geometry<'a> {
+    let (frame, visual_alpha, sprites, excluded) = scene;
     let mut objects = Vec::with_capacity(frame.entities.len());
     for (i, entity) in frame.entities.iter().enumerate() {
+        if excluded.is_some_and(|handles| handles.contains(&entity.handle)) {
+            continue;
+        }
         let [x, y] = entity_xy(entity);
         if visible(camera, project_entity(entity), 50.0) {
             objects.push((((x + y) * 1024.0) as i64, 1_u8, i));
@@ -345,42 +448,11 @@ pub fn build(
                 );
             }
         }
-        // Spread the 32 player slots evenly around the hue wheel.
-        let hue = (entity.house % 32) as f32 / 32.0 * 6.0;
-        let mid = 0.25 + 0.65 * (1.0 - (hue % 2.0 - 1.0).abs());
-        let mut color = match hue as u32 {
-            0 => [0.9, mid, 0.25, 1.0],
-            1 => [mid, 0.9, 0.25, 1.0],
-            2 => [0.25, 0.9, mid, 1.0],
-            3 => [0.25, mid, 0.9, 1.0],
-            4 => [mid, 0.25, 0.9, 1.0],
-            _ => [0.9, 0.25, mid, 1.0],
-        };
-        let alpha = visual_alpha
-            .get(entity.template_id as usize)
-            .copied()
-            .flatten()
-            .unwrap_or(if entity.blueprint_pending {
-                1_i64 << 31
-            } else {
-                1_i64 << 32
-            });
-        color[3] = (alpha.clamp(0, 1_i64 << 32) as f64 / (1_u64 << 32) as f64) as f32;
-        let dir = facing_direction(entity.facing);
-        let side = [-dir[1], dir[0]];
+        let [r, g, b] = marker_rgb(entity.house);
+        let color = [r, g, b, marker_opacity(entity, visual_alpha)];
         polygon(
             &mut vertices,
-            &[
-                [p[0] + dir[0] * 10.0, p[1] + dir[1] * 10.0 - 4.0],
-                [
-                    p[0] - dir[0] * 7.0 + side[0] * 6.0,
-                    p[1] - dir[1] * 7.0 + side[1] * 6.0 - 4.0,
-                ],
-                [
-                    p[0] - dir[0] * 7.0 - side[0] * 6.0,
-                    p[1] - dir[1] * 7.0 - side[1] * 6.0 - 4.0,
-                ],
-            ],
+            &marker_offsets(entity.facing).map(|offset| [p[0] + offset[0], p[1] + offset[1]]),
             color,
         );
         push_draw(&mut commands, Draw::Dynamic(start..vertices.len() as u32));
@@ -438,385 +510,115 @@ pub fn build(
             Draw::Dynamic(overlay_start..vertices.len() as u32),
         );
     }
-    Geometry { vertices, commands }
+    Geometry {
+        vertices,
+        commands,
+        sprites,
+        depth_range: terrain.depth_range,
+    }
+}
+
+/// World-pixel offsets of the client marker from the projected entity anchor.
+pub fn marker_offsets(facing: u16) -> [[f32; 2]; 3] {
+    let [x, y] = facing_direction(facing);
+    let [sx, sy] = [-y, x];
+    [
+        [x * 10.0, y * 10.0 - 4.0],
+        [-x * 7.0 + sx * 6.0, -y * 7.0 + sy * 6.0 - 4.0],
+        [-x * 7.0 - sx * 6.0, -y * 7.0 - sy * 6.0 - 4.0],
+    ]
+}
+
+/// Spread the 32 player slots evenly around the hue wheel.
+pub fn marker_rgb(house: u32) -> [f32; 3] {
+    let hue = (house % 32) as f32 / 32.0 * 6.0;
+    let mid = 0.25 + 0.65 * (1.0 - (hue % 2.0 - 1.0).abs());
+    match hue as u32 {
+        0 => [0.9, mid, 0.25],
+        1 => [mid, 0.9, 0.25],
+        2 => [0.25, 0.9, mid],
+        3 => [0.25, mid, 0.9],
+        4 => [mid, 0.25, 0.9],
+        _ => [0.9, 0.25, mid],
+    }
+}
+
+pub fn marker_opacity(entity: &engine_render_proto::Entity, visual_alpha: &[Option<i64>]) -> f32 {
+    let alpha = visual_alpha
+        .get(entity.template_id as usize)
+        .copied()
+        .flatten()
+        .unwrap_or(if entity.blueprint_pending {
+            1_i64 << 31
+        } else {
+            1_i64 << 32
+        });
+    (alpha.clamp(0, 1_i64 << 32) as f64 / (1_u64 << 32) as f64) as f32
+}
+
+/// Build the current frame using authored sprite frames instead of placeholders.
+pub fn build_with_sprites<'a>(
+    camera: &Camera,
+    index: &TerrainIndex,
+    terrain: &StaticGeometry,
+    scene: (
+        &RenderFramePacket,
+        &[Option<i64>],
+        &'a crate::sprite::SpriteScene,
+    ),
+    selected: &BTreeSet<Handle>,
+    drag: Option<([f32; 2], [f32; 2])>,
+    patrol: &[(i32, i32)],
+) -> Geometry<'a> {
+    let (frame, alpha, sprites) = scene;
+    let sprite_handles: BTreeSet<_> = sprites
+        .instances
+        .iter()
+        .map(|sprite| sprite.entity)
+        .collect();
+    let mut geometry = build_inner(
+        camera,
+        index,
+        terrain,
+        (frame, alpha, sprites, Some(&sprite_handles)),
+        selected,
+        drag,
+        patrol,
+    );
+    for instance in &sprites.instances {
+        let base = crate::sprite::world_depth(instance.position);
+        let range = instance.frame.depth_range();
+        geometry.depth_range[0] = geometry.depth_range[0].min(base + range[0]);
+        geometry.depth_range[1] = geometry.depth_range[1].max(base + range[1]);
+        if selected.contains(&instance.entity) {
+            let p = crate::project(
+                instance.position[0],
+                instance.position[1],
+                instance.position[2],
+            );
+            let corners = [
+                [p[0], p[1] - 10.0],
+                [p[0] + 17.0, p[1]],
+                [p[0], p[1] + 10.0],
+                [p[0] - 17.0, p[1]],
+            ];
+            let mut outline = Vec::new();
+            for j in 0..4 {
+                line(
+                    &mut outline,
+                    corners[j],
+                    corners[(j + 1) % 4],
+                    2.0 / camera.zoom,
+                    [1.0, 1.0, 0.2, 1.0],
+                );
+            }
+            geometry.append_depth_vertices(outline.into_iter().map(|vertex| Vertex {
+                depth: base + vertex.position[1] - p[1] + 1.5,
+                ..vertex
+            }));
+        }
+    }
+    geometry
 }
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use engine_render_proto::{Cell, Entity, Layer, terrain_art::TileImage};
-
-    #[test]
-    fn artwork_atlas_has_guard_and_uses_decoded_offsets_at_cell_height() {
-        let terrain = TerrainPacket {
-            cells: vec![Cell {
-                x: 0,
-                y: 0,
-                height: 2,
-                blocked: false,
-            }],
-        };
-        let tile = TileImage {
-            width: 2,
-            height: 3,
-            offset_x: -3,
-            offset_y: -12,
-            rgba: vec![123; 2 * 3 * 4],
-        };
-        let art = TerrainArt {
-            tiles: vec![tile],
-            cells: vec![0],
-        };
-        let stats = CacheStats::default();
-        let cached = StaticGeometry::with_art(&terrain, &art, &stats).unwrap();
-        let texture = cached.texture().unwrap();
-        assert_eq!((texture.width, texture.height), (4096, 5));
-        assert_eq!(&texture.rgba[..4], &[0, 0, 0, 0]);
-        let pixel = (texture.width as usize + 1) * 4;
-        assert_eq!(&texture.rgba[pixel..pixel + 4], &[123; 4]);
-        let vertices = cached.texture_vertices();
-        assert_eq!(vertices.len(), 6);
-        assert_eq!(cached.terrain_vertex_count(), 6);
-        assert!(cached.vertices().is_empty());
-        let p = project_cell(0, 0, 2);
-        assert_eq!(
-            vertices[0].position,
-            [p[0] - 30.0 - 3.0, p[1] - 15.0 - 12.0]
-        );
-        assert_eq!(
-            vertices[2].position,
-            [vertices[0].position[0] + 2.0, vertices[0].position[1] + 3.0]
-        );
-        assert_eq!(vertices[0].uv, [1.0 / 4096.0, 1.0 / 5.0]);
-        assert_eq!(stats.builds(), 1);
-    }
-
-    #[test]
-    fn artwork_culling_uses_expanded_image_bounds() {
-        let terrain = TerrainPacket {
-            cells: vec![Cell {
-                x: 6,
-                y: 0,
-                height: 0,
-                blocked: false,
-            }],
-        };
-        let art = TerrainArt {
-            tiles: vec![TileImage {
-                width: 60,
-                height: 30,
-                offset_x: -160,
-                offset_y: -90,
-                rgba: vec![255; 60 * 30 * 4],
-            }],
-            cells: vec![0],
-        };
-        let index = TerrainIndex::with_art(&terrain, &art).unwrap();
-        let cached = StaticGeometry::with_art(&terrain, &art, &CacheStats::default()).unwrap();
-        let camera = Camera {
-            center: [0.0; 2],
-            zoom: 1.0,
-            size: [20.0, 20.0],
-        };
-        let geometry = build(
-            &camera,
-            &index,
-            &cached,
-            (&RenderFramePacket::default(), &[]),
-            &BTreeSet::new(),
-            None,
-            &[],
-        );
-        assert_eq!(geometry.commands, vec![Draw::Terrain(0..6)]);
-        assert_eq!(
-            index.pick_cell(&camera, camera.screen([0.5, 0.5])),
-            Some((6, 0))
-        );
-    }
-
-    #[test]
-    fn invalid_artwork_is_rejected_before_static_geometry_is_built() {
-        let terrain = TerrainPacket {
-            cells: vec![Cell {
-                x: 0,
-                y: 0,
-                height: 0,
-                blocked: false,
-            }],
-        };
-        let stats = CacheStats::default();
-        assert!(StaticGeometry::with_art(&terrain, &TerrainArt::default(), &stats).is_err());
-        assert_eq!(stats.builds(), 0);
-    }
-
-    #[test]
-    fn rules_control_alpha_without_affecting_selection() {
-        let terrain = TerrainPacket::default();
-        let index = TerrainIndex::new(&terrain);
-        let cached = StaticGeometry::new(&terrain, &CacheStats::default());
-        let camera = Camera {
-            center: [0.0; 2],
-            zoom: 1.0,
-            size: [800.0, 600.0],
-        };
-        let mut entity = Entity {
-            handle: Handle(1),
-            x: 0,
-            y: 0,
-            z: 0,
-            layer: Layer::Ground,
-            surface_id: 0,
-            facing: 0,
-            house: 0,
-            appearance: None,
-            template_id: 0,
-            blueprint_pending: false,
-            health: None,
-            turret_facing: None,
-            teleport_seq: None,
-        };
-        let visual_alpha = [None, Some(1_i64 << 31), Some(1_i64 << 30)];
-        for (template_id, pending, expected) in [
-            (0, false, 1.0),
-            (0, true, 0.5),
-            (0, false, 1.0),
-            (1, false, 0.5),
-            (2, true, 0.25),
-            (2, false, 0.25),
-        ] {
-            entity.template_id = template_id;
-            entity.blueprint_pending = pending;
-            let frame = RenderFramePacket {
-                frame: 0,
-                entities: vec![entity],
-                ..Default::default()
-            };
-            let geometry = build(
-                &camera,
-                &index,
-                &cached,
-                (&frame, &visual_alpha),
-                &BTreeSet::new(),
-                None,
-                &[],
-            );
-            assert_eq!(geometry.vertices.len(), 3);
-            assert!(
-                geometry
-                    .vertices
-                    .iter()
-                    .all(|vertex| vertex.color[3] == expected)
-            );
-            let center = camera.screen(project_entity(&entity));
-            assert_eq!(
-                crate::select(&camera, &frame.entities, center, center),
-                BTreeSet::from([entity.handle])
-            );
-        }
-    }
-
-    #[test]
-    fn static_geometry_survives_view_frame_selection_and_keeps_depth_ties() {
-        let terrain = TerrainPacket {
-            cells: vec![
-                Cell {
-                    x: 0,
-                    y: 0,
-                    height: 0,
-                    blocked: false,
-                },
-                Cell {
-                    x: 1,
-                    y: 0,
-                    height: 2,
-                    blocked: false,
-                },
-            ],
-        };
-        let index = TerrainIndex::new(&terrain);
-        let stats = CacheStats::default();
-        let cached = StaticGeometry::new(&terrain, &stats);
-        assert_eq!(cached.vertices().len(), cached.terrain_vertex_count());
-        assert!(cached.texture_vertices().is_empty());
-        assert_eq!(stats.builds(), 1);
-        let initial = cached.vertices.clone();
-        let handle = Handle(17);
-        let mut frame = RenderFramePacket {
-            frame: 0,
-            entities: vec![Entity {
-                handle,
-                x: 1_i64 << 31,
-                y: 1_i64 << 31,
-                z: 0,
-                layer: Layer::Ground,
-                surface_id: 0,
-                facing: 0,
-                house: 0,
-                appearance: None,
-                template_id: 0,
-                blueprint_pending: true,
-                health: None,
-                turret_facing: None,
-                teleport_seq: None,
-            }],
-            ..Default::default()
-        };
-        let mut camera = Camera {
-            center: [0.0; 2],
-            zoom: 1.0,
-            size: [800.0, 600.0],
-        };
-        let first = build(
-            &camera,
-            &index,
-            &cached,
-            (&frame, &[]),
-            &BTreeSet::new(),
-            None,
-            &[],
-        );
-        assert!(first.vertices.iter().all(|v| v.color[3] == 0.5));
-        assert_eq!(
-            first.commands,
-            vec![
-                Draw::Terrain(0..6),
-                Draw::Dynamic(0..3),
-                Draw::Terrain(6..12)
-            ]
-        );
-        camera.center = [10.0, -10.0];
-        camera.zoom = 2.0;
-        frame.frame += 1;
-        let next = build(
-            &camera,
-            &index,
-            &cached,
-            (&frame, &[]),
-            &BTreeSet::from([handle]),
-            Some(([10.0, 10.0], [30.0, 30.0])),
-            &[(0, 0)],
-        );
-        assert!(next.vertices[..24].iter().all(|v| v.color[3] == 1.0));
-        assert!(next.vertices[24..27].iter().all(|v| v.color[3] == 0.5));
-        assert_eq!(next.commands[0], Draw::Terrain(0..6));
-        assert_eq!(next.commands[1], Draw::Dynamic(0..27));
-        assert_eq!(next.commands[2], Draw::Terrain(6..12));
-        assert_eq!(cached.vertices, initial);
-        assert_eq!(stats.builds(), 1);
-        assert_eq!(stats.uploads(), 0);
-        let _rebuilt = StaticGeometry::new(&terrain, &stats);
-        assert_eq!(stats.builds(), 2);
-    }
-    #[test]
-    fn terrain_chunks_outside_view_are_not_submitted() {
-        let terrain = TerrainPacket {
-            cells: (0..512)
-                .map(|x| Cell {
-                    x,
-                    y: 0,
-                    height: 0,
-                    blocked: false,
-                })
-                .collect(),
-        };
-        let index = TerrainIndex::new(&terrain);
-        let cached = StaticGeometry::new(&terrain, &CacheStats::default());
-        let camera = Camera {
-            center: project_cell(0, 0, 0),
-            zoom: 1.0,
-            size: [100.0, 100.0],
-        };
-        let result = build(
-            &camera,
-            &index,
-            &cached,
-            (&RenderFramePacket::default(), &[]),
-            &BTreeSet::new(),
-            None,
-            &[],
-        );
-        assert_eq!(result.commands, vec![Draw::Terrain(0..128 * 6)]);
-    }
-
-    #[test]
-    fn absolute_entity_z_moves_selected_markers_and_controls_culling() {
-        let terrain = TerrainPacket {
-            cells: vec![Cell {
-                x: 0,
-                y: 0,
-                height: 7,
-                blocked: false,
-            }],
-        };
-        let index = TerrainIndex::new(&terrain);
-        let cached = StaticGeometry::new(&terrain, &CacheStats::default());
-        let camera = Camera {
-            center: [0.0; 2],
-            zoom: 1.0,
-            size: [100.0, 100.0],
-        };
-        let ground = Entity {
-            handle: Handle(1),
-            x: 0,
-            y: 0,
-            z: 0,
-            layer: Layer::Ground,
-            surface_id: 0,
-            facing: 0,
-            house: 0,
-            appearance: None,
-            template_id: 0,
-            blueprint_pending: false,
-            health: None,
-            turret_facing: None,
-            teleport_seq: None,
-        };
-        let mut air = ground;
-        air.handle = Handle(2);
-        air.z = 2_i64 << 32;
-        air.layer = Layer::Air;
-        let frame = RenderFramePacket {
-            frame: 0,
-            entities: vec![ground, air],
-            ..Default::default()
-        };
-        let result = build(
-            &camera,
-            &index,
-            &cached,
-            (&frame, &[]),
-            &BTreeSet::from([ground.handle, air.handle]),
-            None,
-            &[],
-        );
-        assert_eq!(result.vertices.len(), 54);
-        for (low, high) in result.vertices[..27].iter().zip(&result.vertices[27..]) {
-            assert_eq!(high.position[0], low.position[0]);
-            assert!(
-                (high.position[1] - (low.position[1] - 2.0 * crate::HEIGHT_STEP * 32.0 / 13.0))
-                    .abs()
-                    < 0.0001
-            );
-            assert_eq!(high.color, low.color);
-        }
-        // Center is beyond the culling margin only for the elevated unit.
-        air.z = 20_i64 << 32;
-        let clipped = build(
-            &camera,
-            &index,
-            &cached,
-            (
-                &RenderFramePacket {
-                    frame: 0,
-                    entities: vec![ground, air],
-                    ..Default::default()
-                },
-                &[],
-            ),
-            &BTreeSet::from([ground.handle, air.handle]),
-            None,
-            &[],
-        );
-        assert_eq!(clipped.vertices.len(), 27);
-        assert_eq!(clipped.vertices, result.vertices[..27]);
-    }
-}
+mod tests;

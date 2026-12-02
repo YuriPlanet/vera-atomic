@@ -132,6 +132,10 @@ pub enum AudioKey {
     Weapon(u32),
     ProjectileLaunch(u32),
     ProjectileArrival(u32),
+    EntityDestroyed(u32),
+    DamageApplied(u32),
+    UnitProduced(u32),
+    BlueprintPlaced(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,6 +163,20 @@ pub fn audio_triggers(cues: &[Cue], rules: &[AudioRule]) -> Vec<AudioTrigger> {
             }
             CueKind::ProjectileArrived { template, pose, .. } => {
                 (AudioKey::ProjectileArrival(template), pose.position)
+            }
+            CueKind::EntityDestroyed { template, pose, .. } => {
+                let Some(pose) = pose else { continue };
+                (AudioKey::EntityDestroyed(template), pose.position)
+            }
+            CueKind::DamageApplied { template, pose, .. } => {
+                let Some(pose) = pose else { continue };
+                (AudioKey::DamageApplied(template), pose.position)
+            }
+            CueKind::UnitProduced { template, pose, .. } => {
+                (AudioKey::UnitProduced(template), pose.position)
+            }
+            CueKind::BlueprintPlaced { template, pose, .. } => {
+                (AudioKey::BlueprintPlaced(template), pose.position)
             }
         };
         if let Some(&sound) = by_key.get(&key) {
@@ -192,7 +210,6 @@ mod tests {
             surface_id: 0,
             facing: 0,
             house: 0,
-            appearance: None,
             template_id: 0,
             blueprint_pending: false,
             health: None,

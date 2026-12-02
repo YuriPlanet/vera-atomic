@@ -37,6 +37,27 @@ pub enum PresentationEvent {
         pose: SpatialPose,
         target: Option<EntityId>,
     },
+    EntityDestroyed {
+        entity: EntityId,
+        template: TemplateId,
+        pose: Option<SpatialPose>,
+    },
+    DamageApplied {
+        entity: EntityId,
+        template: TemplateId,
+        pose: Option<SpatialPose>,
+    },
+    UnitProduced {
+        entity: EntityId,
+        template: TemplateId,
+        pose: SpatialPose,
+        factory: EntityId,
+    },
+    BlueprintPlaced {
+        entity: EntityId,
+        template: TemplateId,
+        pose: SpatialPose,
+    },
 }
 
 #[derive(Default)]
@@ -107,11 +128,15 @@ impl Sim {
     /// Observation-only discontinuity counter. Returns None when disabled or
     /// when the opaque entity ID is stale; new live generations start at zero.
     pub fn teleport_seq(&self, entity: EntityId) -> Option<u64> {
-        let capture = self.presentation.as_ref()?;
         let entity = self.registry.get(entity)?;
         if !self.is_alive_slot(entity) {
             return None;
         }
+        self.teleport_seq_slot(entity)
+    }
+
+    pub(super) fn teleport_seq_slot(&self, entity: SlotHandle) -> Option<u64> {
+        let capture = self.presentation.as_ref()?;
         Some(
             capture
                 .teleports
@@ -127,6 +152,38 @@ impl Sim {
         if let Some(capture) = &mut self.presentation {
             capture.record(event);
         }
+    }
+
+    /// Called only after a logical destruction or HP loss has committed.
+    pub(super) fn presentation_entity_event(&mut self, entity: SlotHandle, destroyed: bool) {
+        if let Some(event) = self.capture_presentation_entity_event(entity, destroyed) {
+            self.record_presentation(event);
+        }
+    }
+
+    /// Capture before topology teardown; emission can follow recursive cleanup.
+    pub(super) fn capture_presentation_entity_event(
+        &self,
+        entity: SlotHandle,
+        destroyed: bool,
+    ) -> Option<PresentationEvent> {
+        self.presentation.as_ref()?;
+        let entity_id = self.registry.id(entity).expect("live observed entity");
+        let template = self.entities.templates[entity.slot as usize];
+        let pose = self.spatial_pose_slot(entity);
+        Some(if destroyed {
+            PresentationEvent::EntityDestroyed {
+                entity: entity_id,
+                template,
+                pose,
+            }
+        } else {
+            PresentationEvent::DamageApplied {
+                entity: entity_id,
+                template,
+                pose,
+            }
+        })
     }
 
     pub(super) fn presentation_teleport(&mut self, entity: SlotHandle) {

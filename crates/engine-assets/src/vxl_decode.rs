@@ -20,6 +20,21 @@
 use crate::error::AssetError;
 use crate::vxl_file::VxlVoxel;
 
+pub(crate) struct DecodeWork {
+    pub voxels: usize,
+    pub columns: usize,
+    pub spans: usize,
+}
+
+fn spend(remaining: &mut usize, amount: usize, kind: &str) -> Result<(), AssetError> {
+    *remaining = remaining
+        .checked_sub(amount)
+        .ok_or_else(|| AssetError::InvalidVxlFile {
+            reason: format!("{kind} decode budget exceeded"),
+        })?;
+    Ok(())
+}
+
 /// Read a null-terminated ASCII string from a fixed-size byte slice.
 pub(crate) fn read_null_string(bytes: &[u8]) -> String {
     let end: usize = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
@@ -31,18 +46,17 @@ pub(crate) fn read_null_string(bytes: &[u8]) -> String {
 /// Uses the column start/end offset tables to locate each (x,y) column,
 /// then walks voxel spans along the Z axis. Each span contains a z_skip
 /// (gap before voxels), a count, then count×2 bytes of color+normal pairs.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn decode_limb_voxels(
     data: &[u8],
     body_start: usize,
-    span_start_off: u32,
-    span_end_off: u32,
-    data_span_off: u32,
-    size_x: u8,
-    size_y: u8,
-    size_z: u8,
+    offsets: [u32; 3],
+    dimensions: [u8; 3],
+    work: &mut DecodeWork,
 ) -> Result<Vec<VxlVoxel>, AssetError> {
+    let [span_start_off, span_end_off, data_span_off] = offsets;
+    let [size_x, size_y, size_z] = dimensions;
     let col_count: usize = size_x as usize * size_y as usize;
+    spend(&mut work.columns, col_count, "column")?;
     // One little-endian i32 per column, in a table at `offset` of the body.
     let column_table = |offset: u32| -> Option<&[[u8; 4]]> {
         let start = body_start.checked_add(offset as usize)?;
@@ -84,10 +98,10 @@ pub(crate) fn decode_limb_voxels(
             data,
             data_base,
             col_start as usize,
-            x,
-            y,
+            [x, y],
             size_z,
             &mut voxels,
+            work,
         )?;
     }
 
@@ -102,11 +116,12 @@ fn decode_column(
     data: &[u8],
     data_base: usize,
     col_offset: usize,
-    x: u8,
-    y: u8,
+    position: [u8; 2],
     size_z: u8,
     voxels: &mut Vec<VxlVoxel>,
+    work: &mut DecodeWork,
 ) -> Result<(), AssetError> {
+    let [x, y] = position;
     // A column that starts past the file has no spans.
     let mut rest: &[u8] = data_base
         .checked_add(col_offset)
@@ -121,6 +136,7 @@ fn decode_column(
         else {
             break;
         };
+        spend(&mut work.spans, 1, "span")?;
         rest = after_header;
 
         z = z.saturating_add(z_skip);
@@ -143,6 +159,9 @@ fn decode_column(
                 ),
             });
         };
+
+        let written = usize::from(count).min(usize::from(size_z.saturating_sub(z)));
+        spend(&mut work.voxels, written, "voxel")?;
 
         for (v, &[color_index, normal_index]) in (0..count).zip(span.as_chunks::<2>().0) {
             let vz: u8 = z.saturating_add(v);

@@ -158,6 +158,14 @@ impl Sim {
                 self.release_production_capacity(order.payer, 1);
                 self.production.work.produced += 1;
                 self.reschedule_next(lane);
+                if self.presentation.is_some() {
+                    self.record_presentation(crate::PresentationEvent::UnitProduced {
+                        entity: self.registry.id(child).expect("produced entity"),
+                        template,
+                        pose,
+                        factory: self.registry.id(ready.factory).expect("producing factory"),
+                    });
+                }
                 let event = Event {
                     bucket: Some(Bucket::Spawn),
                     subject: SlotTarget::Entity(child),

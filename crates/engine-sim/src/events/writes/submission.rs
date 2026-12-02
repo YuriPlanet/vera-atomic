@@ -310,7 +310,7 @@ impl Sim {
                     && self.is_alive_slot(entity)
                 {
                     self.mark_ability_refunds_for_destroy(entity);
-                    self.despawn_entity_with_refund(entity, false);
+                    self.destroy_entity_with_refund(entity, false);
                 }
             }
         }

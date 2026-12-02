@@ -243,6 +243,9 @@ impl Sim {
         if next != old {
             self.entities.health.insert(hit.target.slot, next);
             self.damage.remaining = old.saturating_sub(next);
+            if old > next {
+                self.presentation_entity_event(hit.target, false);
+            }
             self.damage_event(hit, Phase::PostTake, frame_derived, fused, &mut chain);
             if old > next
                 && hit.source.is_some_and(|source| {
@@ -255,7 +258,7 @@ impl Sim {
         if next == 0 && self.is_alive_slot(hit.target) {
             self.damage_event(hit, Phase::Death, frame_derived, fused, &mut chain);
             if self.is_alive_slot(hit.target) {
-                self.despawn_entity(hit.target);
+                self.destroy_entity_with_refund(hit.target, true);
             }
         }
     }

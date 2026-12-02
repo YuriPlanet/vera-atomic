@@ -48,6 +48,27 @@ pub enum CueKind {
         pose: Pose,
         target: Option<Handle>,
     },
+    EntityDestroyed {
+        entity: Handle,
+        template: u32,
+        pose: Option<Pose>,
+    },
+    DamageApplied {
+        entity: Handle,
+        template: u32,
+        pose: Option<Pose>,
+    },
+    UnitProduced {
+        entity: Handle,
+        template: u32,
+        pose: Pose,
+        factory: Handle,
+    },
+    BlueprintPlaced {
+        entity: Handle,
+        template: u32,
+        pose: Pose,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

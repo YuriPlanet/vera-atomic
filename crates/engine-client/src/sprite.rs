@@ -1,0 +1,260 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Client-owned sprite images and world-space instances.
+use engine_render_proto::Handle;
+use std::sync::Arc;
+
+/// Monotonic view-depth shared by terrain, sprite rendering and picking.
+pub fn world_depth([x, y, z]: [f32; 3]) -> f32 {
+    (x + y) * 15.0 + z * (15.0 / (13.0 / 32.0))
+}
+
+/// Transform view-depth to wgpu's 0..1 range. Smaller values are nearer.
+pub fn gpu_depth(depth: f32, range: [f32; 2]) -> f32 {
+    (1.0 - (depth - range[0]) / (range[1] - range[0]).max(1.0)).clamp(0.0, 1.0)
+}
+
+#[derive(Clone, Debug)]
+pub struct SpriteFrame {
+    pub width: u32,
+    pub height: u32,
+    /// Image origin in pixels relative to the projected entity anchor.
+    pub offset_x: i32,
+    pub offset_y: i32,
+    pub(crate) rgba: Vec<u8>,
+    /// Local camera depth in pixels. Larger values are closer to the viewer.
+    pub(crate) depth: Vec<f32>,
+    depth_range: [f32; 2],
+    transparent: bool,
+}
+
+impl SpriteFrame {
+    /// Construct an immutable image and compute its opaque depth bounds once.
+    pub fn new(
+        width: u32,
+        height: u32,
+        offset_x: i32,
+        offset_y: i32,
+        rgba: Vec<u8>,
+        depth: Vec<f32>,
+    ) -> Self {
+        let mut depth_range = [0.0_f32, 0.0_f32];
+        let mut transparent = false;
+        for (&local, pixel) in depth.iter().zip(rgba.as_chunks::<4>().0.iter()) {
+            transparent |= pixel[3] > 0 && pixel[3] < 255;
+            if pixel[3] != 0 && local.is_finite() {
+                depth_range[0] = depth_range[0].min(local);
+                depth_range[1] = depth_range[1].max(local);
+            }
+        }
+        Self {
+            width,
+            height,
+            offset_x,
+            offset_y,
+            rgba,
+            depth,
+            depth_range,
+            transparent,
+        }
+    }
+
+    pub fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
+
+    pub fn depth(&self) -> &[f32] {
+        &self.depth
+    }
+
+    pub(crate) fn depth_range(&self) -> [f32; 2] {
+        self.depth_range
+    }
+
+    pub fn valid(&self) -> bool {
+        let pixels = (self.width as usize).checked_mul(self.height as usize);
+        self.width > 0
+            && self.height > 0
+            && self.width <= 2048
+            && self.height <= 2048
+            && pixels == Some(self.depth.len())
+            && pixels.and_then(|n| n.checked_mul(4)) == Some(self.rgba.len())
+            && self
+                .depth
+                .iter()
+                .zip(self.rgba.as_chunks::<4>().0.iter())
+                .all(|(&z, rgba)| rgba[3] == 0 || z.is_finite())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SpriteInstance {
+    pub entity: Handle,
+    pub frame: Arc<SpriteFrame>,
+    /// Absolute world x, y, z in cell units.
+    pub position: [f32; 3],
+    pub opacity: f32,
+}
+
+impl SpriteInstance {
+    /// Matches the GPU's material-wide blending classification.
+    pub(crate) fn transparent(&self) -> bool {
+        self.frame.transparent || self.opacity < 1.0
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SpriteScene {
+    pub instances: Vec<SpriteInstance>,
+}
+
+/// Pick the last contributing sprite under the same opaque and transparent
+/// depth rules and ordering used by the GPU.
+pub fn pick(
+    camera: &crate::Camera,
+    terrain: &crate::terrain::TerrainIndex,
+    scene: &SpriteScene,
+    screen: [f32; 2],
+) -> Option<Handle> {
+    let point = camera.world(screen);
+    let ground = terrain
+        .visible_depth(camera, screen)
+        .unwrap_or(f32::NEG_INFINITY);
+    let candidate = |(index, item): (usize, &SpriteInstance)| {
+        if !item.opacity.is_finite()
+            || item.opacity <= 0.0
+            || item.position.iter().any(|p| !p.is_finite())
+        {
+            return None;
+        }
+        let projected = crate::project(item.position[0], item.position[1], item.position[2]);
+        let x = (point[0] - projected[0] - item.frame.offset_x as f32).floor();
+        let y = (point[1] - projected[1] - item.frame.offset_y as f32).floor();
+        if x < 0.0 || y < 0.0 || x >= item.frame.width as f32 || y >= item.frame.height as f32 {
+            return None;
+        }
+        let pixel = y as usize * item.frame.width as usize + x as usize;
+        if item.frame.rgba.get(pixel * 4 + 3).copied().unwrap_or(0) == 0 {
+            return None;
+        }
+        let depth = world_depth(item.position) + item.frame.depth.get(pixel).copied()?;
+        if !depth.is_finite() {
+            return None;
+        }
+        (depth >= ground).then_some((depth, index))
+    };
+    // Opaque pixels write depth; ties follow original submission order.
+    let opaque = scene
+        .instances
+        .iter()
+        .enumerate()
+        .filter_map(candidate)
+        .filter(|(_, index)| !scene.instances[*index].transparent())
+        .max_by(|a, b| {
+            if a.0 == b.0 {
+                a.1.cmp(&b.1)
+            } else {
+                a.0.total_cmp(&b.0)
+            }
+        });
+    let threshold = opaque.as_ref().map_or(ground, |item| item.0);
+    // Transparent pixels test against opaque depth without updating it, then
+    // blend in anchor-depth and original-index order.
+    let transparent = scene
+        .instances
+        .iter()
+        .enumerate()
+        .filter_map(candidate)
+        .filter(|(depth, index)| scene.instances[*index].transparent() && *depth >= threshold)
+        .max_by(|a, b| {
+            world_depth(scene.instances[a.1].position)
+                .total_cmp(&world_depth(scene.instances[b.1].position))
+                .then(a.1.cmp(&b.1))
+        });
+    transparent
+        .or(opaque)
+        .map(|(_, index)| scene.instances[index].entity)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Camera, terrain::TerrainIndex};
+    use engine_render_proto::TerrainPacket;
+
+    fn item(
+        id: u64,
+        position: [f32; 3],
+        offset_y: i32,
+        alpha: [u8; 3],
+        depth: [f32; 3],
+        opacity: f32,
+    ) -> SpriteInstance {
+        let rgba = alpha.into_iter().flat_map(|a| [255, 0, 0, a]).collect();
+        SpriteInstance {
+            entity: Handle(id),
+            frame: Arc::new(SpriteFrame::new(3, 1, 0, offset_y, rgba, depth.into())),
+            position,
+            opacity,
+        }
+    }
+
+    #[test]
+    fn transparent_pixels_follow_gpu_phase_and_holes() {
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [20.0; 2],
+        };
+        let terrain = TerrainIndex::new(&TerrainPacket::default());
+        let scene = SpriteScene {
+            instances: vec![
+                item(1, [0.0; 3], 0, [128, 0, 128], [0.0, 0.0, -1.0], 1.0),
+                item(2, [0.0; 3], 0, [255; 3], [0.0; 3], 1.0),
+            ],
+        };
+        assert_eq!(
+            pick(&camera, &terrain, &scene, [10.5, 10.5]),
+            Some(Handle(1))
+        );
+        assert_eq!(
+            pick(&camera, &terrain, &scene, [11.5, 10.5]),
+            Some(Handle(2))
+        );
+        assert_eq!(
+            pick(&camera, &terrain, &scene, [12.5, 10.5]),
+            Some(Handle(2))
+        );
+    }
+
+    #[test]
+    fn transparent_pixels_follow_anchor_order_even_when_pixel_depths_disagree() {
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [20.0; 2],
+        };
+        let terrain = TerrainIndex::new(&TerrainPacket::default());
+        let scene = SpriteScene {
+            instances: vec![
+                item(1, [0.0; 3], 0, [255; 3], [100.0; 3], 0.5),
+                item(2, [0.5, 0.5, 0.0], -15, [255; 3], [0.0; 3], 0.5),
+            ],
+        };
+        assert_eq!(
+            pick(&camera, &terrain, &scene, [10.5, 10.5]),
+            Some(Handle(2))
+        );
+        let tied = SpriteScene {
+            instances: vec![
+                item(3, [0.0; 3], 0, [255; 3], [100.0; 3], 0.5),
+                item(4, [0.0; 3], 0, [255; 3], [-10.0; 3], 0.5),
+            ],
+        };
+        assert_eq!(
+            pick(&camera, &terrain, &tied, [10.5, 10.5]),
+            Some(Handle(4))
+        );
+    }
+}
