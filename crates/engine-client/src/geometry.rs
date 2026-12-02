@@ -193,11 +193,12 @@ pub fn build(
     camera: &Camera,
     index: &TerrainIndex,
     terrain: &StaticGeometry,
-    frame: &RenderFramePacket,
+    scene: (&RenderFramePacket, &[Option<i64>]),
     selected: &BTreeSet<Handle>,
     drag: Option<([f32; 2], [f32; 2])>,
     patrol: &[(i32, i32)],
 ) -> Geometry {
+    let (frame, visual_alpha) = scene;
     let mut objects = Vec::with_capacity(frame.entities.len());
     for (i, entity) in frame.entities.iter().enumerate() {
         let [x, y] = entity_xy(entity);
@@ -245,7 +246,16 @@ pub fn build(
             4 => [mid, 0.25, 0.9, 1.0],
             _ => [0.9, 0.25, mid, 1.0],
         };
-        color[3] = (entity.opacity.clamp(0, 1_i64 << 32) as f64 / (1_u64 << 32) as f64) as f32;
+        let alpha = visual_alpha
+            .get(entity.template_id as usize)
+            .copied()
+            .flatten()
+            .unwrap_or(if entity.blueprint_pending {
+                1_i64 << 31
+            } else {
+                1_i64 << 32
+            });
+        color[3] = (alpha.clamp(0, 1_i64 << 32) as f64 / (1_u64 << 32) as f64) as f32;
         let dir = facing_direction(entity.facing);
         let side = [-dir[1], dir[0]];
         polygon(
@@ -326,6 +336,68 @@ mod tests {
     use engine_render_proto::{Cell, Entity, Layer};
 
     #[test]
+    fn rules_control_alpha_without_affecting_selection() {
+        let terrain = TerrainPacket::default();
+        let index = TerrainIndex::new(&terrain);
+        let cached = StaticGeometry::new(&terrain, &CacheStats::default());
+        let camera = Camera {
+            center: [0.0; 2],
+            zoom: 1.0,
+            size: [800.0, 600.0],
+        };
+        let mut entity = Entity {
+            handle: Handle(1),
+            x: 0,
+            y: 0,
+            z: 0,
+            layer: Layer::Ground,
+            surface_id: 0,
+            facing: 0,
+            house: 0,
+            appearance: None,
+            template_id: 0,
+            blueprint_pending: false,
+        };
+        let visual_alpha = [None, Some(1_i64 << 31), Some(1_i64 << 30)];
+        for (template_id, pending, expected) in [
+            (0, false, 1.0),
+            (0, true, 0.5),
+            (0, false, 1.0),
+            (1, false, 0.5),
+            (2, true, 0.25),
+            (2, false, 0.25),
+        ] {
+            entity.template_id = template_id;
+            entity.blueprint_pending = pending;
+            let frame = RenderFramePacket {
+                frame: 0,
+                entities: vec![entity],
+            };
+            let geometry = build(
+                &camera,
+                &index,
+                &cached,
+                (&frame, &visual_alpha),
+                &BTreeSet::new(),
+                None,
+                &[],
+            );
+            assert_eq!(geometry.vertices.len(), 3);
+            assert!(
+                geometry
+                    .vertices
+                    .iter()
+                    .all(|vertex| vertex.color[3] == expected)
+            );
+            let center = camera.screen(project_entity(&entity));
+            assert_eq!(
+                crate::select(&camera, &frame.entities, center, center),
+                BTreeSet::from([entity.handle])
+            );
+        }
+    }
+
+    #[test]
     fn static_geometry_survives_view_frame_selection_and_keeps_depth_ties() {
         let terrain = TerrainPacket {
             cells: vec![
@@ -361,7 +433,8 @@ mod tests {
                 facing: 0,
                 house: 0,
                 appearance: None,
-                opacity: 1_i64 << 31,
+                template_id: 0,
+                blueprint_pending: true,
             }],
         };
         let mut camera = Camera {
@@ -373,7 +446,7 @@ mod tests {
             &camera,
             &index,
             &cached,
-            &frame,
+            (&frame, &[]),
             &BTreeSet::new(),
             None,
             &[],
@@ -394,7 +467,7 @@ mod tests {
             &camera,
             &index,
             &cached,
-            &frame,
+            (&frame, &[]),
             &BTreeSet::from([handle]),
             Some(([10.0, 10.0], [30.0, 30.0])),
             &[(0, 0)],
@@ -433,7 +506,7 @@ mod tests {
             &camera,
             &index,
             &cached,
-            &RenderFramePacket::default(),
+            (&RenderFramePacket::default(), &[]),
             &BTreeSet::new(),
             None,
             &[],
@@ -468,7 +541,8 @@ mod tests {
             facing: 0,
             house: 0,
             appearance: None,
-            opacity: 1_i64 << 32,
+            template_id: 0,
+            blueprint_pending: false,
         };
         let mut air = ground;
         air.handle = Handle(2);
@@ -482,7 +556,7 @@ mod tests {
             &camera,
             &index,
             &cached,
-            &frame,
+            (&frame, &[]),
             &BTreeSet::from([ground.handle, air.handle]),
             None,
             &[],
@@ -503,10 +577,13 @@ mod tests {
             &camera,
             &index,
             &cached,
-            &RenderFramePacket {
-                frame: 0,
-                entities: vec![ground, air],
-            },
+            (
+                &RenderFramePacket {
+                    frame: 0,
+                    entities: vec![ground, air],
+                },
+                &[],
+            ),
             &BTreeSet::from([ground.handle, air.handle]),
             None,
             &[],

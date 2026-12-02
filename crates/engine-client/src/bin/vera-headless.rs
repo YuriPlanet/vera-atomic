@@ -55,7 +55,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("vera-headless verify-synthetic combat INPUT");
         println!("vera-headless trace-synthetic combat OUTPUT");
         println!(
-            "vera-headless bench m2-scale mixed|burst|status|production|abilities HASH_OUTPUT"
+            "vera-headless bench m2-scale mixed|burst|status|production|abilities|yielding HASH_OUTPUT"
         );
         return Ok(());
     }

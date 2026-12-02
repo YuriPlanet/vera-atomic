@@ -179,7 +179,8 @@ mod tests {
             facing: 0,
             house: 0,
             appearance: None,
-            opacity: 1_i64 << 32,
+            template_id: 0,
+            blueprint_pending: false,
         }
     }
     #[test]

@@ -47,79 +47,111 @@ pub(super) fn group_leaf(effect: Effect) -> Option<Effect> {
 
 /// Session-specific leaves may bind captured members directly at the stage.
 /// Named effect graphs have the ordinary event bindings.
-pub(super) fn cast_effects_supported(
+pub(super) fn cast_effect_problem(
     rules: &Rules,
     event_rules: &EventRules,
     template: TemplateId,
     ability: AbilityId,
     validation: &mut effects::EventValidation,
-) -> bool {
-    let Some(def) = rules.abilities.get(ability.0 as usize) else {
-        return false;
-    };
-    let validate =
-        |stage: &[Effect], ending: &[Effect], input, validation: &mut effects::EventValidation| {
-            let mut ordinary = Vec::new();
-            let mut relocates = false;
-            for effect in stage.iter().chain(ending).copied() {
+) -> Option<(AbilityEffectSite, RuntimeUnsupportedEffect)> {
+    let def = rules.abilities.get(ability.0 as usize)?;
+    let validate = |stage: (AbilityEffectSite, &[Effect]),
+                    ending: &[Effect],
+                    input,
+                    validation: &mut effects::EventValidation| {
+        let lists = [stage, (AbilityEffectSite::Effects, ending)];
+        let mut relocates = false;
+        for (site, list) in lists {
+            for &effect in list {
                 if let Effect::Relocate(actor, destination) = effect {
                     if actor != ActorSelector::TargetGroup
                         || destination != DestinationSelector::TargetCell
                         || input != Some(CastInput::Cell)
                         || relocates
                     {
-                        return false;
+                        return Some((
+                            site,
+                            RuntimeUnsupportedEffect::Operation {
+                                operation: effect,
+                                named: None,
+                            },
+                        ));
                     }
                     relocates = true;
-                } else {
-                    ordinary.push(group_leaf(effect).unwrap_or(effect));
                 }
             }
-            let context = EffectContext {
-                has_map: true,
-                entity_subject: true,
-                damage_values: false,
-                self_damage_source: true,
-                launch: input == Some(CastInput::Entity),
-            };
-            let timer_ok =
-                |actor, id, delay| ability_timer_supported(event_rules, template, actor, id, delay);
-            validation.event_supported(rules, &ordinary, &|effect, staged| {
-                let effect = group_leaf(effect).unwrap_or(effect);
-                (!relocates
-                    || staged
-                    || !matches!(
-                        effect,
-                        Effect::DestroyEntity(_)
-                            | Effect::EnterContainer(..)
-                            | Effect::ExitContainer(_)
-                            | Effect::AttachEntity(..)
-                            | Effect::DetachEntity(_)
-                            | Effect::PlaceBlueprint(_)
-                            | Effect::TransformEntity(..)
-                            | Effect::TransferOwner(..)
-                            | Effect::RestoreOwner(_)
-                    ))
-                    && effect_supported(rules, event_rules, context, effect, timer_ok)
-            })
+        }
+        let context = EffectContext {
+            has_map: true,
+            entity_subject: true,
+            damage_values: false,
+            self_damage_source: true,
+            launch: input == Some(CastInput::Entity),
         };
+        let timer_ok =
+            |actor, id, delay| ability_timer_supported(event_rules, template, actor, id, delay);
+        let supports = |effect, staged| {
+            let effect = group_leaf(effect).unwrap_or(effect);
+            (!relocates
+                || staged
+                || !matches!(
+                    effect,
+                    Effect::DestroyEntity(_)
+                        | Effect::EnterContainer(..)
+                        | Effect::ExitContainer(_)
+                        | Effect::AttachEntity(..)
+                        | Effect::DetachEntity(_)
+                        | Effect::PlaceBlueprint(_)
+                        | Effect::TransformEntity(..)
+                        | Effect::TransferOwner(..)
+                        | Effect::RestoreOwner(_)
+                ))
+                && effect_supported(rules, event_rules, context, effect, timer_ok)
+        };
+        let mut ordinary = Vec::new();
+        for (site, list) in lists {
+            let list = if relocates {
+                ordinary.clear();
+                ordinary.extend(
+                    list.iter()
+                        .copied()
+                        .filter(|e| !matches!(e, Effect::Relocate(..))),
+                );
+                ordinary.as_slice()
+            } else {
+                list
+            };
+            if let Some(problem) = validation.event_problem(rules, list, &supports) {
+                return Some((site, problem));
+            }
+        }
+        None
+    };
     if def.cast_steps.is_empty() {
-        return validate(&[], &def.effects, None, validation);
+        return validate(
+            (AbilityEffectSite::Effects, &[]),
+            &def.effects,
+            None,
+            validation,
+        );
     }
     for (index, id) in def.cast_steps.iter().enumerate() {
-        let Some(step) = rules.cast_steps.get(id.0 as usize) else {
-            return false;
-        };
+        let step = rules.cast_steps.get(id.0 as usize)?;
         let ending = if index + 1 == def.cast_steps.len() {
             &def.effects[..]
         } else {
             &[]
         };
-        if !validate(&step.effects, ending, step.input, validation) {
-            return false;
+        if let Some(problem) = validate(
+            (AbilityEffectSite::CastStep(*id), &step.effects),
+            ending,
+            step.input,
+            validation,
+        ) {
+            return Some(problem);
         }
     }
-    true
+    None
 }
 
 impl Sim {

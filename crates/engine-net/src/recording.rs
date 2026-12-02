@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use engine_map::CellCoord;
 use engine_math::SimFixed;
-use engine_schema::{AbilityId, CounterId, TemplateId};
+use engine_schema::{AbilityId, CounterId, QueueManagerId, TemplateId};
 use engine_sim::{
     AbilityTarget, AllianceId, CastId, Command, EntityId, HouseId, HouseSetup, MAX_ENTITIES,
     MAX_PLAYERS, MAX_WAYPOINTS, OperationId, Position, ProductionOrderId, ScopeTarget, SideId,
@@ -19,7 +19,7 @@ use engine_sim::{
 use super::{InputLog, Replay, ReplayWorld};
 
 const MAGIC: &[u8; 7] = b"VAREPL\0";
-const VERSION: u8 = 25;
+const VERSION: u8 = 26;
 pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_FRAMES: usize = 1_000_000;
 const MAX_COMMANDS: usize = MAX_ENTITIES + MAX_PLAYERS as usize;
@@ -266,22 +266,24 @@ fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result<()> {
                 u64_to(out, caster.to_wire());
                 u32_to(out, ability.0);
             }
-            Command::CancelOperation {
-                house,
-                entity,
-                operation,
-            } => {
+            Command::CancelOperation { house, operation } => {
                 out.push(7);
                 u32_to(out, house.0);
-                u64_to(out, entity.to_wire());
                 match operation {
-                    OperationId::Production(order) => {
+                    OperationId::EntityProduction { entity, order } => {
                         out.push(0);
+                        u64_to(out, entity.to_wire());
                         u64_to(out, order.0);
                     }
-                    OperationId::Cast(cast) => {
+                    OperationId::EntityCast { entity, cast } => {
                         out.push(1);
+                        u64_to(out, entity.to_wire());
                         u64_to(out, cast.0);
+                    }
+                    OperationId::HouseProduction { manager, order } => {
+                        out.push(2);
+                        u32_to(out, manager.0);
+                        u64_to(out, order.0);
                     }
                 }
             }
@@ -332,7 +334,14 @@ fn validate_references(command: &Command) -> io::Result<()> {
             house, entities, ..
         } => bad_house(house) || entities.iter().any(bad_handle),
         Command::RequestAbility { house, caster, .. } => bad_house(house) || bad_handle(caster),
-        Command::CancelOperation { house, entity, .. } => bad_house(house) || bad_handle(entity),
+        Command::CancelOperation { house, operation } => {
+            bad_house(house)
+                || match operation {
+                    OperationId::EntityProduction { entity, .. }
+                    | OperationId::EntityCast { entity, .. } => bad_handle(entity),
+                    OperationId::HouseProduction { .. } => false,
+                }
+        }
         Command::SelectAbilityTarget {
             house,
             caster,
@@ -478,17 +487,22 @@ impl Input<'_> {
             }),
             7 => {
                 let house = self.house()?;
-                let entity = self.handle()?;
                 let operation = match self.u8()? {
-                    0 => OperationId::Production(ProductionOrderId(self.u64()?)),
-                    1 => OperationId::Cast(CastId(self.u64()?)),
+                    0 => OperationId::EntityProduction {
+                        entity: self.handle()?,
+                        order: ProductionOrderId(self.u64()?),
+                    },
+                    1 => OperationId::EntityCast {
+                        entity: self.handle()?,
+                        cast: CastId(self.u64()?),
+                    },
+                    2 => OperationId::HouseProduction {
+                        manager: QueueManagerId(self.u32()?),
+                        order: ProductionOrderId(self.u64()?),
+                    },
                     _ => return Err(invalid("unknown cancellable operation")),
                 };
-                Ok(Command::CancelOperation {
-                    house,
-                    entity,
-                    operation,
-                })
+                Ok(Command::CancelOperation { house, operation })
             }
             8 => {
                 let house = self.house()?;
@@ -624,15 +638,17 @@ mod tests {
         };
         let cancel = Command::CancelOperation {
             house,
-            entity: factory,
-            operation: OperationId::Production(ProductionOrderId(u64::MAX - 3)),
+            operation: OperationId::EntityProduction {
+                entity: factory,
+                order: ProductionOrderId(u64::MAX - 3),
+            },
         };
         let commands = [request, cancel];
         let mut encoded = Vec::new();
         commands_to(&mut encoded, &commands).unwrap();
         assert_eq!(encoded[4], 6);
         assert_eq!(encoded[21], 7);
-        assert_eq!(encoded[34], 0);
+        assert_eq!(encoded[26], 0);
         assert_eq!(&encoded[35..], &(u64::MAX - 3).to_le_bytes());
         assert_eq!(
             Input(&encoded).list(MAX_COMMANDS, Input::command).unwrap(),
@@ -646,8 +662,34 @@ mod tests {
     }
 
     #[test]
+    fn house_production_cancel_has_explicit_manager_and_order_encoding() {
+        let command = Command::CancelOperation {
+            house: HouseId(3),
+            operation: OperationId::HouseProduction {
+                manager: QueueManagerId(0x0102_0304),
+                order: ProductionOrderId(0x0102_0304_0506_0708),
+            },
+        };
+        let mut encoded = Vec::new();
+        commands_to(&mut encoded, std::slice::from_ref(&command)).unwrap();
+        let mut expected = vec![1, 0, 0, 0, 7, 3, 0, 0, 0, 2];
+        expected.extend_from_slice(&0x0102_0304u32.to_le_bytes());
+        expected.extend_from_slice(&0x0102_0304_0506_0708u64.to_le_bytes());
+        assert_eq!(encoded, expected);
+        assert_eq!(
+            Input(&encoded).list(MAX_COMMANDS, Input::command).unwrap(),
+            vec![command]
+        );
+        encoded[9] = 3;
+        assert!(Input(&encoded).list(MAX_COMMANDS, Input::command).is_err());
+        encoded[9] = 2;
+        encoded.pop();
+        assert!(Input(&encoded).list(MAX_COMMANDS, Input::command).is_err());
+    }
+
+    #[test]
     fn ability_target_and_cancel_layout_and_validation() {
-        assert_eq!(VERSION, 25);
+        assert_eq!(VERSION, 26);
         let house = HouseId(MAX_PLAYERS - 1);
         let caster = EntityId::from_wire((4u64 << 32) | 1).unwrap();
         let entity = EntityId::from_wire((2u64 << 32) | 7).unwrap();
@@ -667,8 +709,10 @@ mod tests {
             },
             Command::CancelOperation {
                 house,
-                entity: caster,
-                operation: OperationId::Cast(cast),
+                operation: OperationId::EntityCast {
+                    entity: caster,
+                    cast,
+                },
             },
         ];
         for (index, command) in cases.iter().enumerate() {
@@ -676,10 +720,10 @@ mod tests {
             commands_to(&mut encoded, std::slice::from_ref(command)).unwrap();
             let mut expected = vec![1, 0, 0, 0, if index == 2 { 7 } else { 8 }];
             expected.extend_from_slice(&house.0.to_le_bytes());
-            expected.extend_from_slice(&caster.to_wire().to_le_bytes());
             if index == 2 {
                 expected.push(1);
             }
+            expected.extend_from_slice(&caster.to_wire().to_le_bytes());
             expected.extend_from_slice(&cast.0.to_le_bytes());
             match index {
                 0 => {
@@ -710,7 +754,9 @@ mod tests {
                     .is_err()
             );
             let mut invalid_caster = encoded.clone();
-            invalid_caster[9..17].copy_from_slice(&(MAX_ENTITIES as u64).to_le_bytes());
+            let caster_offset = if index == 2 { 10 } else { 9 };
+            invalid_caster[caster_offset..caster_offset + 8]
+                .copy_from_slice(&(MAX_ENTITIES as u64).to_le_bytes());
             assert!(
                 Input(&invalid_caster)
                     .list(MAX_COMMANDS, Input::command)
@@ -741,8 +787,10 @@ mod tests {
 
         let invalid_house = Command::CancelOperation {
             house: HouseId(MAX_PLAYERS),
-            entity: caster,
-            operation: OperationId::Cast(cast),
+            operation: OperationId::EntityCast {
+                entity: caster,
+                cast,
+            },
         };
         assert!(commands_to(&mut Vec::new(), &[invalid_house]).is_err());
         let invalid_house = Command::SelectAbilityTarget {

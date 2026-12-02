@@ -39,7 +39,7 @@ impl Movement {
             }
             h.u64(unit.orders.len() as u64);
             for order in &unit.orders {
-                h.u8(u8::from(order.patrol));
+                h.u8(order.kind as u8);
                 h.u64(order.index as u64);
                 h.u64(order.points.len() as u64);
                 for &cell in &order.points {

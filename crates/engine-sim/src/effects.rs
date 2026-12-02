@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bounded resolution and capability checks for named effects.
-use super::{Effect, Rules};
+use super::{Effect, Rules, RuntimeUnsupportedEffect};
 use engine_schema::EffectId;
 
 /// Limit the length of a single named reference path independently of frame work.
@@ -55,6 +55,16 @@ impl EventValidation {
         effects: &[Effect],
         primitive: &impl Fn(Effect, bool) -> bool,
     ) -> bool {
+        self.event_problem(rules, effects, primitive).is_none()
+    }
+
+    pub(super) fn event_problem(
+        &mut self,
+        rules: &Rules,
+        effects: &[Effect],
+        primitive: &impl Fn(Effect, bool) -> bool,
+    ) -> Option<RuntimeUnsupportedEffect> {
+        use RuntimeUnsupportedEffect::{Graph as EffectGraph, Operation as UnsupportedEffect};
         let Self {
             states,
             lengths,
@@ -75,11 +85,19 @@ impl EventValidation {
                 Effect::Ref(root) => stack.push((root, false, false, false, false)),
                 Effect::SearchArea(_, _, child) => {
                     if !primitive(effect, false) {
-                        return false;
+                        return Some(UnsupportedEffect {
+                            operation: effect,
+                            named: None,
+                        });
                     }
                     stack.push((child, false, true, false, false));
                 }
-                _ if !primitive(effect, false) => return false,
+                _ if !primitive(effect, false) => {
+                    return Some(UnsupportedEffect {
+                        operation: effect,
+                        named: None,
+                    });
+                }
                 _ => {}
             }
         }
@@ -89,7 +107,7 @@ impl EventValidation {
                 + usize::from(in_area) * 2
                 + usize::from(in_set);
             let Some(def) = rules.effects.get(id.0 as usize) else {
-                return false;
+                return Some(EffectGraph(id));
             };
             if finish {
                 let child_staged = staged || !def.sequence.is_empty();
@@ -105,7 +123,7 @@ impl EventValidation {
                         + usize::from(child_area) * 2
                         + usize::from(in_set);
                     let Some(&length) = lengths.get(child_index) else {
-                        return false;
+                        return Some(EffectGraph(child));
                     };
                     longest = length + extra;
                 }
@@ -115,7 +133,7 @@ impl EventValidation {
                         + usize::from(in_area) * 2
                         + usize::from(in_set);
                     let Some(&length) = lengths.get(child_index) else {
-                        return false;
+                        return Some(EffectGraph(*child));
                     };
                     longest = longest.max(length);
                 }
@@ -125,20 +143,20 @@ impl EventValidation {
                         + usize::from(in_area) * 2
                         + 1;
                     let Some(&length) = lengths.get(child_index) else {
-                        return false;
+                        return Some(EffectGraph(*child));
                     };
                     longest = longest.max(length);
                 }
                 lengths[index] = longest + 1;
                 if lengths[index] > MAX_REFERENCE_NODES {
-                    return false;
+                    return Some(EffectGraph(id));
                 }
                 states[index] = 2;
                 continue;
             }
             match states[index] {
                 2 => continue,
-                1 => return false,
+                1 => return Some(EffectGraph(id)),
                 _ => {
                     states[index] = 1;
                     touched.push(index);
@@ -150,7 +168,7 @@ impl EventValidation {
                 != 1
                 || ((in_area || in_set) && !def.sequence.is_empty())
             {
-                return false;
+                return Some(EffectGraph(id));
             }
             let child_staged = staged || !def.sequence.is_empty();
             stack.push((id, staged, in_area, in_set, true));
@@ -159,11 +177,19 @@ impl EventValidation {
                     Effect::Ref(child) => stack.push((child, child_staged, in_area, in_set, false)),
                     Effect::SearchArea(_, _, child) => {
                         if !primitive(op, child_staged) {
-                            return false;
+                            return Some(UnsupportedEffect {
+                                operation: op,
+                                named: Some(id),
+                            });
                         }
                         stack.push((child, child_staged, true, in_set, false));
                     }
-                    _ if !primitive(op, child_staged) => return false,
+                    _ if !primitive(op, child_staged) => {
+                        return Some(UnsupportedEffect {
+                            operation: op,
+                            named: Some(id),
+                        });
+                    }
                     _ => {}
                 }
             }
@@ -181,10 +207,10 @@ impl EventValidation {
                     .get(index)
                     .is_none_or(|&length| length >= MAX_REFERENCE_NODES)
                 {
-                    return false;
+                    return Some(EffectGraph(child));
                 }
             }
         }
-        true
+        None
     }
 }

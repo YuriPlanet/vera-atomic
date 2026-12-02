@@ -43,7 +43,7 @@ impl DemoSession {
         }];
         let map = Arc::new(map);
         let mut sim = Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&map))
-            .map_err(|error| io::Error::other(format!("initialization: {error:?}")))?;
+            .map_err(|error| io::Error::other(format!("initialization: {error}")))?;
         sim.step(&setup)
             .map_err(|error| io::Error::other(format!("setup: {error:?}")))?;
         Ok(Self {
@@ -153,7 +153,7 @@ impl DemoSession {
         let terrain = terrain_packet(&map);
         let map = Arc::new(map);
         let mut sim = Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&map))
-            .map_err(|e| io::Error::other(format!("initialization: {e:?}")))?;
+            .map_err(|e| io::Error::other(format!("initialization: {e}")))?;
         sim.step(&setup)
             .map_err(|e| io::Error::other(format!("setup: {e:?}")))?;
         Ok(Self {

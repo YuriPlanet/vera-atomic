@@ -61,18 +61,14 @@ fn ordinary(effect: Effect) -> Effect {
     }
 }
 
-pub(super) fn supported(
+pub(super) fn problem(
     rules: &Rules,
     event_rules: &EventRules,
     ability: AbilityId,
     validation: &mut effects::EventValidation,
-) -> bool {
-    let Some(def) = rules.abilities.get(ability.0 as usize) else {
-        return false;
-    };
-    let Some(child) = def.produce_entity else {
-        return false;
-    };
+) -> Option<RuntimeUnsupportedEffect> {
+    let def = rules.abilities.get(ability.0 as usize)?;
+    let child = def.produce_entity?;
     let context = EffectContext {
         has_map: true,
         entity_subject: true,
@@ -82,7 +78,7 @@ pub(super) fn supported(
     };
     let timer_ok =
         |a, signal, delay| ability_timer_supported(event_rules, child, actor(a), signal, delay);
-    validation.event_supported(rules, &def.eject_effect, &|effect, _| {
+    validation.event_problem(rules, &def.eject_effect, &|effect, _| {
         if let Effect::MoveTo(a, destination) = effect {
             return a == ActorSelector::Child
                 && destination == DestinationSelector::RallyPoint

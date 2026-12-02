@@ -4,15 +4,15 @@
 use super::*;
 
 impl Sim {
-    pub(super) fn cancel_operation(
-        &mut self,
-        house: HouseId,
-        entity: EntityId,
-        operation: OperationId,
-    ) {
+    pub(super) fn cancel_operation(&mut self, house: HouseId, operation: OperationId) {
         match operation {
-            OperationId::Production(order) => self.request_cancel_production(house, entity, order),
-            OperationId::Cast(cast) => {
+            OperationId::EntityProduction { entity, order } => {
+                self.request_cancel_production(house, entity, order)
+            }
+            OperationId::HouseProduction { manager, order } => {
+                self.request_cancel_house_production(house, manager, order)
+            }
+            OperationId::EntityCast { entity, cast } => {
                 self.trace_event(RuleTraceEvent::Cancel {
                     house,
                     caster: entity,

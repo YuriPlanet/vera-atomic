@@ -16,6 +16,7 @@ impl Sim {
             return Err(StepError::EntityCapacity);
         }
         let entity = self.entities.allocate(template, house, pose)?;
+        self.movement.register_entity_slot(entity.slot);
         self.registry.insert(entity).expect("capacity checked");
         self.mount_template_statuses(entity, template);
 

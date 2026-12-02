@@ -34,7 +34,8 @@ fn render_entity(
     pose: engine_sim::SpatialPose,
     facing: u16,
     house: HouseId,
-    opacity: i64,
+    template_id: u32,
+    blueprint_pending: bool,
 ) -> Entity {
     Entity {
         handle: Handle(handle.to_wire()),
@@ -46,7 +47,8 @@ fn render_entity(
         facing,
         house: house.0,
         appearance: None,
-        opacity,
+        template_id,
+        blueprint_pending,
     }
 }
 
@@ -76,6 +78,14 @@ pub struct DemoSession {
 }
 
 impl DemoSession {
+    pub fn visual_alpha(&self) -> Vec<Option<i64>> {
+        self.rules
+            .templates()
+            .iter()
+            .map(|entity| entity.alpha)
+            .collect()
+    }
+
     pub fn terrain(&self) -> &TerrainPacket {
         &self.terrain
     }
@@ -92,7 +102,8 @@ impl DemoSession {
                     pose,
                     self.sim.facing(handle).unwrap_or(0),
                     self.sim.owner(handle)?,
-                    self.sim.visual_opacity(handle)?,
+                    self.sim.template(handle)?.0,
+                    self.sim.is_blueprint_pending(handle)?,
                 ))
             })
             .collect();
@@ -234,12 +245,130 @@ mod spawn_tests {
             layer: engine_sim::Layer::Air,
             surface_id: 42,
         };
-        let converted = render_entity(id, different_pose, 17, HouseId(2), 1_i64 << 31);
+        let converted = render_entity(id, different_pose, 17, HouseId(2), 3, true);
         assert_eq!((converted.x, converted.y, converted.z), (-123, 456, -789));
         assert_eq!((converted.layer, converted.surface_id), (Layer::Air, 42));
         assert_eq!((converted.facing, converted.house), (17, 2));
-        assert_eq!(converted.opacity, 1_i64 << 31);
+        assert_eq!(
+            (converted.template_id, converted.blueprint_pending),
+            (3, true)
+        );
     }
+    #[test]
+    fn ini_alpha_reaches_geometry_before_and_after_blueprint_placement() {
+        use engine_client::{
+            Camera,
+            geometry::{self, CacheStats, StaticGeometry},
+            terrain::TerrainIndex,
+        };
+        let map = StaticMap::from_cells(
+            (0..8)
+                .flat_map(|y| {
+                    (0..8).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                height: 0,
+                                blocked: false,
+                                edges: 15,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut session = DemoSession::from_map(map, 1).unwrap();
+        let compiled = compile_ini("visual.ini", "[Entity:Unit]\nAppearance.Alpha=50%\n[Entity:Plan]\nBlueprint=yes\nFootprint=Offset(0,0)\nAbilities=Place\n[Entity:TintedPlan]\nBlueprint=yes\nFootprint=Offset(0,0)\nAppearance.Alpha=25%\nAbilities=Place\n[Ability:Place]\nTriggerMode=Active\nEffects=Eff_PlaceBlueprint(Self)\n").unwrap();
+        let unit = compiled.symbols.template("Unit").unwrap();
+        let plan = compiled.symbols.template("Plan").unwrap();
+        let tinted = compiled.symbols.template("TintedPlan").unwrap();
+        let ability = compiled.symbols.ability("Place").unwrap();
+        session.rules = compiled.rules.clone();
+        session.sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            Arc::clone(&session.map),
+        )
+        .unwrap();
+        let spawn = |template, x| Command::Spawn {
+            template,
+            house: HouseId(0),
+            position: Position {
+                x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
+                y: SimFixed::from_bits((2_i64 << 32) + (1 << 31)),
+            },
+        };
+        session
+            .sim
+            .step(&[spawn(unit, 1), spawn(plan, 3), spawn(tinted, 5)])
+            .unwrap();
+        let ids: Vec<_> = [unit, plan, tinted]
+            .into_iter()
+            .map(|template| {
+                session
+                    .sim
+                    .entities()
+                    .find(|&id| session.sim.template(id) == Some(template))
+                    .unwrap()
+            })
+            .collect();
+        let visuals = session.visual_alpha();
+        let terrain = session.terrain();
+        let index = TerrainIndex::new(terrain);
+        let cached = StaticGeometry::new(terrain, &CacheStats::default());
+        let camera = Camera::fit(terrain, [800.0, 600.0]);
+        let alpha = |session: &DemoSession, id: EntityId| {
+            let mut frame = session.snapshot();
+            frame.entities.retain(|e| e.handle == Handle(id.to_wire()));
+            let result = geometry::build(
+                &camera,
+                &index,
+                &cached,
+                (&frame, &visuals),
+                &BTreeSet::new(),
+                None,
+                &[],
+            );
+            assert_eq!(result.vertices.len(), 3);
+            result.vertices[0].color[3]
+        };
+        assert_eq!(
+            [
+                alpha(&session, ids[0]),
+                alpha(&session, ids[1]),
+                alpha(&session, ids[2])
+            ],
+            [0.5, 0.5, 0.25]
+        );
+        session
+            .sim
+            .step(&[
+                Command::RequestAbility {
+                    house: HouseId(0),
+                    caster: ids[1],
+                    ability,
+                },
+                Command::RequestAbility {
+                    house: HouseId(0),
+                    caster: ids[2],
+                    ability,
+                },
+            ])
+            .unwrap();
+        assert_eq!(
+            [
+                alpha(&session, ids[0]),
+                alpha(&session, ids[1]),
+                alpha(&session, ids[2])
+            ],
+            [0.5, 1.0, 0.25]
+        );
+    }
+
     #[test]
     fn snapshot_hides_off_map_attachments_until_they_return() {
         let map = StaticMap::from_cells(

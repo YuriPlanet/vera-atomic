@@ -557,20 +557,9 @@ fn global_counter_scope_is_supported() {
 }
 
 #[test]
-fn unsupported_entity_fields_are_reported_by_template_id() {
-    let ini = "[Entity:A]\nAppearance.Alpha=50%\n";
-    let compiled = compile_layers(&[IniLayer {
-        name: "typed.ini",
-        text: ini,
-    }])
-    .unwrap();
-    let Err(error) = Sim::try_new(compiled.rules, 1) else {
-        panic!("unsupported entity field accepted");
-    };
-    assert_eq!(
-        error.unsupported_operations,
-        [RuntimeUnsupported::Entity(TemplateId(0))]
-    );
+fn presentation_alpha_does_not_limit_simulation_capability() {
+    let compiled = compile_ini("typed.ini", "[Entity:A]\nAppearance.Alpha=50%\n").unwrap();
+    Sim::try_new(compiled.rules, 1).unwrap();
 }
 
 #[test]

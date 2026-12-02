@@ -167,14 +167,8 @@ impl Sim {
             .get(entity.slot)
             .is_some_and(|state| matches!(state.parent, Some(Parent::Container(_))))
     }
-    pub(super) fn topology_opacity(&self, entity: SlotHandle) -> i64 {
-        if self.topology_state(entity).blueprint {
-            self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize]
-                .alpha
-                .unwrap_or(1_i64 << 31)
-        } else {
-            1_i64 << 32
-        }
+    pub(super) fn topology_blueprint_pending(&self, entity: SlotHandle) -> bool {
+        self.topology_state(entity).blueprint
     }
     pub(super) fn topology_facing(&self, entity: SlotHandle) -> u16 {
         match self.topology_state(entity).parent {
@@ -552,44 +546,48 @@ pub(super) fn attachment_positions_representable(
         })
 }
 
-pub(super) fn template_supported(
+pub(super) fn template_unsupported_field(
     def: &engine_schema::EntityDef,
     has_map: bool,
     ballistic: bool,
-) -> bool {
+) -> Option<&'static str> {
     let footprint = &def.footprint;
-    if (!has_map || ballistic)
-        && (def.container_capacity.is_some()
-            || def.attachment_offset.is_some()
-            || !footprint.is_empty()
-            || def.blueprint == Some(true))
-    {
-        return false;
-    }
     if def
         .container_capacity
-        .is_some_and(|capacity| capacity == 0 || capacity > 256)
-        || def.attachment_offset.is_some_and(|(x, y, z)| {
-            [x, y, z]
+        .is_some_and(|capacity| !has_map || ballistic || !(1..=256).contains(&capacity))
+    {
+        return Some("Container.Capacity (requires a mapped ground template)");
+    }
+    if def.attachment_offset.is_some_and(|(x, y, z)| {
+        !has_map
+            || ballistic
+            || [x, y, z]
                 .iter()
                 .any(|v| !(-(64_i64 << 32)..=(64_i64 << 32)).contains(v))
-        })
-        || footprint.len() > 256
-        || (def.blueprint == Some(true) && footprint.is_empty())
-        || (footprint.len() > 1 && def.locomotor.is_some())
-    {
-        return false;
+    }) {
+        return Some("Attachment.Offset (requires a mapped ground template and a bounded offset)");
+    }
+    if def.blueprint == Some(true) && (!has_map || ballistic || footprint.is_empty()) {
+        return Some("Blueprint (requires a mapped ground template with Footprint)");
     }
     if footprint.is_empty() {
-        return true;
+        return None;
+    }
+    if !has_map
+        || ballistic
+        || footprint.len() > 256
+        || (footprint.len() > 1 && def.locomotor.is_some())
+    {
+        return Some("Footprint (multi-cell footprints require a stationary ground template)");
     }
     let mut sorted = footprint.clone();
     sorted.sort_unstable();
-    sorted.contains(&(0, 0))
-        && sorted
+    (!sorted.contains(&(0, 0))
+        || sorted
             .iter()
-            .all(|&(x, y)| (-64..=64).contains(&x) && (-64..=64).contains(&y))
-        && !sorted.windows(2).any(|pair| pair[0] == pair[1])
+            .any(|&(x, y)| !(-64..=64).contains(&x) || !(-64..=64).contains(&y))
+        || sorted.windows(2).any(|pair| pair[0] == pair[1]))
+    .then_some("Footprint offsets (expected unique offsets within 64 cells including the anchor)")
 }
 
 #[cfg(test)]

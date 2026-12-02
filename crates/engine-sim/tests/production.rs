@@ -287,13 +287,17 @@ fn cancellation_and_destruction_refund_payer_with_counter_cap_and_reused_slot() 
             },
             Command::CancelOperation {
                 house: HouseId(1),
-                entity: factory,
-                operation: engine_sim::OperationId::Production(queue[0].id),
+                operation: engine_sim::OperationId::EntityProduction {
+                    entity: factory,
+                    order: queue[0].id,
+                },
             },
             Command::CancelOperation {
                 house: HouseId(0),
-                entity: factory,
-                operation: engine_sim::OperationId::Production(queue[0].id),
+                operation: engine_sim::OperationId::EntityProduction {
+                    entity: factory,
+                    order: queue[0].id,
+                },
             },
         ])
         .unwrap();

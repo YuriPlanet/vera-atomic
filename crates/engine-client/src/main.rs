@@ -46,6 +46,7 @@ struct App {
     session: DemoSession,
     window_size: [u32; 2],
     frame: RenderFramePacket,
+    visual_alpha: Vec<Option<i64>>,
     terrain_index: TerrainIndex,
     terrain_geometry: StaticGeometry,
     cache_stats: CacheStats,
@@ -301,7 +302,7 @@ impl ApplicationHandler for App {
                         camera,
                         &self.terrain_index,
                         &self.terrain_geometry,
-                        &self.frame,
+                        (&self.frame, &self.visual_alpha),
                         &self.selected,
                         self.drag.map(|start| (start, self.cursor)),
                         self.patrol.as_deref().unwrap_or(&[]),
@@ -435,6 +436,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         session.start_recording()?;
     }
     let frame = session.snapshot();
+    let visual_alpha = session.visual_alpha();
     let terrain_index = TerrainIndex::new(session.terrain());
     let cache_stats = CacheStats::default();
     let terrain_geometry = StaticGeometry::new(session.terrain(), &cache_stats);
@@ -442,6 +444,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         window_size,
         session,
         frame,
+        visual_alpha,
         terrain_index,
         terrain_geometry,
         cache_stats,

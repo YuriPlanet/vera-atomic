@@ -3,8 +3,8 @@
 
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
-use engine_schema::{AbilityId, CounterId, TemplateId, compile_ini};
-use engine_sim::{Command, EntityId, HouseId, HouseSetup, Position, ScopeTarget, Sim};
+use engine_schema::{AbilityId, CounterId, QueueManagerId, TemplateId, compile_ini};
+use engine_sim::{Command, EntityId, HouseId, HouseSetup, OperationId, Position, ScopeTarget, Sim};
 use std::sync::Arc;
 
 struct Case {
@@ -13,6 +13,7 @@ struct Case {
     child: TemplateId,
     ability: AbilityId,
     money: CounterId,
+    manager: QueueManagerId,
 }
 fn setup(mode: &str, concurrency: &str) -> Case {
     let ini = format!(
@@ -26,6 +27,7 @@ fn setup(mode: &str, concurrency: &str) -> Case {
     let child = c.symbols.template("Child").unwrap();
     let ability = c.symbols.ability("Build").unwrap();
     let money = c.symbols.counter("Money").unwrap();
+    let manager = c.rules.abilities[ability.0 as usize].queue_manager.unwrap();
     let cells = (0..12)
         .flat_map(|y| {
             (0..12).map(move |x| {
@@ -61,7 +63,70 @@ fn setup(mode: &str, concurrency: &str) -> Case {
         child,
         ability,
         money,
+        manager,
     }
+}
+
+#[test]
+fn house_orders_remain_queryable_and_cancellable_after_last_factory_loss() {
+    let mut c = setup("SingleThread", "");
+    c.sim.step(&[spawn(c.factory, 0, 2, 2)]).unwrap();
+    let factory = c.sim.entities().next().unwrap();
+    c.sim
+        .step(&[request(c.ability, factory), request(c.ability, factory)])
+        .unwrap();
+    let orders = c.sim.house_production_queue(HouseId(0), c.manager);
+    assert_eq!(orders.len(), 2);
+    c.sim.step(&[Command::Despawn { entity: factory }]).unwrap();
+    assert_eq!(
+        c.sim
+            .house_production_order(HouseId(0), c.manager, orders[0].id)
+            .unwrap()
+            .due_frame,
+        None
+    );
+    let cancel = |house, id| Command::CancelOperation {
+        house: HouseId(house),
+        operation: OperationId::HouseProduction {
+            manager: c.manager,
+            order: id,
+        },
+    };
+    c.sim
+        .step(&[
+            cancel(1, orders[0].id),
+            cancel(0, orders[0].id),
+            cancel(0, orders[0].id),
+        ])
+        .unwrap();
+    assert_eq!(balance(&c, 0), 90);
+    assert_eq!(balance(&c, 1), 100);
+    assert!(
+        c.sim
+            .house_production_order(HouseId(0), c.manager, orders[0].id)
+            .is_none()
+    );
+    assert_eq!(c.sim.house_production_queue(HouseId(0), c.manager).len(), 1);
+    assert_eq!(c.sim.production_work().pending_orders, 1);
+    c.sim.step(&[spawn(c.factory, 0, 5, 5)]).unwrap();
+    let replacement = c
+        .sim
+        .entities()
+        .find(|&e| c.sim.template(e) == Some(c.factory))
+        .unwrap();
+    c.sim
+        .step(&[
+            request(c.ability, replacement),
+            request(c.ability, replacement),
+            request(c.ability, replacement),
+        ])
+        .unwrap();
+    assert_eq!(c.sim.production_queue(replacement).len(), 4);
+    assert_eq!(balance(&c, 0), 60);
+    for _ in 0..4 {
+        c.sim.step(&[]).unwrap();
+    }
+    assert!(c.sim.entities().any(|e| c.sim.template(e) == Some(c.child)));
 }
 fn spawn(template: TemplateId, house: u32, x: i32, y: i32) -> Command {
     Command::Spawn {

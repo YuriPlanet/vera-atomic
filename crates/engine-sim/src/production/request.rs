@@ -118,4 +118,16 @@ impl Sim {
             self.production_reject(ProductionDiagnosticKind::InvalidOrder);
         }
     }
+    pub(crate) fn request_cancel_house_production(
+        &mut self,
+        house: HouseId,
+        manager: QueueManagerId,
+        order: ProductionOrderId,
+    ) {
+        if house.0 as usize >= self.houses.len() {
+            self.production_reject(ProductionDiagnosticKind::InvalidHouse);
+        } else if !self.cancel_house_production(house, manager, order) {
+            self.production_reject(ProductionDiagnosticKind::InvalidOrder);
+        }
+    }
 }
