@@ -304,7 +304,11 @@ impl Sim {
                     } else if flight.phase < 2 {
                         let z = current_z.saturating_add(flight.speed).min(cruise);
                         let (position, horizontal_arrived) =
-                            math::linear(current.position, flight.aim, flight.speed);
+                            if profile.trajectory == Trajectory::Raise {
+                                math::linear(current.position, flight.aim, flight.speed)
+                            } else {
+                                math::vertical_approach(current.position, flight.aim, flight.speed)
+                            };
                         if horizontal_arrived && z == cruise {
                             flight.phase = 2;
                         }

@@ -66,6 +66,110 @@ fn cell_results_are_sorted_and_budget_failure_exposes_no_partial_results() {
 }
 
 #[test]
+fn ground_pages_release_last_occupant_and_clip_candidate_work() {
+    let map = map();
+    let mut index = SpatialIndex::new(Some(&map));
+    let first = handle(0, 1);
+    let second = handle(1, 0);
+    let far = handle(2, 0);
+    let at = pos(0, 0);
+    let outside = pos(7, 7);
+    index.insert(first, at, Membership::Ground);
+    index.insert(second, at, Membership::Ground);
+    index.insert(far, outside, Membership::Ground);
+    let (chunk, offset) = index.cell_index(at.cell_floor()).unwrap();
+    assert_eq!(
+        index.ground_heads[chunk]
+            .as_ref()
+            .unwrap()
+            .occupied
+            .count_ones(),
+        2
+    );
+    index.remove(first, at, Membership::Ground);
+    assert_ne!(
+        index.ground_heads[chunk].as_ref().unwrap().occupied & (1 << offset),
+        0
+    );
+    let area = SearchArea::new(at, 0).unwrap();
+    let resolve = |slot| match slot {
+        1 => Some((second, pose(at))),
+        2 => panic!("outside clipped cells"),
+        _ => None,
+    };
+    for shape in [
+        engine_schema::SplashShape::Circle,
+        engine_schema::SplashShape::Square,
+    ] {
+        assert_eq!(
+            index
+                .in_splash(area, shape, resolve, Layer::Ground, 0, &mut 2)
+                .unwrap(),
+            [(second, 0)]
+        );
+        assert!(
+            index
+                .in_splash(area, shape, resolve, Layer::Ground, 0, &mut 1)
+                .is_err()
+        );
+        assert!(
+            index
+                .in_splash(
+                    area,
+                    shape,
+                    |_| Some((handle(1, 7), pose(at))),
+                    Layer::Ground,
+                    0,
+                    &mut 2
+                )
+                .unwrap()
+                .is_empty()
+        );
+    }
+    index.remove(second, at, Membership::Ground);
+    assert_eq!(
+        index.ground_heads[chunk]
+            .as_ref()
+            .unwrap()
+            .occupied
+            .count_ones(),
+        1
+    );
+    index.remove(far, outside, Membership::Ground);
+    assert!(index.ground_heads[chunk].is_none());
+    index.insert(handle(0, 2), at, Membership::Ground);
+    assert!(index.ground_heads[chunk].is_some());
+}
+
+#[test]
+fn ground_moves_reuse_the_page_inside_a_chunk_and_release_it_on_exit() {
+    let map = map();
+    let mut index = SpatialIndex::new(Some(&map));
+    let entity = handle(0, 1);
+    let membership = Membership::ground(true);
+    index.configure_tags(1, std::iter::once(engine_schema::TagId(0)));
+    index.insert(entity, pos(0, 0), membership);
+    index.update_tag(entity, pos(0, 0), engine_schema::TagId(0), false, true);
+    for x in 1..=8 {
+        index.moved(entity, pos(x - 1, 0), pos(x, 0), membership);
+        assert_eq!(index.ground_page_allocations, if x < 8 { 1 } else { 2 });
+        assert_eq!(index.ground_heads.iter().flatten().count(), 1);
+    }
+    let mut budget = 2;
+    let mut occupants = Vec::new();
+    index
+        .ground_in_cell(CellCoord { x: 8, y: 0 }, &mut budget, &mut occupants)
+        .unwrap();
+    assert_eq!(occupants, [entity]);
+    assert_eq!(budget, 0);
+    println!(
+        "spatial_edges=1 in_chunk_steps=7 ground_pages_live=1 ground_allocations={} ground_page_bytes={} exact_cell_work=2",
+        index.ground_page_allocations,
+        std::mem::size_of::<GroundPage>()
+    );
+}
+
+#[test]
 fn circle_and_square_include_exact_edges_but_differ_at_diagonals() {
     let map = map();
     let mut index = SpatialIndex::new(Some(&map));
@@ -102,11 +206,19 @@ fn circle_and_square_include_exact_edges_but_differ_at_diagonals() {
     // A 3-4-5 diagonal lies exactly on the circular boundary; one bit beyond does not.
     let diagonal = SearchArea::new(pos(-3, -4), 5_i64 << 32).unwrap();
     assert!(diagonal.circular_distance_squared(pos(0, 0)).is_some());
+    assert_eq!(
+        diagonal.splash_distance(pos(0, 0), engine_schema::SplashShape::Circle),
+        Some(5_i64 << 32)
+    );
     let outside = Position {
         x: SimFixed::from_bits(1),
         y: SimFixed::from_int(0),
     };
     assert!(diagonal.circular_distance_squared(outside).is_none());
+    assert_eq!(
+        diagonal.splash_distance(outside, engine_schema::SplashShape::Circle),
+        None
+    );
     assert!(SearchArea::new(pos(0, 0), -1).is_err());
 }
 
@@ -399,25 +511,53 @@ fn splash_selects_layer_and_surface_including_entities_without_health() {
     let area = SearchArea::new(pos(0, 0), 0).unwrap();
     assert_eq!(
         index
-            .in_square(area, resolve, Layer::Ground, 0, &mut 2)
+            .in_splash(
+                area,
+                engine_schema::SplashShape::Square,
+                resolve,
+                Layer::Ground,
+                0,
+                &mut 2
+            )
             .unwrap(),
         [(ground, 0)]
     );
     assert_eq!(
         index
-            .in_square(area, resolve, Layer::Air, 7, &mut 2)
+            .in_splash(
+                area,
+                engine_schema::SplashShape::Square,
+                resolve,
+                Layer::Air,
+                7,
+                &mut 2
+            )
             .unwrap(),
         [(air, 0)]
     );
     assert!(
         index
-            .in_square(area, resolve, Layer::Air, 0, &mut 2)
+            .in_splash(
+                area,
+                engine_schema::SplashShape::Square,
+                resolve,
+                Layer::Air,
+                0,
+                &mut 2
+            )
             .unwrap()
             .is_empty()
     );
     assert!(
         index
-            .in_square(area, resolve, Layer::Air, 7, &mut 1)
+            .in_splash(
+                area,
+                engine_schema::SplashShape::Square,
+                resolve,
+                Layer::Air,
+                7,
+                &mut 1
+            )
             .is_err()
     );
 }

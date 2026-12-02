@@ -80,6 +80,18 @@ impl SearchArea {
         (distance <= i128::from(self.radius)).then_some(distance as i64)
     }
 
+    fn splash_distance(self, position: Position, shape: engine_schema::SplashShape) -> Option<i64> {
+        match shape {
+            engine_schema::SplashShape::Square => self.square_distance(position),
+            engine_schema::SplashShape::Circle => {
+                let (dx, dy) = offsets(self.origin, position);
+                let squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
+                (squared <= i128::from(self.radius).pow(2))
+                    .then(|| (squared as u128).isqrt() as i64)
+            }
+        }
+    }
+
     fn clipped_cells(self, bounds: CellBounds) -> Option<(CellCoord, CellCoord)> {
         let radius = i128::from(self.radius);
         let clip_axis = |origin: i64, first: i32, length: usize| {
@@ -159,6 +171,11 @@ struct GroundLink {
     next: Option<NonZeroU32>,
 }
 
+struct GroundPage {
+    heads: [Option<NonZeroU32>; 64],
+    occupied: u64,
+}
+
 struct ChunkList {
     heads: Vec<Option<NonZeroU32>>,
     links: Vec<Option<GroundLink>>,
@@ -216,7 +233,9 @@ pub(super) struct SpatialIndex {
     tagged: Vec<Vec<(TagId, ScopedTags)>>,
     tracked_tags: Vec<bool>,
     entity_tags: Vec<Vec<TagId>>,
-    ground_heads: Vec<Option<Box<[Option<NonZeroU32>; 64]>>>,
+    ground_heads: Vec<Option<Box<GroundPage>>>,
+    #[cfg(test)]
+    ground_page_allocations: usize,
     ground_links: Vec<Option<GroundLink>>,
 }
 
@@ -233,7 +252,9 @@ impl SpatialIndex {
             tagged: vec![Vec::new(); chunk_width * chunk_height],
             tracked_tags: Vec::new(),
             entity_tags: Vec::new(),
-            ground_heads: vec![None; chunk_width * chunk_height],
+            ground_heads: (0..chunk_width * chunk_height).map(|_| None).collect(),
+            #[cfg(test)]
+            ground_page_allocations: 0,
             ground_links: Vec::new(),
         }
     }
@@ -282,8 +303,10 @@ impl SpatialIndex {
 
     pub(super) fn remove(&mut self, entity: SlotHandle, pos: Position, membership: Membership) {
         let cell = pos.cell_floor();
-        if membership.has_ground() {
-            self.remove_ground(entity, cell);
+        if membership.has_ground()
+            && let Some(empty) = self.remove_ground(entity, cell)
+        {
+            self.ground_heads[empty] = None;
         }
         if let Some(index) = self.chunk(cell) {
             if membership.has_non_base_splash() {
@@ -383,8 +406,15 @@ impl SpatialIndex {
             return;
         }
         if membership.has_ground() {
-            self.remove_ground(entity, old);
+            let empty = self.remove_ground(entity, old);
             self.insert_ground(entity, new);
+            if let Some(empty) = empty
+                && self.ground_heads[empty]
+                    .as_ref()
+                    .is_some_and(|page| page.occupied == 0)
+            {
+                self.ground_heads[empty] = None;
+            }
         }
         let old = self.chunk(old);
         let new = self.chunk(new);
@@ -432,8 +462,18 @@ impl SpatialIndex {
             "duplicate ground membership"
         );
         let key = slot_key(entity.slot);
-        let next = self.ground_heads[chunk].get_or_insert_with(|| Box::new([None; 64]))[offset]
-            .replace(key);
+        #[cfg(test)]
+        if self.ground_heads[chunk].is_none() {
+            self.ground_page_allocations += 1;
+        }
+        let page = self.ground_heads[chunk].get_or_insert_with(|| {
+            Box::new(GroundPage {
+                heads: [None; 64],
+                occupied: 0,
+            })
+        });
+        let next = page.heads[offset].replace(key);
+        page.occupied |= 1_u64 << offset;
         if let Some(next) = next {
             self.ground_links[slot_index(next)]
                 .as_mut()
@@ -447,28 +487,33 @@ impl SpatialIndex {
         });
     }
 
-    fn remove_ground(&mut self, entity: SlotHandle, cell: CellCoord) {
-        let Some((chunk, offset)) = self.cell_index(cell) else {
-            return;
-        };
+    fn remove_ground(&mut self, entity: SlotHandle, cell: CellCoord) -> Option<usize> {
+        let (chunk, offset) = self.cell_index(cell)?;
         let link = self.ground_links[entity.slot as usize]
             .take()
             .expect("live ground membership");
         assert_eq!(link.entity, entity, "ground generation mismatch");
-        if let Some(previous) = link.previous {
+        let emptied = if let Some(previous) = link.previous {
             self.ground_links[slot_index(previous)]
                 .as_mut()
                 .unwrap()
                 .next = link.next;
+            false
         } else {
-            self.ground_heads[chunk].as_mut().unwrap()[offset] = link.next;
-        }
+            let page = self.ground_heads[chunk].as_mut().unwrap();
+            page.heads[offset] = link.next;
+            if link.next.is_none() {
+                page.occupied &= !(1_u64 << offset);
+            }
+            page.occupied == 0
+        };
         if let Some(next) = link.next {
             self.ground_links[slot_index(next)]
                 .as_mut()
                 .unwrap()
                 .previous = link.previous;
         }
+        emptied.then_some(chunk)
     }
 
     /// Visit exact circular matches. The consumer commits only on success.
@@ -546,7 +591,7 @@ impl SpatialIndex {
         spend(budget)?;
         let mut key = self.ground_heads[chunk]
             .as_ref()
-            .and_then(|heads| heads[offset]);
+            .and_then(|page| page.heads[offset]);
         while let Some(slot) = key {
             spend(budget)?;
             let link = self.ground_links[slot_index(slot)].unwrap();
@@ -556,9 +601,10 @@ impl SpatialIndex {
         Ok(())
     }
 
-    pub(super) fn in_square(
+    pub(super) fn in_splash(
         &self,
         area: SearchArea,
+        shape: engine_schema::SplashShape,
         resolve_pose: impl Fn(u32) -> Option<(SlotHandle, SpatialPose)>,
         layer: Layer,
         surface_id: u16,
@@ -577,15 +623,31 @@ impl SpatialIndex {
             for x in left..=right {
                 spend(budget)?;
                 if layer == Layer::Ground && surface_id == 0 {
-                    if let Some(heads) = &self.ground_heads[y * self.chunk_width + x] {
-                        for &head in heads.iter() {
-                            let mut key = head;
+                    if let Some(page) = &self.ground_heads[y * self.chunk_width + x] {
+                        let base_x = i64::from(bounds.min().x) + (x as i64) * 8;
+                        let base_y = i64::from(bounds.min().y) + (y as i64) * 8;
+                        let start_x = (i64::from(first.x) - base_x).max(0) as usize;
+                        let end_x = (i64::from(last.x) - base_x).min(7) as usize;
+                        let start_y = (i64::from(first.y) - base_y).max(0) as usize;
+                        let end_y = (i64::from(last.y) - base_y).min(7) as usize;
+                        let row_mask = ((1_u64 << (end_x - start_x + 1)) - 1) << start_x;
+                        let mut clipped = 0_u64;
+                        for row in start_y..=end_y {
+                            clipped |= row_mask << (row * 8);
+                        }
+                        let mut occupied = page.occupied & clipped;
+                        while occupied != 0 {
+                            let offset = occupied.trailing_zeros() as usize;
+                            occupied &= occupied - 1;
+                            let mut key = page.heads[offset];
                             while let Some(slot) = key {
                                 spend(budget)?;
                                 let link = self.ground_links[slot_index(slot)].unwrap();
                                 if let Some((entity, pose)) = resolve_pose(link.entity.slot)
                                     && entity == link.entity
-                                    && let Some(distance) = area.square_distance(pose.position)
+                                    && is_base_ground(pose)
+                                    && let Some(distance) =
+                                        area.splash_distance(pose.position, shape)
                                 {
                                     matches.push((entity, distance));
                                 }
@@ -603,7 +665,7 @@ impl SpatialIndex {
                         && entity == link.entity
                         && pose.layer == layer
                         && pose.surface_id == surface_id
-                        && let Some(distance) = area.square_distance(pose.position)
+                        && let Some(distance) = area.splash_distance(pose.position, shape)
                     {
                         matches.push((entity, distance));
                     }
@@ -622,8 +684,9 @@ impl SpatialIndex {
         resolve_pose: impl Fn(SlotHandle) -> Option<SpatialPose>,
         budget: &mut usize,
     ) -> Result<Vec<(SlotHandle, i64)>, ()> {
-        self.in_square(
+        self.in_splash(
             area,
+            engine_schema::SplashShape::Square,
             |slot| {
                 let entity = self.ground_links.get(slot as usize)?.as_ref()?.entity;
                 Some((entity, resolve_pose(entity)?))

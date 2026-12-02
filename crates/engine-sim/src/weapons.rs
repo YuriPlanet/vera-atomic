@@ -130,17 +130,14 @@ pub(super) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_ma
                 && ability.cooldown.is_some_and(|v| v > 0)
                 && match effect {
                     Effect::DealDamage(ActorSelector::Target, _, _) => true,
-                    Effect::SpawnEntity(template) => {
-                        slot.acquire_warhead.is_some()
-                            && rules
-                                .templates()
-                                .get(template.0 as usize)
-                                .is_some_and(|def| {
-                                    def.locomotor
-                                        .and_then(|id| rules.locomotors.get(id.0 as usize))
-                                        .is_some_and(crate::projectile::valid_locomotor)
-                                })
-                    }
+                    Effect::SpawnEntity(template) => rules
+                        .templates()
+                        .get(template.0 as usize)
+                        .is_some_and(|def| {
+                            def.locomotor
+                                .and_then(|id| rules.locomotors.get(id.0 as usize))
+                                .is_some_and(crate::projectile::valid_locomotor)
+                        }),
                     _ => false,
                 }
                 && ability.auto_charge.is_none()
@@ -259,16 +256,18 @@ impl Sim {
                     )? {
                         return Ok(());
                     }
-                    let response = self
-                        .rules
-                        .damage_response_bounded(
-                            acquire_warhead,
-                            self.rules.templates()[template.0 as usize].armor,
-                            budget,
-                        )
-                        .ok_or(())?;
-                    if !response.acquire {
-                        return Ok(());
+                    if let Some(warhead) = acquire_warhead {
+                        let response = self
+                            .rules
+                            .damage_response_bounded(
+                                Some(warhead),
+                                self.rules.templates()[template.0 as usize].armor,
+                                budget,
+                            )
+                            .ok_or(())?;
+                        if !response.acquire {
+                            return Ok(());
+                        }
                     }
                     if best.is_none_or(|previous| candidate < previous) {
                         best = Some(candidate);

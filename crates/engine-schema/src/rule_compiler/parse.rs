@@ -129,6 +129,7 @@ enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Tran
 enumeration!(StepConnect { "BindSourceGroupToDest" => BindSourceGroupToDest });
 enumeration!(LocomotorMode { "GroundTrack" => GroundTrack, "GroundWheel" => GroundWheel, "Infantry" => Infantry, "Flight" => Flight, "Ballistic" => Ballistic });
 enumeration!(Trajectory { "Linear" => Linear, "Arc" => Arc, "Guided" => Guided, "Vertical" => Vertical, "Raise" => Raise });
+enumeration!(SplashShape { "Circle" => Circle, "Square" => Square });
 enumeration!(AreaShape { "Cylinder" => Cylinder, "Sphere" => Sphere });
 enumeration!(AreaSort { "Nearest" => Nearest, "Farthest" => Farthest, "LowestHP" => LowestHp, "DeterministicRandom" => DeterministicRandom });
 enumeration!(AreaLayer { "Ground" => Ground, "Air" => Air, "Subterranean" => Subterranean });

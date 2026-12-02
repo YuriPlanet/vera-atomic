@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Bounded square splash contacts and damage falloff.
+//! Bounded splash contacts and damage falloff.
 use super::*;
 use engine_schema::WarheadId;
 
@@ -75,8 +75,9 @@ impl Sim {
     ) -> Result<Vec<(SlotHandle, i64)>, ()> {
         let def = &self.rules.warheads[warhead.0 as usize];
         let area = spatial::SearchArea::new(center, def.cell_spread)?;
-        let mut contacts = self.spatial.in_square(
+        let mut contacts = self.spatial.in_splash(
             area,
+            def.splash_shape,
             |slot| self.indexed_pose(slot),
             area_effects::layer(def.splash_layer),
             def.splash_surface_id,
@@ -181,7 +182,7 @@ mod tests {
 
     #[test]
     fn square_splash_hits_diagonal_at_the_same_falloff_as_axial_boundary() {
-        let ini = "[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5\n\
+        let ini = "[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5\nSplashShape=Square\n\
 [Entity:Emitter]\nEvents=Blast\n[Entity:Target]\nVitality.MaxHP=100\n\
 [Event:Blast]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,40,Blast)\n";
         let compiled = compile_ini("square-splash.ini", ini).unwrap();
@@ -214,6 +215,44 @@ mod tests {
             .map(|id| sim.health(id).unwrap().0)
             .collect();
         assert_eq!(health, [80, 80, 100]);
+    }
+
+    #[test]
+    fn default_circle_uses_radial_falloff_and_excludes_square_corners() {
+        let ini = "[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5\n\
+[Entity:Emitter]\nEvents=Blast\n[Entity:Target]\nVitality.MaxHP=100\n\
+[Event:Blast]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,40,Blast)\n";
+        let compiled = compile_ini("circle-splash.ini", ini).unwrap();
+        let emitter = compiled.symbols.template("Emitter").unwrap();
+        let target = compiled.symbols.template("Target").unwrap();
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map(6, 6),
+        )
+        .unwrap();
+        let spawn = |template, x, y| Command::Spawn {
+            template,
+            house: HouseId(0),
+            position: center(x, y),
+        };
+        sim.step(&[
+            spawn(emitter, 2, 2),
+            spawn(target, 4, 4),
+            spawn(target, 4, 2),
+            spawn(target, 3, 3),
+        ])
+        .unwrap();
+        assert_eq!(
+            sim.entities()
+                .skip(1)
+                .map(|id| sim.health(id).unwrap().0)
+                .collect::<Vec<_>>(),
+            [100, 80, 75]
+        );
     }
 
     #[test]
@@ -406,7 +445,7 @@ mod tests {
 
     #[test]
     fn derived_budget_rejects_all_damage_and_destroy_in_a_large_splash_bucket() {
-        let ini = INI.replace("CellSpread=2", "CellSpread=16");
+        let ini = INI.replace("CellSpread=2", "CellSpread=16\nSplashShape=Square");
         let compiled = compile_ini("splash.ini", &ini).unwrap();
         let attacker = compiled.symbols.template("Attacker").unwrap();
         let victim = compiled.symbols.template("Victim").unwrap();
