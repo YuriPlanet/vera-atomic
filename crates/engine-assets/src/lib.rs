@@ -16,6 +16,7 @@ pub mod shp_file;
 pub mod tmp_decode;
 pub mod tmp_file;
 mod util;
+pub mod vpl_file;
 pub mod vxl_decode;
 pub mod vxl_file;
 

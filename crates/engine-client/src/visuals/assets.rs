@@ -6,7 +6,11 @@ use super::config::ShpDepthMode;
 use super::{Remap, VisualConfig, VisualDef, VisualError, VisualKind, VisualPose, voxel};
 use crate::sprite::SpriteFrame;
 use engine_assets::{
-    ArchiveSource, SharedBytes, hva_file::HvaFile, pal_file::Palette, shp_file::ShpFile,
+    ArchiveSource, SharedBytes,
+    hva_file::HvaFile,
+    pal_file::Palette,
+    shp_file::ShpFile,
+    vpl_file::{MAX_VPL_BYTES, VplFile},
     vxl_file::VxlFile,
 };
 use engine_render_proto::Entity;
@@ -16,6 +20,7 @@ use std::{collections::BTreeMap, sync::Arc};
 pub struct AssetLimits {
     pub max_asset_bytes: usize,
     pub max_source_bytes: usize,
+    /// Shared decoded SHP pixel and VPL table-byte allowance.
     pub max_decoded_pixels: usize,
     pub max_decoded_voxels: usize,
     pub max_decoded_columns: usize,
@@ -53,6 +58,7 @@ struct MaterialKey {
     image: String,
     palette: String,
     hva: Option<String>,
+    vpl: Option<String>,
     anchor: [i32; 2],
     depth_mode: ShpDepthMode,
     depth_bias: i32,
@@ -70,9 +76,11 @@ pub struct VisualAssets {
     shps: BTreeMap<String, ShpFile>,
     vxls: BTreeMap<String, VxlFile>,
     hvas: BTreeMap<String, HvaFile>,
+    vpls: BTreeMap<String, VplFile>,
     palettes: BTreeMap<String, Palette>,
     materials: Vec<MaterialKey>,
     material_by_template: Vec<Option<u32>>,
+    material_by_layer: Vec<Vec<u32>>,
     frames: BTreeMap<FrameKey, Arc<SpriteFrame>>,
     cached_bytes: usize,
     limits: AssetLimits,
@@ -141,9 +149,15 @@ impl VisualAssets {
             shps: BTreeMap::new(),
             vxls: BTreeMap::new(),
             hvas: BTreeMap::new(),
+            vpls: BTreeMap::new(),
             palettes: BTreeMap::new(),
             materials: Vec::new(),
             material_by_template: vec![None; config.defs.len()],
+            material_by_layer: config
+                .layers
+                .iter()
+                .map(|layers| vec![0; layers.len()])
+                .collect(),
             frames: BTreeMap::new(),
             cached_bytes: 0,
             limits,
@@ -156,7 +170,22 @@ impl VisualAssets {
         let mut spans_left = limits.max_decoded_spans;
         let mut matrices_left = limits.max_hva_matrices;
         let mut material_ids = BTreeMap::new();
-        for def in config.defs.iter().flatten() {
+        let primary = config
+            .defs
+            .iter()
+            .enumerate()
+            .filter_map(|(template, def)| def.as_ref().map(|def| (template, None, def)));
+        let layers = config
+            .layers
+            .iter()
+            .enumerate()
+            .flat_map(|(template, layers)| {
+                layers
+                    .iter()
+                    .enumerate()
+                    .map(move |(index, layer)| (template, Some(index), &layer.visual))
+            });
+        for (template, layer, def) in primary.chain(layers) {
             let palette = def.palette.to_ascii_lowercase();
             if let std::collections::btree_map::Entry::Vacant(entry) = out.palettes.entry(palette) {
                 let bytes = read_asset(
@@ -171,6 +200,28 @@ impl VisualAssets {
                 );
             }
             let image = def.image.to_ascii_lowercase();
+            if let Some(vpl) = &def.vpl {
+                let name = vpl.to_ascii_lowercase();
+                if let std::collections::btree_map::Entry::Vacant(entry) = out.vpls.entry(name) {
+                    let bytes = read_asset(
+                        source,
+                        vpl,
+                        &mut raw,
+                        &mut source_left,
+                        limits.max_asset_bytes.min(MAX_VPL_BYTES),
+                    )?;
+                    let parsed =
+                        VplFile::from_bytes(&bytes).map_err(|e| error(vpl, e.to_string()))?;
+                    let size = parsed
+                        .section_count()
+                        .checked_mul(256)
+                        .ok_or_else(|| error(vpl, "VPL size overflow"))?;
+                    pixels_left = pixels_left
+                        .checked_sub(size)
+                        .ok_or_else(|| error(vpl, "decoded VPL budget exhausted"))?;
+                    entry.insert(parsed);
+                }
+            }
             match &def.kind {
                 VisualKind::Shp => {
                     if !out.shps.contains_key(&image) {
@@ -191,10 +242,9 @@ impl VisualAssets {
                     }
                     let shp = &out.shps[&image];
                     for layout in [Some(def.idle), def.fire].into_iter().flatten() {
-                        let end = layout.start
-                            + (u32::from(layout.facings) - 1) * layout.facing_stride
-                            + layout.frames
-                            - 1;
+                        let end = layout
+                            .max_frame(false)
+                            .ok_or_else(|| error(&def.image, "invalid SHP frame layout"))?;
                         if end as usize >= shp.frames.len() {
                             return Err(error(
                                 &def.image,
@@ -267,8 +317,7 @@ impl VisualAssets {
                     }
                     for layout in [Some(def.idle), def.fire].into_iter().flatten() {
                         if layout
-                            .start
-                            .checked_add(layout.frames - 1)
+                            .max_frame(true)
                             .is_none_or(|last| last >= animation.frame_count)
                         {
                             return Err(error(hva, "configured HVA frame is out of range"));
@@ -283,6 +332,7 @@ impl VisualAssets {
                     VisualKind::Shp => None,
                     VisualKind::Vxl { hva } => Some(hva.to_ascii_lowercase()),
                 },
+                vpl: def.vpl.as_ref().map(|name| name.to_ascii_lowercase()),
                 anchor: def.anchor,
                 depth_mode: def.depth_mode,
                 depth_bias: def.depth_bias,
@@ -292,7 +342,11 @@ impl VisualAssets {
                 out.materials.push(material);
                 next
             });
-            out.material_by_template[def.template_id as usize] = Some(id);
+            if let Some(layer) = layer {
+                out.material_by_layer[template][layer] = id;
+            } else {
+                out.material_by_template[template] = Some(id);
+            }
         }
         Ok(out)
     }
@@ -310,16 +364,59 @@ impl VisualAssets {
                 format!("no visual definition for template {}", entity.template_id),
             )
         })?;
-        let material_id = self
+        let material = self
             .material_by_template
             .get(entity.template_id as usize)
             .copied()
             .flatten()
             .ok_or_else(|| error(&def.image, "visual definition was not loaded"))?;
+        self.resolve_def(config, entity, pose, def, entity.facing, material)
+    }
+
+    /// Resolve one attached part with the same bounded caches as its primary image.
+    pub fn resolve_layer(
+        &mut self,
+        config: &VisualConfig,
+        entity: &Entity,
+        index: usize,
+        pose: VisualPose,
+    ) -> Result<ResolvedVisual, VisualError> {
+        let layer = config
+            .layers(entity.template_id)
+            .get(index)
+            .ok_or_else(|| error("visual", "unknown layer"))?;
+        let facing = if layer.turret_facing {
+            entity.turret_facing.unwrap_or(entity.facing)
+        } else {
+            entity.facing
+        };
+        let material = self
+            .material_by_layer
+            .get(entity.template_id as usize)
+            .and_then(|layers| layers.get(index))
+            .copied()
+            .ok_or_else(|| error(&layer.visual.image, "visual layer was not loaded"))?;
+        self.resolve_def(config, entity, pose, &layer.visual, facing, material)
+    }
+
+    fn resolve_def(
+        &mut self,
+        config: &VisualConfig,
+        entity: &Entity,
+        pose: VisualPose,
+        def: &VisualDef,
+        facing: u16,
+        material_id: u32,
+    ) -> Result<ResolvedVisual, VisualError> {
         let material = &self.materials[material_id as usize];
         let hva_matches = match (&def.kind, &material.hva) {
             (VisualKind::Shp, None) => true,
             (VisualKind::Vxl { hva }, Some(loaded)) => hva.eq_ignore_ascii_case(loaded),
+            _ => false,
+        };
+        let vpl_matches = match (&def.vpl, &material.vpl) {
+            (None, None) => true,
+            (Some(name), Some(loaded)) => name.eq_ignore_ascii_case(loaded),
             _ => false,
         };
         if !def.image.eq_ignore_ascii_case(&material.image)
@@ -328,6 +425,7 @@ impl VisualAssets {
             || def.depth_mode != material.depth_mode
             || def.depth_bias != material.depth_bias
             || !hva_matches
+            || !vpl_matches
         {
             return Err(error(
                 &def.image,
@@ -345,12 +443,12 @@ impl VisualAssets {
                 },
             ),
         };
-        let raw_facing = entity.facing.wrapping_add(layout.facing_offset);
+        let raw_facing = facing.wrapping_add(layout.facing_offset);
         let direction = u32::from(raw_facing) * u32::from(layout.facings) / 65_536;
         let heading = ((direction * 65_536 / u32::from(layout.facings)) & 65_535) as u16;
         let frame = match def.kind {
             VisualKind::Shp => layout
-                .frame(entity.facing, elapsed)
+                .frame(facing, elapsed)
                 .ok_or_else(|| error(&def.image, "frame index overflow"))?,
             VisualKind::Vxl { .. } => {
                 layout.start
@@ -466,6 +564,7 @@ impl VisualAssets {
                             let base = match def.depth_mode {
                                 ShpDepthMode::Vertical => -(offset_y as f32 + row as f32 + 0.5),
                                 ShpDepthMode::Flat => 0.0,
+                                ShpDepthMode::Ground => offset_y as f32 + row as f32 + 0.5,
                             };
                             base + def.depth_bias as f32
                         }
@@ -490,8 +589,18 @@ impl VisualAssets {
                     .hvas
                     .get(material.hva.as_deref().unwrap_or_default())
                     .ok_or_else(|| error(hva, "HVA was not loaded"))?;
-                let image = voxel::rasterize(vxl, hva, palette, key.frame, key.heading)
-                    .map_err(|e| error(&def.image, e.to_string()))?;
+                let vpl = material
+                    .vpl
+                    .as_ref()
+                    .map(|name| {
+                        self.vpls
+                            .get(name)
+                            .ok_or_else(|| error(name, "VPL was not loaded"))
+                    })
+                    .transpose()?;
+                let image =
+                    voxel::rasterize_with_lighting(vxl, hva, palette, key.frame, key.heading, vpl)
+                        .map_err(|e| error(&def.image, e.to_string()))?;
                 let pixels = image.width as usize * image.height as usize;
                 if pixels > self.limits.max_frame_pixels {
                     return Err(error(&def.image, "frame pixel budget exhausted"));

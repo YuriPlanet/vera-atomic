@@ -1,6 +1,6 @@
 # Anytown 双阵营遭遇战
 
-这一局从基地车和矿车开局。对方拥有已部署的建造场、步兵和坦克，使用普通自动武器守卫。部署、解锁、排队、采矿入账、交战和胜负均由 INI 组合。两个阵营共用单位规则，以颜色区分。建筑使用本场景的紧凑占地，电厂落位后开启建设前置。素材和地图由已有《尤里的复仇》安装提供。[场景设置](../crates/engine-client/scenarios/anytown/scene.ini) · [玩法规则](../crates/engine-client/scenarios/anytown/rules.ini) · [侧栏](../crates/engine-client/scenarios/anytown/sidebar.ini) · [视觉](../crates/engine-client/scenarios/anytown/visuals.ini)
+这一局从基地车和矿车开局。对方拥有已部署的建造场、步兵和坦克，使用普通自动武器守卫。部署、解锁、排队、采矿入账、交战和胜负均由 INI 组合。两个阵营共用单位规则，以颜色区分。素材和地图由已有《尤里的复仇》安装提供。[场景设置](../crates/engine-client/scenarios/anytown/scene.ini) · [玩法规则](../crates/engine-client/scenarios/anytown/rules.ini) · [侧栏](../crates/engine-client/scenarios/anytown/sidebar.ini) · [视觉](../crates/engine-client/scenarios/anytown/visuals.ini)
 
 ## 启动
 
@@ -12,12 +12,12 @@ cargo run --locked -p engine-client --bin vera-client -- $env:VERA_ASSET_ROOT mu
 ```
 
 1. 左键选基地车，按 `D` 展开。选中建造场，按 `Q` 打开 Build 页。先造电厂，再造矿场、兵营和重工。
-2. 每次建造完成后切到 Place 页，选择对应蓝图。鼠标经过可放格时显示绿色，已阻塞的格显示红色。保持建造区周围有出口。确认放置后，重新选建造场继续建造。
+2. 每次建造完成后切到 Place 页，选择对应蓝图。预览显示每个占地格，绿色可用，红色受阻。整栋建筑以所选格的中心为锚点，任一占地格受阻都会拒绝放置并保留蓝图。保持建造区周围有出口。确认放置后，重新选建造场继续建造。
 3. 选中矿车，按 `Z` 进入路线草稿，依次点击矿场附近和矿石附近的两个可通行地格，再按 `Enter`。矿车在这两点之间往返，靠近矿点自动装货，靠近己方矿场自动卸货。参考路线是矿场 `(112,96)`、卸矿停靠点 `(111,97)`、矿点附近 `(107,103)`。
 4. 选兵营按 `E` 训练步兵，选重工按 `R` 生产坦克。选中工厂再点地面可改集结点。初始 450 点资金刚好够四座建筑，矿石到账后即可造兵。
 5. 左拖框选部队，点敌军攻击，或按住 `Ctrl+Shift` 点地攻移。摧毁红色建造场后出现 `VICTORY`。蓝色基地失守时显示 `DEFEAT`。[操控与可重绑键位](rts-controls.md)
 
-建筑 SHP 使用视觉 INI 的 `DepthMode=Flat` 与 `DepthBias`。场景按建筑占地和图像锚点配置平面深度，绘制和拾取读取相同像素深度。步兵继续使用逐行深度，载具使用体素深度。[本局视觉原稿](../crates/engine-client/scenarios/anytown/visuals.ini)
+建筑使用零售 `Foundation` 的格数。建造场为 4×4，电厂为 2×2，矿场为 4×3，兵营为 3×2，重工为 5×3。建筑主体使用平面 `DepthMode=Flat`，矿场与重工的地基使用逐行 `DepthMode=Ground`，随地面投影向前推进。`[Layer:模板:名称]` 将地基、门和常驻动画挂回主体。同一前置或后置分组中，深度相同的图层按节名排序。灰熊的车体、炮塔和炮管在同一位置按像素深度合成，`VPL=voxels.vpl` 以平面朝向和法线选择零售调色阶，再应用 House 颜色。绘制与拾取共享像素深度。常驻动画采用视觉 INI 中的场景帧速。[本局视觉原稿](../crates/engine-client/scenarios/anytown/visuals.ini)
 
 ## 场景与录像
 
@@ -37,6 +37,6 @@ cargo run --locked -p engine-client --bin vera-headless -- verify $env:VERA_ASSE
 
 ## 性能采样
 
-`retail_anytown_complete_match_with_gpu_profile` 驱动与窗口相同的会话和侧栏，验证从 450 点资金、部署、四栋建筑和矿石转账，一直到部队出厂、敌方失去基地和胜负。它在蓝图预览、交战与胜利三张快照上记录实际绘制批次，在每张快照上预热后重复提交 30 次。采样时间包含动态上传、编码、提交和 GPU 完成等待，设备创建、画面准备、最终像素读回和窗口呈现各自独立于该数据。该小场景用于建立真实素材基线。[离屏验收](../crates/engine-client/src/window_visuals/skirmish_tests/render.rs)
+`retail_anytown_complete_match_with_gpu_profile` 驱动与窗口相同的会话和侧栏，验证从 450 点资金、部署、四栋建筑和矿石转账，一直到部队出厂、敌方失去基地和胜负。它逐项验证蓝图局部相交时整栋拒绝、地基前沿的 GPU 像素、三件式灰熊和三类载具的 VPL 像素差分，再在蓝图预览、交战与胜利三张快照上记录绘制批次。每张快照预热后重复提交 30 次。采样时间包含动态上传、编码、提交和 GPU 完成等待，设备创建、画面准备、最终像素读回和窗口呈现各自独立于该数据。[离屏验收](../crates/engine-client/src/window_visuals/skirmish_tests/render.rs)
 
 ![合成素材上的蓝图确认效果图](media/m4a-anytown.png)

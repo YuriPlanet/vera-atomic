@@ -424,6 +424,8 @@ mod tests {
                     )),
                     position: [0.5, 0.5, f32::from(height) * (13.0 / 32.0)],
                     opacity: 1.0,
+                    primary: true,
+                    pickable: true,
                 }],
             };
             let camera = Camera {
@@ -487,6 +489,8 @@ mod tests {
                     frame: Arc::new(SpriteFrame::new(3, 1, 0, offset_y, rgba, depth.into())),
                     position,
                     opacity,
+                    primary: true,
+                    pickable: true,
                 }
             };
         let render = |scene: &SpriteScene| {

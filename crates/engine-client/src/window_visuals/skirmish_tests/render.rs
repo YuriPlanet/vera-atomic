@@ -47,40 +47,207 @@ fn assert_building_front(
     let item = scene
         .instances
         .iter()
-        .find(|item| item.entity == enemy_yard.handle)
+        .find(|item| item.primary && item.entity == enemy_yard.handle)
         .unwrap();
-    let [x, y, z] = item.position;
-    let [left, top] = camera.screen(project(x, y, z));
-    let width = item.frame.width as usize;
-    let pixels = rgba.as_chunks::<4>().0;
-    let mut matches = 0;
-    for (index, color) in item.frame.rgba().as_chunks::<4>().0.iter().enumerate() {
-        let dx = item.frame.offset_x + (index % width) as i32;
-        let dy = item.frame.offset_y + (index / width) as i32;
-        if color[3] != 255 || !(-32..=32).contains(&dx) || !(16..=40).contains(&dy) {
-            continue;
-        }
-        let sx = (left + dx as f32).round() as usize;
-        let sy = (top + dy as f32).round() as usize;
-        if sx >= SCREEN[0] as usize - 252 || sy >= SCREEN[1] as usize {
-            continue;
-        }
-        let actual = pixels[sy * SCREEN[0] as usize + sx];
-        if actual[..3]
-            .iter()
-            .zip(&color[..3])
-            .all(|(a, b)| a.abs_diff(*b) <= 1)
-            && sprite::pick(camera, terrain, scene, [sx as f32 + 0.5, sy as f32 + 0.5])
-                == Some(item.entity)
-        {
-            matches += 1;
-        }
-    }
+    let (matches, _) = sampled_sprite_pixels(camera, item, rgba, |[dx, dy], screen| {
+        (-32..=32).contains(&dx)
+            && (16..=40).contains(&dy)
+            && sprite::pick(camera, terrain, scene, screen) == Some(item.entity)
+    });
     println!("retail_yard_footprint_pixels_drawn_and_pickable={matches}");
     assert!(
         matches >= 80,
         "flat terrain clipped the lower face of the building"
     );
+}
+
+fn assert_retail_aprons(
+    host: &SessionHost,
+    capture: &Checkpoint,
+    camera: &Camera,
+    scene: &sprite::SpriteScene,
+    rgba: &[u8],
+) {
+    for name in ["Refinery", "WarFactory"] {
+        let template = host.symbols().template(name).unwrap();
+        let handle = capture
+            .frame
+            .entities
+            .iter()
+            .find(|entity| {
+                entity.house == PLAYER.0
+                    && entity.template_id == template.0
+                    && !entity.blueprint_pending
+            })
+            .unwrap()
+            .handle;
+        let apron = scene
+            .instances
+            .iter()
+            .find(|item| item.entity == handle && !item.primary && !item.pickable)
+            .unwrap();
+        // The old constant depth of 62 clipped the forward rows of these pads.
+        let (matches, sampled) = sampled_sprite_pixels(camera, apron, rgba, |[_, dy], _| dy > 62);
+        println!("retail_apron={name} forward_pixels_drawn={matches}/{sampled}");
+        assert!(
+            sampled >= 400 && matches * 10 >= sampled * 9,
+            "{name} apron is clipped"
+        );
+    }
+}
+
+fn sampled_sprite_pixels(
+    camera: &Camera,
+    item: &sprite::SpriteInstance,
+    rgba: &[u8],
+    include: impl Fn([i32; 2], [f32; 2]) -> bool,
+) -> (usize, usize) {
+    let [x, y, z] = item.position;
+    let [left, top] = camera.screen(project(x, y, z));
+    let width = item.frame.width as usize;
+    let pixels = rgba.as_chunks::<4>().0;
+    let mut matches = 0;
+    let mut sampled = 0;
+    for (index, color) in item.frame.rgba().as_chunks::<4>().0.iter().enumerate() {
+        let dx = item.frame.offset_x + (index % width) as i32;
+        let dy = item.frame.offset_y + (index / width) as i32;
+        if color[3] != 255 {
+            continue;
+        }
+        let sx = (left + dx as f32).round() as i32;
+        let sy = (top + dy as f32).round() as i32;
+        if !(0..SCREEN[0] as i32 - 252).contains(&sx)
+            || !(0..SCREEN[1] as i32).contains(&sy)
+            || !include([dx, dy], [sx as f32 + 0.5, sy as f32 + 0.5])
+        {
+            continue;
+        }
+        sampled += 1;
+        let actual = pixels[sy as usize * SCREEN[0] as usize + sx as usize];
+        if actual[..3]
+            .iter()
+            .zip(&color[..3])
+            .all(|(a, b)| a.abs_diff(*b) <= 1)
+        {
+            matches += 1;
+        }
+    }
+    (matches, sampled)
+}
+
+fn assert_retail_layers(
+    host: &SessionHost,
+    frame: &RenderFramePacket,
+    scene: &sprite::SpriteScene,
+) {
+    let expected = [
+        ("Yard", 2),
+        ("PowerPlant", 2),
+        ("Refinery", 5),
+        ("Barracks", 2),
+        ("WarFactory", 5),
+        ("Tank", 3),
+    ];
+    for (name, count) in expected {
+        let template = host.symbols().template(name).unwrap();
+        for entity in frame
+            .entities
+            .iter()
+            .filter(|entity| entity.template_id == template.0)
+        {
+            let items: Vec<_> = scene
+                .instances
+                .iter()
+                .filter(|item| item.entity == entity.handle)
+                .collect();
+            assert_eq!(
+                items.len(),
+                if entity.blueprint_pending { 1 } else { count },
+                "{name}"
+            );
+            assert_eq!(
+                items.iter().filter(|item| item.primary).count(),
+                1,
+                "{name}"
+            );
+            if name == "Tank" {
+                assert!(
+                    items.iter().all(|item| item
+                        .frame
+                        .rgba()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|pixel| pixel[3] != 0)),
+                    "{name} has an undrawn part"
+                );
+            }
+        }
+    }
+}
+
+fn assert_retail_voxel_lighting(
+    host: &SessionHost,
+    initial: &RenderFramePacket,
+    visuals: &mut SceneVisuals,
+    source: &impl engine_assets::ArchiveSource,
+    visual_ini: &str,
+) {
+    let without_vpl: String = visual_ini
+        .lines()
+        .filter(|line| !line.starts_with("VPL="))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let unlit_config = VisualConfig::compile(
+        "anytown/unlit-compare.ini",
+        &without_vpl,
+        host.rules(),
+        host.symbols(),
+    )
+    .unwrap();
+    let mut unlit = SceneVisuals::load(unlit_config, source, host.map().bounds()).unwrap();
+    let opacity = host.visual_alpha();
+    for scene in [&mut *visuals, &mut unlit] {
+        scene.update(initial, &[], &opacity).unwrap();
+    }
+    for name in ["MCV", "Harvester", "Tank"] {
+        let template = host.symbols().template(name).unwrap();
+        let handle = initial
+            .entities
+            .iter()
+            .find(|entity| entity.template_id == template.0)
+            .unwrap()
+            .handle;
+        let mut changed = 0;
+        let lit = visuals
+            .sprites
+            .instances
+            .iter()
+            .filter(|item| item.entity == handle);
+        let raw = unlit
+            .sprites
+            .instances
+            .iter()
+            .filter(|item| item.entity == handle);
+        assert_eq!(lit.clone().count(), raw.clone().count());
+        for (lit, raw) in lit.zip(raw) {
+            assert_eq!(
+                (lit.frame.width, lit.frame.height),
+                (raw.frame.width, raw.frame.height)
+            );
+            changed += lit
+                .frame
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(raw.frame.rgba().as_chunks::<4>().0)
+                .filter(|(lit, raw)| lit != raw)
+                .count();
+        }
+        println!("vpl_voxel={name} changed_pixels={changed}");
+        assert!(changed > 20, "{name} should display VPL palette changes");
+    }
 }
 
 fn draw(
@@ -93,7 +260,7 @@ fn draw(
     log_dir: Option<&Path>,
 ) {
     let mut center = project_cell(116, 96, index.height(116, 96));
-    center[0] += 65.0;
+    center[0] += if name == "placement" { 65.0 } else { 185.0 };
     let camera = Camera {
         center,
         zoom: 1.0,
@@ -143,6 +310,7 @@ fn draw(
     }
     if name == "battle" {
         assert!(profile.draw_calls.effects > 0);
+        assert_retail_aprons(host, capture, &camera, &visuals.sprites, &profile.rgba);
     }
     profile.frame_times.sort_unstable();
     let millis = |index: usize| profile.frame_times[index].as_secs_f64() * 1000.0;
@@ -173,6 +341,7 @@ fn retail_anytown_complete_match_with_gpu_profile() {
     let Match {
         host,
         replay,
+        initial,
         placement,
         battle,
         victory,
@@ -182,14 +351,16 @@ fn retail_anytown_complete_match_with_gpu_profile() {
             .write_file(directory.join("anytown-v28.vareplay"))
             .unwrap();
     }
+    let visual_ini = std::fs::read_to_string(fixture("visuals.ini")).unwrap();
     let config = VisualConfig::compile(
         "anytown/visuals.ini",
-        &std::fs::read_to_string(fixture("visuals.ini")).unwrap(),
+        &visual_ini,
         host.rules(),
         host.symbols(),
     )
     .unwrap();
     let mut visuals = SceneVisuals::load(config, art.source(), host.map().bounds()).unwrap();
+    assert_retail_voxel_lighting(&host, &initial, &mut visuals, art.source(), &visual_ini);
     let stats = CacheStats::default();
     let terrain = StaticGeometry::with_art(host.terrain(), &art.terrain, &stats).unwrap();
     let index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
@@ -208,6 +379,7 @@ fn retail_anytown_complete_match_with_gpu_profile() {
             log_dir.as_deref(),
         );
         assert_eq!(visuals.authored_sprites, checkpoint.frame.entities.len());
+        assert_retail_layers(&host, &checkpoint.frame, &visuals.sprites);
     }
     assert_eq!(stats.builds(), 1);
 }

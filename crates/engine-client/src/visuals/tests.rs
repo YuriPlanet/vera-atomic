@@ -35,6 +35,73 @@ fn shp() -> Vec<u8> {
     bytes
 }
 
+fn two_frame_shp() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for value in [0_u16, 1, 1, 2] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    for offset in [56_u32, 57] {
+        for value in [0_u16, 0, 1, 1] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&[0; 12]);
+        bytes.extend_from_slice(&offset.to_le_bytes());
+    }
+    bytes.extend_from_slice(&[1, 2]);
+    bytes
+}
+
+fn voxel_bytes() -> Vec<u8> {
+    let mut bytes = b"Voxel Animation\0".to_vec();
+    for value in [0_u32, 1, 1, 28] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    let mut name = [0_u8; 16];
+    name[..4].copy_from_slice(b"body");
+    bytes.extend_from_slice(&name);
+    bytes.extend_from_slice(&[0; 12]);
+    for value in [0_i32, 7, 0, 0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&[0, 2, 10, 0, 0, 0, 2, 1, 1, 50, 0, 1]);
+    for value in [0_u32, 8, 16] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&1.0_f32.to_le_bytes());
+    for value in [
+        1.0_f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+    ] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in [-4.0_f32, -4.0, 0.0, 4.0, 4.0, 8.0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&[2, 1, 2, 4]);
+    bytes
+}
+
+fn voxel_hva() -> Vec<u8> {
+    let mut bytes = vec![0_u8; 16];
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    let mut name = [0_u8; 16];
+    name[..4].copy_from_slice(b"body");
+    bytes.extend_from_slice(&name);
+    for value in [
+        1.0_f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+    ] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
+fn vpl_bytes(mapped: u8) -> Vec<u8> {
+    let mut bytes = vec![0; 16 + 768 + 256];
+    bytes[8..12].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[(16 + 768 + 1)..].fill(mapped);
+    bytes
+}
+
 fn rules() -> engine_schema::Compilation {
     compile_ini("rules.ini", "[Entity:Tank]\nAppearance.Alpha=75%\nWeapons.Slots=Gun\n[WeaponSlot:Gun]\n[Entity:Plan]\nBlueprint=yes\nFootprint=Offset(0,0)\n").unwrap()
 }
@@ -164,6 +231,7 @@ fn malformed_definitions_are_not_silently_accepted() {
         "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nDepthBias=8193\n",
         "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nDepthBias=nan\n",
         "[Visual:Tank]\nKind=VXL\nImage=x\nHVA=x\nPalette=y\nDepthMode=Flat\n",
+        "[Visual:Tank]\nKind=VXL\nImage=x\nHVA=x\nPalette=y\nDepthMode=Ground\n",
         "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nFireFLH.Nope=1,2,3\n",
         "[House:32]\nColors=000000\n",
         "[Visual:Tank]\nKind=SHP\nKind=VXL\nImage=x\nPalette=y\n",
@@ -172,6 +240,30 @@ fn malformed_definitions_are_not_silently_accepted() {
             VisualConfig::compile("v", text, &c.rules, &c.symbols).is_err(),
             "{text}"
         );
+    }
+}
+
+#[test]
+fn extreme_shp_frame_ranges_are_checked_before_loading() {
+    let compiled = rules();
+    let source = Source(BTreeMap::from([
+        ("tank.shp".into(), shp()),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    for layout in [
+        "Idle.Start=4294967295\n",
+        "Idle.Start=1\nIdle.Frames=4294967295\n",
+    ] {
+        let text = format!("[Visual:Tank]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\n{layout}");
+        let config = VisualConfig::compile("v", &text, &compiled.rules, &compiled.symbols).unwrap();
+        assert!(VisualAssets::load(&config, &source, AssetLimits::default()).is_err());
+    }
+    for layout in [
+        "Idle.Start=4294967295\nIdle.Frames=2\n",
+        "Idle.Start=1\nIdle.Facings=2\nIdle.Stride=4294967295\n",
+    ] {
+        let text = format!("[Visual:Tank]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\n{layout}");
+        assert!(VisualConfig::compile("v", &text, &compiled.rules, &compiled.symbols).is_err());
     }
 }
 
@@ -218,6 +310,64 @@ fn configured_shp_depth_is_in_the_cached_sprite_frame() {
             .depth[1],
         -3.0
     );
+}
+
+#[test]
+fn ground_shp_depth_follows_rows_with_bias_and_keeps_transparency() {
+    let compiled = rules();
+    let text = "[Visual:Tank]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\nAnchor=2,3\n[Layer:Tank:Bib]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\nAnchor=2,3\nDepthMode=Ground\nDepthBias=2\n[Layer:Tank:BibCopy]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\nAnchor=2,3\nDepthMode=Ground\nDepthBias=2\n";
+    let config = VisualConfig::compile("v", text, &compiled.rules, &compiled.symbols).unwrap();
+    let source = Source(BTreeMap::from([
+        ("tank.shp".into(), shp()),
+        ("unit.pal".into(), vec![10; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let tank = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let body = assets.resolve_frame(&config, &tank, pose).unwrap();
+    let ground = assets.resolve_layer(&config, &tank, 0, pose).unwrap();
+    let copy = assets.resolve_layer(&config, &tank, 1, pose).unwrap();
+    assert!(!Arc::ptr_eq(&body.frame, &ground.frame));
+    assert!(Arc::ptr_eq(&ground.frame, &copy.frame));
+    assert_eq!((ground.frame.offset_x, ground.frame.offset_y), (-1, -2));
+    assert_eq!(ground.frame.depth[1], 0.5);
+    assert_eq!(ground.frame.depth[2], 1.5);
+    assert!(ground.frame.depth[0].is_infinite() && ground.frame.depth[0].is_sign_negative());
+    for changed in [
+        text.replace("DepthMode=Ground", "DepthMode=Flat"),
+        text.replace("DepthBias=2", "DepthBias=3"),
+        text.replace("Anchor=2,3", "Anchor=2,4"),
+        text.replace("Image=tank.shp", "Image=other.shp"),
+        text.replace("Palette=unit.pal", "Palette=other.pal"),
+    ] {
+        let changed =
+            VisualConfig::compile("v", &changed, &compiled.rules, &compiled.symbols).unwrap();
+        assert!(assets.resolve_layer(&changed, &tank, 0, pose).is_err());
+    }
+    let changed = VisualConfig::compile(
+        "v",
+        &text
+            .replace("tank.shp", "TANK.SHP")
+            .replace("unit.pal", "UNIT.PAL"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    assert!(Arc::ptr_eq(
+        &ground.frame,
+        &assets
+            .resolve_layer(&changed, &tank, 0, pose)
+            .unwrap()
+            .frame
+    ));
+    let added = VisualConfig::compile(
+        "v",
+        &(text.to_owned() + "[Layer:Tank:Extra]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\n"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    assert!(assets.resolve_layer(&added, &tank, 2, pose).is_err());
 }
 
 #[test]
@@ -297,5 +447,164 @@ fn bounded_loading_and_frame_cache_fail_explicitly() {
                 VisualPose::Idle { elapsed_frames: 0 }
             )
             .is_err()
+    );
+}
+
+#[test]
+fn attached_layers_validate_and_share_primary_frame_cache_and_alpha() {
+    let compiled = rules();
+    let base = "[Visual:Tank]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\nAnchor=2,3\n";
+    let layer = "[Layer:Tank:Bib]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\nAnchor=2,3\nOrder=Behind\nBlueprint=Show\nFacing=Turret\nPickable=yes\n";
+    let config = VisualConfig::compile(
+        "v",
+        &(base.to_owned() + layer),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    let tank = entity(compiled.symbols.template("Tank").unwrap().0, true);
+    let part = &config.layers(tank.template_id)[0];
+    assert!(part.behind && part.turret_facing && part.show_blueprint && part.pickable);
+    let source = Source(BTreeMap::from([
+        ("tank.shp".into(), shp()),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let body = assets.resolve_frame(&config, &tank, pose).unwrap();
+    let part = assets.resolve_layer(&config, &tank, 0, pose).unwrap();
+    assert!(Arc::ptr_eq(&body.frame, &part.frame));
+    assert_eq!(body.opacity, part.opacity);
+    for bad in [
+        layer.to_owned(),
+        (base.to_owned() + layer).replace("Order=Behind", "Order=Wrong"),
+        (base.to_owned() + layer).replace("Blueprint=Show", "Blueprint=yes"),
+        (base.to_owned() + layer).replace("Pickable=yes", "Pickable=maybe"),
+        (base.to_owned() + layer).replace("Facing=Turret", "Facing=Unknown"),
+        base.to_owned() + layer + "Alpha=50%\n",
+    ] {
+        assert!(
+            VisualConfig::compile("bad", &bad, &compiled.rules, &compiled.symbols).is_err(),
+            "{bad}"
+        );
+    }
+    let mut too_many = base.to_owned();
+    for index in 0..9 {
+        too_many.push_str(&format!(
+            "[Layer:Tank:Part{index}]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\n"
+        ));
+    }
+    assert!(VisualConfig::compile("bad", &too_many, &compiled.rules, &compiled.symbols).is_err());
+}
+
+#[test]
+fn layer_animation_and_optional_turret_facing_select_authored_frames() {
+    let compiled = rules();
+    let text = "[Visual:Tank]\nKind=SHP\nImage=frames.shp\nPalette=unit.pal\n[Layer:Tank:Anim]\nKind=SHP\nImage=frames.shp\nPalette=unit.pal\nIdle.Frames=2\nIdle.Ticks=2\n[Layer:Tank:Turret]\nKind=SHP\nImage=frames.shp\nPalette=unit.pal\nIdle.Facings=2\nIdle.Stride=1\nFacing=Turret\n";
+    let config = VisualConfig::compile("v", text, &compiled.rules, &compiled.symbols).unwrap();
+    let source = Source(BTreeMap::from([
+        ("frames.shp".into(), two_frame_shp()),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let mut tank = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    tank.turret_facing = Some(32768);
+    let at_zero = VisualPose::Idle { elapsed_frames: 0 };
+    let body = assets.resolve_frame(&config, &tank, at_zero).unwrap();
+    let anim0 = assets.resolve_layer(&config, &tank, 0, at_zero).unwrap();
+    let anim1 = assets
+        .resolve_layer(&config, &tank, 0, VisualPose::Idle { elapsed_frames: 2 })
+        .unwrap();
+    let turret = assets.resolve_layer(&config, &tank, 1, at_zero).unwrap();
+    assert!(Arc::ptr_eq(&body.frame, &anim0.frame));
+    assert!(Arc::ptr_eq(&anim1.frame, &turret.frame));
+    assert!(!Arc::ptr_eq(&anim0.frame, &anim1.frame));
+    tank.turret_facing = None;
+    let fallback = assets.resolve_layer(&config, &tank, 1, at_zero).unwrap();
+    assert!(Arc::ptr_eq(&fallback.frame, &body.frame));
+}
+
+#[test]
+fn voxel_vpl_is_explicit_bounded_shared_and_part_of_frame_cache_key() {
+    let compiled = rules();
+    let body =
+        "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nVPL=A.VPL\n";
+    let part = "[Layer:Tank:Turret]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nVPL=a.vpl\n";
+    let other = "[Visual:Plan]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nVPL=b.vpl\n[Layer:Tank:Unlit]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\n";
+    let config = VisualConfig::compile(
+        "v",
+        &(body.to_owned() + part + other),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    let mut palette = vec![0; 768];
+    palette[3] = 63;
+    palette[7] = 63;
+    let source = Source(BTreeMap::from([
+        ("body.vxl".into(), voxel_bytes()),
+        ("body.hva".into(), voxel_hva()),
+        ("unit.pal".into(), palette),
+        ("a.vpl".into(), vpl_bytes(1)),
+        ("b.vpl".into(), vpl_bytes(2)),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let tank = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let plan = entity(compiled.symbols.template("Plan").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let a = assets.resolve_frame(&config, &tank, pose).unwrap();
+    let same = assets.resolve_layer(&config, &tank, 0, pose).unwrap();
+    let b = assets.resolve_frame(&config, &plan, pose).unwrap();
+    let unlit = assets.resolve_layer(&config, &tank, 1, pose).unwrap();
+    assert!(Arc::ptr_eq(&a.frame, &same.frame));
+    assert!(!Arc::ptr_eq(&a.frame, &b.frame));
+    assert!(!Arc::ptr_eq(&a.frame, &unlit.frame));
+    assert_ne!(a.frame.rgba, b.frame.rgba);
+    let swapped = VisualConfig::compile(
+        "v",
+        &(body.replace("A.VPL", "b.vpl") + part + other),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    assert!(assets.resolve_frame(&swapped, &tank, pose).is_err());
+    let swapped_layer = VisualConfig::compile(
+        "v",
+        &(body.to_owned() + &part.replace("a.vpl", "b.vpl") + other),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    assert!(
+        assets
+            .resolve_layer(&swapped_layer, &tank, 0, pose)
+            .is_err()
+    );
+    let changed_hva = VisualConfig::compile(
+        "v",
+        &(body.replace("body.hva", "other.hva") + part + other),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    assert!(assets.resolve_frame(&changed_hva, &tank, pose).is_err());
+    let limits = AssetLimits {
+        max_decoded_pixels: 255,
+        ..Default::default()
+    };
+    assert!(VisualAssets::load(&config, &source, limits).is_err());
+    let limits = AssetLimits {
+        max_source_bytes: 768 + 1039,
+        ..Default::default()
+    };
+    assert!(VisualAssets::load(&config, &source, limits).is_err());
+    assert!(
+        VisualConfig::compile(
+            "v",
+            "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nVPL=a.vpl\n",
+            &compiled.rules,
+            &compiled.symbols
+        )
+        .is_err()
     );
 }

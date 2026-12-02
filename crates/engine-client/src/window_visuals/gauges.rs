@@ -40,6 +40,7 @@ pub fn append_meters(
     let sprite_tops: HashMap<_, _> = sprites
         .instances
         .iter()
+        .filter(|s| s.primary)
         .map(|s| (s.entity, s.frame.offset_y as f32))
         .collect();
     let mut meter_anchors: HashMap<_, _> = frame

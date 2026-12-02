@@ -29,6 +29,8 @@ mod render;
 const PLAYER: HouseId = HouseId(0);
 const OPPONENT: HouseId = HouseId(1);
 const YARD: CellCoord = cell(111, 100);
+const OPPONENT_YARD: CellCoord = cell(120, 91);
+const PARTIAL_OVERLAP: CellCoord = cell(110, 99);
 const SCREEN: [u32; 2] = [1160, 620];
 
 const fn cell(x: i32, y: i32) -> CellCoord {
@@ -88,12 +90,17 @@ fn money(host: &SessionHost) -> i64 {
     counter(host, ScopeTarget::House(PLAYER), "Money")
 }
 
-fn occupied(host: &SessionHost, id: EntityId) -> CellCoord {
+fn assert_cell_center(host: &SessionHost, id: EntityId, anchor: CellCoord) {
     let position = host.sim().position(id).unwrap();
-    cell(
-        (position.x.to_bits() >> 32) as i32,
-        (position.y.to_bits() >> 32) as i32,
-    )
+    let center = |cell| (i64::from(cell) << 32) + (1 << 31);
+    assert_eq!(position.x.to_bits(), center(anchor.x));
+    assert_eq!(position.y.to_bits(), center(anchor.y));
+}
+
+fn foundation(anchor: CellCoord, [width, height]: [i32; 2]) -> BTreeSet<CellCoord> {
+    (0..height)
+        .flat_map(|y| (0..width).map(move |x| cell(anchor.x + x, anchor.y + y)))
+        .collect()
 }
 
 fn until(host: &mut SessionHost, max: u32, stage: &str, ready: impl Fn(&SessionHost) -> bool) {
@@ -179,6 +186,7 @@ fn checkpoint(
 struct Match {
     host: SessionHost,
     replay: Replay,
+    initial: RenderFramePacket,
     placement: Checkpoint,
     battle: Checkpoint,
     victory: Checkpoint,
@@ -190,6 +198,7 @@ struct Building {
     place: &'static str,
     cost: i64,
     site: CellCoord,
+    size: [i32; 2],
 }
 
 const BUILDINGS: [Building; 4] = [
@@ -199,6 +208,7 @@ const BUILDINGS: [Building; 4] = [
         place: "Place Power",
         cost: 75,
         site: cell(108, 98),
+        size: [2, 2],
     },
     Building {
         template: "Refinery",
@@ -206,6 +216,7 @@ const BUILDINGS: [Building; 4] = [
         place: "Place Refinery",
         cost: 125,
         site: cell(112, 96),
+        size: [4, 3],
     },
     Building {
         template: "Barracks",
@@ -213,18 +224,22 @@ const BUILDINGS: [Building; 4] = [
         place: "Place Barracks",
         cost: 100,
         site: cell(108, 103),
+        size: [3, 2],
     },
     Building {
         template: "WarFactory",
         build: "Factory 150",
         place: "Place Factory",
         cost: 150,
-        site: cell(114, 102),
+        site: cell(115, 101),
+        size: [5, 3],
     },
 ];
 
 fn build_all(host: &mut SessionHost, sidebar: &mut WindowSidebar, yard: EntityId) -> Checkpoint {
     let terrain = TerrainIndex::new(host.terrain());
+    let mut occupied = foundation(YARD, [4, 4]);
+    occupied.extend(foundation(OPPONENT_YARD, [4, 4]));
     let mut placement = None;
     for (index, building) in BUILDINGS.iter().enumerate() {
         assert!(sidebar.select_tactical_tab(TacticalTab::Structure));
@@ -251,30 +266,42 @@ fn build_all(host: &mut SessionHost, sidebar: &mut WindowSidebar, yard: EntityId
         step_button(host, sidebar, building.place);
         refresh(sidebar, host, &[yard]);
         let target = sidebar.target.expect("blueprint waits for a cell");
-        let invalid = sidebar.footprint(host, &terrain, Some((YARD.x, YARD.y)));
-        assert!(invalid.iter().any(|cell| !cell.valid));
+        let overlap =
+            sidebar.footprint(host, &terrain, Some((PARTIAL_OVERLAP.x, PARTIAL_OVERLAP.y)));
+        assert!(overlap.iter().any(|cell| {
+            (cell.x, cell.y) == (PARTIAL_OVERLAP.x, PARTIAL_OVERLAP.y) && cell.valid
+        }));
+        assert!(
+            overlap
+                .iter()
+                .any(|tile| { !tile.valid && occupied.contains(&cell(tile.x, tile.y)) })
+        );
         let goal = building.site;
         let valid = sidebar.footprint(host, &terrain, Some((goal.x, goal.y)));
-        assert!(
-            !valid.is_empty() && valid.iter().all(|cell| cell.valid),
-            "{goal:?}"
-        );
+        let expected = foundation(goal, building.size);
+        assert!(valid.iter().all(|cell| cell.valid), "{goal:?}: {valid:?}");
+        let previewed: BTreeSet<_> = valid.iter().map(|tile| cell(tile.x, tile.y)).collect();
+        assert_eq!(previewed, expected, "{} footprint", building.template);
+        assert!(occupied.is_disjoint(&expected), "{goal:?}");
         if index == 0 {
             placement = Some(checkpoint(
                 sidebar,
                 host,
                 &[yard],
-                [valid, invalid].concat(),
+                [valid, overlap].concat(),
             ));
-            host.step(&[target.choose(AbilityTarget::Cell(YARD))])
-                .unwrap();
-            assert!(target.is_current(host));
-            assert_eq!(host.sim().is_blueprint_pending(blueprint), Some(true));
         }
+        let held = host.sim().position(blueprint).unwrap();
+        host.step(&[target.choose(AbilityTarget::Cell(PARTIAL_OVERLAP))])
+            .unwrap();
+        assert!(target.is_current(host));
+        assert_eq!(host.sim().is_blueprint_pending(blueprint), Some(true));
+        assert_eq!(host.sim().position(blueprint), Some(held));
         host.step(&[target.choose(AbilityTarget::Cell(goal))])
             .unwrap();
         assert_eq!(host.sim().is_blueprint_pending(blueprint), Some(false));
-        assert_eq!(occupied(host, blueprint), goal);
+        assert_cell_center(host, blueprint, goal);
+        occupied.extend(expected);
         assert!(sidebar.select_tactical_tab(TacticalTab::Structure));
         refresh(sidebar, host, &[yard]);
     }
@@ -328,7 +355,7 @@ fn army(host: &mut SessionHost, sidebar: &mut WindowSidebar) -> Vec<EntityId> {
     }])
     .unwrap();
 
-    let rally = cell(118, 103);
+    let rally = cell(119, 104);
     host.step(&[Command::SetRallyPoint {
         house: PLAYER,
         factories: vec![factory],
@@ -377,6 +404,7 @@ fn play(map: StaticMap) -> Match {
         Some(HouseOutcome::Active)
     );
     host.enable_presentation();
+    let initial = host.snapshot();
     host.start_recording().unwrap();
 
     refresh(&mut sidebar, &host, &[mcv]);
@@ -385,7 +413,8 @@ fn play(map: StaticMap) -> Match {
         .unwrap();
     host.step(&[deploy]).unwrap();
     let yard = one(&host, PLAYER, "Yard");
-    assert_eq!(occupied(&host, yard), YARD);
+    assert_cell_center(&host, yard, YARD);
+    assert_cell_center(&host, enemy_yard, OPPONENT_YARD);
     assert_eq!(host.sim().owner(mcv), None);
     assert_eq!(counter(&host, ScopeTarget::Global, "LivingHouses"), 2);
     let placement = build_all(&mut host, &mut sidebar, yard);
@@ -394,7 +423,7 @@ fn play(map: StaticMap) -> Match {
     host.step(&[Command::AttackMove {
         house: PLAYER,
         entities: army.clone(),
-        target: cell(117, 94),
+        target: cell(118, 92),
         append: false,
     }])
     .unwrap();
@@ -475,6 +504,7 @@ fn play(map: StaticMap) -> Match {
     Match {
         host,
         replay,
+        initial,
         placement,
         battle,
         victory,

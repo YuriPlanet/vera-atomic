@@ -8,7 +8,9 @@ mod config;
 pub mod voxel;
 
 pub use assets::{AssetLimits, ResolvedVisual, VisualAssets};
-pub use config::{FrameLayout, Remap, VisualConfig, VisualDef, VisualKind, VisualPose};
+pub use config::{
+    FrameLayout, Remap, VisualConfig, VisualDef, VisualKind, VisualLayer, VisualPose,
+};
 
 use std::{error::Error, fmt};
 

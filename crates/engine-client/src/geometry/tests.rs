@@ -415,6 +415,8 @@ fn mapped_sprite_skips_only_its_placeholder_and_effects_batch() {
             frame: Arc::new(SpriteFrame::new(1, 1, 0, 0, vec![255; 4], vec![4.0])),
             position: [0.0; 3],
             opacity: 1.0,
+            primary: true,
+            pickable: true,
         }],
     };
     let mut result = build_with_sprites(
@@ -446,6 +448,20 @@ fn mapped_sprite_skips_only_its_placeholder_and_effects_batch() {
         &[],
     );
     assert_eq!(selected.commands.last(), Some(&Draw::Effect(3..27)));
+    let mut layered = sprites.clone();
+    let mut part = layered.instances[0].clone();
+    part.primary = false;
+    layered.instances.push(part);
+    let selected_layered = build_with_sprites(
+        &camera,
+        &index,
+        &cached,
+        (&frame, &[], &layered),
+        &BTreeSet::from([entity.handle]),
+        None,
+        &[],
+    );
+    assert_eq!(selected_layered.vertices.len(), selected.vertices.len());
     assert!(
         selected.vertices[3..]
             .iter()
