@@ -32,9 +32,7 @@ pub(crate) fn compute_unsupported(
                         | Component::Weapons
                         | Component::Appearance
                 ) && !(has_map && matches!(c, Component::CommandQueue | Component::Abilities))
-                    && !(*c == Component::Collider
-                        && (ballistic
-                            || (e.blueprint == Some(true) && e.collider_enabled == Some(false))))
+                    && !(*c == Component::Collider && ballistic)
             })
             || e.counters
                 .iter()
@@ -69,6 +67,12 @@ pub(crate) fn compute_unsupported(
                     .is_some_and(|def| def.queue_manager.is_some() || def.produce_entity.is_some())
                 {
                     !production::ability_supported(rules, ability, has_map)
+                        || !super::eject::supported(
+                            rules,
+                            event_rules,
+                            ability,
+                            &mut effect_validation,
+                        )
                         || e.locomotor.is_some_and(|id| {
                             rules.locomotors.get(id.0 as usize).is_none_or(|l| {
                                 l.mode != Some(engine_schema::LocomotorMode::GroundTrack)
@@ -99,8 +103,6 @@ pub(crate) fn compute_unsupported(
             || e.alpha.is_some_and(|alpha| {
                 e.blueprint != Some(true) || !(0..=(1_i64 << 32)).contains(&alpha)
             })
-            || e.collider_enabled
-                .is_some_and(|enabled| e.blueprint != Some(true) || enabled)
         {
             unsupported.push(RuntimeUnsupported::Entity(TemplateId(id as u32)));
         }
@@ -263,6 +265,7 @@ pub(crate) fn compute_unsupported(
                         effect,
                         Effect::AddCounter { .. }
                             | Effect::SetCounter(..)
+                            | Effect::ResetCounter(..)
                             | Effect::SetDamage(_)
                             | Effect::PreventDeath
                             | Effect::SignalAfter(..)
@@ -275,11 +278,6 @@ pub(crate) fn compute_unsupported(
                 return false;
             }
             match effect {
-                Effect::SetCounter(actor, counter, value) => {
-                    e.order.is_some()
-                        && scope_ok(actor, counter)
-                        && values::value_supported(rules, value, true)
-                }
                 Effect::SetDamage(value) => {
                     pre_damage && e.order.is_some() && values::value_supported(rules, value, true)
                 }

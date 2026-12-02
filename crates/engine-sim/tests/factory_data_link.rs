@@ -258,7 +258,6 @@ fn unsupported_link_or_ejection_is_reported_at_initialization() {
             "Eff_SetTag(Child,Upgrade_A1,true)",
             "Eff_SetTag(Child,Upgrade_A1,false)",
         ),
-        INI.replace("RallyOffset=Offset(2,0)", ""),
         too_much,
     ] {
         let c = compile_ini("unsupported.ini", &input).unwrap();

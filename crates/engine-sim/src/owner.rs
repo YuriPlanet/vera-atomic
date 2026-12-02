@@ -28,9 +28,7 @@ impl Sim {
         if old == house {
             return;
         }
-        self.remove_factory_production(entity, false);
-        self.mark_ability_refunds_for_destroy(entity);
-        self.remove_ability_entity(entity);
+        self.retire_entity_operations(entity, false);
         self.auto_production.unmount(old, entity);
         let mut tags: Vec<_> = self.entities.entity_components[slot]
             .tags
@@ -49,5 +47,6 @@ impl Sim {
         }
         self.entities.owners[slot] = house;
         self.mount_auto_production(entity, self.entities.templates[slot], house);
+        self.mount_house_factory(entity, self.entities.templates[slot], house);
     }
 }

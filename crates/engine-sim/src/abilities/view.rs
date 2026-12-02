@@ -25,8 +25,9 @@ impl Sim {
             } else {
                 CastPhase::WaitingForTarget
             },
-            charged_frames: s.charged,
-            charge_frames: s.duration,
+            charged_frames: (s.clock.progress_at(self.frame) / crate::work_clock::WORK_PER_FRAME)
+                as u64,
+            charge_frames: s.clock.duration(),
             paid: s.paid,
             captured,
             selected: s.selection.map(|s| s.public),

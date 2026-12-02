@@ -7,7 +7,7 @@ impl Sim {
     /// FNV-1a over explicit little-endian fields in canonical slot/ID order.
     pub fn state_hash(&self) -> u64 {
         let mut h = Fnv(0xcbf29ce484222325);
-        h.bytes(b"VERA-SIM-STATE\x1a");
+        h.bytes(b"VERA-SIM-STATE\x1b");
         h.u64(self.rules_fingerprint);
         match self.map_fingerprint {
             Some(fingerprint) => {
@@ -104,6 +104,7 @@ impl Sim {
         self.weapons.hash(&mut h);
         self.tile_effects.hash(&mut h);
         self.production.hash(&mut h);
+        self.entities.data_links.hash_pending(&mut h);
         self.auto_production.hash(&mut h);
         self.abilities.hash(&mut h);
         h.0

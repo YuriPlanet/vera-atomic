@@ -22,6 +22,11 @@ Scope=House
 Min=0
 Max=1000
 Initial=1000
+[Counter:ChargeFunds]
+Scope=House
+Min=0
+Max=100000
+Initial=100000
 [Entity:Caster]
 Components=Abilities,Counters
 Counters=Fired
@@ -33,6 +38,8 @@ Abilities=Pulse,BindGroup
 [Ability:Pulse]
 TriggerMode=Active
 ChargeTime=3
+CostMode=DuringCharge
+Cost=ChargeFunds(3)
 Effects=Eff_AddCounter(Self,Fired,1)
 [Ability:BindGroup]
 TriggerMode=Active
@@ -66,6 +73,10 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
         .expect("scale capture marker");
     let counter = compiled.symbols.counter("Fired").expect("effect counter");
     let focus = compiled.symbols.counter("Focus").expect("escrow counter");
+    let charge_funds = compiled
+        .symbols
+        .counter("ChargeFunds")
+        .expect("installment counter");
     let ability = compiled.symbols.ability("Pulse").expect("due ability");
     let bind = compiled
         .symbols
@@ -197,10 +208,10 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
                         house: HouseId(0),
                         position: center(0, 0),
                     },
-                    Command::CancelAbility {
+                    Command::CancelOperation {
                         house: overflow.1,
-                        caster: overflow.0,
-                        cast: overflowed.id,
+                        entity: overflow.0,
+                        operation: engine_sim::OperationId::Cast(overflowed.id),
                     },
                 ]
             }
@@ -244,6 +255,9 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
                 );
             }
         }
+        if (2..=4).contains(&frame) {
+            assert_eq!(work.charge_updates, MAX_ENTITIES, "frame {frame}: {work:?}");
+        }
         if frame == 1 {
             assert_eq!(work.ready_pending, MAX_ENTITIES);
         }
@@ -274,6 +288,12 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
         counts[sim.owner(caster).expect("live caster").0 as usize] += 1;
     }
     assert_eq!(counts, [PER_HOUSE; MAX_PLAYERS as usize]);
+    for house in 0..MAX_PLAYERS {
+        assert_eq!(
+            sim.counter(ScopeTarget::House(HouseId(house)), charge_funds),
+            Some(100_000 - 3 * PER_HOUSE as i64)
+        );
+    }
     write_hashes(output, &hashes)?;
     times.sort_unstable();
     let nanos = |percent| times[(FRAMES * percent / 100) - 1];
@@ -282,7 +302,7 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
         hashes[FRAMES - 1]
     );
     println!(
-        "overlapping_sessions={} captured_members_per_session={GROUP_SIZE} capture_rejections={capture_rejections} cancelled_at_frame={INVALIDATE_FRAME} cancellation_step_ns={cleanup_ns}",
+        "simultaneous_charge_installments={MAX_ENTITIES} overlapping_sessions={} captured_members_per_session={GROUP_SIZE} capture_rejections={capture_rejections} cancelled_at_frame={INVALIDATE_FRAME} cancellation_step_ns={cleanup_ns}",
         bind_inputs.len()
     );
     println!(

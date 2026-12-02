@@ -25,9 +25,6 @@ fn cast_steps_and_relocate_preserve_typed_configuration() {
             DestinationSelector::TargetCell
         )]
     );
-    let old = compile("[CastStep:Old]\nRange=3\n").unwrap();
-    assert_eq!(old.rules.cast_steps[0].input, None);
-    assert_eq!(old.rules.cast_steps[0].capture_area, None);
     assert_eq!(
         compile("[CastStep:Entity]\nInput=Entity\n")
             .unwrap()
@@ -51,11 +48,8 @@ fn malformed_cast_input_and_references_are_rejected() {
 }
 
 #[test]
-fn legacy_step_filters_remain_statically_expressible() {
-    let c = compile("[Tag:Block]\n[Tag:Guide]\n[Filter:Destination]\n[CastStep:Legacy]\nTargetFilter=Destination\nRange=3\nInhibitorFilter=Filter_HasTag(Block)\nGuideFilter=Filter_HasTag(Guide)\n").unwrap();
-    let step = &c.rules.cast_steps[0];
-    assert!(step.target_filter.is_some());
-    assert_eq!(step.range, Some(3));
-    assert!(step.inhibitor_filter.is_some());
-    assert!(step.guide_filter.is_some());
+fn unimplemented_cast_fields_are_rejected_by_the_compiler() {
+    for key in ["Range=3", "InhibitorFilter=Unknown", "GuideFilter=Unknown"] {
+        assert!(compile(&format!("[CastStep:Step]\n{key}\n")).is_err());
+    }
 }

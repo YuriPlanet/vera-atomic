@@ -6,9 +6,19 @@ use super::*;
 impl Sim {
     pub(in crate::events) fn collect_leaves(
         &self,
+        event: Event,
+        writes: &mut BucketWrites,
+        budget: &mut WriteBudget,
+    ) -> BucketResult {
+        self.collect_leaves_with_group(event, writes, budget, None)
+    }
+
+    pub(in crate::events) fn collect_leaves_with_group(
+        &self,
         _event: Event,
         writes: &mut BucketWrites,
         budget: &mut WriteBudget,
+        captured: Option<&[(SlotHandle, i32, i32)]>,
     ) -> BucketResult {
         // A Set is a single stage, so flatten its named children before area
         // ordering and before collecting any writes from the shared pre-state.
@@ -60,6 +70,7 @@ impl Sim {
                             ActorSelector::Self_ => 0,
                             ActorSelector::Source => 1,
                             ActorSelector::Target => 2,
+                            ActorSelector::Child => 3,
                             _ => unreachable!("invalid area selector rejected at initialization"),
                         };
                         (0, actor, area.0, child.0, event.caster_house, event.source)
@@ -130,6 +141,24 @@ impl Sim {
         } else {
             &mut writes.leaves
         };
+        writes.bound_targets.clear();
+        if let Some(captured) = captured {
+            let original = std::mem::take(leaves);
+            for (rule, effect, event) in original {
+                if let Some(effect) = cast::group_leaf(effect) {
+                    spend_effect_work(&mut budget.effects, captured.len(), rule)?;
+                    for &(member, _, _) in captured {
+                        if self.is_alive_slot(member) {
+                            leaves.push((rule, effect, event));
+                            writes.bound_targets.push(Some(member));
+                        }
+                    }
+                } else {
+                    leaves.push((rule, effect, event));
+                    writes.bound_targets.push(None);
+                }
+            }
+        }
         // Resolve the effect-work gate before any leaf consumes spatial budgets.
         // A rejected bucket must have identical costs after rule renaming.
         let mut kept = 0;
@@ -168,26 +197,46 @@ impl Sim {
                     .map_err(|()| (rule, DiagnosticKind::EffectWorkLimit))?;
             }
             leaves[kept] = (rule, effect, event);
+            if !writes.bound_targets.is_empty() {
+                writes.bound_targets[kept] = writes.bound_targets[index];
+            }
             kept += 1;
         }
         leaves.truncate(kept);
+        if !writes.bound_targets.is_empty() {
+            writes.bound_targets.truncate(kept);
+        }
         // Charge the independent spatial budgets even when one rejects the bucket.
         let mut splash_failure: Option<EffectOrigin> = None;
         let mut placement_failure: Option<EffectOrigin> = None;
-        for &(rule, effect, event) in leaves.iter() {
-            if let Err((rule, kind)) =
-                self.collect_leaf(event, rule, effect, &mut writes.pending, budget)
-            {
+        let mut leaf_failure: Option<(EffectOrigin, DiagnosticKind)> = None;
+        for (index, &(rule, effect, event)) in leaves.iter().enumerate() {
+            if let Err((rule, kind)) = self.collect_leaf(
+                event,
+                rule,
+                effect,
+                writes.bound_targets.get(index).copied().flatten(),
+                &mut writes.pending,
+                budget,
+            ) {
                 let failure = match kind {
                     DiagnosticKind::SplashWorkLimit => &mut splash_failure,
                     DiagnosticKind::TilePlacementLimit => &mut placement_failure,
-                    DiagnosticKind::InvalidDamageRewrite => return Err((rule, kind)),
-                    _ => unreachable!("leaf collection only checks its work budgets"),
+                    kind => {
+                        if leaf_failure.is_none_or(|(previous_rule, previous_kind)| {
+                            (kind as u8, rule) < (previous_kind as u8, previous_rule)
+                        }) {
+                            leaf_failure = Some((rule, kind));
+                        }
+                        continue;
+                    }
                 };
                 *failure = Some(failure.map_or(rule, |previous| previous.min(rule)));
             }
         }
-        if let Some(rule) = splash_failure {
+        if let Some(failure) = leaf_failure {
+            Err(failure)
+        } else if let Some(rule) = splash_failure {
             Err((rule, DiagnosticKind::SplashWorkLimit))
         } else if let Some(rule) = placement_failure {
             Err((rule, DiagnosticKind::TilePlacementLimit))
@@ -210,10 +259,81 @@ impl Sim {
         event: Event,
         rule: EffectOrigin,
         effect: Effect,
+        bound_target: Option<SlotHandle>,
         writes: &mut Vec<PendingWrite>,
         budget: &mut WriteBudget,
     ) -> BucketResult {
         use crate::topology::TopologyOp;
+        if let Effect::MoveTo(
+            ActorSelector::Child,
+            engine_schema::DestinationSelector::RallyPoint,
+        ) = effect
+        {
+            let EffectOrigin::Ability(ability, factory) = rule else {
+                return Ok(());
+            };
+            let Some(SlotTarget::Entity(child)) = self.actor_target(event, ActorSelector::Child)
+            else {
+                return Ok(());
+            };
+            let Some((dx, dy)) = self.rules.abilities[ability.0 as usize]
+                .queue_manager
+                .and_then(|id| self.rules.queue_managers[id.0 as usize].rally_offset)
+            else {
+                return Ok(());
+            };
+            let Some(origin) = self.position_slot(factory).map(Position::cell_floor) else {
+                return Ok(());
+            };
+            let Some((x, y)) = origin.x.checked_add(dx).zip(origin.y.checked_add(dy)) else {
+                return Err((rule, DiagnosticKind::InvalidTopology));
+            };
+            writes.push(PendingWrite {
+                target: SlotTarget::Entity(child),
+                op: Write::Move(CellCoord { x, y }),
+                rule,
+                event,
+                damage_origin: None,
+            });
+            return Ok(());
+        }
+        if let Effect::EnqueueAbility(actor, ability) = effect {
+            let Some(SlotTarget::Entity(factory)) = self.actor_target(event, actor) else {
+                return Ok(());
+            };
+            let Some(template) = self.template_slot(factory) else {
+                return Ok(());
+            };
+            if !self.rules.templates()[template.0 as usize]
+                .abilities
+                .contains(&ability)
+            {
+                return Ok(());
+            }
+            let admission = Event {
+                bucket: None,
+                subject: SlotTarget::Entity(factory),
+                source: Some(factory),
+                caster_house: self.owner_slot(factory),
+                target: Some(factory),
+                ..event
+            };
+            for &condition in &self.rules.abilities[ability.0 as usize].start_conditions {
+                match self.target_condition(admission, condition, &mut budget.effects) {
+                    Ok(true) => {}
+                    Ok(false) => return Ok(()),
+                    Err(()) => return Err((rule, DiagnosticKind::EffectWorkLimit)),
+                }
+            }
+            writes.push(PendingWrite {
+                target: SlotTarget::Entity(factory),
+                op: Write::Enqueue(ability),
+                rule,
+                event,
+                damage_origin: None,
+            });
+            return Ok(());
+        }
         let owner_or_transform = match effect {
             Effect::RecordOwner(actor) => Some((actor, Write::RecordOwner)),
             Effect::RestoreOwner(actor) => Some((actor, Write::RestoreOwner)),
@@ -282,7 +402,10 @@ impl Sim {
             return Ok(());
         }
         if let Effect::DealDamage(actor, input, warhead, source) = effect {
-            let Some(SlotTarget::Entity(center)) = self.actor_target(event, actor) else {
+            let Some(SlotTarget::Entity(center)) = bound_target
+                .map(SlotTarget::Entity)
+                .or_else(|| self.actor_target(event, actor))
+            else {
                 return Ok(());
             };
             let Some(damage) = self.eval_integer(event, input) else {
@@ -363,6 +486,16 @@ impl Sim {
                     ),
                 )
             }
+            Effect::ResetCounter(actor, counter) => (
+                actor,
+                Write::Counter(
+                    counter,
+                    CounterWrite {
+                        amount: 0,
+                        set: Some(self.rules.counters()[counter.0 as usize].initial),
+                    },
+                ),
+            ),
             Effect::SetDamage(value) => {
                 let Some(value) = self.eval_integer(event, value) else {
                     return self.invalid_ordered_value(rule);
@@ -423,7 +556,10 @@ impl Sim {
             }
             _ => unreachable!("unsupported attached effect rejected by try_new"),
         };
-        let Some(target) = self.actor_target(event, actor) else {
+        let Some(target) = bound_target
+            .map(SlotTarget::Entity)
+            .or_else(|| self.actor_target(event, actor))
+        else {
             return self.invalid_ordered_value(rule);
         };
         match op {

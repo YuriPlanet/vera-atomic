@@ -6,7 +6,7 @@ use super::*;
 use crate::abilities::{CastExecution, CastStepResult};
 use engine_schema::{CastInput, DestinationSelector, ModifierKind};
 
-fn group_leaf(effect: Effect) -> Option<Effect> {
+pub(super) fn group_leaf(effect: Effect) -> Option<Effect> {
     match effect {
         Effect::SetTag {
             actor: ActorSelector::TargetGroup,
@@ -28,6 +28,18 @@ fn group_leaf(effect: Effect) -> Option<Effect> {
         }),
         Effect::Heal(ActorSelector::TargetGroup, value) => {
             Some(Effect::Heal(ActorSelector::Target, value))
+        }
+        Effect::ApplyStatus(ActorSelector::TargetGroup, id) => {
+            Some(Effect::ApplyStatus(ActorSelector::Target, id))
+        }
+        Effect::RemoveStatus(ActorSelector::TargetGroup, id) => {
+            Some(Effect::RemoveStatus(ActorSelector::Target, id))
+        }
+        Effect::DealDamage(ActorSelector::TargetGroup, value, warhead, source) => Some(
+            Effect::DealDamage(ActorSelector::Target, value, warhead, source),
+        ),
+        Effect::DestroyEntity(ActorSelector::TargetGroup) => {
+            Some(Effect::DestroyEntity(ActorSelector::Target))
         }
         _ => None,
     }
@@ -73,6 +85,7 @@ pub(super) fn cast_effects_supported(
             let timer_ok =
                 |actor, id, delay| ability_timer_supported(event_rules, template, actor, id, delay);
             validation.event_supported(rules, &ordinary, &|effect, staged| {
+                let effect = group_leaf(effect).unwrap_or(effect);
                 (!relocates
                     || staged
                     || !matches!(
@@ -102,11 +115,6 @@ pub(super) fn cast_effects_supported(
         } else {
             &[]
         };
-        if step.capture_area.is_some()
-            && (index + 1 == def.cast_steps.len() || !step.effects.is_empty())
-        {
-            return false;
-        }
         if !validate(&step.effects, ending, step.input, validation) {
             return false;
         }
@@ -174,9 +182,10 @@ impl Sim {
         } else {
             &[]
         };
-        let result = request
-            .target
-            .map(|_| {
+        let needs_firepower = request.target.is_some()
+            || (!request.captured.is_empty() && (!local.is_empty() || !ending.is_empty()));
+        let result = needs_firepower
+            .then(|| {
                 self.combined_modifier_bounded(
                     request.caster,
                     ModifierKind::WeaponDamage,
@@ -196,6 +205,12 @@ impl Sim {
                         &mut budget.effects,
                     )?;
                 }
+                if !lanes.is_empty() {
+                    let captured = std::sync::Arc::from(request.captured);
+                    for lane in &mut lanes {
+                        lane.captured = Some(std::sync::Arc::clone(&captured));
+                    }
+                }
                 Ok(firepower)
             })
             .and_then(|firepower| {
@@ -208,25 +223,6 @@ impl Sim {
                         };
                         plan = self.plan_relocation(request.captured, cell);
                         blocked |= plan.as_ref().is_none_or(Vec::is_empty);
-                    } else if let Some(effect) = group_leaf(effect) {
-                        budget.effects = budget
-                            .effects
-                            .checked_sub(request.captured.len())
-                            .ok_or((rule, DiagnosticKind::EffectWorkLimit))?;
-                        for &(member, _, _) in request.captured {
-                            if !self.is_alive_slot(member) {
-                                blocked = true;
-                                break;
-                            }
-                            writes.leaves.push((
-                                rule,
-                                effect,
-                                Event {
-                                    target: Some(member),
-                                    ..context
-                                },
-                            ));
-                        }
                     } else {
                         writes.leaves.push((rule, effect, context));
                     }
@@ -234,7 +230,12 @@ impl Sim {
                 if blocked {
                     return Ok(firepower);
                 }
-                self.collect_leaves(event, &mut writes, &mut budget)?;
+                self.collect_leaves_with_group(
+                    event,
+                    &mut writes,
+                    &mut budget,
+                    Some(request.captured),
+                )?;
                 Ok(firepower)
             });
         self.save_write_budget(budget);
@@ -249,8 +250,17 @@ impl Sim {
         let result = result.and_then(|firepower| {
             if let Some((counter, amount)) = request.pay_on_cast {
                 let debit = PendingWrite::cast_debit(event, origin, request.house, counter, amount);
-                let preview = DerivedBudget::new(event.depth, chain.status.derived, *frame_derived);
-                if plan.is_some() || writes.preview_gameplay_writes(self, preview)? {
+                let has_gameplay = if plan.is_some() {
+                    true
+                } else {
+                    let mut preview =
+                        DerivedBudget::new(event.depth, chain.status.derived, *frame_derived);
+                    preview.topology_remaining = self.topology_work_remaining;
+                    let result = writes.preview_gameplay_writes(self, &mut preview, debit);
+                    self.topology_work_remaining = preview.topology_remaining;
+                    result?
+                };
+                if has_gameplay {
                     writes.pending.push(debit);
                 } else if let Some(first) = lanes.first_mut() {
                     first.initial_debit = Some(debit);
@@ -319,6 +329,230 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paid_topology_preflight_charges_shared_frame_work_on_success_and_failure() {
+        for sequence in [false, true] {
+            for (op, work, expected, remaining) in [
+                ("Eff_RecordOwner(Self)", 1, CastStepResult::Rejected, 0),
+                ("Eff_RecordOwner(Self)", 2, CastStepResult::Completed, 0),
+                ("Eff_RestoreOwner(Self)", 2, CastStepResult::Rejected, 1),
+            ] {
+                let effect = if sequence { "Chain" } else { op };
+                let ini = format!(
+                    "\
+[Counter:Money]
+Scope=House
+Min=0
+Max=100
+Initial=100
+[Entity:Caster]
+Abilities=Use
+[Ability:Use]
+TriggerMode=Active
+CostMode=PayOnCast
+Cost=Money(5)
+Effects={effect}
+[Effect:Chain]
+Sequence=Leaf
+[Effect:Leaf]
+Op={op}
+"
+                );
+                let compiled = engine_schema::compile_ini("paid-topology.ini", &ini).unwrap();
+                let template = compiled.symbols.template("Caster").unwrap();
+                let ability = compiled.symbols.ability("Use").unwrap();
+                let money = compiled.symbols.counter("Money").unwrap();
+                let map = std::sync::Arc::new(
+                    engine_map::StaticMap::from_cells(vec![(
+                        CellCoord { x: 0, y: 0 },
+                        engine_map::TerrainCell {
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                        },
+                    )])
+                    .unwrap(),
+                );
+                let mut sim = Sim::try_new_on_map(
+                    compiled.rules,
+                    vec![HouseSetup {
+                        side: 0,
+                        alliance: 0,
+                    }],
+                    map,
+                )
+                .unwrap();
+                sim.step(&[Command::Spawn {
+                    template,
+                    house: HouseId(0),
+                    position: Position {
+                        x: SimFixed::from_bits(1 << 31),
+                        y: SimFixed::from_bits(1 << 31),
+                    },
+                }])
+                .unwrap();
+                let entity = sim.entities().next().unwrap();
+                let caster = sim.registry.get(entity).unwrap();
+                sim.topology_work_remaining = work;
+                let mut derived = 0;
+                let mut fused = false;
+                assert_eq!(
+                    sim.execute_cast_step(
+                        CastExecution {
+                            id: CastId(0),
+                            caster,
+                            house: HouseId(0),
+                            ability,
+                            stage: 0,
+                            target: None,
+                            target_cell: None,
+                            captured: &[],
+                            pay_on_cast: Some((money, 5)),
+                        },
+                        &mut derived,
+                        &mut fused
+                    ),
+                    expected,
+                    "{sequence} {op} {work}"
+                );
+                assert_eq!(
+                    sim.topology_work_remaining, remaining,
+                    "{sequence} {op} {work}"
+                );
+                assert_eq!(
+                    sim.counter(ScopeTarget::House(HouseId(0)), money),
+                    Some(if expected == CastStepResult::Completed {
+                        95
+                    } else {
+                        100
+                    })
+                );
+                assert_eq!(
+                    sim.saved_owner(caster),
+                    (expected == CastStepResult::Completed).then_some(HouseId(0))
+                );
+                if op == "Eff_RestoreOwner(Self)" {
+                    assert_eq!(
+                        sim.execute_cast_step(
+                            CastExecution {
+                                id: CastId(1),
+                                caster,
+                                house: HouseId(0),
+                                ability,
+                                stage: 0,
+                                target: None,
+                                target_cell: None,
+                                captured: &[],
+                                pay_on_cast: Some((money, 5)),
+                            },
+                            &mut derived,
+                            &mut fused
+                        ),
+                        CastStepResult::Rejected
+                    );
+                    assert_eq!(sim.topology_work_remaining, 0);
+                    assert_eq!(
+                        sim.counter(ScopeTarget::House(HouseId(0)), money),
+                        Some(100)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn group_expansion_budget_failure_discards_the_whole_stage() {
+        let ini = "\
+[Tag:Mark]
+[Entity:Caster]
+Abilities=Use
+[Entity:Victim]
+[Ability:Use]
+TriggerMode=Active
+Effects=Eff_SetTag(Self,Mark,true),Eff_SetTag(TargetGroup,Mark,true)
+";
+        let compiled = engine_schema::compile_ini("group-budget.ini", ini).unwrap();
+        let caster_type = compiled.symbols.template("Caster").unwrap();
+        let victim_type = compiled.symbols.template("Victim").unwrap();
+        let ability = compiled.symbols.ability("Use").unwrap();
+        let tag = compiled.symbols.tag("Mark").unwrap();
+        let map = std::sync::Arc::new(
+            engine_map::StaticMap::from_cells(
+                (0..3)
+                    .map(|x| {
+                        (
+                            CellCoord { x, y: 0 },
+                            engine_map::TerrainCell {
+                                height: 0,
+                                blocked: false,
+                                edges: 15,
+                            },
+                        )
+                    })
+                    .collect(),
+            )
+            .unwrap(),
+        );
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map,
+        )
+        .unwrap();
+        let spawn = |template, x| Command::Spawn {
+            template,
+            house: HouseId(0),
+            position: Position {
+                x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
+                y: SimFixed::from_bits(1 << 31),
+            },
+        };
+        sim.step(&[
+            spawn(caster_type, 0),
+            spawn(victim_type, 1),
+            spawn(victim_type, 2),
+        ])
+        .unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        let caster = sim.registry.get(ids[0]).unwrap();
+        let captured: Vec<_> = ids[1..]
+            .iter()
+            .map(|&id| (sim.registry.get(id).unwrap(), 0, 0))
+            .collect();
+        sim.effect_work_remaining = 2;
+        let mut derived = 0;
+        let mut fused = false;
+        assert_eq!(
+            sim.execute_cast_step(
+                CastExecution {
+                    id: CastId(0),
+                    caster,
+                    house: HouseId(0),
+                    ability,
+                    stage: 0,
+                    target: None,
+                    target_cell: None,
+                    captured: &captured,
+                    pay_on_cast: None,
+                },
+                &mut derived,
+                &mut fused
+            ),
+            CastStepResult::Rejected
+        );
+        assert!(!fused);
+        assert!(sim.ability_diagnostics().iter().any(|diagnostic| matches!(
+            diagnostic.kind,
+            AbilityDiagnosticKind::EffectFailure(DiagnosticKind::EffectWorkLimit)
+        )));
+        for entity in ids {
+            assert!(!sim.has_tag(ScopeTarget::Entity(entity), tag));
+        }
+    }
 
     #[test]
     fn cast_with_no_effective_root_writes_charges_in_its_first_committed_stage() {

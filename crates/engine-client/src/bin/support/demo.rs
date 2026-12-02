@@ -34,6 +34,7 @@ fn render_entity(
     pose: engine_sim::SpatialPose,
     facing: u16,
     house: HouseId,
+    opacity: i64,
 ) -> Entity {
     Entity {
         handle: Handle(handle.to_wire()),
@@ -45,6 +46,7 @@ fn render_entity(
         facing,
         house: house.0,
         appearance: None,
+        opacity,
     }
 }
 
@@ -84,11 +86,13 @@ impl DemoSession {
             .entities()
             .filter_map(|handle| {
                 let pose = self.sim.spatial_pose(handle)?;
+                self.map.bounds()?.index(pose.position.cell_floor())?;
                 Some(render_entity(
                     handle,
                     pose,
                     self.sim.facing(handle).unwrap_or(0),
                     self.sim.owner(handle)?,
+                    self.sim.visual_opacity(handle)?,
                 ))
             })
             .collect();
@@ -230,11 +234,86 @@ mod spawn_tests {
             layer: engine_sim::Layer::Air,
             surface_id: 42,
         };
-        let converted = render_entity(id, different_pose, 17, HouseId(2));
+        let converted = render_entity(id, different_pose, 17, HouseId(2), 1_i64 << 31);
         assert_eq!((converted.x, converted.y, converted.z), (-123, 456, -789));
         assert_eq!((converted.layer, converted.surface_id), (Layer::Air, 42));
         assert_eq!((converted.facing, converted.house), (17, 2));
+        assert_eq!(converted.opacity, 1_i64 << 31);
     }
+    #[test]
+    fn snapshot_hides_off_map_attachments_until_they_return() {
+        let map = StaticMap::from_cells(
+            (0..12)
+                .flat_map(|y| {
+                    (0..12).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                height: 0,
+                                blocked: false,
+                                edges: 15,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut session = DemoSession::from_map(map, 1).unwrap();
+        let compiled = compile_ini("attached.ini", "[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\n[Entity:Host]\nLocomotor=Track\n[Entity:Child]\nAttachment.Offset=Offset3(1,0,0)\nEvents=Mount\n[Filter:FindHost]\nRequireTags=Host\n[SearchArea:Area]\nRadius=5\nMaxTargets=1\nIndexTag=Host\nTargetFilter=FindHost\n[Event:Mount]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,Area,Attach)\n[Effect:Attach]\nOp=Eff_AttachEntity(Self,Target)\n").unwrap();
+        let host_type = compiled.symbols.template("Host").unwrap();
+        let child_type = compiled.symbols.template("Child").unwrap();
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            Arc::clone(&session.map),
+        )
+        .unwrap();
+        let spawn = |template, x| Command::Spawn {
+            template,
+            house: HouseId(0),
+            position: Position {
+                x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
+                y: SimFixed::from_bits((5_i64 << 32) + (1 << 31)),
+            },
+        };
+        sim.step(&[spawn(host_type, 11), spawn(child_type, 8)])
+            .unwrap();
+        let host = sim
+            .entities()
+            .find(|&id| sim.template(id) == Some(host_type))
+            .unwrap();
+        let child = sim
+            .entities()
+            .find(|&id| sim.template(id) == Some(child_type))
+            .unwrap();
+        assert_eq!(sim.position(child).unwrap().cell_floor().x, 12);
+        session.sim = sim;
+        let frame = session.snapshot();
+        assert_eq!(frame.entities.len(), 1);
+        assert_eq!(frame.entities[0].handle, Handle(host.to_wire()));
+        session
+            .sim
+            .step(&[Command::Move {
+                house: HouseId(0),
+                entities: vec![host],
+                target: CellCoord { x: 10, y: 5 },
+                append: false,
+            }])
+            .unwrap();
+        let frame = session.snapshot();
+        assert_eq!(frame.entities.len(), 2);
+        assert!(
+            frame
+                .entities
+                .iter()
+                .any(|entity| entity.handle == Handle(child.to_wire()))
+        );
+    }
+
     #[test]
     fn scene_uses_houses_starts_and_typed_overlay() {
         let map = StaticMap::from_cells(vec![

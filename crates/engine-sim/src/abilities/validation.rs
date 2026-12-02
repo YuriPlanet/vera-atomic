@@ -18,10 +18,8 @@ pub(crate) fn active_ability_supported(rules: &Rules, id: AbilityId, has_map: bo
         && ability.cooldown.is_none_or(|n| n >= 0)
         && ability.cast_steps.len() <= u16::MAX as usize
         && (!ability.cast_steps.is_empty() || ability.target_filter.is_none())
-        && ability.auto_charge.is_none()
-        && ability.on_cancel_effect.is_empty()
         && ability.eject_effect.is_empty()
-        && ability.data_link.is_none()
+        && ability.data_links.is_empty()
         && ability.cost.is_none_or(|cost| {
             cost.amount > 0
                 && rules
@@ -34,12 +32,8 @@ pub(crate) fn active_ability_supported(rules: &Rules, id: AbilityId, has_map: bo
             .is_none_or(|id| target_filter::supported(rules, id))
         && ability.cast_steps.iter().all(|id| {
             rules.cast_steps.get(id.0 as usize).is_some_and(|step| {
-                step.range.is_none()
-                    && step.inhibitor_filter.is_none()
-                    && step.guide_filter.is_none()
-                    && step
-                        .target_filter
-                        .is_none_or(|id| target_filter::supported(rules, id))
+                step.target_filter
+                    .is_none_or(|id| target_filter::supported(rules, id))
                     && (step.input == Some(CastInput::Entity)
                         || (step.target_filter.is_none() && ability.target_filter.is_none()))
                     && step.capture_area.is_none_or(|id| {

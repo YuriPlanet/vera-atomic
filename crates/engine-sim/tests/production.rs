@@ -285,15 +285,15 @@ fn cancellation_and_destruction_refund_payer_with_counter_cap_and_reused_slot() 
                 counter: s.money,
                 delta: 230,
             },
-            Command::CancelProduction {
+            Command::CancelOperation {
                 house: HouseId(1),
-                factory,
-                order: queue[0].id,
+                entity: factory,
+                operation: engine_sim::OperationId::Production(queue[0].id),
             },
-            Command::CancelProduction {
+            Command::CancelOperation {
                 house: HouseId(0),
-                factory,
-                order: queue[0].id,
+                entity: factory,
+                operation: engine_sim::OperationId::Production(queue[0].id),
             },
         ])
         .unwrap();
@@ -510,7 +510,7 @@ fn unsupported_ability_fields_and_event_enqueue_are_rejected_at_initialization()
     }
     let modified = fixture.replace(
         "Eff_SetTag(Self,Spawned,true)",
-        "Eff_EnqueueAbility(Self,BuildA)",
+        "Eff_EnqueueAbility(OwnerHouse,BuildA)",
     );
     let compiled = compile_ini("unsupported-effect.ini", &modified).unwrap();
     let map = Arc::new(
@@ -532,7 +532,7 @@ fn unsupported_ability_fields_and_event_enqueue_are_rejected_at_initialization()
         }],
         map,
     ) {
-        Ok(_) => panic!("event enqueue accepted"),
+        Ok(_) => panic!("non-entity enqueue selector accepted"),
         Err(error) => error,
     };
     assert!(

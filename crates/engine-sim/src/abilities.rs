@@ -4,13 +4,15 @@
 //! Active, sparse ability sessions and their bounded frame scheduler.
 use super::*;
 use engine_schema::{AbilityId, CastInput, CostMode, TriggerMode};
+mod advance;
 mod capture;
+mod charge;
 mod hash;
-mod ready;
+use crate::slot_deadline::{SlotDeadline, SlotDeadlineHeap};
+use crate::work_clock::WorkClock;
 mod validation;
 mod view;
 use capture::Watcher;
-use ready::ReadyQueue;
 pub(super) use validation::active_ability_supported;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -70,6 +72,8 @@ pub const MAX_CAPTURED_MEMBERSHIPS: usize = 65_536;
 /// Scheduler work for the latest attempted frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AbilityWork {
+    /// Charge or installment deadlines processed independently of effect attempts.
+    pub charge_updates: usize,
     pub attempts: usize,
     pub completed: usize,
     pub delayed_attempts: usize,
@@ -96,8 +100,10 @@ struct Session {
     house: HouseId,
     ability: AbilityId,
     stage: u16,
-    charged: u64,
-    duration: u64,
+    clock: WorkClock,
+    charge_complete: bool,
+    charge_due: Option<u64>,
+    waiting_for_charge_funds: bool,
     paid: i64,
     cost: Option<(CounterId, i64)>,
     mode: CostMode,
@@ -118,8 +124,10 @@ impl Session {
             house: self.house,
             ability: self.ability,
             stage: self.stage,
-            charged: self.charged,
-            duration: self.duration,
+            clock: self.clock,
+            charge_complete: self.charge_complete,
+            charge_due: self.charge_due,
+            waiting_for_charge_funds: self.waiting_for_charge_funds,
             paid: self.paid,
             cost: self.cost,
             mode: self.mode,
@@ -132,15 +140,21 @@ impl Session {
         }
     }
     fn charging(&self) -> bool {
-        self.charged < self.duration
-            || (self.mode == CostMode::DuringCharge
-                && self.cost.is_some_and(|(_, amount)| self.paid < amount))
+        !self.charge_complete
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Ready {
     due: u64,
     caster: SlotHandle,
+}
+impl SlotDeadline for Ready {
+    fn owner(self) -> SlotHandle {
+        self.caster
+    }
+    fn frame(self) -> u64 {
+        self.due
+    }
 }
 #[derive(Default)]
 struct Cooldowns {
@@ -153,11 +167,12 @@ pub(super) struct Abilities {
     watchers: Vec<Vec<Watcher>>,
     capture_count: usize,
     cooldowns: Vec<Option<Cooldowns>>,
-    ready: ReadyQueue,
+    ready: SlotDeadlineHeap<Ready>,
+    charge_schedule: charge::ChargeSchedule,
+    charge_started: bool,
     next_id: u64,
     exhausted: bool,
     diagnostics: Vec<AbilityDiagnostic>,
-    counter_events: Vec<Event>,
     work: AbilityWork,
 }
 
@@ -206,12 +221,11 @@ impl Sim {
     /// Reports bounded scheduler work without scanning idle sessions.
     pub fn ability_work(&self) -> AbilityWork {
         AbilityWork {
-            ready_pending: self.abilities.ready.heap.len(),
+            ready_pending: self.abilities.ready.len() + self.abilities.charge_schedule.len(),
             due_deferred: self
                 .abilities
                 .ready
-                .heap
-                .first()
+                .head()
                 .is_some_and(|node| node.due <= self.frame),
             ..self.abilities.work
         }
@@ -231,23 +245,10 @@ impl Sim {
             .find(|&&(id, due)| id == ability && due > self.frame)
             .map(|&(_, due)| due)
     }
-    pub(super) fn drain_ability_counter_events(&mut self, derived: &mut usize, fused: &mut bool) {
-        while !self.abilities.counter_events.is_empty() && !*fused {
-            let events = std::mem::take(&mut self.abilities.counter_events);
-            for event in events {
-                if *fused {
-                    break;
-                }
-                self.drain_immediate(event, derived, fused);
-            }
-        }
-        self.abilities.counter_events.clear();
-    }
     fn ability_counter_delta(&mut self, house: HouseId, counter: CounterId, delta: i64) {
         let target = SlotTarget::House(house);
         if self.add_counter(target, counter, delta) {
-            self.abilities
-                .counter_events
+            self.operation_counter_events
                 .push(Event::counter(target, counter, 0));
         }
     }
@@ -261,9 +262,7 @@ impl Sim {
     pub(super) fn reset_ability_diagnostics(&mut self) {
         self.abilities.diagnostics.clear();
         self.abilities.work = AbilityWork::default();
-    }
-    pub(super) fn collect_ability_counter_roots(&mut self) {
-        self.roots.append(&mut self.abilities.counter_events);
+        self.abilities.charge_started = false;
     }
     pub(super) fn request_active_ability(
         &mut self,
@@ -283,6 +282,10 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
             return;
         }
+        if !self.is_spatial(caster) {
+            self.abilities.reject(AbilityDiagnosticKind::InvalidCaster);
+            return;
+        }
         let template = self.template_slot(caster).expect("live caster");
         if !self.rules.templates()[template.0 as usize]
             .abilities
@@ -295,13 +298,7 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::Unsupported);
             return;
         };
-        if def.trigger_mode != Some(TriggerMode::Active)
-            || def.queue_manager.is_some()
-            || def.produce_entity.is_some()
-            || def.charge_time.is_some_and(|n| n < 0)
-            || def.cooldown.is_some_and(|n| n < 0)
-            || def.cast_steps.len() > u16::MAX as usize
-        {
+        if def.trigger_mode != Some(TriggerMode::Active) {
             self.abilities.reject(AbilityDiagnosticKind::Unsupported);
             return;
         }
@@ -331,17 +328,6 @@ impl Sim {
         let duration = def.charge_time.unwrap_or(0) as u64;
         let cost = def.cost.map(|c| (c.counter, c.amount));
         let mode = def.cost_mode.unwrap_or(CostMode::Prepay);
-        if cost.is_some_and(|(counter, amount)| {
-            amount <= 0
-                || self
-                    .rules
-                    .counters()
-                    .get(counter.0 as usize)
-                    .is_none_or(|d| d.scope != Scope::House)
-        }) {
-            self.abilities.reject(AbilityDiagnosticKind::Unsupported);
-            return;
-        }
         if mode == CostMode::Prepay
             && cost.is_some_and(|(counter, amount)| !self.can_pay_ability(house, counter, amount))
         {
@@ -360,6 +346,7 @@ impl Sim {
         } else {
             0
         };
+        let rate = self.combined_modifier(caster, engine_schema::ModifierKind::RechargeSpeed);
         let index = caster.slot as usize;
         if self.abilities.sessions.len() <= index {
             self.abilities.sessions.resize_with(index + 1, || None);
@@ -370,8 +357,10 @@ impl Sim {
             house,
             ability,
             stage: 0,
-            charged: 0,
-            duration,
+            clock: WorkClock::new(duration, self.frame, rate),
+            charge_complete: false,
+            charge_due: None,
+            waiting_for_charge_funds: false,
             paid,
             cost,
             mode,
@@ -387,17 +376,7 @@ impl Sim {
         {
             self.ability_counter_delta(house, counter, -amount);
         }
-        let delay = if duration == 0 {
-            0
-        } else if mode == CostMode::DuringCharge && cost.is_some() {
-            1
-        } else {
-            duration
-        };
-        self.abilities.ready.set(Ready {
-            due: self.frame.saturating_add(delay),
-            caster,
-        });
+        self.schedule_charge(caster);
     }
     pub(super) fn select_active_target(
         &mut self,
@@ -410,6 +389,10 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCaster);
             return;
         };
+        if !self.is_spatial(caster) {
+            self.abilities.reject(AbilityDiagnosticKind::InvalidCaster);
+            return;
+        }
         let Some(session) = self.abilities.session(caster) else {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCast);
             return;
@@ -506,6 +489,14 @@ impl Sim {
             return;
         }
         self.abilities.ready.remove(caster);
+        self.abilities.charge_schedule.remove(caster);
+        if s.waiting_for_charge_funds
+            && let Some((counter, _)) = s.cost
+        {
+            self.abilities
+                .charge_schedule
+                .unblock((s.house, counter), caster);
+        }
         self.abilities
             .remove_watchers(s.caster, s.id, &s.captured, &s.watcher_indices);
         if refund
@@ -622,8 +613,7 @@ impl Sim {
             let target = SlotTarget::House(house);
             if let Some(value) = self.counter_candidate(target, counter, amount) {
                 self.set_counter(target, counter, value);
-                self.abilities
-                    .counter_events
+                self.operation_counter_events
                     .push(Event::counter(target, counter, 0));
             }
         }
@@ -662,281 +652,5 @@ impl Sim {
                 .entries
                 .insert(i, (session.ability, self.frame.saturating_add(delay))),
         }
-    }
-    pub(super) fn advance_abilities(&mut self, frame_derived: &mut usize, frame_fused: &mut bool) {
-        let mut work = 0;
-        while work < MAX_ABILITY_ATTEMPTS_PER_FRAME && !*frame_fused {
-            self.drain_ability_counter_events(frame_derived, frame_fused);
-            if *frame_fused {
-                break;
-            }
-            let Some(ready) = self.abilities.ready.pop_due(self.frame) else {
-                break;
-            };
-            let Some(mut session) = self.abilities.session(ready.caster).map(Session::metadata)
-            else {
-                continue;
-            };
-            work += 1;
-            self.abilities.work.attempts += 1;
-            let lateness = self.frame.saturating_sub(ready.due);
-            self.abilities.work.delayed_attempts += usize::from(lateness > 0);
-            self.abilities.work.max_lateness = self.abilities.work.max_lateness.max(lateness);
-            if !self.is_alive_slot(session.caster)
-                || self
-                    .abilities
-                    .session(session.caster)
-                    .unwrap()
-                    .captured
-                    .iter()
-                    .any(|&(member, _, _)| !self.is_alive_slot(member))
-            {
-                self.remove_cast(session.caster, true);
-                continue;
-            }
-            if session.charged < session.duration
-                || (session.duration == 0
-                    && session.mode == CostMode::DuringCharge
-                    && session
-                        .cost
-                        .is_some_and(|(_, amount)| session.paid < amount))
-            {
-                let next = if session.mode == CostMode::DuringCharge && session.cost.is_some() {
-                    session.charged.saturating_add(1).min(session.duration)
-                } else {
-                    session.duration
-                };
-                let amount = session.cost.map_or(0, |(_, total)| {
-                    if session.duration == 0 {
-                        total
-                    } else {
-                        ((i128::from(total) * i128::from(next)) / i128::from(session.duration))
-                            as i64
-                    }
-                });
-                let installment = if session.mode == CostMode::DuringCharge {
-                    amount - session.paid
-                } else {
-                    0
-                };
-                if installment > 0 {
-                    let counter = session.cost.unwrap().0;
-                    if !self.can_pay_ability(session.house, counter, installment) {
-                        self.abilities
-                            .reject(AbilityDiagnosticKind::InsufficientFunds);
-                        self.abilities.ready.set(Ready {
-                            due: self.frame.saturating_add(1),
-                            caster: session.caster,
-                        });
-                        continue;
-                    }
-                    self.ability_counter_delta(session.house, counter, -installment);
-                    session.paid += installment;
-                }
-                session.charged = next;
-                let actual = self.abilities.session_mut(session.caster).unwrap();
-                actual.charged = session.charged;
-                actual.paid = session.paid;
-                if session.charged < session.duration {
-                    self.abilities.ready.set(Ready {
-                        due: self.frame.saturating_add(1),
-                        caster: session.caster,
-                    });
-                    continue;
-                }
-            }
-            self.drain_ability_counter_events(frame_derived, frame_fused);
-            let Some(current) = self
-                .abilities
-                .session(session.caster)
-                .filter(|current| current.id == session.id)
-                .map(Session::metadata)
-            else {
-                continue;
-            };
-            session = current;
-            if *frame_fused {
-                self.abilities.ready.set(Ready {
-                    due: self.frame.saturating_add(1),
-                    caster: session.caster,
-                });
-                break;
-            }
-            let ability = &self.rules.abilities[session.ability.0 as usize];
-            let steps = ability.cast_steps.len();
-            let step = ability
-                .cast_steps
-                .get(session.stage as usize)
-                .and_then(|id| self.rules.cast_steps.get(id.0 as usize))
-                .map(|step| StepInfo {
-                    input: step.input,
-                    target_filter: step.target_filter,
-                    capture_area: step.capture_area,
-                });
-            if steps > 0 && step.is_none() {
-                self.remove_cast(session.caster, true);
-                continue;
-            }
-            if step.as_ref().is_some_and(|step| step.input.is_some()) && session.selection.is_none()
-            {
-                continue;
-            }
-            if let Some(selection) = session.selection
-                && selection
-                    .entity
-                    .is_some_and(|entity| !self.is_alive_slot(entity))
-            {
-                self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
-                self.trace_cast_outcome(
-                    session.id,
-                    session.stage,
-                    CastTraceOutcome::Rejected(AbilityDiagnosticKind::InvalidTarget),
-                );
-                self.abilities
-                    .session_mut(session.caster)
-                    .unwrap()
-                    .selection = None;
-                continue;
-            }
-            let final_step = usize::from(session.stage) + 1 >= steps;
-            let outstanding = session.cost.and_then(|(counter, amount)| {
-                (final_step && session.paid < amount).then_some((counter, amount - session.paid))
-            });
-            if let Some((counter, amount)) = outstanding
-                && !self.can_pay_ability(session.house, counter, amount)
-            {
-                self.abilities
-                    .reject(AbilityDiagnosticKind::InsufficientFunds);
-                self.abilities.ready.set(Ready {
-                    due: self.frame.saturating_add(1),
-                    caster: session.caster,
-                });
-                continue;
-            }
-            if let Some(step) = step
-                && let Some(mut selection) = session.selection
-                && !selection.prepared
-            {
-                if let Some(entity) = selection.entity {
-                    let Some(position) = self.position_slot(entity) else {
-                        self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
-                        self.abilities
-                            .session_mut(session.caster)
-                            .unwrap()
-                            .selection = None;
-                        continue;
-                    };
-                    selection.cell = position.cell_floor();
-                    session.selection = Some(selection);
-                    self.abilities
-                        .session_mut(session.caster)
-                        .unwrap()
-                        .selection = Some(selection);
-                }
-                let captured = match self.capture_for_step(&session, selection, step) {
-                    Ok(captured) => captured,
-                    Err(error) => {
-                        self.abilities.reject(error);
-                        self.trace_cast_outcome(
-                            session.id,
-                            session.stage,
-                            CastTraceOutcome::Rejected(error),
-                        );
-                        self.abilities
-                            .session_mut(session.caster)
-                            .unwrap()
-                            .selection = None;
-                        continue;
-                    }
-                };
-                if let Some(captured) = captured
-                    && let Err(error) = self.set_cast_capture(session.caster, captured)
-                {
-                    self.abilities.reject(error);
-                    self.trace_cast_outcome(
-                        session.id,
-                        session.stage,
-                        CastTraceOutcome::Rejected(error),
-                    );
-                    self.abilities
-                        .session_mut(session.caster)
-                        .unwrap()
-                        .selection = None;
-                    continue;
-                }
-                self.abilities
-                    .session_mut(session.caster)
-                    .unwrap()
-                    .selection
-                    .as_mut()
-                    .unwrap()
-                    .prepared = true;
-            }
-            let actual = self.abilities.session_mut(session.caster).unwrap();
-            actual.executing = true;
-            let captured = std::mem::take(&mut actual.captured);
-            let request = CastExecution {
-                id: session.id,
-                caster: session.caster,
-                house: session.house,
-                ability: session.ability,
-                stage: session.stage,
-                target: session.selection.and_then(|s| s.entity),
-                target_cell: session.selection.map(|s| s.cell),
-                captured: &captured,
-                pay_on_cast: outstanding,
-            };
-            let result = self.execute_cast_step(request, frame_derived, frame_fused);
-            let Some(actual) = self.abilities.session_mut(session.caster) else {
-                continue;
-            };
-            actual.captured = captured;
-            actual.executing = false;
-            let invalidated = actual.invalidated;
-            if result == CastStepResult::Completed && final_step {
-                self.abilities.work.completed += 1;
-                self.start_cast_cooldown(&session);
-                self.remove_cast(session.caster, false);
-                continue;
-            }
-            if invalidated {
-                self.remove_cast(session.caster, true);
-                continue;
-            }
-            match result {
-                CastStepResult::Completed => {
-                    let actual = self.abilities.session_mut(session.caster).unwrap();
-                    actual.stage += 1;
-                    actual.selection = None;
-                    let next = &self.rules.cast_steps[self.rules.abilities
-                        [session.ability.0 as usize]
-                        .cast_steps[usize::from(actual.stage)]
-                    .0 as usize];
-                    if next.input.is_none() {
-                        self.abilities.ready.set(Ready {
-                            due: self.frame,
-                            caster: session.caster,
-                        });
-                    }
-                }
-                CastStepResult::Blocked => {
-                    self.abilities
-                        .session_mut(session.caster)
-                        .unwrap()
-                        .selection = None;
-                }
-                CastStepResult::Rejected => {
-                    if step.is_none_or(|step| step.input.is_none()) {
-                        self.remove_cast(session.caster, true);
-                    } else {
-                        self.abilities
-                            .session_mut(session.caster)
-                            .unwrap()
-                            .selection = None;
-                    }
-                }
-            }
-        }
-        self.drain_ability_counter_events(frame_derived, frame_fused);
     }
 }

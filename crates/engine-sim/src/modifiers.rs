@@ -89,6 +89,22 @@ impl Modifiers {
         }
     }
 
+    pub(super) fn speed_targets(&self, source: SlotHandle) -> Vec<SlotHandle> {
+        let mut previous = None;
+        self.sources
+            .get(source.slot)
+            .into_iter()
+            .flatten()
+            .filter_map(|&(target, kind)| {
+                if target == source || previous == Some(target) || !is_operation_speed(kind) {
+                    return None;
+                }
+                previous = Some(target);
+                Some(target)
+            })
+            .collect()
+    }
+
     pub(super) fn factor(&self, entity: SlotHandle, kind: ModifierKind) -> i64 {
         let mut budget = usize::MAX;
         self.factor_bounded(entity, kind, &mut budget)
@@ -127,6 +143,10 @@ impl Modifiers {
             h.i64(entry.factor);
         }
     }
+}
+
+pub(super) fn is_operation_speed(kind: ModifierKind) -> bool {
+    matches!(kind, ModifierKind::BuildSpeed | ModifierKind::RechargeSpeed)
 }
 
 #[cfg(test)]

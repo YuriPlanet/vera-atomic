@@ -129,7 +129,7 @@ impl Sim {
                     {
                         return Err((write.rule, DiagnosticKind::InvalidTopology));
                     }
-                    if inherit {
+                    if inherit.contains(engine_schema::TransformInherit::LIFE_RATIO) {
                         let old = self.entities.templates[entity.slot as usize];
                         let old_hp = self.rules.templates()[old.0 as usize].max_hp;
                         let new_hp = self.rules.templates()[template.0 as usize].max_hp;
@@ -140,7 +140,10 @@ impl Sim {
                             return Err((write.rule, DiagnosticKind::InvalidTopology));
                         }
                     }
-                    let pos = self.position_slot(entity).expect("live transform");
+                    let pos = self
+                        .transform_pose(entity, template)
+                        .expect("preflighted transform")
+                        .position;
                     let Some(cells) = self.template_cells(template, pos.cell_floor()) else {
                         return Err((write.rule, DiagnosticKind::InvalidTopology));
                     };

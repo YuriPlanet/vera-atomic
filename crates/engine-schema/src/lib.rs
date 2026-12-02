@@ -17,8 +17,8 @@ pub use rule_compiler::{
     ConditionOp, CostMode, CounterComparison, DataLinkId, DestinationSelector, EffectId, EffectOp,
     EventId, EventOp, FilterId, FilterOp, LocomotorId, LocomotorMode, ModifierKind, QueueManagerId,
     QueueMode, Relation, SearchAreaId, SourceLost, SourceOp, StatusId, TileEffectId, Trajectory,
-    TriggerMode, UiBindingId, UiButtonId, UiPanelId, UiSlotId, ValueExprId, ValueInput, ValueOp,
-    WarheadId, WeaponSlotId,
+    TransformInherit, TriggerMode, UiBindingId, UiButtonId, UiPanelId, UiSlotId, ValueExprId,
+    ValueInput, ValueOp, WarheadId, WeaponSlotId,
 };
 pub use rule_compiler::{IniLayer, Kind as RuleKind, Symbol as RuleSymbol, compile_layers};
 pub type EventKind = EventOp;
@@ -216,7 +216,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 19]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 20]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

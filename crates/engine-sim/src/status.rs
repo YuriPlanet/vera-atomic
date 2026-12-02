@@ -228,6 +228,13 @@ fn set_response(index: &mut DenseSparseSet<Vec<StatusId>>, slot: u32, id: Status
 }
 
 impl Sim {
+    pub(super) fn status_updates_operation_speed(&self, id: StatusId) -> bool {
+        self.rules.statuses[id.0 as usize]
+            .modifiers
+            .iter()
+            .any(|&(kind, _)| modifiers::is_operation_speed(kind))
+    }
+
     /// Number of statuses currently mounted on a live entity.
     pub fn status_count(&self, entity: EntityId) -> Option<usize> {
         self.registry
@@ -252,10 +259,10 @@ impl Sim {
             .entities
             .modifiers
             .factor_bounded(entity, kind, budget)?;
-        let base = self
-            .entities
-            .data_links
-            .factor_bounded(entity, kind, base, budget)?;
+        let base =
+            self.entities
+                .data_links
+                .factor_bounded(&self.rules, entity, kind, base, budget)?;
         self.entities
             .statuses
             .factor_bounded(&self.rules, entity, kind, base, budget)
@@ -393,10 +400,14 @@ impl Sim {
         self.entities.statuses.work_remaining = remaining;
         self.entities.statuses.scratch = scratch;
         for (entity, id, keep, active, was_active) in changes.drain(..) {
+            let updates_speed = active != was_active && self.status_updates_operation_speed(id);
             if !keep {
                 self.entities
                     .statuses
                     .set(&self.rules, entity, id, false, self.frame);
+                if updates_speed {
+                    self.operation_speed_changed(entity);
+                }
                 continue;
             }
             let entries = self
@@ -430,6 +441,9 @@ impl Sim {
                 && let Some(due) = self.frame.checked_add(period)
             {
                 self.entities.statuses.timers.set(target, kind, due);
+            }
+            if updates_speed {
+                self.operation_speed_changed(entity);
             }
         }
         self.entities.statuses.changes = changes;

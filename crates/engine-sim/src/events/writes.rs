@@ -5,11 +5,21 @@ use super::*;
 
 mod arbitration;
 mod damage_stages;
+mod enqueue;
 mod expansion;
 mod ownership;
 mod submission;
 mod transfer;
 use engine_schema::{ModifierKind, StatusId, TileEffectId, WarheadId};
+
+fn preferred_event(event: Event) -> (bool, Option<HouseId>, bool, Option<SlotHandle>) {
+    (
+        event.caster_house.is_none(),
+        event.caster_house,
+        event.source.is_none(),
+        event.source,
+    )
+}
 
 /// The variant order is the canonical write order within one target.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,7 +39,9 @@ enum Field {
     Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
     Topology(u8, Option<SlotHandle>),
     Owner(u8, Option<HouseId>),
-    Transform(TemplateId, bool),
+    Transform(TemplateId, engine_schema::TransformInherit),
+    Enqueue(AbilityId),
+    Move(i32, i32),
 }
 
 #[derive(Clone, Copy)]
@@ -51,7 +63,9 @@ enum Write {
     RecordOwner,
     TransferOwner(HouseId),
     RestoreOwner,
-    Transform(TemplateId, bool),
+    Transform(TemplateId, engine_schema::TransformInherit),
+    Enqueue(AbilityId),
+    Move(CellCoord),
 }
 
 #[derive(Clone, Copy)]
@@ -111,6 +125,8 @@ impl Write {
             Self::TransferOwner(house) => Field::Owner(1, Some(house)),
             Self::RestoreOwner => Field::Owner(2, None),
             Self::Transform(template, inherit) => Field::Transform(template, inherit),
+            Self::Enqueue(ability) => Field::Enqueue(ability),
+            Self::Move(cell) => Field::Move(cell.x, cell.y),
         }
     }
 
@@ -194,6 +210,7 @@ fn damage_group(
 pub(crate) struct BucketWrites {
     pub(super) leaves: Vec<(EffectOrigin, Effect, Event)>,
     expanded: Vec<(EffectOrigin, Effect, Event)>,
+    bound_targets: Vec<Option<SlotHandle>>,
     pub(super) pending: Vec<PendingWrite>,
     ordered_rules: Vec<(i32, usize)>,
     stage_rule_ids: Vec<usize>,
@@ -239,28 +256,52 @@ impl BucketWrites {
     pub(super) fn preview_gameplay_writes(
         &mut self,
         sim: &Sim,
-        mut budget: DerivedBudget,
+        budget: &mut DerivedBudget,
+        debit: PendingWrite,
     ) -> BucketResult<bool> {
         if self.pending.is_empty() {
             return Ok(false);
         }
-        if self.pending.iter().any(|write| {
-            matches!(
-                write.op,
-                Write::Topology(..)
-                    | Write::Transform(..)
-                    | Write::RecordOwner
-                    | Write::TransferOwner(_)
-                    | Write::RestoreOwner
-            )
-        }) {
-            // These writes can be rejected, but never reduced to a no-op.
-            return Ok(true);
-        }
-        self.stage_pending.clone_from(&self.pending);
-        let result = sim
-            .prepare_writes(&mut self.stage_pending, &mut budget, None)
-            .map(|_| !self.stage_pending.is_empty());
+        let Write::Counter(counter, fee) = debit.op else {
+            unreachable!("cast debit is a counter write");
+        };
+        let current = sim
+            .damage
+            .stage_counter(debit.target, counter)
+            .or_else(|| sim.counter_slot(debit.target, counter))
+            .expect("validated cast debit counter");
+        let def = &sim.rules.counters()[counter.0 as usize];
+        let fee_only = (i128::from(fee.set.unwrap_or(current)) + fee.amount)
+            .clamp(i128::from(def.min), i128::from(def.max));
+        let mut all_budget = *budget;
+        let result = (|| {
+            // Compare the result with the fee alone. Counter writes can merge
+            // with the fee, so merely excluding a fee-tagged write is unsound.
+            let value = |writes: &[PendingWrite]| {
+                writes
+                    .iter()
+                    .find_map(|write| {
+                        if write.target == debit.target
+                            && let Write::Counter(id, counter_write) = write.op
+                            && id == counter
+                        {
+                            return Some(counter_write.amount);
+                        }
+                        None
+                    })
+                    .unwrap_or(i128::from(current))
+            };
+            self.stage_pending.clone_from(&self.pending);
+            self.stage_pending.push(debit);
+            sim.prepare_writes(&mut self.stage_pending, &mut all_budget, None)?;
+            let other = self.stage_pending.iter().any(|write| {
+                !matches!(write.op, Write::Counter(id, _) if write.target == debit.target && id == counter)
+            });
+            Ok(other || value(&self.stage_pending) != fee_only)
+        })();
+        // Preview work is real work, even when preparation fails. Derived
+        // event reservations remain provisional until the actual commit.
+        budget.topology_remaining = all_budget.topology_remaining;
         self.stage_pending.clear();
         result
     }
@@ -268,6 +309,7 @@ impl BucketWrites {
     pub(super) fn clear(&mut self) {
         self.leaves.clear();
         self.expanded.clear();
+        self.bound_targets.clear();
         self.pending.clear();
     }
 }

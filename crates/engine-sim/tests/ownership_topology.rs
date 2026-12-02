@@ -143,6 +143,75 @@ Effect=Eff_DealDamage(Self,50),Eff_SignalAfter(Self,Morph,1)\n\
 }
 
 #[test]
+fn moving_transform_checks_footprint_and_replaces_at_center() {
+    let ini = "[Counter:Morph]\nScope=Entity\nMin=0\nMax=2\nInitial=0\n\
+[Locomotor:Track]\nMode=GroundTrack\nSpeed=0.25\n\
+[Entity:Old]\nLocomotor=Track\nEvents=MorphEvent\n\
+[Entity:New]\nFootprint=Offset(0,0),Offset(2,0)\n[Entity:Block]\n\
+[Event:MorphEvent]\nEvent=OnCounterChanged(Morph)\nEffect=Eff_TransformEntity(Self,New)\n";
+    let c = compile_ini("moving-transform.ini", ini).unwrap();
+    let symbols = c.symbols;
+    let mut sim = Sim::try_new_on_map(
+        c.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map(),
+    )
+    .unwrap();
+    sim.step(&[spawn(&symbols, "Old", 0, 0), spawn(&symbols, "Block", 0, 2)])
+        .unwrap();
+    let old = sim
+        .entities()
+        .find(|&id| sim.template(id) == symbols.template("Old"))
+        .unwrap();
+    let blocker = sim
+        .entities()
+        .find(|&id| sim.template(id) == symbols.template("Block"))
+        .unwrap();
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: vec![old],
+        target: CellCoord { x: 1, y: 0 },
+        append: false,
+    }])
+    .unwrap();
+    let trigger = |delta| Command::AddCounter {
+        target: ScopeTarget::Entity(old),
+        counter: symbols.counter("Morph").unwrap(),
+        delta,
+    };
+    sim.step(&[trigger(1)]).unwrap();
+    assert_eq!(sim.template(old), symbols.template("Old"));
+    assert!(
+        sim.diagnostics()
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::InvalidTopology)
+    );
+    sim.step(&[Command::Despawn { entity: blocker }, trigger(1)])
+        .unwrap();
+    assert!(sim.template(old).is_none());
+    let new = sim
+        .entities()
+        .find(|&id| sim.template(id) == symbols.template("New"))
+        .unwrap();
+    assert_eq!(
+        sim.position(new).unwrap().x,
+        SimFixed::from_bits((1_i64 << 32) + (1 << 31))
+    );
+    assert_eq!(
+        sim.step(&[spawn(&symbols, "Block", 0, 3)]),
+        Err(engine_sim::StepError::InvalidPosition)
+    );
+    assert_eq!(
+        sim.entities().count(),
+        1,
+        "destination footprint remains occupied"
+    );
+}
+
+#[test]
 fn container_notifications_bind_passenger_and_host() {
     let ini = "[Tag:HostTag]\n[Tag:Entered]\n[Tag:Exited]\n[Tag:HostSeen]\n\
 [Entity:Host]\nTags=HostTag\nContainer.Capacity=2\n[Entity:Unit]\nEvents=Start,EnteredEvent,Leave,ExitedEvent\n\

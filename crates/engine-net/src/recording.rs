@@ -13,13 +13,13 @@ use engine_math::SimFixed;
 use engine_schema::{AbilityId, CounterId, TemplateId};
 use engine_sim::{
     AbilityTarget, AllianceId, CastId, Command, EntityId, HouseId, HouseSetup, MAX_ENTITIES,
-    MAX_PLAYERS, MAX_WAYPOINTS, Position, ProductionOrderId, ScopeTarget, SideId,
+    MAX_PLAYERS, MAX_WAYPOINTS, OperationId, Position, ProductionOrderId, ScopeTarget, SideId,
 };
 
 use super::{InputLog, Replay, ReplayWorld};
 
 const MAGIC: &[u8; 7] = b"VAREPL\0";
-const VERSION: u8 = 24;
+const VERSION: u8 = 25;
 pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_FRAMES: usize = 1_000_000;
 const MAX_COMMANDS: usize = MAX_ENTITIES + MAX_PLAYERS as usize;
@@ -266,15 +266,24 @@ fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result<()> {
                 u64_to(out, caster.to_wire());
                 u32_to(out, ability.0);
             }
-            Command::CancelProduction {
+            Command::CancelOperation {
                 house,
-                factory,
-                order,
+                entity,
+                operation,
             } => {
                 out.push(7);
                 u32_to(out, house.0);
-                u64_to(out, factory.to_wire());
-                u64_to(out, order.0);
+                u64_to(out, entity.to_wire());
+                match operation {
+                    OperationId::Production(order) => {
+                        out.push(0);
+                        u64_to(out, order.0);
+                    }
+                    OperationId::Cast(cast) => {
+                        out.push(1);
+                        u64_to(out, cast.0);
+                    }
+                }
             }
             Command::SelectAbilityTarget {
                 house,
@@ -296,16 +305,6 @@ fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result<()> {
                         cell_to(out, *cell);
                     }
                 }
-            }
-            Command::CancelAbility {
-                house,
-                caster,
-                cast,
-            } => {
-                out.push(9);
-                u32_to(out, house.0);
-                u64_to(out, caster.to_wire());
-                u64_to(out, cast.0);
             }
         }
         if out.len() as u64 > MAX_BYTES {
@@ -333,7 +332,7 @@ fn validate_references(command: &Command) -> io::Result<()> {
             house, entities, ..
         } => bad_house(house) || entities.iter().any(bad_handle),
         Command::RequestAbility { house, caster, .. } => bad_house(house) || bad_handle(caster),
-        Command::CancelProduction { house, factory, .. } => bad_house(house) || bad_handle(factory),
+        Command::CancelOperation { house, entity, .. } => bad_house(house) || bad_handle(entity),
         Command::SelectAbilityTarget {
             house,
             caster,
@@ -344,7 +343,6 @@ fn validate_references(command: &Command) -> io::Result<()> {
                 || bad_handle(caster)
                 || matches!(target, AbilityTarget::Entity(entity) if bad_handle(entity))
         }
-        Command::CancelAbility { house, caster, .. } => bad_house(house) || bad_handle(caster),
     };
     if bad {
         Err(invalid("invalid replay player or entity reference"))
@@ -478,11 +476,20 @@ impl Input<'_> {
                 caster: self.handle()?,
                 ability: AbilityId(self.u32()?),
             }),
-            7 => Ok(Command::CancelProduction {
-                house: self.house()?,
-                factory: self.handle()?,
-                order: ProductionOrderId(self.u64()?),
-            }),
+            7 => {
+                let house = self.house()?;
+                let entity = self.handle()?;
+                let operation = match self.u8()? {
+                    0 => OperationId::Production(ProductionOrderId(self.u64()?)),
+                    1 => OperationId::Cast(CastId(self.u64()?)),
+                    _ => return Err(invalid("unknown cancellable operation")),
+                };
+                Ok(Command::CancelOperation {
+                    house,
+                    entity,
+                    operation,
+                })
+            }
             8 => {
                 let house = self.house()?;
                 let caster = self.handle()?;
@@ -499,11 +506,6 @@ impl Input<'_> {
                     target,
                 })
             }
-            9 => Ok(Command::CancelAbility {
-                house: self.house()?,
-                caster: self.handle()?,
-                cast: CastId(self.u64()?),
-            }),
             _ => Err(invalid("unknown replay command")),
         }
     }
@@ -620,17 +622,18 @@ mod tests {
             caster: factory,
             ability: AbilityId(12),
         };
-        let cancel = Command::CancelProduction {
+        let cancel = Command::CancelOperation {
             house,
-            factory,
-            order: ProductionOrderId(u64::MAX - 3),
+            entity: factory,
+            operation: OperationId::Production(ProductionOrderId(u64::MAX - 3)),
         };
         let commands = [request, cancel];
         let mut encoded = Vec::new();
         commands_to(&mut encoded, &commands).unwrap();
         assert_eq!(encoded[4], 6);
         assert_eq!(encoded[21], 7);
-        assert_eq!(&encoded[34..], &(u64::MAX - 3).to_le_bytes());
+        assert_eq!(encoded[34], 0);
+        assert_eq!(&encoded[35..], &(u64::MAX - 3).to_le_bytes());
         assert_eq!(
             Input(&encoded).list(MAX_COMMANDS, Input::command).unwrap(),
             commands
@@ -643,8 +646,8 @@ mod tests {
     }
 
     #[test]
-    fn ability_target_and_cancel_v23_layout_and_validation() {
-        assert_eq!(VERSION, 24);
+    fn ability_target_and_cancel_layout_and_validation() {
+        assert_eq!(VERSION, 25);
         let house = HouseId(MAX_PLAYERS - 1);
         let caster = EntityId::from_wire((4u64 << 32) | 1).unwrap();
         let entity = EntityId::from_wire((2u64 << 32) | 7).unwrap();
@@ -662,18 +665,21 @@ mod tests {
                 cast,
                 target: AbilityTarget::Cell(CellCoord { x: -5, y: 9 }),
             },
-            Command::CancelAbility {
+            Command::CancelOperation {
                 house,
-                caster,
-                cast,
+                entity: caster,
+                operation: OperationId::Cast(cast),
             },
         ];
         for (index, command) in cases.iter().enumerate() {
             let mut encoded = Vec::new();
             commands_to(&mut encoded, std::slice::from_ref(command)).unwrap();
-            let mut expected = vec![1, 0, 0, 0, if index == 2 { 9 } else { 8 }];
+            let mut expected = vec![1, 0, 0, 0, if index == 2 { 7 } else { 8 }];
             expected.extend_from_slice(&house.0.to_le_bytes());
             expected.extend_from_slice(&caster.to_wire().to_le_bytes());
+            if index == 2 {
+                expected.push(1);
+            }
             expected.extend_from_slice(&cast.0.to_le_bytes());
             match index {
                 0 => {
@@ -733,10 +739,10 @@ mod tests {
         encoded[26..34].copy_from_slice(&(MAX_ENTITIES as u64).to_le_bytes());
         assert!(Input(&encoded).list(MAX_COMMANDS, Input::command).is_err());
 
-        let invalid_house = Command::CancelAbility {
+        let invalid_house = Command::CancelOperation {
             house: HouseId(MAX_PLAYERS),
-            caster,
-            cast,
+            entity: caster,
+            operation: OperationId::Cast(cast),
         };
         assert!(commands_to(&mut Vec::new(), &[invalid_house]).is_err());
         let invalid_house = Command::SelectAbilityTarget {

@@ -23,9 +23,9 @@ pub(super) struct EntityStore {
     pub(super) health: DenseSparseSet<i64>,
     pub(super) projectiles: DenseSparseSet<super::projectile::Flight>,
     pub(super) topology: DenseSparseSet<super::topology::TopologyState>,
-    pub(super) attachments: DenseSparseSet<SlotHandle>,
     // Derived reverse index. The authoritative relationship is on each child.
-    pub(super) topology_children: DenseSparseSet<super::topology::TopologyChildren>,
+    pub(super) container_children: DenseSparseSet<super::topology::TopologyChildren>,
+    pub(super) attachment_children: DenseSparseSet<super::topology::TopologyChildren>,
     pub(super) recorded_owner: DenseSparseSet<HouseId>,
     pub(super) modifiers: super::modifiers::Modifiers,
     pub(super) data_links: super::data_link::DataLinks,
@@ -50,8 +50,8 @@ impl EntityStore {
             health: DenseSparseSet::default(),
             projectiles: DenseSparseSet::default(),
             topology: DenseSparseSet::default(),
-            attachments: DenseSparseSet::default(),
-            topology_children: DenseSparseSet::default(),
+            container_children: DenseSparseSet::default(),
+            attachment_children: DenseSparseSet::default(),
             recorded_owner: DenseSparseSet::default(),
             modifiers: super::modifiers::Modifiers::default(),
             data_links: super::data_link::DataLinks::default(),
@@ -109,7 +109,6 @@ impl EntityStore {
         self.health.remove(entity.slot);
         self.projectiles.remove(entity.slot);
         self.topology.remove(entity.slot);
-        self.attachments.remove(entity.slot);
         self.recorded_owner.remove(entity.slot);
         for tag in self.entity_components[i].tags.drain(..) {
             self.entity_tags[tag as usize]

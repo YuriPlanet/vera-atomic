@@ -69,7 +69,7 @@ fn six_independent_fixtures_produce_deterministic_programs() {
 #[test]
 fn numeric_binary_version_and_little_endian_layout_are_stable() {
     let bytes = compile("empty.ini", "").rules.to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 19];
+    let mut expected = vec![0x56, 0x41, 0, 20];
     // Zero tags, followed by twenty-two empty tables.
     expected.extend_from_slice(&[0; 23 * 4]);
     assert_eq!(bytes, expected);
@@ -80,7 +80,7 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     )
     .rules
     .to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 19];
+    let mut expected = vec![0x56, 0x41, 0, 20];
     expected.extend_from_slice(&0u32.to_le_bytes()); // tags
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(1); // House
@@ -226,7 +226,7 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
     let blueprint = &c.rules.entities[id(&c, RuleKind::Entity, "Blueprint_Building_Base")];
     assert_eq!(blueprint.blueprint, Some(true));
     assert_eq!(blueprint.footprint, [(0, 0), (1, 0)]);
-    let link = &c.rules.data_links[ability.data_link.unwrap().0 as usize];
+    let link = &c.rules.data_links[ability.data_links[0].0 as usize];
     assert!(link.conditions.iter().any(|op| matches!(
         op,
         C::HasTag {

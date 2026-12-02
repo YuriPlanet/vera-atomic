@@ -4,7 +4,7 @@
 //! Sparse, event-woken automatic production using the normal production escrow.
 
 use super::*;
-use engine_schema::{AbilityId, TriggerMode};
+use engine_schema::{AbilityId, TriggerMode, ValueInput, ValueOp};
 
 const AUTO_WORK_PER_FRAME: usize = 65_536;
 
@@ -38,6 +38,7 @@ pub(super) struct AutoProduction {
     next_house: usize,
     tags: Vec<bool>,
     counters: Vec<bool>,
+    condition_counters: Vec<bool>,
 }
 
 /// The wakeup index covers this explicitly supported subset of conditions.
@@ -47,10 +48,70 @@ pub(super) fn start_conditions_supported(rules: &Rules, ability: AbilityId) -> b
         &rules.abilities[ability.0 as usize].start_conditions,
         &|op| match op {
             Condition::Always => true,
-            Condition::OwnerHasEntityWithTag(tag) => (tag.0 as usize) < rules.tag_count(),
+            Condition::OwnerHasEntityWithTag(tag)
+            | Condition::HasTag {
+                actor: ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+                tag,
+                ..
+            } => (tag.0 as usize) < rules.tag_count(),
+            Condition::EntityAlive(
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+            ) => true,
+            Condition::SameOwner(a, b) => {
+                let bound = |actor| {
+                    matches!(
+                        actor,
+                        ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                    )
+                };
+                bound(a) && bound(b)
+            }
+            Condition::CompareValue { left, right, .. } => {
+                watched_value_supported(rules, left) && watched_value_supported(rules, right)
+            }
             _ => false,
         },
     )
+}
+
+fn watched_counter_supported(rules: &Rules, actor: ActorSelector, counter: CounterId) -> bool {
+    values::counter_supported(rules, actor, counter)
+        && matches!(
+            actor,
+            ActorSelector::Self_
+                | ActorSelector::Source
+                | ActorSelector::Target
+                | ActorSelector::OwnerHouse
+                | ActorSelector::CasterHouse
+        )
+}
+
+fn watched_value_supported(rules: &Rules, input: ValueInput) -> bool {
+    if !values::value_supported(rules, input, false) {
+        return false;
+    }
+    match input {
+        ValueInput::Integer(_) => true,
+        ValueInput::Counter(actor, id) => watched_counter_supported(rules, actor, id),
+        ValueInput::Expr(id) => rules.value_exprs[id.0 as usize]
+            .ops
+            .iter()
+            .all(|op| match *op {
+                ValueOp::Counter(actor, id) => watched_counter_supported(rules, actor, id),
+                ValueOp::Integer(_)
+                | ValueOp::Constant(_)
+                | ValueOp::Add
+                | ValueOp::Sub
+                | ValueOp::Mul
+                | ValueOp::Div
+                | ValueOp::Min
+                | ValueOp::Max
+                | ValueOp::Clamp
+                | ValueOp::Floor
+                | ValueOp::IfGte => true,
+                _ => false,
+            }),
+    }
 }
 
 impl AutoProduction {
@@ -83,6 +144,7 @@ impl AutoProduction {
             next_house: 0,
             tags: vec![false; rules.tag_count()],
             counters: vec![false; rules.counters().len()],
+            condition_counters: vec![false; rules.counters().len()],
         };
         for (index, ability) in rules.abilities.iter().enumerate() {
             if ability.trigger_mode != Some(TriggerMode::Auto) || ability.produce_entity.is_none() {
@@ -99,7 +161,12 @@ impl AutoProduction {
             let mut work = ability.start_conditions.clone();
             while let Some(condition) = work.pop() {
                 match condition {
-                    Condition::OwnerHasEntityWithTag(tag) => {
+                    Condition::OwnerHasEntityWithTag(tag)
+                    | Condition::HasTag {
+                        actor: ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+                        tag,
+                        ..
+                    } => {
                         if let Some(watched) = result.tags.get_mut(tag.0 as usize) {
                             *watched = true;
                         }
@@ -110,6 +177,23 @@ impl AutoProduction {
                         work.extend(def.all.iter().copied().map(Condition::Ref));
                         work.extend(def.any.iter().copied().map(Condition::Ref));
                         work.extend(def.not.map(Condition::Ref));
+                    }
+                    Condition::CompareValue { left, right, .. } => {
+                        for input in [left, right] {
+                            match input {
+                                ValueInput::Counter(_, id) => {
+                                    result.condition_counters[id.0 as usize] = true
+                                }
+                                ValueInput::Expr(id) => {
+                                    for op in &rules.value_exprs[id.0 as usize].ops {
+                                        if let ValueOp::Counter(_, id) = *op {
+                                            result.condition_counters[id.0 as usize] = true;
+                                        }
+                                    }
+                                }
+                                ValueInput::Integer(_) => {}
+                            }
+                        }
                     }
                     _ => {}
                 }
@@ -140,14 +224,31 @@ impl AutoProduction {
         }
     }
 
-    pub(super) fn wake_counter(&mut self, house: HouseId, counter: CounterId) {
+    pub(super) fn wake_counter(&mut self, house: HouseId, counter: CounterId, increased: bool) {
+        if (increased
+            && self
+                .counters
+                .get(counter.0 as usize)
+                .copied()
+                .unwrap_or(false))
+            || self
+                .condition_counters
+                .get(counter.0 as usize)
+                .copied()
+                .unwrap_or(false)
+        {
+            self.wake(house);
+        }
+    }
+
+    pub(super) fn wake_entity_counter(&mut self, entity: SlotHandle, counter: CounterId) {
         if self
-            .counters
+            .condition_counters
             .get(counter.0 as usize)
             .copied()
             .unwrap_or(false)
         {
-            self.wake(house);
+            self.wake_factory(entity);
         }
     }
 

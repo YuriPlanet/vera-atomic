@@ -13,6 +13,7 @@ pub(super) struct Lane {
     pub(super) rule: EffectOrigin,
     event: Event,
     pub(super) initial_debit: Option<PendingWrite>,
+    pub(super) captured: Option<std::sync::Arc<[(SlotHandle, i32, i32)]>>,
 }
 impl Lane {
     pub(super) fn new(id: EffectId, rule: EffectOrigin, event: Event) -> Self {
@@ -21,6 +22,7 @@ impl Lane {
             rule,
             event,
             initial_debit: None,
+            captured: None,
         }
     }
     fn next(&mut self, rules: &Rules, budget: &mut usize) -> BucketResult<Option<Effect>> {
@@ -180,16 +182,27 @@ impl Sim {
                             writes.leaves.push((lane.rule, effect, event));
                         }
                     }
-                    self.collect_leaves(group.context.event, &mut writes, &mut work)?;
+                    let captured = group.lanes.iter().find_map(|lane| lane.captured.as_deref());
+                    self.collect_leaves_with_group(
+                        group.context.event,
+                        &mut writes,
+                        &mut work,
+                        captured,
+                    )?;
                     group.lanes.retain_mut(|lane| lane.remaining(&self.rules));
                     if let Some(lane) = group.lanes.first() {
                         budget.reserve(lane.rule)?;
                     }
                     let accepted = if let Some(debit) = group.pending_cast_debit {
-                        let has_gameplay = writes.preview_gameplay_writes(self, budget)?;
+                        let has_gameplay =
+                            writes.preview_gameplay_writes(self, &mut budget, debit)?;
                         if has_gameplay {
                             writes.pending.push(debit);
                             group.pending_cast_debit = None;
+                        } else {
+                            // The stage may be effective only when the fee is
+                            // omitted (for example, an unaffordable enqueue).
+                            writes.pending.clear();
                         }
                         has_gameplay
                     } else {

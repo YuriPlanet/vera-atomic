@@ -1,0 +1,228 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+
+impl Sim {
+    /// Advances one frame. The first successful step returns frame 1.
+    pub fn step(&mut self, commands: &[Command]) -> Result<u64, StepError> {
+        if self.halted {
+            return Err(StepError::Halted);
+        }
+        let result = self.step_inner(commands);
+        if result.is_err() {
+            self.halted = true;
+        }
+        result
+    }
+    fn step_inner(&mut self, commands: &[Command]) -> Result<u64, StepError> {
+        self.diagnostics.clear();
+        self.splash_work_remaining = MAX_FRAME_SPLASH_WORK;
+        self.effect_work_remaining = MAX_FRAME_EFFECT_WORK;
+        self.topology_work_remaining = topology::preflight::MAX_TOPOLOGY_WORK;
+        self.area_work_remaining = MAX_FRAME_AREA_WORK;
+        self.tile_placements_remaining = TILE_PLACEMENTS_PER_FRAME;
+        self.movement.clear_diagnostics();
+        self.tile_effects.clear_diagnostic();
+        self.weapons.clear_diagnostics();
+        self.reset_production_work();
+        self.reset_ability_diagnostics();
+        self.roots.clear();
+        self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
+        self.begin_data_link_frame();
+        for command in commands {
+            let root = match *command {
+                Command::Spawn {
+                    template,
+                    house,
+                    position,
+                } => {
+                    if house.0 as usize >= self.houses.len() {
+                        return Err(StepError::InvalidHouse(house));
+                    }
+                    if self.rules.templates().get(template.0 as usize).is_none() {
+                        return Err(StepError::InvalidTemplate(template));
+                    }
+                    if self.rules.templates()[template.0 as usize]
+                        .locomotor
+                        .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+                        .is_some_and(|locomotor| {
+                            locomotor.mode == Some(engine_schema::LocomotorMode::Ballistic)
+                        })
+                    {
+                        return Err(StepError::InvalidProjectileTemplate(template));
+                    }
+                    if !self.can_spawn_topology(template, position) {
+                        return Err(StepError::InvalidPosition);
+                    }
+                    let pose = SpatialPose {
+                        position,
+                        z: self.terrain_z(position).unwrap_or(SimFixed::from_bits(0)),
+                        layer: Layer::Ground,
+                        surface_id: 0,
+                    };
+                    let entity = self.register_spawn(template, house, pose)?;
+                    self.spawn_topology(entity, template, position);
+                    Some(Event {
+                        bucket: Some(Bucket::Spawn),
+                        subject: SlotTarget::Entity(entity),
+                        source: None,
+                        caster_house: Some(house),
+                        target: None,
+                        depth: 0,
+                        sequence_parent: None,
+                    })
+                }
+                Command::Despawn { entity } => {
+                    let entity = self
+                        .registry
+                        .get(entity)
+                        .ok_or(StepError::InvalidEntity(entity))?;
+                    self.despawn_entity(entity);
+                    None
+                }
+                Command::AddCounter {
+                    target,
+                    counter,
+                    delta,
+                } => {
+                    let target = match self.resolve_target(target) {
+                        Some(SlotTarget::House(h)) if h.0 as usize >= self.houses.len() => {
+                            return Err(StepError::InvalidHouse(h));
+                        }
+                        Some(target) => target,
+                        None => {
+                            let ScopeTarget::Entity(id) = target else {
+                                unreachable!("only entity targets need registry resolution");
+                            };
+                            return Err(StepError::InvalidEntity(id));
+                        }
+                    };
+                    if self.rules.counters().get(counter.0 as usize).is_none() {
+                        return Err(StepError::InvalidCounter(counter));
+                    }
+                    if self.counter_slot(target, counter).is_none() {
+                        return Err(StepError::CounterScopeMismatch(counter));
+                    }
+                    self.add_counter(target, counter, delta)
+                        .then(|| Event::counter(target, counter, 0))
+                }
+                Command::SetAlliance { house, alliance } => {
+                    let Some(setup) = self.house_setup.get_mut(house.0 as usize) else {
+                        return Err(StepError::InvalidHouse(house));
+                    };
+                    let old_alliance = setup.alliance;
+                    setup.alliance = alliance;
+                    scopes::ensure_group(&mut self.alliances, alliance);
+                    if old_alliance != alliance
+                        && !self.house_setup.iter().any(|h| h.alliance == old_alliance)
+                    {
+                        scopes::remove_empty_group(&mut self.alliances, old_alliance);
+                    }
+                    None
+                }
+                Command::RequestAbility {
+                    house,
+                    caster,
+                    ability,
+                } => {
+                    if self
+                        .rules
+                        .abilities
+                        .get(ability.0 as usize)
+                        .is_some_and(|def| {
+                            def.queue_manager.is_some() || def.produce_entity.is_some()
+                        })
+                    {
+                        self.request_production(house, caster, ability)
+                    } else {
+                        self.trace_event(RuleTraceEvent::Request {
+                            house,
+                            caster,
+                            ability,
+                        });
+                        self.request_active_ability(house, caster, ability);
+                        None
+                    }
+                }
+                Command::CancelOperation {
+                    house,
+                    entity,
+                    operation,
+                } => {
+                    self.cancel_operation(house, entity, operation);
+                    None
+                }
+                Command::SelectAbilityTarget {
+                    house,
+                    caster,
+                    cast,
+                    target,
+                } => {
+                    self.trace_event(RuleTraceEvent::Select {
+                        house,
+                        caster,
+                        cast,
+                        target,
+                    });
+                    self.select_active_target(house, caster, cast, target);
+                    None
+                }
+                Command::Move {
+                    house,
+                    ref entities,
+                    target,
+                    append,
+                } => {
+                    let entities = self.movement_entities(entities);
+                    self.issue_movement(house, &entities, &[target], append, false);
+                    None
+                }
+                Command::Patrol {
+                    house,
+                    ref entities,
+                    ref points,
+                    append,
+                } => {
+                    let entities = self.movement_entities(entities);
+                    self.issue_movement(house, &entities, points, append, true);
+                    None
+                }
+            };
+            if let Some(root) = root {
+                self.roots.push(root);
+            }
+            self.roots.append(&mut self.operation_counter_events);
+        }
+        self.begin_status_frame();
+        let mut roots = std::mem::take(&mut self.roots);
+        let mut frame_derived = 0;
+        let mut frame_fused = false;
+        for root in roots.drain(..) {
+            if !frame_fused {
+                self.drain(root, &[], &mut frame_derived, &mut frame_fused);
+            }
+        }
+        self.roots = roots;
+        self.advance_movement();
+        self.refresh_attachments();
+        self.advance_projectiles(&mut frame_derived, &mut frame_fused);
+        self.advance_tile_effects(&mut frame_derived, &mut frame_fused);
+        self.settle_effects(&mut frame_derived, &mut frame_fused);
+        self.drain_operation_counters(&mut frame_derived, &mut frame_fused);
+        self.advance_production(&mut frame_derived, &mut frame_fused);
+        self.advance_abilities(&mut frame_derived, &mut frame_fused);
+        if !frame_fused {
+            self.auto_weapons(&mut frame_derived, &mut frame_fused);
+            self.settle_effects(&mut frame_derived, &mut frame_fused);
+        }
+        self.drain_due_events(&mut frame_derived, &mut frame_fused);
+        self.settle_effects(&mut frame_derived, &mut frame_fused);
+        self.drain_due_statuses(&mut frame_derived, &mut frame_fused);
+        self.settle_effects(&mut frame_derived, &mut frame_fused);
+        self.drain_operation_counters(&mut frame_derived, &mut frame_fused);
+        self.advance_auto_production(&mut frame_derived, &mut frame_fused);
+        self.drain_operation_counters(&mut frame_derived, &mut frame_fused);
+        Ok(self.frame)
+    }
+}

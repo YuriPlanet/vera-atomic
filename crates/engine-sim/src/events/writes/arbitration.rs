@@ -28,9 +28,16 @@ impl Sim {
         let explicit = destroyed.len();
         for index in 0..explicit {
             let (entity, write) = destroyed[index];
-            let children = self.topology_children(entity);
-            budget.spend_topology(children.len(), write.rule)?;
-            destroyed.extend(children.iter().copied().map(|child| (child, write)));
+            let contained = self.container_children(entity);
+            let attached = self.attachment_children(entity);
+            budget.spend_topology(contained.len() + attached.len(), write.rule)?;
+            destroyed.extend(
+                contained
+                    .iter()
+                    .chain(attached)
+                    .copied()
+                    .map(|child| (child, write)),
+            );
         }
         destroyed.sort_unstable_by_key(|(entity, write)| (*entity, write.rule));
         destroyed.dedup_by_key(|(entity, _)| *entity);
@@ -47,6 +54,32 @@ impl Sim {
                 }
             })
             .collect();
+        let topology_ops: Vec<_> = topology.iter().map(|(op, _)| *op).collect();
+        let mut enqueue_blocked = destroyed_entities.clone();
+        enqueue_blocked.extend(invalidated.iter().map(|(entity, _)| *entity));
+        enqueue_blocked.extend(self.topology_participants(&topology_ops));
+        enqueue_blocked.sort_unstable();
+        enqueue_blocked.dedup();
+        let mut moves: Vec<_> = writes
+            .iter()
+            .filter_map(|write| {
+                if let (SlotTarget::Entity(entity), Write::Move(cell)) = (write.target, write.op) {
+                    Some((entity, cell.x, cell.y, write.rule))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        moves.sort_unstable();
+        for (index, &(entity, x, y, rule)) in moves.iter().enumerate() {
+            if enqueue_blocked.binary_search(&entity).is_ok()
+                || (index > 0
+                    && moves[index - 1].0 == entity
+                    && (moves[index - 1].1, moves[index - 1].2) != (x, y))
+            {
+                return Err((rule, DiagnosticKind::InvalidTopology));
+            }
+        }
         let prepared_topology = if topology.is_empty() {
             Vec::new()
         } else {
@@ -103,6 +136,50 @@ impl Sim {
             }
             prepared
         };
+        if !moves.is_empty() {
+            let mut claims = self.prepared_topology_cells(&prepared_topology);
+            for write in writes.iter() {
+                if let (SlotTarget::Entity(entity), Write::Transform(template, _)) =
+                    (write.target, write.op)
+                {
+                    let origin = self
+                        .position_slot(entity)
+                        .expect("preflighted transform")
+                        .cell_floor();
+                    claims.extend(
+                        self.template_cells(template, origin)
+                            .expect("preflighted footprint"),
+                    );
+                }
+            }
+            claims.sort_unstable();
+            moves.dedup_by_key(|movement| movement.0);
+            let mut destinations = Vec::with_capacity(moves.len());
+            for (entity, x, y, rule) in moves {
+                let destination = self
+                    .preflight_single_movement(
+                        entity,
+                        CellCoord { x, y },
+                        &claims,
+                        &mut budget.topology_remaining,
+                    )
+                    .map_err(|()| (rule, DiagnosticKind::TopologyWorkLimit))?
+                    .ok_or((rule, DiagnosticKind::InvalidTopology))?;
+                let claim = claims
+                    .binary_search(&destination)
+                    .expect_err("movement skips claimed cells");
+                claims.insert(claim, destination);
+                destinations.push((entity, destination));
+            }
+            for write in writes.iter_mut() {
+                if let (SlotTarget::Entity(entity), Write::Move(_)) = (write.target, write.op) {
+                    let index = destinations
+                        .binary_search_by_key(&entity, |entry| entry.0)
+                        .expect("movement was preflighted");
+                    write.op = Write::Move(destinations[index].1);
+                }
+            }
+        }
         // Derive all production and ability refunds only after conflict checks.
         let mut refundable = destroyed;
         refundable.append(&mut invalidated);
@@ -148,6 +225,7 @@ impl Sim {
                 });
             }
         }
+        self.prepare_enqueues(writes, &enqueue_blocked)?;
         let has_transfers = writes
             .iter()
             .any(|write| matches!(write.op, Write::Transfer(..)));
@@ -191,6 +269,8 @@ impl Sim {
                 && !matches!(
                     merged.op,
                     Write::Launch(..)
+                        | Write::Enqueue(..)
+                        | Write::Move(..)
                         | Write::Transfer(..)
                         | Write::Topology(..)
                         | Write::RecordOwner
@@ -208,25 +288,17 @@ impl Sim {
                 {
                     return Err((
                         merged.rule.min(next.rule),
-                        DiagnosticKind::ConflictingDamageWrites,
+                        DiagnosticKind::ConflictingCounterWrites,
                     ));
                 }
-                let preferred = |event: Event| {
-                    (
-                        event.caster_house.is_none(),
-                        event.caster_house,
-                        event.source.is_none(),
-                        event.source,
-                    )
-                };
                 let choose_next = match (merged.op, next.op) {
                     (Write::Signal(_, a), Write::Signal(_, b)) => match (a.reset, b.reset) {
                         (Some(a), Some(b)) if a != b => b < a,
                         (None, Some(_)) => true,
                         (Some(_), None) => false,
-                        _ => preferred(next.event) < preferred(merged.event),
+                        _ => preferred_event(next.event) < preferred_event(merged.event),
                     },
-                    _ => preferred(next.event) < preferred(merged.event),
+                    _ => preferred_event(next.event) < preferred_event(merged.event),
                 };
                 if choose_next {
                     merged.event = next.event;

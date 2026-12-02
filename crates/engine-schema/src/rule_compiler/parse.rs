@@ -234,7 +234,7 @@ macro_rules! enumeration { ($t:ident { $($s:literal => $v:ident),* $(,)? }) => {
 enumeration!(Scope { "Entity" => Entity, "House" => House, "Ally" => Ally, "Global" => Global });
 enumeration!(Component { "Transform" => Transform, "Vitality" => Vitality, "Weapons" => Weapons, "Appearance" => Appearance, "Collider" => Collider, "EcaHost" => EcaHost, "Counters" => Counters, "Abilities" => Abilities, "CommandQueue" => CommandQueue, "UiBindings" => UiBindings, "UiGrants" => UiGrants });
 enumeration!(Relation { "Self" => Self_, "Ally" => Ally, "Enemy" => Enemy, "Neutral" => Neutral });
-enumeration!(TriggerMode { "Active" => Active, "Auto" => Auto, "Passive" => Passive, "Continuous" => Continuous, "ActiveOrAuto" => ActiveOrAuto });
+enumeration!(TriggerMode { "Active" => Active, "Auto" => Auto, "Passive" => Passive, "Continuous" => Continuous });
 enumeration!(CostMode { "Prepay" => Prepay, "DuringCharge" => DuringCharge, "PayOnCast" => PayOnCast });
 enumeration!(QueueMode { "SingleThread" => SingleThread, "MultiThread_Parallel" => MultiThreadParallel });
 enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Transfer });
