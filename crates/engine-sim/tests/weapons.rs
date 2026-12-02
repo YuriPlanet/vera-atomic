@@ -71,11 +71,11 @@ fn setup() -> (Sim, Vec<EntityId>) {
     (sim, entities)
 }
 #[test]
-fn first_eligible_slot_cooldown_enemy_and_armor_permission() {
+fn first_eligible_slot_respects_cooldown_enemy_and_target_filter() {
     let (mut sim, ids) = setup();
     assert_eq!(sim.health(ids[1]), Some((80, 100))); // Primary is chosen despite nearer air.
     assert_eq!(sim.health(ids[2]), Some((100, 100)));
-    assert_eq!(sim.health(ids[3]), Some((100, 100))); // inherited armor permission blocks acquire
+    assert_eq!(sim.health(ids[3]), Some((100, 100))); // explicit target filter excludes the closer unit
     assert_eq!(sim.health(ids[4]), Some((100, 100))); // allied
     sim.step(&[]).unwrap();
     assert_eq!(sim.health(ids[1]), Some((80, 100)));
@@ -108,10 +108,13 @@ fn slot_reuse_starts_a_fresh_cooldown_and_hashes_match() {
 fn runtime_rejects_unmapped_or_incomplete_weapons() {
     let c = compile_ini("auto.ini", INPUT).unwrap();
     assert!(Sim::try_new(c.rules, 2).is_err());
+    assert!(compile_ini("invalid-range.ini", &INPUT.replace("Radius=8", "Radius=65")).is_err());
     for invalid in [
-        INPUT.replace("Range=8", "Range=65"),
         INPUT.replace("Cooldown=2", "Cooldown=0"),
-        INPUT.replace("Eff_DealDamage(Target,20,Round)", "Eff_DestroySelf"),
+        INPUT.replace(
+            "Eff_DealDamage(Target,20,Warhead=Round)",
+            "Eff_SpawnEntity(GroundUnit)",
+        ),
     ] {
         let rules = compile_ini("invalid.ini", &invalid).unwrap().rules;
         assert!(
@@ -209,7 +212,7 @@ fn nearest_tie_uses_entity_slot_and_all_shots_share_the_frame_snapshot() {
 #[test]
 fn crowded_acquisition_stops_at_the_work_budget_without_partial_choice() {
     use engine_sim::WeaponDiagnosticKind;
-    let expanded = INPUT.replace("Range=8", "Range=64");
+    let expanded = INPUT.replace("Radius=8", "Radius=64");
     let c = compile_ini("budget.ini", &expanded).unwrap();
     let shooter = c.symbols.template("Shooter").unwrap();
     let target = c.symbols.template("GroundUnit").unwrap();
@@ -272,7 +275,7 @@ fn crowded_acquisition_stops_at_the_work_budget_without_partial_choice() {
 
 #[test]
 fn moving_target_crosses_chunk_boundary_and_enters_range() {
-    let input=INPUT.replace("\r\n", "\n").replace("Range=8","Range=2").replace("Components=Transform,Vitality\nVitality.MaxHP=100\nTags=Ground", "Components=Transform,Vitality,Locomotor_Track,CommandQueue\nVitality.MaxHP=100\nLocomotor=Run\nTags=Ground") + "\n[Locomotor:Run]\nMode=GroundTrack\nSpeed=1\n";
+    let input=INPUT.replace("\r\n", "\n").replace("Radius=8","Radius=2").replace("Components=Transform,Vitality\nVitality.MaxHP=100\nTags=Ground", "Components=Transform,Vitality,CommandQueue\nVitality.MaxHP=100\nLocomotor=Run\nTags=Ground") + "\n[Locomotor:Run]\nMode=GroundTrack\nSpeed=1\n";
     let c = compile_ini("movement.ini", &input).unwrap();
     let mut sim = Sim::try_new_on_map(
         c.rules,
@@ -331,7 +334,7 @@ fn accepted_simultaneous_shots_keep_their_firepower_after_source_death() {
         "[Entity:Fragile]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=20\nWeapons.Slots=Gun\nEvents=Power\n\
          [Entity:Armored]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=40\nWeapons.Slots=Gun\n\
          [Event:Power]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,WeaponDamage,2)\n\
-         [WeaponSlot:Gun]\nRange=2\nAbility=Fire\n\
+         [SearchArea:Acquisition]\nRadius=2\n[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\n\
          [Ability:Fire]\nTriggerMode=Auto\nCooldown=2\nEffects=Eff_DealDamage(Target,20)\n",
     )
     .unwrap();
@@ -373,7 +376,7 @@ fn out_of_range_and_allied_units_do_not_spend_armor_lookup_budget() {
     let input = format!(
         "{}\n[Armor:Chain0]\n{inheritance}\n[Entity:Bystander]\n\
          Components=Transform,Vitality\nVitality.MaxHP=100\nVitality.Armor=Chain240\nTags=Ground\n",
-        INPUT.replace("Range=8", "Range=2")
+        INPUT.replace("Radius=8", "Radius=2")
     );
     let rules = compile_ini("armor-budget.ini", &input).unwrap();
     let spawn = |name, house, x, y| Command::Spawn {
@@ -427,7 +430,7 @@ fn out_of_range_and_allied_units_do_not_spend_armor_lookup_budget() {
 #[test]
 fn frame_budget_rotates_the_first_shooter_without_starving_later_slots() {
     use engine_sim::WeaponDiagnosticKind;
-    let input = INPUT.replace("Range=8", "Range=64");
+    let input = INPUT.replace("Radius=8", "Radius=64");
     let c = compile_ini("budget.ini", &input).unwrap();
     let shooter = c.symbols.template("Shooter").unwrap();
     let target = c.symbols.template("GroundUnit").unwrap();

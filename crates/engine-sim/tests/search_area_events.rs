@@ -194,7 +194,7 @@ fn search_preserves_source_and_self_while_rebinding_target() {
     let ini = "[Tag:SourceMark]\n[Tag:SelfMark]\n[Tag:TargetMark]\n\
 [Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\n\
 [Entity:Victim]\nVitality.MaxHP=100\nEvents=Hurt\n\
-[WeaponSlot:Gun]\nRange=8\nAbility=Fire\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,1)\n\
+[SearchArea:GunAcquisition]\nRadius=8\n[WeaponSlot:Gun]\nSearchArea=GunAcquisition\nAbility=Fire\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,1)\n\
 [Filter:Enemy]\nAllowRelation=Enemy\n[SearchArea:A]\nRadius=4\nMaxTargets=1\nTargetFilter=Enemy\n\
 [Event:Hurt]\nEvent=OnPostTakeDamage\nEffect=Source,Subject,Selected\n\
 [Effect:Source]\nOp=Eff_SearchArea(Self,A,MarkSource)\n[Effect:Subject]\nOp=Eff_SearchArea(Self,A,MarkSelf)\n\
@@ -248,10 +248,7 @@ fn nested_area_references_respect_depth_and_staged_damage_hooks() {
     );
     for (event, op) in [
         ("OnPreFatalDamage", "Eff_PreventDeath()"),
-        (
-            "OnPreTakeDamage",
-            "Eff_InterceptDamageToCounter(Self,Shield)",
-        ),
+        ("OnPreTakeDamage", "Eff_SetDamage(0)"),
     ] {
         let ini = format!(
             "[Counter:Shield]\nScope=Entity\nMin=0\nMax=10\nInitial=10\n[Entity:Host]\nVitality.MaxHP=100\nEvents=Hook\n[SearchArea:A]\nRadius=0\n[Event:Hook]\nEvent={event}\nEffect=Sequence\n[Effect:Sequence]\nSequence=Stage\n[Effect:Stage]\nOp=Eff_SearchArea(Self,A,Leaf)\n[Effect:Leaf]\nOp={op}\n"
@@ -369,7 +366,7 @@ fn failed_nested_area_never_spends_leaf_budget_regardless_of_set_order() {
     let tags = vec!["Candidate"; 9000].join(",");
     let mut children = vec!["ADamage"; 1000];
     children.push("ZFail");
-    let probe_damage = std::iter::repeat_n("Eff_DealDamage(Self,1,Blast)", 5400)
+    let probe_damage = std::iter::repeat_n("Eff_DealDamage(Self,1,Warhead=Blast)", 5400)
         .collect::<Vec<_>>()
         .join(",");
     for reverse in [false, true] {
@@ -384,7 +381,7 @@ fn failed_nested_area_never_spends_leaf_budget_regardless_of_set_order() {
 [SearchArea:B]\nRadius=10\nMaxTargets=8\nTargetFilter=F\n\
 [Event:HostEvent]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,A,Bundle)\n\
 [Event:ProbeEvent]\nEvent=OnSpawn\nEffect=Eff_SetTag(Self,Passed,true),{probe_damage}\n\
-[Effect:Bundle]\nSet={}\n[Effect:ADamage]\nOp=Eff_DealDamage(Self,1,Blast)\n\
+[Effect:Bundle]\nSet={}\n[Effect:ADamage]\nOp=Eff_DealDamage(Self,1,Warhead=Blast)\n\
 [Effect:ZFail]\nOp=Eff_SearchArea(Self,B,ADamage)\n",
             children.join(",")
         );

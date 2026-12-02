@@ -51,8 +51,8 @@ pub struct Observations {
     pub replaced: bool,
 }
 pub fn record() -> io::Result<(Replay, Observations)> {
-    let compiled =
-        compile_ini("m2-500.ini", RULES).map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let compiled = compile_ini("movement-lifecycle.ini", RULES)
+        .map_err(|e| io::Error::other(format!("{e:?}")))?;
     let wall = compiled.symbols.template("Wall").unwrap();
     let tank_template = compiled.symbols.template("Tank").unwrap();
     let spawn_wall = || Command::Spawn {
@@ -129,7 +129,7 @@ pub fn record() -> io::Result<(Replay, Observations)> {
     Ok((recorder.finish()?, observations))
 }
 pub fn verify(replay: &Replay) -> Result<Vec<u64>, ReplayError> {
-    let rules = compile_ini("m2-500.ini", RULES)
+    let rules = compile_ini("movement-lifecycle.ini", RULES)
         .expect("valid scenario rules")
         .rules;
     replay.verify_on_map(rules, map())
@@ -138,7 +138,7 @@ pub fn verify(replay: &Replay) -> Result<Vec<u64>, ReplayError> {
 pub fn matches_golden(hashes: &[u64]) -> bool {
     matches_fixture(
         hashes,
-        include_str!("../../../tests/fixtures/m2-500-hashes.txt"),
+        include_str!("../../../tests/fixtures/movement-lifecycle-hashes.txt"),
     )
 }
 
@@ -151,7 +151,7 @@ fn matches_fixture(hashes: &[u64], fixture: &str) -> bool {
 mod tests {
     use super::*;
     #[test]
-    fn m2_500_record_verify_golden_and_mutation() {
+    fn movement_lifecycle_replay_has_golden_and_first_changed_frame_200() {
         let (replay, observed) = record().unwrap();
         assert!(observed.congested, "expected congestion");
         assert!(
@@ -166,11 +166,11 @@ mod tests {
             .collect::<String>();
         assert!(matches_fixture(&hashes, &crlf));
         let actual: String = hashes.iter().map(|h| format!("{h:016x}\n")).collect();
-        if std::env::var_os("UPDATE_M2_REPLAY_FIXTURE").is_some() {
+        if std::env::var_os("UPDATE_MOVEMENT_REPLAY_FIXTURE").is_some() {
             std::fs::write(
                 concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/tests/fixtures/m2-500-hashes.txt"
+                    "/tests/fixtures/movement-lifecycle-hashes.txt"
                 ),
                 actual,
             )

@@ -6,7 +6,7 @@
 
 ## 2. 参数别名
 
-`[WeaponSlot:X]` 使用 `SearchArea=名称`。旧 `Range` 在编译时展开为圆柱、按近到远选择一名目标的同一强类型定义，两种键互斥。新规则可以给区域附加 `TargetFilter`，与武器槽和能力自己的检查取交集。独立 `Interceptor.Range` 的兼容预设留待 `Status` 切片。非零表面可用于精确筛选，生成桥面与高度碰撞另验收。
+`[WeaponSlot:X]` 使用 `SearchArea=名称`。缺省形状为圆柱，按近到远选取目标。区域 `TargetFilter` 与武器槽和能力自己的检查取交集。`Interceptor.Range` 经 `PointDefense` 预设映射到 `SearchArea.Radius`，已验收规则等价与实际拦截。`SurfaceId` 支持精确筛选，当前生成使用表面 0，桥面和高度碰撞各有独立验收。[点防御运行回归](../crates/engine-sim/tests/status_presets.rs)
 
 ### SearchArea 运行契约
 
@@ -28,4 +28,4 @@
 1. 地形跟随和弹道的逐帧位置更新先提交，事件查询和帧快照再读取同一坐标。周期触发与效果组合无法提供这份连续的空间状态。
 2. 弹道 `Height` 仍是轨迹参数。世界高度来自已提交的实体姿态，本次无需新的 INI 字段或预设映射。
 3. 地面移动按格对齐，弹道按发射与瞄准高程推进，索敌和地格复用姿态判定候选，绘制和选取共用同一高度。
-4. `EntityStore` 是位置、层和表面的唯一数据所有者。索引由姿态派生。地格只查询实际所在格的 `Ground`、表面 0。旧武器范围使用 XY，命名球体可以按 XYZ 索敌。[实体姿态与表现契约](primitive-contracts.md)
+4. `EntityStore` 是位置、层和表面的唯一数据所有者。索引由姿态派生。地格只查询实际所在格的 `Ground`、表面 0。圆柱按 XY 索敌，球体按 XYZ 索敌。[实体姿态与表现契约](primitive-contracts.md)

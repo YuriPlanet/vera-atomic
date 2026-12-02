@@ -11,12 +11,25 @@ fn run_shield(
     cap: i64,
     penetration: &str,
 ) -> (i64, i64, i64, i64, i64) {
+    let final_damage = "DamageContext.Final";
+    let available = "Sub(Counter(Self,Barrier),10)";
+    let armor = "ArmorFactor(Shield)";
+    let eligible = format!(
+        "Min(IfGTE(0,{cap},{final_damage},{cap}),Sub({final_damage},Floor(Mul({final_damage},{penetration}))))"
+    );
+    let needed = format!("Floor(Mul({eligible},{armor}))");
+    let spent = format!("Min({available},{needed})");
+    let removed = if overflow == "Discard" {
+        eligible
+    } else {
+        format!("IfGTE({available},{needed},{eligible},Floor(Div({available},{armor})))")
+    };
     let ini = format!(
         r"
 [Armor:Body]
 [Armor:Shield]
 [Warhead:Hit]
-Verses=Body(50%,yes,yes,yes),Shield({factor},yes,yes,yes)
+Verses=Body(50%),Shield({factor})
 [Counter:Barrier]
 Scope=Entity
 Min=10
@@ -37,25 +50,20 @@ Scope=Entity
 Min=0
 Max=1000
 Initial=0
-[ValueExpr:Raw]
-Expr=DamageContext.Raw
-[ValueExpr:Absorbed]
-Expr=DamageContext.Absorbed
-[ValueExpr:Final]
-Expr=DamageContext.Final
 [Entity:Unit]
 Vitality.MaxHP=100
 Vitality.Armor=Body
 Events=Hit,Shield,Observe
 [Event:Hit]
 Event=OnSpawn
-Effect=Eff_DealDamage(Self,100,Hit)
+Effect=Eff_DealDamage(Self,100,Warhead=Hit)
 [Event:Shield]
 Event=OnPreArmorDamage
-Effect=Eff_RedirectDamageToCounter(Self,Barrier,Shield,{cap},{penetration},{overflow})
+Order=0
+Effect=Eff_SetDamage(Sub({final_damage},{removed})),Eff_AddCounter(Self,Barrier,Sub(0,{spent}))
 [Event:Observe]
 Event=OnPostTakeDamage
-Effect=Eff_AddCounterValue(Self,Raw,Raw),Eff_AddCounterValue(Self,Absorbed,Absorbed),Eff_AddCounterValue(Self,Final,Final)
+Effect=Eff_AddCounter(Self,Raw,DamageContext.Raw),Eff_AddCounter(Self,Absorbed,DamageContext.Absorbed),Eff_AddCounter(Self,Final,DamageContext.Final)
 "
     );
     let compiled = compile_ini("shield-values.ini", &ini).unwrap();
@@ -84,7 +92,7 @@ Effect=Eff_AddCounterValue(Self,Raw,Raw),Eff_AddCounterValue(Self,Absorbed,Absor
 }
 
 #[test]
-fn redirect_applies_penetration_cap_and_shield_armor_before_body_armor() {
+fn ordered_values_apply_penetration_cap_and_shield_armor_before_body_armor() {
     // 25 raw bypasses; 40 is eligible, 30 shield units at 200% pay for
     // 15 raw. The other 45 raw is above the cap and always passes.
     assert_eq!(
@@ -117,15 +125,21 @@ Expr=5
 Expr=8
 [Entity:Unit]
 Vitality.MaxHP=100
-Events=Hit,{first},{second}
+Events=Hit,Earlier,{first},{second}
 [Event:Hit]
 Event=OnSpawn
 Effect=Eff_DealDamage(Self,20)
+[Event:Earlier]
+Event=OnPreArmorDamage
+Order=-5
+Effect=Eff_SetDamage(15),Eff_AddCounter(Self,Marker,2)
 [Event:{first}]
 Event=OnPreArmorDamage
+Order=0
 Effect=Eff_SetDamage(Small),Eff_AddCounter(Self,Marker,1)
 [Event:{second}]
 Event=OnPreArmorDamage
+Order=0
 Effect=Eff_SetDamage(Large)
 "
         );
@@ -147,7 +161,7 @@ Effect=Eff_SetDamage(Large)
         assert_eq!(sim.counter(ScopeTarget::Entity(entity), marker), Some(0));
         assert_eq!(
             sim.diagnostics()[0].kind,
-            DiagnosticKind::AmbiguousInterception
+            DiagnosticKind::ConflictingDamageWrites
         );
     }
 }
@@ -225,13 +239,14 @@ Event=OnSpawn
 Effect=Eff_DealDamage(Self,20)
 [Event:Rewrite]
 Event=OnPreTakeDamage
-Effect=Eff_AddCounterValue(Self,Before,Health),Eff_AddCounterValue(Self,Fraction,Fraction),Eff_SetDamage(Replacement)
+Order=0
+Effect=Eff_AddCounter(Self,Before,Health),Eff_AddCounter(Self,Fraction,Fraction),Eff_SetDamage(Replacement)
 [Event:Save]
 Event=OnPreFatalDamage
 Effect=Eff_PreventDeath()
 [Event:Observe]
 Event=OnPostTakeDamage
-Effect=Eff_AddCounterValue(OwnerHouse,Dealt,Actual)
+Effect=Eff_AddCounter(OwnerHouse,Dealt,Actual)
 ").unwrap();
     let unit = compiled.symbols.template("Unit").unwrap();
     let dealt = compiled.symbols.counter("Dealt").unwrap();
@@ -252,4 +267,119 @@ Effect=Eff_AddCounterValue(OwnerHouse,Dealt,Actual)
     assert_eq!(sim.counter(ScopeTarget::Entity(entity), before), Some(100));
     assert_eq!(sim.counter(ScopeTarget::Entity(entity), fraction), Some(-1));
     assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), dealt), Some(99));
+}
+
+#[test]
+fn two_layers_use_explicit_order_and_share_the_prestate_with_equal_order_rules() {
+    for (outer, inner) in [("A", "Z"), ("Z", "A")] {
+        let source = format!(
+            r"
+[Counter:Outer]
+Scope=Entity
+Min=0
+Max=25
+Initial=25
+[Counter:Inner]
+Scope=Entity
+Min=0
+Max=80
+Initial=80
+[Counter:Observed]
+Scope=Entity
+Min=0
+Max=100
+Initial=0
+[Entity:Unit]
+Vitality.MaxHP=100
+Events=Hit,{outer},{inner},Observe
+[Event:Hit]
+Event=OnSpawn
+Effect=Eff_DealDamage(Self,100)
+[Event:{outer}]
+Event=OnPreArmorDamage
+Order=-1
+Effect=Eff_SetDamage(Sub(DamageContext.Final,Counter(Self,Outer))),Eff_AddCounter(Self,Outer,-25)
+[Event:{inner}]
+Event=OnPreArmorDamage
+Order=0
+Condition=Cond_ValueGTE(DamageContext.Absorbed,25)
+Effect=Eff_SetDamage(0),Eff_AddCounter(Self,Inner,Sub(0,DamageContext.Final))
+[Event:Observe]
+Event=OnPreArmorDamage
+Order=0
+Condition=Cond_CounterLT(Self,Outer,1)
+Effect=Eff_SetCounter(Self,Observed,DamageContext.Final)
+"
+        );
+        let compiled = compile_ini("ordered-shield-layers.ini", &source).unwrap();
+        let unit = compiled.symbols.template("Unit").unwrap();
+        let mut sim = Sim::new(compiled.rules, 1);
+        sim.step(&[Command::Spawn {
+            template: unit,
+            house: HouseId(0),
+            position: Position {
+                x: SimFixed::from_int(0),
+                y: SimFixed::from_int(0),
+            },
+        }])
+        .unwrap();
+        let entity = sim.entities().next().unwrap();
+        assert_eq!(sim.health(entity), Some((100, 100)));
+        for (name, expected) in [("Outer", 0), ("Inner", 5), ("Observed", 75)] {
+            assert_eq!(
+                sim.counter(
+                    ScopeTarget::Entity(entity),
+                    compiled.symbols.counter(name).unwrap()
+                ),
+                Some(expected)
+            );
+        }
+        assert!(sim.diagnostics().is_empty());
+    }
+}
+
+#[test]
+fn armor_factor_and_counter_debit_handle_full_i64_inputs() {
+    let compiled = compile_ini(
+        "large-shield.ini",
+        r"
+[Armor:Shield]
+[Warhead:Hit]
+Verses=Shield(200%)
+[Counter:Barrier]
+Scope=Entity
+Min=-9223372036854775808
+Max=9223372036854775807
+Initial=9223372036854775807
+[Entity:Unit]
+Vitality.MaxHP=100
+Events=Hit,Shield
+[Event:Hit]
+Event=OnSpawn
+Effect=Eff_DealDamage(Self,9223372036854775807,Warhead=Hit)
+[Event:Shield]
+Event=OnPreArmorDamage
+Order=0
+Effect=Eff_SetDamage(0),Eff_AddCounter(Self,Barrier,Sub(0,Floor(Mul(DamageContext.Final,ArmorFactor(Shield)))))
+",
+    )
+    .unwrap();
+    let unit = compiled.symbols.template("Unit").unwrap();
+    let counter = compiled.symbols.counter("Barrier").unwrap();
+    let mut sim = Sim::new(compiled.rules, 1);
+    sim.step(&[Command::Spawn {
+        template: unit,
+        house: HouseId(0),
+        position: Position {
+            x: SimFixed::from_int(0),
+            y: SimFixed::from_int(0),
+        },
+    }])
+    .unwrap();
+    let entity = sim.entities().next().unwrap();
+    assert_eq!(sim.health(entity), Some((100, 100)));
+    assert_eq!(
+        sim.counter(ScopeTarget::Entity(entity), counter),
+        Some(-i64::MAX)
+    );
 }

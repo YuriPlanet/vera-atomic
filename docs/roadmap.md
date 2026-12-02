@@ -1,6 +1,6 @@
 # VERA Atomic 路线图
 
-更新于 2026 年 12 月 1 日。阶段编号沿用[《原子化 INI 驱动 RTS 引擎》规格书](atomic-engine-spec.md)。打勾表示该项已有实现和验证，部分完成的工作拆成可单独验收的条目。
+更新于 2026 年 12 月 2 日，记录至 M2 收口。阶段编号沿用《原子化 INI 驱动 RTS 引擎》规格书。打勾表示已通过条目所列范围的验证。[总规格](atomic-engine-spec.md)
 
 M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已通过真实地图导入、地面移动、最小客户端、满 1,000 个实体的窗口追加巡逻及逐帧回放验收。M2 前置底座已通过仿真数据布局、表现缓存、模块职责及双平台规模验收。[架构图纸](architecture.md) · [工作区验证](../README.md#工作区与验证)
 
@@ -32,7 +32,13 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 - [x] 拆分事件写入与共用实体出生登记，V17 四份原场景回放逐帧一致。[PR #31](https://github.com/YuriPlanet/vera-atomic/pull/31)
 - [x] 动态状态在完整事件桶后处理，验证每帧最多 65,536 次工作。独立治疗与攻击者侧伤害钩子支持按实际损失吸血。V18 的超额状态场景在 Windows 与 Linux 各运行 500 帧，逐帧一致。[PR #32](https://github.com/YuriPlanet/vera-atomic/pull/32) · [V18 状态规模](https://github.com/YuriPlanet/vera-atomic/actions/runs/46787704079) · [状态契约](status.md)
-- [x] 圆形为新溅射默认，显式方形保留既有距离衰减。地面页按占用位访问并释放空页，直线、追踪与 `Raise` 巡航按欧氏速度推进，发射武器可仅用目标筛选器。[弹道与溅射契约](projectile-flight.md)
+- [x] 圆形为新溅射默认，显式方形保留既有距离衰减。地面页按占用位访问并释放空页，直线、追踪与 `Raise` 巡航按欧氏速度推进，发射武器可仅用目标筛选器。V19 的常态、突发和状态规模场景各 500 帧跨平台一致。[PR #33](https://github.com/YuriPlanet/vera-atomic/pull/33) · [弹道与溅射契约](projectile-flight.md) · [V19 规模验收](https://github.com/YuriPlanet/vera-atomic/actions/runs/46788598057)
+
+| 历史验收 | 范围与证据 |
+| --- | --- |
+| V16 战斗回放 | Windows 和 Linux CI 均以独立进程录制、验收原 500 帧场景，末帧 `7247b2d3d979a05d`。[CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/46694153684) |
+| V17 战斗回放 | 同一 500 帧场景末帧 `add58332fdad51b6`。第 200 帧输入差分首次在第 200 帧出现。新增战斗行为由定向纯 INI 回归断言。[CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/46696391221) · [战斗验收](tile-effects.md#500-帧战斗录像) · [状态回归](status.md) |
+| V17 规模回放 | 32 玩家、20,000 个活实体，常态及突发移动各 500 帧，Windows 和 Linux 逐帧一致。末帧分别为 `6d8571a236a07076`、`dbdaa2b0cbeee44d`，覆盖移动、寻路与实体生命周期。[规模工作流](https://github.com/YuriPlanet/vera-atomic/actions/runs/46696388028) |
 
 前置整改按 [AGENTS.md](../AGENTS.md) 执行并独立验收：
 
@@ -54,22 +60,20 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] 自动武器、溅射和精确地格共用空间索引。默认索敌读取生命分桶，地面查询读取提交后的实际位置。[空间查询契约](adr-search-filter-cooldown.md)
 - [x] 实体持有绝对世界高度 `z`、`Layer` 和预留的 `surface_id=0`。地面按实际所在格对齐，五种飞行轨迹按发射与瞄准高程推进。空间索引读取实体姿态，客户端按同一高度绘制和选择。[弹道契约](projectile-flight.md) · [表现数据契约](primitive-contracts.md)
 - [x] 录像 V13 的 500 帧战斗回放在 Windows 与 Linux 录制并校验，第 200 帧输入差分通过。两平台另各跑 32 玩家、20,000 活实体的常态和突发移动场景，各 500 帧哈希逐帧一致。规模场景覆盖移动、寻路和实体生命周期。[世界高度 PR](https://github.com/YuriPlanet/vera-atomic/pull/24) · [V13 规模工作流](https://github.com/YuriPlanet/vera-atomic/actions/runs/46650841231)
-- [x] 隔离同帧 `Sequence` 的事件根，保留普通命中的帧阶段和入队顺序。即时直击与溅射共享命中预算，耗尽时整次取消且保留冷却状态。仿真与表现共用每级 13/32 格的高度标尺，规则编码 V9、状态哈希 V16、录像 V14。[事件根回归](effect-sequences.md) · [武器预算](automatic-weapons.md) · [V14 战斗回放](tile-effects.md#500-帧战斗录像)
+- [x] 隔离同帧 `Sequence` 的事件根，保留普通命中的帧阶段和入队顺序。即时直击与溅射共享命中预算，耗尽时整次取消且保留冷却状态。仿真与表现共用每级 13/32 格的高度标尺。本片交付时使用规则编码 V9、状态哈希 V16、录像 V14。[事件根回归](effect-sequences.md) · [武器预算](automatic-weapons.md) · [PR #27](https://github.com/YuriPlanet/vera-atomic/pull/27)
 - [x] 纯 INI 合成用例覆盖固定时间弧线、限转追踪、垂直下降与先升后巡航、散布复现、到达和生命周期清理、有限半径范围伤害及事件和查询预算；黄金用例 1 通过运行时选炮、发射与命中测试。[飞行契约](projectile-flight.md)
 - [x] 实现基础伤害管线，从火力倍率、`Armor`/`Verses` 和受伤倍率进入拦截、致死拦截、生命结算、受击后事件和死亡事件。用黄金例 3 验证护盾溢出与同帧受击优先，验证 `PreventDeath` 和死亡后槽位复用。[伤害回归](../crates/engine-sim/tests/damage.rs)
-- [x] 用分块索引和通用 `SearchArea` 实现 2D/3D、排序、层与表面筛选。旧 `WeaponSlot.Range` 由编译器展开，事件区域支持同桶 `Set` 和嵌套搜索。纯 INI 验收带标签弹体拦截、普通诱饵隔离及空中溅射。[区域契约与验收](adr-search-filter-cooldown.md)
+- [x] 用分块索引和通用 `SearchArea` 实现 2D/3D、排序、层与表面筛选。事件区域支持同桶 `Set` 和嵌套搜索。纯 INI 验收带标签弹体拦截、普通诱饵隔离及空中溅射。[区域契约与验收](adr-search-filter-cooldown.md)
 - [x] 接入护甲前同步改写、有界定点 `ValueExpr` 与 `CasterHouse` 快照。纯 INI 验收护盾自身护甲、单次上限、穿透和溢出、吸血和反伤，以及投射物和到期信号在施法者死亡及槽位复用后的阵营归属。[伤害契约](damage-primitives.md)
 - [x] 实现按来源存储、叠加与撤销数值修饰器。战斗和移动已读取火力、受伤、移速、攻速和射程倍率，回归覆盖运行结果与状态哈希。
 - [x] 通过 INI 地格信号运行伤害区、医疗区和检查点。验证地格刷新、持续期、占用者换入换出、免疫标签和作用域来源，统一进入 500 帧战斗录像。[地格信号](tile-effects.md)
-- [x] 接入稀疏 `Status`，组合数值修饰、周期效果、同步伤害响应及禁用和移除条件。纯 INI 验收点防御、护甲盾、受击反伤和按实际伤害吸血，以及 `Interceptor.Range` 兼容映射。[状态契约与回归](status.md)
+- [x] 接入稀疏 `Status`，组合数值修饰、周期效果、同步伤害响应及禁用和移除条件。同一实体的同时到期脉冲基于共同前态提交。纯 INI 验收同帧先受击再恢复、己方弹体隔离、反伤者获得击杀归属，以及 `Interceptor.Range` 与 `PointDefense` 的等价展开和运行结果。[状态契约与回归](status.md)
 - [x] 接入 CnCNet L1 本地 Scout 场景。以官方 CnCNet YR 9.4.2 和 Steam 版原版资产启动 Anytown。窗口人工确认，独立无界面进程复查同一份启动文件和地图。[L1 实测](cncnet-l1.md#官方客户端实测)
 
 ## M3 技能、容器挂点、生产与数据链
 
-- [ ] 统一常量和内联数值表达式的编译表示，统一具名伤害来源的参数。旧操作由编译入口归一。
-- [ ] 用显式阶段组合多层护盾，逐层验收读数、扣费、改写与回滚。再迁移现有护盾预设。
-- [ ] 随技能执行器接入跨帧角色续体、通用武器 `Set`、`SearchArea`、`ApplyStatus`、`Sequence` 和首次复杂编排的无头因果追踪。`CasterTemplate` 快照、独立导引者和主动筛选按玩法需要验收。
-- [ ] 实现统一技能状态机，覆盖充能、施放、引导、冷却、取消、多段选点和三种付费模式。接入按位置参数调用的效果组合。
+- [x] 完成 M3 开工前审查整改。规则支持内联数值和具名伤害来源，有序同步阶段组合护盾并在失败时回滚本钩子，自动武器接入共享效果执行器。回放基准收敛到移动生命周期与综合战斗。规则 V15、状态 V22、录像 V20。[伤害](damage-primitives.md) · [自动武器](automatic-weapons.md) · [回放](../README.md#合成回放规模压测与基线维护)
+- [ ] 实现统一技能状态机，覆盖充能、施放、引导、冷却、取消、多段选点和三种付费模式。接入按位置参数调用的效果组合，并用首个复杂技能验收跨帧角色续体与无头追踪。
 - [ ] 分离实现两个正交稀疏组件 `Container`（离散槽位/离图进出）与 `Attachment`（在图空间挂点，支持随 `heading` 旋转的局部三维偏移 `(local_x, local_y, local_z)` 挂载独立炮台、可毁部件与甲板起降点），通过 `OnEnterContainer`、`OnExitContainer` 和 `DataLink` 组合覆盖运兵、驻军、IFV 换炮塔、子机、停机位、奴隶池、寄生、建筑插件与替身。
 - [ ] 实现 `TransformEntity(Inherit=...)`，验收按配置继承血量比例、经验、计数器、标签、归属和挂载态。
 - [ ] 接入控制效果 `ForceMission`、`ClearTarget`、`TransferOwner`/`RecordOwner`/`RestoreOwner`、`SetLocomotorOverride` 与 `SetControlFlags`。死亡拦截随 M2 的 `PreventDeath` 验收。
@@ -79,7 +83,8 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 ## M4a 最小可玩垂直切片
 
-- [ ] 使用真实 TMP/SHP 核对投影锚点、地形接缝、高程和遮挡。让地形、实体、绘制与选取共享表现投影配置。
+- [x] 校准统一客户端投影。零售 TMP 样本尺寸为 60×30 像素，高程按半格高 15 像素投影。渲染、裁剪与拾取覆盖固定坐标回归。[投影实现](../crates/engine-client/src/lib.rs)
+- [ ] 使用真实 TMP/SHP 验证屏幕锚点、坡面拼接、高程与遮挡。
 - [ ] 使用硬件深度缓冲提交静态地形和不透明实体批次，保持地形遮挡、透明覆盖层绘制和拾取行为，接通单位/建筑核心 SHP/VXL/TMP 动画、朝向帧与 `FireFLH`/弹道渲染。在 M5 验收 20,000 个实体同屏的绘制调用数与渲染耗时。
 - [ ] 实现 `UiBindingPacket` 与最小声明式界面，连接生命、护盾、经济与技能充能，打通最小侧边栏建造队列、面板切换、科技树显隐与动态按钮授予/回收。
 - [ ] 接入核心标准 RTS 操控集（攻移/停/警戒/强攻/强移/部署/变卖/维修/集结点），用 1 张零售地图 × 2 阵营 × 少量核心单位与建筑纯 INI 打通从开基地到消灭对手的一局完整对局。

@@ -25,10 +25,10 @@ pub fn extract(bytes: &[u8]) -> io::Result<MapParts> {
     let mut typed = false;
     let mut waypoint_section = false;
     let mut basic_section = false;
-    for raw in text.trim_start_matches('\u{feff}').lines() {
-        let line = raw.split(';').next().unwrap_or("").trim();
-        if line.starts_with('[') && line.ends_with(']') {
-            let section = &line[1..line.len() - 1];
+    for entry in engine_schema::ini_text::lines(text.trim_start_matches('\u{feff}')) {
+        let raw = entry.raw;
+        let line = entry.content;
+        if let Some(section) = entry.section() {
             typed = section.contains(':');
             waypoint_section = section.eq_ignore_ascii_case("Waypoints");
             basic_section = section.eq_ignore_ascii_case("Basic");
@@ -42,7 +42,7 @@ pub fn extract(bytes: &[u8]) -> io::Result<MapParts> {
         }
         if basic_section
             && !line.starts_with('[')
-            && let Some((key, value)) = line.split_once('=')
+            && let Some((key, value)) = entry.pair()
         {
             let key = key.trim();
             let seen = if key.eq_ignore_ascii_case("MaxPlayer") {
@@ -78,8 +78,8 @@ pub fn extract(bytes: &[u8]) -> io::Result<MapParts> {
             }
         }
         if waypoint_section && !line.starts_with('[') && !line.is_empty() {
-            let (key, value) = line
-                .split_once('=')
+            let (key, value) = entry
+                .pair()
                 .ok_or_else(|| io::Error::other("spawn map [Waypoints]: expected key=value"))?;
             if let Ok(index) = key.trim().parse::<usize>() {
                 waypoint_rows.push((index, value.trim()));
@@ -129,6 +129,25 @@ mod tests {
         assert!(!parts.typed_layer.contains("[Map]"));
         assert!(parts.typed_layer.contains("[Locomotor:Ground]"));
         assert!(extract(b"[Waypoints]\n0=8009\n0=9009\n").is_err());
+    }
+
+    #[test]
+    fn legacy_metadata_and_typed_rules_keep_distinct_policies() {
+        let parts = extract(
+            "\u{feff}[Basic] ; comment\nMaxPlayer=1 ; comment\n[Waypoints]\n0=8009 ; comment\n[Entity:Scout]\nName=MixedCase ; retained for the rules compiler\n".as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(parts.player_limit, 1);
+        assert_eq!(parts.starts[&0], CellCoord { x: 9, y: 8 });
+        assert!(
+            parts
+                .typed_layer
+                .contains("Name=MixedCase ; retained for the rules compiler")
+        );
+        assert!(
+            super::super::cncnet::parse("[Settings]\nScenario=map.ini\nscenario=other.ini\n", "")
+                .is_err()
+        );
     }
     #[test]
     fn legacy_fallback_and_explicit_32_player_bounds() {

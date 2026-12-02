@@ -107,14 +107,10 @@ impl Sim {
                 }
             }
             Write::Heal(amount) => {
-                if let SlotTarget::Entity(target) = write.target
-                    && self.is_alive_slot(target)
-                    && let Some(&old) = self.entities.health.get(target.slot)
-                {
-                    self.entities
-                        .health
-                        .insert(target.slot, (i128::from(old) + amount) as i64);
-                }
+                let SlotTarget::Entity(target) = write.target else {
+                    unreachable!("heal target must be an entity");
+                };
+                self.commit_heal(target, amount);
             }
             Write::Damage(warhead, damage) => {
                 let SlotTarget::Entity(target) = write.target else {
@@ -122,6 +118,13 @@ impl Sim {
                 };
                 let token = chain.token(&mut self.damage);
                 let (caster_house, source, firepower) = damage_group(&write, context.firepower);
+                let depth = if event.depth == 0 && matches!(write.rule, EffectOrigin::Ability(..)) {
+                    // A shot starts its own damage chain. Later sequence stages
+                    // and rule-derived damage still advance their inherited depth.
+                    0
+                } else {
+                    event.depth + 1
+                };
                 self.damage.pending.push(Hit {
                     source,
                     target,
@@ -129,7 +132,7 @@ impl Sim {
                     firepower,
                     damage: damage.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
                     warhead,
-                    depth: event.depth + 1,
+                    depth,
                     chain: Some(token),
                     sequence_parent: event.sequence_parent,
                 });
@@ -159,8 +162,15 @@ impl Sim {
             }
             Write::PreventDeath => self.damage.prevent_death = true,
             Write::SetDamage(_) => {}
-            Write::Absorbed(amount) => {
-                self.damage.absorbed = self.damage.absorbed.saturating_add(amount)
+            Write::Launch(template, source) => {
+                let SlotTarget::Entity(target) = write.target else {
+                    unreachable!("projectile launch target must be an entity");
+                };
+                let firepower = context
+                    .firepower
+                    .expect("selected ability has a firepower factor");
+                self.launch_projectile(source, target, template, firepower)
+                    .expect("validated projectile and reserved birth capacity");
             }
             Write::Destroy => {
                 if let SlotTarget::Entity(entity) = write.target

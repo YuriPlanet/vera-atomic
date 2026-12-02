@@ -15,7 +15,7 @@ mod recording;
 pub use recording::MAX_FRAMES as MAX_RECORDING_FRAMES;
 
 #[cfg(test)]
-mod m1_replay_tests;
+mod recording_roundtrip_tests;
 
 /// A replay's setup is applied as one simulation frame before its recorded frames.
 #[derive(Clone, Debug)]

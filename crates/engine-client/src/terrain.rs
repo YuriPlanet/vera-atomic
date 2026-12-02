@@ -163,7 +163,7 @@ mod tests {
                 Cell {
                     x: 1,
                     y: 1,
-                    height: 4,
+                    height: 2,
                     blocked: true,
                 },
             ],

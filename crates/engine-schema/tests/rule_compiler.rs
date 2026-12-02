@@ -69,7 +69,7 @@ fn six_independent_fixtures_produce_deterministic_programs() {
 #[test]
 fn numeric_binary_version_and_little_endian_layout_are_stable() {
     let bytes = compile("empty.ini", "").rules.to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 14];
+    let mut expected = vec![0x56, 0x41, 0, 15];
     // Zero tags, followed by twenty-two empty tables.
     expected.extend_from_slice(&[0; 23 * 4]);
     assert_eq!(bytes, expected);
@@ -80,7 +80,7 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     )
     .rules
     .to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 14];
+    let mut expected = vec![0x56, 0x41, 0, 15];
     expected.extend_from_slice(&0u32.to_le_bytes()); // tags
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(1); // House
@@ -157,11 +157,10 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
     let shield = engine_schema::CounterId(id(&c, RuleKind::Counter, "Shield_Unit_Shield") as u32);
     assert_eq!(
         c.rules.conditions[condition.0 as usize].op,
-        Some(C::CompareCounter {
-            actor: A::Self_,
-            counter: shield,
+        Some(C::CompareValue {
+            left: engine_schema::ValueInput::Counter(A::Self_, shield),
             comparison: engine_schema::CounterComparison::Less,
-            value: 300
+            right: engine_schema::ValueInput::Integer(300),
         })
     );
     assert!(
@@ -182,10 +181,6 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
     let dest = &c.rules.cast_steps[ability.cast_steps[1].0 as usize];
     assert!(
         dest.effects
-            .contains(&E::RelocateGroup(A::TargetGroup, A::Target))
-    );
-    assert!(
-        dest.effects
             .iter()
             .any(|op| matches!(op, E::ApplyTagDuration(A::TargetGroup, _, 60)))
     );
@@ -197,12 +192,11 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
 
     let c = compile(FIXTURES[4].0, FIXTURES[4].1);
     let button = &c.rules.ui_buttons[id(&c, RuleKind::UiButton, "UiBtn_Build_MTNK")];
-    let tag = id(&c, RuleKind::Tag, "Factory_War") as u32;
     let ability_id = id(&c, RuleKind::Ability, "Abil_Produce_MTNK") as u32;
-    assert!(button.on_click_effects.contains(&E::EnqueueAbility(
-        A::OwnerFactory(engine_schema::TagId(tag)),
-        engine_schema::AbilityId(ability_id)
-    )));
+    assert!(matches!(
+        button.visible_conditions.as_slice(),
+        [C::OwnerHasEntityWithTag(_)]
+    ));
     let ability = &c.rules.abilities[ability_id as usize];
     assert!(ability.eject_effect.contains(&E::MoveTo(
         A::Child,
@@ -249,7 +243,7 @@ fn fixtures_link_typed_rules_across_all_six_examples() {
     assert!(notify.effects.contains(&E::AddCounter {
         actor: A::OwnerHouse,
         counter,
-        delta: 1,
+        delta: engine_schema::ValueInput::Integer(1),
     }));
     let reward = id(&c, RuleKind::Ability, "NARADR_RewardAbility");
     assert_eq!(
@@ -275,16 +269,33 @@ fn shield_preset_legacy_and_explicit_atoms_are_byte_identical() {
     assert_eq!(atomic_program, compile("positional.ini", positional).rules);
 }
 
+fn compile_with_milestone(
+    name: &str,
+    text: &str,
+) -> Result<engine_schema::Compilation, Vec<engine_schema::Diagnostic>> {
+    compile_layers(&[
+        IniLayer {
+            name: "production_milestone_preset.ini",
+            text: include_str!("fixtures/rule_compiler/production_milestone_preset.ini"),
+        },
+        IniLayer { name, text },
+    ])
+}
+
 #[test]
-fn milestone_preset_and_explicit_atoms_are_byte_identical() {
+fn milestone_preset_is_available_only_if_authored_as_a_layer() {
     let preset = "[Tag:Tech_Radar]\n[Tag:BuildingTypes]\n[Tag:Factory_War]\n[Entity:E2]\n[Entity:NARADR]\nTags=BuildingTypes,Tech_Radar\n@Preset=ProductionMilestoneReward(TriggerTag=E2,Count=10,TargetFactoryTag=Factory_War,RewardUnit=HTNK,RadarTag=Tech_Radar)\n[Entity:NAWEAP]\nTags=BuildingTypes,Factory_War\n[Entity:HTNK]\n";
+    assert!(engine_schema::compile_ini("preview.ini", preset).is_err());
     assert_eq!(
         compile(FIXTURES[5].0, FIXTURES[5].1).rules.to_bytes(),
-        compile("preset.ini", preset).rules.to_bytes()
+        compile_with_milestone("preset.ini", preset)
+            .unwrap()
+            .rules
+            .to_bytes()
     );
     assert_eq!(
         compile(FIXTURES[5].0, FIXTURES[5].1).rules,
-        compile("preset.ini", preset).rules
+        compile_with_milestone("preset.ini", preset).unwrap().rules
     );
 }
 
@@ -295,7 +306,7 @@ fn multiple_presets_expand_in_authored_order_and_allow_other_compatibility_field
     let input = format!(
         "[Tag:Factory_War]\n[Entity:E2]\n[Entity:Factory]\nTags=Factory_War\n[Entity:HTNK]\n[Entity:HQ]\n@Preset={shield},{milestone}\n"
     );
-    let compiled = compile("combined.ini", &input);
+    let compiled = compile_with_milestone("combined.ini", &input).unwrap();
     let entity = &compiled.rules.entities[id(&compiled, RuleKind::Entity, "HQ")];
     let events: Vec<_> = ["HQ_ShieldAbsorb", "HQ_ShieldRegen"]
         .iter()
@@ -309,7 +320,7 @@ fn multiple_presets_expand_in_authored_order_and_allow_other_compatibility_field
         &format!("{shield},{milestone}"),
         &format!("{milestone},{shield}"),
     );
-    let reversed = compile("reversed.ini", &reversed);
+    let reversed = compile_with_milestone("reversed.ini", &reversed).unwrap();
     let entity = &reversed.rules.entities[id(&reversed, RuleKind::Entity, "HQ")];
     let events: Vec<_> = ["HQ_ShieldAbsorb", "HQ_ShieldRegen"]
         .iter()
@@ -321,30 +332,23 @@ fn multiple_presets_expand_in_authored_order_and_allow_other_compatibility_field
         &format!("@Preset={shield},{milestone}"),
         &format!("Shield.Strength=300\n@Preset={milestone}"),
     );
-    assert_eq!(compiled.rules, compile("mixed.ini", &mixed).rules);
+    assert_eq!(
+        compiled.rules,
+        compile_with_milestone("mixed.ini", &mixed).unwrap().rules
+    );
     let other = input.replace(
         &format!("@Preset={shield},{milestone}"),
         &format!(
             "Primary=Cannon\n@Preset={shield},{milestone}\n[Ability:Cannon]\nTriggerMode=Auto"
         ),
     );
-    assert!(
-        compile_layers(&[IniLayer {
-            name: "other.ini",
-            text: &other
-        }])
-        .is_ok()
-    );
+    assert!(compile_with_milestone("other.ini", &other).is_ok());
 
     let conflict = input.replace(
         &format!("@Preset={shield},{milestone}"),
         &format!("Shield.Strength=300\n@Preset={milestone},{shield}"),
     );
-    let errors = compile_layers(&[IniLayer {
-        name: "conflict.ini",
-        text: &conflict,
-    }])
-    .unwrap_err();
+    let errors = compile_with_milestone("conflict.ini", &conflict).unwrap_err();
     assert!(
         errors.iter().any(|e| e.source == "conflict.ini"
             && e.section == "Entity:HQ"
@@ -650,10 +654,5 @@ fn harvesting_fixture_has_an_explicit_track_locomotor() {
     assert_eq!(
         compiled.rules.locomotors[locomotor.0 as usize].mode,
         Some(engine_schema::LocomotorMode::GroundTrack)
-    );
-    assert!(
-        !harvester
-            .components
-            .contains(&engine_schema::Component::LocomotorTrack)
     );
 }

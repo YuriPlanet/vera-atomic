@@ -85,7 +85,7 @@ fn golden_weapon_slots_select_launch_fly_and_apply_named_impact_events() {
     for _ in 0..3 {
         sim.step(&[]).unwrap();
     }
-    assert_eq!(sim.health(ids[1]), Some((500, 500))); // AcquireWarhead blocks this nearer target.
+    assert_eq!(sim.health(ids[1]), Some((500, 500))); // The target filter excludes this nearer unit.
     assert_eq!(sim.health(ids[2]), Some((380, 500)));
     assert_eq!(sim.health(ids[3]), Some((500, 500)));
     sim.step(&[]).unwrap();
@@ -93,8 +93,8 @@ fn golden_weapon_slots_select_launch_fly_and_apply_named_impact_events() {
 }
 
 #[test]
-fn spawned_weapon_without_acquire_warhead_selects_the_nearest_target() {
-    let input = INPUT.replace("AcquireWarhead=GroundAcquire", "");
+fn spawned_weapon_without_tag_exclusion_selects_the_nearest_target() {
+    let input = INPUT.replace("ForbidTags=ProtectedTarget", "");
     let compiled = compile_ini("01_weapons.ini", &input).unwrap();
     let mut sim = Sim::try_new_on_map(
         compiled.rules,

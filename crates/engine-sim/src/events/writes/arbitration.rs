@@ -10,30 +10,21 @@ impl Sim {
         budget: &mut DerivedBudget,
         firepower: Option<i64>,
     ) -> BucketResult<i64> {
-        let attribution = writes.first().map(|write| write.event);
-        // Synchronous edits share the bucket pre-state and cannot choose a
-        // winner according to the order of named rules.
-        let mut synchronous: Option<(DamageRewrite, EventId)> = None;
+        let mut rewrite = None;
         for write in writes.iter() {
-            let candidate = match write.op {
-                Write::Counter(
-                    id,
-                    CounterWrite {
-                        intercept: Some(kind),
-                        ..
-                    },
-                ) => Some(DamageRewrite::Intercept(write.target, id, kind)),
-                Write::SetDamage(value) => Some(DamageRewrite::Replace(write.target, value)),
-                _ => None,
-            };
-            if let Some(candidate) = candidate {
-                if let Some((previous, rule)) = synchronous {
-                    if previous != candidate {
-                        return Err((rule.min(write.rule), DiagnosticKind::AmbiguousInterception));
-                    }
-                } else {
-                    synchronous = Some((candidate, write.rule));
+            if let Write::SetDamage(value) = write.op {
+                if value < 0 {
+                    return Err((write.rule, DiagnosticKind::InvalidDamageRewrite));
                 }
+                if let Some((previous, origin)) = rewrite
+                    && previous != value
+                {
+                    return Err((
+                        std::cmp::min(origin, write.rule),
+                        DiagnosticKind::ConflictingDamageWrites,
+                    ));
+                }
+                rewrite = Some((value, write.rule));
             }
         }
         writes.sort_unstable_by_key(|write| {
@@ -49,16 +40,25 @@ impl Sim {
         });
         let mut read = 0;
         let mut kept = 0;
-        let mut remaining = self.damage.remaining;
-        let mut absorbed = 0_i64;
+        let mut launch_capacity = self.registry.available().min(self.entities.available());
         while read < writes.len() {
             let mut merged = writes[read];
             read += 1;
             while let Some(next) = writes.get(read)
+                && !matches!(merged.op, Write::Launch(..))
                 && (next.target, next.op.field()) == (merged.target, merged.op.field())
                 && (!matches!(merged.op, Write::Damage(..))
                     || damage_group(next, firepower) == damage_group(&merged, firepower))
             {
+                if let (Write::Counter(_, a), Write::Counter(_, b)) = (merged.op, next.op)
+                    && let (Some(a), Some(b)) = (a.set, b.set)
+                    && a != b
+                {
+                    return Err((
+                        merged.rule.min(next.rule),
+                        DiagnosticKind::ConflictingDamageWrites,
+                    ));
+                }
                 let preferred = |event: Event| {
                     (
                         event.caster_house.is_none(),
@@ -86,39 +86,7 @@ impl Sim {
             }
             match &mut merged.op {
                 Write::Counter(id, counter) => {
-                    if let Some(intercept) = counter.intercept
-                        && self.damage.remaining > 0
-                    {
-                        let old = self
-                            .counter_slot(merged.target, *id)
-                            .expect("valid counter target");
-                        let floor = self.rules.counters()[id.0 as usize].min;
-                        let available = (i128::from(old) - i128::from(floor)).max(0);
-                        let (removed, spent) = match intercept {
-                            Interception::Legacy => {
-                                let spent = available.min(i128::from(remaining));
-                                (spent, spent)
-                            }
-                            Interception::Redirect(armor, cap, penetration, overflow) => {
-                                let factor = self
-                                    .rules
-                                    .damage_response(self.damage.warhead, Some(armor))
-                                    .factor;
-                                damage::redirect_interception(
-                                    remaining,
-                                    available,
-                                    factor,
-                                    cap,
-                                    penetration,
-                                    overflow,
-                                )
-                            }
-                        };
-                        remaining -= removed as i64;
-                        absorbed = absorbed.saturating_add(removed as i64);
-                        counter.amount -= spent;
-                    }
-                    let Some(value) = self.counter_candidate(merged.target, *id, counter.amount)
+                    let Some(value) = self.counter_write_candidate(merged.target, *id, *counter)
                     else {
                         continue;
                     };
@@ -135,7 +103,7 @@ impl Sim {
                     };
                     *amount = healing;
                 }
-                Write::SetDamage(value) => remaining = *value,
+                Write::SetDamage(_) => continue,
                 Write::Damage(_, damage) => {
                     let SlotTarget::Entity(entity) = merged.target else {
                         unreachable!("damage target must be an entity");
@@ -145,6 +113,11 @@ impl Sim {
                     }
                     budget.reserve(merged.rule)?;
                 }
+                Write::Launch(..) => {
+                    launch_capacity = launch_capacity
+                        .checked_sub(1)
+                        .ok_or((merged.rule, DiagnosticKind::EntityCapacity))?;
+                }
                 _ => {}
             }
             writes[kept] = merged;
@@ -152,17 +125,26 @@ impl Sim {
         }
         writes.truncate(kept);
         self.reserve_tile_capacity(writes)?;
-        if absorbed != 0 {
-            let (_, rule) = synchronous.expect("interception has a rule");
-            writes.push(PendingWrite {
-                target: SlotTarget::Global,
-                op: Write::Absorbed(absorbed),
-                rule,
-                event: attribution.expect("interception has a write"),
-                damage_origin: None,
-            });
+        Ok(rewrite.map_or(self.damage.remaining, |(remaining, _)| remaining))
+    }
+
+    fn counter_write_candidate(
+        &self,
+        target: SlotTarget,
+        id: CounterId,
+        write: CounterWrite,
+    ) -> Option<i64> {
+        let staged = self.damage.stage_counter(target, id);
+        if staged.is_none() && write.set.is_none() {
+            return self.counter_candidate(target, id, write.amount);
         }
-        Ok(remaining)
+        let old =
+            staged.unwrap_or_else(|| self.counter_slot(target, id).expect("valid counter target"));
+        let base = write.set.unwrap_or(old);
+        let def = &self.rules.counters()[id.0 as usize];
+        let value = (i128::from(base) + write.amount)
+            .clamp(i128::from(def.min), i128::from(def.max)) as i64;
+        (value != old).then_some(value)
     }
 
     fn reserve_tile_capacity(&self, writes: &[PendingWrite]) -> BucketResult {
@@ -178,7 +160,9 @@ impl Sim {
                 && let Some(pair) = self.tile_effects.new_pair(position.cell_floor(), id)
             {
                 pending.push(pair);
-                rule = Some(rule.map_or(write.rule, |previous: EventId| previous.min(write.rule)));
+                rule = Some(rule.map_or(write.rule, |previous: EffectOrigin| {
+                    previous.min(write.rule)
+                }));
             }
         }
         if let Some(rule) = rule {

@@ -10,11 +10,11 @@ struct Cursor {
 }
 pub(super) struct Lane {
     stack: Vec<Cursor>,
-    pub(super) rule: EventId,
+    pub(super) rule: EffectOrigin,
     event: Event,
 }
 impl Lane {
-    pub(super) fn new(id: EffectId, rule: EventId, event: Event) -> Self {
+    pub(super) fn new(id: EffectId, rule: EffectOrigin, event: Event) -> Self {
         Self {
             stack: vec![Cursor { id, next: 0 }],
             rule,
@@ -135,14 +135,20 @@ impl Sequences {
 impl Sim {
     /// Resolve all accepted damage and complete newly spawned sequences iteratively.
     pub(crate) fn settle_effects(&mut self, frame_derived: &mut usize, fused: &mut bool) {
-        self.settle_root_effects(frame_derived, fused);
+        self.settle_root_effects(frame_derived, fused, None);
         self.damage.chains.clear();
     }
 
     /// Settle the active root without invalidating chain IDs in deferred hits.
-    pub(super) fn settle_root_effects(&mut self, frame_derived: &mut usize, fused: &mut bool) {
+    pub(super) fn settle_root_effects(
+        &mut self,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+        action_token: Option<usize>,
+    ) -> bool {
         self.resolve_damage(frame_derived, fused);
         self.sequences.enqueue_discovered();
+        let mut action_committed = false;
         while let Some(mut group) = self.sequences.ready.pop() {
             let mut chain = ChainProgress {
                 token: Some(group.token),
@@ -189,6 +195,8 @@ impl Sim {
                 self.event_writes = writes;
                 if let Err(error) = result {
                     self.fail_bucket(error, &mut chain, fused);
+                } else {
+                    action_committed |= action_token == Some(group.token);
                 }
                 self.drain_queue(&mut queue, &[], frame_derived, fused, &mut chain);
                 queue.clear();
@@ -201,6 +209,7 @@ impl Sim {
             }
             self.sequences.enqueue_discovered();
         }
+        action_committed
     }
 }
 
@@ -249,11 +258,20 @@ mod tests {
 [Entity:Unit]\n[Effect:SelfSeq]\nSequence=SelfLeaf\n[Effect:SelfLeaf]\nOp=Eff_SetTag(Self,Marked,true)\n\
 [Effect:SourceSeq]\nSequence=SourceLeaf\n[Effect:SourceLeaf]\nOp=Eff_SetTag(Source,Marked,true)\n\
 [Effect:TargetSeq]\nSequence=TargetLeaf\n[Effect:TargetLeaf]\nOp=Eff_SetTag(Target,Marked,true)\n\
-[Effect:GlobalSeq]\nSequence=GlobalLeaf\n[Effect:GlobalLeaf]\nOp=Eff_AddCounter(Global,G,1)\n";
+[Effect:GlobalSeq]\nSequence=GlobalLeaf\n[Effect:GlobalLeaf]\nOp=Eff_AddCounter(Global,G,1)\n\
+[Event:Origin]\nEvent=OnSpawn\nEffect=GlobalSeq\n";
         let compiled = compile_ini("capture.ini", ini).unwrap();
         let template = compiled.symbols.template("Unit").unwrap();
         let tag = compiled.symbols.tag("Marked").unwrap();
         let counter = compiled.symbols.counter("G").unwrap();
+        let origin = EffectOrigin::Event(EventId(
+            compiled
+                .symbols
+                .iter()
+                .find(|s| s.kind == RuleKind::Event && s.name == "Origin")
+                .unwrap()
+                .id,
+        ));
         let mut lanes: Vec<Lane> = ["SelfSeq", "SourceSeq", "TargetSeq", "GlobalSeq"]
             .into_iter()
             .map(|name| {
@@ -265,7 +283,7 @@ mod tests {
                     .id;
                 Lane::new(
                     EffectId(id),
-                    EventId(0),
+                    origin,
                     Event {
                         bucket: None,
                         subject: SlotTarget::Global,

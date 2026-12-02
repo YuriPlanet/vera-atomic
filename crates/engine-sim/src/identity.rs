@@ -34,7 +34,10 @@ pub(super) struct EntityRegistry {
 }
 impl EntityRegistry {
     pub(super) fn can_allocate(&self) -> bool {
-        !self.free.is_empty() || self.entries.len() < MAX_ENTITIES
+        self.available() > 0
+    }
+    pub(super) fn available(&self) -> usize {
+        MAX_ENTITIES - self.entries.len() + self.free.len()
     }
     pub(super) fn insert(&mut self, entity: SlotHandle) -> Option<EntityId> {
         let index = if let Some(index) = self.free.pop_front() {

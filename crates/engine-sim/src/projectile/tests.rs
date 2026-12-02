@@ -7,8 +7,8 @@ use engine_schema::compile_ini;
 const INI: &str = "[Locomotor:Shell]\nMode=Ballistic\nSpeed=0.5\n\
 [Entity:Attacker]\nComponents=Transform\n\
 [Entity:Target]\nComponents=Transform,Vitality\nVitality.MaxHP=100\n\
-[Entity:Shot]\nComponents=Transform,Locomotor_Ballistic,Collider,EcaHost\nLocomotor=Shell\nEvents=Impact\n\
-[Event:Impact]\nEvent=OnReachTarget\nCondition=Cond_Always\nEffect=Eff_DealDamage(Target,40),Eff_DestroySelf\n";
+[Entity:Shot]\nComponents=Transform,Collider,EcaHost\nLocomotor=Shell\nEvents=Impact\n\
+[Event:Impact]\nEvent=OnReachTarget\nCondition=Cond_Always\nEffect=Eff_DealDamage(Target,40),Eff_DestroyEntity(Self)\n";
 
 fn setup() -> (Sim, SlotHandle, SlotHandle, TemplateId) {
     setup_with("Speed=0.5")
@@ -82,7 +82,7 @@ fn flight_reaches_fixed_aim_and_commits_damage_and_destruction() {
 
 #[test]
 fn arrival_always_retires_even_without_destroy_or_when_condition_fails() {
-    let no_destroy = INI.replace(",Eff_DestroySelf", "");
+    let no_destroy = INI.replace(",Eff_DestroyEntity(Self)", "");
     let failed = format!(
         "[Tag:Never]\n{}",
         INI.replace("Cond_Always", "Cond_HasTag(Self,Never,true)")
@@ -202,8 +202,8 @@ fn sparse_iteration_order_keeps_hash_and_events_stable_and_reuses_buffer() {
 #[test]
 fn destroy_commits_after_modifiers_and_reused_source_has_no_links() {
     let ini = INI.replace(
-        "Eff_DealDamage(Target,40),Eff_DestroySelf",
-        "Eff_DestroySelf,Eff_SetModifier(Target,Self,WeaponDamage,2)",
+        "Eff_DealDamage(Target,40),Eff_DestroyEntity(Self)",
+        "Eff_DestroyEntity(Self),Eff_SetModifier(Target,Self,WeaponDamage,2)",
     );
     let compiled = compile_ini("destroy.ini", &ini).unwrap();
     let attacker = compiled.symbols.template("Attacker").unwrap();
@@ -559,4 +559,35 @@ fn lifetime_expires_without_emitting_impact() {
     sim.step(&[]).unwrap();
     assert!(!sim.is_alive_slot(projectile));
     assert_eq!(sim.entities.health.get(target.slot), Some(&100));
+}
+
+#[test]
+fn vertical_diagonal_horizontal_step_respects_euclidean_speed() {
+    let (mut sim, source, target, shot) = setup_with("Trajectory=Vertical\nHeight=2\nSpeed=1");
+    set_position(
+        &mut sim,
+        target,
+        Position {
+            x: SimFixed::from_int(2),
+            y: SimFixed::from_int(2),
+        },
+    );
+    let projectile = sim
+        .launch_projectile(source, target, shot, 1_i64 << 32)
+        .unwrap();
+    let before = sim.position_slot(projectile).unwrap();
+    sim.step(&[]).unwrap();
+    let after = sim.position_slot(projectile).unwrap();
+    let dx = i128::from(after.x.to_bits()) - i128::from(before.x.to_bits());
+    let dy = i128::from(after.y.to_bits()) - i128::from(before.y.to_bits());
+    assert!(dx > 0 && dy > 0);
+    assert!(dx * dx + dy * dy <= (1_i128 << 32).pow(2));
+    for _ in 0..12 {
+        if !sim.is_alive_slot(projectile) {
+            break;
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert!(!sim.is_alive_slot(projectile));
+    assert_eq!(sim.entities.health.get(target.slot), Some(&60));
 }

@@ -164,7 +164,7 @@ fn damage_response_is_synchronous_and_requires_an_active_mount() {
 [Status:Barrier]\nDamageResponse=Response\nDisableValidator=Enabled\n\
 [Condition:Enabled]\nOp=Cond_CounterLT(Self,Off,1)\n\
 [Event:Attack]\nEvent=OnCounterChanged(Hit)\nEffect=Eff_DealDamage(Self,10)\n\
-[Event:Response]\nEvent=OnPreTakeDamage\nEffect=Eff_InterceptDamageToCounter(Self,Shield)\n";
+[Event:Response]\nEvent=OnPreTakeDamage\nOrder=0\nEffect=Eff_SetDamage(Sub(DamageContext.Final,Min(DamageContext.Final,Counter(Self,Shield)))),Eff_AddCounter(Self,Shield,Sub(0,Min(DamageContext.Final,Counter(Self,Shield))))\n";
     let c = compile_ini("status-response.ini", ini).unwrap();
     let protected = c.symbols.template("Protected").unwrap();
     let unprotected = c.symbols.template("Unprotected").unwrap();

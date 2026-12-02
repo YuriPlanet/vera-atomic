@@ -3,9 +3,9 @@
 
 use super::*;
 use damage::{ChainProgress, Hit, Phase};
-use engine_schema::{EffectId, RuleDef};
+use engine_schema::{AbilityId, EffectId, RuleDef};
+pub(super) use writes::BucketWrites;
 use writes::DerivedBudget;
-pub(super) use writes::{BucketWrites, derived_limit};
 mod sequence;
 mod writes;
 pub(super) use sequence::Sequences;
@@ -169,7 +169,13 @@ impl Event {
     }
 }
 
-type BucketResult<T = ()> = Result<T, (EventId, DiagnosticKind)>;
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum EffectOrigin {
+    Event(EventId),
+    Ability(AbilityId, SlotHandle),
+}
+
+type BucketResult<T = ()> = Result<T, (EffectOrigin, DiagnosticKind)>;
 #[derive(Clone, Copy)]
 struct EventContext {
     event: Event,
@@ -249,19 +255,6 @@ impl Sim {
             } => self
                 .actor_target(event, actor)
                 .is_some_and(|target| self.has_tag_slot(target, tag) == present),
-            Condition::CompareCounter {
-                actor,
-                counter,
-                comparison,
-                value,
-            } => self
-                .actor_target(event, actor)
-                .and_then(|target| self.counter_slot(target, counter))
-                .is_some_and(|actual| match comparison {
-                    CounterComparison::Greater => actual > value,
-                    CounterComparison::GreaterOrEqual => actual >= value,
-                    CounterComparison::Less => actual < value,
-                }),
             Condition::CompareValue {
                 left,
                 right,
@@ -294,27 +287,65 @@ impl Sim {
         &self,
         event: Event,
         indexes: &[usize],
-        leaves: &mut Vec<(EventId, Effect, Event)>,
+        leaves: &mut Vec<(EffectOrigin, Effect, Event)>,
+        lanes: &mut Vec<sequence::Lane>,
+        effects_remaining: &mut usize,
+        order: Option<i32>,
+    ) -> BucketResult {
+        'rules: for &index in indexes {
+            let rule: &RuleDef = &self.rules.rules()[index];
+            if rule.order != order {
+                continue;
+            }
+            let origin = EffectOrigin::Event(EventId(index as u32));
+            for &condition in &rule.conditions {
+                match self.target_condition(event, condition, effects_remaining) {
+                    Ok(true) => {}
+                    Ok(false) => continue 'rules,
+                    Err(()) => {
+                        *effects_remaining = 0;
+                        return Err((origin, DiagnosticKind::EffectWorkLimit));
+                    }
+                }
+            }
+            self.collect_effect_list(
+                event,
+                origin,
+                &rule.effects,
+                leaves,
+                lanes,
+                effects_remaining,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn collect_effect_list(
+        &self,
+        event: Event,
+        origin: EffectOrigin,
+        requested: &[Effect],
+        leaves: &mut Vec<(EffectOrigin, Effect, Event)>,
         lanes: &mut Vec<sequence::Lane>,
         effects_remaining: &mut usize,
     ) -> BucketResult {
-        for &index in indexes {
-            let rule: &RuleDef = &self.rules.rules()[index];
-            if !rule.conditions.iter().all(|&c| self.matches(event, c)) {
-                continue;
+        let bound_direct = match origin {
+            EffectOrigin::Event(id) => self.rules.rules()[id.0 as usize].order.is_some(),
+            EffectOrigin::Ability(..) => true,
+        };
+        for &effect in requested {
+            if bound_direct && !matches!(effect, Effect::Ref(_)) {
+                *effects_remaining = effects_remaining
+                    .checked_sub(1)
+                    .ok_or((origin, DiagnosticKind::EffectWorkLimit))?;
             }
-            let rule_id = EventId(index as u32);
-            for &effect in &rule.effects {
-                match effects::resolve_event(&self.rules, effect, effects_remaining)
-                    .map_err(|()| (rule_id, DiagnosticKind::EffectWorkLimit))?
-                {
-                    effects::ResolvedEffect::Leaf(effect) => leaves.push((rule_id, effect, event)),
-                    effects::ResolvedEffect::Set(id) => {
-                        leaves.push((rule_id, Effect::Ref(id), event))
-                    }
-                    effects::ResolvedEffect::Sequence(id) => {
-                        lanes.push(sequence::Lane::new(id, rule_id, event))
-                    }
+            match effects::resolve_event(&self.rules, effect, effects_remaining)
+                .map_err(|()| (origin, DiagnosticKind::EffectWorkLimit))?
+            {
+                effects::ResolvedEffect::Leaf(effect) => leaves.push((origin, effect, event)),
+                effects::ResolvedEffect::Set(id) => leaves.push((origin, Effect::Ref(id), event)),
+                effects::ResolvedEffect::Sequence(id) => {
+                    lanes.push(sequence::Lane::new(id, origin, event));
                 }
             }
         }
@@ -324,6 +355,7 @@ impl Sim {
         &self,
         event: Event,
         elapsed: &[TimerOccurrence],
+        damage_responses: &[usize],
         writes: &mut BucketWrites,
         lanes: &mut Vec<sequence::Lane>,
         budget: &mut WriteBudget,
@@ -343,19 +375,18 @@ impl Sim {
                     &mut writes.leaves,
                     lanes,
                     &mut budget.effects,
+                    None,
                 )?;
             }
         } else if let Some(bucket) = event.bucket {
-            if let (Bucket::Damage(phase), Some(entity)) = (bucket, event.entity())
-                && phase != Phase::PostDeal
-            {
-                let ids = self
-                    .entities
-                    .statuses
-                    .responses(&self.rules, entity, phase, &mut budget.effects)
-                    .map_err(|id| (id, DiagnosticKind::EffectWorkLimit))?;
-                self.collect_effects(event, &ids, &mut writes.leaves, lanes, &mut budget.effects)?;
-            }
+            self.collect_effects(
+                event,
+                damage_responses,
+                &mut writes.leaves,
+                lanes,
+                &mut budget.effects,
+                None,
+            )?;
             let bucket = match bucket {
                 Bucket::TilePulse(id) => Bucket::Timer(TimerKind::Signal(id)),
                 bucket => bucket,
@@ -367,6 +398,7 @@ impl Sim {
                     &mut writes.leaves,
                     lanes,
                     &mut budget.effects,
+                    None,
                 )?;
             }
             if let Some(template) = template {
@@ -376,6 +408,7 @@ impl Sim {
                     &mut writes.leaves,
                     lanes,
                     &mut budget.effects,
+                    None,
                 )?;
             }
         } else {
@@ -396,6 +429,7 @@ impl Sim {
                     &mut writes.leaves,
                     lanes,
                     &mut budget.effects,
+                    None,
                 )?;
             }
         }
@@ -417,17 +451,20 @@ impl Sim {
     }
     fn fail_bucket(
         &mut self,
-        error: (EventId, DiagnosticKind),
+        error: (EffectOrigin, DiagnosticKind),
         chain: &mut ChainProgress,
         fused: &mut bool,
     ) {
         chain.status.stopped = true;
         *fused |= error.1 == DiagnosticKind::FrameEventLimit;
-        self.diagnostics.push(Diagnostic {
-            frame: self.frame,
-            rule: error.0,
-            kind: error.1,
-        });
+        match error.0 {
+            EffectOrigin::Event(rule) => self.diagnostics.push(Diagnostic {
+                frame: self.frame,
+                rule,
+                kind: error.1,
+            }),
+            EffectOrigin::Ability(_, source) => self.reject_weapon_effect(source, error.1),
+        }
     }
     fn commit_bucket(
         &mut self,
@@ -437,13 +474,14 @@ impl Sim {
         queue: &mut Vec<Event>,
         chain: &mut ChainProgress,
         frame_derived: &mut usize,
-    ) -> BucketResult {
+    ) -> BucketResult<bool> {
         let mut budget =
             DerivedBudget::new(context.event.depth, chain.status.derived, *frame_derived);
         if let Some(lane) = lanes.first() {
             budget.reserve(lane.rule)?;
         }
         let remaining = self.prepare_writes(&mut writes.pending, &mut budget, context.firepower)?;
+        let committed = lanes.is_empty() || !writes.pending.is_empty();
         chain.status.derived += budget.reserved;
         *frame_derived += budget.reserved;
         self.damage.remaining = remaining;
@@ -457,7 +495,7 @@ impl Sim {
             commit_context.event.sequence_parent = Some(id);
         }
         self.commit_writes(&writes.pending, commit_context, queue, chain);
-        Ok(())
+        Ok(committed)
     }
     pub(super) fn drain(
         &mut self,
@@ -477,16 +515,102 @@ impl Sim {
             frame_fused,
             &mut ChainProgress::default(),
         );
-        if !self.sequences.is_empty() {
-            self.damage
-                .root_hits
-                .extend(self.damage.pending.drain(pending_before..));
-            std::mem::swap(&mut self.damage.pending, &mut self.damage.root_hits);
-            self.settle_root_effects(frame_derived, frame_fused);
-            debug_assert!(self.damage.pending.is_empty());
-            std::mem::swap(&mut self.damage.pending, &mut self.damage.root_hits);
-            self.damage.chains.truncate(chains_before);
+        self.settle_after_root(
+            pending_before,
+            chains_before,
+            None,
+            frame_derived,
+            frame_fused,
+        );
+    }
+
+    /// Submit a selected ability through the same bucket as an event's effects.
+    /// Callers bind the source and target once, before action arbitration.
+    pub(super) fn dispatch_ability_effects(
+        &mut self,
+        ability: AbilityId,
+        event: Event,
+        firepower: i64,
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+    ) -> bool {
+        let source = event.source.expect("ability source is bound");
+        let pending_before = self.damage.pending.len();
+        let chains_before = self.damage.chains.len();
+        let mut writes = std::mem::take(&mut self.event_writes);
+        let mut queue = std::mem::take(&mut self.chain);
+        let mut budget = self.write_budget();
+        let mut lanes = Vec::new();
+        let mut chain = ChainProgress::default();
+        let origin = EffectOrigin::Ability(ability, source);
+        let requested = &self.rules.abilities[ability.0 as usize].effects;
+        let result = self
+            .collect_effect_list(
+                event,
+                origin,
+                requested,
+                &mut writes.leaves,
+                &mut lanes,
+                &mut budget.effects,
+            )
+            .and_then(|()| self.collect_leaves(event, &mut writes, &mut budget));
+        self.save_write_budget(budget);
+        let accepted = result.and_then(|()| {
+            self.commit_bucket(
+                EventContext {
+                    event,
+                    firepower: Some(firepower),
+                },
+                &mut writes,
+                lanes,
+                &mut queue,
+                &mut chain,
+                frame_derived,
+            )
+        });
+        writes.clear();
+        self.event_writes = writes;
+        let immediate = match accepted {
+            Ok(committed) => committed,
+            Err(error) => {
+                self.fail_bucket(error, &mut chain, frame_fused);
+                self.chain = queue;
+                return false;
+            }
+        };
+        self.drain_queue(&mut queue, &[], frame_derived, frame_fused, &mut chain);
+        queue.clear();
+        self.chain = queue;
+        let staged = self.settle_after_root(
+            pending_before,
+            chains_before,
+            chain.token,
+            frame_derived,
+            frame_fused,
+        );
+        immediate || staged
+    }
+
+    fn settle_after_root(
+        &mut self,
+        pending_before: usize,
+        chains_before: usize,
+        action_token: Option<usize>,
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+    ) -> bool {
+        if self.sequences.is_empty() {
+            return false;
         }
+        self.damage
+            .root_hits
+            .extend(self.damage.pending.drain(pending_before..));
+        std::mem::swap(&mut self.damage.pending, &mut self.damage.root_hits);
+        let staged = self.settle_root_effects(frame_derived, frame_fused, action_token);
+        debug_assert!(self.damage.pending.is_empty());
+        std::mem::swap(&mut self.damage.pending, &mut self.damage.root_hits);
+        self.damage.chains.truncate(chains_before);
+        staged
     }
     pub(super) fn drain_chain(
         &mut self,
@@ -524,7 +648,43 @@ impl Sim {
             writes.clear();
             let mut lanes = Vec::new();
             let mut budget = self.write_budget();
-            let collected = self.event_writes(event, elapsed, &mut writes, &mut lanes, &mut budget);
+            let collected = (|| {
+                let damage_responses = match (event.bucket, event.entity()) {
+                    (Some(Bucket::Damage(phase)), Some(entity)) if phase != Phase::PostDeal => self
+                        .entities
+                        .statuses
+                        .responses(&self.rules, entity, phase, &mut budget.effects)
+                        .map_err(|id| (EffectOrigin::Event(id), DiagnosticKind::EffectWorkLimit))?,
+                    _ => Vec::new(),
+                };
+                if matches!(
+                    event.bucket,
+                    Some(Bucket::Damage(
+                        Phase::PreArmor | Phase::PreTake | Phase::PreFatal
+                    ))
+                ) {
+                    let mut derived =
+                        DerivedBudget::new(event.depth, chain.status.derived, *frame_derived);
+                    self.prepare_damage_stages(
+                        event,
+                        &damage_responses,
+                        &mut writes,
+                        &mut budget,
+                        &mut derived,
+                    )?;
+                    chain.status.derived += derived.reserved;
+                    *frame_derived += derived.reserved;
+                    self.commit_damage_stages(&mut writes, self.event_context(event), queue, chain);
+                }
+                self.event_writes(
+                    event,
+                    elapsed,
+                    &damage_responses,
+                    &mut writes,
+                    &mut lanes,
+                    &mut budget,
+                )
+            })();
             self.save_write_budget(budget);
             let result = collected.and_then(|()| {
                 self.commit_bucket(
@@ -617,6 +777,7 @@ impl Sim {
 }
 
 mod validation;
+pub(super) use validation::ability_effects_supported;
 pub(crate) use validation::compute_unsupported;
 
 #[cfg(test)]

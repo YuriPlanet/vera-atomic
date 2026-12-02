@@ -12,9 +12,9 @@ use std::sync::Arc;
 const INPUT: &str = "[Tag:Target]\n[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5\n\
 [Entity:Shooter]\nComponents=Transform,Weapons\nWeapons.Slots=Gun\n\
 [Entity:Victim]\nComponents=Transform,Vitality\nVitality.MaxHP=100\nTags=Target\n\
-[WeaponSlot:Gun]\nAbility=Fire\nRange=8\nTargetFilter=Enemy\n\
+[SearchArea:Acquisition]\nRadius=8\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Acquisition\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20,Blast)\n";
+[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20,Warhead=Blast)\n";
 fn position(x: i32) -> Position {
     Position {
         x: SimFixed::from_bits((i64::from(x) << 32) + (1_i64 << 31)),
@@ -167,11 +167,11 @@ fn mixed_frame_budget(direct_damage: i32, spent: usize) -> (Sim, Vec<engine_sim:
 [Entity:Burner]\nEvents=BurnEvent\n[Event:BurnEvent]\nEvent=OnSpawn\nEffect=Eff_AddCounter(Self,Burn,1)\n\
 [Entity:Direct]\nWeapons.Slots=DirectGun\n[Entity:Splash]\nWeapons.Slots=SplashGun\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
-[WeaponSlot:DirectGun]\nAbility=DirectFire\nRange=8\nTargetFilter=Enemy\n\
-[WeaponSlot:SplashGun]\nAbility=SplashFire\nRange=8\nTargetFilter=Enemy\n\
+[SearchArea:Acquisition]\nRadius=8\n[WeaponSlot:DirectGun]\nAbility=DirectFire\nSearchArea=Acquisition\nTargetFilter=Enemy\n\
+[WeaponSlot:SplashGun]\nAbility=SplashFire\nSearchArea=Acquisition\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
 [Ability:DirectFire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,{direct_damage})\n\
-[Ability:SplashFire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20,Blast)\n"
+[Ability:SplashFire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20,Warhead=Blast)\n"
     );
     let compiled = compile_ini("mixed-budget.ini", &ini).unwrap();
     let direct = compiled.symbols.template("Direct").unwrap();
@@ -247,9 +247,9 @@ fn zero_direct_damage_does_not_spend_a_derived_hit() {
 fn oversized_splash_rejects_all_hits_then_retries_after_targets_leave() {
     let ini = "[Tag:Target]\n[Warhead:Blast]\nCellSpread=16\nPercentAtMax=1\nSplashShape=Square\n\
 [Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
-[WeaponSlot:Gun]\nAbility=Fire\nRange=64\nTargetFilter=Enemy\n\
+[SearchArea:Acquisition]\nRadius=64\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Acquisition\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
-[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20,Blast)\n";
+[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20,Warhead=Blast)\n";
     let compiled = compile_ini("root-budget.ini", ini).unwrap();
     let shooter = compiled.symbols.template("Shooter").unwrap();
     let victim = compiled.symbols.template("Victim").unwrap();
@@ -324,7 +324,7 @@ fn oversized_splash_rejects_all_hits_then_retries_after_targets_leave() {
 
 #[test]
 fn automatic_splash_shares_the_frame_probe_budget() {
-    let ini = "[Tag:Target]\n[Warhead:Blast]\nCellSpread=16\n[Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=10000\nTags=Target\n[Entity:Scenery]\n[WeaponSlot:Gun]\nAbility=Fire\nRange=64\nTargetFilter=Enemy\n[Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,1,Blast)\n";
+    let ini = "[Tag:Target]\n[Warhead:Blast]\nCellSpread=16\n[Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=10000\nTags=Target\n[Entity:Scenery]\n[SearchArea:Acquisition]\nRadius=64\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Acquisition\nTargetFilter=Enemy\n[Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,1,Warhead=Blast)\n";
     let compiled = compile_ini("auto-budget.ini", ini).unwrap();
     let shooter = compiled.symbols.template("Shooter").unwrap();
     let victim = compiled.symbols.template("Victim").unwrap();

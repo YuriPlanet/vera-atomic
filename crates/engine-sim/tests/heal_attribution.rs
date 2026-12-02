@@ -45,11 +45,11 @@ const PROJECTILE: &str = "[Tag:Target]\n[Warhead:Acquire]\n\
 [Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\nEvents=Dealt\n\
 [Entity:Replacement]\nVitality.MaxHP=100\nEvents=Dealt\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
-[Entity:Shot]\nComponents=Transform,Locomotor_Ballistic,EcaHost\nLocomotor=Shell\nEvents=Impact\n\
-[WeaponSlot:Gun]\nRange=8\nAbility=Fire\nTargetFilter=Enemy\nAcquireWarhead=Acquire\n\
+[Entity:Shot]\nComponents=Transform,EcaHost\nLocomotor=Shell\nEvents=Impact\n\
+[SearchArea:GunAcquisition]\nRadius=8\n[WeaponSlot:Gun]\nSearchArea=GunAcquisition\nAbility=Fire\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
 [Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Shot)\n\
-[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,20),Eff_DestroySelf\n\
+[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,20),Eff_DestroyEntity(Self)\n\
 [Event:Dealt]\nEvent=OnPostDealDamage\nEffect=Eff_AddCounter(Global,Dealt,1)\n";
 
 #[test]
@@ -117,11 +117,11 @@ fn self_damage_and_fully_absorbed_hit_do_not_fire_post_deal() {
 [Counter:Shield]\nScope=Entity\nMin=0\nMax=100\nInitial=100\n\
 [Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\nEvents=SelfHit,Dealt\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\nEvents=Absorb\n\
-[WeaponSlot:Gun]\nRange=8\nAbility=Fire\nTargetFilter=Enemy\n\
+[SearchArea:GunAcquisition]\nRadius=8\n[WeaponSlot:Gun]\nSearchArea=GunAcquisition\nAbility=Fire\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
 [Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,20)\n\
 [Event:SelfHit]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,10)\n\
-[Event:Absorb]\nEvent=OnPreTakeDamage\nEffect=Eff_InterceptDamageToCounter(Self,Shield)\n\
+[Event:Absorb]\nEvent=OnPreTakeDamage\nOrder=0\nEffect=Eff_SetDamage(Sub(DamageContext.Final,Min(DamageContext.Final,Counter(Self,Shield)))),Eff_AddCounter(Self,Shield,Sub(0,Min(DamageContext.Final,Counter(Self,Shield))))\n\
 [Event:Dealt]\nEvent=OnPostDealDamage\nEffect=Eff_AddCounter(Global,Dealt,1)\n";
     let compiled = compile_ini("no-post-deal.ini", ini).unwrap();
     let shooter = compiled.symbols.template("Shooter").unwrap();

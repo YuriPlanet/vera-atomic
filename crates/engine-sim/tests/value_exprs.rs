@@ -86,7 +86,7 @@ fn expressions_compare_counters_read_health_and_saturate_division() {
          [ValueExpr:R]\nExpr=Counter(Self,Right)\n\
          [ValueExpr:Capped]\nExpr=Clamp(Div(HP(Self),0),0,MaxHP(Self))\n\
          [Event:Check]\nEvent=OnSpawn\nCondition=Cond_ValueGT(L,R)\n\
-         Effect=Eff_AddCounterValue(Self,Result,Capped),Eff_SetTag(Self,Checked,true)\n",
+         Effect=Eff_AddCounter(Self,Result,Capped),Eff_SetTag(Self,Checked,true)\n",
     )
     .unwrap();
     let mut sim = Sim::new(program.rules, 1);
@@ -109,7 +109,7 @@ fn damage_context_is_rejected_on_non_damage_events() {
     let rules = compile_ini(
         "no-context.ini",
         "[Entity:A]\nVitality.MaxHP=10\nEvents=Bad\n\
-         [Event:Bad]\nEvent=OnSpawn\nEffect=Eff_DealDamageValue(Self,Input)\n\
+         [Event:Bad]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,Input)\n\
          [ValueExpr:Input]\nExpr=DamageContext.Raw\n",
     )
     .unwrap()
@@ -130,7 +130,7 @@ fn a_staged_damage_effect_cannot_read_a_later_hits_scratch_context() {
         "[Entity:A]\nVitality.MaxHP=10\nEvents=Bad\n\
          [Event:Bad]\nEvent=OnPostTakeDamage\nEffect=Stages\n\
          [Effect:Stages]\nSequence=ReadDamage\n\
-         [Effect:ReadDamage]\nOp=Eff_DealDamageValue(Source,Input)\n\
+         [Effect:ReadDamage]\nOp=Eff_DealDamage(Source,Input)\n\
          [ValueExpr:Input]\nExpr=DamageContext.Raw\n",
     )
     .unwrap()
@@ -201,10 +201,11 @@ Events=Impact
 Mode=Ballistic
 Speed=1
 [Warhead:Round]
+[SearchArea:GunAcquisition]
+Radius=6
 [WeaponSlot:Gun]
 Ability=Shoot
-Range=6
-AcquireWarhead=Round
+SearchArea=GunAcquisition
 [Ability:Shoot]
 TriggerMode=Auto
 Cooldown=100

@@ -55,7 +55,7 @@ fn destruction_from_any_damage_hook_stops_the_hit_at_that_generation() {
 }
 
 #[test]
-fn uses_the_same_inherited_armor_response_for_damage_and_target_permissions() {
+fn uses_inherited_armor_factor_for_damage() {
     let compiled = compile_ini(
         "armor.ini",
         "
@@ -63,25 +63,25 @@ fn uses_the_same_inherited_armor_response_for_damage_and_target_permissions() {
 [Armor:Child]
 Parent=Base
 [Warhead:Round]
-Verses=Base(50%,no,yes,yes)
+Verses=Base(50%)
 [Entity:Unit]
 Vitality.MaxHP=100
 Vitality.Armor=Child
 Events=Hit
 [Event:Hit]
 Event=OnSpawn
-Effect=Eff_DealDamage(Self,40,Round)
+Effect=Eff_DealDamage(Self,40,Warhead=Round)
 ",
     )
     .unwrap();
     let unit = compiled.symbols.template("Unit").unwrap();
     let armor = compiled.rules.templates()[unit.0 as usize].armor;
-    let response = compiled
-        .rules
-        .damage_response(Some(engine_schema::WarheadId(0)), armor);
-    assert_eq!(response.factor, 1 << 31);
-    assert!(!response.acquire);
-    assert!(response.retaliate && response.force);
+    assert_eq!(
+        compiled
+            .rules
+            .armor_factor(Some(engine_schema::WarheadId(0)), armor),
+        1 << 31
+    );
     let mut sim = Sim::new(compiled.rules, 1);
     sim.step(&[spawn(unit)]).unwrap();
     assert_eq!(sim.health(sim.entities().next().unwrap()), Some((80, 100)));
@@ -265,10 +265,20 @@ Effect=Eff_AddCounter(Self,C,1)
 }
 
 #[test]
-fn competing_interceptions_diagnose_without_implicit_counter_priority() {
-    let compiled = compile_ini(
-        "shield.ini",
-        "
+fn budget_failure_respects_the_ordered_damage_transaction_boundary() {
+    let count = engine_sim::MAX_DERIVED_EVENTS;
+    let counters: String = (0..count)
+        .map(|i| format!("[Counter:C{i}]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n"))
+        .collect();
+    let effects = (0..count)
+        .map(|i| format!("Eff_AddCounter(Self,C{i},1)"))
+        .collect::<Vec<_>>()
+        .join(",");
+    for ordered in [true, false] {
+        let order = if ordered { "Order=0" } else { "" };
+        let source = format!(
+            r"
+{counters}
 [Counter:A]
 Scope=Entity
 Min=0
@@ -281,32 +291,141 @@ Max=10
 Initial=10
 [Entity:Unit]
 Vitality.MaxHP=100
-Events=Hit,Intercept
+Events=Hit,First,Overflow,Recover
 [Event:Hit]
 Event=OnSpawn
 Effect=Eff_DealDamage(Self,5)
-[Event:Intercept]
+[Event:First]
 Event=OnPreTakeDamage
-Effect=Eff_InterceptDamageToCounter(Self,A),Eff_InterceptDamageToCounter(Self,B)
+Order=-1
+Effect=Eff_SetDamage(1),Eff_AddCounter(Self,A,-4),Eff_SignalAfter(Self,Recover,1)
+[Event:Overflow]
+Event=OnPreTakeDamage
+{order}
+Effect={effects}
+[Event:Recover]
+Event=OnCustomSignal(Recover)
+Effect=Eff_AddCounter(Self,B,-3)
+"
+        );
+        let compiled = compile_ini("shield-budget.ini", &source).unwrap();
+        let unit = compiled.symbols.template("Unit").unwrap();
+        let mut sim = Sim::new(compiled.rules, 1);
+        sim.step(&[spawn(unit)]).unwrap();
+        let entity = sim.entities().next().unwrap();
+        let expected_hp = if ordered { 95 } else { 99 };
+        assert_eq!(sim.health(entity), Some((expected_hp, 100)));
+        assert_eq!(
+            sim.diagnostics()[0].kind,
+            engine_sim::DiagnosticKind::EventLimit
+        );
+        sim.step(&[]).unwrap();
+        let expected_counters = if ordered { [10, 10] } else { [6, 7] };
+        for (name, expected) in ["A", "B"].into_iter().zip(expected_counters) {
+            assert_eq!(
+                sim.counter(
+                    ScopeTarget::Entity(entity),
+                    compiled.symbols.counter(name).unwrap()
+                ),
+                Some(expected)
+            );
+        }
+    }
+}
+
+#[test]
+fn signed_damage_heals_without_firepower_armor_damage_taken_or_damage_hooks() {
+    let compiled = compile_ini(
+        "signed-healing.ini",
+        r"
+[Armor:Immune]
+[Warhead:Blocked]
+Verses=Immune(0%)
+[Counter:Prepare]
+Scope=Entity
+Min=0
+Max=1
+Initial=0
+[Counter:Restore]
+Scope=Entity
+Min=0
+Max=2
+Initial=0
+[Counter:Damaged]
+Scope=Entity
+Min=0
+Max=10
+Initial=0
+[Entity:Unit]
+Vitality.MaxHP=100
+Vitality.Armor=Immune
+Events=Hit,Prepare,Restore,RestoreMax,Observe
+[Event:Hit]
+Event=OnSpawn
+Effect=Eff_DealDamage(Self,70)
+[Event:Prepare]
+Event=OnCounterChanged(Prepare)
+Effect=Eff_SetModifier(Self,Self,WeaponDamage,0),Eff_SetModifier(Self,Self,DamageTaken,0)
+[Event:Restore]
+Event=OnCounterChanged(Restore)
+Condition=Cond_CounterLT(Self,Restore,2)
+Effect=Eff_DealDamage(Self,Sub(0,20),Warhead=Blocked,Source=Self)
+[Event:RestoreMax]
+Event=OnCounterChanged(Restore)
+Condition=Cond_CounterGTE(Self,Restore,2)
+Effect=Eff_DealDamage(Self,-9223372036854775808,Warhead=Blocked)
+[Event:Observe]
+Event=OnPostTakeDamage
+Effect=Eff_AddCounter(Self,Damaged,1)
+",
+    )
+    .unwrap();
+    let id = |name| compiled.symbols.counter(name).unwrap();
+    let mut sim = Sim::new(compiled.rules, 1);
+    sim.step(&[spawn(compiled.symbols.template("Unit").unwrap())])
+        .unwrap();
+    let entity = sim.entities().next().unwrap();
+    let target = ScopeTarget::Entity(entity);
+    assert_eq!(sim.health(entity), Some((30, 100)));
+    for (counter, expected) in [("Prepare", 30), ("Restore", 50), ("Restore", 100)] {
+        sim.step(&[Command::AddCounter {
+            target,
+            counter: id(counter),
+            delta: 1,
+        }])
+        .unwrap();
+        assert_eq!(sim.health(entity), Some((expected, 100)));
+        assert_eq!(sim.counter(target, id("Damaged")), Some(1));
+    }
+}
+
+#[test]
+fn a_bucket_keeps_healing_separate_from_positive_damage() {
+    let compiled = compile_ini(
+        "signed-pair.ini",
+        r"
+[Counter:Damaged]
+Scope=Entity
+Min=0
+Max=10
+Initial=0
+[Entity:Unit]
+Vitality.MaxHP=100
+Events=Hit,Observe
+[Event:Hit]
+Event=OnSpawn
+Effect=Eff_DealDamage(Self,30),Eff_DealDamage(Self,-30)
+[Event:Observe]
+Event=OnPostTakeDamage
+Effect=Eff_AddCounter(Self,Damaged,DamageContext.Final)
 ",
     )
     .unwrap();
     let unit = compiled.symbols.template("Unit").unwrap();
+    let damaged = compiled.symbols.counter("Damaged").unwrap();
     let mut sim = Sim::new(compiled.rules, 1);
     sim.step(&[spawn(unit)]).unwrap();
     let entity = sim.entities().next().unwrap();
-    assert_eq!(sim.health(entity), Some((95, 100)));
-    for name in ["A", "B"] {
-        assert_eq!(
-            sim.counter(
-                ScopeTarget::Entity(entity),
-                compiled.symbols.counter(name).unwrap()
-            ),
-            Some(10)
-        );
-    }
-    assert_eq!(
-        sim.diagnostics()[0].kind,
-        engine_sim::DiagnosticKind::AmbiguousInterception
-    );
+    assert_eq!(sim.health(entity), Some((100, 100)));
+    assert_eq!(sim.counter(ScopeTarget::Entity(entity), damaged), Some(10));
 }

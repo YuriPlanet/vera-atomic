@@ -172,7 +172,7 @@ fn no_map_or_invalid_parameters_are_diagnosed() {
 }
 #[test]
 fn reserved_cell_does_not_count_until_position_crosses_into_it() {
-    let input=INPUT.replace("\r\n","\n").replace("Interval=2","Interval=1").replace("Components=Transform,Vitality,EcaHost\nVitality.MaxHP=100\nEvents=SawSource","Components=Transform,Vitality,EcaHost,Locomotor_Track,CommandQueue\nVitality.MaxHP=100\nLocomotor=Slow\nEvents=SawSource")+"\n[Locomotor:Slow]\nMode=GroundTrack\nSpeed=0.25\n";
+    let input=INPUT.replace("\r\n","\n").replace("Interval=2","Interval=1").replace("Components=Transform,Vitality,EcaHost\nVitality.MaxHP=100\nEvents=SawSource","Components=Transform,Vitality,EcaHost,CommandQueue\nVitality.MaxHP=100\nLocomotor=Slow\nEvents=SawSource")+"\n[Locomotor:Slow]\nMode=GroundTrack\nSpeed=0.25\n";
     let c = compile_ini("moving.ini", &input).unwrap();
     let mut sim = sim(&c, map(8, 8));
     sim.step(&[spawn(&c, "Emitter", 3, 3)]).unwrap();
@@ -265,7 +265,7 @@ fn living_source_is_preserved_after_moving_away() {
         .replace("\r\n", "\n")
         .replace(
             "Components=Transform,Vitality,EcaHost,Counters",
-            "Components=Transform,Vitality,EcaHost,Counters,Locomotor_Track,CommandQueue",
+            "Components=Transform,Vitality,EcaHost,Counters,CommandQueue",
         )
         .replace(
             "Vitality.MaxHP=100\nCounters=Refresh",
@@ -298,9 +298,12 @@ fn living_source_is_preserved_after_moving_away() {
 #[test]
 fn typed_warhead_uses_the_normal_armor_damage_pipeline() {
     let input = INPUT
-        .replace("Eff_DealDamage(Self,10)", "Eff_DealDamage(Self,10,Half)")
+        .replace(
+            "Eff_DealDamage(Self,10)",
+            "Eff_DealDamage(Self,10,Warhead=Half)",
+        )
         .replace("Events=SawSource", "Vitality.Armor=Metal\nEvents=SawSource")
-        + "\n[Armor:Metal]\n[Warhead:Half]\nVerses=Metal(50%,yes,yes,yes)\n";
+        + "\n[Armor:Metal]\n[Warhead:Half]\nVerses=Metal(50%)\n";
     let c = compile_ini("warhead.ini", &input).unwrap();
     let mut sim = sim(&c, map(8, 8));
     sim.step(&[spawn(&c, "Emitter", 3, 3)]).unwrap();
@@ -387,8 +390,8 @@ fn different_types_on_one_tile_can_combine_damage_and_healing() {
     ) + "\n[ValueExpr:Heal]\nExpr=-5\n[TileEffect:Heal]\nDuration=6\nInterval=2\nSignal=HealPulse\n[Event:HealPulse]\nEvent=OnCustomSignal(HealPulse)\nGlobal=yes\n";
     for effect in [
         "Eff_DealDamage(Self,-5)",
-        "Eff_DealDamageValue(Self,Heal)",
-        "Eff_DealDamageValue(Self,Heal,None,Self)",
+        "Eff_DealDamage(Self,Heal)",
+        "Eff_DealDamage(Self,Heal,Source=Self)",
     ] {
         let c = compile_ini("combined.ini", &format!("{input}Effect={effect}\n")).unwrap();
         let mut sim = sim(&c, map(8, 8));

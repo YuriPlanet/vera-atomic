@@ -46,7 +46,7 @@ fn armor_inheritance_is_bounded_and_reports_its_ini_section() {
 
 #[test]
 fn fixed_values_use_signed_q32_and_checked_input() {
-    let result = compile("[Entity:E]\nAppearance.Alpha=0.5\n[DataLink:L]\nOnSourceLost=Keep\nApplyToChild=Eff_ModifyWeaponDamage(Child,+25%)\n").unwrap();
+    let result = compile("[Entity:E]\nAppearance.Alpha=0.5\n[DataLink:L]\nOnSourceLost=Keep\nApplyToChild=Eff_SetModifier(Child,Source,WeaponDamage,125%)\n").unwrap();
     assert_eq!(result.rules.entities[0].alpha, Some(1i64 << 31));
     assert_eq!(
         result.rules.data_links[0].apply_to_child,
@@ -111,7 +111,7 @@ fn only_eager_composition_cycles_are_static_errors() {
         && e.section.starts_with("Condition:")
         && e.message.contains("cycle")));
     assert!(compile("[Effect:A]\nSequence=B\n[Effect:B]\nSequence=A\n").is_err());
-    assert!(compile("[Tag:T]\n[Event:E]\nEvent=OnCustomSignal(E)\nEffect=Eff_NotifyHouseEntitiesWithTag(OwnerHouse,T,E)\n").is_ok());
+    assert!(compile("[Tag:T]\n[Event:E]\nEvent=OnCustomSignal(E)\nEffect=Eff_NotifyHouseEntitiesWithTag(OwnerHouse,T,E)\n").is_err());
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn legacy_rule_and_prototype_operations_are_rejected() {
 #[test]
 fn encodes_actor_aware_operations_and_global_event() {
     let c = compile("[Tag:T]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Event:R]\nEvent=OnSpawn()\nGlobal=yes\nCondition=Cond_HasTag(Self,T,false),Cond_CounterGTE(OwnerHouse,C,5)\nEffect=Eff_SetTag(OwnerHouse,T,true),Eff_AddCounter(Self,C,-2)\n").unwrap();
-    let mut expected = vec![0x56, 0x41, 0, 14];
+    let mut expected = vec![0x56, 0x41, 0, 15];
     expected.extend_from_slice(&1u32.to_le_bytes()); // tag count
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(0); // Entity scope
@@ -217,20 +217,23 @@ fn encodes_actor_aware_operations_and_global_event() {
     expected.extend_from_slice(&0u32.to_le_bytes()); // entities
     expected.extend_from_slice(&1u32.to_le_bytes()); // events
     expected.push(0); // Spawn
+    expected.push(0); // no damage stage order
     expected.extend_from_slice(&2u32.to_le_bytes()); // conditions
     expected.extend_from_slice(&[0, 0]); // HasTag, Self
     expected.extend_from_slice(&0u32.to_le_bytes()); // tag
     expected.push(0); // absent
-    expected.extend_from_slice(&[1, 3]); // CompareCounter, OwnerHouse
+    expected.extend_from_slice(&[12, 2, 3]); // CompareValue, counter input, OwnerHouse
     expected.extend_from_slice(&0u32.to_le_bytes()); // counter
-    expected.push(1); // GreaterOrEqual
+    expected.push(0); // integer input
     expected.extend_from_slice(&5i64.to_le_bytes());
+    expected.push(1); // GreaterOrEqual
     expected.extend_from_slice(&2u32.to_le_bytes()); // effects
     expected.extend_from_slice(&[0, 3]); // SetTag, OwnerHouse
     expected.extend_from_slice(&0u32.to_le_bytes());
     expected.push(1); // present
     expected.extend_from_slice(&[1, 0]); // AddCounter, Self
     expected.extend_from_slice(&0u32.to_le_bytes());
+    expected.push(0); // integer input
     expected.extend_from_slice(&(-2i64).to_le_bytes());
     expected.extend_from_slice(&0u32.to_le_bytes()); // templates
     expected.push(1); // global
@@ -375,15 +378,6 @@ fn entity_fields_and_components_are_consistent() {
             Component::CommandQueue
         ]
     );
-    let errors = compile(
-        "[Locomotor:L]\nMode=Ballistic\n[Entity:E]\nComponents=Locomotor_Track\nLocomotor=L\n",
-    )
-    .unwrap_err();
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.line == 5 && e.message.contains("Locomotor_Ballistic"))
-    );
     let tags_events = compile(
         "[Tag:T]\n[Entity:E]\nComponents=Transform\nTags=T\nEvents=R\n[Event:R]\nEvent=OnSpawn\n",
     )
@@ -403,41 +397,37 @@ fn ground_track_omitted_speed_remains_one() {
 }
 
 #[test]
-fn locomotor_mode_rejects_incompatible_specialized_components() {
-    let errors =
-        compile("[Entity:E]\nComponents=Locomotor_Track,Locomotor_Ballistic\n").unwrap_err();
-    assert!(errors.iter().any(|e| e.source == "test.ini"
-        && e.section == "Entity:E"
-        && e.line == 2
-        && e.message.contains("mutually exclusive")));
-    assert!(compile("[Entity:E]\nComponents=Locomotor_Track\n").is_err());
-    for (mode, components) in [
-        ("Mode=GroundTrack\n", "Locomotor_Track,Locomotor_Ballistic"),
-        ("Mode=Ballistic\n", "Locomotor_Track,Locomotor_Ballistic"),
-        ("Mode=Flight\n", "Locomotor_Track"),
-        ("Mode=GroundWheel\n", "Locomotor_Ballistic"),
-        ("", "Locomotor_Track"),
+fn locomotor_mode_is_derived_only_from_the_definition() {
+    use engine_schema::{LocomotorId, LocomotorMode};
+    for (mode, value) in [
+        ("GroundTrack", LocomotorMode::GroundTrack),
+        ("GroundWheel", LocomotorMode::GroundWheel),
+        ("Flight", LocomotorMode::Flight),
+        ("Ballistic", LocomotorMode::Ballistic),
     ] {
-        let text =
-            format!("[Locomotor:L]\n{mode}[Entity:E]\nComponents={components}\nLocomotor=L\n");
-        let errors = compile(&text).unwrap_err();
-        assert!(
-            errors.iter().any(|e| e.source == "test.ini"
-                && e.section == "Entity:E"
-                && e.message.contains("conflicts with Locomotor mode")),
-            "{text}: {errors:?}"
+        let input = format!(
+            "[Locomotor:L]
+Mode={mode}
+[Entity:E]
+Components=Transform
+Locomotor=L
+"
         );
-    }
-    for (mode, components) in [
-        ("Mode=GroundTrack\n", "Locomotor_Track"),
-        ("Mode=Ballistic\n", "Locomotor_Ballistic"),
-        ("Mode=Flight\n", "Transform"),
-        ("Mode=GroundWheel\n", "Transform"),
-        ("", "Transform"),
-    ] {
-        let text =
-            format!("[Locomotor:L]\n{mode}[Entity:E]\nComponents={components}\nLocomotor=L\n");
-        assert!(compile(&text).is_ok(), "{text}");
+        let compiled = compile(&input).unwrap();
+        assert_eq!(compiled.rules.entities[0].locomotor, Some(LocomotorId(0)));
+        assert_eq!(compiled.rules.locomotors[0].mode, Some(value));
+        for flag in ["Locomotor_Track", "Locomotor_Ballistic"] {
+            let invalid = input.replace(
+                "Components=Transform",
+                &format!("Components=Transform,{flag}"),
+            );
+            assert!(
+                compile(&invalid)
+                    .unwrap_err()
+                    .iter()
+                    .any(|error| error.line == 4 && error.message.contains(flag))
+            );
+        }
     }
 }
 
@@ -482,77 +472,55 @@ fn field_component_requirements_cover_referenced_lists() {
 }
 
 #[test]
-fn weapon_range_is_fixed_encoded_and_rejects_negative_values() {
-    let c = compile_ini("range.ini", "[WeaponSlot:Gun]\nRange=2.5\n").unwrap();
+fn weapon_search_radius_is_fixed_and_affects_the_fingerprint() {
+    let text = "[SearchArea:A]
+Radius=2.5
+[WeaponSlot:Gun]
+SearchArea=A
+";
+    let c = compile_ini("range.ini", text).unwrap();
     assert_eq!(
         c.rules.weapon_slots[0].search_area.unwrap().radius,
         5i64 << 31
     );
-    let changed = compile_ini("range.ini", "[WeaponSlot:Gun]\nRange=3\n").unwrap();
+    let changed = compile_ini("range.ini", &text.replace("2.5", "3")).unwrap();
     assert_ne!(c.rules.fingerprint(), changed.rules.fingerprint());
-    assert!(compile_ini("range.ini", "[WeaponSlot:Gun]\nRange=-0.5\n").is_err());
+    assert!(compile_ini("range.ini", &text.replace("2.5", "-0.5")).is_err());
 }
 
 #[test]
-fn bounded_armor_lookup_shares_response_and_stops_at_the_step_limit() {
+fn bounded_armor_lookup_shares_factor_and_stops_at_the_step_limit() {
     use engine_schema::WarheadId;
-    let c=compile_ini("armor.ini", "[Armor:Root]\n[Armor:Middle]\nParent=Root\n[Armor:Leaf]\nParent=Middle\n[Warhead:Round]\nVerses=Root(50%,no,yes,yes)\n[Entity:Unit]\nVitality.Armor=Leaf\n").unwrap();
+    let c=compile_ini("armor.ini", "[Armor:Root]\n[Armor:Middle]\nParent=Root\n[Armor:Leaf]\nParent=Middle\n[Warhead:Round]\nVerses=Root(50%)\n[Entity:Unit]\nVitality.Armor=Leaf\n").unwrap();
     let armor = c.rules.templates()[c.symbols.template("Unit").unwrap().0 as usize].armor;
     let mut insufficient = 2;
     assert!(
         c.rules
-            .damage_response_bounded(Some(WarheadId(0)), armor, &mut insufficient)
+            .armor_factor_bounded(Some(WarheadId(0)), armor, &mut insufficient)
             .is_none()
     );
     assert_eq!(insufficient, 0);
     let mut enough = 3;
     assert_eq!(
         c.rules
-            .damage_response_bounded(Some(WarheadId(0)), armor, &mut enough),
-        Some(c.rules.damage_response(Some(WarheadId(0)), armor))
+            .armor_factor_bounded(Some(WarheadId(0)), armor, &mut enough),
+        Some(c.rules.armor_factor(Some(WarheadId(0)), armor))
     );
     assert_eq!(enough, 0);
+    assert_eq!(c.rules.armor_factor(Some(WarheadId(0)), armor), 1 << 31);
+    assert!(compile("[Armor:A]\n[Warhead:W]\nVerses=A(50%,no,yes,yes)\n").is_err());
 }
 
 #[test]
-fn legacy_damage_delta_normalizes_to_source_modifier() {
-    let old = "[DataLink:L]\nOnSourceLost=Keep\nApplyToChild=Eff_ModifyWeaponDamage(Child,+25%)\n";
+fn source_modifier_has_one_native_syntax() {
+    let old = "[DataLink:L]
+OnSourceLost=Keep
+ApplyToChild=Eff_ModifyWeaponDamage(Child,+25%)
+";
     let new = old.replace(
         "Eff_ModifyWeaponDamage(Child,+25%)",
         "Eff_SetModifier(Child,Source,WeaponDamage,1.25)",
     );
-    assert_eq!(
-        compile(old).unwrap().rules.to_bytes(),
-        compile(&new).unwrap().rules.to_bytes()
-    );
-    for bad in ["-101%", "2147483647"] {
-        let input = format!(
-            "[DataLink:L]\nOnSourceLost=Keep\nApplyToChild=Eff_ModifyWeaponDamage(Child,{bad})\n"
-        );
-        assert!(compile(&input).is_err(), "{bad}");
-    }
-}
-
-#[test]
-fn legacy_locomotor_flags_do_not_survive_compilation() {
-    for (mode, flag) in [
-        ("GroundTrack", "Locomotor_Track"),
-        ("Ballistic", "Locomotor_Ballistic"),
-    ] {
-        let implicit = format!("[Locomotor:L]\nMode={mode}\n[Entity:E]\nLocomotor=L\n");
-        let explicit =
-            format!("[Locomotor:L]\nMode={mode}\n[Entity:E]\nLocomotor=L\nComponents={flag}\n");
-        let a = compile(&implicit).unwrap();
-        let b = compile(&explicit).unwrap();
-        assert_eq!(a.rules.to_bytes(), b.rules.to_bytes());
-        assert!(a.rules.entities[0].components.is_empty());
-    }
-    for flag in ["Locomotor_Track", "Locomotor_Ballistic"] {
-        let errors = compile(&format!("[Entity:E]\nComponents={flag}\n")).unwrap_err();
-        assert!(
-            errors
-                .iter()
-                .any(|error| error.message.contains("requires a Locomotor definition"))
-        );
-    }
+    assert!(compile(old).is_err());
+    assert!(compile(&new).is_ok());
 }

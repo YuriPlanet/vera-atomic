@@ -42,7 +42,6 @@ pub enum ActorSelector {
     TargetGroup,
     Child,
     Source,
-    OwnerFactory(TagId),
     OwnerAlliance,
     OwnerSide,
     Global,
@@ -56,8 +55,6 @@ pub enum DestinationSelector {
 pub enum Component {
     Transform,
     Vitality,
-    LocomotorTrack,
-    LocomotorBallistic,
     Weapons,
     Appearance,
     Collider,
@@ -99,10 +96,6 @@ pub enum SourceLost {
     Keep,
     Detach,
     Transfer,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StepConnect {
-    BindSourceGroupToDest,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LocomotorMode {
@@ -183,15 +176,9 @@ pub enum ConditionOp {
         tag: TagId,
         present: bool,
     },
-    CompareCounter {
-        actor: ActorSelector,
-        counter: CounterId,
-        comparison: CounterComparison,
-        value: i64,
-    },
     CompareValue {
-        left: ValueExprId,
-        right: ValueExprId,
+        left: ValueInput,
+        right: ValueInput,
         comparison: CounterComparison,
     },
     Ref(ConditionId),
@@ -210,35 +197,26 @@ pub enum EffectOp {
     AddCounter {
         actor: ActorSelector,
         counter: CounterId,
-        delta: i64,
+        delta: ValueInput,
     },
     Ref(EffectId),
     SearchArea(ActorSelector, SearchAreaId, EffectId),
-    SetCounter(ActorSelector, CounterId, i64),
+    SetCounter(ActorSelector, CounterId, ValueInput),
     ResetCounter(ActorSelector, CounterId),
     TransferCounterScaled(ActorSelector, CounterId, ActorSelector, CounterId, i64),
-    InterceptDamageToCounter(ActorSelector, CounterId),
-    RedirectDamageToCounter(ActorSelector, CounterId, ArmorId, i64, i64, DamageOverflow),
-    AddCounterValue(ActorSelector, CounterId, ValueExprId),
-    SetDamage(ValueExprId),
+    SetDamage(ValueInput),
     ApplyTagDuration(ActorSelector, TagId, i64),
     EnqueueAbility(ActorSelector, AbilityId),
-    NotifyHouseEntitiesWithTag(ActorSelector, TagId, EventId),
-    EnqueueFreeProduction(ActorSelector, AbilityId),
-    DealDamage(ActorSelector, i64, Option<WarheadId>),
-    Heal(ActorSelector, ValueExprId),
-    DealDamageValue(
+    Heal(ActorSelector, ValueInput),
+    DealDamage(
         ActorSelector,
-        ValueExprId,
+        ValueInput,
         Option<WarheadId>,
         Option<ActorSelector>,
     ),
     ApplyTileEffect(ActorSelector, TileEffectId),
-    DestroySelf,
     DestroyEntity(ActorSelector),
     PreventDeath,
-    RefundCostIfAny,
-    RelocateGroup(ActorSelector, ActorSelector),
     MoveTo(ActorSelector, DestinationSelector),
     PlayAnimation(ActorSelector, TagId),
     GrantUiButton(ActorSelector, UiButtonId),
@@ -253,14 +231,15 @@ pub enum EffectOp {
     ApplyStatus(ActorSelector, StatusId),
     RemoveStatus(ActorSelector, StatusId),
 }
-/// Overflow behavior when redirected damage exceeds counter capacity.
+/// A numeric operand. Direct integers and counters retain their full signed range.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DamageOverflow {
-    Spill,
-    Discard,
+pub enum ValueInput {
+    Integer(i64),
+    Expr(ValueExprId),
+    Counter(ActorSelector, CounterId),
 }
 
-/// Flat postfix value expression; constants are signed Q32.32.
+/// Flat postfix value expression. Fractional constants are signed Q32.32.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ValueOp {
     Constant(i64),
@@ -278,6 +257,10 @@ pub enum ValueOp {
     Min,
     Max,
     Clamp,
+    ArmorFactor(ArmorId),
+    Floor,
+    IfGte,
+    Integer(i64),
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ValueExprDef {
@@ -322,6 +305,8 @@ pub struct StatusDef {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EventDef {
     pub event: EventOp,
+    /// Optional order within a synchronous damage phase.
+    pub order: Option<i32>,
     pub conditions: Vec<ConditionOp>,
     pub effects: Vec<EffectOp>,
     pub templates: Vec<TemplateId>,
@@ -351,7 +336,6 @@ pub struct AbilityDef {
     pub cost_mode: Option<CostMode>,
     pub cast_steps: Vec<CastStepId>,
     pub cancel_on_right_click: Option<bool>,
-    pub step_connect: Option<StepConnect>,
     pub on_cancel_effect: Vec<EffectOp>,
     pub queue_manager: Option<QueueManagerId>,
     pub produce_entity: Option<TemplateId>,
@@ -416,8 +400,6 @@ impl Default for SearchAreaDef {
 pub struct WeaponSlotDef {
     pub search_area: Option<SearchAreaDef>,
     pub ability: Option<AbilityId>,
-    /// Optional armor response used for target acquisition.
-    pub acquire_warhead: Option<WarheadId>,
     pub select_conditions: Vec<ConditionOp>,
     pub target_filter: Option<FilterId>,
 }
@@ -471,25 +453,6 @@ pub struct ArmorDef {
     pub parent: Option<ArmorId>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DamageResponse {
-    pub factor: i64,
-    pub acquire: bool,
-    pub retaliate: bool,
-    pub force: bool,
-}
-
-impl Default for DamageResponse {
-    fn default() -> Self {
-        Self {
-            factor: 1 << 32,
-            acquire: true,
-            retaliate: true,
-            force: true,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SplashShape {
     #[default]
@@ -499,7 +462,7 @@ pub enum SplashShape {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct WarheadDef {
-    pub verses: Vec<(ArmorId, DamageResponse)>,
+    pub verses: Vec<(ArmorId, i64)>,
     /// Maximum splash radius in Q32.32 cells; zero is a direct hit.
     pub cell_spread: i64,
     /// Q32.32 multiplier at the radius boundary.

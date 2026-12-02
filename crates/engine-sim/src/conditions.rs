@@ -67,7 +67,7 @@ pub(super) fn supported(
                     }
                 }
                 _ if !primitive(op)
-                    || super::values::spend_condition_values(rules, op, &mut remaining)
+                    || super::values::spend_condition_values(rules, op, &mut remaining, false)
                         .is_err() =>
                 {
                     return false;
@@ -136,16 +136,7 @@ fn evaluate_impl(
                 }
             }
             Work::Op(op) => {
-                if preserve_unused {
-                    if let Condition::CompareValue { left, right, .. } = op {
-                        let left = sim.rules.value_exprs.get(left.0 as usize).ok_or(())?;
-                        let right = sim.rules.value_exprs.get(right.0 as usize).ok_or(())?;
-                        let cost = left.ops.len().checked_add(right.ops.len()).ok_or(())?;
-                        *remaining = remaining.checked_sub(cost).ok_or(())?;
-                    }
-                } else {
-                    super::values::spend_condition_values(&sim.rules, op, remaining)?;
-                }
+                sim.spend_condition_work(event, op, remaining, preserve_unused)?;
                 values.push(sim.matches(event, op));
             }
             Work::Not => {

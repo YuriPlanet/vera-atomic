@@ -76,15 +76,15 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
         let mut current: Option<(String, String)> = None;
         let mut seen = BTreeSet::new();
         let mut keys = BTreeSet::new();
-        for (i, raw) in layer.text.lines().enumerate() {
-            let line = i + 1;
-            let text = raw.split(';').next().unwrap_or("").trim();
+        for entry in crate::ini_text::lines(layer.text) {
+            let line = entry.number;
+            let text = entry.content;
             if text.is_empty() {
                 continue;
             }
             if text.starts_with('[') {
                 current = None;
-                let Some(inner) = text.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+                let Some(inner) = entry.section() else {
                     errors.push(error(layer.name, "", line, "invalid section header"));
                     continue;
                 };
@@ -140,7 +140,7 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                     continue;
                 };
                 let label = format!("{}:{}", id.0, id.1);
-                let Some((key, value)) = text.split_once('=') else {
+                let Some((key, value)) = entry.pair() else {
                     errors.push(error(layer.name, &label, line, "expected key=value"));
                     continue;
                 };

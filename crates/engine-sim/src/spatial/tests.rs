@@ -561,3 +561,51 @@ fn splash_selects_layer_and_surface_including_entities_without_health() {
             .is_err()
     );
 }
+
+#[test]
+fn airborne_splash_budget_isolated_from_ground_vitality_and_reuse() {
+    let map = map();
+    let mut index = SpatialIndex::new(Some(&map));
+    let at = pos(1, 1);
+    for slot in 0..2048 {
+        index.insert(handle(slot, 0), at, Membership::GroundWithVitality);
+    }
+    let air = handle(2048, 1);
+    index.insert(air, at, Membership::Vitality);
+    let air_pose = SpatialPose {
+        layer: Layer::Air,
+        ..pose(at)
+    };
+    let area = SearchArea::new(at, 0).unwrap();
+    let mut budget = 2; // one chunk and one airborne candidate, regardless of ground population
+    let matches = index
+        .in_splash(
+            area,
+            engine_schema::SplashShape::Circle,
+            |slot| (slot == air.slot).then_some((air, air_pose)),
+            Layer::Air,
+            0,
+            &mut budget,
+        )
+        .unwrap();
+    assert_eq!(matches, [(air, 0)]);
+    assert_eq!(budget, 0);
+    index.remove(air, at, Membership::Vitality);
+    let reused = handle(air.slot, 2);
+    index.insert(reused, at, Membership::GroundWithVitality);
+    let mut budget = 1;
+    assert!(
+        index
+            .in_splash(
+                area,
+                engine_schema::SplashShape::Circle,
+                |_| unreachable!(),
+                Layer::Air,
+                0,
+                &mut budget
+            )
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(budget, 0);
+}

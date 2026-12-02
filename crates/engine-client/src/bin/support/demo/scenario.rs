@@ -1,0 +1,170 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+
+impl DemoSession {
+    pub fn load(
+        root: &Path,
+        archive: &str,
+        entry: &str,
+        count: usize,
+    ) -> Result<Self, Box<dyn Error>> {
+        let imported = retail::load_retail_map(root, archive, entry)?;
+        Self::from_map(imported.map, count)
+    }
+
+    pub fn from_map(map: StaticMap, count: usize) -> Result<Self, Box<dyn Error>> {
+        if count == 0 || count > MAX_ENTITIES {
+            return Err(io::Error::other(format!("expected 1–{MAX_ENTITIES} entities")).into());
+        }
+        let compiled = compile_ini("demo.ini", DEMO_RULES)
+            .map_err(|errors| io::Error::other(format!("{errors:?}")))?;
+        let template = compiled
+            .symbols
+            .template("Scout")
+            .ok_or_else(|| io::Error::other("missing demo template"))?;
+        let (cells, waypoints) = layout(&map, count)?;
+        let setup: Vec<_> = cells
+            .into_iter()
+            .map(|cell| Command::Spawn {
+                template,
+                house: HouseId(0),
+                position: Position {
+                    x: center_coordinate(cell.x),
+                    y: center_coordinate(cell.y),
+                },
+            })
+            .collect();
+        let terrain = terrain_packet(&map);
+        let houses = vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }];
+        let map = Arc::new(map);
+        let mut sim = Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&map))
+            .map_err(|error| io::Error::other(format!("initialization: {error:?}")))?;
+        sim.step(&setup)
+            .map_err(|error| io::Error::other(format!("setup: {error:?}")))?;
+        Ok(Self {
+            sim,
+            rules: compiled.rules,
+            map,
+            setup,
+            houses,
+            terrain,
+            waypoints,
+            capture: None,
+        })
+    }
+
+    /// Assemble a deliberately minimal, multi-house scene from a launch config.
+    pub fn from_match(
+        map: StaticMap,
+        config: &super::super::cncnet::MatchConfig,
+        bytes: &[u8],
+    ) -> Result<Self, Box<dyn Error>> {
+        let parts = super::super::cncnet_map::extract(bytes)?;
+        if config.players.len() > parts.player_limit {
+            return Err(io::Error::other(format!(
+                "map allows {} players, launch has {}",
+                parts.player_limit,
+                config.players.len()
+            ))
+            .into());
+        }
+        let compiled = compile_layers(&[
+            IniLayer {
+                name: "demo.ini",
+                text: DEMO_RULES,
+            },
+            IniLayer {
+                name: "spawnmap.ini",
+                text: &parts.typed_layer,
+            },
+        ])
+        .map_err(|errors| io::Error::other(format!("spawnmap rules: {errors:?}")))?;
+        let template = compiled
+            .symbols
+            .template("Scout")
+            .ok_or_else(|| io::Error::other("missing Scout template"))?;
+        let mut used = BTreeSet::new();
+        let mut occupied = BTreeSet::new();
+        for player in &config.players {
+            if let Some(start) = player.start {
+                if start >= parts.player_limit {
+                    return Err(io::Error::other(format!(
+                        "starting waypoint {start} exceeds map player range 0..{}",
+                        parts.player_limit
+                    ))
+                    .into());
+                }
+                let cell = *parts.starts.get(&start).ok_or_else(|| {
+                    io::Error::other(format!("missing starting waypoint {start}"))
+                })?;
+                if map.cell(cell).is_none_or(|terrain| terrain.blocked)
+                    || !used.insert(start)
+                    || !occupied.insert(cell)
+                {
+                    return Err(io::Error::other(format!(
+                        "starting waypoint {start} is blocked, outside the map, or duplicated"
+                    ))
+                    .into());
+                }
+            }
+        }
+        let mut setup = Vec::new();
+        let mut houses = Vec::new();
+        for player in &config.players {
+            let start = if let Some(start) = player.start {
+                start
+            } else {
+                let start = parts
+                    .starts
+                    .iter()
+                    .find(|(key, cell)| {
+                        !used.contains(key)
+                            && !occupied.contains(cell)
+                            && map.cell(**cell).is_some_and(|terrain| !terrain.blocked)
+                    })
+                    .map(|(&key, _)| key)
+                    .ok_or_else(|| io::Error::other("not enough playable starting waypoints"))?;
+                used.insert(start);
+                occupied.insert(parts.starts[&start]);
+                start
+            };
+            let cell = *parts
+                .starts
+                .get(&start)
+                .ok_or_else(|| io::Error::other(format!("missing starting waypoint {start}")))?;
+            houses.push(HouseSetup {
+                side: player.side,
+                alliance: player.team.map_or(32 + player.slot as u32, |v| v as u32),
+            });
+            setup.push(Command::Spawn {
+                template,
+                house: HouseId((houses.len() - 1) as u32),
+                position: Position {
+                    x: center_coordinate(cell.x),
+                    y: center_coordinate(cell.y),
+                },
+            });
+        }
+        let terrain = terrain_packet(&map);
+        let map = Arc::new(map);
+        let mut sim = Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&map))
+            .map_err(|e| io::Error::other(format!("initialization: {e:?}")))?;
+        sim.step(&setup)
+            .map_err(|e| io::Error::other(format!("setup: {e:?}")))?;
+        Ok(Self {
+            sim,
+            rules: compiled.rules,
+            map,
+            setup,
+            houses,
+            terrain,
+            waypoints: [(0, 0); 3],
+            capture: None,
+        })
+    }
+}

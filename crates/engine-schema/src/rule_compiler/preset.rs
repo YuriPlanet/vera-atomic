@@ -230,12 +230,12 @@ fn apply(
                 }
             }
             "Fixed" => {
-                let index = Index::new();
-                let parsed = Fixed::parse(value, &index).map(|v| v.0);
-                let min =
-                    get(def, &format!("Min.{arg}")).map(|s| Fixed::parse(s, &index).map(|v| v.0));
-                let max =
-                    get(def, &format!("Max.{arg}")).map(|s| Fixed::parse(s, &index).map(|v| v.0));
+                let mut index = Index::default();
+                let parsed = Fixed::parse(value, &mut index).map(|v| v.0);
+                let min = get(def, &format!("Min.{arg}"))
+                    .map(|s| Fixed::parse(s, &mut index).map(|v| v.0));
+                let max = get(def, &format!("Max.{arg}"))
+                    .map(|s| Fixed::parse(s, &mut index).map(|v| v.0));
                 if parsed.is_err()
                     || min.as_ref().is_some_and(Result::is_err)
                     || max.as_ref().is_some_and(Result::is_err)
@@ -255,7 +255,7 @@ fn apply(
                 }
             }
             "Bool" => {
-                if bool::parse(value, &Index::new()).is_err() {
+                if bool::parse(value, &mut Index::default()).is_err() {
                     fail(
                         errors,
                         loc,

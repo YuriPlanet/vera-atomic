@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use engine_schema::{
-    ActorSelector as A, ConditionOp as C, CounterComparison, CounterId, DamageOverflow,
-    EffectOp as E, EventOp, RuleKind, ValueExprId as V, ValueOp,
+    ActorSelector as A, ConditionOp as C, CounterComparison, CounterId, EffectOp as E, EventOp,
+    RuleKind, ValueExprId as V, ValueInput as I, ValueOp,
 };
 
 fn compile(text: &str) -> Result<engine_schema::Compilation, Vec<engine_schema::Diagnostic>> {
@@ -12,7 +12,7 @@ fn compile(text: &str) -> Result<engine_schema::Compilation, Vec<engine_schema::
 
 #[test]
 fn compiles_typed_postfix_values_and_damage_operations() {
-    let c = compile("[Counter:Shield]\nScope=Entity\nMin=0\nMax=100\nInitial=100\n[Armor:ShieldArmor]\n[Warhead:Hit]\n[ValueExpr:Damage]\nExpr=Clamp(Add(HP(Self),Mul(DamageContext.Raw,-0.5)),Counter(CasterHouse,Shield),Distance(Source,Target))\n[ValueExpr:Zero]\nExpr=0\n[Event:Incoming]\nEvent=OnPreArmorDamage()\nCondition=Cond_ValueGTE(Damage,Zero)\nEffect=Eff_RedirectDamageToCounter(Self,Shield,ShieldArmor,0,0.25,Spill),Eff_SetDamage(Damage),Eff_DealDamageValue(Target,Damage,Hit),Eff_AddCounterValue(CasterHouse,Shield,Zero)\n").unwrap();
+    let c = compile("[Counter:Shield]\nScope=Entity\nMin=0\nMax=100\nInitial=100\n[Armor:ShieldArmor]\n[Warhead:Hit]\n[ValueExpr:Damage]\nExpr=Clamp(Add(HP(Self),Mul(DamageContext.Raw,-0.5)),Counter(CasterHouse,Shield),Distance(Source,Target))\n[Event:Incoming]\nEvent=OnPreArmorDamage()\nOrder=-3\nCondition=Cond_ValueGTE(Damage,0)\nEffect=Eff_SetDamage(Floor(Mul(DamageContext.Final,ArmorFactor(ShieldArmor)))),Eff_AddCounter(Self,Shield,-1)\n").unwrap();
     assert_eq!(
         c.rules.value_exprs[0].ops,
         vec![
@@ -28,28 +28,33 @@ fn compiles_typed_postfix_values_and_damage_operations() {
     );
     let event = &c.rules.events[0];
     assert_eq!(event.event, EventOp::PreArmorDamage);
+    assert_eq!(event.order, Some(-3));
     assert_eq!(
         event.conditions,
         vec![C::CompareValue {
-            left: V(0),
-            right: V(1),
+            left: I::Expr(V(0)),
+            right: I::Integer(0),
             comparison: CounterComparison::GreaterOrEqual
         }]
     );
     assert_eq!(
         event.effects,
         vec![
-            E::RedirectDamageToCounter(
-                A::Self_,
-                CounterId(0),
-                engine_schema::ArmorId(0),
-                0,
-                1_i64 << 30,
-                DamageOverflow::Spill
-            ),
-            E::SetDamage(V(0)),
-            E::DealDamageValue(A::Target, V(0), Some(engine_schema::WarheadId(0)), None),
-            E::AddCounterValue(A::CasterHouse, CounterId(0), V(1))
+            E::SetDamage(I::Expr(V(1))),
+            E::AddCounter {
+                actor: A::Self_,
+                counter: CounterId(0),
+                delta: I::Integer(-1)
+            },
+        ]
+    );
+    assert_eq!(
+        c.rules.value_exprs[1].ops,
+        [
+            ValueOp::Final,
+            ValueOp::ArmorFactor(engine_schema::ArmorId(0)),
+            ValueOp::Mul,
+            ValueOp::Floor
         ]
     );
     assert!(
@@ -87,7 +92,10 @@ fn expression_limits_references_and_fixed_range_are_validated() {
         "HP(Missing)",
         "Counter(Self,Missing)",
         "Add(1)",
-        "2147483648",
+        "2147483648.0",
+        "9223372036854775808",
+        "ArmorFactor(Missing)",
+        "IfGTE(1,2,3)",
         "Bogus(1)",
         "1,2",
     ] {
@@ -98,7 +106,7 @@ fn expression_limits_references_and_fixed_range_are_validated() {
 
 #[test]
 fn remaining_value_primitives_and_signed_extrema_compile() {
-    let c = compile("[ValueExpr:Ops]\nExpr=Max(Min(Sub(MaxHP(Target),Absorbed),Div(Final,2)),Add(Raw,-2147483648))\n").unwrap();
+    let c = compile("[ValueExpr:Ops]\nExpr=Max(Min(Sub(MaxHP(Target),Absorbed),Div(Final,2)),IfGTE(Raw,0,Add(Raw,-9223372036854775808),9223372036854775807))\n").unwrap();
     assert_eq!(
         c.rules.value_exprs[0].ops,
         vec![
@@ -106,78 +114,133 @@ fn remaining_value_primitives_and_signed_extrema_compile() {
             ValueOp::Absorbed,
             ValueOp::Sub,
             ValueOp::Final,
-            ValueOp::Constant(2_i64 << 32),
+            ValueOp::Integer(2),
             ValueOp::Div,
             ValueOp::Min,
             ValueOp::Raw,
-            ValueOp::Constant(i64::MIN),
+            ValueOp::Integer(0),
+            ValueOp::Raw,
+            ValueOp::Integer(i64::MIN),
             ValueOp::Add,
+            ValueOp::Integer(i64::MAX),
+            ValueOp::IfGte,
             ValueOp::Max
         ]
     );
 }
 
 #[test]
-fn redirect_validates_bounds_and_enum_values() {
-    let prefix = "[Armor:A]\n[Counter:C]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Event:E]\nEvent=OnPreArmorDamage()\nEffect=";
-    for args in [
-        "Self,C,A,-1,0,Spill",
-        "Self,C,A,0,-0.1,Spill",
-        "Self,C,A,0,1.1,Spill",
-        "Self,C,A,0,-0.00000000001,Spill",
-        "Self,C,A,0,1.00000000001,Spill",
-        "Self,C,A,0,1,Other",
-        "Self,C,Missing,0,0,Spill",
+fn damage_order_rejects_other_triggers_and_out_of_range_values() {
+    for event in [
+        "OnSpawn",
+        "OnPostTakeDamage",
+        "OnPostDealDamage",
+        "OnPeriodicTick(1)",
     ] {
+        let invalid = format!(
+            "[Event:E]
+Event={event}
+Order=1
+"
+        );
+        let errors = compile(&invalid).unwrap_err();
         assert!(
-            compile(&format!("{prefix}Eff_RedirectDamageToCounter({args})\n")).is_err(),
-            "accepted {args}"
+            errors
+                .iter()
+                .any(|error| error.line == 3 && error.message.contains("synchronous damage")),
+            "{errors:?}"
         );
     }
-    for args in ["Self,C,A,0,0,Discard", "Self,C,A,1,1,Spill"] {
-        assert!(compile(&format!("{prefix}Eff_RedirectDamageToCounter({args})\n")).is_ok());
+    for order in ["2147483648", "-2147483649"] {
+        assert!(
+            compile(&format!(
+                "[Event:E]
+Event=OnPreArmorDamage
+Order={order}
+"
+            ))
+            .is_err()
+        );
+    }
+    for event in ["OnPreArmorDamage", "OnPreTakeDamage", "OnPreFatalDamage"] {
+        assert!(
+            compile(&format!(
+                "[Event:E]
+Event={event}
+Order=1
+Effect=Eff_SetDamage(0)
+"
+            ))
+            .is_ok()
+        );
     }
 }
 
 #[test]
 fn damage_value_source_is_optional_and_encoded() {
-    let prefix = "[Warhead:W]\n[ValueExpr:V]\nExpr=1\n[Event:E]\nEvent=OnSpawn\nEffect=";
-    let old = compile(&format!("{prefix}Eff_DealDamageValue(Target,V)\n")).unwrap();
+    let prefix = "[Warhead:W]
+[ValueExpr:V]
+Expr=1
+[Event:E]
+Event=OnSpawn
+Effect=";
+    let absent = compile(&format!(
+        "{prefix}Eff_DealDamage(Target,V)
+"
+    ))
+    .unwrap();
     assert_eq!(
-        old.rules.events[0].effects[0],
-        E::DealDamageValue(A::Target, V(0), None, None)
+        absent.rules.events[0].effects[0],
+        E::DealDamage(A::Target, I::Expr(V(0)), None, None)
     );
     let specified = compile(&format!(
-        "{prefix}Eff_DealDamageValue(Target,V,None,Self)\n"
+        "{prefix}Eff_DealDamage(Target,V,Source=Self)
+"
     ))
     .unwrap();
     assert_eq!(
         specified.rules.events[0].effects[0],
-        E::DealDamageValue(A::Target, V(0), None, Some(A::Self_))
+        E::DealDamage(A::Target, I::Expr(V(0)), None, Some(A::Self_))
     );
-    assert_ne!(old.rules.to_bytes(), specified.rules.to_bytes());
-    let warhead = compile(&format!("{prefix}Eff_DealDamageValue(Target,V,W,Source)\n")).unwrap();
+    assert_ne!(absent.rules.to_bytes(), specified.rules.to_bytes());
+    let warhead = compile(&format!(
+        "{prefix}Eff_DealDamage(Target,V,Warhead=W,Source=Source)
+"
+    ))
+    .unwrap();
+    let reversed = compile(&format!(
+        "{prefix}Eff_DealDamage(Target,V,Source=Source,Warhead=W)
+"
+    ))
+    .unwrap();
+    assert_eq!(warhead.rules, reversed.rules);
     assert_eq!(
         warhead.rules.events[0].effects[0],
-        E::DealDamageValue(
+        E::DealDamage(
             A::Target,
-            V(0),
+            I::Expr(V(0)),
             Some(engine_schema::WarheadId(0)),
             Some(A::Source)
         )
     );
-    assert!(
-        compile(&format!(
-            "{prefix}Eff_DealDamageValue(Target,V,Missing,Self)\n"
-        ))
-        .is_err()
-    );
-    assert!(
-        compile(&format!(
-            "{prefix}Eff_DealDamageValue(Target,V,None,Missing)\n"
-        ))
-        .is_err()
-    );
+    for options in [
+        "Warhead=Missing",
+        "Source=Missing",
+        "Warhead=W,Warhead=W",
+        "Source=Self,Source=Target",
+        "None,Self",
+        "W",
+        "Unknown=Target",
+    ] {
+        assert!(
+            compile(&format!(
+                "{prefix}Eff_DealDamage(Target,V,{options})
+"
+            ))
+            .is_err(),
+            "accepted {options}"
+        );
+    }
 }
 
 #[test]
@@ -199,6 +262,6 @@ fn life_steal_binds_source_event_and_heal_while_reflection_sets_source() {
     assert!(matches!(life.effects[0], E::Heal(A::Self_, _)));
     assert!(matches!(
         event("Unit_ReflectDamage").effects[0],
-        E::DealDamageValue(A::Source, _, None, Some(A::Self_))
+        E::DealDamage(A::Source, _, None, Some(A::Self_))
     ));
 }

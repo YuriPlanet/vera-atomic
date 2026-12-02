@@ -48,6 +48,10 @@ impl EntityStore {
         }
     }
 
+    pub(super) fn available(&self) -> usize {
+        MAX_ENTITIES - self.live.len() + self.free.len()
+    }
+
     pub(super) fn allocate(
         &mut self,
         template: TemplateId,

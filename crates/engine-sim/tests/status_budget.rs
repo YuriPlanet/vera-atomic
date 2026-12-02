@@ -16,7 +16,7 @@ fn deferred_validations_keep_due_order_and_replay() {
 [Status:Guard]\nDamageResponse=Response\n\
 [Condition:Yes]\nOp=Cond_CounterLT(Self,Off,1)\n\
 [Event:Apply]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Guard),Eff_DealDamage(Self,10)\n\
-[Event:Response]\nEvent=OnPreTakeDamage\nEffect=Eff_InterceptDamageToCounter(Self,Shield)\n";
+[Event:Response]\nEvent=OnPreTakeDamage\nOrder=0\nEffect=Eff_SetDamage(Sub(DamageContext.Final,Min(DamageContext.Final,Counter(Self,Shield)))),Eff_AddCounter(Self,Shield,Sub(0,Min(DamageContext.Final,Counter(Self,Shield))))\n";
     let compiled = compile_ini("status-budget.ini", ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let receiver_template = compiled.symbols.template("Receiver").unwrap();
@@ -97,7 +97,7 @@ fn newly_applied_response_is_active_for_following_hit() {
 [Entity:Unit]\nVitality.MaxHP=100\nEvents=Apply\n\
 [Status:Guard]\nDamageResponse=Response\n\
 [Event:Apply]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Guard),Eff_DealDamage(Self,10)\n\
-[Event:Response]\nEvent=OnPreTakeDamage\nEffect=Eff_InterceptDamageToCounter(Self,Shield)\n";
+[Event:Response]\nEvent=OnPreTakeDamage\nOrder=0\nEffect=Eff_SetDamage(Sub(DamageContext.Final,Min(DamageContext.Final,Counter(Self,Shield)))),Eff_AddCounter(Self,Shield,Sub(0,Min(DamageContext.Final,Counter(Self,Shield))))\n";
     let compiled = compile_ini("status-commit.ini", ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let mut sim = Sim::new(compiled.rules, 1);

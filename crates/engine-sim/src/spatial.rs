@@ -146,10 +146,6 @@ impl Membership {
     fn has_vitality(self) -> bool {
         matches!(self, Self::Vitality | Self::GroundWithVitality)
     }
-
-    fn has_non_base_splash(self) -> bool {
-        matches!(self, Self::Vitality)
-    }
 }
 
 pub(super) fn is_base_ground(pose: SpatialPose) -> bool {
@@ -228,7 +224,6 @@ impl ChunkList {
 pub(super) struct SpatialIndex {
     bounds: Option<CellBounds>,
     chunk_width: usize,
-    non_base_splash: ChunkList,
     vitality: ChunkList,
     tagged: Vec<Vec<(TagId, ScopedTags)>>,
     tracked_tags: Vec<bool>,
@@ -247,8 +242,7 @@ impl SpatialIndex {
         Self {
             bounds,
             chunk_width,
-            non_base_splash: ChunkList::new(chunk_width * chunk_height),
-            vitality: ChunkList::new(chunk_width * chunk_height),
+            vitality: ChunkList::new(chunk_width * chunk_height * 2),
             tagged: vec![Vec::new(); chunk_width * chunk_height],
             tracked_tags: Vec::new(),
             entity_tags: Vec::new(),
@@ -287,11 +281,9 @@ impl SpatialIndex {
             self.insert_ground(entity, cell);
         }
         if let Some(index) = self.chunk(cell) {
-            if membership.has_non_base_splash() {
-                self.non_base_splash.insert(index, entity);
-            }
             if membership.has_vitality() {
-                self.vitality.insert(index, entity);
+                self.vitality
+                    .insert(index * 2 + usize::from(!membership.has_ground()), entity);
             }
             if let Some(tags) = self.entity_tags.get(entity.slot as usize) {
                 for &tag in tags {
@@ -309,11 +301,9 @@ impl SpatialIndex {
             self.ground_heads[empty] = None;
         }
         if let Some(index) = self.chunk(cell) {
-            if membership.has_non_base_splash() {
-                self.non_base_splash.remove(index, entity);
-            }
             if membership.has_vitality() {
-                self.vitality.remove(index, entity);
+                self.vitality
+                    .remove(index * 2 + usize::from(!membership.has_ground()), entity);
             }
             if let Some(tags) = self.entity_tags.get(entity.slot as usize) {
                 for &tag in tags {
@@ -425,22 +415,18 @@ impl SpatialIndex {
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
             if let Some(index) = old {
-                if membership.has_non_base_splash() {
-                    self.non_base_splash.remove(index, entity);
-                }
                 if membership.has_vitality() {
-                    self.vitality.remove(index, entity);
+                    self.vitality
+                        .remove(index * 2 + usize::from(!membership.has_ground()), entity);
                 }
                 for &tag in tags {
                     Self::set_chunk_tag(&mut self.tagged[index], tag, entity.slot, false);
                 }
             }
             if let Some(index) = new {
-                if membership.has_non_base_splash() {
-                    self.non_base_splash.insert(index, entity);
-                }
                 if membership.has_vitality() {
-                    self.vitality.insert(index, entity);
+                    self.vitality
+                        .insert(index * 2 + usize::from(!membership.has_ground()), entity);
                 }
                 for &tag in tags {
                     Self::set_chunk_tag(&mut self.tagged[index], tag, entity.slot, true);
@@ -561,17 +547,19 @@ impl SpatialIndex {
                         }
                     }
                 } else {
-                    let mut key = self.vitality.heads[chunk];
-                    while let Some(slot) = key {
-                        spend(budget)?;
-                        let link = self.vitality.links[slot_index(slot)].unwrap();
-                        if let Some((entity, pose)) = resolve_pose(link.entity.slot)
-                            && entity == link.entity
-                            && let Some(distance) = area.distance_squared(pose)
-                        {
-                            visit(entity, pose, distance, budget)?;
+                    for lane in 0..2 {
+                        let mut key = self.vitality.heads[chunk * 2 + lane];
+                        while let Some(slot) = key {
+                            spend(budget)?;
+                            let link = self.vitality.links[slot_index(slot)].unwrap();
+                            if let Some((entity, pose)) = resolve_pose(link.entity.slot)
+                                && entity == link.entity
+                                && let Some(distance) = area.distance_squared(pose)
+                            {
+                                visit(entity, pose, distance, budget)?;
+                            }
+                            key = link.next;
                         }
-                        key = link.next;
                     }
                 }
             }
@@ -657,10 +645,10 @@ impl SpatialIndex {
                     }
                     continue;
                 }
-                let mut key = self.non_base_splash.heads[y * self.chunk_width + x];
+                let mut key = self.vitality.heads[(y * self.chunk_width + x) * 2 + 1];
                 while let Some(slot) = key {
                     spend(budget)?;
-                    let link = self.non_base_splash.links[slot_index(slot)].unwrap();
+                    let link = self.vitality.links[slot_index(slot)].unwrap();
                     if let Some((entity, pose)) = resolve_pose(link.entity.slot)
                         && entity == link.entity
                         && pose.layer == layer

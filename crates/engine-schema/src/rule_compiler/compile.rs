@@ -15,13 +15,17 @@ pub fn compile(
     mut errors: Vec<Diagnostic>,
 ) -> Result<Compilation, Vec<Diagnostic>> {
     let ordered: Vec<_> = sections.values().collect();
-    let mut index = Index::new();
+    let mut index = Index::default();
     let mut symbols = Symbols::default();
     let mut counts = BTreeMap::new();
     for s in &ordered {
         let kind = schema::kind(&s.kind).expect("validated kind");
         let id = counts.entry(kind).or_insert(0u32);
-        index.insert((kind, s.name.clone()), *id);
+        index
+            .symbols
+            .entry(kind)
+            .or_default()
+            .insert(s.name.clone(), *id);
         symbols.entries.push(Symbol {
             kind,
             id: *id,
@@ -43,13 +47,14 @@ pub fn compile(
         }
         *id += 1;
     }
+    index.named_values = counts.get(&Kind::ValueExpr).copied().unwrap_or_default();
     let mut tables = TypedTables {
         tag_count: *counts.get(&Kind::Tag).unwrap_or(&0) as usize,
         ..TypedTables::default()
     };
     for s in &ordered {
         let kind = schema::kind(&s.kind).unwrap();
-        let mut r = Reader::new(s, &index, &mut errors);
+        let mut r = Reader::new(s, &mut index, &mut errors);
         match kind {
             Kind::ValueExpr => tables
                 .value_exprs
@@ -80,8 +85,21 @@ pub fn compile(
                 let conditions = r.optional("Condition").unwrap_or_default();
                 let effects = r.optional("Effect").unwrap_or_default();
                 let global = r.optional("Global").unwrap_or(false);
+                let order = r.optional("Order");
+                if order.is_some()
+                    && !matches!(
+                        event,
+                        EventOp::PreArmorDamage | EventOp::PreTakeDamage | EventOp::PreFatalDamage
+                    )
+                {
+                    r.report(
+                        &s.fields["Order"],
+                        "Order requires a synchronous damage hook",
+                    );
+                }
                 tables.events.push(EventDef {
                     event,
+                    order,
                     conditions,
                     effects,
                     templates: Vec::new(),
@@ -164,7 +182,6 @@ pub fn compile(
                 cost_mode: r.optional("CostMode"),
                 cast_steps: r.optional("CastSteps").unwrap_or_default(),
                 cancel_on_right_click: r.optional("CancelOnRightClick"),
-                step_connect: r.optional("StepConnect"),
                 on_cancel_effect: r.optional("OnCancelEffect").unwrap_or_default(),
                 queue_manager: r.optional("QueueManager"),
                 produce_entity: r.optional("ProduceEntity"),
@@ -202,31 +219,11 @@ pub fn compile(
                 });
             }
             Kind::WeaponSlot => {
-                let range = r.optional::<Fixed>("Range").map(|v| v.0);
                 let area = r.optional::<SearchAreaId>("SearchArea");
-                if s.fields.contains_key("Range") && s.fields.contains_key("SearchArea") {
-                    r.report(
-                        &s.fields["SearchArea"],
-                        "Range and SearchArea are mutually exclusive",
-                    );
-                }
-                if let Some(field) = s.fields.get("Range")
-                    && range.is_some_and(|v| v < 0)
-                {
-                    r.report(field, "Range must be nonnegative");
-                }
                 tables.weapon_slots.push(WeaponSlotDef {
                     // SearchArea sections sort before WeaponSlot sections.
-                    search_area: area
-                        .map(|id| tables.search_areas[id.0 as usize])
-                        .or_else(|| {
-                            range.map(|radius| SearchAreaDef {
-                                radius,
-                                ..SearchAreaDef::default()
-                            })
-                        }),
+                    search_area: area.map(|id| tables.search_areas[id.0 as usize]),
                     ability: r.optional("Ability"),
-                    acquire_warhead: r.optional("AcquireWarhead"),
                     select_conditions: r.optional("SelectCondition").unwrap_or_default(),
                     target_filter: r.optional("TargetFilter"),
                 });
@@ -405,8 +402,7 @@ pub fn compile(
                         r.report(field, "PercentAtMax requires positive CellSpread");
                     }
                 }
-                let mut verses: Vec<(ArmorId, DamageResponse)> =
-                    r.optional("Verses").unwrap_or_default();
+                let mut verses: Vec<(ArmorId, i64)> = r.optional("Verses").unwrap_or_default();
                 verses.sort_unstable_by_key(|entry| entry.0);
                 if verses.windows(2).any(|pair| pair[0].0 == pair[1].0)
                     && let Some(field) = s.fields.get("Verses")
@@ -465,7 +461,7 @@ pub fn compile(
         }
         if kind == Kind::Entity
             && let Some(f) = s.fields.get("Appearance.Alpha")
-            && let Ok(v) = <Fixed as super::parse::Parse>::parse(&f.value, &index)
+            && let Ok(v) = <Fixed as super::parse::Parse>::parse(&f.value, r.index)
             && !(0..=(1i64 << 32)).contains(&v.0)
         {
             r.report(f, "Appearance.Alpha must be between 0 and 1");
@@ -491,6 +487,7 @@ pub fn compile(
     if !errors.is_empty() {
         return Err(errors);
     }
+    tables.value_exprs.extend(index.inline_values);
     let rules = Rules(Arc::new(tables));
     Ok(Compilation { rules, symbols })
 }
@@ -536,59 +533,9 @@ fn check_entity_components(
         .iter_mut()
         .zip(ordered.iter().filter(|s| s.kind == "Entity"))
     {
-        let locomotor = entity
-            .locomotor
-            .and_then(|id| t.locomotors.get(id.0 as usize));
-        let locomotor_component = locomotor.and_then(|locomotor| match locomotor.mode? {
-            LocomotorMode::GroundTrack => Some(Component::LocomotorTrack),
-            LocomotorMode::Ballistic => Some(Component::LocomotorBallistic),
-            _ => None,
-        });
-        if locomotor.is_some() {
-            for (component, name) in [
-                (Component::LocomotorTrack, "Locomotor_Track"),
-                (Component::LocomotorBallistic, "Locomotor_Ballistic"),
-            ] {
-                if entity.components.contains(&component) && locomotor_component != Some(component)
-                {
-                    let field = &section.fields["Components"];
-                    errors.push(error(
-                        &field.location.source,
-                        &field.location.section,
-                        field.location.line,
-                        format!("component {name} conflicts with Locomotor mode"),
-                    ));
-                }
-            }
-        } else if entity.components.contains(&Component::LocomotorTrack)
-            && entity.components.contains(&Component::LocomotorBallistic)
-        {
-            let field = &section.fields["Components"];
-            errors.push(error(
-                &field.location.source,
-                &field.location.section,
-                field.location.line,
-                "Locomotor_Track and Locomotor_Ballistic are mutually exclusive",
-            ));
-        }
-        if locomotor.is_none()
-            && entity
-                .components
-                .iter()
-                .any(|c| matches!(c, Component::LocomotorTrack | Component::LocomotorBallistic))
-            && let Some(field) = section.fields.get("Components")
-        {
-            errors.push(error(
-                &field.location.source,
-                &field.location.section,
-                field.location.line,
-                "locomotor component requires a Locomotor definition",
-            ));
-        }
         let required = [
             ("Vitality.MaxHP", entity.max_hp.map(|_| Component::Vitality)),
             ("Vitality.Armor", entity.armor.map(|_| Component::Vitality)),
-            ("Locomotor", locomotor_component),
             (
                 "Weapons.Slots",
                 (!entity.weapon_slots.is_empty()).then_some(Component::Weapons),
@@ -622,27 +569,15 @@ fn check_entity_components(
             }
             if explicit {
                 let field = &section.fields[key];
-                let name = match component {
-                    Component::LocomotorTrack => "Locomotor_Track".to_owned(),
-                    Component::LocomotorBallistic => "Locomotor_Ballistic".to_owned(),
-                    _ => format!("{component:?}"),
-                };
                 errors.push(error(
                     &field.location.source,
                     &field.location.section,
                     field.location.line,
-                    format!("{key} requires component {name} in Components"),
+                    format!("{key} requires component {component:?} in Components"),
                 ));
             } else {
                 entity.components.push(component);
             }
         }
-        // Legacy mode flags are input-only; the locomotor definition owns mode.
-        entity.components.retain(|component| {
-            !matches!(
-                component,
-                Component::LocomotorTrack | Component::LocomotorBallistic
-            )
-        });
     }
 }

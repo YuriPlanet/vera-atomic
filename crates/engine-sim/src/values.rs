@@ -3,12 +3,18 @@
 
 //! Bounded, allocation-free evaluation of compiled Q32.32 expressions.
 
-use engine_schema::{ActorSelector, CounterComparison, ValueExprId, ValueOp};
+use engine_schema::{
+    ActorSelector, CounterComparison, CounterId, ValueExprId, ValueInput, ValueOp,
+};
 
 use super::{Bucket, Condition, Event, Rules, Scope, Sim, SlotTarget};
 
 const MAX_OPS: usize = 64;
 const ONE: i128 = 1 << 32;
+const FRACTION_MASK: u128 = (ONE as u128) - 1;
+// Intermediate values can hold the product of an i64 count and a Q32.32 factor.
+const MIN_BITS: i128 = -(1 << 126);
+const MAX_BITS: i128 = (1 << 126) - 1;
 
 fn entity_actor(actor: ActorSelector) -> bool {
     matches!(
@@ -17,7 +23,35 @@ fn entity_actor(actor: ActorSelector) -> bool {
     )
 }
 
-pub(super) fn value_supported(rules: &Rules, id: ValueExprId, allow_damage_context: bool) -> bool {
+pub(super) fn counter_supported(rules: &Rules, actor: ActorSelector, counter: CounterId) -> bool {
+    rules
+        .counters()
+        .get(counter.0 as usize)
+        .is_some_and(|counter| {
+            matches!(
+                (actor, counter.scope),
+                (
+                    ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+                    Scope::Entity
+                ) | (
+                    ActorSelector::OwnerHouse | ActorSelector::CasterHouse,
+                    Scope::House
+                ) | (ActorSelector::OwnerAlliance, Scope::Ally)
+                    | (ActorSelector::Global, Scope::Global)
+            )
+        })
+}
+
+pub(super) fn value_supported(
+    rules: &Rules,
+    input: ValueInput,
+    allow_damage_context: bool,
+) -> bool {
+    let id = match input {
+        ValueInput::Integer(_) => return true,
+        ValueInput::Counter(actor, counter) => return counter_supported(rules, actor, counter),
+        ValueInput::Expr(id) => id,
+    };
     let Some(definition) = rules.value_exprs.get(id.0 as usize) else {
         return false;
     };
@@ -27,39 +61,25 @@ pub(super) fn value_supported(rules: &Rules, id: ValueExprId, allow_damage_conte
     let mut count = 0usize;
     for op in &definition.ops {
         let operands = match *op {
-            ValueOp::Constant(_) => 0,
+            ValueOp::Integer(_) | ValueOp::Constant(_) => 0,
             ValueOp::Hp(actor) | ValueOp::MaxHp(actor) if entity_actor(actor) => 0,
             ValueOp::Distance(first, second) if entity_actor(first) && entity_actor(second) => 0,
-            ValueOp::Counter(actor, counter)
-                if rules
-                    .counters()
-                    .get(counter.0 as usize)
-                    .is_some_and(|counter| {
-                        matches!(
-                            (actor, counter.scope),
-                            (
-                                ActorSelector::Self_
-                                    | ActorSelector::Source
-                                    | ActorSelector::Target,
-                                Scope::Entity
-                            ) | (
-                                ActorSelector::OwnerHouse | ActorSelector::CasterHouse,
-                                Scope::House
-                            ) | (ActorSelector::OwnerAlliance, Scope::Ally)
-                                | (ActorSelector::Global, Scope::Global)
-                        )
-                    }) =>
+            ValueOp::Counter(actor, counter) if counter_supported(rules, actor, counter) => 0,
+            ValueOp::Raw | ValueOp::Absorbed | ValueOp::Final if allow_damage_context => 0,
+            ValueOp::ArmorFactor(armor)
+                if allow_damage_context && rules.armors.get(armor.0 as usize).is_some() =>
             {
                 0
             }
-            ValueOp::Raw | ValueOp::Absorbed | ValueOp::Final if allow_damage_context => 0,
             ValueOp::Add
             | ValueOp::Sub
             | ValueOp::Mul
             | ValueOp::Div
             | ValueOp::Min
             | ValueOp::Max => 2,
+            ValueOp::Floor => 1,
             ValueOp::Clamp => 3,
+            ValueOp::IfGte => 4,
             _ => return false,
         };
         let Some(remaining) = count.checked_sub(operands) else {
@@ -70,26 +90,56 @@ pub(super) fn value_supported(rules: &Rules, id: ValueExprId, allow_damage_conte
     count == 1
 }
 
-fn saturate(value: i128) -> i64 {
-    value.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+fn integer_bits(value: i64) -> i128 {
+    i128::from(value) * ONE
 }
 
-fn integer_bits(value: i64) -> i64 {
-    saturate(i128::from(value) * ONE)
+fn signed_bits(magnitude: u128, negative: bool) -> i128 {
+    if negative {
+        -(magnitude.min(MIN_BITS.unsigned_abs()) as i128)
+    } else {
+        magnitude.min(MAX_BITS as u128) as i128
+    }
 }
 
-pub(super) fn to_integer(bits: i64) -> i64 {
-    bits / ONE as i64
+fn divide_bits(numerator: u128, denominator: u128) -> u128 {
+    if numerator <= u128::MAX >> 32 {
+        return (numerator << 32) / denominator;
+    }
+    let whole = numerator / denominator;
+    let mut remainder = numerator % denominator;
+    let mut fraction = 0;
+    for _ in 0..32 {
+        remainder <<= 1;
+        fraction <<= 1;
+        if remainder >= denominator {
+            remainder -= denominator;
+            fraction |= 1;
+        }
+    }
+    whole.saturating_mul(ONE as u128).saturating_add(fraction)
 }
 
-fn binary(op: ValueOp, a: i64, b: i64) -> i64 {
+fn binary(op: ValueOp, a: i128, b: i128) -> i128 {
+    let negative = (a < 0) != (b < 0);
     match op {
-        ValueOp::Add => a.saturating_add(b),
-        ValueOp::Sub => a.saturating_sub(b),
-        ValueOp::Mul => saturate(i128::from(a) * i128::from(b) / ONE),
-        ValueOp::Div if b != 0 => saturate(i128::from(a) * ONE / i128::from(b)),
-        ValueOp::Div if a > 0 => i64::MAX,
-        ValueOp::Div if a < 0 => i64::MIN,
+        ValueOp::Add => (a + b).clamp(MIN_BITS, MAX_BITS),
+        ValueOp::Sub => (a - b).clamp(MIN_BITS, MAX_BITS),
+        ValueOp::Mul => {
+            // Split before multiplication to retain the Q32 fractional bits
+            // even when a product of the two encoded values exceeds u128.
+            let a = a.unsigned_abs();
+            let b = b.unsigned_abs();
+            let whole = (a >> 32).saturating_mul(b);
+            let low = a & FRACTION_MASK;
+            let fraction = low * (b >> 32) + ((low * (b & FRACTION_MASK)) >> 32);
+            signed_bits(whole.saturating_add(fraction), negative)
+        }
+        ValueOp::Div if b != 0 => {
+            signed_bits(divide_bits(a.unsigned_abs(), b.unsigned_abs()), negative)
+        }
+        ValueOp::Div if a > 0 => MAX_BITS,
+        ValueOp::Div if a < 0 => MIN_BITS,
         ValueOp::Div => 0,
         ValueOp::Min => a.min(b),
         ValueOp::Max => a.max(b),
@@ -101,34 +151,122 @@ pub(super) fn spend_condition_values(
     rules: &Rules,
     condition: Condition,
     remaining: &mut usize,
+    preserve_unused: bool,
 ) -> Result<(), ()> {
     if let Condition::CompareValue { left, right, .. } = condition {
-        spend_value(rules, left, remaining)?;
-        spend_value(rules, right, remaining)?;
+        let cost = value_work(rules, left)?
+            .checked_add(value_work(rules, right)?)
+            .ok_or(())?;
+        if let Some(after) = remaining.checked_sub(cost) {
+            *remaining = after;
+        } else {
+            if !preserve_unused {
+                *remaining = 0;
+            }
+            return Err(());
+        }
     }
     Ok(())
 }
 
-pub(super) fn spend_value(rules: &Rules, id: ValueExprId, remaining: &mut usize) -> Result<(), ()> {
-    let cost = rules.value_exprs.get(id.0 as usize).ok_or(())?.ops.len();
-    if cost > *remaining {
-        *remaining = 0;
-        return Err(());
+fn value_work(rules: &Rules, input: ValueInput) -> Result<usize, ()> {
+    match input {
+        ValueInput::Expr(id) => Ok(rules.value_exprs.get(id.0 as usize).ok_or(())?.ops.len()),
+        ValueInput::Integer(_) | ValueInput::Counter(_, _) => Ok(0),
     }
-    *remaining -= cost;
-    Ok(())
 }
 
 impl Sim {
+    pub(super) fn spend_value_work(
+        &self,
+        event: Event,
+        input: ValueInput,
+        remaining: &mut usize,
+    ) -> Result<(), ()> {
+        let cost = value_work(&self.rules, input)?;
+        if cost > *remaining {
+            *remaining = 0;
+            return Err(());
+        }
+        *remaining -= cost;
+        self.spend_armor_steps(event, input, remaining)
+    }
+
+    pub(super) fn spend_condition_work(
+        &self,
+        event: Event,
+        condition: Condition,
+        remaining: &mut usize,
+        preserve_unused: bool,
+    ) -> Result<(), ()> {
+        spend_condition_values(&self.rules, condition, remaining, preserve_unused)?;
+        if let Condition::CompareValue { left, right, .. } = condition {
+            self.spend_armor_steps(event, left, remaining)?;
+            self.spend_armor_steps(event, right, remaining)?;
+        }
+        Ok(())
+    }
+
+    fn spend_armor_steps(
+        &self,
+        event: Event,
+        input: ValueInput,
+        remaining: &mut usize,
+    ) -> Result<(), ()> {
+        if self.damage.context_active
+            && self.damage.warhead.is_some()
+            && matches!(event.bucket, Some(Bucket::Damage(_)))
+            && let ValueInput::Expr(id) = input
+        {
+            let definition = self.rules.value_exprs.get(id.0 as usize).ok_or(())?;
+            for &op in &definition.ops {
+                if let ValueOp::ArmorFactor(armor) = op {
+                    self.rules
+                        .armor_factor_bounded(self.damage.warhead, Some(armor), remaining)
+                        .ok_or(())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn eval_counter(&self, event: Event, actor: ActorSelector, id: CounterId) -> Option<i64> {
+        let target = self.actor_target(event, actor)?;
+        self.damage
+            .stage_counter(target, id)
+            .or_else(|| self.counter_slot(target, id))
+    }
+
+    fn eval_bits(&self, event: Event, input: ValueInput) -> Option<i128> {
+        match input {
+            ValueInput::Integer(value) => Some(i128::from(value) * ONE),
+            ValueInput::Counter(actor, id) => {
+                Some(i128::from(self.eval_counter(event, actor, id)?) * ONE)
+            }
+            ValueInput::Expr(id) => self.eval_value(event, id),
+        }
+    }
+
+    pub(super) fn eval_amount(&self, event: Event, input: ValueInput) -> Option<i128> {
+        Some(self.eval_bits(event, input)? / ONE)
+    }
+
+    pub(super) fn eval_integer(&self, event: Event, input: ValueInput) -> Option<i64> {
+        Some(
+            self.eval_amount(event, input)?
+                .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
+        )
+    }
+
     pub(super) fn compare_values(
         &self,
         event: Event,
-        left: ValueExprId,
-        right: ValueExprId,
+        left: ValueInput,
+        right: ValueInput,
         comparison: CounterComparison,
     ) -> bool {
-        self.eval_value(event, left)
-            .zip(self.eval_value(event, right))
+        self.eval_bits(event, left)
+            .zip(self.eval_bits(event, right))
             .is_some_and(|(a, b)| match comparison {
                 CounterComparison::Greater => a > b,
                 CounterComparison::GreaterOrEqual => a >= b,
@@ -136,16 +274,17 @@ impl Sim {
             })
     }
 
-    pub(super) fn eval_value(&self, event: Event, id: ValueExprId) -> Option<i64> {
+    fn eval_value(&self, event: Event, id: ValueExprId) -> Option<i128> {
         let definition = self.rules.value_exprs.get(id.0 as usize)?;
         if definition.ops.len() > MAX_OPS {
             return None;
         }
-        let mut stack = [0i64; MAX_OPS];
+        let mut stack = [0i128; MAX_OPS];
         let mut len = 0usize;
         for &op in &definition.ops {
             let value = match op {
-                ValueOp::Constant(bits) => bits,
+                ValueOp::Integer(value) => integer_bits(value),
+                ValueOp::Constant(bits) => i128::from(bits),
                 ValueOp::Hp(actor) | ValueOp::MaxHp(actor) => {
                     let SlotTarget::Entity(entity) = self.actor_target(event, actor)? else {
                         return None;
@@ -158,9 +297,7 @@ impl Sim {
                     };
                     integer_bits(hp)
                 }
-                ValueOp::Counter(actor, id) => {
-                    integer_bits(self.counter_slot(self.actor_target(event, actor)?, id)?)
-                }
+                ValueOp::Counter(actor, id) => integer_bits(self.eval_counter(event, actor, id)?),
                 ValueOp::Distance(first, second) => {
                     let (SlotTarget::Entity(a), SlotTarget::Entity(b)) = (
                         self.actor_target(event, first)?,
@@ -173,19 +310,34 @@ impl Sim {
                     let dx = (i128::from(a.x.to_bits()) - i128::from(b.x.to_bits())).unsigned_abs();
                     let dy = (i128::from(a.y.to_bits()) - i128::from(b.y.to_bits())).unsigned_abs();
                     let squared = (dx * dx).saturating_add(dy * dy);
-                    squared.isqrt().min(i64::MAX as u128) as i64
+                    squared.isqrt() as i128
                 }
-                ValueOp::Raw | ValueOp::Absorbed | ValueOp::Final => {
+                ValueOp::Raw | ValueOp::Absorbed | ValueOp::Final | ValueOp::ArmorFactor(_) => {
                     if !self.damage.context_active
                         || !matches!(event.bucket, Some(Bucket::Damage(_)))
                     {
                         return None;
                     }
-                    integer_bits(match op {
-                        ValueOp::Raw => self.damage.raw,
-                        ValueOp::Absorbed => self.damage.absorbed,
-                        _ => self.damage.remaining,
-                    })
+                    match op {
+                        ValueOp::Raw => integer_bits(self.damage.raw),
+                        ValueOp::Absorbed => integer_bits(self.damage.absorbed),
+                        ValueOp::ArmorFactor(armor) => {
+                            i128::from(self.rules.armor_factor(self.damage.warhead, Some(armor)))
+                        }
+                        _ => integer_bits(self.damage.remaining),
+                    }
+                }
+                ValueOp::Floor => {
+                    len = len.checked_sub(1)?;
+                    stack[len] & !(ONE - 1)
+                }
+                ValueOp::IfGte => {
+                    len = len.checked_sub(4)?;
+                    if stack[len] >= stack[len + 1] {
+                        stack[len + 2]
+                    } else {
+                        stack[len + 3]
+                    }
                 }
                 ValueOp::Clamp => {
                     len = len.checked_sub(3)?;

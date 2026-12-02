@@ -8,19 +8,19 @@ use engine_sim::{Command, HouseId, HouseSetup, Position, ScopeTarget, Sim};
 use std::sync::Arc;
 
 const INPUT: &str = "[Tag:Destination]\n[Tag:Package]\n[Tag:Delivered]\n\
-[Warhead:Acquire]\n\
+\
 [Locomotor:Delivery]\nMode=Ballistic\nTrajectory=Arc\nHeight=2\nFlightTime=4\n\
 [Entity:Launcher]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=100\nWeapons.Slots=Launch\n\
 [Entity:Recipient]\nComponents=Transform,Vitality\nVitality.MaxHP=100\nTags=Destination\n\
-[Entity:Payload]\nComponents=Transform,Vitality,Locomotor_Ballistic,EcaHost\nVitality.MaxHP=10\nTags=Package\nLocomotor=Delivery\nEvents=Arrival\n\
+[Entity:Payload]\nComponents=Transform,Vitality,EcaHost\nVitality.MaxHP=10\nTags=Package\nLocomotor=Delivery\nEvents=Arrival\n\
 [Entity:Interceptor]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=100\nWeapons.Slots=Intercept\n\
-[WeaponSlot:Launch]\nAbility=Deliver\nRange=8\nAcquireWarhead=Acquire\nTargetFilter=DeliveryTarget\n\
-[WeaponSlot:Intercept]\nAbility=Stop\nRange=8\nTargetFilter=PayloadTarget\n\
+[SearchArea:Acquisition]\nRadius=8\n[WeaponSlot:Launch]\nAbility=Deliver\nSearchArea=Acquisition\nTargetFilter=DeliveryTarget\n\
+[WeaponSlot:Intercept]\nAbility=Stop\nSearchArea=Acquisition\nTargetFilter=PayloadTarget\n\
 [Filter:DeliveryTarget]\nAllowRelation=Enemy\nRequireTags=Destination\n\
 [Filter:PayloadTarget]\nAllowRelation=Enemy\nRequireTags=Package\n\
 [Ability:Deliver]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Payload)\n\
 [Ability:Stop]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_DealDamage(Target,10)\n\
-[Event:Arrival]\nEvent=OnReachTarget\nEffect=Eff_SetTag(Target,Delivered,true),Eff_DestroySelf\n";
+[Event:Arrival]\nEvent=OnReachTarget\nEffect=Eff_SetTag(Target,Delivered,true),Eff_DestroyEntity(Self)\n";
 
 fn map() -> Arc<StaticMap> {
     Arc::new(
@@ -124,8 +124,8 @@ fn ordinary_targeting_and_damage_can_intercept_a_flying_payload() {
 #[test]
 fn only_projectiles_with_vitality_are_eligible_for_weapon_acquisition() {
     let without_vitality = INPUT.replace(
-        "Components=Transform,Vitality,Locomotor_Ballistic,EcaHost\nVitality.MaxHP=10\nTags=Package",
-        "Components=Transform,Locomotor_Ballistic,EcaHost\nTags=Package",
+        "Components=Transform,Vitality,EcaHost\nVitality.MaxHP=10\nTags=Package",
+        "Components=Transform,EcaHost\nTags=Package",
     );
     for (input, should_deliver) in [(INPUT, false), (without_vitality.as_str(), true)] {
         let (mut sim, recipient, delivered) = setup_input(input, true);
