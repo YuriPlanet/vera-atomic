@@ -30,7 +30,7 @@ pub(crate) fn compute_unsupported(
                     | Component::UiBindings
                     | Component::Weapons
                     | Component::Appearance
-            ) && !(has_map && matches!(c, Component::CommandQueue))
+            ) && !(has_map && matches!(c, Component::CommandQueue | Component::Abilities))
                 && !(*c == Component::Collider && ballistic)
         }) || e
             .counters
@@ -59,7 +59,30 @@ pub(crate) fn compute_unsupported(
                 has_map,
                 &mut effect_validation,
             )
-            || !e.abilities.is_empty()
+            || !e
+                .abilities
+                .iter()
+                .all(|&ability| production::ability_supported(rules, ability, has_map))
+            || (!e.abilities.is_empty()
+                && e.locomotor.is_some_and(|id| {
+                    rules
+                        .locomotors
+                        .get(id.0 as usize)
+                        .is_none_or(|l| l.mode != Some(engine_schema::LocomotorMode::GroundTrack))
+                }))
+            || e.abilities.first().is_some_and(|first| {
+                let manager = rules
+                    .abilities
+                    .get(first.0 as usize)
+                    .and_then(|a| a.queue_manager);
+                e.abilities.iter().any(|id| {
+                    rules
+                        .abilities
+                        .get(id.0 as usize)
+                        .and_then(|a| a.queue_manager)
+                        != manager
+                })
+            })
             || e.alpha.is_some()
             || e.collider_enabled.is_some()
         {
@@ -147,7 +170,10 @@ pub(crate) fn compute_unsupported(
             && (e.event != EventKind::PostDealDamage || !e.global)
             && (matches!(
                 e.event,
-                EventKind::Spawn | EventKind::CounterChanged(_) | EventKind::CustomSignal(_)
+                EventKind::Spawn
+                    | EventKind::ProducedFromFactory
+                    | EventKind::CounterChanged(_)
+                    | EventKind::CustomSignal(_)
             ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
                 || damage_event
                 || e.event == EventKind::ReachTarget);
@@ -157,7 +183,7 @@ pub(crate) fn compute_unsupported(
             .copied()
             .all(|condition| primitives::condition_supported(rules, condition, damage_event));
         let entity_subject = match e.event {
-            EventKind::Spawn => true,
+            EventKind::Spawn | EventKind::ProducedFromFactory => true,
             EventKind::CounterChanged(id) => scope_ok(ActorSelector::Self_, id),
             EventKind::CustomSignal(_) | EventKind::PeriodicTick(_) => !e.global || status_event,
             _ if damage_event || e.event == EventKind::ReachTarget => true,

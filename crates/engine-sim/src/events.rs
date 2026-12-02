@@ -15,6 +15,7 @@ use timers::{TimerKind, TimerOccurrence, TimerTarget};
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum Bucket {
     Spawn,
+    ProducedFromFactory,
     ReachTarget,
     Counter(CounterId),
     Timer(TimerKind),
@@ -78,6 +79,7 @@ impl EventRules {
         for (index, rule) in rules.rules().iter().enumerate() {
             let bucket = match rule.event {
                 EventKind::Spawn => Bucket::Spawn,
+                EventKind::ProducedFromFactory => Bucket::ProducedFromFactory,
                 EventKind::ReachTarget => Bucket::ReachTarget,
                 EventKind::CounterChanged(id) => Bucket::Counter(id),
                 EventKind::PeriodicTick(interval) if interval > 0 => {
@@ -504,6 +506,26 @@ impl Sim {
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) {
+        self.drain_root(root, elapsed, frame_derived, frame_fused, false);
+    }
+
+    pub(super) fn drain_immediate(
+        &mut self,
+        root: Event,
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+    ) {
+        self.drain_root(root, &[], frame_derived, frame_fused, true);
+    }
+
+    fn drain_root(
+        &mut self,
+        root: Event,
+        elapsed: &[TimerOccurrence],
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+        settle_hits: bool,
+    ) {
         // A sequence is a barrier for this root's writes, not for hits accepted
         // by earlier roots which are still waiting for the normal frame phase.
         let pending_before = self.damage.pending.len();
@@ -515,13 +537,15 @@ impl Sim {
             frame_fused,
             &mut ChainProgress::default(),
         );
-        self.settle_after_root(
-            pending_before,
-            chains_before,
-            None,
-            frame_derived,
-            frame_fused,
-        );
+        if settle_hits || !self.sequences.is_empty() {
+            self.settle_own_hits(
+                pending_before,
+                chains_before,
+                None,
+                frame_derived,
+                frame_fused,
+            );
+        }
     }
 
     /// Submit a selected ability through the same bucket as an event's effects.
@@ -602,6 +626,23 @@ impl Sim {
         if self.sequences.is_empty() {
             return false;
         }
+        self.settle_own_hits(
+            pending_before,
+            chains_before,
+            action_token,
+            frame_derived,
+            frame_fused,
+        )
+    }
+
+    fn settle_own_hits(
+        &mut self,
+        pending_before: usize,
+        chains_before: usize,
+        action_token: Option<usize>,
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+    ) -> bool {
         self.damage
             .root_hits
             .extend(self.damage.pending.drain(pending_before..));

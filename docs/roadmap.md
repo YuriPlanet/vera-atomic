@@ -77,7 +77,8 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [ ] 分离实现两个正交稀疏组件 `Container`（离散槽位/离图进出）与 `Attachment`（在图空间挂点，支持随 `heading` 旋转的局部三维偏移 `(local_x, local_y, local_z)` 挂载独立炮台、可毁部件与甲板起降点），通过 `OnEnterContainer`、`OnExitContainer` 和 `DataLink` 组合覆盖运兵、驻军、IFV 换炮塔、子机、停机位、奴隶池、寄生、建筑插件与替身。
 - [ ] 实现 `TransformEntity(Inherit=...)`，验收按配置继承血量比例、经验、计数器、标签、归属和挂载态。
 - [ ] 接入控制效果 `ForceMission`、`ClearTarget`、`TransferOwner`/`RecordOwner`/`RestoreOwner`、`SetLocomotorOverride` 与 `SetControlFlags`。死亡拦截随 M2 的 `PreventDeath` 验收。
-- [ ] 实现通用工厂队列、出厂事件与建筑蓝图（含静态建筑多格占地、海陆混合占地、`Bib`、最近边缘测距及局部 `Crusher`/`Crushable` 碾压与出厂让路）。父子数据链使用代际句柄，按 `OnSourceLost` 显式配置的 `Keep`、`Detach` 或 `Transfer` 处理失联。
+- [x] 交付单厂 FIFO 生产队列、成功入队扣费、堵塞等待、真实出厂事件与销毁退款。规则 V16、状态 V23、录像 V21。[运行契约与回归](production.md)
+- [ ] 验收陆地多格建筑蓝图、出厂集结与父子数据链失联的 `Keep` 和 `Detach`。海陆混合占地、`Bib` 扩展、最近边缘测距、碾压与 `Transfer` 随后续切片交付。
 - [ ] 完成首个生产奖励玩法。普通订单成功入队时扣费。雷达在场时按阵营累计真实出厂的动员兵，每满 10 个原子扣除一个门槛，并由一座有容量的重工免费排产一辆犀牛。同帧进度全计、跨门槛留余量，多座雷达和重工在场也只发一份。保留雷达离场前的进度及工厂不可用时的待发额度，在条件恢复时补发。工厂销毁时取消已入队但未出厂的订单。[玩法里程碑](../README.md#首个玩法里程碑)
 - [ ] 用纯 INI 运行黄金用例 2、4、5、6，验收矿车经济、超时空两段释放、工厂数据链与实际出厂的奖励单位。
 

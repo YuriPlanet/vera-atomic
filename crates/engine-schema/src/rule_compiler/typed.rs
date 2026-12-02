@@ -325,6 +325,11 @@ pub struct EffectDef {
     pub sequence: Vec<EffectId>,
     pub set: Vec<EffectId>,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AbilityCost {
+    pub counter: CounterId,
+    pub amount: i64,
+}
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AbilityDef {
     pub trigger_mode: Option<TriggerMode>,
@@ -334,6 +339,7 @@ pub struct AbilityDef {
     pub auto_charge: Option<bool>,
     pub charge_time: Option<i64>,
     pub cost_mode: Option<CostMode>,
+    pub cost: Option<AbilityCost>,
     pub cast_steps: Vec<CastStepId>,
     pub cancel_on_right_click: Option<bool>,
     pub on_cancel_effect: Vec<EffectOp>,
@@ -425,6 +431,8 @@ pub struct DataLinkDef {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct QueueManagerDef {
     pub mode: Option<QueueMode>,
+    pub capacity: Option<u16>,
+    pub exit_offsets: Vec<(i32, i32)>,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiButtonDef {

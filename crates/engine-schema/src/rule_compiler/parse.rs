@@ -99,6 +99,38 @@ reference!(TagId => Tag, CounterId => Counter, TemplateId => Entity, EventId => 
 reference!(StatusId => Status);
 reference!(ValueExprId => ValueExpr, ArmorId => Armor, WarheadId => Warhead, TileEffectId => TileEffect, SearchAreaId => SearchArea);
 
+impl Parse for AbilityCost {
+    fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
+        let (counter, args) = call(s)?;
+        let [amount] = args.as_slice() else {
+            return Err("expected Counter(amount)".into());
+        };
+        let amount = i64::parse(amount, index)?;
+        if amount <= 0 {
+            return Err("Cost amount must be positive".into());
+        }
+        Ok(Self {
+            counter: CounterId::parse(counter, index)?,
+            amount,
+        })
+    }
+}
+impl Parse for (i32, i32) {
+    fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
+        let (name, args) = call(s)?;
+        let [x, y] = args.as_slice() else {
+            return Err("expected Offset(x,y)".into());
+        };
+        if name != "Offset" {
+            return Err("expected Offset(x,y)".into());
+        }
+        let offset = (i32::parse(x, index)?, i32::parse(y, index)?);
+        if !(-64..=64).contains(&offset.0) || !(-64..=64).contains(&offset.1) {
+            return Err("ExitOffsets coordinates must be between -64 and 64".into());
+        }
+        Ok(offset)
+    }
+}
 impl Parse for (ModifierKind, i64) {
     fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
         let (kind, args) = call(s)?;

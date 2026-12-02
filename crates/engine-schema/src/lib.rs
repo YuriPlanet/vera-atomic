@@ -7,10 +7,10 @@ use std::sync::Arc;
 pub mod ini_text;
 mod rule_compiler;
 pub use rule_compiler::{
-    AbilityDef, AreaLayer, AreaShape, AreaSort, ArmorDef, CastStepDef, ConditionDef, DataLinkDef,
-    EffectDef, EntityDef, EventDef, FilterDef, LocomotorDef, ProjectileFlightDef, QueueManagerDef,
-    SearchAreaDef, SplashShape, StatusDef, TileEffectDef, TypedTables, UiBindingDef, UiButtonDef,
-    UiPanelDef, UiSlotDef, ValueExprDef, WarheadDef, WeaponSlotDef,
+    AbilityCost, AbilityDef, AreaLayer, AreaShape, AreaSort, ArmorDef, CastStepDef, ConditionDef,
+    DataLinkDef, EffectDef, EntityDef, EventDef, FilterDef, LocomotorDef, ProjectileFlightDef,
+    QueueManagerDef, SearchAreaDef, SplashShape, StatusDef, TileEffectDef, TypedTables,
+    UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef, ValueExprDef, WarheadDef, WeaponSlotDef,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, CastStepId, Color, Component, ConditionId, ConditionOp,
@@ -61,6 +61,7 @@ pub struct Symbols {
     pub(crate) entries: Vec<RuleSymbol>,
     pub(crate) tags: BTreeMap<String, TagId>,
     pub(crate) counters: BTreeMap<String, CounterId>,
+    pub(crate) abilities: BTreeMap<String, AbilityId>,
     pub(crate) templates: BTreeMap<String, TemplateId>,
     pub(crate) rules: Vec<SourceLocation>,
 }
@@ -73,6 +74,9 @@ impl Symbols {
     }
     pub fn counter(&self, name: &str) -> Option<CounterId> {
         self.counters.get(name).copied()
+    }
+    pub fn ability(&self, name: &str) -> Option<AbilityId> {
+        self.abilities.get(name).copied()
     }
     pub fn template(&self, name: &str) -> Option<TemplateId> {
         self.templates.get(name).copied()
@@ -212,7 +216,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 15]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 16]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

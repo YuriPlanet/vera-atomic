@@ -10,16 +10,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use engine_map::CellCoord;
 use engine_math::SimFixed;
-use engine_schema::{CounterId, TemplateId};
+use engine_schema::{AbilityId, CounterId, TemplateId};
 use engine_sim::{
     AllianceId, Command, EntityId, HouseId, HouseSetup, MAX_ENTITIES, MAX_PLAYERS, MAX_WAYPOINTS,
-    Position, ScopeTarget, SideId,
+    Position, ProductionOrderId, ScopeTarget, SideId,
 };
 
 use super::{InputLog, Replay, ReplayWorld};
 
 const MAGIC: &[u8; 7] = b"VAREPL\0";
-const VERSION: u8 = 20;
+const VERSION: u8 = 21;
 pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_FRAMES: usize = 1_000_000;
 const MAX_COMMANDS: usize = MAX_ENTITIES + MAX_PLAYERS as usize;
@@ -256,6 +256,26 @@ fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result<()> {
                     cell_to(out, point);
                 }
             }
+            Command::RequestAbility {
+                house,
+                caster,
+                ability,
+            } => {
+                out.push(6);
+                u32_to(out, house.0);
+                u64_to(out, caster.to_wire());
+                u32_to(out, ability.0);
+            }
+            Command::CancelProduction {
+                house,
+                factory,
+                order,
+            } => {
+                out.push(7);
+                u32_to(out, house.0);
+                u64_to(out, factory.to_wire());
+                u64_to(out, order.0);
+            }
         }
         if out.len() as u64 > MAX_BYTES {
             return Err(invalid("recording exceeds the byte limit"));
@@ -281,6 +301,8 @@ fn validate_references(command: &Command) -> io::Result<()> {
         | Command::Patrol {
             house, entities, ..
         } => bad_house(house) || entities.iter().any(bad_handle),
+        Command::RequestAbility { house, caster, .. } => bad_house(house) || bad_handle(caster),
+        Command::CancelProduction { house, factory, .. } => bad_house(house) || bad_handle(factory),
     };
     if bad {
         Err(invalid("invalid replay player or entity reference"))
@@ -409,6 +431,16 @@ impl Input<'_> {
                     points,
                 })
             }
+            6 => Ok(Command::RequestAbility {
+                house: self.house()?,
+                caster: self.handle()?,
+                ability: AbilityId(self.u32()?),
+            }),
+            7 => Ok(Command::CancelProduction {
+                house: self.house()?,
+                factory: self.handle()?,
+                order: ProductionOrderId(self.u64()?),
+            }),
             _ => Err(invalid("unknown replay command")),
         }
     }
@@ -514,5 +546,36 @@ mod tests {
         let mut invalid = vec![1];
         invalid.extend_from_slice(&(MAX_ENTITIES as u64).to_le_bytes());
         assert!(Input(&invalid).command().is_err());
+    }
+
+    #[test]
+    fn production_commands_keep_little_endian_opaque_ids_and_validate_player_slots() {
+        let house = HouseId(MAX_PLAYERS - 1);
+        let factory = EntityId::from_wire(4u64 << 32 | 1).unwrap();
+        let request = Command::RequestAbility {
+            house,
+            caster: factory,
+            ability: AbilityId(12),
+        };
+        let cancel = Command::CancelProduction {
+            house,
+            factory,
+            order: ProductionOrderId(u64::MAX - 3),
+        };
+        let commands = [request, cancel];
+        let mut encoded = Vec::new();
+        commands_to(&mut encoded, &commands).unwrap();
+        assert_eq!(encoded[4], 6);
+        assert_eq!(encoded[21], 7);
+        assert_eq!(&encoded[34..], &(u64::MAX - 3).to_le_bytes());
+        assert_eq!(
+            Input(&encoded).list(MAX_COMMANDS, Input::command).unwrap(),
+            commands
+        );
+        encoded[22..26].copy_from_slice(&MAX_PLAYERS.to_le_bytes());
+        assert!(Input(&encoded).list(MAX_COMMANDS, Input::command).is_err());
+        encoded[22..26].copy_from_slice(&house.0.to_le_bytes());
+        encoded.pop();
+        assert!(Input(&encoded).list(MAX_COMMANDS, Input::command).is_err());
     }
 }
