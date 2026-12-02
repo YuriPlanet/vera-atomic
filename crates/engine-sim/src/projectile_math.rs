@@ -26,8 +26,8 @@ fn distance(dx: i128, dy: i128) -> i128 {
 fn displacement(speed: i64, heading: (i64, i64)) -> (i128, i128) {
     let mut dx = i128::from(speed) * i128::from(heading.0) / ONE;
     let mut dy = i128::from(speed) * i128::from(heading.1) / ONE;
-    let length = distance(dx, dy);
-    if length > i128::from(speed) {
+    if dx * dx + dy * dy > i128::from(speed) * i128::from(speed) {
+        let length = distance(dx, dy);
         dx = dx * i128::from(speed) / length;
         dy = dy * i128::from(speed) / length;
     }
@@ -54,7 +54,10 @@ pub(super) fn offset(value: i64, offset: i64) -> i64 {
 pub(super) fn direction(from: Position, to: Position) -> (i64, i64) {
     let dx = i128::from(to.x.to_bits()) - i128::from(from.x.to_bits());
     let dy = i128::from(to.y.to_bits()) - i128::from(from.y.to_bits());
-    let distance = distance(dx, dy);
+    direction_for_delta(dx, dy, distance(dx, dy))
+}
+
+fn direction_for_delta(dx: i128, dy: i128, distance: i128) -> (i64, i64) {
     if distance == 0 {
         (0, 0)
     } else {
@@ -63,9 +66,22 @@ pub(super) fn direction(from: Position, to: Position) -> (i64, i64) {
 }
 
 pub(super) fn linear(from: Position, to: Position, speed: i64) -> (Position, bool) {
+    step_toward(from, to, speed, distance)
+}
+
+pub(super) fn vertical_approach(from: Position, to: Position, speed: i64) -> (Position, bool) {
+    step_toward(from, to, speed, |dx, dy| dx.abs().max(dy.abs()))
+}
+
+fn step_toward(
+    from: Position,
+    to: Position,
+    speed: i64,
+    measure: impl FnOnce(i128, i128) -> i128,
+) -> (Position, bool) {
     let dx = i128::from(to.x.to_bits()) - i128::from(from.x.to_bits());
     let dy = i128::from(to.y.to_bits()) - i128::from(from.y.to_bits());
-    let distance = distance(dx, dy);
+    let distance = measure(dx, dy);
     if distance <= i128::from(speed) {
         return (to, true);
     }
@@ -126,7 +142,7 @@ pub(super) fn advance_z(
     aim_z: SimFixed,
     arrived: bool,
 ) -> SimFixed {
-    if arrived {
+    if arrived || current_z == aim_z {
         return aim_z;
     }
     let between = |a: Position, b: Position| {
@@ -152,7 +168,10 @@ pub(super) fn guided(
     turn: i64,
     previous: (i64, i64),
 ) -> (Position, (i64, i64), bool) {
-    let desired = direction(from, aim);
+    let dx = i128::from(aim.x.to_bits()) - i128::from(from.x.to_bits());
+    let dy = i128::from(aim.y.to_bits()) - i128::from(from.y.to_bits());
+    let distance = distance(dx, dy);
+    let desired = direction_for_delta(dx, dy, distance);
     let delta = (desired.0 - previous.0, desired.1 - previous.1);
     let largest = delta.0.abs().max(delta.1.abs());
     let heading = if largest <= turn {
@@ -163,15 +182,19 @@ pub(super) fn guided(
         };
         (approach(previous.0, delta.0), approach(previous.1, delta.1))
     };
-    let dx = i128::from(aim.x.to_bits()) - i128::from(from.x.to_bits());
-    let dy = i128::from(aim.y.to_bits()) - i128::from(from.y.to_bits());
-    let distance = distance(dx, dy);
-    if distance == 0
-        || (distance <= i128::from(speed)
-            && (desired.0 - previous.0).abs() <= turn
-            && (desired.1 - previous.1).abs() <= turn)
-    {
-        return (aim, desired, true);
+    if distance == 0 {
+        return (aim, heading, true);
+    }
+    if distance <= i128::from(speed) {
+        let hx = i128::from(heading.0);
+        let hy = i128::from(heading.1);
+        // An exact forward landing can differ from the normalized heading by
+        // the last step's fixed-point rounding. Keep the rate-limited heading.
+        let forward = dx * hx + dy * hy > 0;
+        let aligned = (dx * hy - dy * hx).abs() <= hx.abs().max(hy.abs()) * 2;
+        if largest <= turn || (forward && aligned) {
+            return (aim, heading, true);
+        }
     }
     let (step_x, step_y) = displacement(speed, heading);
     let axis = |value: i64, delta: i128| {
@@ -219,6 +242,12 @@ mod tests {
         let (_, heading, reached) = guided(pos(0, 0), pos(0, 5), one, one / 4, (one, 0));
         assert_eq!(heading, (one * 3 / 4, one / 4));
         assert!(!reached);
+        let (_, _, reached) = guided(pos(0, 0), pos(-1, 0), one, 1, (one, 0));
+        assert!(
+            !reached,
+            "a nearby target behind the flight still needs a turn"
+        );
+        assert_eq!(vertical_approach(pos(0, 0), pos(2, 2), one).0, pos(1, 1));
     }
     #[test]
     fn euclidean_steps_and_turns_obey_speed_and_arrive() {

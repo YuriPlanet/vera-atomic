@@ -234,6 +234,8 @@ pub(super) struct SpatialIndex {
     tracked_tags: Vec<bool>,
     entity_tags: Vec<Vec<TagId>>,
     ground_heads: Vec<Option<Box<GroundPage>>>,
+    #[cfg(test)]
+    ground_page_allocations: usize,
     ground_links: Vec<Option<GroundLink>>,
 }
 
@@ -251,6 +253,8 @@ impl SpatialIndex {
             tracked_tags: Vec::new(),
             entity_tags: Vec::new(),
             ground_heads: (0..chunk_width * chunk_height).map(|_| None).collect(),
+            #[cfg(test)]
+            ground_page_allocations: 0,
             ground_links: Vec::new(),
         }
     }
@@ -299,8 +303,10 @@ impl SpatialIndex {
 
     pub(super) fn remove(&mut self, entity: SlotHandle, pos: Position, membership: Membership) {
         let cell = pos.cell_floor();
-        if membership.has_ground() {
-            self.remove_ground(entity, cell);
+        if membership.has_ground()
+            && let Some(empty) = self.remove_ground(entity, cell)
+        {
+            self.ground_heads[empty] = None;
         }
         if let Some(index) = self.chunk(cell) {
             if membership.has_non_base_splash() {
@@ -400,8 +406,15 @@ impl SpatialIndex {
             return;
         }
         if membership.has_ground() {
-            self.remove_ground(entity, old);
+            let empty = self.remove_ground(entity, old);
             self.insert_ground(entity, new);
+            if let Some(empty) = empty
+                && self.ground_heads[empty]
+                    .as_ref()
+                    .is_some_and(|page| page.occupied == 0)
+            {
+                self.ground_heads[empty] = None;
+            }
         }
         let old = self.chunk(old);
         let new = self.chunk(new);
@@ -449,6 +462,10 @@ impl SpatialIndex {
             "duplicate ground membership"
         );
         let key = slot_key(entity.slot);
+        #[cfg(test)]
+        if self.ground_heads[chunk].is_none() {
+            self.ground_page_allocations += 1;
+        }
         let page = self.ground_heads[chunk].get_or_insert_with(|| {
             Box::new(GroundPage {
                 heads: [None; 64],
@@ -470,35 +487,33 @@ impl SpatialIndex {
         });
     }
 
-    fn remove_ground(&mut self, entity: SlotHandle, cell: CellCoord) {
-        let Some((chunk, offset)) = self.cell_index(cell) else {
-            return;
-        };
+    fn remove_ground(&mut self, entity: SlotHandle, cell: CellCoord) -> Option<usize> {
+        let (chunk, offset) = self.cell_index(cell)?;
         let link = self.ground_links[entity.slot as usize]
             .take()
             .expect("live ground membership");
         assert_eq!(link.entity, entity, "ground generation mismatch");
-        if let Some(previous) = link.previous {
+        let emptied = if let Some(previous) = link.previous {
             self.ground_links[slot_index(previous)]
                 .as_mut()
                 .unwrap()
                 .next = link.next;
+            false
         } else {
             let page = self.ground_heads[chunk].as_mut().unwrap();
             page.heads[offset] = link.next;
             if link.next.is_none() {
                 page.occupied &= !(1_u64 << offset);
-                if page.occupied == 0 {
-                    self.ground_heads[chunk] = None;
-                }
             }
-        }
+            page.occupied == 0
+        };
         if let Some(next) = link.next {
             self.ground_links[slot_index(next)]
                 .as_mut()
                 .unwrap()
                 .previous = link.previous;
         }
+        emptied.then_some(chunk)
     }
 
     /// Visit exact circular matches. The consumer commits only on success.

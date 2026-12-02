@@ -450,7 +450,6 @@ fn diagonal_flights_keep_euclidean_speed_and_reach_the_target() {
     for profile in [
         "Trajectory=Linear\nSpeed=1",
         "Trajectory=Guided\nSpeed=1\nTurnRate=1",
-        "Trajectory=Vertical\nHeight=2\nSpeed=1",
         "Trajectory=Raise\nHeight=2\nSpeed=1",
     ] {
         let (mut sim, source, target, shot) = setup_with(profile);
@@ -479,6 +478,28 @@ fn diagonal_flights_keep_euclidean_speed_and_reach_the_target() {
         assert!(!sim.is_alive_slot(projectile), "{profile}");
         assert_eq!(sim.entities.health.get(target.slot), Some(&60), "{profile}");
     }
+}
+
+#[test]
+fn guided_flight_with_minimum_turn_rate_lands_on_a_forward_target() {
+    let profile = "Trajectory=Guided\nSpeed=1\nTurnRate=0.0000000003";
+    let (mut sim, source, target, shot) = setup_with(profile);
+    set_position(
+        &mut sim,
+        target,
+        Position {
+            x: SimFixed::from_int(1),
+            y: SimFixed::from_int(2),
+        },
+    );
+    let projectile = sim
+        .launch_projectile(source, target, shot, 1_i64 << 32)
+        .unwrap();
+    for _ in 0..3 {
+        sim.step(&[]).unwrap();
+    }
+    assert!(!sim.is_alive_slot(projectile));
+    assert_eq!(sim.entities.health.get(target.slot), Some(&60));
 }
 
 #[test]

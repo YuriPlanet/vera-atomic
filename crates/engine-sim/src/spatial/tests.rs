@@ -142,6 +142,34 @@ fn ground_pages_release_last_occupant_and_clip_candidate_work() {
 }
 
 #[test]
+fn ground_moves_reuse_the_page_inside_a_chunk_and_release_it_on_exit() {
+    let map = map();
+    let mut index = SpatialIndex::new(Some(&map));
+    let entity = handle(0, 1);
+    let membership = Membership::ground(true);
+    index.configure_tags(1, std::iter::once(engine_schema::TagId(0)));
+    index.insert(entity, pos(0, 0), membership);
+    index.update_tag(entity, pos(0, 0), engine_schema::TagId(0), false, true);
+    for x in 1..=8 {
+        index.moved(entity, pos(x - 1, 0), pos(x, 0), membership);
+        assert_eq!(index.ground_page_allocations, if x < 8 { 1 } else { 2 });
+        assert_eq!(index.ground_heads.iter().flatten().count(), 1);
+    }
+    let mut budget = 2;
+    let mut occupants = Vec::new();
+    index
+        .ground_in_cell(CellCoord { x: 8, y: 0 }, &mut budget, &mut occupants)
+        .unwrap();
+    assert_eq!(occupants, [entity]);
+    assert_eq!(budget, 0);
+    println!(
+        "spatial_edges=1 in_chunk_steps=7 ground_pages_live=1 ground_allocations={} ground_page_bytes={} exact_cell_work=2",
+        index.ground_page_allocations,
+        std::mem::size_of::<GroundPage>()
+    );
+}
+
+#[test]
 fn circle_and_square_include_exact_edges_but_differ_at_diagonals() {
     let map = map();
     let mut index = SpatialIndex::new(Some(&map));
