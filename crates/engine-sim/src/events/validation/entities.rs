@@ -32,7 +32,6 @@ pub(super) fn problem(
             | Component::Appearance => true,
             Component::CommandQueue | Component::Abilities => has_map,
             Component::Collider => ballistic,
-            Component::UiGrants => false,
         };
         if !supported {
             return Some(RuntimeUnsupportedReason::Component(component));
@@ -51,16 +50,17 @@ pub(super) fn problem(
     if entity.locomotor.is_some() {
         match locomotor {
             None => return Some(Field("Locomotor reference")),
-            Some(l) if l.mode == Some(LocomotorMode::GroundTrack) && !has_map => {
-                return Some(Field("Locomotor.Mode=GroundTrack without a map"));
+            Some(l) if movement::is_ground_mode(l.mode) && !has_map => {
+                return Some(Field("Locomotor.Mode requires a map"));
             }
-            Some(l) if l.mode == Some(LocomotorMode::GroundTrack) && !valid_speed(l.speed) => {
-                return Some(Field("Locomotor.Speed for GroundTrack"));
+            Some(l) if movement::is_ground_mode(l.mode) && !valid_speed(l.speed) => {
+                return Some(Field("Locomotor.Speed for ground movement"));
             }
             Some(l) if ballistic && !projectile::valid_locomotor(l) => {
                 return Some(Field("Locomotor.Trajectory or its ballistic parameters"));
             }
-            _ => {}
+            Some(l) if movement::is_ground_mode(l.mode) || ballistic => {}
+            Some(_) => return Some(Field("Locomotor.Mode is not executable")),
         }
     }
     if !super::super::weapons::supported(rules, event_rules, template, entity, has_map, effects) {
@@ -87,11 +87,11 @@ pub(super) fn problem(
                 ));
             }
             if entity.locomotor.is_some()
-                && locomotor.is_none_or(|l| l.mode != Some(LocomotorMode::GroundTrack))
+                && locomotor.is_none_or(|l| !movement::is_ground_mode(l.mode))
             {
                 return Some(Ability(
                     ability,
-                    "factory Locomotor.Mode (requires GroundTrack)",
+                    "factory Locomotor.Mode (requires ground movement)",
                 ));
             }
             if manager.is_some() && manager != def.queue_manager {

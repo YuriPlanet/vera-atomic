@@ -103,7 +103,8 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] 接入 F3 因果检查和 F5 沙盒热重载。事件桶、伤害改写、状态与诊断通过只读追踪显示，格式基线保持 Rules V21、State Hash V30、Replay V28。[沙盒使用说明](anytown-skirmish.md#创作者试写)
 - [ ] IDE 补全、LSP 与外部可视化工具词典及模块导出留待 Schema 稳定后跟进。
 - [x] 步兵 `Sequence`/`InfDeath`、炮塔跟踪、炮管后坐、粒子和地面残痕接入既有表现提示。客户端按逻辑帧调度音效及 EVA，支持 `.csf` 与 UTF-8 INI 覆盖。沙盒热重载保留当前帧及录制。此批保持 Rules V21、State Hash V30、Replay V28。[零售场景与视觉配置](anytown-skirmish.md) · [音频调度](presentation-audio.md)
-- [ ] 实现数据驱动遭遇战 AI 的布局、组队和指令链。`AIBasePlanningSide`、`TaskForce`/`TeamType`、`AIScript` 和 `AITrigger` 作为旧数据的导入映射。矿石生长、可破坏围墙与高地修正使用通用原语。
+- [x] 遭遇战底座交付分期生产、按期瓦片资源、可破坏占格实体、高地修正、连射、状态自然过期与确定性概率。规则支持相对文件包含和矩形占地。规则 V22、状态 V31、录像 V29，刷新两份 500 帧基准。[配置契约与纯 INI 验收](skirmish-foundation.md)
+- [ ] 实现数据驱动遭遇战 AI 的布局、组队和指令链。`AIBasePlanningSide`、`TaskForce`/`TeamType`、`AIScript` 和 `AITrigger` 作为旧数据的导入映射。
 - [ ] 在经典遭遇战预设包中按现代直觉校准核心战术手感（弹道与 `BurstDelay`、显式治疗与解控、隐形和还击、辐射效果及遭遇战启动配置），不强制还原负伤害清寄生等历史引擎怪癖；战役触发器留待 M6/V2。[本地启动验收范围](cncnet-l1.md)
 - [ ] 交付原版 RA2/YR 遭遇战预设包，用纯 INI 跑通一局带 AI 对手的经典原版遭遇战（开基地 → 电力与科技树显隐 → 建兵营/重工/矿场 → 采矿与双经济 → 放超武 → 拆光对手获胜）。
 - [ ] Extended（长尾不阻断主线）：`Paintball` 染色、点光源、`VoxelAnim` 碎片、`Crate`/`Powerups` 工具箱、可燃 `Terrain` 树木。

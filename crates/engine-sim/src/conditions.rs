@@ -3,12 +3,39 @@
 
 //! Bounded, non-recursive evaluation of compiled condition expressions.
 use super::{Condition, Event, Rules, Sim};
+use engine_math::mix_u64;
 use engine_schema::ConditionId;
 
 mod ui;
 pub(super) use ui::{UiButtonValidation, UiConditions};
 
 const MAX_VISITS: usize = 4096;
+
+pub(super) fn passes_chance(frame: u64, event: Event, pct: i64, salt: u64) -> bool {
+    use super::SlotTarget;
+    let handle =
+        |entity: super::SlotHandle| (u64::from(entity.generation) << 32) | u64::from(entity.slot);
+    let subject = match event.subject {
+        SlotTarget::Entity(entity) => mix_u64(handle(entity) ^ 0x6ea9a72dd823b4a5),
+        SlotTarget::House(id) => mix_u64(u64::from(id.0) | 0x100000000),
+        SlotTarget::Ally(id) => mix_u64(u64::from(id.0) | 0x200000000),
+        SlotTarget::Side(id) => mix_u64(u64::from(id.0) | 0x300000000),
+        SlotTarget::Global => mix_u64(0x400000000),
+    };
+    let mut key = mix_u64(frame ^ salt.rotate_left(21)) ^ subject.rotate_left(17);
+    if let Some(source) = event.source {
+        key ^= mix_u64(handle(source)).rotate_left(31);
+    }
+    if let Some(target) = event.target {
+        key ^= mix_u64(handle(target)).rotate_left(43);
+    }
+    if let Some(cell) = event.target_cell {
+        let bits = (u64::from(cell.x as u32) << 32) | u64::from(cell.y as u32);
+        key ^= mix_u64(bits ^ 0x743b364e33791c4d).rotate_left(53);
+    }
+    let roll = (mix_u64(key) >> 32) as i64;
+    roll * 100 < pct
+}
 
 enum Work {
     Op(Condition),

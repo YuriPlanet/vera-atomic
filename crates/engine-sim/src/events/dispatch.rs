@@ -50,19 +50,13 @@ impl Sim {
             depth: 0,
             sequence_parent: None,
         };
-        let weapon_diagnostics = self.weapon_diagnostics().len();
-        let event_diagnostics = self.diagnostics.len();
-        let accepted =
-            self.dispatch_ability_effects::<TRACE>(ability, event, firepower, frame_derived, fused);
-        if !accepted
-            && (*fused
-                || weapon_diagnostics != self.weapon_diagnostics().len()
-                || event_diagnostics != self.diagnostics.len())
-        {
-            Err(())
-        } else {
-            Ok(accepted)
-        }
+        self.dispatch_ability_effects_result::<TRACE>(
+            ability,
+            event,
+            firepower,
+            frame_derived,
+            fused,
+        )
     }
 
     pub(crate) fn drain<const TRACE: bool>(
@@ -116,22 +110,33 @@ impl Sim {
 
     /// Submit a selected ability through the same bucket as an event's effects.
     /// Callers bind the source and target once, before action arbitration.
-    pub(crate) fn dispatch_ability_effects<const TRACE: bool>(
+    pub(crate) fn dispatch_ability_effects_result<const TRACE: bool>(
         &mut self,
         ability: AbilityId,
         event: Event,
         firepower: i64,
         frame_derived: &mut usize,
         frame_fused: &mut bool,
-    ) -> bool {
-        self.dispatch_ability_effect_list::<TRACE>(
+    ) -> Result<bool, ()> {
+        let weapon_diagnostics = self.weapon_diagnostics().len();
+        let event_diagnostics = self.diagnostics.len();
+        let accepted = self.dispatch_ability_effect_list::<TRACE>(
             ability,
             event,
             Some(firepower),
             false,
             frame_derived,
             frame_fused,
-        )
+        );
+        if !accepted
+            && (*frame_fused
+                || weapon_diagnostics != self.weapon_diagnostics().len()
+                || event_diagnostics != self.diagnostics.len())
+        {
+            Err(())
+        } else {
+            Ok(accepted)
+        }
     }
 
     pub(crate) fn dispatch_eject_effects<const TRACE: bool>(
@@ -203,15 +208,15 @@ impl Sim {
                 frame_derived,
             )
         });
-        let ground_committed = ground_impact || !writes.pending.is_empty();
+        let weapon_committed = ground_impact || !writes.pending.is_empty();
         writes.clear();
         self.event_writes = writes;
         let immediate = match accepted {
             Ok(committed) => {
-                if ground {
-                    ground_committed
-                } else {
+                if eject {
                     committed
+                } else {
+                    weapon_committed
                 }
             }
             Err(error) => {

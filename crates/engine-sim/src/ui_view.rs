@@ -407,7 +407,9 @@ impl Sim {
             }
         };
         match condition {
-            Condition::Always | Condition::OwnerHasEntityWithTag(_) => true,
+            Condition::Always | Condition::Chance { .. } | Condition::OwnerHasEntityWithTag(_) => {
+                true
+            }
             Condition::HasTag { actor: a, .. } => actor(a),
             Condition::EntityAlive(a) => entity(a),
             Condition::SameOwner(a, b) => entity(a) && entity(b),

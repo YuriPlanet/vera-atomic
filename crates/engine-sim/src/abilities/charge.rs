@@ -8,7 +8,7 @@ use engine_schema::ModifierKind;
 type ChargeFunds = ((HouseId, CounterId), Vec<SlotHandle>);
 
 #[derive(Default)]
-pub(super) struct ChargeSchedule {
+pub(crate) struct ChargeSchedule {
     frequent: BitSet,
     frequent_count: usize,
     deadlines: SlotDeadlineHeap<Ready>,
@@ -21,7 +21,7 @@ impl ChargeSchedule {
         self.frequent_count + self.deadlines.len()
     }
 
-    pub(super) fn remove(&mut self, caster: SlotHandle) {
+    pub(crate) fn remove(&mut self, caster: SlotHandle) {
         let slot = caster.slot as usize;
         if self.frequent.contains(slot) {
             self.frequent.set(slot, false);
@@ -30,7 +30,7 @@ impl ChargeSchedule {
         self.deadlines.remove(caster);
     }
 
-    fn block(&mut self, key: (HouseId, CounterId), caster: SlotHandle) {
+    pub(crate) fn block(&mut self, key: (HouseId, CounterId), caster: SlotHandle) {
         let row = match self.funds.binary_search_by_key(&key, |entry| entry.0) {
             Ok(row) => &mut self.funds[row].1,
             Err(index) => {
@@ -38,11 +38,12 @@ impl ChargeSchedule {
                 &mut self.funds[index].1
             }
         };
-        let index = row.binary_search(&caster).expect_err("cast blocked once");
-        row.insert(index, caster);
+        if let Err(index) = row.binary_search(&caster) {
+            row.insert(index, caster);
+        }
     }
 
-    pub(super) fn unblock(&mut self, key: (HouseId, CounterId), caster: SlotHandle) {
+    pub(crate) fn unblock(&mut self, key: (HouseId, CounterId), caster: SlotHandle) {
         let Ok(index) = self.funds.binary_search_by_key(&key, |entry| entry.0) else {
             return;
         };
@@ -54,6 +55,47 @@ impl ChargeSchedule {
             self.funds.remove(index);
         }
     }
+
+    pub(crate) fn set_due(&mut self, ready: Ready, frame: u64) {
+        self.remove(ready.caster);
+        if ready.due <= frame.saturating_add(1) {
+            self.frequent.set(ready.caster.slot as usize, true);
+            self.frequent_count += 1;
+        } else {
+            self.deadlines.set(ready);
+        }
+    }
+
+    pub(crate) fn take_funds(&mut self, key: (HouseId, CounterId)) -> Vec<SlotHandle> {
+        match self.funds.binary_search_by_key(&key, |entry| entry.0) {
+            Ok(index) => self.funds.remove(index).1,
+            Err(_) => Vec::new(),
+        }
+    }
+
+    pub(crate) fn collect_due(
+        &mut self,
+        frame: u64,
+        due_for_slot: impl Fn(usize) -> Option<Ready>,
+    ) -> Vec<Ready> {
+        let mut batch = std::mem::take(&mut self.batch);
+        while let Some(ready) = self.deadlines.pop_due(frame) {
+            batch.push(ready);
+        }
+        for slot in self.frequent.iter_from(0) {
+            if let Some(ready) = due_for_slot(slot)
+                && ready.due <= frame
+            {
+                batch.push(ready);
+            }
+        }
+        batch.sort_unstable();
+        batch
+    }
+
+    pub(crate) fn reuse_batch(&mut self, batch: Vec<Ready>) {
+        self.batch = batch;
+    }
 }
 
 impl Session {
@@ -62,9 +104,7 @@ impl Session {
             && self.mode == CostMode::DuringCharge
             && self.paid < total
         {
-            return ((self.paid as u128 + 1) * u128::from(self.clock.duration()))
-                .div_ceil(total as u128)
-                * WORK_PER_FRAME;
+            return self.clock.next_payment_work(total, self.paid);
         }
         self.clock.duration_units()
     }
@@ -73,12 +113,7 @@ impl Session {
         let Some((_, total)) = self.cost.filter(|_| self.mode == CostMode::DuringCharge) else {
             return 0;
         };
-        let duration = self.clock.duration();
-        if duration == 0 {
-            return total - self.paid;
-        }
-        let charged = self.clock.progress_at(frame) / WORK_PER_FRAME;
-        (total as u128 * charged / u128::from(duration)) as i64 - self.paid
+        self.clock.payment_due(frame, total, self.paid)
     }
 }
 
@@ -100,18 +135,9 @@ impl Sim {
         };
         session.charge_due = due;
         if let Some(due) = due {
-            if due <= self.frame.saturating_add(1) {
-                self.abilities
-                    .charge_schedule
-                    .frequent
-                    .set(caster.slot as usize, true);
-                self.abilities.charge_schedule.frequent_count += 1;
-            } else {
-                self.abilities
-                    .charge_schedule
-                    .deadlines
-                    .set(Ready { due, caster });
-            }
+            self.abilities
+                .charge_schedule
+                .set_due(Ready { due, caster }, self.frame);
         }
     }
 
@@ -160,14 +186,8 @@ impl Sim {
         let resume_at = self
             .frame
             .saturating_sub(u64::from(!self.abilities.charge_started));
-        let schedule = &mut self.abilities.charge_schedule;
-        let Ok(row) = schedule
-            .funds
-            .binary_search_by_key(&(house, counter), |entry| entry.0)
-        else {
-            return;
-        };
-        for caster in schedule.funds.remove(row).1 {
+        let casters = self.abilities.charge_schedule.take_funds((house, counter));
+        for caster in casters {
             let Some(session) = self.abilities.session_mut(caster) else {
                 continue;
             };
@@ -193,22 +213,17 @@ impl Sim {
         if *fused {
             return;
         }
-        let schedule = &mut self.abilities.charge_schedule;
-        let mut batch = std::mem::take(&mut schedule.batch);
-        while let Some(ready) = schedule.deadlines.pop_due(self.frame) {
-            batch.push(ready);
-        }
-        for slot in schedule.frequent.iter_from(0) {
-            if let Some(session) = &self.abilities.sessions[slot]
-                && let Some(due) = session.charge_due.filter(|&due| due <= self.frame)
-            {
-                batch.push(Ready {
-                    due,
+        let sessions = &self.abilities.sessions;
+        let mut batch = self
+            .abilities
+            .charge_schedule
+            .collect_due(self.frame, |slot| {
+                let session = sessions.get(slot)?.as_ref()?;
+                Some(Ready {
+                    due: session.charge_due?,
                     caster: session.caster,
-                });
-            }
-        }
-        batch.sort_unstable();
+                })
+            });
         for ready in batch.drain(..) {
             if *fused {
                 if self
@@ -232,7 +247,7 @@ impl Sim {
             self.advance_charge::<TRACE>(ready.caster);
             self.drain_operation_counters::<TRACE>(derived, fused);
         }
-        self.abilities.charge_schedule.batch = batch;
+        self.abilities.charge_schedule.reuse_batch(batch);
     }
 
     fn advance_charge<const TRACE: bool>(&mut self, caster: SlotHandle) {

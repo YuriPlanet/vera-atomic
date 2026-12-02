@@ -5,6 +5,7 @@
 
 mod admission;
 mod advance;
+mod charge;
 mod house;
 mod request;
 mod validation;
@@ -43,15 +44,32 @@ struct Order {
     payer: HouseId,
     factory: SlotHandle,
     cost: Option<AbilityCost>,
+    paid: i64,
+    during_charge: bool,
+    waiting_for_funds: bool,
     clock: Option<crate::work_clock::WorkClock>,
     retry_due: Option<u64>,
 }
 impl Order {
     fn due(self) -> Option<u64> {
+        if self.during_charge && self.cost.is_some_and(|cost| self.paid < cost.amount) {
+            return None;
+        }
         self.retry_due.or_else(|| {
             self.clock
                 .and_then(|clock| clock.deadline(clock.duration_units()))
         })
+    }
+
+    fn charge_due(self) -> Option<u64> {
+        let cost = self
+            .cost
+            .filter(|cost| self.during_charge && self.paid < cost.amount)?;
+        if self.waiting_for_funds {
+            return None;
+        }
+        let clock = self.clock?;
+        clock.deadline(clock.next_payment_work(cost.amount, self.paid))
     }
 
     fn snapshot(&self) -> ProductionOrderSnapshot {
@@ -59,7 +77,10 @@ impl Order {
             id: self.id,
             ability: self.ability,
             payer: self.payer,
-            due_frame: self.due(),
+            due_frame: self.retry_due.or_else(|| {
+                self.clock
+                    .and_then(|clock| clock.deadline(clock.duration_units()))
+            }),
         }
     }
 }
@@ -68,6 +89,7 @@ struct Lane {
     index: usize,
     factory: SlotHandle,
     due: u64,
+    charge_due: Option<u64>,
     orders: VecDeque<Order>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -100,6 +122,8 @@ pub(super) struct Production {
     lanes: Vec<Option<Lane>>,
     active_lanes: storage::BitSet,
     ready: SlotDeadlineHeap<Ready>,
+    charge_schedule: crate::abilities::charge::ChargeSchedule,
+    charge_started: bool,
     next_id: u64,
     exhausted: bool,
     count: usize,
@@ -204,6 +228,9 @@ impl Production {
                 } else {
                     h.u8(0);
                 }
+                h.i64(order.paid);
+                h.u8(order.during_charge as u8);
+                h.u8(order.waiting_for_funds as u8);
             }
         }
         h.u64(u64::MAX);
@@ -240,6 +267,7 @@ impl Sim {
             .admission_work
             .fill(ADMISSION_WORK_PER_HOUSE);
         self.production.diagnostics.clear();
+        self.production.charge_started = false;
     }
     /// Snapshot in execution order. A stale entity or idle factory has an empty queue.
     pub fn production_queue(&self, factory: EntityId) -> Vec<ProductionOrderSnapshot> {
@@ -320,6 +348,10 @@ impl Sim {
                     factory,
                     index,
                 });
+                self.production
+                    .charge_schedule
+                    .remove(charge::lane_owner(index));
+                lane.charge_due = None;
                 for order in &mut lane.orders {
                     if let Some(clock) = &mut order.clock {
                         clock.change_rate(self.frame, 0);
@@ -346,10 +378,11 @@ impl Sim {
     fn refund_orders(&mut self, orders: impl IntoIterator<Item = Order>) {
         let mut refunds: Vec<_> = orders
             .into_iter()
+            .filter(|order| order.paid > 0)
             .filter_map(|order| {
                 order
                     .cost
-                    .map(|cost| ((order.payer, cost.counter), i128::from(cost.amount)))
+                    .map(|cost| ((order.payer, cost.counter), i128::from(order.paid)))
             })
             .collect();
         refunds.sort_unstable_by_key(|entry| entry.0);
@@ -382,13 +415,15 @@ impl Sim {
             .filter(|lane| lane.factory == factory)
         {
             for order in &lane.orders {
-                if let Some(AbilityCost { counter, amount }) = order.cost {
-                    add(order.payer, counter, amount);
+                if let Some(AbilityCost { counter, .. }) = order.cost {
+                    add(order.payer, counter, order.paid);
                 }
             }
         }
     }
     fn reschedule_next(&mut self, mut lane: Lane) {
+        let charge_owner = charge::lane_owner(lane.index);
+        self.production.charge_schedule.remove(charge_owner);
         if lane.orders.is_empty() {
             self.production.active_lanes.set(lane.index, false);
             return;
@@ -403,7 +438,8 @@ impl Sim {
         };
         let available = match lane.key {
             QueueKey::Entity(..) => {
-                let speed = if self.is_spatial(lane.factory) {
+                let spatial = self.is_spatial(lane.factory);
+                let speed = if spatial {
                     self.combined_modifier(lane.factory, engine_schema::ModifierKind::BuildSpeed)
                 } else {
                     0
@@ -423,7 +459,16 @@ impl Sim {
                     .filter_map(|order| order.due())
                     .min()
                     .unwrap_or(u64::MAX);
-                self.is_spatial(lane.factory)
+                lane.charge_due = if spatial {
+                    lane.orders
+                        .iter()
+                        .take(concurrency)
+                        .filter_map(|order| order.charge_due())
+                        .min()
+                } else {
+                    None
+                };
+                spatial
             }
             QueueKey::House(..) => {
                 let assignments = self.house_assignments(&lane, concurrency);
@@ -441,7 +486,10 @@ impl Sim {
                         0
                     };
                     if let Some(clock) = &mut order.clock {
-                        clock.change_rate(self.frame, speed);
+                        clock.change_rate(
+                            self.frame,
+                            if order.waiting_for_funds { 0 } else { speed },
+                        );
                     } else if selected.is_some() {
                         let charge = self.rules.abilities[order.ability.0 as usize]
                             .charge_time
@@ -450,6 +498,10 @@ impl Sim {
                             Some(crate::work_clock::WorkClock::new(charge, self.frame, speed));
                     }
                 }
+                lane.charge_due = assignments
+                    .iter()
+                    .filter_map(|&(index, _)| lane.orders[index].charge_due())
+                    .min();
                 let next = assignments
                     .iter()
                     .filter_map(|&(index, factory)| {
@@ -467,6 +519,15 @@ impl Sim {
                 }
             }
         };
+        if let Some(due) = lane.charge_due {
+            self.production.charge_schedule.set_due(
+                crate::abilities::Ready {
+                    due,
+                    caster: charge_owner,
+                },
+                self.frame,
+            );
+        }
         let ready = Ready {
             due: lane.due,
             factory: lane.factory,
@@ -505,7 +566,7 @@ impl Sim {
         };
         for order in &mut lane.orders {
             if let Some(clock) = &mut order.clock {
-                clock.change_rate(self.frame, speed);
+                clock.change_rate(self.frame, if order.waiting_for_funds { 0 } else { speed });
             }
         }
         self.production.unschedule(old);
@@ -558,14 +619,15 @@ impl Sim {
             return false;
         };
         let order = lane.orders.remove(pos).expect("validated production order");
+        self.unregister_waiting_order(&lane, order);
         self.release_production_capacity(order.payer, 1);
-        self.refund_orders([order]);
         self.production.unschedule(Ready {
             due: lane.due,
             factory: lane.factory,
             index: lane.index,
         });
         self.reschedule_next(lane);
+        self.refund_orders([order]);
         true
     }
     pub(super) fn remove_factory_production(&mut self, factory: SlotHandle, refund: bool) {
@@ -587,6 +649,18 @@ impl Sim {
             index: lane.index,
         });
         self.production.active_lanes.set(lane.index, false);
+        self.production
+            .charge_schedule
+            .remove(charge::lane_owner(lane.index));
+        for order in &lane.orders {
+            if order.waiting_for_funds
+                && let Some(cost) = order.cost
+            {
+                self.production
+                    .charge_schedule
+                    .unblock((order.payer, cost.counter), charge::lane_owner(lane.index));
+            }
+        }
         self.release_production_capacity(lane.orders[0].payer, lane.orders.len());
         if refund {
             self.refund_orders(lane.orders);

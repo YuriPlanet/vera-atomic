@@ -10,7 +10,7 @@ static NEXT_PATH: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
 fn unsupported_versions_are_rejected_using_only_the_header() {
-    for version in (1..=27).chain([29]) {
+    for version in (1..=28).chain([30]) {
         let path = std::env::temp_dir().join(format!(
             "vera-format-rejected-{}-{}",
             std::process::id(),

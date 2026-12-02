@@ -310,7 +310,6 @@ fn build_all(host: &mut SessionHost, sidebar: &mut WindowSidebar, yard: EntityId
 
 fn army(host: &mut SessionHost, sidebar: &mut WindowSidebar) -> Vec<EntityId> {
     let harvester = one(host, PLAYER, "Harvester");
-    let ore = one(host, PLAYER, "Ore");
     let barracks = one(host, PLAYER, "Barracks");
     let factory = one(host, PLAYER, "WarFactory");
     assert_eq!(
@@ -319,7 +318,11 @@ fn army(host: &mut SessionHost, sidebar: &mut WindowSidebar) -> Vec<EntityId> {
         "four purchases consume all starting credits"
     );
     assert_eq!(counter(host, ScopeTarget::Entity(harvester), "OreLoad"), 4);
-    assert_eq!(counter(host, ScopeTarget::Entity(ore), "OreRemaining"), 196);
+    assert_eq!(
+        host.sim()
+            .tile_resource(cell(106, 104), engine_schema::TileResourceId(0)),
+        Some(196)
+    );
     assert!(sidebar.select_tactical_tab(TacticalTab::Unit));
     refresh(sidebar, host, &[factory]);
     let point = label(sidebar, "Tank 75");
@@ -336,7 +339,7 @@ fn army(host: &mut SessionHost, sidebar: &mut WindowSidebar) -> Vec<EntityId> {
     host.step(&[Command::Patrol {
         house: PLAYER,
         entities: vec![harvester],
-        points: vec![cell(111, 97), cell(107, 103)],
+        points: vec![cell(111, 97), cell(106, 104)],
         append: false,
     }])
     .unwrap();
@@ -347,7 +350,12 @@ fn army(host: &mut SessionHost, sidebar: &mut WindowSidebar) -> Vec<EntityId> {
         |host| money(host) >= 250,
     );
     let income = money(host);
-    assert!(counter(host, ScopeTarget::Entity(ore), "OreRemaining") < 190);
+    assert!(
+        host.sim()
+            .tile_resource(cell(106, 104), engine_schema::TileResourceId(0))
+            .unwrap()
+            < 190
+    );
     assert_eq!(counter(host, ScopeTarget::House(OPPONENT), "Money"), 450);
     host.step(&[Command::Stop {
         house: PLAYER,

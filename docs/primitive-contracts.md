@@ -12,7 +12,7 @@
 
 `compile_ini` 与分层 `compile_layers` 共用同一编译流程，产出唯一的不可变强类型 `Rules` 和独立符号信息。`Rules` 内各类别的 ID 是 `u32` 类型化索引，名称和源位置属于符号表。同类别按名称分配 ID，新增其他类别不改变已有类别的分配顺序。实体模板自动获得同名标签。预设在编译期展开，生成节经过同一套验证。静态检查涵盖类型、引用、字段约束及同步条件和效果组合环。[编译入口与预设](rule-compiler.md) · [编译回归](../crates/engine-schema/tests/rule_compiler.rs)
 
-`Rules` 使用单一强类型表。数值编码为 V21，使用小端整数、显式枚举值和类型化 ID。编码布局变化须更新版本及回归基准，符号信息独立保存。[当前格式](rule-compiler.md)
+`Rules` 使用单一强类型表。数值编码为 V22，使用小端整数、显式枚举值和类型化 ID。编码布局变化须更新版本及回归基准，符号信息独立保存。[当前格式](rule-compiler.md)
 
 规则表中的整数一般是 `i64`。计数值和增量的量纲由具体规则决定。已运行的 ECA 周期和信号延迟使用帧，执行时序见事件契约。自动武器的冷却使用帧，射程使用 Q32.32 格数。主动技能的充能等时序目前静态编译。`Appearance.Alpha` 是范围为 0 至 1 的 Q32.32 无量纲值，以 `i64` 原始位存储。仿真位置的 `x`、`y` 使用有符号 Q32.32 `SimFixed`，一个水平世界坐标单位等于一个格边长，地图交接见下文。[定点算术](../crates/engine-math/src/lib.rs)
 
@@ -34,7 +34,7 @@ INI 入口为 `[Entity:名称]`，包含 `Tags`、`Components` 及各能力引�
 
 INI 的 `Entity.Components` 编译为 `Vec<Component>`，其他实体字段按 `Option` 或 ID 列表表达。组件枚举及字段见[类型定义](../crates/engine-schema/src/rule_compiler/typed.rs)。
 
-**已实现**的实体标签使用分页位集，非默认实体计数值与 `Status` 按需挂载，销毁时清理对应条目。初始化支持 `Transform`、`Counters`、`EcaHost`、带生命上限的 `Vitality`、声明式状态及自动 `Weapons`。实体通过 `Locomotor` 引用移动器，投射物和地面移动分别读取 `Mode=Ballistic` 和 `Mode=GroundTrack`。`CommandQueue` 支持地图移动命令，UI 绑定和外观声明的执行由各自运行器接入。[状态契约](status.md) · [规则编译](rule-compiler.md)
+**已实现**的实体标签使用分页位集，非默认实体计数值与 `Status` 按需挂载，销毁时清理对应条目。初始化支持 `Transform`、`Counters`、`EcaHost`、带生命上限的 `Vitality`、声明式状态及自动 `Weapons`。实体通过 `Locomotor` 引用移动器。投射物使用 `Ballistic`，`GroundTrack`、`GroundWheel` 和 `Infantry` 共用地面移动核心。`CommandQueue` 支持地图移动命令，UI 绑定和外观声明的执行由各自运行器接入。[状态契约](status.md) · [规则编译](rule-compiler.md)
 
 ### 3. 作用域标签
 
@@ -90,7 +90,7 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 `[Locomotor:名称]` 的 `Mode` 编译为可选 `LocomotorMode`，实体通过 `LocomotorId` 引用。模式枚举在类型表中定义。实体 `CommandQueue` 组件与部分移动效果已有静态名称。
 
-**已实现** GroundTrack 和地图上的 `Move`、`Patrol` 命令。`Speed` 为大于 0 且至多 1 格/帧的 Q32.32 数值，默认 1 格/帧。地图场景中的实体在格中心出生。仿真持有可变队列、路径和动态占用，按请求入队帧与句柄排序，并在每帧处理最多 32 个请求。单个单位最多排 8 个目的地，巡逻完成一轮后让已追加的订单先执行。当前移动在单线程内按槽位顺序更新临时预留表，计算结束后统一提交位置与持久占用。其他移动器和并行移动按阶段推进。
+**已实现** 三种地面移动器和地图上的 `Move`、`Patrol` 命令。`Speed` 为大于 0 且至多 1 格/帧的 Q32.32 数值，默认 1 格/帧。地图场景中的实体在格中心出生。仿真持有可变队列、路径和动态占用，按请求入队帧与句柄排序，并在每帧处理最多 32 个请求。单个单位最多排 8 个目的地，巡逻完成一轮后让已追加的订单先执行。当前移动在单线程内按槽位顺序更新临时预留表，计算结束后统一提交位置与持久占用。普通地面移动实际跨格时可触发 `OnCellEntered`。实体使用 `Flight` 时在初始化期报告类型化诊断。[遭遇战底座](skirmish-foundation.md)
 
 ### 10. 数据驱动 UI 与视觉
 

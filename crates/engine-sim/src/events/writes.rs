@@ -12,7 +12,7 @@ mod outcome_tests;
 mod ownership;
 mod submission;
 mod transfer;
-use engine_schema::{ModifierKind, StatusId, TileEffectId, WarheadId};
+use engine_schema::{ModifierKind, StatusId, TileEffectId, TileResourceId, WarheadId};
 
 fn preferred_event(event: Event) -> (bool, Option<HouseId>, bool, Option<SlotHandle>) {
     (
@@ -39,6 +39,8 @@ enum Field {
     Status(StatusId),
     Launch(TemplateId, SlotHandle),
     Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
+    TileTransfer(TileResourceId, CellCoord, CounterId, i64, Option<i64>),
+    TileSet(TileResourceId, CellCoord),
     Topology(u8, Option<SlotHandle>),
     Owner(u8, Option<HouseId>),
     Transform(TemplateId, engine_schema::TransformInherit),
@@ -62,6 +64,8 @@ enum Write {
     Status(StatusId, bool),
     Launch(TemplateId, SlotHandle),
     Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
+    TileTransfer(TileResourceId, CellCoord, CounterId, i64, Option<i64>),
+    TileSet(TileResourceId, CellCoord, i64),
     Topology(crate::topology::TopologyOp),
     RecordOwner,
     TransferOwner(HouseId),
@@ -118,6 +122,10 @@ impl Write {
             Self::Transfer(from, target, to, factor, limit) => {
                 Field::Transfer(from, target, to, factor, limit)
             }
+            Self::TileTransfer(id, cell, counter, factor, limit) => {
+                Field::TileTransfer(id, cell, counter, factor, limit)
+            }
+            Self::TileSet(id, cell, _) => Field::TileSet(id, cell),
             Self::Topology(op) => match op {
                 crate::topology::TopologyOp::Enter { host, .. } => Field::Topology(0, Some(host)),
                 crate::topology::TopologyOp::Exit { .. } => Field::Topology(1, None),

@@ -1,6 +1,6 @@
 # 生产入队与出厂
 
-地面工厂通过 `Entity.Abilities` 挂载生产能力。能力使用 `TriggerMode=Active`、正整数帧 `ChargeTime`、`ProduceEntity` 和 `QueueManager`。生产能力可通过 `Cost=House计数器(正整数)` 与 `CostMode=Prepay` 在入队时扣费。`Scope=Entity` 是缺省值；`Mode=SingleThread` 一次处理一笔订单，`Mode=MultiThread_Parallel` 配合 `Concurrency` 可同时处理多笔。`Capacity` 缺省为 1，包含生产中与等待出厂的订单。`ExitOffsets` 按声明顺序相对工厂格探查出口。[纯 INI 原稿](../crates/engine-sim/tests/fixtures/production.ini) · [并发与变速运行回归](../crates/engine-sim/tests/production_parallel.rs)
+地面工厂通过 `Entity.Abilities` 挂载生产能力。能力使用 `TriggerMode=Active`、正整数帧 `ChargeTime`、`ProduceEntity` 和 `QueueManager`。生产费用由 `Cost=House计数器(正整数)` 指定。`CostMode=Prepay` 入队扣费，`CostMode=DuringCharge` 随生产进度分期扣费，资金恢复后继续。`Scope=Entity` 是缺省值，`Mode=SingleThread` 一次处理一笔订单，`Mode=MultiThread_Parallel` 配合 `Concurrency` 可同时处理多笔。`Capacity` 缺省为 1，包含生产中与等待出厂的订单。`ExitOffsets` 按声明顺序相对工厂格探查出口。[预付原稿](../crates/engine-sim/tests/fixtures/production.ini) · [分期运行回归](../crates/engine-sim/tests/production_during_charge.rs) · [并发与变速运行回归](../crates/engine-sim/tests/production_parallel.rs)
 
 `RequestAbility` 绑定玩家 House、工厂句柄和已挂载能力。`CancelOperation` 的 `EntityProduction` 目标包含工厂句柄和订单 ID。错误请求返回诊断，当帧仍可执行其他命令。成功入队才扣款。取消订单或销毁 Entity 队列的工厂时，将未出厂订单的实扣金额退给原付款 House，并按计数器上限限幅。
 

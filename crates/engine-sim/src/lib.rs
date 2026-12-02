@@ -307,6 +307,7 @@ mod status;
 mod storage;
 mod target_filter;
 mod tile_effects;
+mod tile_resources;
 mod timers;
 mod topology;
 pub use topology::preview::{BlueprintPreview, BlueprintPreviewCell, BlueprintPreviewError};
@@ -321,6 +322,7 @@ pub use tile_effects::{
     MAX_ACTIVE_TILE_EFFECTS, TILE_EFFECTS_PER_FRAME, TILE_PLACEMENTS_PER_FRAME,
     TileEffectDiagnostic,
 };
+pub use tile_resources::{MAX_ACTIVE_TILE_RESOURCES, TileResourceDiagnostic};
 pub use weapons::{WeaponDiagnostic, WeaponDiagnosticKind};
 
 pub struct Sim {
@@ -343,6 +345,7 @@ pub struct Sim {
     movement: movement::Movement,
     house_counter_index: Vec<Option<usize>>,
     roots: Vec<Event>,
+    cell_entry_events: Vec<Event>,
     operation_counter_events: Vec<Event>,
     chain: Vec<Event>,
     diagnostics: Vec<Diagnostic>,
@@ -353,6 +356,7 @@ pub struct Sim {
     elapsed_timers: Vec<timers::TimerOccurrence>,
     damage: damage::Damage,
     tile_effects: tile_effects::TileEffects,
+    tile_resources: tile_resources::TileResources,
     projectile_updates: Vec<projectile::FlightUpdate>,
     splash_work_remaining: usize,
     effect_work_remaining: usize,
@@ -447,6 +451,18 @@ impl Sim {
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
         let movement = movement::Movement::new(map.as_deref());
         let tile_effects = tile_effects::TileEffects::new(map.as_deref());
+        let tile_resources =
+            tile_resources::TileResources::new(map.as_deref(), &rules).map_err(|id| {
+                let mut error = InitError::default();
+                error.reject(
+                    RuntimeUnsupported::TileResource(id),
+                    None,
+                    RuntimeUnsupportedReason::Field(
+                        "initial resource cells, map or resource capacity",
+                    ),
+                );
+                error
+            })?;
         let weapons = weapons::Weapons::new(&rules);
         let mut spatial = spatial::SpatialIndex::new(map.as_deref());
         spatial.configure_tags(
@@ -482,6 +498,7 @@ impl Sim {
             movement,
             house_counter_index,
             roots: Vec::new(),
+            cell_entry_events: Vec::new(),
             operation_counter_events: Vec::new(),
             chain: Vec::new(),
             diagnostics: Vec::new(),
@@ -492,6 +509,7 @@ impl Sim {
             elapsed_timers: Vec::new(),
             damage: damage::Damage::default(),
             tile_effects,
+            tile_resources,
             projectile_updates: Vec::new(),
             splash_work_remaining: MAX_FRAME_SPLASH_WORK,
             effect_work_remaining: MAX_FRAME_EFFECT_WORK,
@@ -614,6 +632,7 @@ impl Sim {
                 track(&mut house.changed_counters, id.0, nondefault);
                 if increased {
                     self.wake_ability_funds(h, id);
+                    self.wake_production_funds(h, id);
                 }
             }
             target => {

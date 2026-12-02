@@ -168,8 +168,15 @@ pub fn compile(
                 {
                     r.report(field, "Period must be positive");
                 }
+                let duration = r.optional::<u64>("Duration");
+                if duration == Some(0)
+                    && let Some(field) = s.fields.get("Duration")
+                {
+                    r.report(field, "Duration must be positive");
+                }
                 tables.statuses.push(StatusDef {
                     modifiers,
+                    duration,
                     period,
                     pulse,
                     damage_response: r.optional("DamageResponse"),
@@ -242,12 +249,27 @@ pub fn compile(
             }
             Kind::WeaponSlot => {
                 let area = r.optional::<SearchAreaId>("SearchArea");
+                let burst = r.optional::<u16>("Burst").unwrap_or(1);
+                let burst_delay = r.optional::<u32>("BurstDelay").unwrap_or(0);
+                if !(1..=256).contains(&burst)
+                    && let Some(field) = s.fields.get("Burst")
+                {
+                    r.report(field, "Burst must be between 1 and 256");
+                }
+                if burst > 1 && burst_delay == 0 {
+                    let field = s.fields.get("BurstDelay").or_else(|| s.fields.get("Burst"));
+                    if let Some(field) = field {
+                        r.report(field, "Burst greater than 1 requires positive BurstDelay");
+                    }
+                }
                 tables.weapon_slots.push(WeaponSlotDef {
                     // SearchArea sections sort before WeaponSlot sections.
                     search_area: area.map(|id| tables.search_areas[id.0 as usize]),
                     ability: r.optional("Ability"),
                     select_conditions: r.optional("SelectCondition").unwrap_or_default(),
                     target_filter: r.optional("TargetFilter"),
+                    burst,
+                    burst_delay,
                 });
             }
             Kind::UiBinding => tables.ui_bindings.push(UiBindingDef {
@@ -308,8 +330,15 @@ pub fn compile(
                 sort_weight: r.optional("SortWeight"),
                 visible_conditions: r.optional("VisibleCondition").unwrap_or_default(),
                 enabled_conditions: r.optional("EnabledCondition").unwrap_or_default(),
-                on_click_effects: r.optional("OnClickEffect").unwrap_or_default(),
             }),
+            Kind::ElevationModel => {
+                tables.elevation_model = super::elevation::compile(&mut r);
+            }
+            Kind::TileResource => {
+                tables
+                    .tile_resources
+                    .push(super::tile_resource::compile(&mut r));
+            }
             Kind::Locomotor => {
                 let mode = r.optional("Mode");
                 let speed = r.optional::<Fixed>("Speed").map(|v| v.0);
@@ -402,7 +431,15 @@ pub fn compile(
                 tables.locomotors.push(LocomotorDef {
                     mode,
                     speed: speed.or_else(|| {
-                        (mode == Some(LocomotorMode::GroundTrack)).then_some(1i64 << 32)
+                        matches!(
+                            mode,
+                            Some(
+                                LocomotorMode::GroundTrack
+                                    | LocomotorMode::GroundWheel
+                                    | LocomotorMode::Infantry
+                            )
+                        )
+                        .then_some(1i64 << 32)
                     }),
                     projectile: (mode == Some(LocomotorMode::Ballistic)).then_some(
                         ProjectileFlightDef {

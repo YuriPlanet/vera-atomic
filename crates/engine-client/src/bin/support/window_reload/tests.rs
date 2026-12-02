@@ -14,10 +14,8 @@ const HOUSE_COLORS: &str = concat!(
 );
 const LAB_SIDEBAR: &str = "[Sidebar]\nWidth=300\n[Panel:Lab]\nRulePanel=Lab\nContext=House\nLabel=Tools\nLabelKey=UI:Lab\n";
 const UNSUPPORTED: &str = concat!(
-    "[Entity:Factory]\nAbilities=Build\n[Entity:Unit]\n",
-    "[QueueManager:Queue]\nMode=SingleThread\nExitOffsets=Offset(1,0)\n",
-    "[Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=2\n",
-    "ProduceEntity=Unit\nCostMode=DuringCharge\n",
+    "[Entity:Unsupported]\nLocomotor=Aerial\n",
+    "[Locomotor:Aerial]\nMode=Flight\nSpeed=1\n",
 );
 
 struct NoAssets;
@@ -30,6 +28,55 @@ impl ArchiveSource for NoAssets {
 
 fn rule(text: &str) -> Option<RuleLayerFile> {
     Some(RuleLayerFile::new("sandbox-rules.ini".into(), text.into()))
+}
+
+#[test]
+fn included_rules_reload_and_keep_the_old_world_after_an_error() {
+    use std::fs;
+
+    struct Files(PathBuf);
+
+    impl Drop for Files {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(self.0.join("rules.ini"));
+            let _ = fs::remove_file(self.0.join("units.ini"));
+            let _ = fs::remove_dir(&self.0);
+        }
+    }
+
+    let directory = std::env::temp_dir().join(format!("vera-f5-includes-{}", std::process::id()));
+    fs::create_dir(&directory).unwrap();
+    let files = Files(directory);
+    let root = files.0.join("rules.ini");
+    let units = files.0.join("units.ini");
+    fs::write(&root, "[#include]\nUnits=units.ini\n[UiPanel:Lab]\n").unwrap();
+    let write_speed = |speed| {
+        fs::write(
+            &units,
+            format!("[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed={speed}\n"),
+        )
+        .unwrap()
+    };
+    let (mut reload, active) = sandbox();
+    reload.paths.rules = Some(root);
+    write_speed("0.5");
+    reload.accepted = reload.paths.read().unwrap();
+    let old_hash = active.host.sim().state_hash();
+
+    write_speed("broken");
+    let error = prepare(&reload, &active, reload.paths.read().unwrap())
+        .err()
+        .expect("bad included rule");
+    assert!(error.to_string().contains("units.ini:3"));
+    assert_eq!(active.host.sim().state_hash(), old_hash);
+
+    write_speed("0.25");
+    let replacement = prepare(&reload, &active, reload.paths.read().unwrap())
+        .unwrap()
+        .world
+        .expect("included gameplay changes restart the sandbox");
+    assert_eq!(replacement.session.host.sim().frame(), 1);
+    assert_ne!(replacement.session.host.sim().state_hash(), old_hash);
 }
 
 fn file(name: &str, text: &str) -> Option<IniFile> {
@@ -155,7 +202,7 @@ fn invalid_config_preserves_playable_world_and_reports_the_source() {
                 rules: rule(UNSUPPORTED),
                 ..Default::default()
             },
-            "sandbox-rules.ini:1 [Entity:Factory]",
+            "sandbox-rules.ini:1 [Entity:Unsupported]",
         ),
         (
             ConfigFiles {

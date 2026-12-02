@@ -30,6 +30,26 @@ pub(crate) fn compute_unsupported(
         }
     }
     let scope_ok = |actor, counter| values::counter_supported(rules, actor, counter);
+    for (id, resource) in rules.tile_resources.iter().enumerate() {
+        if let Some(signal) = resource.pulse {
+            let bucket = Bucket::Timer(TimerKind::Signal(signal));
+            if rules.rules()[signal.0 as usize].event != EventKind::CustomSignal(signal)
+                || (event_rules.global.get(bucket).is_empty()
+                    && !event_rules
+                        .templates
+                        .iter()
+                        .any(|buckets| !buckets.get(bucket).is_empty()))
+            {
+                unsupported.reject(
+                    RuntimeUnsupported::TileResource(engine_schema::TileResourceId(id as u32)),
+                    Some(signal),
+                    RuntimeUnsupportedReason::Field(
+                        "Pulse (requires a subscribed matching custom signal)",
+                    ),
+                );
+            }
+        }
+    }
     let (reachable, dynamic) = reachable_statuses(rules);
     let status_events: Vec<EventId> = rules
         .statuses
@@ -61,7 +81,7 @@ pub(crate) fn compute_unsupported(
         };
         let condition_ok = |id| {
             conditions::supported(rules, Condition::Ref(id), &|op| match op {
-                Condition::Always => true,
+                Condition::Always | Condition::Chance { .. } => true,
                 Condition::EntityAlive(actor) => actor == ActorSelector::Self_,
                 Condition::HasTag { actor, .. } => {
                     primitives::tag_actor(actor)
@@ -141,11 +161,14 @@ pub(crate) fn compute_unsupported(
                 | EventKind::ProducedFromFactory
                 | EventKind::EnterContainer
                 | EventKind::ExitContainer
+                | EventKind::Fire
+                | EventKind::StatusExpired(_)
                 | EventKind::CounterChanged(_)
                 | EventKind::HouseDefeated
                 | EventKind::HouseTagLost(_)
                 | EventKind::CustomSignal(_)
-        ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
+        ) || (has_map && e.event == EventKind::CellEntered)
+            || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
             || damage_event
             || e.event == EventKind::ReachTarget;
         let condition =
@@ -156,7 +179,10 @@ pub(crate) fn compute_unsupported(
             EventKind::Spawn
             | EventKind::ProducedFromFactory
             | EventKind::EnterContainer
-            | EventKind::ExitContainer => true,
+            | EventKind::ExitContainer
+            | EventKind::CellEntered
+            | EventKind::Fire
+            | EventKind::StatusExpired(_) => true,
             EventKind::CounterChanged(id) => scope_ok(ActorSelector::Self_, id),
             EventKind::CustomSignal(_) | EventKind::PeriodicTick(_) => !e.global || status_event,
             _ if damage_event || e.event == EventKind::ReachTarget => true,
@@ -241,7 +267,8 @@ pub(crate) fn compute_unsupported(
                         damage_values: damage_event && !deferred,
                         self_damage_source: entity_subject
                             || matches!(e.event, EventKind::CustomSignal(signal)
-                                if has_map && rules.tile_effects.iter().any(|def| def.signal == signal)),
+                                if has_map && (rules.tile_effects.iter().any(|def| def.signal == signal)
+                                    || rules.tile_resources.iter().any(|def| def.pulse == Some(signal)))),
                         launch: false,
                     },
                     effect,

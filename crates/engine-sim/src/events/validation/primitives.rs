@@ -40,7 +40,7 @@ pub(super) fn condition_supported(
     damage_context: bool,
 ) -> bool {
     conditions::supported(rules, condition, &|op| match op {
-        Condition::Always => true,
+        Condition::Always | Condition::Chance { .. } => true,
         Condition::SameOwner(a, b) => entity_actor(a) && entity_actor(b),
         Condition::OwnerHasEntityWithTag(_) => true,
         Condition::EntityAlive(actor) => entity_actor(actor),
@@ -119,6 +119,14 @@ pub(in crate::events) fn effect_supported(
                 && limit.is_none_or(|n| n > 0)
                 && values::counter_supported(rules, from, source)
                 && values::counter_supported(rules, to, destination)
+        }
+        Effect::TransferTileCounter(id, actor, counter, factor, limit) => {
+            context.has_map
+                && factor > 0
+                && limit.is_none_or(|amount| amount >= 0)
+                && rules.tile_resources.get(id.0 as usize).is_some()
+                && values::counter_supported(rules, actor, counter)
+                && (actor != ActorSelector::Self_ || context.entity_subject)
         }
         Effect::Heal(actor, value) => bound_entity(actor) && value_ok(value),
         Effect::DealDamage(actor, value, warhead, source) => {

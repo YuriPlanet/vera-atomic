@@ -36,6 +36,9 @@ fn ordinary(effect: Effect) -> Effect {
         },
         Effect::SearchArea(a, id, effect) => Effect::SearchArea(actor(a), id, effect),
         Effect::EnqueueAbility(a, id) => Effect::EnqueueAbility(actor(a), id),
+        Effect::TransferTileCounter(resource, a, counter, factor, limit) => {
+            Effect::TransferTileCounter(resource, actor(a), counter, factor, limit)
+        }
         Effect::Heal(a, value) => Effect::Heal(actor(a), value),
         Effect::DealDamage(a, value, warhead, source) => {
             Effect::DealDamage(actor(a), value, warhead, source.map(actor))

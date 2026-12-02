@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::parse::{Index, Parse, call};
+use super::parse::{Fixed, Index, Parse, call};
 use super::typed::*;
 use crate::{CounterId, TagId, TemplateId};
 
@@ -48,7 +48,9 @@ impl Parse for EventOp {
             ("OnHouseTagLost", [tag]) => Self::HouseTagLost(TagId::parse(tag, i)?),
             ("OnProducedFromFactory", []) => Self::ProducedFromFactory,
             ("OnReachTarget", []) => Self::ReachTarget,
-            ("OnEntityEnterArea", []) => Self::EntityEnterArea,
+            ("OnCellEntered", []) => Self::CellEntered,
+            ("OnFire", []) => Self::Fire,
+            ("OnStatusExpired", [status]) => Self::StatusExpired(StatusId::parse(status, i)?),
             ("OnEnterContainer", []) => Self::EnterContainer,
             ("OnExitContainer", []) => Self::ExitContainer,
             ("OnPreTakeDamage", []) => Self::PreTakeDamage,
@@ -72,6 +74,14 @@ impl Parse for ConditionOp {
         let (name, args) = call(s)?;
         let result = match (name, args.as_slice()) {
             ("Cond_Always", []) => Self::Always,
+            ("Cond_Chance", [pct]) | ("Cond_Chance", [pct, _]) => {
+                let pct = Fixed::parse(pct.strip_suffix('%').unwrap_or(pct), i)?.0;
+                if !(0..=(100_i64 << 32)).contains(&pct) {
+                    return Err("Cond_Chance percentage must be between 0 and 100".into());
+                }
+                let salt = args.get(1).map_or(Ok(0), |salt| u64::parse(salt, i))?;
+                Self::Chance { pct, salt }
+            }
             ("Cond_EntityAlive", [a0]) => Self::EntityAlive(ActorSelector::parse(a0, i)?),
             ("Cond_SameOwner", [a, b]) => {
                 Self::SameOwner(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
@@ -126,6 +136,23 @@ impl Parse for EffectOp {
     fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
         let result = match (name, args.as_slice()) {
+            ("Eff_TransferTileCounter", [resource, actor, counter, factor])
+            | ("Eff_TransferTileCounter", [resource, actor, counter, factor, _]) => {
+                let factor = i64::parse(factor, i)?;
+                let limit = args.get(4).map(|value| i64::parse(value, i)).transpose()?;
+                if factor <= 0 || limit.is_some_and(|value| value < 0) {
+                    return Err(
+                        "tile transfer Factor must be positive and Limit nonnegative".into(),
+                    );
+                }
+                Self::TransferTileCounter(
+                    TileResourceId::parse(resource, i)?,
+                    ActorSelector::parse(actor, i)?,
+                    CounterId::parse(counter, i)?,
+                    factor,
+                    limit,
+                )
+            }
             ("Eff_ApplyStatus", [actor, status]) => {
                 Self::ApplyStatus(ActorSelector::parse(actor, i)?, StatusId::parse(status, i)?)
             }
@@ -319,17 +346,6 @@ fn damage_options(
     Ok((warhead, source))
 }
 
-impl Parse for FilterOp {
-    fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
-        let (name, args) = call(s)?;
-        let result = match (name, args.as_slice()) {
-            ("Filter_HasTag", [a0]) => Self::HasTag(TagId::parse(a0, i)?),
-            (_, []) if !s.contains('(') => Self::Ref(FilterId::parse(s, i)?),
-            _ => return Err(format!("unknown operation or invalid arguments: {s}")),
-        };
-        Ok(result)
-    }
-}
 impl Parse for SourceOp {
     fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
         let (name, args) = call(s)?;

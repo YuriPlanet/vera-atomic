@@ -12,6 +12,36 @@ impl Sim {
         queue: &mut Vec<Event>,
         chain: &mut ChainProgress,
     ) {
+        // Capture all damage multipliers before any topology or lifecycle write.
+        let mut elevations = std::mem::take(&mut self.damage.elevation_factors);
+        if !self.rules.elevation_model.damage_by_delta.is_empty() {
+            elevations.extend(writes.iter().map(|write| {
+                let (Write::Damage(..), SlotTarget::Entity(target)) = (write.op, write.target)
+                else {
+                    return 1_i64 << 32;
+                };
+                let (_, source, _) = damage_group(write, context.firepower);
+                let event = write.event;
+                let origin_z =
+                    if event.bucket == Some(Bucket::ReachTarget) && source == event.source {
+                        event
+                            .entity()
+                            .and_then(|entity| self.impact_origin_z(entity))
+                    } else {
+                        source.and_then(|source| self.spatial_pose_slot(source).map(|pose| pose.z))
+                    };
+                origin_z.zip(self.spatial_pose_slot(target)).map_or(
+                    1_i64 << 32,
+                    |(origin, pose)| {
+                        crate::weapons::elevation_factor(
+                            &self.rules.elevation_model.damage_by_delta,
+                            origin,
+                            pose.z,
+                        )
+                    },
+                )
+            }));
+        }
         if !topology.is_empty() {
             let notifications: Vec<_> = writes
                 .iter()
@@ -43,29 +73,51 @@ impl Sim {
             self.commit_topology(topology);
             queue.extend(notifications);
         }
-        for &write in writes.iter().filter(|write| {
+        for (index, &write) in writes.iter().enumerate().filter(|(_, write)| {
             !matches!(
                 write.op,
                 Write::Destroy | Write::Topology(..) | Write::Transform(..)
             )
         }) {
-            self.commit_write::<TRACE>(write, context, queue, chain);
+            self.commit_write::<TRACE>(
+                write,
+                context,
+                queue,
+                chain,
+                elevations.get(index).copied().unwrap_or(1_i64 << 32),
+            );
         }
         // Lifecycle changes follow ordinary writes so cleanup sees links and
         // modifiers created by other targets in this same bucket.
-        for &write in writes
+        for (index, &write) in writes
             .iter()
-            .filter(|write| matches!(write.op, Write::Transform(..)))
+            .enumerate()
+            .filter(|(_, write)| matches!(write.op, Write::Transform(..)))
         {
-            self.commit_write::<TRACE>(write, context, queue, chain);
+            self.commit_write::<TRACE>(
+                write,
+                context,
+                queue,
+                chain,
+                elevations.get(index).copied().unwrap_or(1_i64 << 32),
+            );
         }
         // Despawn after all writes so lifecycle cleanup removes any newly set links.
-        for &write in writes
+        for (index, &write) in writes
             .iter()
-            .filter(|write| matches!(write.op, Write::Destroy))
+            .enumerate()
+            .filter(|(_, write)| matches!(write.op, Write::Destroy))
         {
-            self.commit_write::<TRACE>(write, context, queue, chain);
+            self.commit_write::<TRACE>(
+                write,
+                context,
+                queue,
+                chain,
+                elevations.get(index).copied().unwrap_or(1_i64 << 32),
+            );
         }
+        elevations.clear();
+        self.damage.elevation_factors = elevations;
         self.flush_pending_statuses::<TRACE>();
     }
 
@@ -75,6 +127,7 @@ impl Sim {
         context: EventContext,
         queue: &mut Vec<Event>,
         chain: &mut ChainProgress,
+        elevation: i64,
     ) {
         let event = Event {
             sequence_parent: context.event.sequence_parent,
@@ -212,6 +265,7 @@ impl Sim {
                     target,
                     caster_house,
                     firepower,
+                    elevation,
                     damage: damage.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
                     warhead,
                     depth,
@@ -242,6 +296,9 @@ impl Sim {
                     );
                 }
             }
+            Write::TileSet(resource, cell, amount) => {
+                self.tile_resources.set_amount(cell, resource, amount);
+            }
             Write::PreventDeath => self.damage.prevent_death = true,
             Write::Enqueue(ability) => {
                 let SlotTarget::Entity(factory) = write.target else {
@@ -257,7 +314,9 @@ impl Sim {
                 self.commit_prepared_movement(entity, cell);
             }
             Write::SetDamage(_) => {}
-            Write::Transfer(..) => unreachable!("transfers are resolved before commit"),
+            Write::Transfer(..) | Write::TileTransfer(..) => {
+                unreachable!("transfers are resolved before commit")
+            }
             Write::Topology(_) => unreachable!("topology committed as a batch"),
             Write::RecordOwner => {
                 let SlotTarget::Entity(entity) = write.target else {

@@ -338,14 +338,6 @@ impl SidebarConfig {
                         "RuleButton panel differs from configured panel",
                     ));
                 }
-                if !rule_def.on_click_effects.is_empty() {
-                    return Err(err(
-                        source,
-                        &section,
-                        line,
-                        "RuleButton OnClickEffects are not executable by this sidebar",
-                    ));
-                }
                 let action_name = required(&mut fields, source, &section, line, "Action")?;
                 let (action, manager) = match action_name.as_str() {
                     "RequestAbility" => {

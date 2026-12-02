@@ -9,6 +9,7 @@ impl Sim {
         derived: &mut usize,
         fused: &mut bool,
     ) {
+        self.advance_production_charges::<TRACE>(derived, fused);
         if !*fused && let Some(notice) = self.production.produced_notice.take() {
             self.notify_produced::<TRACE>(notice, derived, fused);
         }

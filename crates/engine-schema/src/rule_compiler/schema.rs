@@ -6,6 +6,7 @@ pub fn kind(s: &str) -> Option<Kind> {
     Some(match s {
         "ValueExpr" => Kind::ValueExpr,
         "Status" => Kind::Status,
+        "ElevationModel" => Kind::ElevationModel,
         "Tag" => Kind::Tag,
         "Counter" => Kind::Counter,
         "Entity" => Kind::Entity,
@@ -27,6 +28,7 @@ pub fn kind(s: &str) -> Option<Kind> {
         "Armor" => Kind::Armor,
         "Warhead" => Kind::Warhead,
         "TileEffect" => Kind::TileEffect,
+        "TileResource" => Kind::TileResource,
         _ => return None,
     })
 }

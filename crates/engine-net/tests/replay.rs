@@ -145,12 +145,12 @@ fn reports_rule_mismatch_and_step_location() {
 }
 
 #[test]
-fn reports_an_unsupported_attached_event_at_initialization() {
+fn reports_an_unsupported_locomotor_at_initialization() {
     let compiled = compile_layers(&[IniLayer {
-        name: "future-event.ini",
-        text: "[Entity:Drone]\nEvents=OnEnter\n[Event:OnEnter]\nEvent=OnEntityEnterArea\n",
+        name: "flight.ini",
+        text: "[Entity:Drone]\nLocomotor=Aerial\n[Locomotor:Aerial]\nMode=Flight\nSpeed=1\n",
     }])
-    .expect("future events are valid static rules");
+    .expect("flight is a valid static locomotor definition");
     let replay = Replay::new(&compiled.rules, 1, vec![], vec![]);
     assert!(matches!(
         replay.run(compiled.rules),

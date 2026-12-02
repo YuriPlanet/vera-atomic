@@ -143,10 +143,7 @@ impl Sim {
         let locomotor = self.rules.templates()
             [self.entities.templates[entity.slot as usize].0 as usize]
             .locomotor;
-        if !locomotor.is_some_and(|id| {
-            self.rules.locomotors[id.0 as usize].mode
-                == Some(engine_schema::LocomotorMode::GroundTrack)
-        }) {
+        if !locomotor.is_some_and(|id| is_ground_mode(self.rules.locomotors[id.0 as usize].mode)) {
             return;
         }
         if self.movement.units.get(entity.slot).is_none() {

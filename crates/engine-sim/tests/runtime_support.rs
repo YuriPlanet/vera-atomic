@@ -18,7 +18,7 @@ fn unsupported_production_cost_mode_names_the_ability_and_field() {
         [Entity:Factory]\nAbilities=Build\n[Entity:Unit]\n\
         [QueueManager:Queue]\nMode=SingleThread\nExitOffsets=Offset(1,0)\n\
         [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=2\n\
-        ProduceEntity=Unit\nCostMode=DuringCharge\n",
+        ProduceEntity=Unit\nCostMode=PayOnCast\n",
     )
     .unwrap();
     let factory = compiled.symbols.template("Factory").unwrap();

@@ -60,8 +60,9 @@ pub(crate) fn validate_ability(
             "TriggerMode (production accepts Active or Auto)",
         ),
         (
-            def.cost_mode.is_none_or(|mode| mode == CostMode::Prepay),
-            "CostMode (production accepts Prepay)",
+            def.cost_mode
+                .is_none_or(|mode| matches!(mode, CostMode::Prepay | CostMode::DuringCharge)),
+            "CostMode (production accepts Prepay or DuringCharge)",
         ),
         (def.target_filter.is_none(), "TargetFilter on production"),
         (def.cooldown.is_none(), "Cooldown on production"),
@@ -74,14 +75,17 @@ pub(crate) fn validate_ability(
     if def.trigger_mode == Some(TriggerMode::Auto) && def.cost.is_none()
         || def.cost.is_some_and(|cost| {
             cost.amount <= 0
-                || def.cost_mode != Some(CostMode::Prepay)
+                || !matches!(
+                    def.cost_mode,
+                    Some(CostMode::Prepay | CostMode::DuringCharge)
+                )
                 || rules
                     .counters()
                     .get(cost.counter.0 as usize)
                     .is_none_or(|counter| counter.scope != Scope::House)
         })
     {
-        return Err("Cost (paid production requires Prepay and a positive House counter debit)");
+        return Err("Cost (paid production requires a positive House counter debit)");
     }
     let conditions_ok = if def.trigger_mode == Some(TriggerMode::Auto) {
         auto_production::start_conditions_supported(rules, ability)
@@ -94,9 +98,10 @@ pub(crate) fn validate_ability(
         return Err("StartCondition or its evaluation budget");
     }
     if child.locomotor.is_some_and(|id| {
-        rules.locomotors.get(id.0 as usize).is_none_or(|locomotor| {
-            locomotor.mode != Some(engine_schema::LocomotorMode::GroundTrack)
-        })
+        rules
+            .locomotors
+            .get(id.0 as usize)
+            .is_none_or(|locomotor| !crate::movement::is_ground_mode(locomotor.mode))
     }) {
         return Err("ProduceEntity.Locomotor (production supports ground children)");
     }

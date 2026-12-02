@@ -28,6 +28,8 @@ pub(super) struct Statuses {
     scratch: conditions::Scratch,
     changes: Vec<(SlotHandle, StatusId, bool, bool, bool)>,
     timers: queue::Queue,
+    expirations: queue::Queue,
+    expired_events: Vec<Event>,
     due: Vec<timers::TimerOccurrence>,
     pulses: Vec<(SlotHandle, EventId)>,
     signals: Vec<EventId>,
@@ -103,6 +105,15 @@ impl Statuses {
         if let Some(index) = removed_ready {
             self.remove_ready(index);
         }
+        if let Some(duration) = def.duration {
+            let target = TimerTarget::Entity(entity);
+            let key = TimerKind::Signal(EventId(id.0));
+            if present && let Some(due) = frame.checked_add(duration) {
+                self.expirations.set(target, key, due);
+            } else {
+                self.expirations.cancel(target, key);
+            }
+        }
     }
 
     fn remove_ready(&mut self, index: NonZeroUsize) {
@@ -130,6 +141,7 @@ impl Statuses {
         self.validation.remove_entity(entity);
         self.responses.remove(entity.slot);
         self.timers.remove_entity(entity);
+        self.expirations.remove_entity(entity);
     }
 
     pub(super) fn count(&self, entity: SlotHandle) -> usize {
@@ -226,6 +238,7 @@ impl Statuses {
     pub(super) fn hash(&self, h: &mut hash::Fnv) {
         self.timers.hash(h);
         self.validation.hash(h);
+        self.expirations.hash(h);
         // Ready records are derived from pending entries without validators.
     }
 }
@@ -249,6 +262,70 @@ fn set_response(index: &mut DenseSparseSet<Vec<StatusId>>, slot: u32, id: Status
 }
 
 impl Sim {
+    pub(super) fn remove_expired_statuses<const TRACE: bool>(&mut self) {
+        while let Some((_, TimerTarget::Entity(entity), TimerKind::Signal(EventId(raw)))) =
+            self.entities.statuses.expirations.pop_due(self.frame)
+        {
+            let id = StatusId(raw);
+            let Some(template) = self.template_slot(entity) else {
+                continue;
+            };
+            let updates_speed = self.status_updates_operation_speed(id)
+                && self
+                    .entities
+                    .statuses
+                    .active(entity)
+                    .any(|active| active == id);
+            self.entities
+                .statuses
+                .set(&self.rules, entity, id, false, self.frame);
+            if updates_speed {
+                self.operation_speed_changed(entity);
+            }
+            if TRACE {
+                self.trace_entity(
+                    self.registry.id(entity),
+                    RuleTraceEvent::Status {
+                        status: id,
+                        change: TraceStatusChange::Expired,
+                        validator: None,
+                        pulse: None,
+                    },
+                );
+            }
+            let bucket = Bucket::StatusExpired(id);
+            if self.event_rules.listens(bucket, template) {
+                self.entities.statuses.expired_events.push(Event {
+                    bucket: Some(bucket),
+                    subject: SlotTarget::Entity(entity),
+                    source: None,
+                    caster_house: self.owner_slot(entity),
+                    target: None,
+                    target_cell: None,
+                    depth: 0,
+                    sequence_parent: None,
+                });
+            }
+        }
+    }
+
+    pub(super) fn drain_status_expirations<const TRACE: bool>(
+        &mut self,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+    ) {
+        let mut expired = std::mem::take(&mut self.entities.statuses.expired_events);
+        for event in expired.drain(..) {
+            if !*fused
+                && let SlotTarget::Entity(entity) = event.subject
+                && self.is_alive_slot(entity)
+            {
+                self.drain::<TRACE>(event, &[], frame_derived, fused);
+            }
+        }
+        self.entities.statuses.expired_events = expired;
+    }
+
     pub(super) fn status_updates_operation_speed(&self, id: StatusId) -> bool {
         self.rules.statuses[id.0 as usize]
             .modifiers

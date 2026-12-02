@@ -3,6 +3,7 @@
 
 use engine_schema::{
     AbilityId, CastStepId, Component, ConditionOp, EffectId, EffectOp, EventId, EventOp, StatusId,
+    TileResourceId,
 };
 use std::fmt;
 
@@ -14,6 +15,7 @@ pub enum RuntimeUnsupported {
     Counter(CounterId),
     Entity(TemplateId),
     Status(StatusId),
+    TileResource(TileResourceId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

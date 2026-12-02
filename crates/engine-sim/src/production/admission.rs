@@ -62,7 +62,7 @@ impl Sim {
             self.rules
                 .locomotors
                 .get(id.0 as usize)
-                .is_none_or(|l| l.mode != Some(engine_schema::LocomotorMode::GroundTrack))
+                .is_none_or(|l| !crate::movement::is_ground_mode(l.mode))
         }) {
             return None;
         }
@@ -81,7 +81,12 @@ impl Sim {
         {
             return None;
         }
-        (used < capacity).then_some((payer, def.cost))
+        let admission_cost = if def.cost_mode == Some(CostMode::DuringCharge) {
+            None
+        } else {
+            def.cost
+        };
+        (used < capacity).then_some((payer, admission_cost))
     }
 
     /// Commit an already arbitrated order. The caller owns the counter write.
@@ -90,7 +95,8 @@ impl Sim {
         factory: SlotHandle,
         ability: AbilityId,
     ) -> Option<ProductionOrderId> {
-        let (payer, cost) = self.production_candidate(factory, ability)?;
+        let (payer, admission_cost) = self.production_candidate(factory, ability)?;
+        let def = &self.rules.abilities[ability.0 as usize];
         let id = ProductionOrderId(self.production.next_id);
         if let Some(next) = self.production.next_id.checked_add(1) {
             self.production.next_id = next;
@@ -102,7 +108,10 @@ impl Sim {
             ability,
             payer,
             factory,
-            cost,
+            cost: def.cost,
+            paid: admission_cost.map_or(0, |cost| cost.amount),
+            during_charge: def.cost_mode == Some(CostMode::DuringCharge),
+            waiting_for_funds: false,
             clock: None,
             retry_due: None,
         };
@@ -122,6 +131,7 @@ impl Sim {
             index,
             factory,
             due: u64::MAX,
+            charge_due: None,
             orders: VecDeque::new(),
         });
         self.production.unschedule(Ready {

@@ -13,12 +13,15 @@ pub(crate) enum Bucket {
     EnterContainer,
     ExitContainer,
     ReachTarget,
+    CellEntered,
+    Fire,
     Counter(CounterId),
     HouseDefeated,
     HouseTagLost(TagId),
     Timer(TimerKind),
     TilePulse(EventId),
     StatusPulse,
+    StatusExpired(engine_schema::StatusId),
     Damage(Phase),
 }
 
@@ -64,6 +67,7 @@ impl Buckets {
 pub(crate) struct EventRules {
     pub(super) global: Buckets,
     pub(super) templates: Vec<Buckets>,
+    pub(crate) tracks_cell_entries: bool,
 }
 
 impl EventRules {
@@ -73,6 +77,7 @@ impl EventRules {
             templates: (0..rules.templates().len())
                 .map(|_| Buckets::default())
                 .collect(),
+            tracks_cell_entries: false,
         };
         for (index, rule) in rules.rules().iter().enumerate() {
             let bucket = match rule.event {
@@ -81,6 +86,12 @@ impl EventRules {
                 EventKind::EnterContainer => Bucket::EnterContainer,
                 EventKind::ExitContainer => Bucket::ExitContainer,
                 EventKind::ReachTarget => Bucket::ReachTarget,
+                EventKind::CellEntered => {
+                    result.tracks_cell_entries |= rule.global || !rule.templates.is_empty();
+                    Bucket::CellEntered
+                }
+                EventKind::Fire => Bucket::Fire,
+                EventKind::StatusExpired(status) => Bucket::StatusExpired(status),
                 EventKind::CounterChanged(id) => Bucket::Counter(id),
                 EventKind::HouseDefeated => Bucket::HouseDefeated,
                 EventKind::HouseTagLost(tag) => Bucket::HouseTagLost(tag),
@@ -130,5 +141,14 @@ impl EventRules {
         !buckets
             .get(Bucket::Timer(TimerKind::Signal(signal)))
             .is_empty()
+    }
+
+    pub(crate) fn listens(&self, bucket: Bucket, template: TemplateId) -> bool {
+        !self.global.get(bucket).is_empty()
+            || !self.templates[template.0 as usize].get(bucket).is_empty()
+    }
+
+    pub(crate) fn accepts_fire(&self, template: TemplateId) -> bool {
+        self.listens(Bucket::Fire, template)
     }
 }

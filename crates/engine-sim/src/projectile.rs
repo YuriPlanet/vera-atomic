@@ -261,6 +261,14 @@ impl Sim {
             .map(|flight| flight.firepower)
     }
 
+    pub(super) fn impact_origin_z(&self, entity: SlotHandle) -> Option<SimFixed> {
+        self.entities
+            .projectiles
+            .get(entity.slot)
+            .filter(|_| self.is_alive_slot(entity))
+            .map(|flight| flight.origin_z)
+    }
+
     /// Altitude above the ground plane for a projectile in flight, in Q32.32 cells.
     pub fn projectile_altitude(&self, id: EntityId) -> Option<SimFixed> {
         let entity = self.registry.get(id)?;

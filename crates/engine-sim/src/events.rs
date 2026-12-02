@@ -99,6 +99,25 @@ impl TimerTarget {
 }
 
 impl Sim {
+    pub(super) fn note_cell_entry(&mut self, entity: SlotHandle, cell: CellCoord) {
+        let bucket = Bucket::CellEntered;
+        if self.event_rules.tracks_cell_entries
+            && let Some(template) = self.template_slot(entity)
+            && self.event_rules.listens(bucket, template)
+        {
+            self.cell_entry_events.push(Event {
+                bucket: Some(bucket),
+                subject: SlotTarget::Entity(entity),
+                source: None,
+                caster_house: self.owner_slot(entity),
+                target: None,
+                target_cell: Some(cell),
+                depth: 0,
+                sequence_parent: None,
+            });
+        }
+    }
+
     pub(super) fn actor_target(&self, event: Event, actor: ActorSelector) -> Option<SlotTarget> {
         match actor {
             ActorSelector::Self_ => event
@@ -169,6 +188,9 @@ impl Sim {
                 right,
                 comparison,
             } => self.compare_values(event, left, right, comparison),
+            Condition::Chance { pct, salt } => {
+                conditions::passes_chance(self.frame, event, pct, salt)
+            }
             Condition::Always => true,
         }
     }

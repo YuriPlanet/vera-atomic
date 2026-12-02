@@ -19,6 +19,17 @@ use std::collections::VecDeque;
 pub const PATHS_PER_FRAME: usize = 32;
 const RETRY_LIMIT: u8 = 8;
 
+pub(crate) fn is_ground_mode(mode: Option<engine_schema::LocomotorMode>) -> bool {
+    matches!(
+        mode,
+        Some(
+            engine_schema::LocomotorMode::GroundTrack
+                | engine_schema::LocomotorMode::GroundWheel
+                | engine_schema::LocomotorMode::Infantry
+        )
+    )
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MovementWork {
     pub requests: usize,

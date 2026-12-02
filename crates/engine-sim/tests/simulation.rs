@@ -482,7 +482,7 @@ fn layered_compilation_runs_shared_template_event_and_rejects_unsupported() {
         Some(0)
     );
 
-    let unsupported = ini.replace("OnSpawn", "OnEntityEnterArea");
+    let unsupported = ini.replace("OnSpawn", "OnHouseDefeated");
     let compiled = compile_layers(&[IniLayer {
         name: "typed.ini",
         text: &unsupported,

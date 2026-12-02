@@ -13,6 +13,33 @@ const RULES: &str = "\
 [WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
 [Ability:Fire]\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,20)\n";
 
+#[test]
+fn empty_burst_effect_releases_the_slot_but_keeps_the_live_target() {
+    let rules = "\
+[Entity:Tower]\nWeapons.Slots=Gun\n\
+[Entity:Victim]\nVitality.MaxHP=100\nEvents=Injury\n\
+[Entity:Worker]\nComponents=Transform\n\
+[Event:Injury]\nEvent=OnSpawn\nEffect=Eff_DealDamage(Self,10)\n\
+[SearchArea:Range]\nRadius=8\n\
+[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\nBurst=3\nBurstDelay=2\n\
+[Ability:Fire]\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_Heal(Target,10)\n";
+    let sequence_rules = rules.replace(
+        "Effects=Eff_Heal(Target,10)",
+        "Effects=Healing\n[Effect:Healing]\nSequence=Heal\n[Effect:Heal]\nOp=Eff_Heal(Target,10)",
+    );
+    for input in [rules, sequence_rules.as_str()] {
+        let (mut sim, ids) = setup(input, false);
+        let tower = sim.registry.get(ids[0]).unwrap();
+        assert_eq!(sim.health(ids[1]), Some((100, 100)));
+        assert!(sim.weapons.bursts.get(tower.slot).is_some());
+        sim.step(&[]).unwrap();
+        sim.step(&[]).unwrap();
+        assert_eq!(sim.health(ids[1]), Some((100, 100)));
+        assert!(sim.is_alive_slot(sim.registry.get(ids[1]).unwrap()));
+        assert!(sim.weapons.bursts.get(tower.slot).is_none());
+    }
+}
+
 fn setup(rules: &str, allied: bool) -> (Sim, Vec<EntityId>) {
     let compiled = compile_ini("ordered-attack.ini", rules).unwrap();
     let tower = compiled.symbols.template("Tower").unwrap();
