@@ -5,7 +5,10 @@ use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
 use engine_net::{Recorder, Replay, ReplayError};
 use engine_schema::{Compilation, Symbols, compile_ini};
-use engine_sim::{Command, Diagnostic, HouseId, HouseSetup, Position, ScopeTarget, Sim};
+use engine_sim::{
+    AbilityTarget, Command, Diagnostic, HouseId, HouseSetup, Position, RuleTraceRecord,
+    ScopeTarget, Sim,
+};
 use std::{io, sync::Arc};
 
 const RULES: &str = include_str!("../../../tests/fixtures/combat.ini");
@@ -73,6 +76,7 @@ pub struct Observations {
     pub final_shield: i64,
     pub protected_health: i64,
     pub expired_fields: bool,
+    pub rallied: bool,
 }
 fn expected() -> Observations {
     Observations {
@@ -94,6 +98,7 @@ fn expected() -> Observations {
         final_shield: 150,
         protected_health: 300,
         expired_fields: true,
+        rallied: true,
     }
 }
 fn other(error: impl std::fmt::Debug) -> io::Error {
@@ -117,7 +122,23 @@ fn event_result(symbols: &Symbols, diagnostics: &[Diagnostic]) -> io::Result<()>
 }
 
 pub fn record() -> io::Result<(Replay, Observations)> {
+    let (replay, observations, _) = record_with_trace(false)?;
+    Ok((replay, observations))
+}
+
+pub fn record_with_trace(
+    enabled: bool,
+) -> io::Result<(Replay, Observations, Vec<RuleTraceRecord>)> {
     let compiled = compile()?;
+    let rally = compiled
+        .symbols
+        .ability("RallySignal")
+        .expect("rally ability");
+    let rally_tag = compiled.symbols.tag("RallyConfirmed").expect("rally tag");
+    let rally_selected = compiled
+        .symbols
+        .tag("RallySelected")
+        .expect("rally selection tag");
     let defender = compiled
         .symbols
         .template("Defender")
@@ -179,6 +200,7 @@ pub fn record() -> io::Result<(Replay, Observations)> {
     let houses = houses();
     let mut sim = Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&world))
         .map_err(other)?;
+    sim.set_rule_trace_enabled(enabled);
     sim.step(&setup).map_err(other)?;
     event_result(&compiled.symbols, sim.diagnostics())?;
     let unit = sim
@@ -218,14 +240,30 @@ pub fn record() -> io::Result<(Replay, Observations)> {
     };
     let mut recorder = Recorder::new(&compiled.rules, world, houses, setup)?;
     for frame in 1..=FRAMES {
-        let commands = if frame == 200 {
-            vec![Command::AddCounter {
+        let commands = match frame {
+            160 => vec![Command::RequestAbility {
+                house: HouseId(0),
+                caster: unit,
+                ability: rally,
+            }],
+            165 => {
+                let cast = sim
+                    .cast_session(unit)
+                    .ok_or_else(|| io::Error::other("missing rally cast"))?
+                    .id;
+                vec![Command::SelectAbilityTarget {
+                    house: HouseId(0),
+                    caster: unit,
+                    cast,
+                    target: AbilityTarget::Cell(CellCoord { x: 0, y: 0 }),
+                }]
+            }
+            200 => vec![Command::AddCounter {
                 target,
                 counter: impact,
                 delta: 1,
-            }]
-        } else {
-            Vec::new()
+            }],
+            _ => Vec::new(),
         };
         recorder.step(&mut sim, &commands)?;
         event_result(&compiled.symbols, sim.diagnostics())?;
@@ -247,6 +285,11 @@ pub fn record() -> io::Result<(Replay, Observations)> {
                 observed.pulse_fields = sim.active_tile_effects();
             }
             100 => observed.expired_fields = sim.active_tile_effects() == 0,
+            166 => {
+                observed.rallied = sim.has_tag(target, rally_tag)
+                    && !sim.has_tag(target, rally_selected)
+                    && sim.cast_session(unit).is_none()
+            }
             180 => observed.recovered_shield = charge(&sim)?,
             195 => observed.pre_impact_shield = charge(&sim)?,
             200 => {
@@ -268,7 +311,7 @@ pub fn record() -> io::Result<(Replay, Observations)> {
             "combat observations do not match the fixture: {observed:?}"
         )));
     }
-    Ok((recorder.finish()?, observed))
+    Ok((recorder.finish()?, observed, sim.rule_trace().to_vec()))
 }
 pub fn verify(replay: &Replay) -> Result<Vec<u64>, ReplayError> {
     replay.verify_on_map(compile().expect("valid combat fixture").rules, map())
@@ -336,6 +379,28 @@ mod tests {
         assert!(matches!(
             verify(&changed),
             Err(ReplayError::Diverged { frame: 200, .. })
+        ));
+    }
+
+    #[test]
+    fn combat_trace_records_inputs_roles_and_commit_without_changing_the_replay() {
+        let (plain, _, disabled) = record_with_trace(false).unwrap();
+        let (traced, _, enabled) = record_with_trace(true).unwrap();
+        assert_eq!(disabled.capacity(), 0);
+        assert_eq!(verify(&plain).unwrap(), verify(&traced).unwrap());
+        use engine_sim::{CastTraceOutcome, RuleTraceEvent};
+        assert!(matches!(enabled[0].event, RuleTraceEvent::Request { .. }));
+        assert!(matches!(enabled[1].event, RuleTraceEvent::Select { .. }));
+        assert!(matches!(
+            enabled[2].event,
+            RuleTraceEvent::Stage { cell: Some(_), .. }
+        ));
+        assert!(matches!(
+            enabled[3].event,
+            RuleTraceEvent::Outcome {
+                outcome: CastTraceOutcome::Committed,
+                ..
+            }
         ));
     }
 }

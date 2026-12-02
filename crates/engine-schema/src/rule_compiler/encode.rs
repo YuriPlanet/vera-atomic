@@ -117,7 +117,8 @@ impl Encode for ModifierKind {
         (*self as u8).encode(out);
     }
 }
-plain_enum!(DestinationSelector { DestinationSelector::RallyPoint => 0, DestinationSelector::Target => 1 });
+plain_enum!(DestinationSelector { DestinationSelector::RallyPoint => 0, DestinationSelector::Target => 1, DestinationSelector::TargetCell => 2 });
+plain_enum!(CastInput { CastInput::Entity => 0, CastInput::Cell => 1 });
 macro_rules! variant { ($out:ident, $n:literal $(, $v:expr)* $(,)?) => {{ ($n as u8).encode($out); $($v.encode($out);)* }}; }
 impl Encode for ActorSelector {
     fn encode(&self, out: &mut Vec<u8>) {
@@ -203,6 +204,7 @@ impl Encode for EffectOp {
             Self::Heal(a, v) => variant!(out, 47, a, v),
             Self::DestroyEntity(actor) => variant!(out, 31, actor),
             Self::MoveTo(a, destination) => variant!(out, 18, a, destination),
+            Self::Relocate(a, destination) => variant!(out, 48, a, destination),
             Self::PlayAnimation(a, t) => variant!(out, 19, a, t),
             Self::GrantUiButton(a, b) => variant!(out, 20, a, b),
             Self::SpawnEntity(e) => variant!(out, 21, e),
@@ -364,6 +366,8 @@ record!(UiBindingDef {
     visual_slot
 });
 record!(CastStepDef {
+    input,
+    capture_area,
     target_filter,
     range,
     inhibitor_filter,
@@ -434,7 +438,7 @@ record!(TileEffectDef {
 record!(ValueExprDef { ops });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 17];
+    let mut out = vec![0x56, 0x41, 0, 18];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -559,6 +563,22 @@ mod tests {
             bytes,
             [6, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
         );
+    }
+
+    #[test]
+    fn cast_inputs_and_relocation_have_stable_layouts() {
+        let mut bytes = Vec::new();
+        EffectOp::Relocate(ActorSelector::TargetGroup, DestinationSelector::TargetCell)
+            .encode(&mut bytes);
+        assert_eq!(bytes, [48, 4, 2]);
+        bytes.clear();
+        CastStepDef {
+            input: Some(CastInput::Cell),
+            capture_area: Some(SearchAreaId(258)),
+            ..CastStepDef::default()
+        }
+        .encode(&mut bytes);
+        assert_eq!(bytes, [1, 1, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]

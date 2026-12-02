@@ -7,7 +7,9 @@ use std::collections::BinaryHeap;
 
 use engine_schema::{AreaLayer, AreaSort, Relation, SearchAreaDef};
 
-use super::{Layer, Rules, Sim, SlotHandle, SlotTarget, events::Event, spatial, target_filter};
+use super::{
+    Layer, Rules, Sim, SlotHandle, SlotTarget, SpatialPose, events::Event, spatial, target_filter,
+};
 
 pub(super) const MAX_RADIUS: i64 = 64 << 32;
 const MAX_TARGETS: u16 = 256;
@@ -45,11 +47,24 @@ impl Sim {
         area: SearchAreaDef,
         default_relation: Option<Relation>,
         budget: &mut usize,
-        mut visit: impl FnMut(AreaMatch, Event, &mut usize) -> Result<(), ()>,
+        visit: impl FnMut(AreaMatch, Event, &mut usize) -> Result<(), ()>,
     ) -> Result<(), ()> {
         let Some(pose) = self.spatial_pose_slot(origin) else {
             return Ok(());
         };
+        self.visit_area_matches_at((origin, pose), event, area, default_relation, budget, visit)
+    }
+
+    fn visit_area_matches_at(
+        &self,
+        origin_pose: (SlotHandle, SpatialPose),
+        event: Event,
+        area: SearchAreaDef,
+        default_relation: Option<Relation>,
+        budget: &mut usize,
+        mut visit: impl FnMut(AreaMatch, Event, &mut usize) -> Result<(), ()>,
+    ) -> Result<(), ()> {
+        let (origin, pose) = origin_pose;
         let geometry = spatial::SearchArea::world(pose, area.radius, area.shape)?;
         let relation_source = match event.subject {
             SlotTarget::Entity(entity) if self.is_alive_slot(entity) => entity,
@@ -126,18 +141,38 @@ impl Sim {
         area: SearchAreaDef,
         budget: &mut usize,
     ) -> Result<Vec<SlotHandle>, ()> {
+        let Some(pose) = self.spatial_pose_slot(origin) else {
+            return Ok(Vec::new());
+        };
+        self.search_area_targets_at(origin, pose, event, area, budget)
+    }
+    pub(super) fn search_area_targets_at(
+        &self,
+        origin: SlotHandle,
+        pose: SpatialPose,
+        event: Event,
+        area: SearchAreaDef,
+        budget: &mut usize,
+    ) -> Result<Vec<SlotHandle>, ()> {
         let mut matches = BinaryHeap::new();
         let limit = usize::from(area.max_targets);
-        self.visit_area_matches(origin, event, area, None, budget, |candidate, _, _| {
-            if matches.len() < limit {
-                matches.push(candidate);
-            } else if let Some(mut worst) = matches.peek_mut()
-                && candidate < *worst
-            {
-                *worst = candidate;
-            }
-            Ok(())
-        })?;
+        self.visit_area_matches_at(
+            (origin, pose),
+            event,
+            area,
+            None,
+            budget,
+            |candidate, _, _| {
+                if matches.len() < limit {
+                    matches.push(candidate);
+                } else if let Some(mut worst) = matches.peek_mut()
+                    && candidate < *worst
+                {
+                    *worst = candidate;
+                }
+                Ok(())
+            },
+        )?;
         Ok(matches
             .into_sorted_vec()
             .into_iter()

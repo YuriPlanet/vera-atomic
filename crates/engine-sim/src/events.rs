@@ -5,7 +5,8 @@ use super::*;
 use damage::{ChainProgress, Hit, Phase};
 use engine_schema::{AbilityId, EffectId, RuleDef};
 pub(super) use writes::BucketWrites;
-use writes::DerivedBudget;
+use writes::{DerivedBudget, PendingWrite};
+mod cast;
 mod sequence;
 mod writes;
 pub(super) use sequence::Sequences;
@@ -175,6 +176,7 @@ impl Event {
 enum EffectOrigin {
     Event(EventId),
     Ability(AbilityId, SlotHandle),
+    Cast(CastId, u16),
 }
 
 type BucketResult<T = ()> = Result<T, (EffectOrigin, DiagnosticKind)>;
@@ -342,7 +344,7 @@ impl Sim {
     ) -> BucketResult {
         let bound_direct = match origin {
             EffectOrigin::Event(id) => self.rules.rules()[id.0 as usize].order.is_some(),
-            EffectOrigin::Ability(..) => true,
+            EffectOrigin::Ability(..) | EffectOrigin::Cast(..) => true,
         };
         for &effect in requested {
             if bound_direct && !matches!(effect, Effect::Ref(_)) {
@@ -475,6 +477,11 @@ impl Sim {
                 kind: error.1,
             }),
             EffectOrigin::Ability(_, source) => self.reject_weapon_effect(source, error.1),
+            EffectOrigin::Cast(cast, stage) => {
+                let reason = AbilityDiagnosticKind::EffectFailure(error.1);
+                self.reject_ability(reason);
+                self.trace_cast_outcome(cast, stage, CastTraceOutcome::Rejected(reason));
+            }
         }
     }
     fn commit_bucket(

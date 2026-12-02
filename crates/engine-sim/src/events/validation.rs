@@ -4,7 +4,7 @@
 use super::*;
 use engine_schema::ValueInput;
 
-mod primitives;
+pub(super) mod primitives;
 pub(crate) use primitives::ability_effects_supported;
 
 /// Capability checks belong to the executor, not the static compiler.
@@ -59,30 +59,40 @@ pub(crate) fn compute_unsupported(
                 has_map,
                 &mut effect_validation,
             )
-            || !e
-                .abilities
-                .iter()
-                .all(|&ability| production::ability_supported(rules, ability, has_map))
-            || (!e.abilities.is_empty()
-                && e.locomotor.is_some_and(|id| {
-                    rules
-                        .locomotors
-                        .get(id.0 as usize)
-                        .is_none_or(|l| l.mode != Some(engine_schema::LocomotorMode::GroundTrack))
-                }))
-            || e.abilities.first().is_some_and(|first| {
-                let manager = rules
+            || e.abilities.iter().any(|&ability| {
+                if rules
                     .abilities
-                    .get(first.0 as usize)
-                    .and_then(|a| a.queue_manager);
-                e.abilities.iter().any(|id| {
+                    .get(ability.0 as usize)
+                    .is_some_and(|def| def.queue_manager.is_some() || def.produce_entity.is_some())
+                {
+                    !production::ability_supported(rules, ability, has_map)
+                        || e.locomotor.is_some_and(|id| {
+                            rules.locomotors.get(id.0 as usize).is_none_or(|l| {
+                                l.mode != Some(engine_schema::LocomotorMode::GroundTrack)
+                            })
+                        })
+                } else {
+                    !abilities::active_ability_supported(rules, ability, has_map)
+                        || !super::cast::cast_effects_supported(
+                            rules,
+                            event_rules,
+                            TemplateId(id as u32),
+                            ability,
+                            &mut effect_validation,
+                        )
+                }
+            })
+            || {
+                let mut managers = e.abilities.iter().filter_map(|id| {
                     rules
                         .abilities
                         .get(id.0 as usize)
-                        .and_then(|a| a.queue_manager)
-                        != manager
-                })
-            })
+                        .and_then(|def| def.queue_manager)
+                });
+                managers
+                    .next()
+                    .is_some_and(|first| managers.any(|manager| manager != first))
+            }
             || e.alpha.is_some()
             || e.collider_enabled.is_some()
         {
@@ -317,6 +327,20 @@ fn reachable_statuses(rules: &Rules) -> (Vec<bool>, Vec<bool>) {
     let mut work = Vec::new();
     for entity in rules.templates() {
         work.extend(entity.statuses.iter().copied().map(Work::Status));
+        for ability in entity
+            .abilities
+            .iter()
+            .filter_map(|id| rules.abilities.get(id.0 as usize))
+        {
+            work.extend(ability.effects.iter().copied().map(Work::Effect));
+            for step in ability
+                .cast_steps
+                .iter()
+                .filter_map(|id| rules.cast_steps.get(id.0 as usize))
+            {
+                work.extend(step.effects.iter().copied().map(Work::Effect));
+            }
+        }
         for slot in &entity.weapon_slots {
             if let Some(ability) = rules
                 .weapon_slots

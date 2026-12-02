@@ -3,6 +3,7 @@
 
 mod hash;
 mod occupancy;
+mod relocation;
 
 use super::path_queue::PathQueue;
 use super::search::{

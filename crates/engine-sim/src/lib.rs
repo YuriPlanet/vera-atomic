@@ -127,6 +127,17 @@ pub enum Command {
         factory: EntityId,
         order: ProductionOrderId,
     },
+    SelectAbilityTarget {
+        house: HouseId,
+        caster: EntityId,
+        cast: CastId,
+        target: AbilityTarget,
+    },
+    CancelAbility {
+        house: HouseId,
+        caster: EntityId,
+        cast: CastId,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -196,6 +207,13 @@ pub struct Diagnostic {
     pub kind: DiagnosticKind,
 }
 
+mod abilities;
+pub use abilities::{
+    AbilityDiagnostic, AbilityDiagnosticKind, AbilityTarget, AbilityWork, CastId, CastPhase,
+    CastSnapshot, MAX_ABILITY_ATTEMPTS_PER_FRAME,
+};
+mod trace;
+pub use trace::{CastTraceOutcome, RuleTraceEvent, RuleTraceRecord};
 mod area_effects;
 mod auto_production;
 mod conditions;
@@ -277,6 +295,8 @@ pub struct Sim {
     weapons: weapons::Weapons,
     spatial: spatial::SpatialIndex,
     production: production::Production,
+    abilities: abilities::Abilities,
+    rule_trace: Option<Vec<RuleTraceRecord>>,
 }
 
 impl Sim {
@@ -408,6 +428,8 @@ impl Sim {
             weapons,
             spatial,
             production: production::Production::default(),
+            abilities: abilities::Abilities::default(),
+            rule_trace: None,
         })
     }
     pub fn entities(&self) -> impl Iterator<Item = EntityId> + '_ {
@@ -618,6 +640,7 @@ impl Sim {
         self.tile_effects.clear_diagnostic();
         self.weapons.clear_diagnostics();
         self.reset_production_work();
+        self.reset_ability_diagnostics();
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
         for command in commands {
@@ -717,13 +740,60 @@ impl Sim {
                     house,
                     caster,
                     ability,
-                } => self.request_production(house, caster, ability),
+                } => {
+                    if self
+                        .rules
+                        .abilities
+                        .get(ability.0 as usize)
+                        .is_some_and(|def| {
+                            def.queue_manager.is_some() || def.produce_entity.is_some()
+                        })
+                    {
+                        self.request_production(house, caster, ability)
+                    } else {
+                        self.trace_event(RuleTraceEvent::Request {
+                            house,
+                            caster,
+                            ability,
+                        });
+                        self.request_active_ability(house, caster, ability);
+                        None
+                    }
+                }
                 Command::CancelProduction {
                     house,
                     factory,
                     order,
                 } => {
                     self.request_cancel_production(house, factory, order);
+                    None
+                }
+                Command::SelectAbilityTarget {
+                    house,
+                    caster,
+                    cast,
+                    target,
+                } => {
+                    self.trace_event(RuleTraceEvent::Select {
+                        house,
+                        caster,
+                        cast,
+                        target,
+                    });
+                    self.select_active_target(house, caster, cast, target);
+                    None
+                }
+                Command::CancelAbility {
+                    house,
+                    caster,
+                    cast,
+                } => {
+                    self.trace_event(RuleTraceEvent::Cancel {
+                        house,
+                        caster,
+                        cast,
+                    });
+                    self.cancel_active_ability(house, caster, cast);
                     None
                 }
                 Command::Move {
@@ -751,6 +821,7 @@ impl Sim {
                 self.roots.push(root);
             }
             self.collect_production_counter_roots();
+            self.collect_ability_counter_roots();
         }
         self.begin_status_frame();
         let mut roots = std::mem::take(&mut self.roots);
@@ -768,6 +839,7 @@ impl Sim {
         self.settle_effects(&mut frame_derived, &mut frame_fused);
         self.drain_production_counters(&mut frame_derived, &mut frame_fused);
         self.advance_production(&mut frame_derived, &mut frame_fused);
+        self.advance_abilities(&mut frame_derived, &mut frame_fused);
         if !frame_fused {
             self.auto_weapons(&mut frame_derived, &mut frame_fused);
             self.settle_effects(&mut frame_derived, &mut frame_fused);
@@ -777,6 +849,7 @@ impl Sim {
         self.drain_due_statuses(&mut frame_derived, &mut frame_fused);
         self.settle_effects(&mut frame_derived, &mut frame_fused);
         self.drain_production_counters(&mut frame_derived, &mut frame_fused);
+        self.drain_ability_counter_events(&mut frame_derived, &mut frame_fused);
         self.advance_auto_production(&mut frame_derived, &mut frame_fused);
         Ok(self.frame)
     }
@@ -785,6 +858,7 @@ impl Sim {
     }
     fn despawn_entity_with_refund(&mut self, entity: SlotHandle, refund: bool) {
         self.remove_factory_production(entity, refund);
+        self.remove_ability_entity(entity);
         let slot = entity.slot;
         let house = self.entities.owners[slot as usize];
         self.auto_production.unmount(house, entity);

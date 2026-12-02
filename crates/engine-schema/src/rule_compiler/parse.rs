@@ -172,7 +172,8 @@ enumeration!(AreaShape { "Cylinder" => Cylinder, "Sphere" => Sphere });
 enumeration!(AreaSort { "Nearest" => Nearest, "Farthest" => Farthest, "LowestHP" => LowestHp, "DeterministicRandom" => DeterministicRandom });
 enumeration!(AreaLayer { "Ground" => Ground, "Air" => Air, "Subterranean" => Subterranean });
 enumeration!(Color { "Blue" => Blue, "Red" => Red, "Green" => Green, "Yellow" => Yellow, "White" => White });
-enumeration!(DestinationSelector { "RallyPoint" => RallyPoint, "Target" => Target });
+enumeration!(DestinationSelector { "RallyPoint" => RallyPoint, "Target" => Target, "TargetCell" => TargetCell });
+enumeration!(CastInput { "Entity" => Entity, "Cell" => Cell });
 
 pub struct Fixed(pub i64);
 impl Parse for Fixed {

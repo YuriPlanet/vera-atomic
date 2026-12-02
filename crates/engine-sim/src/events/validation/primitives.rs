@@ -5,12 +5,12 @@ use super::*;
 use engine_schema::AbilityDef;
 
 #[derive(Clone, Copy)]
-pub(super) struct EffectContext {
-    pub(super) has_map: bool,
-    pub(super) entity_subject: bool,
-    pub(super) damage_values: bool,
-    pub(super) self_damage_source: bool,
-    pub(super) launch: bool,
+pub(in crate::events) struct EffectContext {
+    pub(in crate::events) has_map: bool,
+    pub(in crate::events) entity_subject: bool,
+    pub(in crate::events) damage_values: bool,
+    pub(in crate::events) self_damage_source: bool,
+    pub(in crate::events) launch: bool,
 }
 
 fn entity_actor(actor: ActorSelector) -> bool {
@@ -56,7 +56,7 @@ pub(super) fn condition_supported(
     })
 }
 
-pub(super) fn effect_supported(
+pub(in crate::events) fn effect_supported(
     rules: &Rules,
     event_rules: &EventRules,
     context: EffectContext,
@@ -155,21 +155,8 @@ pub(crate) fn ability_effects_supported(
     ability: &AbilityDef,
     validation: &mut effects::EventValidation,
 ) -> bool {
-    let timer_ok = |actor, signal, delay| {
-        delay > 0
-            && match actor {
-                ActorSelector::Global => event_rules.accepts_signal(None, signal),
-                ActorSelector::Self_ | ActorSelector::Source => {
-                    event_rules.accepts_signal(Some(template), signal)
-                }
-                ActorSelector::Target => event_rules.templates.iter().any(|buckets| {
-                    !buckets
-                        .get(Bucket::Timer(TimerKind::Signal(signal)))
-                        .is_empty()
-                }),
-                _ => false,
-            }
-    };
+    let timer_ok =
+        |actor, signal, delay| ability_timer_supported(event_rules, template, actor, signal, delay);
     let context = EffectContext {
         has_map: true,
         entity_subject: true,
@@ -181,4 +168,26 @@ pub(crate) fn ability_effects_supported(
         && validation.event_supported(rules, &ability.effects, &|effect, _| {
             effect_supported(rules, event_rules, context, effect, timer_ok)
         })
+}
+
+pub(in crate::events) fn ability_timer_supported(
+    event_rules: &EventRules,
+    template: TemplateId,
+    actor: ActorSelector,
+    signal: EventId,
+    delay: i64,
+) -> bool {
+    delay > 0
+        && match actor {
+            ActorSelector::Global => event_rules.accepts_signal(None, signal),
+            ActorSelector::Self_ | ActorSelector::Source => {
+                event_rules.accepts_signal(Some(template), signal)
+            }
+            ActorSelector::Target => event_rules.templates.iter().any(|buckets| {
+                !buckets
+                    .get(Bucket::Timer(TimerKind::Signal(signal)))
+                    .is_empty()
+            }),
+            _ => false,
+        }
 }

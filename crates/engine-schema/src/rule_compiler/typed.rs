@@ -50,6 +50,12 @@ pub enum ActorSelector {
 pub enum DestinationSelector {
     RallyPoint,
     Target,
+    TargetCell,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CastInput {
+    Entity,
+    Cell,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Component {
@@ -226,6 +232,7 @@ pub enum EffectOp {
     DestroyEntity(ActorSelector),
     PreventDeath,
     MoveTo(ActorSelector, DestinationSelector),
+    Relocate(ActorSelector, DestinationSelector),
     PlayAnimation(ActorSelector, TagId),
     GrantUiButton(ActorSelector, UiButtonId),
     SpawnEntity(TemplateId),
@@ -425,6 +432,8 @@ pub struct UiBindingDef {
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CastStepDef {
+    pub input: Option<CastInput>,
+    pub capture_area: Option<SearchAreaId>,
     pub target_filter: Option<FilterId>,
     pub range: Option<i64>,
     pub inhibitor_filter: Option<FilterOp>,

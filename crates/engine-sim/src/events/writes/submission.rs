@@ -118,7 +118,11 @@ impl Sim {
                 };
                 let token = chain.token(&mut self.damage);
                 let (caster_house, source, firepower) = damage_group(&write, context.firepower);
-                let depth = if event.depth == 0 && matches!(write.rule, EffectOrigin::Ability(..)) {
+                let depth = if event.depth == 0
+                    && matches!(
+                        write.rule,
+                        EffectOrigin::Ability(..) | EffectOrigin::Cast(..)
+                    ) {
                     // A shot starts its own damage chain. Later sequence stages
                     // and rule-derived damage still advance their inherited depth.
                     0
@@ -177,6 +181,7 @@ impl Sim {
                 if let SlotTarget::Entity(entity) = write.target
                     && self.is_alive_slot(entity)
                 {
+                    self.mark_ability_refunds_for_destroy(entity);
                     self.despawn_entity_with_refund(entity, false);
                 }
             }

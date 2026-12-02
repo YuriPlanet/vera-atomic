@@ -12,14 +12,14 @@ use engine_map::CellCoord;
 use engine_math::SimFixed;
 use engine_schema::{AbilityId, CounterId, TemplateId};
 use engine_sim::{
-    AllianceId, Command, EntityId, HouseId, HouseSetup, MAX_ENTITIES, MAX_PLAYERS, MAX_WAYPOINTS,
-    Position, ProductionOrderId, ScopeTarget, SideId,
+    AbilityTarget, AllianceId, CastId, Command, EntityId, HouseId, HouseSetup, MAX_ENTITIES,
+    MAX_PLAYERS, MAX_WAYPOINTS, Position, ProductionOrderId, ScopeTarget, SideId,
 };
 
 use super::{InputLog, Replay, ReplayWorld};
 
 const MAGIC: &[u8; 7] = b"VAREPL\0";
-const VERSION: u8 = 22;
+const VERSION: u8 = 23;
 pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_FRAMES: usize = 1_000_000;
 const MAX_COMMANDS: usize = MAX_ENTITIES + MAX_PLAYERS as usize;
@@ -276,6 +276,37 @@ fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result<()> {
                 u64_to(out, factory.to_wire());
                 u64_to(out, order.0);
             }
+            Command::SelectAbilityTarget {
+                house,
+                caster,
+                cast,
+                target,
+            } => {
+                out.push(8);
+                u32_to(out, house.0);
+                u64_to(out, caster.to_wire());
+                u64_to(out, cast.0);
+                match target {
+                    AbilityTarget::Entity(entity) => {
+                        out.push(0);
+                        u64_to(out, entity.to_wire());
+                    }
+                    AbilityTarget::Cell(cell) => {
+                        out.push(1);
+                        cell_to(out, *cell);
+                    }
+                }
+            }
+            Command::CancelAbility {
+                house,
+                caster,
+                cast,
+            } => {
+                out.push(9);
+                u32_to(out, house.0);
+                u64_to(out, caster.to_wire());
+                u64_to(out, cast.0);
+            }
         }
         if out.len() as u64 > MAX_BYTES {
             return Err(invalid("recording exceeds the byte limit"));
@@ -303,6 +334,17 @@ fn validate_references(command: &Command) -> io::Result<()> {
         } => bad_house(house) || entities.iter().any(bad_handle),
         Command::RequestAbility { house, caster, .. } => bad_house(house) || bad_handle(caster),
         Command::CancelProduction { house, factory, .. } => bad_house(house) || bad_handle(factory),
+        Command::SelectAbilityTarget {
+            house,
+            caster,
+            target,
+            ..
+        } => {
+            bad_house(house)
+                || bad_handle(caster)
+                || matches!(target, AbilityTarget::Entity(entity) if bad_handle(entity))
+        }
+        Command::CancelAbility { house, caster, .. } => bad_house(house) || bad_handle(caster),
     };
     if bad {
         Err(invalid("invalid replay player or entity reference"))
@@ -441,6 +483,27 @@ impl Input<'_> {
                 factory: self.handle()?,
                 order: ProductionOrderId(self.u64()?),
             }),
+            8 => {
+                let house = self.house()?;
+                let caster = self.handle()?;
+                let cast = CastId(self.u64()?);
+                let target = match self.u8()? {
+                    0 => AbilityTarget::Entity(self.handle()?),
+                    1 => AbilityTarget::Cell(self.cell()?),
+                    _ => return Err(invalid("unknown ability target")),
+                };
+                Ok(Command::SelectAbilityTarget {
+                    house,
+                    caster,
+                    cast,
+                    target,
+                })
+            }
+            9 => Ok(Command::CancelAbility {
+                house: self.house()?,
+                caster: self.handle()?,
+                cast: CastId(self.u64()?),
+            }),
             _ => Err(invalid("unknown replay command")),
         }
     }
@@ -577,5 +640,111 @@ mod tests {
         encoded[22..26].copy_from_slice(&house.0.to_le_bytes());
         encoded.pop();
         assert!(Input(&encoded).list(MAX_COMMANDS, Input::command).is_err());
+    }
+
+    #[test]
+    fn ability_target_and_cancel_v23_layout_and_validation() {
+        assert_eq!(VERSION, 23);
+        let house = HouseId(MAX_PLAYERS - 1);
+        let caster = EntityId::from_wire((4u64 << 32) | 1).unwrap();
+        let entity = EntityId::from_wire((2u64 << 32) | 7).unwrap();
+        let cast = CastId(0x0102_0304_0506_0708);
+        let cases = [
+            Command::SelectAbilityTarget {
+                house,
+                caster,
+                cast,
+                target: AbilityTarget::Entity(entity),
+            },
+            Command::SelectAbilityTarget {
+                house,
+                caster,
+                cast,
+                target: AbilityTarget::Cell(CellCoord { x: -5, y: 9 }),
+            },
+            Command::CancelAbility {
+                house,
+                caster,
+                cast,
+            },
+        ];
+        for (index, command) in cases.iter().enumerate() {
+            let mut encoded = Vec::new();
+            commands_to(&mut encoded, std::slice::from_ref(command)).unwrap();
+            let mut expected = vec![1, 0, 0, 0, if index == 2 { 9 } else { 8 }];
+            expected.extend_from_slice(&house.0.to_le_bytes());
+            expected.extend_from_slice(&caster.to_wire().to_le_bytes());
+            expected.extend_from_slice(&cast.0.to_le_bytes());
+            match index {
+                0 => {
+                    expected.push(0);
+                    expected.extend_from_slice(&entity.to_wire().to_le_bytes());
+                }
+                1 => {
+                    expected.push(1);
+                    expected.extend_from_slice(&(-5i32).to_le_bytes());
+                    expected.extend_from_slice(&9i32.to_le_bytes());
+                }
+                _ => {}
+            }
+            assert_eq!(encoded, expected);
+            assert_eq!(
+                Input(&encoded)
+                    .list(MAX_COMMANDS, Input::command)
+                    .unwrap()
+                    .as_slice(),
+                std::slice::from_ref(command)
+            );
+
+            let mut invalid_house = encoded.clone();
+            invalid_house[5..9].copy_from_slice(&MAX_PLAYERS.to_le_bytes());
+            assert!(
+                Input(&invalid_house)
+                    .list(MAX_COMMANDS, Input::command)
+                    .is_err()
+            );
+            let mut invalid_caster = encoded.clone();
+            invalid_caster[9..17].copy_from_slice(&(MAX_ENTITIES as u64).to_le_bytes());
+            assert!(
+                Input(&invalid_caster)
+                    .list(MAX_COMMANDS, Input::command)
+                    .is_err()
+            );
+            let mut truncated = encoded.clone();
+            truncated.pop();
+            assert!(
+                Input(&truncated)
+                    .list(MAX_COMMANDS, Input::command)
+                    .is_err()
+            );
+        }
+        let mut encoded = Vec::new();
+        commands_to(&mut encoded, &cases[..1]).unwrap();
+        let mut bad_opcode = encoded.clone();
+        bad_opcode[4] = 255;
+        assert!(
+            Input(&bad_opcode)
+                .list(MAX_COMMANDS, Input::command)
+                .is_err()
+        );
+        let mut bad_tag = encoded.clone();
+        bad_tag[25] = 2;
+        assert!(Input(&bad_tag).list(MAX_COMMANDS, Input::command).is_err());
+        encoded[26..34].copy_from_slice(&(MAX_ENTITIES as u64).to_le_bytes());
+        assert!(Input(&encoded).list(MAX_COMMANDS, Input::command).is_err());
+
+        let invalid_house = Command::CancelAbility {
+            house: HouseId(MAX_PLAYERS),
+            caster,
+            cast,
+        };
+        assert!(commands_to(&mut Vec::new(), &[invalid_house]).is_err());
+        let invalid_house = Command::SelectAbilityTarget {
+            house: HouseId(MAX_PLAYERS),
+            caster,
+            cast,
+            target: AbilityTarget::Entity(entity),
+        };
+        assert!(commands_to(&mut Vec::new(), &[invalid_house]).is_err());
     }
 }

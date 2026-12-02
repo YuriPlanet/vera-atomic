@@ -10,21 +10,20 @@ impl Sim {
         budget: &mut DerivedBudget,
         firepower: Option<i64>,
     ) -> BucketResult<i64> {
-        // Escrow belongs to the same bucket as destruction: merge it with
-        // ordinary counter writes before clamping and reserving derived events.
+        // Refund sessions invalidated by this entire bucket exactly once.
         let mut destroyed: Vec<_> = writes
             .iter()
-            .copied()
-            .filter(|write| {
-                matches!(write.op, Write::Destroy) && matches!(write.target, SlotTarget::Entity(_))
+            .filter_map(|write| {
+                if let (Write::Destroy, SlotTarget::Entity(entity)) = (write.op, write.target) {
+                    Some((entity, *write))
+                } else {
+                    None
+                }
             })
             .collect();
-        destroyed.sort_unstable_by_key(|write| (write.target, write.rule));
-        destroyed.dedup_by_key(|write| write.target);
-        for write in destroyed {
-            let SlotTarget::Entity(factory) = write.target else {
-                unreachable!()
-            };
+        destroyed.sort_unstable_by_key(|(entity, write)| (*entity, write.rule));
+        destroyed.dedup_by_key(|(entity, _)| *entity);
+        for &(factory, write) in &destroyed {
             if self.is_alive_slot(factory) {
                 self.production_refunds(factory, |payer, counter, amount| {
                     writes.push(PendingWrite {
@@ -40,6 +39,24 @@ impl Sim {
                         event: write.event,
                         damage_origin: None,
                     })
+                });
+            }
+        }
+        if let Some((_, origin)) = destroyed.first().copied() {
+            let entities: Vec<_> = destroyed.iter().map(|(entity, _)| *entity).collect();
+            for (_, _, house, counter, amount) in self.ability_refunds_for_destroy(&entities) {
+                writes.push(PendingWrite {
+                    target: SlotTarget::House(house),
+                    op: Write::Counter(
+                        counter,
+                        CounterWrite {
+                            amount: i128::from(amount),
+                            set: None,
+                        },
+                    ),
+                    rule: origin.rule,
+                    event: origin.event,
+                    damage_origin: None,
                 });
             }
         }
