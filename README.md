@@ -14,8 +14,8 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
 | **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V14 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
-| **仿真与确定性** | Q32.32 定点数、`EntityStore`、具名条件与同帧串联、区域效果、自动武器与飞行、护甲前改写、独立治疗、有界状态验证、圆形或方形溅射、V19 回放 | 保留角色的跨帧续体、多格及空中碰撞、统一技能状态机、容器挂点、生产、遭遇战 AI |
-| **地图与资产** | 原版 `.map` 地形高度与 `GroundTrack` 通行网格导入（8×8 分块与有界直接索引）、A* 有界寻路与局部编队、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 只读解码 | 稀疏瓦片 AE（辐射）、桥梁表面 ID、32 位战争迷雾、`.vpak` 容器（署名清单 + 离线内容指纹） |
+| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、同帧 `Sequence`、`SearchArea`、`CasterHouse` 快照、自动武器与飞行、护甲前改写、独立治疗、有界状态验证、圆形或方形溅射、V19 回放 | 跨帧续体、`CasterTemplate` 快照、多格及空中碰撞、统一技能状态机、容器挂点、生产、遭遇战 AI |
+| **地图与资产** | 原版 `.map` 地形高度与 `GroundTrack` 通行网格导入、A* 有界寻路与局部编队、按需地格信号、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 只读解码 | 桥梁表面、32 玩家战争迷雾、`.vpak` 容器（署名清单与离线内容指纹） |
 | **客户端与联机** | `RenderFramePacket` 只读表现防火墙、静态地形缓冲 + `wgpu` 窗口渲染、框选/移动/追加巡逻、无界面入口 `vera-headless`、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | `UiBindingPacket` 与声明式 UI 画布、硬件深度缓冲批渲染、声明式视觉层、CnCNet 战役启动和 L2 锁步联机 |
 
 ---
@@ -27,8 +27,9 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 | [总规格书与长期蓝图](docs/atomic-engine-spec.md) | 10 个核心原子原语、12 条工程约束宪章、VERA20K 复用分层、CnCNet 接入规范、`.vrules`/`.vpak` 分发策略与 M0–M6 规划 |
 | [开发路线图与验收状态](docs/roadmap.md) | M0–M6 可勾选项、实测数据记录与当前阶段退出门禁 |
 | [架构图纸](docs/architecture.md) | 模块数据流图与 Workspace Crate 依赖矩阵 |
-| [原语接口契约](docs/primitive-contracts.md) | 十类原语的当前状态（已实现 / 仅编译 / 待实现）、所有权边界与 M1 坐标交接 |
+| [原语接口契约](docs/primitive-contracts.md) | 十类原语的运行能力、所有权、阶段顺序与坐标交接 |
 | [规则静态编译器说明](docs/rule-compiler.md) | INI 层叠语法、数据驱动预设展开、数值编码格式与当前仿真可执行范围 |
+| [区域与筛选](docs/adr-search-filter-cooldown.md) · [伤害与数值](docs/damage-primitives.md) · [状态与战斗预设](docs/status.md) | 战斗原语的配置、运行时序与纯 INI 回归入口 |
 
 ---
 
@@ -99,39 +100,45 @@ Anytown 窗口缓存验收可加 `--frames 500`：缩放平移并框选 1,000 �
 
 ### 合成回放、规模压测与基线维护
 
-**500 帧合成场景录制与跨进程校验**：
+**500 帧战斗场景录制与跨进程校验**
 
 ```powershell
-$recording = 'target/m2-500-{0}.vareplay' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
-cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record-synthetic m2-500 $recording
-cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-synthetic m2-500 $recording
+$recording = 'target/m2-combat-500-{0}.vareplay' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record-synthetic m2-combat-500 $recording
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-synthetic m2-combat-500 $recording
 ```
 
-**32 阵营 × 20,000 活实体 Release 规模验收**：
+**32 玩家 × 20,000 活实体 Release 规模验收**
 
 ```powershell
 cargo build --release --locked -p engine-client --no-default-features --features app --bin vera-headless
 ./.github/scripts/run-m2-scale.ps1 -Binary ./target/release/vera-headless.exe -OutputDirectory ./target/m2-scale-local
 ```
 
-> Linux 下二进制无 `.exe` 后缀。手动触发 `M2 scale replay` 后，Windows 与 Linux 记录步进延迟分位数、峰值工作集、寻路请求和候选检查量，工作流逐帧比较两平台哈希。[地图导入说明](crates/engine-map/NOTICE.md)
+Linux 下二进制无 `.exe` 后缀。远端 `M2 scale replay` 运行常态移动、突发寻路和超额状态验证场景，各 500 帧，并逐帧比较 Windows 和 Linux 的哈希。日志分别记录步进延迟、峰值工作集、寻路或状态验证工作量。混合战斗与同屏渲染的性能门槛见 M5。[V19 规模工作流](https://github.com/YuriPlanet/vera-atomic/actions/runs/46788598057) · [路线图](docs/roadmap.md)
 
-**回放格式与基线刷新原则**：
-- 当前录像格式为 **V19**，状态哈希为 V21，规则编码为 V14。`CellSpread` 正范围的默认形状为圆。需要旧方形溅射的 INI 应声明 `SplashShape=Square`。[溅射迁移](docs/projectile-flight.md#弹头范围伤害)
-- 仅在有意修改仿真语义并审查完整差分后才更新基准，禁止因测试失败盲目刷新：
+**回放格式与基线刷新原则**
+
+当前录像格式为 **V19**，状态哈希为 V21，规则编码为 V14。V19 战斗末帧为 `214baa6765d56674`，第 200 帧输入差分从该帧开始。另有一份 500 帧移动场景及两份 1,000 帧历史场景的当前格式基准。仅在仿真语义或编码有明确变更并审查差分后刷新原场景。[战斗验收](docs/tile-effects.md#500-帧战斗录像)
+
+`CellSpread` 正范围的默认形状为圆。需要旧方形溅射的 INI 应声明 `SplashShape=Square`。[溅射迁移](docs/projectile-flight.md#弹头范围伤害)
 
 ```powershell
 $env:UPDATE_REPLAY_FIXTURE = '1'
 cargo test -p engine-net --test replay --locked -- --exact replay_baseline
 Remove-Item Env:UPDATE_REPLAY_FIXTURE
-cargo test -p engine-net --test replay --locked
+$env:UPDATE_M1_REPLAY_FIXTURE = '1'
+$env:UPDATE_M2_REPLAY_FIXTURE = '1'
+$env:UPDATE_COMBAT_REPLAY_FIXTURE = '1'
+cargo test --locked -p engine-client --no-default-features --features app --bin vera-headless
+Remove-Item Env:UPDATE_M1_REPLAY_FIXTURE, Env:UPDATE_M2_REPLAY_FIXTURE, Env:UPDATE_COMBAT_REPLAY_FIXTURE
 ```
 
 ---
 
 ## 首个玩法里程碑
 
-下一个核心玩法验收目标是：在无界面场景中，完全由 INI 加载并跑通一套完整的**生产里程碑奖励**规则——**雷达在场时，同一阵营每真实完成生产 10 个动员兵，即由一座符合条件且有队列容量的重工免费排产 1 辆犀牛坦克**：
+M3 的生产玩法门禁要求在无界面场景中完全通过 INI 跑通**生产里程碑奖励**。雷达在场时，同一阵营每真实完成生产 10 个动员兵，由一座符合条件且有队列容量的重工免费排产 1 辆犀牛坦克。
 
 - 多座雷达或重工同时在场时，每达到一次门槛只发一份奖励；
 - 同帧完成的单位全部计入，跨过门槛的余量保留到下一轮；

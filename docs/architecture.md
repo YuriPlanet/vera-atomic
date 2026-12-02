@@ -8,15 +8,15 @@ flowchart TB
         Layered["分层 INI · compile_layers"] --> Compiler["共享的 INI 编译器<br/>合并、展开预设、校验引用"]
         Prototype["单份 INI · compile_ini"] --> Compiler
         Compiler --> Rules["Rules<br/>强类型规则表"]
-        Rules --> Binary["版本化数值编码"]
+    Rules --> Binary["版本化数值编码 V14"]
         Compiler --> Symbols["源位置与符号表"]
     end
 
     Math["engine-math<br/>Q32.32 定点数"] --> Sim
-    Rules -->|受支持的规则| Sim["engine-sim<br/>实体与组件、命令阶段<br/>事件桶、串联阶段与伤害结算"]
-    Log["版本化录像 · 初始场景<br/>规则和地图摘要 · 逐帧指令与哈希"] --> Net["engine-net<br/>离线录制与校验"]
+    Rules --> Gate["仿真能力检查<br/>实体、事件、计数器及状态 ID"] --> Sim["engine-sim<br/>命令、稀疏状态、事件桶与串联阶段<br/>空间查询、命中和到期调度"]
+    Log["录像 V19 · 初始场景<br/>规则和地图摘要 · 逐帧指令与哈希"] --> Net["engine-net<br/>离线录制与校验"]
     Net --> Sim
-    Sim --> Hash["逐帧 state_hash<br/>Windows / Linux 共用回放基准"]
+    Sim --> Hash["逐帧 state_hash V21<br/>Windows / Linux 共用回放基准"]
 
     AssetInputs["本地目录 / MIX"] --> Archive["engine-assets · ArchiveSource<br/>按逻辑名称限量读取"]
     Archive --> Assets["只读资产解码<br/>SHP / VXL / HVA / TMP / PAL / CSF"]
@@ -32,7 +32,7 @@ flowchart TB
     Archive -->|目录与 MIX 读取| Session
 
     classDef ready fill:#e8f3f6,stroke:#39667a,color:#132c38;
-    class Compiler,Rules,Binary,Symbols,Math,Sim,Net,Archive,Assets,Map,Hash,Protocol,Client,Session ready;
+    class Compiler,Rules,Binary,Symbols,Math,Gate,Sim,Net,Archive,Assets,Map,Hash,Protocol,Client,Session ready;
 ```
 
 ## 当前 Cargo 依赖
@@ -49,4 +49,4 @@ flowchart TB
 
 工作区统一采用 `GPL-3.0-only`。门禁允许 `engine-map` 和 `engine-client` 的 `app` 特性单向依赖 `engine-assets`。资产解码库保留上游版权和来源声明。[依赖门禁](../.github/scripts/check-workspace.ps1) · [许可证](../LICENSE) · [资产说明](../crates/engine-assets/NOTICE.md)
 
-1,000 帧回放以 `compile_ini` 载入规则。六套 INI 场景以 `compile_layers` 验证静态编译，两者使用同一份强类型规则表示。六套玩法的运行时支持按路线图推进。[规则编译器说明](rule-compiler.md) · [离线回放测试](../crates/engine-net/tests/replay.rs)
+索敌、区域效果、溅射和地格信号读取由 `EntityStore` 世界姿态派生的共享空间索引。稀疏状态的验证和脉冲由仿真调度，活跃的伤害响应与同阶段事件使用共同前态。录像校验通过重放输入逐帧核对状态哈希，表现包在已完成的仿真帧上读出。[空间查询](adr-search-filter-cooldown.md) · [状态调度](status.md) · [离线回放测试](../crates/engine-net/tests/replay.rs)

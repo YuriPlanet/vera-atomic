@@ -130,13 +130,13 @@ flowchart TD
 
 ## §3 10 个核心原子原语与底层数据模型
 
-老系统必须是新系统的**严格真子集**；所有上层玩法均由以下 **10 个正交原子原语** 组装而成：
+长期目标是用以下十类原语组合上层玩法。表中的传统机制用于说明映射目标。各原语当前能执行的字段和操作见实现契约。[原语契约](primitive-contracts.md)
 
 | # | 原子原语 | 核心数据结构与内存形态 | 作用域 / 能力边界 | 传统红警机制映射示例 |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | **Unified Entity** | `EntityHandle { slot: u32, gen: u32 }` | 语义层统一涵盖建筑、步兵、载具、战机、抛射体、资源、地形物、建筑蓝图 | 彻底取消单位大类硬切分与独立炮弹系统 |
-| 2 | **Sparse Components** | 热公用 SoA（坐标/速度/朝向/阵营/空间格）+ 各组件独立 `DenseSparseSet<T>` | 按需挂载，未挂载的 5 万发炮弹或 26 万空瓦片占 **0 字节**额外组件内存；正交分离 **`Container`**（离散槽位/离图进出）与 **`Attachment`**（在图空间挂点/随 `heading` 同步局部偏移），另含 **`ModifierStack`** | 生命、护甲、无限武器槽、载员/驻军/停机位/奴隶池（`Container`）、寄生/插件/替身/航母甲板炮台（`Attachment`）、IFV 换炮塔与航母子机（双组件 + `DataLink`）、`Status` 倍率、隐反隐、可走表面 |
-| 3 | **Scoped Tags** | 基于密集 `TagId(u16)` 的压缩位集 / 稀疏集 | **5 级作用域**：Entity / House / Ally / Side / Global；可由效果器增删、启用/禁用；所有单位默认拥有自身注册名标签 | `InfantryTypes`、`VehicleTypes`、`AircraftTypes` 仅作默认注册标签，不绑定行为 |
+| 2 | **Sparse Components** | 热公用 SoA 与按需分配的稀疏组件 | 按实际挂载维护组件记录。已实现生命与状态等稀疏数据，`Container`（离散槽位）与 `Attachment`（在图挂点）由 M3 验收 | 生命、数值修饰、载员、驻军、寄生、插件与航母子机 |
+| 3 | **Scoped Tags** | `TagId(u32)` 与分页位集 | Entity / House / Ally / Side / Global 五级作用域。效果可增删标签，实体得到自身模板的同名标签 | `InfantryTypes`、`VehicleTypes`、`AircraftTypes` 可在迁移时映射为注册标签 |
 | 4 | **Scoped Counters** | 定点数/整数结构 `{ val, min, max, initial, mods }` | **4 级作用域**：Entity / House / Ally / Global；变化可派发事件、可实时绑定 UI、可被它数据按公式修正 | 生命延伸资源（护盾）、弹药、MP、第二经济、雷达计 10、经验值 |
 | 5 | **Validators (判定条件)** | 静态编译的树/扁平谓词字节码（`AND/OR/NOT`） | 比较标签、距离、生命值、所属方、计数器数值、状态（如原 Mission）、地形表面 | 技能前置、武器选用条件、科技树按钮显隐、事件触发过滤 |
 | 6 | **Target Filters (目标筛选器)** | 基于 Chunk 空间网格的区域查询 + Validator 过滤 | 半径/扇形/全图、敌我关系、Tag 白/黑名单、抑制者/指引者节点、目标表面可达性 | 超武选区与屏蔽、武器索敌（含 **A 射 B 导**）、移动合法目的地（吞并 `MovementZone`） |
@@ -151,8 +151,8 @@ flowchart TD
 
 1. **显式同步可改写伤害管线、定点数值表达式与统一 `Verses` 继承查表**
    - 命中依次应用火力、护甲前改写、本体 `Armor`/`Verses` 和受伤倍率，再进入受伤前及可能的致死前钩子。生命写入后先派发受击方的 `OnPostTakeDamage`，有效来源的 `OnPostDealDamage` 读取实际正向生命损失，随后执行死亡钩子。`Eff_Heal` 用于独立恢复生命。[伤害契约](primitive-contracts.md#生命与伤害阶段) · [状态与治疗](status.md)
-   - 伤害拦截钩子（`OnPreArmorDamage` / `OnPreTakeDamage` / `OnPreFatalDamage`）按确定性顺序**同步执行**并直接读写改写当次 `DamageContext` 数值与标记，而非事后只读通知。`TargetFilter` 索敌准入与伤害结算共用同一套 `Armor`/`Verses` 继承查表函数，彻底根除旧平台“自动武器按继承护甲开火判断出错”的历史缺陷；负数医疗伤害、是否解除隐形、是否清除寄生、对空/建筑/铁幕/隐形边界与 `CellSpread`/`PercentAtMax` 均由原子参数与微调开关显式控制。
-   - **有界无循环定点数值表达式（`ValueExpr`）**：提供非图灵完备、确定性的 Q32.32 算术表达式（仅支持常量、计数器、`HP`/`MaxHP`、`DamageContext.Raw`/`Absorbed`/`Final`、`Distance` 读取与 `+ - * / min max clamp`，限制表达式深度且除零按确定规则饱和），避免为吸血、反伤、百分比扣血、双计数器比较或电量比例缩放硬编码几十种特化效果器。
+   - 三个前置钩子可同步改写当次命中。选敌的 `acquire` 与伤害结算共用 `Armor`/`Verses` 继承查表。护盾自身护甲、穿透、单次上限、溢出和有符号伤害已有纯 INI 回归。解除隐形、清除寄生及原版免疫边界待各自验收。[伤害契约](damage-primitives.md)
+   - `ValueExpr` 使用有界 Q32.32 表达式，读取生命、计数器、水平距离或当前伤害上下文，支持 `Add`、`Sub`、`Mul`、`Div`、`Min`、`Max`、`Clamp`。吸血、反伤与按比例写入使用同一套数值能力。[静态与运行证据](damage-primitives.md#护甲前改写数值表达式与阵营归属)
 2. **分离正交的 `Container`（离散容器）与 `Attachment`（在图挂点）组件**
    - 明确拆分为两个独立稀疏组件，避免将离图槽位与在图随动坐标揉成大一统组件：
      - **`Container`（离散槽位与离图进出）**：管理容量、成员句柄、`OnEnterContainer` / `OnExitContainer`（覆盖运兵载具 `Passengers`、建筑驻军 `CanBeOccupied` / `CanOccupyFire`、机场停机位 `Helipad`、奴隶矿场池 `Enslaves`）；
@@ -160,10 +160,10 @@ flowchart TD
      - 复合机制（如多功能载具按乘客切换槽位 `IFVMode`、航母/V3/无畏子机 `Spawns`）由 `Container` / `Attachment` + `DataLink` + `OnEnterContainer` 组合而成。
 3. **动态修饰器栈、一等 `Status`、可嵌套效果链与细粒度微调法则**
    - **`ModifierStack`**：所有火力/受伤/移速/攻速/射程倍率、隐形/反隐、特定弹头/心控/辐射免疫、禁止开火/禁止选中均走可叠加可撤销的修饰器表，不直接覆写基础数值。
-   - **一等计时器、同帧栈合并与声明式 `Status`**：计时器作为原生原语支持 `Reset` / `Cancel` / `AddDuration` / `TriggeredTimes`；同帧内多次增删栈层数由 BFS 提交期确定性合并。进一步将周期计时器、`ModifierStack`、`DamageResponse`（同步伤害拦截）、`VisualLayer` 与两个内置验证器槽位收敛为一等声明式 **`Status`（状态/行为单元）**——`DisableValidator` 不满足时自动暂停并可在条件恢复后重新激活（如能量不足令拦截状态失效），`RemoveValidator` 不满足时直接移除。
-   - **可嵌套 `Effect` 节点链、三锚点与死后归属兜底**：效果器支持通过 `SearchArea`（区域搜索）、`Set`（组合节点）与叶效果器（`Damage` / `LaunchProjectile` / `SpawnEntity` / `ApplyStatus` / `ModifyCounter` / 控制原语等）任意组合嵌套，并沿调用链透传 `(Caster, Source, Target)` 上下文与 **`CasterHouse` / 可选 `CasterTemplate` 快照**；即使施法者先于抛射体命中或延迟效果引爆而死亡，阵营级击杀统计、悬赏计数器与触发器仍不丢账（已死 `Caster` 不再接收回血或经验），同时替换任一叶节点即可重构玩法。
+   - **计时器与声明式 `Status`**。计时器提供 `Reset`、`Cancel`、`AddDuration` 和 `TriggeredTimes`。每实体每种状态保留一个挂载，支持数值修饰、周期脉冲、同步伤害响应、禁用和移除条件。同一实体同时到期的脉冲从同一前态求值。视觉层和多层叠加是后续设计。[状态契约](status.md)
+   - **效果组合与死后归属**。事件可用 `Set` 合并写入、用 `Sequence` 编排同帧阶段、用 `SearchArea` 重新绑定 `Target`。投射物、地格与一次性信号保存 `CasterHouse` 和来源句柄。来源失效后仍可向原 House 归账。独立导引者、`CasterTemplate` 和跨帧角色续体另行验收。[串联效果](effect-sequences.md) · [阵营归属](damage-primitives.md)
    - **细粒度微调开关与双层预设等价法则**：各类细节行为微调 flag（边界条件、免疫/穿透/继承/索敌限制等）保留为原语与管线上的正交一等参数，不退化为孤立特化业务模块；护盾、导弹拦截等高层能力均由底层原语组合而成，同时可通过纯 INI `Preset` 与 `PresetCompat` 暴露简洁语法（例如 `Interceptor.Range` 直接映射为底层 `SearchArea.Radius`），`Preset` 参数类型覆盖 `Name` / `Int` / `Fixed` / `Bool` / `List`。
-   - **抛射体按交互类别分桶**。当前自动索敌只索引有生命值的实体，普通无生命值弹体跳过索引。后续用 `Interceptable` 等交互标签登记到专用分桶，让拦截复用 `SearchArea` + `TargetFilter`，并在混战规模场景验证候选开销。[空间查询 ADR](adr-search-filter-cooldown.md)
+   - **按交互标签查询抛射体**。默认索敌遍历生命值分桶，显式 `IndexTag` 查询相应的独立标签分桶。点防御已通过 `Interceptable` 标签、`SearchArea` 和敌方筛选完成纯 INI 运行验收。混战候选开销列入 M5。[空间查询 ADR](adr-search-filter-cooldown.md) · [点防御回归](../crates/engine-sim/tests/status_presets.rs)
    - **`TransformEntity(Inherit=...)` 与 6 个必备控制原语**：原生提供变形替换效果器（可选继承血量比例、经验、计数器、标签、归属、挂载态），并将社区高频痛点控制操作直接纳入标准 `EffectOp`：`ForceMission`、`ClearTarget`、`TransferOwner` / `RecordOwner` / `RestoreOwner`、`SetLocomotorOverride`（磁电磁力波强改移动方式）、`SetControlFlags`（混乱毒气友军寻敌与忽略玩家指令）、`PreventDeath`。
 4. **遭遇战 AI 归位原子骨架**
    - 原版遭遇战 AI 不另起孤立大系统：`AIBasePlanningSide` 归入基地布局策略，AI 造兵统计与 `AITrigger` 归入 House 级条件/计数器与事件评估，`TaskForce`/`TeamType` 组队执行原语 9 的指令链（承接 `AIScript`）。
@@ -211,7 +211,7 @@ flowchart TD
 
 1. [条件武器槽与抛射体](../crates/engine-schema/tests/fixtures/rule_compiler/01_weapons.ini)已按原稿验收条件选炮、发射、飞行和命中。原版弹道兼容仍待验收。[武器运行回归](../crates/engine-sim/tests/golden_weapons.rs)
 2. [矿车与精炼厂](../crates/engine-schema/tests/fixtures/rule_compiler/02_harvesting.ini)：采集与经济待 M3 验证。
-3. [护盾](../crates/engine-schema/tests/fixtures/rule_compiler/03_shield.ini)使用以帧为单位的恢复信号。受击安排或重置信号，恢复事件基于本桶前态的护盾值决定是否继续安排。已按原稿验收基础伤害拦截、护盾溢出和同帧受击延后恢复。护甲前同步改写仍待验收。[伤害运行回归](../crates/engine-sim/tests/damage.rs) · [预设编译等价测试](../crates/engine-schema/tests/rule_compiler.rs)
+3. 黄金护盾原稿已通过运行验收，覆盖基础拦截、溢出和同帧受击延后恢复。高级护盾使用独立纯 INI 用例验证护甲前改写、盾甲倍率、穿透、单次上限、溢出及受击先于周期恢复。[黄金护盾原稿](../crates/engine-schema/tests/fixtures/rule_compiler/03_shield.ini) · [基础回归](../crates/engine-sim/tests/damage.rs) · [护甲前回归](../crates/engine-sim/tests/damage_values.rs) · [高级预设回归](../crates/engine-sim/tests/status_presets.rs)
 4. [超时空技能](../crates/engine-schema/tests/fixtures/rule_compiler/04_chronosphere.ini)：多段选点及原版超武机制待 M3 验证。
 5. [工厂与数据链](../crates/engine-schema/tests/fixtures/rule_compiler/05_factory.ini)：生产与数据链待 M3 验证；MTNK 是该独立示例中的盟军灰熊。
 6. [生产奖励的静态片段](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini)：苏军动员兵 E2、犀牛 HTNK、雷达 NARADR 和重工 NAWEAP。出厂事件在雷达存在时对 House 计数；独立的门槛、工厂存在条件与奖励技能尚未接成结算。预设 `ProductionMilestoneReward` 与该片段字节等价，并非可运行的完整奖励规则。

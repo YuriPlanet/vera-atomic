@@ -16,7 +16,7 @@
 
 规则表中的整数一般是 `i64`。计数值和增量的量纲由具体规则决定。已运行的 ECA 周期和信号延迟使用帧，执行时序见事件契约。自动武器的冷却使用帧，射程使用 Q32.32 格数。主动技能的充能等时序目前静态编译。`Appearance.Alpha` 是范围为 0 至 1 的 Q32.32 无量纲值，以 `i64` 原始位存储。仿真位置的 `x`、`y` 使用有符号 Q32.32 `SimFixed`，一个水平世界坐标单位等于一个格边长，地图交接见下文。[定点算术](../crates/engine-math/src/lib.rs)
 
-运行状态由 `engine-sim` 单写者持有。`Sim::try_new` 以 `RuntimeUnsupported::{Entity, Event, Counter}` 的类型化 ID 报告不支持的配置，可用符号表查源。所有计数器定义都检查作用域，实体能力及已挂载或全局事件按运行器支持范围检查，未挂载且非全局的事件不因此触发拒绝。通过静态编译并不保证可初始化仿真。[能力检查](../crates/engine-sim/src/events/validation.rs)
+运行状态由 `engine-sim` 单写者持有。`Sim::try_new` 和地图入口以 `RuntimeUnsupported::{Entity, Event, Counter, Status}` 报告不支持的类型化定义，可用符号表定位 INI。运行器检查实体能力、计数器作用域、已挂载和全局事件，以及从模板或可执行效果可达的状态。[能力检查](../crates/engine-sim/src/events/validation.rs)
 
 `step` 先提交命令，复核已经到期的状态验证器，再逐根处理命令事件。整个事件桶提交完成后处理新挂载的状态。随后推进移动、投射物和地格并结算命中，再处理自动武器。普通到期计时器与状态脉冲依次在最后派发，各自结算派生命中。桶内使用共同前态，标签清除优先，计数增量合并后限幅。串联阶段等待本阶段命中与派生事件结算。[仿真入口](../crates/engine-sim/src/lib.rs) · [状态契约](status.md)
 
@@ -28,13 +28,13 @@
 
 INI 入口为 `[Entity:名称]`，包含 `Tags`、`Components` 及各能力引用。编译结果是 `EntityDef` 和 `TemplateId(u32)`，标签与各类规则引用保留各自的类型化 ID 列表，`Vitality.MaxHP` 是可选非负 `i64`。模板及其标签属于不可变 `Rules`。
 
-**已实现**的运行状态由 `engine-sim` 的 `EntityStore` 管理，包括内部代际槽位、模板、所属 House 和二维定点位置。外部使用独立注册表分配的 `EntityId` 枚举实体并查询存活和位置。`Despawn` 清理稀疏状态并使旧引用失效。玩家输入 `Move` 和 `Patrol` 携带发令 House，在提交时校验所有实体存活及 House 归属。玩家身份由输入入口绑定。`Spawn`、`Despawn`、`AddCounter` 和 `SetAlliance` 是可信的场景、回放或仿真控制命令，由对应入口提交。生成事件在命令提交后执行，已销毁实体的事件根被跳过。
+**已实现**的运行状态由 `engine-sim` 的 `EntityStore` 管理，包括内部代际槽位、模板、所属 House 与世界姿态。外部以独立注册表分配的 `EntityId` 查询存活、二维位置或完整 `spatial_pose`。`Despawn` 清理稀疏状态并使旧引用失效。`Move` 和 `Patrol` 逐个校验实体存活及发令 House 归属，玩家身份由输入入口绑定。`Spawn`、`Despawn`、`AddCounter` 和 `SetAlliance` 由可信的场景、回放或仿真控制入口提交。生成事件在命令提交后执行，已销毁实体的事件根被跳过。
 
 ### 2. 稀疏组件
 
 INI 的 `Entity.Components` 编译为 `Vec<Component>`，其他实体字段按 `Option` 或 ID 列表表达。组件枚举及字段见[类型定义](../crates/engine-schema/src/rule_compiler/typed.rs)。
 
-**已实现**的实体标签使用分页位集，非默认实体计数值使用稀疏集合，反向索引支持实体清理。这些可变数据属于 `engine-sim`。初始化支持 `Transform`、`Counters`、`EcaHost` 及带生命上限的 `Vitality`。投射物使用 `Locomotor_Ballistic`，可声明 `Collider`。地图场景支持 `Locomotor_Track`、`CommandQueue` 和自动 `Weapons`，各自校验挂载字段和可执行范围。读写经仿真查询、命令及已支持事件效果发生，顺序遵循公共帧规则。UI 绑定和外观声明可进入规则表，具体行为由对应运行器接入。
+**已实现**的实体标签使用分页位集，非默认实体计数值与 `Status` 按需挂载，销毁时清理对应条目。初始化支持 `Transform`、`Counters`、`EcaHost`、带生命上限的 `Vitality`、声明式状态及自动 `Weapons`。投射物和地面移动分别读取 `Locomotor.Mode=Ballistic` 和 `GroundTrack`。旧的 `Locomotor_Ballistic`、`Locomotor_Track` 组件名由编译器与 `Locomotor.Mode` 校验一致后归一化。`CommandQueue` 支持地图移动命令，UI 绑定和外观声明的执行由各自运行器接入。[状态契约](status.md) · [规则编译](rule-compiler.md)
 
 ### 3. 作用域标签
 
@@ -52,7 +52,7 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 `[Condition:名称]` 恰选 `Op`、`All`、`Any` 或 `Not`，编译为 `ConditionDef`、`ConditionOp` 和类型化引用。条件操作携带选择器、标签或计数器 ID、布尔值及 `i64` 比较值。相同操作也可直接写在事件、筛选器等字段中，选择器是操作参数的一部分。
 
-**运行时验收**：已挂载事件支持 `Cond_Always`、`Cond_EntityAlive`、标签查询、计数器比较及具名条件的 `Op`、`All`、`Any`、`Not`。条件以非递归方式求值；展开超过 4,096 步的配置在仿真初始化时报告不支持。一个事件的所有条件基于该事件前态求值，随后提交效果。[可直接编译的 INI 与运行断言](../crates/engine-sim/tests/events.rs)
+**运行时验收**覆盖 `Cond_Always`、`Cond_EntityAlive`、标签查询、计数器和 `ValueExpr` 比较，以及具名条件的 `Op`、`All`、`Any`、`Not`。单个条件的展开和表达式指令共用 4,096 步上限，超限在仿真初始化时报告不支持。武器与区域筛选还受各自的查询预算约束。事件的条件基于该桶前态求值，验证器各阶段的可读角色见对应契约。[条件回归](../crates/engine-sim/tests/events.rs) · [条件限额](../crates/engine-sim/tests/value_condition_limits.rs)
 
 ### 6. 目标筛选
 
@@ -66,17 +66,17 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 事件和自动武器可以引用由 `Op` 链接到运行器已支持叶操作的具名效果；引用保留原事件角色和桶前态。事件解析的具名节点受到每条路径与每帧工作预算约束。事件还可引用 `Sequence`。同桶启动的多个序列按阶段合并，阶段内提交产生的事件和伤害全部结算后再进入下一阶段。序列使用原事件角色并按代际校验实体。自动武器仍执行单一开火叶；跨帧续体单独验收。[串联效果契约](effect-sequences.md)
 
-**运行时验收**涵盖 `OnSpawn`、`OnCounterChanged`、`OnPeriodicTick`、`OnCustomSignal` 和标签、计数器写入。生成和计数变化匹配全局规则及实体模板规则。`Source`、`Target` 的显式绑定会校验实体存活和代际。命令生成、计数变化和到期计时事件仅绑定主体。伤害、地格信号和投射物事件按各自契约提供来源和目标。计数变化使用实际被修改的作用域。
+**运行时验收**涵盖 `OnSpawn`、`OnCounterChanged`、`OnPeriodicTick`、`OnCustomSignal`、同步伤害钩子和投射物到达。生成和计数变化匹配全局规则及实体模板规则。计数变化使用实际被修改的作用域。延迟自定义信号保留排程时的 `Source` 句柄和 `CasterHouse`，到期主体是接收者。通用续体所需的原始 `Target` 保留仍待实现。所有实体角色在使用时校验存活和代际。[延迟信号归属回归](../crates/engine-sim/tests/caster_attribution.rs)
 
 计时器时长使用正整数帧。全局周期从第 0 帧起算，实体周期从生成帧起算，按全局、实体槽位顺序处理同帧到期。`Eff_ResetTimer(actor,signal,delay)`、`Eff_CancelTimer(actor,signal)` 和 `Eff_AddTimerDuration(actor,signal,delta)` 针对有订阅的实体或全局信号。同桶取消优先，多次重置取最早到期，延长量合并后应用到当前或本桶新建的期限。单独延长需要已有期限。`Cond_TriggeredTimesGTE(actor,signal,count)` 比较该目标实际派发的累计次数。取消或熔断跳过的信号保持计数，实体销毁清除排程和计数。命令根先处理，因此可以在到期帧重置旧信号。[调度回归](../crates/engine-sim/tests/events.rs)
 
-`Eff_SetModifier(target,source,kind,factor)` 和 `Eff_RemoveModifier(target,source,kind)` 对实体按来源保存 Q32.32 非负倍率。同桶同键设值取较小值，移除优先。不同来源按稳定句柄顺序相乘，来源或目标销毁时移除相关记录。当前支持 `WeaponDamage`、`DamageTaken`、`MoveSpeed`、`AttackSpeed`、`Range` 的配置、查询和哈希，战斗和移动的消费路径按阶段接入。[修饰器回归](../crates/engine-sim/tests/events.rs)
+`Eff_SetModifier(target,source,kind,factor)` 和 `Eff_RemoveModifier(target,source,kind)` 对实体按来源保存 Q32.32 非负倍率。同桶同键设值取较小值，移除优先。不同来源按稳定句柄顺序相乘，来源或目标销毁时移除相关记录。战斗和移动已使用 `WeaponDamage`、`DamageTaken`、`MoveSpeed`、`AttackSpeed`、`Range`。活跃状态按稳定顺序在来源修饰器之后贡献倍率，并可挂载周期以及同步伤害响应。[修饰器回归](../crates/engine-sim/tests/events.rs) · [状态契约](status.md)
 
 #### 生命与伤害阶段
 
 `Vitality.MaxHP` 用正整数声明生命上限，`Vitality.Armor` 引用可声明 `Parent` 的护甲，父链至多包含 256 个定义。弹头以 `Verses=Armor(factor,acquire,retaliate,force)` 分别表达倍率和三种许可。继承查表取最近一层的声明，缺省为倍率 1 和允许。`Eff_DealDamage` 可携带弹头引用，负值恢复生命并按上限截断。
 
-命中按火力、护甲前改写、护甲及受伤倍率、受伤前钩子和可能的致死前拦截推进。生命变化触发受击方的 `OnPostTakeDamage`。正生命损失随后触发有效来源模板上的 `OnPostDealDamage`，其 `Self` 和 `Source` 指向攻击者，`Target` 仍绑定受击句柄。死亡钩子在来源侧处理之后执行。`Eff_Heal` 直接在存活目标的生命上限内恢复。派生命中沿用原事件根的预算，状态周期恢复在普通伤害结算之后。[伤害契约](damage-primitives.md) · [状态与治疗](status.md)
+命中按火力、护甲前改写、护甲及受伤倍率、受伤前钩子和可能的致死前拦截推进。同桶不兼容的改写会撤销，`Eff_PreventDeath()` 可保留至少 1 点生命。生命变化触发受击方的 `OnPostTakeDamage`。正生命损失随后触发有效来源模板上的 `OnPostDealDamage`，其 `Self` 和 `Source` 指向攻击者，`Target` 仍绑定受击句柄。死亡钩子在来源侧处理之后执行。`Eff_Heal` 直接在存活目标的生命上限内恢复。`CasterHouse` 可用于来源销毁后的阵营级效果。派生命中沿用原事件根的预算，状态周期恢复在普通伤害结算之后。[伤害契约](damage-primitives.md) · [状态与治疗](status.md)
 
 ### 8. 技能
 

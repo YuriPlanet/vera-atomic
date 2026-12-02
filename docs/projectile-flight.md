@@ -73,5 +73,5 @@ Effect=Eff_DealDamage(Self,100,Blast),Eff_DestroySelf
 
 1. **拆解。** 发射实体产生有生命周期的飞行状态；自动武器以阵营、标签、条件、范围和显式护甲响应筛选目标；到达时使用现有事件节点和效果列表。飞行按活动状态推进，不新增逐帧 ECA 或玩法专用循环。
 2. **检查专属键。** `Trajectory`、`Height`、`FlightTime`、`Scatter`、`TurnRate` 和 `Lifetime` 描述轨迹与约束；`CellSpread`、`PercentAtMax` 描述距离衰减。它们不命名某种武器或玩法。特定游戏里的对应别名与预设映射尚未实现，不能把这些字段当成原版兼容性结论。
-3. **替换筛选和叶子。** 已做纯 INI 运行验收的三类组合在 `crates/engine-sim/tests/projectile_combinations.rs`：到达后增加计数器的非伤害投递、到达后设置标签的延迟状态、用现有自动选敌与伤害拦截可受伤飞行实体。黄金 01 的两种弹丸和阵营/护甲选敌另见 `golden_weapons.rs`。当前自动武器要求目标拥有生命值，因此不声称已支持向任意无生命值对象自动投递；轨迹和事件的内部发射边界不依赖伤害叶子。
+3. **替换筛选和叶子。** 现有纯 INI 回归覆盖到达后增加计数器、到达后设置标签，以及自动选敌后用伤害拦截有生命值的飞行实体。默认索敌枚举生命值候选，显式 `IndexTag` 可枚举带标签的无生命值实体。点防御使用区域查询和销毁效果拦截 `Interceptable` 飞行实体。[弹道组合回归](../crates/engine-sim/tests/projectile_combinations.rs) · [黄金武器回归](../crates/engine-sim/tests/golden_weapons.rs) · [点防御回归](../crates/engine-sim/tests/status_presets.rs)
 4. **最小增量与验证。** 内核只新增活动飞行状态、轨迹更新、到达事件和按地图索引收集范围接触；筛选、标签、计数、伤害和销毁沿用现有具名原语。正交参数的合法范围、目标复用、路径高度、散布复现、落点伤害、事件链预算均有测试。通用的定时子实体生成、多目标选择与多格/空中空间接触尚缺；分裂和空爆属于尚待这些通用能力组合的场景，本草稿不声称实现它们。

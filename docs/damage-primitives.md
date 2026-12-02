@@ -11,13 +11,13 @@
 
 伤害阶段共享其根事件的派生预算。单链或全帧熔断后，先前已接收的命中仍结算基础伤害，受熔断影响的后续规则跳过。同一桶内若多个计数器同时请求拦截，返回诊断并舍弃该桶写入，配置可以通过条件选定唯一接收方。护甲父链在编译时限为 256 个定义，循环和超限带 INI 源位置。
 
-从录像 V11 起，到期计时器产生的伤害和派生事件在当帧收尾结算。串联效果等待阶段产生的命中、伤害钩子和子续体后再继续。[串联效果契约](effect-sequences.md)
+普通到期信号在自动武器结算后派发，产生的命中在状态脉冲之前结算。到期状态的护盾恢复因此可以读到同帧受击后的余量。串联效果等待当前阶段的命中、伤害钩子和子续体结算后再继续。[串联效果契约](effect-sequences.md) · [状态回归](../crates/engine-sim/tests/status_presets.rs)
 
 黄金护盾夹具使用现有计数器与信号，在同帧受击时刷新恢复截止帧。纯 INI 回归覆盖护甲继承、护盾溢出、致死前干预、同桶冲突、熔断及场景中的代际复用。当前录像测试覆盖计时器到期帧的生命变化，并从独立初始化重放全部帧。[护盾与伤害回归](../crates/engine-sim/tests/damage.rs) · [录制回归](../crates/engine-net/tests/recording.rs)
 
 ## 护甲前改写、数值表达式与阵营归属
 
-命中先乘火力倍率并进入 `OnPreArmorDamage`，随后计算本体护甲和受伤倍率，再进入 `OnPreTakeDamage`、致死前判定和生命写入。`Eff_SetDamage` 可在三个同步前置阶段改写当次有符号伤害。护甲前的 `Eff_RedirectDamageToCounter` 按 `Penetration` 留出穿透部分，对剩余伤害应用 `Cap` 和指定护甲的弹头倍率，再从计数器下限以上的容量吸收。零倍率使拦截段无需消耗容量。换算向零截断。`Spill` 将未吸收部分交给本体，`Discard` 丢弃未吸收的可拦截部分。同桶不兼容的改写撤销整桶并诊断。[护甲、穿透和冲突回归](../crates/engine-sim/tests/damage_values.rs)
+命中先乘火力倍率并进入 `OnPreArmorDamage`，该阶段提交的 `DamageTaken` 修饰器可影响本次命中。随后依次计算本体护甲和受伤倍率，再进入 `OnPreTakeDamage`、致死前判定和生命写入。`Eff_SetDamage` 可在三个同步前置阶段改写当次有符号伤害。护甲前的 `Eff_RedirectDamageToCounter` 按 `Penetration` 留出穿透部分，对剩余伤害应用 `Cap` 和指定护甲的弹头倍率，再从计数器下限以上的容量吸收。零倍率使拦截段无需消耗容量。换算向零截断。`Spill` 将未吸收部分交给本体，`Discard` 丢弃未吸收的可拦截部分。同桶不兼容的改写撤销整桶并诊断。[护甲、穿透和冲突回归](../crates/engine-sim/tests/damage_values.rs)
 
 `[ValueExpr:名称]` 将 `Expr` 编译为有界定点操作表，最多 16 层及 64 个指令。支持常量、实体生命、计数器、水平欧氏距离、算术、`Min`、`Max` 和 `Clamp`。整数计数与伤害写入向零截断；算术溢出饱和，除零按分子符号饱和，零除零为零。缺失角色或倒置的限幅区间会使该值不可用。武器和区域条件按表达式指令扣工作预算，事件数值效果使用具名效果工作额度。
 
@@ -27,4 +27,4 @@
 
 `OnPostDealDamage` 在受击方 `OnPostTakeDamage` 之后、死亡清理之前派发给有效来源的模板。`Self` 和 `Source` 都指向攻击者，`Target` 绑定原受击实体句柄。事件只读取实际正向生命损失。纯恢复用 `Eff_Heal(目标,表达式)`，同桶治疗合并后按生命上限截断，跳过受伤倍率及伤害钩子。既有负伤害仍按伤害管线结算。[治疗和来源回归](../crates/engine-sim/tests/heal_attribution.rs)
 
-发射与延期信号保存施法者 House，同目标同帧到期的信号仍从共同前态收集写入。伤害按目标、弹头、施法者 House 和包含代际的来源合并，各来源的命中独立计算火力。重置定时器保留最早到期请求及其归属。已失效的 `Source` 不能指向复用槽位，`CasterHouse` 仍可用于阵营级奖励。投射物、地格和延迟信号的持久快照进入状态哈希。[延迟归属回归](../crates/engine-sim/tests/caster_attribution.rs) [多来源伤害回归](../crates/engine-sim/tests/damage_sources.rs)
+发射、地格和延期信号保存施法者 House，同目标同帧到期的信号从共同前态收集写入。一个桶仅合并目标、弹头、`CasterHouse`、代际来源句柄与火力快照都相同的命中。各来源独立计算火力。重置定时器保留最早到期请求及其归属。旧 `Source` 句柄随代际失效，`CasterHouse` 仍可用于阵营级奖励。三类持久快照都进入状态哈希。[延迟归属回归](../crates/engine-sim/tests/caster_attribution.rs) · [多来源伤害回归](../crates/engine-sim/tests/damage_sources.rs)
