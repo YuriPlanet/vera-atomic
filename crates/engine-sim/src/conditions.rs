@@ -67,8 +67,26 @@ pub(super) fn supported_list(
     let mut remaining = MAX_VISITS;
     roots.iter().all(|&root| {
         work.push(Work::Op(root));
-        supported_root(rules, &mut work, &mut remaining, primitive)
+        supported_root(rules, &mut work, &mut remaining, primitive, false).is_ok()
     })
+}
+
+/// UI validation shares one caller-owned budget with subsequent evaluation.
+pub(super) fn supported_list_bounded(
+    rules: &Rules,
+    roots: &[Condition],
+    remaining: &mut usize,
+    primitive: &impl Fn(Condition) -> bool,
+) -> Result<(), bool> {
+    if roots.len() > MAX_VISITS {
+        return Err(false);
+    }
+    let mut work = Vec::new();
+    for &root in roots {
+        work.push(Work::Op(root));
+        supported_root(rules, &mut work, remaining, primitive, true)?;
+    }
+    Ok(())
 }
 
 fn supported_root(
@@ -76,30 +94,46 @@ fn supported_root(
     work: &mut Vec<Work>,
     remaining: &mut usize,
     primitive: &impl Fn(Condition) -> bool,
-) -> bool {
+    bound_frontier: bool,
+) -> Result<(), bool> {
     while let Some(item) = work.pop() {
         if *remaining == 0 {
-            return false;
+            return Err(true);
         }
         *remaining -= 1;
         if let Work::Op(op) = item {
             match op {
                 Condition::Ref(id) => {
+                    if bound_frontier && let Some(def) = rules.conditions.get(id.0 as usize) {
+                        let children = if def.op.is_some() {
+                            1
+                        } else if def.not.is_some() {
+                            2
+                        } else if !def.all.is_empty() {
+                            def.all.len().saturating_add(1)
+                        } else {
+                            def.any.len().saturating_add(1)
+                        };
+                        if work.len().saturating_add(children) > *remaining {
+                            return Err(true);
+                        }
+                    }
                     if !expand(rules, id, work) {
-                        return false;
+                        return Err(false);
                     }
                 }
-                _ if !primitive(op)
-                    || super::values::spend_condition_values(rules, op, remaining, false)
-                        .is_err() =>
-                {
-                    return false;
+                _ => {
+                    if !primitive(op) {
+                        return Err(false);
+                    }
+                    if super::values::spend_condition_values(rules, op, remaining, false).is_err() {
+                        return Err(true);
+                    }
                 }
-                _ => {}
             }
         }
     }
-    true
+    Ok(())
 }
 
 pub(super) fn evaluate(sim: &Sim, event: Event, id: ConditionId) -> bool {

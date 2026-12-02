@@ -7,6 +7,7 @@
 pub mod geometry;
 #[cfg(feature = "window")]
 pub mod gpu;
+pub mod presentation;
 pub mod terrain;
 
 use engine_math::{TERRAIN_LEVEL_Q32, terrain_level_z};
@@ -181,6 +182,9 @@ mod tests {
             appearance: None,
             template_id: 0,
             blueprint_pending: false,
+            health: None,
+            turret_facing: None,
+            teleport_seq: None,
         }
     }
     #[test]

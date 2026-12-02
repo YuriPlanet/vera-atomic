@@ -191,6 +191,21 @@ impl Sim {
                 spawned: false,
             },
         );
+        if self.presentation.is_some() {
+            self.record_presentation(PresentationEvent::ProjectileLaunched {
+                projectile: self.registry.id(entity).expect("registered projectile"),
+                template,
+                source: self.registry.id(source).expect("validated source"),
+                source_pose,
+                source_facing: self.facing_slot(source).expect("validated source"),
+                target: self.registry.id(target).expect("validated target"),
+                pose: self
+                    .spatial_pose_slot(entity)
+                    .expect("registered projectile pose"),
+                aim,
+                aim_z,
+            });
+        }
         Ok(entity)
     }
 
@@ -392,25 +407,37 @@ impl Sim {
             if !self.is_alive_slot(entity) {
                 continue;
             }
-            if arrived && !*fused {
+            if arrived && (!*fused || self.presentation.is_some()) {
                 let target = self
                     .position_slot(flight.target)
                     .is_some_and(|position| position.cell_floor() == flight.aim.cell_floor())
                     .then_some(flight.target);
-                self.drain(
-                    Event {
-                        bucket: Some(Bucket::ReachTarget),
-                        subject: SlotTarget::Entity(entity),
-                        source: Some(flight.source),
-                        caster_house: Some(flight.caster_house),
-                        target,
-                        depth: 0,
-                        sequence_parent: None,
-                    },
-                    &[],
-                    frame_derived,
-                    fused,
-                );
+                if self.presentation.is_some() {
+                    self.record_presentation(PresentationEvent::ProjectileArrived {
+                        projectile: self.registry.id(entity).expect("live projectile"),
+                        template: self.entities.templates[entity.slot as usize],
+                        pose: self
+                            .spatial_pose_slot(entity)
+                            .expect("live projectile pose"),
+                        target: target.and_then(|target| self.registry.id(target)),
+                    });
+                }
+                if !*fused {
+                    self.drain(
+                        Event {
+                            bucket: Some(Bucket::ReachTarget),
+                            subject: SlotTarget::Entity(entity),
+                            source: Some(flight.source),
+                            caster_house: Some(flight.caster_house),
+                            target,
+                            depth: 0,
+                            sequence_parent: None,
+                        },
+                        &[],
+                        frame_derived,
+                        fused,
+                    );
+                }
             }
             if (arrived || expired) && self.is_alive_slot(entity) {
                 self.despawn_entity(entity);

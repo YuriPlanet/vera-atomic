@@ -357,6 +357,9 @@ mod tests {
             appearance: None,
             template_id: 0,
             blueprint_pending: false,
+            health: None,
+            turret_facing: None,
+            teleport_seq: None,
         };
         let visual_alpha = [None, Some(1_i64 << 31), Some(1_i64 << 30)];
         for (template_id, pending, expected) in [
@@ -372,6 +375,7 @@ mod tests {
             let frame = RenderFramePacket {
                 frame: 0,
                 entities: vec![entity],
+                ..Default::default()
             };
             let geometry = build(
                 &camera,
@@ -435,7 +439,11 @@ mod tests {
                 appearance: None,
                 template_id: 0,
                 blueprint_pending: true,
+                health: None,
+                turret_facing: None,
+                teleport_seq: None,
             }],
+            ..Default::default()
         };
         let mut camera = Camera {
             center: [0.0; 2],
@@ -543,6 +551,9 @@ mod tests {
             appearance: None,
             template_id: 0,
             blueprint_pending: false,
+            health: None,
+            turret_facing: None,
+            teleport_seq: None,
         };
         let mut air = ground;
         air.handle = Handle(2);
@@ -551,6 +562,7 @@ mod tests {
         let frame = RenderFramePacket {
             frame: 0,
             entities: vec![ground, air],
+            ..Default::default()
         };
         let result = build(
             &camera,
@@ -581,6 +593,7 @@ mod tests {
                 &RenderFramePacket {
                     frame: 0,
                     entities: vec![ground, air],
+                    ..Default::default()
                 },
                 &[],
             ),

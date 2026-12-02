@@ -110,6 +110,7 @@ struct Case {
     enter: CounterId,
     exit: CounterId,
     attach: CounterId,
+    manager: engine_schema::QueueManagerId,
     speed: CounterId,
     resume_speed: CounterId,
 }
@@ -136,6 +137,7 @@ fn setup() -> Case {
         .iter()
         .find(|id| c.rules.abilities[id.0 as usize].trigger_mode == Some(TriggerMode::Active))
         .unwrap();
+    let manager = c.rules.abilities[build.0 as usize].queue_manager.unwrap();
     let enabler = c.symbols.template("Enabler").unwrap();
     let product = c.symbols.template("Product").unwrap();
     let money = c.symbols.counter("Money").unwrap();
@@ -188,6 +190,7 @@ fn setup() -> Case {
         enter,
         exit,
         attach,
+        manager,
         speed,
         resume_speed,
     }
@@ -227,6 +230,21 @@ fn container_pauses_work_and_preserves_escrow_without_busy_attempts() {
     let enter = toggle(&s, s.enter);
     s.sim.step(&[enter]).unwrap();
     assert!(s.sim.position(s.factory).is_none());
+    let observed = s
+        .sim
+        .observe_production(
+            HouseId(0),
+            engine_sim::UiQueueRef::Entity {
+                entity: s.factory,
+                manager: s.manager,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        observed.orders[0].phase,
+        engine_sim::UiProductionPhase::Paused
+    );
+    assert_eq!(observed.orders[0].progress.unwrap().whole, 1);
     for _ in 0..8 {
         s.sim.step(&[]).unwrap();
         assert_eq!(s.sim.production_work().attempts, 0);

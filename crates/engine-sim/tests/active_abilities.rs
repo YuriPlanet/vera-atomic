@@ -283,6 +283,19 @@ fn installment_waits_when_house_funds_are_short_then_continues() {
     request(&mut f);
     f.sim.step(&[]).unwrap();
     assert_eq!(f.sim.cast_session(f.caster).unwrap().charged_frames, 0);
+    let hash = f.sim.state_hash();
+    let view = f
+        .sim
+        .observe_ability(HouseId(0), f.caster, f.ability)
+        .unwrap();
+    assert_eq!(view.phase, engine_sim::UiAbilityPhase::Charging);
+    assert!(view.waiting_for_funds);
+    assert_eq!(view.progress.unwrap().whole, 0);
+    assert_eq!(
+        f.sim.observe_ability(HouseId(1), f.caster, f.ability),
+        Err(engine_sim::UiObservationError::NotOwner)
+    );
+    assert_eq!(hash, f.sim.state_hash());
     assert_eq!(
         f.sim.counter(ScopeTarget::House(HouseId(0)), f.money),
         Some(10)
@@ -295,6 +308,12 @@ fn installment_waits_when_house_funds_are_short_then_continues() {
         }])
         .unwrap();
     assert_eq!(f.sim.cast_session(f.caster).unwrap().charged_frames, 1);
+    assert!(
+        !f.sim
+            .observe_ability(HouseId(0), f.caster, f.ability)
+            .unwrap()
+            .waiting_for_funds
+    );
     assert_eq!(
         f.sim.counter(ScopeTarget::House(HouseId(0)), f.money),
         Some(20)

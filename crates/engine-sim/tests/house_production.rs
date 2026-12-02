@@ -78,6 +78,26 @@ fn house_orders_remain_queryable_and_cancellable_after_last_factory_loss() {
     let orders = c.sim.house_production_queue(HouseId(0), c.manager);
     assert_eq!(orders.len(), 2);
     c.sim.step(&[Command::Despawn { entity: factory }]).unwrap();
+    let view_key = engine_sim::UiQueueRef::House { manager: c.manager };
+    let hash = c.sim.state_hash();
+    let view = c.sim.observe_production(HouseId(0), view_key).unwrap();
+    assert_eq!(view.orders.len(), 2);
+    assert_eq!(view.orders[0].phase, engine_sim::UiProductionPhase::Paused);
+    assert_eq!(view.orders[0].assigned, Some(false));
+    assert_eq!(view.orders[0].progress.unwrap().whole, 1);
+    assert!(
+        c.sim
+            .observe_production(HouseId(1), view_key)
+            .unwrap()
+            .orders
+            .is_empty()
+    );
+    assert_eq!(
+        c.sim
+            .observe_production_bounded(HouseId(0), view_key, &mut 1),
+        Err(engine_sim::UiObservationError::BudgetExceeded)
+    );
+    assert_eq!(hash, c.sim.state_hash());
     assert_eq!(
         c.sim
             .house_production_order(HouseId(0), c.manager, orders[0].id)

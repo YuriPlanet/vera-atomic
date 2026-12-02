@@ -4,6 +4,90 @@
 use super::*;
 
 impl Sim {
+    /// Observe one mounted ability without copying captured entity lists.
+    pub fn observe_ability(
+        &self,
+        observer: HouseId,
+        entity: EntityId,
+        ability: AbilityId,
+    ) -> Result<crate::ui_view::UiAbility, crate::ui_view::UiObservationError> {
+        use crate::ui_view::UiObservationError;
+        let caster = self.ui_owned(observer, entity)?;
+        let template = self
+            .template_slot(caster)
+            .ok_or(UiObservationError::InvalidEntity)?;
+        if !self.rules.templates()[template.0 as usize]
+            .abilities
+            .contains(&ability)
+        {
+            return Err(UiObservationError::InvalidReference);
+        }
+        Ok(self.observe_mounted_ability(caster, ability))
+    }
+
+    pub(crate) fn observe_mounted_ability(
+        &self,
+        caster: SlotHandle,
+        ability: AbilityId,
+    ) -> crate::ui_view::UiAbility {
+        use crate::ui_view::{UiAbility, UiAbilityPhase, UiProgress};
+        let cooldown_until = self
+            .abilities
+            .cooldowns
+            .get(caster.slot as usize)
+            .and_then(Option::as_ref)
+            .filter(|c| c.generation == caster.generation)
+            .and_then(|c| {
+                c.entries
+                    .binary_search_by_key(&ability, |&(id, _)| id)
+                    .ok()
+                    .map(|index| c.entries[index].1)
+            })
+            .filter(|&due| due > self.frame);
+        let session = self.abilities.session(caster);
+        let active = session.filter(|s| s.ability == ability);
+        let phase = if let Some(s) = active {
+            if s.charging() {
+                UiAbilityPhase::Charging
+            } else if s.selection.is_some() {
+                UiAbilityPhase::Resolving
+            } else {
+                let needs_target = self.rules.abilities[ability.0 as usize]
+                    .cast_steps
+                    .get(s.stage as usize)
+                    .and_then(|id| self.rules.cast_steps.get(id.0 as usize))
+                    .is_some_and(|step| step.input.is_some());
+                if needs_target {
+                    UiAbilityPhase::WaitingTarget
+                } else {
+                    UiAbilityPhase::Ready
+                }
+            }
+        } else if cooldown_until.is_some() {
+            UiAbilityPhase::Cooldown
+        } else {
+            UiAbilityPhase::Idle
+        };
+        UiAbility {
+            ability,
+            cast: active.map(|s| s.id),
+            phase,
+            progress: active.map(|s| UiProgress::from_clock(s.clock, self.frame)),
+            stage: active.map(|s| s.stage),
+            selected: active.and_then(|s| s.selection.map(|v| v.public)),
+            cooldown_until,
+            waiting_for_funds: active.is_some_and(|s| s.waiting_for_charge_funds),
+            suspended: active.is_some_and(|_| !self.is_spatial(caster)),
+            zero_speed: active.is_some_and(|s| {
+                s.charging()
+                    && !s.clock.running()
+                    && !s.waiting_for_charge_funds
+                    && self.is_spatial(caster)
+            }),
+            busy: session.is_some(),
+        }
+    }
+
     pub fn cast_session(&self, caster: EntityId) -> Option<CastSnapshot> {
         let handle = self.registry.get(caster)?;
         let s = self.abilities.session(handle)?;

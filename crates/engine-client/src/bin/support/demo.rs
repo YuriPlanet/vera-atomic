@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use engine_map::{CellCoord, StaticMap};
 use engine_math::SimFixed;
-use engine_render_proto::{Cell, Entity, Handle, Layer, RenderFramePacket, TerrainPacket};
+use engine_render_proto::{
+    Cell, Entity, EntityMeter, Gauge, Handle, Layer, MeterError, RenderFramePacket, TerrainPacket,
+};
 use engine_schema::{IniLayer, Rules, compile_ini, compile_layers};
 use engine_sim::{Command, EntityId, HouseId, HouseSetup, MAX_ENTITIES, Position, Sim};
 
@@ -49,6 +51,9 @@ fn render_entity(
         appearance: None,
         template_id,
         blueprint_pending,
+        health: None,
+        turret_facing: None,
+        teleport_seq: None,
     }
 }
 
@@ -56,6 +61,7 @@ mod commands;
 mod map;
 mod replay;
 mod scenario;
+pub mod ui;
 pub use commands::Order;
 use map::{center_coordinate, layout, terrain_packet};
 
@@ -77,6 +83,8 @@ pub struct DemoSession {
     capture: Option<Recorder>,
 }
 
+mod presentation;
+
 impl DemoSession {
     pub fn visual_alpha(&self) -> Vec<Option<i64>> {
         self.rules
@@ -91,25 +99,88 @@ impl DemoSession {
     }
 
     pub fn snapshot(&self) -> RenderFramePacket {
-        let entities = self
-            .sim
-            .entities()
-            .filter_map(|handle| {
-                let pose = self.sim.spatial_pose(handle)?;
-                self.map.bounds()?.index(pose.position.cell_floor())?;
-                Some(render_entity(
-                    handle,
-                    pose,
-                    self.sim.facing(handle).unwrap_or(0),
-                    self.sim.owner(handle)?,
-                    self.sim.template(handle)?.0,
-                    self.sim.is_blueprint_pending(handle)?,
-                ))
-            })
-            .collect();
+        self.snapshot_with_audio(&[])
+    }
+
+    /// Resolve optional audio mappings on the client, from the same raw frame.
+    pub fn snapshot_with_audio(
+        &self,
+        audio: &[engine_client::presentation::AudioRule],
+    ) -> RenderFramePacket {
+        self.snapshot_with_budget(audio, 65_536)
+    }
+
+    fn snapshot_with_budget(
+        &self,
+        audio: &[engine_client::presentation::AudioRule],
+        mut meter_budget: usize,
+    ) -> RenderFramePacket {
+        let mut meters = Vec::new();
+        let mut meter_errors = Vec::new();
+        let mut meter_budget_exhausted = false;
+        let entities =
+            self.sim
+                .entities()
+                .filter_map(|handle| {
+                    let pose = self.sim.spatial_pose(handle)?;
+                    self.map.bounds()?.index(pose.position.cell_floor())?;
+                    let mut entity = render_entity(
+                        handle,
+                        pose,
+                        self.sim.facing(handle).unwrap_or(0),
+                        self.sim.owner(handle)?,
+                        self.sim.template(handle)?.0,
+                        self.sim.is_blueprint_pending(handle)?,
+                    );
+                    entity.health = self
+                        .sim
+                        .health(handle)
+                        .map(|(current, maximum)| Gauge { current, maximum });
+                    entity.teleport_seq = self.sim.teleport_seq(handle);
+                    if !meter_budget_exhausted {
+                        let result =
+                            self.sim
+                                .visit_entity_bindings(handle, &mut meter_budget, |value| {
+                                    match value {
+                                        Ok(value) => meters.push(EntityMeter {
+                                            entity: Handle(handle.to_wire()),
+                                            binding: value.binding.0,
+                                            slot: value.slot.0,
+                                            counter: value.counter.0,
+                                            value: value.value,
+                                            min: value.min,
+                                            max: value.max,
+                                        }),
+                                        Err(error) => meter_errors.push(MeterError {
+                                            entity: Handle(handle.to_wire()),
+                                            binding: Some(error.binding.0),
+                                        }),
+                                    }
+                                });
+                        match result {
+                            Err(engine_sim::UiObservationError::BudgetExceeded) => {
+                                meter_budget_exhausted = true
+                            }
+                            Err(_) => meter_errors.push(MeterError {
+                                entity: Handle(handle.to_wire()),
+                                binding: None,
+                            }),
+                            Ok(()) => {}
+                        }
+                    }
+                    Some(entity)
+                })
+                .collect();
+        let mut transient_fx = self.presentation_frame();
+        transient_fx.audio_triggers =
+            engine_client::presentation::audio_triggers(&transient_fx.cues, audio);
         RenderFramePacket {
             frame: self.sim.frame(),
             entities,
+            meters,
+            meter_errors,
+            meter_budget_exhausted,
+            transient_fx,
         }
     }
 

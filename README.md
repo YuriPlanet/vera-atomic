@@ -5,7 +5,7 @@
 VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mod 创作者**的 **原子化 INI 驱动 RTS 引擎**。它保留红警经典的格网微操手感，直接复用现有 `MIX / SHP / VXL / HVA / TMP / PAL / .map` 资源与双层 INI 习惯；Mod 作者无需编写任何编程语言，也不再受限于 C++ 补丁钩子，即可通过标签、计数器、条件、状态、效果链与高层预设自由拼装新玩法，而不追逐 1:1 复刻 `gamemd.exe` 或历史冷门包袱。
 
 > [!NOTE]
-> **当前阶段**进入 M4a。M3 已交付生产与经济、主动技能、容器挂点和工厂数据链。32 玩家、20,000 活实体规模场景覆盖移动、生命周期、状态验证、出厂和施法积压。商业 RA2/YR 素材由本机正版安装提供。[路线图](docs/roadmap.md)
+> **当前阶段**进入 M4a。M3 已交付生产与经济、主动技能、容器挂点、工厂数据链和局部友军让格。32 玩家、20,000 活实体规模场景覆盖移动、生命周期、状态验证、出厂和施法积压。商业 RA2/YR 素材由本机正版安装提供。[路线图](docs/roadmap.md)
 
 ---
 
@@ -16,7 +16,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 | **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V20 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
 | **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`、自动武器与飞行、生产与经济、多段选点技能、容器与挂点、陆地蓝图占地、局部友军让格、V26 回放 | 混合地形占地、复杂容器组合、空中碰撞、遭遇战 AI |
 | **地图与资产** | 原版 `.map` 地形高度与 `GroundTrack` 通行网格导入、A* 有界寻路与局部编队、按需地格信号、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 只读解码 | 桥梁表面、32 玩家战争迷雾、`.vpak` 容器（署名清单与离线内容指纹） |
-| **客户端与联机** | `RenderFramePacket` 只读表现防火墙、静态地形缓冲 + `wgpu` 窗口渲染、框选/移动/追加巡逻、无界面入口 `vera-headless`、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | `UiBindingPacket` 与声明式 UI 画布、硬件深度缓冲批渲染、声明式视觉层、CnCNet 战役启动和 L2 锁步联机 |
+| **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议与瞬态事件交接、静态地形缓冲 + `wgpu` 窗口渲染、框选/移动/追加巡逻、无界面入口 `vera-headless`、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 声明式侧栏、硬件深度缓冲批渲染、真实素材与瞬态效果、CnCNet 战役启动和 L2 锁步联机 |
 
 ---
 
@@ -45,7 +45,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 | `engine-map` | 静态分块地形网格（`StaticMap`）、有界格坐标与原版 `.map` 导入 |
 | `engine-sim` | 唯一权威仿真内核（`#![forbid(unsafe_code)]`，禁用 `String`、`BTreeMap`/`BTreeSet`、`HashMap`/`HashSet`、浮点与墙钟） |
 | `engine-net` | 版本化输入录像、逐帧 `state_hash` 离线校验（及后续锁步联机与 CnCNet L2 传输） |
-| `engine-render-proto` | 跨线程只读表现协议（`RenderFramePacket` / `TerrainPacket`） |
+| `engine-render-proto` | 跨线程只读表现协议（`RenderFramePacket` / `TerrainPacket` / `UiBindingPacket`） |
 | `engine-client` | 纯表现库与渲染入口（默认 `app` + `window` 启动 `vera-client`；`--no-default-features --features app` 启动无窗口 `vera-headless`） |
 
 ---

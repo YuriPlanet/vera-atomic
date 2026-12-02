@@ -422,6 +422,7 @@ impl Sim {
                         },
                     );
                     self.commit_spatial_pose(entity, pose.expect("prepared pose"));
+                    self.presentation_teleport(entity);
                 }
                 TopologyOp::Exit { .. } => {
                     self.set_topology_state(entity, TopologyState::default());
@@ -434,12 +435,14 @@ impl Sim {
                     self.insert_spatial_membership(entity);
                     self.occupy_cells(entity, pose.position, &cells);
                     self.resume_entity_operations(entity);
+                    self.presentation_teleport(entity);
                 }
                 TopologyOp::Detach { .. } => {
                     self.set_topology_state(entity, TopologyState::default());
                     let pose = pose.expect("prepared pose");
                     self.commit_spatial_pose(entity, pose);
                     self.occupy_cells(entity, pose.position, &cells);
+                    self.presentation_teleport(entity);
                 }
                 TopologyOp::Place { .. } => {
                     self.set_topology_state(entity, TopologyState::default());

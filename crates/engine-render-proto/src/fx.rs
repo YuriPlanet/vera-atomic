@@ -1,0 +1,78 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Committed logical cues. Coordinates are captured in Q32.32 world cells.
+
+use crate::{Handle, Layer};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Point {
+    pub x: i64,
+    pub y: i64,
+    pub z: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pose {
+    pub position: Point,
+    pub layer: Layer,
+    pub surface_id: u16,
+}
+
+/// Logical events carry identities and poses, never asset or audio decisions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CueKind {
+    WeaponFired {
+        source: Handle,
+        source_template: u32,
+        weapon_slot: u32,
+        weapon_index: u32,
+        ability: u32,
+        source_pose: Pose,
+        facing: u16,
+        target: Option<(Handle, Pose)>,
+    },
+    ProjectileLaunched {
+        projectile: Handle,
+        template: u32,
+        source: Handle,
+        source_pose: Pose,
+        source_facing: u16,
+        target: Handle,
+        pose: Pose,
+        aim: Point,
+    },
+    ProjectileArrived {
+        projectile: Handle,
+        template: u32,
+        pose: Pose,
+        target: Option<Handle>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cue {
+    pub frame: u64,
+    /// Zero-based order in the observed frame, including other cue kinds.
+    pub sequence: u32,
+    pub kind: CueKind,
+}
+
+/// A presentation-owned mapping of a logical cue to an audio asset ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioTrigger {
+    pub frame: u64,
+    pub sequence: u32,
+    pub sound: u32,
+    pub position: Point,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CueFrame {
+    pub frame: u64,
+    pub cues: Vec<Cue>,
+    /// Empty unless a presentation-side audio mapping was supplied.
+    pub audio_triggers: Vec<AudioTrigger>,
+    /// Cues discarded at capture because its configured capacity was reached.
+    pub dropped: usize,
+}
