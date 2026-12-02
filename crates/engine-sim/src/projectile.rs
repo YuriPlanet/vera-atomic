@@ -47,7 +47,7 @@ pub(super) fn valid_locomotor(locomotor: &LocomotorDef) -> bool {
 pub(super) struct Flight {
     source: SlotHandle,
     caster_house: HouseId,
-    target: SlotHandle,
+    target: Option<SlotHandle>,
     origin: Position,
     aim: Position,
     scatter_x: i64,
@@ -73,9 +73,12 @@ pub(super) struct FlightUpdate {
 
 impl Flight {
     pub(super) fn hash(&self, hash: &mut Fnv) {
-        for handle in [self.source, self.target] {
-            hash.u32(handle.slot);
-            hash.u32(handle.generation);
+        hash.u32(self.source.slot);
+        hash.u32(self.source.generation);
+        hash.u8(u8::from(self.target.is_some()));
+        if let Some(target) = self.target {
+            hash.u32(target.slot);
+            hash.u32(target.generation);
         }
         hash.u32(self.caster_house.0);
         hash.i64(self.aim.x.to_bits());
@@ -123,12 +126,47 @@ impl Sim {
         firepower: i64,
         owner: HouseId,
     ) -> Result<SlotHandle, StepError> {
-        let source_pose = self
-            .spatial_pose_slot(source)
+        self.spatial_pose_slot(source)
             .ok_or(StepError::InvalidProjectileSource)?;
         let target_pose = self
             .spatial_pose_slot(target)
             .ok_or(StepError::InvalidProjectileTarget)?;
+        self.launch_projectile_to(
+            source,
+            Some(target),
+            target_pose,
+            template,
+            firepower,
+            owner,
+        )
+    }
+
+    pub(super) fn launch_projectile_at_cell(
+        &mut self,
+        source: SlotHandle,
+        cell: CellCoord,
+        template: TemplateId,
+        firepower: i64,
+        owner: HouseId,
+    ) -> Result<SlotHandle, StepError> {
+        let target_pose = self
+            .ground_pose_at_cell(cell)
+            .ok_or(StepError::InvalidProjectileTarget)?;
+        self.launch_projectile_to(source, None, target_pose, template, firepower, owner)
+    }
+
+    fn launch_projectile_to(
+        &mut self,
+        source: SlotHandle,
+        target: Option<SlotHandle>,
+        target_pose: SpatialPose,
+        template: TemplateId,
+        firepower: i64,
+        owner: HouseId,
+    ) -> Result<SlotHandle, StepError> {
+        let source_pose = self
+            .spatial_pose_slot(source)
+            .ok_or(StepError::InvalidProjectileSource)?;
         let position = source_pose.position;
         let target_position = target_pose.position;
         let def = self
@@ -198,7 +236,7 @@ impl Sim {
                 source: self.registry.id(source).expect("validated source"),
                 source_pose,
                 source_facing: self.facing_slot(source).expect("validated source"),
-                target: self.registry.id(target).expect("validated target"),
+                target: target.and_then(|target| self.registry.id(target)),
                 pose: self
                     .spatial_pose_slot(entity)
                     .expect("registered projectile pose"),
@@ -207,6 +245,13 @@ impl Sim {
             });
         }
         Ok(entity)
+    }
+
+    pub(super) fn is_ground_projectile(&self, entity: SlotHandle) -> bool {
+        self.entities
+            .projectiles
+            .get(entity.slot)
+            .is_some_and(|flight| flight.target.is_none())
     }
 
     pub(super) fn impact_firepower(&self, entity: SlotHandle) -> Option<i64> {
@@ -266,7 +311,9 @@ impl Sim {
                 .expect("projectile profile");
             flight.age += 1;
             if profile.trajectory == Trajectory::Guided
-                && let Some(target) = self.spatial_pose_slot(flight.target)
+                && let Some(target) = flight
+                    .target
+                    .and_then(|target| self.spatial_pose_slot(target))
             {
                 flight.aim = Position {
                     x: SimFixed::from_bits(math::offset(
@@ -395,7 +442,8 @@ impl Sim {
                         subject: SlotTarget::Entity(entity),
                         source: Some(flight.source),
                         caster_house: Some(flight.caster_house),
-                        target: Some(flight.target),
+                        target: flight.target,
+                        target_cell: flight.target.is_none().then(|| flight.aim.cell_floor()),
                         depth: 0,
                         sequence_parent: None,
                     },
@@ -408,10 +456,10 @@ impl Sim {
                 continue;
             }
             if arrived && (!*fused || self.presentation.is_some()) {
-                let target = self
-                    .position_slot(flight.target)
-                    .is_some_and(|position| position.cell_floor() == flight.aim.cell_floor())
-                    .then_some(flight.target);
+                let target = flight.target.filter(|&target| {
+                    self.position_slot(target)
+                        .is_some_and(|position| position.cell_floor() == flight.aim.cell_floor())
+                });
                 if self.presentation.is_some() {
                     self.record_presentation(PresentationEvent::ProjectileArrived {
                         projectile: self.registry.id(entity).expect("live projectile"),
@@ -430,6 +478,7 @@ impl Sim {
                             source: Some(flight.source),
                             caster_house: Some(flight.caster_house),
                             target,
+                            target_cell: flight.target.is_none().then(|| flight.aim.cell_floor()),
                             depth: 0,
                             sequence_parent: None,
                         },

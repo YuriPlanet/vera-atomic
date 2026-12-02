@@ -142,6 +142,8 @@ pub(crate) fn compute_unsupported(
                 | EventKind::EnterContainer
                 | EventKind::ExitContainer
                 | EventKind::CounterChanged(_)
+                | EventKind::HouseDefeated
+                | EventKind::HouseTagLost(_)
                 | EventKind::CustomSignal(_)
         ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
             || damage_event
@@ -249,6 +251,14 @@ pub(crate) fn compute_unsupported(
         };
         let reason = if !trigger_ok {
             Some(RuntimeUnsupportedReason::Trigger(e.event))
+        } else if matches!(
+            e.event,
+            EventKind::HouseDefeated | EventKind::HouseTagLost(_)
+        ) && !e.global
+        {
+            Some(RuntimeUnsupportedReason::Field(
+                "House events require Global=yes",
+            ))
         } else if e.order.is_some() && !pre_damage {
             Some(RuntimeUnsupportedReason::Field(
                 "Order outside synchronous damage",

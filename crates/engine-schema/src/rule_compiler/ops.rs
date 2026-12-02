@@ -44,6 +44,8 @@ impl Parse for EventOp {
         let result = match (name, args.as_slice()) {
             ("OnSpawn", []) => Self::Spawn,
             ("OnCounterChanged", [a0]) => Self::CounterChanged(CounterId::parse(a0, i)?),
+            ("OnHouseDefeated", []) => Self::HouseDefeated,
+            ("OnHouseTagLost", [tag]) => Self::HouseTagLost(TagId::parse(tag, i)?),
             ("OnProducedFromFactory", []) => Self::ProducedFromFactory,
             ("OnReachTarget", []) => Self::ReachTarget,
             ("OnEntityEnterArea", []) => Self::EntityEnterArea,
@@ -139,6 +141,12 @@ impl Parse for EffectOp {
             }
             ("Eff_DetachEntity", [a]) => Self::DetachEntity(ActorSelector::parse(a, i)?),
             ("Eff_PlaceBlueprint", [a]) => Self::PlaceBlueprint(ActorSelector::parse(a, i)?),
+            ("Eff_PlaceBlueprintAt", [actor, destination]) => Self::PlaceBlueprintAt(
+                ActorSelector::parse(actor, i)?,
+                DestinationSelector::parse(destination, i)?,
+            ),
+            ("Eff_DefeatHouse", [actor]) => Self::DefeatHouse(ActorSelector::parse(actor, i)?),
+            ("Eff_VictoryHouse", [actor]) => Self::VictoryHouse(ActorSelector::parse(actor, i)?),
             ("Eff_RecordOwner", [a]) => Self::RecordOwner(ActorSelector::parse(a, i)?),
             ("Eff_TransferOwner", [a, b]) => {
                 Self::TransferOwner(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)

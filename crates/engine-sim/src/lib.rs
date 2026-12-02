@@ -78,6 +78,13 @@ pub struct SpatialPose {
     pub surface_id: u16,
 }
 impl Position {
+    fn at_cell_center(cell: CellCoord) -> Self {
+        Self {
+            x: SimFixed::from_bits((i64::from(cell.x) << 32) + (1 << 31)),
+            y: SimFixed::from_bits((i64::from(cell.y) << 32) + (1 << 31)),
+        }
+    }
+
     /// Convert fixed-point coordinates to a cell, rounding toward negative infinity.
     pub fn cell_floor(self) -> CellCoord {
         CellCoord {
@@ -116,6 +123,37 @@ pub enum Command {
         entities: Vec<EntityId>,
         points: Vec<CellCoord>,
         append: bool,
+    },
+    AttackMove {
+        house: HouseId,
+        entities: Vec<EntityId>,
+        target: CellCoord,
+        append: bool,
+    },
+    Stop {
+        house: HouseId,
+        entities: Vec<EntityId>,
+    },
+    Guard {
+        house: HouseId,
+        entities: Vec<EntityId>,
+        /// With no destination, each unit guards its own movement anchor.
+        target: Option<CellCoord>,
+    },
+    Attack {
+        house: HouseId,
+        entities: Vec<EntityId>,
+        target: EntityId,
+    },
+    ForceAttack {
+        house: HouseId,
+        entities: Vec<EntityId>,
+        target: AbilityTarget,
+    },
+    SetRallyPoint {
+        house: HouseId,
+        factories: Vec<EntityId>,
+        target: CellCoord,
     },
     RequestAbility {
         house: HouseId,
@@ -202,6 +240,7 @@ pub enum DiagnosticKind {
     AreaWorkLimit,
     ConflictingDamageWrites,
     ConflictingCounterWrites,
+    ConflictingHouseOutcomeWrites,
     InvalidDamageRewrite,
 }
 
@@ -230,6 +269,8 @@ pub use entity_view::RenderEntityView;
 mod events;
 mod frame;
 mod hash;
+mod house_outcome;
+pub use house_outcome::HouseOutcome;
 mod house_tags;
 mod identity;
 pub use identity::EntityId;
@@ -286,6 +327,7 @@ pub struct Sim {
     entities: EntityStore,
     registry: identity::EntityRegistry,
     houses: Vec<House>,
+    house_outcomes: Vec<HouseOutcome>,
     house_tags: house_tags::HouseTags,
     auto_production: auto_production::AutoProduction,
     house_setup: Vec<HouseSetup>,
@@ -396,6 +438,8 @@ impl Sim {
             .collect();
         let rules_fingerprint = rules.fingerprint();
         let auto_production = auto_production::AutoProduction::new(&rules, house_count as usize);
+        let mut house_tags = house_tags::HouseTags::new(house_count as usize);
+        house_tags.watch_rules(&rules);
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
         let movement = movement::Movement::new(map.as_deref());
         let tile_effects = tile_effects::TileEffects::new(map.as_deref());
@@ -422,7 +466,8 @@ impl Sim {
             entities: EntityStore::new(tag_count, counter_count),
             registry: identity::EntityRegistry::default(),
             houses,
-            house_tags: house_tags::HouseTags::new(house_count as usize),
+            house_outcomes: vec![HouseOutcome::Active; house_count as usize],
+            house_tags,
             auto_production,
             alliances: scopes::new_groups(setups.iter().map(|h| h.alliance)),
             sides: scopes::new_groups(setups.iter().map(|h| h.side)),

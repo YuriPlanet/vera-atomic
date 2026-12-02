@@ -13,8 +13,8 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
-| **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V20 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
-| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`、自动武器与飞行、生产与经济、多段选点技能、容器与挂点、陆地蓝图占地、局部友军让格、V26 回放 | 混合地形占地、复杂容器组合、空中碰撞、遭遇战 AI |
+| **规则与编译** | `compile_ini` / `compile_layers` 分层 INI 编译、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V21 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
+| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`、自动武器与飞行、生产与经济、多段选点技能、容器与挂点、陆地蓝图占地、局部友军让格、RTS 操控与数据化胜负、V27 回放 | 混合地形占地、复杂容器组合、空中碰撞、遭遇战 AI |
 | **地图与资产** | 原版 `.map` 地形高度与 `GroundTrack` 通行网格导入、A* 有界寻路与局部编队、按需地格信号、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 只读解码 | 桥梁表面、32 玩家战争迷雾、`.vpak` 容器（署名清单与离线内容指纹） |
 | **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，TMP/SHP/VXL 深度渲染，声明式生产和技能侧栏，框选/移动/追加巡逻，无界面入口 `vera-headless`，[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 完整对局操作、任意目标格建造确认、VPL 光照、CnCNet 战役启动和 L2 锁步联机 |
 
@@ -102,9 +102,9 @@ cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03
 
 点击 `Build` 入队，侧栏显示生产进度并在出厂后提示 `BLUEPRINT READY`。打开 `Preview` 页并点击 `Preview`，移动鼠标预览占地。预览页使用选中的待放置蓝图或自动选择一张可用蓝图。绿格可用，红格被占用或地基不符。
 
-点击 `Mark Entity` 后点地图上可见的实体，提交目标时会短暂高亮。示例中的 `Mark Area` 请选择步兵附近的格子。按 `Esc` 退出预览或取消技能选点。目标格确认落位随核心操控切片交付。重放带额外规则层的窗口录像时，给 `vera-headless verify` 传入同一份 `--rules`。[House 原稿](crates/engine-client/tests/fixtures/sidebar-house.ini) · [侧栏布局原稿](crates/engine-client/tests/fixtures/sidebar-house.ui.ini)
+点击 `Mark Entity` 后点地图上可见的实体，提交目标时会短暂高亮。`Mark Area` 请选择步兵附近的格子。按 `Esc` 退出预览或取消技能选点。重放带额外规则层的窗口录像时，给 `vera-headless verify` 传入同一份 `--rules`。[House 原稿](crates/engine-client/tests/fixtures/sidebar-house.ini) · [侧栏布局原稿](crates/engine-client/tests/fixtures/sidebar-house.ui.ini)
 
-窗口操作：**左键拖框**选择单位，**右键**移动；按 `P` 进入巡逻草稿模式后**右键**打点，`Enter` 提交、`Shift+Enter` 追加、`Esc` 取消；**滚轮**缩放，**中键拖动**或 `WASD` / 方向键平移。
+默认左键选择或下令，右键取消，右拖平移。可用 `--right-click-orders` 切换到 Vera20k 可选的右键下令模式。按 `Z` 打开巡逻草稿，选点后按 `Enter` 提交。将两份示例文件改为 `rts-controls.ini` 和 `rts-controls.ui.ini`，即可用 `D` 部署，`K` 维修，`L` 变卖。选中部署后的工厂，按 `Q` 打开建造页，生产完成后在 `Placement` 页点 `Place Annex` 并选择可用地格。[默认键表与规则契约](docs/rts-controls.md)
 
 **窗口录制与无界面逐帧核验**（从首次下达指令开始计帧，默认录 1,000 帧）：
 
@@ -140,7 +140,7 @@ Linux 下二进制无 `.exe` 后缀。远端 `M2 scale replay` 运行常态移�
 
 **回放格式与基线刷新原则**
 
-M3 冻结基线使用录像 V26、状态哈希 V28、规则编码 V20。仓库保留 `movement-lifecycle` 与 `combat` 两份逐帧基准，各 500 帧。两份回归均验证第 200 帧的输入变化首次在该帧产生差异。仅在仿真语义或编码有明确变更并审查差分后刷新。[战斗验收](docs/tile-effects.md#500-帧战斗录像) · [主动技能契约](docs/abilities.md)
+当前基线使用录像 V27、状态哈希 V29、规则编码 V21。仓库保留 `movement-lifecycle` 与 `combat` 两份逐帧基准，各 500 帧。两份回归均验证第 200 帧的输入变化首次在该帧产生差异。仅在仿真语义或编码有明确变更并审查差分后刷新。[战斗验收](docs/tile-effects.md#500-帧战斗录像) · [主动技能契约](docs/abilities.md)
 
 `CellSpread` 正范围的默认形状为圆。需要旧方形溅射的 INI 应声明 `SplashShape=Square`。[溅射迁移](docs/projectile-flight.md#弹头范围伤害)
 

@@ -276,21 +276,26 @@ impl Sim {
             else {
                 return Ok(());
             };
-            let Some((dx, dy)) = self.rules.abilities[ability.0 as usize]
-                .queue_manager
-                .and_then(|id| self.rules.queue_managers[id.0 as usize].rally_offset)
-            else {
-                return Ok(());
-            };
-            let Some(origin) = self.position_slot(factory).map(Position::cell_floor) else {
-                return Ok(());
-            };
-            let Some((x, y)) = origin.x.checked_add(dx).zip(origin.y.checked_add(dy)) else {
-                return Err((rule, DiagnosticKind::InvalidTopology));
+            let cell = if let Some(&cell) = self.entities.rally_points.get(factory.slot) {
+                cell
+            } else {
+                let Some((dx, dy)) = self.rules.abilities[ability.0 as usize]
+                    .queue_manager
+                    .and_then(|id| self.rules.queue_managers[id.0 as usize].rally_offset)
+                else {
+                    return Ok(());
+                };
+                let Some(origin) = self.position_slot(factory).map(Position::cell_floor) else {
+                    return Ok(());
+                };
+                let Some((x, y)) = origin.x.checked_add(dx).zip(origin.y.checked_add(dy)) else {
+                    return Err((rule, DiagnosticKind::InvalidTopology));
+                };
+                CellCoord { x, y }
             };
             writes.push(PendingWrite {
                 target: SlotTarget::Entity(child),
-                op: Write::Move(CellCoord { x, y }),
+                op: Write::Move(cell),
                 rule,
                 event,
                 damage_origin: None,
@@ -389,6 +394,14 @@ impl Sim {
                     _ => TopologyOp::Place { entity },
                 })
             }
+            Effect::PlaceBlueprintAt(actor, engine_schema::DestinationSelector::TargetCell) => {
+                let (Some(SlotTarget::Entity(entity)), Some(cell)) =
+                    (self.actor_target(event, actor), event.target_cell)
+                else {
+                    return Ok(());
+                };
+                Some(TopologyOp::PlaceAt { entity, cell })
+            }
             _ => None,
         };
         if let Some(op) = topology {
@@ -402,12 +415,30 @@ impl Sim {
             return Ok(());
         }
         if let Effect::DealDamage(actor, input, warhead, source) = effect {
-            let Some(SlotTarget::Entity(center)) = bound_target
+            let mut center = bound_target
                 .map(SlotTarget::Entity)
-                .or_else(|| self.actor_target(event, actor))
-            else {
+                .or_else(|| self.actor_target(event, actor));
+            let ground_impact = event.bucket == Some(Bucket::ReachTarget)
+                && event
+                    .entity()
+                    .is_some_and(|entity| self.is_ground_projectile(entity));
+            let ground = event.target_cell.filter(|_| {
+                bound_target.is_none()
+                    && event.target.is_none()
+                    && ((actor == ActorSelector::Target
+                        && (matches!(rule, EffectOrigin::Ability(..)) || ground_impact))
+                        || (ground_impact
+                            && actor == ActorSelector::Self_
+                            && warhead.is_some_and(|id| {
+                                self.rules.warheads[id.0 as usize].cell_spread > 0
+                            })))
+            });
+            if ground.is_some() {
+                center = None;
+            }
+            if !matches!(center, Some(SlotTarget::Entity(_))) && ground.is_none() {
                 return Ok(());
-            };
+            }
             let Some(damage) = self.eval_integer(event, input) else {
                 return self.invalid_ordered_value(rule);
             };
@@ -422,9 +453,18 @@ impl Sim {
             } else {
                 None
             };
-            let contacts = self
-                .damage_contacts(center, damage, warhead, &mut budget.splash)
-                .map_err(|()| (rule, DiagnosticKind::SplashWorkLimit))?;
+            let contacts = match center {
+                Some(SlotTarget::Entity(center)) => {
+                    self.damage_contacts(center, damage, warhead, &mut budget.splash)
+                }
+                _ => self.ground_damage_contacts(
+                    Position::at_cell_center(ground.expect("ground center")),
+                    damage,
+                    warhead,
+                    &mut budget.splash,
+                ),
+            }
+            .map_err(|()| (rule, DiagnosticKind::SplashWorkLimit))?;
             for (entity, amount) in contacts.into_iter() {
                 writes.push(PendingWrite {
                     target: SlotTarget::Entity(entity),
@@ -434,6 +474,26 @@ impl Sim {
                     damage_origin,
                 });
             }
+            return Ok(());
+        }
+
+        if let Effect::SpawnEntity(template) = effect
+            && matches!(rule, EffectOrigin::Ability(..))
+            && event.target.is_none()
+            && event.target_cell.is_some()
+            && bound_target.is_none()
+        {
+            let Some(SlotTarget::Entity(source)) = self.actor_target(event, ActorSelector::Source)
+            else {
+                return Ok(());
+            };
+            writes.push(PendingWrite {
+                target: SlotTarget::Global,
+                op: Write::Launch(template, source),
+                rule,
+                event,
+                damage_origin: None,
+            });
             return Ok(());
         }
 
@@ -515,6 +575,12 @@ impl Sim {
             Effect::RemoveStatus(actor, id) => (actor, Write::Status(id, false)),
             Effect::PreventDeath => (ActorSelector::Self_, Write::PreventDeath),
             Effect::DestroyEntity(actor) => (actor, Write::Destroy),
+            Effect::DefeatHouse(actor) => {
+                (actor, Write::HouseOutcome(crate::HouseOutcome::Defeated))
+            }
+            Effect::VictoryHouse(actor) => {
+                (actor, Write::HouseOutcome(crate::HouseOutcome::Victorious))
+            }
             Effect::SignalAfter(actor, signal, delay)
             | Effect::ResetTimer(actor, signal, delay) => {
                 (actor, Write::Signal(signal, TimerWrite::reset(delay)))

@@ -207,7 +207,7 @@ fn legacy_rule_and_prototype_operations_are_rejected() {
 #[test]
 fn encodes_actor_aware_operations_and_global_event() {
     let c = compile("[Tag:T]\n[Counter:C]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Event:R]\nEvent=OnSpawn()\nGlobal=yes\nCondition=Cond_HasTag(Self,T,false),Cond_CounterGTE(OwnerHouse,C,5)\nEffect=Eff_SetTag(OwnerHouse,T,true),Eff_AddCounter(Self,C,-2)\n").unwrap();
-    let mut expected = vec![0x56, 0x41, 0, 20];
+    let mut expected = vec![0x56, 0x41, 0, 21];
     expected.extend_from_slice(&1u32.to_le_bytes()); // tag count
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(0); // Entity scope
@@ -340,6 +340,16 @@ fn reports_each_independent_eager_cycle_once() {
         references,
         "Condition:A -> Condition:B, Condition:A -> Condition:C, Condition:B -> Condition:A, Condition:C -> Condition:A"
     );
+}
+
+#[test]
+fn obsolete_trigger_modes_are_rejected_statically() {
+    for mode in ["Passive", "Continuous"] {
+        let errors = compile(&format!("[Ability:Legacy]\nTriggerMode={mode}\n")).unwrap_err();
+        assert!(errors.iter().any(|error| {
+            error.section == "Ability:Legacy" && error.line == 2 && error.message.contains(mode)
+        }));
+    }
 }
 
 #[test]

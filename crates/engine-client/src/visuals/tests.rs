@@ -112,6 +112,11 @@ fn shot_flh_uses_committed_pose_facing_and_logical_slot() {
         },
         facing,
         target: None,
+        aim: Pose {
+            position: Point { x: 0, y: 0, z: 0 },
+            layer: Layer::Ground,
+            surface_id: 0,
+        },
     };
     assert!(config.is_beam(&cue(0)));
     assert_eq!(

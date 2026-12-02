@@ -7,6 +7,8 @@ mod arbitration;
 mod damage_stages;
 mod enqueue;
 mod expansion;
+#[cfg(test)]
+mod outcome_tests;
 mod ownership;
 mod submission;
 mod transfer;
@@ -42,6 +44,7 @@ enum Field {
     Transform(TemplateId, engine_schema::TransformInherit),
     Enqueue(AbilityId),
     Move(i32, i32),
+    HouseOutcome,
 }
 
 #[derive(Clone, Copy)]
@@ -66,6 +69,7 @@ enum Write {
     Transform(TemplateId, engine_schema::TransformInherit),
     Enqueue(AbilityId),
     Move(CellCoord),
+    HouseOutcome(crate::HouseOutcome),
 }
 
 #[derive(Clone, Copy)]
@@ -120,6 +124,7 @@ impl Write {
                 crate::topology::TopologyOp::Attach { host, .. } => Field::Topology(2, Some(host)),
                 crate::topology::TopologyOp::Detach { .. } => Field::Topology(3, None),
                 crate::topology::TopologyOp::Place { .. } => Field::Topology(4, None),
+                crate::topology::TopologyOp::PlaceAt { .. } => Field::Topology(5, None),
             },
             Self::RecordOwner => Field::Owner(0, None),
             Self::TransferOwner(house) => Field::Owner(1, Some(house)),
@@ -127,6 +132,7 @@ impl Write {
             Self::Transform(template, inherit) => Field::Transform(template, inherit),
             Self::Enqueue(ability) => Field::Enqueue(ability),
             Self::Move(cell) => Field::Move(cell.x, cell.y),
+            Self::HouseOutcome(_) => Field::HouseOutcome,
         }
     }
 
@@ -150,6 +156,7 @@ impl Write {
             (Self::Damage(_, a), Self::Damage(_, b)) | (Self::Heal(a), Self::Heal(b)) => *a += b,
             (Self::Modifier(_, _, a), Self::Modifier(_, _, b)) => *a = (*a).min(b),
             (Self::TileEffect(_) | Self::PreventDeath | Self::SetDamage(_) | Self::Destroy, _) => {}
+            (Self::HouseOutcome(a), Self::HouseOutcome(b)) => debug_assert_eq!(*a, b),
             _ => unreachable!("writes are grouped by field"),
         }
     }
@@ -228,6 +235,15 @@ fn spend_effect_work(budget: &mut usize, count: usize, rule: EffectOrigin) -> Bu
 }
 
 impl PendingWrite {
+    pub(super) fn place_at_target(self) -> Option<(SlotHandle, CellCoord, EffectOrigin)> {
+        match self.op {
+            Write::Topology(crate::topology::TopologyOp::PlaceAt { entity, cell }) => {
+                Some((entity, cell, self.rule))
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn cast_debit(
         event: Event,
         origin: EffectOrigin,

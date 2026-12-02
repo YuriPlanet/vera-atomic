@@ -9,6 +9,175 @@ use engine_math::SimFixed;
 use engine_schema::{IniLayer, compile_layers};
 use engine_sim::{HouseSetup, Position};
 
+#[test]
+fn configured_blueprint_preview_confirms_the_selected_cell() {
+    let rules = include_str!("../../../../tests/fixtures/sidebar-house.ini").replace("\r\n", "\n").replace("Initial=100", "Initial=0").replace(
+        "[Ability:PlacePlan]\nTriggerMode=Active\nEffects=Eff_PlaceBlueprint(Self)",
+        "[Ability:PlacePlan]\nTriggerMode=Active\nCostMode=Prepay\nCost=Funds(10)\nCastSteps=PlaceCell\n[CastStep:PlaceCell]\nInput=Cell\nEffects=Eff_PlaceBlueprintAt(Self,TargetCell)");
+    let compiled = compile_layers(&[
+        IniLayer {
+            name: "demo.ini",
+            text: include_str!("../demo.ini"),
+        },
+        IniLayer {
+            name: "sidebar-house.ini",
+            text: &rules,
+        },
+    ])
+    .unwrap();
+    let scout = compiled.symbols.template("Scout").unwrap();
+    let plan = compiled.symbols.template("Plan").unwrap();
+    let map = StaticMap::from_cells(
+        (0..8)
+            .flat_map(|y| {
+                (0..8).map(move |x| {
+                    (
+                        CellCoord { x, y },
+                        TerrainCell {
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                        },
+                    )
+                })
+            })
+            .collect(),
+    )
+    .unwrap();
+    let spawn = |template, x, y| Command::Spawn {
+        template,
+        house: LOCAL_HOUSE,
+        position: Position {
+            x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
+            y: SimFixed::from_bits((i64::from(y) << 32) + (1 << 31)),
+        },
+    };
+    let mut host = SessionHost::new(
+        map,
+        compiled,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        vec![spawn(scout, 1, 1), spawn(plan, 4, 4)],
+    )
+    .unwrap();
+    let ui = include_str!("../../../../tests/fixtures/sidebar-house.ui.ini")
+        .replace("\r\n", "\n")
+        .replace(
+            "Action=PreviewBlueprint",
+            "Action=PreviewBlueprint\nAbility=PlacePlan",
+        );
+    let config = SidebarConfig::compile("ui.ini", &ui, host.rules(), host.symbols()).unwrap();
+    let mut sidebar = WindowSidebar {
+        sidebar: Sidebar::new(config),
+        layout: None,
+        preview: None,
+        target: None,
+        tracked: None,
+        request_pending: false,
+        tracked_cast: None,
+        feedback: None,
+        pending_target: None,
+    };
+    let entity = host
+        .sim()
+        .entities()
+        .find(|&id| host.sim().template(id) == Some(plan))
+        .unwrap();
+    let selection = BTreeSet::from([Handle(entity.to_wire())]);
+    sidebar
+        .refresh(&host, &host.snapshot(), &selection, [800, 600])
+        .unwrap();
+    assert!(sidebar.click(button(&sidebar, "Preview"), &host).is_none());
+    sidebar
+        .refresh(&host, &host.snapshot(), &selection, [800, 600])
+        .unwrap();
+    let request = sidebar.click(button(&sidebar, "Preview"), &host).unwrap();
+    assert_eq!(sidebar.preview, Some(entity));
+    host.step(std::slice::from_ref(&request)).unwrap();
+    assert!(!host.sim().ability_diagnostics().is_empty());
+    assert!(sidebar.command_submitted(
+        &request,
+        &host,
+        !host.sim().ability_diagnostics().is_empty(),
+    ));
+    assert_eq!(sidebar.preview, None);
+    assert!(!sidebar.cast_active());
+    sidebar
+        .refresh(&host, &host.snapshot(), &selection, [800, 600])
+        .unwrap();
+    assert!(shows(&sidebar, "ORDER REJECTED"));
+    let funds = host.symbols().counter("Funds").unwrap();
+    host.step(&[Command::AddCounter {
+        target: engine_sim::ScopeTarget::House(LOCAL_HOUSE),
+        counter: funds,
+        delta: 10,
+    }])
+    .unwrap();
+    sidebar
+        .refresh(&host, &host.snapshot(), &selection, [800, 600])
+        .unwrap();
+    let request = sidebar.click(button(&sidebar, "Preview"), &host).unwrap();
+    let scout_entity = host
+        .sim()
+        .entities()
+        .find(|&id| host.sim().template(id) == Some(scout))
+        .unwrap();
+    let ability = host.symbols().ability("PlacePlan").unwrap();
+    let unrelated = Command::RequestAbility {
+        house: LOCAL_HOUSE,
+        caster: scout_entity,
+        ability,
+    };
+    host.step(&[unrelated, request.clone()]).unwrap();
+    assert!(!host.sim().ability_diagnostics().is_empty());
+    assert!(!sidebar.command_submitted(&request, &host, true));
+    assert_eq!(sidebar.preview, Some(entity));
+    assert!(sidebar.cast_active());
+    let cancel = sidebar
+        .cancel_cast()
+        .expect("successful cast is cancellable");
+    host.step(&[cancel]).unwrap();
+    sidebar
+        .refresh(&host, &host.snapshot(), &selection, [800, 600])
+        .unwrap();
+    assert!(!sidebar.cast_active());
+    host.step(&[Command::AddCounter {
+        target: engine_sim::ScopeTarget::House(LOCAL_HOUSE),
+        counter: funds,
+        delta: 10,
+    }])
+    .unwrap();
+    sidebar
+        .refresh(&host, &host.snapshot(), &selection, [800, 600])
+        .unwrap();
+    let request = sidebar.click(button(&sidebar, "Preview"), &host).unwrap();
+    host.step(std::slice::from_ref(&request)).unwrap();
+    assert!(host.sim().ability_diagnostics().is_empty());
+    sidebar.command_submitted(&request, &host, false);
+    sidebar
+        .refresh(&host, &host.snapshot(), &selection, [800, 600])
+        .unwrap();
+    let target = sidebar.target.unwrap();
+    assert_eq!(target.input, CastInput::Cell);
+    let blocked = AbilityTarget::Cell(CellCoord { x: 1, y: 1 });
+    host.step(&[target.choose(blocked)]).unwrap();
+    sidebar.target_submitted(target, blocked);
+    sidebar.observe_target_submission(&host);
+    sidebar
+        .refresh(&host, &host.snapshot(), &selection, [800, 600])
+        .unwrap();
+    assert_eq!(sidebar.preview, Some(entity));
+    assert!(shows(&sidebar, "TARGET REJECTED"));
+    assert!(sidebar.target.unwrap().is_current(&host));
+    let cell = CellCoord { x: 6, y: 4 };
+    host.step(&[target.choose(AbilityTarget::Cell(cell))])
+        .unwrap();
+    assert_eq!(host.sim().position(entity).unwrap().cell_floor(), cell);
+    assert_eq!(host.sim().is_blueprint_pending(entity), Some(false));
+}
+
 fn button(sidebar: &WindowSidebar, label: &str) -> [f32; 2] {
     sidebar
         .layout
@@ -34,6 +203,137 @@ fn shows(sidebar: &WindowSidebar, expected: &str) -> bool {
         .draws
         .iter()
         .any(|draw| matches!(draw, SidebarDraw::Text { text, .. } if text == expected))
+}
+
+#[test]
+fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
+    let extra = "\n[Tag:AltMarker]\n[Entity:AltScout]\nComponents=Transform,Abilities\nAbilities=AltDeploy\n[Ability:AltDeploy]\nTriggerMode=Active\nEffects=Eff_SetTag(Self,AltMarker,true)\n[UiButton:AltDeployButton]\nPanel=Orders\nVisibleCondition=Cond_HasTag(Self,AltScout)\n";
+    let rules = include_str!("../../../../tests/fixtures/rts-controls.ini");
+    let compiled = compile_layers(&[
+        IniLayer {
+            name: "demo.ini",
+            text: include_str!("../demo.ini"),
+        },
+        IniLayer {
+            name: "rts-controls.ini",
+            text: rules,
+        },
+        IniLayer {
+            name: "extra.ini",
+            text: extra,
+        },
+    ])
+    .unwrap();
+    let scout = compiled.symbols.template("Scout").unwrap();
+    let alt = compiled.symbols.template("AltScout").unwrap();
+    let deploy = compiled.symbols.ability("Deploy").unwrap();
+    let alt_deploy = compiled.symbols.ability("AltDeploy").unwrap();
+    let map = StaticMap::from_cells(
+        (0..8)
+            .flat_map(|y| {
+                (0..8).map(move |x| {
+                    (
+                        CellCoord { x, y },
+                        TerrainCell {
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                        },
+                    )
+                })
+            })
+            .collect(),
+    )
+    .unwrap();
+    let spawn = |template, house, x| Command::Spawn {
+        template,
+        house,
+        position: Position {
+            x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
+            y: SimFixed::from_bits((1_i64 << 32) + (1 << 31)),
+        },
+    };
+    let mut host = SessionHost::new(
+        map,
+        compiled,
+        vec![
+            HouseSetup {
+                side: 0,
+                alliance: 0,
+            },
+            HouseSetup {
+                side: 1,
+                alliance: 1,
+            },
+        ],
+        vec![
+            spawn(scout, LOCAL_HOUSE, 1),
+            spawn(alt, LOCAL_HOUSE, 3),
+            spawn(scout, HouseId(1), 7),
+        ],
+    )
+    .unwrap();
+    let ui = format!(
+        "{}\n[Button:AltDeploy]\nPanel=Orders\nRuleButton=AltDeployButton\nAbility=AltDeploy\nAction=RequestAbility\nTacticalAction=Deploy\nLabel=Alt Deploy\n",
+        include_str!("../../../../tests/fixtures/rts-controls.ui.ini")
+    );
+    let config = SidebarConfig::compile("ui", &ui, host.rules(), host.symbols()).unwrap();
+    let mut sidebar = WindowSidebar {
+        sidebar: Sidebar::new(config),
+        layout: None,
+        preview: None,
+        target: None,
+        tracked: None,
+        request_pending: false,
+        tracked_cast: None,
+        feedback: None,
+        pending_target: None,
+    };
+    let ids: Vec<_> = host.sim().entities().collect();
+    let owned = ids[0];
+    let alternate = ids[1];
+    let enemy = ids[2];
+    assert!(
+        sidebar
+            .tactical_ability(&host, enemy, TacticalAbility::Deploy)
+            .is_none()
+    );
+    assert!(
+        sidebar
+            .tactical_ability(&host, owned, TacticalAbility::Repair)
+            .is_none()
+    );
+    assert!(
+        sidebar
+            .tactical_ability(&host, owned, TacticalAbility::Sell)
+            .is_none()
+    );
+    assert!(
+        matches!(sidebar.tactical_ability(&host, alternate, TacticalAbility::Deploy), Some(Command::RequestAbility { caster, ability, .. }) if caster == alternate && ability == alt_deploy)
+    );
+    let command = sidebar
+        .tactical_ability(&host, owned, TacticalAbility::Deploy)
+        .unwrap();
+    assert!(
+        matches!(command, Command::RequestAbility { caster, ability, .. } if caster == owned && ability == deploy)
+    );
+    host.step(&[command]).unwrap();
+    assert!(
+        sidebar
+            .tactical_ability(&host, owned, TacticalAbility::Deploy)
+            .is_none()
+    );
+    let outpost = host
+        .sim()
+        .entities()
+        .find(|&id| host.sim().template(id) == host.symbols().template("Outpost"))
+        .unwrap();
+    assert!(
+        matches!(sidebar.tactical_ability(&host, outpost, TacticalAbility::Sell), Some(Command::RequestAbility { caster, .. }) if caster == outpost)
+    );
+    assert!(sidebar.select_tactical_tab(TacticalTab::Structure));
+    assert!(sidebar.select_tactical_tab(TacticalTab::Unit));
+    assert!(!sidebar.select_tactical_tab(TacticalTab::Defense));
 }
 
 #[test]
@@ -210,7 +510,7 @@ Tags=FactoryEligible
             .is_none()
     );
     host.step(std::slice::from_ref(&first)).unwrap();
-    sidebar.command_submitted(&first, host.sim().frame(), false);
+    sidebar.command_submitted(&first, &host, false);
     sidebar
         .refresh(&host, &host.snapshot(), &empty, [800, 600])
         .unwrap();
@@ -344,7 +644,7 @@ fn configured_hits_submit_trusted_production_and_targeting_then_preview_read_onl
         .click(button(&sidebar, "Mark Entity"), host)
         .unwrap();
     host.step(std::slice::from_ref(&cast)).unwrap();
-    sidebar.command_submitted(&cast, host.sim().frame(), false);
+    sidebar.command_submitted(&cast, host, false);
     sidebar
         .refresh(host, &host.snapshot(), &no_selection, viewport)
         .unwrap();
@@ -375,7 +675,7 @@ fn configured_hits_submit_trusted_production_and_targeting_then_preview_read_onl
 
     let cast = sidebar.click(button(&sidebar, "Mark Area"), host).unwrap();
     host.step(std::slice::from_ref(&cast)).unwrap();
-    sidebar.command_submitted(&cast, host.sim().frame(), false);
+    sidebar.command_submitted(&cast, host, false);
     sidebar
         .refresh(host, &host.snapshot(), &no_selection, viewport)
         .unwrap();

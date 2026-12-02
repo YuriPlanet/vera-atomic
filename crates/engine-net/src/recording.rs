@@ -18,8 +18,11 @@ use engine_sim::{
 
 use super::{InputLog, Replay, ReplayWorld};
 
+mod command;
+use command::commands_to;
+
 const MAGIC: &[u8; 7] = b"VAREPL\0";
-const VERSION: u8 = 26;
+const VERSION: u8 = 27;
 pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_FRAMES: usize = 1_000_000;
 const MAX_COMMANDS: usize = MAX_ENTITIES + MAX_PLAYERS as usize;
@@ -159,207 +162,6 @@ fn count_to(out: &mut Vec<u8>, value: usize, maximum: usize) -> io::Result<()> {
     u32_to(out, value as u32);
     Ok(())
 }
-fn cell_to(out: &mut Vec<u8>, value: CellCoord) {
-    out.extend_from_slice(&value.x.to_le_bytes());
-    out.extend_from_slice(&value.y.to_le_bytes());
-}
-
-fn target_to(out: &mut Vec<u8>, target: ScopeTarget) {
-    match target {
-        ScopeTarget::Entity(handle) => {
-            out.push(0);
-            u64_to(out, handle.to_wire());
-        }
-        ScopeTarget::House(HouseId(house)) => {
-            out.push(1);
-            u32_to(out, house);
-        }
-        ScopeTarget::Ally(AllianceId(id)) => {
-            out.push(2);
-            u32_to(out, id);
-        }
-        ScopeTarget::Side(SideId(id)) => {
-            out.push(3);
-            u32_to(out, id);
-        }
-        ScopeTarget::Global => out.push(4),
-    }
-}
-
-fn handles_to(out: &mut Vec<u8>, handles: &[EntityId]) -> io::Result<()> {
-    count_to(out, handles.len(), MAX_ENTITIES)?;
-    for &handle in handles {
-        u64_to(out, handle.to_wire());
-    }
-    Ok(())
-}
-
-fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result<()> {
-    count_to(out, commands.len(), MAX_COMMANDS)?;
-    for command in commands {
-        validate_references(command)?;
-        match command {
-            Command::Spawn {
-                template,
-                house,
-                position,
-            } => {
-                out.push(0);
-                u32_to(out, template.0);
-                u32_to(out, house.0);
-                out.extend_from_slice(&position.x.to_bits().to_le_bytes());
-                out.extend_from_slice(&position.y.to_bits().to_le_bytes());
-            }
-            Command::Despawn { entity } => {
-                out.push(1);
-                u64_to(out, entity.to_wire());
-            }
-            Command::AddCounter {
-                target,
-                counter,
-                delta,
-            } => {
-                out.push(2);
-                target_to(out, *target);
-                u32_to(out, counter.0);
-                out.extend_from_slice(&delta.to_le_bytes());
-            }
-            Command::SetAlliance { house, alliance } => {
-                out.push(3);
-                u32_to(out, house.0);
-                u32_to(out, *alliance);
-            }
-            Command::Move {
-                house,
-                entities,
-                target,
-                append,
-            } => {
-                out.push(4);
-                u32_to(out, house.0);
-                out.push(u8::from(*append));
-                handles_to(out, entities)?;
-                cell_to(out, *target);
-            }
-            Command::Patrol {
-                house,
-                entities,
-                points,
-                append,
-            } => {
-                out.push(5);
-                u32_to(out, house.0);
-                out.push(u8::from(*append));
-                handles_to(out, entities)?;
-                count_to(out, points.len(), MAX_WAYPOINTS)?;
-                for &point in points {
-                    cell_to(out, point);
-                }
-            }
-            Command::RequestAbility {
-                house,
-                caster,
-                ability,
-            } => {
-                out.push(6);
-                u32_to(out, house.0);
-                u64_to(out, caster.to_wire());
-                u32_to(out, ability.0);
-            }
-            Command::CancelOperation { house, operation } => {
-                out.push(7);
-                u32_to(out, house.0);
-                match operation {
-                    OperationId::EntityProduction { entity, order } => {
-                        out.push(0);
-                        u64_to(out, entity.to_wire());
-                        u64_to(out, order.0);
-                    }
-                    OperationId::EntityCast { entity, cast } => {
-                        out.push(1);
-                        u64_to(out, entity.to_wire());
-                        u64_to(out, cast.0);
-                    }
-                    OperationId::HouseProduction { manager, order } => {
-                        out.push(2);
-                        u32_to(out, manager.0);
-                        u64_to(out, order.0);
-                    }
-                }
-            }
-            Command::SelectAbilityTarget {
-                house,
-                caster,
-                cast,
-                target,
-            } => {
-                out.push(8);
-                u32_to(out, house.0);
-                u64_to(out, caster.to_wire());
-                u64_to(out, cast.0);
-                match target {
-                    AbilityTarget::Entity(entity) => {
-                        out.push(0);
-                        u64_to(out, entity.to_wire());
-                    }
-                    AbilityTarget::Cell(cell) => {
-                        out.push(1);
-                        cell_to(out, *cell);
-                    }
-                }
-            }
-        }
-        if out.len() as u64 > MAX_BYTES {
-            return Err(invalid("recording exceeds the byte limit"));
-        }
-    }
-    Ok(())
-}
-
-fn validate_references(command: &Command) -> io::Result<()> {
-    let bad_house = |house: &HouseId| house.0 >= MAX_PLAYERS;
-    let bad_handle = |entity: &EntityId| EntityId::from_wire(entity.to_wire()).is_none();
-    let bad = match command {
-        Command::Spawn { house, .. } | Command::SetAlliance { house, .. } => bad_house(house),
-        Command::Despawn { entity } => bad_handle(entity),
-        Command::AddCounter { target, .. } => match target {
-            ScopeTarget::House(house) => bad_house(house),
-            ScopeTarget::Entity(entity) => bad_handle(entity),
-            _ => false,
-        },
-        Command::Move {
-            house, entities, ..
-        }
-        | Command::Patrol {
-            house, entities, ..
-        } => bad_house(house) || entities.iter().any(bad_handle),
-        Command::RequestAbility { house, caster, .. } => bad_house(house) || bad_handle(caster),
-        Command::CancelOperation { house, operation } => {
-            bad_house(house)
-                || match operation {
-                    OperationId::EntityProduction { entity, .. }
-                    | OperationId::EntityCast { entity, .. } => bad_handle(entity),
-                    OperationId::HouseProduction { .. } => false,
-                }
-        }
-        Command::SelectAbilityTarget {
-            house,
-            caster,
-            target,
-            ..
-        } => {
-            bad_house(house)
-                || bad_handle(caster)
-                || matches!(target, AbilityTarget::Entity(entity) if bad_handle(entity))
-        }
-    };
-    if bad {
-        Err(invalid("invalid replay player or entity reference"))
-    } else {
-        Ok(())
-    }
-}
-
 struct Input<'a>(&'a [u8]);
 
 impl Input<'_> {
@@ -425,105 +227,6 @@ impl Input<'_> {
             y: i32::from_le_bytes(self.take()?),
         })
     }
-    fn target(&mut self) -> io::Result<ScopeTarget> {
-        match self.u8()? {
-            0 => Ok(ScopeTarget::Entity(self.handle()?)),
-            1 => Ok(ScopeTarget::House(self.house()?)),
-            2 => Ok(ScopeTarget::Ally(AllianceId(self.u32()?))),
-            3 => Ok(ScopeTarget::Side(SideId(self.u32()?))),
-            4 => Ok(ScopeTarget::Global),
-            _ => Err(invalid("unknown replay scope")),
-        }
-    }
-    fn command(&mut self) -> io::Result<Command> {
-        match self.u8()? {
-            0 => Ok(Command::Spawn {
-                template: TemplateId(self.u32()?),
-                house: self.house()?,
-                position: Position {
-                    x: SimFixed::from_bits(self.i64()?),
-                    y: SimFixed::from_bits(self.i64()?),
-                },
-            }),
-            1 => Ok(Command::Despawn {
-                entity: self.handle()?,
-            }),
-            2 => Ok(Command::AddCounter {
-                target: self.target()?,
-                counter: CounterId(self.u32()?),
-                delta: self.i64()?,
-            }),
-            3 => Ok(Command::SetAlliance {
-                house: self.house()?,
-                alliance: self.u32()?,
-            }),
-            4 => {
-                let house = self.house()?;
-                let append = self.bool()?;
-                let entities = self.list(MAX_ENTITIES, Self::handle)?;
-                Ok(Command::Move {
-                    house,
-                    append,
-                    entities,
-                    target: self.cell()?,
-                })
-            }
-            5 => {
-                let house = self.house()?;
-                let append = self.bool()?;
-                let entities = self.list(MAX_ENTITIES, Self::handle)?;
-                let points = self.list(MAX_WAYPOINTS, Self::cell)?;
-                Ok(Command::Patrol {
-                    house,
-                    append,
-                    entities,
-                    points,
-                })
-            }
-            6 => Ok(Command::RequestAbility {
-                house: self.house()?,
-                caster: self.handle()?,
-                ability: AbilityId(self.u32()?),
-            }),
-            7 => {
-                let house = self.house()?;
-                let operation = match self.u8()? {
-                    0 => OperationId::EntityProduction {
-                        entity: self.handle()?,
-                        order: ProductionOrderId(self.u64()?),
-                    },
-                    1 => OperationId::EntityCast {
-                        entity: self.handle()?,
-                        cast: CastId(self.u64()?),
-                    },
-                    2 => OperationId::HouseProduction {
-                        manager: QueueManagerId(self.u32()?),
-                        order: ProductionOrderId(self.u64()?),
-                    },
-                    _ => return Err(invalid("unknown cancellable operation")),
-                };
-                Ok(Command::CancelOperation { house, operation })
-            }
-            8 => {
-                let house = self.house()?;
-                let caster = self.handle()?;
-                let cast = CastId(self.u64()?);
-                let target = match self.u8()? {
-                    0 => AbilityTarget::Entity(self.handle()?),
-                    1 => AbilityTarget::Cell(self.cell()?),
-                    _ => return Err(invalid("unknown ability target")),
-                };
-                Ok(Command::SelectAbilityTarget {
-                    house,
-                    caster,
-                    cast,
-                    target,
-                })
-            }
-            _ => Err(invalid("unknown replay command")),
-        }
-    }
-
     fn log(&mut self) -> io::Result<(InputLog, Vec<u64>)> {
         let setup = self.list(MAX_COMMANDS, Self::command)?;
         let count = self.count(MAX_FRAMES)?;
@@ -689,7 +392,7 @@ mod tests {
 
     #[test]
     fn ability_target_and_cancel_layout_and_validation() {
-        assert_eq!(VERSION, 26);
+        assert_eq!(VERSION, 27);
         let house = HouseId(MAX_PLAYERS - 1);
         let caster = EntityId::from_wire((4u64 << 32) | 1).unwrap();
         let entity = EntityId::from_wire((2u64 << 32) | 7).unwrap();

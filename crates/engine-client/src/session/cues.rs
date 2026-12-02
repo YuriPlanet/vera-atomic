@@ -39,6 +39,7 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             source_pose,
             facing,
             target,
+            aim,
         } => CueKind::WeaponFired {
             source: handle(source),
             source_template: source_template.0,
@@ -47,7 +48,8 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             ability: ability.0,
             source_pose: pose(source_pose),
             facing,
-            target: target.map(|(id, position)| (handle(id), pose(position))),
+            target: target.map(handle),
+            aim: pose(aim),
         },
         PresentationEvent::ProjectileLaunched {
             projectile,
@@ -65,7 +67,7 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             source: handle(source),
             source_pose: pose(source_pose),
             source_facing,
-            target: handle(target),
+            target: target.map(handle),
             pose: pose(projectile_pose),
             aim: point(aim, aim_z),
         },
@@ -184,10 +186,11 @@ mod tests {
             ability: AbilityId(4),
             source_pose,
             facing: 123,
-            target: Some((target, air)),
+            target: Some(target),
+            aim: air,
         });
         assert!(
-            matches!(fire, CueKind::WeaponFired { source: Handle(id), source_pose: Pose { position: Point { x: -11, y: 12, z: 13 }, surface_id: 2, .. }, facing: 123, target: Some((Handle(target_id), Pose { position: Point { z: 15, .. }, .. })), .. } if id == source.to_wire() && target_id == target.to_wire())
+            matches!(fire, CueKind::WeaponFired { source: Handle(id), source_pose: Pose { position: Point { x: -11, y: 12, z: 13 }, surface_id: 2, .. }, facing: 123, target: Some(Handle(target_id)), aim: Pose { position: Point { z: 15, .. }, .. }, .. } if id == source.to_wire() && target_id == target.to_wire())
         );
         let launch = cue_kind(PresentationEvent::ProjectileLaunched {
             projectile,
@@ -195,7 +198,7 @@ mod tests {
             source,
             source_pose,
             source_facing: 123,
-            target,
+            target: Some(target),
             pose: air,
             aim: Position {
                 x: SimFixed::from_bits(33),
@@ -211,6 +214,32 @@ mod tests {
                     layer: Layer::Air,
                     ..
                 },
+                aim: Point {
+                    x: 33,
+                    y: -44,
+                    z: 55
+                },
+                ..
+            }
+        ));
+        let ground_launch = cue_kind(PresentationEvent::ProjectileLaunched {
+            projectile,
+            template: TemplateId(5),
+            source,
+            source_pose,
+            source_facing: 123,
+            target: None,
+            pose: air,
+            aim: Position {
+                x: SimFixed::from_bits(33),
+                y: SimFixed::from_bits(-44),
+            },
+            aim_z: SimFixed::from_bits(55),
+        });
+        assert!(matches!(
+            ground_launch,
+            CueKind::ProjectileLaunched {
+                target: None,
                 aim: Point {
                     x: 33,
                     y: -44,

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod combat;
 mod hash;
 mod motion;
 mod occupancy;
@@ -48,6 +49,7 @@ pub enum MovementDiagnosticKind {
     FormationBudget,
     FormationFull,
     Congested,
+    CombatBudget,
 }
 impl MovementDiagnosticKind {
     pub fn is_order_rejection(self) -> bool {
@@ -76,6 +78,10 @@ enum OrderKind {
     Patrol = 1,
     YieldPending = 2,
     Yielding = 3,
+    AttackMove = 4,
+    Guard = 5,
+    Stopping = 6,
+    ForceHold = 7,
 }
 #[derive(Default)]
 struct Anchor {
@@ -92,6 +98,13 @@ struct Unit {
     reserved: Option<CellCoord>,
     arrivals: u64,
     cycles: u64,
+    combat_target: Option<SlotHandle>,
+    chase_destination: Option<CellCoord>,
+    chase_candidate_target: Option<(CellCoord, bool)>,
+    chase_attempt: u8,
+    combat_paused: bool,
+    force_movement: bool,
+    guard_retry_at: Option<u64>,
 }
 #[derive(Default)]
 pub(super) struct Movement {
@@ -99,6 +112,9 @@ pub(super) struct Movement {
     units: DenseSparseSet<Unit>,
     occupancy: Occupancy,
     active: BitSet,
+    combat: BitSet,
+    combat_cursor: Option<u32>,
+    combat_slots: Vec<u32>,
     moved_this_frame: BitSet,
     requests: PathQueue,
     search: SearchWorkspace,
@@ -234,6 +250,7 @@ impl Movement {
             }
         }
         self.active.set(entity.slot as usize, false);
+        self.combat.set(entity.slot as usize, false);
     }
 
     pub(super) fn facing(&self, entity: SlotHandle) -> u16 {
@@ -347,6 +364,49 @@ impl Sim {
         append: bool,
         patrol: bool,
     ) {
+        self.issue_movement_kind(
+            house,
+            entities,
+            points,
+            append,
+            if patrol {
+                OrderKind::Patrol
+            } else {
+                OrderKind::Move
+            },
+        );
+    }
+
+    fn movement_actor_valid(&self, house: HouseId, entity: SlotHandle) -> bool {
+        if !self.is_alive_slot(entity)
+            || self.entities.owners[entity.slot as usize] != house
+            || !self.can_move_topology(entity)
+            || self
+                .movement
+                .anchors
+                .get(entity.slot as usize)
+                .and_then(Option::as_ref)
+                .and_then(|anchor| anchor.cell)
+                .is_none()
+        {
+            return false;
+        }
+        let template =
+            &self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize];
+        template.locomotor.is_some_and(|id| {
+            self.rules.locomotors[id.0 as usize].mode
+                == Some(engine_schema::LocomotorMode::GroundTrack)
+        })
+    }
+
+    fn issue_movement_kind(
+        &mut self,
+        house: HouseId,
+        entities: &[SlotHandle],
+        points: &[CellCoord],
+        append: bool,
+        kind: OrderKind,
+    ) {
         let Some(map) = self.map.as_ref() else {
             self.reject_move();
             return;
@@ -366,26 +426,21 @@ impl Sim {
         source.sort_unstable();
         if source.windows(2).any(|w| w[0] == w[1])
             || source.iter().any(|&e| {
-                if !self.is_alive_slot(e) || self.entities.owners[e.slot as usize] != house {
-                    return true;
-                }
-                if !self.can_move_topology(e) {
-                    return true;
-                }
-                let template =
-                    &self.rules.templates()[self.entities.templates[e.slot as usize].0 as usize];
-                let Some(locomotor) = template.locomotor else {
-                    return true;
-                };
-                if self.rules.locomotors[locomotor.0 as usize].mode
-                    != Some(engine_schema::LocomotorMode::GroundTrack)
-                {
+                if !self.movement_actor_valid(house, e) {
                     return true;
                 }
                 let queued = self.movement.units.get(e.slot).map_or(0, |unit| {
                     unit.orders
                         .iter()
-                        .filter(|o| matches!(o.kind, OrderKind::Move | OrderKind::Patrol))
+                        .filter(|o| {
+                            matches!(
+                                o.kind,
+                                OrderKind::Move
+                                    | OrderKind::Patrol
+                                    | OrderKind::AttackMove
+                                    | OrderKind::Guard
+                            )
+                        })
                         .map(|o| o.points.len())
                         .sum::<usize>()
                 });
@@ -493,13 +548,22 @@ impl Sim {
             }
         }
         for (entity, destinations) in source.into_iter().zip(assigned) {
-            self.install_movement_order(entity, destinations, append, patrol);
+            let armed = !self.rules.templates()
+                [self.entities.templates[entity.slot as usize].0 as usize]
+                .weapon_slots
+                .is_empty();
+            let entity_kind = if kind == OrderKind::AttackMove && !armed {
+                OrderKind::Move
+            } else {
+                kind
+            };
+            self.install_movement_order(entity, destinations, append, entity_kind);
         }
         self.movement.work.orders_accepted += 1;
     }
 
     pub(super) fn commit_prepared_movement(&mut self, entity: SlotHandle, destination: CellCoord) {
-        self.install_movement_order(entity, vec![destination], false, false);
+        self.install_movement_order(entity, vec![destination], false, OrderKind::Move);
         self.movement.work.orders_accepted += 1;
     }
 
@@ -508,8 +572,11 @@ impl Sim {
         entity: SlotHandle,
         points: Vec<CellCoord>,
         append: bool,
-        patrol: bool,
+        kind: OrderKind,
     ) {
+        if !append {
+            self.clear_force_attack(entity);
+        }
         self.movement.cancel_pending_yield(entity);
         if self.movement.units.get(entity.slot).is_none() {
             self.movement.units.insert(entity.slot, Unit::default());
@@ -525,18 +592,41 @@ impl Sim {
                 unit.path.clear();
             }
             unit.orders.clear();
+            unit.combat_target = None;
+            unit.chase_destination = None;
+            unit.chase_candidate_target = None;
+            unit.chase_attempt = 0;
+            unit.combat_paused = false;
+            unit.force_movement = false;
+            unit.guard_retry_at = None;
             unit.retries = 0;
             unit.replans = 0;
         }
+        if append
+            && unit.force_movement
+            && unit
+                .orders
+                .front()
+                .is_some_and(|order| order.kind == OrderKind::ForceHold)
+        {
+            unit.orders.pop_front();
+        }
         unit.orders.push_back(Order {
             points,
-            kind: if patrol {
-                OrderKind::Patrol
-            } else {
-                OrderKind::Move
-            },
+            kind,
             index: 0,
         });
+        let armed = !self.rules.templates()
+            [self.entities.templates[entity.slot as usize].0 as usize]
+            .weapon_slots
+            .is_empty();
+        self.movement.combat.set(
+            entity.slot as usize,
+            unit.force_movement
+                || unit.orders.front().is_some_and(|order| {
+                    order.kind == OrderKind::Guard || (armed && order.kind == OrderKind::AttackMove)
+                }),
+        );
         self.movement.active.set(entity.slot as usize, true);
         if unit.path.is_empty() && unit.request.is_none() {
             let request = (self.frame, entity);
@@ -552,6 +642,7 @@ impl Sim {
         });
     }
     pub(super) fn advance_movement(&mut self) {
+        self.update_combat_movement();
         let Some(map) = self.map.as_ref() else {
             return;
         };
@@ -565,7 +656,9 @@ impl Sim {
             let entity = request.1;
             let unit = self.movement.units.get_mut(entity.slot).unwrap();
             unit.request = None;
-            let target = unit.orders.front().unwrap().points[unit.orders.front().unwrap().index];
+            let target = unit.chase_destination.unwrap_or_else(|| {
+                unit.orders.front().unwrap().points[unit.orders.front().unwrap().index]
+            });
             let start = self.movement.anchors[entity.slot as usize]
                 .as_ref()
                 .unwrap()
@@ -599,10 +692,28 @@ impl Sim {
             match path {
                 Ok(()) => {}
                 Err(error) => {
-                    unit.orders.pop_front();
+                    let persistent = unit.force_movement
+                        || unit
+                            .orders
+                            .front()
+                            .is_some_and(|order| order.kind == OrderKind::Guard);
+                    if persistent {
+                        unit.guard_retry_at =
+                            Some(self.frame.saturating_add(u64::from(RETRY_LIMIT)));
+                        if unit.chase_destination.is_some() {
+                            unit.chase_attempt = unit.chase_attempt.wrapping_add(1);
+                        }
+                    } else {
+                        unit.orders.pop_front();
+                        unit.combat_target = None;
+                        unit.combat_paused = false;
+                        unit.chase_destination = None;
+                        unit.chase_candidate_target = None;
+                        unit.chase_attempt = 0;
+                    }
                     unit.retries = 0;
                     unit.replans = 0;
-                    if unit.orders.is_empty() {
+                    if persistent || unit.orders.is_empty() {
                         self.movement.active.set(entity.slot as usize, false);
                     } else {
                         let request = (self.frame, entity);
@@ -617,6 +728,18 @@ impl Sim {
                             SearchFailure::Budget => MovementDiagnosticKind::SearchBudget,
                         },
                     });
+                    let armed = !self.rules.templates()
+                        [self.entities.templates[entity.slot as usize].0 as usize]
+                        .weapon_slots
+                        .is_empty();
+                    self.movement.combat.set(
+                        entity.slot as usize,
+                        unit.force_movement
+                            || unit.orders.front().is_some_and(|order| {
+                                order.kind == OrderKind::Guard
+                                    || (armed && order.kind == OrderKind::AttackMove)
+                            }),
+                    );
                 }
             }
         }

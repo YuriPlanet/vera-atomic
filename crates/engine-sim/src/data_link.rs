@@ -336,6 +336,7 @@ impl Sim {
             source: Some(source),
             caster_house: self.owner_slot(child),
             target: Some(child),
+            target_cell: None,
             depth: 0,
             sequence_parent: None,
         };

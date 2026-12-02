@@ -1,0 +1,214 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+#[test]
+fn control_shift_precedes_control_alt_when_both_are_held() {
+    assert_eq!(
+        TargetMode::control_click(false, false),
+        TargetMode::ForceAttack
+    );
+    assert_eq!(TargetMode::control_click(false, true), TargetMode::Guard);
+    assert_eq!(
+        TargetMode::control_click(true, false),
+        TargetMode::AttackMove
+    );
+    assert_eq!(
+        TargetMode::control_click(true, true),
+        TargetMode::AttackMove
+    );
+}
+
+#[test]
+fn pointer_chords_and_logical_letters_match_the_declared_defaults() {
+    assert_eq!(click_chord(false, false, false), None);
+    assert_eq!(click_chord(false, false, true), Some(Chord::ForceMove));
+    assert_eq!(click_chord(false, true, true), None);
+    assert_eq!(
+        click_chord(true, false, false),
+        Some(Chord::Order(TargetMode::ForceAttack))
+    );
+    assert_eq!(
+        click_chord(true, false, true),
+        Some(Chord::Order(TargetMode::Guard))
+    );
+    assert_eq!(
+        click_chord(true, true, true),
+        Some(Chord::Order(TargetMode::AttackMove))
+    );
+    assert_eq!(
+        logical_key(KeyCode::KeyQ, &Key::Character("a".into())),
+        KeyCode::F24
+    );
+    assert_eq!(
+        logical_key(KeyCode::KeyQ, &Key::Character("z".into())),
+        KeyCode::KeyZ
+    );
+    assert_eq!(
+        logical_key(KeyCode::Digit1, &Key::Character("!".into())),
+        KeyCode::Digit1
+    );
+}
+
+#[test]
+fn bare_commands_ignore_modified_keys_but_z_allows_modifiers() {
+    assert!(!command_key_allowed(KeyCode::KeyD, true, false, false));
+    for (control, shift, alt) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+        (true, true, true),
+    ] {
+        assert!(command_key_allowed(KeyCode::KeyZ, control, shift, alt));
+    }
+    assert!(command_key_allowed(KeyCode::KeyG, false, false, false));
+    assert!(command_key_allowed(KeyCode::Enter, false, true, false));
+}
+
+#[test]
+fn double_tap_prunes_stale_members_and_does_not_center_empty_groups() {
+    let mut group = BTreeSet::from([Handle(1), Handle(2)]);
+    assert!(group_matches_selection(
+        &mut group,
+        &BTreeSet::from([Handle(1), Handle(2)]),
+        |id| id == Handle(2)
+    ));
+    assert!(!group_matches_selection(
+        &mut group,
+        &BTreeSet::new(),
+        |_| false
+    ));
+    assert!(group.is_empty());
+}
+
+#[test]
+fn guard_here_and_pointer_capture_are_unambiguous() {
+    let unit = EntityId::from_wire(1).unwrap();
+    let enemy = EntityId::from_wire(2).unwrap();
+    assert!(
+        matches!(attack_order(vec![unit], enemy), Some(Command::Attack { target, .. }) if target == enemy)
+    );
+    assert!(attack_order(vec![], enemy).is_none());
+    assert!(matches!(
+        guard_here(vec![unit]),
+        Some(Command::Guard { target: None, .. })
+    ));
+    assert!(guard_here(vec![]).is_none());
+    assert!(!exclusive_pointer(false, true, true, false));
+    assert!(!exclusive_pointer(false, false, true, false));
+    assert!(!exclusive_pointer(true, true, false, true));
+    assert!(exclusive_pointer(true, false, true, false));
+    let cell = CellCoord { x: 3, y: 4 };
+    assert!(
+        matches!(TargetMode::Guard.command(HouseId(0), vec![unit], Some(cell), None, false), Some(Command::Guard { target: Some(target), .. }) if target == cell)
+    );
+}
+
+#[test]
+fn ordinary_click_uses_configured_order_button_and_preserves_shift_selection() {
+    for (right_orders, right_button, shift, entity, patrol, expected) in [
+        (false, false, false, false, false, OrdinaryClick::Context),
+        (false, true, false, false, false, OrdinaryClick::Cancel),
+        (false, false, false, false, true, OrdinaryClick::Patrol),
+        (true, false, false, false, true, OrdinaryClick::Select),
+        (true, true, false, false, true, OrdinaryClick::Patrol),
+        (true, true, false, true, false, OrdinaryClick::Context),
+        (false, false, true, true, false, OrdinaryClick::Select),
+        (true, true, true, true, false, OrdinaryClick::Ignore),
+        (false, false, true, false, false, OrdinaryClick::Move),
+        (true, true, true, false, false, OrdinaryClick::Move),
+        (false, false, true, false, true, OrdinaryClick::Patrol),
+        (true, true, true, false, true, OrdinaryClick::Patrol),
+    ] {
+        assert_eq!(
+            ordinary_click(right_orders, right_button, shift, entity, patrol),
+            expected
+        );
+    }
+}
+
+#[test]
+fn group_modifiers_and_center_selection_follow_team_bindings() {
+    assert_eq!(group_action(true, true, false, false), None);
+    assert_eq!(
+        group_action(false, false, false, true),
+        Some(GroupAction::Center)
+    );
+    assert_eq!(
+        group_action(false, true, false, false),
+        Some(GroupAction::Add)
+    );
+    let mut groups = ControlGroups::default();
+    let mut selected = BTreeSet::from([Handle(1), Handle(2)]);
+    groups.apply(9, GroupAction::Assign, &mut selected, |_| true, |_| true);
+    selected = BTreeSet::from([Handle(1), Handle(3)]);
+    groups.apply(9, GroupAction::Center, &mut selected, |_| true, |_| true);
+    assert_eq!(selected, BTreeSet::from([Handle(1), Handle(2), Handle(3)]));
+    selected = BTreeSet::from([Handle(3)]);
+    groups.apply(9, GroupAction::Center, &mut selected, |_| true, |_| true);
+    assert_eq!(selected, BTreeSet::from([Handle(1), Handle(2)]));
+    groups.apply(
+        9,
+        GroupAction::Center,
+        &mut selected,
+        |id| id == Handle(2),
+        |_| true,
+    );
+    assert_eq!(selected, BTreeSet::from([Handle(2)]));
+}
+
+#[test]
+fn groups_prune_stale_and_foreign_handles_on_recall() {
+    let mut groups = ControlGroups::default();
+    let mut selected = BTreeSet::from([Handle(1), Handle(2), Handle(3)]);
+    groups.apply(0, GroupAction::Assign, &mut selected, |_| true, |_| true);
+    selected.clear();
+    groups.apply(
+        0,
+        GroupAction::Recall,
+        &mut selected,
+        |id| id == Handle(2),
+        |_| true,
+    );
+    assert_eq!(selected, BTreeSet::from([Handle(2)]));
+    groups.apply(0, GroupAction::Recall, &mut selected, |_| true, |_| true);
+    assert_eq!(selected, BTreeSet::from([Handle(2)]));
+}
+#[test]
+fn empty_targeted_group_never_emits_a_command() {
+    assert!(
+        TargetMode::Guard
+            .command(
+                HouseId(0),
+                vec![],
+                Some(CellCoord { x: 0, y: 0 }),
+                None,
+                false
+            )
+            .is_none()
+    );
+}
+#[test]
+fn targeted_orders_preserve_entity_cell_and_append() {
+    let shooter = EntityId::from_wire(1).unwrap();
+    let target = EntityId::from_wire(2).unwrap();
+    let cell = CellCoord { x: 3, y: 4 };
+    assert!(
+        matches!(TargetMode::AttackMove.command(HouseId(0), vec![shooter], Some(cell), None, true),
+            Some(Command::AttackMove { target, append: true, .. }) if target == cell)
+    );
+    assert!(
+        matches!(TargetMode::ForceAttack.command(HouseId(0), vec![shooter], None, Some(target), false),
+            Some(Command::ForceAttack { target: AbilityTarget::Entity(id), .. }) if id == target)
+    );
+    assert!(
+        matches!(TargetMode::ForceAttack.command(HouseId(0), vec![shooter], Some(cell), None, false),
+            Some(Command::ForceAttack { target: AbilityTarget::Cell(pos), .. }) if pos == cell)
+    );
+    assert!(
+        TargetMode::ForceAttack
+            .command(HouseId(0), vec![shooter], None, None, false)
+            .is_none()
+    );
+}

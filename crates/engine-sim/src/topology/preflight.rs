@@ -109,7 +109,7 @@ impl Capacities {
 
 impl Sim {
     /// Preview a hypothetical anchor without changing the blueprint or world.
-    /// Confirmation still uses the current blueprint position and revalidates.
+    /// Confirmation revalidates against the current authoritative world.
     pub fn preview_blueprint_at(
         &self,
         observer: HouseId,
@@ -166,6 +166,39 @@ impl Sim {
             cells,
             valid,
         })
+    }
+
+    /// Authority-side check; access policy belongs to the bound effect selector.
+    pub(crate) fn check_place_at_bounded(
+        &self,
+        entity: SlotHandle,
+        anchor: CellCoord,
+        remaining: &mut usize,
+    ) -> Result<Option<Vec<CellCoord>>> {
+        if !self.is_alive_slot(entity)
+            || !self.topology_state(entity).blueprint
+            || self.topology_state(entity).parent.is_some()
+            || self.spatial_pose_slot(entity).is_none()
+            || self.map.is_none()
+        {
+            return Err(TopologyPreflightError::Invalid);
+        }
+        let mut work = Work {
+            remaining,
+            spent: 0,
+        };
+        work.charge(4)?;
+        let Some(cells) = self.preflight_footprint(entity, anchor, &mut work)? else {
+            return Ok(None);
+        };
+        if cells
+            .iter()
+            .all(|&cell| self.preflight_cell_available(cell, None))
+        {
+            Ok(Some(cells))
+        } else {
+            Ok(None)
+        }
     }
 
     /// Test helper for a standalone topology bucket.
@@ -264,6 +297,27 @@ impl Sim {
                     let cells = self
                         .preflight_cells(entity, pose.position.cell_floor(), &reserved, &mut work)?
                         .ok_or(TopologyPreflightError::Invalid)?;
+                    reserved.reserve(&cells);
+                    (Some(pose), cells)
+                }
+                TopologyOp::PlaceAt { cell, .. } => {
+                    if !state.blueprint || state.parent.is_some() {
+                        return Err(TopologyPreflightError::Invalid);
+                    }
+                    let mut pose = self
+                        .spatial_pose_slot(entity)
+                        .ok_or(TopologyPreflightError::Invalid)?;
+                    let cells = self
+                        .preflight_cells(entity, cell, &reserved, &mut work)?
+                        .ok_or(TopologyPreflightError::Invalid)?;
+                    let position = Position {
+                        x: SimFixed::from_bits((i64::from(cell.x) << 32) + (1 << 31)),
+                        y: SimFixed::from_bits((i64::from(cell.y) << 32) + (1 << 31)),
+                    };
+                    pose.z = self
+                        .terrain_z(position)
+                        .ok_or(TopologyPreflightError::Invalid)?;
+                    pose.position = position;
                     reserved.reserve(&cells);
                     (Some(pose), cells)
                 }

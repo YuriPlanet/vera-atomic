@@ -13,13 +13,15 @@ use engine_client::{
 };
 #[path = "bin/support/mod.rs"]
 mod support;
+#[path = "bin/support/window_controls.rs"]
+mod window_controls;
 #[path = "bin/support/window_input.rs"]
 mod window_input;
 #[path = "bin/support/window_sidebar.rs"]
 mod window_sidebar;
 mod window_visuals;
 use engine_map::CellCoord;
-use engine_net::{MAX_RECORDING_FRAMES, MAX_WAYPOINTS};
+use engine_net::MAX_RECORDING_FRAMES;
 use engine_render_proto::{Handle, RenderFramePacket};
 use engine_schema::CastInput;
 use engine_sim::{AbilityTarget, EntityId};
@@ -31,8 +33,11 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use support::demo::{DemoSession, Order, RuleLayerFile};
-use window_input::{PendingInput, queue_cancel, queue_target, skill_rejected};
+use support::demo::{DemoSession, RuleLayerFile};
+use window_controls::{
+    ControlGroups, TargetMode, append_cursor, append_rally_points, append_shortcuts,
+};
+use window_input::{PendingInput, queue_target, skill_rejected};
 use window_sidebar::{LOCAL_HOUSE, WaitingTarget, WindowSidebar};
 use window_visuals::{
     SceneVisuals, append_effects, append_meters, append_target_indicator, meter_colors,
@@ -42,7 +47,8 @@ use winit::{
     application::ApplicationHandler,
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::{KeyCode, PhysicalKey},
+    keyboard::PhysicalKey,
+    platform::modifier_supplement::KeyEventExtModifierSupplement,
     window::{Window, WindowId},
 };
 
@@ -84,18 +90,23 @@ struct TitleState {
     patrol_points: Option<usize>,
     order_rejected: bool,
     sidebar_hint: &'static str,
+    target_mode: Option<TargetMode>,
 }
 
 enum WorldPress {
     Select([f32; 2]),
     Target(WaitingTarget),
+    Control(TargetMode),
+    Chord(TargetMode, [f32; 2]),
+    ForceMove([f32; 2]),
+    Tactical(engine_client::sidebar::TacticalAbility),
 }
 
 impl WorldPress {
     fn selection_origin(&self) -> Option<[f32; 2]> {
         match self {
-            Self::Select(start) => Some(*start),
-            Self::Target(_) => None,
+            Self::Select(start) | Self::Chord(_, start) | Self::ForceMove(start) => Some(*start),
+            Self::Target(_) | Self::Control(_) | Self::Tactical(_) => None,
         }
     }
 }
@@ -119,7 +130,16 @@ struct App {
     cursor: [f32; 2],
     world_pressed: Option<WorldPress>,
     pan: Option<[f32; 2]>,
+    right_pressed: Option<[f32; 2]>,
+    right_dragged: bool,
+    right_click_orders: bool,
+    tactical_mode: Option<engine_client::sidebar::TacticalAbility>,
     shift: bool,
+    control: bool,
+    alt: bool,
+    target_mode: Option<TargetMode>,
+    groups: ControlGroups,
+    last_group: Option<(usize, Instant)>,
     patrol: Option<Vec<(i32, i32)>>,
     orders: VecDeque<PendingInput>,
     next_tick: Instant,
@@ -160,7 +180,7 @@ impl App {
             )
         });
         format!(
-            "VERA Atomic | frame {} | selected {}{} | drag: select | right: move | Shift: append | P: patrol | wheel: zoom | middle drag/WASD: pan{}",
+            "VERA Atomic | frame {} | selected {}{} | S: stop G: guard D: deploy K: repair L: sell Z: route | Ctrl+click: fire Alt+click: move | Ctrl+1..0: group | arrows: pan wheel: zoom{}{}",
             self.frame.frame,
             self.selected.len(),
             format_args!(
@@ -173,6 +193,7 @@ impl App {
                 }
             ),
             self.sidebar_hint(),
+            self.target_mode.map_or("", |mode| mode.hint()),
         )
     }
 
@@ -191,6 +212,17 @@ impl App {
                 return " | Skill in progress";
             }
         }
+        if let Some(mode) = self.tactical_mode {
+            return match mode {
+                engine_client::sidebar::TacticalAbility::Repair => {
+                    " | Repair: click an owned entity, Esc cancels"
+                }
+                engine_client::sidebar::TacticalAbility::Sell => {
+                    " | Sell: click an owned entity, Esc cancels"
+                }
+                engine_client::sidebar::TacticalAbility::Deploy => "",
+            };
+        }
         ""
     }
 
@@ -201,6 +233,7 @@ impl App {
             patrol_points: self.patrol.as_ref().map(Vec::len),
             order_rejected: self.order_rejected,
             sidebar_hint: self.sidebar_hint(),
+            target_mode: self.target_mode,
         }
     }
 
@@ -217,62 +250,6 @@ impl App {
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: impl std::fmt::Display) {
         self.error = Some(error.to_string());
         event_loop.exit();
-    }
-
-    fn key(&mut self, code: KeyCode) {
-        match code {
-            KeyCode::KeyP => {
-                self.patrol = Some(Vec::new());
-            }
-            KeyCode::Escape => {
-                self.patrol = None;
-                self.world_pressed = None;
-                self.sidebar_pressed = None;
-                if let Some(sidebar) = &mut self.sidebar {
-                    sidebar.preview = None;
-                    sidebar.clear_feedback();
-                    if let Some(request) = sidebar.cancel_pending_cast() {
-                        self.orders.retain(|input| {
-                            !matches!(input, PendingInput::Ability(command) if *command == request)
-                        });
-                    }
-                    if let Some(cancel) = sidebar.cancel_cast() {
-                        queue_cancel(&mut self.orders, cancel);
-                    }
-                }
-            }
-            KeyCode::Enter => {
-                if let Some(points) = self.patrol.take()
-                    && !self.selected.is_empty()
-                    && points.len() >= 2
-                {
-                    self.orders.push_back(PendingInput::Map(Order::Patrol {
-                        entities: self.selected.iter().copied().collect(),
-                        points,
-                        append: self.shift,
-                    }));
-                }
-            }
-            KeyCode::KeyW
-            | KeyCode::ArrowUp
-            | KeyCode::KeyS
-            | KeyCode::ArrowDown
-            | KeyCode::KeyA
-            | KeyCode::ArrowLeft
-            | KeyCode::KeyD
-            | KeyCode::ArrowRight => {
-                if let Some(camera) = &mut self.camera {
-                    let d = 80.0 / camera.zoom;
-                    match code {
-                        KeyCode::KeyW | KeyCode::ArrowUp => camera.center[1] -= d,
-                        KeyCode::KeyS | KeyCode::ArrowDown => camera.center[1] += d,
-                        KeyCode::KeyA | KeyCode::ArrowLeft => camera.center[0] -= d,
-                        _ => camera.center[0] += d,
-                    }
-                }
-            }
-            _ => {}
-        }
     }
 
     fn sidebar_input(&mut self, button: MouseButton, state: ElementState) -> bool {
@@ -301,10 +278,12 @@ impl App {
                     });
                 self.sidebar_pressed = None;
                 self.world_pressed = None;
-                if clicked_in_panel
-                    && let Some(command) = sidebar.click(self.cursor, &self.session.host)
-                {
-                    self.orders.push_back(PendingInput::Ability(command));
+                if clicked_in_panel {
+                    self.target_mode = None;
+                    self.tactical_mode = None;
+                    if let Some(command) = sidebar.click(self.cursor, &self.session.host) {
+                        self.orders.push_back(PendingInput::Ability(command));
+                    }
                 }
                 true
             }
@@ -350,82 +329,6 @@ impl App {
             queue_target(&mut self.orders, target, picked);
         } else if let Some(sidebar) = &mut self.sidebar {
             sidebar.note_target_miss(self.frame.frame);
-        }
-    }
-
-    fn click(&mut self, button: MouseButton, state: ElementState) {
-        if self.sidebar_input(button, state) {
-            return;
-        }
-        let Some(camera) = self.camera else {
-            return;
-        };
-        let target = self.sidebar.as_ref().and_then(|sidebar| sidebar.target);
-        let preview = self
-            .sidebar
-            .as_ref()
-            .is_some_and(|sidebar| sidebar.preview.is_some());
-        match (button, state) {
-            (MouseButton::Left, ElementState::Pressed) => {
-                self.world_pressed = target
-                    .map(WorldPress::Target)
-                    .or_else(|| (!preview).then_some(WorldPress::Select(self.cursor)));
-            }
-            (MouseButton::Left, ElementState::Released) => {
-                if let Some(pressed) = self.world_pressed.take() {
-                    let start = match pressed {
-                        WorldPress::Target(step) => {
-                            if target == Some(step) {
-                                self.pick_active_target(&camera, step);
-                            }
-                            return;
-                        }
-                        WorldPress::Select(start) if target.is_none() && !preview => start,
-                        WorldPress::Select(_) => return,
-                    };
-                    let found = select_visible(
-                        &camera,
-                        &self.terrain_index,
-                        &self.frame.entities,
-                        &self.visuals.sprites,
-                        start,
-                        self.cursor,
-                    );
-                    if !self.shift {
-                        self.selected.clear();
-                    }
-                    let local: BTreeSet<_> = self
-                        .frame
-                        .entities
-                        .iter()
-                        .filter(|entity| entity.house == LOCAL_HOUSE.0)
-                        .map(|entity| entity.handle)
-                        .collect();
-                    self.selected
-                        .extend(found.into_iter().filter(|handle| local.contains(handle)));
-                }
-            }
-            (MouseButton::Middle, ElementState::Pressed) => self.pan = Some(self.cursor),
-            (MouseButton::Middle, ElementState::Released) => self.pan = None,
-            (MouseButton::Right, ElementState::Pressed) => {
-                if target.is_some() || preview {
-                    return;
-                }
-                if let Some(target) = self.terrain_index.pick_walkable(&camera, self.cursor) {
-                    if let Some(points) = &mut self.patrol {
-                        if points.len() < MAX_WAYPOINTS {
-                            points.push(target);
-                        }
-                    } else if !self.selected.is_empty() {
-                        self.orders.push_back(PendingInput::Map(Order::Move {
-                            entities: self.selected.iter().copied().collect(),
-                            target,
-                            append: self.shift,
-                        }));
-                    }
-                }
-            }
-            _ => {}
         }
     }
 }
@@ -487,7 +390,11 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(false) => {
                 self.world_pressed = None;
                 self.pan = None;
+                self.right_pressed = None;
+                self.right_dragged = false;
                 self.shift = false;
+                self.control = false;
+                self.alt = false;
                 self.sidebar_pressed = None;
             }
             WindowEvent::Resized(size) => {
@@ -503,6 +410,13 @@ impl ApplicationHandler for App {
                 if next == self.cursor {
                     return;
                 }
+                if let Some(start) = self.right_pressed
+                    && !self.right_dragged
+                    && (start[0] - next[0]).hypot(start[1] - next[1]) >= 5.0
+                {
+                    self.right_dragged = true;
+                    self.pan = Some(start);
+                }
                 if let (Some(old), Some(camera)) = (&mut self.pan, &mut self.camera) {
                     camera.center[0] -= (next[0] - old[0]) / camera.zoom;
                     camera.center[1] -= (next[1] - old[1]) / camera.zoom;
@@ -515,6 +429,12 @@ impl ApplicationHandler for App {
                     .and_then(WorldPress::selection_origin)
                     .is_some()
                     || self.pan.is_some()
+                    || self.target_mode.is_some()
+                    || self.tactical_mode.is_some()
+                    || self
+                        .sidebar
+                        .as_ref()
+                        .is_some_and(|sidebar| sidebar.target.is_some())
                     || self
                         .sidebar
                         .as_ref()
@@ -546,12 +466,19 @@ impl ApplicationHandler for App {
                     camera.zoom_at(self.cursor, 1.2_f32.powf(amount));
                 }
             }
-            WindowEvent::ModifiersChanged(m) => self.shift = m.state().shift_key(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.shift = m.state().shift_key();
+                self.control = m.state().control_key();
+                self.alt = m.state().alt_key();
+            }
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && !event.repeat =>
             {
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    self.key(code);
+                    self.key(window_controls::logical_key(
+                        code,
+                        &event.key_without_modifiers(),
+                    ));
                 }
             }
             WindowEvent::RedrawRequested => {
@@ -581,6 +508,13 @@ impl ApplicationHandler for App {
                         &self.meter_colors,
                         &self.selected,
                     );
+                    append_rally_points(
+                        &mut draws,
+                        &self.session.host,
+                        &self.terrain_index,
+                        &self.selected,
+                    );
+                    append_shortcuts(&mut draws, camera);
                     if let Some(sidebar) = &self.sidebar {
                         if let Some(entity) = sidebar.target_marker(self.frame.frame) {
                             append_target_indicator(&mut draws, &self.frame, entity);
@@ -593,9 +527,17 @@ impl ApplicationHandler for App {
                                 sidebar.footprint(&self.session.host, &self.terrain_index, anchor);
                             append_footprint(&mut draws, &cells);
                         }
+                        if self.target_mode.is_some()
+                            || self.tactical_mode.is_some()
+                            || sidebar.target.is_some()
+                        {
+                            append_cursor(&mut draws, camera, self.cursor);
+                        }
                         if let Some(layout) = &sidebar.layout {
                             append_sidebar(&mut draws, camera, &layout.draws);
                         }
+                    } else if self.target_mode.is_some() || self.tactical_mode.is_some() {
+                        append_cursor(&mut draws, camera, self.cursor);
                     }
                     if let Err(e) = gpu.render(camera, &draws) {
                         self.fail(event_loop, e);
@@ -655,18 +597,15 @@ impl ApplicationHandler for App {
             };
             if let Some((command, target)) = input {
                 let skill_rejected = skill_rejected(&self.session.host, &command);
-                self.order_rejected =
-                    target.is_none() && (self.session.order_rejected() || skill_rejected);
+                let mut rejected = skill_rejected;
                 if let Some(sidebar) = &mut self.sidebar {
-                    sidebar.command_submitted(
-                        &command,
-                        self.session.host.sim().frame(),
-                        skill_rejected,
-                    );
+                    rejected = sidebar.command_submitted(&command, &self.session.host, rejected);
                     if let Some((step, target)) = target {
                         sidebar.target_submitted(step, target);
                     }
                 }
+                self.order_rejected =
+                    target.is_none() && (self.session.order_rejected() || rejected);
             }
             if let Some(sidebar) = &mut self.sidebar {
                 sidebar.observe_target_submission(&self.session.host);
@@ -733,7 +672,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .is_some_and(|a| a.eq_ignore_ascii_case("-SPAWN"));
     if !is_spawn && args.len() < 3 {
         return Err(
-            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--frames N] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI]".into(),
+            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--frames N] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--right-click-orders]".into(),
         );
     }
     let mut count = 1000;
@@ -742,9 +681,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut visual_file = None;
     let mut rules_file = None;
     let mut sidebar_file = None;
+    let mut right_click_orders = false;
     let mut i = if is_spawn { 1 } else { 3 };
     while i < args.len() {
-        if args[i] == "--visuals" {
+        if args[i] == "--right-click-orders" {
+            right_click_orders = true;
+        } else if args[i] == "--visuals" {
             i += 1;
             if visual_file.is_some() {
                 return Err("--visuals may only be specified once".into());
@@ -757,7 +699,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             sidebar_file = Some(Path::new(args.get(i).ok_or("--sidebar requires a path")?));
         } else if is_spawn {
-            return Err("-SPAWN accepts optional --visuals INI and --sidebar INI arguments".into());
+            return Err(
+                "-SPAWN accepts --visuals INI, --sidebar INI and --right-click-orders".into(),
+            );
         } else if args[i] == "--rules" {
             i += 1;
             if rules_file.is_some() {
@@ -848,7 +792,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         cursor: [0.0, 0.0],
         world_pressed: None,
         pan: None,
+        right_pressed: None,
+        right_dragged: false,
+        right_click_orders,
+        tactical_mode: None,
         shift: false,
+        control: false,
+        alt: false,
+        target_mode: None,
+        groups: ControlGroups::default(),
+        last_group: None,
         patrol: None,
         orders: VecDeque::new(),
         next_tick: Instant::now() + TICK,

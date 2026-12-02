@@ -370,6 +370,7 @@ impl Sim {
             source: None,
             caster_house: Some(observer),
             target: None,
+            target_cell: None,
             depth: 0,
             sequence_parent: None,
         };

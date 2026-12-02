@@ -62,6 +62,7 @@ impl Sim {
             source: Some(factory),
             caster_house: Some(house),
             target: Some(factory),
+            target_cell: None,
             depth: 0,
             sequence_parent: None,
         };
@@ -78,6 +79,54 @@ impl Sim {
             .diagnostics
             .push(ProductionDiagnostic { kind });
     }
+
+    /// The explicit player destination overrides the INI rally offset for this factory.
+    pub fn factory_rally_point(&self, factory: EntityId) -> Option<CellCoord> {
+        let factory = self.registry.get(factory)?;
+        self.entities.rally_points.get(factory.slot).copied()
+    }
+
+    pub(crate) fn issue_rally(
+        &mut self,
+        house: HouseId,
+        factories: &[SlotHandle],
+        cell: CellCoord,
+    ) {
+        use ProductionDiagnosticKind as Rejection;
+        if house.0 as usize >= self.houses.len() {
+            return self.production_reject(Rejection::InvalidHouse);
+        }
+        if factories.is_empty() || factories.len() > MAX_ENTITIES {
+            return self.production_reject(Rejection::InvalidFactory);
+        }
+        if self
+            .map
+            .as_ref()
+            .and_then(|map| map.cell(cell))
+            .is_none_or(|terrain| terrain.blocked)
+        {
+            return self.production_reject(Rejection::InvalidRallyTarget);
+        }
+        for &factory in factories {
+            let Some(template) = self.template_slot(factory) else {
+                return self.production_reject(Rejection::InvalidFactory);
+            };
+            if self.owner_slot(factory) != Some(house) {
+                return self.production_reject(Rejection::NotOwner);
+            }
+            let has_queue = self.rules.templates()[template.0 as usize]
+                .abilities
+                .iter()
+                .any(|id| self.rules.abilities[id.0 as usize].queue_manager.is_some());
+            if !has_queue || !self.is_spatial(factory) || self.topology_blueprint_pending(factory) {
+                return self.production_reject(Rejection::InvalidFactory);
+            }
+        }
+        for factory in factories {
+            self.entities.rally_points.insert(factory.slot, cell);
+        }
+    }
+
     pub(crate) fn request_production(
         &mut self,
         house: HouseId,

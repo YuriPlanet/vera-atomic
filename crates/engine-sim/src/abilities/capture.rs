@@ -62,6 +62,7 @@ impl Sim {
             source: Some(session.caster),
             caster_house: Some(session.house),
             target: selection.entity,
+            target_cell: None,
             depth: 0,
             sequence_parent: None,
         };

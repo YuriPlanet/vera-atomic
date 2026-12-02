@@ -291,6 +291,14 @@ impl Sim {
                         DiagnosticKind::ConflictingCounterWrites,
                     ));
                 }
+                if let (Write::HouseOutcome(a), Write::HouseOutcome(b)) = (merged.op, next.op)
+                    && a != b
+                {
+                    return Err((
+                        merged.rule.min(next.rule),
+                        DiagnosticKind::ConflictingHouseOutcomeWrites,
+                    ));
+                }
                 let choose_next = match (merged.op, next.op) {
                     (Write::Signal(_, a), Write::Signal(_, b)) => match (a.reset, b.reset) {
                         (Some(a), Some(b)) if a != b => b < a,
@@ -309,6 +317,17 @@ impl Sim {
                 read += 1;
             }
             match &mut merged.op {
+                Write::HouseOutcome(outcome) => {
+                    let SlotTarget::House(house) = merged.target else {
+                        unreachable!("house outcome requires a house target");
+                    };
+                    if self.house_outcomes[house.0 as usize] != crate::HouseOutcome::Active {
+                        continue;
+                    }
+                    if *outcome == crate::HouseOutcome::Defeated {
+                        budget.reserve(merged.rule)?;
+                    }
+                }
                 Write::Counter(id, counter) => {
                     let Some(value) = self.counter_write_candidate(merged.target, *id, *counter)
                     else {
@@ -340,12 +359,14 @@ impl Sim {
                     budget.reserve(merged.rule)?;
                 }
                 Write::Launch(_, source) => {
-                    let SlotTarget::Entity(target) = merged.target else {
-                        unreachable!("launch requires an entity target");
+                    let valid_target = match merged.target {
+                        SlotTarget::Entity(target) => self.spatial_pose_slot(target).is_some(),
+                        SlotTarget::Global => merged.event.target_cell.is_some_and(|cell| {
+                            self.map.as_ref().and_then(|map| map.cell(cell)).is_some()
+                        }),
+                        _ => false,
                     };
-                    if self.spatial_pose_slot(*source).is_none()
-                        || self.spatial_pose_slot(target).is_none()
-                    {
+                    if self.spatial_pose_slot(*source).is_none() || !valid_target {
                         return Err((merged.rule, DiagnosticKind::InvalidTopology));
                     }
                     launch_capacity = launch_capacity

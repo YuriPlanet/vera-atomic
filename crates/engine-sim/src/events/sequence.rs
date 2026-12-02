@@ -265,6 +265,7 @@ mod tests {
                 source: None,
                 caster_house: None,
                 target: None,
+                target_cell: None,
                 depth: 0,
                 sequence_parent: None,
             };
@@ -327,6 +328,7 @@ mod tests {
                         source: None,
                         caster_house: None,
                         target: None,
+                        target_cell: None,
                         depth: 0,
                         sequence_parent: None,
                     },
@@ -354,6 +356,7 @@ mod tests {
             source: Some(handles[1]),
             caster_house: None,
             target: Some(handles[2]),
+            target_cell: None,
             depth: 0,
             sequence_parent: None,
         };

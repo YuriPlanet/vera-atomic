@@ -18,6 +18,10 @@ impl Sim {
                     generation: self.entities.generations[i],
                 };
                 let unit = self.movement.units.get(i as u32).expect("active unit");
+                // Finish an already reserved cell before pausing between cells.
+                if unit.combat_paused && unit.reserved.is_none() {
+                    continue;
+                }
                 if unit.request.is_some() {
                     continue;
                 }
@@ -187,8 +191,43 @@ impl Sim {
                     unit.path.clear();
                     unit.replans += 1;
                     if unit.replans >= RETRY_LIMIT {
+                        if unit.force_movement
+                            || unit
+                                .orders
+                                .front()
+                                .is_some_and(|order| order.kind == OrderKind::Guard)
+                        {
+                            unit.guard_retry_at =
+                                Some(self.frame.saturating_add(u64::from(RETRY_LIMIT)));
+                            if unit.chase_destination.is_some() {
+                                unit.chase_attempt = unit.chase_attempt.wrapping_add(1);
+                            }
+                            unit.replans = 0;
+                            movement.active.set(i, false);
+                            movement.diagnostics.push(MovementDiagnostic {
+                                frame: self.frame,
+                                entity: self.registry.id(entity),
+                                kind: MovementDiagnosticKind::Congested,
+                            });
+                            return;
+                        }
                         unit.orders.pop_front();
+                        unit.combat_target = None;
+                        unit.combat_paused = false;
+                        unit.chase_destination = None;
+                        unit.chase_candidate_target = None;
+                        unit.chase_attempt = 0;
                         unit.replans = 0;
+                        let armed = !self.rules.templates()[self.entities.templates[i].0 as usize]
+                            .weapon_slots
+                            .is_empty();
+                        movement.combat.set(
+                            i,
+                            unit.orders.front().is_some_and(|order| {
+                                order.kind == OrderKind::Guard
+                                    || (armed && order.kind == OrderKind::AttackMove)
+                            }),
+                        );
                     }
                     if unit.orders.is_empty() {
                         movement.active.set(i, false);
@@ -237,15 +276,33 @@ impl Sim {
         if !unit.path.is_empty() || unit.request.is_some() {
             return;
         }
-        let current_target = unit.orders.front().map(|order| order.points[order.index]);
+        let current_target = unit
+            .chase_destination
+            .or_else(|| unit.orders.front().map(|order| order.points[order.index]));
+        if current_target.is_none() {
+            movement.active.set(i, false);
+            return;
+        }
         if current_target != anchor.cell {
             let request = (self.frame, entity);
             unit.request = Some(request);
             movement.requests.insert(request);
             return;
         }
+        if unit.chase_destination.is_some()
+            || unit
+                .orders
+                .front()
+                .is_some_and(|order| matches!(order.kind, OrderKind::Guard | OrderKind::ForceHold))
+        {
+            movement.active.set(i, false);
+            return;
+        }
         let order = unit.orders.front_mut().expect("active unit has an order");
-        if matches!(order.kind, OrderKind::Move | OrderKind::Patrol) {
+        if matches!(
+            order.kind,
+            OrderKind::Move | OrderKind::Patrol | OrderKind::AttackMove
+        ) {
             unit.arrivals = unit.arrivals.saturating_add(1);
         }
         order.index += 1;
@@ -261,12 +318,34 @@ impl Sim {
                 unit.orders.pop_front();
             }
         }
-        if unit.orders.is_empty() {
+        if unit.orders.is_empty() && unit.force_movement {
+            unit.orders.push_back(Order {
+                points: vec![anchor.cell.expect("active anchor")],
+                kind: OrderKind::ForceHold,
+                index: 0,
+            });
+            movement.active.set(i, false);
+        } else if unit.orders.is_empty() {
             movement.active.set(i, false);
         } else {
             let request = (self.frame, entity);
             unit.request = Some(request);
             movement.requests.insert(request);
         }
+        unit.combat_target = None;
+        unit.combat_paused = false;
+        unit.chase_destination = None;
+        unit.chase_candidate_target = None;
+        unit.chase_attempt = 0;
+        let armed = !self.rules.templates()[self.entities.templates[i].0 as usize]
+            .weapon_slots
+            .is_empty();
+        movement.combat.set(
+            i,
+            unit.force_movement
+                || unit.orders.front().is_some_and(|order| {
+                    order.kind == OrderKind::Guard || (armed && order.kind == OrderKind::AttackMove)
+                }),
+        );
     }
 }

@@ -6,12 +6,12 @@
 mod config;
 mod layout;
 
-pub use config::{PanelContext, SidebarConfig, SidebarError};
+pub use config::{PanelContext, SidebarConfig, SidebarError, TacticalAbility, TacticalTab};
 pub use layout::{SidebarAction, SidebarDraw, SidebarHit, SidebarLayout};
 
 use crate::session::ui::UiRequest;
 use engine_render_proto::Handle;
-use engine_schema::AbilityId;
+use engine_schema::{AbilityId, UiButtonId};
 use engine_sim::{EntityId, HouseId, UiButtonContext};
 
 pub struct Sidebar {
@@ -120,8 +120,9 @@ impl Sidebar {
             .iter()
             .filter(|button| button.panel == self.active);
         buttons.next().is_some_and(|first| {
-            matches!(first.action, config::Action::PreviewBlueprint)
-                && buttons.all(|button| matches!(button.action, config::Action::PreviewBlueprint))
+            matches!(first.action, config::Action::PreviewBlueprint(_))
+                && buttons
+                    .all(|button| matches!(button.action, config::Action::PreviewBlueprint(_)))
         })
     }
 
@@ -130,7 +131,42 @@ impl Sidebar {
         self.config
             .buttons
             .iter()
-            .any(|button| matches!(button.action, config::Action::PreviewBlueprint))
+            .any(|button| matches!(button.action, config::Action::PreviewBlueprint(_)))
+    }
+
+    /// Configured action candidates across panels; the caller evaluates each rule for its entity.
+    pub fn tactical_bindings(&self, role: TacticalAbility) -> Vec<(UiButtonId, AbilityId)> {
+        self.config
+            .buttons
+            .iter()
+            .filter_map(|button| {
+                if button.tactical_action != Some(role) {
+                    return None;
+                }
+                match button.action {
+                    config::Action::RequestAbility(id) => Some((button.rule_button, id)),
+                    config::Action::PreviewBlueprint(_) => None,
+                }
+            })
+            .collect()
+    }
+
+    /// Returns true if the role is configured, including when its page is already active.
+    pub fn select_tactical_tab(&mut self, role: TacticalTab) -> bool {
+        let Some(index) = self
+            .config
+            .panels
+            .iter()
+            .position(|panel| panel.tactical_tab == Some(role))
+        else {
+            return false;
+        };
+        if index != self.active {
+            self.active = index;
+            self.scroll_rows = 0;
+            self.revision = self.revision.wrapping_add(1);
+        }
+        true
     }
 
     pub fn scroll(&mut self, rows: i32) {

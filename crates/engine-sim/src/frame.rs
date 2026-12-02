@@ -75,6 +75,7 @@ impl Sim {
                         source: None,
                         caster_house: Some(house),
                         target: None,
+                        target_cell: None,
                         depth: 0,
                         sequence_parent: None,
                     })
@@ -190,6 +191,60 @@ impl Sim {
                     self.issue_movement(house, &entities, points, append, true);
                     None
                 }
+                Command::AttackMove {
+                    house,
+                    ref entities,
+                    target,
+                    append,
+                } => {
+                    let entities = self.movement_entities(entities);
+                    self.issue_attack_move(house, &entities, target, append);
+                    None
+                }
+                Command::Stop {
+                    house,
+                    ref entities,
+                } => {
+                    let entities = self.movement_entities(entities);
+                    self.issue_stop(house, &entities);
+                    None
+                }
+                Command::Guard {
+                    house,
+                    ref entities,
+                    target,
+                } => {
+                    let entities = self.movement_entities(entities);
+                    self.issue_guard(house, &entities, target);
+                    None
+                }
+                Command::Attack {
+                    house,
+                    ref entities,
+                    target,
+                } => {
+                    let entities = self.movement_entities(entities);
+                    self.issue_attack_order(house, &entities, target);
+                    None
+                }
+                Command::ForceAttack {
+                    house,
+                    ref entities,
+                    target,
+                } => {
+                    let entities = self.movement_entities(entities);
+                    self.issue_force_attack(house, &entities, target);
+                    None
+                }
+                Command::SetRallyPoint {
+                    house,
+                    ref factories,
+                    target,
+                } => {
+                    let factories = self.movement_entities(factories);
+                    self.issue_rally(house, &factories, target);
+                    None
+                }
             };
             if let Some(root) = root {
                 self.roots.push(root);
@@ -225,6 +280,7 @@ impl Sim {
         self.drain_operation_counters(&mut frame_derived, &mut frame_fused);
         self.advance_auto_production(&mut frame_derived, &mut frame_fused);
         self.drain_operation_counters(&mut frame_derived, &mut frame_fused);
+        self.settle_house_tag_lost(&mut frame_derived, &mut frame_fused);
         Ok(self.frame)
     }
 }

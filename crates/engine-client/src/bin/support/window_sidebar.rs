@@ -11,7 +11,7 @@ use std::{
 
 use engine_client::{
     session::SessionHost,
-    sidebar::{Sidebar, SidebarAction, SidebarConfig, SidebarLayout},
+    sidebar::{Sidebar, SidebarAction, SidebarConfig, SidebarLayout, TacticalAbility, TacticalTab},
     sidebar_render::PreviewCell,
     terrain::TerrainIndex,
 };
@@ -23,13 +23,14 @@ use engine_render_proto::{
 use engine_schema::{AbilityId, CastInput, Rules};
 use engine_sim::{
     AbilityTarget, CastId, Command, EntityId, HouseId, OperationId, UiAbilityPhase,
-    UiObservationError,
+    UiButtonContext, UiObservationError,
 };
 
 pub const LOCAL_HOUSE: HouseId = HouseId(0);
 const MAX_LAYOUT_BYTES: usize = 1024 * 1024;
 const MAX_OBSERVED_SELECTION: usize = 256;
 const MAX_PRODUCTION_ADMISSION_WORK: usize = 16_384;
+const MAX_TACTICAL_CONDITION_WORK: usize = 16_384;
 const FEEDBACK_FRAMES: u64 = 50;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -248,10 +249,18 @@ impl WindowSidebar {
         blueprint_page: bool,
         blueprint_ready: bool,
     ) -> &'static [&'static str] {
-        if self.preview.is_some() {
-            return &["GREEN = AVAILABLE", "RED = BLOCKED", "ESC CLOSES PREVIEW"];
-        }
         let feedback = self.feedback_at(frame);
+        if self.preview.is_some() {
+            return match feedback {
+                Some(Feedback::TargetRejected) => {
+                    &["TARGET REJECTED", "TRY ANOTHER CELL", "ESC TO CANCEL"]
+                }
+                Some(Feedback::TargetMissed) => {
+                    &["NO CELL AT CURSOR", "CLICK A MAP CELL", "ESC TO CANCEL"]
+                }
+                _ => &["GREEN = AVAILABLE", "RED = BLOCKED", "ESC CLOSES PREVIEW"],
+            };
+        }
         if let Some(target) = self.target {
             return match (target.input, feedback) {
                 (CastInput::Cell, Some(Feedback::TargetRejected)) => {
@@ -342,7 +351,12 @@ impl WindowSidebar {
     }
 
     /// Release the pending submission guard only after the host has stepped it.
-    pub fn command_submitted(&mut self, command: &Command, frame: u64, rejected: bool) {
+    pub fn command_submitted(
+        &mut self,
+        command: &Command,
+        host: &SessionHost,
+        mut rejected: bool,
+    ) -> bool {
         if let Command::RequestAbility {
             house,
             caster,
@@ -352,12 +366,26 @@ impl WindowSidebar {
             && self.tracked == Some((caster, ability))
         {
             self.request_pending = false;
+            self.tracked_cast = host
+                .sim()
+                .observe_ability(LOCAL_HOUSE, caster, ability)
+                .ok()
+                .and_then(|view| view.cast);
+            rejected = self.tracked_cast.is_none();
+            if rejected {
+                self.tracked = None;
+                self.target = None;
+                if self.preview == Some(caster) {
+                    self.preview = None;
+                }
+            }
         }
         let feedback = match command {
             _ if rejected => Feedback::OrderRejected,
-            _ => return,
+            _ => return rejected,
         };
-        self.feedback = Some((frame.saturating_add(FEEDBACK_FRAMES), feedback));
+        self.feedback = Some((host.sim().frame().saturating_add(FEEDBACK_FRAMES), feedback));
+        rejected
     }
 
     /// Track exactly the target command that actually passed the queue's current-step check.
@@ -420,36 +448,124 @@ impl WindowSidebar {
         }
     }
 
+    /// Whether any button declares this tactical action.
+    pub fn has_tactical_ability(&self, role: TacticalAbility) -> bool {
+        !self.sidebar.tactical_bindings(role).is_empty()
+    }
+
+    /// Select a configured tactical page. Unknown roles leave the page unchanged.
+    pub fn select_tactical_tab(&mut self, tab: TacticalTab) -> bool {
+        if !self.sidebar.select_tactical_tab(tab) {
+            return false;
+        }
+        self.layout = None;
+        self.preview = None;
+        true
+    }
+
+    /// Resolve an entity-specific action using the same rule observations as the sidebar.
+    /// Ambiguous simultaneously available mappings fail closed.
+    pub fn tactical_ability(
+        &mut self,
+        host: &SessionHost,
+        entity: EntityId,
+        role: TacticalAbility,
+    ) -> Option<Command> {
+        if host.sim().owner(entity) != Some(LOCAL_HOUSE) || host.sim().position(entity).is_none() {
+            return None;
+        }
+        let template = host.sim().template(entity)?;
+        let mounted = &host.rules().templates().get(template.0 as usize)?.abilities;
+        let mut condition_budget = MAX_TACTICAL_CONDITION_WORK;
+        let mut production_budget = MAX_PRODUCTION_ADMISSION_WORK;
+        let mut found = None;
+        for (button, ability) in self.sidebar.tactical_bindings(role) {
+            if !mounted.contains(&ability) {
+                continue;
+            }
+            let view = host
+                .sim()
+                .observe_ui_button(
+                    LOCAL_HOUSE,
+                    UiButtonContext::Entity(entity),
+                    button,
+                    &mut condition_budget,
+                )
+                .ok()?;
+            if !view.visible || !view.enabled {
+                continue;
+            }
+            let def = host.rules().abilities.get(ability.0 as usize)?;
+            let ready = if def.queue_manager.is_some() {
+                host.sim()
+                    .observe_production_admission(
+                        LOCAL_HOUSE,
+                        entity,
+                        ability,
+                        &mut production_budget,
+                    )
+                    .ok()?
+            } else {
+                let state = host
+                    .sim()
+                    .observe_ability(LOCAL_HOUSE, entity, ability)
+                    .ok()?;
+                state.phase == UiAbilityPhase::Idle && !state.busy && !state.suspended
+            };
+            if ready {
+                if found.is_some_and(|existing| existing != ability) {
+                    return None;
+                }
+                found = Some(ability);
+            }
+        }
+        self.ability_request(host, entity, found?)
+    }
+
+    fn ability_request(
+        &mut self,
+        host: &SessionHost,
+        caster: EntityId,
+        ability: AbilityId,
+    ) -> Option<Command> {
+        if host.sim().owner(caster) != Some(LOCAL_HOUSE) {
+            return None;
+        }
+        let template = host.sim().template(caster)?;
+        if !host
+            .rules()
+            .templates()
+            .get(template.0 as usize)?
+            .abilities
+            .contains(&ability)
+        {
+            return None;
+        }
+        let interactive = has_target_input(host.rules(), ability);
+        if interactive && self.tracked.is_some() {
+            return None;
+        }
+        self.preview = None;
+        if interactive {
+            self.clear_feedback();
+            self.tracked = Some((caster, ability));
+            self.request_pending = true;
+        }
+        Some(Command::RequestAbility {
+            house: LOCAL_HOUSE,
+            caster,
+            ability,
+        })
+    }
+
     pub fn click(&mut self, point: [f32; 2], host: &SessionHost) -> Option<Command> {
         let command = self.sidebar.click(self.layout.as_ref()?, point);
         match command {
             SidebarAction::RequestAbility { caster, ability } => {
                 let caster = EntityId::from_wire(caster.0)?;
-                if host.sim().owner(caster) != Some(LOCAL_HOUSE) {
-                    return None;
-                }
-                let template = host.sim().template(caster)?;
-                let def = host.rules().templates().get(template.0 as usize)?;
-                if !def.abilities.contains(&ability) {
-                    return None;
-                }
-                let interactive = has_target_input(host.rules(), ability);
-                if interactive && self.tracked.is_some() {
-                    return None;
-                }
-                self.preview = None;
-                if interactive {
-                    self.clear_feedback();
-                    self.tracked = Some((caster, ability));
-                    self.request_pending = true;
-                }
-                Some(Command::RequestAbility {
-                    house: LOCAL_HOUSE,
-                    caster,
-                    ability,
-                })
+                self.ability_request(host, caster, ability)
             }
-            SidebarAction::PreviewBlueprint { entity } => {
+            SidebarAction::PreviewBlueprint { entity, ability } => {
                 if self.target.is_some() || self.cast_active() {
                     return None;
                 }
@@ -457,7 +573,25 @@ impl WindowSidebar {
                 if host.sim().is_blueprint_pending(entity) == Some(true)
                     && host.sim().owner(entity) == Some(LOCAL_HOUSE)
                 {
-                    self.preview = (self.preview != Some(entity)).then_some(entity);
+                    if let Some(ability) = ability {
+                        let template = host.sim().template(entity)?;
+                        if !host.rules().templates()[template.0 as usize]
+                            .abilities
+                            .contains(&ability)
+                        {
+                            return None;
+                        }
+                        self.preview = Some(entity);
+                        self.tracked = Some((entity, ability));
+                        self.request_pending = true;
+                        return Some(Command::RequestAbility {
+                            house: LOCAL_HOUSE,
+                            caster: entity,
+                            ability,
+                        });
+                    } else {
+                        self.preview = (self.preview != Some(entity)).then_some(entity);
+                    }
                 }
                 None
             }

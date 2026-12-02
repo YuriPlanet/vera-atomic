@@ -90,8 +90,15 @@ pub(super) fn cast_effect_problem(
         };
         let timer_ok =
             |actor, id, delay| ability_timer_supported(event_rules, template, actor, id, delay);
-        let supports = |effect, staged| {
+        let supports = |effect, staged: bool| {
             let effect = group_leaf(effect).unwrap_or(effect);
+            if let Effect::PlaceBlueprintAt(actor, destination) = effect {
+                return !relocates
+                    && !staged
+                    && matches!(actor, ActorSelector::Self_ | ActorSelector::Source)
+                    && destination == DestinationSelector::TargetCell
+                    && input == Some(CastInput::Cell);
+            }
             (!relocates
                 || staged
                 || !matches!(
@@ -190,6 +197,7 @@ impl Sim {
             source: Some(request.caster),
             caster_house: Some(request.house),
             target: request.target,
+            target_cell: request.target_cell,
             depth: 0,
             sequence_parent: None,
         };
@@ -268,6 +276,27 @@ impl Sim {
                     &mut budget,
                     Some(request.captured),
                 )?;
+                let mut claims = Vec::new();
+                for write in &writes.pending {
+                    let Some((entity, cell, rule)) = write.place_at_target() else {
+                        continue;
+                    };
+                    let mut remaining = self.topology_work_remaining;
+                    let preview = self.check_place_at_bounded(entity, cell, &mut remaining);
+                    self.topology_work_remaining = remaining;
+                    match preview {
+                        Ok(Some(cells)) => claims.extend(cells),
+                        Ok(None) => blocked = true,
+                        Err(crate::topology::preflight::TopologyPreflightError::Budget) => {
+                            return Err((rule, DiagnosticKind::TopologyWorkLimit));
+                        }
+                        Err(crate::topology::preflight::TopologyPreflightError::Invalid) => {
+                            return Err((rule, DiagnosticKind::InvalidTopology));
+                        }
+                    }
+                }
+                claims.sort_unstable();
+                blocked |= claims.windows(2).any(|cells| cells[0] == cells[1]);
                 Ok(firepower)
             });
         self.save_write_budget(budget);
@@ -361,6 +390,87 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placement_budget_exhaustion_is_an_error_and_does_not_charge() {
+        let ini = "\
+[Counter:Money]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
+[Entity:Plan]\nBlueprint=yes\nFootprint=Offset(0,0)\nAbilities=Use\n\
+[Ability:Use]\nTriggerMode=Active\nCostMode=PayOnCast\nCost=Money(5)\nCastSteps=Pick\n\
+[CastStep:Pick]\nInput=Cell\nEffects=Eff_PlaceBlueprintAt(Self,TargetCell)\n";
+        let compiled = engine_schema::compile_ini("placement-budget.ini", ini).unwrap();
+        let template = compiled.symbols.template("Plan").unwrap();
+        let ability = compiled.symbols.ability("Use").unwrap();
+        let money = compiled.symbols.counter("Money").unwrap();
+        let map = std::sync::Arc::new(
+            engine_map::StaticMap::from_cells(
+                (0..2)
+                    .map(|x| {
+                        (
+                            CellCoord { x, y: 0 },
+                            engine_map::TerrainCell {
+                                height: 0,
+                                blocked: false,
+                                edges: 15,
+                            },
+                        )
+                    })
+                    .collect(),
+            )
+            .unwrap(),
+        );
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map,
+        )
+        .unwrap();
+        sim.step(&[Command::Spawn {
+            template,
+            house: HouseId(0),
+            position: Position {
+                x: SimFixed::from_bits(1 << 31),
+                y: SimFixed::from_bits(1 << 31),
+            },
+        }])
+        .unwrap();
+        let entity = sim.entities().next().unwrap();
+        let caster = sim.registry.get(entity).unwrap();
+        sim.topology_work_remaining = 0;
+        let mut derived = 0;
+        let mut fused = false;
+        assert_eq!(
+            sim.execute_cast_step(
+                CastExecution {
+                    id: CastId(0),
+                    caster,
+                    house: HouseId(0),
+                    ability,
+                    stage: 0,
+                    target: None,
+                    target_cell: Some(CellCoord { x: 1, y: 0 }),
+                    captured: &[],
+                    pay_on_cast: Some((money, 5)),
+                },
+                &mut derived,
+                &mut fused
+            ),
+            CastStepResult::Rejected
+        );
+        assert!(!fused);
+        assert!(
+            sim.ability_diagnostics().iter().any(|d| d.kind
+                == AbilityDiagnosticKind::EffectFailure(DiagnosticKind::TopologyWorkLimit))
+        );
+        assert_eq!(
+            sim.counter(ScopeTarget::House(HouseId(0)), money),
+            Some(100)
+        );
+        assert_eq!(sim.is_blueprint_pending(entity), Some(true));
+    }
 
     #[test]
     fn paid_topology_preflight_charges_shared_frame_work_on_success_and_failure() {

@@ -82,8 +82,6 @@ pub enum Relation {
 pub enum TriggerMode {
     Active,
     Auto,
-    Passive,
-    Continuous,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CostMode {
@@ -160,6 +158,8 @@ pub enum EventOp {
     PeriodicTick(i64),
     CustomSignal(EventId),
     CounterChanged(CounterId),
+    HouseDefeated,
+    HouseTagLost(TagId),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CounterComparison {
@@ -261,6 +261,9 @@ pub enum EffectOp {
     AttachEntity(ActorSelector, ActorSelector),
     DetachEntity(ActorSelector),
     PlaceBlueprint(ActorSelector),
+    PlaceBlueprintAt(ActorSelector, DestinationSelector),
+    DefeatHouse(ActorSelector),
+    VictoryHouse(ActorSelector),
     TransformEntity(ActorSelector, TemplateId, TransformInherit),
     RecordOwner(ActorSelector),
     TransferOwner(ActorSelector, ActorSelector),

@@ -7,7 +7,7 @@ impl Sim {
     /// FNV-1a over explicit little-endian fields in canonical slot/ID order.
     pub fn state_hash(&self) -> u64 {
         let mut h = Fnv(0xcbf29ce484222325);
-        h.bytes(b"VERA-SIM-STATE\x1c");
+        h.bytes(b"VERA-SIM-STATE\x1d");
         h.u64(self.rules_fingerprint);
         match self.map_fingerprint {
             Some(fingerprint) => {
@@ -65,6 +65,13 @@ impl Sim {
                 self.entities.data_links.hash_slot(i as u32, &mut h);
                 self.entities.statuses.hash_slot(i as u32, &mut h);
                 self.hash_topology_slot(i as u32, &mut h);
+                if let Some(cell) = self.entities.rally_points.get(i as u32) {
+                    h.u8(1);
+                    h.u32(cell.x as u32);
+                    h.u32(cell.y as u32);
+                } else {
+                    h.u8(0);
+                }
             }
         }
         h.u64(self.entities.free.len() as u64);
@@ -72,9 +79,15 @@ impl Sim {
             h.u32(slot);
         }
         h.u64(self.houses.len() as u64);
-        for (house, setup) in self.houses.iter().zip(&self.house_setup) {
+        for ((house, setup), outcome) in self
+            .houses
+            .iter()
+            .zip(&self.house_setup)
+            .zip(&self.house_outcomes)
+        {
             h.u32(setup.side);
             h.u32(setup.alliance);
+            h.u8(*outcome as u8);
             h.u64(house.tags.len() as u64);
             for id in house.tags.iter() {
                 h.u32(id as u32);
@@ -102,8 +115,10 @@ impl Sim {
         self.entities.statuses.hash(&mut h);
         self.damage.hash(&mut h);
         self.weapons.hash(&mut h);
+        self.hash_force_attacks(&mut h);
         self.tile_effects.hash(&mut h);
         self.production.hash(&mut h);
+        self.house_tags.hash_pending(&mut h);
         self.entities.data_links.hash_pending(&mut h);
         self.auto_production.hash(&mut h);
         self.abilities.hash(&mut h);

@@ -24,6 +24,35 @@ impl Movement {
             h.u8(unit.replans);
             h.u64(unit.arrivals);
             h.u64(unit.cycles);
+            match unit.combat_target {
+                Some(target) => {
+                    h.u8(1);
+                    h.u32(target.slot);
+                    h.u32(target.generation);
+                }
+                None => h.u8(0),
+            }
+            hash_cell_option(h, unit.chase_destination);
+            if unit.chase_destination.is_some() {
+                match unit.chase_candidate_target {
+                    Some((target, include_center)) => {
+                        h.u8(1);
+                        hash_cell(h, target);
+                        h.u8(include_center as u8);
+                    }
+                    None => h.u8(0),
+                }
+                h.u8(unit.chase_attempt);
+            }
+            h.u8(unit.combat_paused as u8);
+            h.u8(unit.force_movement as u8);
+            match unit.guard_retry_at {
+                Some(frame) => {
+                    h.u8(1);
+                    h.u64(frame);
+                }
+                None => h.u8(0),
+            }
             match unit.request {
                 Some((frame, entity)) => {
                     h.u8(1);
@@ -46,6 +75,13 @@ impl Movement {
                     hash_cell(h, cell);
                 }
             }
+        }
+        match self.combat_cursor {
+            Some(slot) => {
+                h.u8(1);
+                h.u32(slot);
+            }
+            None => h.u8(0),
         }
     }
 }
