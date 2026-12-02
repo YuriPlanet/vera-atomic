@@ -3,6 +3,8 @@
 
 //! Bounded INI reading and source diagnostics for application configuration.
 
+mod audio;
+
 use engine_schema::ini_text::{self, Line};
 use std::{
     collections::{BTreeMap, BTreeSet},

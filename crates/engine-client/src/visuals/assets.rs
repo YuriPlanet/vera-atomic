@@ -3,13 +3,15 @@
 
 //! Bounded scene-lifetime source decoding and presentation-frame caching.
 use super::config::ShpDepthMode;
-use super::{Remap, VisualConfig, VisualDef, VisualError, VisualKind, VisualPose, voxel};
-use crate::sprite::SpriteFrame;
+use super::{
+    FrameLayout, Remap, VisualConfig, VisualDef, VisualError, VisualKind, VisualPose, voxel,
+};
+use crate::sprite::{MAX_SPRITE_FRAME_EXTENT, SpriteFrame};
 use engine_assets::{
     ArchiveSource, SharedBytes,
     hva_file::HvaFile,
     pal_file::Palette,
-    shp_file::ShpFile,
+    shp_file::{ShpFile, ShpFrame},
     vpl_file::{MAX_VPL_BYTES, VplFile},
     vxl_file::VxlFile,
 };
@@ -82,6 +84,7 @@ pub struct VisualAssets {
     material_by_template: Vec<Option<u32>>,
     material_by_layer: Vec<Vec<u32>>,
     frames: BTreeMap<FrameKey, Arc<SpriteFrame>>,
+    blank: Option<Arc<SpriteFrame>>,
     cached_bytes: usize,
     limits: AssetLimits,
 }
@@ -138,6 +141,38 @@ fn hva_matrix_count(name: &str, bytes: &[u8]) -> Result<usize, VisualError> {
         .ok_or_else(|| error(name, "HVA matrix count overflow"))
 }
 
+fn empty_shp_frame(frame: &ShpFrame) -> bool {
+    frame.frame_width == 0 || frame.frame_height == 0
+}
+
+fn valid_shp_frame(frame: &ShpFrame, max_pixels: usize) -> bool {
+    empty_shp_frame(frame)
+        || (u32::from(frame.frame_width) <= MAX_SPRITE_FRAME_EXTENT
+            && u32::from(frame.frame_height) <= MAX_SPRITE_FRAME_EXTENT
+            && frame.pixels.len() <= max_pixels)
+}
+
+/// Query sorted bad frame indices by the layout's actually reachable ranges.
+fn first_bad_shp_frame(layout: FrameLayout, last: usize, invalid: &[usize]) -> Option<usize> {
+    let find = |start, end| {
+        invalid
+            .get(invalid.partition_point(|&frame| frame < start))
+            .copied()
+            .filter(|&frame| frame <= end)
+    };
+    let start = layout.start as usize;
+    if layout.facings == 1 || layout.facing_stride == layout.frames {
+        return find(start, last);
+    }
+    for facing in 0..usize::from(layout.facings) {
+        let start = start + facing * layout.facing_stride as usize;
+        if let Some(frame) = find(start, start + layout.frames as usize - 1) {
+            return Some(frame);
+        }
+    }
+    None
+}
+
 impl VisualAssets {
     /// Decode only named assets, with independent source, decode and cache budgets.
     pub fn load(
@@ -159,6 +194,7 @@ impl VisualAssets {
                 .map(|layers| vec![0; layers.len()])
                 .collect(),
             frames: BTreeMap::new(),
+            blank: None,
             cached_bytes: 0,
             limits,
         };
@@ -170,6 +206,7 @@ impl VisualAssets {
         let mut spans_left = limits.max_decoded_spans;
         let mut matrices_left = limits.max_hva_matrices;
         let mut material_ids = BTreeMap::new();
+        let mut bad_shp_frames = BTreeMap::new();
         let primary = config
             .defs
             .iter()
@@ -234,14 +271,24 @@ impl VisualAssets {
                         )?;
                         let shp = ShpFile::from_bytes_bounded(&bytes, pixels_left)
                             .map_err(|e| error(&def.image, e.to_string()))?;
-                        let used: usize = shp.frames.iter().map(|frame| frame.pixels.len()).sum();
+                        let mut used = 0;
+                        let mut invalid = Vec::new();
+                        for (index, frame) in shp.frames.iter().enumerate() {
+                            used += frame.pixels.len();
+                            if !valid_shp_frame(frame, limits.max_frame_pixels) {
+                                invalid.push(index);
+                            }
+                        }
+                        if !invalid.is_empty() {
+                            bad_shp_frames.insert(image.clone(), invalid);
+                        }
                         pixels_left = pixels_left
                             .checked_sub(used)
                             .ok_or_else(|| error(&def.image, "SHP pixel budget exhausted"))?;
                         out.shps.insert(image.clone(), shp);
                     }
                     let shp = &out.shps[&image];
-                    for layout in [Some(def.idle), def.fire].into_iter().flatten() {
+                    for layout in def.layouts() {
                         let end = layout
                             .max_frame(false)
                             .ok_or_else(|| error(&def.image, "invalid SHP frame layout"))?;
@@ -250,6 +297,23 @@ impl VisualAssets {
                                 &def.image,
                                 format!("frame {end} exceeds SHP frame count {}", shp.frames.len()),
                             ));
+                        }
+                        if let Some(invalid) = bad_shp_frames.get(&image)
+                            && let Some(index) = first_bad_shp_frame(layout, end as usize, invalid)
+                        {
+                            let frame = &shp.frames[index];
+                            let detail = if frame.pixels.len() > limits.max_frame_pixels {
+                                format!(
+                                    "frame {index} exceeds frame pixel budget {}",
+                                    limits.max_frame_pixels
+                                )
+                            } else {
+                                format!(
+                                    "frame {index} has unsupported SHP dimensions {}x{} (maximum axis {MAX_SPRITE_FRAME_EXTENT})",
+                                    frame.frame_width, frame.frame_height,
+                                )
+                            };
+                            return Err(error(&def.image, detail));
                         }
                     }
                 }
@@ -315,7 +379,7 @@ impl VisualAssets {
                     {
                         return Err(error(hva, "HVA sections do not match VXL limbs"));
                     }
-                    for layout in [Some(def.idle), def.fire].into_iter().flatten() {
+                    for layout in def.layouts() {
                         if layout
                             .max_frame(true)
                             .is_none_or(|last| last >= animation.frame_count)
@@ -434,6 +498,9 @@ impl VisualAssets {
         }
         let (layout, elapsed) = match pose {
             VisualPose::Idle { elapsed_frames } => (def.idle, elapsed_frames),
+            VisualPose::Moving { elapsed_frames } => {
+                (def.moving.unwrap_or(def.idle), elapsed_frames)
+            }
             VisualPose::Firing { elapsed_frames } => (
                 def.fire.unwrap_or(def.idle),
                 if def.fire.is_some() {
@@ -442,6 +509,15 @@ impl VisualAssets {
                     0
                 },
             ),
+            VisualPose::Death { elapsed_frames } => {
+                let layout = def
+                    .inf_death
+                    .ok_or_else(|| error(&def.image, "visual has no InfDeath layout"))?;
+                (
+                    layout,
+                    elapsed_frames.min(layout.duration().saturating_sub(1)),
+                )
+            }
         };
         let raw_facing = facing.wrapping_add(layout.facing_offset);
         let direction = u32::from(raw_facing) * u32::from(layout.facings) / 65_536;
@@ -488,6 +564,21 @@ impl VisualAssets {
             return Ok(ResolvedVisual {
                 frame: Arc::clone(frame),
                 opacity: config.alpha(entity),
+            });
+        }
+        if matches!(def.kind, VisualKind::Shp)
+            && self
+                .shps
+                .get(&material.image)
+                .and_then(|shp| shp.frames.get(frame as usize))
+                .is_some_and(empty_shp_frame)
+        {
+            let blank = self.blank.get_or_insert_with(|| {
+                Arc::new(SpriteFrame::new(1, 1, 0, 0, vec![0; 4], vec![0.0]))
+            });
+            return Ok(ResolvedVisual {
+                frame: Arc::clone(blank),
+                opacity: 0.0,
             });
         }
         if self.frames.len() >= self.limits.max_cached_frames {

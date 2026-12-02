@@ -8,6 +8,17 @@ use engine_sim::OperationId;
 
 const FEEDBACK_FRAMES: u64 = 50;
 
+type Hint = (&'static str, &'static str);
+const TARGET_REJECTED: Hint = ("UI:TARGETREJECTED", "TARGET REJECTED");
+const TARGET_ACCEPTED: Hint = ("UI:TARGETACCEPTED", "TARGET ACCEPTED");
+const NO_CELL: Hint = ("UI:NOCELL", "NO CELL AT CURSOR");
+const CLICK_CELL: Hint = ("UI:CLICKCELL", "CLICK A MAP CELL");
+const CLICK_ENTITY: Hint = ("UI:CLICKENTITY", "CLICK AN ENTITY");
+const CANCEL: Hint = ("UI:CANCELTARGET", "ESC TO CANCEL");
+const ANOTHER_CELL: Hint = ("UI:ANOTHERCELL", "TRY ANOTHER CELL");
+const SELECT_TARGET: Hint = ("UI:SELECTTARGET", "SELECT TARGET");
+const BLUEPRINT_READY: Hint = ("UI:BLUEPRINTREADY", "BLUEPRINT READY");
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Feedback {
     TargetAccepted(AbilityTarget),
@@ -88,55 +99,61 @@ impl WindowSidebar {
         frame: u64,
         blueprint_page: bool,
         blueprint_ready: bool,
-    ) -> &'static [&'static str] {
+    ) -> &'static [Hint] {
         let feedback = self.feedback_at(frame);
         if self.preview.is_some() {
             return match feedback {
-                Some(Feedback::TargetRejected) => {
-                    &["TARGET REJECTED", "TRY ANOTHER CELL", "ESC TO CANCEL"]
-                }
-                Some(Feedback::TargetMissed) => {
-                    &["NO CELL AT CURSOR", "CLICK A MAP CELL", "ESC TO CANCEL"]
-                }
-                _ => &["GREEN = AVAILABLE", "RED = BLOCKED", "ESC CLOSES PREVIEW"],
+                Some(Feedback::TargetRejected) => &[TARGET_REJECTED, ANOTHER_CELL, CANCEL],
+                Some(Feedback::TargetMissed) => &[NO_CELL, CLICK_CELL, CANCEL],
+                _ => &[
+                    ("UI:PREVIEWAVAILABLE", "GREEN = AVAILABLE"),
+                    ("UI:PREVIEWBLOCKED", "RED = BLOCKED"),
+                    ("UI:CLOSEPREVIEW", "ESC CLOSES PREVIEW"),
+                ],
             };
         }
         if let Some(target) = self.target {
             return match (target.input, feedback) {
                 (CastInput::Cell, Some(Feedback::TargetRejected)) => {
-                    &["TARGET REJECTED", "TRY ANOTHER CELL", "ESC TO CANCEL"]
+                    &[TARGET_REJECTED, ANOTHER_CELL, CANCEL]
                 }
-                (CastInput::Entity, Some(Feedback::TargetRejected)) => {
-                    &["TARGET REJECTED", "TRY ANOTHER ENTITY", "ESC TO CANCEL"]
-                }
-                (CastInput::Cell, Some(Feedback::TargetMissed)) => {
-                    &["NO CELL AT CURSOR", "CLICK A MAP CELL", "ESC TO CANCEL"]
-                }
+                (CastInput::Entity, Some(Feedback::TargetRejected)) => &[
+                    TARGET_REJECTED,
+                    ("UI:ANOTHERENTITY", "TRY ANOTHER ENTITY"),
+                    CANCEL,
+                ],
+                (CastInput::Cell, Some(Feedback::TargetMissed)) => &[NO_CELL, CLICK_CELL, CANCEL],
                 (CastInput::Entity, Some(Feedback::TargetMissed)) => {
-                    &["NO TARGET AT CURSOR", "CLICK AN ENTITY", "ESC TO CANCEL"]
+                    &[("UI:NOTARGET", "NO TARGET AT CURSOR"), CLICK_ENTITY, CANCEL]
                 }
-                (CastInput::Cell, Some(Feedback::TargetAccepted(_))) => {
-                    &["TARGET ACCEPTED", "CLICK NEXT MAP CELL", "ESC TO CANCEL"]
-                }
-                (CastInput::Entity, Some(Feedback::TargetAccepted(_))) => {
-                    &["TARGET ACCEPTED", "CLICK NEXT ENTITY", "ESC TO CANCEL"]
-                }
-                (CastInput::Cell, _) => &["SELECT TARGET", "CLICK A MAP CELL", "ESC TO CANCEL"],
-                (CastInput::Entity, _) => &["SELECT TARGET", "CLICK AN ENTITY", "ESC TO CANCEL"],
+                (CastInput::Cell, Some(Feedback::TargetAccepted(_))) => &[
+                    TARGET_ACCEPTED,
+                    ("UI:NEXTCELL", "CLICK NEXT MAP CELL"),
+                    CANCEL,
+                ],
+                (CastInput::Entity, Some(Feedback::TargetAccepted(_))) => &[
+                    TARGET_ACCEPTED,
+                    ("UI:NEXTENTITY", "CLICK NEXT ENTITY"),
+                    CANCEL,
+                ],
+                (CastInput::Cell, _) => &[SELECT_TARGET, CLICK_CELL, CANCEL],
+                (CastInput::Entity, _) => &[SELECT_TARGET, CLICK_ENTITY, CANCEL],
             };
         }
         match feedback {
-            Some(Feedback::TargetAccepted(_)) => &["TARGET ACCEPTED"],
-            Some(Feedback::TargetSubmitted(_)) => &["TARGET SUBMITTED"],
-            Some(Feedback::TargetProcessing(_)) => &["TARGET PROCESSING"],
-            Some(Feedback::TargetRejected) => &["TARGET REJECTED"],
-            Some(Feedback::OrderRejected) => &["ORDER REJECTED"],
-            _ if blueprint_ready && blueprint_page => &["BLUEPRINT READY", "CHOOSE PREVIEW"],
-            _ if blueprint_ready && self.sidebar.has_blueprint_preview_page() => {
-                &["BLUEPRINT READY", "OPEN PREVIEW TAB"]
+            Some(Feedback::TargetAccepted(_)) => &[TARGET_ACCEPTED],
+            Some(Feedback::TargetSubmitted(_)) => &[("UI:TARGETSUBMITTED", "TARGET SUBMITTED")],
+            Some(Feedback::TargetProcessing(_)) => &[("UI:TARGETPROCESSING", "TARGET PROCESSING")],
+            Some(Feedback::TargetRejected) => &[TARGET_REJECTED],
+            Some(Feedback::OrderRejected) => &[("UI:ORDERREJECTED", "ORDER REJECTED")],
+            _ if blueprint_ready && blueprint_page => {
+                &[BLUEPRINT_READY, ("UI:CHOOSEPREVIEW", "CHOOSE PREVIEW")]
             }
-            _ if blueprint_ready => &["BLUEPRINT READY"],
-            _ if blueprint_page => &["BUILD A BLUEPRINT FIRST"],
+            _ if blueprint_ready && self.sidebar.has_blueprint_preview_page() => {
+                &[BLUEPRINT_READY, ("UI:OPENPREVIEW", "OPEN PREVIEW TAB")]
+            }
+            _ if blueprint_ready => &[BLUEPRINT_READY],
+            _ if blueprint_page => &[("UI:BUILDBLUEPRINT", "BUILD A BLUEPRINT FIRST")],
             _ => &[],
         }
     }

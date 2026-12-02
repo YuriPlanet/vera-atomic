@@ -64,6 +64,7 @@ impl WindowSidebar {
         )?)
     }
 
+    #[cfg(test)]
     pub fn compile(
         source: &str,
         text: &str,
@@ -71,7 +72,25 @@ impl WindowSidebar {
         symbols: &Symbols,
         previous: Option<&Self>,
     ) -> Result<Self, SidebarError> {
-        let config = SidebarConfig::compile(source, text, rules, symbols)?;
+        Self::compile_with_strings(
+            source,
+            text,
+            rules,
+            symbols,
+            previous,
+            &engine_client::sidebar::StringTable::default(),
+        )
+    }
+
+    pub fn compile_with_strings(
+        source: &str,
+        text: &str,
+        rules: &Rules,
+        symbols: &Symbols,
+        previous: Option<&Self>,
+        strings: &engine_client::sidebar::StringTable,
+    ) -> Result<Self, SidebarError> {
+        let config = SidebarConfig::compile_with_strings(source, text, rules, symbols, strings)?;
         let sidebar = match previous {
             Some(previous) => previous.sidebar.reconfigured(config),
             None => Sidebar::new(config),
@@ -87,6 +106,10 @@ impl WindowSidebar {
             feedback: previous.and_then(|state| state.feedback),
             pending_target: previous.and_then(|state| state.pending_target),
         })
+    }
+
+    pub(super) fn text<'a>(&'a self, key: &str, fallback: &'a str) -> &'a str {
+        self.sidebar.text(key, fallback)
     }
 
     pub fn refresh(
@@ -177,11 +200,13 @@ impl WindowSidebar {
             .filter(|&entity| host.sim().is_blueprint_pending(entity) == Some(true))
             .map(|entity| Handle(entity.to_wire()));
         let status = self.status(frame.frame, blueprint_page, ready_blueprint.is_some());
-        self.layout =
-            Some(
-                self.sidebar
-                    .layout(&packet, viewport, &candidates, pending.as_slice(), status),
-            );
+        self.layout = Some(self.sidebar.layout_with_hints(
+            &packet,
+            viewport,
+            &candidates,
+            pending.as_slice(),
+            status,
+        ));
         Ok(())
     }
 

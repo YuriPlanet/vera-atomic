@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bind a presentation-only layout to explicitly named compiled rule IDs.
+use super::strings::{MAX_UI_CHARACTERS, StringTable, valid_key};
 pub use crate::ini::IniError as SidebarError;
 use crate::ini::{self, Fields, Section, diagnostic as err, number, required};
 use engine_schema::{
@@ -75,6 +76,7 @@ pub(super) struct Resource {
 
 #[derive(Clone, Debug)]
 pub struct SidebarConfig {
+    pub(super) strings: StringTable,
     pub(super) width: u32,
     pub(super) tab_height: u32,
     pub(super) columns: u32,
@@ -131,12 +133,36 @@ fn label(
     source: &str,
     section: &str,
     line: usize,
+    strings: &StringTable,
 ) -> Result<String, SidebarError> {
-    let value = required(fields, source, section, line, "Label")?;
-    if value.chars().count() > 128 {
-        return Err(err(source, section, line, "Label exceeds 128 characters"));
+    let fallback = fields
+        .remove("Label")
+        .map(|(at, value)| {
+            if value.is_empty() {
+                Err(err(source, section, at, "empty Label"))
+            } else if value.chars().count() > MAX_UI_CHARACTERS
+                || value.chars().any(char::is_control)
+            {
+                Err(err(
+                    source,
+                    section,
+                    at,
+                    "Label must be one line of at most 128 characters",
+                ))
+            } else {
+                Ok(value)
+            }
+        })
+        .transpose()?;
+    if let Some((at, key)) = fields.remove("LabelKey") {
+        if !valid_key(&key) {
+            return Err(err(source, section, at, "invalid LabelKey"));
+        }
+        return Ok(strings
+            .text(&key, fallback.as_deref().unwrap_or(&key))
+            .to_owned());
     }
-    Ok(value)
+    fallback.ok_or_else(|| err(source, section, line, "missing Label or LabelKey"))
 }
 fn resolve(
     symbols: &Symbols,
@@ -166,6 +192,16 @@ impl SidebarConfig {
         text: &str,
         rules: &Rules,
         symbols: &Symbols,
+    ) -> Result<Self, SidebarError> {
+        Self::compile_with_strings(source, text, rules, symbols, &StringTable::default())
+    }
+
+    pub fn compile_with_strings(
+        source: &str,
+        text: &str,
+        rules: &Rules,
+        symbols: &Symbols,
+        strings: &StringTable,
     ) -> Result<Self, SidebarError> {
         if text.len() > MAX_TEXT {
             return Err(err(source, "", 0, "sidebar INI exceeds size limit"));
@@ -253,7 +289,7 @@ impl SidebarConfig {
                     Ok(tab)
                 })
                 .transpose()?;
-            let label = label(&mut fields, source, &section, line)?;
+            let label = label(&mut fields, source, &section, line, strings)?;
             no_fields(fields, source, &section)?;
             panel_names.insert(local.to_owned(), panels.len());
             panels.push(Panel {
@@ -410,7 +446,7 @@ impl SidebarConfig {
                         Ok(role)
                     })
                     .transpose()?;
-                let label = label(&mut fields, source, &section, line)?;
+                let label = label(&mut fields, source, &section, line, strings)?;
                 no_fields(fields, source, &section)?;
                 buttons.push(Button {
                     panel,
@@ -440,7 +476,7 @@ impl SidebarConfig {
                 if !seen_counters.insert(counter) {
                     return Err(err(source, &section, line, "duplicate resource Counter"));
                 }
-                let label = label(&mut fields, source, &section, line)?;
+                let label = label(&mut fields, source, &section, line, strings)?;
                 no_fields(fields, source, &section)?;
                 resources.push(Resource { counter, label });
             } else {
@@ -456,6 +492,7 @@ impl SidebarConfig {
             return Err(err(source, "Sidebar", at, "sidebar item limit exceeded"));
         }
         Ok(Self {
+            strings: strings.clone(),
             width,
             tab_height,
             columns,

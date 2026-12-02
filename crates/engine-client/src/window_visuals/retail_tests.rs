@@ -307,7 +307,7 @@ fn retail_units_render_in_anytown() {
         all_visible,
         "flat terrain obscured a sprite in an open position"
     );
-    super::append_effects(&mut draws, visuals.effects(), packet.frame);
+    super::append_effects(&mut draws, &camera, &index, &visuals, packet.frame);
     let bars = super::append_meters(
         &mut draws,
         &camera,

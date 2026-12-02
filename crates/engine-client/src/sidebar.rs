@@ -5,9 +5,11 @@
 
 mod config;
 mod layout;
+mod strings;
 
 pub use config::{PanelContext, SidebarConfig, SidebarError, TacticalAbility, TacticalTab};
 pub use layout::{SidebarAction, SidebarDraw, SidebarHit, SidebarLayout};
+pub use strings::{MAX_STRING_INI_BYTES, StringTable};
 
 use crate::session::ui::UiRequest;
 use engine_render_proto::Handle;
@@ -33,6 +35,10 @@ impl Sidebar {
             observer: None,
             revision: 0,
         }
+    }
+
+    pub fn text<'a>(&'a self, key: &str, fallback: &'a str) -> &'a str {
+        self.config.strings.text(key, fallback)
     }
 
     pub fn reconfigured(&self, config: SidebarConfig) -> Self {

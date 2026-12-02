@@ -8,6 +8,8 @@ use engine_render_proto::{
     fx::{AudioTrigger, Cue, CueFrame, CueKind},
 };
 
+pub mod audio;
+
 /// Interpolation requires a stable full identity and known unchanged sequence.
 /// Both entities must come from the same active observation stream; discard
 /// previous frames when starting a session or reenabling observation.
@@ -146,11 +148,21 @@ pub struct AudioRule {
 
 /// Resolve at most one authored sound per cue; the first matching rule wins.
 pub fn audio_triggers(cues: &[Cue], rules: &[AudioRule]) -> Vec<AudioTrigger> {
+    if rules.is_empty() {
+        return Vec::new();
+    }
     let mut by_key = std::collections::BTreeMap::new();
     for rule in rules {
         by_key.entry(rule.key).or_insert(rule.sound);
     }
-    let mut result = Vec::with_capacity(cues.len());
+    mapped_audio_triggers(cues, |key| by_key.get(&key).copied())
+}
+
+fn mapped_audio_triggers(
+    cues: &[Cue],
+    lookup: impl Fn(AudioKey) -> Option<u32>,
+) -> Vec<AudioTrigger> {
+    let mut result = Vec::new();
     for cue in cues {
         let (key, position) = match cue.kind {
             CueKind::WeaponFired {
@@ -179,7 +191,7 @@ pub fn audio_triggers(cues: &[Cue], rules: &[AudioRule]) -> Vec<AudioTrigger> {
                 (AudioKey::BlueprintPlaced(template), pose.position)
             }
         };
-        if let Some(&sound) = by_key.get(&key) {
+        if let Some(sound) = lookup(key) {
             result.push(AudioTrigger {
                 frame: cue.frame,
                 sequence: cue.sequence,

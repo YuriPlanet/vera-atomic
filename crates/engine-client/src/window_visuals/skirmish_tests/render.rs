@@ -284,7 +284,7 @@ fn draw(
         None,
         &[],
     );
-    append_effects(&mut geometry, visuals.effects(), capture.frame.frame);
+    append_effects(&mut geometry, &camera, index, visuals, capture.frame.frame);
     let meters = append_meters(
         &mut geometry,
         &camera,

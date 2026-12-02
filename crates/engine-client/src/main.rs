@@ -102,6 +102,9 @@ struct App {
     window_size: [u32; 2],
     frame: RenderFramePacket,
     presentation: Handoff,
+    audio: Option<engine_client::presentation::audio::AudioScheduler>,
+    audio_started: usize,
+    audio_dropped: usize,
     visuals: SceneVisuals,
     sidebar: Option<WindowSidebar>,
     sidebar_pressed: Option<([f32; 2], Option<SidebarHit>)>,
@@ -153,6 +156,11 @@ impl App {
                 "presentation producer frames missed: {}",
                 batch.missed_frames
             );
+        }
+        if let Some(audio) = &mut self.audio {
+            let admitted = audio.advance_cues(self.frame.frame, &batch.cues);
+            self.audio_started = self.audio_started.saturating_add(admitted.starts.len());
+            self.audio_dropped = self.audio_dropped.saturating_add(admitted.dropped);
         }
         let dropped = self
             .visuals
@@ -439,7 +447,13 @@ impl ApplicationHandler for App {
                             .map(|start| (start, self.cursor)),
                         self.patrol.as_deref().unwrap_or(&[]),
                     );
-                    append_effects(&mut draws, self.visuals.effects(), self.frame.frame);
+                    append_effects(
+                        &mut draws,
+                        camera,
+                        &self.terrain_index,
+                        &self.visuals,
+                        self.frame.frame,
+                    );
                     append_meters(
                         &mut draws,
                         camera,

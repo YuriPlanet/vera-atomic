@@ -12,8 +12,7 @@ const HOUSE_COLORS: &str = concat!(
     "[House:0]\nColors=d1f2ff,afe9ff,8cdafe,6dcafa,4fbaf1,36a8e5,2496d5,1883c3,",
     "1271ae,0f6199,0d5184,0c4170,0a355c,082a4a,071f38,051528",
 );
-const LAB_SIDEBAR: &str =
-    "[Sidebar]\nWidth=300\n[Panel:Lab]\nRulePanel=Lab\nContext=House\nLabel=Tools\n";
+const LAB_SIDEBAR: &str = "[Sidebar]\nWidth=300\n[Panel:Lab]\nRulePanel=Lab\nContext=House\nLabel=Tools\nLabelKey=UI:Lab\n";
 const UNSUPPORTED: &str = concat!(
     "[Entity:Factory]\nAbilities=Build\n[Entity:Unit]\n",
     "[QueueManager:Queue]\nMode=SingleThread\nExitOffsets=Offset(1,0)\n",
@@ -88,6 +87,7 @@ fn prepare(
             visual_alpha: &host.visual_alpha(),
             visuals: &SceneVisuals::new(host.map().bounds()),
             sidebar: None,
+            audio: None,
             selected: &BTreeSet::new(),
             viewport: Some([960, 640]),
             recording: true,
@@ -108,6 +108,7 @@ fn presentation_and_rule_location_edits_keep_the_recording_frame() {
             sidebar: file("sandbox-sidebar.ini", LAB_SIDEBAR),
             visuals: file("sandbox-visuals.ini", HOUSE_COLORS),
             hotkeys: file("sandbox-hotkeys.ini", "[Hotkeys]\nStop=T\n"),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -191,6 +192,25 @@ fn invalid_config_preserves_playable_world_and_reports_the_source() {
             },
             "sandbox-hotkeys.ini:2",
         ),
+        (
+            ConfigFiles {
+                rules: rule(BASE),
+                strings: file("sandbox-strings.ini", "[Invalid]\nUI:Lab=Local\n"),
+                ..Default::default()
+            },
+            "sandbox-strings.ini:1",
+        ),
+        (
+            ConfigFiles {
+                rules: rule(BASE),
+                audio: file(
+                    "sandbox-audio.ini",
+                    "[Sound:Ping]\nAsset=ping.wav\nDuration=broken\n",
+                ),
+                ..Default::default()
+            },
+            "sandbox-audio.ini:3",
+        ),
     ];
     for (files, location) in candidates {
         let error = prepare(&reload, &active, files)
@@ -259,6 +279,7 @@ fn equivalent_visual_text_updates_source_without_opening_the_archive() {
                 visual_alpha: &host.visual_alpha(),
                 visuals: &visuals,
                 sidebar: None,
+                audio: None,
                 selected: &BTreeSet::new(),
                 viewport: None,
                 recording: true,
@@ -269,6 +290,114 @@ fn equivalent_visual_text_updates_source_without_opening_the_archive() {
     assert_eq!(candidate.files.visuals.unwrap().text, changed);
     assert!(candidate.visuals.is_none());
     assert!(candidate.world.is_none());
+}
+
+#[test]
+fn replacing_strings_and_audio_keeps_the_active_capture() {
+    let (mut reload, mut active) = sandbox();
+    reload.accepted.sidebar = file("sandbox-sidebar.ini", LAB_SIDEBAR);
+    let old_hash = active.host.sim().state_hash();
+    let next = prepare(
+        &reload,
+        &active,
+        ConfigFiles {
+            rules: rule(BASE),
+            sidebar: file("sandbox-sidebar.ini", LAB_SIDEBAR),
+            strings: file("sandbox-strings.ini", "[Strings]\nUI:Lab=Local lab\n"),
+            audio: file(
+                "sandbox-audio.ini",
+                "[Sound:Ping]\nAsset=ping.wav\nDuration=3\n",
+            ),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(next.world.is_none());
+    assert!(next.audio.is_some());
+    let draws = next.sidebar.unwrap().layout.unwrap().draws;
+    assert!(draws.iter().any(|draw| matches!(draw,
+        engine_client::sidebar::SidebarDraw::Text { text, .. } if text == "Local lab"
+    )));
+    assert_eq!(old_hash, active.host.sim().state_hash());
+    active.host.step(&[]).unwrap();
+    let replay = active.host.finish_recording().unwrap();
+    assert_eq!(replay.frame_count(), 3);
+    active.host.verify(&replay).unwrap();
+}
+
+#[test]
+fn an_inherited_anchor_follows_visual_reload_without_restarting() {
+    struct Sprites;
+    impl ArchiveSource for Sprites {
+        fn read(&self, name: &str, _max: usize) -> Result<Option<SharedBytes>, AssetError> {
+            let bytes = match name {
+                "dot.pal" => vec![0; 768],
+                "dot.shp" => {
+                    let mut data: Vec<u8> = [0_u16, 1, 1, 1, 0, 0, 1, 1]
+                        .into_iter()
+                        .flat_map(u16::to_le_bytes)
+                        .collect();
+                    data.extend_from_slice(&[0; 12]);
+                    data.extend_from_slice(&32_u32.to_le_bytes());
+                    data.push(1);
+                    data
+                }
+                _ => return Ok(None),
+            };
+            Ok(Some(SharedBytes::from(Arc::<[u8]>::from(bytes))))
+        }
+    }
+    let visual_ini = |anchor| {
+        format!(
+            "[Visual:Scout]\nKind=SHP\nImage=dot.shp\nPalette=dot.pal\nAnchor={anchor}\nDepthMode=Flat\nDepthBias=2\n[Layer:Scout:Panel]\nKind=SHP\nImage=dot.shp\nPalette=dot.pal\nDepthMode=Flat\nDepthOffset=1\n"
+        )
+    };
+    let (mut reload, active) = sandbox();
+    reload.accepted.visuals = file("sandbox-visuals.ini", &visual_ini("1,0"));
+    let host = &active.host;
+    let old = reload
+        .accepted
+        .visual_config(host.rules(), host.symbols())
+        .unwrap()
+        .unwrap();
+    let mut old = SceneVisuals::load(old, &Sprites, host.map().bounds()).unwrap();
+    let frame = host.snapshot();
+    let alpha = host.visual_alpha();
+    old.update(&frame, &[], &alpha).unwrap();
+    let next = reload
+        .prepare(
+            ConfigFiles {
+                rules: rule(BASE),
+                visuals: file("sandbox-visuals.ini", &visual_ini("3,-2")),
+                ..Default::default()
+            },
+            CurrentSandbox {
+                host,
+                frame: &frame,
+                visual_alpha: &alpha,
+                visuals: &old,
+                sidebar: None,
+                audio: None,
+                selected: &BTreeSet::new(),
+                viewport: None,
+                recording: true,
+            },
+            || Ok(Sprites),
+        )
+        .unwrap();
+    assert!(next.world.is_none());
+    let offset = |visuals: &SceneVisuals| {
+        let layer = visuals
+            .sprites
+            .instances
+            .iter()
+            .find(|sprite| !sprite.primary)
+            .unwrap();
+        [layer.frame.offset_x, layer.frame.offset_y]
+    };
+    let [x, y] = offset(&old);
+    assert_eq!(offset(&next.visuals.unwrap()), [x - 2, y + 2]);
+    assert_eq!(host.sim().frame(), 3);
 }
 
 #[test]

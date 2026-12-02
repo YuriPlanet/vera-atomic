@@ -1,0 +1,461 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use engine_assets::{AssetError, SharedBytes};
+use engine_client::sprite::SpriteFrame;
+use engine_map::{StaticMap, TerrainCell};
+use engine_render_proto::{Cell, Layer, TerrainPacket, fx::Pose};
+use engine_schema::compile_ini;
+use std::sync::Arc;
+
+const INI: &str = include_str!("../../tests/fixtures/presentation-m4b.visuals.ini");
+const CELL: i64 = 1 << 32;
+
+struct Practice;
+
+impl ArchiveSource for Practice {
+    fn read(&self, name: &str, _: usize) -> Result<Option<SharedBytes>, AssetError> {
+        let mut bytes = Vec::new();
+        match name {
+            "practice.pal" => {
+                for index in 0..=u8::MAX {
+                    let rgb = match index {
+                        1 => [18, 35, 53],
+                        2..=9 => [32 + index, 54, 63],
+                        10..=17 => [48 + index % 10, 43, 21],
+                        18..=21 => [42, 57 + index % 4, 24],
+                        22..=23 => [54, 13 + index % 3, 9],
+                        _ => [0; 3],
+                    };
+                    bytes.extend_from_slice(&rgb);
+                }
+            }
+            "practice.shp" => {
+                const SIDE: u16 = 11;
+                const FRAMES: u16 = 23;
+                for word in [0, SIDE, SIDE, FRAMES] {
+                    bytes.extend_from_slice(&word.to_le_bytes());
+                }
+                for frame in 0..u32::from(FRAMES) {
+                    for word in [0, 0, SIDE, SIDE] {
+                        bytes.extend_from_slice(&word.to_le_bytes());
+                    }
+                    bytes.extend_from_slice(&[0; 12]);
+                    let offset = 8 + 24 * u32::from(FRAMES) + frame * u32::from(SIDE).pow(2);
+                    bytes.extend_from_slice(&offset.to_le_bytes());
+                }
+                let directions = [
+                    [1, 1],
+                    [0, 1],
+                    [-1, 1],
+                    [-1, 0],
+                    [-1, -1],
+                    [0, -1],
+                    [1, -1],
+                    [1, 0],
+                ];
+                for frame in 0..FRAMES as u8 {
+                    for y in -5..=5_i32 {
+                        for x in -5..=5_i32 {
+                            let visible = match frame {
+                                0 => x.abs() <= 4 && (0..=4).contains(&y),
+                                1..=8 => x * x + y * y <= 6,
+                                9..=16 => {
+                                    let [dx, dy] = directions[(frame - 9) as usize];
+                                    (2..=5).any(|n| [dx * n, dy * n] == [x, y])
+                                }
+                                17..=20 => {
+                                    x.abs() <= 1 && (-4..=1).contains(&y)
+                                        || y == 2 && x == (i32::from(frame) % 3) - 1
+                                }
+                                _ => x.abs() <= 4 && (-1..=1).contains(&y),
+                            };
+                            bytes.push(if visible { frame + 1 } else { 0 });
+                        }
+                    }
+                }
+            }
+            _ => return Ok(None),
+        }
+        Ok(Some(Arc::<[u8]>::from(bytes).into()))
+    }
+}
+
+struct Fixture {
+    visuals: SceneVisuals,
+    config: VisualConfig,
+    bounds: Option<CellBounds>,
+    terrain: TerrainPacket,
+    scout: u32,
+    tank: u32,
+}
+
+fn fixture() -> Fixture {
+    let compiled = compile_ini(
+        "practice",
+        "[Entity:Scout]\n[Entity:Tank]\nWeapons.Slots=Gun\n[WeaponSlot:Gun]\n",
+    )
+    .unwrap();
+    let terrain = TerrainPacket {
+        cells: (-4..=4)
+            .flat_map(|x| {
+                (-4..=4).map(move |y| Cell {
+                    x,
+                    y,
+                    height: 0,
+                    blocked: false,
+                })
+            })
+            .collect(),
+    };
+    let bounds = StaticMap::from_cells(
+        terrain
+            .cells
+            .iter()
+            .map(|cell| {
+                (
+                    CellCoord {
+                        x: cell.x,
+                        y: cell.y,
+                    },
+                    TerrainCell {
+                        height: 0,
+                        blocked: false,
+                        edges: 15,
+                    },
+                )
+            })
+            .collect(),
+    )
+    .unwrap()
+    .bounds();
+    let config = VisualConfig::compile(
+        "practice.visuals.ini",
+        INI,
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    Fixture {
+        visuals: SceneVisuals::load(config.clone(), &Practice, bounds).unwrap(),
+        config,
+        bounds,
+        terrain,
+        scout: compiled.symbols.template("Scout").unwrap().0,
+        tank: compiled.symbols.template("Tank").unwrap().0,
+    }
+}
+
+fn entity(handle: u64, template_id: u32, x: i64, y: i64) -> Entity {
+    Entity {
+        handle: Handle(handle),
+        template_id,
+        x,
+        y,
+        z: 0,
+        layer: Layer::Ground,
+        surface_id: 0,
+        facing: 0,
+        turret_facing: None,
+        house: 0,
+        blueprint_pending: false,
+        health: None,
+        teleport_seq: Some(0),
+    }
+}
+
+fn pose(entity: Entity) -> Pose {
+    Pose {
+        position: Point {
+            x: entity.x,
+            y: entity.y,
+            z: entity.z,
+        },
+        layer: entity.layer,
+        surface_id: entity.surface_id,
+    }
+}
+
+fn fire(frame: u64, shooter: Entity, target: Option<Handle>, aim: Entity) -> Cue {
+    Cue {
+        frame,
+        sequence: 0,
+        kind: CueKind::WeaponFired {
+            source: shooter.handle,
+            source_template: shooter.template_id,
+            weapon_slot: 0,
+            weapon_index: 0,
+            ability: 0,
+            source_pose: pose(shooter),
+            facing: shooter.facing,
+            target,
+            aim: pose(aim),
+        },
+    }
+}
+
+fn destroy(frame: u64, entity: Entity) -> Cue {
+    Cue {
+        frame,
+        sequence: 0,
+        kind: CueKind::EntityDestroyed {
+            entity: entity.handle,
+            template: entity.template_id,
+            pose: Some(pose(entity)),
+        },
+    }
+}
+
+fn packet(frame: u64, entities: &[Entity]) -> RenderFramePacket {
+    RenderFramePacket {
+        frame,
+        entities: entities.to_vec(),
+        ..Default::default()
+    }
+}
+
+fn update(visuals: &mut SceneVisuals, frame: u64, entities: &[Entity], cues: &[Cue]) {
+    assert_eq!(
+        visuals.update(&packet(frame, entities), cues, &[]).unwrap(),
+        0
+    );
+}
+
+fn part(visuals: &SceneVisuals, entity: Entity, index: usize) -> &SpriteInstance {
+    visuals
+        .sprites
+        .instances
+        .iter()
+        .filter(|sprite| sprite.entity == entity.handle)
+        .nth(index)
+        .unwrap()
+}
+
+fn image(visuals: &SceneVisuals, entity: Entity, index: usize) -> Arc<SpriteFrame> {
+    part(visuals, entity, index).frame.clone()
+}
+
+#[test]
+fn turret_tracks_a_live_target_at_a_bounded_rate_and_only_the_barrel_recoils() {
+    let Fixture {
+        mut visuals,
+        tank,
+        scout,
+        ..
+    } = fixture();
+    let mut shooter = entity(1, tank, CELL / 2, CELL / 2);
+    let target = entity(7, scout, shooter.x, shooter.y + 2 * CELL);
+    let original_aim = entity(8, scout, shooter.x + 2 * CELL, shooter.y);
+    update(&mut visuals, 1, &[shooter, target], &[]);
+    let hull = image(&visuals, shooter, 0);
+    let idle_turret = image(&visuals, shooter, 1);
+
+    update(
+        &mut visuals,
+        2,
+        &[shooter, target],
+        &[fire(2, shooter, Some(target.handle), original_aim)],
+    );
+    assert!(Arc::ptr_eq(&part(&visuals, shooter, 1).frame, &idle_turret));
+    let pivot = part(&visuals, shooter, 0).position;
+    assert_eq!(part(&visuals, shooter, 1).position, pivot);
+    let length = |[x, y, _]: [f32; 3]| (x - pivot[0]).hypot(y - pivot[1]);
+    let kick = length(part(&visuals, shooter, 2).position);
+    assert!(kick > 0.18 && kick < 0.19);
+    let muzzle = visuals
+        .effects()
+        .iter()
+        .find_map(|effect| match effect.shape {
+            Shape::Flare { center, .. } => Some(center),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        muzzle[1] > 0.63 && muzzle[1] < 0.65,
+        "FLH follows the bounded turret yaw"
+    );
+
+    update(&mut visuals, 3, &[shooter, target], &[]);
+    assert!(!Arc::ptr_eq(
+        &part(&visuals, shooter, 1).frame,
+        &idle_turret
+    ));
+    assert!(Arc::ptr_eq(&part(&visuals, shooter, 0).frame, &hull));
+    assert!(length(part(&visuals, shooter, 2).position) < kick);
+    assert_eq!(shooter.turret_facing, None);
+
+    shooter.x += CELL;
+    shooter.teleport_seq = Some(1);
+    update(&mut visuals, 4, &[shooter, target], &[]);
+    assert!(Arc::ptr_eq(&part(&visuals, shooter, 1).frame, &idle_turret));
+    assert_eq!(
+        part(&visuals, shooter, 2).position,
+        part(&visuals, shooter, 0).position
+    );
+
+    // New identity in the same slot has neither the shot nor the old motion sample.
+    let stale = fire(4, shooter, Some(target.handle), target);
+    shooter.handle = Handle(shooter.handle.0 + (1 << 32));
+    update(&mut visuals, 5, &[shooter, target], &[stale]);
+    assert!(Arc::ptr_eq(&part(&visuals, shooter, 1).frame, &idle_turret));
+
+    shooter.y += CELL / 8;
+    update(&mut visuals, 6, &[shooter, target], &[]);
+    shooter.y += CELL / 8;
+    update(&mut visuals, 7, &[shooter, target], &[]);
+    assert!(!Arc::ptr_eq(
+        &part(&visuals, shooter, 1).frame,
+        &idle_turret
+    ));
+}
+
+#[test]
+fn infantry_uses_motion_fire_and_a_non_interactive_death_clip_after_slot_reuse() {
+    let Fixture {
+        mut visuals,
+        config,
+        bounds,
+        scout,
+        ..
+    } = fixture();
+    let mut unit = entity(1, scout, CELL / 2, CELL / 2);
+    update(&mut visuals, 1, &[unit], &[]);
+    let idle = image(&visuals, unit, 0);
+    unit.x += CELL / 8;
+    update(&mut visuals, 2, &[unit], &[]);
+    let walk = image(&visuals, unit, 0);
+    assert!(!Arc::ptr_eq(&idle, &walk));
+    unit.x += CELL / 8;
+    update(&mut visuals, 3, &[unit], &[]);
+    assert!(!Arc::ptr_eq(&part(&visuals, unit, 0).frame, &walk));
+    unit.x += CELL / 8;
+    update(&mut visuals, 4, &[unit], &[fire(4, unit, None, unit)]);
+    let firing = image(&visuals, unit, 0);
+    assert!(!Arc::ptr_eq(&firing, &walk));
+    update(&mut visuals, 5, &[unit], &[]);
+    assert!(Arc::ptr_eq(&part(&visuals, unit, 0).frame, &idle));
+
+    let replacement = entity((1 << 32) + unit.handle.0, scout, 2 * CELL, CELL);
+    update(&mut visuals, 6, &[replacement], &[destroy(6, unit)]);
+    assert!(!part(&visuals, unit, 0).primary);
+    assert!(!part(&visuals, unit, 0).pickable);
+    assert_eq!(part(&visuals, unit, 0).position, world(pose(unit).position));
+    assert!(part(&visuals, replacement, 0).primary);
+    let death = image(&visuals, unit, 0);
+    assert!(!Arc::ptr_eq(&death, &firing));
+
+    let mut reloaded = SceneVisuals::load(config, &Practice, bounds).unwrap();
+    reloaded.copy_transients(&visuals);
+    update(&mut reloaded, 6, &[replacement], &[]);
+    assert_eq!(part(&reloaded, unit, 0).frame.rgba(), death.rgba());
+    update(&mut reloaded, 8, &[replacement], &[]);
+    assert_ne!(part(&reloaded, unit, 0).frame.rgba(), death.rgba());
+    update(&mut reloaded, 10, &[replacement], &[]);
+    assert_eq!(reloaded.sprites.instances.len(), 1);
+}
+
+#[test]
+#[ignore = "requires a working hardware or software GPU adapter"]
+fn presentation_effects_render_offscreen() {
+    use engine_client::{
+        geometry::{self, CacheStats, StaticGeometry},
+        gpu::render_offscreen,
+        project_cell,
+    };
+    use std::io::Write;
+
+    let Fixture {
+        mut visuals,
+        terrain,
+        tank,
+        scout,
+        ..
+    } = fixture();
+    let tank = entity(1, tank, -CELL / 2, -CELL / 2);
+    let target = entity(2, scout, tank.x, tank.y + 2 * CELL);
+    let old_crater = entity(3, scout, -2 * CELL - CELL / 2, CELL / 2);
+    let fresh_death = entity(4, scout, CELL + CELL / 2, -CELL - CELL / 2);
+    let mut walker = entity(5, scout, CELL + CELL / 2, CELL + CELL / 2);
+    let units = [tank, target, fresh_death, walker];
+    update(&mut visuals, 1, &units, &[destroy(1, old_crater)]);
+    update(&mut visuals, 5, &units, &[]);
+    update(
+        &mut visuals,
+        6,
+        &units,
+        &[fire(6, tank, Some(target.handle), target)],
+    );
+    walker.y += CELL / 4;
+    update(
+        &mut visuals,
+        7,
+        &[tank, target, walker],
+        &[destroy(7, fresh_death)],
+    );
+    walker.y += CELL / 4;
+    let frame = packet(8, &[tank, target, walker]);
+    visuals.update(&frame, &[], &[]).unwrap();
+    assert!(part(&visuals, fresh_death, 0).position[0] > 1.0);
+    assert!(
+        visuals
+            .effects()
+            .iter()
+            .any(|effect| matches!(effect.shape, Shape::Particle { .. }))
+    );
+
+    let (width, height) = (880, 520);
+    let camera = Camera {
+        center: [0.0, 8.0],
+        zoom: 2.1,
+        size: [width as f32, height as f32],
+    };
+    let index = TerrainIndex::new(&terrain);
+    let cached = StaticGeometry::new(&terrain, &CacheStats::default());
+    let mut geometry = geometry::build_with_sprites(
+        &camera,
+        &index,
+        &cached,
+        (&frame, &[], &visuals.sprites),
+        &BTreeSet::new(),
+        None,
+        &[],
+    );
+    let before = pollster::block_on(render_offscreen(&camera, &cached, &geometry)).unwrap();
+    append_effects(&mut geometry, &camera, &index, &visuals, frame.frame);
+    let after = pollster::block_on(render_offscreen(&camera, &cached, &geometry)).unwrap();
+
+    let [x, y] = camera
+        .screen(project_cell(-3, 0, 0))
+        .map(|point| point as usize);
+    let pixel = (y * width + x) * 4;
+    let intensity = |rgba: &[u8]| {
+        rgba[pixel..pixel + 3]
+            .iter()
+            .copied()
+            .map(u16::from)
+            .sum::<u16>()
+    };
+    assert!(
+        intensity(&after) < intensity(&before),
+        "impact decal must darken the actual ground"
+    );
+    assert!(
+        before
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(after.as_chunks::<4>().0)
+            .filter(|(a, b)| a != b)
+            .count()
+            > 50
+    );
+
+    if let Some(path) = std::env::var_os("VERA_M4B49_PPM") {
+        let mut output = std::io::BufWriter::new(std::fs::File::create_new(path).unwrap());
+        write!(output, "P6\n{width} {height}\n255\n").unwrap();
+        for rgba in after.as_chunks::<4>().0 {
+            output.write_all(&rgba[..3]).unwrap();
+        }
+    }
+}

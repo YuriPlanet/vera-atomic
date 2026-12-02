@@ -1,0 +1,283 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::{IniError, Section, diagnostic, sections};
+use crate::presentation::{
+    AudioKey,
+    audio::{AudioChannel, AudioConfig, AudioPriority, AudioSound},
+};
+use engine_schema::{RuleKind, Symbols};
+use std::{collections::BTreeMap, ops::RangeInclusive};
+
+const MAX_SOUNDS: usize = 256;
+const MAX_SECTIONS: usize = 4096;
+
+struct Reader<'a> {
+    source: &'a str,
+    section: Section,
+}
+
+impl Reader<'_> {
+    fn error(&self, line: usize, message: impl Into<String>) -> IniError {
+        diagnostic(self.source, &self.section.name, line, message)
+    }
+
+    fn text(&mut self, key: &str) -> Result<(usize, String), IniError> {
+        let (line, value) = self
+            .section
+            .fields
+            .remove(key)
+            .ok_or_else(|| self.error(self.section.line, format!("{key} is required")))?;
+        if value.is_empty() {
+            return Err(self.error(line, format!("{key} must name a value")));
+        }
+        Ok((line, value))
+    }
+
+    fn number(
+        &mut self,
+        key: &str,
+        default: Option<u16>,
+        range: RangeInclusive<u16>,
+    ) -> Result<u16, IniError> {
+        let Some((line, text)) = self.section.fields.remove(key) else {
+            return default
+                .ok_or_else(|| self.error(self.section.line, format!("{key} is required")));
+        };
+        text.parse()
+            .ok()
+            .filter(|value| range.contains(value))
+            .ok_or_else(|| {
+                self.error(
+                    line,
+                    format!("{key} must be in {}..={}", range.start(), range.end()),
+                )
+            })
+    }
+
+    fn choice<T: Copy>(
+        &mut self,
+        key: &str,
+        default: T,
+        choices: &[(&str, T)],
+    ) -> Result<T, IniError> {
+        let Some((line, text)) = self.section.fields.remove(key) else {
+            return Ok(default);
+        };
+        choices
+            .iter()
+            .find_map(|&(name, value)| (text == name).then_some(value))
+            .ok_or_else(|| self.error(line, format!("invalid {key}")))
+    }
+
+    fn finish(self) -> Result<(), IniError> {
+        if let Some((key, (line, _))) = self
+            .section
+            .fields
+            .iter()
+            .min_by_key(|(_, (line, _))| *line)
+        {
+            return Err(self.error(*line, format!("unknown field {key}")));
+        }
+        Ok(())
+    }
+}
+
+impl AudioConfig {
+    /// Compile named audio bindings against the current scenario's rule symbols.
+    pub fn compile(source: &str, text: &str, symbols: &Symbols) -> Result<Self, IniError> {
+        if text.len() > Self::MAX_BYTES {
+            return Err(diagnostic(source, "", 0, "audio INI exceeds size limit"));
+        }
+        let mut config = Self::default();
+        let mut definitions = BTreeMap::new();
+        let mut cues = Vec::new();
+        let mut all_sections = sections(source, text, MAX_SECTIONS)?;
+        all_sections.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        for section in all_sections {
+            let name = section.name.clone();
+            let mut reader = Reader { source, section };
+            if name == "Audio" {
+                config.effect_limit = reader.number("Limit", Some(config.effect_limit), 1..=256)?;
+                config.eva_queue = reader.number("EVAQueue", Some(config.eva_queue), 0..=64)?;
+            } else if let Some(sound) = name.strip_prefix("Sound:") {
+                if sound.is_empty() || sound.contains(':') || config.sounds.len() == MAX_SOUNDS {
+                    return Err(reader.error(
+                        reader.section.line,
+                        "invalid sound name or sound limit exceeded",
+                    ));
+                }
+                let definition = read_sound(&mut reader)?;
+                definitions.insert(sound.to_owned(), config.sounds.len() as u32);
+                config.sounds.push(definition);
+            } else if name.starts_with("Cue:") {
+                cues.push(reader);
+                continue;
+            } else {
+                return Err(reader.error(reader.section.line, "unknown audio section"));
+            }
+            reader.finish()?;
+        }
+
+        let weapons: BTreeMap<_, _> = symbols
+            .iter()
+            .filter(|symbol| symbol.kind == RuleKind::WeaponSlot)
+            .map(|symbol| (symbol.name.as_str(), symbol.id))
+            .collect();
+        for mut reader in cues {
+            let name = &reader.section.name["Cue:".len()..];
+            let key = cue_key(name, symbols, &weapons).ok_or_else(|| {
+                reader.error(reader.section.line, "unknown cue kind or rule symbol")
+            })?;
+            let (line, sound) = reader.text("Sound")?;
+            let id = definitions
+                .get(&sound)
+                .copied()
+                .ok_or_else(|| reader.error(line, format!("unknown sound {sound}")))?;
+            if config.rules.insert(key, id).is_some() {
+                return Err(reader.error(reader.section.line, "duplicate audio cue binding"));
+            }
+            reader.finish()?;
+        }
+        Ok(config)
+    }
+}
+
+fn read_sound(reader: &mut Reader<'_>) -> Result<AudioSound, IniError> {
+    use AudioPriority::{Critical, High, Low, Lowest, Normal};
+    Ok(AudioSound {
+        asset: reader.text("Asset")?.1,
+        channel: reader.choice(
+            "Channel",
+            AudioChannel::Effect,
+            &[("Effect", AudioChannel::Effect), ("EVA", AudioChannel::Eva)],
+        )?,
+        duration: reader.number("Duration", None, 1..=u16::MAX)?,
+        limit: reader.number("Limit", Some(1), 1..=256)?,
+        cooldown: reader.number("Cooldown", Some(0), 0..=u16::MAX)?,
+        priority: reader.choice(
+            "Priority",
+            Normal,
+            &[
+                ("Lowest", Lowest),
+                ("Low", Low),
+                ("Normal", Normal),
+                ("High", High),
+                ("Critical", Critical),
+            ],
+        )?,
+        dedup: reader.choice("Dedup", false, &[("yes", true), ("no", false)])?,
+    })
+}
+
+fn cue_key(name: &str, symbols: &Symbols, weapons: &BTreeMap<&str, u32>) -> Option<AudioKey> {
+    let (kind, subject) = name.split_once(':')?;
+    if kind == "Weapon" {
+        return weapons.get(subject).copied().map(AudioKey::Weapon);
+    }
+    let id = symbols.template(subject)?.0;
+    Some(match kind {
+        "ProjectileLaunch" => AudioKey::ProjectileLaunch(id),
+        "ProjectileArrival" => AudioKey::ProjectileArrival(id),
+        "EntityDestroyed" => AudioKey::EntityDestroyed(id),
+        "DamageApplied" => AudioKey::DamageApplied(id),
+        "UnitProduced" => AudioKey::UnitProduced(id),
+        "BlueprintPlaced" => AudioKey::BlueprintPlaced(id),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::presentation::{Handoff, audio::AudioScheduler};
+    use engine_render_proto::{
+        Handle, Layer,
+        fx::{Cue, CueFrame, CueKind, Point, Pose},
+    };
+    use engine_schema::compile_ini;
+
+    const AUDIO: &str = include_str!("../../scenarios/anytown/audio.ini");
+    const RULES: &str = include_str!("../../scenarios/anytown/rules.ini");
+
+    #[test]
+    fn anytown_audio_resolves_symbols_and_delivers_through_the_frame_handoff() {
+        let symbols = compile_ini("rules.ini", RULES).unwrap().symbols;
+        let config = AudioConfig::compile("audio.ini", AUDIO, &symbols).unwrap();
+        let weapon_slot = symbols
+            .iter()
+            .find(|symbol| symbol.kind == RuleKind::WeaponSlot && symbol.name == "InfantryGun")
+            .unwrap()
+            .id;
+        let pose = Pose {
+            position: Point { x: 1, y: 2, z: 3 },
+            layer: Layer::Ground,
+            surface_id: 0,
+        };
+        let cues = vec![Cue {
+            frame: 4,
+            sequence: 0,
+            kind: CueKind::WeaponFired {
+                source: Handle(1),
+                source_template: symbols.template("Infantry").unwrap().0,
+                weapon_slot,
+                weapon_index: 0,
+                ability: 0,
+                source_pose: pose,
+                facing: 0,
+                target: None,
+                aim: pose,
+            },
+        }];
+        let audio_triggers = config.triggers(&cues);
+        assert_eq!(audio_triggers.len(), 1);
+        assert_eq!(audio_triggers[0].position, pose.position);
+        assert_eq!(
+            config.sound(audio_triggers[0].sound).unwrap().asset,
+            "infantry-fire"
+        );
+        let mut handoff = Handoff::new(2);
+        handoff
+            .publish(&CueFrame {
+                frame: 4,
+                cues,
+                audio_triggers,
+                dropped: 0,
+            })
+            .unwrap();
+        let mut scheduler = AudioScheduler::new(config);
+        let starts = scheduler.advance(4, &handoff.take().audio_triggers).starts;
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts[0].start_frame, 4);
+    }
+
+    #[test]
+    fn invalid_range_or_reference_reports_the_authored_location() {
+        let symbols = compile_ini("rules.ini", RULES).unwrap().symbols;
+        let source = "[Sound:Shot]\nAsset=shot\nDuration=0\n";
+        let error = AudioConfig::compile("audio.ini", source, &symbols).unwrap_err();
+        assert_eq!(
+            (error.source.as_str(), error.section.as_str(), error.line),
+            ("audio.ini", "Sound:Shot", 3)
+        );
+        let source = "[Cue:UnitProduced:Tank]\nSound=Missing\n";
+        let error = AudioConfig::compile("audio.ini", source, &symbols).unwrap_err();
+        assert_eq!(error.line, 2);
+        assert!(error.message.contains("unknown sound Missing"));
+        let source = "[Cue:Weapon:Tank]\nSound=Missing\n";
+        let error = AudioConfig::compile("audio.ini", source, &symbols).unwrap_err();
+        assert_eq!(error.line, 1);
+        assert!(error.message.contains("unknown cue kind or rule symbol"));
+    }
+
+    #[test]
+    fn declaration_order_does_not_change_numeric_sound_ids() {
+        let symbols = compile_ini("rules.ini", RULES).unwrap().symbols;
+        let a = "[Sound:A]\nAsset=a\nDuration=1\n";
+        let b = "[Cue:Weapon:TankGun]\nSound=B\n[Sound:B]\nAsset=b\nDuration=2\n";
+        assert_eq!(
+            AudioConfig::compile("audio.ini", &format!("{a}{b}"), &symbols).unwrap(),
+            AudioConfig::compile("audio.ini", &format!("{b}{a}"), &symbols).unwrap()
+        );
+    }
+}

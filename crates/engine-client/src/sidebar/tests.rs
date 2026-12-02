@@ -138,6 +138,53 @@ fn fixture_layout_requests_house_context_draws_real_progress_and_hits() {
 }
 
 #[test]
+fn localized_labels_hints_and_literal_fallback_reach_layout() {
+    let compiled = compiled(HOUSE);
+    let ui = HOUSE_UI
+        .replace("Label=Commands", "LabelKey=UI:CommandTab")
+        .replace("Label=Build", "Label=Build\nLabelKey=UI:BuildButton")
+        .replace("Label=Funds", "LabelKey=UI:Credits\nLabel=Funds");
+    let strings = StringTable::compile(
+        None,
+        Some((
+            "strings.ini",
+            "[Strings]\nUI:CommandTab=指令\nUI:BuildButton=建造\nUI:SelectTarget=选择目标",
+        )),
+    )
+    .unwrap();
+    let config = SidebarConfig::compile_with_strings(
+        "house.ui.ini",
+        &ui,
+        &compiled.rules,
+        &compiled.symbols,
+        &strings,
+    )
+    .unwrap();
+    let mut sidebar = Sidebar::new(config);
+    let request = sidebar.ui_request(HouseId(0), &[], None).unwrap();
+    let packet = packet(&compiled, &request, vec![]);
+    let layout = sidebar.layout_with_hints(
+        &packet,
+        [800, 600],
+        &[],
+        &[],
+        &[("UI:SELECTTARGET", "SELECT TARGET")],
+    );
+    let labels = layout
+        .draws
+        .iter()
+        .filter_map(|draw| match draw {
+            SidebarDraw::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(labels.contains(&"指令"));
+    assert!(labels.contains(&"建造"));
+    assert!(labels.contains(&"Funds: ?"));
+    assert!(labels.contains(&"选择目标"));
+}
+
+#[test]
 fn entity_queue_and_preview_require_focused_live_pending_entity() {
     let c = compiled(ENTITY);
     let config = SidebarConfig::compile("entity.ui.ini", ENTITY_UI, &c.rules, &c.symbols).unwrap();

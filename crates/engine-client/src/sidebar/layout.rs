@@ -161,24 +161,25 @@ fn progress(value: Progress) -> Option<f32> {
     let amount = value.whole as f64 + f64::from(value.fraction_q32) / 4_294_967_296.0;
     Some((amount / value.total as f64).clamp(0.0, 1.0) as f32)
 }
-fn production_phase(phase: ProductionPhase) -> &'static str {
-    match phase {
-        ProductionPhase::Queued => "QUEUED",
-        ProductionPhase::Charging => "BUILDING",
-        ProductionPhase::Paused => "PAUSED",
-        ProductionPhase::Ready => "READY",
-        ProductionPhase::WaitingExit => "WAIT EXIT",
-    }
+fn production_phase(sidebar: &Sidebar, phase: ProductionPhase) -> &str {
+    let (key, fallback) = match phase {
+        ProductionPhase::Queued => ("UI:QUEUED", "QUEUED"),
+        ProductionPhase::Charging => ("UI:BUILDING", "BUILDING"),
+        ProductionPhase::Paused => ("UI:PAUSED", "PAUSED"),
+        ProductionPhase::Ready => ("UI:READY", "READY"),
+        ProductionPhase::WaitingExit => ("UI:WAITEXIT", "WAIT EXIT"),
+    };
+    sidebar.text(key, fallback)
 }
-fn ability_phase(phase: AbilityPhase) -> &'static str {
-    match phase {
-        AbilityPhase::Idle => "READY",
-        AbilityPhase::Cooldown => "COOLDOWN",
-        AbilityPhase::Charging => "CHARGING",
-        AbilityPhase::WaitingTarget => "SELECT TARGET",
-        AbilityPhase::Ready => "READY",
-        AbilityPhase::Resolving => "RESOLVING",
-    }
+fn ability_phase(sidebar: &Sidebar, phase: AbilityPhase) -> &str {
+    let (key, fallback) = match phase {
+        AbilityPhase::Idle | AbilityPhase::Ready => ("UI:READY", "READY"),
+        AbilityPhase::Cooldown => ("UI:COOLDOWN", "COOLDOWN"),
+        AbilityPhase::Charging => ("UI:CHARGING", "CHARGING"),
+        AbilityPhase::WaitingTarget => ("UI:SELECTTARGET", "SELECT TARGET"),
+        AbilityPhase::Resolving => ("UI:RESOLVING", "RESOLVING"),
+    };
+    sidebar.text(key, fallback)
 }
 
 impl Sidebar {
@@ -255,7 +256,7 @@ impl Sidebar {
             &mut out.draws,
             bounds,
             [bounds[0] + 4.0, self.config.tab_height as f32 + 4.0],
-            "UI UNAVAILABLE",
+            self.text("UI:UNAVAILABLE", "UI UNAVAILABLE"),
             [0.92, 0.92, 0.88, 1.0],
         );
         out
@@ -271,6 +272,40 @@ impl Sidebar {
         pending_blueprints: &[Handle],
         status: &[&str],
     ) -> SidebarLayout {
+        self.layout_inner(
+            packet,
+            viewport,
+            house_abilities,
+            pending_blueprints,
+            status.iter().copied().map(|fallback| ("", fallback)),
+        )
+    }
+
+    pub fn layout_with_hints(
+        &mut self,
+        packet: &UiBindingPacket,
+        viewport: [u32; 2],
+        house_abilities: &[(Handle, u32)],
+        pending_blueprints: &[Handle],
+        hints: &[(&str, &str)],
+    ) -> SidebarLayout {
+        self.layout_inner(
+            packet,
+            viewport,
+            house_abilities,
+            pending_blueprints,
+            hints.iter().copied(),
+        )
+    }
+
+    fn layout_inner<'a>(
+        &mut self,
+        packet: &UiBindingPacket,
+        viewport: [u32; 2],
+        house_abilities: &[(Handle, u32)],
+        pending_blueprints: &[Handle],
+        hints: impl Iterator<Item = (&'a str, &'a str)>,
+    ) -> SidebarLayout {
         let authorized = self.observer == Some(packet.observer);
         let mut out = self.shell(viewport, packet.frame, packet.observer, authorized);
         let bounds = out.bounds;
@@ -281,13 +316,18 @@ impl Sidebar {
                 &mut out.draws,
                 bounds,
                 [bounds[0] + 4.0, 4.0],
-                "UI UNAVAILABLE",
+                self.text("UI:UNAVAILABLE", "UI UNAVAILABLE"),
                 foreground,
             );
             return out;
         }
         let tab_height = self.config.tab_height as f32;
-        let lines = status.len().min(3);
+        let mut status = [""; 3];
+        let mut lines = 0;
+        for (slot, (key, fallback)) in status.iter_mut().zip(hints) {
+            *slot = self.config.strings.text(key, fallback);
+            lines += 1;
+        }
         let roomy = bounds[3] >= 240.0
             && status
                 .iter()
@@ -325,10 +365,17 @@ impl Sidebar {
             .and_then(|focus| packet.selected.iter().find(|entity| entity.entity == focus));
         if panel.context == PanelContext::Entity {
             let header = match focused {
-                None => "SELECT ENTITY".to_owned(),
+                None => self.text("UI:SELECTENTITY", "SELECT ENTITY").to_owned(),
                 Some(entity) => entity.health.map_or_else(
-                    || "SELECTED".to_owned(),
-                    |hp| format!("HP: {}/{}", hp.current, hp.maximum),
+                    || self.text("UI:SELECTED", "SELECTED").to_owned(),
+                    |hp| {
+                        format!(
+                            "{}: {}/{}",
+                            self.text("UI:HEALTH", "HP"),
+                            hp.current,
+                            hp.maximum
+                        )
+                    },
                 ),
             };
             text(
@@ -380,7 +427,7 @@ impl Sidebar {
             let mut status = if matches!(value, ButtonValue::Known { .. }) {
                 "".to_owned()
             } else {
-                "UNAVAILABLE".to_owned()
+                self.text("UI:BUTTONUNAVAILABLE", "UNAVAILABLE").to_owned()
             };
             let mut ratio = None;
             let mut enabled = can_rule;
@@ -452,14 +499,14 @@ impl Sidebar {
                             {
                                 status = format!(
                                     "{} {}/{}",
-                                    production_phase(order.phase),
+                                    production_phase(self, order.phase),
                                     queue.orders.len(),
                                     queue.capacity
                                 );
                                 ratio = order.progress.and_then(progress);
                             }
                         } else {
-                            status = "QUEUE UNKNOWN".into();
+                            status = self.text("UI:QUEUEUNKNOWN", "QUEUE UNKNOWN").into();
                         }
                     } else {
                         let ability_view = caster
@@ -480,15 +527,15 @@ impl Sidebar {
                         });
                         if let Some(view) = ability_view {
                             status = if view.waiting_for_funds {
-                                "NO FUNDS".into()
+                                self.text("UI:NOFUNDS", "NO FUNDS").into()
                             } else if view.zero_speed {
-                                "PAUSED".into()
+                                self.text("UI:PAUSED", "PAUSED").into()
                             } else {
-                                ability_phase(view.phase).into()
+                                ability_phase(self, view.phase).into()
                             };
                             ratio = view.progress.and_then(progress);
                         } else {
-                            status = "ABILITY UNKNOWN".into();
+                            status = self.text("UI:ABILITYUNKNOWN", "ABILITY UNKNOWN").into();
                         }
                     }
                     caster.map(|caster| SidebarAction::RequestAbility { caster, ability })

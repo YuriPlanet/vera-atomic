@@ -83,6 +83,7 @@ impl SessionHost {
             ModifierKind::BuildSpeed,
             ModifierKind::RechargeSpeed,
         ]
+        .into_iter()
         .map(|kind| {
             (
                 kind,
@@ -90,7 +91,8 @@ impl SessionHost {
                     .modifier_factor(entity, kind)
                     .expect("live observation handle"),
             )
-        });
+        })
+        .collect();
         Some(EntityInspection {
             entity: handle,
             template: template.0,

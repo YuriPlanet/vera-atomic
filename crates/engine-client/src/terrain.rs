@@ -7,6 +7,7 @@ use engine_render_proto::{Cell, TerrainPacket, terrain_art::TerrainArt};
 use std::collections::HashMap;
 const CHUNK: f32 = 128.0;
 struct IndexedCell {
+    index: usize,
     height: i16,
     walkable: bool,
 }
@@ -49,10 +50,12 @@ impl TerrainIndex {
             heights
                 .entry((c.x, c.y))
                 .and_modify(|cell| {
+                    cell.index = i;
                     cell.height = c.height;
                     cell.walkable |= !c.blocked;
                 })
                 .or_insert(IndexedCell {
+                    index: i,
                     height: c.height,
                     walkable: !c.blocked,
                 });
@@ -110,6 +113,40 @@ impl TerrainIndex {
     pub fn height(&self, x: i32, y: i32) -> i16 {
         self.heights.get(&(x, y)).map_or(0, |cell| cell.height)
     }
+
+    /// Sample the same visible pixel depth as picking on one known terrain cell.
+    pub fn depth_on_cell(&self, x: i32, y: i32, projected: [f32; 2]) -> Option<f32> {
+        if !projected.into_iter().all(f32::is_finite) {
+            return None;
+        }
+        let index = self.heights.get(&(x, y))?.index;
+        self.pixel_depth(index, projected)
+    }
+
+    fn pixel_depth(&self, index: usize, point: [f32; 2]) -> Option<f32> {
+        let cell = &self.cells[index];
+        if let Some(art) = &self.artwork {
+            let (min, max) = art.bounds[index];
+            if point[0] < min[0] || point[1] < min[1] || point[0] >= max[0] || point[1] >= max[1] {
+                return None;
+            }
+            let mask = &art.masks[art.tiles[index] as usize];
+            let x = (point[0] - min[0]).floor() as usize;
+            let y = (point[1] - min[1]).floor() as usize;
+            if x >= mask.width as usize || y >= mask.height as usize {
+                return None;
+            }
+            let pixel = y * mask.width as usize + x;
+            // TMP depth increases away from the viewer. The flat centre is byte 15.
+            let base = crate::terrain_art::base_depth(cell);
+            return (mask.alpha[pixel] != 0)
+                .then_some(base + HALF_HEIGHT - f32::from(mask.depth[pixel]));
+        }
+        let center = project_cell(cell.x, cell.y, cell.height);
+        ((point[0] - center[0]).abs() / HALF_WIDTH + (point[1] - center[1]).abs() / HALF_HEIGHT
+            <= 1.0)
+            .then_some(crate::terrain_art::placeholder_depth(cell))
+    }
     pub(crate) fn depth_mode(&self) -> crate::sprite::DepthMode {
         if self.artwork.is_some() {
             crate::sprite::DepthMode::Art
@@ -124,31 +161,7 @@ impl TerrainIndex {
             .get(&key)?
             .iter()
             .copied()
-            .filter_map(|i| {
-                let c = &self.cells[i];
-                if let Some(art) = &self.artwork {
-                    let (min, max) = art.bounds[i];
-                    if p[0] < min[0] || p[1] < min[1] || p[0] >= max[0] || p[1] >= max[1] {
-                        return None;
-                    }
-                    let mask = &art.masks[art.tiles[i] as usize];
-                    let x = (p[0] - min[0]).floor() as usize;
-                    let y = (p[1] - min[1]).floor() as usize;
-                    if x >= mask.width as usize || y >= mask.height as usize {
-                        return None;
-                    }
-                    let pixel = y * mask.width as usize + x;
-                    // TMP's depth byte increases away from the viewer. Its
-                    // flat diamond centre is byte 15 on the 30-row grid.
-                    let base = crate::terrain_art::base_depth(c);
-                    return (mask.alpha[pixel] != 0)
-                        .then_some((i, base + HALF_HEIGHT - f32::from(mask.depth[pixel])));
-                }
-                let center = project_cell(c.x, c.y, c.height);
-                ((p[0] - center[0]).abs() / HALF_WIDTH + (p[1] - center[1]).abs() / HALF_HEIGHT
-                    <= 1.0)
-                    .then_some((i, crate::terrain_art::placeholder_depth(c)))
-            })
+            .filter_map(|index| self.pixel_depth(index, p).map(|depth| (index, depth)))
             .max_by(|&(a, da), &(b, db)| {
                 da.total_cmp(&db).then_with(|| {
                     let key = |i: usize| {

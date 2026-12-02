@@ -20,7 +20,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         .is_some_and(|a| a.eq_ignore_ascii_case("-SPAWN"));
     if !is_spawn && args.len() < 3 {
         return Err(
-            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--scene INI] [--frames N] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--hotkeys INI] [--right-click-orders]".into(),
+            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--scene INI] [--frames N] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--hotkeys INI] [--csf PATH] [--strings INI] [--audio INI] [--right-click-orders]".into(),
         );
     }
     let mut count = 1000;
@@ -32,35 +32,30 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let mut right_click_orders = false;
     let mut i = if is_spawn { 1 } else { 3 };
     while i < args.len() {
-        if args[i] == "--hotkeys" {
+        let flag = args[i].as_str();
+        let path = match flag {
+            "--hotkeys" => Some(&mut config_paths.hotkeys),
+            "--visuals" => Some(&mut config_paths.visuals),
+            "--sidebar" => Some(&mut config_paths.sidebar),
+            "--csf" => Some(&mut config_paths.csf),
+            "--strings" => Some(&mut config_paths.strings),
+            "--audio" => Some(&mut config_paths.audio),
+            _ => None,
+        };
+        if let Some(path) = path {
             i += 1;
-            if config_paths.hotkeys.is_some() {
-                return Err("--hotkeys may only be specified once".into());
+            if path.is_some() {
+                return Err(format!("{flag} may only be specified once").into());
             }
-            config_paths.hotkeys = Some(PathBuf::from(
-                args.get(i).ok_or("--hotkeys requires a path")?,
+            *path = Some(PathBuf::from(
+                args.get(i)
+                    .ok_or_else(|| format!("{flag} requires a path"))?,
             ));
         } else if args[i] == "--right-click-orders" {
             right_click_orders = true;
-        } else if args[i] == "--visuals" {
-            i += 1;
-            if config_paths.visuals.is_some() {
-                return Err("--visuals may only be specified once".into());
-            }
-            config_paths.visuals = Some(PathBuf::from(
-                args.get(i).ok_or("--visuals requires a path")?,
-            ));
-        } else if args[i] == "--sidebar" {
-            i += 1;
-            if config_paths.sidebar.is_some() {
-                return Err("--sidebar may only be specified once".into());
-            }
-            config_paths.sidebar = Some(PathBuf::from(
-                args.get(i).ok_or("--sidebar requires a path")?,
-            ));
         } else if is_spawn {
             return Err(
-                "-SPAWN accepts --visuals INI, --sidebar INI, --hotkeys INI and --right-click-orders".into(),
+                "-SPAWN accepts --visuals INI, --sidebar INI, --hotkeys INI, --csf PATH, --strings INI, --audio INI and --right-click-orders".into(),
             );
         } else if args[i] == "--rules" {
             i += 1;
@@ -132,6 +127,9 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let visual_alpha = session.host.visual_alpha();
     let meter_colors = meter_colors(session.host.rules());
     let sidebar = files.sidebar(session.host.rules(), session.host.symbols(), None)?;
+    let audio = files
+        .audio(session.host.symbols())?
+        .map(engine_client::presentation::audio::AudioScheduler::new);
     let bounds = session.host.map().bounds();
     let mut visuals = match files.visual_config(session.host.rules(), session.host.symbols())? {
         Some(config) => SceneVisuals::load(config, art.source(), bounds)?,
@@ -155,6 +153,9 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         session,
         frame,
         presentation: Handoff::new(PRESENTATION_QUEUE_CAPACITY),
+        audio,
+        audio_started: 0,
+        audio_dropped: 0,
         visuals,
         sidebar,
         sidebar_pressed: None,
@@ -197,6 +198,12 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     EventLoop::new()?.run_app(&mut app)?;
     if let Some(error) = app.error {
         return Err(error.into());
+    }
+    if app.audio.is_some() {
+        println!(
+            "audio_started={} audio_dropped={}",
+            app.audio_started, app.audio_dropped
+        );
     }
     if let Some(path) = record {
         let replay = app.session.host.finish_recording()?;

@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Compile visual parameters against the current typed rules.
-use super::{FrameLayout, Remap, ShpDepthMode, VisualConfig, VisualDef, VisualKind, VisualLayer};
+use super::{
+    FrameLayout, Remap, ShpDepthMode, VisualConfig, VisualDef, VisualKind, VisualLayer, effects,
+};
 use crate::ini::{self, Fields, IniError, Section, diagnostic as error, number, required};
 use engine_assets::pal_file::Color;
 use engine_schema::{RuleKind, Rules, Symbols};
@@ -10,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_CONFIG_BYTES: usize = 1024 * 1024;
 const Q32: f64 = 4_294_967_296.0;
+const MAX_DEPTH_OFFSET: u32 = 256;
+const CLIP_PREFIXES: [&str; 4] = ["Idle.", "Move.", "Fire.", "InfDeath."];
 
 fn array<const N: usize>(
     source: &str,
@@ -55,17 +59,9 @@ fn layout(
     section: &str,
     section_line: usize,
     prefix: &str,
-    inherited: Option<FrameLayout>,
+    d: FrameLayout,
     vxl: bool,
 ) -> Result<FrameLayout, IniError> {
-    let d = inherited.unwrap_or(FrameLayout {
-        start: 0,
-        facings: 1,
-        facing_stride: 1,
-        frames: 1,
-        ticks_per_frame: 1,
-        facing_offset: 0,
-    });
     let f = FrameLayout {
         start: number(fields, source, section, &format!("{prefix}Start"), d.start)?,
         facings: number(
@@ -120,6 +116,117 @@ fn layout(
     Ok(f)
 }
 
+#[derive(Clone, Copy)]
+struct Clips {
+    idle: FrameLayout,
+    moving: Option<FrameLayout>,
+    fire: Option<FrameLayout>,
+    inf_death: Option<FrameLayout>,
+}
+
+fn clips(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    line: usize,
+    vxl: bool,
+) -> Result<Clips, IniError> {
+    if vxl
+        && let Some((key, (at, _))) = fields.iter().find(|(key, _)| {
+            key.starts_with("InfDeath.")
+                || matches!(key.as_str(), "Idle.Stride" | "Move.Stride" | "Fire.Stride")
+        })
+    {
+        return Err(error(source, section, *at, format!("{key} requires SHP")));
+    }
+    let defaults = FrameLayout {
+        start: 0,
+        facings: if vxl { 32 } else { 1 },
+        facing_stride: 1,
+        frames: 1,
+        ticks_per_frame: 1,
+        facing_offset: 0,
+    };
+    let idle = layout(fields, source, section, line, "Idle.", defaults, vxl)?;
+    let optional = |fields: &mut Fields,
+                    prefix: &str,
+                    fallback: FrameLayout|
+     -> Result<Option<FrameLayout>, IniError> {
+        if fields.keys().any(|key| key.starts_with(prefix)) {
+            Ok(Some(layout(
+                fields, source, section, line, prefix, fallback, vxl,
+            )?))
+        } else {
+            Ok(None)
+        }
+    };
+    Ok(Clips {
+        idle,
+        moving: optional(fields, "Move.", idle)?,
+        fire: optional(fields, "Fire.", idle)?,
+        inf_death: optional(fields, "InfDeath.", defaults)?,
+    })
+}
+
+fn depth_bias(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    parent: Option<&VisualDef>,
+    vxl: bool,
+) -> Result<i32, IniError> {
+    let absolute = fields.remove("DepthBias");
+    let relative = fields.remove("DepthOffset");
+    let (key, (at, text)) = match (absolute, relative) {
+        (None, None) => return Ok(0),
+        (Some(_), Some((at, _))) => {
+            return Err(error(
+                source,
+                section,
+                at,
+                "DepthOffset cannot be combined with DepthBias",
+            ));
+        }
+        (Some(value), None) => ("DepthBias", value),
+        (None, Some(value)) => ("DepthOffset", value),
+    };
+    if vxl {
+        return Err(error(source, section, at, format!("{key} requires SHP")));
+    }
+    let value = text.parse::<i32>().map_err(|_| {
+        error(
+            source,
+            section,
+            at,
+            format!("{key} must be a signed integer"),
+        )
+    })?;
+    let bias = if key == "DepthOffset" {
+        let parent =
+            parent.ok_or_else(|| error(source, section, at, "DepthOffset requires a Layer"))?;
+        if value.unsigned_abs() > MAX_DEPTH_OFFSET {
+            return Err(error(
+                source,
+                section,
+                at,
+                format!("DepthOffset is limited to +/−{MAX_DEPTH_OFFSET}"),
+            ));
+        }
+        parent.depth_bias + value
+    } else {
+        value
+    };
+    if bias.unsigned_abs() > 8192 {
+        return Err(error(
+            source,
+            section,
+            at,
+            "resolved depth bias is outside the supported range",
+        ));
+    }
+    Ok(bias)
+}
+
 impl VisualConfig {
     /// Compile visual definitions without changing the simulation rules or symbols.
     pub fn compile(
@@ -132,7 +239,17 @@ impl VisualConfig {
             return Err(error(source, "", 0, "visual INI exceeds size limit"));
         }
         let mut sections = ini::sections(source, text, usize::MAX)?;
-        sections.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+        let rank = |name: &str| {
+            if name.starts_with("Sequence:") {
+                0
+            } else {
+                1 + u8::from(name.starts_with("Layer:"))
+            }
+        };
+        sections.sort_unstable_by(|left, right| {
+            (rank(&left.name), &left.name).cmp(&(rank(&right.name), &right.name))
+        });
+        let mut sequences = BTreeMap::new();
         let mut result = Self {
             defs: vec![None; rules.templates().len()],
             layers: vec![Vec::new(); rules.templates().len()],
@@ -149,7 +266,13 @@ impl VisualConfig {
             mut fields,
         } in sections
         {
-            if let Some(id) = section.strip_prefix("House:") {
+            if let Some(name) = section.strip_prefix("Sequence:") {
+                if name.is_empty() || name.contains(':') {
+                    return Err(error(source, &section, line, "Sequence requires a name"));
+                }
+                let sequence = clips(&mut fields, source, &section, line, false)?;
+                sequences.insert(name.to_owned(), sequence);
+            } else if let Some(id) = section.strip_prefix("House:") {
                 let house: usize = id
                     .parse()
                     .map_err(|_| error(source, &section, line, "invalid House ID"))?;
@@ -163,12 +286,8 @@ impl VisualConfig {
                 let parsed = colors
                     .split(',')
                     .map(|value| {
-                        let hex = value.trim().strip_prefix('#').unwrap_or(value.trim());
-                        if hex.len() != 6 || !hex.is_ascii() {
-                            return None;
-                        }
-                        let rgb = u32::from_str_radix(hex, 16).ok()?;
-                        Some(Color::rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8))
+                        let [r, g, b] = effects::rgb_hex(value.trim())?;
+                        Some(Color::rgb(r, g, b))
                     })
                     .collect::<Option<Vec<_>>>()
                     .ok_or_else(|| {
@@ -209,6 +328,18 @@ impl VisualConfig {
                         "duplicate or invalid template",
                     ));
                 }
+                let primary = layer_name
+                    .map(|_| {
+                        result.defs[index].as_ref().ok_or_else(|| {
+                            error(
+                                source,
+                                &section,
+                                line,
+                                "layer requires a Visual for the same template",
+                            )
+                        })
+                    })
+                    .transpose()?;
                 let kind = required(&mut fields, source, &section, line, "Kind")?;
                 let image = required(&mut fields, source, &section, line, "Image")?;
                 let palette = required(&mut fields, source, &section, line, "Palette")?;
@@ -237,7 +368,7 @@ impl VisualConfig {
                     .remove("Anchor")
                     .map(|(at, v)| array(source, &section, at, "Anchor", &v))
                     .transpose()?
-                    .unwrap_or([0, 0]);
+                    .unwrap_or_else(|| primary.map_or([0, 0], |def| def.anchor));
                 if anchor.iter().any(|value| value.unsigned_abs() > 8192) {
                     return Err(error(
                         source,
@@ -246,28 +377,12 @@ impl VisualConfig {
                         "Anchor is outside the supported range",
                     ));
                 }
-                let defaults = FrameLayout {
-                    start: 0,
-                    facings: if matches!(kind, VisualKind::Vxl { .. }) {
-                        32
-                    } else {
-                        1
-                    },
-                    facing_stride: 1,
-                    frames: 1,
-                    ticks_per_frame: 1,
-                    facing_offset: 0,
-                };
                 let vxl = matches!(kind, VisualKind::Vxl { .. });
                 let depth_field = fields.remove("DepthMode");
-                let bias_field = fields.remove("DepthBias");
-                if vxl && (depth_field.is_some() || bias_field.is_some()) {
-                    return Err(error(
-                        source,
-                        &section,
-                        line,
-                        "DepthMode and DepthBias require SHP",
-                    ));
+                if let Some((at, _)) = &depth_field
+                    && vxl
+                {
+                    return Err(error(source, &section, *at, "DepthMode requires SHP"));
                 }
                 let (depth_line, depth_text) = depth_field
                     .as_ref()
@@ -285,53 +400,27 @@ impl VisualConfig {
                         ));
                     }
                 };
-                let depth_bias = bias_field
-                    .as_ref()
-                    .map(|(at, value)| {
-                        value.parse::<i32>().map_err(|_| {
-                            error(source, &section, *at, "DepthBias must be a signed integer")
-                        })
-                    })
-                    .transpose()?
-                    .unwrap_or(0);
-                if depth_bias.unsigned_abs() > 8192 {
-                    return Err(error(
-                        source,
-                        &section,
-                        bias_field.as_ref().map_or(line, |(at, _)| *at),
-                        "DepthBias is outside the supported range",
-                    ));
-                }
-                if vxl && (fields.contains_key("Idle.Stride") || fields.contains_key("Fire.Stride"))
-                {
-                    return Err(error(
-                        source,
-                        &section,
-                        line,
-                        "VXL does not use facing frame stride",
-                    ));
-                }
-                let idle = layout(
-                    &mut fields,
-                    source,
-                    &section,
-                    line,
-                    "Idle.",
-                    Some(defaults),
-                    vxl,
-                )?;
-                let fire = if fields.keys().any(|key| key.starts_with("Fire.")) {
-                    Some(layout(
-                        &mut fields,
-                        source,
-                        &section,
-                        line,
-                        "Fire.",
-                        Some(idle),
-                        vxl,
-                    )?)
+                let depth_bias = depth_bias(&mut fields, source, &section, primary, vxl)?;
+                let animation = if let Some((at, sequence)) = fields.remove("Sequence") {
+                    if vxl {
+                        return Err(error(source, &section, at, "Sequence requires SHP"));
+                    }
+                    if fields
+                        .keys()
+                        .any(|key| CLIP_PREFIXES.iter().any(|&prefix| key.starts_with(prefix)))
+                    {
+                        return Err(error(
+                            source,
+                            &section,
+                            at,
+                            "Sequence cannot be combined with inline frame layouts",
+                        ));
+                    }
+                    *sequences.get(&sequence).ok_or_else(|| {
+                        error(source, &section, at, format!("unknown Sequence {sequence}"))
+                    })?
                 } else {
-                    None
+                    clips(&mut fields, source, &section, line, vxl)?
                 };
                 let remap = match fields
                     .remove("Remap")
@@ -407,6 +496,8 @@ impl VisualConfig {
                         fire_flh.insert(slot.id, array(source, &section, at, &key, &value)?);
                     }
                 }
+                let particle = effects::particles(&mut fields, source, &section, line)?;
+                let smudge = effects::smudge(&mut fields, source, &section, line)?;
                 let visual = VisualDef {
                     template_id: template.0,
                     template_name: name.into(),
@@ -417,12 +508,16 @@ impl VisualConfig {
                     anchor,
                     depth_mode,
                     depth_bias,
-                    idle,
-                    fire,
+                    idle: animation.idle,
+                    moving: animation.moving,
+                    fire: animation.fire,
+                    inf_death: animation.inf_death,
                     remap,
                     alpha,
                     fire_flh,
                     fire_beam,
+                    particle,
+                    smudge,
                 };
                 if layer_name.is_some() {
                     if visual.alpha.is_some()
@@ -434,6 +529,17 @@ impl VisualConfig {
                             &section,
                             line,
                             "Layer inherits Alpha and cannot define FireFLH or FireBeam",
+                        ));
+                    }
+                    if visual.inf_death.is_some()
+                        || visual.particle.is_some()
+                        || visual.smudge.is_some()
+                    {
+                        return Err(error(
+                            source,
+                            &section,
+                            line,
+                            "InfDeath, Particle and Smudge require the primary Visual",
                         ));
                     }
                     let behind = match fields
@@ -518,6 +624,7 @@ impl VisualConfig {
                         turret_facing,
                         show_blueprint,
                         pickable,
+                        recoil: effects::recoil(&mut fields, source, &section)?,
                     });
                 } else {
                     result.defs[index] = Some(visual);
@@ -527,25 +634,12 @@ impl VisualConfig {
                     source,
                     &section,
                     line,
-                    "expected Visual:template, Layer:template:name or House:id",
+                    "expected Visual:template, Layer:template:name, Sequence:name or House:id",
                 ));
             }
             if let Some((key, (at, _))) = fields.into_iter().next() {
                 return Err(error(source, &section, at, format!("unknown field {key}")));
             }
-        }
-        if result
-            .layers
-            .iter()
-            .enumerate()
-            .any(|(index, layers)| !layers.is_empty() && result.defs[index].is_none())
-        {
-            return Err(error(
-                source,
-                "Layer",
-                0,
-                "layer requires a Visual for the same template",
-            ));
         }
         Ok(result)
     }
