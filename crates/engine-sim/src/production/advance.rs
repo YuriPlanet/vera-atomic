@@ -92,6 +92,44 @@ impl Sim {
                     break;
                 }
             }
+            // Only an empty footprint or the single anchor offset (0, 0) can
+            // ask one idle ally to step aside; multi-cell products still wait.
+            // Preserve the normal exit preference: probe every configured exit
+            // first, and leave spawning to a later frame after travel completes.
+            if position.is_none()
+                && !self.production.work.exit_budget_deferred
+                && self.registry.can_allocate()
+                && self.entities.available() > 0
+                && (self.rules.templates()[template.0 as usize]
+                    .footprint
+                    .is_empty()
+                    || self.rules.templates()[template.0 as usize]
+                        .footprint
+                        .as_slice()
+                        == [(0, 0)])
+            {
+                let exits: Vec<_> = manager
+                    .exit_offsets
+                    .iter()
+                    .filter_map(|&(dx, dy)| {
+                        Some(CellCoord {
+                            x: origin.x.checked_add(dx)?,
+                            y: origin.y.checked_add(dy)?,
+                        })
+                    })
+                    .collect();
+                // Queue managers validate at most 256 offsets. Keep their
+                // preference order and use stack storage for a sorted lookup.
+                let mut sorted = [origin; 257];
+                sorted[1..1 + exits.len()].copy_from_slice(&exits);
+                let forbidden = &mut sorted[..1 + exits.len()];
+                forbidden.sort_unstable();
+                for &cell in &exits {
+                    if self.request_local_yield(ready.factory, cell, forbidden) {
+                        break;
+                    }
+                }
+            }
             if self.production.work.exit_budget_deferred {
                 self.production.lanes[index] = Some(lane);
                 self.production.schedule(ready);
@@ -100,7 +138,9 @@ impl Sim {
             if let Some(position) =
                 position.filter(|_| self.registry.can_allocate() && self.entities.available() > 0)
             {
-                let links = def.data_links.clone();
+                let links = self.rules.abilities[order.ability.0 as usize]
+                    .data_links
+                    .clone();
                 let pose = SpatialPose {
                     position,
                     z: self.terrain_z(position).unwrap_or(SimFixed::from_bits(0)),

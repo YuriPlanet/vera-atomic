@@ -124,7 +124,6 @@ pub enum Command {
     },
     CancelOperation {
         house: HouseId,
-        entity: EntityId,
         operation: OperationId,
     },
     SelectAbilityTarget {
@@ -137,8 +136,18 @@ pub enum Command {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OperationId {
-    Production(ProductionOrderId),
-    Cast(CastId),
+    EntityProduction {
+        entity: EntityId,
+        order: ProductionOrderId,
+    },
+    EntityCast {
+        entity: EntityId,
+        cast: CastId,
+    },
+    HouseProduction {
+        manager: engine_schema::QueueManagerId,
+        order: ProductionOrderId,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,19 +166,11 @@ pub enum StepError {
     InvalidProjectileTemplate(TemplateId),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RuntimeUnsupported {
-    Event(EventId),
-    Counter(CounterId),
-    Entity(TemplateId),
-    Status(engine_schema::StatusId),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InitError {
-    pub unsupported_operations: Vec<RuntimeUnsupported>,
-    pub player_limit_exceeded: bool,
-}
+mod runtime_support;
+pub use runtime_support::{
+    AbilityEffectSite, InitError, RuntimeUnsupported, RuntimeUnsupportedDetail,
+    RuntimeUnsupportedEffect, RuntimeUnsupportedReason,
+};
 
 pub const MAX_PLAYERS: u32 = 32;
 pub const MAX_ENTITIES: usize = 20_000;
@@ -332,8 +333,8 @@ impl Sim {
     pub fn try_new(rules: Rules, house_count: u32) -> Result<Self, InitError> {
         if house_count > MAX_PLAYERS {
             return Err(InitError {
-                unsupported_operations: Vec::new(),
                 player_limit_exceeded: true,
+                ..InitError::default()
             });
         }
         let setups = (0..house_count)
@@ -348,8 +349,8 @@ impl Sim {
     ) -> Result<Self, InitError> {
         if houses.len() > MAX_PLAYERS as usize {
             return Err(InitError {
-                unsupported_operations: Vec::new(),
                 player_limit_exceeded: true,
+                ..InitError::default()
             });
         }
         Self::try_new_inner(rules, houses, Some(map))
@@ -361,13 +362,9 @@ impl Sim {
     ) -> Result<Self, InitError> {
         let house_count = setups.len() as u32;
         let event_rules = events::EventRules::new(&rules);
-        let unsupported_operations =
-            events::compute_unsupported(&rules, &event_rules, map.is_some());
-        if !unsupported_operations.is_empty() {
-            return Err(InitError {
-                unsupported_operations,
-                player_limit_exceeded: false,
-            });
+        let unsupported = events::compute_unsupported(&rules, &event_rules, map.is_some());
+        if !unsupported.details.is_empty() {
+            return Err(unsupported);
         }
         let tag_count = rules.tag_count();
         let counter_count = rules.counters().len();

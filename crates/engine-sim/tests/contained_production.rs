@@ -31,6 +31,16 @@ Scope=Entity
 Min=0
 Max=10
 Initial=0
+[Counter:Speed]
+Scope=Entity
+Min=0
+Max=10
+Initial=0
+[Counter:ResumeSpeed]
+Scope=Entity
+Min=0
+Max=10
+Initial=0
 [Entity:Host]
 Tags=HostTag
 Container.Capacity=2
@@ -40,7 +50,7 @@ Tags=Enabled
 Components=Abilities
 Abilities=Build,AutoBuild
 Attachment.Offset=Offset3(1,0,0)
-Events=EnterEvent,ExitEvent,AttachEvent
+Events=EnterEvent,ExitEvent,AttachEvent,StopSpeed,FastSpeed
 [Entity:Product]
 [Filter:HostFilter]
 RequireTags=HostTag
@@ -62,6 +72,12 @@ Effect=Eff_ExitContainer(Self)
 [Event:AttachEvent]
 Event=OnCounterChanged(Attach)
 Effect=Eff_SearchArea(Self,HostArea,Mount)
+[Event:StopSpeed]
+Event=OnCounterChanged(Speed)
+Effect=Eff_SetModifier(Self,Self,BuildSpeed,0)
+[Event:FastSpeed]
+Event=OnCounterChanged(ResumeSpeed)
+Effect=Eff_SetModifier(Self,Self,BuildSpeed,2)
 [QueueManager:Queue]
 Mode=SingleThread
 Capacity=2
@@ -94,6 +110,8 @@ struct Case {
     enter: CounterId,
     exit: CounterId,
     attach: CounterId,
+    speed: CounterId,
+    resume_speed: CounterId,
 }
 
 fn pos(x: i32, y: i32) -> Position {
@@ -124,6 +142,8 @@ fn setup() -> Case {
     let enter = c.symbols.counter("Enter").unwrap();
     let exit = c.symbols.counter("Exit").unwrap();
     let attach = c.symbols.counter("Attach").unwrap();
+    let speed = c.symbols.counter("Speed").unwrap();
+    let resume_speed = c.symbols.counter("ResumeSpeed").unwrap();
     let cells = (0..12)
         .flat_map(|y| {
             (0..12).map(move |x| {
@@ -168,6 +188,8 @@ fn setup() -> Case {
         enter,
         exit,
         attach,
+        speed,
+        resume_speed,
     }
 }
 fn order(s: &Case) -> Command {
@@ -197,11 +219,10 @@ fn product_count(s: &Case) -> usize {
 }
 
 #[test]
-fn container_keeps_deadline_and_escrow_without_busy_attempts() {
+fn container_pauses_work_and_preserves_escrow_without_busy_attempts() {
     let mut s = setup();
     let request = order(&s);
     s.sim.step(&[request]).unwrap();
-    let due = s.sim.production_queue(s.factory)[0].due_frame.unwrap();
     assert_eq!(balance(&s), 90);
     let enter = toggle(&s, s.enter);
     s.sim.step(&[enter]).unwrap();
@@ -209,7 +230,7 @@ fn container_keeps_deadline_and_escrow_without_busy_attempts() {
     for _ in 0..8 {
         s.sim.step(&[]).unwrap();
         assert_eq!(s.sim.production_work().attempts, 0);
-        assert_eq!(s.sim.production_queue(s.factory)[0].due_frame, Some(due));
+        assert_eq!(s.sim.production_queue(s.factory)[0].due_frame, None);
     }
     let request = order(&s);
     s.sim.step(&[request]).unwrap();
@@ -218,13 +239,20 @@ fn container_keeps_deadline_and_escrow_without_busy_attempts() {
     let exit = toggle(&s, s.exit);
     s.sim.step(&[exit]).unwrap();
     assert!(s.sim.position(s.factory).is_some());
+    assert_eq!(product_count(&s), 0);
+    assert_eq!(
+        s.sim.production_queue(s.factory)[0].due_frame,
+        Some(s.sim.frame() + 2)
+    );
+    s.sim.step(&[]).unwrap();
+    s.sim.step(&[]).unwrap();
     assert_eq!(product_count(&s), 1);
     assert!(s.sim.production_queue(s.factory).is_empty());
     assert_eq!(balance(&s), 90);
 }
 
 #[test]
-fn early_exit_keeps_absolute_deadline_and_replays_identically() {
+fn early_exit_resumes_remaining_work_and_replays_identically() {
     let mut a = setup();
     let mut b = setup();
     for s in [&mut a, &mut b] {
@@ -238,10 +266,17 @@ fn early_exit_keeps_absolute_deadline_and_replays_identically() {
         s.sim.step(&[exit]).unwrap();
         assert!(s.sim.position(s.factory).is_some());
         assert!(s.sim.frame() < due);
-        assert_eq!(s.sim.production_queue(s.factory)[0].due_frame, Some(due));
+        assert_eq!(
+            s.sim.production_queue(s.factory)[0].due_frame,
+            Some(due + 1)
+        );
         assert_eq!(product_count(s), 0);
     }
     assert_eq!(a.sim.state_hash(), b.sim.state_hash());
+    a.sim.step(&[]).unwrap();
+    b.sim.step(&[]).unwrap();
+    assert_eq!(a.sim.state_hash(), b.sim.state_hash());
+    assert_eq!(product_count(&a), 0);
     a.sim.step(&[]).unwrap();
     b.sim.step(&[]).unwrap();
     assert_eq!(a.sim.state_hash(), b.sim.state_hash());
@@ -261,24 +296,84 @@ fn cancel_in_container_refunds_once_and_leaves_next_order_dormant() {
     s.sim
         .step(&[Command::CancelOperation {
             house: HouseId(0),
-            entity: s.factory,
-            operation: engine_sim::OperationId::Production(first),
+            operation: engine_sim::OperationId::EntityProduction {
+                entity: s.factory,
+                order: first,
+            },
         }])
         .unwrap();
     assert_eq!(balance(&s), 90);
-    let remaining_due = s.sim.production_queue(s.factory)[0].due_frame.unwrap();
     for _ in 0..5 {
         s.sim.step(&[]).unwrap();
         assert_eq!(s.sim.production_work().attempts, 0);
-        assert_eq!(
-            s.sim.production_queue(s.factory)[0].due_frame,
-            Some(remaining_due)
-        );
+        assert_eq!(s.sim.production_queue(s.factory)[0].due_frame, None);
     }
     let exit = toggle(&s, s.exit);
     s.sim.step(&[exit]).unwrap();
+    assert_eq!(product_count(&s), 0);
+    assert_eq!(
+        s.sim.production_queue(s.factory)[0].due_frame,
+        Some(s.sim.frame() + 3)
+    );
+    for _ in 0..3 {
+        s.sim.step(&[]).unwrap();
+    }
     assert_eq!(product_count(&s), 1);
     assert_eq!(balance(&s), 90);
+}
+
+#[test]
+fn changing_speed_while_carried_keeps_work_paused_and_uses_current_speed_after_exit() {
+    let mut s = setup();
+    let request = order(&s);
+    s.sim.step(&[request]).unwrap();
+    let enter = toggle(&s, s.enter);
+    s.sim.step(&[enter]).unwrap();
+    let stop = toggle(&s, s.speed);
+    s.sim.step(&[stop]).unwrap();
+    for _ in 0..5 {
+        s.sim.step(&[]).unwrap();
+    }
+    assert_eq!(s.sim.production_queue(s.factory)[0].due_frame, None);
+    let exit = toggle(&s, s.exit);
+    s.sim.step(&[exit]).unwrap();
+    for _ in 0..3 {
+        s.sim.step(&[]).unwrap();
+    }
+    assert_eq!(product_count(&s), 0);
+    assert_eq!(s.sim.production_queue(s.factory)[0].due_frame, None);
+    let resume = toggle(&s, s.resume_speed);
+    s.sim.step(&[resume]).unwrap();
+    assert_eq!(
+        s.sim.production_queue(s.factory)[0].due_frame,
+        Some(s.sim.frame() + 1)
+    );
+    s.sim.step(&[]).unwrap();
+    assert_eq!(product_count(&s), 1);
+}
+
+#[test]
+fn increasing_speed_in_container_only_takes_effect_after_exit() {
+    let mut s = setup();
+    let request = order(&s);
+    s.sim.step(&[request]).unwrap();
+    let enter = toggle(&s, s.enter);
+    s.sim.step(&[enter]).unwrap();
+    let fast = toggle(&s, s.resume_speed);
+    s.sim.step(&[fast]).unwrap();
+    for _ in 0..5 {
+        s.sim.step(&[]).unwrap();
+    }
+    assert_eq!(s.sim.production_queue(s.factory)[0].due_frame, None);
+    assert_eq!(product_count(&s), 0);
+    let exit = toggle(&s, s.exit);
+    s.sim.step(&[exit]).unwrap();
+    assert_eq!(
+        s.sim.production_queue(s.factory)[0].due_frame,
+        Some(s.sim.frame() + 1)
+    );
+    s.sim.step(&[]).unwrap();
+    assert_eq!(product_count(&s), 1);
 }
 
 #[test]
@@ -286,7 +381,6 @@ fn blocked_container_exit_does_not_resume_or_consume_the_order() {
     let mut s = setup();
     let request = order(&s);
     s.sim.step(&[request]).unwrap();
-    let due = s.sim.production_queue(s.factory)[0].due_frame;
     let enter = toggle(&s, s.enter);
     s.sim.step(&[enter]).unwrap();
     assert!(s.sim.position(s.factory).is_none());
@@ -317,7 +411,7 @@ fn blocked_container_exit_does_not_resume_or_consume_the_order() {
     let exit = toggle(&s, s.exit);
     s.sim.step(&[exit]).unwrap();
     assert!(s.sim.position(s.factory).is_none());
-    assert_eq!(s.sim.production_queue(s.factory)[0].due_frame, due);
+    assert_eq!(s.sim.production_queue(s.factory)[0].due_frame, None);
     assert_eq!(s.sim.production_work().attempts, 0);
     assert_eq!(balance(&s), 90);
     s.sim
@@ -329,6 +423,10 @@ fn blocked_container_exit_does_not_resume_or_consume_the_order() {
     let exit = toggle(&s, s.exit);
     s.sim.step(&[exit]).unwrap();
     assert!(s.sim.position(s.factory).is_some());
+    assert!(!s.sim.production_queue(s.factory).is_empty());
+    for _ in 0..2 {
+        s.sim.step(&[]).unwrap();
+    }
     assert!(s.sim.production_queue(s.factory).is_empty());
     assert_eq!(balance(&s), 90);
 }

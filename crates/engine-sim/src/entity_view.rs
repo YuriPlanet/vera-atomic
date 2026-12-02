@@ -23,13 +23,13 @@ impl Sim {
     pub fn template(&self, id: EntityId) -> Option<TemplateId> {
         self.template_slot(self.registry.get(id)?)
     }
-    /// Q32.32 presentation opacity. Pending blueprints default to 50%.
-    pub fn visual_opacity(&self, id: EntityId) -> Option<i64> {
+    /// Whether this live entity is a blueprint awaiting placement.
+    pub fn is_blueprint_pending(&self, id: EntityId) -> Option<bool> {
         let entity = self.registry.get(id)?;
         if !self.is_alive_slot(entity) {
             return None;
         }
-        Some(self.topology_opacity(entity))
+        Some(self.topology_blueprint_pending(entity))
     }
     pub fn facing(&self, id: EntityId) -> Option<u16> {
         self.facing_slot(self.registry.get(id)?)

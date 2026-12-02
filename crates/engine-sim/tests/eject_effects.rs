@@ -157,7 +157,7 @@ fn a_same_bucket_footprint_is_visible_to_rally_preflight() {
     .unwrap();
     sim.step(&[]).unwrap();
     let child = sim.entities().find(|&id| id != factory).unwrap();
-    assert_eq!(sim.visual_opacity(factory), Some(1_i64 << 31));
+    assert_eq!(sim.is_blueprint_pending(factory), Some(true));
     assert!(!sim.has_tag(ScopeTarget::Entity(child), buff));
     assert_eq!(sim.movement_work().orders_accepted, 0);
 }

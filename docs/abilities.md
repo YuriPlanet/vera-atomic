@@ -1,6 +1,6 @@
 # 主动技能与多段选点
 
-`RequestAbility` 带玩家 House、施法实体和能力 ID。成功请求后，可从只读快照取得 `CastId`，用 `SelectAbilityTarget` 提交实体或格子，用 `CancelOperation` 取消指定会话。录像 V25 为施法与生产使用同一取消命令和显式的操作类型。命令入口校验施法者及其 House，过期 ID 无法操作新会话。
+`RequestAbility` 带玩家 House、施法实体和能力 ID。成功请求后，可从只读快照取得 `CastId`，用 `SelectAbilityTarget` 提交实体或格子，用 `CancelOperation` 的 `EntityCast` 目标取消指定会话。命令入口校验施法者及其 House，过期 ID 无法操作新会话。
 
 省略 `ChargeTime` 时按零帧充能，`Cooldown` 在最后阶段成功后开始。`Cost=Money(100)` 引用正数 House 计数费用。`Prepay` 请求时扣款，`DuringCharge` 在实际产生下一笔费用时扣款，余额不足时暂停并等待同一账户入账。`PayOnCast` 随最后阶段首笔有效效果事务提交。取消退还已付金额。每个会话每帧最多处理一次充能结算，效果执行与重试另受每帧 256 次尝试上限约束。`RechargeSpeed` 按 Q32.32 倍率更新剩余进度，归零或进入容器时暂停，出容器后保留原会话与已付金额。捕获区域消耗空间查询预算，全局最多保留 65,536 个捕获成员关系。[充能与容器回归](../crates/engine-sim/tests/charge_scheduler.rs)
 

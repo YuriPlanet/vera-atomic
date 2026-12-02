@@ -25,6 +25,8 @@ mod active_abilities;
 mod conditioned_status;
 #[path = "scale_production.rs"]
 mod production;
+#[path = "scale_yielding.rs"]
+mod yielding;
 
 fn center(x: i32, y: i32) -> Position {
     let coordinate = |axis| SimFixed::from_bits((i64::from(axis) << 32) + (1 << 31));
@@ -56,9 +58,10 @@ pub fn run(profile: &str, output: &Path) -> Result<(), Box<dyn Error>> {
         "abilities" => return active_abilities::run(output),
         "status" => return conditioned_status::run(output),
         "production" => return production::run(output),
+        "yielding" => return yielding::run(output),
         _ => {
             return Err(io::Error::other(
-                "expected scale profile mixed, burst, status, production or abilities",
+                "expected scale profile mixed, burst, status, production, abilities or yielding",
             )
             .into());
         }

@@ -167,18 +167,18 @@ fn attachment_tracks_host_and_placement_claims_every_cell() {
     assert_eq!(sim.facing_slot(child), Some(16384));
     let plan = spawn(&mut sim, ids[3], -2, -2);
     let plan_id = sim.registry.id(plan).unwrap();
-    assert_eq!(sim.visual_opacity(plan_id), Some(1_i64 << 31));
+    assert_eq!(sim.is_blueprint_pending(plan_id), Some(true));
     let custom = spawn(&mut sim, ids[5], 3, 3);
     let custom_id = sim.registry.id(custom).unwrap();
-    assert_eq!(sim.visual_opacity(custom_id), Some(1_i64 << 30));
+    assert_eq!(sim.is_blueprint_pending(custom_id), Some(true));
     assert!(apply(&mut sim, &[TopologyOp::Place { entity: custom }]));
-    assert_eq!(sim.visual_opacity(custom_id), Some(1_i64 << 32));
+    assert_eq!(sim.is_blueprint_pending(custom_id), Some(false));
     let blocker = spawn(&mut sim, ids[2], -1, -2);
     assert!(!apply(&mut sim, &[TopologyOp::Place { entity: plan }]));
     assert_eq!(sim.movement.occupant(CellCoord { x: -2, y: -2 }), None);
     sim.despawn_entity(blocker);
     assert!(apply(&mut sim, &[TopologyOp::Place { entity: plan }]));
-    assert_eq!(sim.visual_opacity(plan_id), Some(1_i64 << 32));
+    assert_eq!(sim.is_blueprint_pending(plan_id), Some(false));
     assert_eq!(
         sim.movement.occupant(CellCoord { x: -2, y: -2 }),
         Some(plan)
@@ -188,6 +188,13 @@ fn attachment_tracks_host_and_placement_claims_every_cell() {
         Some(plan)
     );
     sim.despawn_entity(plan);
+    assert_eq!(sim.is_blueprint_pending(plan_id), None);
+    let replacement = spawn(&mut sim, ids[3], -2, -2);
+    assert_eq!(
+        sim.is_blueprint_pending(sim.registry.id(replacement).unwrap()),
+        Some(true)
+    );
+    assert_eq!(sim.is_blueprint_pending(plan_id), None);
     assert_eq!(sim.movement.occupant(CellCoord { x: -1, y: -2 }), None);
 }
 
@@ -366,11 +373,11 @@ fn runtime_reports_topology_when_map_is_absent_and_rejects_invalid_footprints() 
     )
     .unwrap();
     let mut def = compiled.rules.templates()[0].clone();
-    assert!(template_supported(&def, true, false));
+    assert!(template_unsupported_field(&def, true, false).is_none());
     def.footprint.push((1, 0));
-    assert!(!template_supported(&def, true, false));
+    assert!(template_unsupported_field(&def, true, false).is_some());
     def.footprint = vec![(1, 0)];
-    assert!(!template_supported(&def, true, false));
+    assert!(template_unsupported_field(&def, true, false).is_some());
 }
 
 #[test]

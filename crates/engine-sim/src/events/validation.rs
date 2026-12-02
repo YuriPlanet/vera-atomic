@@ -4,6 +4,7 @@
 use super::*;
 use engine_schema::ValueInput;
 
+mod entities;
 pub(super) mod primitives;
 pub(crate) use primitives::ability_effects_supported;
 
@@ -12,99 +13,20 @@ pub(crate) fn compute_unsupported(
     rules: &Rules,
     event_rules: &EventRules,
     has_map: bool,
-) -> Vec<RuntimeUnsupported> {
-    let mut unsupported = Vec::new();
+) -> InitError {
+    let mut unsupported = InitError::default();
     let mut effect_validation = effects::EventValidation::default();
-    for (id, e) in rules.templates().iter().enumerate() {
-        let ballistic = e
-            .locomotor
-            .and_then(|id| rules.locomotors.get(id.0 as usize))
-            .is_some_and(|l| l.mode == Some(engine_schema::LocomotorMode::Ballistic));
-        if !topology::template_supported(e, has_map, ballistic)
-            || e.components.iter().any(|c| {
-                !matches!(
-                    c,
-                    Component::Transform
-                        | Component::Counters
-                        | Component::EcaHost
-                        | Component::Vitality
-                        | Component::UiBindings
-                        | Component::Weapons
-                        | Component::Appearance
-                ) && !(has_map && matches!(c, Component::CommandQueue | Component::Abilities))
-                    && !(*c == Component::Collider && ballistic)
-            })
-            || e.counters
-                .iter()
-                .any(|counter| rules.counters()[counter.0 as usize].scope != Scope::Entity)
-            || (e.components.contains(&Component::Vitality) && e.max_hp.is_none_or(|hp| hp <= 0))
-            || e.locomotor.is_some_and(|id| {
-                rules
-                    .locomotors
-                    .get(id.0 as usize)
-                    .is_none_or(|locomotor| match locomotor.mode {
-                        Some(engine_schema::LocomotorMode::GroundTrack) => {
-                            !has_map || !valid_speed(locomotor.speed)
-                        }
-                        Some(engine_schema::LocomotorMode::Ballistic) => {
-                            !projectile::valid_locomotor(locomotor)
-                        }
-                        _ => true,
-                    })
-            })
-            || !super::weapons::supported(
-                rules,
-                event_rules,
-                TemplateId(id as u32),
-                e,
-                has_map,
-                &mut effect_validation,
-            )
-            || e.abilities.iter().any(|&ability| {
-                if rules
-                    .abilities
-                    .get(ability.0 as usize)
-                    .is_some_and(|def| def.queue_manager.is_some() || def.produce_entity.is_some())
-                {
-                    !production::ability_supported(rules, ability, has_map)
-                        || !super::eject::supported(
-                            rules,
-                            event_rules,
-                            ability,
-                            &mut effect_validation,
-                        )
-                        || e.locomotor.is_some_and(|id| {
-                            rules.locomotors.get(id.0 as usize).is_none_or(|l| {
-                                l.mode != Some(engine_schema::LocomotorMode::GroundTrack)
-                            })
-                        })
-                } else {
-                    !abilities::active_ability_supported(rules, ability, has_map)
-                        || !super::cast::cast_effects_supported(
-                            rules,
-                            event_rules,
-                            TemplateId(id as u32),
-                            ability,
-                            &mut effect_validation,
-                        )
-                }
-            })
-            || {
-                let mut managers = e.abilities.iter().filter_map(|id| {
-                    rules
-                        .abilities
-                        .get(id.0 as usize)
-                        .and_then(|def| def.queue_manager)
-                });
-                managers
-                    .next()
-                    .is_some_and(|first| managers.any(|manager| manager != first))
-            }
-            || e.alpha.is_some_and(|alpha| {
-                e.blueprint != Some(true) || !(0..=(1_i64 << 32)).contains(&alpha)
-            })
-        {
-            unsupported.push(RuntimeUnsupported::Entity(TemplateId(id as u32)));
+    for (id, entity) in rules.templates().iter().enumerate() {
+        let template = TemplateId(id as u32);
+        if let Some(reason) = entities::problem(
+            rules,
+            event_rules,
+            template,
+            entity,
+            has_map,
+            &mut effect_validation,
+        ) {
+            unsupported.reject(RuntimeUnsupported::Entity(template), None, reason);
         }
     }
     let scope_ok = |actor, counter| values::counter_supported(rules, actor, counter);
@@ -151,19 +73,48 @@ pub(crate) fn compute_unsupported(
                 _ => false,
             })
         };
-        if status.modifiers.iter().any(|(_, factor)| *factor < 0)
-            || status.period.is_some_and(|period| period == 0)
-            || status.period.is_some() != status.pulse.is_some()
-            || status.pulse.is_some_and(|event| !valid_event(event, true))
-            || status
-                .damage_response
-                .is_some_and(|event| !valid_event(event, false))
-            || status.disable_validator.is_some_and(|id| !condition_ok(id))
-            || status.remove_validator.is_some_and(|id| !condition_ok(id))
-        {
-            unsupported.push(RuntimeUnsupported::Status(engine_schema::StatusId(
-                id as u32,
-            )));
+        let checks = [
+            (
+                status.modifiers.iter().all(|(_, factor)| *factor >= 0),
+                "Modifiers (expected nonnegative factors)",
+            ),
+            (
+                status.period.is_none_or(|period| period > 0)
+                    && status.period.is_some() == status.pulse.is_some(),
+                "Period (requires a positive period and Pulse together)",
+            ),
+            (
+                status.pulse.is_none_or(|event| valid_event(event, true)),
+                "Pulse (requires an unmounted custom-signal event)",
+            ),
+            (
+                status
+                    .damage_response
+                    .is_none_or(|event| valid_event(event, false)),
+                "DamageResponse (requires an unmounted synchronous damage event)",
+            ),
+        ];
+        let field = checks
+            .into_iter()
+            .find_map(|(valid, field)| (!valid).then_some(field))
+            .or_else(|| {
+                status
+                    .disable_validator
+                    .filter(|&id| !condition_ok(id))
+                    .map(|_| "DisableValidator")
+            })
+            .or_else(|| {
+                status
+                    .remove_validator
+                    .filter(|&id| !condition_ok(id))
+                    .map(|_| "RemoveValidator")
+            });
+        if let Some(field) = field {
+            unsupported.reject(
+                RuntimeUnsupported::Status(engine_schema::StatusId(id as u32)),
+                None,
+                RuntimeUnsupportedReason::Field(field),
+            );
         }
     }
     for (id, e) in rules.rules().iter().enumerate() {
@@ -184,24 +135,21 @@ pub(crate) fn compute_unsupported(
             e.event,
             EventKind::PreArmorDamage | EventKind::PreTakeDamage | EventKind::PreFatalDamage
         );
-        let event_ok = (e.order.is_none() || pre_damage)
-            && (e.event != EventKind::PostDealDamage || !e.global)
-            && (matches!(
-                e.event,
-                EventKind::Spawn
-                    | EventKind::ProducedFromFactory
-                    | EventKind::EnterContainer
-                    | EventKind::ExitContainer
-                    | EventKind::CounterChanged(_)
-                    | EventKind::CustomSignal(_)
-            ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
-                || damage_event
-                || e.event == EventKind::ReachTarget);
-        let conditions_ok = e
-            .conditions
-            .iter()
-            .copied()
-            .all(|condition| primitives::condition_supported(rules, condition, damage_event));
+        let trigger_ok = matches!(
+            e.event,
+            EventKind::Spawn
+                | EventKind::ProducedFromFactory
+                | EventKind::EnterContainer
+                | EventKind::ExitContainer
+                | EventKind::CounterChanged(_)
+                | EventKind::CustomSignal(_)
+        ) || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
+            || damage_event
+            || e.event == EventKind::ReachTarget;
+        let condition =
+            e.conditions.iter().copied().find(|&condition| {
+                !primitives::condition_supported(rules, condition, damage_event)
+            });
         let entity_subject = match e.event {
             EventKind::Spawn
             | EventKind::ProducedFromFactory
@@ -299,23 +247,39 @@ pub(crate) fn compute_unsupported(
                 ),
             }
         };
-        let effects_ok = effect_validation.event_supported(rules, &e.effects, &supported_effect);
-        if !(event_ok && conditions_ok && effects_ok) {
+        let reason = if !trigger_ok {
+            Some(RuntimeUnsupportedReason::Trigger(e.event))
+        } else if e.order.is_some() && !pre_damage {
+            Some(RuntimeUnsupportedReason::Field(
+                "Order outside synchronous damage",
+            ))
+        } else if e.event == EventKind::PostDealDamage && e.global {
+            Some(RuntimeUnsupportedReason::Field(
+                "Global on OnPostDealDamage",
+            ))
+        } else if let Some(condition) = condition {
+            Some(RuntimeUnsupportedReason::Condition(condition))
+        } else {
+            effect_validation
+                .event_problem(rules, &e.effects, &supported_effect)
+                .map(RuntimeUnsupportedReason::Effect)
+        };
+        if let Some(reason) = reason {
             if status_event {
                 for (status_id, status) in rules.statuses.iter().enumerate() {
                     if reachable[status_id]
                         && [status.pulse, status.damage_response]
                             .contains(&Some(EventId(id as u32)))
                     {
-                        let error =
-                            RuntimeUnsupported::Status(engine_schema::StatusId(status_id as u32));
-                        if !unsupported.contains(&error) {
-                            unsupported.push(error);
-                        }
+                        unsupported.reject(
+                            RuntimeUnsupported::Status(engine_schema::StatusId(status_id as u32)),
+                            Some(EventId(id as u32)),
+                            reason,
+                        );
                     }
                 }
             } else {
-                unsupported.push(RuntimeUnsupported::Event(EventId(id as u32)));
+                unsupported.reject(RuntimeUnsupported::Event(EventId(id as u32)), None, reason);
             }
         }
     }
@@ -341,7 +305,14 @@ fn reachable_statuses(rules: &Rules) -> (Vec<bool>, Vec<bool>) {
             .iter()
             .filter_map(|id| rules.abilities.get(id.0 as usize))
         {
-            work.extend(ability.effects.iter().copied().map(Work::Effect));
+            work.extend(
+                ability
+                    .effects
+                    .iter()
+                    .chain(&ability.eject_effect)
+                    .copied()
+                    .map(Work::Effect),
+            );
             for step in ability
                 .cast_steps
                 .iter()

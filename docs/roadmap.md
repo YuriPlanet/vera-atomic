@@ -79,14 +79,16 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] 交付单厂 FIFO 生产队列、成功入队扣费、堵塞等待、真实出厂事件与销毁退款。规则 V16、状态 V23、录像 V21。[运行契约与回归](production.md)
 - [x] 扩展 `QueueManager` 支持双模生产配置（`Scope=Entity` 每厂独立产线为默认，`Scope=House` 阵营共享队列配主厂失效回退，均支持 `SingleThread` / `MultiThread_Parallel` 与 `Concurrency`）与 `ModifierStack` 速率倍乘（`BuildSpeed` / `RechargeSpeed`，支持归零暂停与变更时惰性重算进度）。
 - [x] 验收陆地多格建筑蓝图确认、出厂集结与父子数据链失联的 `Keep` 和 `Detach`。海陆混合占地、`Bib`、最近边缘测距、碾压与 `Transfer` 随后续切片交付。[黄金 05](production.md#工厂数据链与集结)
-- [ ] 友军局部主动让格（闲置且未锁定的友军在阻塞友军通道、工厂出口或狭窄路口时确定性让出 1 格，同时保留离散停格与敌我卡位）。
+- [x] 友军局部主动让格。实际阻塞时，闲置的同联盟单格单位按固定四邻格顺序寻找空位，以现有移动速率让出一格。保留敌军卡位、移动预留和离散停格。单格产品的工厂出口复用相同逻辑。[纯 INI 回归](../crates/engine-sim/tests/local_yield.rs) · [规模场景](../crates/engine-client/src/bin/support/scale_yielding.rs)
 - [x] 黄金 06 按 House 累计实际出厂并完成奖励排产，覆盖余量、工厂等待、退款补发和阵营隔离。黄金 02 验收固定路线、原子采矿转移及本 House 卸货。规则 V17、状态 V24、录像 V22。[生产与经济回归](production.md)
 - [x] 黄金 02、04、05、06 原稿进入运行时回归。规则 V19、状态 V26、录像 V24。
-- [x] M3 审查整改统一调度与取消，支持区域目标组、事件入队、出厂效果链与动态数据链，修正变形锚点和蓝图显示。规则 V20、状态 V27、录像 V25。M4a 从真实 TMP/SHP 资源和最小对局开始。[技能](abilities.md) · [生产](production.md) · [拓扑](topology.md)
+- [x] M3 审查整改统一调度与取消，支持区域目标组、事件入队、出厂效果链与动态数据链，修正变形锚点和蓝图显示。规则 V20、状态 V27、录像 V25。[技能](abilities.md) · [生产](production.md) · [拓扑](topology.md)
+- [x] 冻结 M3 基线。House 队列在零工厂时可查询和取消，实体生产离图停表，透明度由客户端从规则求值，运行时拒载带具体字段或操作。规则 V20、状态 V28、录像 V26。生产分期扣费、单实体多队列、自动排产合并及 `SourceLost::Transfer` 随 M4a 垂直切片之后推进。[生产契约](production.md) · [拒载回归](../crates/engine-sim/tests/runtime_support.rs)
 
 ## M4a 最小可玩垂直切片
 
 - [x] 校准统一客户端投影。零售 TMP 样本尺寸为 60×30 像素，高程按半格高 15 像素投影。渲染、裁剪与拾取覆盖固定坐标回归。[投影实现](../crates/engine-client/src/lib.rs)
+- [ ] 固定跨线程表现契约，覆盖实体状态、瞬态效果及音频触发、传送断点和本 House 的只读 `UiBindingPacket`。
 - [ ] 使用真实 TMP/SHP 验证屏幕锚点、坡面拼接、高程与遮挡。
 - [ ] 使用硬件深度缓冲提交静态地形和不透明实体批次，保持地形遮挡、透明覆盖层绘制和拾取行为，接通单位/建筑核心 SHP/VXL/TMP 动画、朝向帧与 `FireFLH`/弹道渲染。在 M5 验收 20,000 个实体同屏的绘制调用数与渲染耗时。
 - [ ] 实现 `UiBindingPacket` 与最小声明式界面，连接生命、护盾、经济与技能充能，打通最小侧边栏建造队列（同时适配 `Scope=House` 共享页签与 `Scope=Entity` 独立生产线模板）、面板切换、科技树显隐与动态按钮授予/回收；V1 视觉聚焦 `SHP/VXL/TMP/PAL`（真彩序列帧留后续演进）。

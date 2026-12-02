@@ -145,12 +145,8 @@ impl Sim {
                         None
                     }
                 }
-                Command::CancelOperation {
-                    house,
-                    entity,
-                    operation,
-                } => {
-                    self.cancel_operation(house, entity, operation);
+                Command::CancelOperation { house, operation } => {
+                    self.cancel_operation(house, operation);
                     None
                 }
                 Command::SelectAbilityTarget {

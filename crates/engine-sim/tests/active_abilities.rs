@@ -224,8 +224,10 @@ fn prepay_and_installments_refund_on_cancel() {
         f.sim
             .step(&[Command::CancelOperation {
                 house: HouseId(0),
-                entity: f.caster,
-                operation: engine_sim::OperationId::Cast(cast),
+                operation: engine_sim::OperationId::EntityCast {
+                    entity: f.caster,
+                    cast,
+                },
             }])
             .unwrap();
         assert_eq!(
@@ -301,8 +303,10 @@ fn installment_waits_when_house_funds_are_short_then_continues() {
     f.sim
         .step(&[Command::CancelOperation {
             house: HouseId(0),
-            entity: f.caster,
-            operation: engine_sim::OperationId::Cast(cast),
+            operation: engine_sim::OperationId::EntityCast {
+                entity: f.caster,
+                cast,
+            },
         }])
         .unwrap();
     assert_eq!(
@@ -326,8 +330,10 @@ fn stale_and_unauthorized_inputs_are_diagnostic_and_do_not_halt() {
             },
             Command::CancelOperation {
                 house: HouseId(0),
-                entity: f.caster,
-                operation: engine_sim::OperationId::Cast(engine_sim::CastId(id.0 + 1)),
+                operation: engine_sim::OperationId::EntityCast {
+                    entity: f.caster,
+                    cast: engine_sim::CastId(id.0 + 1),
+                },
             },
         ])
         .unwrap();

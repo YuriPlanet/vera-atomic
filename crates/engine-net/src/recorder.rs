@@ -36,7 +36,7 @@ impl Recorder {
         // Independently reconstruct setup so a caller cannot silently record a
         // different world or an already-advanced simulation.
         let mut initial = Sim::try_new_on_map(rules.clone(), houses.clone(), Arc::clone(&map))
-            .map_err(|error| io::Error::other(format!("recording initialization: {error:?}")))?;
+            .map_err(|error| io::Error::other(format!("recording initialization: {error}")))?;
         initial
             .step(&setup)
             .map_err(|error| io::Error::other(format!("recording setup: {error:?}")))?;

@@ -13,7 +13,7 @@ use crate::work_clock::WorkClock;
 mod validation;
 mod view;
 use capture::Watcher;
-pub(super) use validation::active_ability_supported;
+pub(super) use validation::validate_active_ability;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CastId(pub u64);

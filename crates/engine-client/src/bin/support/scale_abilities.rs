@@ -210,8 +210,10 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
                     },
                     Command::CancelOperation {
                         house: overflow.1,
-                        entity: overflow.0,
-                        operation: engine_sim::OperationId::Cast(overflowed.id),
+                        operation: engine_sim::OperationId::EntityCast {
+                            entity: overflow.0,
+                            cast: overflowed.id,
+                        },
                     },
                 ]
             }

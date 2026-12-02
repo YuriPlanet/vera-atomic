@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod hash;
+mod motion;
 mod occupancy;
 mod relocation;
+mod yielding;
 
 use super::path_queue::PathQueue;
 use super::search::{
@@ -25,6 +27,11 @@ pub struct MovementWork {
     pub candidate_checks: usize,
     pub orders_accepted: usize,
     pub requests_out_of_order: bool,
+    pub yield_requests: usize,
+    pub yield_candidate_checks: usize,
+    pub yield_modifier_checks: usize,
+    pub yield_modifier_budget_exhausted: bool,
+    pub yields_awarded: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,8 +66,16 @@ pub struct MovementDiagnostic {
 #[derive(Clone)]
 struct Order {
     points: Vec<CellCoord>,
-    patrol: bool,
+    kind: OrderKind,
     index: usize,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+enum OrderKind {
+    Move = 0,
+    Patrol = 1,
+    YieldPending = 2,
+    Yielding = 3,
 }
 #[derive(Default)]
 struct Anchor {
@@ -84,6 +99,7 @@ pub(super) struct Movement {
     units: DenseSparseSet<Unit>,
     occupancy: Occupancy,
     active: BitSet,
+    moved_this_frame: BitSet,
     requests: PathQueue,
     search: SearchWorkspace,
     picked: Vec<u32>,
@@ -94,14 +110,17 @@ pub(super) struct Movement {
     deltas: Vec<MotionDelta>,
 }
 
+#[derive(Clone, Copy)]
 struct MotionDelta {
     entity: SlotHandle,
     action: MotionAction,
 }
 
+#[derive(Clone, Copy)]
 enum MotionAction {
     Ready,
-    Blocked,
+    CancelPendingYield,
+    Blocked(Option<YieldRequest>),
     Travel {
         from: CellCoord,
         to: CellCoord,
@@ -110,6 +129,13 @@ enum MotionAction {
         reserve: bool,
         arrived: bool,
     },
+}
+
+#[derive(Clone, Copy)]
+struct YieldRequest {
+    from: CellCoord,
+    to: CellCoord,
+    next: Option<CellCoord>,
 }
 
 fn ground_spawn_cell_at_center(position: Position) -> Option<CellCoord> {
@@ -121,6 +147,10 @@ fn ground_spawn_cell_at_center(position: Position) -> Option<CellCoord> {
     Some(position.cell_floor())
 }
 impl Movement {
+    pub(super) fn register_entity_slot(&mut self, slot: u32) {
+        self.moved_this_frame.set(slot as usize, false);
+    }
+
     pub(super) fn new(map: Option<&StaticMap>) -> Self {
         Self {
             occupancy: Occupancy::new(map.and_then(StaticMap::bounds)),
@@ -353,7 +383,11 @@ impl Sim {
                     return true;
                 }
                 let queued = self.movement.units.get(e.slot).map_or(0, |unit| {
-                    unit.orders.iter().map(|o| o.points.len()).sum::<usize>()
+                    unit.orders
+                        .iter()
+                        .filter(|o| matches!(o.kind, OrderKind::Move | OrderKind::Patrol))
+                        .map(|o| o.points.len())
+                        .sum::<usize>()
                 });
                 append && queued + points.len() > MAX_WAYPOINTS
             })
@@ -476,6 +510,7 @@ impl Sim {
         append: bool,
         patrol: bool,
     ) {
+        self.movement.cancel_pending_yield(entity);
         if self.movement.units.get(entity.slot).is_none() {
             self.movement.units.insert(entity.slot, Unit::default());
         }
@@ -495,7 +530,11 @@ impl Sim {
         }
         unit.orders.push_back(Order {
             points,
-            patrol,
+            kind: if patrol {
+                OrderKind::Patrol
+            } else {
+                OrderKind::Move
+            },
             index: 0,
         });
         self.movement.active.set(entity.slot as usize, true);
@@ -583,245 +622,32 @@ impl Sim {
         }
         self.plan_motion();
         let mut deltas = std::mem::take(&mut self.movement.deltas);
-        for delta in deltas.drain(..) {
+        for &delta in &deltas {
             self.commit_motion(delta);
         }
+        for MotionDelta { entity, action } in deltas.drain(..) {
+            if let MotionAction::Blocked(Some(YieldRequest { from, to, next })) = action
+                && self.movement.active.contains(entity.slot as usize)
+                && self
+                    .movement
+                    .units
+                    .get(entity.slot)
+                    .is_some_and(|unit| unit.path.front() == Some(&to))
+            {
+                // Keep the requester's occupied cell and immediate route clear.
+                let mut forbidden = [from, next.unwrap_or(from)];
+                forbidden.sort_unstable();
+                self.request_local_yield(entity, to, &forbidden);
+            }
+        }
         self.movement.deltas = deltas;
-    }
-
-    fn plan_motion(&mut self) {
-        let movement = &mut self.movement;
-        movement.reservations.start(&movement.occupancy);
-        // Reservations are resolved sequentially in ascending slot order. Parallel intent
-        // calculation requires a separate deterministic arbitration before commit.
-        for (word, &bits) in movement.active.0.iter().enumerate() {
-            let mut active = bits;
-            while active != 0 {
-                let i = word * 64 + active.trailing_zeros() as usize;
-                active &= active - 1;
-                let entity = SlotHandle {
-                    slot: i as u32,
-                    generation: self.entities.generations[i],
-                };
-                let unit = movement.units.get(i as u32).expect("active unit");
-                if unit.request.is_some() {
-                    continue;
-                }
-                let action = if let Some(to) = unit.path.front().copied() {
-                    let locomotor = self.rules.templates()
-                        [self.entities.templates[entity.slot as usize].0 as usize]
-                        .locomotor
-                        .expect("active unit has a locomotor");
-                    let base_speed = self.rules.locomotors[locomotor.0 as usize]
-                        .speed
-                        .unwrap_or(0);
-                    let kind = engine_schema::ModifierKind::MoveSpeed;
-                    let base_factor = self.entities.modifiers.factor(entity, kind);
-                    let mut budget = usize::MAX;
-                    let base_factor = self
-                        .entities
-                        .data_links
-                        .factor_bounded(&self.rules, entity, kind, base_factor, &mut budget)
-                        .expect("unlimited movement data-link modifier work");
-                    let factor = self
-                        .entities
-                        .statuses
-                        .factor_bounded(&self.rules, entity, kind, base_factor, &mut budget)
-                        .expect("unlimited movement modifier work");
-                    let speed = ((i128::from(base_speed) * i128::from(factor)) >> 32)
-                        .clamp(0, 1i128 << 32) as i64;
-                    if speed == 0 {
-                        continue;
-                    }
-                    let from = movement.anchors[i]
-                        .as_ref()
-                        .unwrap()
-                        .cell
-                        .expect("unit has a ground anchor");
-                    let reserve = unit.reserved.is_none();
-                    if reserve && movement.reservations.occupied(&movement.occupancy, to) {
-                        MotionAction::Blocked
-                    } else {
-                        let tx = (i64::from(to.x) << 32) + (1 << 31);
-                        let ty = (i64::from(to.y) << 32) + (1 << 31);
-                        let (x, y) = (
-                            self.entities.positions[i].x.to_bits(),
-                            self.entities.positions[i].y.to_bits(),
-                        );
-                        let x = x + (tx - x).clamp(-speed, speed);
-                        let y = y + (ty - y).clamp(-speed, speed);
-                        let facing = match (to.x - from.x, to.y - from.y) {
-                            (1, 0) => 0,
-                            (0, 1) => 16384,
-                            (-1, 0) => 32768,
-                            (0, -1) => 49152,
-                            _ => unreachable!("path moves to a neighboring cell"),
-                        };
-                        let position = Position {
-                            x: SimFixed::from_bits(x),
-                            y: SimFixed::from_bits(y),
-                        };
-                        let attachments_fit =
-                            if self.entities.attachment_children.get(entity.slot).is_none() {
-                                true
-                            } else {
-                                let z = if self.entities.positions[i].cell_floor()
-                                    != position.cell_floor()
-                                {
-                                    self.map
-                                        .as_ref()
-                                        .and_then(|map| map.cell(position.cell_floor()))
-                                        .map(|cell| engine_math::terrain_level_z(cell.height))
-                                        .expect("ground movement stays on terrain")
-                                } else {
-                                    self.entities.heights[i]
-                                };
-                                let pose = SpatialPose {
-                                    position,
-                                    z,
-                                    layer: self.entities.layers[i],
-                                    surface_id: self.entities.surfaces[i],
-                                };
-                                topology::attachment_positions_representable(
-                                    &self.rules,
-                                    &self.entities,
-                                    entity,
-                                    pose,
-                                    facing,
-                                )
-                            };
-                        if !attachments_fit {
-                            MotionAction::Blocked
-                        } else {
-                            if reserve {
-                                movement.reservations.set(&movement.occupancy, to, true);
-                            }
-                            let arrived = x == tx && y == ty;
-                            if arrived {
-                                movement.reservations.set(&movement.occupancy, from, false);
-                            }
-                            MotionAction::Travel {
-                                from,
-                                to,
-                                position,
-                                facing,
-                                reserve,
-                                arrived,
-                            }
-                        }
-                    }
-                } else {
-                    MotionAction::Ready
-                };
-                movement.deltas.push(MotionDelta { entity, action });
-            }
-        }
-    }
-
-    fn commit_motion(&mut self, delta: MotionDelta) {
-        let MotionDelta { entity, action } = delta;
-        let i = entity.slot as usize;
-        if let MotionAction::Travel { position, .. } = &action {
-            let mut pose = self.spatial_pose_slot(entity).expect("active unit");
-            if pose.position.cell_floor() != position.cell_floor() {
-                pose.z = self
-                    .terrain_z(*position)
-                    .expect("ground movement stays on terrain");
-            }
-            pose.position = *position;
-            self.commit_spatial_pose(entity, pose);
-        }
-        let movement = &mut self.movement;
-        let unit = movement.units.get_mut(i as u32).expect("active unit");
-        let anchor = movement.anchors[i].as_mut().expect("active anchor");
-        match action {
-            MotionAction::Blocked => {
-                unit.retries += 1;
-                if unit.retries >= RETRY_LIMIT {
-                    unit.retries = 0;
-                    unit.path.clear();
-                    unit.replans += 1;
-                    if unit.replans >= RETRY_LIMIT {
-                        unit.orders.pop_front();
-                        unit.replans = 0;
-                    }
-                    if unit.orders.is_empty() {
-                        movement.active.set(i, false);
-                    } else {
-                        let request = (self.frame, entity);
-                        unit.request = Some(request);
-                        movement.requests.insert(request);
-                    }
-                    movement.diagnostics.push(MovementDiagnostic {
-                        frame: self.frame,
-                        entity: self.registry.id(entity),
-                        kind: MovementDiagnosticKind::Congested,
-                    });
-                }
-                return;
-            }
-            MotionAction::Ready => {}
-            MotionAction::Travel {
-                from,
-                to,
-                position: _,
-                facing,
-                reserve,
-                arrived,
-            } => {
-                if reserve {
-                    movement.occupancy.insert(to, entity);
-                    unit.reserved = Some(to);
-                }
-                anchor.facing = facing;
-                if arrived {
-                    movement.occupancy.remove(from, entity);
-                    unit.reserved = None;
-                    anchor.cell = Some(to);
-                    unit.path.pop_front();
-                    unit.retries = 0;
-                    unit.replans = 0;
-                }
-            }
-        }
-        if !unit.path.is_empty() || unit.request.is_some() {
-            return;
-        }
-        let current_target = unit.orders.front().map(|order| order.points[order.index]);
-        if current_target != anchor.cell {
-            let request = (self.frame, entity);
-            unit.request = Some(request);
-            movement.requests.insert(request);
-            return;
-        }
-        unit.arrivals = unit.arrivals.saturating_add(1);
-        let order = unit.orders.front_mut().expect("active unit has an order");
-        order.index += 1;
-        if order.index == order.points.len() {
-            if order.patrol {
-                order.index = 0;
-                unit.cycles = unit.cycles.saturating_add(1);
-                if unit.orders.len() > 1 {
-                    let patrol = unit.orders.pop_front().expect("front patrol");
-                    unit.orders.push_back(patrol);
-                }
-            } else {
-                unit.orders.pop_front();
-            }
-        }
-        if unit.orders.is_empty() {
-            movement.active.set(i, false);
-        } else {
-            let request = (self.frame, entity);
-            unit.request = Some(request);
-            movement.requests.insert(request);
-        }
     }
 }
 impl Movement {
     pub(super) fn clear_diagnostics(&mut self) {
         self.diagnostics.clear();
         self.work = MovementWork::default();
+        self.moved_this_frame.0.fill(0);
     }
 }
 
@@ -858,7 +684,11 @@ mod storage_tests {
                 ..Unit::default()
             },
         );
+        movement.moved_this_frame.set(7, true);
         movement.despawn(old);
+        assert!(movement.moved_this_frame.contains(7));
+        movement.register_entity_slot(7);
+        assert!(!movement.moved_this_frame.contains(7));
         movement.spawn(
             SlotHandle {
                 slot: 7,

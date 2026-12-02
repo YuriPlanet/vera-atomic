@@ -2,9 +2,9 @@
 
 地面工厂通过 `Entity.Abilities` 挂载生产能力。能力使用 `TriggerMode=Active`、正整数帧 `ChargeTime`、`ProduceEntity` 和 `QueueManager`。生产能力可通过 `Cost=House计数器(正整数)` 与 `CostMode=Prepay` 在入队时扣费。`Scope=Entity` 是缺省值；`Mode=SingleThread` 一次处理一笔订单，`Mode=MultiThread_Parallel` 配合 `Concurrency` 可同时处理多笔。`Capacity` 缺省为 1，包含生产中与等待出厂的订单。`ExitOffsets` 按声明顺序相对工厂格探查出口。[纯 INI 原稿](../crates/engine-sim/tests/fixtures/production.ini) · [并发与变速运行回归](../crates/engine-sim/tests/production_parallel.rs)
 
-`RequestAbility` 绑定玩家 House、工厂句柄和已挂载能力。`CancelOperation` 接收工厂句柄和带生产类型的订单 ID。错误请求返回诊断，当帧仍可执行其他命令。成功入队才扣款。取消订单或销毁 Entity 队列的工厂时，将未出厂订单的实扣金额退给原付款 House，并按计数器上限限幅。
+`RequestAbility` 绑定玩家 House、工厂句柄和已挂载能力。`CancelOperation` 的 `EntityProduction` 目标包含工厂句柄和订单 ID。错误请求返回诊断，当帧仍可执行其他命令。成功入队才扣款。取消订单或销毁 Entity 队列的工厂时，将未出厂订单的实扣金额退给原付款 House，并按计数器上限限幅。
 
-`Scope=House` 按 House 和队列管理器共享容量与订单。每笔订单优先使用自己的工厂；工厂不可用时，按槽位选择同 House、挂载对应能力且可用的后备工厂，并按该工厂的 `BuildSpeed` 结算进度。没有合格工厂的订单暂停并保留进度，不占用并发槽；工厂重新出现或恢复占位后唤醒。其他 House 的工厂不能接手。通过同队列的任何己方工厂可以查询或取消订单。[House 队列运行回归](../crates/engine-sim/tests/house_production.rs)
+`Scope=House` 按 House 和队列管理器共享容量与订单。每笔订单优先使用自己的工厂。工厂不可用时，按槽位选择同 House、挂载对应能力且可用的后备工厂，并按该工厂的 `BuildSpeed` 结算进度。没有合格工厂的订单暂停并保留进度，让出并发槽，直到工厂恢复。即使失去最后一座工厂，付款 House 仍可按管理器查询队列，或用 `CancelOperation` 的 `HouseProduction` 目标和订单 ID 取消并释放队列额度。[House 队列运行回归](../crates/engine-sim/tests/house_production.rs)
 
 事件效果 `Eff_EnqueueAbility(Self|Source|Target,能力)` 使用选择器绑定工厂，并验证工厂挂载、启动条件、队列容量和费用。同桶竞争按队列、工厂槽位和能力 ID 仲裁；预付费用与其他计数器写入合并，事件改名不影响结果。[入队竞争运行回归](../crates/engine-sim/tests/event_enqueue.rs)
 
@@ -22,7 +22,7 @@
 
 `DataLink` 可配置以逗号分隔的多个定义，按配置顺序组合倍率，标签取并集，单个能力最多挂载 16 条。运行时在单位登记后、出生事件前建立全部数据链，条件初始不满足的链也保留。来源有效标签变化后，关联子体的条件与贡献按确定性队列重算；单帧最多消耗 65,536 工作单位，条件、标签合并和扫描均计费。预算耗尽时整个子体的更新留待后续帧，期间继续使用上一次已提交的标签与倍率；来源按轮转顺序扫描，变化期间先完成当前轮，再安排下一轮；预算紧张时更新可能跨帧。来源销毁时 `Keep` 冻结最近一次已提交的贡献，`Detach` 移除贡献。待处理队列及扫描位置纳入状态哈希。[多链和条件变化运行回归](../crates/engine-sim/tests/multiple_data_links.rs)
 
-工厂进入离图容器时保留队列、付款和原到期帧，暂停出厂调度。重新占位后恢复调度，已到期的队头可以尝试出厂。在图挂点使用随宿主变换后的坐标探查出口。多格单位的全部占地必须可用，每帧的出口工作按候选足迹预留并计费。[容器内工厂回归](../crates/engine-sim/tests/contained_production.rs)
+实体工厂进入离图容器时保留付款和已完成的工时，暂停生产与出厂。退出后按当前 `BuildSpeed` 继续，已经完成的订单可尝试出厂。House 订单仍可由合格的在图工厂接手。在图挂点使用随宿主变换后的坐标探查出口。多格单位的全部占地必须可用，每帧的出口工作按候选足迹预留并计费。单格实体的所有有效出口均被阻挡时，工厂可以请求一名符合条件的友军从出口让开一格。[容器内工厂回归](../crates/engine-sim/tests/contained_production.rs) · [让格回归](../crates/engine-sim/tests/local_yield.rs)
 
 ## 自动奖励与矿车经济
 

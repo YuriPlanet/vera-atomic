@@ -7,6 +7,8 @@ mod admission;
 mod advance;
 mod house;
 mod request;
+mod validation;
+pub(super) use validation::{ability_supported, validate_ability};
 
 use super::*;
 use crate::slot_deadline::{SlotDeadline, SlotDeadlineHeap};
@@ -49,6 +51,15 @@ impl Order {
             self.clock
                 .and_then(|clock| clock.deadline(clock.duration_units()))
         })
+    }
+
+    fn snapshot(&self) -> ProductionOrderSnapshot {
+        ProductionOrderSnapshot {
+            id: self.id,
+            ability: self.ability,
+            payer: self.payer,
+            due_frame: self.due(),
+        }
     }
 }
 struct Lane {
@@ -211,77 +222,6 @@ impl Production {
     }
 }
 
-pub(super) fn ability_supported(rules: &Rules, ability: AbilityId, has_map: bool) -> bool {
-    let Some(def) = rules.abilities.get(ability.0 as usize) else {
-        return false;
-    };
-    let Some(manager) = def
-        .queue_manager
-        .and_then(|id| rules.queue_managers.get(id.0 as usize))
-    else {
-        return false;
-    };
-    let Some(child) = def
-        .produce_entity
-        .and_then(|id| rules.templates().get(id.0 as usize))
-    else {
-        return false;
-    };
-    has_map
-        && match manager.mode {
-            Some(QueueMode::SingleThread) => manager.concurrency.is_none_or(|n| n == 1),
-            Some(QueueMode::MultiThreadParallel) => manager.concurrency.is_some_and(|n| n > 0),
-            None => false,
-        }
-        && manager
-            .scope
-            .is_none_or(|scope| matches!(scope, Scope::Entity | Scope::House))
-        && manager.capacity.is_none_or(|n| n > 0)
-        && !manager.exit_offsets.is_empty()
-        && manager.exit_offsets.len() <= 256
-        && def.charge_time.is_some_and(|n| n > 0)
-        && match def.trigger_mode {
-            Some(TriggerMode::Active) => true,
-            Some(TriggerMode::Auto) => {
-                def.cost.is_some() && def.cost_mode == Some(CostMode::Prepay)
-            }
-            _ => false,
-        }
-        && if def.trigger_mode == Some(TriggerMode::Auto) {
-            auto_production::start_conditions_supported(rules, ability)
-        } else {
-            conditions::supported_list(rules, &def.start_conditions, &|condition| {
-                target_filter::condition_supported(rules, condition)
-            })
-        }
-        && def.cost_mode.is_none_or(|mode| mode == CostMode::Prepay)
-        && def.cost.is_none_or(|cost| {
-            cost.amount > 0
-                && def.cost_mode == Some(CostMode::Prepay)
-                && rules
-                    .counters()
-                    .get(cost.counter.0 as usize)
-                    .is_some_and(|counter| counter.scope == Scope::House)
-        })
-        && child.locomotor.is_none_or(|id| {
-            rules
-                .locomotors
-                .get(id.0 as usize)
-                .is_some_and(|locomotor| {
-                    locomotor.mode == Some(engine_schema::LocomotorMode::GroundTrack)
-                })
-        })
-        && def.target_filter.is_none()
-        && def.cooldown.is_none()
-        && def.effects.is_empty()
-        && def.cast_steps.is_empty()
-        && def.data_links.len() <= 16
-        && def
-            .data_links
-            .iter()
-            .all(|&id| data_link::supported(rules, id))
-}
-
 impl Sim {
     pub fn production_work(&self) -> ProductionWork {
         ProductionWork {
@@ -316,15 +256,45 @@ impl Sim {
         else {
             return Vec::new();
         };
+        lane.orders.iter().map(Order::snapshot).collect()
+    }
+
+    /// Snapshot of a house queue, including when no eligible factory remains.
+    pub fn house_production_queue(
+        &self,
+        house: HouseId,
+        manager: QueueManagerId,
+    ) -> Vec<ProductionOrderSnapshot> {
+        let Some(index) = self.production.house_factories.lane(house, manager) else {
+            return Vec::new();
+        };
+        let Some(lane) = self
+            .production
+            .lanes
+            .get(index)
+            .and_then(Option::as_ref)
+            .filter(|lane| lane.key == QueueKey::House(house, manager))
+        else {
+            return Vec::new();
+        };
+        lane.orders.iter().map(Order::snapshot).collect()
+    }
+
+    pub fn house_production_order(
+        &self,
+        house: HouseId,
+        manager: QueueManagerId,
+        id: ProductionOrderId,
+    ) -> Option<ProductionOrderSnapshot> {
+        let index = self.production.house_factories.lane(house, manager)?;
+        let lane = self.production.lanes.get(index)?.as_ref()?;
+        if lane.key != QueueKey::House(house, manager) {
+            return None;
+        }
         lane.orders
             .iter()
-            .map(|order| ProductionOrderSnapshot {
-                id: order.id,
-                ability: order.ability,
-                payer: order.payer,
-                due_frame: order.due(),
-            })
-            .collect()
+            .find(|order| order.id == id)
+            .map(Order::snapshot)
     }
 
     pub(super) fn production_idle(&self, factory: SlotHandle) -> bool {
@@ -338,41 +308,36 @@ impl Sim {
             .is_none_or(|lane| matches!(lane.key, QueueKey::Entity(..)) && lane.factory != factory)
     }
 
-    /// Remove an off-map factory from the ready heap without changing its escrow or deadline.
+    /// Settle active work at entry, then freeze it while off map.
     pub(super) fn pause_factory_production(&mut self, factory: SlotHandle) {
-        let ready = self
-            .production
-            .lanes
-            .get(factory.slot as usize)
-            .and_then(Option::as_ref)
-            .filter(|lane| lane.factory == factory)
-            .map(|lane| Ready {
-                due: lane.due,
-                factory,
-                index: lane.index,
-            });
-        if let Some(ready) = ready {
-            self.production.unschedule(ready);
+        let index = factory.slot as usize;
+        if let Some(mut lane) = self.production.lanes.get_mut(index).and_then(Option::take) {
+            if lane.factory == factory {
+                self.production.unschedule(Ready {
+                    due: lane.due,
+                    factory,
+                    index,
+                });
+                for order in &mut lane.orders {
+                    if let Some(clock) = &mut order.clock {
+                        clock.change_rate(self.frame, 0);
+                    }
+                }
+                lane.due = lane
+                    .orders
+                    .iter()
+                    .filter_map(|order| order.due())
+                    .min()
+                    .unwrap_or(u64::MAX);
+            }
+            self.production.lanes[index] = Some(lane);
         }
         self.auto_production.wake_factory(factory);
     }
 
-    /// Reinsert the preserved deadline after the factory has regained map occupancy.
+    /// Resume with the current build speed and the remaining work.
     pub(super) fn resume_factory_production(&mut self, factory: SlotHandle) {
-        let ready = self
-            .production
-            .lanes
-            .get(factory.slot as usize)
-            .and_then(Option::as_ref)
-            .filter(|lane| lane.factory == factory)
-            .map(|lane| Ready {
-                due: lane.due,
-                factory,
-                index: lane.index,
-            });
-        if let Some(ready) = ready.filter(|ready| ready.due != u64::MAX) {
-            self.production.schedule(ready);
-        }
+        self.production_speed_changed(factory);
         self.auto_production.wake_factory(factory);
     }
 
@@ -436,8 +401,11 @@ impl Sim {
         };
         let available = match lane.key {
             QueueKey::Entity(..) => {
-                let speed =
-                    self.combined_modifier(lane.factory, engine_schema::ModifierKind::BuildSpeed);
+                let speed = if self.is_spatial(lane.factory) {
+                    self.combined_modifier(lane.factory, engine_schema::ModifierKind::BuildSpeed)
+                } else {
+                    0
+                };
                 for order in lane.orders.iter_mut().take(concurrency) {
                     if order.clock.is_none() {
                         let charge = self.rules.abilities[order.ability.0 as usize]
@@ -515,7 +483,11 @@ impl Sim {
         {
             self.wake_house_factory_queues(template, house, Some(factory));
         }
-        let speed = self.combined_modifier(factory, engine_schema::ModifierKind::BuildSpeed);
+        let speed = if self.is_spatial(factory) {
+            self.combined_modifier(factory, engine_schema::ModifierKind::BuildSpeed)
+        } else {
+            0
+        };
         let index = factory.slot as usize;
         let Some(mut lane) = self.production.lanes.get_mut(index).and_then(Option::take) else {
             return;
@@ -550,15 +522,35 @@ impl Sim {
         let Some(index) = self.factory_lane_index(factory) else {
             return false;
         };
+        if !self.production.lanes.get(index).and_then(Option::as_ref).is_some_and(|lane| lane.factory == factory || matches!(lane.key, QueueKey::House(house, _) if self.owner_slot(factory) == Some(house))) {
+            return false;
+        }
+        self.cancel_production_at(index, id)
+    }
+    pub(super) fn cancel_house_production(
+        &mut self,
+        house: HouseId,
+        manager: QueueManagerId,
+        id: ProductionOrderId,
+    ) -> bool {
+        let Some(index) = self.production.house_factories.lane(house, manager) else {
+            return false;
+        };
+        if !self
+            .production
+            .lanes
+            .get(index)
+            .and_then(Option::as_ref)
+            .is_some_and(|lane| lane.key == QueueKey::House(house, manager))
+        {
+            return false;
+        }
+        self.cancel_production_at(index, id)
+    }
+    fn cancel_production_at(&mut self, index: usize, id: ProductionOrderId) -> bool {
         let Some(mut lane) = self.production.lanes.get_mut(index).and_then(Option::take) else {
             return false;
         };
-        if lane.factory != factory
-            && !matches!(lane.key, QueueKey::House(house, _) if self.owner_slot(factory) == Some(house))
-        {
-            self.production.lanes[index] = Some(lane);
-            return false;
-        }
         let Some(pos) = lane.orders.iter().position(|order| order.id == id) else {
             self.production.lanes[index] = Some(lane);
             return false;
