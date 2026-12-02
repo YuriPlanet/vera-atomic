@@ -4,6 +4,18 @@
 use super::*;
 
 impl DemoSession {
+    /// Record an explicitly assembled scene without inventing demo-script orders.
+    pub fn record_empty(&mut self, frames: usize) -> Result<Replay, Box<dyn Error>> {
+        if frames == 0 || frames > MAX_RECORDING_FRAMES {
+            return Err(io::Error::other("invalid frame count").into());
+        }
+        self.host.start_recording()?;
+        for _ in 0..frames {
+            self.host.step(&[])?;
+        }
+        Ok(self.host.finish_recording()?)
+    }
+
     pub fn record_scripted(&mut self, frames: usize) -> Result<Replay, Box<dyn Error>> {
         if frames == 0 || frames > MAX_RECORDING_FRAMES {
             return Err(io::Error::other("invalid frame count").into());

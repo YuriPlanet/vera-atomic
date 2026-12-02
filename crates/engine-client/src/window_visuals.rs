@@ -21,6 +21,8 @@ use engine_render_proto::{
 
 mod gauges;
 mod markers;
+#[cfg(test)]
+mod skirmish_tests;
 pub use gauges::{append_meters, meter_colors};
 
 const MAX_ACTIVE_EFFECTS: usize = 2_048;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bounded scene-lifetime source decoding and presentation-frame caching.
+use super::config::ShpDepthMode;
 use super::{Remap, VisualConfig, VisualDef, VisualError, VisualKind, VisualPose, voxel};
 use crate::sprite::SpriteFrame;
 use engine_assets::{
@@ -53,6 +54,8 @@ struct MaterialKey {
     palette: String,
     hva: Option<String>,
     anchor: [i32; 2],
+    depth_mode: ShpDepthMode,
+    depth_bias: i32,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -281,6 +284,8 @@ impl VisualAssets {
                     VisualKind::Vxl { hva } => Some(hva.to_ascii_lowercase()),
                 },
                 anchor: def.anchor,
+                depth_mode: def.depth_mode,
+                depth_bias: def.depth_bias,
             };
             let next = out.materials.len() as u32;
             let id = *material_ids.entry(material.clone()).or_insert_with(|| {
@@ -320,6 +325,8 @@ impl VisualAssets {
         if !def.image.eq_ignore_ascii_case(&material.image)
             || !def.palette.eq_ignore_ascii_case(&material.palette)
             || def.anchor != material.anchor
+            || def.depth_mode != material.depth_mode
+            || def.depth_bias != material.depth_bias
             || !hva_matches
         {
             return Err(error(
@@ -456,7 +463,11 @@ impl VisualAssets {
                             f32::NEG_INFINITY
                         } else {
                             let row = index / usize::from(frame.frame_width);
-                            -(offset_y as f32 + row as f32 + 0.5)
+                            let base = match def.depth_mode {
+                                ShpDepthMode::Vertical => -(offset_y as f32 + row as f32 + 0.5),
+                                ShpDepthMode::Flat => 0.0,
+                            };
+                            base + def.depth_bias as f32
                         }
                     })
                     .collect();

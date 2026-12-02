@@ -160,6 +160,10 @@ fn malformed_definitions_are_not_silently_accepted() {
         "[Visual:Missing]\nKind=SHP\nImage=x\nPalette=y\n",
         "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nAlpha=NaN\n",
         "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nIdle.Facings=0\n",
+        "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nDepthMode=Unknown\n",
+        "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nDepthBias=8193\n",
+        "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nDepthBias=nan\n",
+        "[Visual:Tank]\nKind=VXL\nImage=x\nHVA=x\nPalette=y\nDepthMode=Flat\n",
         "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nFireFLH.Nope=1,2,3\n",
         "[House:32]\nColors=000000\n",
         "[Visual:Tank]\nKind=SHP\nKind=VXL\nImage=x\nPalette=y\n",
@@ -169,6 +173,51 @@ fn malformed_definitions_are_not_silently_accepted() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn configured_shp_depth_is_in_the_cached_sprite_frame() {
+    let compiled = rules();
+    let text = "[Visual:Tank]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\nAnchor=2,3\n[Visual:Plan]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\nAnchor=2,3\nDepthMode=Flat\nDepthBias=30\n";
+    let config = VisualConfig::compile("v", text, &compiled.rules, &compiled.symbols).unwrap();
+    let source = Source(BTreeMap::from([
+        ("tank.shp".into(), shp()),
+        ("unit.pal".into(), vec![10; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let tank = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let plan = entity(compiled.symbols.template("Plan").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let vertical = assets.resolve_frame(&config, &tank, pose).unwrap();
+    let flat = assets.resolve_frame(&config, &plan, pose).unwrap();
+    assert!(!Arc::ptr_eq(&vertical.frame, &flat.frame));
+    assert_eq!(vertical.frame.depth[1], 1.5);
+    assert_eq!(vertical.frame.depth[2], 0.5);
+    assert_eq!(flat.frame.depth[1], 30.0);
+    assert_eq!(flat.frame.depth[2], 30.0);
+    assert!(flat.frame.depth[0].is_infinite() && flat.frame.depth[0].is_sign_negative());
+    assert!(Arc::ptr_eq(
+        &flat.frame,
+        &assets.resolve_frame(&config, &plan, pose).unwrap().frame
+    ));
+    let changed = VisualConfig::compile(
+        "v",
+        &text.replace("DepthBias=30", "DepthBias=-3"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    assert!(assets.resolve_frame(&changed, &plan, pose).is_err());
+    let mut negative_assets =
+        VisualAssets::load(&changed, &source, AssetLimits::default()).unwrap();
+    assert_eq!(
+        negative_assets
+            .resolve_frame(&changed, &plan, pose)
+            .unwrap()
+            .frame
+            .depth[1],
+        -3.0
+    );
 }
 
 #[test]

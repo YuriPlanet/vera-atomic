@@ -3,6 +3,29 @@
 
 //! Render the normal ordered GPU pipeline to an image for offline verification.
 use super::*;
+use std::time::{Duration, Instant};
+
+/// Actual draw calls in the prepared geometry and sprite batches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OffscreenDrawCalls {
+    pub terrain: usize,
+    pub opaque_sprites: usize,
+    pub transparent_sprites: usize,
+    pub effects: usize,
+    /// `Draw::Dynamic` includes overlays and other dynamic colored geometry.
+    pub dynamic: usize,
+}
+
+/// A repeated offscreen render on one adapter, device and upload cache.
+pub struct OffscreenProfile {
+    pub adapter_name: String,
+    pub backend: String,
+    /// CPU wall time through completion of each GPU submission, not GPU timestamps.
+    pub frame_times: Vec<Duration>,
+    pub draw_calls: OffscreenDrawCalls,
+    /// Tightly packed top-to-bottom RGBA8, read back after the measured frames.
+    pub rgba: Vec<u8>,
+}
 
 /// Render the given scene once and return tightly packed, top-to-bottom RGBA8 pixels.
 /// The camera size must be an integral, nonzero resolution up to 4096 pixels per axis.
@@ -11,6 +34,33 @@ pub async fn render_offscreen(
     terrain: &StaticGeometry,
     geometry: &Geometry<'_>,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
+    Ok(render_profile(camera, terrain, geometry, 1, false)
+        .await?
+        .rgba)
+}
+
+/// Warm once, then measure repeated frames on the same GPU resources.
+/// Samples include dynamic uploads, sprite preparation, encoding, submission and
+/// completion; they exclude resource creation, scene construction and readback.
+pub async fn profile_offscreen(
+    camera: &Camera,
+    terrain: &StaticGeometry,
+    geometry: &Geometry<'_>,
+    samples: usize,
+) -> Result<OffscreenProfile, Box<dyn Error>> {
+    if !(1..=10_000).contains(&samples) {
+        return Err("offscreen samples must be in 1..=10000".into());
+    }
+    render_profile(camera, terrain, geometry, samples, true).await
+}
+
+async fn render_profile(
+    camera: &Camera,
+    terrain: &StaticGeometry,
+    geometry: &Geometry<'_>,
+    samples: usize,
+    warm: bool,
+) -> Result<OffscreenProfile, Box<dyn Error>> {
     let [width, height] = camera.size;
     if !width.is_finite()
         || !height.is_finite()
@@ -27,6 +77,7 @@ pub async fn render_offscreen(
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions::default())
         .await?;
+    let adapter_info = adapter.get_info();
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor::default())
         .await?;
@@ -104,53 +155,87 @@ pub async fn render_offscreen(
         mapped_at_creation: false,
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("offscreen frame"),
-    });
-    {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("offscreen scene"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.035,
-                        g: 0.045,
-                        b: 0.055,
-                        a: 1.0,
-                    }),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &scene_depth,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
+    let mut frame_times = Vec::with_capacity(samples);
+    for frame in 0..samples + usize::from(warm) {
+        let started = Instant::now();
+        queue.write_buffer(&camera_buffer, 0, bytemuck::cast_slice(&uniform));
+        let dynamic_data = bytemuck::cast_slice(&geometry.vertices);
+        if !dynamic_data.is_empty() {
+            queue.write_buffer(&dynamic_buffer, 0, dynamic_data);
+        }
+        sprites.prepare(&device, &queue, geometry.sprites, geometry.depth_mode)?;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("offscreen frame"),
         });
-        draw_geometry(
-            &mut pass,
-            geometry,
-            DrawResources {
-                pipeline: &pipeline,
-                ground_pipeline: &ground_pipeline,
-                effect_pipeline: &effect_pipeline,
-                camera: &camera_bind_group,
-                terrain_buffer: &static_buffer,
-                terrain_texture: textured.as_ref(),
-                dynamic_buffer: &dynamic_buffer,
-                sprites: &sprites,
-            },
-        );
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("offscreen scene"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.035,
+                            g: 0.045,
+                            b: 0.055,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &scene_depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            draw_geometry(
+                &mut pass,
+                geometry,
+                DrawResources {
+                    pipeline: &pipeline,
+                    ground_pipeline: &ground_pipeline,
+                    effect_pipeline: &effect_pipeline,
+                    camera: &camera_bind_group,
+                    terrain_buffer: &static_buffer,
+                    terrain_texture: textured.as_ref(),
+                    dynamic_buffer: &dynamic_buffer,
+                    sprites: &sprites,
+                },
+            );
+        }
+        let submission = queue.submit([encoder.finish()]);
+        device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(Duration::from_secs(30)),
+        })?;
+        if !warm || frame != 0 {
+            frame_times.push(started.elapsed());
+        }
     }
+    let (opaque_sprites, transparent_sprites) = sprites.draw_counts();
+    let mut draw_calls = OffscreenDrawCalls {
+        opaque_sprites,
+        transparent_sprites,
+        ..Default::default()
+    };
+    for command in &geometry.commands {
+        match command {
+            Draw::Terrain(_) => draw_calls.terrain += 1,
+            Draw::Effect(_) => draw_calls.effects += 1,
+            Draw::Dynamic(_) => draw_calls.dynamic += 1,
+        }
+    }
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("offscreen readback"),
+    });
     encoder.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo {
             texture: &texture,
@@ -187,7 +272,13 @@ pub async fn render_offscreen(
     }
     drop(mapped);
     readback.unmap();
-    Ok(pixels)
+    Ok(OffscreenProfile {
+        adapter_name: adapter_info.name,
+        backend: format!("{:?}", adapter_info.backend),
+        frame_times,
+        draw_calls,
+        rgba: pixels,
+    })
 }
 
 fn vertex_buffer(device: &wgpu::Device, data: &[u8], label: &str) -> wgpu::Buffer {
@@ -195,14 +286,14 @@ fn vertex_buffer(device: &wgpu::Device, data: &[u8], label: &str) -> wgpu::Buffe
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
             size: 4,
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         })
     } else {
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some(label),
             contents: data,
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         })
     }
 }
@@ -270,6 +361,15 @@ mod tests {
             }],
         );
         let pixels = pollster::block_on(render_offscreen(&camera, &cached, &geometry)).unwrap();
+        let profile =
+            pollster::block_on(profile_offscreen(&camera, &cached, &geometry, 3)).unwrap();
+        assert_eq!(profile.rgba, pixels);
+        assert_eq!(profile.frame_times.len(), 3);
+        assert!(!profile.adapter_name.is_empty());
+        assert!(!profile.backend.is_empty());
+        assert!(profile.draw_calls.terrain > 0);
+        assert!(profile.draw_calls.dynamic > 0);
+        assert!(pollster::block_on(profile_offscreen(&camera, &cached, &geometry, 0)).is_err());
         let at = |x: usize, y: usize| &pixels[(y * 80 + x) * 4..(y * 80 + x) * 4 + 4];
         assert_eq!(at(40, 55), [0, 0, 255, 255]);
         assert!(at(30, 55)[0] > at(30, 55)[1]);
@@ -417,6 +517,26 @@ mod tests {
             ],
         };
         let pixels = render(&mixed);
+        let frame = RenderFramePacket::default();
+        let mixed_geometry = geometry::build_with_sprites(
+            &camera,
+            &index,
+            &static_geometry,
+            (&frame, &[], &mixed),
+            &BTreeSet::new(),
+            None,
+            &[],
+        );
+        let profile = pollster::block_on(profile_offscreen(
+            &camera,
+            &static_geometry,
+            &mixed_geometry,
+            2,
+        ))
+        .unwrap();
+        assert_eq!(profile.rgba, pixels);
+        assert_eq!(profile.draw_calls.opaque_sprites, 1);
+        assert_eq!(profile.draw_calls.transparent_sprites, 1);
         let at = |x: usize| &pixels[(10 * 20 + x) * 4..(10 * 20 + x) * 4 + 4];
         assert!(at(10)[0] > 50 && at(10)[2] > 50);
         assert_eq!(at(11), [255, 0, 0, 255]);

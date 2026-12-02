@@ -24,6 +24,13 @@ pub enum Remap {
     House,
 }
 
+/// Per-pixel SHP depth approximation in screen-pixel units.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum ShpDepthMode {
+    Vertical,
+    Flat,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameLayout {
     pub start: u32,
@@ -64,6 +71,8 @@ pub struct VisualDef {
     pub palette: String,
     /// Pixels subtracted from the SHP canvas or VXL raster's foot-relative origin.
     pub anchor: [i32; 2],
+    pub(crate) depth_mode: ShpDepthMode,
+    pub(crate) depth_bias: i32,
     pub idle: FrameLayout,
     pub fire: Option<FrameLayout>,
     pub remap: Remap,
@@ -377,6 +386,48 @@ impl VisualConfig {
                     facing_offset: 0,
                 };
                 let vxl = matches!(kind, VisualKind::Vxl { .. });
+                let depth_field = take(&mut fields, "DepthMode");
+                let bias_field = take(&mut fields, "DepthBias");
+                if vxl && (depth_field.is_some() || bias_field.is_some()) {
+                    return Err(error(
+                        source,
+                        &section,
+                        line,
+                        "DepthMode and DepthBias require SHP",
+                    ));
+                }
+                let (depth_line, depth_text) = depth_field
+                    .as_ref()
+                    .map_or((line, "Vertical"), |(at, value)| (*at, value.as_str()));
+                let depth_mode = match depth_text {
+                    "Vertical" => ShpDepthMode::Vertical,
+                    "Flat" => ShpDepthMode::Flat,
+                    _ => {
+                        return Err(error(
+                            source,
+                            &section,
+                            depth_line,
+                            "DepthMode must be Vertical or Flat",
+                        ));
+                    }
+                };
+                let depth_bias = bias_field
+                    .as_ref()
+                    .map(|(at, value)| {
+                        value.parse::<i32>().map_err(|_| {
+                            error(source, &section, *at, "DepthBias must be a signed integer")
+                        })
+                    })
+                    .transpose()?
+                    .unwrap_or(0);
+                if depth_bias.unsigned_abs() > 8192 {
+                    return Err(error(
+                        source,
+                        &section,
+                        bias_field.as_ref().map_or(line, |(at, _)| *at),
+                        "DepthBias is outside the supported range",
+                    ));
+                }
                 if vxl && (fields.contains_key("Idle.Stride") || fields.contains_key("Fire.Stride"))
                 {
                     return Err(error(
@@ -485,6 +536,8 @@ impl VisualConfig {
                     image,
                     palette,
                     anchor,
+                    depth_mode,
+                    depth_bias,
                     idle,
                     fire,
                     remap,

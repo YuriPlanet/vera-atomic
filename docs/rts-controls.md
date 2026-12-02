@@ -14,7 +14,9 @@
 | 本机编组 | `Ctrl` 加数字 1–0 保存，数字召回，`Shift` 加数字追加选择，`Alt` 加数字或双按同一数字居中 |
 | 巡逻草稿 | `Z` 打开，用当前下令键点地打点，再按 `Z` 或 `Enter` 提交，`Shift+Enter` 追加，`Esc` 取消 |
 
-攻移与警戒复用武器的索敌条件和预算。攻移交战后继续原路线，警戒追击受警戒点附近的武器搜索范围约束，失去目标后返回。停止会让单位走完已预留的一格并清空移动订单。强攻保留显式筛选和冷却，默认敌对关系允许用强攻指令覆盖。指定地格时可发射弹体或触发溅射，伤害按原弹头规则结算。[移动与强攻回归](../crates/engine-sim/tests/combat_movement.rs)
+攻移与警戒复用武器的索敌条件和预算。攻移交战后继续原路线，警戒追击受警戒点附近的武器搜索范围约束，失去目标后返回。停止会让单位走完已预留的一格并清空移动订单。强攻实体保留显式实体筛选，允许覆盖缺省敌对关系。强攻地格校验地层、表面、射程和选择条件，`TargetFilter` 与交互标签索引用于实体候选。地格可发射弹体或触发正半径溅射，受害者按弹头命中规则处理。只具备直接命中能力的空槽会让出选择，实际提交的射击才开始冷却。[移动回归](../crates/engine-sim/tests/combat_movement.rs) · [强攻回归](../crates/engine-sim/tests/force_attack.rs)
+
+窗口可用 `--hotkeys INI` 读取局部键位覆盖。`[Hotkeys]` 支持 `Stop`、`Guard`、`Deploy`、`Repair`、`Sell`、`Route`、`Structure`、`Defense`、`Infantry` 和 `Unit`。每个值是一枚 ASCII 字母，未填写的动作沿用默认键位，最终字母需各自唯一。编组数字、鼠标组合与 `Esc`、`Enter` 使用表中的固定行为。[键位配置与回归](../crates/engine-client/src/bin/support/window_controls/hotkeys.rs)
 
 `SetRallyPoint` 为有生产能力且在图的自有工厂保存绝对格坐标，同时适用于 `Scope=Entity` 和 `Scope=House`。生产能力配置 `EjectEffect=Eff_MoveTo(Child,RallyPoint)` 时，实际负责出厂的工厂提供集结点。未设置命令集结点时使用 `RallyOffset`。易主或销毁会清除该工厂的集结点。[生产和集结回归](../crates/engine-sim/tests/eject_effects.rs)
 

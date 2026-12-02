@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use winit::keyboard::{Key, KeyCode};
 #[test]
 fn control_shift_precedes_control_alt_when_both_are_held() {
     assert_eq!(
@@ -37,22 +38,27 @@ fn pointer_chords_and_logical_letters_match_the_declared_defaults() {
         Some(Chord::Order(TargetMode::AttackMove))
     );
     assert_eq!(
-        logical_key(KeyCode::KeyQ, &Key::Character("a".into())),
-        KeyCode::F24
+        Hotkeys::default().resolve(KeyCode::KeyQ, &Key::Character("a".into())),
+        None
     );
     assert_eq!(
-        logical_key(KeyCode::KeyQ, &Key::Character("z".into())),
-        KeyCode::KeyZ
+        Hotkeys::default().resolve(KeyCode::KeyQ, &Key::Character("z".into())),
+        Some(WindowKey::Action(Action::Route))
     );
     assert_eq!(
-        logical_key(KeyCode::Digit1, &Key::Character("!".into())),
-        KeyCode::Digit1
+        Hotkeys::default().resolve(KeyCode::Digit1, &Key::Character("!".into())),
+        Some(WindowKey::Group(0))
     );
 }
 
 #[test]
 fn bare_commands_ignore_modified_keys_but_z_allows_modifiers() {
-    assert!(!command_key_allowed(KeyCode::KeyD, true, false, false));
+    assert!(!command_key_allowed(
+        WindowKey::Action(Action::Deploy),
+        true,
+        false,
+        false
+    ));
     for (control, shift, alt) in [
         (false, false, false),
         (true, false, false),
@@ -60,10 +66,20 @@ fn bare_commands_ignore_modified_keys_but_z_allows_modifiers() {
         (false, false, true),
         (true, true, true),
     ] {
-        assert!(command_key_allowed(KeyCode::KeyZ, control, shift, alt));
+        assert!(command_key_allowed(
+            WindowKey::Action(Action::Route),
+            control,
+            shift,
+            alt
+        ));
     }
-    assert!(command_key_allowed(KeyCode::KeyG, false, false, false));
-    assert!(command_key_allowed(KeyCode::Enter, false, true, false));
+    assert!(command_key_allowed(
+        WindowKey::Action(Action::Guard),
+        false,
+        false,
+        false
+    ));
+    assert!(command_key_allowed(WindowKey::Enter, false, true, false));
 }
 
 #[test]

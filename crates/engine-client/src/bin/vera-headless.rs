@@ -3,7 +3,7 @@
 
 use std::error::Error;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[path = "support/combat.rs"]
@@ -47,10 +47,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("vera-headless inspect-spawn DIRECTORY");
         println!("vera-headless check-spawn DIRECTORY");
         println!(
-            "vera-headless run ASSET_ROOT ARCHIVE ENTRY [ENTITY_COUNT] [FRAMES] [--rules INI]"
+            "vera-headless run ASSET_ROOT ARCHIVE ENTRY [ENTITY_COUNT] [FRAMES] [--rules INI] | [FRAMES] --scene INI"
         );
         println!(
-            "vera-headless record ASSET_ROOT ARCHIVE ENTRY OUTPUT [ENTITY_COUNT] [FRAMES] [--rules INI]"
+            "vera-headless record ASSET_ROOT ARCHIVE ENTRY OUTPUT [ENTITY_COUNT] [FRAMES] [--rules INI] | [FRAMES] --scene INI"
         );
         println!("vera-headless verify ASSET_ROOT ARCHIVE ENTRY INPUT [--rules INI]");
         println!("vera-headless record-synthetic movement-lifecycle OUTPUT");
@@ -239,6 +239,25 @@ fn run() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
+    let scene_path = if let Some(index) = options.iter().position(|arg| arg == "--scene") {
+        if operation == "verify" {
+            return Err(io::Error::other(
+                "verify uses setup from the recording; --scene is not accepted",
+            )
+            .into());
+        }
+        let path = options
+            .get(index + 1)
+            .ok_or_else(|| io::Error::other("--scene requires a path"))?
+            .clone();
+        options.drain(index..index + 2);
+        if options.iter().any(|arg| arg == "--scene") {
+            return Err(io::Error::other("--scene may only be specified once").into());
+        }
+        Some(path)
+    } else {
+        None
+    };
     let mut args = options.into_iter();
     if operation == "verify" {
         if args.next().is_some() {
@@ -259,36 +278,64 @@ fn run() -> Result<(), Box<dyn Error>> {
         );
         return Ok(());
     }
-    let count = args
+    let first = args
         .next()
         .map(|value| value.to_string_lossy().parse::<usize>())
-        .transpose()?
-        .unwrap_or(1_000);
-    let frames = args
+        .transpose()?;
+    let second = args
         .next()
         .map(|value| value.to_string_lossy().parse::<usize>())
-        .transpose()?
-        .unwrap_or(1_000);
+        .transpose()?;
+    let (count, frames) = if scene_path.is_some() {
+        if second.is_some() {
+            return Err(
+                io::Error::other("--scene accepts at most one positional frame count").into(),
+            );
+        }
+        (1_000, first.unwrap_or(1_000))
+    } else {
+        (first.unwrap_or(1_000), second.unwrap_or(1_000))
+    };
     if args.next().is_some() {
         return Err(io::Error::other("unexpected trailing argument").into());
     }
-    let mut session = DemoSession::load(
-        &root,
-        &archive.to_string_lossy(),
-        &entry.to_string_lossy(),
-        count,
-        rules.as_ref(),
-    )?;
+    let mut session = if let Some(path) = &scene_path {
+        let scene = support::scene::SceneFile::read(Path::new(path))?;
+        println!("scene=explicit inputs=none");
+        DemoSession::load_scene(
+            &root,
+            &archive.to_string_lossy(),
+            &entry.to_string_lossy(),
+            rules.as_ref(),
+            &scene,
+        )?
+    } else {
+        DemoSession::load(
+            &root,
+            &archive.to_string_lossy(),
+            &entry.to_string_lossy(),
+            count,
+            rules.as_ref(),
+        )?
+    };
     let (rules, map) = session.host.scenario_fingerprints();
     let houses = session.host.houses().len();
     let setup_commands = session.host.setup_commands().len();
     println!("map={map:016x} rules={rules:016x} houses={houses} setup={setup_commands}");
     if let Some(output) = output {
-        let replay = session.record_scripted(frames)?;
+        let replay = if scene_path.is_some() {
+            session.record_empty(frames)?
+        } else {
+            session.record_scripted(frames)?
+        };
         replay.write_file(output)?;
     } else {
         for frame in 1..=frames {
-            session.step(session.scripted_order(frame))?;
+            if scene_path.is_some() {
+                session.host.step(&[])?;
+            } else {
+                session.step(session.scripted_order(frame))?;
+            }
         }
     }
     let progress = session.progress();

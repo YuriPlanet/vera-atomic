@@ -289,6 +289,65 @@ fn ground_force_attack_chases_until_in_range_then_fires() {
 }
 
 #[test]
+fn ground_force_chases_into_range_of_a_usable_secondary_weapon() {
+    let base = RULES
+        .replace("Weapons.Slots=Gun", "Weapons.Slots=Long,Gun\nTags=Allowed")
+        .replace(
+            "SearchArea=Range\n",
+            "SearchArea=Range\nSelectCondition=Cond_HasTag(Self,Allowed)\n",
+        )
+        .replace(
+            "Eff_DealDamage(Target,1)",
+            "Eff_DealDamage(Target,1,Warhead=Blast)",
+        )
+        + "[Tag:Allowed]\n[SearchArea:LongRange]\nRadius=8\n\
+[WeaponSlot:Long]\nAbility=DirectFire\nSearchArea=LongRange\nTargetFilter=Enemy\n\
+[Filter:Enemy]\nAllowRelation=Enemy\n\
+[Ability:DirectFire]\nTriggerMode=Auto\nCooldown=3\nEffects=LONG_EFFECT\n\
+[Tag:Marked]\n\
+[Effect:DirectLeaf]\nOp=Eff_DealDamage(Target,10)\n\
+[Effect:DirectSet]\nSet=DirectLeaf\n\
+[Effect:DirectSequence]\nSequence=DirectLeaf\n\
+[Effect:TargetArea]\nOp=Eff_SearchArea(Target,LongRange,DirectLeaf)\n\
+[Effect:TargetAreaSet]\nSet=TargetArea\n\
+[Effect:TargetAreaSequence]\nSequence=TargetArea\n\
+[Warhead:Blast]\nCellSpread=1\nPercentAtMax=1\n";
+    for effect in [
+        "Eff_DealDamage(Target,10)",
+        "Eff_DealDamage(Target,0,Warhead=Blast)",
+        "DirectSet",
+        "DirectSequence",
+        "Eff_SearchArea(Target,LongRange,DirectLeaf)",
+        "TargetAreaSet",
+        "TargetAreaSequence",
+        "Eff_SetTag(Target,Marked,true)",
+    ] {
+        let rules = base.replace("LONG_EFFECT", effect);
+        let (mut sim, symbols) = setup_with_rules(&rules);
+        sim.step(&[
+            spawn(&symbols, "Tank", 0, 0),
+            spawn(&symbols, "Unarmed", 5, 0),
+        ])
+        .unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        sim.step(&[Command::ForceAttack {
+            house: HouseId(0),
+            entities: vec![ids[0]],
+            target: AbilityTarget::Cell(cell(4, 1)),
+        }])
+        .unwrap();
+        for _ in 0..16 {
+            sim.step(&[]).unwrap();
+        }
+        assert!(
+            sim.position(ids[0]).unwrap().x.to_bits() > position(0, 1).x.to_bits(),
+            "{effect}"
+        );
+        assert!(sim.health(ids[1]).unwrap().0 < 1000, "{effect}");
+    }
+}
+
+#[test]
 fn guard_chases_within_post_radius_and_returns_after_target_leaves() {
     let (mut sim, symbols) = setup();
     sim.step(&[

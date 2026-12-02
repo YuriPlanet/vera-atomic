@@ -1,0 +1,308 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Observer-bound input projection over the same visible frame used for picking.
+use std::collections::BTreeSet;
+
+use engine_render_proto::{Entity, Handle, RenderFramePacket};
+use engine_schema::{LocomotorMode, Rules};
+use engine_sim::{EntityId, HouseId};
+
+use super::SessionHost;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct TemplateCapabilities {
+    movable: bool,
+    armed: bool,
+    factory: bool,
+}
+
+pub(super) fn template_capabilities(rules: &Rules) -> Vec<TemplateCapabilities> {
+    rules
+        .templates()
+        .iter()
+        .map(|template| TemplateCapabilities {
+            movable: template
+                .locomotor
+                .and_then(|id| rules.locomotors.get(id.0 as usize))
+                .is_some_and(|locomotor| locomotor.mode == Some(LocomotorMode::GroundTrack)),
+            armed: !template.weapon_slots.is_empty(),
+            factory: template.abilities.iter().any(|id| {
+                rules
+                    .abilities
+                    .get(id.0 as usize)
+                    .is_some_and(|ability| ability.queue_manager.is_some())
+            }),
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InputCapability {
+    Any,
+    Movable,
+    Armed,
+    Factory,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InputRelation {
+    Owned,
+    Ally,
+    Enemy,
+}
+
+/// Borrowed for one frame. Selection queries scan visible entities once, then
+/// preserve the stable selected-handle order; no rule traversal occurs per entity.
+pub struct InputFrame<'a> {
+    frame: &'a RenderFramePacket,
+    observer: HouseId,
+    allied: u32,
+    house_count: u32,
+    templates: &'a [TemplateCapabilities],
+}
+
+impl SessionHost {
+    /// Returns None for an invalid observer or a stale frame. `frame` must come
+    /// from this host's active observation stream, not a different session.
+    pub fn input_frame<'a>(
+        &'a self,
+        frame: &'a RenderFramePacket,
+        observer: HouseId,
+    ) -> Option<InputFrame<'a>> {
+        if frame.frame != self.sim.frame() || observer.0 as usize >= self.houses.len() {
+            return None;
+        }
+        let mut allied = 0_u32;
+        for house in 0..self.houses.len() {
+            if self
+                .sim
+                .houses_are_allied(observer, HouseId(house as u32))?
+            {
+                allied |= 1_u32 << house;
+            }
+        }
+        Some(InputFrame {
+            frame,
+            observer,
+            allied,
+            house_count: self.houses.len() as u32,
+            templates: &self.input_templates,
+        })
+    }
+}
+
+impl InputFrame<'_> {
+    fn relation_of(&self, entity: &Entity) -> Option<InputRelation> {
+        if entity.house >= self.house_count {
+            return None;
+        }
+        if entity.house == self.observer.0 {
+            Some(InputRelation::Owned)
+        } else if self.allied & (1_u32 << entity.house) != 0 {
+            Some(InputRelation::Ally)
+        } else {
+            Some(InputRelation::Enemy)
+        }
+    }
+
+    pub fn relation(&self, handle: Handle) -> Option<InputRelation> {
+        let entity = self
+            .frame
+            .entities
+            .iter()
+            .find(|entity| entity.handle == handle)?;
+        self.relation_of(entity)
+    }
+
+    pub fn selected(
+        &self,
+        selection: &BTreeSet<Handle>,
+        capability: InputCapability,
+    ) -> Vec<EntityId> {
+        let mut result = Vec::new();
+        for entity in &self.frame.entities {
+            if entity.house != self.observer.0 || !selection.contains(&entity.handle) {
+                continue;
+            }
+            let Some(template) = self.templates.get(entity.template_id as usize) else {
+                continue;
+            };
+            let allowed = match capability {
+                InputCapability::Any => true,
+                InputCapability::Movable => template.movable,
+                InputCapability::Armed => template.armed,
+                InputCapability::Factory => template.factory && !entity.blueprint_pending,
+            };
+            if allowed && let Some(id) = EntityId::from_wire(entity.handle.0) {
+                result.push((entity.handle, id));
+            }
+        }
+        result.sort_unstable_by_key(|(handle, _)| *handle);
+        result.dedup_by_key(|(handle, _)| *handle);
+        result.into_iter().map(|(_, id)| id).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_map::{CellCoord, StaticMap, TerrainCell};
+    use engine_math::SimFixed;
+    use engine_schema::{IniLayer, compile_layers};
+    use engine_sim::{Command, HouseSetup, Position};
+
+    #[test]
+    fn input_frame_tracks_capabilities_alliance_ownership_and_generations() {
+        let extra = "\
+[Tag:Observed]\n\
+[Entity:Scout]\nTags=Observed\n\
+[Entity:Captor]\nComponents=Transform,EcaHost\nEvents=Steal\n\
+[Filter:ObservedFilter]\nRequireTags=Observed\n\
+[SearchArea:CaptureArea]\nRadius=2\nMaxTargets=1\nIndexTag=Observed\nTargetFilter=ObservedFilter\n\
+[Event:Steal]\nEvent=OnSpawn\nEffect=Eff_SearchArea(Self,CaptureArea,Capture)\n\
+[Effect:Capture]\nOp=Eff_TransferOwner(Target,OwnerHouse)\n";
+        let compiled = compile_layers(&[
+            IniLayer {
+                name: "demo",
+                text: include_str!("../bin/support/demo.ini"),
+            },
+            IniLayer {
+                name: "rts",
+                text: include_str!("../../tests/fixtures/rts-controls.ini"),
+            },
+            IniLayer {
+                name: "capture",
+                text: extra,
+            },
+        ])
+        .unwrap();
+        let scout = compiled.symbols.template("Scout").unwrap();
+        let outpost = compiled.symbols.template("Outpost").unwrap();
+        let annex = compiled.symbols.template("Annex").unwrap();
+        let captor = compiled.symbols.template("Captor").unwrap();
+        let map = StaticMap::from_cells(
+            (0..12)
+                .map(|x| {
+                    (
+                        CellCoord { x, y: 0 },
+                        TerrainCell {
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                        },
+                    )
+                })
+                .collect(),
+        )
+        .unwrap();
+        let spawn = |template, house, x| Command::Spawn {
+            template,
+            house: HouseId(house),
+            position: Position {
+                x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
+                y: SimFixed::from_bits(1 << 31),
+            },
+        };
+        let mut host = SessionHost::new(
+            map,
+            compiled,
+            vec![
+                HouseSetup {
+                    side: 0,
+                    alliance: 0,
+                },
+                HouseSetup {
+                    side: 1,
+                    alliance: 1,
+                },
+            ],
+            vec![
+                spawn(scout, 0, 1),
+                spawn(outpost, 0, 4),
+                spawn(annex, 0, 6),
+                spawn(scout, 1, 10),
+            ],
+        )
+        .unwrap();
+        let ids: Vec<_> = host.sim().entities().collect();
+        let selection: BTreeSet<_> = ids.iter().map(|id| Handle(id.to_wire())).collect();
+        let original = host.snapshot();
+        let hash = host.sim().state_hash();
+        let observation = host.input_frame(&original, HouseId(0)).unwrap();
+        assert_eq!(
+            observation.relation(Handle(ids[3].to_wire())),
+            Some(InputRelation::Enemy)
+        );
+        assert_eq!(
+            observation.selected(&selection, InputCapability::Any),
+            ids[..3]
+        );
+        assert_eq!(
+            observation.selected(&selection, InputCapability::Movable),
+            vec![ids[0]]
+        );
+        assert_eq!(
+            observation.selected(&selection, InputCapability::Armed),
+            vec![ids[0]]
+        );
+        assert_eq!(
+            observation.selected(&selection, InputCapability::Factory),
+            vec![ids[1]]
+        );
+        assert_eq!(host.sim().state_hash(), hash);
+        assert!(host.input_frame(&original, HouseId(2)).is_none());
+        host.step(&[Command::SetAlliance {
+            house: HouseId(1),
+            alliance: 0,
+        }])
+        .unwrap();
+        assert!(host.input_frame(&original, HouseId(0)).is_none());
+        let allied_frame = host.snapshot();
+        assert_eq!(
+            host.input_frame(&allied_frame, HouseId(0))
+                .unwrap()
+                .relation(Handle(ids[3].to_wire())),
+            Some(InputRelation::Ally)
+        );
+        host.step(&[
+            Command::SetAlliance {
+                house: HouseId(1),
+                alliance: 1,
+            },
+            spawn(captor, 1, 2),
+        ])
+        .unwrap();
+        let captured = host.snapshot();
+        let observation = host.input_frame(&captured, HouseId(0)).unwrap();
+        assert_eq!(
+            observation.relation(Handle(ids[0].to_wire())),
+            Some(InputRelation::Enemy)
+        );
+        assert!(
+            !observation
+                .selected(&selection, InputCapability::Any)
+                .contains(&ids[0])
+        );
+        host.step(&[Command::Despawn { entity: ids[0] }, spawn(scout, 0, 1)])
+            .unwrap();
+        let fresh = host.snapshot();
+        let replacement = host
+            .sim()
+            .entities()
+            .find(|&id| {
+                id != ids[0]
+                    && host.sim().template(id) == Some(scout)
+                    && host.sim().owner(id) == Some(HouseId(0))
+            })
+            .unwrap();
+        assert_ne!(replacement, ids[0]);
+        let observation = host.input_frame(&fresh, HouseId(0)).unwrap();
+        assert_eq!(observation.relation(Handle(ids[0].to_wire())), None);
+        let selected = BTreeSet::from([Handle(ids[0].to_wire()), Handle(replacement.to_wire())]);
+        assert_eq!(
+            observation.selected(&selected, InputCapability::Armed),
+            vec![replacement]
+        );
+    }
+}

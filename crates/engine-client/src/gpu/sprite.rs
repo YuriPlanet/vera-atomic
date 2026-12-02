@@ -67,6 +67,16 @@ pub(super) struct Sprites {
 }
 
 impl Sprites {
+    /// Count the actual batches submitted by `draw`, without touching the hot path.
+    pub(super) fn draw_counts(&self) -> (usize, usize) {
+        let opaque = self
+            .batches
+            .iter()
+            .filter(|batch| !batch.transparent)
+            .count();
+        (opaque, self.batches.len() - opaque)
+    }
+
     pub(super) fn new(
         device: &wgpu::Device,
         camera: &wgpu::BindGroupLayout,

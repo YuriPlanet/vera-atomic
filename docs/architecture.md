@@ -14,9 +14,9 @@ flowchart TB
 
     Math["engine-math<br/>Q32.32 定点数"] --> Sim
     Rules --> Gate["仿真能力检查<br/>实体、事件、计数器及状态 ID"] --> Sim["engine-sim<br/>共享效果事务 · 技能与生产调度<br/>空间查询 · 容器、挂点和占位"]
-    Log["录像 V27 · 初始场景<br/>规则和地图摘要 · 逐帧指令与哈希"] --> Net["engine-net<br/>离线录制与校验"]
+    Log["录像 V28 · 初始场景<br/>规则和地图摘要 · 逐帧指令与哈希"] --> Net["engine-net<br/>离线录制与校验"]
     Net --> Sim
-    Sim --> Hash["逐帧 state_hash V29<br/>Windows / Linux 共用回放基准"]
+    Sim --> Hash["逐帧 state_hash V30<br/>Windows / Linux 共用回放基准"]
 
     AssetInputs["本地目录 / MIX"] --> Archive["engine-assets · ArchiveSource<br/>按逻辑名称限量读取"]
     Archive --> Assets["只读资产解码<br/>SHP / VXL / HVA / TMP / PAL / CSF"]
@@ -51,7 +51,7 @@ flowchart TB
 
 零售地图一次导入同时产出 `StaticMap` 和独立的 `TerrainVisuals`。后者保留可玩格的剧场、地块、子图与坡面标识。窗口入口从本局资产栈解析对应的 TMP 与 ISO 调色板，`vera-client` 在场景加载时构建并上传单份地形图集。地形片元从屏幕位置逆投影到统一的世界像素，再读取图集的颜色与深度以保持分数缩放时的接缝。真实 TMP 场景以未抬高的等距格行为深度基准，地形、精灵和效果分别应用自身的深度偏移。绝对高程参与屏幕投影。CPU 拾取与 `Depth32Float` 渲染共用地形和精灵的逐像素深度、透明度和投影。蓝图等透明覆盖层读取深度，实体外观和计量条由客户端组装。[地图导入](../crates/engine-map/src/retail.rs) · [硬件读回](../crates/engine-client/src/gpu/offscreen.rs)
 
-`SessionHost` 经仿真的单遍只读访问组装实体快照与本 House 的界面绑定。窗口和无界面入口共享宿主，场景脚本负责初始命令和演示巡逻。瞬态事件保留实际提交顺序，实体快照采用最新状态。客户端使用独立的视觉 INI 绑定 SHP、VXL/HVA、调色板与开火偏移。开启或关闭观察使用同一录像和状态哈希。[会话宿主](../crates/engine-client/src/session.rs) · [表现协议](../crates/engine-render-proto/src/lib.rs)
+`SessionHost` 经仿真的单遍只读访问组装实体快照与本 House 的界面绑定。世界点击使用当前快照、观察阵营关系和预编译的模板操控能力。窗口和无界面入口共享宿主，场景 INI 提供初始 House 和出生命令。瞬态事件保留实际提交顺序，实体快照采用最新状态。客户端使用独立的视觉 INI 绑定 SHP、VXL/HVA、调色板与开火偏移。开启或关闭观察使用同一录像和状态哈希。[会话宿主](../crates/engine-client/src/session.rs) · [输入观察](../crates/engine-client/src/session/input.rs) · [表现协议](../crates/engine-render-proto/src/lib.rs)
 
 侧栏按可信观察 House 和当前面板读取资源、队列和技能。绘制和命中使用同一组物理像素矩形，玩家操作由会话入口转换成既有技能与选点命令。蓝图红绿预览读取与实际落位共享的格子判定，保留仿真的占用仲裁与预算。[侧栏布局](../crates/engine-client/src/sidebar/layout.rs) · [蓝图预览](../crates/engine-sim/src/topology/preview.rs)
 
