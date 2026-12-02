@@ -117,6 +117,7 @@ pub(crate) fn parse_tile_cell(
     offset: usize,
     tile_width: u32,
     tile_height: u32,
+    remaining_pixels: &mut usize,
 ) -> Result<TmpTile, AssetError> {
     let Some(TileHeader {
         stored_x,
@@ -286,6 +287,9 @@ pub(crate) fn parse_tile_cell(
             pixel_width, pixel_height, MAX_DECODED_TILE_BYTES
         )));
     }
+    *remaining_pixels = remaining_pixels.checked_sub(buf_size).ok_or_else(|| {
+        invalid_tmp("Decoded subtiles exceed the template pixel budget".to_owned())
+    })?;
     let mut pixels: Vec<u8> = zeroed_plane(buf_size, "color")?;
     let mut depth: Vec<u8> = zeroed_plane(buf_size, "depth")?;
 

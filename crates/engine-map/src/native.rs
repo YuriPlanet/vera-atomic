@@ -106,19 +106,26 @@ fn pack(
 /// Parse a map already obtained from a loose file or archive source.
 pub fn parse_native_map(source: &str, bytes: &[u8]) -> Result<NativeMap, MapError> {
     let sections = ini(bytes, source)?;
-    let size = rect(&sections, source, "size")?;
-    let local_size = rect(&sections, source, "localsize")?;
+    parse_native_sections(source, &sections)
+}
+
+pub(crate) fn parse_native_sections(
+    source: &str,
+    sections: &Sections,
+) -> Result<NativeMap, MapError> {
+    let size = rect(sections, source, "size")?;
+    let local_size = rect(sections, source, "localsize")?;
     if size[2] <= 0 || size[3] <= 0 || size[2].checked_add(size[3]).is_none_or(|v| v > 512) {
         return Err(error(source, "Map", "unsupported map dimensions"));
     }
     let header = MapHeader {
-        theater: value(&sections, "map", "theater")
+        theater: value(sections, "map", "theater")
             .ok_or_else(|| error(source, "Map", "missing theater"))?
             .to_owned(),
         size,
         local_size,
     };
-    let bytes = pack(&sections, source, "IsoMapPack5", true, true)?
+    let bytes = pack(sections, source, "IsoMapPack5", true, true)?
         .ok_or_else(|| error(source, "IsoMapPack5", "missing data"))?;
     let mut cells = Vec::new();
     let mut pos = 0;
@@ -159,8 +166,8 @@ pub fn parse_native_map(source: &str, bytes: &[u8]) -> Result<NativeMap, MapErro
         });
         pos += 11;
     }
-    let overlay = pack(&sections, source, "OverlayPack", false, false)?;
-    let overlay_data = pack(&sections, source, "OverlayDataPack", false, false)?;
+    let overlay = pack(sections, source, "OverlayPack", false, false)?;
+    let overlay_data = pack(sections, source, "OverlayDataPack", false, false)?;
     for (section, data) in [
         ("OverlayPack", &overlay),
         ("OverlayDataPack", &overlay_data),
@@ -173,7 +180,7 @@ pub fn parse_native_map(source: &str, bytes: &[u8]) -> Result<NativeMap, MapErro
             ));
         }
     }
-    let radix = if value(&sections, "basic", "newiniformat")
+    let radix = if value(sections, "basic", "newiniformat")
         .and_then(|v| v.parse::<i32>().ok())
         .unwrap_or(0)
         < 4

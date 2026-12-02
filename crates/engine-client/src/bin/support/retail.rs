@@ -4,15 +4,19 @@
 //! Application-owned retail archive stack and map loading.
 use engine_assets::{ArchiveSource, DirectorySource, SharedBytes, mix_archive::MixArchive};
 use engine_map::{MapError, retail::LoadedMap};
+use engine_render_proto::terrain_art::TerrainArt;
 use std::path::Path;
 
+#[path = "retail_art.rs"]
+mod art;
 #[path = "retail_config.rs"]
 mod retail_config;
-use retail_config::{CHILD_ARCHIVES, OUTER_ARCHIVES, PATCH_ARCHIVES};
+use retail_config::{ART_ARCHIVES, CHILD_ARCHIVES, OUTER_ARCHIVES, PATCH_ARCHIVES};
 
 struct Sources {
     loose: DirectorySource,
     archives: Vec<MixArchive>,
+    art_archives: Vec<MixArchive>,
 }
 impl ArchiveSource for Sources {
     fn read(
@@ -23,12 +27,26 @@ impl ArchiveSource for Sources {
         if let Some(v) = self.loose.read(name, max)? {
             return Ok(Some(v));
         }
-        for archive in &self.archives {
+        for archive in self.archives.iter().chain(&self.art_archives) {
             if let Some(v) = archive.read(name, max)? {
                 return Ok(Some(v));
             }
         }
         Ok(None)
+    }
+}
+
+impl Sources {
+    fn extend_for_art(&mut self) -> Result<(), MapError> {
+        let outer = &self.archives[self.archives.len() - OUTER_ARCHIVES.len()..];
+        let mut extra = Vec::new();
+        for &name in ART_ARCHIVES {
+            if let Some(archive) = child_archive(&self.loose, outer, name)? {
+                extra.push(archive);
+            }
+        }
+        self.art_archives = extra;
+        Ok(())
     }
 }
 fn err(source: &str, section: &str, msg: impl Into<String>) -> MapError {
@@ -44,6 +62,31 @@ fn need(source: &impl ArchiveSource, name: &str, max: usize) -> Result<SharedByt
         .read(name, max)
         .map_err(|e| err(name, "source", e.to_string()))?
         .ok_or_else(|| err(name, "source", "asset not found"))
+}
+
+fn child_archive(
+    loose: &DirectorySource,
+    outer: &[MixArchive],
+    name: &str,
+) -> Result<Option<MixArchive>, MapError> {
+    if let Some(bytes) = loose
+        .read(name, 1024 * 1024 * 1024)
+        .map_err(|error| err(name, "source", error.to_string()))?
+    {
+        return MixArchive::from_shared(bytes)
+            .map(Some)
+            .map_err(|error| err(name, "MIX", error.to_string()));
+    }
+    let id = engine_assets::mix_hash::mix_hash(name);
+    for package in outer {
+        if let Some(child) = package
+            .nested_archive_by_id(id)
+            .map_err(|error| err(name, "MIX", error.to_string()))?
+        {
+            return Ok(Some(child));
+        }
+    }
+    Ok(None)
 }
 fn source_stack(root: impl AsRef<Path>) -> Result<Sources, MapError> {
     let loose =
@@ -66,25 +109,16 @@ fn source_stack(root: impl AsRef<Path>) -> Result<Sources, MapError> {
         }
     }
     for &name in CHILD_ARCHIVES {
-        if let Some(b) = loose
-            .read(name, 1024 * 1024 * 1024)
-            .map_err(|e| err(name, "source", e.to_string()))?
-        {
-            archives.push(MixArchive::from_shared(b).map_err(|e| err(name, "MIX", e.to_string()))?);
-            continue;
-        }
-        for outer_mix in &outer {
-            if let Some(child) = outer_mix
-                .nested_archive_by_id(engine_assets::mix_hash::mix_hash(name))
-                .map_err(|e| err(name, "MIX", e.to_string()))?
-            {
-                archives.push(child);
-                break;
-            }
+        if let Some(child) = child_archive(&loose, &outer, name)? {
+            archives.push(child);
         }
     }
     archives.extend(outer);
-    Ok(Sources { loose, archives })
+    Ok(Sources {
+        loose,
+        archives,
+        art_archives: Vec::new(),
+    })
 }
 /// Open a named retail MIX entry and construct its conservative GroundTrack map.
 pub fn load_retail_map(
@@ -93,11 +127,31 @@ pub fn load_retail_map(
     entry_name: &str,
 ) -> Result<LoadedMap, MapError> {
     let sources = source_stack(asset_dir)?;
+    project_retail_entry(&sources, mix_name, entry_name)
+}
+
+pub fn load_retail_map_with_art(
+    asset_dir: &Path,
+    mix_name: &str,
+    entry_name: &str,
+) -> Result<(LoadedMap, TerrainArt), MapError> {
+    let mut sources = source_stack(asset_dir)?;
+    let imported = project_retail_entry(&sources, mix_name, entry_name)?;
+    sources.extend_for_art()?;
+    let art = art::decode_terrain(&imported, &sources)?;
+    Ok((imported, art))
+}
+
+fn project_retail_entry(
+    sources: &Sources,
+    mix_name: &str,
+    entry_name: &str,
+) -> Result<LoadedMap, MapError> {
     let archive_bytes = need(&sources.loose, mix_name, 1024 * 1024 * 1024)?;
     let archive =
         MixArchive::from_shared(archive_bytes).map_err(|e| err(mix_name, "MIX", e.to_string()))?;
     let bytes = need(&archive, entry_name, 16 * 1024 * 1024)?;
-    engine_map::retail::project_map(entry_name, &bytes, &sources)
+    engine_map::retail::project_map(entry_name, &bytes, sources)
 }
 
 /// Project a loose map file using the same asset resolution as MIX entries.
@@ -123,4 +177,16 @@ mod tests;
 pub fn load_map_bytes(asset_dir: &Path, name: &str, bytes: &[u8]) -> Result<LoadedMap, MapError> {
     let sources = source_stack(asset_dir)?;
     engine_map::retail::project_map(name, bytes, &sources)
+}
+
+pub fn load_map_bytes_with_art(
+    asset_dir: &Path,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(LoadedMap, TerrainArt), MapError> {
+    let mut sources = source_stack(asset_dir)?;
+    let imported = engine_map::retail::project_map(name, bytes, &sources)?;
+    sources.extend_for_art()?;
+    let art = art::decode_terrain(&imported, &sources)?;
+    Ok((imported, art))
 }

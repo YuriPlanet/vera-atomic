@@ -463,15 +463,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             return Err(format!("recording frame count must be 1..={MAX_RECORDING_FRAMES}").into());
         }
     }
-    let (mut session, window_size) = if is_spawn {
-        let (config, session) = support::cncnet::load_session(Path::new("."))?;
+    let (mut session, window_size, art) = if is_spawn {
+        let (config, session, art) = support::cncnet::load_session_with_art(Path::new("."))?;
         support::cncnet::report(&config, &session);
-        (session, config.video)
+        (session, config.video, art)
     } else {
-        (
-            DemoSession::load(Path::new(&args[0]), &args[1], &args[2], count)?,
-            [1280, 800],
-        )
+        let (map, art) =
+            support::retail::load_retail_map_with_art(Path::new(&args[0]), &args[1], &args[2])?;
+        (DemoSession::from_map(map.map, count)?, [1280, 800], art)
     };
     if record.is_some() {
         session.start_recording()?;
@@ -479,9 +478,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     session.enable_presentation();
     let frame = session.snapshot();
     let visual_alpha = session.visual_alpha();
-    let terrain_index = TerrainIndex::new(session.terrain());
+    let terrain_index = TerrainIndex::with_art(session.terrain(), &art)?;
     let cache_stats = CacheStats::default();
-    let terrain_geometry = StaticGeometry::new(session.terrain(), &cache_stats);
+    let terrain_geometry = StaticGeometry::with_art(session.terrain(), &art, &cache_stats)?;
+    drop(art);
     let mut app = App {
         window_size,
         session,
@@ -530,6 +530,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             app.cache_stats.builds(),
             app.cache_stats.uploads(),
             path.display(),
+        );
+    } else {
+        println!(
+            "ticks={} terrain_builds={} terrain_uploads={}",
+            app.ticks,
+            app.cache_stats.builds(),
+            app.cache_stats.uploads(),
         );
     }
     Ok(())

@@ -9,6 +9,8 @@ pub mod geometry;
 pub mod gpu;
 pub mod presentation;
 pub mod terrain;
+mod terrain_art;
+pub use terrain_art::TerrainArtError;
 
 use engine_math::{TERRAIN_LEVEL_Q32, terrain_level_z};
 use engine_render_proto::{Entity, Handle, TerrainPacket};

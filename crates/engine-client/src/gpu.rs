@@ -1,11 +1,14 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! wgpu presentation of a single colored triangle batch.
+//! wgpu presentation of cached terrain and ordered entity geometry.
+mod offscreen;
+mod terrain;
 use crate::{
     Camera,
     geometry::{CacheStats, Draw, Geometry, StaticGeometry, Vertex},
 };
+pub use offscreen::render_offscreen;
 use std::{error::Error, sync::Arc};
 use wgpu::util::DeviceExt;
 use winit::{event_loop::OwnedDisplayHandle, window::Window};
@@ -35,6 +38,7 @@ pub struct Gpu {
     buffer: wgpu::Buffer,
     capacity: u64,
     terrain_buffer: wgpu::Buffer,
+    terrain_texture: Option<terrain::TexturedTerrain>,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
 }
@@ -64,38 +68,14 @@ impl Gpu {
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .ok_or("surface has no supported format")?;
         surface.configure(&device, &config);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("colored geometry"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
-        });
-        let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("camera uniform"),
-            size: 32,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("camera layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-        let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("camera"),
-            layout: &camera_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: camera_buffer.as_entire_binding(),
-            }],
-        });
-        let terrain_bytes = bytemuck::cast_slice(terrain.vertices());
+        let (camera_buffer, camera_layout, camera_bind_group) = camera_bindings(&device);
+        let terrain_texture =
+            terrain::TexturedTerrain::new(&device, &queue, &camera_layout, config.format, terrain)?;
+        let terrain_bytes = if terrain_texture.is_some() {
+            &[][..]
+        } else {
+            bytemuck::cast_slice(terrain.vertices())
+        };
         let terrain_buffer = if terrain_bytes.is_empty() {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("terrain"),
@@ -104,48 +84,16 @@ impl Gpu {
                 mapped_at_creation: false,
             })
         } else {
-            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("terrain"),
                 contents: terrain_bytes,
                 usage: wgpu::BufferUsages::VERTEX,
-            });
-            stats.uploaded();
-            buffer
+            })
         };
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[Some(&camera_layout)],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("colored geometry"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
-                })],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: config.format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        if terrain.terrain_vertex_count() != 0 {
+            stats.uploaded();
+        }
+        let pipeline = colored_pipeline(&device, &camera_layout, config.format);
         let capacity = 256;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("geometry"),
@@ -164,6 +112,7 @@ impl Gpu {
             buffer,
             capacity,
             terrain_buffer,
+            terrain_texture,
             camera_buffer,
             camera_bind_group,
         })
@@ -255,24 +204,129 @@ impl Gpu {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.camera_bind_group, &[]);
-            for command in &geometry.commands {
-                match command {
-                    Draw::Terrain(range) => {
-                        pass.set_vertex_buffer(0, self.terrain_buffer.slice(..));
-                        pass.draw(range.clone(), 0..1);
-                    }
-                    Draw::Dynamic(range) => {
-                        pass.set_vertex_buffer(0, self.buffer.slice(..));
-                        pass.draw(range.clone(), 0..1);
-                    }
-                }
-            }
+            draw_geometry(
+                &mut pass,
+                geometry,
+                &self.pipeline,
+                &self.camera_bind_group,
+                &self.terrain_buffer,
+                self.terrain_texture.as_ref(),
+                &self.buffer,
+            );
         }
         self.queue.submit([encoder.finish()]);
         self.window.pre_present_notify();
         self.queue.present(frame);
         Ok(())
     }
+}
+
+fn draw_geometry(
+    pass: &mut wgpu::RenderPass<'_>,
+    geometry: &Geometry,
+    pipeline: &wgpu::RenderPipeline,
+    camera: &wgpu::BindGroup,
+    terrain_buffer: &wgpu::Buffer,
+    terrain_texture: Option<&terrain::TexturedTerrain>,
+    dynamic_buffer: &wgpu::Buffer,
+) {
+    pass.set_bind_group(0, camera, &[]);
+    for command in &geometry.commands {
+        match command {
+            Draw::Terrain(range) => {
+                if let Some(terrain) = terrain_texture {
+                    pass.set_pipeline(&terrain.pipeline);
+                    pass.set_bind_group(1, &terrain.bind_group, &[]);
+                    pass.set_vertex_buffer(0, terrain.buffer.slice(..));
+                } else {
+                    pass.set_pipeline(pipeline);
+                    pass.set_vertex_buffer(0, terrain_buffer.slice(..));
+                }
+                pass.draw(range.clone(), 0..1);
+            }
+            Draw::Dynamic(range) => {
+                pass.set_pipeline(pipeline);
+                pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
+                pass.draw(range.clone(), 0..1);
+            }
+        }
+    }
+}
+
+fn camera_bindings(
+    device: &wgpu::Device,
+) -> (wgpu::Buffer, wgpu::BindGroupLayout, wgpu::BindGroup) {
+    let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("camera uniform"),
+        size: 32,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("camera layout"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+    let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("camera"),
+        layout: &camera_layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: camera_buffer.as_entire_binding(),
+        }],
+    });
+    (camera_buffer, camera_layout, camera_bind_group)
+}
+
+fn colored_pipeline(
+    device: &wgpu::Device,
+    camera_layout: &wgpu::BindGroupLayout,
+    target_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("colored geometry"),
+        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &[Some(camera_layout)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("colored geometry"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<Vertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
+            })],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: target_format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    })
 }

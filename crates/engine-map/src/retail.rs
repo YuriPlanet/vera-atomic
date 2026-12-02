@@ -130,6 +130,26 @@ fn playable(c: CellCoord, [w, left, top, width, height]: [i32; 5]) -> bool {
 pub struct LoadedMap {
     pub map: StaticMap,
     pub header: native::MapHeader,
+    pub visuals: TerrainVisuals,
+}
+
+/// Non-authoritative terrain data for the same playable cells as `map`.
+/// Cells are sorted by coordinate; `StaticMap::cells` uses chunk order, so
+/// consumers must associate the two by coordinate rather than by position.
+pub struct TerrainVisuals {
+    pub theater: Theater,
+    pub cells: Vec<TerrainVisualCell>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TerrainVisualCell {
+    pub coord: CellCoord,
+    /// Current theater tile index after legacy translation and clear fallback.
+    pub tile_index: u32,
+    /// Selected subtile; clear fallback uses subtile zero.
+    pub subtile: u8,
+    /// None means the TMP header has no such subtile; it is not a flat ramp.
+    pub ramp: Option<u8>,
 }
 /// Project map bytes using assets supplied by the caller.
 pub fn project_map(
@@ -137,7 +157,8 @@ pub fn project_map(
     bytes: &[u8],
     sources: &impl ArchiveSource,
 ) -> Result<LoadedMap, MapError> {
-    let parsed = native::parse_native_map(entry_name, bytes)?;
+    let map_ini = native::ini(bytes, entry_name)?;
+    let parsed = native::parse_native_sections(entry_name, &map_ini)?;
     let (control, ext) = match parsed.header.theater.to_ascii_uppercase().as_str() {
         "TEMPERATE" => ("temperat", "tem"),
         "SNOW" => ("snow", "sno"),
@@ -159,23 +180,22 @@ pub fn project_map(
             (fallback, v)
         }
     };
-    let theater = Theater::from_ini(&ini_name, &theater_bytes, ext)?;
     let theater_sections = native::ini(&theater_bytes, &ini_name)?;
+    let theater = Theater::from_sections(&ini_name, &theater_sections, ext)?;
     let clear: usize = native::value(&theater_sections, "general", "cleartile")
         .unwrap_or("0")
         .parse()
         .map_err(|_| err(&ini_name, "General", "invalid ClearTile"))?;
     let rules_bytes = need(sources, "rulesmd.ini", 16 * 1024 * 1024)?;
     let mut rules = native::ini(&rules_bytes, "rulesmd.ini")?;
-    let map_ini = native::ini(bytes, entry_name)?;
     for (section, entries) in map_ini {
         rules.entry(section).or_default().extend(entries);
     }
-    project(parsed, &theater, sources, &rules, clear, entry_name)
+    project(parsed, theater, sources, &rules, clear, entry_name)
 }
 fn project(
     parsed: NativeMap,
-    theater: &Theater,
+    theater: Theater,
     source: &impl ArchiveSource,
     rules: &Sections,
     clear: usize,
@@ -270,7 +290,14 @@ fn project(
                         blocked,
                         edges: 0,
                     },
-                    subheader.map_or(255, |h| h.ramp_type),
+                    TerrainVisualCell {
+                        coord: cell.coord,
+                        // A successful filename lookup above bounds id by the
+                        // theater's maximum 65,535 entries.
+                        tile_index: id as u32,
+                        subtile: sub as u8,
+                        ramp: subheader.map(|h| h.ramp_type),
+                    },
                 ),
             )
             .is_some()
@@ -285,7 +312,8 @@ fn project(
     }
     let directions = [(1, 0), (0, 1), (-1, 0), (0, -1)];
     let mut out = Vec::with_capacity(cells.len());
-    for (&coord, &(mut_cell, slope)) in &cells {
+    let mut visual_cells = Vec::with_capacity(cells.len());
+    for (&coord, &(mut_cell, visual)) in &cells {
         let mut cell = mut_cell;
         if !cell.blocked {
             for (bit, (dx, dy)) in directions.into_iter().enumerate() {
@@ -294,11 +322,11 @@ fn project(
                         x: coord.x + dx,
                         y: coord.y + dy,
                     })
-                    .is_some_and(|(other, other_slope)| {
+                    .is_some_and(|(other, other_visual)| {
                         !other.blocked
                             && matching_edge(
-                                (cell.height, slope),
-                                (other.height, *other_slope),
+                                (cell.height, visual.ramp.unwrap_or(255)),
+                                (other.height, other_visual.ramp.unwrap_or(255)),
                                 bit,
                             )
                     })
@@ -308,12 +336,20 @@ fn project(
             }
         }
         out.push((coord, cell));
+        visual_cells.push(visual);
     }
     Ok(LoadedMap {
         map: StaticMap::from_cells(out)?,
         header: parsed.header,
+        visuals: TerrainVisuals {
+            theater,
+            cells: visual_cells,
+        },
     })
 }
+
+#[cfg(test)]
+mod visual_tests;
 
 #[cfg(test)]
 mod tests {

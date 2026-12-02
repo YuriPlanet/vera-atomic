@@ -78,6 +78,301 @@ fn retail_anytown_raw_records() {
     );
 }
 
+/// Reuse the installed retail sources for a representative art and picking check.
+#[test]
+#[ignore = "requires local original game assets"]
+fn retail_anytown_art_and_anchors() {
+    use engine_assets::{ArchiveSource, mix_hash::mix_hash, pal_file::Palette, shp_file::ShpFile};
+    use engine_client::{
+        Camera,
+        geometry::{CacheStats, StaticGeometry},
+        project_cell,
+        terrain::TerrainIndex,
+    };
+    use engine_map::CellCoord;
+
+    let root = std::env::var_os("VERA_RETAIL_ASSET_DIR").expect("set VERA_RETAIL_ASSET_DIR");
+    let mut sources = super::source_stack(std::path::Path::new(&root)).unwrap();
+    let imported = super::project_retail_entry(&sources, "multimd.mix", "XMP03T4.MAP").unwrap();
+    sources.extend_for_art().unwrap();
+    let art = super::art::decode_terrain(&imported, &sources).unwrap();
+    assert_eq!(imported.map.fingerprint(), 0x9ac8cea222741b15);
+    assert_eq!(art.cells.len(), 10_286);
+    assert!(
+        art.tiles
+            .iter()
+            .any(|image| image.width > 60 || image.height > 30)
+    );
+
+    let occupied_ramps: std::collections::BTreeSet<_> = imported
+        .visuals
+        .cells
+        .iter()
+        .filter(|cell| cell.ramp.is_some_and(|ramp| ramp != 0))
+        .map(|cell| cell.coord)
+        .collect();
+    let session = crate::support::demo::DemoSession::from_map(imported.map, 1).unwrap();
+    let terrain = session.terrain();
+    let stats = CacheStats::default();
+    let static_geometry = StaticGeometry::with_art(terrain, &art, &stats).unwrap();
+    let index = TerrainIndex::with_art(terrain, &art).unwrap();
+    assert_eq!(stats.builds(), 1);
+    let mut camera = Camera::fit(terrain, [800.0, 640.0]);
+    let map_center = camera.center;
+    camera.zoom = 1.0;
+    let mut samples: Vec<_> = terrain
+        .cells
+        .iter()
+        .filter(|cell| {
+            occupied_ramps.contains(&CellCoord {
+                x: cell.x,
+                y: cell.y,
+            })
+        })
+        .map(|cell| {
+            let [x, y] = project_cell(cell.x, cell.y, cell.height);
+            let distance = (x - map_center[0]).powi(2) + (y - map_center[1]).powi(2);
+            (distance, cell)
+        })
+        .collect();
+    samples.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    let (ramp, flat, seam_ramp, seam_flat) = samples
+        .into_iter()
+        .map(|(_, cell)| cell)
+        .find_map(|cell| {
+            let coord = CellCoord {
+                x: cell.x,
+                y: cell.y,
+            };
+            let anchor = project_cell(cell.x, cell.y, cell.height);
+            camera.center = anchor;
+            if index.pick_cell(&camera, camera.screen(anchor)) != Some((cell.x, cell.y)) {
+                return None;
+            }
+            [(1, 0), (0, 1), (-1, 0), (0, -1)]
+                .into_iter()
+                .find_map(|(dx, dy)| {
+                    let neighbor = CellCoord {
+                        x: cell.x + dx,
+                        y: cell.y + dy,
+                    };
+                    let flat = session.map.cell(neighbor)?;
+                    if flat.height == cell.height
+                        || occupied_ramps.contains(&neighbor)
+                        || !session.map.can_cross(coord, neighbor)
+                    {
+                        return None;
+                    }
+                    let point = project_cell(neighbor.x, neighbor.y, flat.height);
+                    let step = [30.0 * (dx - dy) as f32, 15.0 * (dx + dy) as f32];
+                    // The flat tile's joining edge gives a retail seam reference even
+                    // though the adjacent slope sits at a different discrete height.
+                    let ramp_pixel = [point[0] - 0.6 * step[0], point[1] - 0.6 * step[1]];
+                    let flat_pixel = [point[0] - 0.4 * step[0], point[1] - 0.4 * step[1]];
+                    (index.pick_cell(&camera, camera.screen(ramp_pixel)) == Some((cell.x, cell.y))
+                        && index.pick_cell(&camera, camera.screen(flat_pixel))
+                            == Some((neighbor.x, neighbor.y)))
+                    .then_some((cell, neighbor, ramp_pixel, flat_pixel))
+                })
+        })
+        .expect("a visible real ramp with a matching raised or lowered flat neighbor");
+    let anchor = project_cell(ramp.x, ramp.y, ramp.height);
+    let pixel = camera.screen(anchor);
+    camera.zoom_at(pixel, 2.0);
+    camera.center[0] += 40.0;
+    camera.center[1] -= 22.0;
+    assert_eq!(
+        index.pick_cell(&camera, camera.screen(anchor)),
+        Some((ramp.x, ramp.y))
+    );
+    assert_eq!(
+        index.pick_cell(&camera, camera.screen(seam_ramp)),
+        Some((ramp.x, ramp.y))
+    );
+    assert_eq!(
+        index.pick_cell(&camera, camera.screen(seam_flat)),
+        Some((flat.x, flat.y))
+    );
+    assert_eq!(
+        project_cell(ramp.x, ramp.y, ramp.height + 1),
+        [anchor[0], anchor[1] - 15.0]
+    );
+
+    let soldier = sources
+        .archives
+        .iter()
+        .find_map(|archive| {
+            archive
+                .nested_archive_by_id(mix_hash("conquer.mix"))
+                .unwrap()
+                .and_then(|child| child.read("gi.shp", 8 * 1024 * 1024).unwrap())
+        })
+        .expect("retail gi.shp in conquer.mix");
+    let palette = Palette::from_bytes(&super::need(&sources, "unittem.pal", 768).unwrap()).unwrap();
+    let shape = ShpFile::from_bytes_bounded(&soldier, 4 * 1024 * 1024).unwrap();
+    let frame = &shape.frames[0];
+    let pixels = shape.frame_to_rgba(0, &palette).unwrap();
+    assert!(
+        pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[3] == 255)
+    );
+    assert!(u32::from(frame.frame_x) + u32::from(frame.frame_width) <= u32::from(shape.width));
+    assert!(u32::from(frame.frame_y) + u32::from(frame.frame_height) <= u32::from(shape.height));
+    let mut pose = session.snapshot().entities[0];
+    pose.x = (i64::from(ramp.x) << 32) + (1 << 31);
+    pose.y = (i64::from(ramp.y) << 32) + (1 << 31);
+    pose.z = engine_math::terrain_level_z(ramp.height).to_bits();
+    assert_eq!(engine_client::project_entity(&pose), anchor);
+    // This sample uses a declared canvas center as its anchor. A cropped
+    // frame has to stay offset from that shared world point.
+    let shp_offset = [
+        i32::from(frame.frame_x) - i32::from(shape.width / 2),
+        i32::from(frame.frame_y) - i32::from(shape.height / 2),
+    ];
+    let atlas = static_geometry.texture().unwrap();
+    println!(
+        "map={:016x} cells={} tile_images={} ramps={} atlas={}x{} tested_ramp=({},{};h={}) flat_neighbor=({},{}) shp=gi.shp frame0={}x{} canvas=({},{};{}x{}) anchored_offset={shp_offset:?} builds={}",
+        session.scenario_fingerprints().1,
+        art.cells.len(),
+        art.tiles.len(),
+        occupied_ramps.len(),
+        atlas.width,
+        atlas.height,
+        ramp.x,
+        ramp.y,
+        ramp.height,
+        flat.x,
+        flat.y,
+        frame.frame_width,
+        frame.frame_height,
+        frame.frame_x,
+        frame.frame_y,
+        shape.width,
+        shape.height,
+        stats.builds()
+    );
+
+    #[cfg(feature = "window")]
+    if let Some(path) = std::env::var_os("VERA_RETAIL_TERRAIN_PPM") {
+        use std::io::{BufWriter, Write};
+        let shown = engine_render_proto::RenderFramePacket::default();
+        let draws = engine_client::geometry::build(
+            &camera,
+            &index,
+            &static_geometry,
+            (&shown, &[]),
+            &Default::default(),
+            None,
+            &[],
+        );
+        let rgba = pollster::block_on(engine_client::gpu::render_offscreen(
+            &camera,
+            &static_geometry,
+            &draws,
+        ))
+        .unwrap();
+        let [width, height] = camera.size.map(|p| p as usize);
+        assert_eq!(rgba.len(), width * height * 4);
+        let matches_source = |actual: &[u8], expected: &[u8]| {
+            actual
+                .iter()
+                .zip(expected)
+                .all(|(&rendered, &authored)| rendered.abs_diff(authored) <= 1)
+        };
+        for (probe, cell) in [
+            (anchor, (ramp.x, ramp.y)),
+            (seam_ramp, (ramp.x, ramp.y)),
+            (seam_flat, (flat.x, flat.y)),
+        ] {
+            let [x, y] = camera.screen(probe).map(|p| p as usize);
+            let at = [x as f32 + 0.5, y as f32 + 0.5];
+            assert_eq!(index.pick_cell(&camera, at), Some(cell));
+            let art_cell = terrain
+                .cells
+                .iter()
+                .position(|sample| (sample.x, sample.y) == cell)
+                .unwrap();
+            let sample = &terrain.cells[art_cell];
+            let image = &art.tiles[art.cells[art_cell] as usize];
+            let tile_anchor = project_cell(sample.x, sample.y, sample.height);
+            let world = camera.world(at);
+            let column = (world[0] - tile_anchor[0] + 30.0 - image.offset_x as f32) as usize;
+            let row = (world[1] - tile_anchor[1] + 15.0 - image.offset_y as f32) as usize;
+            let expected = (row * image.width as usize + column) * 4;
+            let actual = (y * width + x) * 4;
+            assert!(matches_source(
+                &rgba[actual..actual + 4],
+                &image.rgba[expected..expected + 4]
+            ));
+        }
+
+        use engine_render_proto::{
+            TerrainPacket,
+            terrain_art::{TerrainArt, TileImage},
+        };
+        let opaque = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .position(|pixel| pixel[3] == 255)
+            .unwrap();
+        let columns = usize::from(frame.frame_width);
+        let row = opaque / columns;
+        let column = opaque % columns;
+        let at = camera.screen([
+            anchor[0] + shp_offset[0] as f32 + column as f32 + 0.5,
+            anchor[1] + shp_offset[1] as f32 + row as f32 + 0.5,
+        ]);
+        let [x, y] = at.map(|p| p as usize);
+        let expected = pixels.as_chunks::<4>().0[opaque];
+        // Independently draw the real, cropped SHP frame at the same world
+        // anchor in the texture path. This fixture is separate from live units.
+        let sprite_art = TerrainArt {
+            cells: vec![0],
+            tiles: vec![TileImage {
+                width: u32::from(frame.frame_width),
+                height: u32::from(frame.frame_height),
+                offset_x: 30 + shp_offset[0],
+                offset_y: 15 + shp_offset[1],
+                rgba: pixels,
+            }],
+        };
+        let sprite_packet = TerrainPacket { cells: vec![*ramp] };
+        let sprite_geometry =
+            StaticGeometry::with_art(&sprite_packet, &sprite_art, &CacheStats::default()).unwrap();
+        let sprite_draws = engine_client::geometry::build(
+            &camera,
+            &index,
+            &sprite_geometry,
+            (&shown, &[]),
+            &Default::default(),
+            None,
+            &[],
+        );
+        let sprite_rgba = pollster::block_on(engine_client::gpu::render_offscreen(
+            &camera,
+            &sprite_geometry,
+            &sprite_draws,
+        ))
+        .unwrap();
+        let actual = (y * width + x) * 4;
+        assert!(matches_source(&sprite_rgba[actual..actual + 4], &expected));
+
+        let mut file = BufWriter::new(std::fs::File::create_new(path).unwrap());
+        writeln!(file, "P6\n{width} {height}\n255").unwrap();
+        for pixel in rgba.as_chunks::<4>().0 {
+            file.write_all(&pixel[..3]).unwrap();
+        }
+        file.flush().unwrap();
+        println!(
+            "offscreen RGBA={width}x{height} sampled_ramp_and_seam=true sampled_shp_anchor=true"
+        );
+    }
+}
+
 fn mix(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut result = Vec::new();
     result.extend_from_slice(&0u16.to_le_bytes());
@@ -127,12 +422,17 @@ fn retail_stack_preserves_loose_patch_child_and_outer_precedence() {
     let dir = TempDir::new();
     let child1 = mix(&[("child.dat", b"md"), ("nested.dat", b"first")]);
     let child2 = mix(&[("child.dat", b"base"), ("nested.dat", b"second")]);
+    let cache = mix(&[("isotem.pal", b"art"), ("child.dat", b"fallback")]);
     let outer1 = mix(&[
         ("localmd.mix", &child1),
         ("outer.dat", b"md"),
         ("patch.dat", b"outer"),
     ]);
-    let outer2 = mix(&[("localmd.mix", &child2), ("outer.dat", b"base")]);
+    let outer2 = mix(&[
+        ("localmd.mix", &child2),
+        ("outer.dat", b"base"),
+        ("cache.mix", &cache),
+    ]);
     let patch = mix(&[
         ("patch.dat", b"patch"),
         ("child.dat", b"patch"),
@@ -142,7 +442,7 @@ fn retail_stack_preserves_loose_patch_child_and_outer_precedence() {
     dir.put("ra2.mix", &outer2);
     dir.put("expandmd01.mix", &patch);
     dir.put("loose.dat", b"loose");
-    let sources = super::source_stack(&dir.0).unwrap();
+    let mut sources = super::source_stack(&dir.0).unwrap();
     for (name, expected) in [
         ("loose.dat", &b"loose"[..]),
         ("patch.dat", &b"patch"[..]),
@@ -157,6 +457,10 @@ fn retail_stack_preserves_loose_patch_child_and_outer_precedence() {
         );
     }
     assert!(sources.read("missing.dat", 100).unwrap().is_none());
+    assert!(sources.read("isotem.pal", 100).unwrap().is_none());
+    sources.extend_for_art().unwrap();
+    assert_eq!(&*sources.read("isotem.pal", 100).unwrap().unwrap(), b"art");
+    assert_eq!(&*sources.read("child.dat", 100).unwrap().unwrap(), b"patch");
     drop(sources);
     let loose_child = mix(&[("nested.dat", b"loose-child")]);
     dir.put("localmd.mix", &loose_child);
