@@ -1,0 +1,471 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Installs, advances and settles scheduled route cycles.
+
+use super::Task;
+use crate::{CellCoord, EntityId, HouseId, MAX_ENTITIES, Sim, SlotHandle, SlotTarget, TemplateId};
+use engine_schema::TileResourceId;
+
+mod search;
+
+const TASKS_PER_FRAME: usize = 256;
+const WORK_PER_FRAME: usize = 16_384;
+const WORK_PER_TASK: usize = 128;
+const STALLED_FRAMES: u64 = 64;
+
+impl Sim {
+    pub(crate) fn mount_route_cycle(&mut self, entity: SlotHandle, template: TemplateId) {
+        let Some(cycle) = self.rules.templates()[template.0 as usize]
+            .route_cycle
+            .as_ref()
+        else {
+            return;
+        };
+        if !cycle.auto_start {
+            return;
+        }
+        let Some(&resource) = cycle.resources.first() else {
+            return;
+        };
+        let Some(house) = self.owner_slot(entity) else {
+            return;
+        };
+        self.start_route_cycle(entity, house, resource, None);
+    }
+    pub(crate) fn cancel_gather(&mut self, entities: &[SlotHandle]) {
+        for &entity in entities {
+            self.gather.remove(entity);
+        }
+    }
+    pub fn gather_resource(&self, entity: EntityId) -> Option<TileResourceId> {
+        let handle = self.registry.get(entity)?;
+        self.gather
+            .tasks
+            .get(handle.slot as usize)?
+            .as_ref()
+            .filter(|t| t.owner == handle)
+            .map(|t| t.resource)
+    }
+    /// Whether an autonomous controller can change a route without discarding cargo work.
+    pub fn gather_can_retarget(&self, entity: EntityId) -> bool {
+        let Some(owner) = self.registry.get(entity) else {
+            return false;
+        };
+        let Some(template) = self.template_slot(owner) else {
+            return false;
+        };
+        let Some(cycle) = self.rules.templates()[template.0 as usize]
+            .route_cycle
+            .as_ref()
+        else {
+            return false;
+        };
+        cycle.counters.iter().all(|&counter| {
+            self.counter_slot(SlotTarget::Entity(owner), counter)
+                .is_some_and(|value| value <= self.rules.counters()[counter.0 as usize].min)
+        })
+    }
+    /// Frame at which due route work was deferred, if any.
+    pub fn gather_diagnostic(&self) -> Option<u64> {
+        self.gather.diagnostic
+    }
+    pub(crate) fn issue_gather(
+        &mut self,
+        house: HouseId,
+        entities: &[SlotHandle],
+        resource: TileResourceId,
+        target: Option<CellCoord>,
+    ) {
+        if entities.is_empty() || entities.len() > MAX_ENTITIES {
+            return;
+        }
+        for &entity in entities {
+            if !self.is_alive_slot(entity)
+                || self.owner_slot(entity) != Some(house)
+                || !self.can_move_topology(entity)
+                || self.spatial_pose_slot(entity).is_none()
+            {
+                continue;
+            }
+            let Some(template) = self.template_slot(entity) else {
+                continue;
+            };
+            let Some(cycle) = self.rules.templates()[template.0 as usize]
+                .route_cycle
+                .as_ref()
+            else {
+                continue;
+            };
+            if !cycle.resources.contains(&resource) {
+                continue;
+            }
+            if target.is_some_and(|cell| {
+                self.tile_resources
+                    .amount(cell, resource)
+                    .is_none_or(|n| n <= 0)
+                    || self
+                        .map
+                        .as_ref()
+                        .and_then(|map| map.cell(cell))
+                        .is_none_or(|terrain| terrain.blocked)
+            }) {
+                continue;
+            }
+            // Stop clears old move/combat intents while preserving the already
+            // reserved half-step; it must precede installation of this task.
+            self.issue_stop(house, &[entity]);
+            self.start_route_cycle(entity, house, resource, target);
+        }
+    }
+    fn start_route_cycle(
+        &mut self,
+        entity: SlotHandle,
+        house: HouseId,
+        resource: TileResourceId,
+        target: Option<CellCoord>,
+    ) {
+        let Some(position) = self.spatial_pose_slot(entity) else {
+            return;
+        };
+        let cell = position.position.cell_floor();
+        self.gather.put(
+            Task {
+                owner: entity,
+                house,
+                resource,
+                mine: target,
+                excluded: None,
+                depot: None,
+                depot_anchor: None,
+                depot_template: None,
+                failed_depot: None,
+                failed_destination: None,
+                prefer_other_depot: false,
+                destination: None,
+                issued: None,
+                returning: false,
+                last_cell: cell,
+                progress_frame: self.frame,
+                search_origin: cell,
+                cursor: 0,
+                subcursor: 0,
+                best: None,
+                best_anchor: None,
+                best_template: None,
+            },
+            self.frame.saturating_add(1),
+        );
+    }
+    pub(crate) fn advance_gather<const TRACE: bool>(
+        &mut self,
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+    ) {
+        let mut gather = std::mem::take(&mut self.gather);
+        gather.diagnostic = None;
+        let mut budget = WORK_PER_FRAME;
+        let mut signals = Vec::new();
+        for _ in 0..TASKS_PER_FRAME {
+            if budget == 0 {
+                break;
+            }
+            let Some(deadline) = gather.deadlines.pop_due(self.frame) else {
+                break;
+            };
+            let Some(mut task) = gather
+                .tasks
+                .get_mut(deadline.owner.slot as usize)
+                .and_then(Option::take)
+            else {
+                continue;
+            };
+            if task.owner != deadline.owner
+                || !self.is_alive_slot(task.owner)
+                || self.owner_slot(task.owner) != Some(task.house)
+                || self.spatial_pose_slot(task.owner).is_none()
+            {
+                continue;
+            }
+            let Some(template) = self.template_slot(task.owner) else {
+                continue;
+            };
+            let Some(cycle) = self.rules.templates()[template.0 as usize]
+                .route_cycle
+                .as_ref()
+            else {
+                continue;
+            };
+            let Some(index) = cycle.resources.iter().position(|id| *id == task.resource) else {
+                continue;
+            };
+            let Some(&counter) = cycle.counters.get(index) else {
+                continue;
+            };
+            let Some(value) = self.counter_slot(SlotTarget::Entity(task.owner), counter) else {
+                continue;
+            };
+            let counter_def = &self.rules.counters()[counter.0 as usize];
+            let has_any = cycle.counters.iter().any(|&id| {
+                self.counter_slot(SlotTarget::Entity(task.owner), id)
+                    .is_some_and(|v| v > self.rules.counters()[id.0 as usize].min)
+            });
+            let period = cycle.period;
+            let depot_filter = cycle.depot_filter;
+            let filter_work = depot_filter
+                .and_then(|id| gather.filter_costs.get(id.0 as usize))
+                .copied()
+                .unwrap_or(0);
+            let signal = cycle.signal;
+            let full = value >= counter_def.max;
+            let mut replan = false;
+            let mined_out = task.mine.is_some_and(|cell| {
+                self.tile_resources
+                    .amount(cell, task.resource)
+                    .is_none_or(|n| n <= 0)
+            });
+            if !task.returning && (full || (mined_out && has_any)) {
+                task.returning = true;
+                task.destination = None;
+                task.depot = None;
+                task.depot_anchor = None;
+                task.depot_template = None;
+                task.cursor = 0;
+                task.subcursor = 0;
+                task.best = None;
+                replan = true;
+            }
+            let current = self
+                .spatial_pose_slot(task.owner)
+                .unwrap()
+                .position
+                .cell_floor();
+            if current != task.last_cell {
+                task.last_cell = current;
+                task.progress_frame = self.frame;
+            }
+            let stalled = self.frame.saturating_sub(task.progress_frame) >= STALLED_FRAMES;
+            // One candidate slot plus one footprint cell remain available even
+            // when a legal filter consumes its complete atomic allowance.
+            let mut work = budget.min(WORK_PER_TASK.max(filter_work.saturating_add(2)));
+            let before = work;
+            let at_destination = task.returning
+                && has_any
+                && task.destination == Some(current)
+                && task.depot.is_some_and(|depot| {
+                    self.spatial_pose_slot(depot)
+                        .is_some_and(|pose| Some(pose.position.cell_floor()) == task.depot_anchor)
+                        && self.template_slot(depot) == task.depot_template
+                });
+            let depot_valid = if task.returning && has_any && !at_destination {
+                if let Some(depot) = task.depot {
+                    match self.valid_depot(task.owner, depot, depot_filter, filter_work, &mut work)
+                    {
+                        Ok(valid) => valid,
+                        Err(()) => {
+                            budget -= before - work;
+                            gather.diagnostic = Some(self.frame);
+                            gather.put(task, self.frame.saturating_add(1));
+                            continue;
+                        }
+                    }
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if task.returning {
+                if !has_any {
+                    task.returning = false;
+                    task.search_origin = current;
+                    task.failed_depot = None;
+                    task.failed_destination = None;
+                    task.prefer_other_depot = false;
+                    task.depot = None;
+                    task.depot_anchor = None;
+                    task.depot_template = None;
+                    task.destination = None;
+                    task.cursor = 0;
+                    task.subcursor = 0;
+                    task.best = None;
+                } else if let (Some(depot), Some(destination)) = (task.depot, task.destination)
+                    && at_destination
+                {
+                    if let Some(signal) = signal {
+                        let reserve = filter_work.saturating_add(1);
+                        if budget.saturating_sub(before - work) >= reserve {
+                            budget -= reserve;
+                            signals.push((
+                                task.owner,
+                                depot,
+                                task.house,
+                                signal,
+                                destination,
+                                task.depot_anchor,
+                                task.depot_template,
+                                depot_filter,
+                                filter_work,
+                            ));
+                        } else {
+                            gather.diagnostic = Some(self.frame);
+                        }
+                    }
+                } else {
+                    if task.depot.is_some_and(|depot| {
+                        !depot_valid
+                            || self.spatial_pose_slot(depot).is_none_or(|pose| {
+                                Some(pose.position.cell_floor()) != task.depot_anchor
+                            })
+                            || self.template_slot(depot) != task.depot_template
+                    }) {
+                        task.destination = None;
+                        task.depot = None;
+                        task.depot_anchor = None;
+                        task.depot_template = None;
+                        task.cursor = 0;
+                        task.subcursor = 0;
+                        task.best = None;
+                        replan = true;
+                    }
+                    if stalled && task.depot.is_some() && task.destination.is_some() {
+                        if let (Some(depot), Some(destination)) = (task.depot, task.destination) {
+                            task.prefer_other_depot = task.failed_depot.is_none();
+                            task.failed_depot = Some(depot);
+                            task.failed_destination = Some(destination);
+                        }
+                        task.destination = None;
+                        task.depot = None;
+                        task.depot_anchor = None;
+                        task.depot_template = None;
+                        task.cursor = 0;
+                        task.subcursor = 0;
+                        task.best = None;
+                        task.progress_frame = self.frame;
+                        replan = true;
+                    }
+                    if task.destination.is_none() {
+                        self.choose_depot(&mut task, depot_filter, filter_work, &mut work);
+                    }
+                    if let Some(cell) = task.destination
+                        && (replan || task.issued != Some(cell))
+                    {
+                        self.issue_movement(task.house, &[task.owner], &[cell], false, false);
+                        task.issued = Some(cell);
+                        task.progress_frame = self.frame;
+                    }
+                }
+            } else {
+                if mined_out {
+                    task.excluded = task.mine;
+                    task.mine = None;
+                    task.search_origin = current;
+                    task.cursor = 0;
+                    task.subcursor = 0;
+                    task.best = None;
+                    task.progress_frame = self.frame;
+                    replan = true;
+                } else if stalled && current != task.mine.unwrap_or(current) {
+                    // Explicit targets have not advanced the ring yet. For a
+                    // discovered target, resume just after it instead of
+                    // alternating forever between two unreachable cells.
+                    if task.cursor == 0 && task.subcursor == 0 {
+                        task.excluded = task.mine;
+                        task.search_origin = current;
+                    }
+                    task.mine = None;
+                    task.best = None;
+                    task.progress_frame = self.frame;
+                    replan = true;
+                }
+                if task.mine.is_none() {
+                    self.choose_resource(&mut task, &mut work);
+                }
+                if let Some(cell) = task.mine
+                    && current != cell
+                    && (replan || task.issued != Some(cell))
+                {
+                    self.issue_movement(task.house, &[task.owner], &[cell], false, false);
+                    task.issued = Some(cell);
+                    task.progress_frame = self.frame;
+                }
+            }
+            budget -= before - work;
+            gather.put(task, self.frame.saturating_add(period));
+        }
+        if gather
+            .deadlines
+            .head()
+            .is_some_and(|deadline| deadline.due <= self.frame)
+        {
+            gather.diagnostic = Some(self.frame);
+        }
+        self.gather = gather;
+        for (entity, depot, house, signal, destination, anchor, template, filter, filter_work) in
+            signals
+        {
+            if *frame_fused {
+                break;
+            }
+            if !self.is_alive_slot(entity)
+                || self.owner_slot(entity) != Some(house)
+                || self
+                    .spatial_pose_slot(entity)
+                    .is_none_or(|pose| pose.position.cell_floor() != destination)
+                || self
+                    .spatial_pose_slot(depot)
+                    .is_none_or(|pose| Some(pose.position.cell_floor()) != anchor)
+                || self.template_slot(depot) != template
+            {
+                self.invalidate_route_depot(entity, depot, destination);
+                continue;
+            }
+            let mut reserved = filter_work;
+            match self.valid_depot(entity, depot, filter, filter_work, &mut reserved) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.invalidate_route_depot(entity, depot, destination);
+                    continue;
+                }
+                Err(()) => {
+                    self.gather.diagnostic = Some(self.frame);
+                    continue;
+                }
+            }
+            self.dispatch_tile_signal::<TRACE>(
+                entity,
+                Some(depot),
+                Some(house),
+                signal,
+                frame_derived,
+                frame_fused,
+            );
+        }
+    }
+    fn invalidate_route_depot(
+        &mut self,
+        owner: SlotHandle,
+        depot: SlotHandle,
+        destination: CellCoord,
+    ) {
+        let Some(task) = self
+            .gather
+            .tasks
+            .get_mut(owner.slot as usize)
+            .and_then(Option::as_mut)
+        else {
+            return;
+        };
+        if task.owner != owner || task.depot != Some(depot) || task.destination != Some(destination)
+        {
+            return;
+        }
+        task.depot = None;
+        task.depot_anchor = None;
+        task.depot_template = None;
+        task.destination = None;
+        task.cursor = 0;
+        task.subcursor = 0;
+        task.best = None;
+    }
+}

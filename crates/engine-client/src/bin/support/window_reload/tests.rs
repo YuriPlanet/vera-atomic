@@ -6,6 +6,7 @@ use engine_assets::{AssetError, SharedBytes};
 use engine_map::{StaticMap, TerrainCell};
 use engine_schema::RuleKind;
 use engine_sim::Command;
+use winit::keyboard::KeyCode;
 
 const BASE: &str = "[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed=0.5\n[UiPanel:Lab]\n";
 const HOUSE_COLORS: &str = concat!(

@@ -33,19 +33,8 @@ impl Sim {
                     let base_speed = self.rules.locomotors[locomotor.0 as usize]
                         .speed
                         .unwrap_or(0);
-                    let kind = engine_schema::ModifierKind::MoveSpeed;
-                    let base_factor = self.entities.modifiers.factor(entity, kind);
-                    let mut budget = usize::MAX;
-                    let base_factor = self
-                        .entities
-                        .data_links
-                        .factor_bounded(&self.rules, entity, kind, base_factor, &mut budget)
-                        .expect("unlimited movement data-link modifier work");
-                    let factor = self
-                        .entities
-                        .statuses
-                        .factor_bounded(&self.rules, entity, kind, base_factor, &mut budget)
-                        .expect("unlimited movement modifier work");
+                    let factor =
+                        self.combined_modifier(entity, engine_schema::ModifierKind::MoveSpeed);
                     let mut speed = ((i128::from(base_speed) * i128::from(factor)) >> 32)
                         .clamp(0, 1i128 << 32) as i64;
                     let from = self.movement.anchors[i]

@@ -1,8 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 //! Sparse, deadline-indexed per-cell effects. One heap entry exists per effect.
-use super::{hash::Fnv, *};
-use engine_map::CellBounds;
+use super::{hash::Fnv, sparse_cell::SparseCellGrid, *};
 use engine_schema::TileEffectId;
 
 pub const TILE_EFFECTS_PER_FRAME: usize = 4096;
@@ -22,10 +21,6 @@ struct Entry {
     source: Option<SlotHandle>,
     caster_house: Option<HouseId>,
 }
-struct Page {
-    cells: [Vec<Entry>; 256],
-    active: usize,
-}
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
 struct Deadline {
     frame: u64,
@@ -33,51 +28,30 @@ struct Deadline {
     id: TileEffectId,
 }
 pub(super) struct TileEffects {
-    bounds: Option<CellBounds>,
-    pages: Vec<Option<Box<Page>>>,
+    cells: SparseCellGrid<Entry>,
     heap: Vec<Deadline>,
-    active: usize,
     diagnostic: Option<TileEffectDiagnostic>,
     candidates: Vec<SlotHandle>,
 }
 impl TileEffects {
     pub(super) fn new(map: Option<&StaticMap>) -> Self {
-        let bounds = map.and_then(StaticMap::bounds);
         Self {
-            bounds,
-            pages: Vec::new(),
+            cells: SparseCellGrid::new(map.and_then(StaticMap::bounds)),
             heap: Vec::new(),
-            active: 0,
             diagnostic: None,
             candidates: Vec::new(),
         }
-    }
-    fn index(&self, cell: CellCoord) -> Option<usize> {
-        Some(self.bounds?.index(cell)?.as_usize())
     }
     pub(super) fn new_pair(
         &self,
         cell: CellCoord,
         id: TileEffectId,
     ) -> Option<(usize, TileEffectId)> {
-        let index = self.index(cell)?;
-        let present = self
-            .pages
-            .get(index / 256)
-            .and_then(Option::as_ref)
-            .is_some_and(|page| {
-                page.cells[index % 256]
-                    .binary_search_by_key(&id, |entry| entry.id)
-                    .is_ok()
-            });
-        (!present).then_some((index, id))
-    }
-    fn cell(&self, index: usize) -> CellCoord {
-        let b = self.bounds.unwrap();
-        CellCoord {
-            x: (i64::from(b.min().x) + (index % b.width()) as i64) as i32,
-            y: (i64::from(b.min().y) + (index / b.width()) as i64) as i32,
-        }
+        let index = self.cells.index(cell)?;
+        self.cells
+            .get(index, id, |entry| entry.id)
+            .is_none()
+            .then_some((index, id))
     }
     pub(super) fn apply(
         &mut self,
@@ -88,89 +62,72 @@ impl TileEffects {
         frame: u64,
         def: &engine_schema::TileEffectDef,
     ) {
-        let Some(index) = self.index(cell) else {
+        let Some(index) = self.cells.index(cell) else {
             return;
         };
-        let page = index / 256;
-        if self.pages.len() <= page {
-            self.pages.resize_with(page + 1, || None);
-        }
-        let page = self.pages[page].get_or_insert_with(|| {
-            Box::new(Page {
-                cells: std::array::from_fn(|_| Vec::new()),
-                active: 0,
-            })
-        });
-        let entries = &mut page.cells[index % 256];
         let expires = frame.saturating_add(def.duration as u64);
-        match entries.binary_search_by_key(&id, |entry| entry.id) {
-            Ok(i) => {
-                let entry = &mut entries[i];
-                if frame >= entry.expires {
-                    entry.next = frame.saturating_add(def.interval as u64);
-                    entry.source = source;
-                    entry.caster_house = caster_house;
-                } else {
-                    // Keep source and its owner paired under a stable choice.
-                    let old_key = (
-                        entry.caster_house.is_none(),
-                        entry.caster_house,
-                        entry.source.is_none(),
-                        entry.source,
-                    );
-                    let new_key = (
-                        caster_house.is_none(),
-                        caster_house,
-                        source.is_none(),
-                        source,
-                    );
-                    if new_key < old_key {
-                        entry.source = source;
-                        entry.caster_house = caster_house;
-                    }
-                }
-                entry.expires = entry.expires.max(expires);
-                let heap_index = entry.heap_index;
-                let wake = entry.expires.min(entry.next);
-                self.reschedule(heap_index, wake);
-            }
-            Err(i) => {
-                let next = frame.saturating_add(def.interval as u64);
-                let heap_index = self.heap.len();
-                entries.insert(
-                    i,
-                    Entry {
-                        id,
-                        expires,
-                        next,
-                        heap_index,
-                        source,
-                        caster_house,
-                    },
-                );
-                self.heap.push(Deadline {
-                    frame: expires.min(next),
-                    cell: index,
-                    id,
-                });
-                self.active += 1;
-                page.active += 1;
-                self.sift_up(heap_index);
+        let heap_index = self.heap.len();
+        let (entry, inserted) = self.cells.get_or_insert_with(
+            index,
+            id,
+            |entry| entry.id,
+            || Entry {
+                id,
+                expires,
+                next: frame.saturating_add(def.interval as u64),
+                heap_index,
+                source,
+                caster_house,
+            },
+        );
+        if inserted {
+            self.heap.push(Deadline {
+                frame: entry.expires.min(entry.next),
+                cell: index,
+                id,
+            });
+            self.sift_up(heap_index);
+            return;
+        }
+
+        if frame >= entry.expires {
+            entry.next = frame.saturating_add(def.interval as u64);
+            entry.source = source;
+            entry.caster_house = caster_house;
+        } else {
+            // Keep source and its owner paired under a stable choice.
+            let old_key = (
+                entry.caster_house.is_none(),
+                entry.caster_house,
+                entry.source.is_none(),
+                entry.source,
+            );
+            let new_key = (
+                caster_house.is_none(),
+                caster_house,
+                source.is_none(),
+                source,
+            );
+            if new_key < old_key {
+                entry.source = source;
+                entry.caster_house = caster_house;
             }
         }
+        entry.expires = entry.expires.max(expires);
+        let heap_index = entry.heap_index;
+        let wake = entry.expires.min(entry.next);
+        self.reschedule(heap_index, wake);
     }
     fn entry(&self, node: Deadline) -> Entry {
-        let entries = &self.pages[node.cell / 256].as_ref().unwrap().cells[node.cell % 256];
-        entries[entries
-            .binary_search_by_key(&node.id, |entry| entry.id)
-            .unwrap()]
+        self.cells
+            .get(node.cell, node.id, |entry| entry.id)
+            .copied()
+            .unwrap()
     }
     fn entry_mut(&mut self, node: Deadline) -> &mut Entry {
-        let entries = &mut self.pages[node.cell / 256].as_mut().unwrap().cells[node.cell % 256];
-        let i = entries
-            .binary_search_by_key(&node.id, |entry| entry.id)
-            .unwrap();
-        &mut entries[i]
+        self.cells
+            .get_mut(node.cell, node.id, |entry| entry.id)
+            .unwrap()
     }
     fn swap_deadlines(&mut self, first: usize, second: usize) {
         self.heap.swap(first, second);
@@ -220,47 +177,35 @@ impl TileEffects {
             self.entry_mut(first).heap_index = 0;
             self.sift_down(0);
         }
-        let page = self.pages[node.cell / 256].as_mut().unwrap();
-        let entries = &mut page.cells[node.cell % 256];
-        let i = entries
-            .binary_search_by_key(&node.id, |entry| entry.id)
+        self.cells
+            .remove(node.cell, node.id, |entry| entry.id)
             .unwrap();
-        entries.remove(i);
-        self.active -= 1;
-        page.active -= 1;
-        if page.active == 0 {
-            self.pages[node.cell / 256] = None;
-        }
     }
     pub(super) fn clear_diagnostic(&mut self) {
         self.diagnostic = None;
     }
     pub(super) fn hash(&self, h: &mut Fnv) {
-        h.u64(self.active as u64);
-        for (page_index, page) in self.pages.iter().enumerate() {
-            if let Some(page) = page {
-                for (offset, entries) in page.cells.iter().enumerate() {
-                    for entry in entries {
-                        h.u64((page_index * 256 + offset) as u64);
-                        h.u32(entry.id.0);
-                        h.u64(entry.expires);
-                        h.u64(entry.next);
-                        h.u64(self.heap[entry.heap_index].frame);
-                        match entry.caster_house {
-                            Some(house) => {
-                                h.u8(1);
-                                h.u32(house.0);
-                            }
-                            None => h.u8(0),
-                        }
-                        if let Some(source) = entry.source {
-                            h.u8(1);
-                            h.u32(source.slot);
-                            h.u32(source.generation);
-                        } else {
-                            h.u8(0);
-                        }
+        h.u64(self.cells.len() as u64);
+        for (index, entries) in self.cells.iter() {
+            for entry in entries {
+                h.u64(index as u64);
+                h.u32(entry.id.0);
+                h.u64(entry.expires);
+                h.u64(entry.next);
+                h.u64(self.heap[entry.heap_index].frame);
+                match entry.caster_house {
+                    Some(house) => {
+                        h.u8(1);
+                        h.u32(house.0);
                     }
+                    None => h.u8(0),
+                }
+                if let Some(source) = entry.source {
+                    h.u8(1);
+                    h.u32(source.slot);
+                    h.u32(source.generation);
+                } else {
+                    h.u8(0);
                 }
             }
         }
@@ -269,7 +214,7 @@ impl TileEffects {
 impl Sim {
     /// Number of active cell/type pairs; no state is retained for untouched cells.
     pub fn active_tile_effects(&self) -> usize {
-        self.tile_effects.active
+        self.tile_effects.cells.len()
     }
     /// Budget overflow from the most recently attempted frame, if any.
     pub fn tile_effect_diagnostic(&self) -> Option<TileEffectDiagnostic> {
@@ -308,7 +253,7 @@ impl Sim {
             }
             let pulse = if self.frame >= entry.next {
                 let def = &self.rules.tile_effects[entry.id.0 as usize];
-                let cell = self.tile_effects.cell(node.cell);
+                let cell = self.tile_effects.cells.cell(node.cell);
                 // A fused frame still advances the deadline, as before, but has
                 // no signals to deliver and therefore needs no spatial query.
                 if !*frame_fused
@@ -509,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn repeated_refresh_keeps_one_deadline_and_releases_the_page() {
+    fn repeated_refresh_keeps_one_deadline_and_expires_the_entry() {
         let map = StaticMap::from_cells(vec![(
             CellCoord { x: 0, y: 0 },
             TerrainCell {
@@ -535,10 +480,14 @@ mod tests {
                 &def,
             );
         }
-        assert_eq!(fields.active, 1);
+        assert_eq!(fields.cells.len(), 1);
         assert_eq!(fields.heap.len(), 1);
         fields.remove_due();
-        assert_eq!(fields.active, 0);
-        assert!(fields.pages[0].is_none());
+        assert_eq!(fields.cells.len(), 0);
+        assert!(fields.heap.is_empty());
+        assert_eq!(
+            fields.new_pair(CellCoord { x: 0, y: 0 }, TileEffectId(0)),
+            Some((0, TileEffectId(0)))
+        );
     }
 }

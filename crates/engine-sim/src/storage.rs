@@ -3,7 +3,7 @@
 
 use super::{
     CellCoord, HouseId, Layer, MAX_ENTITIES, Position, SimFixed, SlotHandle, SpatialPose,
-    StepError, TemplateId,
+    StepError, TemplateId, effective_modifiers::EffectiveModifiers,
 };
 
 /// Owns entity allocation and all slot-indexed component lifecycle data.
@@ -32,6 +32,7 @@ pub(super) struct EntityStore {
     pub(super) modifiers: super::modifiers::Modifiers,
     pub(super) data_links: super::data_link::DataLinks,
     pub(super) statuses: super::status::Statuses,
+    pub(super) effective_modifiers: DenseSparseSet<EffectiveModifiers>,
 }
 
 impl EntityStore {
@@ -60,6 +61,7 @@ impl EntityStore {
             modifiers: super::modifiers::Modifiers::default(),
             data_links: super::data_link::DataLinks::default(),
             statuses: super::status::Statuses::default(),
+            effective_modifiers: DenseSparseSet::default(),
         }
     }
 
@@ -105,9 +107,28 @@ impl EntityStore {
         })
     }
 
+    pub(super) fn invalidate_effective_modifiers(&mut self, entity: SlotHandle) {
+        EffectiveModifiers::invalidate(
+            &mut self.effective_modifiers,
+            entity,
+            self.modifiers.has_entries(entity)
+                || self.data_links.has_entries(entity)
+                || self.statuses.count(entity) != 0,
+        );
+    }
+
     pub(super) fn despawn(&mut self, entity: SlotHandle) {
-        self.modifiers.clear_entity(entity);
+        self.modifiers.clear_entity(entity, |modifiers, target| {
+            EffectiveModifiers::invalidate(
+                &mut self.effective_modifiers,
+                target,
+                modifiers.has_entries(target)
+                    || self.data_links.has_entries(target)
+                    || self.statuses.count(target) != 0,
+            );
+        });
         self.statuses.clear_entity(entity);
+        self.effective_modifiers.remove(entity.slot);
         let i = entity.slot as usize;
         self.live[i] = false;
         self.health.remove(entity.slot);
