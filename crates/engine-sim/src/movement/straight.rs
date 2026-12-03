@@ -54,7 +54,7 @@ pub(super) fn step(from: Position, to: Position, speed: i64) -> (Position, bool)
 }
 
 /// Integer CORDIC vectoring gives an unsigned turn with 16-bit precision.
-pub(super) fn facing(from: Position, to: Position) -> u16 {
+pub(crate) fn facing(from: Position, to: Position) -> u16 {
     let mut x = i128::from(to.x.to_bits()) - i128::from(from.x.to_bits());
     let mut y = i128::from(to.y.to_bits()) - i128::from(from.y.to_bits());
     if x == 0 && y == 0 {

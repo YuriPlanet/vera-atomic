@@ -22,7 +22,10 @@ pub(super) fn max_detector_radius(rules: &Rules) -> Option<i64> {
             entity
                 .visibility_detector_area
                 .and_then(|id| rules.search_areas.get(id.0 as usize))
-                .map(|area| area.radius)
+                .map(|area| match area.shape {
+                    AreaShape::Line { half_width } => area.radius.saturating_add(half_width),
+                    _ => area.radius,
+                })
         })
         .max()
 }
@@ -36,7 +39,7 @@ pub(super) fn supported(rules: &Rules, def: &EntityDef, has_map: bool) -> bool {
     }
     def.visibility_detector_area.is_none_or(|id| {
         rules.search_areas.get(id.0 as usize).is_some_and(|area| {
-            (0..=area_effects::MAX_RADIUS).contains(&area.radius)
+            area_effects::supported(rules, *area)
                 && area.index_tag.is_none()
                 && area.target_filter.is_none()
                 && area.layer.is_none()
@@ -105,7 +108,7 @@ impl Sim {
             Some(detectors),
             |index| self.indexed_pose(index),
             budget,
-            |detector, pose, distance, budget| {
+            |detector, pose, _, budget| {
                 spatial::spend(budget)?;
                 let Some(house) = self.owner_slot(detector) else {
                     return Ok(());
@@ -121,13 +124,16 @@ impl Sim {
                 else {
                     return Ok(());
                 };
-                let distance = if area.shape == AreaShape::Sphere {
-                    let dz = i128::from(pose.z.to_bits()) - i128::from(target_pose.z.to_bits());
-                    dz.checked_mul(dz).and_then(|z| distance.checked_add(z))
-                } else {
-                    Some(distance)
-                };
-                if distance.is_some_and(|d| d <= i128::from(area.radius).pow(2)) {
+                let direction = matches!(
+                    area.shape,
+                    AreaShape::Cone { .. } | AreaShape::Line { .. }
+                )
+                .then(|| {
+                    spatial::Direction::facing(self.facing_slot(detector).expect("live detector"))
+                });
+                let geometry =
+                    spatial::SearchArea::directed(pose, area.radius, area.shape, direction)?;
+                if geometry.distance_squared(target_pose).is_some() {
                     detected = true;
                     return Err(()); // Stop scanning as soon as exposure is established.
                 }

@@ -67,8 +67,24 @@ impl super::super::App {
             && !self.selected.is_empty()
             && points.len() >= 2
         {
+            let ground = points
+                .iter()
+                .all(|&(x, y)| self.terrain_index.is_walkable_cell(x, y));
+            let capability = if ground {
+                engine_client::session::input::InputCapability::Movable
+            } else {
+                engine_client::session::input::InputCapability::AirMovable
+            };
+            let entities: Vec<_> = self
+                .selected_capability(capability)
+                .into_iter()
+                .map(|entity| engine_render_proto::Handle(entity.to_wire()))
+                .collect();
+            if entities.is_empty() {
+                return;
+            }
             self.orders.push_back(PendingInput::Map(Order::Patrol {
-                entities: self.selected.iter().copied().collect(),
+                entities,
                 points,
                 append,
             }));
@@ -208,13 +224,13 @@ impl super::super::App {
                 }
             }
             WindowKey::Action(Action::Guard) => {
-                let entities = self.movable_selected();
+                let entities = self.ground_movable_selected();
                 if let Some(command) = guard_here(entities) {
                     self.orders.push_back(PendingInput::Ability(command));
                 }
             }
             WindowKey::Action(Action::Scatter) => {
-                let entities = self.movable_selected();
+                let entities = self.ground_movable_selected();
                 if !entities.is_empty() {
                     self.orders
                         .push_back(PendingInput::Ability(Command::Scatter {

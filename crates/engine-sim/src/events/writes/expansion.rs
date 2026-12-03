@@ -3,6 +3,12 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+struct LeafBinding {
+    target: Option<SlotHandle>,
+    area_rebound: bool,
+}
+
 impl Sim {
     pub(in crate::events) fn collect_leaves(
         &self,
@@ -83,10 +89,13 @@ impl Sim {
         // An unsuccessful query discards this entire buffer and consumes no
         // splash or placement work regardless of child declaration order.
         if has_area {
+            writes.expanded_rebound.clear();
             for &(rule, effect, event) in &writes.leaves {
                 let mut stack = Vec::new();
-                let mut next = Some((event, effect, 0usize));
-                while let Some((event, effect, depth)) = next.take().or_else(|| stack.pop()) {
+                let mut next = Some((event, effect, 0usize, false));
+                while let Some((event, effect, depth, rebound)) =
+                    next.take().or_else(|| stack.pop())
+                {
                     match effect {
                         Effect::SearchArea(actor, id, child) => {
                             if depth >= effects::MAX_REFERENCE_NODES {
@@ -109,6 +118,7 @@ impl Sim {
                                     },
                                     Effect::Ref(child),
                                     depth + 1,
+                                    true,
                                 ));
                             }
                         }
@@ -119,19 +129,19 @@ impl Sim {
                             spend_effect_work(&mut budget.effects, 1, rule)?;
                             let def = &self.rules.effects[id.0 as usize];
                             if let Some(op) = def.op {
-                                stack.push((event, op, depth + 1));
+                                stack.push((event, op, depth + 1, rebound));
                             } else {
                                 spend_effect_work(&mut budget.effects, def.set.len(), rule)?;
                                 stack.extend(
-                                    def.set
-                                        .iter()
-                                        .rev()
-                                        .map(|&child| (event, Effect::Ref(child), depth + 1)),
+                                    def.set.iter().rev().map(|&child| {
+                                        (event, Effect::Ref(child), depth + 1, rebound)
+                                    }),
                                 );
                             }
                         }
                         effect => {
                             writes.expanded.push((rule, effect, event));
+                            writes.expanded_rebound.push(rebound);
                         }
                     }
                 }
@@ -145,17 +155,25 @@ impl Sim {
         writes.bound_targets.clear();
         if let Some(captured) = captured {
             let original = std::mem::take(leaves);
-            for (rule, effect, event) in original {
+            let original_rebound = std::mem::take(&mut writes.expanded_rebound);
+            for (index, (rule, effect, event)) in original.into_iter().enumerate() {
+                let rebound = has_area && original_rebound[index];
                 if let Some(effect) = cast::group_leaf(effect) {
                     spend_effect_work(&mut budget.effects, captured.len(), rule)?;
                     for &(member, _, _) in captured {
                         if self.is_alive_slot(member) {
                             leaves.push((rule, effect, event));
+                            if has_area {
+                                writes.expanded_rebound.push(rebound);
+                            }
                             writes.bound_targets.push(Some(member));
                         }
                     }
                 } else {
                     leaves.push((rule, effect, event));
+                    if has_area {
+                        writes.expanded_rebound.push(rebound);
+                    }
                     writes.bound_targets.push(None);
                 }
             }
@@ -198,12 +216,18 @@ impl Sim {
                     .map_err(|()| (rule, DiagnosticKind::EffectWorkLimit))?;
             }
             leaves[kept] = (rule, effect, event);
+            if has_area {
+                writes.expanded_rebound[kept] = writes.expanded_rebound[index];
+            }
             if !writes.bound_targets.is_empty() {
                 writes.bound_targets[kept] = writes.bound_targets[index];
             }
             kept += 1;
         }
         leaves.truncate(kept);
+        if has_area {
+            writes.expanded_rebound.truncate(kept);
+        }
         if !writes.bound_targets.is_empty() {
             writes.bound_targets.truncate(kept);
         }
@@ -216,7 +240,10 @@ impl Sim {
                 event,
                 rule,
                 effect,
-                writes.bound_targets.get(index).copied().flatten(),
+                LeafBinding {
+                    target: writes.bound_targets.get(index).copied().flatten(),
+                    area_rebound: has_area && writes.expanded_rebound[index],
+                },
                 &mut writes.pending,
                 budget,
             ) {
@@ -260,10 +287,11 @@ impl Sim {
         event: Event,
         rule: EffectOrigin,
         effect: Effect,
-        bound_target: Option<SlotHandle>,
+        binding: LeafBinding,
         writes: &mut Vec<PendingWrite>,
         budget: &mut WriteBudget,
     ) -> BucketResult {
+        let bound_target = binding.target;
         use crate::topology::TopologyOp;
         if let Effect::MoveTo(
             ActorSelector::Child,
@@ -437,7 +465,16 @@ impl Sim {
             if ground.is_some() {
                 center = None;
             }
-            if !matches!(center, Some(SlotTarget::Entity(_))) && ground.is_none() {
+            let impact_pose = self.projectile_splash_pose(
+                event,
+                actor,
+                warhead,
+                binding.area_rebound || bound_target.is_some(),
+            );
+            if !matches!(center, Some(SlotTarget::Entity(_)))
+                && ground.is_none()
+                && impact_pose.is_none()
+            {
                 return Ok(());
             }
             let Some(damage) = self.eval_integer(event, input) else {
@@ -463,16 +500,20 @@ impl Sim {
             } else {
                 None
             };
-            let contacts = match center {
-                Some(SlotTarget::Entity(center)) => {
-                    self.damage_contacts(center, damage, warhead, &mut budget.splash)
+            let contacts = if let (Some(pose), Some(id)) = (impact_pose, warhead) {
+                self.pose_damage_contacts(pose, damage, id, &mut budget.splash)
+            } else {
+                match center {
+                    Some(SlotTarget::Entity(center)) => {
+                        self.damage_contacts(center, damage, warhead, &mut budget.splash)
+                    }
+                    _ => self.ground_damage_contacts(
+                        Position::at_cell_center(ground.expect("ground center")),
+                        damage,
+                        warhead,
+                        &mut budget.splash,
+                    ),
                 }
-                _ => self.ground_damage_contacts(
-                    Position::at_cell_center(ground.expect("ground center")),
-                    damage,
-                    warhead,
-                    &mut budget.splash,
-                ),
             }
             .map_err(|()| (rule, DiagnosticKind::SplashWorkLimit))?;
             if damage != 0

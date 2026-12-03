@@ -23,6 +23,7 @@ pub(super) struct EntityStore {
     pub(super) health: DenseSparseSet<i64>,
     pub(super) projectiles: DenseSparseSet<super::projectile::Flight>,
     pub(super) airborne: DenseSparseSet<super::airborne::AirborneState>,
+    pub(super) air_flights: DenseSparseSet<super::air_flight::AirFlight>,
     pub(super) airborne_events: DenseSparseSet<super::airborne::PendingEvents>,
     pub(super) force_attack: DenseSparseSet<super::weapons::ForceTarget>,
     pub(super) rally_points: DenseSparseSet<CellCoord>,
@@ -55,6 +56,7 @@ impl EntityStore {
             health: DenseSparseSet::default(),
             projectiles: DenseSparseSet::default(),
             airborne: DenseSparseSet::default(),
+            air_flights: DenseSparseSet::default(),
             airborne_events: DenseSparseSet::default(),
             force_attack: DenseSparseSet::default(),
             rally_points: DenseSparseSet::default(),
@@ -138,6 +140,7 @@ impl EntityStore {
         self.health.remove(entity.slot);
         self.projectiles.remove(entity.slot);
         self.airborne.remove(entity.slot);
+        self.air_flights.remove(entity.slot);
         self.airborne_events.remove(entity.slot);
         self.force_attack.remove(entity.slot);
         self.rally_points.remove(entity.slot);

@@ -18,6 +18,29 @@ pub(super) fn problem(
         .locomotor
         .and_then(|id| rules.locomotors.get(id.0 as usize));
     let ballistic = locomotor.is_some_and(|l| l.mode == Some(LocomotorMode::Ballistic));
+    let flight = locomotor.is_some_and(|l| l.mode == Some(LocomotorMode::Flight));
+    if !(0..=(1024_i64 << 32)).contains(&entity.collision_height)
+        || (entity.collision_height > 0 && !entity.components.contains(&Component::Collider))
+    {
+        return Some(Field(
+            "Collider.Height requires Collider and a bounded nonnegative height",
+        ));
+    }
+    if locomotor
+        .and_then(|l| l.vector_motion.as_ref())
+        .is_some_and(|v| {
+            v.blocked_by_tags
+                .iter()
+                .any(|tag| tag.0 as usize >= rules.tag_count())
+        })
+    {
+        return Some(Field("BlockedByTags reference"));
+    }
+    if flight && (entity.blueprint == Some(true) || entity.footprint.len() > 1) {
+        return Some(Field(
+            "Flight does not support Blueprint or multi-cell Footprint",
+        ));
+    }
     if let Some(field) = topology::template_unsupported_field(entity, has_map, ballistic) {
         return Some(Field(field));
     }
@@ -31,7 +54,7 @@ pub(super) fn problem(
             | Component::Weapons
             | Component::Appearance => true,
             Component::CommandQueue | Component::Abilities => has_map,
-            Component::Collider => ballistic,
+            Component::Collider => true,
         };
         if !supported {
             return Some(RuntimeUnsupportedReason::Component(component));
@@ -50,16 +73,36 @@ pub(super) fn problem(
     if entity.locomotor.is_some() {
         match locomotor {
             None => return Some(Field("Locomotor reference")),
+            Some(l) if !super::valid_contact(rules, l) => {
+                return Some(Field("Locomotor contact configuration"));
+            }
             Some(l) if movement::is_ground_mode(l.mode) && !has_map => {
                 return Some(Field("Locomotor.Mode requires a map"));
             }
             Some(l) if movement::is_ground_mode(l.mode) && !valid_speed(l.speed) => {
                 return Some(Field("Locomotor.Speed for ground movement"));
             }
+            Some(l)
+                if movement::is_ground_mode(l.mode)
+                    && !super::valid_ground_surfaces(l.surfaces) =>
+            {
+                return Some(Field("Locomotor.Surfaces for ground movement"));
+            }
             Some(l) if ballistic && !projectile::valid_locomotor(l) => {
                 return Some(Field("Locomotor.Trajectory or its ballistic parameters"));
             }
-            Some(l) if movement::is_ground_mode(l.mode) || ballistic => {}
+            Some(l)
+                if (flight || ballistic)
+                    && l.vector_motion.as_ref().is_some_and(|v| {
+                        !has_map && (v.blocked_by_terrain || !v.blocked_by_tags.is_empty())
+                    }) =>
+            {
+                return Some(Field("vector collision requires a map"));
+            }
+            Some(l) if flight && (!has_map || !air_flight::valid_controlled_profile(l)) => {
+                return Some(Field("Flight requires a map and valid vector parameters"));
+            }
+            Some(l) if movement::is_ground_mode(l.mode) || ballistic || flight => {}
             Some(_) => return Some(Field("Locomotor.Mode is not executable")),
         }
     }

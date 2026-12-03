@@ -1,13 +1,16 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod air;
 mod combat;
+mod contact;
 mod hash;
 mod motion;
+mod motion_commit;
 mod occupancy;
 mod orders;
 mod relocation;
-mod straight;
+pub(super) mod straight;
 mod yielding;
 
 use super::path_queue::PathQueue;
@@ -27,6 +30,7 @@ pub(crate) fn is_ground_mode(mode: Option<engine_schema::LocomotorMode>) -> bool
             engine_schema::LocomotorMode::GroundTrack
                 | engine_schema::LocomotorMode::GroundWheel
                 | engine_schema::LocomotorMode::Infantry
+                | engine_schema::LocomotorMode::Teleport
         )
     )
 }
@@ -57,6 +61,7 @@ pub struct MovementWork {
     pub yield_modifier_checks: usize,
     pub yield_modifier_budget_exhausted: bool,
     pub yields_awarded: usize,
+    pub contact_checks: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +79,9 @@ pub enum MovementDiagnosticKind {
     FormationFull,
     Congested,
     CombatBudget,
+    AirBoundary,
+    AirProfile,
+    ContactBudget,
 }
 impl MovementDiagnosticKind {
     pub fn is_order_rejection(self) -> bool {
@@ -112,7 +120,7 @@ struct Anchor {
     cell: Option<CellCoord>,
     facing: u16,
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Unit {
     path: VecDeque<CellCoord>,
     straight: bool,
@@ -132,6 +140,7 @@ struct Unit {
     combat_paused: bool,
     force_movement: bool,
     guard_retry_at: Option<u64>,
+    last_contact: Option<(SlotHandle, CellCoord)>,
 }
 #[derive(Default)]
 pub(super) struct Movement {
@@ -151,6 +160,8 @@ pub(super) struct Movement {
     diagnostics: Vec<MovementDiagnostic>,
     reservations: MotionReservations,
     deltas: Vec<MotionDelta>,
+    contact_work_remaining: usize,
+    contact_seen: Vec<Option<(u64, u32)>>,
 }
 
 #[derive(Clone, Copy)]
@@ -171,6 +182,14 @@ enum MotionAction {
     CancelPendingYield,
     Blocked(Option<YieldRequest>),
     StraightBlocked,
+    Contact {
+        target: SlotHandle,
+        cell: CellCoord,
+    },
+    ContactDeferred,
+    Teleport {
+        cell: CellCoord,
+    },
     ReleaseInvalidReservation {
         from: CellCoord,
         reserved: CellCoord,
@@ -335,6 +354,15 @@ impl Movement {
 }
 
 impl Sim {
+    pub(super) fn actual_ground_occupant(&self, cell: CellCoord) -> Option<SlotHandle> {
+        let entity = self.movement.occupancy.owner(cell)?;
+        (self.is_alive_slot(entity)
+            && (self.movement.occupancy.is_footprint(cell)
+                || self.spatial_pose_slot(entity).is_some_and(|pose| {
+                    pose.layer == Layer::Ground && pose.position.cell_floor() == cell
+                })))
+        .then_some(entity)
+    }
     /// Suspend incompatible queued searches and wake them only on a profile edge.
     pub(super) fn ground_locomotor_changed(&mut self, entity: SlotHandle) {
         let Some(unit) = self.movement.units.get(entity.slot) else {
@@ -376,6 +404,9 @@ impl Sim {
 
     pub fn movement_status(&self, id: EntityId) -> Option<MovementStatus> {
         let entity = self.registry.get(id)?;
+        if let Some(status) = self.air_movement_status(entity) {
+            return Some(status);
+        }
         if !self.is_alive_slot(entity) {
             return None;
         }
@@ -401,7 +432,11 @@ impl Sim {
             ..self.movement.work
         }
     }
-    pub(super) fn advance_movement(&mut self) {
+    pub(super) fn advance_movement<const TRACE: bool>(
+        &mut self,
+        frame_derived: &mut usize,
+        frame_fused: &mut bool,
+    ) {
         self.update_combat_movement();
         let Some(map) = self.map.as_ref() else {
             return;
@@ -440,6 +475,14 @@ impl Sim {
             }) {
                 unit.surface_paused = true;
                 self.movement.active.set(entity.slot as usize, false);
+                continue;
+            }
+            if locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
+                && unit.reserved.is_none()
+            {
+                unit.path.clear();
+                unit.path.push_back(target);
+                unit.straight = false;
                 continue;
             }
             if unit.reserved.is_none()
@@ -563,11 +606,22 @@ impl Sim {
             }
         }
         self.plan_motion();
+        let mut contact_budget = self.movement.contact_work_remaining;
         let mut deltas = std::mem::take(&mut self.movement.deltas);
         for &delta in &deltas {
             self.commit_motion(delta);
         }
         for MotionDelta { entity, action } in deltas.drain(..) {
+            if let MotionAction::Contact { target, cell } = action {
+                self.dispatch_contact::<TRACE>(
+                    entity,
+                    target,
+                    cell,
+                    &mut contact_budget,
+                    frame_derived,
+                    frame_fused,
+                );
+            }
             if let MotionAction::Blocked(Some(YieldRequest { from, to, next })) = action
                 && self.movement.active.contains(entity.slot as usize)
                 && self
@@ -583,6 +637,7 @@ impl Sim {
             }
         }
         self.movement.deltas = deltas;
+        self.movement.work.contact_checks = contact::CONTACT_WORK_PER_FRAME - contact_budget;
     }
 }
 impl Movement {

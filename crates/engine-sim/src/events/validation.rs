@@ -8,6 +8,10 @@ mod entities;
 pub(super) mod primitives;
 pub(crate) use primitives::ability_effects_supported;
 
+fn valid_ground_surfaces(surfaces: engine_schema::SurfaceMask) -> bool {
+    surfaces.0 & 3 != 0 && surfaces.0 & !7 == 0
+}
+
 /// Capability checks belong to the executor, not the static compiler.
 pub(crate) fn compute_unsupported(
     rules: &Rules,
@@ -104,22 +108,22 @@ pub(crate) fn compute_unsupported(
             (
                 status.override_locomotor.is_none_or(|id| {
                     rules.locomotors.get(id.0 as usize).is_some_and(|l| {
-                        if movement::is_ground_mode(l.mode) {
-                            has_map
-                                && valid_speed(l.speed)
-                                && l.turn_rate <= 32768
-                                && l.speed_by_land.iter().all(|speed| *speed >= 0)
-                                && l.surfaces.0 != 0
-                                && l.surfaces.0 & !7 == 0
-                        } else {
-                            matches!(
-                                l.mode,
-                                Some(
-                                    engine_schema::LocomotorMode::Ballistic
-                                        | engine_schema::LocomotorMode::Flight
-                                )
-                            ) && vector_motion::valid_locomotor(l)
-                        }
+                        valid_contact(rules, l)
+                            && if movement::is_ground_mode(l.mode) {
+                                has_map
+                                    && valid_speed(l.speed)
+                                    && l.turn_rate <= 32768
+                                    && l.speed_by_land.iter().all(|speed| *speed >= 0)
+                                    && valid_ground_surfaces(l.surfaces)
+                            } else {
+                                matches!(
+                                    l.mode,
+                                    Some(
+                                        engine_schema::LocomotorMode::Ballistic
+                                            | engine_schema::LocomotorMode::Flight
+                                    )
+                                ) && vector_motion::valid_locomotor(l)
+                            }
                     })
                 }),
                 "OverrideLocomotor (unsupported or invalid movement parameters)",
@@ -201,7 +205,10 @@ pub(crate) fn compute_unsupported(
         ) || (has_map
             && matches!(
                 e.event,
-                EventKind::CellEntered | EventKind::Landed | EventKind::LandingBlocked
+                EventKind::CellEntered
+                    | EventKind::Landed
+                    | EventKind::LandingBlocked
+                    | EventKind::Contact
             ))
             || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
             || damage_event
@@ -220,6 +227,7 @@ pub(crate) fn compute_unsupported(
             | EventKind::Landed
             | EventKind::LandingBlocked
             | EventKind::MotionTimeout
+            | EventKind::Contact
             | EventKind::StatusExpired(_) => true,
             EventKind::CounterChanged(id) => scope_ok(ActorSelector::Self_, id),
             EventKind::CustomSignal(_) | EventKind::PeriodicTick(_) => !e.global || status_event,
@@ -507,9 +515,41 @@ fn valid_speed(speed: Option<i64>) -> bool {
     speed.is_some_and(|value| (1..=(1i64 << 32)).contains(&value))
 }
 
+fn valid_contact(rules: &Rules, locomotor: &engine_schema::LocomotorDef) -> bool {
+    let has_tags = !locomotor.crush_tags.is_empty();
+    (!has_tags && locomotor.crush_filter.is_none())
+        || (has_tags
+            && matches!(
+                locomotor.mode,
+                Some(
+                    engine_schema::LocomotorMode::GroundTrack
+                        | engine_schema::LocomotorMode::GroundWheel
+                        | engine_schema::LocomotorMode::Infantry
+                )
+            )
+            && locomotor
+                .crush_tags
+                .iter()
+                .all(|tag| (tag.0 as usize) < rules.tag_count())
+            && locomotor
+                .crush_filter
+                .is_none_or(|id| target_filter::supported(rules, id)))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::valid_speed;
+    use super::{valid_ground_surfaces, valid_speed};
+
+    #[test]
+    fn ground_and_teleport_surfaces_require_ground_or_water() {
+        use engine_schema::SurfaceMask;
+        for mask in [0, 4, 8, 12] {
+            assert!(!valid_ground_surfaces(SurfaceMask(mask)));
+        }
+        for mask in [1, 2, 3, 5, 6, 7] {
+            assert!(valid_ground_surfaces(SurfaceMask(mask)));
+        }
+    }
 
     #[test]
     fn validates_stored_speed_boundaries() {

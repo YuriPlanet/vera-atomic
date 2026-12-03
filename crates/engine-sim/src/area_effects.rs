@@ -8,7 +8,8 @@ use std::collections::BinaryHeap;
 use engine_schema::{AreaLayer, AreaSort, Relation, SearchAreaDef};
 
 use super::{
-    Layer, Rules, Sim, SlotHandle, SlotTarget, SpatialPose, events::Event, spatial, target_filter,
+    Layer, Position, Rules, Sim, SlotHandle, SlotTarget, SpatialPose, events::Event, spatial,
+    target_filter,
 };
 
 pub(super) const MAX_RADIUS: i64 = 64 << 32;
@@ -16,6 +17,13 @@ const MAX_TARGETS: u16 = 256;
 
 pub(super) fn supported(rules: &Rules, area: SearchAreaDef) -> bool {
     (0..=MAX_RADIUS).contains(&area.radius)
+        && match area.shape {
+            engine_schema::AreaShape::Cone { cos_half_angle } => {
+                (0..=1_i64 << 32).contains(&cos_half_angle)
+            }
+            engine_schema::AreaShape::Line { half_width } => (0..=MAX_RADIUS).contains(&half_width),
+            _ => true,
+        }
         && (1..=MAX_TARGETS).contains(&area.max_targets)
         && area
             .index_tag
@@ -40,6 +48,39 @@ pub(super) struct AreaMatch {
 }
 
 impl Sim {
+    pub(super) fn area_geometry(
+        &self,
+        origin: SlotHandle,
+        pose: SpatialPose,
+        event: Event,
+        area: SearchAreaDef,
+    ) -> Result<spatial::SearchArea, ()> {
+        let direction = if matches!(
+            area.shape,
+            engine_schema::AreaShape::Cone { .. } | engine_schema::AreaShape::Line { .. }
+        ) {
+            let target = event
+                .target_cell
+                .map(Position::at_cell_center)
+                .or_else(|| event.target.and_then(|target| self.position_slot(target)));
+            let caster = match event.subject {
+                SlotTarget::Entity(entity) if self.is_alive_slot(entity) => entity,
+                _ => origin,
+            };
+            Some(
+                target
+                    .and_then(|target| spatial::Direction::between(pose.position, target))
+                    .unwrap_or_else(|| {
+                        spatial::Direction::facing(
+                            self.facing_slot(caster).expect("live area caster"),
+                        )
+                    }),
+            )
+        } else {
+            None
+        };
+        spatial::SearchArea::directed(pose, area.radius, area.shape, direction)
+    }
     pub(super) fn visit_area_matches(
         &self,
         origin: SlotHandle,
@@ -73,7 +114,7 @@ impl Sim {
     ) -> Result<(), ()> {
         let (default_relation, weapon_footprints) = mode;
         let (origin, pose) = origin_pose;
-        let geometry = spatial::SearchArea::world(pose, area.radius, area.shape)?;
+        let geometry = self.area_geometry(origin, pose, event, area)?;
         let relation_source = match event.subject {
             SlotTarget::Entity(entity) if self.is_alive_slot(entity) => entity,
             _ => origin,
@@ -160,7 +201,7 @@ impl Sim {
         {
             let mut candidates = Vec::new();
             self.movement
-                .visit_footprints(first, last, budget, |_, target| {
+                .visit_footprints(first, last, budget, |cell, target| {
                     let Some((indexed, pose)) = self.indexed_pose(target.slot) else {
                         return Ok(());
                     };
@@ -173,18 +214,18 @@ impl Sim {
                     {
                         return Ok(());
                     }
-                    candidates.push(target);
+                    let position = Position::at_cell_center(cell);
+                    let contact = SpatialPose { position, ..pose };
+                    if let Some(distance) = geometry.distance_squared(contact) {
+                        candidates.push((target, distance, cell.y, cell.x, contact));
+                    }
                     Ok(())
                 })?;
-            candidates.sort_unstable();
-            candidates.dedup();
-            for target in candidates {
-                let Some((contact, _)) = self.weapon_contact_pose(pose, target, budget)? else {
-                    continue;
-                };
-                if let Some(distance) = geometry.distance_squared(contact) {
-                    process(target, contact, distance, budget)?;
-                }
+            candidates
+                .sort_unstable_by_key(|&(target, distance, y, x, _)| (target, distance, y, x));
+            candidates.dedup_by_key(|entry| entry.0);
+            for (target, distance, _, _, contact) in candidates {
+                process(target, contact, distance, budget)?;
             }
         }
         Ok(())
@@ -217,7 +258,13 @@ impl Sim {
             (origin, pose),
             event,
             area,
-            (None, false),
+            (
+                None,
+                matches!(
+                    area.shape,
+                    engine_schema::AreaShape::Cone { .. } | engine_schema::AreaShape::Line { .. }
+                ),
+            ),
             budget,
             |candidate, _, _, _| {
                 if matches.len() < limit {

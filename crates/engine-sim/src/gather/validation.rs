@@ -42,18 +42,15 @@ pub(super) fn validate(
         let Some(cycle) = &entity.route_cycle else {
             continue;
         };
-        let ground = entity
+        let movement = entity
             .locomotor
             .and_then(|id| rules.locomotors.get(id.0 as usize))
             .is_some_and(|locomotor| {
-                matches!(
-                    locomotor.mode,
-                    Some(
-                        engine_schema::LocomotorMode::GroundTrack
-                            | engine_schema::LocomotorMode::GroundWheel
-                            | engine_schema::LocomotorMode::Infantry
-                    )
-                )
+                crate::movement::is_ground_mode(locomotor.mode)
+                    || (matches!(
+                        cycle.source,
+                        engine_schema::RouteCycleSource::EntityFilter { .. }
+                    ) && locomotor.mode == Some(engine_schema::LocomotorMode::Flight))
             });
         let counters = cycle.counters.iter().all(|id| {
             entity.counters.contains(id)
@@ -61,13 +58,28 @@ pub(super) fn validate(
                     counter.scope == Scope::Entity && counter.min < counter.max
                 })
         });
-        let resources = !cycle.resources.is_empty()
-            && cycle.resources.len() <= 16
-            && cycle.resources.len() == cycle.counters.len()
-            && cycle
-                .resources
-                .iter()
-                .all(|id| rules.tile_resources.get(id.0 as usize).is_some());
+        let resources =
+            match &cycle.source {
+                engine_schema::RouteCycleSource::TileResources(resources) => {
+                    !resources.is_empty()
+                        && resources.len() <= 16
+                        && resources.len() == cycle.counters.len()
+                        && resources
+                            .iter()
+                            .all(|id| rules.tile_resources.get(id.0 as usize).is_some())
+                }
+                engine_schema::RouteCycleSource::EntityFilter { filter, signal } => {
+                    let source_filter = costs.get_mut(filter.0 as usize).is_some_and(|cost| {
+                        if *cost == usize::MAX {
+                            *cost = filter_cost(rules, *filter, conditions).unwrap_or(0);
+                        }
+                        *cost != 0
+                    });
+                    source_filter && cycle.counters.len() == 1 && entity.events.contains(signal)
+                    && rules.rules().get(signal.0 as usize).is_some_and(|event|
+                        matches!(event.event, EventKind::CustomSignal(id) if id == *signal))
+                }
+            };
         let filter = cycle.depot_filter.is_some_and(|id| {
             let Some(cost) = costs.get_mut(id.0 as usize) else {
                 return false;
@@ -93,7 +105,7 @@ pub(super) fn validate(
             );
         }
         if !has_map
-            || !ground
+            || !movement
             || !counters
             || !resources
             || !signal

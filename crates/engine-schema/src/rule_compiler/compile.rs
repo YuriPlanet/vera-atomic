@@ -9,7 +9,9 @@ use crate::{Compilation, CounterDef, CounterId, Rules, Scope, Symbols, TagId, Te
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+mod area;
 mod locomotor;
+mod route;
 
 type Key = (String, String);
 
@@ -126,32 +128,16 @@ pub fn compile(
                 if blueprint == Some(true) && !s.fields.contains_key("Footprint") {
                     r.report(&s.fields["Blueprint"], "Blueprint=yes requires Footprint");
                 }
-                let route_cycle = if s.fields.keys().any(|key| key.starts_with("RouteCycle.")) {
-                    let resources: Vec<TileResourceId> =
-                        r.required("RouteCycle.Resources").unwrap_or_default();
-                    let counters: Vec<CounterId> =
-                        r.required("RouteCycle.Counters").unwrap_or_default();
-                    let depot_filter = r.required("RouteCycle.DepotFilter");
-                    let signal = r.required("RouteCycle.Signal");
-                    let period = r.required("RouteCycle.Period").unwrap_or(0u64);
-                    let auto_start = r.optional("RouteCycle.AutoStart").unwrap_or(false);
-                    if resources.is_empty() || resources.len() != counters.len() || period == 0 {
-                        r.errors.push(error(&s.location.source, &s.location.section, s.location.line,
-                            "RouteCycle requires equally sized nonempty Resources/Counters and positive Period"));
-                    }
-                    Some(RouteCycleDef {
-                        resources,
-                        counters,
-                        depot_filter,
-                        signal,
-                        period,
-                        auto_start,
-                    })
-                } else {
-                    None
-                };
+                let route_cycle = route::compile(&mut r);
+                let collision_height = r.optional::<Fixed>("Collider.Height").map_or(0, |v| v.0);
+                if !(0..=(1024_i64 << 32)).contains(&collision_height)
+                    && let Some(field) = s.fields.get("Collider.Height")
+                {
+                    r.report(field, "Collider.Height must be between 0 and 1024 cells");
+                }
                 tables.entities.push(EntityDef {
                     route_cycle,
+                    collision_height,
                     visibility_hidden_tag: r.optional("Visibility.HiddenTag"),
                     visibility_detector_tag: r.optional("Visibility.DetectorTag"),
                     visibility_detector_area: r.optional("Visibility.DetectorArea"),
@@ -277,7 +263,7 @@ pub fn compile(
                 }
                 tables.search_areas.push(SearchAreaDef {
                     radius,
-                    shape: r.optional("Shape").unwrap_or_default(),
+                    shape: area::shape(&mut r),
                     sort_mode: r.optional("SortMode").unwrap_or_default(),
                     max_targets,
                     layer: r.optional("Layer"),
@@ -531,19 +517,24 @@ pub fn compile(
                     .get(id.0 as usize)
                     .is_some_and(|c| c.scope == Scope::Entity)
         });
-        let unique_resources = cycle
-            .resources
-            .iter()
-            .copied()
-            .collect::<BTreeSet<_>>()
-            .len()
-            == cycle.resources.len();
+        let valid_source = match &cycle.source {
+            RouteCycleSource::TileResources(resources) => {
+                resources.iter().copied().collect::<BTreeSet<_>>().len() == resources.len()
+            }
+            RouteCycleSource::EntityFilter { signal, .. } => {
+                entity.events.contains(signal)
+                    && tables
+                        .events
+                        .get(signal.0 as usize)
+                        .is_some_and(|event| event.event == EventOp::CustomSignal(*signal))
+            }
+        };
         if !valid_counters
-            || !unique_resources
+            || !valid_source
             || cycle.signal.is_none_or(|id| !entity.events.contains(&id))
         {
             errors.push(error(&section.location.source, &section.location.section, section.location.line,
-                "RouteCycle requires unique resources, mounted Entity counters and a mounted signal event"));
+                "RouteCycle requires unique resources or a mounted source signal, mounted Entity counters and a mounted depot signal"));
         }
     }
     if !errors.is_empty() {
@@ -611,6 +602,13 @@ fn check_entity_components(
         .zip(ordered.iter().filter(|s| s.kind == "Entity"))
     {
         let required = [
+            (
+                "Collider.Height",
+                section
+                    .fields
+                    .contains_key("Collider.Height")
+                    .then_some(Component::Collider),
+            ),
             ("Vitality.MaxHP", entity.max_hp.map(|_| Component::Vitality)),
             ("Vitality.Armor", entity.armor.map(|_| Component::Vitality)),
             (

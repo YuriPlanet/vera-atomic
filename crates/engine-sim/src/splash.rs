@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bounded splash contacts and damage falloff.
+use super::events::{Bucket, Event};
 use super::*;
-use engine_schema::WarheadId;
+use engine_schema::{ActorSelector, WarheadId};
 
 pub(super) enum DamageContacts {
     Direct(Option<(SlotHandle, i64)>),
@@ -21,6 +22,33 @@ impl DamageContacts {
 }
 
 impl Sim {
+    /// Return the real projectile impact only for the original effect binding.
+    pub(super) fn projectile_splash_pose(
+        &self,
+        event: Event,
+        actor: ActorSelector,
+        warhead: Option<WarheadId>,
+        rebound: bool,
+    ) -> Option<SpatialPose> {
+        if event.bucket != Some(Bucket::ReachTarget)
+            || rebound
+            || !matches!(actor, ActorSelector::Self_ | ActorSelector::Target)
+        {
+            return None;
+        }
+        let SlotTarget::Entity(entity) = event.subject else {
+            return None;
+        };
+        let def = &self.rules.warheads[warhead?.0 as usize];
+        if def.cell_spread <= 0
+            || (def.splash_shape != engine_schema::SplashShape::Sphere
+                && !self.is_swept_projectile_impact(entity))
+        {
+            return None;
+        }
+        self.entities.projectiles.get(entity.slot)?;
+        self.spatial_pose_slot(entity)
+    }
     /// Expand direct or area damage before merging and reserving writes.
     /// Only area searches spend the shared spatial work budget.
     pub(super) fn damage_contacts(
@@ -31,10 +59,10 @@ impl Sim {
         budget: &mut usize,
     ) -> Result<DamageContacts, ()> {
         if let Some(id) = warhead.filter(|id| self.rules.warheads[id.0 as usize].cell_spread > 0) {
-            let Some(position) = self.position_slot(center) else {
+            let Some(pose) = self.spatial_pose_slot(center) else {
                 return Ok(DamageContacts::Direct(None));
             };
-            self.ground_damage_contacts(position, damage, Some(id), budget)
+            self.pose_damage_contacts(pose, damage, id, budget)
         } else {
             Ok(DamageContacts::Direct(Some((center, damage))))
         }
@@ -52,7 +80,23 @@ impl Sim {
         else {
             return Ok(DamageContacts::Direct(None));
         };
-        let mut contacts = self.splash_contacts(center, id, budget)?;
+        let pose = SpatialPose {
+            position: center,
+            z: self.terrain_z(center).unwrap_or(SimFixed::from_bits(0)),
+            layer: Layer::Ground,
+            surface_id: 0,
+        };
+        self.pose_damage_contacts(pose, damage, id, budget)
+    }
+
+    pub(super) fn pose_damage_contacts(
+        &self,
+        pose: SpatialPose,
+        damage: i64,
+        id: WarheadId,
+        budget: &mut usize,
+    ) -> Result<DamageContacts, ()> {
+        let mut contacts = self.splash_contacts_at(pose, id, budget)?;
         for (_, factor) in &mut contacts {
             *factor = (i128::from(damage) * i128::from(*factor) / (1_i128 << 32)) as i64;
         }
@@ -60,14 +104,34 @@ impl Sim {
     }
 
     /// Positive-radius warheads only. Scale is Q32.32, before armor response.
+    #[cfg(test)]
     pub(super) fn splash_contacts(
         &self,
         center: Position,
         warhead: WarheadId,
         budget: &mut usize,
     ) -> Result<Vec<(SlotHandle, i64)>, ()> {
+        let pose = SpatialPose {
+            position: center,
+            z: self.terrain_z(center).unwrap_or(SimFixed::from_bits(0)),
+            layer: Layer::Ground,
+            surface_id: 0,
+        };
+        self.splash_contacts_at(pose, warhead, budget)
+    }
+
+    fn splash_contacts_at(
+        &self,
+        center: SpatialPose,
+        warhead: WarheadId,
+        budget: &mut usize,
+    ) -> Result<Vec<(SlotHandle, i64)>, ()> {
         let def = &self.rules.warheads[warhead.0 as usize];
-        let area = spatial::SearchArea::new(center, def.cell_spread)?;
+        let area = spatial::SearchArea::world(
+            center,
+            def.cell_spread,
+            engine_schema::AreaShape::Cylinder,
+        )?;
         let mut contacts = self.spatial.in_splash(
             area,
             def.splash_shape,
@@ -104,7 +168,10 @@ impl Sim {
                             x: SimFixed::from_bits((i64::from(cell.x) << 32) + (1_i64 << 31)),
                             y: SimFixed::from_bits((i64::from(cell.y) << 32) + (1_i64 << 31)),
                         };
-                        if let Some(distance) = area.splash_distance(position, def.splash_shape) {
+                        if let Some(distance) = area.splash_pose_distance(
+                            SpatialPose { position, ..pose },
+                            def.splash_shape,
+                        ) {
                             contacts.push((entity, distance));
                         }
                         Ok(())
@@ -123,5 +190,9 @@ impl Sim {
     }
 }
 
+#[cfg(test)]
+mod rebound_tests;
+#[cfg(test)]
+mod sphere_tests;
 #[cfg(test)]
 mod tests;

@@ -130,7 +130,7 @@ fn gather_order(
                         .template(entity)
                         .and_then(|id| host.rules().templates().get(id.0 as usize))
                         .and_then(|def| def.route_cycle.as_ref())
-                        .is_some_and(|cycle| cycle.resources.contains(&resource))
+                        .is_some_and(|cycle| matches!(&cycle.source, engine_schema::RouteCycleSource::TileResources(resources) if resources.contains(&resource)))
             })
             .collect();
         if !entities.is_empty() {
@@ -222,6 +222,23 @@ fn ordinary_click(
     }
 }
 impl super::App {
+    fn pick_movement_target(
+        &self,
+        camera: &Camera,
+        summary: engine_client::session::input::InputSummary,
+    ) -> Option<((i32, i32), engine_client::session::input::InputCapability)> {
+        let target = self.terrain_index.pick_cell(camera, self.cursor)?;
+        let walkable = self.terrain_index.pick_walkable(camera, self.cursor) == Some(target);
+        Some((target, summary.movement_capability(walkable)?))
+    }
+
+    fn movement_summary(&self) -> Option<engine_client::session::input::InputSummary> {
+        self.session
+            .host
+            .input_frame(&self.frame, LOCAL_HOUSE)
+            .map(|input| input.selection_summary(&self.selected, None))
+    }
+
     pub(crate) fn pick_entity(&self, camera: &Camera) -> Option<EntityId> {
         self.pick_at(camera, &self.display_frame, &self.display_sprites)
     }
@@ -245,10 +262,13 @@ impl super::App {
     }
 
     fn issue_move(&mut self, camera: &Camera) -> bool {
-        let Some(target) = self.terrain_index.pick_walkable(camera, self.cursor) else {
+        let Some((target, capability)) = self
+            .movement_summary()
+            .and_then(|summary| self.pick_movement_target(camera, summary))
+        else {
             return false;
         };
-        let entities = self.movable_selected();
+        let entities = self.selected_capability(capability);
         if entities.is_empty() {
             return false;
         }
@@ -283,8 +303,11 @@ impl super::App {
     }
 
     fn context_order(&mut self, camera: &Camera) -> bool {
-        if let Some(points) = &mut self.patrol {
-            if let Some(target) = self.terrain_index.pick_walkable(camera, self.cursor) {
+        if self.patrol.is_some() {
+            let target = self
+                .movement_summary()
+                .and_then(|summary| self.pick_movement_target(camera, summary));
+            if let (Some((target, _)), Some(points)) = (target, self.patrol.as_mut()) {
                 if points.len() < engine_net::MAX_WAYPOINTS {
                     points.push(target);
                 }
@@ -577,6 +600,10 @@ impl super::App {
         self.selected_capability(engine_client::session::input::InputCapability::Movable)
     }
 
+    fn ground_movable_selected(&self) -> Vec<EntityId> {
+        self.selected_capability(engine_client::session::input::InputCapability::GroundMovable)
+    }
+
     fn selected_capability(
         &self,
         capability: engine_client::session::input::InputCapability,
@@ -590,7 +617,7 @@ impl super::App {
 
     pub(super) fn issue_target(&mut self, camera: &Camera, mode: TargetMode, append: bool) -> bool {
         let entities = match mode {
-            TargetMode::Guard | TargetMode::AttackMove => self.movable_selected(),
+            TargetMode::Guard | TargetMode::AttackMove => self.ground_movable_selected(),
             TargetMode::Rally => self.owned_selected(true),
             TargetMode::ForceAttack => {
                 self.selected_capability(engine_client::session::input::InputCapability::Armed)

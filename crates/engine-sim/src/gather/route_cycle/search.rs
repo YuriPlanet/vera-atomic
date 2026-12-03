@@ -3,7 +3,7 @@
 
 //! Bounded selection of resource cells and eligible depot approaches.
 
-use super::Task;
+use super::{Task, TaskSource};
 use crate::{CellCoord, Event, Sim, SlotHandle, SlotTarget};
 use engine_schema::FilterId;
 
@@ -36,6 +36,25 @@ fn neighbor(cell: CellCoord, dx: i32, dy: i32) -> Option<CellCoord> {
 }
 
 impl Sim {
+    fn ground_route_cell_available(&self, entity: SlotHandle, cell: CellCoord) -> bool {
+        let Some(map) = self.map.as_ref() else {
+            return false;
+        };
+        let template = self.entities.templates[entity.slot as usize];
+        let flight = self.rules.templates()[template.0 as usize]
+            .locomotor
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+            .is_some_and(|locomotor| locomotor.mode == Some(engine_schema::LocomotorMode::Flight));
+        if flight {
+            return map.cell(cell).is_some();
+        }
+        let Ok(Some(profile)) = self.effective_ground_locomotor(entity) else {
+            return false;
+        };
+        map.cell(cell).is_some_and(|terrain| {
+            crate::movement::terrain_allows(self.rules.locomotors.get(profile.0 as usize), terrain)
+        }) && self.movement.cell_available_to(Some(map), cell, entity)
+    }
     pub(super) fn valid_depot(
         &self,
         worker: SlotHandle,
@@ -44,8 +63,21 @@ impl Sim {
         cost: usize,
         work: &mut usize,
     ) -> Result<bool, ()> {
+        self.valid_endpoint(worker, depot, filter, cost, work, true)
+    }
+
+    pub(super) fn valid_endpoint(
+        &self,
+        worker: SlotHandle,
+        depot: SlotHandle,
+        filter: Option<FilterId>,
+        cost: usize,
+        work: &mut usize,
+        same_house: bool,
+    ) -> Result<bool, ()> {
         if !self.is_alive_slot(depot)
-            || self.owner_slot(worker) != self.owner_slot(depot)
+            || (same_house && self.owner_slot(worker) != self.owner_slot(depot))
+            || worker == depot
             || self.spatial_pose_slot(depot).is_none()
             || self.topology_blueprint_pending(depot)
         {
@@ -80,6 +112,17 @@ impl Sim {
         cost: usize,
         work: &mut usize,
     ) {
+        self.choose_endpoint(task, filter, cost, work, true);
+    }
+
+    pub(super) fn choose_endpoint(
+        &self,
+        task: &mut Task,
+        filter: Option<FilterId>,
+        cost: usize,
+        work: &mut usize,
+        same_house: bool,
+    ) {
         let len = self.entities.live.len();
         while task.cursor < len && *work > 0 {
             *work -= 1;
@@ -93,7 +136,7 @@ impl Sim {
                 slot: i as u32,
                 generation: self.entities.generations[i],
             };
-            match self.valid_depot(task.owner, depot, filter, cost, work) {
+            match self.valid_endpoint(task.owner, depot, filter, cost, work, same_house) {
                 Ok(true) => {}
                 Ok(false) => {
                     task.cursor += 1;
@@ -130,10 +173,7 @@ impl Sim {
                 let Some(cell) = neighbor(base, dx, dy) else {
                     continue;
                 };
-                if !self
-                    .movement
-                    .cell_available_to(self.map.as_deref(), cell, task.owner)
-                {
+                if !self.ground_route_cell_available(task.owner, cell) {
                     continue;
                 }
                 let candidate = (distance(task.last_cell, cell), cell, depot);
@@ -181,6 +221,9 @@ impl Sim {
         }
     }
     pub(super) fn choose_resource(&self, task: &mut Task, work: &mut usize) {
+        let TaskSource::Resource(resource) = task.source else {
+            return;
+        };
         let Some(map) = self.map.as_ref() else {
             return;
         };
@@ -240,10 +283,10 @@ impl Sim {
             let cell = CellCoord { x, y };
             if Some(cell) == task.excluded
                 || bounds.index(cell).is_none()
-                || !self.movement.cell_available_to(Some(map), cell, task.owner)
+                || !self.ground_route_cell_available(task.owner, cell)
                 || self
                     .tile_resources
-                    .amount(cell, task.resource)
+                    .amount(cell, resource)
                     .is_none_or(|amount| amount <= 0)
             {
                 continue;

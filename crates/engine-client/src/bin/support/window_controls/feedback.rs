@@ -157,7 +157,7 @@ impl super::super::App {
         let summary = input.selection_summary(&self.selected, picked);
         if let Some(mode) = mode {
             let capable = match mode {
-                TargetMode::Guard | TargetMode::AttackMove => summary.movable,
+                TargetMode::Guard | TargetMode::AttackMove => summary.ground_movable,
                 TargetMode::Rally => summary.factory,
                 TargetMode::ForceAttack => summary.armed,
             };
@@ -184,24 +184,14 @@ impl super::super::App {
             click_chord(self.control, self.shift, self.alt),
             Some(Chord::ForceMove)
         ) {
-            return if summary.movable
-                && self
-                    .terrain_index
-                    .pick_walkable(camera, self.cursor)
-                    .is_some()
-            {
+            return if self.pick_movement_target(camera, summary).is_some() {
                 CursorKind::Move
             } else {
                 CursorKind::Blocked
             };
         }
         if self.patrol.is_some() {
-            return if summary.movable
-                && self
-                    .terrain_index
-                    .pick_walkable(camera, self.cursor)
-                    .is_some()
-            {
+            return if self.pick_movement_target(camera, summary).is_some() {
                 CursorKind::Move
             } else {
                 CursorKind::Blocked
@@ -226,9 +216,7 @@ impl super::super::App {
             summary.armed,
             summary.movable,
             summary.factories_only,
-            self.terrain_index
-                .pick_walkable(camera, self.cursor)
-                .is_some(),
+            self.pick_movement_target(camera, summary).is_some(),
         )
     }
 }

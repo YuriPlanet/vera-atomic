@@ -51,6 +51,14 @@ impl Occupancy {
             .and_then(|b| b.index(cell))
             .and_then(|i| self.owners[i.as_usize()])
     }
+    pub(super) fn is_footprint(&self, cell: CellCoord) -> bool {
+        self.bounds
+            .and_then(|bounds| bounds.index(cell))
+            .is_some_and(|index| {
+                let index = index.as_usize();
+                self.footprint_words[index / 64] & (1_u64 << (index % 64)) != 0
+            })
+    }
     fn index(&self, cell: CellCoord) -> usize {
         self.bounds
             .and_then(|b| b.index(cell))

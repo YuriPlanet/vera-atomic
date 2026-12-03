@@ -15,7 +15,7 @@ const HOUSE_COLORS: &str = concat!(
 );
 const LAB_SIDEBAR: &str = "[Sidebar]\nWidth=300\n[Panel:Lab]\nRulePanel=Lab\nContext=House\nLabel=Tools\nLabelKey=UI:Lab\n";
 const UNSUPPORTED: &str = concat!(
-    "[Entity:Unsupported]\nLocomotor=Aerial\n",
+    "[Entity:Unsupported]\nLocomotor=Aerial\nFootprint=Rect(2,2)\n",
     "[Locomotor:Aerial]\nMode=Flight\nSpeed=1\n",
 );
 

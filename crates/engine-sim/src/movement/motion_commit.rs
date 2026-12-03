@@ -1,0 +1,354 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+
+impl Sim {
+    pub(super) fn commit_motion(&mut self, delta: MotionDelta) {
+        let MotionDelta { entity, action } = delta;
+        if let MotionAction::Teleport { cell } = action {
+            if !self.commit_teleport_order(entity, cell) {
+                self.commit_motion(MotionDelta {
+                    entity,
+                    action: MotionAction::Blocked(None),
+                });
+            }
+            return;
+        }
+        if matches!(
+            action,
+            MotionAction::Contact { .. } | MotionAction::ContactDeferred
+        ) {
+            return;
+        }
+        if matches!(action, MotionAction::CancelPendingYield) {
+            self.movement.cancel_pending_yield(entity);
+            return;
+        }
+        let i = entity.slot as usize;
+        if let MotionAction::Travel { position, .. }
+        | MotionAction::Retreat { position, .. }
+        | MotionAction::Straight { position, .. } = &action
+        {
+            if let Some(unit) = self.movement.units.get_mut(i as u32) {
+                unit.last_contact = None;
+            }
+            self.movement.moved_this_frame.set(i, true);
+            let mut pose = self.spatial_pose_slot(entity).expect("active unit");
+            let destination_cell = position.cell_floor();
+            let entered_cell = pose.position.cell_floor() != destination_cell
+                && pose.layer == Layer::Ground
+                && pose.surface_id == 0;
+            if pose.position.cell_floor() != destination_cell {
+                pose.z = self
+                    .terrain_z(*position)
+                    .expect("ground movement stays on terrain");
+            }
+            pose.position = *position;
+            self.commit_spatial_pose(entity, pose);
+            if entered_cell {
+                if let MotionAction::Straight { crossed, .. } = &action {
+                    for cell in crossed.iter().flatten() {
+                        self.note_cell_entry(entity, *cell);
+                    }
+                } else {
+                    self.note_cell_entry(entity, destination_cell);
+                }
+            }
+        }
+        let resume_compatible = if matches!(action, MotionAction::ReleaseInvalidReservation { .. })
+        {
+            self.effective_ground_locomotor(entity)
+                .ok()
+                .flatten()
+                .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+                .zip(
+                    self.map
+                        .as_ref()
+                        .and_then(|map| map.cell(self.entities.positions[i].cell_floor())),
+                )
+                .is_some_and(|(locomotor, terrain)| terrain_allows(Some(locomotor), terrain))
+        } else {
+            false
+        };
+        let movement = &mut self.movement;
+        let unit = movement.units.get_mut(i as u32).expect("active unit");
+        let anchor = movement.anchors[i].as_mut().expect("active anchor");
+        match action {
+            MotionAction::Contact { .. }
+            | MotionAction::ContactDeferred
+            | MotionAction::Teleport { .. } => unreachable!(),
+            MotionAction::CancelPendingYield => unreachable!(),
+            MotionAction::ReleaseInvalidReservation {
+                from,
+                reserved,
+                actual,
+            } => {
+                let released = if actual == from { reserved } else { from };
+                movement.occupancy.remove(released, entity);
+                anchor.cell = Some(actual);
+                unit.reserved = None;
+                unit.retreat = false;
+                unit.straight = false;
+                unit.path.clear();
+                unit.surface_paused = true;
+                unit.replans = unit.replans.saturating_add(1);
+                if unit
+                    .orders
+                    .front()
+                    .is_some_and(|order| order.kind == OrderKind::YieldPending)
+                {
+                    unit.orders.pop_front();
+                }
+                movement.active.set(i, resume_compatible);
+                return;
+            }
+            MotionAction::ResumeSurface => {
+                unit.surface_paused = false;
+                if unit.orders.is_empty() && unit.chase_destination.is_none() {
+                    movement.active.set(i, false);
+                    return;
+                }
+                let cell = anchor.cell.expect("active ground anchor");
+                if self.entities.positions[i] != straight::center(cell) {
+                    unit.path.clear();
+                    unit.path.push_back(cell);
+                    unit.straight = true;
+                } else if unit.request.is_none() {
+                    let request = (self.frame, entity);
+                    unit.request = Some(request);
+                    movement.requests.insert(request);
+                }
+                return;
+            }
+            MotionAction::StraightBlocked => {
+                unit.straight = false;
+                unit.path.clear();
+                unit.replans = unit.replans.saturating_add(1);
+                // Octile waypoints assume a cell-center departure. A direct
+                // segment can stop elsewhere in its owned cell; recenter there
+                // before asking the ordinary path follower to reserve a step.
+                let cell = anchor.cell.expect("active ground anchor");
+                if self.entities.positions[i] != straight::center(cell) {
+                    unit.path.push_back(cell);
+                    unit.straight = true;
+                    return;
+                }
+                let request = (self.frame, entity);
+                unit.request = Some(request);
+                movement.requests.insert(request);
+                return;
+            }
+            MotionAction::Straight {
+                from,
+                to,
+                facing,
+                arrived,
+                ..
+            } => {
+                if from != to {
+                    movement.occupancy.remove(from, entity);
+                    movement.occupancy.insert(to, entity);
+                    anchor.cell = Some(to);
+                }
+                anchor.facing = facing;
+                if arrived {
+                    unit.path.clear();
+                    unit.straight = false;
+                    unit.retries = 0;
+                    unit.replans = 0;
+                }
+            }
+            MotionAction::Turn(facing) => {
+                anchor.facing = facing;
+                return;
+            }
+            MotionAction::BeginRetreat => {
+                unit.retreat = true;
+                return;
+            }
+            MotionAction::Retreat { arrived, .. } => {
+                if arrived {
+                    let to = unit
+                        .reserved
+                        .take()
+                        .expect("retreat retains destination reservation");
+                    movement.occupancy.remove(to, entity);
+                    unit.retreat = false;
+                    unit.path.clear();
+                    unit.replans = unit.replans.saturating_add(1);
+                    if unit.orders.is_empty() && unit.chase_destination.is_none() {
+                        movement.active.set(i, false);
+                    } else {
+                        let request = (self.frame, entity);
+                        unit.request = Some(request);
+                        movement.requests.insert(request);
+                    }
+                }
+                return;
+            }
+            MotionAction::Blocked(_) => {
+                unit.retries += 1;
+                if unit.retries >= RETRY_LIMIT {
+                    unit.retries = 0;
+                    unit.path.clear();
+                    unit.replans += 1;
+                    if unit.replans >= RETRY_LIMIT {
+                        if unit.force_movement
+                            || unit
+                                .orders
+                                .front()
+                                .is_some_and(|order| order.kind == OrderKind::Guard)
+                        {
+                            unit.guard_retry_at =
+                                Some(self.frame.saturating_add(u64::from(RETRY_LIMIT)));
+                            if unit.chase_destination.is_some() {
+                                unit.chase_attempt = unit.chase_attempt.wrapping_add(1);
+                            }
+                            unit.replans = 0;
+                            movement.active.set(i, false);
+                            movement.diagnostics.push(MovementDiagnostic {
+                                frame: self.frame,
+                                entity: self.registry.id(entity),
+                                kind: MovementDiagnosticKind::Congested,
+                            });
+                            return;
+                        }
+                        unit.orders.pop_front();
+                        unit.combat_target = None;
+                        unit.combat_paused = false;
+                        unit.chase_destination = None;
+                        unit.chase_candidate_target = None;
+                        unit.chase_attempt = 0;
+                        unit.replans = 0;
+                        let armed = !self.rules.templates()[self.entities.templates[i].0 as usize]
+                            .weapon_slots
+                            .is_empty();
+                        movement.combat.set(
+                            i,
+                            unit.orders.front().is_some_and(|order| {
+                                order.kind == OrderKind::Guard
+                                    || (armed && order.kind == OrderKind::AttackMove)
+                            }),
+                        );
+                    }
+                    if unit.orders.is_empty() {
+                        movement.active.set(i, false);
+                    } else {
+                        let request = (self.frame, entity);
+                        unit.request = Some(request);
+                        movement.requests.insert(request);
+                    }
+                    movement.diagnostics.push(MovementDiagnostic {
+                        frame: self.frame,
+                        entity: self.registry.id(entity),
+                        kind: MovementDiagnosticKind::Congested,
+                    });
+                }
+                return;
+            }
+            MotionAction::Ready => {}
+            MotionAction::Travel {
+                from,
+                to,
+                position: _,
+                facing,
+                reserve,
+                arrived,
+            } => {
+                if let Some(order) = unit.orders.front_mut()
+                    && order.kind == OrderKind::YieldPending
+                {
+                    order.kind = OrderKind::Yielding;
+                }
+                if reserve {
+                    movement.occupancy.insert(to, entity);
+                    unit.reserved = Some(to);
+                }
+                anchor.facing = facing;
+                if arrived {
+                    movement.occupancy.remove(from, entity);
+                    unit.reserved = None;
+                    anchor.cell = Some(to);
+                    unit.path.pop_front();
+                    unit.retries = 0;
+                    unit.replans = 0;
+                }
+            }
+        }
+        if !unit.path.is_empty() || unit.request.is_some() {
+            return;
+        }
+        let current_target = unit
+            .chase_destination
+            .or_else(|| unit.orders.front().map(|order| order.points[order.index]));
+        if current_target.is_none() {
+            movement.active.set(i, false);
+            return;
+        }
+        if current_target != anchor.cell {
+            let request = (self.frame, entity);
+            unit.request = Some(request);
+            movement.requests.insert(request);
+            return;
+        }
+        if unit.chase_destination.is_some()
+            || unit
+                .orders
+                .front()
+                .is_some_and(|order| matches!(order.kind, OrderKind::Guard | OrderKind::ForceHold))
+        {
+            movement.active.set(i, false);
+            return;
+        }
+        let order = unit.orders.front_mut().expect("active unit has an order");
+        if matches!(
+            order.kind,
+            OrderKind::Move | OrderKind::Patrol | OrderKind::AttackMove
+        ) {
+            unit.arrivals = unit.arrivals.saturating_add(1);
+        }
+        order.index += 1;
+        if order.index == order.points.len() {
+            if order.kind == OrderKind::Patrol {
+                order.index = 0;
+                unit.cycles = unit.cycles.saturating_add(1);
+                if unit.orders.len() > 1 {
+                    let patrol = unit.orders.pop_front().expect("front patrol");
+                    unit.orders.push_back(patrol);
+                }
+            } else {
+                unit.orders.pop_front();
+            }
+        }
+        if unit.orders.is_empty() && unit.force_movement {
+            unit.orders.push_back(Order {
+                points: vec![anchor.cell.expect("active anchor")],
+                kind: OrderKind::ForceHold,
+                index: 0,
+            });
+            movement.active.set(i, false);
+        } else if unit.orders.is_empty() {
+            movement.active.set(i, false);
+        } else {
+            let request = (self.frame, entity);
+            unit.request = Some(request);
+            movement.requests.insert(request);
+        }
+        unit.combat_target = None;
+        unit.combat_paused = false;
+        unit.chase_destination = None;
+        unit.chase_candidate_target = None;
+        unit.chase_attempt = 0;
+        let armed = !self.rules.templates()[self.entities.templates[i].0 as usize]
+            .weapon_slots
+            .is_empty();
+        movement.combat.set(
+            i,
+            unit.force_movement
+                || unit.orders.front().is_some_and(|order| {
+                    order.kind == OrderKind::Guard || (armed && order.kind == OrderKind::AttackMove)
+                }),
+        );
+    }
+}

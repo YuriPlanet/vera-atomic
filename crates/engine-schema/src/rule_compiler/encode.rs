@@ -128,10 +128,9 @@ plain_enum!(TriggerMode { TriggerMode::Active => 0, TriggerMode::Auto => 1 });
 plain_enum!(CostMode { CostMode::Prepay => 0, CostMode::DuringCharge => 1, CostMode::PayOnCast => 2 });
 plain_enum!(QueueMode { QueueMode::SingleThread => 0, QueueMode::MultiThreadParallel => 1 });
 plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceLost::Transfer => 2 });
-plain_enum!(LocomotorMode { LocomotorMode::GroundTrack => 0, LocomotorMode::GroundWheel => 1, LocomotorMode::Infantry => 2, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4 });
+plain_enum!(LocomotorMode { LocomotorMode::GroundTrack => 0, LocomotorMode::GroundWheel => 1, LocomotorMode::Infantry => 2, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4, LocomotorMode::Teleport => 5 });
 plain_enum!(InitialAim { InitialAim::None => 0, InitialAim::Full => 1, InitialAim::Horizontal => 2 });
-plain_enum!(SplashShape { SplashShape::Circle => 0, SplashShape::Square => 1 });
-plain_enum!(AreaShape { AreaShape::Cylinder => 0, AreaShape::Sphere => 1 });
+plain_enum!(SplashShape { SplashShape::Circle => 0, SplashShape::Square => 1, SplashShape::Sphere => 2 });
 plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort::LowestHp => 2, AreaSort::DeterministicRandom => 3 });
 plain_enum!(AreaLayer { AreaLayer::Ground => 0, AreaLayer::Air => 1, AreaLayer::Subterranean => 2 });
 plain_enum!(Color { Color::Blue => 0, Color::Red => 1, Color::Green => 2, Color::Yellow => 3, Color::White => 4 });
@@ -144,6 +143,24 @@ impl Encode for ModifierKind {
 plain_enum!(DestinationSelector { DestinationSelector::RallyPoint => 0, DestinationSelector::Target => 1, DestinationSelector::TargetCell => 2 });
 plain_enum!(CastInput { CastInput::Entity => 0, CastInput::Cell => 1 });
 macro_rules! variant { ($out:ident, $n:literal $(, $v:expr)* $(,)?) => {{ ($n as u8).encode($out); $($v.encode($out);)* }}; }
+impl Encode for AreaShape {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Cylinder => variant!(out, 0),
+            Self::Sphere => variant!(out, 1),
+            Self::Cone { cos_half_angle } => variant!(out, 2, cos_half_angle),
+            Self::Line { half_width } => variant!(out, 3, half_width),
+        }
+    }
+}
+impl Encode for RouteCycleSource {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::TileResources(resources) => variant!(out, 0, resources),
+            Self::EntityFilter { filter, signal } => variant!(out, 1, filter, signal),
+        }
+    }
+}
 impl Encode for ActorSelector {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
@@ -170,6 +187,7 @@ impl Encode for EventOp {
             Self::Landed => variant!(out, 44),
             Self::LandingBlocked => variant!(out, 45),
             Self::MotionTimeout => variant!(out, 46),
+            Self::Contact => variant!(out, 47),
             Self::CellEntered => variant!(out, 43),
             Self::Fire => variant!(out, 41),
             Self::StatusExpired(status) => variant!(out, 42, status),
@@ -362,10 +380,11 @@ impl Encode for EntityDef {
         self.visibility_hidden_tag.encode(out);
         self.visibility_detector_tag.encode(out);
         self.visibility_detector_area.encode(out);
+        self.collision_height.encode(out);
     }
 }
 record!(RouteCycleDef {
-    resources,
+    source,
     counters,
     depot_filter,
     signal,
@@ -475,6 +494,9 @@ record!(UiButtonDef {
     enabled_conditions
 });
 record!(VectorMotionDef {
+    circling_radius,
+    blocked_by_tags,
+    blocked_by_terrain,
     min_speed,
     acceleration,
     drag,
@@ -499,6 +521,8 @@ record!(LocomotorDef {
     surfaces,
     speed_by_land,
     turn_rate,
+    crush_tags,
+    crush_filter,
     vector_motion
 });
 record!(UiSlotDef { color });
@@ -562,7 +586,7 @@ record!(TileResourceDef {
 });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 24];
+    let mut out = vec![0x56, 0x41, 0, 25];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);

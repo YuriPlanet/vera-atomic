@@ -8,15 +8,15 @@ flowchart TB
         Layered["分层 INI · compile_layers"] --> Compiler["共享的 INI 编译器<br/>合并、展开预设、校验引用"]
         Prototype["单份 INI · compile_ini"] --> Compiler
         Compiler --> Rules["Rules<br/>强类型规则表"]
-        Rules --> Binary["版本化数值编码 V22"]
+        Rules --> Binary["版本化数值编码 V25"]
         Compiler --> Symbols["源位置与符号表"]
     end
 
     Math["engine-math<br/>Q32.32 定点数"] --> Sim
     Rules --> Gate["仿真能力检查<br/>实体、事件、计数器、状态与瓦片资源 ID"] --> Sim["engine-sim<br/>共享效果事务 · 技能与生产调度<br/>空间查询 · 容器、挂点和占位"]
-    Log["录像 V29 · 初始场景<br/>规则和地图摘要 · 逐帧指令与哈希"] --> Net["engine-net<br/>离线录制与校验"]
+    Log["录像 V32 · 初始场景<br/>规则和地图摘要 · 逐帧指令与哈希"] --> Net["engine-net<br/>离线录制与校验"]
     Net --> Sim
-    Sim --> Hash["逐帧 state_hash V31<br/>Windows / Linux 共用回放基准"]
+    Sim --> Hash["逐帧 state_hash V34<br/>Windows / Linux 共用回放基准"]
 
     AssetInputs["本地目录 / MIX"] --> Archive["engine-assets · ArchiveSource<br/>按逻辑名称限量读取"]
     Archive --> Assets["只读资产解码<br/>SHP / VXL / HVA / TMP / PAL / CSF"]
@@ -58,3 +58,5 @@ flowchart TB
 工作区统一采用 `GPL-3.0-only`。门禁允许 `engine-map` 和 `engine-client` 的 `app` 特性单向依赖 `engine-assets`。资产解码库保留上游版权和来源声明。[依赖门禁](../.github/scripts/check-workspace.ps1) · [许可证](../LICENSE) · [资产说明](../crates/engine-assets/NOTICE.md)
 
 索敌、区域效果、溅射和地格信号读取由 `EntityStore` 世界姿态派生的共享空间索引。稀疏状态的验证和脉冲由仿真调度，活跃的伤害响应与同顺序的伤害改写共享前态，后续顺序读取已累计的临时改写。录像校验通过重放输入逐帧核对状态哈希，表现包在已完成的仿真帧上读出。[空间查询](adr-search-filter-cooldown.md) · [状态调度](status.md) · [离线回放测试](../crates/engine-net/tests/replay.rs)
+
+地面寻路与占格、持续飞行和临时冲量均由仿真持有；地表碰撞按有界工作预算检查地形与实体占格。瓦片资源和实体来源共用路线调度，装卸行为通过规则信号与效果表达。600 帧综合用例通过原生录像逐帧回读，覆盖两栖、飞行路线和碰撞。[路线配置](rule-compiler.md#实体来源路线和方向查询) · [综合回放](../crates/engine-net/tests/amphibious_composite.rs)

@@ -6,7 +6,10 @@
 use super::super::error;
 use super::super::parse::{Fixed, Index, Parse, Reader, call};
 use super::super::terrain::{LandSpeeds, SurfaceMask};
-use super::super::typed::{InitialAim, LocomotorDef, LocomotorMode, VectorMotionDef};
+use super::super::typed::{
+    InitialAim, LocomotorDef, LocomotorMode, MAX_COLLISION_TAGS, VectorMotionDef,
+};
+use crate::TagId;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum LegacyTrajectory {
@@ -99,13 +102,53 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let launch_velocity = reader.optional::<Vector3>("LaunchVelocity").map(|v| v.0);
     let homing_delay = reader.optional::<u32>("HomingDelay");
     let homing_altitude = reader.optional::<Fixed>("HomingAltitude").map(|v| v.0);
+    let circling_radius = reader
+        .optional::<Fixed>("CirclingRadius")
+        .map_or(0, |v| v.0);
+    let mut blocked_by_tags: Vec<TagId> = reader.optional("BlockedByTags").unwrap_or_default();
+    let blocked_by_terrain = reader.optional("BlockedByTerrain").unwrap_or(false);
+    let mut crush_tags: Vec<TagId> = reader.optional("CrushTags").unwrap_or_default();
+    let crush_filter = reader.optional("CrushFilter");
+    for (key, tags) in [
+        ("BlockedByTags", &mut blocked_by_tags),
+        ("CrushTags", &mut crush_tags),
+    ] {
+        tags.sort_unstable();
+        if tags.windows(2).any(|pair| pair[0] == pair[1])
+            && let Some(field) = section.fields.get(key)
+        {
+            reader.report(field, format!("duplicate {key} tag"));
+        }
+    }
     let vector_mode = matches!(mode, Some(LocomotorMode::Ballistic | LocomotorMode::Flight));
     let ground_mode = matches!(
         mode,
         Some(LocomotorMode::GroundTrack | LocomotorMode::GroundWheel | LocomotorMode::Infantry)
     );
     let mut invalid = Vec::new();
-    if ground_mode && surfaces.0 & (SurfaceMask::GROUND.0 | SurfaceMask::WATER.0) == 0 {
+    if blocked_by_tags.len() > MAX_COLLISION_TAGS {
+        invalid.push("BlockedByTags must contain at most 8 tags");
+    }
+    if !(0..=(64_i64 << 32)).contains(&circling_radius)
+        || (circling_radius > 0 && mode != Some(LocomotorMode::Flight))
+    {
+        invalid
+            .push("CirclingRadius must be between 0 and 64 and requires Mode=Flight when positive");
+    }
+    if crush_filter.is_some() && crush_tags.is_empty() {
+        invalid.push("CrushFilter requires nonempty CrushTags");
+    }
+    if !crush_tags.is_empty()
+        && !matches!(
+            mode,
+            Some(LocomotorMode::GroundTrack | LocomotorMode::GroundWheel | LocomotorMode::Infantry)
+        )
+    {
+        invalid.push("CrushTags require a ground locomotor");
+    }
+    if (ground_mode || mode == Some(LocomotorMode::Teleport))
+        && surfaces.0 & (SurfaceMask::GROUND.0 | SurfaceMask::WATER.0) == 0
+    {
         invalid.push("ground locomotor requires Ground or Water surface");
     }
     if vector_mode && section.fields.contains_key("SpeedByLand") {
@@ -209,6 +252,9 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             "LaunchVelocity",
             "HomingDelay",
             "HomingAltitude",
+            "CirclingRadius",
+            "BlockedByTags",
+            "BlockedByTerrain",
         ]
         .iter()
         .any(|key| section.fields.contains_key(*key))
@@ -236,6 +282,9 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         Some(LegacyTrajectory::Raise | LegacyTrajectory::Vertical)
     );
     let vector_motion = vector_mode.then_some(VectorMotionDef {
+        circling_radius,
+        blocked_by_tags,
+        blocked_by_terrain,
         min_speed,
         acceleration,
         drag,
@@ -271,6 +320,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
                     LocomotorMode::GroundTrack
                         | LocomotorMode::GroundWheel
                         | LocomotorMode::Infantry
+                        | LocomotorMode::Teleport
                 )
             )
             .then_some(1_i64 << 32)
@@ -278,6 +328,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         surfaces,
         speed_by_land,
         turn_rate: ground_turn,
+        crush_tags,
+        crush_filter,
         vector_motion,
     }
 }

@@ -7,12 +7,13 @@ use std::sync::Arc;
 pub mod ini_text;
 mod rule_compiler;
 mod rule_sources;
+pub use rule_compiler::MAX_COLLISION_TAGS;
 pub use rule_compiler::{
     AbilityCost, AbilityDef, AreaLayer, AreaShape, AreaSort, ArmorDef, CastStepDef, ConditionDef,
     DataLinkDef, EffectDef, ElevationModelDef, EntityDef, EventDef, FilterDef, LocomotorDef,
-    QueueManagerDef, RouteCycleDef, SearchAreaDef, SplashShape, StatusDef, TileEffectDef,
-    TileResourceDef, TypedTables, UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef, ValueExprDef,
-    VectorMotionDef, WarheadDef, WeaponSlotDef,
+    QueueManagerDef, RouteCycleDef, RouteCycleSource, SearchAreaDef, SplashShape, StatusDef,
+    TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef,
+    ValueExprDef, VectorMotionDef, WarheadDef, WeaponSlotDef,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, CastInput, CastStepId, Color, Component, ConditionId,
@@ -220,7 +221,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 24]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 25]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

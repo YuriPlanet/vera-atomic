@@ -316,7 +316,11 @@ impl Sim {
                 let SlotTarget::Entity(entity) = write.target else {
                     unreachable!()
                 };
-                self.commit_prepared_movement(entity, cell);
+                if self.entities.air_flights.get(entity.slot).is_some() {
+                    self.commit_prepared_air_movement(entity, cell);
+                } else {
+                    self.commit_prepared_movement(entity, cell);
+                }
             }
             Write::SetDamage(_) => {}
             Write::Transfer(..) | Write::TileTransfer(..) => {

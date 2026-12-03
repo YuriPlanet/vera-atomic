@@ -11,10 +11,19 @@ fn produce(
     rally: &str,
     destination: Option<CellCoord>,
 ) -> (Sim, engine_sim::EntityId, engine_schema::TagId) {
+    produce_with_locomotor(rally, destination, "Mode=GroundTrack\nSpeed=1")
+}
+
+fn produce_with_locomotor(
+    rally: &str,
+    destination: Option<CellCoord>,
+    locomotor: &str,
+) -> (Sim, engine_sim::EntityId, engine_schema::TagId) {
     let ini = format!(
         "[Tag:Buff]\n[Entity:Factory]\nComponents=Abilities\nAbilities=Build\n\
-        [Locomotor:Track]\nMode=GroundTrack\nSpeed=1\n\
+        [Locomotor:Track]\n{locomotor}\n\
         [Entity:Child]\nComponents=Transform,CommandQueue\nLocomotor=Track\n\
+        [Entity:GroundBlocker]\n\
         [QueueManager:Queue]\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n{rally}\n\
         [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=1\nProduceEntity=Child\n\
         EjectEffect=Eff_SetTag(Child,Buff,true),Eff_MoveTo(Child,RallyPoint)\n"
@@ -49,15 +58,25 @@ fn produce(
         map,
     )
     .unwrap();
-    sim.step(&[Command::Spawn {
+    let mut setup = vec![Command::Spawn {
         template: factory,
         house: HouseId(0),
         position: Position {
             x: SimFixed::from_bits((2_i64 << 32) + (1 << 31)),
             y: SimFixed::from_bits((2_i64 << 32) + (1 << 31)),
         },
-    }])
-    .unwrap();
+    }];
+    if locomotor.starts_with("Mode=Flight") {
+        setup.push(Command::Spawn {
+            template: compiled.symbols.template("GroundBlocker").unwrap(),
+            house: HouseId(0),
+            position: Position {
+                x: SimFixed::from_bits((3_i64 << 32) + (1 << 31)),
+                y: SimFixed::from_bits((2_i64 << 32) + (1 << 31)),
+            },
+        });
+    }
+    sim.step(&setup).unwrap();
     let factory = sim.entities().next().unwrap();
     if let Some(target) = destination {
         sim.step(&[Command::SetRallyPoint {
@@ -93,6 +112,42 @@ fn produce(
         .find(|&e| sim.template(e) == Some(child))
         .unwrap();
     (sim, child, buff)
+}
+
+#[test]
+fn flight_ejection_commits_buff_and_reaches_rally_above_ground() {
+    let (mut sim, child, buff) = produce_with_locomotor(
+        "RallyOffset=Offset(3,0)",
+        None,
+        "Mode=Flight\nSpeed=0.5\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5",
+    );
+    assert!(sim.has_tag(ScopeTarget::Entity(child), buff));
+    for _ in 0..20 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        sim.position(child).unwrap().cell_floor(),
+        CellCoord { x: 5, y: 2 }
+    );
+    assert_eq!(
+        sim.spatial_pose(child).unwrap().layer,
+        engine_sim::Layer::Air
+    );
+    assert!(sim.diagnostics().is_empty());
+}
+
+#[test]
+fn flight_invalid_rally_rolls_back_other_ejection_writes() {
+    let (sim, child, buff) = produce_with_locomotor(
+        "RallyOffset=Offset(64,0)",
+        None,
+        "Mode=Flight\nSpeed=0.5\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5",
+    );
+    assert!(!sim.has_tag(ScopeTarget::Entity(child), buff));
+    assert_eq!(
+        sim.position(child).unwrap().cell_floor(),
+        CellCoord { x: 3, y: 2 }
+    );
 }
 
 #[test]

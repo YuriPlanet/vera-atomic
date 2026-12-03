@@ -98,12 +98,12 @@ pub(crate) fn validate_ability(
         return Err("StartCondition or its evaluation budget");
     }
     if child.locomotor.is_some_and(|id| {
-        rules
-            .locomotors
-            .get(id.0 as usize)
-            .is_none_or(|locomotor| !crate::movement::is_ground_mode(locomotor.mode))
+        rules.locomotors.get(id.0 as usize).is_none_or(|locomotor| {
+            !crate::movement::is_ground_mode(locomotor.mode)
+                && locomotor.mode != Some(engine_schema::LocomotorMode::Flight)
+        })
     }) {
-        return Err("ProduceEntity.Locomotor (production supports ground children)");
+        return Err("ProduceEntity.Locomotor (production supports ground and flight children)");
     }
     if def.data_links.len() > 16
         || def

@@ -240,6 +240,8 @@ pub const MAX_FRAME_EFFECT_WORK: usize = 65_536;
 pub const MAX_FRAME_AREA_WORK: usize = 65_536;
 /// Maximum status validation candidate, condition and value instruction work per frame.
 pub const MAX_FRAME_STATUS_WORK: usize = 65_536;
+/// Total swept-vector work available across all motion phases in one frame.
+pub const VECTOR_COLLISION_BUDGET: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagnosticKind {
@@ -280,6 +282,7 @@ pub use trace::{
     CastTraceOutcome, MAX_RULE_TRACE_PER_FRAME, RuleTraceContext, RuleTraceEvent, RuleTraceRecord,
     TraceBudget, TraceRuleOutcome, TraceStatusChange, TraceWeaponOutcome,
 };
+mod air_flight;
 mod airborne;
 mod area_effects;
 mod auto_production;
@@ -333,6 +336,7 @@ mod tile_effects;
 mod tile_resources;
 mod timers;
 mod topology;
+mod vector_collision;
 mod vector_motion;
 pub use topology::preview::{BlueprintPreview, BlueprintPreviewCell, BlueprintPreviewError};
 mod ui_view;
@@ -386,6 +390,8 @@ pub struct Sim {
     gather: gather::Gather,
     projectile_updates: Vec<projectile::FlightUpdate>,
     airborne_scratch: airborne::Scratch,
+    air_flight_scratch: air_flight::Scratch,
+    vector_collision_budget_exhausted: bool,
     splash_work_remaining: usize,
     effect_work_remaining: usize,
     topology_work_remaining: usize,
@@ -551,6 +557,8 @@ impl Sim {
             gather,
             projectile_updates: Vec::new(),
             airborne_scratch: airborne::Scratch::default(),
+            air_flight_scratch: air_flight::Scratch::default(),
+            vector_collision_budget_exhausted: false,
             splash_work_remaining: MAX_FRAME_SPLASH_WORK,
             effect_work_remaining: MAX_FRAME_EFFECT_WORK,
             topology_work_remaining: topology::preflight::MAX_TOPOLOGY_WORK,
@@ -570,6 +578,11 @@ impl Sim {
     /// Diagnostics from the most recent attempted frame, in deterministic order.
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
+    }
+
+    /// Whether a vector step was deferred because its collision work was exhausted.
+    pub fn vector_collision_budget_exhausted(&self) -> bool {
+        self.vector_collision_budget_exhausted
     }
     fn despawn_entity<const TRACE: bool>(&mut self, entity: SlotHandle) {
         self.despawn_entity_with_refund::<TRACE>(entity, true);

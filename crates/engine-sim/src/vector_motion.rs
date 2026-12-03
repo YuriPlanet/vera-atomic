@@ -6,6 +6,22 @@ use engine_schema::InitialAim;
 
 const ONE: i64 = 1_i64 << 32;
 
+/// Convert horizontal Q32.32 heading to the shared unsigned turn encoding.
+pub(super) fn vector_facing(heading: Vector3, fallback: u16) -> u16 {
+    if heading.x == 0 && heading.y == 0 {
+        return fallback;
+    }
+    let origin = super::Position {
+        x: super::SimFixed::from_bits(0),
+        y: super::SimFixed::from_bits(0),
+    };
+    let target = super::Position {
+        x: super::SimFixed::from_bits(heading.x),
+        y: super::SimFixed::from_bits(heading.y),
+    };
+    super::movement::straight::facing(origin, target)
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct Vector3 {
     pub x: i64,
@@ -88,6 +104,10 @@ pub(super) fn valid_locomotor(locomotor: &engine_schema::LocomotorDef) -> bool {
     locomotor
         .speed
         .is_none_or(|speed| (1..=ONE).contains(&speed))
+        && profile.blocked_by_tags.len() <= engine_schema::MAX_COLLISION_TAGS
+        && (0..=(64_i64 << 32)).contains(&profile.circling_radius)
+        && (profile.circling_radius == 0
+            || locomotor.mode == Some(engine_schema::LocomotorMode::Flight))
         && (0..=(64_i64 << 32)).contains(&profile.scatter)
         && (1..=65535).contains(&profile.lifetime)
         && (0..=ONE).contains(&profile.drag)

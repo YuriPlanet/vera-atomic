@@ -23,6 +23,14 @@ impl Movement {
             h.u8(unit.straight as u8);
             h.u8(unit.retreat as u8);
             h.u8(unit.surface_paused as u8);
+            if let Some((target, cell)) = unit.last_contact {
+                h.u8(1);
+                h.u32(target.slot);
+                h.u32(target.generation);
+                hash_cell(h, cell);
+            } else {
+                h.u8(0);
+            }
             h.u8(unit.retries);
             h.u8(unit.replans);
             h.u64(unit.arrivals);

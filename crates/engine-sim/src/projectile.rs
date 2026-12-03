@@ -5,6 +5,7 @@
 use super::events::{Bucket, Event};
 use super::hash::Fnv;
 use super::projectile_math as math;
+use super::vector_collision::{self, SweepResult};
 use super::vector_motion::{self, Vector3, VectorParams, VectorState};
 use super::*;
 use engine_schema::{LocomotorDef, LocomotorMode};
@@ -26,6 +27,7 @@ pub(super) struct Flight {
     source: SlotHandle,
     caster_house: HouseId,
     target: Option<SlotHandle>,
+    target_was_air: bool,
     aim: Position,
     scatter_x: i64,
     scatter_y: i64,
@@ -37,6 +39,8 @@ pub(super) struct Flight {
     arrival_pending: bool,
     timeout_pending: bool,
     impact_target: Option<SlotHandle>,
+    /// Actual crossed cell when a sweep ended the flight early.
+    impact_cell: Option<CellCoord>,
     arrival_at: u64,
     timeout_at: u64,
     firepower: i64,
@@ -58,11 +62,15 @@ pub(super) struct FlightUpdate {
     next: SpatialPose,
     spawn: bool,
     arrived: bool,
+    collision: Option<Option<SlotHandle>>,
     event: FlightEvent,
     event_frame: u64,
 }
 
 impl Flight {
+    pub(super) fn facing(&self) -> u16 {
+        vector_motion::vector_facing(self.motion.facing, 0)
+    }
     pub(super) fn hash(&self, hash: &mut Fnv) {
         hash.u32(self.source.slot);
         hash.u32(self.source.generation);
@@ -71,6 +79,7 @@ impl Flight {
             hash.u32(target.slot);
             hash.u32(target.generation);
         }
+        hash.u8(u8::from(self.target_was_air));
         hash.u32(self.caster_house.0);
         hash.i64(self.aim.x.to_bits());
         hash.i64(self.aim.y.to_bits());
@@ -98,6 +107,11 @@ impl Flight {
         if let Some(target) = self.impact_target {
             hash.u32(target.slot);
             hash.u32(target.generation);
+        }
+        hash.u8(u8::from(self.impact_cell.is_some()));
+        if let Some(cell) = self.impact_cell {
+            hash.u32(cell.x as u32);
+            hash.u32(cell.y as u32);
         }
         hash.i64(self.firepower);
         hash.u8(u8::from(self.spawned));
@@ -218,6 +232,7 @@ impl Sim {
                 source,
                 caster_house: owner,
                 target,
+                target_was_air: target_pose.layer == Layer::Air,
                 aim,
                 scatter_x,
                 scatter_y,
@@ -238,6 +253,7 @@ impl Sim {
                 arrival_pending: false,
                 timeout_pending: false,
                 impact_target: None,
+                impact_cell: None,
                 arrival_at: 0,
                 timeout_at: 0,
                 firepower,
@@ -266,7 +282,17 @@ impl Sim {
         self.entities
             .projectiles
             .get(entity.slot)
-            .is_some_and(|flight| flight.target.is_none())
+            .is_some_and(|flight| {
+                flight.target.is_none()
+                    || (flight.impact_cell.is_some() && flight.impact_target.is_none())
+            })
+    }
+
+    pub(super) fn is_swept_projectile_impact(&self, entity: SlotHandle) -> bool {
+        self.entities
+            .projectiles
+            .get(entity.slot)
+            .is_some_and(|flight| flight.impact_cell.is_some())
     }
 
     pub(super) fn impact_firepower(&self, entity: SlotHandle) -> Option<i64> {
@@ -306,20 +332,78 @@ impl Sim {
     }
 
     /// Advances flights present before auto weapons run. New shots start next frame.
+    #[cfg(test)]
     pub(super) fn advance_projectiles<const TRACE: bool>(
         &mut self,
         frame_derived: &mut usize,
         fused: &mut bool,
     ) {
+        self.advance_projectiles_with_collision::<TRACE>(
+            frame_derived,
+            fused,
+            &mut 65_536,
+            &mut false,
+        );
+    }
+
+    pub(super) fn advance_projectiles_with_collision<const TRACE: bool>(
+        &mut self,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+        collision_budget: &mut usize,
+        collision_exhausted: &mut bool,
+    ) {
         let mut updates = std::mem::take(&mut self.projectile_updates);
         updates.clear();
-        for (&slot, &stored_flight) in self
-            .entities
-            .projectiles
-            .slots
-            .iter()
-            .zip(&self.entities.projectiles.values)
-        {
+        let count = self.entities.projectiles.slots.len();
+        let has_collision = |index: usize| {
+            let slot = self.entities.projectiles.slots[index];
+            let flight = self.entities.projectiles.values[index];
+            if flight.terminal {
+                return false;
+            }
+            let def = &self.rules.templates()[self.entities.templates[slot as usize].0 as usize];
+            def.locomotor
+                .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+                .and_then(|locomotor| locomotor.vector_motion.as_ref())
+                .is_some_and(|profile| {
+                    profile.blocked_by_terrain || !profile.blocked_by_tags.is_empty()
+                })
+        };
+        let mut collision_order: Vec<usize> =
+            (0..count).filter(|&index| has_collision(index)).collect();
+        if !collision_order.is_empty() {
+            collision_order.sort_unstable_by_key(|&index| self.entities.projectiles.slots[index]);
+            let start = (self.frame % collision_order.len() as u64) as usize;
+            collision_order.rotate_left(start);
+        }
+        let no_collisions = collision_order.is_empty();
+        updates.extend(
+            self.entities
+                .projectiles
+                .slots
+                .iter()
+                .zip(&self.entities.projectiles.values)
+                .map(|(&slot, &flight)| FlightUpdate {
+                    entity: SlotHandle {
+                        slot,
+                        generation: self.entities.generations[slot as usize],
+                    },
+                    flight,
+                    next: self.stored_spatial_pose(slot as usize),
+                    spawn: false,
+                    arrived: false,
+                    collision: None,
+                    event: FlightEvent::None,
+                    event_frame: 0,
+                }),
+        );
+        let order = collision_order
+            .into_iter()
+            .chain((0..count).filter(|&index| no_collisions || !has_collision(index)));
+        for index in order {
+            let slot = self.entities.projectiles.slots[index];
+            let stored_flight = self.entities.projectiles.values[index];
             let mut flight = stored_flight;
             let entity = SlotHandle {
                 slot,
@@ -357,7 +441,7 @@ impl Sim {
                 };
                 flight.aim_z = self.projectile_aim_z(target, flight.aim);
             }
-            let step = if flight.terminal {
+            let mut step = if flight.terminal {
                 vector_motion::VectorStep {
                     state: flight.motion,
                     reached: false,
@@ -385,9 +469,49 @@ impl Sim {
                     flight.age,
                 )
             };
+            let proposed = SpatialPose {
+                position: Position {
+                    x: SimFixed::from_bits(step.state.position.x),
+                    y: SimFixed::from_bits(step.state.position.y),
+                },
+                z: SimFixed::from_bits(step.state.position.z),
+                ..current
+            };
+            let mut collision = None;
+            let mut deferred = false;
+            if !flight.terminal {
+                match vector_collision::sweep(
+                    self,
+                    current,
+                    proposed,
+                    &profile.blocked_by_tags,
+                    profile.blocked_by_terrain,
+                    &[entity, flight.source],
+                    collision_budget,
+                ) {
+                    SweepResult::Clear => {}
+                    SweepResult::Hit { pose, target, cell } => {
+                        step.state.position = vector(pose.position, pose.z);
+                        step.reached = true;
+                        flight.aim = pose.position;
+                        flight.aim_z = pose.z;
+                        flight.impact_cell = Some(cell);
+                        collision = Some(target);
+                    }
+                    SweepResult::Exhausted => {
+                        *collision_exhausted = true;
+                        flight = stored_flight;
+                        flight.spawned = true;
+                        step.state = flight.motion;
+                        step.reached = false;
+                        deferred = true;
+                    }
+                }
+            }
             flight.motion = step.state;
             let arrived = step.reached;
-            let expired = !flight.terminal && !arrived && flight.age >= profile.lifetime;
+            let expired =
+                !deferred && !flight.terminal && !arrived && flight.age >= profile.lifetime;
             flight.terminal |= arrived || expired;
             flight.arrival_pending |= arrived;
             flight.timeout_pending |= expired;
@@ -407,15 +531,16 @@ impl Sim {
                 z,
                 ..current
             };
-            updates.push(FlightUpdate {
+            updates[index] = FlightUpdate {
                 entity,
                 flight,
                 next,
                 spawn,
                 arrived,
+                collision,
                 event: FlightEvent::None,
                 event_frame: 0,
-            });
+            };
         }
         // Every flight above reads one world snapshot. Publish all movement
         // before any spawn or arrival event can change another projectile.
@@ -499,9 +624,13 @@ impl Sim {
                         continue;
                     }
                     if update.arrived {
-                        flight.impact_target = flight.target.filter(|&target| {
-                            self.position_slot(target).is_some_and(|position| {
-                                position.cell_floor() == flight.aim.cell_floor()
+                        flight.impact_target = update.collision.unwrap_or_else(|| {
+                            flight.target.filter(|&target| {
+                                self.spatial_pose_slot(target).is_some_and(|pose| {
+                                    pose.position.cell_floor() == flight.aim.cell_floor()
+                                        && (!(flight.target_was_air || pose.layer == Layer::Air)
+                                            || pose.z == flight.aim_z)
+                                })
                             })
                         });
                         self.entities
@@ -537,10 +666,9 @@ impl Sim {
                                 source: Some(flight.source),
                                 caster_house: Some(flight.caster_house),
                                 target: flight.impact_target,
-                                target_cell: flight
-                                    .target
-                                    .is_none()
-                                    .then(|| flight.aim.cell_floor()),
+                                target_cell: flight.impact_cell.or_else(|| {
+                                    flight.target.is_none().then(|| flight.aim.cell_floor())
+                                }),
                                 depth: 0,
                                 sequence_parent: None,
                             },
@@ -583,6 +711,9 @@ impl Sim {
 
 #[cfg(test)]
 mod pose_tests;
+
+#[cfg(test)]
+mod impact_tests;
 
 #[cfg(test)]
 mod tests;

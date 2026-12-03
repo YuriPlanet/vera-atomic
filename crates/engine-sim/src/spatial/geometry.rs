@@ -1,0 +1,376 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Shared, bounded fixed-point area geometry.
+use super::{CellBounds, CellCoord, Layer, Position, SpatialPose};
+use engine_schema::{AreaShape, SplashShape};
+
+const ONE: i128 = 1_i128 << 32;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Direction {
+    x: i64,
+    y: i64,
+    length: i128,
+    exact: Option<(i128, i128)>,
+}
+
+impl Direction {
+    pub(crate) fn between(from: Position, to: Position) -> Option<Self> {
+        let dx = i128::from(to.x.to_bits()) - i128::from(from.x.to_bits());
+        let dy = i128::from(to.y.to_bits()) - i128::from(from.y.to_bits());
+        let max = dx.abs().max(dy.abs());
+        if max == 0 {
+            return None;
+        }
+        let x = (dx * ONE / max) as i64;
+        let y = (dy * ONE / max) as i64;
+        let length = (i128::from(x) * i128::from(x) + i128::from(y) * i128::from(y)) as u128;
+        Some(Self {
+            x,
+            y,
+            length: length.isqrt() as i128,
+            exact: Some((dx, dy)),
+        })
+    }
+
+    pub(crate) fn facing(facing: u16) -> Self {
+        let (x, y) = match facing {
+            0 => (ONE as i64, 0),
+            8192 => (ONE as i64, ONE as i64),
+            16384 => (0, ONE as i64),
+            24576 => (-(ONE as i64), ONE as i64),
+            32768 => (-(ONE as i64), 0),
+            40960 => (-(ONE as i64), -(ONE as i64)),
+            49152 => (0, -(ONE as i64)),
+            57344 => (ONE as i64, -(ONE as i64)),
+            _ => {
+                let mut angle = i32::from(facing as i16);
+                let mut sign = 1_i64;
+                if angle > 16384 {
+                    angle -= 32768;
+                    sign = -1;
+                }
+                if angle < -16384 {
+                    angle += 32768;
+                    sign = -1;
+                }
+                let (mut x, mut y) = (2_608_131_496_i64, 0_i64);
+                for (shift, turn) in [
+                    8192, 4836, 2555, 1297, 651, 326, 163, 81, 41, 20, 10, 5, 3, 1, 1,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let direction = if angle >= 0 { 1_i64 } else { -1 };
+                    let next_x = x - direction * (y >> shift);
+                    y += direction * (x >> shift);
+                    x = next_x;
+                    angle -= direction as i32 * turn;
+                }
+                (x * sign, y * sign)
+            }
+        };
+        let length = (i128::from(x) * i128::from(x) + i128::from(y) * i128::from(y)) as u128;
+        Self {
+            x,
+            y,
+            length: length.isqrt() as i128,
+            exact: None,
+        }
+    }
+}
+
+fn offsets(a: Position, b: Position) -> (i128, i128) {
+    (
+        i128::from(b.x.to_bits()) - i128::from(a.x.to_bits()),
+        i128::from(b.y.to_bits()) - i128::from(a.y.to_bits()),
+    )
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SearchArea {
+    origin: Position,
+    radius: i64,
+    z: i64,
+    shape: AreaShape,
+    direction: Option<Direction>,
+}
+
+impl SearchArea {
+    pub(crate) fn new(origin: Position, radius: i64) -> Result<Self, ()> {
+        Self::world(
+            SpatialPose {
+                position: origin,
+                z: super::super::SimFixed::from_bits(0),
+                layer: Layer::Ground,
+                surface_id: 0,
+            },
+            radius,
+            AreaShape::Cylinder,
+        )
+    }
+
+    pub(crate) fn world(origin: SpatialPose, radius: i64, shape: AreaShape) -> Result<Self, ()> {
+        Self::directed(origin, radius, shape, None)
+    }
+
+    pub(crate) fn directed(
+        origin: SpatialPose,
+        radius: i64,
+        shape: AreaShape,
+        direction: Option<Direction>,
+    ) -> Result<Self, ()> {
+        if radius < 0
+            || (matches!(shape, AreaShape::Cone { .. } | AreaShape::Line { .. })
+                && direction.is_none())
+        {
+            return Err(());
+        }
+        Ok(Self {
+            origin: origin.position,
+            radius,
+            z: origin.z.to_bits(),
+            shape,
+            direction,
+        })
+    }
+
+    pub(crate) fn distance_squared(self, pose: SpatialPose) -> Option<i128> {
+        let (dx, dy) = offsets(self.origin, pose.position);
+        let mut squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
+        match self.shape {
+            AreaShape::Sphere => {
+                let dz = i128::from(self.z) - i128::from(pose.z.to_bits());
+                squared = squared.checked_add(dz.checked_mul(dz)?)?;
+                (squared <= i128::from(self.radius).pow(2)).then_some(squared)
+            }
+            AreaShape::Cylinder => (squared <= i128::from(self.radius).pow(2)).then_some(squared),
+            AreaShape::Cone { cos_half_angle } => {
+                if squared > i128::from(self.radius).pow(2) {
+                    return None;
+                }
+                if squared == 0 {
+                    return Some(0);
+                }
+                let direction = self.direction?;
+                let dot = dx * i128::from(direction.x) + dy * i128::from(direction.y);
+                if dot < 0 {
+                    return None;
+                }
+                if cos_half_angle == ONE as i64
+                    && let Some((x, y)) = direction.exact
+                {
+                    let cross = dx.checked_mul(y)?.checked_sub(dy.checked_mul(x)?)?;
+                    return (cross == 0).then_some(squared);
+                }
+                let distance = (squared as u128).isqrt() as i128;
+                (dot * ONE >= distance * direction.length * i128::from(cos_half_angle))
+                    .then_some(squared)
+            }
+            AreaShape::Line { half_width } => {
+                let direction = self.direction?;
+                let dot = dx * i128::from(direction.x) + dy * i128::from(direction.y);
+                let cross = dx * i128::from(direction.y) - dy * i128::from(direction.x);
+                if let Some((x, y)) = direction.exact {
+                    let exact_cross = dx.checked_mul(y)?.checked_sub(dy.checked_mul(x)?)?;
+                    if exact_cross == 0 {
+                        let exact_dot = dx.checked_mul(x)?.checked_add(dy.checked_mul(y)?)?;
+                        return (exact_dot >= 0 && squared <= i128::from(self.radius).pow(2))
+                            .then_some(squared);
+                    }
+                }
+                let lateral = if half_width == 0 {
+                    match direction.exact {
+                        Some((x, y)) => dx.checked_mul(y)?.checked_sub(dy.checked_mul(x)?)? == 0,
+                        None => cross == 0,
+                    }
+                } else {
+                    cross.abs() <= i128::from(half_width) * direction.length
+                };
+                (dot >= 0 && dot <= i128::from(self.radius) * direction.length && lateral)
+                    .then_some(squared)
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn circular_distance_squared(self, position: Position) -> Option<i128> {
+        let (dx, dy) = offsets(self.origin, position);
+        let squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
+        (squared <= i128::from(self.radius).pow(2)).then_some(squared)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn splash_distance(self, position: Position, shape: SplashShape) -> Option<i64> {
+        self.splash_pose_distance(
+            SpatialPose {
+                position,
+                z: super::super::SimFixed::from_bits(0),
+                layer: Layer::Ground,
+                surface_id: 0,
+            },
+            shape,
+        )
+    }
+
+    pub(crate) fn splash_pose_distance(self, pose: SpatialPose, shape: SplashShape) -> Option<i64> {
+        let (dx, dy) = offsets(self.origin, pose.position);
+        if shape == SplashShape::Square {
+            let distance = dx.abs().max(dy.abs());
+            return (distance <= i128::from(self.radius)).then_some(distance as i64);
+        }
+        let mut squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
+        if shape == SplashShape::Sphere {
+            let dz = i128::from(self.z) - i128::from(pose.z.to_bits());
+            squared = squared.checked_add(dz.checked_mul(dz)?)?;
+        }
+        (squared <= i128::from(self.radius).pow(2)).then(|| (squared as u128).isqrt() as i64)
+    }
+
+    pub(crate) fn clipped_cells(self, bounds: CellBounds) -> Option<(CellCoord, CellCoord)> {
+        let extent = match self.shape {
+            AreaShape::Line { half_width } => self.radius.saturating_add(half_width),
+            _ => self.radius,
+        };
+        let radius = i128::from(extent);
+        let clip_axis = |origin: i64, first: i32, length: usize| {
+            let origin = i128::from(origin);
+            let first = i128::from(first);
+            let lower = ((origin - radius) >> 32).max(first);
+            let upper = ((origin + radius) >> 32).min(first + length as i128 - 1);
+            (lower <= upper).then_some((lower as i32, upper as i32))
+        };
+        let (left, right) = clip_axis(self.origin.x.to_bits(), bounds.min().x, bounds.width())?;
+        let (top, bottom) = clip_axis(self.origin.y.to_bits(), bounds.min().y, bounds.height())?;
+        Some((
+            CellCoord { x: left, y: top },
+            CellCoord {
+                x: right,
+                y: bottom,
+            },
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SimFixed;
+
+    fn pose(x: i32, y: i32, z: i32) -> SpatialPose {
+        SpatialPose {
+            position: Position {
+                x: SimFixed::from_int(x),
+                y: SimFixed::from_int(y),
+            },
+            z: SimFixed::from_int(z),
+            layer: Layer::Ground,
+            surface_id: 0,
+        }
+    }
+
+    #[test]
+    fn cardinal_and_diagonal_facing_preserve_exact_boundaries() {
+        let origin = pose(0, 0, 0);
+        assert!(Direction::between(origin.position, origin.position).is_none());
+        let line = SearchArea::directed(
+            origin,
+            3_i64 << 32,
+            AreaShape::Line { half_width: 0 },
+            Some(Direction::facing(8192)),
+        )
+        .unwrap();
+        assert!(line.distance_squared(pose(2, 2, 0)).is_some());
+        assert!(line.distance_squared(pose(2, 1, 0)).is_none());
+        assert!(line.distance_squared(pose(-1, -1, 0)).is_none());
+        let cone = SearchArea::directed(
+            origin,
+            2_i64 << 32,
+            AreaShape::Cone { cos_half_angle: 0 },
+            Some(Direction::facing(0)),
+        )
+        .unwrap();
+        assert!(cone.distance_squared(pose(0, 2, 0)).is_some());
+        assert!(cone.distance_squared(pose(-1, 0, 0)).is_none());
+        let sphere = SearchArea::world(origin, 2_i64 << 32, AreaShape::Sphere).unwrap();
+        assert!(
+            sphere
+                .splash_pose_distance(pose(0, 0, 2), SplashShape::Sphere)
+                .is_some()
+        );
+        assert!(
+            sphere
+                .splash_pose_distance(pose(1, 0, 2), SplashShape::Sphere)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn exact_aim_is_safe_at_fixed_point_extremes() {
+        let origin = Position {
+            x: SimFixed::from_bits(i64::MIN),
+            y: SimFixed::from_bits(i64::MIN),
+        };
+        let target = Position {
+            x: SimFixed::from_bits(i64::MAX),
+            y: SimFixed::from_bits(i64::MAX),
+        };
+        let direction = Direction::between(origin, target).unwrap();
+        let source = SpatialPose {
+            position: origin,
+            z: SimFixed::from_int(0),
+            layer: Layer::Ground,
+            surface_id: 0,
+        };
+        let area = SearchArea::directed(
+            source,
+            3_i64 << 32,
+            AreaShape::Line { half_width: 0 },
+            Some(direction),
+        )
+        .unwrap();
+        let near = Position {
+            x: SimFixed::from_bits(i64::MIN + (1_i64 << 32)),
+            y: SimFixed::from_bits(i64::MIN + (1_i64 << 32)),
+        };
+        assert!(
+            area.distance_squared(SpatialPose {
+                position: near,
+                ..source
+            })
+            .is_some()
+        );
+        assert!(
+            area.distance_squared(SpatialPose {
+                position: target,
+                ..source
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn exact_aim_excludes_a_single_raw_unit_of_lateral_offset() {
+        let source = pose(0, 0, 0);
+        let aim = pose(3, 1, 0);
+        let direction = Direction::between(source.position, aim.position).unwrap();
+        let shifted = SpatialPose {
+            position: Position {
+                x: aim.position.x,
+                y: SimFixed::from_bits(aim.position.y.to_bits() + 1),
+            },
+            ..aim
+        };
+        for shape in [
+            AreaShape::Line { half_width: 0 },
+            AreaShape::Cone {
+                cos_half_angle: ONE as i64,
+            },
+        ] {
+            let area = SearchArea::directed(source, 5_i64 << 32, shape, Some(direction)).unwrap();
+            assert!(area.distance_squared(aim).is_some());
+            assert!(area.distance_squared(shifted).is_none());
+        }
+    }
+}
