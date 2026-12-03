@@ -94,6 +94,16 @@ impl WaitingTarget {
 }
 
 impl WindowSidebar {
+    pub(crate) fn has_active_tool(&self) -> bool {
+        self.preview.is_some() || self.has_active_target()
+    }
+
+    pub(crate) fn has_active_target(&self) -> bool {
+        self.tracked.is_some()
+            || self.target.is_some()
+            || self.request_pending
+            || self.pending_target.is_some()
+    }
     pub(super) fn status(
         &self,
         frame: u64,

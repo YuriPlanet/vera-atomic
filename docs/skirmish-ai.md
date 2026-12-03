@@ -1,17 +1,19 @@
 # 数据驱动遭遇战 AI
 
-指挥官按 House 授权，通过玩家使用的同一命令入口提交建造、选点、采集、集结、攻移和攻击。仿真负责权限、费用、能力、冷却及占位校验。录像保存这些普通命令与逐帧哈希，读回时直接执行录像输入。AI 的决策状态由应用层维护。当前格式为 Rules V25、State Hash V34、Replay V32。[配置原稿](../crates/engine-client/scenarios/classic-ai/ai.ini) · [命令入口](../crates/engine-client/src/session.rs)
+指挥官按 House 授权，通过玩家使用的同一命令入口提交建造、选点、采集、集结、攻移和攻击。仿真负责权限、费用、能力、冷却及占位校验。录像保存这些普通命令与逐帧哈希，读回时直接执行录像输入。AI 的决策状态由应用层维护。当前格式基线为 Rules V26、State Hash V35、Replay V33；Classic 指挥官可使用具名 House 条件。[配置原稿](../crates/engine-client/scenarios/classic-ai/ai.ini) · [命令入口](../crates/engine-client/src/session.rs)
 
 ## 无头验收
 
 ```powershell
 $scene = './crates/engine-client/scenarios/classic-ai'
-$replay = './target/classic-ai-v32.vareplay'
+$replay = './target/classic-ai-v33.vareplay'
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record-ai-skirmish "$scene/scene.ini" "$scene/rules.ini" "$scene/ai.ini" $replay
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-ai-skirmish "$scene/scene.ini" "$scene/rules.ini" $replay
 ```
 
 这个 48×28 格的合成场景为双方配备基地车、矿车与一支小队。矿石每单位折算 25，宝石折算 50，共用 `Money`。两种矿物的独立账户由采集专项回归覆盖。电厂产出随生命值变化，低电使在建工时按半速累计，同类工厂每档叠加 1.25 倍。已落位基地设施拥有 `BaseCore` 标签，失去最后一项后结算败北。围墙作为占格实体参与战斗。[场景原稿](../crates/engine-client/scenarios/classic-ai/scene.ini) · [规则入口](../crates/engine-client/scenarios/classic-ai/rules.ini) · [采集专项](../crates/engine-sim/tests/gather.rs)
+
+以下是旧版 V32 场景的历史观测，并非当前修改后的验收结果。
 
 | 首次达到的逻辑帧 | House 0 | House 1 |
 | --- | ---: | ---: |
@@ -52,17 +54,17 @@ cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03
 ```powershell
 $classic = './crates/engine-client/scenarios/classic-ai'
 $game = $env:VERA_ASSET_ROOT
-$replay = './target/classic-anytown-v32.vareplay'
+$replay = './target/classic-anytown-v33.vareplay'
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record-ai-skirmish "$classic/retail-scene.ini" "$classic/rules.ini" "$classic/ai.ini" $replay --retail $game multimd.mix XMP03T4.MAP
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-ai-skirmish "$classic/retail-scene.ini" "$classic/rules.ini" $replay --retail $game multimd.mix XMP03T4.MAP
 ```
 
-关闭矿石扩散并显式允许原矿格材料后，Anytown 的 V32 无头录制在 856 条输入帧内由 House 0 获胜，103 条 AI 命令由标准玩家入口提交。独立进程复验全部 856 帧，末帧哈希为 `32c59dca9525abf6`，事件诊断和 AI 预算延期均为零。V30 历史验收中，第 241 帧离屏读回确认 470 个资源格均来自初始地图，矿场、兵营和重工的逐像素深度同时用于绘制和拾取。离屏画面使用零售地形和九个已验证的 Cameo。交互手感和设备播放由用户窗口实测。
+历史 V32 验收在关闭矿石扩散并显式允许原矿格材料后，Anytown 无头录制在 856 条输入帧内由 House 0 获胜，103 条 AI 命令由标准玩家入口提交。独立进程复验全部 856 帧，末帧哈希为 `32c59dca9525abf6`，事件诊断和 AI 预算延期均为零。这些数字不代表当前修改后的重跑结果。本次第 241 帧同机位 GPU 离屏读回确认 470/470 个存活资源格来自原始地图，矿场、兵营和重工存在可绘制且可拾取的像素。离屏画面使用零售地形和 Cameo，不能代替用户窗口交互和设备音频实测。
 
 ## 声明契约
 
 - `[Commander:编号]` 的 `Period` 定义决策节拍，`Work` 定义单次预算，`Orders` 最多列 64 条规则。到期 House 共用一次在图实体观测，按优先级处理，通过确定性加权挑选同级规则。逐帧总决策工作上限 65,536，每个指挥官最多提交一条命令。共享额度不够时按原到期帧优先重试。
-- `When` 支持 House 计数器阈值、在图拥有数量和供电净额。它控制新命令的启动条件。已启动的主动能力按原会话等待并提交目标。
+- `When` 支持 House 计数器阈值、在图拥有数量、供电净额及 `Condition(名称)`。具名条件在所属 House 上只读求值并计入指挥官预算；依赖实体上下文的条件在此上下文不适用。它控制新命令的启动条件。已启动的主动能力按原会话等待并提交目标。经典场景的超武同时在能力准入和 AI 策略中检查 `HasPower`。
 - `Request` 按能力与角色选择实体，生产同时查看实体或 House 队列。`Place` 按实占足迹寻找与己方锚点相邻的合法格，`Toward` 可让候选偏向矿区。`Rally` 设置指定工厂的出口集结。`Gather` 让带指定 `Unit` 标签的空载采集单位采集 `Resource`，寻矿、近距卸货和重试使用玩家共用的路线调度。
 - `Team` 按 `Members` 声明顺序从空闲单位挑选，每个存活单位只分给一支队伍。标签重叠的配置可先声明约束更窄的组员。小队依次集结、攻移、追击或原地警戒，目标死亡、队伍失员或连续停滞时重新规划。`Cast` 使用标准命令启动技能，只有发起策略持有该施法实例的后续选点。[AI 配置校验](../crates/engine-client/src/session/ai/config.rs) · [经济与放置](../crates/engine-client/src/session/ai/economy.rs) · [战术](../crates/engine-client/src/session/ai/tactics.rs)
 

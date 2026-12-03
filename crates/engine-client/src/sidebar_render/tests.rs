@@ -5,6 +5,53 @@ use super::*;
 use crate::{geometry::Draw, sprite::SpriteScene};
 
 #[test]
+fn texture_interleaves_with_vectors_and_clips_uvs() {
+    let scene = SpriteScene::default();
+    let mut geometry = Geometry::empty(&scene);
+    let camera = Camera {
+        center: [80.0, 20.0],
+        zoom: 2.0,
+        size: [100.0, 100.0],
+    };
+    let image = std::sync::Arc::new(crate::sprite::SpriteFrame::new(
+        1,
+        1,
+        0,
+        0,
+        vec![255; 4],
+        vec![0.0],
+    ));
+    append_sidebar_impl(
+        &mut geometry,
+        &camera,
+        &[
+            SidebarDraw::Rect {
+                rect: [0.0, 0.0, 20.0, 20.0],
+                color: [1.0; 4],
+            },
+            SidebarDraw::Texture {
+                rect: [0.0, 0.0, 20.0, 20.0],
+                clip: [5.0, 5.0, 15.0, 15.0],
+                image,
+            },
+            SidebarDraw::Rect {
+                rect: [1.0, 1.0, 3.0, 3.0],
+                color: [0.0; 4],
+            },
+        ],
+        false,
+        None,
+    );
+    assert_eq!(
+        geometry.commands,
+        vec![Draw::Dynamic(0..6), Draw::Texture(0), Draw::Dynamic(6..12)]
+    );
+    assert_eq!(geometry.textures[0].uv, [0.25, 0.25, 0.75, 0.75]);
+    let [x, y, _, _] = geometry.textures[0].rect;
+    assert_eq!(camera.screen([x, y]), [5.0, 5.0]);
+}
+
+#[test]
 fn overlay_respects_physical_pixels_and_draws_missing_glyphs() {
     let scene = SpriteScene::default();
     let mut geometry = Geometry::empty(&scene);

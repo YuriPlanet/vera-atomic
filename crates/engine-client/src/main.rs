@@ -13,6 +13,8 @@ use engine_client::{
 mod support;
 #[path = "bin/support/window_audio.rs"]
 mod window_audio;
+#[path = "bin/support/window_command_strip.rs"]
+mod window_command_strip;
 #[path = "bin/support/window_controls.rs"]
 mod window_controls;
 #[path = "bin/support/window_display.rs"]
@@ -29,6 +31,8 @@ mod window_launch;
 mod window_minimap;
 #[path = "bin/support/window_outcome.rs"]
 mod window_outcome;
+#[path = "bin/support/window_overlay.rs"]
+mod window_overlay;
 #[path = "bin/support/window_reload.rs"]
 mod window_reload;
 #[path = "bin/support/window_sidebar.rs"]
@@ -47,7 +51,7 @@ use std::{
 use support::demo::DemoSession;
 use support::scene::SceneFile;
 use window_controls::{ControlFeedback, ControlGroups, Hotkeys, TargetMode};
-use window_input::{PendingInput, queue_target};
+use window_input::{PendingInput, queue_cancel, queue_target};
 use window_inspector::Inspector;
 use window_reload::{ReloadNotice, SandboxReload};
 use window_sidebar::{LOCAL_HOUSE, WaitingTarget, WindowSidebar};
@@ -117,7 +121,10 @@ struct App {
     audio: Option<engine_client::presentation::audio::AudioScheduler>,
     audio_player: Option<engine_client::session::audio_output::AudioPlayer>,
     audio_feedback: window_audio::AudioFeedback,
-    audio_muted: bool,
+    overlay: window_overlay::Overlay,
+    settings_pressed: bool,
+    command_pressed: Option<window_command_strip::Command>,
+    strip_pressed: bool,
     audio_started: usize,
     audio_dropped: usize,
     visuals: SceneVisuals,
@@ -178,35 +185,29 @@ impl App {
             .as_secs_f32()
             .min(0.1);
         self.last_camera_tick = now;
-        if !self.hotkeys.edge_scroll() || !self.focused || !self.cursor_inside || self.pan.is_some()
+        if self.overlay.open
+            || !self.hotkeys.edge_scroll()
+            || !self.focused
+            || !self.cursor_inside
+            || self.pan.is_some()
         {
             return;
         }
+        let Some(layout) = self.hud_layout() else {
+            return;
+        };
+        let direction = window_display::tactical_edge(&layout, self.cursor);
         if let Some(camera) = &mut self.camera {
-            if self
-                .sidebar
-                .as_ref()
-                .is_some_and(|sidebar| sidebar.contains(camera.size.map(|v| v as u32), self.cursor))
-            {
-                return;
-            }
-            let direction = timing::edge_direction(self.cursor, camera.size);
             camera.center[0] += direction[0] * 480.0 * elapsed / camera.zoom;
             camera.center[1] += direction[1] * 480.0 * elapsed / camera.zoom;
         }
     }
 
     fn change_speed(&mut self, faster: bool) {
-        let index = timing::RATES
-            .iter()
-            .position(|&rate| rate == self.tps)
-            .unwrap_or(0);
-        let next = if faster {
-            (index + 1).min(timing::RATES.len() - 1)
-        } else {
-            index.saturating_sub(1)
-        };
-        self.tps = timing::RATES[next];
+        if self.overlay.policy != window_overlay::ClockPolicy::Local {
+            return;
+        }
+        self.tps = window_overlay::next_rate(self.tps, faster);
         self.tick_period = timing::tick_interval(self.tps).expect("supported rate");
         self.next_tick = Instant::now() + self.tick_period;
         self.previous_frame = self.frame.clone();
@@ -303,7 +304,17 @@ impl App {
                     self.tactical_mode = None;
                     if button == MouseButton::Right {
                         if let Some(command) = sidebar.right_click(self.cursor) {
-                            self.orders.push_back(PendingInput::Ability(command));
+                            if matches!(
+                                command,
+                                engine_sim::Command::CancelOperation {
+                                    operation: engine_sim::OperationId::EntityCast { .. },
+                                    ..
+                                }
+                            ) {
+                                queue_cancel(&mut self.orders, command);
+                            } else {
+                                self.orders.push_back(PendingInput::Ability(command));
+                            }
                         }
                     } else {
                         for command in

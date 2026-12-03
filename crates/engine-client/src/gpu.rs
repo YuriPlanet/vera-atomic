@@ -232,6 +232,8 @@ impl Gpu {
             geometry.sprites,
             geometry.depth_mode,
         )?;
+        self.sprites
+            .prepare_overlays(&self.device, &self.queue, &geometry.textures)?;
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -350,6 +352,7 @@ fn draw_geometry(
                 pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
                 pass.draw(range.clone(), 0..1);
             }
+            Draw::Texture(index) => sprites.draw_overlay(pass, camera, *index),
         }
     }
 }

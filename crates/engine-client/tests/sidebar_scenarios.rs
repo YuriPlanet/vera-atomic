@@ -125,6 +125,7 @@ fn scenario(layer: &str, house_scope: bool) {
             UiButtonContext::Entity(caster)
         },
         buttons: vec![button],
+        statuses: vec![],
         condition_budget: 256,
         binding_budget: 256,
         operation_budget: 256,
@@ -356,6 +357,7 @@ fn queue_scope_controls_sharing_between_two_scouts() {
                 house_managers: if house_scope { vec![manager] } else { vec![] },
                 button_context: UiButtonContext::House,
                 buttons: vec![],
+                statuses: vec![],
                 condition_budget: 256,
                 binding_budget: 256,
                 operation_budget: 256,

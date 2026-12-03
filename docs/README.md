@@ -1,6 +1,6 @@
 # VERA Atomic 文档总索引
 
-> **基线与状态**：已验收历史基线为 **Rules V25 / State Hash V34 / Replay V32**，对应 M0–M4b 与 Locomotor V2。M4c-1 已通过本机回归与门禁，当前格式为 **Rules V26 / State Hash V35 / Replay V33**；远端双平台结果待验；M4c-2/3、M5（32 玩家迷雾、桥梁表面、实证并行与 CnCNet L2 锁步联机）及 M6 / V2 仍属规划。
+> **基线与状态**：已验收历史基线为 **Rules V25 / State Hash V34 / Replay V32**，对应 M0–M4b 与 Locomotor V2。M4c-1 已通过本机回归与门禁，当前格式为 **Rules V26 / State Hash V35 / Replay V33**；双平台规模回放已通过。M4c-2（#61）实现矢量 HUD、限时按钮、AI 条件与客户端时钟；用户窗口和设备手感待实测。#62 纯 INI 通用画布、#63 规模剖析与标签优化，以及 M5 / M6 / V2 仍属规划。
 >
 > **总入口**：[工程约束合同](../AGENTS.md) · [项目概览与验证命令](../README.md)
 
@@ -43,6 +43,7 @@
 | 文档 | 内容说明 |
 | :--- | :--- |
 | [RTS 操控、落位与胜负](rts-controls.md) | 默认键表与 `--hotkeys` 覆盖、上下文指令、小地图、编组、巡逻与数据化胜负规则 |
+| [Classic 局内侧栏配置](../crates/engine-client/scenarios/classic-ai/sidebar.ini) | 矢量侧栏、电力显示和状态驱动的按钮示例 |
 | [Anytown 零售完整对局](anytown-skirmish.md) | Anytown 零售地图与素材渲染、SHP/VXL 合成、F3 因果检查与 F5 沙盒热重载说明 |
 | [数据驱动遭遇战 AI](skirmish-ai.md) | 指挥官 INI 语法、旧 `AIBasePlanningSide`/`TeamType`/`AIScript`/`AITrigger` 映射、双 AI 无头及零售整局验收 |
 | [声明式音频与 EVA 调度](presentation-audio.md) | `.wav`/`audio.bag`/`audio.idx` 解码、并发上限、冷却优先级、EVA 队列及本地设备输出 |

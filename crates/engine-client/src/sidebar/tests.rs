@@ -10,7 +10,9 @@ use engine_sim::EntityId;
 
 mod bindings;
 mod config;
+mod power_meter;
 mod presentation;
+mod timed_operations;
 
 const BASE: &str = include_str!("../bin/support/demo.ini");
 const HOUSE: &str = include_str!("../../tests/fixtures/sidebar-house.ini");
@@ -45,6 +47,7 @@ fn ability(id: u32) -> Ability {
         cooldown_until: None,
         waiting_for_funds: false,
         suspended: false,
+        held: Some(false),
         zero_speed: false,
         busy: false,
     }

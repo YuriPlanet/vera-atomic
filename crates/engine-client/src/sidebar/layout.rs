@@ -13,6 +13,11 @@ use engine_render_proto::{
 use engine_schema::{AbilityId, Scope};
 
 mod interaction;
+mod power_meter;
+mod primitives;
+mod shell;
+
+use primitives::{progress, rect, text, text_scaled};
 
 /// Rectangles are [left, top, right, bottom] in physical pixels, half-open.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +36,11 @@ pub enum SidebarDraw {
         rect: [f32; 4],
         clip: [f32; 4],
         image: std::sync::Arc<super::Cameo>,
+    },
+    Texture {
+        rect: [f32; 4],
+        clip: [f32; 4],
+        image: std::sync::Arc<crate::sprite::SpriteFrame>,
     },
 }
 
@@ -51,6 +61,15 @@ pub enum SidebarAction {
     ProductionCancel {
         key: QueueKey,
         order: u64,
+    },
+    CastHold {
+        caster: Handle,
+        cast: u64,
+        held: bool,
+    },
+    CastCancel {
+        caster: Handle,
+        cast: u64,
     },
     PreviewBlueprint {
         entity: Handle,
@@ -81,86 +100,7 @@ pub struct SidebarLayout {
     hits: Vec<([f32; 4], Hit)>,
     details: Vec<([f32; 4], Vec<String>, usize)>,
     production_hits: Vec<([f32; 4], QueueKey, u64, bool)>,
-}
-fn clip(r: [f32; 4], bounds: [f32; 4]) -> Option<[f32; 4]> {
-    let c = [
-        r[0].max(bounds[0]),
-        r[1].max(bounds[1]),
-        r[2].min(bounds[2]),
-        r[3].min(bounds[3]),
-    ];
-    (c[0] < c[2] && c[1] < c[3]).then_some(c)
-}
-fn rect(
-    out: &mut Vec<SidebarDraw>,
-    bounds: [f32; 4],
-    r: [f32; 4],
-    color: [f32; 4],
-) -> Option<[f32; 4]> {
-    let r = clip(r, bounds)?;
-    let r = clip(r.map(f32::round), bounds)?;
-    out.push(SidebarDraw::Rect { rect: r, color });
-    Some(r)
-}
-fn text(
-    out: &mut Vec<SidebarDraw>,
-    bounds: [f32; 4],
-    origin: [f32; 2],
-    value: &str,
-    color: [f32; 4],
-) {
-    text_scaled(out, bounds, origin, value, color, 1);
-}
-fn text_scaled(
-    out: &mut Vec<SidebarDraw>,
-    bounds: [f32; 4],
-    origin: [f32; 2],
-    value: &str,
-    color: [f32; 4],
-    scale: u32,
-) {
-    let origin = origin.map(f32::round);
-    let glyph = scale as f32;
-    if origin[0] < bounds[0]
-        || origin[1] < bounds[1]
-        || origin[1]
-            + if value.is_ascii() {
-                8.0 * glyph
-            } else {
-                11.0 * glyph
-            }
-            > bounds[3]
-        || origin[0] >= bounds[2]
-    {
-        return;
-    }
-    let mut width = 0.0;
-    let text: String = value
-        .chars()
-        .take_while(|ch| {
-            width += if ch.is_ascii() {
-                6.0 * glyph
-            } else {
-                12.0 * glyph
-            };
-            width <= bounds[2] - origin[0]
-        })
-        .collect();
-    if !text.is_empty() {
-        out.push(SidebarDraw::Text {
-            origin,
-            text,
-            color,
-            scale,
-        });
-    }
-}
-fn progress(value: Progress) -> Option<f32> {
-    if value.total == 0 {
-        return None;
-    }
-    let amount = value.whole as f64 + f64::from(value.fraction_q32) / 4_294_967_296.0;
-    Some((amount / value.total as f64).clamp(0.0, 1.0) as f32)
+    cast_hits: Vec<([f32; 4], Handle, u64, bool)>,
 }
 fn production_phase(sidebar: &Sidebar, phase: ProductionPhase) -> &str {
     let (key, fallback) = match phase {
@@ -184,79 +124,16 @@ fn ability_phase(sidebar: &Sidebar, phase: AbilityPhase) -> &str {
 }
 
 impl Sidebar {
-    fn bounds(&self, viewport: [u32; 2]) -> [f32; 4] {
-        let width = self.config.width.min(viewport[0]) as f32;
-        [
-            viewport[0] as f32 - width,
-            0.0,
-            viewport[0] as f32,
-            viewport[1] as f32,
-        ]
-    }
-
-    fn shell(&self, viewport: [u32; 2], frame: u64, observer: u32, tabs: bool) -> SidebarLayout {
-        let bounds = self.bounds(viewport);
-        let width = bounds[2] - bounds[0];
-        let mut out = SidebarLayout {
-            frame,
-            observer,
-            draws: Vec::new(),
-            bounds,
-            panel: self.active,
-            revision: self.revision,
-            hits: Vec::new(),
-            details: Vec::new(),
-            production_hits: Vec::new(),
-        };
-        let foreground = [0.92, 0.92, 0.88, 1.0];
-        rect(&mut out.draws, bounds, bounds, [0.06, 0.08, 0.09, 0.96]);
-        if !tabs {
-            return out;
-        }
-        let tab_width = width / self.config.panels.len() as f32;
-        let tab_height = self.config.tab_height as f32;
-        for (i, panel) in self.config.panels.iter().enumerate() {
-            let tab = [
-                bounds[0] + tab_width * i as f32,
-                self.top_inset,
-                bounds[0] + tab_width * (i + 1) as f32,
-                self.top_inset + tab_height,
-            ];
-            if let Some(hit) = rect(
-                &mut out.draws,
-                bounds,
-                tab,
-                if i == self.active {
-                    [0.25, 0.34, 0.3, 1.0]
-                } else {
-                    [0.14, 0.18, 0.18, 1.0]
-                },
-            ) {
-                out.hits.push((hit, Hit::Panel(i)));
-                text(
-                    &mut out.draws,
-                    hit,
-                    [hit[0] + 3.0, hit[1] + 4.0],
-                    &panel.label,
-                    foreground,
-                );
-            }
-        }
-        out
-    }
-
     /// Preserve navigation when the UI snapshot cannot be obtained. The observer
     /// comes from the latest trusted request; before one exists it is `u32::MAX`.
     pub fn unavailable_layout(&self, viewport: [u32; 2], frame: u64) -> SidebarLayout {
-        let mut out = self.shell(viewport, frame, self.observer.unwrap_or(u32::MAX), true);
+        let regions = self.regions(viewport, 0, 0);
+        let mut out = self.shell(frame, self.observer.unwrap_or(u32::MAX), true, &regions);
         let bounds = out.bounds;
         text(
             &mut out.draws,
             bounds,
-            [
-                bounds[0] + 4.0,
-                self.top_inset + self.config.tab_height as f32 + 4.0,
-            ],
+            [bounds[0] + 4.0, regions.resources[1] + 4.0],
             self.text("UI:UNAVAILABLE", "UI UNAVAILABLE"),
             [0.92, 0.92, 0.88, 1.0],
         );
@@ -308,21 +185,9 @@ impl Sidebar {
         hints: impl Iterator<Item = (&'a str, &'a str)>,
     ) -> SidebarLayout {
         let authorized = self.observer == Some(packet.observer);
-        let mut out = self.shell(viewport, packet.frame, packet.observer, authorized);
-        let bounds = out.bounds;
+        let bounds = self.bounds(viewport);
         let width = bounds[2] - bounds[0];
         let foreground = [0.92, 0.92, 0.88, 1.0];
-        if !authorized {
-            text(
-                &mut out.draws,
-                bounds,
-                [bounds[0] + 4.0, 4.0],
-                self.text("UI:UNAVAILABLE", "UI UNAVAILABLE"),
-                foreground,
-            );
-            return out;
-        }
-        let tab_height = self.top_inset + self.config.tab_height as f32;
         let mut status = [""; 3];
         let mut lines = 0;
         for (slot, (key, fallback)) in status.iter_mut().zip(hints) {
@@ -335,13 +200,38 @@ impl Sidebar {
                 .take(lines)
                 .all(|line| line.chars().count() as f32 * 12.0 <= width - 8.0);
         let (status_scale, status_stride) = if roomy { (2, 20.0) } else { (1, 12.0) };
-        let status_top = if lines == 0 {
-            bounds[3]
+        let content_height = 4
+            + self.config.resources.len() as u32 * 12
+            + if self.config.power_meter.is_some() {
+                24
+            } else {
+                0
+            }
+            + if self.config.panels[self.active].context == PanelContext::Entity {
+                12
+            } else {
+                0
+            };
+        let status_height = if lines == 0 {
+            0
         } else {
-            (bounds[3] - (lines as f32 * status_stride + 8.0)).max(tab_height.min(bounds[3]))
+            (lines as f32 * status_stride + 8.0) as u32
         };
-        let body_bounds = [bounds[0], bounds[1], bounds[2], status_top];
-        let mut y = tab_height + 4.0;
+        let regions = self.regions(viewport, content_height, status_height);
+        let mut out = self.shell(packet.frame, packet.observer, authorized, &regions);
+        if !authorized {
+            text(
+                &mut out.draws,
+                bounds,
+                [bounds[0] + 4.0, 4.0],
+                self.text("UI:UNAVAILABLE", "UI UNAVAILABLE"),
+                foreground,
+            );
+            return out;
+        }
+        let status_top = regions.status[1];
+        let body_bounds = [bounds[0], bounds[1], bounds[2], regions.grid[3]];
+        let mut y = regions.resources[1] + 4.0;
         for resource in &self.config.resources {
             let value = packet
                 .resources
@@ -360,6 +250,7 @@ impl Sidebar {
             );
             y += 12.0;
         }
+        y = self.draw_power_meter(&mut out.draws, body_bounds, y, packet);
         let panel = &self.config.panels[self.active];
         let focused = self
             .focus
@@ -386,7 +277,6 @@ impl Sidebar {
                 &header,
                 foreground,
             );
-            y += 12.0;
         }
         let mut buttons = Vec::new();
         for observed in &packet.buttons {
@@ -407,17 +297,14 @@ impl Sidebar {
         }
         let cols = self.config.columns as usize;
         let rows = buttons.len().div_ceil(cols);
-        let row_height = self.config.row_height as f32;
-        let gap = self.config.gap as f32;
-        let available = ((body_bounds[3] - y).max(0.0) / (row_height + gap)).floor() as usize;
+        let available = regions.visible_rows();
         self.scroll_rows = self.scroll_rows.min(rows.saturating_sub(available.max(1)));
-        let cell_width = (width - gap * (cols + 1) as f32) / cols as f32;
         for (index, (def, value)) in buttons.iter().enumerate().skip(self.scroll_rows * cols) {
-            let row = index / cols - self.scroll_rows;
-            let col = index % cols;
-            let x = bounds[0] + gap + col as f32 * (cell_width + gap);
-            let top = y + row as f32 * (row_height + gap);
-            let button_rect = [x, top, x + cell_width, top + row_height];
+            let button_rect = regions.cell(index - self.scroll_rows * cols);
+            let x = button_rect[0];
+            let top = button_rect[1];
+            let cell_width = button_rect[2] - x;
+            let row_height = button_rect[3] - top;
             let can_rule = matches!(
                 value,
                 ButtonValue::Known {
@@ -431,6 +318,8 @@ impl Sidebar {
                 self.text("UI:BUTTONUNAVAILABLE", "UNAVAILABLE").to_owned()
             };
             let mut ratio = None;
+            let mut status_caster = self.focus;
+            let mut cast_hit = None;
             let mut enabled = can_rule;
             let mut batch_limit = 1;
             // Right-click controls the live order independently of whether the
@@ -514,6 +403,7 @@ impl Sidebar {
                                 })
                                 .map(|entity| entity.entity),
                         };
+                        status_caster = caster;
                         enabled &= caster.is_some();
                         if def.manager.is_some() {
                             enabled &= queue.is_some_and(|queue| {
@@ -537,7 +427,9 @@ impl Sidebar {
                                     }
                                     status = format!(
                                         "{} {}/{}",
-                                        if order.waiting_for_funds && !order.held {
+                                        if order.held {
+                                            self.text("UI:ONHOLD", "ON HOLD")
+                                        } else if order.waiting_for_funds {
                                             self.text("UI:NOFUNDS", "NO FUNDS")
                                         } else {
                                             production_phase(self, order.phase)
@@ -568,7 +460,22 @@ impl Sidebar {
                                 view.phase == AbilityPhase::Idle && !view.busy && !view.suspended
                             });
                             if let Some(view) = ability_view {
-                                status = if view.waiting_for_funds {
+                                if let (Some(caster), Some(cast), Some(held)) =
+                                    (caster, view.cast, view.held)
+                                {
+                                    cast_hit = Some((caster, cast, held));
+                                    if held {
+                                        resume = Some(SidebarAction::CastHold {
+                                            caster,
+                                            cast,
+                                            held: false,
+                                        });
+                                        enabled = true;
+                                    }
+                                }
+                                status = if view.held == Some(true) {
+                                    self.text("UI:ONHOLD", "ON HOLD").into()
+                                } else if view.waiting_for_funds {
                                     self.text("UI:NOFUNDS", "NO FUNDS").into()
                                 } else if view.zero_speed {
                                     self.text("UI:PAUSED", "PAUSED").into()
@@ -586,6 +493,28 @@ impl Sidebar {
                     }
                 }
             };
+            if let Some(status) = def.timer_status {
+                ratio = status_caster
+                    .and_then(|caster| {
+                        packet
+                            .selected
+                            .iter()
+                            .find(|entity| entity.entity == caster)
+                    })
+                    .and_then(|entity| {
+                        entity
+                            .statuses
+                            .iter()
+                            .find(|value| value.status == status.0)
+                    })
+                    .and_then(|value| {
+                        progress(Progress {
+                            whole: value.remaining,
+                            fraction_q32: 0,
+                            total: value.total,
+                        })
+                    });
+            }
             let color = if ready.is_some() {
                 if (packet.frame / 8).is_multiple_of(2) {
                     [0.65, 0.57, 0.12, 1.0]
@@ -649,6 +578,9 @@ impl Sidebar {
                 out.details.push((visible, details, batch_limit));
                 if let Some((key, order, held)) = production_hit {
                     out.production_hits.push((visible, key, order, held));
+                }
+                if let Some((caster, cast, held)) = cast_hit {
+                    out.cast_hits.push((visible, caster, cast, held));
                 }
                 // A partially clipped row is never activated outside its visible area.
                 out.hits.push((

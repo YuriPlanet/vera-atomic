@@ -116,10 +116,19 @@ pub enum Draw {
     SurfaceEffect(Range<u32>),
     Dynamic(Range<u32>),
     Effect(Range<u32>),
+    Texture(usize),
+}
+
+/// Screen overlay quad in projected coordinates, with normalized texture coordinates.
+pub struct OverlayTexture {
+    pub frame: std::sync::Arc<crate::sprite::SpriteFrame>,
+    pub rect: [f32; 4],
+    pub uv: [f32; 4],
 }
 pub struct Geometry<'a> {
     pub vertices: Vec<Vertex>,
     pub commands: Vec<Draw>,
+    pub textures: Vec<OverlayTexture>,
     pub sprites: &'a crate::sprite::SpriteScene,
     pub depth_range: [f32; 2],
     pub(crate) depth_mode: crate::sprite::DepthMode,
@@ -131,6 +140,7 @@ impl<'a> Geometry<'a> {
         Self {
             vertices: Vec::new(),
             commands: Vec::new(),
+            textures: Vec::new(),
             sprites,
             depth_range: [0.0, 1.0],
             depth_mode: crate::sprite::DepthMode::Placeholder,
@@ -152,6 +162,13 @@ impl<'a> Geometry<'a> {
             &mut self.commands,
             Draw::Dynamic(start..self.vertices.len() as u32),
         );
+    }
+
+    /// Preserve ordering relative to colored overlay primitives.
+    pub fn append_texture(&mut self, texture: OverlayTexture) {
+        let index = self.textures.len();
+        self.textures.push(texture);
+        self.commands.push(Draw::Texture(index));
     }
 
     /// Append already-projected triangles to the depth-tested transparent stage.
@@ -547,6 +564,7 @@ fn build_inner<'a>(
     Geometry {
         vertices,
         commands,
+        textures: Vec::new(),
         sprites,
         depth_range: terrain.depth_range,
         depth_mode: if terrain.texture.is_some() {

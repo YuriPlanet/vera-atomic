@@ -177,15 +177,6 @@ impl Minimap {
         ]
     }
 
-    pub fn contains(rect: [f32; 4], point: [f32; 2]) -> bool {
-        rect[2] > rect[0]
-            && rect[3] > rect[1]
-            && point[0] >= rect[0]
-            && point[0] < rect[2]
-            && point[1] >= rect[1]
-            && point[1] < rect[3]
-    }
-
     /// Clamp drags to the map edge even when the pointer leaves the panel.
     pub fn world_at(&self, rect: [f32; 4], point: [f32; 2]) -> [f32; 2] {
         let x = ((point[0] - rect[0]) / (rect[2] - rect[0]).max(1.0)).clamp(0.0, 1.0);
@@ -221,7 +212,9 @@ impl Minimap {
 
     pub fn draws(
         &mut self,
+        outer: [f32; 4],
         rect: [f32; 4],
+        tactical: [f32; 4],
         camera: &Camera,
         frame: &RenderFramePacket,
     ) -> Vec<SidebarDraw> {
@@ -245,14 +238,20 @@ impl Minimap {
             for &(p, color) in &self.terrain {
                 let x = rect[0] + p[0] * (rect[2] - rect[0]);
                 let y = rect[1] + p[1] * (rect[3] - rect[1]);
-                terrain.push(SidebarDraw::Rect {
-                    rect: [x, y, x + pixel[0].max(1.0), y + pixel[1].max(1.0)],
-                    color,
-                });
+                if let Some(cell) = engine_client::sidebar::hud_layout::HudLayout::clip(
+                    [x, y, x + pixel[0].max(1.0), y + pixel[1].max(1.0)],
+                    rect,
+                ) {
+                    terrain.push(SidebarDraw::Rect { rect: cell, color });
+                }
             }
             self.cached = Some((rect, terrain));
         }
-        let mut out = self.cached.as_ref().expect("terrain cache").1.clone();
+        let mut out = vec![SidebarDraw::Rect {
+            rect: outer,
+            color: [0.35, 0.38, 0.36, 1.0],
+        }];
+        out.extend_from_slice(&self.cached.as_ref().expect("terrain cache").1);
         out.reserve(frame.entities.len() + self.pulses.len() * 4 + 4);
         for entity in &frame.entities {
             if self
@@ -264,9 +263,12 @@ impl Minimap {
                 continue;
             }
             let p = self.screen(rect, project_entity(entity));
-            if Self::contains(rect, p) {
+            if let Some(marker) = engine_client::sidebar::hud_layout::HudLayout::clip(
+                [p[0] - 1.0, p[1] - 1.0, p[0] + 1.0, p[1] + 1.0],
+                rect,
+            ) {
                 out.push(SidebarDraw::Rect {
-                    rect: [p[0] - 1.0, p[1] - 1.0, p[0] + 1.0, p[1] + 1.0],
+                    rect: marker,
                     color: self
                         .house_colors
                         .get(entity.house as usize)
@@ -275,8 +277,8 @@ impl Minimap {
                 });
             }
         }
-        let a = self.screen(rect, camera.world([0.0, 0.0]));
-        let b = self.screen(rect, camera.world([rect[0], camera.size[1]]));
+        let a = self.screen(rect, camera.world([tactical[0], tactical[1]]));
+        let b = self.screen(rect, camera.world([tactical[2], tactical[3]]));
         outline(
             &mut out,
             rect,
@@ -335,6 +337,58 @@ mod tests {
     use engine_render_proto::Cell;
 
     #[test]
+    fn opaque_bezel_precedes_map_and_markers_and_uses_same_hit_rect() {
+        use engine_render_proto::{Entity, Handle, Layer};
+        let mut map = Minimap::new(&TerrainPacket::default());
+        let layout =
+            engine_client::sidebar::hud_layout::HudLayout::new([800, 600], 240, true, true);
+        let rect = layout.radar_outer.unwrap();
+        let inner = layout.radar_inner.unwrap();
+        assert_eq!(
+            inner,
+            [rect[0] + 4.0, rect[1] + 4.0, rect[2] - 4.0, rect[3] - 4.0]
+        );
+        assert!(!engine_client::sidebar::hud_layout::HudLayout::contains(
+            inner,
+            [rect[0] + 1.0, rect[1] + 1.0]
+        ));
+        let world = [0.0, 0.0];
+        let screen = map.screen(inner, world);
+        let back = map.world_at(inner, screen);
+        assert!((back[0] - world[0]).abs() < 0.001 && (back[1] - world[1]).abs() < 0.001);
+        let frame = RenderFramePacket {
+            entities: vec![Entity {
+                handle: Handle(1),
+                x: 0,
+                y: 0,
+                z: 0,
+                layer: Layer::Ground,
+                surface_id: 0,
+                facing: 0,
+                house: 0,
+                template_id: 0,
+                blueprint_pending: false,
+                health: None,
+                turret_facing: None,
+                teleport_seq: None,
+            }],
+            ..Default::default()
+        };
+        let camera = Camera {
+            center: [0.0, 0.0],
+            zoom: 1.0,
+            size: [120.0, 120.0],
+        };
+        let draws = map.draws(rect, inner, layout.tactical, &camera, &frame);
+        assert!(
+            matches!(draws.first(), Some(SidebarDraw::Rect { rect: drawn, .. }) if *drawn == rect)
+        );
+        assert!(draws.iter().skip(1).any(
+            |draw| matches!(draw, SidebarDraw::Rect { color, .. } if *color == map.house_colors[0])
+        ));
+    }
+
+    #[test]
     fn projection_round_trips_and_drag_clamps() {
         let map = Minimap::new(&TerrainPacket {
             cells: vec![
@@ -357,7 +411,10 @@ mod tests {
         let back = map.world_at(rect, map.screen(rect, world));
         assert!((world[0] - back[0]).abs() < 0.001 && (world[1] - back[1]).abs() < 0.001);
         assert_eq!(map.world_at(rect, [-100.0, -100.0]), map.min);
-        assert!(!Minimap::contains(rect, [700.0, 30.0]));
+        assert!(!engine_client::sidebar::hud_layout::HudLayout::contains(
+            rect,
+            [700.0, 30.0]
+        ));
         assert!(map.terrain.len() <= GRID * GRID);
     }
 
@@ -457,7 +514,8 @@ mod tests {
             zoom: 1.0,
             size: [800.0, 600.0],
         };
-        let draws = map.draws([500.0, 0.0, 700.0, 150.0], &camera, &frame);
+        let rect = [500.0, 0.0, 700.0, 150.0];
+        let draws = map.draws(rect, rect, [0.0, 0.0, 500.0, 600.0], &camera, &frame);
         assert!(draws.iter().any(
             |draw| matches!(draw, SidebarDraw::Rect { color, .. } if *color == [0.0, 0.0, 1.0, 1.0])
         ));

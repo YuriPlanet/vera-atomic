@@ -8,6 +8,7 @@ use super::{
     },
     window_input::skill_rejected,
     window_inspector, window_outcome,
+    window_overlay::{self, Action as OverlayAction, EscapeRoute},
     window_sidebar::LOCAL_HOUSE,
     window_visuals::{append_effects, append_meters, append_target_indicator},
 };
@@ -89,15 +90,10 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Focused(false) => {
                 self.focused = false;
-                self.world_pressed = None;
-                self.pan = None;
-                self.right_pressed = None;
-                self.right_dragged = false;
+                self.clear_pointer_capture();
                 self.shift = false;
                 self.control = false;
                 self.alt = false;
-                self.sidebar_pressed = None;
-                self.dragging_minimap = false;
             }
             WindowEvent::Focused(true) => self.focused = true,
             WindowEvent::CursorEntered { .. } => self.cursor_inside = true,
@@ -109,10 +105,23 @@ impl ApplicationHandler for App {
                 if let Some(camera) = &mut self.camera {
                     camera.size = [size.width.max(1) as f32, size.height.max(1) as f32];
                 }
+                self.display_camera = None;
+                self.clear_pointer_capture();
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                self.display_camera = None;
+                self.clear_pointer_capture();
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let next = [position.x as f32, position.y as f32];
                 if next == self.cursor {
+                    return;
+                }
+                if self.overlay.open {
+                    self.cursor = next;
+                    if let Some(gpu) = &self.gpu {
+                        gpu.window.request_redraw();
+                    }
                     return;
                 }
                 if let Some(start) = self.right_pressed
@@ -154,6 +163,131 @@ impl ApplicationHandler for App {
                 return;
             }
             WindowEvent::MouseInput { button, state, .. } => {
+                if self.display_camera.is_none() {
+                    return;
+                }
+                if self.overlay.open {
+                    if button == winit::event::MouseButton::Left {
+                        let size = self
+                            .camera
+                            .as_ref()
+                            .map_or([0.0, 0.0], |camera| camera.size);
+                        if state == ElementState::Pressed {
+                            self.overlay.press(size, self.cursor);
+                        } else if let Some(action) = self.overlay.release(size, self.cursor) {
+                            self.overlay_action(action, event_loop);
+                        }
+                    }
+                    if let Some(gpu) = &self.gpu {
+                        gpu.window.request_redraw();
+                    }
+                    return;
+                }
+                let Some(layout) = self.hud_layout() else {
+                    return;
+                };
+                let right_down = self.right_pressed.is_some()
+                    || self
+                        .sidebar_pressed
+                        .as_ref()
+                        .is_some_and(|pressed| pressed.button == winit::event::MouseButton::Right);
+                let left_down = self.world_pressed.is_some()
+                    || self.dragging_minimap
+                    || self
+                        .sidebar_pressed
+                        .as_ref()
+                        .is_some_and(|pressed| pressed.button == winit::event::MouseButton::Left);
+                let command = super::window_command_strip::hit(&layout, self.cursor);
+                let in_strip = super::window_command_strip::contains(&layout, self.cursor);
+                let in_control = in_strip || window_overlay::settings_hit(&layout, self.cursor);
+                if state == ElementState::Released && button == winit::event::MouseButton::Left {
+                    let dragged = self
+                        .world_pressed
+                        .as_ref()
+                        .and_then(WorldPress::selection_origin)
+                        .is_some_and(|start| {
+                            (start[0] - self.cursor[0]).hypot(start[1] - self.cursor[1]) >= 5.0
+                        });
+                    if super::window_command_strip::cancel_world_release(
+                        in_control,
+                        self.world_pressed.is_some(),
+                        dragged,
+                    ) {
+                        self.world_pressed = None;
+                        if let Some(gpu) = &self.gpu {
+                            gpu.window.request_redraw();
+                        }
+                        return;
+                    }
+                }
+                if state == ElementState::Released
+                    && button == winit::event::MouseButton::Right
+                    && super::window_command_strip::cancel_world_release(
+                        in_control,
+                        self.right_pressed.is_some(),
+                        self.right_dragged,
+                    )
+                {
+                    self.right_pressed = None;
+                    self.right_dragged = false;
+                    self.pan = None;
+                    return;
+                }
+                if super::window_command_strip::blocks_new_press(in_control, button, state) {
+                    return;
+                }
+                match window_overlay::pointer_route(
+                    button,
+                    state,
+                    right_down,
+                    left_down,
+                    self.settings_pressed || self.strip_pressed,
+                    in_control,
+                ) {
+                    window_overlay::PointerRoute::Block => return,
+                    window_overlay::PointerRoute::BeginSettings => {
+                        if in_strip {
+                            self.strip_pressed = true;
+                            self.command_pressed = command;
+                        } else {
+                            self.settings_pressed = true;
+                        }
+                        if let Some(gpu) = &self.gpu {
+                            gpu.window.request_redraw();
+                        }
+                        return;
+                    }
+                    window_overlay::PointerRoute::EndSettings(hit) => {
+                        if self.strip_pressed {
+                            self.strip_pressed = false;
+                            let availability = super::window_command_strip::available(
+                                &self.session.host,
+                                &self.frame,
+                                &self.selected,
+                                self.sidebar.as_ref(),
+                            );
+                            if let Some(key) = self.command_pressed.take().and_then(|pressed| {
+                                super::window_command_strip::released(
+                                    pressed,
+                                    command,
+                                    availability,
+                                )
+                            }) {
+                                self.key(key);
+                            }
+                        } else {
+                            self.settings_pressed = false;
+                            if hit && window_overlay::settings_hit(&layout, self.cursor) {
+                                self.overlay_open();
+                            }
+                        }
+                        if let Some(gpu) = &self.gpu {
+                            gpu.window.request_redraw();
+                        }
+                        return;
+                    }
+                    window_overlay::PointerRoute::World => {}
+                }
                 if let Err(error) = self.refresh_sidebar() {
                     self.fail(event_loop, error);
                     return;
@@ -161,6 +295,15 @@ impl ApplicationHandler for App {
                 self.click(button, state);
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.overlay.open {
+                    return;
+                }
+                if self.hud_layout().is_some_and(|layout| {
+                    super::window_command_strip::contains(&layout, self.cursor)
+                        || window_overlay::settings_hit(&layout, self.cursor)
+                }) {
+                    return;
+                }
                 let amount = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 80.0,
@@ -183,13 +326,45 @@ impl ApplicationHandler for App {
                 if event.state == ElementState::Pressed && !event.repeat =>
             {
                 if let PhysicalKey::Code(code) = event.physical_key {
+                    if self.overlay.open {
+                        match code {
+                            KeyCode::Escape => {
+                                self.overlay_action(OverlayAction::Continue, event_loop)
+                            }
+                            KeyCode::F1 => self.overlay_action(OverlayAction::Help, event_loop),
+                            KeyCode::F3 => {
+                                self.overlay_action(OverlayAction::Inspector, event_loop)
+                            }
+                            KeyCode::F5 => self.overlay_action(OverlayAction::Reload, event_loop),
+                            KeyCode::F6 => self.overlay_action(OverlayAction::Slower, event_loop),
+                            KeyCode::F7 => self.overlay_action(OverlayAction::Faster, event_loop),
+                            _ => {}
+                        }
+                        if let Some(gpu) = &self.gpu {
+                            gpu.window.request_redraw();
+                        }
+                        return;
+                    }
                     match code {
                         KeyCode::F6 => self.change_speed(false),
                         KeyCode::F7 => self.change_speed(true),
                         KeyCode::F3 if self.reload.is_some() => self.toggle_inspector(),
                         KeyCode::F5 if self.reload.is_some() => self.reload_sandbox(),
-                        KeyCode::Escape if self.reload_notice.is_some() => {
-                            self.reload_notice = None
+                        KeyCode::Escape => match window_overlay::escape_route(
+                            false,
+                            self.reload_notice.is_some(),
+                            self.active_tool(),
+                        ) {
+                            EscapeRoute::DismissNotice => self.reload_notice = None,
+                            EscapeRoute::CancelTool => {
+                                self.key(super::window_controls::WindowKey::Escape)
+                            }
+                            EscapeRoute::Open => self.overlay_open(),
+                            EscapeRoute::Close => unreachable!(),
+                        },
+                        KeyCode::F1 => {
+                            self.overlay_open();
+                            self.overlay.help = true;
                         }
                         KeyCode::PageUp | KeyCode::PageDown if self.inspector.is_some() => {
                             if let Some(inspector) = &mut self.inspector {
@@ -240,12 +415,15 @@ impl ApplicationHandler for App {
                 }
                 self.visuals
                     .apply_cloak(&mut display_sprites, self.frame.frame, alpha);
+                let Some(layout) = self.hud_layout() else {
+                    return;
+                };
                 let over_world = self.cursor_inside
-                    && self.camera.as_ref().is_some_and(|camera| {
-                        !self.sidebar.as_ref().is_some_and(|sidebar| {
-                            sidebar.contains(camera.size.map(|value| value as u32), self.cursor)
-                        })
-                    });
+                    && engine_client::sidebar::hud_layout::HudLayout::contains(
+                        layout.tactical,
+                        self.cursor,
+                    )
+                    && !window_overlay::settings_hit(&layout, self.cursor);
                 let picked = world_camera
                     .as_ref()
                     .filter(|_| over_world)
@@ -255,7 +433,12 @@ impl ApplicationHandler for App {
                     .filter(|_| over_world)
                     .map(|camera| self.context_cursor(camera, picked));
                 let hovered = picked.map(|id| Handle(id.to_wire()));
-                let minimap_rect = self.minimap_rect();
+                let command_availability = super::window_command_strip::available(
+                    &self.session.host,
+                    &self.frame,
+                    &self.selected,
+                    self.sidebar.as_ref(),
+                );
                 if let (Some(camera), Some(gpu)) = (&world_camera, &mut self.gpu) {
                     let mut draws = geometry::build_with_sprites(
                         camera,
@@ -266,7 +449,13 @@ impl ApplicationHandler for App {
                         self.world_pressed
                             .as_ref()
                             .and_then(WorldPress::selection_origin)
-                            .map(|start| (start, self.cursor)),
+                            .and_then(|start| {
+                                super::window_controls::clipped_drag(
+                                    layout.tactical,
+                                    start,
+                                    self.cursor,
+                                )
+                            }),
                         self.patrol.as_deref().unwrap_or(&[]),
                     );
                     append_effects(
@@ -296,32 +485,38 @@ impl ApplicationHandler for App {
                         if let Some(entity) = sidebar.target_marker(self.frame.frame) {
                             append_target_indicator(&mut draws, &display_frame, entity);
                         }
-                        if sidebar.preview.is_some()
-                            && !sidebar.contains(camera.size.map(|value| value as u32), self.cursor)
-                        {
+                        if sidebar.preview.is_some() && over_world {
                             let anchor = self.terrain_index.pick_cell(camera, self.cursor);
                             let cells =
                                 sidebar.footprint(&self.session.host, &self.terrain_index, anchor);
                             append_footprint(&mut draws, &cells);
                         }
-                        if let Some(layout) = &sidebar.layout {
+                        if let Some(sidebar_layout) = &sidebar.layout {
                             append_sidebar_with_font(
                                 &mut draws,
                                 camera,
-                                &layout.draws,
+                                &sidebar_layout.draws,
                                 sidebar.font_path(),
                             );
-                            if let (Some(minimap), Some(rect)) = (&mut self.minimap, minimap_rect) {
+                            if let (Some(minimap), Some(outer), Some(inner)) =
+                                (&mut self.minimap, layout.radar_outer, layout.radar_inner)
+                            {
                                 append_sidebar(
                                     &mut draws,
                                     camera,
-                                    &minimap.draws(rect, camera, &display_frame),
+                                    &minimap.draws(
+                                        outer,
+                                        inner,
+                                        layout.tactical,
+                                        camera,
+                                        &display_frame,
+                                    ),
                                 );
                             }
                             append_sidebar_with_font(
                                 &mut draws,
                                 camera,
-                                &layout.tooltip(self.cursor),
+                                &sidebar_layout.tooltip(self.cursor),
                                 sidebar.font_path(),
                             );
                         }
@@ -330,6 +525,16 @@ impl ApplicationHandler for App {
                         append_context_cursor(&mut draws, camera, self.cursor, kind);
                     }
                     window_outcome::append(&mut draws, camera, outcome);
+                    append_sidebar(&mut draws, camera, &window_overlay::settings_draws(&layout));
+                    append_sidebar(
+                        &mut draws,
+                        camera,
+                        &super::window_command_strip::draws(
+                            &layout,
+                            command_availability,
+                            self.command_pressed,
+                        ),
+                    );
                     if let Some(notice) = &self.reload_notice {
                         let title = if notice.failed {
                             "F5 RELOAD FAILED - ESC DISMISS"
@@ -349,6 +554,13 @@ impl ApplicationHandler for App {
                             camera,
                             &self.session.host,
                             self.selected.first().copied(),
+                        );
+                    }
+                    if self.overlay.open {
+                        append_sidebar(
+                            &mut draws,
+                            camera,
+                            &self.overlay.draws(camera.size, self.tps),
                         );
                     }
                     match gpu.render_presented(camera, &draws) {
@@ -381,6 +593,18 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         // Windows can dispatch one more AboutToWait while the loop is exiting.
         if event_loop.exiting() {
+            return;
+        }
+        if self.overlay.paused {
+            let now = Instant::now();
+            self.next_tick = now + self.tick_period;
+            if now >= self.next_redraw {
+                if let Some(gpu) = &self.gpu {
+                    gpu.window.request_redraw();
+                }
+                self.next_redraw = now + timing::REDRAW_INTERVAL;
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_redraw));
             return;
         }
         // Start the recording with an actual order, regardless of how long the

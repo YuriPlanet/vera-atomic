@@ -4,7 +4,9 @@
 //! Client-owned sidebar presentation and hit testing over read-only UI packets.
 
 mod config;
+pub mod hud_layout;
 mod layout;
+mod power_meter;
 mod strings;
 
 pub use config::{PanelContext, SidebarConfig, SidebarError, TacticalAbility, TacticalTab};
@@ -256,18 +258,31 @@ impl Sidebar {
             .collect();
         managers.sort_unstable();
         managers.dedup();
+        let mut house_counters: Vec<_> = self
+            .config
+            .resources
+            .iter()
+            .map(|resource| resource.counter)
+            .collect();
+        if let Some(meter) = self.config.power_meter {
+            house_counters.extend([meter.supply, meter.demand]);
+        }
+        house_counters.sort_unstable();
+        house_counters.dedup();
         Ok(UiRequest {
             observer,
             selection: selection.to_vec(),
-            house_counters: self
-                .config
-                .resources
-                .iter()
-                .map(|resource| resource.counter)
-                .collect(),
+            house_counters,
             house_managers: managers,
             button_context,
             buttons,
+            statuses: self
+                .config
+                .buttons
+                .iter()
+                .filter(|button| button.panel == self.active)
+                .filter_map(|button| button.timer_status)
+                .collect(),
             condition_budget: 16_384,
             binding_budget: 65_536,
             operation_budget: 16_384,

@@ -9,12 +9,9 @@ use std::time::{Duration, Instant};
 impl super::super::App {
     fn on_tactical_screen(&self, camera: &Camera, entity: &engine_render_proto::Entity) -> bool {
         let p = camera.screen(engine_client::project_entity(entity));
-        let right = camera.size[0]
-            - self
-                .sidebar
-                .as_ref()
-                .map_or(0.0, |sidebar| sidebar.width(camera.size.map(|v| v as u32)));
-        p[0] >= 0.0 && p[1] >= 0.0 && p[0] < right && p[1] < camera.size[1]
+        self.hud_layout().is_some_and(|layout| {
+            engine_client::sidebar::hud_layout::HudLayout::contains(layout.tactical, p)
+        })
     }
 
     pub(super) fn select_same_type(&mut self, camera: &Camera, reference: Handle, whole_map: bool) {
@@ -46,19 +43,11 @@ impl super::super::App {
     }
 
     pub(crate) fn center_tactical(&mut self, point: [f32; 2]) {
-        let Some(camera) = self.camera else {
+        let Some(layout) = self.hud_layout() else {
             return;
         };
-        let right = camera.size[0]
-            - self
-                .sidebar
-                .as_ref()
-                .map_or(0.0, |sidebar| sidebar.width(camera.size.map(|v| v as u32)));
         if let Some(camera) = &mut self.camera {
-            camera.center = [
-                point[0] + (camera.size[0] - right) * 0.5 / camera.zoom,
-                point[1],
-            ];
+            camera.center = crate::window_display::center_on_tactical(camera, &layout, point);
         }
     }
 
@@ -302,6 +291,7 @@ impl super::super::App {
                 self.world_pressed = None;
                 self.sidebar_pressed = None;
                 if let Some(sidebar) = &mut self.sidebar {
+                    let target_active = sidebar.has_active_target();
                     sidebar.preview = None;
                     sidebar.clear_feedback();
                     if let Some(request) = sidebar.cancel_pending_cast() {
@@ -309,7 +299,7 @@ impl super::super::App {
                             !matches!(input, PendingInput::Ability(command) if *command == request)
                         });
                     }
-                    if let Some(cancel) = sidebar.cancel_cast() {
+                    if target_active && let Some(cancel) = sidebar.cancel_cast() {
                         queue_cancel(&mut self.orders, cancel);
                     }
                 }

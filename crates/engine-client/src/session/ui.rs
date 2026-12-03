@@ -4,7 +4,7 @@
 //! Assembly of an observer-bound UI snapshot from read-only simulation views.
 use super::SessionHost;
 use engine_render_proto::{EntityMeter, Handle, ui as proto};
-use engine_schema::{CounterId, QueueManagerId, Scope, UiButtonId};
+use engine_schema::{CounterId, QueueManagerId, Scope, StatusId, UiButtonId};
 use engine_sim::{
     AbilityTarget, EntityId, HouseId, MAX_UI_BUTTON_CONDITION_WORK, UiAbility, UiAbilityPhase,
     UiButtonContext, UiObservationError, UiProductionPhase, UiProductionQueue, UiProgress,
@@ -24,6 +24,8 @@ pub struct UiRequest {
     pub house_managers: Vec<QueueManagerId>,
     pub button_context: UiButtonContext,
     pub buttons: Vec<UiButtonId>,
+    /// Finite statuses observed only on owned selected entities.
+    pub statuses: Vec<StatusId>,
     pub condition_budget: usize,
     pub binding_budget: usize,
     pub operation_budget: usize,
@@ -36,7 +38,7 @@ fn progress(p: UiProgress) -> proto::Progress {
         total: p.total,
     }
 }
-fn ability(a: UiAbility) -> proto::Ability {
+fn ability(a: UiAbility, spatial: bool) -> proto::Ability {
     proto::Ability {
         ability: a.ability.0,
         cast: a.cast.map(|c| c.0),
@@ -60,6 +62,7 @@ fn ability(a: UiAbility) -> proto::Ability {
         cooldown_until: a.cooldown_until,
         waiting_for_funds: a.waiting_for_funds,
         suspended: a.suspended,
+        held: spatial.then_some(a.suspended),
         zero_speed: a.zero_speed,
         busy: a.busy,
     }
@@ -109,6 +112,7 @@ impl SessionHost {
             request.house_counters.len(),
             request.house_managers.len(),
             request.buttons.len(),
+            request.statuses.len(),
         ]
         .into_iter()
         .any(|len| len > MAX_UI_ITEMS)
@@ -169,6 +173,15 @@ impl SessionHost {
                     &mut operation_budget,
                 )?));
         }
+        let mut statuses = request.statuses.clone();
+        statuses.sort_unstable();
+        statuses.dedup();
+        if statuses
+            .iter()
+            .any(|id| self.rules.statuses.get(id.0 as usize).is_none())
+        {
+            return Err(UiObservationError::InvalidReference);
+        }
         for entity in selection {
             match self.sim.owner(entity) {
                 None => return Err(UiObservationError::InvalidEntity),
@@ -216,7 +229,28 @@ impl SessionHost {
             packet
                 .queues
                 .extend(operations.queues.into_iter().map(queue));
-            let abilities = operations.abilities.into_iter().map(ability).collect();
+            let spatial = self.sim.position(entity).is_some();
+            let abilities = operations
+                .abilities
+                .into_iter()
+                .map(|a| ability(a, spatial))
+                .collect();
+            if binding_budget < statuses.len() {
+                return Err(UiObservationError::BudgetExceeded);
+            }
+            binding_budget -= statuses.len();
+            let statuses = statuses
+                .iter()
+                .filter_map(|&status| {
+                    self.sim
+                        .observe_status_remaining(entity, status)
+                        .map(|(remaining, total)| proto::StatusRemaining {
+                            status: status.0,
+                            remaining,
+                            total,
+                        })
+                })
+                .collect();
             let health = self
                 .sim
                 .health(entity)
@@ -228,6 +262,7 @@ impl SessionHost {
                 bindings,
                 binding_errors,
                 abilities,
+                statuses,
             });
         }
         let mut buttons = request.buttons.clone();
@@ -277,7 +312,8 @@ mod tests {
     fn packet_is_observer_bound_and_preserves_authored_binding_errors() {
         let ini = "[Counter:Stock]\nScope=Entity\nMin=0\nMax=30\nInitial=12\n\
             [Counter:Funds]\nScope=House\nMin=0\nMax=100\nInitial=20\n\
-            [Entity:Factory]\nCounters=Stock\nAbilities=Build\nUiBindings=A,B,C\n\
+            [Entity:Factory]\nCounters=Stock\nAbilities=Build\nUiBindings=A,B,C\nStatuses=Timed\n\
+            [Status:Timed]\nDuration=5\n\
             [Entity:Child]\n[QueueManager:Q]\nScope=House\nMode=SingleThread\nCapacity=2\nExitOffsets=Offset(1,0)\n\
             [Ability:Build]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=100\nProduceEntity=Child\n\
             [UiSlot:Bar]\nColor=Blue\n[UiBinding:A]\nSource=EntityCounter(Stock)\nVisualSlot=Bar\n\
@@ -286,6 +322,14 @@ mod tests {
         let compiled = compile_ini("ui-packet.ini", ini).unwrap();
         let template = compiled.symbols.template("Factory").unwrap();
         let funds = compiled.symbols.counter("Funds").unwrap();
+        let status = StatusId(
+            compiled
+                .symbols
+                .iter()
+                .find(|s| s.kind == RuleKind::Status && s.name == "Timed")
+                .unwrap()
+                .id,
+        );
         let build = compiled.symbols.ability("Build").unwrap();
         let manager = compiled.rules.abilities[build.0 as usize]
             .queue_manager
@@ -347,8 +391,9 @@ mod tests {
             house_managers: vec![manager],
             button_context: UiButtonContext::House,
             buttons: vec![button],
+            statuses: vec![status],
             condition_budget: 100,
-            binding_budget: 3,
+            binding_budget: 4,
             operation_budget: 100,
         };
         let hash = session.sim.state_hash();
@@ -357,6 +402,9 @@ mod tests {
         assert_eq!(packet.resources[0].value, 20);
         assert_eq!(packet.selected[0].bindings.len(), 2);
         assert_eq!(packet.selected[0].binding_errors.len(), 1);
+        assert_eq!(packet.selected[0].statuses.len(), 1);
+        assert_eq!(packet.selected[0].statuses[0].total, 5);
+        assert!(packet.selected[0].statuses[0].remaining > 0);
         assert_eq!(packet.queues[0].orders.len(), 1);
         assert_eq!(
             packet.buttons[0].value,
@@ -375,6 +423,7 @@ mod tests {
         let other = session.ui_snapshot(&foreign).unwrap();
         assert!(other.queues[0].orders.is_empty());
         let mut limited = request.clone();
+        limited.statuses.clear();
         limited.binding_budget = 1;
         let packet = session.ui_snapshot(&limited).unwrap();
         assert!(packet.binding_budget_exhausted);

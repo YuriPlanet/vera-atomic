@@ -188,13 +188,21 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let audio = files
         .audio(session.host.rules(), session.host.symbols())?
         .map(engine_client::presentation::audio::AudioScheduler::new);
-    let audio_player = audio.as_ref().filter(|_| !audio_muted).map(|schedule| {
+    let mut audio_player = audio.as_ref().map(|schedule| {
         window_audio::player(
             config_paths.audio.as_deref(),
             art.as_ref().map(|art| art.source()),
             schedule.config(),
         )
     });
+    if let Some(player) = &mut audio_player {
+        let level = if audio_muted { 0 } else { 100 };
+        player.set_volume(
+            engine_client::presentation::audio::AudioChannel::Effect,
+            level,
+        );
+        player.set_volume(engine_client::presentation::audio::AudioChannel::Eva, level);
+    }
     let bounds = session.host.map().bounds();
     let mut visuals = match (
         files.visual_config(session.host.rules(), session.host.symbols())?,
@@ -248,7 +256,10 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         audio,
         audio_player,
         audio_feedback: Default::default(),
-        audio_muted,
+        overlay: window_overlay::Overlay::new(window_overlay::ClockPolicy::Local, audio_muted),
+        settings_pressed: false,
+        command_pressed: None,
+        strip_pressed: false,
         audio_started: 0,
         audio_dropped: 0,
         visuals,

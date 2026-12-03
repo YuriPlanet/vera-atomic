@@ -48,10 +48,6 @@ const MAX_OBSERVED_SELECTION: usize = 256;
 const MAX_PRODUCTION_ADMISSION_WORK: usize = 16_384;
 const MAX_TACTICAL_CONDITION_WORK: usize = 16_384;
 
-fn minimap_inset(viewport: [u32; 2]) -> f32 {
-    let height = viewport[1].saturating_sub(220).min(156);
-    if height >= 64 { height as f32 } else { 0.0 }
-}
 #[path = "window_sidebar/casters.rs"]
 mod casters;
 #[path = "window_sidebar/target.rs"]
@@ -90,6 +86,14 @@ struct SidebarCache {
 }
 
 impl WindowSidebar {
+    pub fn hud_layout(&self, screen: [u32; 2]) -> engine_client::sidebar::hud_layout::HudLayout {
+        engine_client::sidebar::hud_layout::HudLayout::new(
+            screen,
+            self.sidebar.width(screen) as u32,
+            self.minimap_enabled,
+            true,
+        )
+    }
     pub fn font_path(&self) -> Option<&std::path::Path> {
         self.sidebar.font_path()
     }
@@ -172,7 +176,11 @@ impl WindowSidebar {
         viewport: [u32; 2],
     ) -> Result<(), Box<dyn Error>> {
         if self.minimap_enabled {
-            self.sidebar.set_top_inset(minimap_inset(viewport));
+            let top = self
+                .hud_layout(viewport)
+                .radar_outer
+                .map_or(0.0, |area| area[3] + 4.0);
+            self.sidebar.set_top_inset(top);
         }
         if self.layout.is_some()
             && self.cache.as_ref().is_some_and(|cache| {
@@ -289,21 +297,22 @@ impl WindowSidebar {
             }
         }
         self.sidebar.set_ready_blueprints(ready);
-        let candidates = house_casters(host, frame, &self.sidebar.house_abilities());
+        let mut candidates = house_casters(host, frame, &self.sidebar.house_abilities());
+        if let Some((caster, ability)) = self.tracked
+            && candidates.iter().any(|(_, id)| *id == ability.0)
+            && host.sim().position(caster).is_some()
+        {
+            candidates.retain(|(_, id)| *id != ability.0);
+            candidates.push((Handle(caster.to_wire()), ability.0));
+        }
         let mut selected = Vec::new();
         for id in focus.into_iter().chain(self.tracked.map(|(id, _)| id)) {
             if !selected.contains(&id) {
                 selected.push(id);
             }
         }
-        for &(handle, ability) in &candidates {
-            let production = host
-                .rules()
-                .abilities
-                .get(ability as usize)
-                .is_some_and(|def| def.queue_manager.is_some());
-            if !production
-                && let Some(id) = EntityId::from_wire(handle.0)
+        for &(handle, _) in &candidates {
+            if let Some(id) = EntityId::from_wire(handle.0)
                 && !selected.contains(&id)
                 && selected.len() < MAX_OBSERVED_SELECTION
             {
@@ -361,27 +370,9 @@ impl WindowSidebar {
         self.sidebar.contains(viewport, point)
     }
 
-    pub fn width(&self, viewport: [u32; 2]) -> f32 {
-        self.sidebar.width(viewport)
-    }
-
     pub fn enable_minimap(&mut self) {
         self.minimap_enabled = true;
         self.layout = None;
-    }
-
-    pub fn minimap_rect(&self, viewport: [u32; 2]) -> Option<[f32; 4]> {
-        let height = minimap_inset(viewport);
-        if !self.minimap_enabled || height == 0.0 {
-            return None;
-        }
-        let width = self.sidebar.width(viewport);
-        Some([
-            viewport[0] as f32 - width + 4.0,
-            4.0,
-            viewport[0] as f32 - 4.0,
-            height - 4.0,
-        ])
     }
 
     fn set_unavailable(&mut self, host: &SessionHost, viewport: [u32; 2]) {
@@ -552,6 +543,21 @@ impl WindowSidebar {
                 house: LOCAL_HOUSE,
                 operation: production_operation(key, order)?,
             }),
+            SidebarAction::CastHold { caster, cast, held } => Some(Command::SetProductionHold {
+                house: LOCAL_HOUSE,
+                operation: OperationId::EntityCast {
+                    entity: EntityId::from_wire(caster.0)?,
+                    cast: CastId(cast),
+                },
+                held,
+            }),
+            SidebarAction::CastCancel { caster, cast } => Some(Command::CancelOperation {
+                house: LOCAL_HOUSE,
+                operation: OperationId::EntityCast {
+                    entity: EntityId::from_wire(caster.0)?,
+                    cast: CastId(cast),
+                },
+            }),
             SidebarAction::RequestAbility { caster, ability } => {
                 let caster = EntityId::from_wire(caster.0)?;
                 self.ability_request(host, caster, ability)
@@ -607,6 +613,21 @@ impl WindowSidebar {
             SidebarAction::ProductionCancel { key, order } => Some(Command::CancelOperation {
                 house: LOCAL_HOUSE,
                 operation: production_operation(key, order)?,
+            }),
+            SidebarAction::CastHold { caster, cast, held } => Some(Command::SetProductionHold {
+                house: LOCAL_HOUSE,
+                operation: OperationId::EntityCast {
+                    entity: EntityId::from_wire(caster.0)?,
+                    cast: CastId(cast),
+                },
+                held,
+            }),
+            SidebarAction::CastCancel { caster, cast } => Some(Command::CancelOperation {
+                house: LOCAL_HOUSE,
+                operation: OperationId::EntityCast {
+                    entity: EntityId::from_wire(caster.0)?,
+                    cast: CastId(cast),
+                },
             }),
             _ => None,
         }

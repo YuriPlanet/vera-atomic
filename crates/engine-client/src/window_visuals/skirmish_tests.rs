@@ -164,6 +164,7 @@ fn assert_disabled(sidebar: &WindowSidebar, name: &str) {
 struct Checkpoint {
     frame: RenderFramePacket,
     sidebar: Vec<SidebarDraw>,
+    tactical: [f32; 4],
     selection: BTreeSet<Handle>,
     preview: Vec<PreviewCell>,
     outcome: Option<HouseOutcome>,
@@ -178,6 +179,7 @@ fn checkpoint(
     Checkpoint {
         frame: host.snapshot(),
         sidebar: sidebar.layout.as_ref().unwrap().draws.clone(),
+        tactical: sidebar.hud_layout(SCREEN).tactical,
         selection: selection(selected),
         preview,
         outcome: host.sim().house_outcome(PLAYER),

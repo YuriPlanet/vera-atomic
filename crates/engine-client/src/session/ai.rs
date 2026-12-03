@@ -332,6 +332,16 @@ fn test_condition(
     if !work.spend() {
         return false;
     }
+    if let Condition::Named(id) = *condition {
+        return match ctx.sim.observe_house_condition(ctx.house, id, &mut work.0) {
+            Ok(value) => value,
+            Err(engine_sim::UiObservationError::BudgetExceeded) => {
+                work.0 = 0;
+                false
+            }
+            Err(_) => false,
+        };
+    }
     let counter = |id| ctx.sim.counter(ScopeTarget::House(ctx.house), id);
     let mut count = |tag| {
         if let Some(&count) = counts.get(&tag) {
@@ -348,6 +358,7 @@ fn test_condition(
         Some(result)
     };
     match *condition {
+        Condition::Named(_) => unreachable!("named conditions are handled above"),
         Condition::CounterAtLeast(id, minimum) => counter(id).is_some_and(|value| value >= minimum),
         Condition::CounterBelow(id, maximum) => counter(id).is_some_and(|value| value < maximum),
         Condition::OwnAtLeast(tag, minimum) => {

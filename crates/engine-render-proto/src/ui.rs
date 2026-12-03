@@ -72,6 +72,8 @@ pub struct Ability {
     pub cooldown_until: Option<u64>,
     pub waiting_for_funds: bool,
     pub suspended: bool,
+    /// Explicit hold when the caster is spatial; None means hold is unknown.
+    pub held: Option<bool>,
     pub zero_speed: bool,
     pub busy: bool,
 }
@@ -81,6 +83,12 @@ pub struct BindingError {
     pub invalid_reference: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusRemaining {
+    pub status: u32,
+    pub remaining: u64,
+    pub total: u64,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectedEntity {
     pub entity: Handle,
     pub template: u32,
@@ -88,6 +96,7 @@ pub struct SelectedEntity {
     pub bindings: Vec<EntityMeter>,
     pub binding_errors: Vec<BindingError>,
     pub abilities: Vec<Ability>,
+    pub statuses: Vec<StatusRemaining>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonValue {

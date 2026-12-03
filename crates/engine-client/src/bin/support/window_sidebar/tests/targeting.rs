@@ -356,6 +356,9 @@ Tags=FactoryEligible
     crate::window_input::queue_cancel(&mut queue, next.cancel());
     crate::window_input::queue_cancel(&mut queue, next.cancel());
     assert_eq!(queue.len(), 1);
+    let (cancel, token) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+    assert_eq!(cancel, next.cancel());
+    assert_eq!(token, None);
     queue.clear();
     crate::window_input::queue_target(&mut queue, next, selected);
     let (command, token) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();

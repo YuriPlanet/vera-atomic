@@ -55,12 +55,20 @@ pub(super) fn house_casters(
     frame: &RenderFramePacket,
     abilities: &[AbilityId],
 ) -> Vec<(Handle, u32)> {
+    house_casters_bounded(host, frame, abilities, MAX_PRODUCTION_ADMISSION_WORK)
+}
+
+pub(super) fn house_casters_bounded(
+    host: &SessionHost,
+    frame: &RenderFramePacket,
+    abilities: &[AbilityId],
+    mut production_budget: usize,
+) -> Vec<(Handle, u32)> {
     if abilities.is_empty() {
         return Vec::new();
     }
     let rules = host.rules();
-    let mut production_budget = MAX_PRODUCTION_ADMISSION_WORK;
-    let mut casters: BTreeMap<_, Option<(bool, Handle)>> =
+    let mut casters: BTreeMap<_, Option<(u8, Handle)>> =
         abilities.iter().map(|id| (*id, None)).collect();
     for entity in &frame.entities {
         let Some(id) = EntityId::from_wire(entity.handle.0) else {
@@ -78,31 +86,37 @@ pub(super) fn house_casters(
                 let Some(caster) = casters.get_mut(ability) else {
                     continue;
                 };
-                if caster
-                    .is_some_and(|(unavailable, current)| !unavailable && current <= entity.handle)
-                {
-                    continue;
-                }
                 let Some(def) = rules.abilities.get(ability.0 as usize) else {
                     continue;
                 };
-                let ready = if def.queue_manager.is_some() {
+                if caster.is_some_and(|(rank, current)| {
+                    current <= entity.handle && rank == u8::from(def.queue_manager.is_some())
+                }) {
+                    continue;
+                }
+                let rank = if def.queue_manager.is_some() {
                     match host.sim().observe_production_admission(
                         LOCAL_HOUSE,
                         id,
                         *ability,
                         &mut production_budget,
                     ) {
-                        Ok(true) => true,
+                        Ok(true) => 1,
                         Ok(false) | Err(_) => continue,
                     }
                 } else {
                     let Ok(view) = host.sim().observe_ability(LOCAL_HOUSE, id, *ability) else {
                         continue;
                     };
-                    view.phase == UiAbilityPhase::Idle && !view.busy && !view.suspended
+                    if view.cast.is_some() {
+                        0
+                    } else if view.phase == UiAbilityPhase::Idle && !view.busy && !view.suspended {
+                        1
+                    } else {
+                        2
+                    }
                 };
-                let candidate = (!ready, entity.handle);
+                let candidate = (rank, entity.handle);
                 if caster.is_none_or(|current| candidate < current) {
                     *caster = Some(candidate);
                 }

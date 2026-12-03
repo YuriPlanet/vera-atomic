@@ -6,7 +6,8 @@ use super::strings::{MAX_UI_CHARACTERS, StringTable, valid_key};
 pub use crate::ini::IniError as SidebarError;
 use crate::ini::{self, Fields, Section, diagnostic as err, number, required};
 use engine_schema::{
-    AbilityId, CounterId, QueueManagerId, RuleKind, Rules, Scope, Symbols, UiButtonId, UiPanelId,
+    AbilityId, CounterId, QueueManagerId, RuleKind, Rules, Scope, StatusId, Symbols, UiButtonId,
+    UiPanelId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -59,6 +60,7 @@ pub(super) struct Button {
     pub output: Option<u32>,
     pub cost: Option<(String, i64)>,
     pub conditions: Vec<String>,
+    pub timer_status: Option<StatusId>,
 }
 impl Button {
     pub fn ability(&self) -> Option<AbilityId> {
@@ -90,6 +92,7 @@ pub struct SidebarConfig {
     pub(super) panels: Vec<Panel>,
     pub(super) buttons: Vec<Button>,
     pub(super) resources: Vec<Resource>,
+    pub(super) power_meter: Option<super::power_meter::PowerMeterConfig>,
     pub(super) blueprint: Vec<bool>,
     pub(super) mounted_abilities: Vec<Vec<AbilityId>>,
 }
@@ -246,6 +249,39 @@ impl SidebarConfig {
             })
             .transpose()?;
         no_fields(settings, source, "Sidebar")?;
+        let power_meter = sections
+            .remove("PowerMeter")
+            .map(|(line, mut fields)| {
+                let mut counter = |key| -> Result<CounterId, SidebarError> {
+                    let name = required(&mut fields, source, "PowerMeter", line, key)?;
+                    let id = symbols.counter(&name).ok_or_else(|| {
+                        err(
+                            source,
+                            "PowerMeter",
+                            line,
+                            format!("unknown Counter {name}"),
+                        )
+                    })?;
+                    if rules
+                        .counters()
+                        .get(id.0 as usize)
+                        .is_none_or(|def| def.scope != Scope::House)
+                    {
+                        return Err(err(
+                            source,
+                            "PowerMeter",
+                            line,
+                            format!("{key} must use House scope"),
+                        ));
+                    }
+                    Ok(id)
+                };
+                let supply = counter("SupplyCounter")?;
+                let demand = counter("DemandCounter")?;
+                no_fields(fields, source, "PowerMeter")?;
+                Ok(super::power_meter::PowerMeterConfig { supply, demand })
+            })
+            .transpose()?;
         if !(100..=1024).contains(&width)
             || !(16..=128).contains(&tab_height)
             || !(1..=8).contains(&columns)
@@ -465,6 +501,13 @@ impl SidebarConfig {
                         Ok(role)
                     })
                     .transpose()?;
+                let timer_status = fields
+                    .remove("TimerStatus")
+                    .map(|(at, name)| {
+                        resolve(symbols, RuleKind::Status, &name, source, &section, at)
+                            .map(StatusId)
+                    })
+                    .transpose()?;
                 let cameo = fields.remove("Cameo").map(|(_, value)| value);
                 if cameo.as_ref().is_some_and(|value| {
                     value.is_empty()
@@ -579,6 +622,7 @@ impl SidebarConfig {
                     output,
                     cost,
                     conditions,
+                    timer_status,
                 });
             } else if section.starts_with("Resource:") {
                 let name = required(&mut fields, source, &section, line, "Counter")?;
@@ -612,7 +656,10 @@ impl SidebarConfig {
                 ));
             }
         }
-        if buttons.len() > MAX_ITEMS || resources.len() > MAX_ITEMS {
+        if let Some(meter) = power_meter {
+            seen_counters.extend([meter.supply, meter.demand]);
+        }
+        if buttons.len() > MAX_ITEMS || seen_counters.len() > MAX_ITEMS {
             return Err(err(source, "Sidebar", at, "sidebar item limit exceeded"));
         }
         Ok(Self {
@@ -626,6 +673,7 @@ impl SidebarConfig {
             panels,
             buttons,
             resources,
+            power_meter,
             blueprint: rules
                 .templates()
                 .iter()

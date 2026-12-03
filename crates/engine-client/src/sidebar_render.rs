@@ -115,6 +115,43 @@ fn append_sidebar_impl(
     let mut vertices = Vec::new();
     for draw in draws {
         match draw {
+            SidebarDraw::Texture {
+                rect: bounds,
+                clip,
+                image,
+            } => {
+                geometry.append_overlay(&vertices);
+                vertices.clear();
+                let width = bounds[2] - bounds[0];
+                let height = bounds[3] - bounds[1];
+                let area = [
+                    bounds[0].max(clip[0]),
+                    bounds[1].max(clip[1]),
+                    bounds[2].min(clip[2]),
+                    bounds[3].min(clip[3]),
+                ];
+                if width <= 0.0
+                    || height <= 0.0
+                    || area[0] >= area[2]
+                    || area[1] >= area[3]
+                    || bounds.iter().chain(clip).any(|v| !v.is_finite())
+                {
+                    continue;
+                }
+                let uv = [
+                    (area[0] - bounds[0]) / width,
+                    (area[1] - bounds[1]) / height,
+                    (area[2] - bounds[0]) / width,
+                    (area[3] - bounds[1]) / height,
+                ];
+                let top_left = camera.world([area[0], area[1]]);
+                let bottom_right = camera.world([area[2], area[3]]);
+                geometry.append_texture(crate::geometry::OverlayTexture {
+                    frame: std::sync::Arc::clone(image),
+                    rect: [top_left[0], top_left[1], bottom_right[0], bottom_right[1]],
+                    uv,
+                });
+            }
             SidebarDraw::Cameo {
                 rect: bounds,
                 clip,
