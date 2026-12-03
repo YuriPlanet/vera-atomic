@@ -407,6 +407,12 @@ fn retail_classic_skirmish_effect_image() {
     let mut host = DemoSession::from_retail_scene(loaded, Some(&rules), &scene)
         .unwrap()
         .host;
+    let imported_resources: BTreeSet<_> = host
+        .snapshot_for(PLAYER, None)
+        .resources
+        .iter()
+        .map(|cell| (cell.x, cell.y, cell.resource))
+        .collect();
     host.enable_presentation();
     let ai = std::fs::read_to_string(classic.join("ai.ini")).unwrap();
     host.configure_ai(Some(
@@ -444,7 +450,18 @@ fn retail_classic_skirmish_effect_image() {
         "the classic AI should deploy the base before the capture"
     );
     let frame = host.snapshot_for(PLAYER, None);
-    assert!(frame.resources.iter().any(|resource| resource.amount > 0));
+    let live_resources = frame.resources.iter().filter(|cell| cell.amount > 0);
+    assert!(live_resources.clone().count() > 0);
+    assert!(
+        live_resources
+            .clone()
+            .all(|cell| imported_resources.contains(&(cell.x, cell.y, cell.resource)))
+    );
+    println!(
+        "original_resource_cells={} live_resource_cells={}",
+        imported_resources.len(),
+        live_resources.count()
+    );
     sidebar
         .refresh(&host, &frame, &selection(&yard), SCREEN)
         .unwrap();
@@ -497,6 +514,43 @@ fn retail_classic_skirmish_effect_image() {
     );
     let capture = pollster::block_on(profile_offscreen(&camera, &terrain, &geometry, 1)).unwrap();
     assert!(capture.draw_calls.terrain > 0 && capture.draw_calls.opaque_sprites > 0);
+    for name in ["Refinery", "Barracks", "WarFactory"] {
+        let template = host.symbols().template(name).unwrap();
+        let building = frame
+            .entities
+            .iter()
+            .find(|building| {
+                building.house == PLAYER.0
+                    && building.template_id == template.0
+                    && !building.blueprint_pending
+            })
+            .unwrap();
+        let item = visuals
+            .sprites
+            .instances
+            .iter()
+            .find(|item| item.primary && item.entity == building.handle)
+            .unwrap();
+        let mut depths = item
+            .frame
+            .depth()
+            .iter()
+            .copied()
+            .filter(|value| value.is_finite());
+        let first_depth = depths.next().unwrap();
+        assert!(
+            depths.any(|depth| depth != first_depth),
+            "{name} body depth is flat"
+        );
+        let (drawn, _) = sampled_sprite_pixels(&camera, item, &capture.rgba, |_, screen| {
+            sprite::pick(&camera, &index, &visuals.sprites, screen) == Some(building.handle)
+        });
+        println!("{name} visible and pickable sprite pixels={drawn}");
+        assert!(
+            drawn >= 80,
+            "{name} should have visible and pickable body pixels"
+        );
+    }
     println!(
         "classic preview frame={} adapter={} draws={:?}",
         frame.frame, capture.adapter_name, capture.draw_calls

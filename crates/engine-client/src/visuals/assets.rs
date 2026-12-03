@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bounded scene-lifetime source decoding and presentation-frame caching.
+use super::building_depth::{self, BuildingDepth, DepthShape};
 use super::config::ShpDepthMode;
 use super::{
     FrameLayout, Remap, VisualConfig, VisualDef, VisualError, VisualKind, VisualPose, voxel,
@@ -65,6 +66,15 @@ struct MaterialKey {
     anchor: [i32; 2],
     depth_mode: ShpDepthMode,
     depth_bias: i32,
+    building_depth: Option<BuildingDepth>,
+}
+
+impl MaterialKey {
+    fn matches_shape(&self, def: &VisualDef) -> bool {
+        def.image.eq_ignore_ascii_case(&self.image)
+            && def.anchor == self.anchor
+            && def.depth_mode == self.depth_mode
+    }
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -81,6 +91,7 @@ pub struct VisualAssets {
     hvas: BTreeMap<String, HvaFile>,
     vpls: BTreeMap<String, VplFile>,
     palettes: BTreeMap<String, Palette>,
+    building_shape: Option<DepthShape>,
     materials: Vec<MaterialKey>,
     material_by_template: Vec<Option<u32>>,
     material_by_layer: Vec<Vec<u32>>,
@@ -189,6 +200,7 @@ impl VisualAssets {
             hvas: BTreeMap::new(),
             vpls: BTreeMap::new(),
             palettes: BTreeMap::new(),
+            building_shape: None,
             materials: Vec::new(),
             material_by_template: vec![None; config.defs.len()],
             material_by_layer: config
@@ -426,6 +438,37 @@ impl VisualAssets {
                     }
                 }
             }
+            let building_depth = if let ShpDepthMode::Building(alignment) = def.depth_mode {
+                let profile = if layer.is_some() {
+                    out.material_by_template[template]
+                        .and_then(|id| out.materials[id as usize].building_depth)
+                } else {
+                    let shape = match &out.building_shape {
+                        Some(shape) => shape,
+                        None => {
+                            let bytes = read_asset(
+                                source,
+                                building_depth::FILE,
+                                &mut raw,
+                                &mut source_left,
+                                limits.max_asset_bytes,
+                            )?;
+                            let shape = DepthShape::decode(&bytes, &mut pixels_left)
+                                .map_err(|e| error(building_depth::FILE, e.to_string()))?;
+                            out.building_shape.insert(shape)
+                        }
+                    };
+                    BuildingDepth::new(alignment, shape, &out.shps[&image], def.anchor)
+                };
+                Some(profile.ok_or_else(|| {
+                    error(
+                        &def.image,
+                        "Building depth requires a nonempty primary frame",
+                    )
+                })?)
+            } else {
+                None
+            };
             let material = MaterialKey {
                 image,
                 palette: def.palette.to_ascii_lowercase(),
@@ -437,6 +480,7 @@ impl VisualAssets {
                 anchor: def.anchor,
                 depth_mode: def.depth_mode,
                 depth_bias: def.depth_bias,
+                building_depth,
             };
             let next = out.materials.len() as u32;
             let id = *material_ids.entry(material.clone()).or_insert_with(|| {
@@ -488,6 +532,23 @@ impl VisualAssets {
             .layers(entity.template_id)
             .get(index)
             .ok_or_else(|| error("visual", "unknown layer"))?;
+        if matches!(layer.visual.depth_mode, ShpDepthMode::Building(_)) {
+            let primary = self
+                .material_by_template
+                .get(entity.template_id as usize)
+                .copied()
+                .flatten();
+            if !config
+                .definition(entity.template_id)
+                .zip(primary)
+                .is_some_and(|(def, id)| self.materials[id as usize].matches_shape(def))
+            {
+                return Err(error(
+                    &layer.visual.image,
+                    "primary Building depth differs from loaded assets",
+                ));
+            }
+        }
         let facing = if layer.turret_facing {
             entity.turret_facing.unwrap_or(entity.facing)
         } else {
@@ -562,10 +623,8 @@ impl VisualAssets {
             (Some(name), Some(loaded)) => name.eq_ignore_ascii_case(loaded),
             _ => false,
         };
-        if !def.image.eq_ignore_ascii_case(&material.image)
+        if !material.matches_shape(def)
             || !def.palette.eq_ignore_ascii_case(&material.palette)
-            || def.anchor != material.anchor
-            || def.depth_mode != material.depth_mode
             || def.depth_bias != material.depth_bias
             || !hva_matches
             || !vpl_matches
@@ -816,7 +875,10 @@ impl VisualAssets {
                 let rgba = shp
                     .frame_to_rgba(key.frame as usize, palette)
                     .map_err(|e| error(&def.image, e.to_string()))?;
+                let offset_x = i32::from(frame.frame_x as i16) - def.anchor[0];
                 let offset_y = i32::from(frame.frame_y as i16) - def.anchor[1];
+                let width = usize::from(frame.frame_width);
+                let building_depth = material.building_depth.zip(self.building_shape.as_ref());
                 let depth = rgba
                     .as_chunks::<4>()
                     .0
@@ -826,11 +888,16 @@ impl VisualAssets {
                         if pixel[3] == 0 {
                             f32::NEG_INFINITY
                         } else {
-                            let row = index / usize::from(frame.frame_width);
+                            let y = offset_y + (index / width) as i32;
                             let base = match def.depth_mode {
-                                ShpDepthMode::Vertical => -(offset_y as f32 + row as f32 + 0.5),
+                                ShpDepthMode::Vertical => -(y as f32 + 0.5),
                                 ShpDepthMode::Flat => 0.0,
-                                ShpDepthMode::Ground => offset_y as f32 + row as f32 + 0.5,
+                                ShpDepthMode::Ground => y as f32 + 0.5,
+                                ShpDepthMode::Building(_) => {
+                                    building_depth.map_or(0.0, |(depth, shape)| {
+                                        depth.at(shape, offset_x + (index % width) as i32, y)
+                                    })
+                                }
                             };
                             base + def.depth_bias as f32
                         }
@@ -839,7 +906,7 @@ impl VisualAssets {
                 Ok(SpriteFrame::new(
                     u32::from(frame.frame_width),
                     u32::from(frame.frame_height),
-                    i32::from(frame.frame_x as i16) - def.anchor[0],
+                    offset_x,
                     offset_y,
                     rgba,
                     depth,

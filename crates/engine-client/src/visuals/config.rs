@@ -27,13 +27,15 @@ pub enum Remap {
     House,
 }
 
-/// Per-pixel SHP depth approximation in screen-pixel units.
+/// Local SHP depth in screen-pixel units.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum ShpDepthMode {
     Vertical,
     Flat,
     /// Follow the projected ground plane: lower image rows are nearer.
     Ground,
+    /// Sample the shared building depth shape relative to the actual footprint.
+    Building(super::building_depth::Alignment),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -8,6 +8,7 @@ pub(super) const PATCH_ARCHIVES: &[&str] = &["expandmd01.mix"];
 pub(super) const ART_ARCHIVES: &[&str] = &[
     "cachemd.mix",
     "cache.mix",
+    "conqmd.mix",
     "conquermd.mix",
     "conquer.mix",
     "genermd.mix",

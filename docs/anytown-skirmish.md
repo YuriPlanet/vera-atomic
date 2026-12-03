@@ -17,7 +17,7 @@ cargo run --locked -p engine-client --bin vera-client -- $env:VERA_ASSET_ROOT mu
 4. 选兵营按 `E` 训练步兵，选重工按 `R` 生产坦克。选中工厂再点地面可改集结点。初始 450 点资金刚好够四座建筑，矿石到账后即可造兵。
 5. 左拖框选部队，点敌军攻击，或按住 `Ctrl+Shift` 点地攻移。摧毁红色建造场后出现 `VICTORY`。蓝色基地失守时显示 `DEFEAT`。[操控与可重绑键位](rts-controls.md)
 
-建筑使用零售 `Foundation` 的格数。建造场为 4×4，电厂为 2×2，矿场为 4×3，兵营为 3×2，重工为 5×3。建筑主体使用平面 `DepthMode=Flat`，矿场与重工的地基使用逐行 `DepthMode=Ground`，随地面投影向前推进。`[Layer:模板:名称]` 将地基、门和常驻动画挂回主体。图层可继承主图锚点并用 `DepthOffset` 指定相对深度。
+建筑使用零售 `Foundation` 的格数。建造场为 4×4，电厂为 2×2，矿场为 4×3，兵营为 3×2，重工为 5×3。主体使用 `DepthMode=Building`，按 `Footprint` 和可选的 `ZShapePointMove` 对齐零售 `BUILDNGZ.SHA`。同为 `Building` 的门和常驻动画共用主体的深度形状，可用 `DepthOffset` 微调相对深度。超出形状的像素沿用主体基准深度，保留画面轮廓。矿场与重工的地基使用 `DepthMode=Ground`，按地面投影逐行写深度。绘制与拾取采样同一份像素深度。
 
 灰熊的车体、炮塔和炮管按像素深度合成。带 `Facing=Turret` 的部件跟随表现层的瞄准朝向，炮管通过后坐配置响应开火提示。`VPL=voxels.vpl` 以平面朝向和法线选择零售调色阶，再应用 House 颜色。步兵的声明式 `Sequence` 用当前移动和开火观察选择动画，死亡时用最后的位姿播放 `InfDeath`。命中提示可产生有时限的粒子和地面残痕。绘制与拾取共享像素深度。[本局视觉原稿](../crates/engine-client/scenarios/anytown/visuals.ini)
 

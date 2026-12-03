@@ -16,6 +16,7 @@ pub(crate) struct RetailConfig {
     pub wall_template: String,
     pub tree_template: String,
     pub ore_amount: i64,
+    pub ore_spread: Option<i64>,
     pub gem_amount: i64,
     pub ore_overlays: Vec<String>,
     pub gem_overlays: Vec<String>,
@@ -54,6 +55,23 @@ impl RetailConfig {
                 .filter(|&amount| amount > 0)
                 .ok_or_else(|| invalid(source, "Retail", line, "resource amount must be positive"))
         };
+        let ore_spread = fields
+            .remove("OreSpread")
+            .map(|(at, value)| {
+                value
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|&spread| spread >= 0)
+                    .ok_or_else(|| {
+                        invalid(
+                            source,
+                            "Retail",
+                            at,
+                            "OreSpread must be a nonnegative integer",
+                        )
+                    })
+            })
+            .transpose()?;
         Ok(Self {
             neutral_house: number(
                 &get(fields, "NeutralHouse")?,
@@ -68,6 +86,7 @@ impl RetailConfig {
             wall_template: ident(get(fields, "WallTemplate")?)?,
             tree_template: ident(get(fields, "TreeTemplate")?)?,
             ore_amount: amount(get(fields, "OreAmount")?)?,
+            ore_spread,
             gem_amount: amount(get(fields, "GemAmount")?)?,
             ore_overlays: list(get(fields, "OreOverlays")?)?,
             gem_overlays: list(get(fields, "GemOverlays")?)?,

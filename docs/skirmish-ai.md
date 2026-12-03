@@ -45,7 +45,7 @@ $game = $env:VERA_ASSET_ROOT
 cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP --scene "$classic/retail-scene.ini" --rules "$classic/rules.ini" --ai "$classic/ai.ini" --sidebar "$classic/sidebar.ini" --visuals "$classic/visuals.ini" --strings "$classic/strings.ini" --audio "$anytown/audio.ini"
 ```
 
-场景的 `[Retail]` 将列出的矿物覆盖物装配为瓦片库存。每格初始值由场景的 `OreAmount` 与 `GemAmount` 给出。地图导入保留原始覆盖物数据字节。显式映射的围墙和树木以地面实体占位，销毁后释放真实地格。中立景物使用专用 House，胜负由参赛 House 结算。现有 CnCNet L1 启动仍使用原参数和默认地图投影。F5 复用启动时的地图与导入计划。[零售场景](../crates/engine-client/scenarios/classic-ai/retail-scene.ini) · [CnCNet L1](cncnet-l1.md)
+场景的 `[Retail]` 将列出的矿物覆盖物装配为瓦片库存。每格初始值由场景的 `OreAmount` 与 `GemAmount` 给出。Anytown 设置 `OreSpread=0`，保留已有矿格的再生，公路和广场上不会长出新矿格。省略 `OreSpread` 时继承规则预设的金矿扩散配置。地图导入保留原始覆盖物数据字节。显式映射的围墙和树木以地面实体占位，销毁后释放真实地格。中立景物使用专用 House，胜负由参赛 House 结算。现有 CnCNet L1 启动仍使用原参数和默认地图投影。F5 复用启动时的地图与导入计划。[零售场景](../crates/engine-client/scenarios/classic-ai/retail-scene.ini) · [CnCNet L1](cncnet-l1.md)
 
 无头指挥官可录制并在另一个进程复验同一零售地图。回放读取已记录的出生和命令，使用与窗口相同的动态覆盖物投影和资源规则。
 
@@ -57,7 +57,7 @@ cargo run --locked -p engine-client --no-default-features --features app --bin v
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-ai-skirmish "$classic/retail-scene.ini" "$classic/rules.ini" $replay --retail $game multimd.mix XMP03T4.MAP
 ```
 
-Anytown 的无头录制在 622 条输入帧内由 House 0 获胜，101 条 AI 命令由标准玩家入口提交。独立进程复验全部 622 帧，末帧哈希为 `148b976b536a41e4`。使用零售地形和九个已验证的 Cameo 离屏捕获了中文建造页。交互手感和设备播放由用户窗口实测。
+关闭矿石扩散后，Anytown 的无头录制在 640 条输入帧内由 House 0 获胜，97 条 AI 命令由标准玩家入口提交。独立进程复验全部 640 帧，末帧哈希为 `e6c66a63e1cd1870`。第 241 帧离屏读回确认 470 个资源格均来自初始地图，矿场、兵营和重工的逐像素深度同时用于绘制和拾取。离屏画面使用零售地形和九个已验证的 Cameo。交互手感和设备播放由用户窗口实测。
 
 ## 声明契约
 
