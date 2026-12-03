@@ -479,3 +479,44 @@ fn gameplay_restart_resolves_scene_names_and_starts_an_independent_replay() {
     next.host.verify(&new_replay).unwrap();
     assert!(next.host.verify(&old_replay).is_err());
 }
+
+#[test]
+fn ai_config_error_keeps_session_and_valid_policy_restarts_recording() {
+    let text = format!(
+        "{BASE}\n[Entity:Scout]\nComponents=Transform,CommandQueue,Abilities\nAbilities=Ready\n[Ability:Ready]\nTriggerMode=Active\nEffects=Eff_SetTag(Self,Scout,true)\n"
+    );
+    let (mut reload, initial) = sandbox();
+    reload.accepted.rules = rule(&text);
+    let mut active = DemoSession::from_compiled(
+        initial.host.shared_map(),
+        compile_demo_rules(reload.accepted.rules.as_ref()).unwrap(),
+        0,
+        reload.scene.as_ref(),
+    )
+    .unwrap();
+    active.host.start_recording().unwrap();
+    active.host.step(&[]).unwrap();
+    let old_hash = active.host.sim().state_hash();
+    let candidate = |ai| ConfigFiles {
+        rules: rule(&text),
+        ai: file("sandbox-ai.ini", ai),
+        ..Default::default()
+    };
+    let bad = "[Commander:0]\nPeriod=1\nWork=100\nOrders=Unknown\n";
+    let error = prepare(&reload, &active, candidate(bad))
+        .err()
+        .expect("bad AI strategy");
+    assert!(error.to_string().contains("sandbox-ai.ini:4"));
+    assert_eq!(active.host.sim().state_hash(), old_hash);
+    let good = "[Commander:0]\nPeriod=1\nWork=100\nOrders=Order\n[Order:Order]\nKind=Request\nCaster=Scout\nAbility=Ready\n";
+    let mut restarted = prepare(&reload, &active, candidate(good))
+        .unwrap()
+        .world
+        .unwrap()
+        .session;
+    assert!(restarted.host.has_ai());
+    assert_eq!(restarted.host.sim().frame(), 1);
+    restarted.host.step(&[]).unwrap();
+    assert_eq!(active.host.finish_recording().unwrap().frame_count(), 1);
+    assert_eq!(restarted.host.finish_recording().unwrap().frame_count(), 1);
+}

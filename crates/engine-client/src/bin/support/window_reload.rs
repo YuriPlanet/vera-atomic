@@ -35,6 +35,7 @@ pub(super) struct ConfigPaths {
     pub strings: Option<PathBuf>,
     pub csf: Option<PathBuf>,
     pub audio: Option<PathBuf>,
+    pub ai: Option<PathBuf>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -101,6 +102,7 @@ pub(super) struct ConfigFiles {
     strings: Option<IniFile>,
     csf: Option<Arc<CsfFile>>,
     audio: Option<IniFile>,
+    ai: Option<IniFile>,
 }
 
 impl ConfigPaths {
@@ -113,11 +115,34 @@ impl ConfigPaths {
             strings: IniFile::read(self.strings.as_deref(), MAX_STRING_INI_BYTES)?,
             csf: self.csf.as_deref().map(csf).transpose()?,
             audio: IniFile::read(self.audio.as_deref(), AudioConfig::MAX_BYTES)?,
+            ai: IniFile::read(
+                self.ai.as_deref(),
+                engine_client::session::ai::MAX_CONFIG_BYTES,
+            )?,
         })
     }
 }
 
 impl ConfigFiles {
+    pub fn ai(
+        &self,
+        host: &SessionHost,
+        symbols: &Symbols,
+    ) -> Result<Option<engine_client::session::ai::AiPlan>, ini::IniError> {
+        self.ai
+            .as_ref()
+            .map(|file| {
+                engine_client::session::ai::AiPlan::compile(
+                    &file.name,
+                    &file.text,
+                    host.rules(),
+                    symbols,
+                    host.houses().len(),
+                )
+            })
+            .transpose()
+    }
+
     pub fn sidebar(
         &self,
         rules: &Rules,
@@ -226,11 +251,13 @@ impl SandboxReload {
     ) -> Result<PreparedReload, Box<dyn Error>> {
         let mut world = None;
         let mut symbols = None;
-        if files.rules != self.accepted.rules {
+        let ai_changed = files.ai != self.accepted.ai;
+        if files.rules != self.accepted.rules || ai_changed {
             let compiled = compile_demo_rules(files.rules.as_ref())?;
             let next_symbols = compiled.symbols.iter();
             let old_symbols = current.host.symbols().iter();
-            if &compiled.rules == current.host.rules()
+            if !ai_changed
+                && &compiled.rules == current.host.rules()
                 && next_symbols.len() == old_symbols.len()
                 && next_symbols.zip(old_symbols).all(|(next, old)| {
                     (next.kind, next.id, &next.name) == (old.kind, old.id, &old.name)
@@ -244,6 +271,8 @@ impl SandboxReload {
                     self.count,
                     self.scene.as_ref(),
                 )?;
+                let ai = files.ai(&session.host, session.host.symbols())?;
+                session.host.configure_ai(ai)?;
                 if current.recording {
                     session.host.start_recording()?;
                 }

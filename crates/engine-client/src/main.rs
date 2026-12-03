@@ -541,7 +541,11 @@ impl ApplicationHandler for App {
         }
         // Start the recording with an actual order, regardless of how long the
         // player spends arranging the view and selection before that order.
-        if waits_for_first_order(self.recording, self.ticks, !self.orders.is_empty()) {
+        if waits_for_first_order(
+            self.recording,
+            self.ticks,
+            !self.orders.is_empty() || self.session.host.has_ai(),
+        ) {
             self.next_tick = Instant::now() + TICK;
             event_loop.set_control_flow(ControlFlow::Wait);
             return;
