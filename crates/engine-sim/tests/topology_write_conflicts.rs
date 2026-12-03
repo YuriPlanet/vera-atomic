@@ -29,6 +29,7 @@ fn map() -> Arc<StaticMap> {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -64,6 +65,12 @@ Effects=Eff_SpawnEntity(Bolt)
 Mode=Ballistic
 Trajectory=Linear
 Speed=1
+[Event:FlightArrived]
+Event=OnReachTarget
+Effect=Eff_DestroyEntity(Self)
+[Event:FlightTimeout]
+Event=OnMotionTimeout
+Effect=Eff_DestroyEntity(Self)
 [Event:Remember]
 Event=OnSpawn
 Effect=Eff_RecordOwner(Self)
@@ -86,6 +93,7 @@ fn simultaneous_owner_restore_does_not_change_the_firing_house_in_either_slot_or
     ) + "\
 [Entity:Bolt]
 Locomotor=Flight
+Events=FlightArrived,FlightTimeout
 [Entity:Controller]
 Events=Capture
 [SearchArea:FindShooter]
@@ -128,7 +136,7 @@ fn in_flight_projectile_cannot_transform_into_a_ground_entity() {
         + "\
 [Entity:Bolt]
 Locomotor=Flight
-Events=Schedule,Morph
+Events=Schedule,Morph,FlightArrived,FlightTimeout
 [Entity:GroundUnit]
 [Event:Schedule]
 Event=OnSpawn
@@ -385,11 +393,18 @@ Container.Capacity=1
 Vitality.MaxHP=10
 [Entity:Bolt]
 Locomotor=Arc
+Events=FlightArrived,FlightTimeout
 [Locomotor:Arc]
 Mode=Ballistic
 Trajectory=Arc
 FlightTime=4
 Height=1
+[Event:FlightArrived]
+Event=OnReachTarget
+Effect=Eff_DestroyEntity(Self)
+[Event:FlightTimeout]
+Event=OnMotionTimeout
+Effect=Eff_DestroyEntity(Self)
 [SearchArea:Nearby]
 Radius=5
 IndexTag=Victim
@@ -542,6 +557,7 @@ fn full_world_transform_reuses_storage_and_external_id_slots() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,

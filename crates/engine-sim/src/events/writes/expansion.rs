@@ -615,6 +615,41 @@ impl Sim {
             Effect::ApplyTileEffect(actor, id) => (actor, Write::TileEffect(id)),
             Effect::ApplyStatus(actor, id) => (actor, Write::Status(id, true)),
             Effect::RemoveStatus(actor, id) => (actor, Write::Status(id, false)),
+            Effect::ApplyImpulse {
+                actor,
+                origin,
+                vector,
+                radial,
+                locomotor,
+            } => {
+                let target = bound_target.or_else(|| match self.actor_target(event, actor) {
+                    Some(SlotTarget::Entity(entity)) => Some(entity),
+                    _ => None,
+                });
+                let origin = match self.actor_target(event, origin) {
+                    Some(SlotTarget::Entity(entity)) => Some(entity),
+                    _ => None,
+                };
+                let Some((target, origin)) = target.zip(origin) else {
+                    return Ok(());
+                };
+                let profile = self
+                    .impulse_profile(target, locomotor)
+                    .map_err(|kind| (rule, kind))?;
+                let Some(impulse) = self.resolve_impulse(target, origin, vector, radial) else {
+                    return Ok(());
+                };
+                (
+                    actor,
+                    Write::Impulse(
+                        impulse.0,
+                        impulse.1,
+                        impulse.2,
+                        profile,
+                        locomotor.is_some(),
+                    ),
+                )
+            }
             Effect::PreventDeath => (ActorSelector::Self_, Write::PreventDeath),
             Effect::DestroyEntity(actor) => (actor, Write::Destroy),
             Effect::DefeatHouse(actor) => {

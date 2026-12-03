@@ -20,6 +20,9 @@ impl Movement {
             };
             h.u8(1);
             hash_cell_option(h, unit.reserved);
+            h.u8(unit.straight as u8);
+            h.u8(unit.retreat as u8);
+            h.u8(unit.surface_paused as u8);
             h.u8(unit.retries);
             h.u8(unit.replans);
             h.u64(unit.arrivals);

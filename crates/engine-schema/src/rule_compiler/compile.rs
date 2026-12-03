@@ -205,7 +205,15 @@ pub fn compile(
                 {
                     r.report(field, "Duration must be positive");
                 }
+                if s.fields.contains_key("OverridePriority")
+                    && !s.fields.contains_key("OverrideLocomotor")
+                    && let Some(field) = s.fields.get("OverridePriority")
+                {
+                    r.report(field, "OverridePriority requires OverrideLocomotor");
+                }
                 tables.statuses.push(StatusDef {
+                    override_locomotor: r.optional("OverrideLocomotor"),
+                    override_priority: r.optional("OverridePriority").unwrap_or_default(),
                     modifiers,
                     duration,
                     period,

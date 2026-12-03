@@ -183,6 +183,12 @@ impl Sim {
             let capacity = def.capacity;
             let growth = def.growth;
             let spread = def.spread;
+            let land_types = def.land_types;
+            let allowed = self
+                .map
+                .as_ref()
+                .and_then(|map| map.cell(cell))
+                .is_some_and(|terrain| land_types.contains_code(terrain.land_type));
             let pulse = def.pulse;
             let due = self.frame.saturating_add(def.interval);
             let entry = self
@@ -190,13 +196,16 @@ impl Sim {
                 .cells
                 .get_mut(node.cell, node.id, |entry| entry.id)
                 .unwrap();
-            entry.amount = entry.amount.saturating_add(growth).min(capacity);
+            if allowed {
+                entry.amount = entry.amount.saturating_add(growth).min(capacity);
+            }
             entry.due = due;
             self.tile_resources
                 .deadlines
                 .push(Reverse(Deadline { frame: due, ..node }));
 
-            if spread > 0 && self.tile_resources.cells.len() < MAX_ACTIVE_TILE_RESOURCES {
+            if allowed && spread > 0 && self.tile_resources.cells.len() < MAX_ACTIVE_TILE_RESOURCES
+            {
                 for (dx, dy) in [(0_i32, -1_i32), (-1, 0), (1, 0), (0, 1)] {
                     let (Some(x), Some(y)) = (cell.x.checked_add(dx), cell.y.checked_add(dy))
                     else {
@@ -207,7 +216,9 @@ impl Sim {
                         .map
                         .as_ref()
                         .and_then(|map| map.cell(adjacent))
-                        .is_none_or(|cell| cell.blocked)
+                        .is_none_or(|cell| {
+                            cell.blocked || !land_types.contains_code(cell.land_type)
+                        })
                         || self.tile_resources.amount(adjacent, node.id).is_some()
                     {
                         continue;

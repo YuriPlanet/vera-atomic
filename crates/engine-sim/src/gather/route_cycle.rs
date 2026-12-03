@@ -82,6 +82,7 @@ impl Sim {
         }
         for &entity in entities {
             if !self.is_alive_slot(entity)
+                || self.entities.airborne.get(entity.slot).is_some()
                 || self.owner_slot(entity) != Some(house)
                 || !self.can_move_topology(entity)
                 || self.spatial_pose_slot(entity).is_none()
@@ -97,6 +98,11 @@ impl Sim {
             else {
                 continue;
             };
+            let Some(locomotor) = self.effective_ground_locomotor(entity).ok().flatten() else {
+                continue;
+            };
+            let locomotor = self.rules.locomotors.get(locomotor.0 as usize);
+            let surfaces = locomotor.map_or(1, |locomotor| locomotor.surfaces.0);
             if !cycle.resources.contains(&resource) {
                 continue;
             }
@@ -108,7 +114,12 @@ impl Sim {
                         .map
                         .as_ref()
                         .and_then(|map| map.cell(cell))
-                        .is_none_or(|terrain| terrain.blocked)
+                        .is_none_or(|terrain| {
+                            !terrain.allows_surface(surfaces)
+                                || locomotor.is_some_and(|locomotor| {
+                                    locomotor.speed_by_land[usize::from(terrain.land_type)] == 0
+                                })
+                        })
             }) {
                 continue;
             }
@@ -301,6 +312,7 @@ impl Sim {
                                 depot,
                                 task.house,
                                 signal,
+                                task.resource,
                                 destination,
                                 task.depot_anchor,
                                 task.depot_template,
@@ -401,17 +413,47 @@ impl Sim {
             gather.diagnostic = Some(self.frame);
         }
         self.gather = gather;
-        for (entity, depot, house, signal, destination, anchor, template, filter, filter_work) in
-            signals
+        for (
+            entity,
+            depot,
+            house,
+            signal,
+            resource,
+            destination,
+            anchor,
+            template,
+            filter,
+            filter_work,
+        ) in signals
         {
             if *frame_fused {
                 break;
             }
+            let task_valid = self
+                .gather
+                .tasks
+                .get(entity.slot as usize)
+                .and_then(Option::as_ref)
+                .is_some_and(|task| {
+                    task.owner == entity
+                        && task.house == house
+                        && task.resource == resource
+                        && task.returning
+                        && task.depot == Some(depot)
+                        && task.destination == Some(destination)
+                        && task.depot_anchor == anchor
+                        && task.depot_template == template
+                });
+            if !task_valid || self.entities.airborne.get(entity.slot).is_some() {
+                continue;
+            }
             if !self.is_alive_slot(entity)
                 || self.owner_slot(entity) != Some(house)
-                || self
-                    .spatial_pose_slot(entity)
-                    .is_none_or(|pose| pose.position.cell_floor() != destination)
+                || self.spatial_pose_slot(entity).is_none_or(|pose| {
+                    pose.layer != crate::Layer::Ground
+                        || pose.surface_id != 0
+                        || pose.position.cell_floor() != destination
+                })
                 || self
                     .spatial_pose_slot(depot)
                     .is_none_or(|pose| Some(pose.position.cell_floor()) != anchor)

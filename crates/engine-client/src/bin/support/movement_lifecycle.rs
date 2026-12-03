@@ -82,6 +82,7 @@ fn map() -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 blocked: false,
                                 height: 0,
                                 edges: 15,

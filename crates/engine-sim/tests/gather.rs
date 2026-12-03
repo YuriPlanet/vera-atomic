@@ -7,6 +7,9 @@ use engine_schema::{Symbols, TileResourceId, compile_ini};
 use engine_sim::{Command, HouseId, HouseSetup, Position, ScopeTarget, Sim};
 use std::sync::Arc;
 
+#[path = "gather/delivery_guard.rs"]
+mod delivery_guard;
+
 const RULES: &str = "\
 [Counter:OreCargo]\nScope=Entity\nMin=0\nMax=4\nInitial=0\n\
 [Counter:GemCargo]\nScope=Entity\nMin=0\nMax=4\nInitial=0\n\
@@ -39,6 +42,7 @@ fn setup(input: &str) -> (Sim, Symbols) {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -103,6 +107,50 @@ fn an_accepted_move_replaces_the_cycle_but_a_rejected_move_does_not() {
             if target.x < 0 { route } else { None }
         );
     }
+}
+
+#[test]
+fn temporary_airborne_worker_cancels_and_rejects_ground_gather_routes() {
+    let input = RULES
+        .replace(
+            "\nCounters=OreCargo,GemCargo\n",
+            "\nCounters=OreCargo,GemCargo,Lift\n",
+        )
+        .replace(
+            "Events=MineOre,MineGem,Deliver\n",
+            "Events=MineOre,MineGem,Deliver,LiftOff\n",
+        )
+        + "[Counter:Lift]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+           [Locomotor:Throw]\nMode=Ballistic\nSpeed=1\nGravity=0.25\nLifetime=30\n\
+           [Event:LiftOff]\nEvent=OnCounterChanged(Lift)\nEffect=Eff_ApplyImpulse(Self,Self,0,0,2,0,Throw)\n";
+    let (mut sim, symbols) = setup(&input);
+    let worker = sim.entities().next().unwrap();
+    let lift = symbols.counter("Lift").unwrap();
+    let ore = symbols
+        .iter()
+        .find(|s| s.name == "Ore" && s.kind == engine_schema::RuleKind::TileResource)
+        .unwrap()
+        .id;
+    assert!(sim.gather_resource(worker).is_some());
+    sim.step(&[Command::AddCounter {
+        target: ScopeTarget::Entity(worker),
+        counter: lift,
+        delta: 1,
+    }])
+    .unwrap();
+    assert_eq!(
+        sim.spatial_pose(worker).unwrap().layer,
+        engine_sim::Layer::Air
+    );
+    assert_eq!(sim.gather_resource(worker), None);
+    sim.step(&[Command::Gather {
+        house: HouseId(0),
+        entities: vec![worker],
+        resource: TileResourceId(ore),
+        target: Some(CellCoord { x: 4, y: 2 }),
+    }])
+    .unwrap();
+    assert_eq!(sim.gather_resource(worker), None);
 }
 #[test]
 fn auto_cycle_visits_ore_and_credits_only_at_owned_depot_then_returns() {
@@ -288,6 +336,7 @@ fn unreachable_mine_is_retried_and_alternate_is_reached() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: x == 3,
                                 edges: 15,
@@ -346,6 +395,7 @@ fn nearby_spread_cell_is_preferred_to_far_authored_seed() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -422,6 +472,7 @@ fn resource_ring_resumes_across_work_slices() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -472,6 +523,7 @@ fn stalled_nearest_depot_rotates_to_reachable_owned_depot() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: x == 5,
                                 edges: 15,
@@ -547,6 +599,7 @@ fn search_continues_past_two_unreachable_resource_cells() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: x == 1,
                                 edges: 15,
@@ -601,6 +654,7 @@ fn adjacent_delivery_rechecks_depot_after_prior_signal_destroys_it() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -706,6 +760,7 @@ fn oversized_depot_filter_is_rejected_at_initialization() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,

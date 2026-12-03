@@ -70,7 +70,7 @@ impl Sim {
             visitor(RenderEntityView {
                 entity: self.registry.id(slot).expect("registered live entity"),
                 pose: self.stored_spatial_pose(i),
-                facing: self.topology_facing(slot),
+                facing: self.facing_slot(slot).expect("live entity"),
                 owner: self.entities.owners[i],
                 template,
                 blueprint_pending: self.topology_blueprint_pending(slot),
@@ -237,8 +237,12 @@ impl Sim {
             .then(|| self.entities.templates[entity.slot as usize])
     }
     pub(super) fn facing_slot(&self, entity: SlotHandle) -> Option<u16> {
-        self.is_alive_slot(entity)
-            .then(|| self.topology_facing(entity))
+        self.is_alive_slot(entity).then(|| {
+            self.entities.airborne.get(entity.slot).map_or_else(
+                || self.topology_facing(entity),
+                |flight| flight.ground_facing,
+            )
+        })
     }
     pub(super) fn has_tag_slot(&self, target: SlotTarget, tag: TagId) -> bool {
         let i = tag.0 as usize;

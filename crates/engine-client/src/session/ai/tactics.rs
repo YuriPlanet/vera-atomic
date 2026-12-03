@@ -469,7 +469,11 @@ fn approach(
             if !work.spend() {
                 return None;
             }
-            if occupied.contains(&cell) || !context.map.cell(cell).is_some_and(|tile| !tile.blocked)
+            if occupied.contains(&cell)
+                || !context
+                    .map
+                    .cell(cell)
+                    .is_some_and(|tile| tile.allows_surface(1))
             {
                 continue;
             }

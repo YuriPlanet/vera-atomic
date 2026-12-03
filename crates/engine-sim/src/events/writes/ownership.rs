@@ -118,6 +118,9 @@ impl Sim {
                     }
                 }
                 Write::Transform(template, inherit) => {
+                    if self.entities.airborne.get(entity.slot).is_some() {
+                        return Err((write.rule, DiagnosticKind::InvalidTopology));
+                    }
                     let Some(def) = self.rules.templates().get(template.0 as usize) else {
                         return Err((write.rule, DiagnosticKind::InvalidTopology));
                     };

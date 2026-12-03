@@ -14,9 +14,17 @@ pub struct SubtileHeader {
     pub terrain_type: u8,
     pub ramp_type: u8,
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TileFamily {
+    Other,
+    Cliff,
+    Paving,
+}
 #[derive(Clone, Debug)]
 pub struct Theater {
     tiles: Vec<Option<(Arc<str>, usize)>>,
+    families: Vec<TileFamily>,
     extension: String,
     legacy: Vec<(i32, i32)>,
 }
@@ -50,6 +58,31 @@ impl Theater {
     ) -> Result<Self, MapError> {
         Self::validate_extension(source, extension)?;
         let mut tiles = Vec::new();
+        let mut families = Vec::new();
+        let mut family_sets = Vec::new();
+        for (key, family) in [
+            ("cliffset", TileFamily::Cliff),
+            ("destroyablecliffs", TileFamily::Cliff),
+            ("pavetile", TileFamily::Paving),
+            ("miscpavetile", TileFamily::Paving),
+        ] {
+            if let Some(raw) = value(sections, "general", key) {
+                let number: i32 = raw.parse().map_err(|_| {
+                    MapError::new(source, "General", None, format!("invalid {key}"))
+                })?;
+                if !(-1..=65535).contains(&number) {
+                    return Err(MapError::new(
+                        source,
+                        "General",
+                        None,
+                        format!("invalid {key}"),
+                    ));
+                }
+                if number >= 0 {
+                    family_sets.push((number as u32, family));
+                }
+            }
+        }
         let mut legacy = Vec::new();
         let mut cursor = 0i32;
         for ordinal in 0..=65535u32 {
@@ -99,12 +132,28 @@ impl Theater {
                 ));
             }
             let prefix: Arc<str> = Arc::from(prefix);
+            let mut family = TileFamily::Other;
+            for &(set, candidate) in &family_sets {
+                if set == ordinal {
+                    if family != TileFamily::Other && family != candidate {
+                        return Err(MapError::new(
+                            source,
+                            "General",
+                            None,
+                            "conflicting terrain families for TileSet",
+                        ));
+                    }
+                    family = candidate;
+                }
+            }
             for i in 1..=count {
                 tiles.push((!prefix.is_empty()).then(|| (prefix.clone(), i)));
+                families.push(family);
             }
         }
         Ok(Self {
             tiles,
+            families,
             legacy,
             extension: extension.to_owned(),
         })
@@ -130,6 +179,12 @@ impl Theater {
             .get(tile)?
             .as_ref()
             .map(|(prefix, i)| format!("{prefix}{i:02}.{}", self.extension))
+    }
+    pub(crate) fn tile_family(&self, tile: usize) -> TileFamily {
+        self.families
+            .get(tile)
+            .copied()
+            .unwrap_or(TileFamily::Other)
     }
     /// The validated theater suffix shared by TMP filenames and ISO palettes.
     pub fn extension(&self) -> &str {
@@ -170,5 +225,31 @@ impl Theater {
                 })
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Theater, TileFamily};
+
+    #[test]
+    fn family_sets_resolve_after_legacy_translation() {
+        let ini = b"[General]\nCliffSet=1\nDestroyableCliffs=-1\nPaveTile=0\nMiscPaveTile=2\n[TileSet0000]\nTilesInSet=3\nLastTilesInSet=2\n[TileSet0001]\nTilesInSet=2\n[TileSet0002]\nTilesInSet=1\n";
+        let theater = Theater::from_ini("theater", ini, "tem").unwrap();
+        assert_eq!(
+            theater.tile_family(theater.translate(2).unwrap() as usize),
+            TileFamily::Cliff
+        );
+        assert_eq!(theater.tile_family(1), TileFamily::Paving);
+        assert_eq!(theater.tile_family(5), TileFamily::Paving);
+        assert!(Theater::from_ini("theater", b"[General]\nCliffSet=nope\n", "tem").is_err());
+        assert!(
+            Theater::from_ini(
+                "theater",
+                b"[General]\nCliffSet=0\nPaveTile=0\n[TileSet0000]\nTilesInSet=1\n",
+                "tem"
+            )
+            .is_err()
+        );
     }
 }

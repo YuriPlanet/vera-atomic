@@ -275,6 +275,7 @@ mod tests {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,

@@ -3,6 +3,8 @@
 
 //! Sparse, bounded movement reactions to weapon-system observations.
 mod forced;
+#[cfg(test)]
+mod tests;
 
 use super::*;
 const COMBAT_WORK_PER_FRAME: usize = 65_536;
@@ -171,6 +173,7 @@ impl Sim {
         unit.chase_attempt = 0;
         unit.retries = 0;
         unit.replans = 0;
+        unit.straight = false;
         if let Some(cell) = unit.reserved {
             unit.path.truncate(1);
             unit.orders.push_back(Order {
@@ -210,9 +213,7 @@ impl Sim {
         else {
             return;
         };
-        let locomotor = self.rules.templates()
-            [self.entities.templates[entity.slot as usize].0 as usize]
-            .locomotor;
+        let locomotor = self.effective_ground_locomotor(entity).ok().flatten();
         if !locomotor.is_some_and(|id| is_ground_mode(self.rules.locomotors[id.0 as usize].mode)) {
             return;
         }
@@ -499,6 +500,11 @@ impl Sim {
         include_center: bool,
     ) -> Option<CellCoord> {
         let map = self.map.as_ref()?;
+        let locomotor = match self.effective_ground_locomotor(entity) {
+            Ok(Some(id)) => Some(self.rules.locomotors.get(id.0 as usize)?),
+            Ok(None) => None,
+            Err(()) => return None,
+        };
         let current = self
             .movement
             .anchors
@@ -511,7 +517,9 @@ impl Sim {
             && unit.guard_retry_at.is_none()
             && let Some(destination) = unit.chase_destination
             && destination != current
-            && map.cell(destination).is_some_and(|cell| !cell.blocked)
+            && map
+                .cell(destination)
+                .is_some_and(|cell| super::terrain_allows(locomotor, cell))
             && self
                 .movement
                 .occupancy
@@ -535,7 +543,15 @@ impl Sim {
             unit.guard_retry_at = Some(self.frame.saturating_add(u64::from(RETRY_LIMIT)));
         }
         if unit.guard_retry_at.is_some_and(|due| due > self.frame) {
-            return unit.chase_destination;
+            return unit.chase_destination.filter(|&destination| {
+                map.cell(destination)
+                    .is_some_and(|cell| super::terrain_allows(locomotor, cell))
+                    && self
+                        .movement
+                        .occupancy
+                        .owner(destination)
+                        .is_none_or(|owner| owner == entity)
+            });
         }
         let mut candidates = [(0_u8, 0_u64, 0_i32, 0_i32, target); 5];
         let mut count = 0;
@@ -545,7 +561,9 @@ impl Sim {
             }
             if let (Some(x), Some(y)) = (target.x.checked_add(dx), target.y.checked_add(dy)) {
                 let cell = CellCoord { x, y };
-                if map.cell(cell).is_some_and(|c| !c.blocked)
+                if map
+                    .cell(cell)
+                    .is_some_and(|c| super::terrain_allows(locomotor, c))
                     && self
                         .movement
                         .occupancy
@@ -650,6 +668,7 @@ impl Sim {
         if let Some(request) = unit.request.take() {
             self.movement.requests.remove(&request);
         }
+        unit.straight = false;
         if unit.reserved.is_some() {
             unit.path.truncate(1);
         } else {

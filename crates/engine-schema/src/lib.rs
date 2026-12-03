@@ -10,17 +10,18 @@ mod rule_sources;
 pub use rule_compiler::{
     AbilityCost, AbilityDef, AreaLayer, AreaShape, AreaSort, ArmorDef, CastStepDef, ConditionDef,
     DataLinkDef, EffectDef, ElevationModelDef, EntityDef, EventDef, FilterDef, LocomotorDef,
-    ProjectileFlightDef, QueueManagerDef, RouteCycleDef, SearchAreaDef, SplashShape, StatusDef,
-    TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef,
-    ValueExprDef, WarheadDef, WeaponSlotDef,
+    QueueManagerDef, RouteCycleDef, SearchAreaDef, SplashShape, StatusDef, TileEffectDef,
+    TileResourceDef, TypedTables, UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef, ValueExprDef,
+    VectorMotionDef, WarheadDef, WeaponSlotDef,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, CastInput, CastStepId, Color, Component, ConditionId,
     ConditionOp, CostMode, CounterComparison, DataLinkId, DestinationSelector, EffectId, EffectOp,
-    EventId, EventOp, FilterId, LocomotorId, LocomotorMode, ModifierKind, QueueManagerId,
-    QueueMode, Relation, SearchAreaId, SourceLost, SourceOp, StatusId, TileEffectId,
-    TileResourceId, Trajectory, TransformInherit, TriggerMode, UiBindingId, UiButtonId, UiPanelId,
-    UiSlotId, ValueExprId, ValueInput, ValueOp, WarheadId, WeaponSlotId,
+    EventId, EventOp, FilterId, InitialAim, LandType, LandTypeMask, LocomotorId, LocomotorMode,
+    ModifierKind, QueueManagerId, QueueMode, Relation, SearchAreaId, SourceLost, SourceOp,
+    StatusId, SurfaceMask, TileEffectId, TileResourceId, TransformInherit, TriggerMode,
+    UiBindingId, UiButtonId, UiPanelId, UiSlotId, ValueExprId, ValueInput, ValueOp, WarheadId,
+    WeaponSlotId,
 };
 pub use rule_compiler::{IniLayer, Kind as RuleKind, Symbol as RuleSymbol, compile_layers};
 pub use rule_sources::RuleSources;
@@ -219,7 +220,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 23]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 24]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

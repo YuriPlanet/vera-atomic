@@ -317,6 +317,7 @@ impl Sim {
         }
         self.roots = roots;
         self.advance_movement();
+        self.advance_airborne::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.refresh_attachments();
         let mut cell_entries = std::mem::take(&mut self.cell_entry_events);
         for event in cell_entries.drain(..) {

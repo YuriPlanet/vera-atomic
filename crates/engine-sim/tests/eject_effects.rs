@@ -30,6 +30,7 @@ fn produce(
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        land_type: 0,
                         height: 0,
                         blocked: false,
                         edges: 15,
@@ -177,6 +178,7 @@ fn a_same_bucket_footprint_is_visible_to_rally_preflight() {
             (
                 CellCoord { x, y },
                 TerrainCell {
+                    land_type: 0,
                     height: 0,
                     blocked: false,
                     edges: 15,

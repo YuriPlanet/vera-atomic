@@ -84,6 +84,7 @@ fn map() -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: if (x, y) == (4, 3) { 2 } else { 0 },
                                 blocked: false,
                                 edges: 15,
@@ -95,6 +96,51 @@ fn map() -> Arc<StaticMap> {
         )
         .unwrap(),
     )
+}
+
+#[test]
+fn buildings_and_blueprints_cannot_occupy_water() {
+    let compiled = compile_ini("blueprint-water.ini", INI).unwrap();
+    let plan = compiled.symbols.template("Plan").unwrap();
+    let building = compiled.symbols.template("Block").unwrap();
+    let terrain = TerrainCell {
+        land_type: 0,
+        height: 0,
+        blocked: false,
+        edges: 15,
+    };
+    let water = TerrainCell {
+        land_type: 3,
+        ..terrain
+    };
+    let world = Arc::new(
+        StaticMap::from_cells(vec![
+            (CellCoord { x: 0, y: 0 }, terrain),
+            (CellCoord { x: 1, y: 0 }, terrain),
+            (CellCoord { x: 2, y: 0 }, water),
+        ])
+        .unwrap(),
+    );
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        world,
+    )
+    .unwrap();
+    sim.step(&[spawn(plan, 0, 0)]).unwrap();
+    let blueprint = sim.entities().next().unwrap();
+    assert!(
+        !sim.preview_blueprint_at(HouseId(0), blueprint, CellCoord { x: 1, y: 0 })
+            .unwrap()
+            .valid
+    );
+    assert!(matches!(
+        sim.step(&[spawn(building, 2, 0)]),
+        Err(engine_sim::StepError::InvalidPosition)
+    ));
 }
 
 #[test]

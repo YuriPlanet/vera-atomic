@@ -23,6 +23,7 @@ fn setup(ini: &str) -> (Sim, engine_schema::Symbols) {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -149,7 +150,7 @@ fn configured_ground_speeds_change_movement_without_randomness() {
 }
 
 #[test]
-fn equal_speeds_have_distinct_uphill_mode_semantics() {
+fn equal_authored_speeds_do_not_apply_mode_specific_uphill_penalties() {
     let ini = MOVE
         .replace("Speed=0.75", "Speed=0.5")
         .replace("Speed=0.25", "Speed=0.5");
@@ -162,6 +163,7 @@ fn equal_speeds_have_distinct_uphill_mode_semantics() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: if x >= 2 { 1 } else { 0 },
                                 blocked: false,
                                 edges: 15,
@@ -208,7 +210,8 @@ fn equal_speeds_have_distinct_uphill_mode_semantics() {
         .iter()
         .map(|&id| sim.position(id).unwrap().x.to_bits())
         .collect();
-    assert!(x[2] > x[0] && x[0] > x[1], "{x:?}");
+    assert_eq!(x[0], x[1]);
+    assert_eq!(x[1], x[2]);
     assert_eq!(x[2] - pos(1, 1).x.to_bits(), 1_i64 << 31);
 }
 

@@ -6,7 +6,7 @@
 use crate::{
     CellCoord, MapError, StaticMap, TerrainCell,
     native::{self, NativeMap, Sections},
-    theater::Theater,
+    theater::{Theater, TileFamily},
 };
 use engine_assets::{ArchiveSource, SharedBytes};
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,6 +42,33 @@ fn land(raw: u8) -> Option<&'static str> {
     ]
     .get(raw as usize)
     .copied()
+}
+// The TMP categories collapse to the stable simulation material codes. Tunnel
+// remains a hard obstacle until layered navigation exists.
+fn material(raw: u8) -> Option<u8> {
+    [0, 7, 7, 7, 7, 0, 1, 5, 5, 3, 4, 1, 1, 0, 2, 5]
+        .get(usize::from(raw))
+        .copied()
+}
+fn overlay_material(land: &str) -> Option<u8> {
+    Some(match land {
+        "clear" => 0,
+        "road" | "railroad" => 1,
+        "rough" => 2,
+        "water" => 3,
+        "beach" => 4,
+        "rock" => 5,
+        "ice" => 7,
+        _ => return None,
+    })
+}
+fn classified_material(family: TileFamily, raw: u8) -> Option<u8> {
+    let original = material(raw)?;
+    Some(match (family, original) {
+        (TileFamily::Cliff, 5) => 6,
+        (TileFamily::Paving, 0..=2) => 8,
+        _ => original,
+    })
 }
 // Native reserved overlay identities from VERA20K src/rules/overlay_types.rs
 // `is_bridge_overlay_index`, commit 2b49b6823e1c627791533f2c183bc63c14ee5458.
@@ -250,6 +277,7 @@ fn project(
         .map(|name| (name, track(rules, name)))
         .collect();
     let mut overlay_blocked = [true; 255];
+    let mut overlay_materials = [None; 255];
     for (id, typ) in overlays.iter().enumerate().take(255) {
         let overlay_land = native::value(rules, typ, "land")
             .map(str::to_ascii_lowercase)
@@ -262,6 +290,15 @@ fn project(
             });
         let uses_overlay = enabled(native::value(rules, typ, "nousetilelandtype"), true)
             || matches!(overlay_land.as_str(), "wall" | "railroad");
+        if uses_overlay
+            && !wall_or_bridge(id as u8)
+            && !enabled(native::value(rules, typ, "wall"), false)
+            && !enabled(native::value(rules, typ, "isarock"), false)
+            && !enabled(native::value(rules, typ, "tiberium"), false)
+            && native::value(rules, typ, "land").is_some()
+        {
+            overlay_materials[id] = overlay_material(&overlay_land);
+        }
         overlay_blocked[id] = wall_or_bridge(id as u8)
             || enabled(native::value(rules, typ, "wall"), false)
             || enabled(native::value(rules, typ, "isarock"), false)
@@ -316,12 +353,15 @@ fn project(
             e.insert(headers.into_boxed_slice());
         }
         let subheader = cache.get(&id).and_then(|v| v.get(sub)).copied().flatten();
+        let mut land_type = subheader
+            .and_then(|h| classified_material(theater.tile_family(id), h.terrain_type))
+            .unwrap_or(0);
         let mut blocked = match subheader {
             None => true,
             Some(h) => {
                 land(h.terrain_type).is_none_or(|land| {
-                    matches!(land, "water" | "rock" | "wall" | "tunnel")
-                        || !passable.get(land).copied().unwrap_or(false)
+                    matches!(land, "rock" | "wall" | "tunnel")
+                        || (land != "water" && !passable.get(land).copied().unwrap_or(false))
                 }) || usize::from(h.ramp_type) >= RAMP.len()
             }
         };
@@ -353,6 +393,9 @@ fn project(
                 });
                 let dynamic = wall && typ.is_some_and(|typ| dynamic_walls.contains(typ));
                 blocked |= overlay_blocked[usize::from(overlay)] && !dynamic;
+                if let Some(material) = overlay_materials[usize::from(overlay)] {
+                    land_type = material;
+                }
             }
         }
         if cells
@@ -363,6 +406,7 @@ fn project(
                         height: i16::from(cell.height as i8),
                         blocked,
                         edges: 0,
+                        land_type,
                     },
                     TerrainVisualCell {
                         coord: cell.coord,

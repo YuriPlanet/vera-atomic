@@ -19,6 +19,7 @@ fn synthetic_map(altered: bool) -> StaticMap {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        land_type: 0,
                         blocked,
                         height: 0,
                         edges: 15,
@@ -75,7 +76,7 @@ fn on_disk_round_trip_and_truncated_recording() {
     let path = recording_path();
     replay.write_file(&path).unwrap();
     let original = fs::read(&path).unwrap();
-    assert_eq!(&original[..8], b"VAREPL\0\x1e");
+    assert_eq!(&original[..8], b"VAREPL\0\x1f");
     assert_eq!(
         replay.write_file(&path).unwrap_err().kind(),
         std::io::ErrorKind::AlreadyExists

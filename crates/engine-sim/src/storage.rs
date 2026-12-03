@@ -22,6 +22,8 @@ pub(super) struct EntityStore {
     pub(super) entity_components: Vec<Components>,
     pub(super) health: DenseSparseSet<i64>,
     pub(super) projectiles: DenseSparseSet<super::projectile::Flight>,
+    pub(super) airborne: DenseSparseSet<super::airborne::AirborneState>,
+    pub(super) airborne_events: DenseSparseSet<super::airborne::PendingEvents>,
     pub(super) force_attack: DenseSparseSet<super::weapons::ForceTarget>,
     pub(super) rally_points: DenseSparseSet<CellCoord>,
     pub(super) topology: DenseSparseSet<super::topology::TopologyState>,
@@ -52,6 +54,8 @@ impl EntityStore {
             entity_components: Vec::new(),
             health: DenseSparseSet::default(),
             projectiles: DenseSparseSet::default(),
+            airborne: DenseSparseSet::default(),
+            airborne_events: DenseSparseSet::default(),
             force_attack: DenseSparseSet::default(),
             rally_points: DenseSparseSet::default(),
             topology: DenseSparseSet::default(),
@@ -133,6 +137,8 @@ impl EntityStore {
         self.live[i] = false;
         self.health.remove(entity.slot);
         self.projectiles.remove(entity.slot);
+        self.airborne.remove(entity.slot);
+        self.airborne_events.remove(entity.slot);
         self.force_attack.remove(entity.slot);
         self.rally_points.remove(entity.slot);
         self.topology.remove(entity.slot);

@@ -17,6 +17,7 @@ pub(crate) struct RetailConfig {
     pub tree_template: String,
     pub ore_amount: i64,
     pub ore_spread: Option<i64>,
+    pub ore_land_types: Option<String>,
     pub gem_amount: i64,
     pub ore_overlays: Vec<String>,
     pub gem_overlays: Vec<String>,
@@ -72,6 +73,16 @@ impl RetailConfig {
                     })
             })
             .transpose()?;
+        let ore_land_types = fields
+            .remove("OreLandTypes")
+            .map(|(_, value)| {
+                value
+                    .split(',')
+                    .map(|name| ident(name.trim().to_owned()))
+                    .collect::<io::Result<Vec<_>>>()
+                    .map(|names| names.join(","))
+            })
+            .transpose()?;
         Ok(Self {
             neutral_house: number(
                 &get(fields, "NeutralHouse")?,
@@ -87,6 +98,7 @@ impl RetailConfig {
             tree_template: ident(get(fields, "TreeTemplate")?)?,
             ore_amount: amount(get(fields, "OreAmount")?)?,
             ore_spread,
+            ore_land_types,
             gem_amount: amount(get(fields, "GemAmount")?)?,
             ore_overlays: list(get(fields, "OreOverlays")?)?,
             gem_overlays: list(get(fields, "GemOverlays")?)?,

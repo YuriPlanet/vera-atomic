@@ -3,7 +3,10 @@
 
 use super::{CellCoord, StaticMap, invalid, required};
 use engine_map::TerrainCell;
-use std::{collections::BTreeMap, io};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+};
 
 const MAX_CELLS: usize = 65_536;
 
@@ -81,6 +84,41 @@ impl Grid {
                 terrain.blocked = true;
             }
         }
+        if let Some((at, land_types)) = fields.remove("LandTypes") {
+            let mut seen = BTreeSet::new();
+            for item in land_types.split(',') {
+                let Some((coords, name)) = item.rsplit_once(':') else {
+                    return Err(invalid(
+                        source,
+                        "Map",
+                        at,
+                        "LandTypes must contain x:y:LandType values",
+                    ));
+                };
+                let cell = coordinate(coords)
+                    .filter(|&cell| contains(cell))
+                    .ok_or_else(|| {
+                        invalid(source, "Map", at, "invalid or out-of-bounds LandType cell")
+                    })?;
+                if !seen.insert(cell) {
+                    return Err(invalid(source, "Map", at, "duplicate LandType cell"));
+                }
+                use engine_schema::LandType;
+                let land = match name.trim() {
+                    "Clear" => LandType::Clear,
+                    "Road" => LandType::Road,
+                    "Rough" => LandType::Rough,
+                    "Water" => LandType::Water,
+                    "Beach" => LandType::Beach,
+                    "Rock" => LandType::Rock,
+                    "Cliff" => LandType::Cliff,
+                    "Ice" => LandType::Ice,
+                    "Paving" => LandType::Paving,
+                    _ => return Err(invalid(source, "Map", at, "unknown LandType")),
+                };
+                cells.entry(cell).or_insert_with(flat).land_type = land as u8;
+            }
+        }
         Ok(Self {
             width,
             height,
@@ -107,6 +145,7 @@ fn coordinate(text: &str) -> Option<CellCoord> {
 
 fn flat() -> TerrainCell {
     TerrainCell {
+        land_type: 0,
         height: 0,
         blocked: false,
         edges: 15,

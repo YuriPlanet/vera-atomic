@@ -24,6 +24,7 @@ fn map() -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -196,7 +197,7 @@ Events=Award
 Vitality.MaxHP=100
 [Entity:Bolt]
 Locomotor=Flight
-Events=Impact
+Events=Impact,Timeout
 [Locomotor:Flight]
 Mode=Ballistic
 Speed=1
@@ -212,7 +213,10 @@ Cooldown=100
 Effects=Eff_SpawnEntity(Bolt)
 [Event:Impact]
 Event=OnReachTarget
-Effect=Eff_DealDamage(Target,40),Eff_SetTag(Source,Touched,true)
+Effect=Eff_DealDamage(Target,40),Eff_SetTag(Source,Touched,true),Eff_DestroyEntity(Self)
+[Event:Timeout]
+Event=OnMotionTimeout
+Effect=Eff_DestroyEntity(Self)
 [Event:Award]
 Event=OnDeath
 Effect=Eff_AddCounter(CasterHouse,Kills,1)

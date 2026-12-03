@@ -39,7 +39,7 @@ impl RetailPlan {
                 && imported
                     .map
                     .cell(overlay.cell)
-                    .is_some_and(|cell| !cell.blocked)
+                    .is_some_and(|cell| cell.allows_surface(1))
             {
                 if !occupied.insert(overlay.cell) {
                     return Err(io::Error::other("overlapping retail objects").into());
@@ -55,7 +55,7 @@ impl RetailPlan {
                 && imported
                     .map
                     .cell(terrain.cell)
-                    .is_some_and(|cell| !cell.blocked)
+                    .is_some_and(|cell| cell.allows_surface(1))
             {
                 if !occupied.insert(terrain.cell) {
                     return Err(io::Error::other("overlapping retail objects").into());
@@ -76,8 +76,14 @@ impl RetailPlan {
         let ore_spread = config
             .ore_spread
             .map_or_else(String::new, |spread| format!("Spread={spread}\n"));
+        let ore_land_types = config
+            .ore_land_types
+            .as_ref()
+            .map_or_else(String::new, |land_types| {
+                format!("LandTypes={land_types}\n")
+            });
         let imported_rules = format!(
-            "[TileResource:{}]\nCells={}\n{ore_spread}[TileResource:{}]\nCells={}\n",
+            "[TileResource:{}]\nCells={}\n{ore_spread}{ore_land_types}[TileResource:{}]\nCells={}\n",
             config.ore_resource,
             cells(&ore, config.ore_amount),
             config.gem_resource,
@@ -172,18 +178,93 @@ mod tests {
     };
 
     #[test]
+    #[ignore = "reads the installed retail archives from VERA_ASSET_ROOT"]
+    fn actual_anytown_deposits_regrow_without_spreading() {
+        let root =
+            std::path::PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").expect("retail assets"));
+        let scene = super::super::super::scene::SceneFile::parse(
+            "retail-scene.ini",
+            include_str!("../../../../scenarios/classic-ai/retail-scene.ini"),
+        )
+        .unwrap();
+        let imported = crate::support::retail::load_retail_scene_map(
+            &root,
+            "multimd.mix",
+            "XMP03T4.MAP",
+            &scene.retail().unwrap().projection(),
+        )
+        .unwrap();
+        let plan = RetailPlan::new(&imported, &scene).unwrap();
+        let rules_path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/classic-ai/rules.ini");
+        let layer = RuleLayerFile::read(&rules_path).unwrap();
+        let compiled = compile_retail_rules(Some(&layer), &plan.imported_rules).unwrap();
+        let ore = compiled
+            .symbols
+            .iter()
+            .find(|symbol| {
+                symbol.kind == engine_schema::RuleKind::TileResource && symbol.name == "OreField"
+            })
+            .unwrap()
+            .id;
+        let def = &compiled.rules.tile_resources[ore as usize];
+        assert_eq!((def.growth, def.spread), (1, 0));
+        assert!(!def.cells.is_empty());
+        for &(x, y, _) in &def.cells {
+            let cell = imported.map.cell(CellCoord { x, y }).unwrap();
+            assert!(
+                def.land_types.contains_code(cell.land_type),
+                "mapped ore at ({x},{y}) has excluded land type {}",
+                cell.land_type
+            );
+        }
+        let expected = def.cells.len();
+        let mut sim = engine_sim::Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            Arc::new(imported.map),
+        )
+        .unwrap();
+        for _ in 0..4 {
+            sim.step(&[]).unwrap();
+        }
+        let mut count = 0;
+        sim.visit_tile_resources(|view| {
+            if view.resource.0 == ore {
+                count += 1;
+                assert_eq!(view.amount, 101);
+            }
+        });
+        assert_eq!(count, expected);
+    }
+
+    #[test]
     fn retail_anytown_ore_grows_on_original_cells_without_spreading() {
         use super::super::super::scene::SceneFile;
 
         let ore = CellCoord { x: 0, y: 0 };
         let neighbor = CellCoord { x: 1, y: 0 };
         let terrain = TerrainCell {
+            land_type: 0,
             height: 0,
             blocked: false,
             edges: 15,
         };
         let imported = LoadedMap {
-            map: StaticMap::from_cells(vec![(ore, terrain), (neighbor, terrain)]).unwrap(),
+            map: StaticMap::from_cells(vec![
+                (
+                    ore,
+                    TerrainCell {
+                        land_type: 1,
+                        ..terrain
+                    },
+                ),
+                (neighbor, terrain),
+            ])
+            .unwrap(),
             header: MapHeader {
                 theater: "TEMPERATE".into(),
                 size: [0, 0, 2, 1],
@@ -235,9 +316,26 @@ mod tests {
         };
         assert_eq!(grow_ore(scene), [(ore, 101)]);
         assert_eq!(
+            grow_ore(&scene.replace(
+                "OreLandTypes=Clear,Road,Rough,Water,Beach,Rock,Cliff,Ice,Paving",
+                "; inherit default LandTypes"
+            )),
+            [(ore, 100)]
+        );
+        assert_eq!(
             grow_ore(&scene.replace("OreSpread=0", "; Inherit Spread from rules")),
             [(ore, 100), (neighbor, 1)]
         );
+        let invalid = SceneFile::parse(
+            "retail-scene.ini",
+            &scene.replace(
+                "OreLandTypes=Clear,Road,Rough,Water,Beach,Rock,Cliff,Ice,Paving",
+                "OreLandTypes=Unknown",
+            ),
+        )
+        .unwrap();
+        let invalid_plan = RetailPlan::new(&imported, &invalid).unwrap();
+        assert!(compile_retail_rules(Some(&layer), &invalid_plan.imported_rules).is_err());
         assert!(
             SceneFile::parse(
                 "retail-scene.ini",
@@ -260,6 +358,7 @@ mod tests {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,

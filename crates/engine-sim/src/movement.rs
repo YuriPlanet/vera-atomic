@@ -7,10 +7,11 @@ mod motion;
 mod occupancy;
 mod orders;
 mod relocation;
+mod straight;
 mod yielding;
 
 use super::path_queue::PathQueue;
-use super::search::{SEARCH_LIMIT, SearchFailure, SearchWorkspace};
+use super::search::{SEARCH_LIMIT, SearchFailure, SearchProfile, SearchWorkspace};
 use super::storage::{BitSet, DenseSparseSet};
 use super::*;
 use occupancy::{MotionReservations, Occupancy};
@@ -27,6 +28,19 @@ pub(crate) fn is_ground_mode(mode: Option<engine_schema::LocomotorMode>) -> bool
                 | engine_schema::LocomotorMode::GroundWheel
                 | engine_schema::LocomotorMode::Infantry
         )
+    )
+}
+
+pub(super) fn terrain_allows(
+    locomotor: Option<&engine_schema::LocomotorDef>,
+    terrain: engine_map::TerrainCell,
+) -> bool {
+    locomotor.map_or_else(
+        || terrain.allows_surface(1),
+        |locomotor| {
+            terrain.allows_surface(locomotor.surfaces.0)
+                && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
+        },
     )
 }
 
@@ -101,11 +115,14 @@ struct Anchor {
 #[derive(Default)]
 struct Unit {
     path: VecDeque<CellCoord>,
+    straight: bool,
     orders: VecDeque<Order>,
     request: Option<(u64, SlotHandle)>,
     retries: u8,
     replans: u8,
     reserved: Option<CellCoord>,
+    retreat: bool,
+    surface_paused: bool,
     arrivals: u64,
     cycles: u64,
     combat_target: Option<SlotHandle>,
@@ -145,8 +162,29 @@ struct MotionDelta {
 #[derive(Clone, Copy)]
 enum MotionAction {
     Ready,
+    Turn(u16),
+    BeginRetreat,
+    Retreat {
+        position: Position,
+        arrived: bool,
+    },
     CancelPendingYield,
     Blocked(Option<YieldRequest>),
+    StraightBlocked,
+    ReleaseInvalidReservation {
+        from: CellCoord,
+        reserved: CellCoord,
+        actual: CellCoord,
+    },
+    ResumeSurface,
+    Straight {
+        from: CellCoord,
+        to: CellCoord,
+        position: Position,
+        facing: u16,
+        arrived: bool,
+        crossed: [Option<CellCoord>; 2],
+    },
     Travel {
         from: CellCoord,
         to: CellCoord,
@@ -284,9 +322,58 @@ impl Movement {
             .and_then(Option::as_ref)
             .map_or(0, |u| u.facing)
     }
+
+    pub(super) fn set_facing(&mut self, entity: SlotHandle, facing: u16) {
+        if let Some(anchor) = self
+            .anchors
+            .get_mut(entity.slot as usize)
+            .and_then(Option::as_mut)
+        {
+            anchor.facing = facing;
+        }
+    }
 }
 
 impl Sim {
+    /// Suspend incompatible queued searches and wake them only on a profile edge.
+    pub(super) fn ground_locomotor_changed(&mut self, entity: SlotHandle) {
+        let Some(unit) = self.movement.units.get(entity.slot) else {
+            return;
+        };
+        if unit.orders.is_empty() && unit.chase_destination.is_none() {
+            return;
+        }
+        let compatible = self
+            .effective_ground_locomotor(entity)
+            .ok()
+            .flatten()
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+            .zip(self.map.as_ref().and_then(|map| {
+                map.cell(self.entities.positions[entity.slot as usize].cell_floor())
+            }))
+            .is_some_and(|(locomotor, terrain)| terrain_allows(Some(locomotor), terrain));
+        let unit = self
+            .movement
+            .units
+            .get_mut(entity.slot)
+            .expect("checked unit");
+        if compatible {
+            if unit.surface_paused {
+                self.movement.active.set(entity.slot as usize, true);
+            }
+        } else if unit.reserved.is_some() {
+            self.movement.active.set(entity.slot as usize, true);
+        } else {
+            if let Some(request) = unit.request.take() {
+                self.movement.requests.remove(&request);
+            }
+            unit.path.clear();
+            unit.straight = false;
+            unit.surface_paused = true;
+            self.movement.active.set(entity.slot as usize, false);
+        }
+    }
+
     pub fn movement_status(&self, id: EntityId) -> Option<MovementStatus> {
         let entity = self.registry.get(id)?;
         if !self.is_alive_slot(entity) {
@@ -326,7 +413,15 @@ impl Sim {
             };
             self.movement.work.requests_out_of_order |= previous.is_some_and(|key| request < key);
             previous = Some(request);
+            self.movement.work.requests += 1;
             let entity = request.1;
+            let Some(locomotor) = self.effective_ground_locomotor(entity).ok().flatten() else {
+                let unit = self.movement.units.get_mut(entity.slot).unwrap();
+                unit.request = None;
+                unit.surface_paused = true;
+                self.movement.active.set(entity.slot as usize, false);
+                continue;
+            };
             let unit = self.movement.units.get_mut(entity.slot).unwrap();
             unit.request = None;
             let target = unit.chase_destination.unwrap_or_else(|| {
@@ -338,13 +433,65 @@ impl Sim {
                 .cell
                 .unwrap();
             let occupancy = &self.movement.occupancy;
+            let locomotor = &self.rules.locomotors[locomotor.0 as usize];
+            if !map.cell(start).is_some_and(|cell| {
+                cell.allows_surface(locomotor.surfaces.0)
+                    && locomotor.speed_by_land[usize::from(cell.land_type)] > 0
+            }) {
+                unit.surface_paused = true;
+                self.movement.active.set(entity.slot as usize, false);
+                continue;
+            }
+            if unit.reserved.is_none()
+                && self.entities.positions[entity.slot as usize] != straight::center(start)
+            {
+                unit.path.clear();
+                unit.path.push_back(start);
+                unit.straight = true;
+                continue;
+            }
+            let profile = SearchProfile {
+                surfaces: locomotor.surfaces.0,
+                speed_by_land: &locomotor.speed_by_land,
+            };
             let mut remaining = SEARCH_LIMIT;
             let mut path = Err(SearchFailure::NoPath);
-            if unit.replans > 0 {
+            let direct = unit.replans == 0
+                && unit.reserved.is_none()
+                && start != target
+                && unit
+                    .orders
+                    .front()
+                    .is_some_and(|order| order.kind == OrderKind::Move)
+                && self.entities.positions[entity.slot as usize] == straight::center(start)
+                && straight::trace(
+                    straight::center(start),
+                    straight::center(target),
+                    &mut remaining,
+                    |from, to| {
+                        straight::open_cross(
+                            map,
+                            from,
+                            to,
+                            profile.surfaces,
+                            profile.speed_by_land,
+                            |cell| occupancy.owner(cell).is_some(),
+                        )
+                    },
+                );
+            if direct {
+                unit.path.clear();
+                unit.path.push_back(target);
+                unit.straight = true;
+                path = Ok(());
+            } else {
+                unit.straight = false;
+            }
+            if !direct && unit.replans > 0 {
                 path = self.movement.search.find_path(
                     map,
-                    start,
-                    target,
+                    (start, target),
+                    &profile,
                     |cell| occupancy.owner(cell).is_some(),
                     &mut remaining,
                     &mut unit.path,
@@ -353,14 +500,13 @@ impl Sim {
             if path == Err(SearchFailure::NoPath) {
                 path = self.movement.search.find_path(
                     map,
-                    start,
-                    target,
+                    (start, target),
+                    &profile,
                     |_| false,
                     &mut remaining,
                     &mut unit.path,
                 );
             }
-            self.movement.work.requests += 1;
             self.movement.work.search_pops += SEARCH_LIMIT - remaining;
             match path {
                 Ok(()) => {}

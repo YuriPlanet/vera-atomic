@@ -102,6 +102,7 @@ fn visuals_share_projection_translation_fallback_ramps_and_clipping() {
         (
             c(12, 14),
             TerrainCell {
+                land_type: 0,
                 height: 0,
                 blocked: false,
                 edges: 0,
@@ -110,6 +111,7 @@ fn visuals_share_projection_translation_fallback_ramps_and_clipping() {
         (
             c(13, 14),
             TerrainCell {
+                land_type: 0,
                 height: 0,
                 blocked: true,
                 edges: 0,
@@ -118,6 +120,7 @@ fn visuals_share_projection_translation_fallback_ramps_and_clipping() {
         (
             c(14, 14),
             TerrainCell {
+                land_type: 0,
                 height: 0,
                 blocked: false,
                 edges: 0,
@@ -135,6 +138,139 @@ fn visuals_share_projection_translation_fallback_ramps_and_clipping() {
             "second01.tem"
         ]
     );
+}
+
+#[test]
+fn retail_tmp_water_is_a_surface_not_a_hard_obstacle() {
+    let mut source = Source::new();
+    let mut bytes = tmp(&[Some(0)]);
+    let offset = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+    bytes[offset + 41] = 9;
+    source.files.insert("tile02.tem".into(), bytes.into());
+    let loaded = project_map("synthetic.map", MAP.as_bytes(), &source).unwrap();
+    let water = loaded.map.cell(CellCoord { x: 14, y: 14 }).unwrap();
+    assert_eq!(water.land_type, 3);
+    assert!(!water.blocked);
+    assert!(!water.allows_surface(1));
+    assert!(water.allows_surface(2));
+}
+
+#[test]
+fn declared_families_use_translated_tiles_and_preserve_subtile_physics() {
+    let mut source = Source::new();
+    let theater = THEATER.replace("ClearTile=1", "ClearTile=1\nCliffSet=1\nPaveTile=0");
+    source
+        .files
+        .insert("temperatmd.ini".into(), Arc::from(theater.into_bytes()));
+    let mut tile = tmp(&[Some(0), None, Some(3)]);
+    let offset = u32::from_le_bytes(tile[24..28].try_into().unwrap()) as usize;
+    tile[offset + 41] = 7; // Rock subtile of the declared cliff family.
+    source.files.insert("second01.tem".into(), tile.into());
+    let loaded = project_map("families.map", MAP.as_bytes(), &source).unwrap();
+    let cliff = loaded.map.cell(CellCoord { x: 12, y: 14 }).unwrap();
+    assert_eq!(loaded.visuals.cells[0].tile_index, 3); // raw 2 translated into set 1
+    assert_eq!(cliff.land_type, 6);
+    assert!(cliff.blocked);
+    let paving = loaded.map.cell(CellCoord { x: 14, y: 14 }).unwrap();
+    assert_eq!(paving.land_type, 8);
+    assert!(!paving.blocked);
+
+    source
+        .files
+        .insert("second01.tem".into(), tmp(&[Some(0), None, Some(3)]).into());
+    let cap = project_map("families.map", MAP.as_bytes(), &source).unwrap();
+    let cap = cap.map.cell(CellCoord { x: 12, y: 14 }).unwrap();
+    assert_eq!(cap.land_type, 0);
+    assert!(!cap.blocked);
+}
+
+#[test]
+fn paved_roads_keep_road_material() {
+    let mut source = Source::new();
+    let theater = THEATER.replace("ClearTile=1", "ClearTile=1\nPavedRoads=0");
+    source
+        .files
+        .insert("temperatmd.ini".into(), Arc::from(theater.into_bytes()));
+    source.files.insert(
+        "rulesmd.ini".into(),
+        Arc::from(&b"[Clear]\nTrack=1\n[Road]\nTrack=1\n"[..]),
+    );
+    let mut bytes = tmp(&[Some(0)]);
+    let offset = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+    bytes[offset + 41] = 11;
+    source.files.insert("tile02.tem".into(), bytes.into());
+    let loaded = project_map("road.map", MAP.as_bytes(), &source).unwrap();
+    let road = loaded.map.cell(CellCoord { x: 14, y: 14 }).unwrap();
+    assert_eq!(road.land_type, 1);
+    assert!(!road.blocked);
+}
+
+fn map_with_two_overlays() -> String {
+    format!(
+        "{MAP}[Basic]\nNewINIFormat=4\n[OverlayPack]\n1=FQAAIP4MHP/+AQAA/gEA//4BAAH+8QP/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gA==\n"
+    )
+}
+
+#[test]
+fn railroad_overlay_sets_road_material_without_changing_cell_edges() {
+    let mut source = Source::new();
+    source.files.insert("rulesmd.ini".into(), Arc::from(&b"[Clear]\nTrack=1\n[Railroad]\nTrack=1\n[OverlayTypes]\n0=rail\n1=ore\n[rail]\nLand=Railroad\nNoUseTileLandType=no\n[ore]\nTiberium=yes\n"[..]));
+    let original = project_map("plain.map", MAP.as_bytes(), &source).unwrap();
+    let overlaid = project_map("rail.map", map_with_two_overlays().as_bytes(), &source).unwrap();
+    let coord = CellCoord { x: 12, y: 14 };
+    let before = original.map.cell(coord).unwrap();
+    let after = overlaid.map.cell(coord).unwrap();
+    assert_eq!(before.land_type, 0);
+    assert_eq!(after.land_type, 1);
+    assert!(!after.blocked);
+    assert_eq!((after.height, after.edges), (before.height, before.edges));
+}
+
+#[test]
+fn ore_overlay_keeps_underlying_road_material() {
+    let mut source = Source::new();
+    source.files.insert("rulesmd.ini".into(), Arc::from(&b"[Clear]\nTrack=1\n[Road]\nTrack=1\n[OverlayTypes]\n0=rail\n1=ore\n[rail]\nLand=Clear\n[ore]\nTiberium=yes\nLand=Clear\n"[..]));
+    let mut bytes = tmp(&[Some(0)]);
+    let offset = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+    bytes[offset + 41] = 11;
+    source.files.insert("tile02.tem".into(), bytes.into());
+    let original = project_map("plain.map", MAP.as_bytes(), &source).unwrap();
+    let overlaid = project_map("ore.map", map_with_two_overlays().as_bytes(), &source).unwrap();
+    let coord = CellCoord { x: 14, y: 14 };
+    let before = original.map.cell(coord).unwrap();
+    let after = overlaid.map.cell(coord).unwrap();
+    assert_eq!(before.land_type, 1);
+    assert_eq!(after.land_type, 1);
+    assert_eq!(
+        (after.blocked, after.height, after.edges),
+        (before.blocked, before.height, before.edges)
+    );
+}
+
+#[test]
+fn only_selected_explicit_non_structural_land_overrides_the_tile() {
+    for (fields, material, blocked) in [
+        ("Land=Road\n", 1, false),
+        ("Land=Road\nNoUseTileLandType=no\n", 0, false),
+        ("Land=Road\nWall=yes\n", 0, true),
+        ("", 0, false),
+    ] {
+        let mut source = Source::new();
+        let rules = format!(
+            "[Clear]\nTrack=1\n[Road]\nTrack=1\n[OverlayTypes]\n0=layer\n1=ore\n[layer]\n{fields}[ore]\nTiberium=yes\n"
+        );
+        source
+            .files
+            .insert("rulesmd.ini".into(), Arc::from(rules.into_bytes()));
+        let result =
+            project_map("overlay.map", map_with_two_overlays().as_bytes(), &source).unwrap();
+        let tile = result.map.cell(CellCoord { x: 12, y: 14 }).unwrap();
+        assert_eq!(
+            (tile.land_type, tile.blocked),
+            (material, blocked),
+            "{fields}"
+        );
+    }
 }
 
 #[test]

@@ -59,6 +59,14 @@ pub struct TerrainCell {
     pub height: i16,
     pub blocked: bool,
     pub edges: u8,
+    /// Stable material code: Clear, Road, Rough, Water, Beach, Rock, Cliff, Ice, Paving.
+    pub land_type: u8,
+}
+impl TerrainCell {
+    /// Surface bits are Ground=1 and Water=2. Obstacles always remain impassable.
+    pub fn allows_surface(self, surfaces: u8) -> bool {
+        !self.blocked && surfaces & if self.land_type == 3 { 2 } else { 1 } != 0
+    }
 }
 
 #[derive(Debug)]
@@ -101,7 +109,8 @@ struct Slot {
     height: i16,
     edges: u8,
     flags: u8,
-    _reserved: [u8; 4],
+    land_type: u8,
+    _reserved: [u8; 3],
 }
 impl Slot {
     fn from_cell(cell: TerrainCell) -> Self {
@@ -109,7 +118,8 @@ impl Slot {
             height: cell.height,
             edges: cell.edges,
             flags: 1 | (u8::from(cell.blocked) << 1),
-            _reserved: [0; 4],
+            land_type: cell.land_type,
+            _reserved: [0; 3],
         }
     }
     fn cell(self) -> Option<TerrainCell> {
@@ -117,6 +127,7 @@ impl Slot {
             height: self.height,
             blocked: self.flags & 2 != 0,
             edges: self.edges,
+            land_type: self.land_type,
         })
     }
 }
@@ -166,6 +177,14 @@ impl StaticMap {
             map.chunks = vec![None; chunk_width * map.chunk_height];
         }
         for (coord, cell) in cells {
+            if cell.land_type > 8 {
+                return Err(MapError::new(
+                    "cells",
+                    "terrain",
+                    Some(coord),
+                    "invalid land type",
+                ));
+            }
             if cell.edges & !15 != 0 {
                 return Err(MapError::new(
                     "cells",
@@ -232,10 +251,22 @@ impl StaticMap {
             })
     }
     pub fn can_cross(&self, from: CellCoord, to: CellCoord) -> bool {
+        self.can_cross_surfaces(from, to, 1)
+    }
+    /// Cross one adjacent cell, requiring both cardinal paths for a diagonal.
+    pub fn can_cross_surfaces(&self, from: CellCoord, to: CellCoord, surfaces: u8) -> bool {
         let delta = (
             i64::from(to.x) - i64::from(from.x),
             i64::from(to.y) - i64::from(from.y),
         );
+        if delta.0.abs() == 1 && delta.1.abs() == 1 {
+            let x = CellCoord { x: to.x, y: from.y };
+            let y = CellCoord { x: from.x, y: to.y };
+            return self.can_cross_surfaces(from, x, surfaces)
+                && self.can_cross_surfaces(x, to, surfaces)
+                && self.can_cross_surfaces(from, y, surfaces)
+                && self.can_cross_surfaces(y, to, surfaces);
+        }
         let (a, b) = match delta {
             (1, 0) => (0, 2),
             (0, 1) => (1, 3),
@@ -245,7 +276,10 @@ impl StaticMap {
         };
         match (self.cell(from), self.cell(to)) {
             (Some(x), Some(y)) => {
-                !x.blocked && !y.blocked && x.edges & (1 << a) != 0 && y.edges & (1 << b) != 0
+                x.allows_surface(surfaces)
+                    && y.allows_surface(surfaces)
+                    && x.edges & (1 << a) != 0
+                    && y.edges & (1 << b) != 0
             }
             _ => false,
         }
@@ -259,7 +293,7 @@ impl StaticMap {
                 .into_iter()
                 .chain(coord.y.to_le_bytes())
                 .chain(cell.height.to_le_bytes())
-                .chain([u8::from(cell.blocked), cell.edges])
+                .chain([u8::from(cell.blocked), cell.edges, cell.land_type])
             {
                 hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
             }

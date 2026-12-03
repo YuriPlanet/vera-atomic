@@ -7,8 +7,9 @@ use engine_schema::compile_ini;
 const INI: &str = "[Locomotor:Shell]\nMode=Ballistic\nSpeed=0.5\n\
 [Entity:Attacker]\nComponents=Transform\n\
 [Entity:Target]\nComponents=Transform,Vitality\nVitality.MaxHP=100\n\
-[Entity:Shot]\nComponents=Transform,Collider,EcaHost\nLocomotor=Shell\nEvents=Impact\n\
-[Event:Impact]\nEvent=OnReachTarget\nCondition=Cond_Always\nEffect=Eff_DealDamage(Target,40),Eff_DestroyEntity(Self)\n";
+[Entity:Shot]\nComponents=Transform,Collider,EcaHost\nLocomotor=Shell\nEvents=Impact,Timeout\n\
+[Event:Impact]\nEvent=OnReachTarget\nCondition=Cond_Always\nEffect=Eff_DealDamage(Target,40),Eff_DestroyEntity(Self)\n\
+[Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n";
 
 fn setup() -> (Sim, SlotHandle, SlotHandle, TemplateId) {
     setup_with("Speed=0.5")
@@ -81,7 +82,7 @@ fn flight_reaches_fixed_aim_and_commits_damage_and_destruction() {
 }
 
 #[test]
-fn arrival_always_retires_even_without_destroy_or_when_condition_fails() {
+fn arrival_without_explicit_destroy_is_terminal_and_not_repeated() {
     let no_destroy = INI.replace(",Eff_DestroyEntity(Self)", "");
     let failed = format!(
         "[Tag:Never]\n{}",
@@ -95,8 +96,13 @@ fn arrival_always_retires_even_without_destroy_or_when_condition_fails() {
         for _ in 0..4 {
             sim.step(&[]).unwrap();
         }
-        assert!(!sim.is_alive_slot(projectile));
+        assert!(sim.is_alive_slot(projectile));
         assert_eq!(sim.entities.health.get(target.slot), Some(&hp));
+        for _ in 0..4 {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(sim.entities.health.get(target.slot), Some(&hp));
+        sim.despawn_entity::<false>(projectile);
         let reused = sim
             .launch_projectile(source, target, shot, 1_i64 << 32)
             .unwrap();
@@ -106,7 +112,7 @@ fn arrival_always_retires_even_without_destroy_or_when_condition_fails() {
 }
 
 #[test]
-fn physical_flight_advances_and_retires_even_after_event_fuse() {
+fn physical_flight_defers_an_unstarted_arrival_after_event_fuse() {
     let (mut sim, source, target, shot) = setup_with("Speed=1");
     let projectile = sim
         .launch_projectile(source, target, shot, 1_i64 << 32)
@@ -116,12 +122,16 @@ fn physical_flight_advances_and_retires_even_after_event_fuse() {
     sim.advance_projectiles::<false>(&mut derived, &mut fused);
     assert_eq!(sim.position_slot(projectile), Some(pos(1)));
     sim.advance_projectiles::<false>(&mut derived, &mut fused);
+    assert!(sim.is_alive_slot(projectile));
+    fused = false;
+    sim.advance_projectiles::<false>(&mut derived, &mut fused);
+    sim.settle_effects::<false>(&mut derived, &mut fused);
     assert!(!sim.is_alive_slot(projectile));
-    assert_eq!(sim.entities.health.get(target.slot), Some(&100));
+    assert_eq!(sim.entities.health.get(target.slot), Some(&60));
 }
 
 #[test]
-fn real_frame_fuse_still_retires_arriving_projectile() {
+fn real_frame_fuse_defers_unstarted_arrival_to_next_frame() {
     let ini = format!(
         "{INI}[Counter:C]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n[Entity:Overflow]\nEvents=Increment\n[Event:Increment]\nEvent=OnSpawn\nEffect=Eff_AddCounter(Self,C,1)\n"
     );
@@ -144,8 +154,143 @@ fn real_frame_fuse_still_retires_arriving_projectile() {
             .iter()
             .any(|d| d.kind == DiagnosticKind::FrameEventLimit)
     );
+    assert!(sim.is_alive_slot(projectile));
+    assert_eq!(sim.entities.health.get(target.slot), Some(&100));
+    sim.step(&[]).unwrap();
+    assert!(!sim.is_alive_slot(projectile));
+    assert_eq!(sim.entities.health.get(target.slot), Some(&60));
+}
+
+#[test]
+fn unstarted_timeout_is_dispatched_after_fuse() {
+    let (mut sim, source, target, shot) = setup_with("Speed=0.5\nLifetime=2");
+    let projectile = sim
+        .launch_projectile(source, target, shot, 1_i64 << 32)
+        .unwrap();
+    let mut derived = 0;
+    let mut fused = true;
+    sim.advance_projectiles::<false>(&mut derived, &mut fused);
+    sim.advance_projectiles::<false>(&mut derived, &mut fused);
+    assert!(sim.is_alive_slot(projectile));
+    assert_eq!(sim.entities.health.get(target.slot), Some(&100));
+    fused = false;
+    sim.advance_projectiles::<false>(&mut derived, &mut fused);
     assert!(!sim.is_alive_slot(projectile));
     assert_eq!(sim.entities.health.get(target.slot), Some(&100));
+}
+
+#[test]
+fn deferred_arrival_does_not_bind_a_reused_target_slot() {
+    let (mut sim, source, target, shot) = setup_with("Speed=1");
+    set_position(&mut sim, target, pos(1));
+    let projectile = sim
+        .launch_projectile(source, target, shot, 1 << 32)
+        .unwrap();
+    let mut derived = 0;
+    let mut fused = true;
+    sim.advance_projectiles::<false>(&mut derived, &mut fused);
+    assert_eq!(
+        sim.entities
+            .projectiles
+            .get(projectile.slot)
+            .unwrap()
+            .impact_target,
+        Some(target)
+    );
+    let template = sim.template_slot(target).unwrap();
+    sim.despawn_entity::<false>(target);
+    sim.step(&[Command::Spawn {
+        template,
+        house: HouseId(1),
+        position: pos(1),
+    }])
+    .unwrap();
+    let replacement = sim
+        .entities()
+        .filter_map(|id| sim.registry.get(id))
+        .find(|h| h.slot == target.slot)
+        .unwrap();
+    assert_ne!(replacement.generation, target.generation);
+    assert_eq!(sim.entities.health.get(replacement.slot), Some(&100));
+    assert!(!sim.is_alive_slot(projectile));
+}
+
+#[test]
+fn older_deferred_arrival_precedes_new_arrival_even_with_higher_slot() {
+    let ini = format!(
+        "[Tag:Ready]\n{}[Entity:Early]\nComponents=Transform,Collider,EcaHost\nLocomotor=Shell\nEvents=EarlyImpact\n[Event:EarlyImpact]\nEvent=OnReachTarget\nEffect=Eff_SetTag(Global,Ready,true),Eff_DestroyEntity(Self)\n",
+        INI.replace("Speed=0.5", "Speed=1").replace(
+            "Condition=Cond_Always",
+            "Condition=Cond_HasTag(Global,Ready)"
+        )
+    );
+    let compiled = compile_ini("ordering.ini", &ini).unwrap();
+    let early = compiled.symbols.template("Early").unwrap();
+    let (mut sim, source, target, late) = setup_ini(&ini);
+    let late_entity = sim
+        .launch_projectile(source, target, late, 1 << 32)
+        .unwrap();
+    set_position(&mut sim, source, pos(1));
+    let early_entity = sim
+        .launch_projectile(source, target, early, 1 << 32)
+        .unwrap();
+    assert!(early_entity.slot > late_entity.slot);
+    let mut derived = 0;
+    let mut fused = true;
+    sim.advance_projectiles::<false>(&mut derived, &mut fused);
+    assert_eq!(sim.entities.health.get(target.slot), Some(&100));
+    sim.frame += 1;
+    fused = false;
+    sim.advance_projectiles::<false>(&mut derived, &mut fused);
+    sim.settle_effects::<false>(&mut derived, &mut fused);
+    assert!(!sim.is_alive_slot(early_entity));
+    assert!(!sim.is_alive_slot(late_entity));
+    assert_eq!(sim.entities.health.get(target.slot), Some(&60));
+}
+
+#[test]
+fn started_arrival_that_fuses_after_damage_is_never_replayed() {
+    let ini = format!(
+        "[Counter:C]\nScope=Global\nMin=0\nMax=10\nInitial=0\n{}[Effect:Steps]\nSequence=First,Second\n[Effect:First]\nOp=Eff_AddCounter(Global,C,1)\n[Effect:Second]\nOp=Eff_AddCounter(Global,C,1)\n",
+        INI.replace("Speed=0.5", "Speed=1").replace(
+            "Eff_DealDamage(Target,40),Eff_DestroyEntity(Self)",
+            "Eff_DealDamage(Target,40),Steps"
+        )
+    );
+    let mut observed_partial_commit = false;
+    for room in 1..=8 {
+        let (mut sim, source, target, shot) = setup_ini(&ini);
+        let projectile = sim
+            .launch_projectile(source, target, shot, 1 << 32)
+            .unwrap();
+        let mut derived = 0;
+        let mut fused = false;
+        sim.advance_projectiles::<false>(&mut derived, &mut fused);
+        derived = MAX_FRAME_DERIVED_EVENTS - room;
+        sim.advance_projectiles::<false>(&mut derived, &mut fused);
+        sim.settle_effects::<false>(&mut derived, &mut fused);
+        if fused && sim.entities.health.get(target.slot) == Some(&60) {
+            assert!(sim.is_alive_slot(projectile));
+            assert!(
+                !sim.entities
+                    .projectiles
+                    .get(projectile.slot)
+                    .unwrap()
+                    .arrival_pending
+            );
+            derived = 0;
+            fused = false;
+            sim.advance_projectiles::<false>(&mut derived, &mut fused);
+            sim.settle_effects::<false>(&mut derived, &mut fused);
+            assert_eq!(sim.entities.health.get(target.slot), Some(&60));
+            observed_partial_commit = true;
+            break;
+        }
+    }
+    assert!(
+        observed_partial_commit,
+        "test must exercise damage committed before fuse"
+    );
 }
 
 #[test]
@@ -347,6 +492,7 @@ fn projectile_does_not_claim_or_release_ground_occupancy() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -434,8 +580,8 @@ fn guided_turns_toward_moving_target_with_limit() {
     );
     sim.step(&[]).unwrap();
     let flight = sim.entities.projectiles.get(projectile.slot).unwrap();
-    assert!(flight.heading.0 < 1_i64 << 32);
-    assert_eq!(flight.heading.1, 1_i64 << 30);
+    assert!(flight.motion.facing.x < 1_i64 << 32);
+    assert!(flight.motion.facing.y > 0 && flight.motion.facing.y < (1_i64 << 31));
     for _ in 0..199 {
         if !sim.is_alive_slot(projectile) {
             break;
@@ -559,6 +705,65 @@ fn lifetime_expires_without_emitting_impact() {
     sim.step(&[]).unwrap();
     assert!(!sim.is_alive_slot(projectile));
     assert_eq!(sim.entities.health.get(target.slot), Some(&100));
+}
+
+#[test]
+fn reach_and_timeout_are_exclusive_even_when_the_projectile_survives() {
+    let ini = format!(
+        "[Counter:ReachCount]\nScope=Global\nMin=0\nMax=5\nInitial=0\n[Counter:TimeoutCount]\nScope=Global\nMin=0\nMax=5\nInitial=0\n{}",
+        INI.replace("Speed=0.5", "Speed=0.5\nLifetime=5")
+            .replace(
+                "Eff_DealDamage(Target,40),Eff_DestroyEntity(Self)",
+                "Eff_AddCounter(Global,ReachCount,1)"
+            )
+            .replace(
+                "Event=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)",
+                "Event=OnMotionTimeout\nEffect=Eff_AddCounter(Global,TimeoutCount,1)"
+            )
+    );
+    let compiled = compile_ini("exclusive.ini", &ini).unwrap();
+    let reach = compiled.symbols.counter("ReachCount").unwrap();
+    let timeout = compiled.symbols.counter("TimeoutCount").unwrap();
+    let (mut sim, source, target, shot) = setup_ini(&ini);
+    let projectile = sim
+        .launch_projectile(source, target, shot, 1 << 32)
+        .unwrap();
+    for _ in 0..10 {
+        sim.step(&[]).unwrap();
+    }
+    assert!(sim.is_alive_slot(projectile));
+    assert_eq!(sim.counter(ScopeTarget::Global, reach), Some(1));
+    assert_eq!(sim.counter(ScopeTarget::Global, timeout), Some(0));
+}
+
+#[test]
+fn off_axis_launch_passes_beside_target_and_times_out() {
+    let ini = format!(
+        "[Counter:TimeoutCount]\nScope=Global\nMin=0\nMax=5\nInitial=0\n{}",
+        INI.replace("Speed=0.5", "Speed=0.5\nLifetime=2\nInitialAim=no\nLaunchVelocity=Vector3(2,1,0)")
+            .replace("Event=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)", "Event=OnMotionTimeout\nEffect=Eff_AddCounter(Global,TimeoutCount,1),Eff_DestroyEntity(Self)")
+    );
+    let compiled = compile_ini("miss.ini", &ini).unwrap();
+    let timeout = compiled.symbols.counter("TimeoutCount").unwrap();
+    let (mut sim, source, target, shot) = setup_ini(&ini);
+    set_position(
+        &mut sim,
+        target,
+        Position {
+            x: SimFixed::from_int(1),
+            y: SimFixed::from_int(1),
+        },
+    );
+    let projectile = sim
+        .launch_projectile(source, target, shot, 1 << 32)
+        .unwrap();
+    sim.step(&[]).unwrap();
+    assert!(sim.is_alive_slot(projectile));
+    assert_eq!(sim.entities.health.get(target.slot), Some(&100));
+    sim.step(&[]).unwrap();
+    assert!(!sim.is_alive_slot(projectile));
+    assert_eq!(sim.entities.health.get(target.slot), Some(&100));
+    assert_eq!(sim.counter(ScopeTarget::Global, timeout), Some(1));
 }
 
 #[test]

@@ -25,6 +25,7 @@ fn topology_sim() -> (Sim, engine_schema::TemplateId, engine_schema::TemplateId)
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -215,7 +216,7 @@ fn outbox_retains_first_events_and_resets_drop_count_at_frame_boundary() {
 fn direct_launch_and_fused_physical_arrival_are_observed_but_expiry_is_not() {
     for (distance, lifetime, arrives) in [(1, 10, true), (2, 1, false)] {
         let ini = format!(
-            "[Locomotor:Shell]\nMode=Ballistic\nSpeed=1\nLifetime={lifetime}\n[Entity:Source]\n[Entity:Target]\n[Entity:Shot]\nLocomotor=Shell\n"
+            "[Locomotor:Shell]\nMode=Ballistic\nSpeed=1\nLifetime={lifetime}\n[Entity:Source]\n[Entity:Target]\n[Entity:Shot]\nLocomotor=Shell\nEvents=Arrival,Timeout\n[Event:Arrival]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n[Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n"
         );
         let compiled = compile_ini("direct-presentation.ini", &ini).unwrap();
         let source = compiled.symbols.template("Source").unwrap();
@@ -249,8 +250,11 @@ fn direct_launch_and_fused_physical_arrival_are_observed_but_expiry_is_not() {
         let mut derived = 0;
         let mut fused = true;
         sim.advance_projectiles::<false>(&mut derived, &mut fused);
-        assert!(!sim.is_alive_slot(projectile));
+        assert!(sim.is_alive_slot(projectile));
         let arrivals = sim.presentation_events().iter().filter(|event| matches!(event, PresentationEvent::ProjectileArrived { projectile, .. } if *projectile == projectile_id)).count();
         assert_eq!(arrivals, usize::from(arrives));
+        fused = false;
+        sim.advance_projectiles::<false>(&mut derived, &mut fused);
+        assert!(!sim.is_alive_slot(projectile));
     }
 }

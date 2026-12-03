@@ -206,7 +206,9 @@ impl DemoSession {
                 let cell = *parts.starts.get(&start).ok_or_else(|| {
                     io::Error::other(format!("missing starting waypoint {start}"))
                 })?;
-                if map.cell(cell).is_none_or(|terrain| terrain.blocked)
+                if map
+                    .cell(cell)
+                    .is_none_or(|terrain| !terrain.allows_surface(1))
                     || !used.insert(start)
                     || !occupied.insert(cell)
                 {
@@ -229,7 +231,9 @@ impl DemoSession {
                     .find(|(key, cell)| {
                         !used.contains(key)
                             && !occupied.contains(cell)
-                            && map.cell(**cell).is_some_and(|terrain| !terrain.blocked)
+                            && map
+                                .cell(**cell)
+                                .is_some_and(|terrain| terrain.allows_surface(1))
                     })
                     .map(|(&key, _)| key)
                     .ok_or_else(|| io::Error::other("not enough playable starting waypoints"))?;

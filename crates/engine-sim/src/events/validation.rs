@@ -102,6 +102,29 @@ pub(crate) fn compute_unsupported(
         };
         let checks = [
             (
+                status.override_locomotor.is_none_or(|id| {
+                    rules.locomotors.get(id.0 as usize).is_some_and(|l| {
+                        if movement::is_ground_mode(l.mode) {
+                            has_map
+                                && valid_speed(l.speed)
+                                && l.turn_rate <= 32768
+                                && l.speed_by_land.iter().all(|speed| *speed >= 0)
+                                && l.surfaces.0 != 0
+                                && l.surfaces.0 & !7 == 0
+                        } else {
+                            matches!(
+                                l.mode,
+                                Some(
+                                    engine_schema::LocomotorMode::Ballistic
+                                        | engine_schema::LocomotorMode::Flight
+                                )
+                            ) && vector_motion::valid_locomotor(l)
+                        }
+                    })
+                }),
+                "OverrideLocomotor (unsupported or invalid movement parameters)",
+            ),
+            (
                 status.modifiers.iter().all(|(_, factor)| *factor >= 0),
                 "Modifiers (expected nonnegative factors)",
             ),
@@ -169,12 +192,17 @@ pub(crate) fn compute_unsupported(
                 | EventKind::EnterContainer
                 | EventKind::ExitContainer
                 | EventKind::Fire
+                | EventKind::MotionTimeout
                 | EventKind::StatusExpired(_)
                 | EventKind::CounterChanged(_)
                 | EventKind::HouseDefeated
                 | EventKind::HouseTagLost(_)
                 | EventKind::CustomSignal(_)
-        ) || (has_map && e.event == EventKind::CellEntered)
+        ) || (has_map
+            && matches!(
+                e.event,
+                EventKind::CellEntered | EventKind::Landed | EventKind::LandingBlocked
+            ))
             || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
             || damage_event
             || e.event == EventKind::ReachTarget;
@@ -189,6 +217,9 @@ pub(crate) fn compute_unsupported(
             | EventKind::ExitContainer
             | EventKind::CellEntered
             | EventKind::Fire
+            | EventKind::Landed
+            | EventKind::LandingBlocked
+            | EventKind::MotionTimeout
             | EventKind::StatusExpired(_) => true,
             EventKind::CounterChanged(id) => scope_ok(ActorSelector::Self_, id),
             EventKind::CustomSignal(_) | EventKind::PeriodicTick(_) => !e.global || status_event,

@@ -47,6 +47,7 @@ fn scenario() -> Scenario {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -494,6 +495,7 @@ fn unsupported_ability_fields_and_event_enqueue_are_rejected_at_initialization()
             StaticMap::from_cells(vec![(
                 CellCoord { x: 0, y: 0 },
                 TerrainCell {
+                    land_type: 0,
                     height: 0,
                     blocked: false,
                     edges: 15,
@@ -527,6 +529,7 @@ fn unsupported_ability_fields_and_event_enqueue_are_rejected_at_initialization()
         StaticMap::from_cells(vec![(
             CellCoord { x: 0, y: 0 },
             TerrainCell {
+                land_type: 0,
                 height: 0,
                 blocked: false,
                 edges: 15,
@@ -588,6 +591,7 @@ fn production_destruction_case(explicit_destroy: bool, merge_debit: bool) {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -715,6 +719,7 @@ ExitOffsets={}",
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: (2..=17).contains(&x) && (1..=16).contains(&y),
                                 edges: 15,

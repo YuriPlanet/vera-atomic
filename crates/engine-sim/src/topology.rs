@@ -216,6 +216,33 @@ impl Sim {
             })
             .collect()
     }
+    fn template_terrain_allows(&self, template: TemplateId, center: CellCoord) -> bool {
+        let Some(map) = self.map.as_ref() else {
+            return true;
+        };
+        let def = &self.rules.templates()[template.0 as usize];
+        let locomotor = def
+            .locomotor
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize));
+        let center_allowed = map
+            .cell(center)
+            .is_some_and(|cell| movement::terrain_allows(locomotor, cell));
+        center_allowed
+            && def
+                .footprint
+                .iter()
+                .filter(|&&offset| offset != (0, 0))
+                .all(|&(x, y)| {
+                    center
+                        .x
+                        .checked_add(x)
+                        .zip(center.y.checked_add(y))
+                        .is_some_and(|(x, y)| {
+                            map.cell(CellCoord { x, y })
+                                .is_some_and(|c| c.allows_surface(1))
+                        })
+                })
+    }
     pub(super) fn can_spawn_topology(&self, template: TemplateId, position: Position) -> bool {
         if self.map.is_none() {
             return true;
@@ -226,10 +253,13 @@ impl Sim {
             return position.x.to_bits() & 0xffff_ffff == 0x8000_0000
                 && position.y.to_bits() & 0xffff_ffff == 0x8000_0000
                 && self.map.as_ref().is_some_and(|map| {
-                    map.cell(position.cell_floor()).is_some_and(|c| !c.blocked)
+                    map.cell(position.cell_floor())
+                        .is_some_and(|c| c.allows_surface(1))
                 });
         }
-        if !self.movement.can_spawn(self.map.as_deref(), position) {
+        if !self.template_terrain_allows(template, position.cell_floor())
+            || !self.movement.can_spawn(self.map.as_deref(), position)
+        {
             return false;
         }
         let center = position.cell_floor();
@@ -242,8 +272,8 @@ impl Sim {
                     .checked_add(x)
                     .zip(center.y.checked_add(y))
                     .is_some_and(|(x, y)| {
-                        self.movement
-                            .cell_available(self.map.as_deref(), CellCoord { x, y })
+                        let cell = CellCoord { x, y };
+                        self.movement.cell_available(self.map.as_deref(), cell)
                     })
             })
     }
@@ -272,6 +302,9 @@ impl Sim {
             y: SimFixed::from_bits((i64::from(cell.y) << 32) + (1 << 31)),
         };
         pose.z = self.terrain_z(pose.position)?;
+        if !self.template_terrain_allows(template, cell) {
+            return None;
+        }
         self.template_cells(template, cell)?
             .iter()
             .all(|&cell| {

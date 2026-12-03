@@ -28,11 +28,18 @@ impl Sim {
             if pose.layer != Layer::Ground || pose.surface_id != 0 {
                 return None;
             }
+            let locomotor = match self.effective_ground_locomotor(entity) {
+                Ok(Some(id)) => Some(self.rules.locomotors.get(id.0 as usize)?),
+                Ok(None) => None,
+                Err(()) => return None,
+            };
             let cell = CellCoord {
                 x: center.x.checked_add(dx)?,
                 y: center.y.checked_add(dy)?,
             };
-            if map.cell(cell).is_none_or(|terrain| terrain.blocked)
+            if map
+                .cell(cell)
+                .is_none_or(|terrain| !super::terrain_allows(locomotor, terrain))
                 || self
                     .movement
                     .occupancy
@@ -83,3 +90,6 @@ impl Sim {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

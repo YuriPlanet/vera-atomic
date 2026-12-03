@@ -146,6 +146,7 @@ mod tests {
         let last_in_first_page = CellCoord { x: 0, y: 5 };
         let first_in_third_page = CellCoord { x: -3, y: 31 };
         let terrain = TerrainCell {
+            land_type: 0,
             height: 0,
             blocked: false,
             edges: 15,

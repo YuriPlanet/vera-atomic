@@ -257,6 +257,7 @@ mod tests {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: x == 3,
                             edges: 15,
@@ -335,6 +336,23 @@ mod tests {
                     .assemble(&map(), &compiled.symbols)
                     .is_err()
             );
+        }
+    }
+
+    #[test]
+    fn synthetic_grid_materials_compose_with_height_and_blocking() {
+        let scene = "[House:0]\nSide=0\nAlliance=0\n[Map]\nSize=3,1\nHeights=1:0:2\nBlocked=2:0\nLandTypes=1:0:Water,2:0:Road\n";
+        let map = SceneFile::parse("terrain", scene)
+            .unwrap()
+            .grid_map()
+            .unwrap();
+        let water = map.cell(CellCoord { x: 1, y: 0 }).unwrap();
+        assert_eq!((water.height, water.land_type), (2, 3));
+        assert!(map.cell(CellCoord { x: 2, y: 0 }).unwrap().blocked);
+        for invalid in ["1:0:Water,1:0:Road", "9:0:Clear", "1:0:Unknown"] {
+            let bad =
+                format!("[House:0]\nSide=0\nAlliance=0\n[Map]\nSize=3,1\nLandTypes={invalid}\n");
+            assert!(SceneFile::parse("invalid", &bad).is_err());
         }
     }
 }

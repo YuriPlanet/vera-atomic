@@ -397,7 +397,11 @@ fn open(context: &Context<'_>, cell: CellCoord, ignore: EntityId, work: &mut Wor
     if !work.spend() {
         return None;
     }
-    if context.map.cell(cell).is_none_or(|terrain| terrain.blocked) {
+    if context
+        .map
+        .cell(cell)
+        .is_none_or(|terrain| !terrain.allows_surface(1))
+    {
         return Some(false);
     }
     for group in context.units {

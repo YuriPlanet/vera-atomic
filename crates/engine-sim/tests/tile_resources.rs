@@ -24,6 +24,7 @@ fn map() -> Arc<StaticMap> {
                         (
                             cell(x, y),
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -157,6 +158,123 @@ fn resource_view_reports_empty_and_regrown_entries_for_each_type() {
 }
 
 #[test]
+fn land_filter_preserves_explicit_stock_and_limits_growth_and_spread() {
+    let input = "[TileResource:Ore]\nCapacity=10\nInterval=1\nGrowth=1\nSpread=1\nLandTypes=Clear\nCells=Cell(1,1,3),Cell(0,1,2)\n";
+    let compiled = compile_ini("land-filter.ini", input).unwrap();
+    let cells = (0..3)
+        .flat_map(|y| {
+            (0..3).map(move |x| {
+                let land_type = if (x, y) == (1, 1) || (x, y) == (2, 1) {
+                    0
+                } else {
+                    1
+                };
+                (
+                    cell(x, y),
+                    TerrainCell {
+                        land_type,
+                        height: 0,
+                        blocked: false,
+                        edges: 15,
+                    },
+                )
+            })
+        })
+        .collect();
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        Arc::new(StaticMap::from_cells(cells).unwrap()),
+    )
+    .unwrap();
+    sim.step(&[]).unwrap();
+    let ore = TileResourceId(0);
+    assert_eq!(sim.tile_resource(cell(0, 1), ore), Some(2));
+    assert_eq!(sim.tile_resource(cell(1, 0), ore), None);
+    assert_eq!(sim.tile_resource(cell(1, 1), ore), Some(3));
+    assert_eq!(sim.tile_resource(cell(2, 1), ore), Some(1));
+}
+
+#[test]
+fn explicit_stock_on_disallowed_land_remains_collectable() {
+    let input = "[Counter:Cargo]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
+[TileResource:Ore]\nCapacity=10\nInterval=1\nGrowth=1\nLandTypes=Clear\nCells=Cell(0,0,2)\n\
+[Entity:Collector]\nComponents=Transform,Counters\nCounters=Cargo\nEvents=Collect\n\
+[Event:Collect]\nEvent=OnSpawn\nEffect=Eff_TransferTileCounter(Ore,Self,Cargo,1,1)\n";
+    let compiled = compile_ini("stock-on-road.ini", input).unwrap();
+    let collector = compiled.symbols.template("Collector").unwrap();
+    let cargo = compiled.symbols.counter("Cargo").unwrap();
+    let terrain = TerrainCell {
+        land_type: 1,
+        height: 0,
+        blocked: false,
+        edges: 15,
+    };
+    let world = Arc::new(StaticMap::from_cells(vec![(cell(0, 0), terrain)]).unwrap());
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        world,
+    )
+    .unwrap();
+    sim.step(&[Command::Spawn {
+        template: collector,
+        house: HouseId(0),
+        position: position(0, 0),
+    }])
+    .unwrap();
+    let entity = sim.entities().next().unwrap();
+    assert_eq!(sim.counter(ScopeTarget::Entity(entity), cargo), Some(1));
+    assert_eq!(sim.tile_resource(cell(0, 0), TileResourceId(0)), Some(1));
+}
+
+#[test]
+fn default_excludes_road_water_paving_but_authored_water_can_grow_and_spread() {
+    let input = "[TileResource:Default]\nCapacity=10\nInterval=1\nGrowth=1\nSpread=1\nCells=Cell(0,0,2),Cell(1,0,2),Cell(2,0,2),Cell(5,0,2)\n\
+[TileResource:Water]\nCapacity=10\nInterval=1\nGrowth=1\nSpread=1\nLandTypes=Water\nCells=Cell(3,0,2)\n";
+    let compiled = compile_ini("resource-default-land.ini", input).unwrap();
+    let cells = [1, 3, 8, 3, 3, 0]
+        .into_iter()
+        .enumerate()
+        .map(|(x, land_type)| {
+            (
+                cell(x as i32, 0),
+                TerrainCell {
+                    land_type,
+                    height: 0,
+                    blocked: false,
+                    edges: 15,
+                },
+            )
+        })
+        .collect();
+    let world = Arc::new(StaticMap::from_cells(cells).unwrap());
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        world,
+    )
+    .unwrap();
+    sim.step(&[]).unwrap();
+    for x in 0..3 {
+        assert_eq!(sim.tile_resource(cell(x, 0), TileResourceId(0)), Some(2));
+    }
+    assert_eq!(sim.tile_resource(cell(5, 0), TileResourceId(0)), Some(3));
+    assert_eq!(sim.tile_resource(cell(4, 0), TileResourceId(0)), None);
+    assert_eq!(sim.tile_resource(cell(3, 0), TileResourceId(1)), Some(2));
+    assert_eq!(sim.tile_resource(cell(4, 0), TileResourceId(1)), Some(1));
+}
+
+#[test]
 fn resource_survives_entity_slot_reuse_and_keeps_house_balances_separate() {
     let input = "\
 [Counter:Money]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
@@ -228,6 +346,7 @@ fn resource_deadline_budget_retries_in_original_order() {
                         (
                             cell(x, y),
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,

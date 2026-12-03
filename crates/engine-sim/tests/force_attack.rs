@@ -25,6 +25,7 @@ fn setup(rules: &str) -> (Sim, Symbols) {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -318,7 +319,9 @@ fn ground_selection_skips_empty_direct_area_and_sequence_slots() {
     let rules = "\
 [Entity:Shooter]\nWeapons.Slots=Direct,AreaSlot,SequenceSlot,AreaSpawn,BlastSlot\n\
 [Locomotor:Shell]\nMode=Ballistic\nSpeed=1\n\
-[Entity:Shot]\nLocomotor=Shell\n\
+[Entity:Shot]\nLocomotor=Shell\nEvents=FlightArrived,FlightTimeout\n\
+[Event:FlightArrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\
+[Event:FlightTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
 [SearchArea:Area]\nRadius=8\n\
 [WeaponSlot:Direct]\nAbility=DirectFire\nSearchArea=Area\n\
 [WeaponSlot:AreaSlot]\nAbility=AreaFire\nSearchArea=Area\n\
@@ -360,7 +363,7 @@ fn ground_selection_skips_empty_direct_area_and_sequence_slots() {
 fn ground_sequence_splash_and_projectile_are_real_shots_without_victims() {
     let blast = RULES.replace("Effects=Eff_DealDamage(Target,20)", "Effects=Sequence\n[Effect:Sequence]\nSequence=BlastLeaf\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,20,Warhead=Blast)\n[Warhead:Blast]\nCellSpread=1\nPercentAtMax=1");
     let set = RULES.replace("Effects=Eff_DealDamage(Target,20)", "Effects=Bundle\n[Effect:Bundle]\nSet=NoHit,BlastLeaf\n[Effect:NoHit]\nOp=Eff_DealDamage(Target,20)\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,20,Warhead=Blast)\n[Warhead:Blast]\nCellSpread=1\nPercentAtMax=1");
-    let projectile = RULES.replace("Effects=Eff_DealDamage(Target,20)", "Effects=Eff_SpawnEntity(Shot)\n[Locomotor:Shell]\nMode=Ballistic\nSpeed=1\n[Entity:Shot]\nLocomotor=Shell\n");
+    let projectile = RULES.replace("Effects=Eff_DealDamage(Target,20)", "Effects=Eff_SpawnEntity(Shot)\n[Locomotor:Shell]\nMode=Ballistic\nSpeed=1\n[Entity:Shot]\nLocomotor=Shell\nEvents=FlightArrived,FlightTimeout\n[Event:FlightArrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n[Event:FlightTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n");
     for (rules, launches) in [(blast, false), (set, false), (projectile, true)] {
         let (mut sim, symbols) = setup(&rules);
         sim.set_presentation_enabled(true);
@@ -456,6 +459,7 @@ fn zero_ground_damage_does_not_exhaust_splash_budget_before_fallback() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,

@@ -155,6 +155,27 @@ pub(in crate::events) fn effect_supported(
         Effect::ApplyStatus(actor, id) | Effect::RemoveStatus(actor, id) => {
             bound_entity(actor) && rules.statuses.get(id.0 as usize).is_some()
         }
+        Effect::ApplyImpulse {
+            actor,
+            origin,
+            locomotor,
+            ..
+        } => {
+            context.has_map
+                && bound_entity(actor)
+                && bound_entity(origin)
+                && locomotor.is_none_or(|id| {
+                    rules.locomotors.get(id.0 as usize).is_some_and(|l| {
+                        matches!(
+                            l.mode,
+                            Some(
+                                engine_schema::LocomotorMode::Ballistic
+                                    | engine_schema::LocomotorMode::Flight
+                            )
+                        ) && vector_motion::valid_locomotor(l)
+                    })
+                })
+        }
         Effect::ApplyTileEffect(actor, id) => {
             context.has_map
                 && bound_entity(actor)

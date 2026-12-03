@@ -96,6 +96,7 @@ fn sandbox() -> (SandboxReload, DemoSession) {
     let map = StaticMap::from_cells(vec![(
         CellCoord { x: 0, y: 0 },
         TerrainCell {
+            land_type: 0,
             height: 0,
             blocked: false,
             edges: 15,
@@ -542,6 +543,7 @@ fn retail_reload_reuses_initial_map_and_keeps_world_for_equivalent_rules() {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        land_type: 0,
                         height: 0,
                         blocked: false,
                         edges: 15,

@@ -103,7 +103,7 @@ impl Sim {
             .map
             .as_ref()
             .and_then(|map| map.cell(cell))
-            .is_none_or(|terrain| terrain.blocked)
+            .is_none_or(|terrain| !terrain.allows_surface(1))
         {
             return self.production_reject(Rejection::InvalidRallyTarget);
         }

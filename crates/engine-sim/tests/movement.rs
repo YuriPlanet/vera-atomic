@@ -7,6 +7,12 @@ use engine_schema::{TemplateId, compile_ini};
 use engine_sim::{Command, HouseId, HouseSetup, MAX_ENTITIES, MAX_PLAYERS, Position, Sim};
 use std::sync::Arc;
 
+#[path = "movement/corner_precision.rs"]
+mod corner_precision;
+#[path = "movement/formation_assignment.rs"]
+mod formation_assignment;
+#[path = "movement/ground_v2.rs"]
+mod ground_v2;
 #[path = "movement/orders.rs"]
 mod orders;
 #[path = "movement/scopes.rs"]
@@ -30,6 +36,7 @@ fn map() -> Arc<StaticMap> {
                         (
                             coord(x, y),
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -136,14 +143,14 @@ fn competing_motion_commits_the_lower_handle_first() {
     sim.step(&[order(second), order(first)]).unwrap();
     assert_eq!(sim.movement_work().orders_accepted, 2);
     assert_eq!(sim.position(first).unwrap().x.to_bits(), 1 << 32);
-    assert_eq!(sim.position(second), Some(position(2, 0)));
+    assert_eq!(sim.position(second).unwrap().x.to_bits(), 2 << 32);
     sim.step(&[]).unwrap();
     assert_eq!(sim.position(first), Some(position(1, 0)));
-    assert_eq!(sim.position(second), Some(position(2, 0)));
+    assert_eq!(sim.position(second).unwrap().x.to_bits(), 2 << 32);
 }
 
 #[test]
-fn half_speed_reserves_both_cells_and_despawn_releases_them_for_reuse() {
+fn half_speed_transfers_occupancy_at_boundary_and_despawn_releases_it() {
     fn moving() -> (Sim, engine_sim::EntityId) {
         let mut sim = sim();
         sim.step(&[spawn(0, 0, 0)]).unwrap();
@@ -158,13 +165,14 @@ fn half_speed_reserves_both_cells_and_despawn_releases_them_for_reuse() {
         assert_eq!(sim.position(entity).unwrap().x.to_bits(), 1 << 32);
         (sim, entity)
     }
-    for cell in [coord(0, 0), coord(1, 0)] {
-        let (mut sim, _) = moving();
-        assert_eq!(
-            sim.step(&[spawn(cell.x, cell.y, 1)]),
-            Err(engine_sim::StepError::InvalidPosition)
-        );
-    }
+    let (mut sim, _) = moving();
+    sim.step(&[spawn(0, 0, 1)]).unwrap();
+    assert_eq!(sim.entities().count(), 2);
+    let (mut sim, _) = moving();
+    assert_eq!(
+        sim.step(&[spawn(1, 0, 1)]),
+        Err(engine_sim::StepError::InvalidPosition)
+    );
     let (mut sim, entity) = moving();
     sim.step(&[Command::Despawn { entity }, spawn(0, 0, 0), spawn(1, 0, 1)])
         .unwrap();
@@ -250,6 +258,7 @@ fn player_limit_rejects_before_allocation_and_entity_capacity_reuses_slot() {
 #[test]
 fn negative_cell_centers_and_effective_map_change_hash() {
     let terrain = TerrainCell {
+        land_type: 0,
         height: 0,
         blocked: false,
         edges: 15,

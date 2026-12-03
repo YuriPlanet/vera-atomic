@@ -48,6 +48,9 @@ impl Parse for EventOp {
             ("OnHouseTagLost", [tag]) => Self::HouseTagLost(TagId::parse(tag, i)?),
             ("OnProducedFromFactory", []) => Self::ProducedFromFactory,
             ("OnReachTarget", []) => Self::ReachTarget,
+            ("OnLanded", []) => Self::Landed,
+            ("OnLandingBlocked", []) => Self::LandingBlocked,
+            ("OnMotionTimeout", []) => Self::MotionTimeout,
             ("OnCellEntered", []) => Self::CellEntered,
             ("OnFire", []) => Self::Fire,
             ("OnStatusExpired", [status]) => Self::StatusExpired(StatusId::parse(status, i)?),
@@ -136,6 +139,18 @@ impl Parse for EffectOp {
     fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
         let result = match (name, args.as_slice()) {
+            ("Eff_ApplyImpulse", [actor, origin, x, y, z, radial])
+            | ("Eff_ApplyImpulse", [actor, origin, x, y, z, radial, _]) => Self::ApplyImpulse {
+                actor: ActorSelector::parse(actor, i)?,
+                origin: ActorSelector::parse(origin, i)?,
+                vector: (
+                    Fixed::parse(x, i)?.0,
+                    Fixed::parse(y, i)?.0,
+                    Fixed::parse(z, i)?.0,
+                ),
+                radial: Fixed::parse(radial, i)?.0,
+                locomotor: args.get(6).map(|v| LocomotorId::parse(v, i)).transpose()?,
+            },
             ("Eff_TransferTileCounter", [resource, actor, counter, factor])
             | ("Eff_TransferTileCounter", [resource, actor, counter, factor, _]) => {
                 let factor = i64::parse(factor, i)?;

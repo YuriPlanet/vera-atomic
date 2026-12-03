@@ -3,6 +3,7 @@
 
 //! Immutable, typed rule tables shared by the compiler and simulator.
 
+use super::terrain::{LandTypeMask, SurfaceMask};
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
 
 macro_rules! ids { ($($name:ident),* $(,)?) => {$ (
@@ -108,28 +109,32 @@ pub enum LocomotorMode {
     Flight,
     Ballistic,
 }
-/// Explicit projectile trajectory; each mode has independent, documented timing.
+/// Axes used to initialize a vector controller toward its target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Trajectory {
-    Linear,
-    Arc,
-    Guided,
-    Vertical,
-    Raise,
+pub enum InitialAim {
+    None,
+    Full,
+    Horizontal,
 }
-
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProjectileFlightDef {
-    pub trajectory: Trajectory,
-    /// Q32.32 cells.
-    pub height: i64,
-    /// Arc duration in frames.
-    pub flight_time: u32,
-    /// Maximum independent horizontal scatter in Q32.32 cells.
-    pub scatter: i64,
-    /// Maximum change in either Q32.32 direction component per frame.
+pub struct VectorMotionDef {
+    pub min_speed: i64,
+    pub acceleration: i64,
+    pub drag: i64,
+    pub gravity: i64,
+    pub max_fall_speed: i64,
     pub turn_rate: i64,
-    /// Maximum lifetime in frames, including launch processing.
+    pub homing: bool,
+    pub preferred_height: i64,
+    pub lift_rate: i64,
+    pub ballistic_aim: bool,
+    /// Axes used for target-directed velocity before applying the launch offset.
+    pub initial_aim: InitialAim,
+    pub flight_time: u32,
+    pub launch_velocity: (i64, i64, i64),
+    pub homing_delay: u32,
+    pub homing_altitude: i64,
+    pub scatter: i64,
     pub lifetime: u32,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -146,6 +151,9 @@ pub enum EventOp {
     Spawn,
     ProducedFromFactory,
     ReachTarget,
+    Landed,
+    LandingBlocked,
+    MotionTimeout,
     CellEntered,
     Fire,
     StatusExpired(StatusId),
@@ -217,6 +225,14 @@ impl TransformInherit {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EffectOp {
+    /// Adds a world-space vector and a signed radial impulse from origin to actor.
+    ApplyImpulse {
+        actor: ActorSelector,
+        origin: ActorSelector,
+        vector: (i64, i64, i64),
+        radial: i64,
+        locomotor: Option<LocomotorId>,
+    },
     SetTag {
         actor: ActorSelector,
         tag: TagId,
@@ -356,6 +372,8 @@ pub struct EntityDef {
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct StatusDef {
+    pub override_locomotor: Option<LocomotorId>,
+    pub override_priority: i32,
     pub modifiers: Vec<(ModifierKind, i64)>,
     pub duration: Option<u64>,
     pub period: Option<u64>,
@@ -517,12 +535,29 @@ pub struct UiButtonDef {
     pub visible_conditions: Vec<ConditionOp>,
     pub enabled_conditions: Vec<ConditionOp>,
 }
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LocomotorDef {
     pub mode: Option<LocomotorMode>,
     /// Q32.32 cells per frame.
     pub speed: Option<i64>,
-    pub projectile: Option<ProjectileFlightDef>,
+    pub surfaces: SurfaceMask,
+    /// Per-material speed multipliers in stable LandType order (Q32.32).
+    pub speed_by_land: [i64; 9],
+    /// Ground turn limit in 1/65536 turns per frame; 32768 is immediate.
+    pub turn_rate: u16,
+    pub vector_motion: Option<VectorMotionDef>,
+}
+impl Default for LocomotorDef {
+    fn default() -> Self {
+        Self {
+            mode: None,
+            speed: None,
+            surfaces: SurfaceMask::GROUND,
+            speed_by_land: [1_i64 << 32; 9],
+            turn_rate: 32768,
+            vector_motion: None,
+        }
+    }
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UiSlotDef {
@@ -577,6 +612,7 @@ pub struct TileResourceDef {
     pub spread: i64,
     pub pulse: Option<EventId>,
     pub cells: Vec<(i32, i32, i64)>,
+    pub land_types: LandTypeMask,
 }
 /// A single immutable compilation consumed directly by the simulation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

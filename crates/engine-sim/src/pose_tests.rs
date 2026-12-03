@@ -28,6 +28,7 @@ fn sim(map: bool) -> Sim {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        land_type: 0,
                         height: [-3, 4, 9][x as usize],
                         blocked: false,
                         edges: 15,

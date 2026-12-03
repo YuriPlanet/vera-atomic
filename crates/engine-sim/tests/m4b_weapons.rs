@@ -22,6 +22,7 @@ fn map(heights: &[(i32, i32, i16)]) -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height,
                                 blocked: false,
                                 edges: 15,
@@ -96,6 +97,7 @@ fn all_ground_modes_move_and_flight_is_rejected_at_initialization() {
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: x == 2,
                                 edges: 15,
@@ -468,6 +470,7 @@ fn range_modifier_and_elevation_are_multiplied_before_the_range_cap() {
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
+                                land_type: 0,
                                 height: i16::from(x == 49),
                                 blocked: false,
                                 edges: 15,
@@ -524,12 +527,13 @@ fn projectile_splash_uses_launch_height_for_each_surviving_victim() {
 DamageByDelta=Delta(1,1.5)\n\
 [Entity:Shooter]\nWeapons.Slots=Gun\n\
 [Entity:Victim]\nVitality.MaxHP=100\n\
-[Entity:Bolt]\nLocomotor=Shell\nEvents=Impact\n\
+[Entity:Bolt]\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\
 [Locomotor:Shell]\nMode=Ballistic\nSpeed=1\n\
 [SearchArea:Aim]\nRadius=4\n\
 [WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
 [Ability:Shot]\nTriggerMode=Auto\nCooldown=20\nEffects=Eff_SpawnEntity(Bolt)\n\
 [Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Self,10,Warhead=Blast),Eff_DestroyEntity(Self)\n\
+[Event:ProjectileTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
 [Warhead:Blast]\nCellSpread=2\nPercentAtMax=1\n";
     let compiled = compile_ini("height-projectile.ini", input).unwrap();
     let symbols = compiled.symbols;

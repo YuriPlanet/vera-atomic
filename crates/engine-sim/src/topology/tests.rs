@@ -33,6 +33,7 @@ fn fixture() -> (Sim, Vec<TemplateId>) {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -91,7 +92,8 @@ fn container_capacity_blocked_exit_and_generation_cleanup() {
         append: false,
     }])
     .unwrap();
-    assert_eq!(sim.movement.occupant(CellCoord { x: 2, y: 1 }), Some(child));
+    // The direct path keeps the unit's current cell until it crosses the boundary.
+    assert_eq!(sim.movement.occupant(CellCoord { x: 2, y: 2 }), Some(child));
     assert!(apply(
         &mut sim,
         &[TopologyOp::Enter {
@@ -594,6 +596,7 @@ fn wide_container_fixture() -> (Sim, TemplateId, TemplateId, TemplateId) {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
