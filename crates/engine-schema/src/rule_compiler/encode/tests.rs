@@ -1,0 +1,262 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+
+#[test]
+fn m4b_operations_use_explicit_codes_and_numeric_operands() {
+    let mut bytes = Vec::new();
+    EventOp::Fire.encode(&mut bytes);
+    EventOp::StatusExpired(StatusId(258)).encode(&mut bytes);
+    EventOp::CellEntered.encode(&mut bytes);
+    assert_eq!(bytes, [41, 42, 2, 1, 0, 0, 43]);
+    bytes.clear();
+    ConditionOp::Chance {
+        pct: 50_i64 << 32,
+        salt: 7,
+    }
+    .encode(&mut bytes);
+    let mut expected = vec![14];
+    expected.extend_from_slice(&(50_i64 << 32).to_le_bytes());
+    expected.extend_from_slice(&7_u64.to_le_bytes());
+    assert_eq!(bytes, expected);
+    bytes.clear();
+    EffectOp::TransferTileCounter(
+        TileResourceId(2),
+        ActorSelector::Self_,
+        CounterId(3),
+        4,
+        Some(5),
+    )
+    .encode(&mut bytes);
+    let mut expected = vec![61];
+    expected.extend_from_slice(&2_u32.to_le_bytes());
+    expected.push(0);
+    expected.extend_from_slice(&3_u32.to_le_bytes());
+    expected.extend_from_slice(&4_i64.to_le_bytes());
+    expected.push(1);
+    expected.extend_from_slice(&5_i64.to_le_bytes());
+    assert_eq!(bytes, expected);
+}
+
+#[test]
+fn production_records_have_stable_encodings() {
+    let mut bytes = Vec::new();
+    AbilityCost {
+        counter: CounterId(258),
+        amount: 100,
+    }
+    .encode(&mut bytes);
+    assert_eq!(bytes, [2, 1, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.clear();
+    AbilityDef {
+        cost_mode: Some(CostMode::Prepay),
+        cost: Some(AbilityCost {
+            counter: CounterId(258),
+            amount: 100,
+        }),
+        ..AbilityDef::default()
+    }
+    .encode(&mut bytes);
+    let mut expected = vec![0; 7]; // trigger, empty start conditions, filter, cooldown
+    expected.extend_from_slice(&[0; 4]); // effects
+    expected.extend_from_slice(&[0, 1, 0, 1]); // charge and cost presence
+    expected.extend_from_slice(&[2, 1, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0]);
+    expected.extend_from_slice(&[0; 4]); // cast steps
+    expected.extend_from_slice(&[0, 0]); // queue and entity
+    expected.extend_from_slice(&[0; 4]); // eject effects
+    expected.extend_from_slice(&[0; 4]); // data links
+    assert_eq!(bytes, expected);
+    bytes.clear();
+    QueueManagerDef {
+        mode: Some(QueueMode::SingleThread),
+        scope: None,
+        concurrency: None,
+        capacity: Some(256),
+        exit_offsets: vec![(1, -2), (-64, 64)],
+        rally_offset: None,
+    }
+    .encode(&mut bytes);
+    assert_eq!(
+        bytes,
+        [
+            1, 0, 0, 0, 1, 0, 1, 2, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 192, 255, 255, 255,
+            64, 0, 0, 0, 0
+        ]
+    );
+}
+
+#[test]
+fn same_owner_and_limited_transfer_have_explicit_layouts() {
+    let mut bytes = Vec::new();
+    ConditionOp::SameOwner(ActorSelector::Self_, ActorSelector::Target).encode(&mut bytes);
+    assert_eq!(bytes, [13, 0, 1]);
+    bytes.clear();
+    AbilityDef {
+        trigger_mode: Some(TriggerMode::Active),
+        start_conditions: vec![ConditionOp::SameOwner(
+            ActorSelector::Self_,
+            ActorSelector::Target,
+        )],
+        ..AbilityDef::default()
+    }
+    .encode(&mut bytes);
+    assert_eq!(&bytes[..9], &[1, 0, 1, 0, 0, 0, 13, 0, 1]);
+    bytes.clear();
+    EffectOp::TransferCounterScaled(
+        ActorSelector::Self_,
+        CounterId(258),
+        ActorSelector::OwnerHouse,
+        CounterId(3),
+        25,
+        Some(2),
+    )
+    .encode(&mut bytes);
+    assert_eq!(
+        bytes,
+        [
+            6, 0, 2, 1, 0, 0, 3, 3, 0, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0
+        ]
+    );
+    bytes.clear();
+    EffectOp::TransferCounterScaled(
+        ActorSelector::Self_,
+        CounterId(0),
+        ActorSelector::Target,
+        CounterId(1),
+        1,
+        None,
+    )
+    .encode(&mut bytes);
+    assert_eq!(
+        bytes,
+        [6, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+}
+
+#[test]
+fn cast_inputs_and_relocation_have_stable_layouts() {
+    let mut bytes = Vec::new();
+    EffectOp::Relocate(ActorSelector::TargetGroup, DestinationSelector::TargetCell)
+        .encode(&mut bytes);
+    assert_eq!(bytes, [48, 4, 2]);
+    bytes.clear();
+    EffectOp::PlaceBlueprintAt(ActorSelector::Self_, DestinationSelector::TargetCell)
+        .encode(&mut bytes);
+    assert_eq!(bytes, [58, 0, 2]);
+    bytes.clear();
+    CastStepDef {
+        input: Some(CastInput::Cell),
+        capture_area: Some(SearchAreaId(258)),
+        ..CastStepDef::default()
+    }
+    .encode(&mut bytes);
+    assert_eq!(bytes, [1, 1, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn topology_operations_have_explicit_encodings() {
+    let mut bytes = Vec::new();
+    EventOp::EnterContainer.encode(&mut bytes);
+    EventOp::ExitContainer.encode(&mut bytes);
+    EffectOp::EnterContainer(ActorSelector::Self_, ActorSelector::Target).encode(&mut bytes);
+    EffectOp::ExitContainer(ActorSelector::Self_).encode(&mut bytes);
+    EffectOp::AttachEntity(ActorSelector::Child, ActorSelector::Source).encode(&mut bytes);
+    EffectOp::DetachEntity(ActorSelector::Child).encode(&mut bytes);
+    EffectOp::PlaceBlueprint(ActorSelector::Self_).encode(&mut bytes);
+    EffectOp::TransformEntity(
+        ActorSelector::Self_,
+        TemplateId(258),
+        TransformInherit::LIFE_RATIO,
+    )
+    .encode(&mut bytes);
+    EffectOp::RecordOwner(ActorSelector::Self_).encode(&mut bytes);
+    EffectOp::TransferOwner(ActorSelector::Target, ActorSelector::OwnerHouse).encode(&mut bytes);
+    EffectOp::RestoreOwner(ActorSelector::Target).encode(&mut bytes);
+    assert_eq!(
+        bytes,
+        [
+            37, 38, 49, 0, 1, 50, 0, 51, 5, 6, 52, 5, 53, 0, 54, 0, 2, 1, 0, 0, 1, 0, 55, 0, 56, 1,
+            3, 57, 1
+        ]
+    );
+    bytes.clear();
+    EntityDef {
+        container_capacity: Some(256),
+        attachment_offset: Some((1, -2, 3)),
+        footprint: vec![(0, 0)],
+        blueprint: Some(true),
+        ..EntityDef::default()
+    }
+    .encode(&mut bytes);
+    let mut expected = vec![0; 37]; // Includes the absent route cycle.
+    expected.extend_from_slice(&[1, 0, 1, 1]); // capacity, offset presence
+    expected.extend_from_slice(&1i64.to_le_bytes());
+    expected.extend_from_slice(&(-2i64).to_le_bytes());
+    expected.extend_from_slice(&3i64.to_le_bytes());
+    expected.extend_from_slice(&[1, 0, 0, 0]); // footprint length
+    expected.extend_from_slice(&[0; 8]);
+    expected.extend_from_slice(&[1, 1]); // blueprint presence and value
+    expected.extend_from_slice(&[0, 0, 0]); // visibility fields absent
+    assert_eq!(bytes, expected);
+    bytes.clear();
+    QueueManagerDef {
+        mode: None,
+        rally_offset: Some((-1, 2)),
+        ..QueueManagerDef::default()
+    }
+    .encode(&mut bytes);
+    assert_eq!(
+        bytes,
+        [0, 0, 0, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255, 2, 0, 0, 0]
+    );
+}
+
+#[test]
+fn house_outcomes_have_explicit_encodings() {
+    let mut bytes = Vec::new();
+    EventOp::HouseDefeated.encode(&mut bytes);
+    EffectOp::DefeatHouse(ActorSelector::OwnerHouse).encode(&mut bytes);
+    EffectOp::VictoryHouse(ActorSelector::CasterHouse).encode(&mut bytes);
+    assert_eq!(bytes, [39, 59, 3, 60, 11]);
+}
+
+#[test]
+fn area_effects_have_explicit_stable_encodings() {
+    let mut bytes = Vec::new();
+    EffectOp::SearchArea(ActorSelector::Target, SearchAreaId(258), EffectId(3)).encode(&mut bytes);
+    assert_eq!(bytes, [30, 1, 2, 1, 0, 0, 3, 0, 0, 0]);
+    bytes.clear();
+    EffectOp::DestroyEntity(ActorSelector::Target).encode(&mut bytes);
+    assert_eq!(bytes, [31, 1]);
+    bytes.clear();
+    EffectOp::ApplyStatus(ActorSelector::Target, StatusId(0x12345678)).encode(&mut bytes);
+    assert_eq!(bytes, [41, 1, 0x78, 0x56, 0x34, 0x12]);
+    bytes.clear();
+    EffectOp::RemoveStatus(ActorSelector::Self_, StatusId(0)).encode(&mut bytes);
+    assert_eq!(bytes, [42, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn value_and_damage_operation_codes_are_stable() {
+    let mut bytes = Vec::new();
+    EventOp::PreArmorDamage.encode(&mut bytes);
+    ActorSelector::CasterHouse.encode(&mut bytes);
+    ValueOp::Raw.encode(&mut bytes);
+    ValueOp::Clamp.encode(&mut bytes);
+    EffectOp::SetDamage(ValueInput::Expr(ValueExprId(258))).encode(&mut bytes);
+    assert_eq!(bytes, [35, 11, 5, 14, 44, 1, 2, 1, 0, 0]);
+    bytes.clear();
+    EventOp::PostDealDamage.encode(&mut bytes);
+    EffectOp::Heal(ActorSelector::Target, ValueInput::Expr(ValueExprId(258))).encode(&mut bytes);
+    assert_eq!(bytes, [36, 47, 1, 1, 2, 1, 0, 0]);
+    bytes.clear();
+    EffectOp::DealDamage(
+        ActorSelector::Target,
+        ValueInput::Expr(ValueExprId(258)),
+        None,
+        Some(ActorSelector::Self_),
+    )
+    .encode(&mut bytes);
+    assert_eq!(bytes, [43, 1, 1, 2, 1, 0, 0, 0, 1, 0]);
+}

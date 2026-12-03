@@ -209,7 +209,9 @@ impl Sim {
                         ModifierWrite::Remove => None,
                         ModifierWrite::Set(factor) => Some(factor),
                     };
-                    self.entities.modifiers.set(target, source, kind, factor);
+                    if self.entities.modifiers.set(target, source, kind, factor) {
+                        self.invalidate_effective_modifiers(target);
+                    }
                     if modifiers::is_operation_speed(kind) {
                         self.operation_speed_changed(target);
                     }
@@ -229,9 +231,7 @@ impl Sim {
                         );
                     }
                     let updates_speed = !present && self.status_updates_operation_speed(id);
-                    self.entities
-                        .statuses
-                        .set(&self.rules, target, id, present, self.frame);
+                    self.set_status_presence(target, id, present);
                     if updates_speed {
                         self.operation_speed_changed(target);
                     }

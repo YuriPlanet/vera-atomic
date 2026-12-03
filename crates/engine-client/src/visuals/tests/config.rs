@@ -1,0 +1,236 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::{entity, rules};
+use crate::visuals::{ParticleStyle, Recoil, VisualConfig};
+use engine_render_proto::{
+    Handle, Layer,
+    fx::{CueKind, Point, Pose},
+};
+
+#[test]
+fn body_turn_defaults_to_voxel_only_and_shp_can_opt_in() {
+    let c = rules();
+    let source = "[Visual:Tank]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\nBodyTurnPerTick=2048\n[Visual:Plan]\nKind=VXL\nImage=plan.vxl\nHVA=plan.hva\nPalette=unit.pal\n";
+    let config = VisualConfig::compile("visual.ini", source, &c.rules, &c.symbols).unwrap();
+    assert_eq!(
+        config
+            .definition(c.symbols.template("Tank").unwrap().0)
+            .unwrap()
+            .body_turn_per_tick,
+        2048
+    );
+    assert_eq!(
+        config
+            .definition(c.symbols.template("Plan").unwrap().0)
+            .unwrap()
+            .body_turn_per_tick,
+        4096
+    );
+    let default_shp = source.replace("BodyTurnPerTick=2048\n", "");
+    let config = VisualConfig::compile("visual.ini", &default_shp, &c.rules, &c.symbols).unwrap();
+    assert_eq!(
+        config
+            .definition(c.symbols.template("Tank").unwrap().0)
+            .unwrap()
+            .body_turn_per_tick,
+        0
+    );
+    for invalid in ["32769", "-1", "bad"] {
+        let source = source.replace(
+            "BodyTurnPerTick=2048",
+            &format!("BodyTurnPerTick={invalid}"),
+        );
+        assert!(VisualConfig::compile("visual.ini", &source, &c.rules, &c.symbols).is_err());
+    }
+}
+
+#[test]
+fn binds_names_without_changing_rules_and_preserves_alpha_priority() {
+    let c = rules();
+    let hash = c.rules.fingerprint();
+    let ini = "[Visual:Tank]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\nAnchor=20,30\nAlpha=25%\nIdle.Facings=8\nIdle.Stride=2\nIdle.Frames=2\nFire.Start=16\nFireFLH.Gun=256,-128,64\n[Visual:Plan]\nKind=VXL\nImage=plan.vxl\nHVA=plan.hva\nPalette=unit.pal\n";
+    let config = VisualConfig::compile("visual.ini", ini, &c.rules, &c.symbols).unwrap();
+    let tank = c.symbols.template("Tank").unwrap().0;
+    let plan = c.symbols.template("Plan").unwrap().0;
+    assert_eq!(config.alpha(&entity(tank, false)), 0.25);
+    assert_eq!(config.alpha(&entity(plan, true)), 0.5);
+    assert_eq!(config.alpha(&entity(plan, false)), 1.0);
+    assert_eq!(
+        config.definition(tank).unwrap().idle.frame(16384, 1),
+        Some(5)
+    );
+    assert_eq!(config.definition(tank).unwrap().fire.unwrap().start, 16);
+    assert_eq!(c.rules.fingerprint(), hash);
+    let no_override = VisualConfig::compile(
+        "v",
+        "[Visual:Tank]\nKind=SHP\nImage=x.shp\nPalette=x.pal\n",
+        &c.rules,
+        &c.symbols,
+    )
+    .unwrap();
+    assert_eq!(no_override.alpha(&entity(tank, false)), 0.75);
+}
+
+#[test]
+fn shot_flh_uses_committed_pose_facing_and_logical_slot() {
+    let c = rules();
+    let config = VisualConfig::compile(
+        "v",
+        "[Visual:Tank]\nKind=SHP\nImage=x.shp\nPalette=x.pal\nFireFLH.Gun=256,-128,64\nFireBeam.Gun=yes\n",
+        &c.rules,
+        &c.symbols,
+    )
+    .unwrap();
+    let template = c.symbols.template("Tank").unwrap().0;
+    let weapon_slot = c.rules.templates()[template as usize].weapon_slots[0].0;
+    let cue = |facing| CueKind::WeaponFired {
+        source: Handle(4),
+        source_template: template,
+        weapon_slot,
+        weapon_index: 0,
+        ability: 0,
+        source_pose: Pose {
+            position: Point {
+                x: 3_i64 << 32,
+                y: 4_i64 << 32,
+                z: 5_i64 << 32,
+            },
+            layer: Layer::Ground,
+            surface_id: 0,
+        },
+        facing,
+        target: None,
+        aim: Pose {
+            position: Point { x: 0, y: 0, z: 0 },
+            layer: Layer::Ground,
+            surface_id: 0,
+        },
+    };
+    assert!(config.is_beam(&cue(0)));
+    assert_eq!(
+        config.muzzle(&cue(0)),
+        Some(Point {
+            x: 4_i64 << 32,
+            y: (4_i64 << 32) + (1_i64 << 31),
+            z: (5_i64 << 32) + (1_i64 << 30)
+        })
+    );
+    assert_eq!(
+        config.muzzle(&cue(16384)),
+        Some(Point {
+            x: (3_i64 << 32) - (1_i64 << 31),
+            y: 5_i64 << 32,
+            z: (5_i64 << 32) + (1_i64 << 30)
+        })
+    );
+    assert_eq!(
+        config.muzzle_facing(&cue(0), Some(16384)),
+        config.muzzle(&cue(16384))
+    );
+    assert_eq!(
+        config.muzzle(&cue(32768)),
+        Some(Point {
+            x: 2_i64 << 32,
+            y: (4_i64 << 32) - (1_i64 << 31),
+            z: (5_i64 << 32) + (1_i64 << 30)
+        })
+    );
+    assert_eq!(
+        config.muzzle(&cue(49152)),
+        Some(Point {
+            x: (3_i64 << 32) + (1_i64 << 31),
+            y: 3_i64 << 32,
+            z: (5_i64 << 32) + (1_i64 << 30)
+        })
+    );
+}
+
+#[test]
+fn malformed_definitions_are_not_silently_accepted() {
+    let c = rules();
+    for text in [
+        "[Visual:Missing]\nKind=SHP\nImage=x\nPalette=y\n",
+        "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nAlpha=NaN\n",
+        "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nIdle.Facings=0\n",
+        "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nDepthMode=Unknown\n",
+        "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nDepthBias=8193\n",
+        "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nDepthBias=nan\n",
+        "[Visual:Tank]\nKind=VXL\nImage=x\nHVA=x\nPalette=y\nDepthMode=Flat\n",
+        "[Visual:Tank]\nKind=VXL\nImage=x\nHVA=x\nPalette=y\nDepthMode=Ground\n",
+        "[Visual:Tank]\nKind=SHP\nImage=x\nPalette=y\nFireFLH.Nope=1,2,3\n",
+        "[House:32]\nColors=000000\n",
+        "[Visual:Tank]\nKind=SHP\nKind=VXL\nImage=x\nPalette=y\n",
+    ] {
+        assert!(
+            VisualConfig::compile("v", text, &c.rules, &c.symbols).is_err(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn configured_transients_select_only_their_declared_template_and_cue() {
+    let compiled = rules();
+    let text = "[Visual:Tank]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\n\
+Particle.Trigger=DamageApplied\nParticle.Count=7\nParticle.Ticks=9\nParticle.Speed=18\nParticle.Color=ffba70\n\
+Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
+[Layer:Tank:Barrel]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nRecoil.Distance=20\nRecoil.Ticks=6\n";
+    let compile =
+        |text: &str| VisualConfig::compile("effects.ini", text, &compiled.rules, &compiled.symbols);
+    let config = compile(text).unwrap();
+    let template = compiled.symbols.template("Tank").unwrap().0;
+    let entity = Handle(99);
+    let impact = CueKind::DamageApplied {
+        template,
+        entity,
+        pose: None,
+    };
+    let death = CueKind::EntityDestroyed {
+        template,
+        entity,
+        pose: None,
+        warhead: None,
+    };
+    let unrelated = CueKind::DamageApplied {
+        template: u32::MAX,
+        entity,
+        pose: None,
+    };
+    assert_eq!(
+        config.particles(&impact),
+        Some(ParticleStyle {
+            count: 7,
+            ticks: 9,
+            speed_leptons: 18,
+            color: [255, 186, 112],
+        })
+    );
+    assert_eq!(config.smudge(&death).unwrap().radius_leptons, 80);
+    assert_eq!(config.smudge(&impact), None);
+    assert_eq!(config.particles(&death), None);
+    assert_eq!(config.particles(&unrelated), None);
+    assert_eq!(
+        config.layers(template)[0].recoil,
+        Some(Recoil {
+            distance_leptons: 20,
+            ticks: 6
+        })
+    );
+    for (old, replacement) in [
+        ("Particle.Count=7", "Particle.Count=17"),
+        ("Particle.Color=ffba70", "Particle.Color=red"),
+        ("Particle.Trigger=DamageApplied", "Particle.Trigger=OnFire"),
+        ("Smudge.Radius=80", "Smudge.Radius=0"),
+        ("Smudge.Radius=80", "Smudge.Radius=126"),
+        ("Recoil.Ticks=6", "Recoil.Ticks=0"),
+    ] {
+        let bad = text.replace(old, replacement);
+        let error = compile(&bad).unwrap_err();
+        assert_eq!(
+            bad.lines().nth(error.line - 1),
+            Some(replacement),
+            "{error}"
+        );
+    }
+}

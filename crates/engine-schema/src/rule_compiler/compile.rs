@@ -8,6 +8,9 @@ use super::{Diagnostic, Kind, Section, Symbol, error};
 use crate::{Compilation, CounterDef, CounterId, Rules, Scope, Symbols, TagId, TemplateId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+mod locomotor;
+
 type Key = (String, String);
 
 pub fn compile(
@@ -367,120 +370,7 @@ pub fn compile(
                     .tile_resources
                     .push(super::tile_resource::compile(&mut r));
             }
-            Kind::Locomotor => {
-                let mode = r.optional("Mode");
-                let speed = r.optional::<Fixed>("Speed").map(|v| v.0);
-                let trajectory = r.optional::<Trajectory>("Trajectory");
-                let height = r.optional::<Fixed>("Height").map(|v| v.0);
-                let flight_time = r.optional::<i64>("FlightTime");
-                let scatter = r.optional::<Fixed>("Scatter").map(|v| v.0);
-                let turn_rate = r.optional::<Fixed>("TurnRate").map(|v| v.0);
-                let lifetime = r.optional::<i64>("Lifetime");
-                if let Some(field) = s.fields.get("Speed")
-                    && let Some(value) = speed
-                    && !(1..=(1i64 << 32)).contains(&value)
-                {
-                    r.report(field, "Speed must be greater than 0 and at most 1");
-                }
-                let trajectory_value = trajectory.unwrap_or(Trajectory::Linear);
-                let mut invalid = Vec::new();
-                let flight_fields = [
-                    "Trajectory",
-                    "Height",
-                    "FlightTime",
-                    "Scatter",
-                    "TurnRate",
-                    "Lifetime",
-                ];
-                if mode != Some(LocomotorMode::Ballistic)
-                    && flight_fields.iter().any(|key| s.fields.contains_key(*key))
-                {
-                    invalid.push("projectile flight fields require Mode=Ballistic");
-                }
-                if height.is_some_and(|v| !(0..=(1024_i64 << 32)).contains(&v)) {
-                    invalid.push("Height must be between 0 and 1024 cells");
-                }
-                if scatter.is_some_and(|v| !(0..=(64_i64 << 32)).contains(&v)) {
-                    invalid.push("Scatter must be between 0 and 64 cells");
-                }
-                if turn_rate.is_some_and(|v| !(1..=(1_i64 << 32)).contains(&v)) {
-                    invalid.push("TurnRate must be greater than 0 and at most 1");
-                }
-                if flight_time.is_some_and(|v| !(1..=65535).contains(&v)) {
-                    invalid.push("FlightTime must be between 1 and 65535 frames");
-                }
-                if lifetime.is_some_and(|v| !(1..=65535).contains(&v)) {
-                    invalid.push("Lifetime must be between 1 and 65535 frames");
-                }
-                if trajectory_value == Trajectory::Arc
-                    && flight_time.unwrap_or(0) > lifetime.unwrap_or(3600)
-                {
-                    invalid.push("FlightTime cannot exceed Lifetime");
-                }
-                match trajectory_value {
-                    Trajectory::Arc => {
-                        if height.is_none_or(|v| v <= 0) || flight_time.is_none() {
-                            invalid.push("Arc requires positive Height and FlightTime");
-                        }
-                        if speed.is_some() || turn_rate.is_some() {
-                            invalid.push("Arc uses FlightTime, not Speed or TurnRate");
-                        }
-                    }
-                    Trajectory::Guided => {
-                        if turn_rate.is_none() {
-                            invalid.push("Guided requires TurnRate");
-                        }
-                        if height.is_some() || flight_time.is_some() {
-                            invalid.push("Guided does not use Height or FlightTime");
-                        }
-                    }
-                    Trajectory::Vertical | Trajectory::Raise => {
-                        if height.is_none_or(|v| v <= 0) {
-                            invalid.push("Vertical and Raise require positive Height");
-                        }
-                        if flight_time.is_some() || turn_rate.is_some() {
-                            invalid.push("Vertical and Raise do not use FlightTime or TurnRate");
-                        }
-                    }
-                    Trajectory::Linear => {
-                        if height.is_some() || flight_time.is_some() || turn_rate.is_some() {
-                            invalid.push("Linear does not use Height, FlightTime or TurnRate");
-                        }
-                    }
-                }
-                for message in invalid {
-                    r.errors.push(error(
-                        &s.location.source,
-                        &s.location.section,
-                        s.location.line,
-                        message,
-                    ));
-                }
-                tables.locomotors.push(LocomotorDef {
-                    mode,
-                    speed: speed.or_else(|| {
-                        matches!(
-                            mode,
-                            Some(
-                                LocomotorMode::GroundTrack
-                                    | LocomotorMode::GroundWheel
-                                    | LocomotorMode::Infantry
-                            )
-                        )
-                        .then_some(1i64 << 32)
-                    }),
-                    projectile: (mode == Some(LocomotorMode::Ballistic)).then_some(
-                        ProjectileFlightDef {
-                            trajectory: trajectory_value,
-                            height: height.unwrap_or(0),
-                            flight_time: flight_time.unwrap_or(0).clamp(0, 65535) as u32,
-                            scatter: scatter.unwrap_or(0),
-                            turn_rate: turn_rate.unwrap_or(0),
-                            lifetime: lifetime.unwrap_or(3600).clamp(1, 65535) as u32,
-                        },
-                    ),
-                });
-            }
+            Kind::Locomotor => tables.locomotors.push(locomotor::compile(&mut r)),
             Kind::UiSlot => tables.ui_slots.push(UiSlotDef {
                 color: r.optional("Color"),
             }),

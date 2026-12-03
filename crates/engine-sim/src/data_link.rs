@@ -209,30 +209,6 @@ impl DataLinks {
         self.child_work.push_back((child, source));
     }
 
-    pub(super) fn hash_pending(&self, h: &mut hash::Fnv) {
-        h.u64(self.source_work.len() as u64);
-        for source in &self.source_work {
-            h.u32(source.slot);
-            h.u32(source.generation);
-            match self.source_cursors.get(source.slot) {
-                Some(cursor) if cursor.source == *source => {
-                    h.u8(1);
-                    h.u64(cursor.next as u64);
-                    h.u8(cursor.rescan as u8);
-                }
-                _ => h.u8(0),
-            }
-        }
-        h.u64(self.child_work.len() as u64);
-        for (child, source) in &self.child_work {
-            h.u32(child.slot);
-            h.u32(child.generation);
-            h.u32(source.slot);
-            h.u32(source.generation);
-            h.u8((self.child_pending.get(child.slot) == Some(&(*child, *source))) as u8);
-        }
-    }
-
     pub(super) fn tags(&self, child: SlotHandle) -> &[TagId] {
         self.children
             .get(child.slot)
@@ -269,27 +245,10 @@ impl DataLinks {
         Ok(result)
     }
 
-    pub(super) fn hash_slot(&self, slot: u32, h: &mut hash::Fnv) {
-        let refs = self.sources.get(slot).map_or(&[][..], Vec::as_slice);
-        h.u64(refs.len() as u64);
-        for (child, index) in refs {
-            h.u32(child.slot);
-            h.u32(child.generation);
-            h.u64(*index as u64);
-        }
-        let Some(links) = self.children.get(slot) else {
-            h.u8(0);
-            return;
-        };
-        h.u8(1);
-        h.u64(links.links.len() as u64);
-        for link in &links.links {
-            h.u32(link.source.slot);
-            h.u32(link.source.generation);
-            h.u32(link.id.0);
-            h.u8(link.keep as u8);
-            h.u8(link.active as u8);
-        }
+    pub(super) fn has_entries(&self, entity: SlotHandle) -> bool {
+        self.children
+            .get(entity.slot)
+            .is_some_and(|links| !links.links.is_empty())
     }
 
     fn unlink_reverse(&mut self, child: SlotHandle, link_index: usize, link: &Link) {
@@ -414,6 +373,9 @@ impl Sim {
             .unwrap();
         child_links.links.push(link);
         child_links.rebuild_tags(&self.rules);
+        if link.active {
+            self.invalidate_effective_modifiers(child);
+        }
         if speed_changed {
             self.operation_speed_changed(child);
         }
@@ -465,6 +427,7 @@ impl Sim {
                     .reverse_index = None;
             }
             self.entities.data_links.children.remove(entity.slot);
+            self.invalidate_effective_modifiers(entity);
             for tag in tags {
                 // Children observe source loss, not an intermediate loss of the
                 // dying source's own inherited tags. Keep freezes their last value.
@@ -525,6 +488,9 @@ impl Sim {
                     && links.links[index].affects_operation_speed(&self.rules);
                 links.links[index].active = false;
                 links.rebuild_tags(&self.rules);
+                if link.active {
+                    self.invalidate_effective_modifiers(child);
+                }
                 if speed_changed {
                     self.operation_speed_changed(child);
                 }
@@ -660,6 +626,7 @@ impl Sim {
                     links.links[index].active = active;
                 }
                 links.rebuild_tags(&self.rules);
+                self.invalidate_effective_modifiers(child);
                 let mut tags = std::mem::take(&mut self.entities.data_links.scratch_tags);
                 tags.clear();
                 tags.extend_from_slice(&old_tags);
@@ -742,6 +709,8 @@ impl Sim {
         }
     }
 }
+
+mod state_hash;
 
 #[cfg(test)]
 mod tests;

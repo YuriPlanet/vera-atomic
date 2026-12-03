@@ -46,59 +46,60 @@ impl Statuses {
         id: StatusId,
         present: bool,
         frame: u64,
-    ) {
+    ) -> bool {
         if self.entries.get(entity.slot).is_none() {
             if !present {
-                return;
+                return false;
             }
             self.entries.insert(entity.slot, Vec::new());
         }
         let entries = self.entries.get_mut(entity.slot).expect("status component");
         let def = &rules.statuses[id.0 as usize];
         let has_validator = def.disable_validator.is_some() || def.remove_validator.is_some();
-        let removed_ready = match (entries.binary_search_by_key(&id, |entry| entry.id), present) {
-            (Err(i), true) => {
-                let ready_index = if has_validator {
-                    self.validation.set(
-                        TimerTarget::Entity(entity),
-                        TimerKind::Signal(EventId(id.0)),
-                        frame,
+        let (removed_ready, changed) =
+            match (entries.binary_search_by_key(&id, |entry| entry.id), present) {
+                (Err(i), true) => {
+                    let ready_index = if has_validator {
+                        self.validation.set(
+                            TimerTarget::Entity(entity),
+                            TimerKind::Signal(EventId(id.0)),
+                            frame,
+                        );
+                        None
+                    } else {
+                        self.ready.push((entity, id));
+                        NonZeroUsize::new(self.ready.len())
+                    };
+                    entries.insert(
+                        i,
+                        Entry {
+                            id,
+                            active: false,
+                            pending: true,
+                            ready_index,
+                        },
                     );
-                    None
-                } else {
-                    self.ready.push((entity, id));
-                    NonZeroUsize::new(self.ready.len())
-                };
-                entries.insert(
-                    i,
-                    Entry {
-                        id,
-                        active: false,
-                        pending: true,
-                        ready_index,
-                    },
-                );
-                None
-            }
-            (Ok(i), false) => {
-                let entry = entries.remove(i);
-                set_response(&mut self.responses, entity.slot, id, false);
-                if def.period.is_some() {
-                    self.timers.cancel(
-                        TimerTarget::Entity(entity),
-                        TimerKind::Signal(EventId(id.0)),
-                    );
+                    (None, true)
                 }
-                if has_validator {
-                    self.validation.cancel(
-                        TimerTarget::Entity(entity),
-                        TimerKind::Signal(EventId(id.0)),
-                    );
+                (Ok(i), false) => {
+                    let entry = entries.remove(i);
+                    set_response(&mut self.responses, entity.slot, id, false);
+                    if def.period.is_some() {
+                        self.timers.cancel(
+                            TimerTarget::Entity(entity),
+                            TimerKind::Signal(EventId(id.0)),
+                        );
+                    }
+                    if has_validator {
+                        self.validation.cancel(
+                            TimerTarget::Entity(entity),
+                            TimerKind::Signal(EventId(id.0)),
+                        );
+                    }
+                    (entry.ready_index, true)
                 }
-                entry.ready_index
-            }
-            _ => None,
-        };
+                _ => (None, false),
+            };
         if entries.is_empty() {
             self.entries.remove(entity.slot);
         }
@@ -114,6 +115,7 @@ impl Statuses {
                 self.expirations.cancel(target, key);
             }
         }
+        changed
     }
 
     fn remove_ready(&mut self, index: NonZeroUsize) {
@@ -276,9 +278,7 @@ impl Sim {
                     .statuses
                     .active(entity)
                     .any(|active| active == id);
-            self.entities
-                .statuses
-                .set(&self.rules, entity, id, false, self.frame);
+            self.set_status_presence(entity, id, false);
             if updates_speed {
                 self.operation_speed_changed(entity);
             }
@@ -341,34 +341,26 @@ impl Sim {
     }
 
     pub(super) fn mount_template_statuses(&mut self, entity: SlotHandle, template: TemplateId) {
+        let mut changed = false;
         for &id in &self.rules.templates()[template.0 as usize].statuses {
-            self.entities
+            changed |= self
+                .entities
                 .statuses
                 .set(&self.rules, entity, id, true, self.frame);
         }
+        if changed {
+            self.invalidate_effective_modifiers(entity);
+        }
     }
-    pub(super) fn combined_modifier_bounded(
-        &self,
-        entity: SlotHandle,
-        kind: ModifierKind,
-        budget: &mut usize,
-    ) -> Result<i64, ()> {
-        let base = self
+
+    pub(super) fn set_status_presence(&mut self, entity: SlotHandle, id: StatusId, present: bool) {
+        if self
             .entities
-            .modifiers
-            .factor_bounded(entity, kind, budget)?;
-        let base =
-            self.entities
-                .data_links
-                .factor_bounded(&self.rules, entity, kind, base, budget)?;
-        self.entities
             .statuses
-            .factor_bounded(&self.rules, entity, kind, base, budget)
-    }
-    pub(super) fn combined_modifier(&self, entity: SlotHandle, kind: ModifierKind) -> i64 {
-        let mut budget = usize::MAX;
-        self.combined_modifier_bounded(entity, kind, &mut budget)
-            .expect("bounded status modifiers")
+            .set(&self.rules, entity, id, present, self.frame)
+        {
+            self.invalidate_effective_modifiers(entity);
+        }
     }
     /// Number of overdue validation records, including newly mounted statuses.
     pub fn status_validation_pending(&self) -> usize {
@@ -512,9 +504,7 @@ impl Sim {
                         },
                     );
                 }
-                self.entities
-                    .statuses
-                    .set(&self.rules, entity, id, false, self.frame);
+                self.set_status_presence(entity, id, false);
                 if updates_speed {
                     self.operation_speed_changed(entity);
                 }
@@ -567,6 +557,9 @@ impl Sim {
                 && let Some(due) = self.frame.checked_add(period)
             {
                 self.entities.statuses.timers.set(target, kind, due);
+            }
+            if active != was_active {
+                self.invalidate_effective_modifiers(entity);
             }
             if updates_speed {
                 self.operation_speed_changed(entity);
@@ -679,89 +672,4 @@ impl Sim {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_status_group_that_reaches_dispatch_traces_its_pulse() {
-        let rules = engine_schema::compile_ini(
-            "pulse-fuse.ini",
-            "[Counter:Count]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Entity:Unit]\nStatuses=Tick\n\
-             [Status:Tick]\nPeriod=1\nPulse=Pulse\n\
-             [Event:Pulse]\nEvent=OnCustomSignal(Pulse)\nEffect=Eff_AddCounter(Self,Count,1)\n",
-        )
-        .unwrap();
-        let unit = rules.symbols.template("Unit").unwrap();
-        let mut sim = Sim::new(rules.rules, 1);
-        let spawn = || Command::Spawn {
-            template: unit,
-            house: HouseId(0),
-            position: Position {
-                x: SimFixed::from_int(0),
-                y: SimFixed::from_int(0),
-            },
-        };
-        sim.step(&[spawn(), spawn()]).unwrap();
-        let first = sim.entities().next().unwrap();
-        sim.frame += 1;
-        sim.set_rule_trace_enabled(true);
-        sim.begin_rule_trace();
-        let mut derived = MAX_FRAME_DERIVED_EVENTS;
-        let mut fused = false;
-        sim.drain_due_statuses::<true>(&mut derived, &mut fused);
-        sim.publish_rule_trace();
-        assert!(fused);
-        let mut pulses = sim
-            .rule_trace()
-            .iter()
-            .filter_map(|record| match record.event {
-                RuleTraceEvent::Status {
-                    change: TraceStatusChange::Pulse,
-                    pulse: Some(_),
-                    ..
-                } => record.context.subject,
-                _ => None,
-            });
-        assert_eq!(pulses.next(), Some(ScopeTarget::Entity(first)));
-        assert_eq!(pulses.next(), None);
-    }
-
-    #[test]
-    fn ready_statuses_support_reverse_slots_removal_and_generation_reuse() {
-        let rules = engine_schema::compile_ini("ready.ini", "[Status:New]\n[Status:Old]\n")
-            .unwrap()
-            .rules;
-        let mut statuses = Statuses::default();
-        let old = StatusId(1);
-        let new = StatusId(0);
-        for slot in (0..MAX_ENTITIES as u32).rev() {
-            let entity = SlotHandle {
-                slot,
-                generation: 0,
-            };
-            statuses.set(&rules, entity, old, true, 1);
-            statuses.set(&rules, entity, new, true, 1);
-        }
-        for slot in 0..MAX_ENTITIES as u32 {
-            let previous = SlotHandle {
-                slot,
-                generation: 0,
-            };
-            statuses.set(&rules, previous, old, false, 1);
-            statuses.clear_entity(previous);
-            let replacement = SlotHandle {
-                slot,
-                generation: 1,
-            };
-            statuses.set(&rules, replacement, new, true, 1);
-        }
-        assert_eq!(statuses.ready.len(), MAX_ENTITIES);
-        for (index, &(entity, id)) in statuses.ready.iter().enumerate() {
-            assert_eq!(entity.generation, 1);
-            assert_eq!(id, new);
-            let entries = statuses.entries.get(entity.slot).unwrap();
-            assert_eq!(entries.len(), 1);
-            assert_eq!(entries[0].ready_index.unwrap().get(), index + 1);
-        }
-    }
-}
+mod tests;

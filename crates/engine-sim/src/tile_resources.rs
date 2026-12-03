@@ -3,8 +3,7 @@
 
 //! Sparse per-cell quantities with deterministic, bounded deadline processing.
 
-use super::{hash::Fnv, *};
-use engine_map::CellBounds;
+use super::{hash::Fnv, sparse_cell::SparseCellGrid, *};
 use engine_schema::TileResourceId;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -12,7 +11,6 @@ use std::collections::BinaryHeap;
 pub const MAX_ACTIVE_TILE_RESOURCES: usize = 65_536;
 const RESOURCES_PER_FRAME: usize = 4096;
 const RESOURCE_SPATIAL_WORK_PER_FRAME: usize = 65_536;
-const PAGE_SIZE: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TileResourceDiagnostic {
@@ -36,10 +34,6 @@ struct Entry {
     due: u64,
 }
 
-struct Page {
-    cells: [Vec<Entry>; PAGE_SIZE],
-}
-
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
 struct Deadline {
     frame: u64,
@@ -48,10 +42,8 @@ struct Deadline {
 }
 
 pub(super) struct TileResources {
-    bounds: Option<CellBounds>,
-    pages: Vec<Option<Box<Page>>>,
+    cells: SparseCellGrid<Entry>,
     deadlines: BinaryHeap<Reverse<Deadline>>,
-    active: usize,
     candidates: Vec<SlotHandle>,
     diagnostic: Option<TileResourceDiagnostic>,
 }
@@ -59,10 +51,8 @@ pub(super) struct TileResources {
 impl TileResources {
     pub(super) fn new(map: Option<&StaticMap>, rules: &Rules) -> Result<Self, TileResourceId> {
         let mut result = Self {
-            bounds: map.and_then(StaticMap::bounds),
-            pages: Vec::new(),
+            cells: SparseCellGrid::new(map.and_then(StaticMap::bounds)),
             deadlines: BinaryHeap::new(),
-            active: 0,
             candidates: Vec::new(),
             diagnostic: None,
         };
@@ -74,7 +64,6 @@ impl TileResources {
             for &(x, y, amount) in &def.cells {
                 let cell = CellCoord { x, y };
                 if map.and_then(|map| map.cell(cell)).is_none()
-                    || result.active == MAX_ACTIVE_TILE_RESOURCES
                     || !result.insert(cell, id, amount, def.interval)
                 {
                     return Err(id);
@@ -84,85 +73,52 @@ impl TileResources {
         Ok(result)
     }
 
-    fn index(&self, cell: CellCoord) -> Option<usize> {
-        Some(self.bounds?.index(cell)?.as_usize())
-    }
-
-    fn cell(&self, index: usize) -> CellCoord {
-        let bounds = self.bounds.expect("resources require map bounds");
-        CellCoord {
-            x: (i64::from(bounds.min().x) + (index % bounds.width()) as i64) as i32,
-            y: (i64::from(bounds.min().y) + (index / bounds.width()) as i64) as i32,
-        }
-    }
-
-    fn entry(&self, index: usize, id: TileResourceId) -> Option<Entry> {
-        let entries = &self.pages.get(index / PAGE_SIZE)?.as_ref()?.cells[index % PAGE_SIZE];
-        entries
-            .binary_search_by_key(&id, |entry| entry.id)
-            .ok()
-            .map(|at| entries[at])
-    }
-
-    fn entry_mut(&mut self, index: usize, id: TileResourceId) -> Option<&mut Entry> {
-        let entries =
-            &mut self.pages.get_mut(index / PAGE_SIZE)?.as_mut()?.cells[index % PAGE_SIZE];
-        let at = entries.binary_search_by_key(&id, |entry| entry.id).ok()?;
-        Some(&mut entries[at])
-    }
-
     fn insert(&mut self, cell: CellCoord, id: TileResourceId, amount: i64, due: u64) -> bool {
-        let Some(index) = self.index(cell) else {
+        let Some(index) = self.cells.index(cell) else {
             return false;
         };
-        if self.active == MAX_ACTIVE_TILE_RESOURCES {
+        if self.cells.len() == MAX_ACTIVE_TILE_RESOURCES {
             return false;
         }
-        if self.pages.len() <= index / PAGE_SIZE {
-            self.pages.resize_with(index / PAGE_SIZE + 1, || None);
-        }
-        let page = self.pages[index / PAGE_SIZE].get_or_insert_with(|| {
-            Box::new(Page {
-                cells: std::array::from_fn(|_| Vec::new()),
-            })
-        });
-        let entries = &mut page.cells[index % PAGE_SIZE];
-        let Err(at) = entries.binary_search_by_key(&id, |entry| entry.id) else {
+        let (_, inserted) = self.cells.get_or_insert_with(
+            index,
+            id,
+            |entry| entry.id,
+            || Entry { id, amount, due },
+        );
+        if !inserted {
             return false;
-        };
-        entries.insert(at, Entry { id, amount, due });
+        }
         self.deadlines.push(Reverse(Deadline {
             frame: due,
             cell: index,
             id,
         }));
-        self.active += 1;
         true
     }
 
     pub(super) fn amount(&self, cell: CellCoord, id: TileResourceId) -> Option<i64> {
-        self.entry(self.index(cell)?, id).map(|entry| entry.amount)
+        self.cells
+            .get(self.cells.index(cell)?, id, |entry| entry.id)
+            .map(|entry| entry.amount)
     }
 
     pub(super) fn set_amount(&mut self, cell: CellCoord, id: TileResourceId, amount: i64) {
-        let index = self.index(cell).expect("prepared resource cell");
-        self.entry_mut(index, id)
+        let index = self.cells.index(cell).expect("prepared resource cell");
+        self.cells
+            .get_mut(index, id, |entry| entry.id)
             .expect("prepared resource entry")
             .amount = amount;
     }
 
     pub(super) fn hash(&self, hash: &mut Fnv) {
-        hash.u64(self.active as u64);
-        for (page_index, page) in self.pages.iter().enumerate() {
-            if let Some(page) = page {
-                for (offset, entries) in page.cells.iter().enumerate() {
-                    for entry in entries {
-                        hash.u64((page_index * PAGE_SIZE + offset) as u64);
-                        hash.u32(entry.id.0);
-                        hash.i64(entry.amount);
-                        hash.u64(entry.due);
-                    }
-                }
+        hash.u64(self.cells.len() as u64);
+        for (index, entries) in self.cells.iter() {
+            for entry in entries {
+                hash.u64(index as u64);
+                hash.u32(entry.id.0);
+                hash.i64(entry.amount);
+                hash.u64(entry.due);
             }
         }
     }
@@ -177,21 +133,15 @@ impl Sim {
     /// Visit the bounded set of populated resource entries in canonical order.
     /// This exposes current state without adding simulation or hash state.
     pub fn visit_tile_resources(&self, mut visit: impl FnMut(TileResourceView)) {
-        for (page_index, page) in self.tile_resources.pages.iter().enumerate() {
-            let Some(page) = page else { continue };
-            for (offset, entries) in page.cells.iter().enumerate() {
-                if entries.is_empty() {
-                    continue;
-                }
-                let cell = self.tile_resources.cell(page_index * PAGE_SIZE + offset);
-                for entry in entries {
-                    visit(TileResourceView {
-                        cell,
-                        resource: entry.id,
-                        amount: entry.amount,
-                        capacity: self.rules.tile_resources[entry.id.0 as usize].capacity,
-                    });
-                }
+        for (index, entries) in self.tile_resources.cells.iter() {
+            let cell = self.tile_resources.cells.cell(index);
+            for entry in entries {
+                visit(TileResourceView {
+                    cell,
+                    resource: entry.id,
+                    amount: entry.amount,
+                    capacity: self.rules.tile_resources[entry.id.0 as usize].capacity,
+                });
             }
         }
     }
@@ -217,7 +167,7 @@ impl Sim {
                 break;
             }
             let def = &self.rules.tile_resources[node.id.0 as usize];
-            let cell = self.tile_resources.cell(node.cell);
+            let cell = self.tile_resources.cells.cell(node.cell);
             if def.pulse.is_some()
                 && !*frame_fused
                 && self
@@ -235,14 +185,18 @@ impl Sim {
             let spread = def.spread;
             let pulse = def.pulse;
             let due = self.frame.saturating_add(def.interval);
-            let entry = self.tile_resources.entry_mut(node.cell, node.id).unwrap();
+            let entry = self
+                .tile_resources
+                .cells
+                .get_mut(node.cell, node.id, |entry| entry.id)
+                .unwrap();
             entry.amount = entry.amount.saturating_add(growth).min(capacity);
             entry.due = due;
             self.tile_resources
                 .deadlines
                 .push(Reverse(Deadline { frame: due, ..node }));
 
-            if spread > 0 && self.tile_resources.active < MAX_ACTIVE_TILE_RESOURCES {
+            if spread > 0 && self.tile_resources.cells.len() < MAX_ACTIVE_TILE_RESOURCES {
                 for (dx, dy) in [(0_i32, -1_i32), (-1, 0), (1, 0), (0, 1)] {
                     let (Some(x), Some(y)) = (cell.x.checked_add(dx), cell.y.checked_add(dy))
                     else {

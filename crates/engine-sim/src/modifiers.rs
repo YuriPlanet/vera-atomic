@@ -25,10 +25,10 @@ impl Modifiers {
         source: SlotHandle,
         kind: ModifierKind,
         factor: Option<i64>,
-    ) {
+    ) -> bool {
         if self.targets.get(target.slot).is_none() {
             if factor.is_none() {
-                return;
+                return false;
             }
             self.targets.insert(target.slot, Vec::new());
         }
@@ -38,7 +38,12 @@ impl Modifiers {
         let added = found.is_err() && factor.is_some();
         let removed = found.is_ok() && factor.is_none();
         match (found, factor) {
-            (Ok(i), Some(factor)) => entries[i].factor = factor,
+            (Ok(i), Some(factor)) => {
+                if entries[i].factor == factor {
+                    return false;
+                }
+                entries[i].factor = factor;
+            }
             (Ok(i), None) => {
                 entries.remove(i);
             }
@@ -50,7 +55,7 @@ impl Modifiers {
                     factor,
                 },
             ),
-            (Err(_), None) => return,
+            (Err(_), None) => return false,
         }
         if entries.is_empty() {
             self.targets.remove(target.slot);
@@ -72,12 +77,26 @@ impl Modifiers {
                 self.sources.remove(source.slot);
             }
         }
+        true
     }
 
-    pub(super) fn clear_entity(&mut self, entity: SlotHandle) {
+    pub(super) fn clear_entity(
+        &mut self,
+        entity: SlotHandle,
+        mut modified: impl FnMut(&Self, SlotHandle),
+    ) {
         while let Some(&(target, kind)) = self.sources.get(entity.slot).and_then(|refs| refs.last())
         {
             self.set(target, entity, kind, None);
+            if target != entity
+                && self
+                    .sources
+                    .get(entity.slot)
+                    .and_then(|refs| refs.last())
+                    .is_none_or(|&(next, _)| next != target)
+            {
+                modified(self, target);
+            }
         }
         while let Some(entry) = self
             .targets
@@ -105,12 +124,6 @@ impl Modifiers {
             .collect()
     }
 
-    pub(super) fn factor(&self, entity: SlotHandle, kind: ModifierKind) -> i64 {
-        let mut budget = usize::MAX;
-        self.factor_bounded(entity, kind, &mut budget)
-            .expect("entity-bounded modifier list fits usize")
-    }
-
     pub(super) fn factor_bounded(
         &self,
         entity: SlotHandle,
@@ -131,6 +144,16 @@ impl Modifiers {
                         .min(i128::from(i64::MAX)) as i64,
                 )
             })
+    }
+
+    pub(super) fn has_entries(&self, entity: SlotHandle) -> bool {
+        self.targets.get(entity.slot).is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn factor(&self, entity: SlotHandle, kind: ModifierKind) -> i64 {
+        let mut budget = usize::MAX;
+        self.factor_bounded(entity, kind, &mut budget).unwrap()
     }
 
     pub(super) fn hash_slot(&self, slot: u32, h: &mut Fnv) {
@@ -184,12 +207,12 @@ mod tests {
             modifiers.factor(target, ModifierKind::DamageTaken),
             3_i64 << 30
         );
-        modifiers.clear_entity(source_a);
+        modifiers.clear_entity(source_a, |_, _| {});
         assert_eq!(
             modifiers.factor(target, ModifierKind::DamageTaken),
             1_i64 << 31
         );
-        modifiers.clear_entity(target);
+        modifiers.clear_entity(target, |_, _| {});
         assert!(modifiers.targets.slots.is_empty());
         assert!(modifiers.sources.slots.is_empty());
     }
