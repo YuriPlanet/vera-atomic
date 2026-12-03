@@ -11,6 +11,7 @@ use engine_render_proto::{Cell, TerrainPacket};
 use engine_schema::{Compilation, RuleKind, Rules, Symbols};
 use engine_sim::{Command, HouseSetup, InitError, RuntimeUnsupported, Sim};
 
+pub mod ai;
 mod cues;
 pub mod input;
 mod inspection;
@@ -27,6 +28,7 @@ pub struct SessionHost {
     terrain: TerrainPacket,
     input_templates: Vec<input::TemplateCapabilities>,
     capture: Option<Recorder>,
+    controller: Option<ai::Controller>,
 }
 
 impl SessionHost {
@@ -72,6 +74,7 @@ impl SessionHost {
             terrain,
             input_templates,
             capture: None,
+            controller: None,
         })
     }
 
@@ -112,13 +115,47 @@ impl SessionHost {
         Arc::clone(&self.map)
     }
 
+    pub fn configure_ai(&mut self, plan: Option<ai::AiPlan>) -> io::Result<()> {
+        if self.sim.frame() != 1 {
+            return Err(io::Error::other(
+                "AI configuration requires an initialized scene before the first turn",
+            ));
+        }
+        self.controller = match plan {
+            Some(plan) => Some(
+                ai::Controller::new(plan, &self.rules, self.houses.len()).ok_or_else(|| {
+                    io::Error::other("AI plan does not match the session rules and houses")
+                })?,
+            ),
+            None => None,
+        };
+        Ok(())
+    }
+
+    pub fn has_ai(&self) -> bool {
+        self.controller.is_some()
+    }
+
+    pub fn ai_work(&self) -> ai::AiWork {
+        self.controller
+            .as_ref()
+            .map_or_else(ai::AiWork::default, |ai| ai.work)
+    }
+
     pub fn step(&mut self, commands: &[Command]) -> Result<(), Box<dyn Error>> {
+        let commands = match &mut self.controller {
+            Some(ai) => ai.commands(commands, &self.sim, &self.rules, &self.map),
+            None => commands,
+        };
         if let Some(capture) = &mut self.capture {
             capture.step(&mut self.sim, commands)?;
         } else {
             self.sim.step(commands).map_err(|error| {
                 io::Error::other(format!("frame {}: {error:?}", self.sim.frame()))
             })?;
+        }
+        if let Some(ai) = &mut self.controller {
+            ai.observe_committed_commands(&self.sim);
         }
         Ok(())
     }

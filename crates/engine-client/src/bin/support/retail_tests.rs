@@ -374,6 +374,7 @@ fn retail_anytown_art_and_anchors() {
     }
 }
 
+#[cfg(feature = "window")]
 #[test]
 #[ignore = "requires local original game assets and a GPU adapter"]
 fn retail_anytown_ramp_overlap_matches_picking() {

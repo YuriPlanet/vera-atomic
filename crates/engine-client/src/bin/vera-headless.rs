@@ -6,6 +6,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[path = "support/ai_skirmish.rs"]
+mod ai_skirmish;
 #[path = "support/combat.rs"]
 mod combat;
 #[path = "support/movement_lifecycle.rs"]
@@ -58,10 +60,18 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("vera-headless record-synthetic combat OUTPUT");
         println!("vera-headless verify-synthetic combat INPUT");
         println!("vera-headless trace-synthetic combat OUTPUT");
+        println!("vera-headless record-ai-skirmish SCENE RULES AI OUTPUT [FRAMES]");
+        println!("vera-headless verify-ai-skirmish SCENE RULES INPUT");
         println!(
             "vera-headless bench m2-scale mixed|burst|status|production|abilities|yielding HASH_OUTPUT"
         );
         return Ok(());
+    }
+    if operation == "record-ai-skirmish" {
+        return ai_skirmish::record(args);
+    }
+    if operation == "verify-ai-skirmish" {
+        return ai_skirmish::verify(args);
     }
     if operation == "inspect-spawn" {
         let root = PathBuf::from(

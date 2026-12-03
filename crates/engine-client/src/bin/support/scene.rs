@@ -16,6 +16,8 @@ use engine_sim::{Command, HouseId, HouseSetup, MAX_ENTITIES, MAX_PLAYERS, Positi
 
 const MAX_SCENE_BYTES: usize = 4 * 1024 * 1024;
 
+mod grid;
+
 #[derive(Clone, Debug)]
 struct Spawn {
     line: usize,
@@ -31,6 +33,7 @@ pub struct SceneFile {
     source: String,
     houses: Vec<HouseSetup>,
     spawns: Vec<Spawn>,
+    grid: Option<grid::Grid>,
 }
 
 fn invalid(source: &str, section: &str, line: usize, message: &str) -> io::Error {
@@ -52,17 +55,20 @@ impl SceneFile {
         if text.len() > MAX_SCENE_BYTES {
             return Err(invalid(source, "", 0, "scene exceeds byte limit"));
         }
-        let sections = ini::sections(source, text, MAX_ENTITIES + MAX_PLAYERS as usize)?;
+        let sections = ini::sections(source, text, MAX_ENTITIES + MAX_PLAYERS as usize + 1)?;
         let mut houses = BTreeMap::new();
         let mut spawns = Vec::new();
         let mut occupied = BTreeSet::new();
+        let mut grid = None;
         for Section {
             name: section,
             line,
             mut fields,
         } in sections
         {
-            if let Some(name) = section.strip_prefix("House:") {
+            if section == "Map" {
+                grid = Some(grid::Grid::parse(source, line, &mut fields)?);
+            } else if let Some(name) = section.strip_prefix("House:") {
                 let id = number(name, source, &section, line, "House ID")?;
                 if id >= MAX_PLAYERS || name != id.to_string() {
                     return Err(invalid(
@@ -129,7 +135,7 @@ impl SceneFile {
                     source,
                     &section,
                     line,
-                    "expected House or Spawn section",
+                    "expected Map, House or Spawn section",
                 ));
             }
             if let Some((key, (at, _))) = fields.into_iter().next() {
@@ -164,7 +170,22 @@ impl SceneFile {
             source: source.to_owned(),
             houses: houses.into_values().collect(),
             spawns,
+            grid,
         })
+    }
+
+    pub fn grid_map(&self) -> io::Result<StaticMap> {
+        self.grid
+            .as_ref()
+            .ok_or_else(|| {
+                invalid(
+                    &self.source,
+                    "Map",
+                    0,
+                    "this command requires a Map section",
+                )
+            })?
+            .build()
     }
 
     pub fn assemble(

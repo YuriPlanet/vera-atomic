@@ -18,9 +18,10 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let is_spawn = args
         .first()
         .is_some_and(|a| a.eq_ignore_ascii_case("-SPAWN"));
-    if !is_spawn && args.len() < 3 {
+    let is_grid = args.first().is_some_and(|arg| arg == "--grid");
+    if !is_spawn && !is_grid && args.len() < 3 {
         return Err(
-            "Usage: vera-client <game-directory> <archive> <map-entry> [count] [--scene INI] [--frames N] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--hotkeys INI] [--csf PATH] [--strings INI] [--audio INI] [--right-click-orders]".into(),
+            "Usage: vera-client <game-directory> <archive> <map-entry> [count] or vera-client --grid --scene INI\nOptions: [--ai INI] [--scene INI] [--frames N] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--hotkeys INI] [--csf PATH] [--strings INI] [--audio INI] [--right-click-orders]".into(),
         );
     }
     let mut count = 1000;
@@ -30,7 +31,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let mut scene_file = None;
     let mut config_paths = ConfigPaths::default();
     let mut right_click_orders = false;
-    let mut i = if is_spawn { 1 } else { 3 };
+    let mut i = if is_spawn || is_grid { 1 } else { 3 };
     while i < args.len() {
         let flag = args[i].as_str();
         let path = match flag {
@@ -40,6 +41,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             "--csf" => Some(&mut config_paths.csf),
             "--strings" => Some(&mut config_paths.strings),
             "--audio" => Some(&mut config_paths.audio),
+            "--ai" if !is_spawn => Some(&mut config_paths.ai),
             _ => None,
         };
         if let Some(path) = path {
@@ -105,7 +107,14 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let (mut session, window_size, art) = if is_spawn {
         let (config, session, art) = support::cncnet::load_session_with_art(Path::new("."))?;
         support::cncnet::report(&config, &session);
-        (session, config.video, art)
+        (session, config.video, Some(art))
+    } else if is_grid {
+        let scene = scene.as_ref().ok_or("--grid requires --scene INI")?;
+        (
+            DemoSession::from_map_with_scene(scene.grid_map()?, files.rules.as_ref(), scene)?,
+            [1280, 800],
+            None,
+        )
     } else {
         let (map, art) =
             support::retail::load_retail_map_with_art(Path::new(&args[0]), &args[1], &args[2])?;
@@ -116,9 +125,11 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
                 DemoSession::from_map_with_layer(map.map, count, files.rules.as_ref())?
             },
             [1280, 800],
-            art,
+            Some(art),
         )
     };
+    let ai = files.ai(&session.host, session.host.symbols())?;
+    session.host.configure_ai(ai)?;
     if record.is_some() {
         session.host.start_recording()?;
     }
@@ -131,18 +142,35 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         .audio(session.host.symbols())?
         .map(engine_client::presentation::audio::AudioScheduler::new);
     let bounds = session.host.map().bounds();
-    let mut visuals = match files.visual_config(session.host.rules(), session.host.symbols())? {
-        Some(config) => SceneVisuals::load(config, art.source(), bounds)?,
-        None => SceneVisuals::new(bounds),
+    let mut visuals = match (
+        files.visual_config(session.host.rules(), session.host.symbols())?,
+        &art,
+    ) {
+        (Some(config), Some(art)) => SceneVisuals::load(config, art.source(), bounds)?,
+        (Some(_), None) => return Err("authored grids use built-in graphics".into()),
+        (None, _) => SceneVisuals::new(bounds),
     };
     visuals.update(&frame, &frame.transient_fx.cues, &visual_alpha)?;
-    let terrain_index = TerrainIndex::with_art(session.host.terrain(), &art.terrain)?;
     let cache_stats = CacheStats::default();
-    let terrain_geometry =
-        StaticGeometry::with_art(session.host.terrain(), &art.terrain, &cache_stats)?;
+    let terrain = session.host.terrain();
+    let (terrain_index, terrain_geometry) = if let Some(art) = &art {
+        (
+            TerrainIndex::with_art(terrain, &art.terrain)?,
+            StaticGeometry::with_art(terrain, &art.terrain, &cache_stats)?,
+        )
+    } else {
+        (
+            TerrainIndex::new(terrain),
+            StaticGeometry::new(terrain, &cache_stats),
+        )
+    };
     drop(art);
     let reload = (!is_spawn).then(|| SandboxReload {
-        asset_dir: PathBuf::from(&args[0]),
+        asset_dir: if is_grid {
+            PathBuf::new()
+        } else {
+            PathBuf::from(&args[0])
+        },
         paths: config_paths,
         accepted: files,
         scene,
