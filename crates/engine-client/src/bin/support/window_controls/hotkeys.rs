@@ -41,6 +41,13 @@ const ACTIONS: [(Action, &str, char); 14] = [
     (Action::Event, "Event", ' '),
 ];
 
+/// Resolve a presentation command through the same registry as keyboard bindings.
+pub(crate) fn action_named(name: &str) -> Option<Action> {
+    ACTIONS
+        .iter()
+        .find_map(|(action, key, _)| key.eq_ignore_ascii_case(name).then_some(*action))
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum WindowKey {
     Action(Action),

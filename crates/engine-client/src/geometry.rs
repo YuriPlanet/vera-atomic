@@ -132,6 +132,7 @@ pub struct Geometry<'a> {
     pub sprites: &'a crate::sprite::SpriteScene,
     pub depth_range: [f32; 2],
     pub(crate) depth_mode: crate::sprite::DepthMode,
+    pub(crate) world_clip: Option<([f32; 4], usize)>,
 }
 
 impl<'a> Geometry<'a> {
@@ -144,6 +145,7 @@ impl<'a> Geometry<'a> {
             sprites,
             depth_range: [0.0, 1.0],
             depth_mode: crate::sprite::DepthMode::Placeholder,
+            world_clip: None,
         }
     }
 
@@ -158,10 +160,24 @@ impl<'a> Geometry<'a> {
         }
         let start = self.vertices.len() as u32;
         self.vertices.extend_from_slice(vertices);
-        push_draw(
-            &mut self.commands,
-            Draw::Dynamic(start..self.vertices.len() as u32),
-        );
+        self.append_command(Draw::Dynamic(start..self.vertices.len() as u32));
+    }
+
+    /// Freeze the world/HUD boundary and clip the former in physical pixels.
+    /// Call once after all world geometry, before appending any HUD draws.
+    pub fn set_world_clip(&mut self, rect: [f32; 4]) {
+        self.world_clip = Some((rect, self.commands.len()));
+    }
+
+    fn append_command(&mut self, command: Draw) {
+        if self
+            .world_clip
+            .is_some_and(|(_, boundary)| boundary == self.commands.len())
+        {
+            self.commands.push(command);
+        } else {
+            push_draw(&mut self.commands, command);
+        }
     }
 
     /// Preserve ordering relative to colored overlay primitives.
@@ -200,7 +216,7 @@ impl<'a> Geometry<'a> {
             self.depth_range[1] = self.depth_range[1].max(vertex.depth);
             self.vertices.push(vertex);
         }
-        push_draw(&mut self.commands, pass(start..self.vertices.len() as u32));
+        self.append_command(pass(start..self.vertices.len() as u32));
     }
 }
 
@@ -565,6 +581,7 @@ fn build_inner<'a>(
         vertices,
         commands,
         textures: Vec::new(),
+        world_clip: None,
         sprites,
         depth_range: terrain.depth_range,
         depth_mode: if terrain.texture.is_some() {

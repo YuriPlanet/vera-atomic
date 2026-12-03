@@ -7,12 +7,11 @@ use engine_render_proto::fx::{Cue, CueKind};
 const SHAKE_TIME: Duration = Duration::from_millis(180);
 
 pub(super) fn tactical_edge(
-    layout: &engine_client::sidebar::hud_layout::HudLayout,
+    layout: &engine_client::ui_canvas::layout::CanvasLayout,
     cursor: [f32; 2],
+    over_control: bool,
 ) -> [f32; 2] {
-    if !engine_client::sidebar::hud_layout::HudLayout::contains(layout.tactical, cursor)
-        || window_overlay::settings_hit(layout, cursor)
-    {
+    if !engine_client::ui_canvas::layout::contains(layout.tactical, cursor) || over_control {
         return [0.0, 0.0];
     }
     let rect = layout.tactical;
@@ -22,12 +21,7 @@ pub(super) fn tactical_edge(
     )
 }
 
-pub(super) fn center_on_tactical(
-    camera: &Camera,
-    layout: &engine_client::sidebar::hud_layout::HudLayout,
-    point: [f32; 2],
-) -> [f32; 2] {
-    let rect = layout.tactical;
+pub(super) fn center_on_tactical(camera: &Camera, rect: [f32; 4], point: [f32; 2]) -> [f32; 2] {
     [
         point[0] + (camera.size[0] - rect[0] - rect[2]) * 0.5 / camera.zoom,
         point[1] + (camera.size[1] - rect[1] - rect[3]) * 0.5 / camera.zoom,
@@ -72,22 +66,25 @@ fn project_point(point: engine_render_proto::fx::Point) -> [f32; 2] {
 impl App {
     pub(super) fn clear_pointer_capture(&mut self) {
         self.world_pressed = None;
-        self.sidebar_pressed = None;
         self.right_pressed = None;
         self.right_dragged = false;
         self.pan = None;
         self.dragging_minimap = false;
-        self.settings_pressed = false;
-        self.command_pressed = None;
-        self.strip_pressed = false;
-        self.overlay.cancel_press();
+        self.canvas.clear_capture();
     }
-    pub(super) fn hud_layout(&self) -> Option<engine_client::sidebar::hud_layout::HudLayout> {
-        let screen = self.camera?.size.map(|value| value.max(1.0) as u32);
-        Some(self.sidebar.as_ref().map_or_else(
-            || engine_client::sidebar::hud_layout::HudLayout::new(screen, 0, false, true),
-            |sidebar| sidebar.hud_layout(screen),
-        ))
+    pub(super) fn hud_layout(&self) -> Option<&engine_client::ui_canvas::layout::CanvasLayout> {
+        self.canvas.layout.as_ref()
+    }
+    pub(super) fn refresh_canvas(&mut self) -> Result<(), String> {
+        let screen = self
+            .camera
+            .ok_or("canvas has no camera")?
+            .size
+            .map(|value| value.max(1.0) as u32);
+        self.canvas
+            .resolve(&self.session.host, &self.selected, screen)
+            .ok_or_else(|| "no canvas layout for observer side".to_owned())?;
+        Ok(())
     }
     pub(super) fn world_camera(&self) -> Option<Camera> {
         self.camera.map(|camera| self.shake.camera(camera))
@@ -108,10 +105,7 @@ impl App {
                     let [x, y] = camera.screen(project_point(pose.position));
                     self.hud_layout()
                         .is_some_and(|layout| {
-                            engine_client::sidebar::hud_layout::HudLayout::contains(
-                                layout.tactical,
-                                [x, y],
-                            )
+                            engine_client::ui_canvas::layout::contains(layout.tactical, [x, y])
                         })
                         .then_some(intensity)
                 }
@@ -224,39 +218,38 @@ impl App {
         }
     }
 
-    pub(super) fn minimap_input(&mut self, state: ElementState) -> bool {
-        if state == ElementState::Released {
-            if !std::mem::take(&mut self.dragging_minimap) {
-                return false;
-            }
-            self.sidebar_pressed = None;
-            return true;
-        }
-        if self.minimap.is_some()
-            && self
-                .hud_layout()
-                .and_then(|layout| layout.radar_inner)
-                .is_some_and(|rect| {
-                    engine_client::sidebar::hud_layout::HudLayout::contains(rect, self.cursor)
-                })
-        {
-            self.dragging_minimap = true;
-            self.world_pressed = None;
-            self.sidebar_pressed = Some(SidebarPress {
-                button: MouseButton::Left,
-                start: self.cursor,
-                hit: None,
-            });
-            self.pan_minimap(self.cursor);
-            return true;
-        }
-        false
-    }
-
     pub(super) fn pan_minimap(&mut self, cursor: [f32; 2]) {
+        let Some(capture) = self.canvas.capture else {
+            return;
+        };
+        let Some(node) = self.canvas.config.node(capture.node) else {
+            return;
+        };
+        let engine_client::ui_canvas::Widget::Minimap(map) = &node.widget else {
+            return;
+        };
+        let unavailable = map
+            .disabled_when
+            .as_ref()
+            .and_then(|condition| condition.id)
+            .is_some_and(|id| {
+                let mut budget = 16_384;
+                self.session
+                    .host
+                    .sim()
+                    .observe_house_condition(LOCAL_HOUSE, id, &mut budget)
+                    .unwrap_or(true)
+            });
+        if !radar_drag_allowed(self.canvas.disabled.contains(&capture.node), unavailable) {
+            // Keep button ownership until release, but do not continue panning.
+            self.dragging_minimap = false;
+            return;
+        }
         if let (Some(minimap), Some(rect)) = (
             &self.minimap,
-            self.hud_layout().and_then(|layout| layout.radar_inner),
+            self.canvas
+                .capture
+                .and_then(|capture| self.hud_layout()?.node(capture.node).map(|node| node.rect)),
         ) {
             self.center_tactical(minimap.world_at(rect, cursor));
         }
@@ -326,44 +319,59 @@ impl App {
     }
 }
 
+fn radar_drag_allowed(previously_disabled: bool, disabled_now: bool) -> bool {
+    !previously_disabled && !disabled_now
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn edge_scrolling_uses_tactical_viewport_and_excludes_controls() {
-        let layout =
-            engine_client::sidebar::hud_layout::HudLayout::new([800, 600], 240, true, true);
+        let layout = engine_client::ui_canvas::layout::CanvasLayout {
+            viewport: [800, 600],
+            scale: 1.0,
+            tactical: [0.0, 0.0, 560.0, 568.0],
+            nodes: Vec::new(),
+        };
         assert_eq!(
-            tactical_edge(&layout, [300.0, layout.tactical[3] - 1.0]),
+            tactical_edge(&layout, [300.0, layout.tactical[3] - 1.0], false),
             [0.0, 1.0]
         );
         assert_eq!(
-            tactical_edge(&layout, [300.0, layout.tactical[3] + 1.0]),
+            tactical_edge(&layout, [300.0, layout.tactical[3] + 1.0], false),
             [0.0, 0.0]
         );
-        assert_eq!(tactical_edge(&layout, [799.0, 300.0]), [0.0, 0.0]);
-        let settings = layout.settings.unwrap();
-        assert_eq!(
-            tactical_edge(&layout, [settings[0] + 1.0, settings[1] + 1.0]),
-            [0.0, 0.0]
-        );
+        assert_eq!(tactical_edge(&layout, [799.0, 300.0], false), [0.0, 0.0]);
+        assert_eq!(tactical_edge(&layout, [300.0, 567.0], true), [0.0, 0.0]);
     }
 
     #[test]
     fn camera_centers_map_point_in_visible_tactical_region() {
-        let layout =
-            engine_client::sidebar::hud_layout::HudLayout::new([800, 600], 240, true, true);
+        let layout = engine_client::ui_canvas::layout::CanvasLayout {
+            viewport: [800, 600],
+            scale: 1.0,
+            tactical: [0.0, 0.0, 560.0, 568.0],
+            nodes: Vec::new(),
+        };
         let mut camera = Camera {
             center: [0.0, 0.0],
             size: [800.0, 600.0],
             zoom: 2.0,
         };
         let target = [120.0, -40.0];
-        camera.center = center_on_tactical(&camera, &layout, target);
+        camera.center = center_on_tactical(&camera, layout.tactical, target);
         let rect = layout.tactical;
         let actual = camera.world([(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0]);
         assert!((actual[0] - target[0]).abs() < 0.001 && (actual[1] - target[1]).abs() < 0.001);
+    }
+
+    #[test]
+    fn radar_drag_stops_when_power_condition_changes() {
+        assert!(radar_drag_allowed(false, false));
+        assert!(!radar_drag_allowed(false, true));
+        assert!(!radar_drag_allowed(true, false));
     }
 
     #[test]

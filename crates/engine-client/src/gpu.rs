@@ -3,6 +3,8 @@
 
 //! wgpu presentation of cached terrain and ordered entity geometry.
 mod offscreen;
+#[cfg(test)]
+mod scissor_tests;
 mod sprite;
 mod terrain;
 use crate::{
@@ -281,6 +283,7 @@ impl Gpu {
                     terrain_texture: self.terrain_texture.as_ref(),
                     dynamic_buffer: &self.buffer,
                     sprites: &self.sprites,
+                    extent: [self.config.width, self.config.height],
                 },
             );
         }
@@ -300,6 +303,22 @@ struct DrawResources<'a> {
     terrain_texture: Option<&'a terrain::TexturedTerrain>,
     dynamic_buffer: &'a wgpu::Buffer,
     sprites: &'a sprite::Sprites,
+    extent: [u32; 2],
+}
+
+fn scissor(rect: [f32; 4], extent: [u32; 2]) -> Option<[u32; 4]> {
+    if rect.iter().any(|value| !value.is_finite()) || extent.contains(&0) {
+        return None;
+    }
+    let x0 = rect[0].ceil().clamp(0.0, extent[0] as f32) as u32;
+    let y0 = rect[1].ceil().clamp(0.0, extent[1] as f32) as u32;
+    let x1 = rect[2].floor().clamp(0.0, extent[0] as f32) as u32;
+    let y1 = rect[3].floor().clamp(0.0, extent[1] as f32) as u32;
+    if x0 >= x1 || y0 >= y1 {
+        None
+    } else {
+        Some([x0, y0, x1 - x0, y1 - y0])
+    }
 }
 
 fn draw_geometry(
@@ -316,30 +335,69 @@ fn draw_geometry(
         terrain_texture,
         dynamic_buffer,
         sprites,
+        extent,
     } = resources;
     pass.set_bind_group(0, camera, &[]);
-    for command in &geometry.commands {
-        if let Draw::Terrain(range) = command {
-            if let Some(terrain) = terrain_texture {
-                pass.set_pipeline(&terrain.pipeline);
-                pass.set_bind_group(1, &terrain.bind_group, &[]);
-                pass.set_vertex_buffer(0, terrain.buffer.slice(..));
-            } else {
-                pass.set_pipeline(ground_pipeline);
-                pass.set_vertex_buffer(0, terrain_buffer.slice(..));
+    let (clip, end) = geometry.world_clip.unwrap_or((
+        [0.0, 0.0, extent[0] as f32, extent[1] as f32],
+        geometry.commands.len(),
+    ));
+    let (world, overlay) = geometry.commands.split_at(end.min(geometry.commands.len()));
+    if let Some([x, y, width, height]) = scissor(clip, extent) {
+        pass.set_scissor_rect(x, y, width, height);
+        for command in world {
+            if let Draw::Terrain(range) = command {
+                if let Some(terrain) = terrain_texture {
+                    pass.set_pipeline(&terrain.pipeline);
+                    pass.set_bind_group(1, &terrain.bind_group, &[]);
+                    pass.set_vertex_buffer(0, terrain.buffer.slice(..));
+                } else {
+                    pass.set_pipeline(ground_pipeline);
+                    pass.set_vertex_buffer(0, terrain_buffer.slice(..));
+                }
+                pass.draw(range.clone(), 0..1);
             }
-            pass.draw(range.clone(), 0..1);
         }
-    }
-    for command in &geometry.commands {
-        if let Draw::SurfaceEffect(range) = command {
-            pass.set_pipeline(effect_pipeline);
-            pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
-            pass.draw(range.clone(), 0..1);
+        for command in world {
+            if let Draw::SurfaceEffect(range) = command {
+                pass.set_pipeline(effect_pipeline);
+                pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
+                pass.draw(range.clone(), 0..1);
+            }
         }
+        sprites.draw(pass, camera);
+        draw_dynamic(
+            pass,
+            world,
+            pipeline,
+            effect_pipeline,
+            camera,
+            dynamic_buffer,
+            sprites,
+        );
     }
-    sprites.draw(pass, camera);
-    for command in &geometry.commands {
+    pass.set_scissor_rect(0, 0, extent[0], extent[1]);
+    draw_dynamic(
+        pass,
+        overlay,
+        pipeline,
+        effect_pipeline,
+        camera,
+        dynamic_buffer,
+        sprites,
+    );
+}
+
+fn draw_dynamic(
+    pass: &mut wgpu::RenderPass<'_>,
+    commands: &[Draw],
+    pipeline: &wgpu::RenderPipeline,
+    effect_pipeline: &wgpu::RenderPipeline,
+    camera: &wgpu::BindGroup,
+    dynamic_buffer: &wgpu::Buffer,
+    sprites: &sprite::Sprites,
+) {
+    for command in commands {
         match command {
             Draw::Terrain(_) | Draw::SurfaceEffect(_) => {}
             Draw::Dynamic(range) => {

@@ -6,21 +6,22 @@ use engine_client::{
     geometry::{CacheStats, StaticGeometry},
     gpu::Gpu,
     presentation::{Handoff, timing},
-    sidebar::SidebarHit,
     terrain::TerrainIndex,
 };
 #[path = "bin/support/mod.rs"]
 mod support;
 #[path = "bin/support/window_audio.rs"]
 mod window_audio;
-#[path = "bin/support/window_command_strip.rs"]
-mod window_command_strip;
+#[path = "bin/support/window_canvas_cast.rs"]
+mod window_canvas_cast;
 #[path = "bin/support/window_controls.rs"]
 mod window_controls;
 #[path = "bin/support/window_display.rs"]
 mod window_display;
 #[path = "bin/support/window_events.rs"]
 mod window_events;
+#[path = "bin/support/window_hud.rs"]
+mod window_hud;
 #[path = "bin/support/window_input.rs"]
 mod window_input;
 #[path = "bin/support/window_inspector.rs"]
@@ -51,15 +52,12 @@ use std::{
 use support::demo::DemoSession;
 use support::scene::SceneFile;
 use window_controls::{ControlFeedback, ControlGroups, Hotkeys, TargetMode};
-use window_input::{PendingInput, queue_cancel, queue_target};
+use window_input::{PendingInput, queue_target};
 use window_inspector::Inspector;
 use window_reload::{ReloadNotice, SandboxReload};
 use window_sidebar::{LOCAL_HOUSE, WaitingTarget, WindowSidebar};
 use window_visuals::{SceneVisuals, meter_colors, select_visible};
-use winit::{
-    event::{ElementState, MouseButton},
-    event_loop::{ActiveEventLoop, EventLoop},
-};
+use winit::event_loop::{ActiveEventLoop, EventLoop};
 
 const PRESENTATION_QUEUE_CAPACITY: usize = 65_536;
 fn waits_for_first_order(recording: bool, ticks: u64, has_order: bool) -> bool {
@@ -87,20 +85,6 @@ enum WorldPress {
     Tactical(engine_client::sidebar::TacticalAbility),
 }
 
-struct SidebarPress {
-    button: MouseButton,
-    start: [f32; 2],
-    hit: Option<SidebarHit>,
-}
-
-impl SidebarPress {
-    fn matches(&self, cursor: [f32; 2], hit: Option<SidebarHit>) -> bool {
-        self.hit.is_some()
-            && self.hit == hit
-            && (self.start[0] - cursor[0]).hypot(self.start[1] - cursor[1]) < 5.0
-    }
-}
-
 impl WorldPress {
     fn selection_origin(&self) -> Option<[f32; 2]> {
         match self {
@@ -112,6 +96,8 @@ impl WorldPress {
 
 struct App {
     session: DemoSession,
+    canvas: window_hud::CanvasState,
+    canvas_cast: window_canvas_cast::CanvasCast,
     window_size: [u32; 2],
     frame: RenderFramePacket,
     previous_frame: RenderFramePacket,
@@ -122,15 +108,11 @@ struct App {
     audio_player: Option<engine_client::session::audio_output::AudioPlayer>,
     audio_feedback: window_audio::AudioFeedback,
     overlay: window_overlay::Overlay,
-    settings_pressed: bool,
-    command_pressed: Option<window_command_strip::Command>,
-    strip_pressed: bool,
     audio_started: usize,
     audio_dropped: usize,
     visuals: SceneVisuals,
     shake: window_display::ViewportShake,
     sidebar: Option<WindowSidebar>,
-    sidebar_pressed: Option<SidebarPress>,
     minimap: Option<window_minimap::Minimap>,
     dragging_minimap: bool,
     visual_alpha: Vec<Option<i64>>,
@@ -185,7 +167,7 @@ impl App {
             .as_secs_f32()
             .min(0.1);
         self.last_camera_tick = now;
-        if self.overlay.open
+        if self.canvas.modal()
             || !self.hotkeys.edge_scroll()
             || !self.focused
             || !self.cursor_inside
@@ -196,7 +178,11 @@ impl App {
         let Some(layout) = self.hud_layout() else {
             return;
         };
-        let direction = window_display::tactical_edge(&layout, self.cursor);
+        let direction = window_display::tactical_edge(
+            layout,
+            self.cursor,
+            self.canvas.hit(self.cursor).is_some(),
+        );
         if let Some(camera) = &mut self.camera {
             camera.center[0] += direction[0] * 480.0 * elapsed / camera.zoom;
             camera.center[1] += direction[1] * 480.0 * elapsed / camera.zoom;
@@ -253,99 +239,6 @@ impl App {
         event_loop.exit();
     }
 
-    fn sidebar_input(&mut self, button: MouseButton, state: ElementState) -> bool {
-        if button == MouseButton::Left && self.minimap_input(state) {
-            return true;
-        }
-        let (Some(sidebar), Some(camera)) = (&mut self.sidebar, &self.camera) else {
-            return false;
-        };
-        let over_panel = sidebar.contains(camera.size.map(|value| value as u32), self.cursor);
-        let hit = sidebar.layout.as_ref().and_then(|layout| {
-            if button == MouseButton::Right {
-                layout
-                    .production_action_at(self.cursor)
-                    .map(SidebarHit::Button)
-            } else {
-                layout.identity_at(self.cursor)
-            }
-        });
-        match (button, state) {
-            (MouseButton::Left | MouseButton::Right, ElementState::Pressed) if over_panel => {
-                self.sidebar_pressed = Some(SidebarPress {
-                    button,
-                    start: self.cursor,
-                    hit,
-                });
-                self.world_pressed = None;
-                true
-            }
-            (MouseButton::Left | MouseButton::Right, ElementState::Released)
-                if self
-                    .sidebar_pressed
-                    .as_ref()
-                    .is_some_and(|pressed| pressed.button == button)
-                    || over_panel =>
-            {
-                let clicked_in_panel = over_panel
-                    && self.sidebar_pressed.as_ref().is_some_and(|pressed| {
-                        pressed.button == button && pressed.matches(self.cursor, hit)
-                    });
-                if self
-                    .sidebar_pressed
-                    .as_ref()
-                    .is_some_and(|pressed| pressed.button == button)
-                {
-                    self.sidebar_pressed = None;
-                }
-                self.world_pressed = None;
-                if clicked_in_panel {
-                    self.target_mode = None;
-                    self.tactical_mode = None;
-                    if button == MouseButton::Right {
-                        if let Some(command) = sidebar.right_click(self.cursor) {
-                            if matches!(
-                                command,
-                                engine_sim::Command::CancelOperation {
-                                    operation: engine_sim::OperationId::EntityCast { .. },
-                                    ..
-                                }
-                            ) {
-                                queue_cancel(&mut self.orders, command);
-                            } else {
-                                self.orders.push_back(PendingInput::Ability(command));
-                            }
-                        }
-                    } else {
-                        for command in
-                            sidebar.click_batch(self.cursor, &self.session.host, self.shift)
-                        {
-                            self.orders.push_back(PendingInput::Ability(command));
-                        }
-                    }
-                }
-                true
-            }
-            (MouseButton::Middle, ElementState::Released) if over_panel => {
-                self.pan = None;
-                true
-            }
-            _ => over_panel,
-        }
-    }
-
-    fn refresh_sidebar(&mut self) -> Result<(), Box<dyn Error>> {
-        if let (Some(sidebar), Some(camera)) = (&mut self.sidebar, &self.camera) {
-            sidebar.refresh(
-                &self.session.host,
-                &self.frame,
-                &self.selected,
-                camera.size.map(|value| value as u32),
-            )?;
-        }
-        Ok(())
-    }
-
     fn pick_active_target(&mut self, camera: &Camera, target: WaitingTarget) {
         let picked = match target.input {
             CastInput::Cell => self
@@ -365,7 +258,12 @@ impl App {
             .map(AbilityTarget::Entity),
         };
         if let Some(picked) = picked {
-            queue_target(&mut self.orders, target, picked);
+            if self.sidebar.is_some() {
+                queue_target(&mut self.orders, target, picked);
+            } else {
+                self.canvas_cast
+                    .choose(&self.session.host, picked, &mut self.orders);
+            }
         } else if let Some(sidebar) = &mut self.sidebar {
             sidebar.note_target_miss(self.frame.frame);
         }

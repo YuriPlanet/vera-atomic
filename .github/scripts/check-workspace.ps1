@@ -110,8 +110,10 @@ foreach ($package in $members) {
         if ($package.name -eq 'engine-client') {
             $relativePath = [IO.Path]::GetRelativePath($sourceRoot, $file.FullName).Replace('\', '/')
             # Application INI, session and visual asset adapters require the app feature.
+            # Canvas geometry remains independent; its INI integration tests use schema symbols.
             $applicationSource = $relativePath -ceq 'main.rs' -or $relativePath.StartsWith('bin/') -or
-                $relativePath -cmatch '^(ini|session|sidebar|visuals|window_visuals)(\.rs$|/)'
+                $relativePath -cmatch '^(ini|session|sidebar|visuals|window_visuals)(\.rs$|/)' -or
+                $relativePath -cmatch '^ui_canvas/(model\.rs|assets(_tests)?\.rs|config/|layout/tests\.rs)'
             if (!$applicationSource -and
                 ($lines -cmatch '\bengine_(assets|map|net|schema|sim)\b')) {
                 throw "engine-client presentation depends on application assembly: $($file.FullName)"

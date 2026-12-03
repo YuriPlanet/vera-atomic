@@ -1,0 +1,276 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use engine_schema::{AbilityId, ConditionId, CounterId, StatusId, UiPanelId};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct NodeId(pub u32);
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NamedId<T> {
+    pub name: String,
+    /// None only when an explicitly optional binding is unavailable.
+    pub id: Option<T>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScaleMode {
+    Integer,
+    Fit,
+    Fixed,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Dock {
+    None,
+    Left,
+    Right,
+    Top,
+    Bottom,
+    Fill,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Anchor {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Center,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Length {
+    Px(u32),
+    Fill,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Flow {
+    None,
+    Row,
+    Column,
+    Grid { columns: u16 },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Geometry {
+    pub dock: Dock,
+    pub anchor: Anchor,
+    pub x: i32,
+    pub y: i32,
+    pub width: Length,
+    pub height: Length,
+    pub flow: Flow,
+    pub gap: u32,
+    /// Left, top, right, bottom.
+    pub padding: [u32; 4],
+    pub clip: bool,
+    pub floating: bool,
+    pub z: i32,
+    pub after_grid: Option<NodeId>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ImageMode {
+    Image,
+    TileX,
+    TileY,
+    NineSlice,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImageSpec {
+    pub archive: Option<String>,
+    pub image: Option<String>,
+    pub palette: Option<String>,
+    pub frame: u32,
+    pub mode: ImageMode,
+    /// Left, top, right, bottom in source pixels.
+    pub insets: [u32; 4],
+    pub fallback_color: Option<[u8; 4]>,
+    /// Optional per-channel color and alpha multiplier.
+    pub tint: Option<[u8; 4]>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LabelMode {
+    Always,
+    Fallback,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Action {
+    RequestAbility(NamedId<AbilityId>),
+    SwitchPanel(NamedId<UiPanelId>),
+    ToggleOverlay(NodeId),
+    CommandAction(String),
+    ScrollSlotGrid { grid: NodeId, delta: i32 },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Button {
+    pub action: Action,
+    pub image: Option<ImageSpec>,
+    pub hover_frame: Option<u32>,
+    pub pressed_frame: Option<u32>,
+    pub disabled_frame: Option<u32>,
+    pub label: String,
+    pub label_mode: LabelMode,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PanelRef {
+    Active,
+    Named(NamedId<UiPanelId>),
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SlotGrid {
+    pub panel: PanelRef,
+    pub origin: [i32; 2],
+    pub cell_size: [u32; 2],
+    pub columns: u16,
+    pub pitch: [u32; 2],
+    pub max_slots: u16,
+    pub clock_overlay: Option<ImageSpec>,
+    pub hold_badge: Option<ImageSpec>,
+    pub row_chrome: Option<ImageSpec>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TextValue {
+    Counter(NamedId<CounterId>),
+    MatchTime,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextAlign {
+    Left,
+    Center,
+    Right,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CounterText {
+    pub value: TextValue,
+    pub align: TextAlign,
+    pub format: String,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Orientation {
+    Horizontal,
+    Vertical,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BarValue {
+    SupplyDemand {
+        supply: NamedId<CounterId>,
+        demand: NamedId<CounterId>,
+    },
+    CounterMax {
+        counter: NamedId<CounterId>,
+        max: u32,
+    },
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CounterBar {
+    pub value: BarValue,
+    pub orientation: Orientation,
+    pub segments: u16,
+    pub tile_height: u32,
+    pub image: Option<ImageSpec>,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Minimap {
+    pub disabled_when: Option<NamedId<ConditionId>>,
+    pub mask: Option<ImageSpec>,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Overlay {
+    pub modal: bool,
+    pub close_on_escape: bool,
+    pub initially_open: bool,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SliderTarget {
+    FxVolume,
+    EvaVolume,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Slider {
+    pub target: SliderTarget,
+    pub min: u8,
+    pub max: u8,
+    pub step: u8,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PanelTabs {
+    pub orientation: Orientation,
+    pub gap: u32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Widget {
+    Container,
+    Image(ImageSpec),
+    Button(Button),
+    SlotGrid(SlotGrid),
+    CounterText(CounterText),
+    CounterBar(CounterBar),
+    Minimap(Minimap),
+    Overlay(Overlay),
+    Slider(Slider),
+    PanelTabs(PanelTabs),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RegionRole {
+    Generic,
+    Tactical,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NodeKind {
+    Region(RegionRole),
+    Container,
+    Widget,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Node {
+    pub id: NodeId,
+    pub name: String,
+    pub kind: NodeKind,
+    pub geometry: Geometry,
+    pub children: Vec<NodeId>,
+    pub visible_when: Option<NamedId<ConditionId>>,
+    pub timer_status: Option<NamedId<StatusId>>,
+    pub optional: bool,
+    pub widget: Widget,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Layout {
+    pub roots: Vec<NodeId>,
+    pub base_size: [u32; 2],
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CanvasConfig {
+    pub nodes: Vec<Node>,
+    pub images: BTreeMap<String, ImageSpec>,
+    pub layouts: BTreeMap<String, Layout>,
+    pub side_layouts: [Option<String>; 3],
+    pub default_layout: Option<String>,
+    pub scale_mode: ScaleMode,
+    /// Fixed mode scale: 100 is 1x.
+    pub fixed_scale_percent: u16,
+}
+
+impl CanvasConfig {
+    pub fn layout_for_side(&self, side: u32) -> Option<&Layout> {
+        let name = self
+            .side_layouts
+            .get(side as usize)
+            .and_then(Option::as_ref)
+            .or(self.default_layout.as_ref())?;
+        self.layouts.get(name)
+    }
+    pub fn node(&self, id: NodeId) -> Option<&Node> {
+        self.nodes.get(id.0 as usize)
+    }
+}

@@ -8,7 +8,7 @@ use super::{
     },
     window_input::skill_rejected,
     window_inspector, window_outcome,
-    window_overlay::{self, Action as OverlayAction, EscapeRoute},
+    window_overlay::{self, EscapeRoute},
     window_sidebar::LOCAL_HOUSE,
     window_visuals::{append_effects, append_meters, append_target_indicator},
 };
@@ -17,7 +17,7 @@ use engine_client::{
     gpu::Gpu,
     presentation::{PublishError, timing},
     project_entity,
-    sidebar_render::{append_footprint, append_sidebar, append_sidebar_with_font},
+    sidebar_render::{append_footprint, append_sidebar_with_font},
 };
 use engine_render_proto::Handle;
 use std::{collections::BTreeSet, error::Error, sync::Arc, time::Instant};
@@ -65,9 +65,11 @@ impl ApplicationHandler for App {
             camera.zoom = camera.zoom.max(1.5);
         }
         self.camera = Some(camera);
-        if self.sidebar.is_some() {
-            self.center_tactical(camera.center);
+        if let Err(error) = self.refresh_canvas() {
+            self.fail(event_loop, error);
+            return;
         }
+        self.center_tactical(camera.center);
         match pollster::block_on(Gpu::new(
             event_loop.owned_display_handle(),
             window,
@@ -117,7 +119,7 @@ impl ApplicationHandler for App {
                 if next == self.cursor {
                     return;
                 }
-                if self.overlay.open {
+                if self.canvas.modal() && self.canvas.capture.is_none() {
                     self.cursor = next;
                     if let Some(gpu) = &self.gpu {
                         gpu.window.request_redraw();
@@ -139,6 +141,14 @@ impl ApplicationHandler for App {
                 self.cursor = next;
                 if self.dragging_minimap {
                     self.pan_minimap(next);
+                }
+                if let Some(capture) = self.canvas.capture
+                    && capture.button == winit::event::MouseButton::Left
+                {
+                    self.canvas_slider(capture.node, event_loop);
+                }
+                if let Some(gpu) = &self.gpu {
+                    gpu.window.request_redraw();
                 }
                 if (self
                     .world_pressed
@@ -166,154 +176,32 @@ impl ApplicationHandler for App {
                 if self.display_camera.is_none() {
                     return;
                 }
-                if self.overlay.open {
-                    if button == winit::event::MouseButton::Left {
-                        let size = self
-                            .camera
-                            .as_ref()
-                            .map_or([0.0, 0.0], |camera| camera.size);
-                        if state == ElementState::Pressed {
-                            self.overlay.press(size, self.cursor);
-                        } else if let Some(action) = self.overlay.release(size, self.cursor) {
-                            self.overlay_action(action, event_loop);
-                        }
-                    }
+                if self.canvas_pointer(button, state, event_loop) {
                     if let Some(gpu) = &self.gpu {
                         gpu.window.request_redraw();
                     }
                     return;
                 }
-                let Some(layout) = self.hud_layout() else {
-                    return;
-                };
-                let right_down = self.right_pressed.is_some()
-                    || self
-                        .sidebar_pressed
-                        .as_ref()
-                        .is_some_and(|pressed| pressed.button == winit::event::MouseButton::Right);
-                let left_down = self.world_pressed.is_some()
-                    || self.dragging_minimap
-                    || self
-                        .sidebar_pressed
-                        .as_ref()
-                        .is_some_and(|pressed| pressed.button == winit::event::MouseButton::Left);
-                let command = super::window_command_strip::hit(&layout, self.cursor);
-                let in_strip = super::window_command_strip::contains(&layout, self.cursor);
-                let in_control = in_strip || window_overlay::settings_hit(&layout, self.cursor);
-                if state == ElementState::Released && button == winit::event::MouseButton::Left {
-                    let dragged = self
-                        .world_pressed
-                        .as_ref()
-                        .and_then(WorldPress::selection_origin)
-                        .is_some_and(|start| {
-                            (start[0] - self.cursor[0]).hypot(start[1] - self.cursor[1]) >= 5.0
-                        });
-                    if super::window_command_strip::cancel_world_release(
-                        in_control,
-                        self.world_pressed.is_some(),
-                        dragged,
-                    ) {
-                        self.world_pressed = None;
-                        if let Some(gpu) = &self.gpu {
-                            gpu.window.request_redraw();
-                        }
-                        return;
-                    }
-                }
-                if state == ElementState::Released
-                    && button == winit::event::MouseButton::Right
-                    && super::window_command_strip::cancel_world_release(
-                        in_control,
-                        self.right_pressed.is_some(),
-                        self.right_dragged,
-                    )
-                {
-                    self.right_pressed = None;
-                    self.right_dragged = false;
-                    self.pan = None;
-                    return;
-                }
-                if super::window_command_strip::blocks_new_press(in_control, button, state) {
-                    return;
-                }
-                match window_overlay::pointer_route(
-                    button,
-                    state,
-                    right_down,
-                    left_down,
-                    self.settings_pressed || self.strip_pressed,
-                    in_control,
-                ) {
-                    window_overlay::PointerRoute::Block => return,
-                    window_overlay::PointerRoute::BeginSettings => {
-                        if in_strip {
-                            self.strip_pressed = true;
-                            self.command_pressed = command;
-                        } else {
-                            self.settings_pressed = true;
-                        }
-                        if let Some(gpu) = &self.gpu {
-                            gpu.window.request_redraw();
-                        }
-                        return;
-                    }
-                    window_overlay::PointerRoute::EndSettings(hit) => {
-                        if self.strip_pressed {
-                            self.strip_pressed = false;
-                            let availability = super::window_command_strip::available(
-                                &self.session.host,
-                                &self.frame,
-                                &self.selected,
-                                self.sidebar.as_ref(),
-                            );
-                            if let Some(key) = self.command_pressed.take().and_then(|pressed| {
-                                super::window_command_strip::released(
-                                    pressed,
-                                    command,
-                                    availability,
-                                )
-                            }) {
-                                self.key(key);
-                            }
-                        } else {
-                            self.settings_pressed = false;
-                            if hit && window_overlay::settings_hit(&layout, self.cursor) {
-                                self.overlay_open();
-                            }
-                        }
-                        if let Some(gpu) = &self.gpu {
-                            gpu.window.request_redraw();
-                        }
-                        return;
-                    }
-                    window_overlay::PointerRoute::World => {}
-                }
-                if let Err(error) = self.refresh_sidebar() {
-                    self.fail(event_loop, error);
-                    return;
-                }
                 self.click(button, state);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if self.overlay.open {
-                    return;
-                }
-                if self.hud_layout().is_some_and(|layout| {
-                    super::window_command_strip::contains(&layout, self.cursor)
-                        || window_overlay::settings_hit(&layout, self.cursor)
-                }) {
+                if self.display_camera.is_none() {
                     return;
                 }
                 let amount = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 80.0,
+                    MouseScrollDelta::PixelDelta(position) => position.y as f32 / 60.0,
                 };
-                if let Some(sidebar) = &mut self.sidebar
-                    && let Some(camera) = &self.camera
-                    && sidebar.contains(camera.size.map(|value| value as u32), self.cursor)
+                if let Some(id) = self.canvas.hit(self.cursor) {
+                    if let Some(sidebar) = &mut self.sidebar {
+                        sidebar.canvas_grid_scroll(id, (-amount).round() as i32);
+                    }
+                } else if !self.canvas.modal()
+                    && self.hud_layout().is_some_and(|layout| {
+                        engine_client::ui_canvas::layout::contains(layout.tactical, self.cursor)
+                    })
+                    && let Some(camera) = &mut self.camera
                 {
-                    sidebar.scroll((-amount).round() as i32);
-                } else if let Some(camera) = &mut self.camera {
                     camera.zoom_at(self.cursor, 1.2_f32.powf(amount));
                 }
             }
@@ -326,23 +214,29 @@ impl ApplicationHandler for App {
                 if event.state == ElementState::Pressed && !event.repeat =>
             {
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    if self.overlay.open {
+                    if self.canvas.modal() {
                         match code {
                             KeyCode::Escape => {
-                                self.overlay_action(OverlayAction::Continue, event_loop)
+                                if let Some(id) = self.canvas.escape_overlay() {
+                                    self.canvas_toggle(id);
+                                }
                             }
-                            KeyCode::F1 => self.overlay_action(OverlayAction::Help, event_loop),
-                            KeyCode::F3 => {
-                                self.overlay_action(OverlayAction::Inspector, event_loop)
-                            }
-                            KeyCode::F5 => self.overlay_action(OverlayAction::Reload, event_loop),
-                            KeyCode::F6 => self.overlay_action(OverlayAction::Slower, event_loop),
-                            KeyCode::F7 => self.overlay_action(OverlayAction::Faster, event_loop),
+                            KeyCode::F1 => self.canvas_command("Help", event_loop),
+                            KeyCode::F3 => self.canvas_command("Inspector", event_loop),
+                            KeyCode::F5 => self.canvas_command("Reload", event_loop),
+                            KeyCode::F6 => self.canvas_command("Slower", event_loop),
+                            KeyCode::F7 => self.canvas_command("Faster", event_loop),
                             _ => {}
                         }
                         if let Some(gpu) = &self.gpu {
                             gpu.window.request_redraw();
                         }
+                        return;
+                    }
+                    if code == KeyCode::Escape
+                        && let Some(id) = self.canvas.escape_overlay()
+                    {
+                        self.canvas_toggle(id);
                         return;
                     }
                     match code {
@@ -357,13 +251,19 @@ impl ApplicationHandler for App {
                         ) {
                             EscapeRoute::DismissNotice => self.reload_notice = None,
                             EscapeRoute::CancelTool => {
-                                self.key(super::window_controls::WindowKey::Escape)
+                                self.key(super::window_controls::WindowKey::Escape);
                             }
-                            EscapeRoute::Open => self.overlay_open(),
+                            EscapeRoute::Open => {
+                                if let Some(id) = self.canvas.default_overlay() {
+                                    self.canvas_toggle(id);
+                                }
+                            }
                             EscapeRoute::Close => unreachable!(),
                         },
                         KeyCode::F1 => {
-                            self.overlay_open();
+                            if let Some(id) = self.canvas.default_overlay() {
+                                self.canvas_toggle(id);
+                            }
                             self.overlay.help = true;
                         }
                         KeyCode::PageUp | KeyCode::PageDown if self.inspector.is_some() => {
@@ -390,7 +290,7 @@ impl ApplicationHandler for App {
                 {
                     self.reload_notice = None;
                 }
-                if let Err(error) = self.refresh_sidebar() {
+                if let Err(error) = self.refresh_canvas() {
                     self.fail(event_loop, error);
                     return;
                 }
@@ -415,15 +315,12 @@ impl ApplicationHandler for App {
                 }
                 self.visuals
                     .apply_cloak(&mut display_sprites, self.frame.frame, alpha);
-                let Some(layout) = self.hud_layout() else {
+                let Some(tactical) = self.hud_layout().map(|layout| layout.tactical) else {
                     return;
                 };
                 let over_world = self.cursor_inside
-                    && engine_client::sidebar::hud_layout::HudLayout::contains(
-                        layout.tactical,
-                        self.cursor,
-                    )
-                    && !window_overlay::settings_hit(&layout, self.cursor);
+                    && engine_client::ui_canvas::layout::contains(tactical, self.cursor)
+                    && self.canvas.hit(self.cursor).is_none();
                 let picked = world_camera
                     .as_ref()
                     .filter(|_| over_world)
@@ -433,12 +330,37 @@ impl ApplicationHandler for App {
                     .filter(|_| over_world)
                     .map(|camera| self.context_cursor(camera, picked));
                 let hovered = picked.map(|id| Handle(id.to_wire()));
-                let command_availability = super::window_command_strip::available(
-                    &self.session.host,
-                    &self.frame,
-                    &self.selected,
-                    self.sidebar.as_ref(),
-                );
+                let canvas_draws = if let Some(camera) = &world_camera {
+                    let side = self
+                        .session
+                        .host
+                        .houses()
+                        .get(LOCAL_HOUSE.0 as usize)
+                        .map_or(0, |house| house.side);
+                    match super::window_hud::draw_for_frame(
+                        &mut self.canvas,
+                        super::window_hud::FrameContext {
+                            host: &self.session.host,
+                            frame: &display_frame,
+                            selection: &self.selected,
+                            camera,
+                            sidebar: self.sidebar.as_mut(),
+                            minimap: self.minimap.as_mut(),
+                            cursor: self.cursor,
+                            fx: self.overlay.fx,
+                            eva: self.overlay.eva,
+                            side,
+                        },
+                    ) {
+                        Ok(draws) => draws,
+                        Err(error) => {
+                            self.fail(event_loop, error);
+                            return;
+                        }
+                    }
+                } else {
+                    Vec::new()
+                };
                 if let (Some(camera), Some(gpu)) = (&world_camera, &mut self.gpu) {
                     let mut draws = geometry::build_with_sprites(
                         camera,
@@ -450,11 +372,7 @@ impl ApplicationHandler for App {
                             .as_ref()
                             .and_then(WorldPress::selection_origin)
                             .and_then(|start| {
-                                super::window_controls::clipped_drag(
-                                    layout.tactical,
-                                    start,
-                                    self.cursor,
-                                )
+                                super::window_controls::clipped_drag(tactical, start, self.cursor)
                             }),
                         self.patrol.as_deref().unwrap_or(&[]),
                     );
@@ -491,50 +409,32 @@ impl ApplicationHandler for App {
                                 sidebar.footprint(&self.session.host, &self.terrain_index, anchor);
                             append_footprint(&mut draws, &cells);
                         }
-                        if let Some(sidebar_layout) = &sidebar.layout {
-                            append_sidebar_with_font(
-                                &mut draws,
-                                camera,
-                                &sidebar_layout.draws,
-                                sidebar.font_path(),
-                            );
-                            if let (Some(minimap), Some(outer), Some(inner)) =
-                                (&mut self.minimap, layout.radar_outer, layout.radar_inner)
-                            {
-                                append_sidebar(
-                                    &mut draws,
-                                    camera,
-                                    &minimap.draws(
-                                        outer,
-                                        inner,
-                                        layout.tactical,
-                                        camera,
-                                        &display_frame,
-                                    ),
-                                );
-                            }
-                            append_sidebar_with_font(
-                                &mut draws,
-                                camera,
-                                &sidebar_layout.tooltip(self.cursor),
-                                sidebar.font_path(),
-                            );
-                        }
                     }
                     if let Some(kind) = context {
                         append_context_cursor(&mut draws, camera, self.cursor, kind);
                     }
+                    draws.set_world_clip(tactical);
                     window_outcome::append(&mut draws, camera, outcome);
-                    append_sidebar(&mut draws, camera, &window_overlay::settings_draws(&layout));
-                    append_sidebar(
+                    append_sidebar_with_font(
                         &mut draws,
                         camera,
-                        &super::window_command_strip::draws(
-                            &layout,
-                            command_availability,
-                            self.command_pressed,
-                        ),
+                        &canvas_draws,
+                        self.sidebar
+                            .as_ref()
+                            .and_then(|sidebar| sidebar.font_path()),
                     );
+                    if self.overlay.help && self.canvas.modal() {
+                        window_inspector::append_lines(
+                            &mut draws,
+                            camera,
+                            "MATCH CONTROLS",
+                            [
+                                "F3 Inspector   F5 Reload   F6/F7 Speed",
+                                "Esc closes or cancels the active tool",
+                            ],
+                            false,
+                        );
+                    }
                     if let Some(notice) = &self.reload_notice {
                         let title = if notice.failed {
                             "F5 RELOAD FAILED - ESC DISMISS"
@@ -554,13 +454,6 @@ impl ApplicationHandler for App {
                             camera,
                             &self.session.host,
                             self.selected.first().copied(),
-                        );
-                    }
-                    if self.overlay.open {
-                        append_sidebar(
-                            &mut draws,
-                            camera,
-                            &self.overlay.draws(camera.size, self.tps),
                         );
                     }
                     match gpu.render_presented(camera, &draws) {
@@ -595,7 +488,10 @@ impl ApplicationHandler for App {
         if event_loop.exiting() {
             return;
         }
-        if self.overlay.paused {
+        if self.overlay.paused
+            || (self.canvas.modal()
+                && self.overlay.policy == super::window_overlay::ClockPolicy::Local)
+        {
             let now = Instant::now();
             self.next_tick = now + self.tick_period;
             if now >= self.next_redraw {
@@ -653,6 +549,10 @@ impl ApplicationHandler for App {
             if let Some(inspector) = &mut self.inspector {
                 inspector.observe(&self.session.host);
             }
+            self.canvas_cast.after_step(
+                &self.session.host,
+                input.as_ref().map(|(command, _)| command),
+            );
             if let Some((command, target)) = input {
                 let skill_rejected = skill_rejected(&self.session.host, &command);
                 let mut rejected = skill_rejected;

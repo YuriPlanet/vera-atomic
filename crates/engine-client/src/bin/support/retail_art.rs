@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 const MAX_TMP_BYTES: usize = 16 * 1024 * 1024;
 const MAX_TMP_PIXELS: usize = 4 * 1024 * 1024;
 const MAX_TERRAIN_PIXELS: usize = 4096 * 4096;
+type TerrainWithRadar = (TerrainArt, Vec<[[u8; 3]; 2]>);
 
 fn at_cell(asset: &str, cell: CellCoord, reason: impl Into<String>) -> MapError {
     MapError {
@@ -20,10 +21,18 @@ fn at_cell(asset: &str, cell: CellCoord, reason: impl Into<String>) -> MapError 
     }
 }
 
+#[cfg(test)]
 pub(super) fn decode_terrain(
     imported: &LoadedMap,
     sources: &impl ArchiveSource,
 ) -> Result<TerrainArt, MapError> {
+    decode_terrain_with_radar(imported, sources).map(|(terrain, _)| terrain)
+}
+
+pub(super) fn decode_terrain_with_radar(
+    imported: &LoadedMap,
+    sources: &impl ArchiveSource,
+) -> Result<TerrainWithRadar, MapError> {
     let visuals = &imported.visuals;
     let palette_name = format!("iso{}.pal", visuals.theater.extension());
     let palette = Palette::from_bytes(&need(sources, &palette_name, 768)?)
@@ -35,6 +44,7 @@ pub(super) fn decode_terrain(
 
     let mut indices = BTreeMap::new();
     let mut tiles = Vec::with_capacity(materials.len());
+    let mut radar = Vec::with_capacity(materials.len());
     let mut remaining = MAX_TERRAIN_PIXELS;
     for group in materials.chunk_by(|left, right| left.tile_index == right.tile_index) {
         let first = group[0];
@@ -84,6 +94,7 @@ pub(super) fn decode_terrain(
                     .collect()
             };
             indices.insert((cell.tile_index, cell.subtile), tiles.len() as u32);
+            radar.push([image.radar_left, image.radar_right]);
             tiles.push(TileImage {
                 width: image.pixel_width,
                 height: image.pixel_height,
@@ -109,5 +120,5 @@ pub(super) fn decode_terrain(
             Ok(indices[&(cell.tile_index, cell.subtile)])
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(TerrainArt { cells, tiles })
+    Ok((TerrainArt { cells, tiles }, radar))
 }

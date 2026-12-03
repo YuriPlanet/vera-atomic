@@ -23,7 +23,7 @@ fn cameo_uses_read_only_shp_palette_and_missing_art_falls_back() {
                 vec![21u8; 768]
             } else if name == "test.shp" {
                 let mut bytes = Vec::new();
-                for value in [0u16, 2, 2, 1, 0, 0, 2, 2] {
+                for value in [0u16, 3, 3, 1, 1, 1, 2, 2] {
                     bytes.extend(value.to_le_bytes());
                 }
                 bytes.extend([0u8; 12]);
@@ -42,13 +42,17 @@ fn cameo_uses_read_only_shp_palette_and_missing_art_falls_back() {
     let mut sidebar = Sidebar::new(config);
     sidebar.load_cameos(&Assets(true));
     let image = sidebar.cameos.get("test.shp").expect("decoded icon");
-    assert_eq!((image.width, image.height), (2, 2));
+    assert_eq!((image.width, image.height), (3, 3));
+    assert_eq!(&image.rgba()[0..4], &[0, 0, 0, 0]);
+    assert_eq!(&image.rgba()[16..20], &[84, 84, 84, 255]);
     assert_eq!(
         image
-            .runs
+            .rgba()
+            .as_chunks::<4>()
+            .0
             .iter()
-            .map(|(_, left, right, _)| right - left)
-            .sum::<u16>(),
+            .filter(|pixel| pixel[3] != 0)
+            .count(),
         3
     );
     sidebar.load_cameos(&Assets(false));

@@ -81,41 +81,49 @@ pub(super) fn placement_valid(target_valid: bool, footprint_valid: bool) -> bool
 impl super::super::App {
     pub(crate) fn context_cursor(&self, camera: &Camera, picked: Option<EntityId>) -> CursorKind {
         use engine_client::sidebar::TacticalAbility;
-        if let Some(sidebar) = &self.sidebar {
-            if sidebar.contains(camera.size.map(|v| v as u32), self.cursor) {
-                return CursorKind::Select;
-            }
-            let target_valid = sidebar.target.is_some_and(|target| {
-                target.is_current(&self.session.host)
-                    && match target.input {
-                        engine_schema::CastInput::Entity => picked.is_some(),
-                        engine_schema::CastInput::Cell => {
-                            self.terrain_index.pick_cell(camera, self.cursor).is_some()
-                        }
+        if !self.hud_layout().is_some_and(|layout| {
+            engine_client::ui_canvas::layout::contains(layout.tactical, self.cursor)
+        }) || self.canvas.hit(self.cursor).is_some()
+        {
+            return CursorKind::Select;
+        }
+        let target = self
+            .sidebar
+            .as_ref()
+            .and_then(|sidebar| sidebar.target)
+            .or_else(|| self.canvas_cast.current(&self.session.host));
+        let target_valid = target.is_some_and(|target| {
+            target.is_current(&self.session.host)
+                && match target.input {
+                    engine_schema::CastInput::Entity => picked.is_some(),
+                    engine_schema::CastInput::Cell => {
+                        self.terrain_index.pick_cell(camera, self.cursor).is_some()
                     }
-            });
-            if sidebar.preview.is_some() {
-                let cells = sidebar.footprint(
-                    &self.session.host,
-                    &self.terrain_index,
-                    self.terrain_index.pick_cell(camera, self.cursor),
-                );
-                return if placement_valid(
-                    target_valid,
-                    !cells.is_empty() && cells.iter().all(|cell| cell.valid),
-                ) {
-                    CursorKind::Skill
-                } else {
-                    CursorKind::Blocked
-                };
-            }
-            if sidebar.target.is_some() {
-                return if target_valid {
-                    CursorKind::Skill
-                } else {
-                    CursorKind::Blocked
-                };
-            }
+                }
+        });
+        if let Some(sidebar) = &self.sidebar
+            && sidebar.preview.is_some()
+        {
+            let cells = sidebar.footprint(
+                &self.session.host,
+                &self.terrain_index,
+                self.terrain_index.pick_cell(camera, self.cursor),
+            );
+            return if placement_valid(
+                target_valid,
+                !cells.is_empty() && cells.iter().all(|cell| cell.valid),
+            ) {
+                CursorKind::Skill
+            } else {
+                CursorKind::Blocked
+            };
+        }
+        if target.is_some() {
+            return if target_valid {
+                CursorKind::Skill
+            } else {
+                CursorKind::Blocked
+            };
         }
         if let Some(role) = self.tactical_mode {
             if !picked.is_some_and(|entity| {

@@ -29,12 +29,14 @@ pub use groups::ControlGroups;
 #[cfg(test)]
 use groups::{GroupAction, group_action, group_matches_selection};
 pub use hotkeys::Hotkeys;
+pub(super) use hotkeys::action_named;
 pub(super) use hotkeys::{Action, WindowKey};
 pub use overlay::{
     append_context_cursor, append_order_flash, append_rally_points, append_shortcuts,
 };
 pub(super) use selection::clipped_drag;
-use selection::{is_drag, select_drag};
+pub(crate) use selection::is_drag;
+use selection::select_drag;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TargetMode {
@@ -368,41 +370,20 @@ impl super::App {
             && !exclusive_pointer(
                 button == MouseButton::Right,
                 state == ElementState::Pressed,
-                self.right_pressed.is_some()
-                    || self
-                        .sidebar_pressed
-                        .as_ref()
-                        .is_some_and(|pressed| pressed.button == MouseButton::Right),
-                self.world_pressed.is_some()
-                    || self.dragging_minimap
-                    || self.settings_pressed
-                    || self.strip_pressed
-                    || self
-                        .sidebar_pressed
-                        .as_ref()
-                        .is_some_and(|pressed| pressed.button == MouseButton::Left),
+                self.right_pressed.is_some(),
+                self.world_pressed.is_some() || self.dragging_minimap,
             )
         {
-            return;
-        }
-        let finishing_selection_drag = button == MouseButton::Left
-            && state == ElementState::Released
-            && self
-                .world_pressed
-                .as_ref()
-                .and_then(WorldPress::selection_origin)
-                .is_some_and(|start| is_drag(start, self.cursor));
-        if !finishing_selection_drag && self.sidebar_input(button, state) {
-            if button == MouseButton::Right && state == ElementState::Released {
-                self.right_pressed = None;
-                self.pan = None;
-            }
             return;
         }
         let Some(camera) = self.display_camera else {
             return;
         };
-        let target = self.sidebar.as_ref().and_then(|sidebar| sidebar.target);
+        let target = self
+            .sidebar
+            .as_ref()
+            .and_then(|sidebar| sidebar.target)
+            .or_else(|| self.canvas_cast.refresh(&self.session.host));
         let preview = self
             .sidebar
             .as_ref()
@@ -578,7 +559,11 @@ impl super::App {
                     self.right_dragged = false;
                     return;
                 }
-                if target.is_some() || preview || self.tactical_mode.is_some() {
+                if self.canvas_cast.active()
+                    || target.is_some()
+                    || preview
+                    || self.tactical_mode.is_some()
+                {
                     self.key(WindowKey::Escape);
                 } else if self.patrol.is_none()
                     && click_chord(self.control, self.shift, self.alt).is_none()

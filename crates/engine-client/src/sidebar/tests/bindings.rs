@@ -45,6 +45,8 @@ fn fixture_layout_requests_house_context_draws_real_progress_and_hits() {
         }],
     });
     let layout = sidebar.layout(&p, [800, 600], &[(caster, build.0)], &[], &[]);
+    assert_eq!(layout.grid_visuals[0].progress, Some(0.5));
+    assert!(!layout.grid_visuals[0].held && !layout.grid_visuals[0].waiting_for_funds);
     assert!(layout.contains([799.0, 500.0]));
     assert!(!layout.contains([559.0, 50.0]));
     assert!(layout.draws.iter().any(|draw| matches!(draw, SidebarDraw::Rect { rect, color } if *color == [0.2, 0.75, 0.3, 1.0] && (rect[2] - rect[0] - 54.0).abs() < 1.0)));
@@ -84,6 +86,7 @@ fn fixture_layout_requests_house_context_draws_real_progress_and_hits() {
     p.queues[0].orders[0].held = true;
     p.queues[0].orders[0].phase = ProductionPhase::Paused;
     let held_layout = sidebar.layout(&p, [800, 600], &[], &[], &[]);
+    assert!(held_layout.grid_visuals[0].held);
     assert_eq!(
         sidebar.click(&held_layout, [565.0, 45.0]),
         SidebarAction::ProductionHold {

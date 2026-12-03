@@ -1,0 +1,513 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Presentation-only named images, bounded decoding and reusable screen quads.
+use super::model::{CanvasConfig, ImageMode, ImageSpec, Widget};
+use crate::{sidebar::SidebarDraw, sprite::SpriteFrame};
+use engine_assets::{AssetError, SharedBytes, pal_file::Palette, shp_file::ShpFile};
+use std::{collections::BTreeMap, sync::Arc};
+
+const MAX_BYTES: usize = 4 * 1024 * 1024;
+const MAX_PIXELS: usize = 4 * 1024 * 1024;
+const CACHE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_QUADS: usize = 4096;
+const MAX_FRAMES: usize = 4096;
+
+/// The application owns the archive order and the lifetime of the underlying sources.
+pub trait CanvasAssetSource {
+    fn read(
+        &self,
+        archives: Option<&str>,
+        name: &str,
+        max_bytes: usize,
+    ) -> Result<Option<SharedBytes>, AssetError>;
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct FrameKey {
+    group: usize,
+    frame: u32,
+}
+
+struct ImageGroup {
+    archives: Option<String>,
+    image: String,
+    palette: String,
+    tint: Option<[u8; 4]>,
+    frames: Vec<Option<Arc<SpriteFrame>>>,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct SliceKey {
+    source: FrameKey,
+    rect: [u32; 4],
+}
+
+struct TilePlacement {
+    src: [u32; 4],
+    dst: [f32; 4],
+    clip: [f32; 4],
+    scale: f32,
+    repeat: [bool; 2],
+}
+
+/// One cache per loaded canvas/source generation. Recreate after a source change.
+#[derive(Default)]
+pub struct CanvasAssets {
+    groups: Vec<ImageGroup>,
+    slices: BTreeMap<SliceKey, Arc<SpriteFrame>>,
+    frame_count: usize,
+    bytes: usize,
+}
+
+impl CanvasAssets {
+    /// True only when at least one configured visual can request named art.
+    pub fn needs_assets(config: &CanvasConfig) -> bool {
+        fn named(spec: &ImageSpec) -> bool {
+            spec.image.is_some() && spec.palette.is_some()
+        }
+        config.images.values().any(named)
+            || config.nodes.iter().any(|node| match &node.widget {
+                Widget::Image(spec) => named(spec),
+                Widget::Button(button) => button.image.as_ref().is_some_and(named),
+                Widget::SlotGrid(grid) => [&grid.row_chrome, &grid.clock_overlay, &grid.hold_badge]
+                    .into_iter()
+                    .flatten()
+                    .any(named),
+                Widget::CounterBar(bar) => bar.image.as_ref().is_some_and(named),
+                Widget::Minimap(map) => map.mask.as_ref().is_some_and(named),
+                _ => false,
+            })
+    }
+
+    /// Preload every referenced image group once, then release the source.
+    pub fn preload(config: &CanvasConfig, source: &impl CanvasAssetSource) -> Self {
+        let mut assets = Self::default();
+        for spec in config.images.values() {
+            assets.preload_image(source, spec);
+        }
+        for node in &config.nodes {
+            match &node.widget {
+                Widget::Image(spec) => assets.preload_image(source, spec),
+                Widget::Button(button) => {
+                    if let Some(spec) = &button.image {
+                        assets.preload_image(source, spec);
+                    }
+                }
+                Widget::SlotGrid(grid) => {
+                    for spec in [&grid.row_chrome, &grid.clock_overlay, &grid.hold_badge]
+                        .into_iter()
+                        .flatten()
+                    {
+                        assets.preload_image(source, spec);
+                    }
+                }
+                Widget::CounterBar(bar) => {
+                    if let Some(spec) = &bar.image {
+                        assets.preload_image(source, spec);
+                    }
+                }
+                Widget::Minimap(map) => {
+                    if let Some(spec) = &map.mask {
+                        assets.preload_image(source, spec);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assets
+    }
+
+    /// Preload a standalone named image when a caller does not own a full canvas.
+    pub fn preload_image(&mut self, source: &impl CanvasAssetSource, spec: &ImageSpec) {
+        let (Some(image), Some(palette)) = (&spec.image, &spec.palette) else {
+            return;
+        };
+        if self.groups.iter().any(|group| {
+            group.archives.as_deref() == spec.archive.as_deref()
+                && group.image.as_str() == image.as_str()
+                && group.palette.as_str() == palette.as_str()
+                && group.tint == spec.tint
+        }) {
+            return;
+        }
+        let mut group = ImageGroup {
+            archives: spec.archive.clone(),
+            image: image.clone(),
+            palette: palette.clone(),
+            tint: spec.tint,
+            frames: Vec::new(),
+        };
+        let Some(pal) = source
+            .read(group.archives.as_deref(), palette, 768)
+            .ok()
+            .flatten()
+            .and_then(|data| Palette::from_bytes(&data).ok())
+        else {
+            self.groups.push(group);
+            return;
+        };
+        let Some(data) = source
+            .read(group.archives.as_deref(), image, MAX_BYTES)
+            .ok()
+            .flatten()
+        else {
+            self.groups.push(group);
+            return;
+        };
+        let Ok(shp) = ShpFile::from_bytes_bounded(&data, MAX_PIXELS) else {
+            self.groups.push(group);
+            return;
+        };
+        for index in 0..shp
+            .frames
+            .len()
+            .min(MAX_FRAMES.saturating_sub(self.frame_count))
+        {
+            let Some(frame) = decode_frame(&shp, &pal, index, spec.tint) else {
+                continue;
+            };
+            let cost = frame
+                .rgba()
+                .len()
+                .saturating_add(frame.depth().len().saturating_mul(4));
+            if self.bytes.saturating_add(cost) > CACHE_BYTES {
+                break;
+            }
+            self.bytes += cost;
+            if group.frames.len() <= index {
+                group.frames.resize_with(index + 1, || None);
+            }
+            group.frames[index] = Some(Arc::new(frame));
+            self.frame_count += 1;
+        }
+        self.groups.push(group);
+    }
+
+    fn frame(&self, spec: &ImageSpec, frame: u32) -> Option<(FrameKey, Arc<SpriteFrame>)> {
+        let image = spec.image.as_deref()?;
+        let palette = spec.palette.as_deref()?;
+        let index = self.groups.iter().position(|group| {
+            group.archives.as_deref() == spec.archive.as_deref()
+                && group.image == image
+                && group.palette == palette
+                && group.tint == spec.tint
+        })?;
+        self.groups[index]
+            .frames
+            .get(frame as usize)
+            .and_then(Clone::clone)
+            .map(|image| {
+                (
+                    FrameKey {
+                        group: index,
+                        frame,
+                    },
+                    image,
+                )
+            })
+    }
+
+    /// Number of retained frames for this image group, for progress-driven visuals.
+    pub fn frame_count(&self, spec: &ImageSpec) -> usize {
+        let (Some(image), Some(palette)) = (spec.image.as_deref(), spec.palette.as_deref()) else {
+            return 0;
+        };
+        self.groups
+            .iter()
+            .find(|group| {
+                group.archives.as_deref() == spec.archive.as_deref()
+                    && group.image == image
+                    && group.palette == palette
+                    && group.tint == spec.tint
+            })
+            .map_or(0, |group| group.frames.len())
+    }
+
+    fn slice(
+        &mut self,
+        key: &FrameKey,
+        image: &Arc<SpriteFrame>,
+        rect: [u32; 4],
+    ) -> Option<Arc<SpriteFrame>> {
+        if rect == [0, 0, image.width, image.height] {
+            return Some(Arc::clone(image));
+        }
+        let slice = SliceKey { source: *key, rect };
+        if let Some(image) = self.slices.get(&slice) {
+            return Some(Arc::clone(image));
+        }
+        let [left, top, right, bottom] = rect;
+        if left >= right || top >= bottom || right > image.width || bottom > image.height {
+            return None;
+        }
+        let width = right - left;
+        let height = bottom - top;
+        let pixels = (width as usize).checked_mul(height as usize)?;
+        let cost = pixels.checked_mul(8)?;
+        if self.bytes.saturating_add(cost) > CACHE_BYTES {
+            return None;
+        }
+        let mut rgba = Vec::with_capacity(pixels * 4);
+        for y in top..bottom {
+            let start = ((y * image.width + left) * 4) as usize;
+            let end = start + width as usize * 4;
+            rgba.extend_from_slice(&image.rgba()[start..end]);
+        }
+        let frame = Arc::new(SpriteFrame::new(
+            width,
+            height,
+            0,
+            0,
+            rgba,
+            vec![0.0; pixels],
+        ));
+        self.bytes += cost;
+        self.slices.insert(slice, Arc::clone(&frame));
+        Some(frame)
+    }
+
+    /// Draw one visual in input order. Invalid or absent resources use its fallback color.
+    /// `pixel_scale` maps source pixels to screen pixels for tiled and sliced art.
+    pub fn draw(
+        &mut self,
+        spec: &ImageSpec,
+        frame: Option<u32>,
+        rect: [f32; 4],
+        clip: [f32; 4],
+        pixel_scale: f32,
+    ) -> Vec<SidebarDraw> {
+        if rect.iter().chain(&clip).any(|v| !v.is_finite())
+            || !pixel_scale.is_finite()
+            || pixel_scale <= 0.0
+            || rect[2] <= rect[0]
+            || rect[3] <= rect[1]
+        {
+            return Vec::new();
+        }
+        let selected = frame.unwrap_or(spec.frame);
+        let Some((key, image)) = self.frame(spec, selected).or_else(|| {
+            (selected != spec.frame)
+                .then(|| self.frame(spec, spec.frame))
+                .flatten()
+        }) else {
+            return fallback(rect, clip, spec.fallback_color);
+        };
+        match spec.mode {
+            ImageMode::Image => {
+                let scale = ((rect[2] - rect[0]) / image.width as f32)
+                    .min((rect[3] - rect[1]) / image.height as f32);
+                let width = image.width as f32 * scale;
+                let height = image.height as f32 * scale;
+                let x = rect[0] + (rect[2] - rect[0] - width) * 0.5;
+                let y = rect[1] + (rect[3] - rect[1] - height) * 0.5;
+                vec![SidebarDraw::Texture {
+                    rect: [x, y, x + width, y + height],
+                    clip: intersect(clip, rect),
+                    image,
+                }]
+            }
+            ImageMode::TileX | ImageMode::TileY => self
+                .tile(
+                    &key,
+                    &image,
+                    TilePlacement {
+                        src: [0, 0, image.width, image.height],
+                        dst: rect,
+                        clip,
+                        scale: pixel_scale,
+                        repeat: [spec.mode == ImageMode::TileX, spec.mode == ImageMode::TileY],
+                    },
+                )
+                .unwrap_or_else(|| fallback(rect, clip, spec.fallback_color)),
+            ImageMode::NineSlice => self
+                .nine(&key, &image, spec.insets, rect, clip, pixel_scale)
+                .unwrap_or_else(|| fallback(rect, clip, spec.fallback_color)),
+        }
+    }
+
+    fn tile(
+        &mut self,
+        key: &FrameKey,
+        image: &Arc<SpriteFrame>,
+        placement: TilePlacement,
+    ) -> Option<Vec<SidebarDraw>> {
+        let TilePlacement {
+            src,
+            dst,
+            clip,
+            scale,
+            repeat: [repeat_x, repeat_y],
+        } = placement;
+        let slice = self.slice(key, image, src)?;
+        let tile_w = slice.width as f32 * scale;
+        let tile_h = slice.height as f32 * scale;
+        if tile_w <= 0.0 || tile_h <= 0.0 {
+            return None;
+        }
+        let columns = if repeat_x {
+            ((dst[2] - dst[0]) / tile_w).ceil() as usize
+        } else {
+            1
+        };
+        let rows = if repeat_y {
+            ((dst[3] - dst[1]) / tile_h).ceil() as usize
+        } else {
+            1
+        };
+        if columns.saturating_mul(rows) > MAX_QUADS {
+            return None;
+        }
+        let clip = intersect(clip, dst);
+        let mut out = Vec::with_capacity(columns * rows);
+        for row in 0..rows {
+            for col in 0..columns {
+                let x = if repeat_x {
+                    dst[0] + col as f32 * tile_w
+                } else {
+                    dst[0] + (dst[2] - dst[0] - tile_w) * 0.5
+                };
+                let y = if repeat_y {
+                    dst[1] + row as f32 * tile_h
+                } else {
+                    dst[1] + (dst[3] - dst[1] - tile_h) * 0.5
+                };
+                out.push(SidebarDraw::Texture {
+                    rect: [x, y, x + tile_w, y + tile_h],
+                    clip,
+                    image: Arc::clone(&slice),
+                });
+            }
+        }
+        Some(out)
+    }
+
+    fn nine(
+        &mut self,
+        key: &FrameKey,
+        image: &Arc<SpriteFrame>,
+        insets: [u32; 4],
+        dst: [f32; 4],
+        clip: [f32; 4],
+        scale: f32,
+    ) -> Option<Vec<SidebarDraw>> {
+        let [left, top, right, bottom] = insets;
+        if left.checked_add(right)? >= image.width || top.checked_add(bottom)? >= image.height {
+            return None;
+        }
+        let width = dst[2] - dst[0];
+        let height = dst[3] - dst[1];
+        let scale = scale
+            .min(width / (left + right).max(1) as f32)
+            .min(height / (top + bottom).max(1) as f32);
+        let sx = [0, left, image.width - right, image.width];
+        let sy = [0, top, image.height - bottom, image.height];
+        let dx = [
+            dst[0],
+            dst[0] + left as f32 * scale,
+            dst[2] - right as f32 * scale,
+            dst[2],
+        ];
+        let dy = [
+            dst[1],
+            dst[1] + top as f32 * scale,
+            dst[3] - bottom as f32 * scale,
+            dst[3],
+        ];
+        let mut out = Vec::new();
+        for y in 0..3 {
+            for x in 0..3 {
+                if sx[x] == sx[x + 1]
+                    || sy[y] == sy[y + 1]
+                    || dx[x] >= dx[x + 1]
+                    || dy[y] >= dy[y + 1]
+                {
+                    continue;
+                }
+                out.extend(self.tile(
+                    key,
+                    image,
+                    TilePlacement {
+                        src: [sx[x], sy[y], sx[x + 1], sy[y + 1]],
+                        dst: [dx[x], dy[y], dx[x + 1], dy[y + 1]],
+                        clip,
+                        scale,
+                        repeat: [x == 1, y == 1],
+                    },
+                )?);
+                if out.len() > MAX_QUADS {
+                    return None;
+                }
+            }
+        }
+        Some(out)
+    }
+}
+
+fn intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].min(b[3]),
+    ]
+}
+
+fn fallback(rect: [f32; 4], clip: [f32; 4], color: Option<[u8; 4]>) -> Vec<SidebarDraw> {
+    let rect = intersect(rect, clip);
+    match color {
+        Some(color) if rect[0] < rect[2] && rect[1] < rect[3] => vec![SidebarDraw::Rect {
+            rect,
+            color: color.map(|value| f32::from(value) / 255.0),
+        }],
+        _ => Vec::new(),
+    }
+}
+
+fn decode_frame(
+    shp: &ShpFile,
+    palette: &Palette,
+    index: usize,
+    tint: Option<[u8; 4]>,
+) -> Option<SpriteFrame> {
+    let frame = shp.frames.get(index)?;
+    let (width, height) = (usize::from(shp.width), usize::from(shp.height));
+    let pixels = width.checked_mul(height)?;
+    if width == 0
+        || height == 0
+        || width > 2048
+        || height > 2048
+        || pixels > MAX_PIXELS
+        || usize::from(frame.frame_x) + usize::from(frame.frame_width) > width
+        || usize::from(frame.frame_y) + usize::from(frame.frame_height) > height
+    {
+        return None;
+    }
+    let mut rgba = shp.frame_to_rgba(index, palette).ok()?;
+    if let Some(tint) = tint {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            for channel in 0..4 {
+                pixel[channel] =
+                    ((u16::from(pixel[channel]) * u16::from(tint[channel]) + 127) / 255) as u8;
+            }
+        }
+    }
+    let mut canvas = vec![0; pixels * 4];
+    let row = usize::from(frame.frame_width) * 4;
+    for y in 0..usize::from(frame.frame_height) {
+        let at = ((usize::from(frame.frame_y) + y) * width + usize::from(frame.frame_x)) * 4;
+        canvas[at..at + row].copy_from_slice(&rgba[y * row..(y + 1) * row]);
+    }
+    Some(SpriteFrame::new(
+        width as u32,
+        height as u32,
+        0,
+        0,
+        canvas,
+        vec![0.0; pixels],
+    ))
+}
+
+#[cfg(test)]
+#[path = "assets_tests.rs"]
+mod tests;

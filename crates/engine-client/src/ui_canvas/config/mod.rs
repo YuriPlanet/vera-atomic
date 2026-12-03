@@ -1,0 +1,320 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Strict, bounded parsing for presentation-only INI layouts.
+mod geometry;
+mod images;
+#[cfg(test)]
+mod tests;
+mod validate;
+mod values;
+mod widgets;
+
+use self::values::*;
+use crate::ini::{self, IniError, Section};
+use crate::ui_canvas::*;
+use engine_schema::Symbols;
+use std::collections::BTreeMap;
+
+const MAX_BYTES: usize = 1024 * 1024;
+const MAX_NODES: usize = 1024;
+const MAX_IMAGES: usize = 512;
+const MAX_LAYOUTS: usize = 64;
+const MAX_SECTIONS: usize = MAX_NODES + MAX_IMAGES + MAX_LAYOUTS + 1;
+const MAX_EDGES: usize = 4096;
+
+fn name<'a>(section: &'a Section, prefix: &str, source: &str) -> Result<&'a str, IniError> {
+    let name = section.name.strip_prefix(prefix).unwrap_or("");
+    if name.is_empty()
+        || name.len() > 128
+        || name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, ',' | '(' | ')'))
+    {
+        return Err(fail(source, &section.name, section.line, "invalid name"));
+    }
+    Ok(name)
+}
+fn node_section(section: &str) -> Option<&str> {
+    ["UiRegion:", "UiContainer:", "UiWidget:"]
+        .into_iter()
+        .find(|prefix| section.starts_with(prefix))
+}
+fn lookup(
+    names: &BTreeMap<String, NodeId>,
+    name: &str,
+    source: &str,
+    section: &str,
+    line: usize,
+) -> Result<NodeId, IniError> {
+    names
+        .get(name)
+        .copied()
+        .ok_or_else(|| fail(source, section, line, format!("unknown node {name}")))
+}
+
+impl CanvasConfig {
+    pub fn compile(source: &str, text: &str, symbols: &Symbols) -> Result<Self, IniError> {
+        if text.len() > MAX_BYTES {
+            return Err(fail(source, "", 0, "canvas INI exceeds size limit"));
+        }
+        let sections = ini::sections(source, text, MAX_SECTIONS)?;
+        let mut names = BTreeMap::new();
+        let mut count = 0usize;
+        for section in &sections {
+            if let Some(prefix) = node_section(&section.name) {
+                let name = name(section, prefix, source)?.to_owned();
+                if names.insert(name, NodeId(count as u32)).is_some() {
+                    return Err(fail(
+                        source,
+                        &section.name,
+                        section.line,
+                        "duplicate node name",
+                    ));
+                }
+                count += 1;
+                if count > MAX_NODES {
+                    return Err(fail(
+                        source,
+                        &section.name,
+                        section.line,
+                        "node limit exceeded",
+                    ));
+                }
+            }
+        }
+        let mut images_map = BTreeMap::new();
+        for section in &sections {
+            if section.name.starts_with("UiImage:") {
+                let name = name(section, "UiImage:", source)?.to_owned();
+                let mut fields = section.fields.clone();
+                let image = images::parse(&mut fields, source, &section.name, section.line)?;
+                finish(fields, source, &section.name)?;
+                images_map.insert(name, image);
+                if images_map.len() > MAX_IMAGES {
+                    return Err(fail(
+                        source,
+                        &section.name,
+                        section.line,
+                        "image limit exceeded",
+                    ));
+                }
+            }
+        }
+        let mut layouts = BTreeMap::new();
+        let mut layout_locations = BTreeMap::new();
+        let mut nodes = Vec::with_capacity(count);
+        let mut locations = Vec::with_capacity(count);
+        let mut selection = None;
+        let mut edges = 0usize;
+        for section in sections {
+            let mut fields = section.fields.clone();
+            if section.name == "UiLayouts" {
+                let scale_mode = match value(&mut fields, "ScaleMode", "Fit").as_str() {
+                    "Integer" => ScaleMode::Integer,
+                    "Fit" => ScaleMode::Fit,
+                    "Fixed" => ScaleMode::Fixed,
+                    _ => {
+                        return Err(fail(
+                            source,
+                            &section.name,
+                            section.line,
+                            "invalid ScaleMode",
+                        ));
+                    }
+                };
+                let fixed_scale_percent =
+                    integer(&mut fields, source, &section.name, "FixedScale", 100u16)?;
+                if !(10..=1000).contains(&fixed_scale_percent) {
+                    return Err(fail(
+                        source,
+                        &section.name,
+                        section.line,
+                        "invalid FixedScale",
+                    ));
+                }
+                let side_layouts: [Option<(usize, String)>; 3] =
+                    std::array::from_fn(|i| field(&mut fields, &format!("Side{i}")));
+                let default_layout = field(&mut fields, "Default");
+                finish(fields, source, &section.name)?;
+                selection = Some((
+                    scale_mode,
+                    fixed_scale_percent,
+                    side_layouts,
+                    default_layout,
+                ));
+            } else if section.name.starts_with("UiLayout:") {
+                let name = name(&section, "UiLayout:", source)?.to_owned();
+                let (line, roots) =
+                    needed(&mut fields, source, &section.name, section.line, "Roots")?;
+                let roots = list(&roots)
+                    .into_iter()
+                    .map(|item| lookup(&names, &item, source, &section.name, line))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if roots.is_empty() {
+                    return Err(fail(source, &section.name, line, "Roots must not be empty"));
+                }
+                let width = integer(&mut fields, source, &section.name, "Width", 800u32)?;
+                let height = integer(&mut fields, source, &section.name, "Height", 600u32)?;
+                if !(1..=65_535).contains(&width) || !(1..=65_535).contains(&height) {
+                    return Err(fail(
+                        source,
+                        &section.name,
+                        section.line,
+                        "invalid layout size",
+                    ));
+                }
+                finish(fields, source, &section.name)?;
+                layout_locations.insert(name.clone(), section.line);
+                layouts.insert(
+                    name,
+                    Layout {
+                        roots,
+                        base_size: [width, height],
+                    },
+                );
+                if layouts.len() > MAX_LAYOUTS {
+                    return Err(fail(
+                        source,
+                        &section.name,
+                        section.line,
+                        "layout limit exceeded",
+                    ));
+                }
+            } else if let Some(prefix) = node_section(&section.name) {
+                let node_name = name(&section, prefix, source)?.to_owned();
+                let id = names[&node_name];
+                let optional = boolean(&mut fields, source, &section.name, "Optional", false)?;
+                let mut geometry =
+                    geometry::parse(&mut fields, source, &section.name, section.line)?;
+                geometry.after_grid = field(&mut fields, "AfterGrid")
+                    .map(|(line, value)| lookup(&names, &value, source, &section.name, line))
+                    .transpose()?;
+                let children = field(&mut fields, "Children")
+                    .map(|(line, value)| {
+                        list(&value)
+                            .into_iter()
+                            .map(|item| lookup(&names, &item, source, &section.name, line))
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                    .transpose()?
+                    .unwrap_or_default();
+                edges += children.len() + usize::from(geometry.after_grid.is_some());
+                if edges > MAX_EDGES {
+                    return Err(fail(
+                        source,
+                        &section.name,
+                        section.line,
+                        "edge limit exceeded",
+                    ));
+                }
+                let visible_when = field(&mut fields, "VisibleWhen")
+                    .map(|(line, raw)| {
+                        widgets::condition(&raw, optional, symbols, source, &section.name, line)
+                    })
+                    .transpose()?;
+                let timer_status = field(&mut fields, "TimerStatus")
+                    .map(|(line, raw)| {
+                        widgets::status(&raw, optional, symbols, source, &section.name, line)
+                    })
+                    .transpose()?;
+                let (kind, widget) = match prefix {
+                    "UiRegion:" => {
+                        let role = match value(&mut fields, "Type", "Generic").as_str() {
+                            "Generic" => RegionRole::Generic,
+                            "Tactical" => RegionRole::Tactical,
+                            _ => {
+                                return Err(fail(
+                                    source,
+                                    &section.name,
+                                    section.line,
+                                    "invalid region Type",
+                                ));
+                            }
+                        };
+                        (NodeKind::Region(role), Widget::Container)
+                    }
+                    "UiContainer:" => (NodeKind::Container, Widget::Container),
+                    _ => {
+                        let (_, kind) =
+                            needed(&mut fields, source, &section.name, section.line, "Type")?;
+                        (
+                            NodeKind::Widget,
+                            widgets::parse(
+                                &kind,
+                                &mut fields,
+                                &images_map,
+                                &names,
+                                symbols,
+                                optional,
+                                widgets::Location {
+                                    source,
+                                    section: &section.name,
+                                    line: section.line,
+                                },
+                            )?,
+                        )
+                    }
+                };
+                if !children.is_empty()
+                    && !matches!(&widget, Widget::Container | Widget::Overlay(_))
+                {
+                    return Err(fail(
+                        source,
+                        &section.name,
+                        section.line,
+                        "only containers and overlays may have Children",
+                    ));
+                }
+                finish(fields, source, &section.name)?;
+                nodes.push(Node {
+                    id,
+                    name: node_name,
+                    kind,
+                    geometry,
+                    children,
+                    visible_when,
+                    timer_status,
+                    optional,
+                    widget,
+                });
+                locations.push((section.name.clone(), section.line));
+            } else if !section.name.starts_with("UiImage:") {
+                return Err(fail(
+                    source,
+                    &section.name,
+                    section.line,
+                    "unknown canvas section",
+                ));
+            }
+        }
+        let (scale_mode, fixed_scale_percent, side_layouts, default_layout) =
+            selection.ok_or_else(|| fail(source, "UiLayouts", 0, "missing UiLayouts"))?;
+        for (line, layout) in side_layouts.iter().flatten().chain(default_layout.iter()) {
+            if !layouts.contains_key(layout) {
+                return Err(fail(
+                    source,
+                    "UiLayouts",
+                    *line,
+                    format!("unknown layout {layout}"),
+                ));
+            }
+        }
+        if default_layout.is_none() && side_layouts.iter().all(Option::is_none) {
+            return Err(fail(source, "UiLayouts", 0, "no layout selected"));
+        }
+        let side_layouts = side_layouts.map(|item| item.map(|(_, name)| name));
+        let default_layout = default_layout.map(|(_, name)| name);
+        let result = CanvasConfig {
+            nodes,
+            images: images_map,
+            layouts,
+            side_layouts,
+            default_layout,
+            scale_mode,
+            fixed_scale_percent,
+        };
+        validate::run(&result, source, &locations, &layout_locations)?;
+        Ok(result)
+    }
+}

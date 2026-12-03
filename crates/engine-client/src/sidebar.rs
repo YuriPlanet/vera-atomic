@@ -6,25 +6,23 @@
 mod config;
 pub mod hud_layout;
 mod layout;
+mod panels;
 mod power_meter;
 mod strings;
 
 pub use config::{PanelContext, SidebarConfig, SidebarError, TacticalAbility, TacticalTab};
-pub use layout::{SidebarAction, SidebarDraw, SidebarHit, SidebarLayout};
+pub use layout::{GridView, GridVisual, SidebarAction, SidebarDraw, SidebarHit, SidebarLayout};
+pub use panels::PanelInfo;
 pub use strings::{MAX_STRING_INI_BYTES, StringTable};
 
 use crate::session::ui::UiRequest;
 use engine_render_proto::Handle;
 use engine_schema::{AbilityId, UiButtonId};
-use engine_sim::{EntityId, HouseId, UiButtonContext};
+use engine_sim::{EntityId, HouseId};
 use std::{collections::BTreeMap, sync::Arc};
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Cameo {
-    pub width: u16,
-    pub height: u16,
-    pub runs: Vec<(u16, u16, u16, [f32; 4])>,
-}
+/// Paletted cameo decoded into the same sRGB texture format as other HUD art.
+pub type Cameo = crate::sprite::SpriteFrame;
 
 pub struct Sidebar {
     config: SidebarConfig,
@@ -171,47 +169,33 @@ impl Sidebar {
                 continue;
             }
             let row_width = usize::from(frame.frame_width);
-            let size = row_width * usize::from(frame.frame_height);
+            let size = usize::from(width) * usize::from(height);
             let Some(left) = pixels_left.checked_sub(size) else {
                 break;
             };
             let Ok(rgba) = shp.frame_to_rgba(0, &palette) else {
                 continue;
             };
-            let mut runs = Vec::new();
+            let mut canvas = vec![0; size * 4];
             for y in 0..usize::from(frame.frame_height) {
-                let mut x = 0;
-                while x < row_width {
-                    let offset = (y * row_width + x) * 4;
-                    let pixel = &rgba[offset..offset + 4];
-                    let start = x;
-                    x += 1;
-                    while x < row_width && &rgba[(y * row_width + x) * 4..][..4] == pixel {
-                        x += 1;
-                    }
-                    if pixel[3] != 0 {
-                        runs.push((
-                            frame.frame_y + y as u16,
-                            frame.frame_x + start as u16,
-                            frame.frame_x + x as u16,
-                            [
-                                pixel[0] as f32 / 255.0,
-                                pixel[1] as f32 / 255.0,
-                                pixel[2] as f32 / 255.0,
-                                1.0,
-                            ],
-                        ));
-                    }
-                }
+                let source = y * row_width * 4;
+                let target = ((usize::from(frame.frame_y) + y) * usize::from(width)
+                    + usize::from(frame.frame_x))
+                    * 4;
+                canvas[target..target + row_width * 4]
+                    .copy_from_slice(&rgba[source..source + row_width * 4]);
             }
             pixels_left = left;
             self.cameos.insert(
                 name.clone(),
-                Arc::new(Cameo {
-                    width,
-                    height,
-                    runs,
-                }),
+                Arc::new(Cameo::new(
+                    width.into(),
+                    height.into(),
+                    0,
+                    0,
+                    canvas,
+                    vec![0.0; size],
+                )),
             );
         }
     }
@@ -223,119 +207,27 @@ impl Sidebar {
         selection: &[EntityId],
         focus: Option<EntityId>,
     ) -> Result<UiRequest, SidebarError> {
-        if selection.len() > 256 {
-            return Err(config::runtime_error(
-                "selection exceeds UI observation limit",
-            ));
-        }
-        if focus.is_some_and(|id| !selection.contains(&id)) {
-            return Err(config::runtime_error("focused entity is not selected"));
-        }
+        let request = self.ui_request_for(self.active_panel(), observer, selection, focus)?;
         self.focus = focus.map(|id| Handle(id.to_wire()));
         self.observer = Some(observer.0);
         self.revision = self.revision.wrapping_add(1);
-        let panel = &self.config.panels[self.active];
-        let button_context = match (panel.context, focus) {
-            (PanelContext::Entity, Some(entity)) => UiButtonContext::Entity(entity),
-            _ => UiButtonContext::House,
-        };
-        let buttons = if panel.context == PanelContext::Entity && focus.is_none() {
-            Vec::new()
-        } else {
-            self.config
-                .buttons
-                .iter()
-                .filter(|button| button.panel == self.active)
-                .map(|button| button.rule_button)
-                .collect()
-        };
-        let mut managers: Vec<_> = self
-            .config
-            .buttons
-            .iter()
-            .filter(|button| button.panel == self.active)
-            .filter_map(|button| button.house_manager())
-            .collect();
-        managers.sort_unstable();
-        managers.dedup();
-        let mut house_counters: Vec<_> = self
-            .config
-            .resources
-            .iter()
-            .map(|resource| resource.counter)
-            .collect();
-        if let Some(meter) = self.config.power_meter {
-            house_counters.extend([meter.supply, meter.demand]);
-        }
-        house_counters.sort_unstable();
-        house_counters.dedup();
-        Ok(UiRequest {
-            observer,
-            selection: selection.to_vec(),
-            house_counters,
-            house_managers: managers,
-            button_context,
-            buttons,
-            statuses: self
-                .config
-                .buttons
-                .iter()
-                .filter(|button| button.panel == self.active)
-                .filter_map(|button| button.timer_status)
-                .collect(),
-            condition_budget: 16_384,
-            binding_budget: 65_536,
-            operation_budget: 16_384,
-        })
+        Ok(request)
     }
 
     /// Abilities for which a House page needs a currently eligible caster.
     pub fn house_abilities(&self) -> Vec<AbilityId> {
-        if self.config.panels[self.active].context != PanelContext::House {
-            return Vec::new();
-        }
-        let mut abilities: Vec<_> = self
-            .config
-            .buttons
-            .iter()
-            .filter(|button| button.panel == self.active)
-            .filter_map(|button| button.ability())
-            .collect();
-        abilities.sort_unstable();
-        abilities.dedup();
-        abilities
+        self.house_abilities_for(self.active_panel())
     }
 
     /// Production abilities on the active entity page, used to choose one
     /// actual factory when the player has not selected a suitable one.
     pub fn entity_production_abilities(&self) -> Vec<AbilityId> {
-        if self.config.panels[self.active].context != PanelContext::Entity {
-            return Vec::new();
-        }
-        let mut abilities: Vec<_> = self
-            .config
-            .buttons
-            .iter()
-            .filter(|button| button.panel == self.active && button.manager.is_some())
-            .filter_map(|button| button.ability())
-            .collect();
-        abilities.sort_unstable();
-        abilities.dedup();
-        abilities
+        self.entity_production_abilities_for(self.active_panel())
     }
 
     /// Only a page dedicated entirely to blueprint preview may select a default blueprint.
     pub fn uses_blueprint_as_default_focus(&self) -> bool {
-        let mut buttons = self
-            .config
-            .buttons
-            .iter()
-            .filter(|button| button.panel == self.active);
-        buttons.next().is_some_and(|first| {
-            matches!(first.action, config::Action::PreviewBlueprint(_))
-                && buttons
-                    .all(|button| matches!(button.action, config::Action::PreviewBlueprint(_)))
-        })
+        self.uses_blueprint_focus_for(self.active_panel())
     }
 
     /// Whether the layout provides any blueprint preview action.

@@ -9,6 +9,7 @@ use engine_schema::{Compilation, IniLayer, compile_layers};
 use engine_sim::EntityId;
 
 mod bindings;
+mod canvas_grid;
 mod config;
 mod power_meter;
 mod presentation;

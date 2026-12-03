@@ -290,7 +290,7 @@ impl WindowSidebar {
     }
 }
 
-pub(super) fn has_target_input(rules: &Rules, ability: AbilityId) -> bool {
+pub(crate) fn has_target_input(rules: &Rules, ability: AbilityId) -> bool {
     rules.abilities.get(ability.0 as usize).is_some_and(|def| {
         def.cast_steps.iter().any(|id| {
             rules
@@ -301,7 +301,7 @@ pub(super) fn has_target_input(rules: &Rules, ability: AbilityId) -> bool {
     })
 }
 
-pub(super) fn waiting_target_live(
+pub(crate) fn waiting_target_live(
     host: &SessionHost,
     caster: EntityId,
     ability: AbilityId,

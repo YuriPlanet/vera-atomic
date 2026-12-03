@@ -1,0 +1,86 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::values::*;
+use crate::ini::{Fields, IniError};
+use crate::ui_canvas::{ImageMode, ImageSpec};
+use std::collections::BTreeMap;
+
+pub(super) fn parse(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    at: usize,
+) -> Result<ImageSpec, IniError> {
+    let archive = field(fields, "Archive").map(|(_, value)| value);
+    let image = field(fields, "Image").map(|(_, value)| value);
+    let palette = field(fields, "Palette").map(|(_, value)| value);
+    if [&archive, &image, &palette]
+        .into_iter()
+        .flatten()
+        .any(|s| s.is_empty() || s.len() > 512)
+    {
+        return Err(fail(source, section, at, "invalid image source"));
+    }
+    if archive
+        .as_ref()
+        .is_some_and(|s| list(s).len() > 16 || s.split(',').any(|part| part.trim().is_empty()))
+    {
+        return Err(fail(source, section, at, "invalid Archive list"));
+    }
+    let frame = integer(fields, source, section, "Frame", 0u32)?;
+    if frame > 4095 {
+        return Err(fail(source, section, at, "Frame exceeds limit"));
+    }
+    let mode = match value(fields, "Mode", "Image").as_str() {
+        "Image" => ImageMode::Image,
+        "TileX" => ImageMode::TileX,
+        "TileY" => ImageMode::TileY,
+        "NineSlice" => ImageMode::NineSlice,
+        _ => return Err(fail(source, section, at, "invalid Mode")),
+    };
+    let insets = if let Some((line, value)) = field(fields, "Insets") {
+        tuple(&value, source, section, line, "Insets")?
+    } else {
+        [0; 4]
+    };
+    if insets.iter().any(|&v: &u32| v > 4096) {
+        return Err(fail(source, section, at, "Insets exceed limit"));
+    }
+    let fallback_color = field(fields, "FallbackColor")
+        .map(|(line, value)| tuple(&value, source, section, line, "FallbackColor"))
+        .transpose()?;
+    let tint = field(fields, "Tint")
+        .map(|(line, value)| tuple(&value, source, section, line, "Tint"))
+        .transpose()?;
+    if image.is_none() && fallback_color.is_none() {
+        return Err(fail(source, section, at, "Image or FallbackColor required"));
+    }
+    Ok(ImageSpec {
+        archive,
+        image,
+        palette,
+        frame,
+        mode,
+        insets,
+        fallback_color,
+        tint,
+    })
+}
+
+pub(super) fn image_ref(
+    fields: &mut Fields,
+    key: &str,
+    images: &BTreeMap<String, ImageSpec>,
+    source: &str,
+    section: &str,
+) -> Result<Option<ImageSpec>, IniError> {
+    field(fields, key)
+        .map(|(line, name)| {
+            images
+                .get(&name)
+                .cloned()
+                .ok_or_else(|| fail(source, section, line, format!("unknown UiImage {name}")))
+        })
+        .transpose()
+}
