@@ -73,8 +73,11 @@ impl RetailPlan {
                 .collect::<Vec<_>>()
                 .join(",")
         };
+        let ore_spread = config
+            .ore_spread
+            .map_or_else(String::new, |spread| format!("Spread={spread}\n"));
         let imported_rules = format!(
-            "[TileResource:{}]\nCells={}\n[TileResource:{}]\nCells={}\n",
+            "[TileResource:{}]\nCells={}\n{ore_spread}[TileResource:{}]\nCells={}\n",
             config.ore_resource,
             cells(&ore, config.ore_amount),
             config.gem_resource,
@@ -167,6 +170,84 @@ mod tests {
         retail::{OverlayRecord, RetailObjects, TerrainRecord, TerrainVisuals},
         theater::Theater,
     };
+
+    #[test]
+    fn retail_anytown_ore_grows_on_original_cells_without_spreading() {
+        use super::super::super::scene::SceneFile;
+
+        let ore = CellCoord { x: 0, y: 0 };
+        let neighbor = CellCoord { x: 1, y: 0 };
+        let terrain = TerrainCell {
+            height: 0,
+            blocked: false,
+            edges: 15,
+        };
+        let imported = LoadedMap {
+            map: StaticMap::from_cells(vec![(ore, terrain), (neighbor, terrain)]).unwrap(),
+            header: MapHeader {
+                theater: "TEMPERATE".into(),
+                size: [0, 0, 2, 1],
+                local_size: [0, 0, 2, 1],
+            },
+            visuals: TerrainVisuals {
+                theater: Theater::from_ini("theater.ini", b"", "tem").unwrap(),
+                cells: vec![],
+            },
+            objects: RetailObjects {
+                overlays: vec![OverlayRecord {
+                    cell: ore,
+                    id: 0,
+                    name: Some("tib01".into()),
+                    data: Some(7),
+                    wall: false,
+                    tiberium: true,
+                }],
+                terrain: vec![],
+            },
+        };
+        let scene = include_str!("../../../../scenarios/classic-ai/retail-scene.ini");
+        let layer = RuleLayerFile::new(
+            "rules.ini".into(),
+            "[TileResource:OreField]\nCapacity=200\nInterval=1\nGrowth=1\nSpread=1\n\
+             [TileResource:GemField]\nCapacity=100\nInterval=1000\n"
+                .into(),
+        );
+        let map = Arc::new(imported.map.clone());
+        let grow_ore = |text: &str| {
+            let scene = SceneFile::parse("retail-scene.ini", text).unwrap();
+            let plan = RetailPlan::new(&imported, &scene).unwrap();
+            let rules = compile_retail_rules(Some(&layer), &plan.imported_rules)
+                .unwrap()
+                .rules;
+            let mut sim = engine_sim::Sim::try_new_on_map(
+                rules,
+                vec![HouseSetup {
+                    side: 0,
+                    alliance: 0,
+                }],
+                Arc::clone(&map),
+            )
+            .unwrap();
+            sim.step(&[]).unwrap();
+            let mut resources = Vec::new();
+            sim.visit_tile_resources(|cell| resources.push((cell.cell, cell.amount)));
+            resources
+        };
+        assert_eq!(grow_ore(scene), [(ore, 101)]);
+        assert_eq!(
+            grow_ore(&scene.replace("OreSpread=0", "; Inherit Spread from rules")),
+            [(ore, 100), (neighbor, 1)]
+        );
+        assert!(
+            SceneFile::parse(
+                "retail-scene.ini",
+                &scene.replace("OreSpread=0", "OreSpread=-1")
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("OreSpread must be a nonnegative integer")
+        );
+    }
 
     #[test]
     fn mapped_resources_and_scenery_are_part_of_the_same_headless_world() {

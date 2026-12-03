@@ -10,6 +10,7 @@ use engine_render_proto::{
 use engine_schema::compile_ini;
 use std::{collections::BTreeMap, sync::Arc};
 
+mod building_depth;
 mod resource;
 
 struct Source(BTreeMap<String, Vec<u8>>);

@@ -7,6 +7,7 @@ use super::{
     effects, extended,
 };
 use crate::ini::{self, Fields, IniError, Section, diagnostic as error, number, required};
+use crate::visuals::building_depth::Alignment;
 use engine_assets::pal_file::Color;
 use engine_schema::{RuleKind, Rules, Symbols};
 use std::collections::{BTreeMap, BTreeSet};
@@ -499,16 +500,74 @@ impl VisualConfig {
                 let (depth_line, depth_text) = depth_field
                     .as_ref()
                     .map_or((line, "Vertical"), |(at, value)| (*at, value.as_str()));
+                let point_move = fields.remove("ZShapePointMove");
+                if let Some((at, _)) = &point_move
+                    && (depth_text != "Building" || layer_name.is_some())
+                {
+                    return Err(error(
+                        source,
+                        &section,
+                        *at,
+                        "ZShapePointMove requires a primary Building depth",
+                    ));
+                }
                 let depth_mode = match depth_text {
                     "Vertical" => ShpDepthMode::Vertical,
                     "Flat" => ShpDepthMode::Flat,
                     "Ground" => ShpDepthMode::Ground,
+                    "Building" => {
+                        let alignment = if let Some(parent) = primary {
+                            let ShpDepthMode::Building(alignment) = parent.depth_mode else {
+                                return Err(error(
+                                    source,
+                                    &section,
+                                    depth_line,
+                                    "Building depth on a layer requires Building depth on its primary Visual",
+                                ));
+                            };
+                            alignment
+                        } else {
+                            let footprint = &rules.templates()[index].footprint;
+                            if footprint.is_empty() {
+                                return Err(error(
+                                    source,
+                                    &section,
+                                    depth_line,
+                                    "Building depth requires a Footprint on the entity",
+                                ));
+                            }
+                            Alignment {
+                                far_cell: footprint
+                                    .iter()
+                                    .fold([0, 0], |[x, y], &(dx, dy)| [x.max(dx), y.max(dy)]),
+                                point_move: point_move
+                                    .map(|(at, value)| {
+                                        array(source, &section, at, "ZShapePointMove", &value)
+                                    })
+                                    .transpose()?
+                                    .unwrap_or([0, 0]),
+                            }
+                        };
+                        if alignment
+                            .point_move
+                            .iter()
+                            .any(|value| value.unsigned_abs() > 8192)
+                        {
+                            return Err(error(
+                                source,
+                                &section,
+                                depth_line,
+                                "ZShapePointMove is outside the supported range",
+                            ));
+                        }
+                        ShpDepthMode::Building(alignment)
+                    }
                     _ => {
                         return Err(error(
                             source,
                             &section,
                             depth_line,
-                            "DepthMode must be Vertical, Flat or Ground",
+                            "DepthMode must be Vertical, Flat, Ground or Building",
                         ));
                     }
                 };

@@ -4,6 +4,7 @@
 //! Client-owned, data-driven appearance definitions and bounded asset caches.
 
 mod assets;
+mod building_depth;
 mod config;
 pub mod voxel;
 
