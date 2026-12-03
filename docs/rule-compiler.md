@@ -24,13 +24,36 @@
 
 实体以 `Locomotor=名称` 引用唯一的移动器，模式由 `Locomotor.Mode` 决定。武器槽以 `SearchArea=名称` 引用范围与形状。`Warhead.Verses` 每项只声明护甲与倍率，例如 `Light(50%)`。采用 `TargetFilter` 编写开火条件。[武器运行回归](../crates/engine-sim/tests/golden_weapons.rs)
 
+### 地形材料与移动
+
+下例为静态编译用例原稿，由 [规则测试](../crates/engine-schema/tests/vector_rules.rs) 直接编译；本次改动的运行时验收待完成。
+
+```ini
+[Locomotor:L]
+Mode=GroundTrack
+Speed=0.5
+Surfaces=Ground|Water
+SpeedByLand=Road(1.5),Rough(0.5)
+TurnRate=42
+[TileResource:R]
+Capacity=10
+Interval=1
+LandTypes=Clear,Rough
+```
+
+`Surfaces` 决定允许使用的表面，可用 `Ground`、`Water`、`Air`，用 `|` 组合。地面模式缺省 `Ground`，`Flight` 和 `Ballistic` 缺省 `Air`；声明 `Air` 本身不会使地面单位自动离地。地图材料为 `Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving`。`SpeedByLand` 的各项是基础 `Speed` 的倍率，可填写 0 至 16；未列出的材料缺省为 1，倍率 0 禁止进入该材料。不同速度表项的声明顺序不影响结果。
+
+`TileResource.LandTypes` 限制自然生长和向邻格扩散，缺省允许除 `Water`、`Road`、`Paving` 以外的材料。例子只允许 `Clear` 和 `Rough`；需要水面、道路或铺装资源时可显式列出。已配置的初始存量仍会保留并可采集。[资源处理](../crates/engine-sim/src/tile_resources.rs)
+
+地面 `Speed` 以格/帧填写，须大于 0 且至多为 1。编译器检查 `Speed × SpeedByLand` 的每一项不能超过 1 格/帧；例如 `Speed=0.75` 和 `Road(1.5)` 会被拒绝。运行时再应用 `MoveSpeed` 修饰后，实际地面速度限制在 0 至 1 格/帧。极低速度在斜向格角若不足以同时量化两个轴，移动会暂缓，以保持占格一致。地面 `TurnRate` 是整数，每帧单位为一整圈的 1/65536，范围 0 至 32768；缺省 32768 可在一帧完成任意方向的转向，0 不转向。它与向量运动的 `TurnRate` 数值含义不同，见[向量运动参数](projectile-flight.md#向量运动参数)。
+
 生产里程碑黄金原稿已通过运行验收。同一套生产费用配置处理门槛扣减和订单退款。[生产奖励夹具](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) · [M3 玩法门禁](roadmap.md#m3-技能容器挂点生产与数据链)
 
 `CastStep.Input` 可声明 `Entity` 或 `Cell`，`CaptureArea` 引用具名 `SearchArea`。例如黄金 04 使用两次格子选择，先捕获区域内单位，再以 `Eff_Relocate(TargetGroup,TargetCell)` 传送；当前运行约束见[主动技能契约](abilities.md)。[04 原稿](../crates/engine-schema/tests/fixtures/rule_compiler/04_chronosphere.ini)
 
-## 数值序列版本 19
+## 数值序列版本 24
 
-`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。V22 开头为 `56 41 00 16`，接着是 `u32` 标签数及按固定顺序编码的规则表。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。V15 统一表达式输入、编码同步伤害顺序并简化弹头护甲表。V16 编码技能生产费用及队列容量和出口偏移。V17 增加启动条件、同主筛选和计数转移上限。V18 增加施法输入、捕获区域及重定位。V19 增加拓扑、归属与变形原语，并编码队列集结偏移。V20 一次编码队列作用域和并发上限、变形继承标志及多个数据链，并移除未接通的配置。V21 增加目标格蓝图落位、House 胜负写入和标签消失事件。V22 编码瓦片资源、高地倍率、连射、状态期限、概率、开火和跨格事件，并收口未接通的 UI 旧字段。技能触发模式保留可执行的 Active 与 Auto。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
+`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。V24 开头为 `56 41 00 18`，接着是 `u32` 标签数及按固定顺序编码的规则表。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。V15 统一表达式输入、编码同步伤害顺序并简化弹头护甲表。V16 编码技能生产费用及队列容量和出口偏移。V17 增加启动条件、同主筛选和计数转移上限。V18 增加施法输入、捕获区域及重定位。V19 增加拓扑、归属与变形原语，并编码队列集结偏移。V20 一次编码队列作用域和并发上限、变形继承标志及多个数据链，并移除未接通的配置。V21 增加目标格蓝图落位、House 胜负写入和标签消失事件。V22 编码瓦片资源、高地倍率、连射、状态期限、概率、开火和跨格事件，并收口未接通的 UI 旧字段。技能触发模式保留可执行的 Active 与 Auto。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
 
 下面列出十原语在当前静态格式中的表达入口；它们是数据模型映射，不等于对应运行时能力已完成。
 

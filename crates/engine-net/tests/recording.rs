@@ -10,7 +10,7 @@ static NEXT_PATH: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
 fn unsupported_versions_are_rejected_using_only_the_header() {
-    for version in (1..=29).chain([31]) {
+    for version in (1..=30).chain([32]) {
         let path = std::env::temp_dir().join(format!(
             "vera-format-rejected-{}-{}",
             std::process::id(),
@@ -46,6 +46,7 @@ fn same_frame_slot_reuse_targets_replacement_and_detects_mutation() {
         StaticMap::from_cells(vec![(
             CellCoord { x: 0, y: 0 },
             TerrainCell {
+                land_type: 0,
                 height: 0,
                 blocked: false,
                 edges: 15,

@@ -11,13 +11,14 @@ const INI: &str = "[Tag:Target]\n[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5
 [Locomotor:Shell]\nMode=Ballistic\nTrajectory=Arc\nHeight=1\nFlightTime=4\n\
 [Entity:Shooter]\nComponents=Transform,Vitality,Weapons,EcaHost\nVitality.MaxHP=100\nWeapons.Slots=Gun\nEvents=Boost,Expire\n\
 [Entity:Victim]\nComponents=Transform,Vitality\nVitality.MaxHP=100\nTags=Target\n\
-[Entity:Shot]\nComponents=Transform,EcaHost\nLocomotor=Shell\nEvents=Impact\n\
+[Entity:Shot]\nComponents=Transform,EcaHost\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\
 [SearchArea:Acquisition]\nRadius=8\n[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
 [Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Shot)\n\
 [Event:Boost]\nEvent=OnSpawn\nEffect=Eff_SetModifier(Self,Self,WeaponDamage,2)\n\
 [Event:Expire]\nEvent=OnPeriodicTick(1)\nEffect=Eff_RemoveModifier(Self,Self,WeaponDamage)\n\
-[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,20),Eff_DestroyEntity(Self)\n";
+[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,20),Eff_DestroyEntity(Self)\n\
+[Event:ProjectileTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n";
 
 fn map() -> Arc<StaticMap> {
     Arc::new(
@@ -27,6 +28,7 @@ fn map() -> Arc<StaticMap> {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,

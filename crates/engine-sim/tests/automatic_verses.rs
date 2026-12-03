@@ -26,6 +26,7 @@ fn setup(input: &str) -> (Sim, Symbols) {
             (
                 CellCoord { x, y: 0 },
                 TerrainCell {
+                    land_type: 0,
                     height: 0,
                     blocked: false,
                     edges: 15,
@@ -107,7 +108,7 @@ fn explicit_projectile_impact_warhead_uses_the_same_inheritance() {
     let ini = RULES.replace(
         "Eff_DealDamage(Target,20,Warhead=Round)",
         "Eff_SpawnEntity(Bolt)",
-    ) + "[Entity:Bolt]\nLocomotor=Flight\nEvents=Impact\n[Locomotor:Flight]\nMode=Ballistic\nSpeed=1\n[Event:Impact]\nEvent=OnReachTarget\nEffect=Hit,Eff_DestroyEntity(Self)\n[Effect:Hit]\nOp=Eff_DealDamage(Target,20,Warhead=Round)\n";
+    ) + "[Entity:Bolt]\nLocomotor=Flight\nEvents=Impact,ProjectileTimeout\n[Locomotor:Flight]\nMode=Ballistic\nSpeed=1\n[Event:Impact]\nEvent=OnReachTarget\nEffect=Hit,Eff_DestroyEntity(Self)\n[Event:ProjectileTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n[Effect:Hit]\nOp=Eff_DealDamage(Target,20,Warhead=Round)\n";
     let (mut sim, symbols) = setup(&ini);
     sim.step(&[
         spawn(&symbols, "Shooter", 0, 0),

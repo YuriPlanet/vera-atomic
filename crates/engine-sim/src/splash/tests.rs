@@ -9,8 +9,9 @@ const INI: &str = "[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5\n\
 [Locomotor:Shell]\nMode=Ballistic\nSpeed=1\n\
 [Entity:Attacker]\nComponents=Transform\n\
 [Entity:Victim]\nComponents=Transform,Vitality\nVitality.MaxHP=200\n\
-[Entity:Shot]\nComponents=Transform,EcaHost\nLocomotor=Shell\nEvents=Impact\n\
-[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Self,100,Warhead=Blast),Eff_DestroyEntity(Self)\n";
+[Entity:Shot]\nComponents=Transform,EcaHost\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\
+[Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Self,100,Warhead=Blast),Eff_DestroyEntity(Self)\n\
+[Event:ProjectileTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n";
 
 fn map(width: i32, height: i32) -> Arc<StaticMap> {
     Arc::new(
@@ -21,6 +22,7 @@ fn map(width: i32, height: i32) -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -542,41 +544,67 @@ fn moving_entity_with_two_reserved_cells_is_counted_once() {
             .unwrap()
             .id,
     );
+    let terrain = TerrainCell {
+        land_type: 0,
+        height: 0,
+        blocked: false,
+        edges: 15,
+    };
+    let blocked = TerrainCell {
+        blocked: true,
+        ..terrain
+    };
+    let detour = Arc::new(
+        StaticMap::from_cells(
+            (0..3)
+                .flat_map(|y| {
+                    (0..7).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            if (x, y) == (4, 1) { blocked } else { terrain },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
     let mut sim = Sim::try_new_on_map(
         compiled.rules,
         vec![HouseSetup {
             side: 0,
             alliance: 0,
         }],
-        map(7, 1),
+        detour,
     )
     .unwrap();
     sim.step(&[Command::Spawn {
         template: runner,
         house: HouseId(0),
-        position: center(3, 0),
+        position: center(3, 1),
     }])
     .unwrap();
     let id = sim.entities().next().unwrap();
     sim.step(&[Command::Move {
         house: HouseId(0),
         entities: vec![id],
-        target: CellCoord { x: 4, y: 0 },
+        target: CellCoord { x: 5, y: 1 },
         append: false,
     }])
     .unwrap();
     let handle = sim.registry.get(id).unwrap();
     assert_eq!(
-        sim.movement.occupant(CellCoord { x: 3, y: 0 }),
+        sim.movement.occupant(CellCoord { x: 3, y: 1 }),
         Some(handle)
     );
-    assert_eq!(
-        sim.movement.occupant(CellCoord { x: 4, y: 0 }),
-        Some(handle)
-    );
+    let owned = (0..3)
+        .flat_map(|y| (0..7).map(move |x| CellCoord { x, y }))
+        .filter(|&cell| sim.movement.occupant(cell) == Some(handle))
+        .count();
+    assert_eq!(owned, 2, "detour holds anchor and next-cell reservation");
     let mut work = MAX_FRAME_SPLASH_WORK;
     let contacts = sim
-        .splash_contacts(center(3, 0), warhead, &mut work)
+        .splash_contacts(center(3, 1), warhead, &mut work)
         .unwrap();
     assert_eq!(contacts.iter().filter(|entry| entry.0 == handle).count(), 1);
 }
@@ -633,5 +661,24 @@ fn derived_budget_rejects_all_damage_and_destroy_in_a_large_splash_bucket() {
             .iter()
             .all(|&id| sim.health(id) == Some((200, 200)))
     );
+    assert!(
+        sim.is_alive_slot(projectile),
+        "discarded bucket cannot partially destroy"
+    );
+    let projectile_id = sim.registry.id(projectile).unwrap();
+    sim.step(&[]).unwrap();
+    assert!(
+        sim.is_alive_slot(projectile),
+        "discarded arrival must not be replayed"
+    );
+    assert!(
+        ids[1..]
+            .iter()
+            .all(|&id| sim.health(id) == Some((200, 200)))
+    );
+    sim.step(&[Command::Despawn {
+        entity: projectile_id,
+    }])
+    .unwrap();
     assert!(!sim.is_alive_slot(projectile));
 }

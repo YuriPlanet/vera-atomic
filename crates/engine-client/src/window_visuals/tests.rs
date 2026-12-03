@@ -11,6 +11,7 @@ fn draws_only_cues_inside_the_snapshot_bounds() {
     let map = StaticMap::from_cells(vec![(
         CellCoord { x: 0, y: 0 },
         TerrainCell {
+            land_type: 0,
             height: 0,
             blocked: false,
             edges: 15,

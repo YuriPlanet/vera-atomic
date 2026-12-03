@@ -10,7 +10,7 @@ pub(super) fn center_coordinate(value: i32) -> SimFixed {
 fn largest_component(map: &StaticMap) -> Vec<CellCoord> {
     let mut unvisited: BTreeSet<_> = map
         .cells()
-        .filter(|(_, cell)| !cell.blocked)
+        .filter(|(_, cell)| cell.allows_surface(1))
         .map(|(coord, _)| coord)
         .collect();
     let mut largest = Vec::new();

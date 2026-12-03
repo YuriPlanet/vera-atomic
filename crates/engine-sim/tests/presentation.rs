@@ -12,8 +12,9 @@ const RULES: &str = "[Tag:Target]\n\
 [Locomotor:Shell]\nMode=Ballistic\nSpeed=0.5\n\
 [Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
-[Entity:Shot]\nLocomotor=Shell\nEvents=Impact\n\
+[Entity:Shot]\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\
 [Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,1),Eff_DestroyEntity(Self)\n\
+[Event:ProjectileTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
 [SearchArea:Acquisition]\nRadius=8\n\
 [WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
@@ -38,6 +39,7 @@ fn setup(rules: &str) -> (Sim, TemplateId, TemplateId, TemplateId) {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,

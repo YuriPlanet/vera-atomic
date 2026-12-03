@@ -120,6 +120,7 @@ fn fixture() -> Fixture {
                         y: cell.y,
                     },
                     TerrainCell {
+                        land_type: 0,
                         height: 0,
                         blocked: false,
                         edges: 15,

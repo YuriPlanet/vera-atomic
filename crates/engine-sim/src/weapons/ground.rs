@@ -126,6 +126,7 @@ fn leaf_possible(rules: &Rules, effect: Effect) -> bool {
         | Effect::TransferOwner(from, to)
         | Effect::SetModifier(from, to, ..)
         | Effect::RemoveModifier(from, to, ..) => bound(from) && bound(to),
+        Effect::ApplyImpulse { actor, origin, .. } => bound(actor) && bound(origin),
         Effect::TransferTileCounter(_, actor, ..) => bound(actor),
         // Launching a projectile at a cell does not need an entity target.
         // Unknown and non-actor leaves stay conservative.

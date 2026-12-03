@@ -4,6 +4,35 @@
 use super::*;
 
 #[test]
+fn vector_operations_have_explicit_codes_and_signed_components() {
+    let mut bytes = Vec::new();
+    InitialAim::None.encode(&mut bytes);
+    InitialAim::Full.encode(&mut bytes);
+    InitialAim::Horizontal.encode(&mut bytes);
+    assert_eq!(bytes, [0, 1, 2]);
+    bytes.clear();
+    EventOp::Landed.encode(&mut bytes);
+    EventOp::LandingBlocked.encode(&mut bytes);
+    EventOp::MotionTimeout.encode(&mut bytes);
+    assert_eq!(bytes, [44, 45, 46]);
+    bytes.clear();
+    EffectOp::ApplyImpulse {
+        actor: ActorSelector::Target,
+        origin: ActorSelector::Self_,
+        vector: (1, -2, 3),
+        radial: -4,
+        locomotor: Some(LocomotorId(258)),
+    }
+    .encode(&mut bytes);
+    let mut expected = vec![62, 1, 0];
+    for component in [1_i64, -2, 3, -4] {
+        expected.extend_from_slice(&component.to_le_bytes());
+    }
+    expected.extend_from_slice(&[1, 2, 1, 0, 0]);
+    assert_eq!(bytes, expected);
+}
+
+#[test]
 fn m4b_operations_use_explicit_codes_and_numeric_operands() {
     let mut bytes = Vec::new();
     EventOp::Fire.encode(&mut bytes);

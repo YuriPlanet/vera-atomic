@@ -25,7 +25,7 @@ Input=Entity
 Effects=Eff_SpawnEntity(Bolt)
 [Entity:Bolt]
 Locomotor=Arc
-Events=Impact
+Events=Impact,Timeout
 [Locomotor:Arc]
 Mode=Ballistic
 Trajectory=Arc
@@ -33,7 +33,10 @@ FlightTime=3
 Height=1
 [Event:Impact]
 Event=OnReachTarget
-Effect=Eff_DealDamage(Target,5)";
+Effect=Eff_DealDamage(Target,5),Eff_DestroyEntity(Self)
+[Event:Timeout]
+Event=OnMotionTimeout
+Effect=Eff_DestroyEntity(Self)";
     let compiled = compile_ini("ability-projectile.ini", ini).unwrap();
     let caster_type = compiled.symbols.template("Caster").unwrap();
     let target_type = compiled.symbols.template("Target").unwrap();
@@ -46,6 +49,7 @@ Effect=Eff_DealDamage(Target,5)";
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,

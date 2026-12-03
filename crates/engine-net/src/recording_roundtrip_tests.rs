@@ -21,6 +21,7 @@ fn synthetic_map(altered: bool) -> StaticMap {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        land_type: 0,
                         blocked,
                         height: 0,
                         edges: 15,
@@ -148,6 +149,7 @@ fn historical_input_reports_divergence_if_it_depends_on_unbounded_formation_fall
     let origin = CellCoord { x: 0, y: 0 };
     let opposite = CellCoord { x: 511, y: 511 };
     let ground = TerrainCell {
+        land_type: 0,
         height: 0,
         blocked: false,
         edges: 15,

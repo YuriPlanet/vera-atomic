@@ -3,6 +3,7 @@
 
 //! Integer-only trajectory primitives using Euclidean horizontal distances.
 use super::{Position, SimFixed};
+#[cfg(test)]
 const ONE: i128 = 1_i128 << 32;
 
 // Round up so normalization and step limits never underestimate distance. The
@@ -23,6 +24,7 @@ fn distance(dx: i128, dy: i128) -> i128 {
     ((root + u128::from(root * root != sum)) * scale) as i128
 }
 
+#[cfg(test)]
 fn displacement(speed: i64, heading: (i64, i64)) -> (i128, i128) {
     let mut dx = i128::from(speed) * i128::from(heading.0) / ONE;
     let mut dy = i128::from(speed) * i128::from(heading.1) / ONE;
@@ -51,12 +53,14 @@ pub(super) fn offset(value: i64, offset: i64) -> i64 {
         as i64
 }
 
+#[cfg(test)]
 pub(super) fn direction(from: Position, to: Position) -> (i64, i64) {
     let dx = i128::from(to.x.to_bits()) - i128::from(from.x.to_bits());
     let dy = i128::from(to.y.to_bits()) - i128::from(from.y.to_bits());
     direction_for_delta(dx, dy, distance(dx, dy))
 }
 
+#[cfg(test)]
 fn direction_for_delta(dx: i128, dy: i128, distance: i128) -> (i64, i64) {
     if distance == 0 {
         (0, 0)
@@ -97,6 +101,7 @@ fn step_toward(from: Position, to: Position, speed: i64) -> (Position, bool) {
     )
 }
 
+#[cfg(test)]
 pub(super) fn arc(
     origin: Position,
     aim: Position,
@@ -125,6 +130,7 @@ pub(super) fn arc(
     )
 }
 
+#[cfg(test)]
 pub(super) fn advance_z(
     from: Position,
     next: Position,
@@ -152,6 +158,7 @@ pub(super) fn advance_z(
     SimFixed::from_bits(z.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
 }
 
+#[cfg(test)]
 pub(super) fn guided(
     from: Position,
     aim: Position,

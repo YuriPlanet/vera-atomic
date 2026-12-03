@@ -80,9 +80,9 @@ fn middle_projectile_sequence_settles_before_later_root_without_advancing_earlie
 [Entity:LA]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=100\nWeapons.Slots=WA\n\
 [Entity:LB]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=100\nWeapons.Slots=WB\n\
 [Entity:LC]\nComponents=Transform,Vitality,Weapons\nVitality.MaxHP=100\nWeapons.Slots=WC\n\
-[Entity:PA]\nComponents=Transform,EcaHost\nLocomotor=Flight\nEvents=ArrivalA\n\
-[Entity:PB]\nComponents=Transform,EcaHost\nLocomotor=Flight\nEvents=ArrivalB\n\
-[Entity:PC]\nComponents=Transform,EcaHost\nLocomotor=Flight\nEvents=ArrivalC\n\
+[Entity:PA]\nComponents=Transform,EcaHost\nLocomotor=Flight\nEvents=ArrivalA,FlightTimeout\n\
+[Entity:PB]\nComponents=Transform,EcaHost\nLocomotor=Flight\nEvents=ArrivalB,FlightTimeout\n\
+[Entity:PC]\nComponents=Transform,EcaHost\nLocomotor=Flight\nEvents=ArrivalC,ArrivalCCleanup,FlightTimeout\n\
 [SearchArea:WAAcquisition]\nRadius=8\n[WeaponSlot:WA]\nSearchArea=WAAcquisition\nAbility=FireA\nTargetFilter=Enemy\n\
 [SearchArea:WBAcquisition]\nRadius=8\n[WeaponSlot:WB]\nSearchArea=WBAcquisition\nAbility=FireB\nTargetFilter=Enemy\n\
 [SearchArea:WCAcquisition]\nRadius=8\n[WeaponSlot:WC]\nSearchArea=WCAcquisition\nAbility=FireC\nTargetFilter=Enemy\n\
@@ -90,12 +90,15 @@ fn middle_projectile_sequence_settles_before_later_root_without_advancing_earlie
 [Ability:FireA]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(PA)\n\
 [Ability:FireB]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(PB)\n\
 [Ability:FireC]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(PC)\n\
-[Event:ArrivalA]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,10)\n\
+[Event:ArrivalA]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,10),Eff_DestroyEntity(Self)\n\
 [Event:ArrivalB]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,10),Main\n\
 [Event:ArrivalC]\nEvent=OnReachTarget\nCondition=Cond_HasTag(Global,Ready)\nEffect=Eff_DealDamage(Target,10)\n\
-[Effect:Main]\nSequence=Boost,Mark\n\
+[Event:ArrivalCCleanup]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\
+[Event:FlightTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
+[Effect:Main]\nSequence=Boost,Mark,Release\n\
 [Effect:Boost]\nOp=Eff_SetModifier(Target,Target,DamageTaken,2)\n\
-[Effect:Mark]\nOp=Eff_SetTag(Global,Ready,true)\n";
+[Effect:Mark]\nOp=Eff_SetTag(Global,Ready,true)\n\
+[Effect:Release]\nOp=Eff_DestroyEntity(Self)\n";
     for input in [
         input.to_owned(),
         input
@@ -121,6 +124,7 @@ fn middle_projectile_sequence_settles_before_later_root_without_advancing_earlie
                         (
                             CellCoord { x, y: 0 },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,

@@ -20,11 +20,18 @@ Weapons.Slots=Launch
 Vitality.MaxHP=10
 [Entity:Bolt]
 Locomotor=Arc
+Events=FlightArrived,FlightTimeout
 [Locomotor:Arc]
 Mode=Ballistic
 Trajectory=Arc
 FlightTime=4
 Height=1
+[Event:FlightArrived]
+Event=OnReachTarget
+Effect=Eff_DestroyEntity(Self)
+[Event:FlightTimeout]
+Event=OnMotionTimeout
+Effect=Eff_DestroyEntity(Self)
 [SearchArea:Nearby]
 Radius=5
 [Filter:Enemies]
@@ -100,6 +107,7 @@ fn map() -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -312,6 +320,7 @@ fn crowded_acquisition_stops_at_the_work_budget_without_partial_choice() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -530,6 +539,7 @@ fn frame_budget_rotates_the_first_shooter_without_starving_later_slots() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,

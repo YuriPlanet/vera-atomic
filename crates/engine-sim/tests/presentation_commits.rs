@@ -21,6 +21,7 @@ fn world(rules: engine_schema::Rules) -> Sim {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,

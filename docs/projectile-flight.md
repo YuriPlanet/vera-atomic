@@ -1,6 +1,6 @@
 # 投射物飞行草稿
 
-`Locomotor` 的 `Mode=Ballistic` 支持以下引擎内定义的轨迹；这些规则不是原版兼容性结论。下例为静态编译用例，原稿由 `crates/engine-schema/tests/projectile_flight.rs` 直接编译。
+`Locomotor` 的 `Mode=Ballistic` 使用 Q32.32 三维点运动；这些规则不是原版兼容性结论。以下旧语法由规则编译器展开为向量参数，例子为静态编译用例，原稿由 `crates/engine-schema/tests/projectile_flight.rs` 直接编译。
 
 ```ini
 [Locomotor:A]
@@ -25,12 +25,28 @@ Trajectory=Raise
 Height=3
 ```
 
-默认轨迹为 `Linear`，默认速度为每帧一格，默认寿命为 3600 帧。`Linear`、`Guided`、`Vertical` 和 `Raise` 的水平步进采用整数平方根计算 Q32.32 欧氏距离，轴向和对角飞行共用速度上限。每步取整可能在精确距离边界多用一帧。所有飞行基于同一帧前态计算，提交位置后按槽位处理出生与到达。到达和寿命耗尽都会回收实体，寿命耗尽时跳过到达事件。[飞行回归](../crates/engine-sim/src/projectile/tests.rs)
+旧的 `Trajectory`、`Height` 是输入兼容语法，由编译器展开；其展开不承诺逐帧复刻历史轨迹。所有飞行先从同一帧前态计算，再提交位置并按槽位处理事件。[向量推进器](../crates/engine-sim/src/vector_motion.rs) · [飞行回归](../crates/engine-sim/src/projectile/tests.rs)
 
-- `Arc` 在固定 `FlightTime` 内插值发射点和瞄准点，在两端高度的线性基线上叠加以 `Height` 为峰值的抛物线。速度由飞行时间确定。
-- `Linear` 和 `Guided` 按本步占剩余水平距离的比例推进高度，到达时对齐瞄准高度。`Guided` 刷新有效目标，以同一插值比例调整航向各分量，每分量变化至多为 `TurnRate`。已在单步范围内的近共线前方目标允许定点误差范围内落点对齐。目标失效后保留最后的瞄准点和高度。
-- `Vertical` 在水平面按欧氏距离接近目标，同时升高，`Raise` 先在原地升高再水平巡航。巡航高度为发射和瞄准高程的较大值加 `Height`，两者都按 `Speed` 降至瞄准高度。
-- `Scatter` 在发射时按帧号、发射者和投射物句柄确定两个各自位于 `[-Scatter, Scatter]` 的水平偏移；偏移随制导目标移动。不同帧或实体可能产生不同散布。
+## 向量运动参数
+
+`Mode=Ballistic` 和 `Mode=Flight` 均可声明以下向量参数。`Flight` 的完整空军指令和悬停玩法仍待后续切片，单独声明该模式并不表示它们已经接通。INI 中填写十进制数，规则与仿真内部采用 Q32.32 定点数。当前专题的运行时与兼容性验收待完成，不把静态编译或测试代码存在视为验收通过。
+
+| 参数 | 含义和缺省值 |
+| --- | --- |
+| `Speed`、`MinSpeed` | 推进速度及下限，单位格/帧；缺省分别为 1 和 0。`MinSpeed` 约束推进速度，阻力和重力仍可改变最终速度。 |
+| `Acceleration`、`Gravity` | 每帧改变速度的量，单位格/帧²，均缺省 0。重力向下作用。 |
+| `Drag` | 每帧去除的速度比例，范围 0 至 1，缺省 0。 |
+| `MaxFallSpeed` | 下落速度上限，单位格/帧；缺省为定点数可表示的最大值。 |
+| `TurnRate` | 每帧每个方向向量分量的最大变化量，范围 0 至 1；缺省 0 表示立即转向。它不是地面模式按整圈分度计量的整数转向率。 |
+| `Homing`、`HomingDelay`、`HomingAltitude` | 是否追踪、延迟帧数和高度门槛；缺省分别为 `no`、0、0。对弹丸，高度门槛相对发射高度；延迟和高度门槛均满足后才激活追踪。 |
+| `PreferredHeight`、`LiftRate` | 相对脚下地面的目标高度（格）和每帧垂直速度上限（格/帧），缺省均为 0；`LiftRate=0` 不启用高度调整。 |
+| `BallisticAim`、`FlightTime` | 是否根据目标、重力和飞行时间求解初速度；缺省 `no`、0。启用时 `FlightTime` 必须为正且不超过 `Lifetime`。 |
+| `InitialAim`、`LaunchVelocity` | `InitialAim=Full`（缺省，兼容 `yes`）使用三维目标方向，`None`（兼容 `no`）不添加目标初速度，`Horizontal` 只按水平面指向目标；`LaunchVelocity=Vector3(x,y,z)` 是以格/帧填写的独立偏移，始终叠加到求得的初速度上。`BallisticAim=yes` 时优先采用弹道解算，再叠加偏移。 |
+| `Scatter`、`Lifetime` | 发射时确定的最大水平散布距离（格）及寿命（帧），缺省 0 和 3600。 |
+
+`Status.OverrideLocomotor` 可引用移动器，`OverridePriority` 缺省为 0，数值较高的活动状态优先。最高优先级的多个状态指向同一移动器时兼容；指向不同移动器时发生冲突，地面移动暂停，非显式冲量记录冲突诊断，不按状态名称选择赢家。地面单位不会因为挂载向量移动器而自动离地。`Eff_ApplyImpulse(目标,原点,x,y,z,径向量[,移动器])` 将世界坐标三维偏移与从原点指向目标的径向量相加；正径向量推开，负值拉近。指定的移动器优先于状态覆盖和实体基础移动器，且须支持向量运动。冲量、落地和被占格阻挡的运行验收待完成。[静态签名原稿](../crates/engine-schema/tests/vector_rules.rs) · [运行测试](../crates/engine-sim/src/airborne/tests.rs)
+
+到达触发 `OnReachTarget`，寿命耗尽触发 `OnMotionTimeout`；运动器本身不销毁实体。需要回收的弹道必须订阅两个事件并各自执行 `Eff_DestroyEntity(Self)`。到达和超时互斥，终止状态不会再次触发事件。带 `Sequence` 的到达效果应把销毁放在序列的最后一步，以免中间步骤失去事件主体。事件桶熔断仍遵循仿真的预算规则。
 
 实体 `z` 是 Q32.32 绝对世界高度，每一级地形高度对应 13/32 世界格；这是 VERA 的标尺选择，不代表原版兼容性。客户端按 60×30 像素的地格和每级 15 像素的高程投影，地形、实体、裁剪及拾取共享同一坐标变换。飞行从发射者高度起步。散布后的瞄准点仍在目标格时使用目标高度，落到其他格时使用该格地面高度，落点缺格时沿用目标高度。沿途地形阶跃不改变空中轨迹。只读 `projectile_altitude()` 返回绝对高度与脚下格高的有符号差，缺格或无地图时以零为基准。
 
@@ -38,7 +54,7 @@ Height=3
 
 ## 弹头范围伤害
 
-下例为运行时验收用例原稿，由 `crates/engine-sim/src/splash.rs` 的测试编译并运行。
+下例为运行时测试用例原稿，由 `crates/engine-sim/src/splash/tests.rs` 的测试编译并运行；本次向量运动改动后的验收待复验。
 
 ```ini
 [Warhead:Blast]
@@ -55,10 +71,13 @@ Vitality.MaxHP=200
 [Entity:Shot]
 Components=Transform,EcaHost
 Locomotor=Shell
-Events=Impact
+Events=Impact,ProjectileTimeout
 [Event:Impact]
 Event=OnReachTarget
 Effect=Eff_DealDamage(Self,100,Warhead=Blast),Eff_DestroyEntity(Self)
+[Event:ProjectileTimeout]
+Event=OnMotionTimeout
+Effect=Eff_DestroyEntity(Self)
 ```
 
 `CellSpread` 缺省为 0，只伤害选择器对应的实体，正范围最多 16 格。从规则 V14 起，正范围的 `SplashShape` 缺省为 `Circle`，按 XY 欧氏距离包含半径边界并计算衰减。依赖旧方形范围的 INI 应显式填写 `SplashShape=Square`，按切比雪夫距离计算衰减。两种形状均从中心的 1 线性插值到边界的 `PercentAtMax`（缺省 1），再应用护甲倍率。

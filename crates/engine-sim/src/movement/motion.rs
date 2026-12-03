@@ -22,44 +22,252 @@ impl Sim {
                 if unit.combat_paused && unit.reserved.is_none() {
                     continue;
                 }
+                if unit.surface_paused {
+                    let Some(id) = self.effective_ground_locomotor(entity).ok().flatten() else {
+                        continue;
+                    };
+                    let locomotor = &self.rules.locomotors[id.0 as usize];
+                    let actual = self.entities.positions[i].cell_floor();
+                    if self
+                        .map
+                        .as_ref()
+                        .and_then(|map| map.cell(actual))
+                        .is_some_and(|cell| {
+                            cell.allows_surface(locomotor.surfaces.0)
+                                && locomotor.speed_by_land[usize::from(cell.land_type)] > 0
+                        })
+                    {
+                        self.movement.deltas.push(MotionDelta {
+                            entity,
+                            action: MotionAction::ResumeSurface,
+                        });
+                    }
+                    continue;
+                }
                 if unit.request.is_some() {
                     continue;
                 }
                 let action = if let Some(to) = unit.path.front().copied() {
-                    let locomotor = self.rules.templates()
-                        [self.entities.templates[entity.slot as usize].0 as usize]
-                        .locomotor
-                        .expect("active unit has a locomotor");
-                    let base_speed = self.rules.locomotors[locomotor.0 as usize]
-                        .speed
-                        .unwrap_or(0);
+                    let Some(locomotor) = self.effective_ground_locomotor(entity).ok().flatten()
+                    else {
+                        if let Some(reserved) = unit.reserved {
+                            let from = self.movement.anchors[i]
+                                .as_ref()
+                                .unwrap()
+                                .cell
+                                .expect("active anchor");
+                            let actual = self.entities.positions[i].cell_floor();
+                            if actual == from || actual == reserved {
+                                let released = if actual == from { reserved } else { from };
+                                self.movement.reservations.set(
+                                    &self.movement.occupancy,
+                                    released,
+                                    false,
+                                );
+                                self.movement.deltas.push(MotionDelta {
+                                    entity,
+                                    action: MotionAction::ReleaseInvalidReservation {
+                                        from,
+                                        reserved,
+                                        actual,
+                                    },
+                                });
+                            }
+                        }
+                        continue;
+                    };
+                    let locomotor = &self.rules.locomotors[locomotor.0 as usize];
+                    let base_speed = locomotor.speed.unwrap_or(0);
                     let factor =
                         self.combined_modifier(entity, engine_schema::ModifierKind::MoveSpeed);
-                    let mut speed = ((i128::from(base_speed) * i128::from(factor)) >> 32)
-                        .clamp(0, 1i128 << 32) as i64;
                     let from = self.movement.anchors[i]
                         .as_ref()
                         .unwrap()
                         .cell
                         .expect("unit has a ground anchor");
-                    // Mode semantics apply only while traversing an allowed uphill edge;
-                    // the map's edge mask remains the authority for traversability.
-                    if self.map.as_ref().is_some_and(|map| {
-                        map.cell(from)
-                            .zip(map.cell(to))
-                            .is_some_and(|(a, b)| b.height > a.height)
-                    }) {
-                        speed = match self.rules.locomotors[locomotor.0 as usize].mode {
-                            Some(engine_schema::LocomotorMode::Infantry) => speed - speed / 4,
-                            Some(engine_schema::LocomotorMode::GroundWheel) => speed - speed / 2,
-                            _ => speed,
+                    let terrain_speed = self
+                        .map
+                        .as_ref()
+                        .and_then(|map| map.cell(self.entities.positions[i].cell_floor()))
+                        .and_then(|cell| locomotor.speed_by_land.get(cell.land_type as usize))
+                        .copied()
+                        .unwrap_or(0);
+                    let speed = ((((i128::from(base_speed) * i128::from(factor)) >> 32)
+                        * i128::from(terrain_speed))
+                        >> 32)
+                        .clamp(0, 1i128 << 32) as i64;
+                    let map = self.map.as_ref().expect("moving entity has map");
+                    let allows = |cell| {
+                        map.cell(cell).is_some_and(|terrain| {
+                            terrain.allows_surface(locomotor.surfaces.0)
+                                && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
+                        })
+                    };
+                    let invalid_transition = !unit.straight
+                        && (!map.can_cross_surfaces(from, to, locomotor.surfaces.0)
+                            || (from.x != to.x
+                                && from.y != to.y
+                                && (!allows(CellCoord { x: from.x, y: to.y })
+                                    || !allows(CellCoord { x: to.x, y: from.y })))
+                            || !allows(to));
+                    if !allows(from) || invalid_transition {
+                        if let Some(reserved) = unit.reserved {
+                            let actual = self.entities.positions[i].cell_floor();
+                            if actual != from && actual != reserved {
+                                continue;
+                            }
+                            let released = if actual == from { reserved } else { from };
+                            self.movement.reservations.set(
+                                &self.movement.occupancy,
+                                released,
+                                false,
+                            );
+                            self.movement.deltas.push(MotionDelta {
+                                entity,
+                                action: MotionAction::ReleaseInvalidReservation {
+                                    from,
+                                    reserved,
+                                    actual,
+                                },
+                            });
+                            continue;
+                        }
+                        if !allows(from) {
+                            continue;
+                        }
+                        self.movement.deltas.push(MotionDelta {
+                            entity,
+                            action: MotionAction::StraightBlocked,
+                        });
+                        continue;
+                    }
+                    if unit.straight {
+                        if speed == 0 {
+                            continue;
+                        }
+                        let current = self.entities.positions[i];
+                        let target = straight::center(to);
+                        let desired_facing = straight::facing(current, target);
+                        let current_facing = self.movement.anchors[i].as_ref().unwrap().facing;
+                        let difference = desired_facing.wrapping_sub(current_facing) as i16 as i32;
+                        let turn = difference.clamp(
+                            -i32::from(locomotor.turn_rate),
+                            i32::from(locomotor.turn_rate),
+                        );
+                        let facing = current_facing.wrapping_add(turn as u16);
+                        if facing != desired_facing {
+                            self.movement.deltas.push(MotionDelta {
+                                entity,
+                                action: MotionAction::Turn(facing),
+                            });
+                            continue;
+                        }
+                        let (position, arrived) = straight::step(current, target, speed);
+                        let mut crossed = [None; 2];
+                        let mut count = 0;
+                        let map = self.map.as_ref().expect("moving entity has map");
+                        let clear = straight::trace(current, position, &mut 2, |a, b| {
+                            if count == crossed.len()
+                                || !straight::open_cross(
+                                    map,
+                                    a,
+                                    b,
+                                    locomotor.surfaces.0,
+                                    &locomotor.speed_by_land,
+                                    |cell| {
+                                        self.movement
+                                            .reservations
+                                            .occupied(&self.movement.occupancy, cell)
+                                    },
+                                )
+                            {
+                                return false;
+                            }
+                            crossed[count] = Some(b);
+                            count += 1;
+                            true
+                        });
+                        let destination = position.cell_floor();
+                        let attachments_fit = if !clear {
+                            false
+                        } else if self.entities.attachment_children.get(entity.slot).is_none() {
+                            true
+                        } else {
+                            let z = map
+                                .cell(destination)
+                                .map(|cell| engine_math::terrain_level_z(cell.height))
+                                .expect("ground movement stays on terrain");
+                            topology::attachment_positions_representable(
+                                &self.rules,
+                                &self.entities,
+                                entity,
+                                SpatialPose {
+                                    position,
+                                    z,
+                                    layer: self.entities.layers[i],
+                                    surface_id: self.entities.surfaces[i],
+                                },
+                                facing,
+                            )
                         };
+                        let action = if !clear || !attachments_fit {
+                            MotionAction::StraightBlocked
+                        } else {
+                            if count > 0 {
+                                self.movement.reservations.set(
+                                    &self.movement.occupancy,
+                                    from,
+                                    false,
+                                );
+                                for cell in crossed.into_iter().flatten() {
+                                    self.movement.reservations.set(
+                                        &self.movement.occupancy,
+                                        cell,
+                                        true,
+                                    );
+                                }
+                            }
+                            MotionAction::Straight {
+                                from,
+                                to: destination,
+                                position,
+                                facing,
+                                arrived,
+                                crossed,
+                            }
+                        };
+                        self.movement.deltas.push(MotionDelta { entity, action });
+                        continue;
+                    }
+                    if unit.retreat {
+                        if speed == 0 {
+                            continue;
+                        }
+                        let target = Position {
+                            x: SimFixed::from_bits((i64::from(from.x) << 32) + (1 << 31)),
+                            y: SimFixed::from_bits((i64::from(from.y) << 32) + (1 << 31)),
+                        };
+                        let (position, arrived) =
+                            straight::step(self.entities.positions[i], target, speed);
+                        if position.cell_floor() != from && position.cell_floor() != to {
+                            continue;
+                        }
+                        if arrived {
+                            self.movement
+                                .reservations
+                                .set(&self.movement.occupancy, to, false);
+                        }
+                        self.movement.deltas.push(MotionDelta {
+                            entity,
+                            action: MotionAction::Retreat { position, arrived },
+                        });
+                        continue;
                     }
                     let pending_yield = unit
                         .orders
                         .front()
                         .is_some_and(|order| order.kind == OrderKind::YieldPending);
-                    // Roots may immobilize or attach the unit before it takes the first step.
+                    // A pending yield must not keep its early reservation if immobilized.
                     if pending_yield && (speed == 0 || !self.can_relocate_topology(entity)) {
                         self.movement
                             .reservations
@@ -73,12 +281,50 @@ impl Sim {
                     if speed == 0 {
                         continue;
                     }
+                    let desired_facing: u16 = match (to.x - from.x, to.y - from.y) {
+                        (1, 0) => 0,
+                        (1, 1) => 8192,
+                        (0, 1) => 16384,
+                        (-1, 1) => 24576,
+                        (-1, 0) => 32768,
+                        (-1, -1) => 40960,
+                        (0, -1) => 49152,
+                        (1, -1) => 57344,
+                        _ => unreachable!("path moves to a neighboring cell"),
+                    };
+                    let facing = self.movement.anchors[i].as_ref().unwrap().facing;
+                    let difference = desired_facing.wrapping_sub(facing) as i16 as i32;
+                    let step = difference.clamp(
+                        -i32::from(locomotor.turn_rate),
+                        i32::from(locomotor.turn_rate),
+                    );
+                    let facing = facing.wrapping_add(step as u16);
+                    if facing != desired_facing {
+                        self.movement.deltas.push(MotionDelta {
+                            entity,
+                            action: MotionAction::Turn(facing),
+                        });
+                        continue;
+                    }
                     let reserve = unit.reserved.is_none();
+                    let side_blocked = to.x != from.x
+                        && to.y != from.y
+                        && [
+                            CellCoord { x: to.x, y: from.y },
+                            CellCoord { x: from.x, y: to.y },
+                        ]
+                        .into_iter()
+                        .any(|side| {
+                            self.movement
+                                .reservations
+                                .occupied(&self.movement.occupancy, side)
+                        });
                     if reserve
-                        && self
-                            .movement
-                            .reservations
-                            .occupied(&self.movement.occupancy, to)
+                        && (side_blocked
+                            || self
+                                .movement
+                                .reservations
+                                .occupied(&self.movement.occupancy, to))
                     {
                         MotionAction::Blocked(Some(YieldRequest {
                             from,
@@ -89,23 +335,26 @@ impl Sim {
                         let movement = &mut self.movement;
                         let tx = (i64::from(to.x) << 32) + (1 << 31);
                         let ty = (i64::from(to.y) << 32) + (1 << 31);
-                        let (x, y) = (
-                            self.entities.positions[i].x.to_bits(),
-                            self.entities.positions[i].y.to_bits(),
-                        );
-                        let x = x + (tx - x).clamp(-speed, speed);
-                        let y = y + (ty - y).clamp(-speed, speed);
-                        let facing = match (to.x - from.x, to.y - from.y) {
-                            (1, 0) => 0,
-                            (0, 1) => 16384,
-                            (-1, 0) => 32768,
-                            (0, -1) => 49152,
-                            _ => unreachable!("path moves to a neighboring cell"),
+                        let target = Position {
+                            x: SimFixed::from_bits(tx),
+                            y: SimFixed::from_bits(ty),
                         };
-                        let position = Position {
-                            x: SimFixed::from_bits(x),
-                            y: SimFixed::from_bits(y),
-                        };
+                        let (position, arrived) =
+                            straight::step(self.entities.positions[i], target, speed);
+                        if position.cell_floor() != from && position.cell_floor() != to {
+                            continue;
+                        }
+                        if !reserve
+                            && side_blocked
+                            && self.entities.positions[i].cell_floor() == from
+                            && position.cell_floor() != from
+                        {
+                            movement.deltas.push(MotionDelta {
+                                entity,
+                                action: MotionAction::BeginRetreat,
+                            });
+                            continue;
+                        }
                         let attachments_fit =
                             if self.entities.attachment_children.get(entity.slot).is_none() {
                                 true
@@ -141,7 +390,6 @@ impl Sim {
                             if reserve {
                                 movement.reservations.set(&movement.occupancy, to, true);
                             }
-                            let arrived = x == tx && y == ty;
                             if arrived {
                                 movement.reservations.set(&movement.occupancy, from, false);
                             }
@@ -170,7 +418,10 @@ impl Sim {
             return;
         }
         let i = entity.slot as usize;
-        if let MotionAction::Travel { position, .. } = &action {
+        if let MotionAction::Travel { position, .. }
+        | MotionAction::Retreat { position, .. }
+        | MotionAction::Straight { position, .. } = &action
+        {
             self.movement.moved_this_frame.set(i, true);
             let mut pose = self.spatial_pose_slot(entity).expect("active unit");
             let destination_cell = position.cell_floor();
@@ -185,14 +436,143 @@ impl Sim {
             pose.position = *position;
             self.commit_spatial_pose(entity, pose);
             if entered_cell {
-                self.note_cell_entry(entity, destination_cell);
+                if let MotionAction::Straight { crossed, .. } = &action {
+                    for cell in crossed.iter().flatten() {
+                        self.note_cell_entry(entity, *cell);
+                    }
+                } else {
+                    self.note_cell_entry(entity, destination_cell);
+                }
             }
         }
+        let resume_compatible = if matches!(action, MotionAction::ReleaseInvalidReservation { .. })
+        {
+            self.effective_ground_locomotor(entity)
+                .ok()
+                .flatten()
+                .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+                .zip(
+                    self.map
+                        .as_ref()
+                        .and_then(|map| map.cell(self.entities.positions[i].cell_floor())),
+                )
+                .is_some_and(|(locomotor, terrain)| terrain_allows(Some(locomotor), terrain))
+        } else {
+            false
+        };
         let movement = &mut self.movement;
         let unit = movement.units.get_mut(i as u32).expect("active unit");
         let anchor = movement.anchors[i].as_mut().expect("active anchor");
         match action {
             MotionAction::CancelPendingYield => unreachable!(),
+            MotionAction::ReleaseInvalidReservation {
+                from,
+                reserved,
+                actual,
+            } => {
+                let released = if actual == from { reserved } else { from };
+                movement.occupancy.remove(released, entity);
+                anchor.cell = Some(actual);
+                unit.reserved = None;
+                unit.retreat = false;
+                unit.straight = false;
+                unit.path.clear();
+                unit.surface_paused = true;
+                unit.replans = unit.replans.saturating_add(1);
+                if unit
+                    .orders
+                    .front()
+                    .is_some_and(|order| order.kind == OrderKind::YieldPending)
+                {
+                    unit.orders.pop_front();
+                }
+                movement.active.set(i, resume_compatible);
+                return;
+            }
+            MotionAction::ResumeSurface => {
+                unit.surface_paused = false;
+                if unit.orders.is_empty() && unit.chase_destination.is_none() {
+                    movement.active.set(i, false);
+                    return;
+                }
+                let cell = anchor.cell.expect("active ground anchor");
+                if self.entities.positions[i] != straight::center(cell) {
+                    unit.path.clear();
+                    unit.path.push_back(cell);
+                    unit.straight = true;
+                } else if unit.request.is_none() {
+                    let request = (self.frame, entity);
+                    unit.request = Some(request);
+                    movement.requests.insert(request);
+                }
+                return;
+            }
+            MotionAction::StraightBlocked => {
+                unit.straight = false;
+                unit.path.clear();
+                unit.replans = unit.replans.saturating_add(1);
+                // Octile waypoints assume a cell-center departure. A direct
+                // segment can stop elsewhere in its owned cell; recenter there
+                // before asking the ordinary path follower to reserve a step.
+                let cell = anchor.cell.expect("active ground anchor");
+                if self.entities.positions[i] != straight::center(cell) {
+                    unit.path.push_back(cell);
+                    unit.straight = true;
+                    return;
+                }
+                let request = (self.frame, entity);
+                unit.request = Some(request);
+                movement.requests.insert(request);
+                return;
+            }
+            MotionAction::Straight {
+                from,
+                to,
+                facing,
+                arrived,
+                ..
+            } => {
+                if from != to {
+                    movement.occupancy.remove(from, entity);
+                    movement.occupancy.insert(to, entity);
+                    anchor.cell = Some(to);
+                }
+                anchor.facing = facing;
+                if arrived {
+                    unit.path.clear();
+                    unit.straight = false;
+                    unit.retries = 0;
+                    unit.replans = 0;
+                }
+            }
+            MotionAction::Turn(facing) => {
+                anchor.facing = facing;
+                return;
+            }
+            MotionAction::BeginRetreat => {
+                unit.retreat = true;
+                return;
+            }
+            MotionAction::Retreat { arrived, .. } => {
+                if arrived {
+                    let to = unit
+                        .reserved
+                        .take()
+                        .expect("retreat retains destination reservation");
+                    movement.occupancy.remove(to, entity);
+                    unit.retreat = false;
+                    unit.path.clear();
+                    unit.replans = unit.replans.saturating_add(1);
+                    if unit.orders.is_empty() && unit.chase_destination.is_none() {
+                        movement.active.set(i, false);
+                    } else {
+                        let request = (self.frame, entity);
+                        unit.request = Some(request);
+                        movement.requests.insert(request);
+                    }
+                }
+                return;
+            }
             MotionAction::Blocked(_) => {
                 unit.retries += 1;
                 if unit.retries >= RETRY_LIMIT {

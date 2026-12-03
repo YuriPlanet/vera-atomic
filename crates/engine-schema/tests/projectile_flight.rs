@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use engine_schema::{Trajectory, compile_ini};
+use engine_schema::{InitialAim, compile_ini};
 
 #[test]
 fn ini_profiles_compile_into_typed_and_fingerprinted_rules() {
@@ -14,17 +14,20 @@ fn ini_profiles_compile_into_typed_and_fingerprinted_rules() {
         .rules
         .locomotors
         .iter()
-        .map(|x| x.projectile.as_ref().unwrap())
+        .map(|x| x.vector_motion.as_ref().unwrap())
         .collect();
-    assert_eq!(profiles[0].trajectory, Trajectory::Arc);
-    assert_eq!(profiles[0].height, 2_i64 << 32);
+    assert!(profiles[0].ballistic_aim);
+    assert_eq!(profiles[0].gravity, 1_i64 << 32);
     assert_eq!(profiles[0].flight_time, 4);
     assert_eq!(profiles[0].scatter, 1_i64 << 30);
-    assert_eq!(profiles[1].trajectory, Trajectory::Guided);
+    assert!(profiles[1].homing);
     assert_eq!(profiles[1].turn_rate, 1_i64 << 29);
     assert_eq!(profiles[1].lifetime, 30);
-    assert_eq!(profiles[2].trajectory, Trajectory::Vertical);
-    assert_eq!(profiles[3].trajectory, Trajectory::Raise);
+    assert_eq!(profiles[2].homing_altitude, 5_i64 << 32);
+    assert_eq!(profiles[3].homing_altitude, 3_i64 << 32);
+    assert_eq!(profiles[2].initial_aim, InitialAim::Horizontal);
+    assert_eq!(profiles[3].initial_aim, InitialAim::None);
+    assert_eq!(profiles[3].launch_velocity, (0, 0, 1_i64 << 32));
     let changed = compile_ini("profiles.ini", &input.replace("Height=2", "Height=3")).unwrap();
     assert_ne!(compiled.rules.fingerprint(), changed.rules.fingerprint());
 }

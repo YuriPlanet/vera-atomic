@@ -608,7 +608,7 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         replayed.len(),
         replayed.last().unwrap()
     );
-    assert_eq!(digest, 0x2503_665e_3aeb_4707);
+    assert_eq!(digest, 0xa7c5_31ae_10bb_554f);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(

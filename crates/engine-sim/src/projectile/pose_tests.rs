@@ -18,7 +18,7 @@ fn setup(profile: &str) -> (Sim, SlotHandle, SlotHandle, TemplateId) {
 [Entity:Source]\nComponents=Transform\n\
 [Entity:Target]\nComponents=Transform,Vitality\nVitality.MaxHP=100\n\
 [Entity:Shot]\nComponents=Transform,Collider,EcaHost\nLocomotor=Shot\nEvents=Hit\n\
-[Event:Hit]\nEvent=OnReachTarget\nCondition=Cond_Always\nEffect=Eff_DealDamage(Target,40)\n"
+[Event:Hit]\nEvent=OnReachTarget\nCondition=Cond_Always\nEffect=Eff_DealDamage(Target,40),Eff_DestroyEntity(Self)\n"
     );
     let compiled = compile_ini("projectile-pose.ini", &ini).unwrap();
     let source = compiled.symbols.template("Source").unwrap();
@@ -30,6 +30,7 @@ fn setup(profile: &str) -> (Sim, SlotHandle, SlotHandle, TemplateId) {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        land_type: 0,
                         height: x as i16 - 2,
                         blocked: false,
                         edges: 15,
@@ -71,44 +72,33 @@ fn setup(profile: &str) -> (Sim, SlotHandle, SlotHandle, TemplateId) {
 }
 
 #[test]
-fn five_ini_trajectories_use_world_height_on_sloping_terrain() {
-    let level = engine_math::TERRAIN_LEVEL_Q32;
-    for (profile, first_x, first_z) in [
-        ("Trajectory=Linear\nSpeed=1", 1, -level),
-        ("Trajectory=Guided\nSpeed=1\nTurnRate=1", 1, -level),
-        (
-            "Trajectory=Arc\nHeight=2\nFlightTime=4",
-            1,
-            -level + (3_i64 << 31),
-        ),
-        (
-            "Trajectory=Vertical\nHeight=2\nSpeed=1",
-            1,
-            -2 * level + (1_i64 << 32),
-        ),
-        (
-            "Trajectory=Raise\nHeight=2\nSpeed=1",
-            0,
-            -2 * level + (1_i64 << 32),
-        ),
+fn vector_profiles_use_world_height_on_sloping_terrain() {
+    for profile in [
+        "Trajectory=Linear\nSpeed=1",
+        "Trajectory=Guided\nSpeed=1\nTurnRate=1",
+        "Trajectory=Arc\nHeight=2\nFlightTime=4",
+        "Trajectory=Vertical\nHeight=2\nSpeed=1",
+        "Trajectory=Raise\nHeight=2\nSpeed=1",
     ] {
         let (mut sim, source, target, shot) = setup(profile);
         let projectile = sim
             .launch_projectile(source, target, shot, 1 << 32)
             .unwrap();
         let id = sim.registry.id(projectile).unwrap();
-        let pose = sim.spatial_pose(id).unwrap();
-        assert_eq!(pose.z.to_bits(), -2 * level, "{profile}");
-        assert_eq!(pose.layer, Layer::Air);
-        assert_eq!(pose.surface_id, 0);
+        let initial = sim.spatial_pose(id).unwrap();
+        assert_eq!(initial.z.to_bits(), -2 * engine_math::TERRAIN_LEVEL_Q32);
+        assert_eq!(initial.layer, Layer::Air);
         sim.step(&[]).unwrap();
-        let pose = sim.spatial_pose(id).unwrap();
-        assert_eq!(pose.position, position(first_x), "{profile}");
-        assert_eq!(pose.z.to_bits(), first_z, "{profile}");
+        let first = sim.spatial_pose(id).unwrap();
+        if profile.contains("Raise") {
+            assert_eq!(first.position, initial.position);
+        } else {
+            assert!(first.position.x.to_bits() > initial.position.x.to_bits());
+        }
+        assert!(first.z.to_bits() > initial.z.to_bits(), "{profile}");
         assert_eq!(
             sim.projectile_altitude(id).unwrap().to_bits(),
-            first_z - (first_x - 2) * level,
-            "{profile}"
+            first.z.to_bits() - sim.terrain_z(first.position).unwrap().to_bits()
         );
         for _ in 0..32 {
             if !sim.is_alive(id) {
@@ -187,38 +177,115 @@ fn scatter_uses_terrain_or_target_height_based_on_aim_cell() {
 }
 
 #[test]
-fn vertical_and_raise_reach_absolute_cruise_then_descend_to_target() {
+fn vertical_and_raise_climb_then_approach_the_target() {
     for trajectory in ["Vertical", "Raise"] {
         let profile = format!("Trajectory={trajectory}\nHeight=2\nSpeed=1");
         let (mut sim, source, target, shot) = setup(&profile);
+        let source_z = sim.spatial_pose_slot(source).unwrap().z;
+        let target_pose = sim.spatial_pose_slot(target).unwrap();
+        sim.commit_spatial_pose(
+            target,
+            SpatialPose {
+                z: source_z,
+                ..target_pose
+            },
+        );
         let projectile = sim
             .launch_projectile(source, target, shot, 1 << 32)
             .unwrap();
-        let mut saw_cruise = false;
-        let mut saw_descent = false;
-        for _ in 0..20 {
+        let initial_z = sim.spatial_pose_slot(projectile).unwrap().z.to_bits();
+        let mut max_z = initial_z;
+        let mut descended = false;
+        for _ in 0..32 {
             sim.step(&[]).unwrap();
-            if !sim.is_alive_slot(projectile) {
+            let Some(pose) = sim.spatial_pose_slot(projectile) else {
                 break;
-            }
-            let pose = sim.spatial_pose_slot(projectile).unwrap();
-            let flight = sim.entities.projectiles.get(projectile.slot).unwrap();
-            if flight.phase == 2
-                && pose.z.to_bits() == 2 * engine_math::TERRAIN_LEVEL_Q32 + (2_i64 << 32)
-            {
-                saw_cruise = true;
-                assert_eq!(pose.position, position(4));
-            }
-            if flight.phase == 2
-                && pose.z.to_bits() == 2 * engine_math::TERRAIN_LEVEL_Q32 + (1_i64 << 32)
-            {
-                saw_descent = true;
-                assert_eq!(pose.position, position(4));
-            }
+            };
+            let z = pose.z.to_bits();
+            descended |= z < max_z;
+            max_z = max_z.max(z);
         }
-        assert!(saw_cruise && saw_descent, "{trajectory}");
+        assert!(max_z > initial_z, "{trajectory}");
+        assert!(descended, "{trajectory}");
+        assert!(!sim.is_alive_slot(projectile), "{trajectory}");
         assert_eq!(sim.entities.health.get(target.slot), Some(&60));
     }
+}
+
+#[test]
+fn vertical_same_xy_target_below_still_climbs_before_diving() {
+    let (mut sim, source, target, shot) = setup("Trajectory=Vertical\nHeight=2\nSpeed=1");
+    let source_pose = sim.spatial_pose_slot(source).unwrap();
+    sim.commit_spatial_pose(
+        source,
+        SpatialPose {
+            z: SimFixed::from_int(3),
+            ..source_pose
+        },
+    );
+    let target_pose = sim.spatial_pose_slot(target).unwrap();
+    sim.commit_spatial_pose(
+        target,
+        SpatialPose {
+            position: source_pose.position,
+            z: SimFixed::from_int(0),
+            ..target_pose
+        },
+    );
+    let projectile = sim
+        .launch_projectile(source, target, shot, 1 << 32)
+        .unwrap();
+    sim.step(&[]).unwrap();
+    assert_eq!(
+        sim.spatial_pose_slot(projectile).unwrap().z,
+        SimFixed::from_int(4)
+    );
+    sim.step(&[]).unwrap();
+    assert_eq!(
+        sim.spatial_pose_slot(projectile).unwrap().z,
+        SimFixed::from_int(5)
+    );
+    for _ in 0..8 {
+        if !sim.is_alive_slot(projectile) {
+            break;
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert!(!sim.is_alive_slot(projectile));
+    assert_eq!(sim.entities.health.get(target.slot), Some(&60));
+}
+
+#[test]
+fn vertical_diagonal_launch_advances_both_horizontal_axes_while_climbing() {
+    let (mut sim, source, target, shot) = setup("Trajectory=Vertical\nHeight=2\nSpeed=1");
+    let pose = sim.spatial_pose_slot(target).unwrap();
+    sim.commit_spatial_pose(
+        target,
+        SpatialPose {
+            position: Position {
+                y: SimFixed::from_bits((2_i64 << 32) + (1 << 31)),
+                ..pose.position
+            },
+            ..pose
+        },
+    );
+    let projectile = sim
+        .launch_projectile(source, target, shot, 1 << 32)
+        .unwrap();
+    let before = sim.spatial_pose_slot(projectile).unwrap();
+    sim.step(&[]).unwrap();
+    let after = sim.spatial_pose_slot(projectile).unwrap();
+    assert!(after.position.x > before.position.x);
+    assert!(after.position.y > before.position.y);
+    assert!(after.z > before.z);
+    for _ in 0..32 {
+        if !sim.is_alive_slot(projectile) {
+            break;
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert!(!sim.is_alive_slot(projectile));
+    assert_eq!(sim.entities.health.get(target.slot), Some(&60));
 }
 
 #[test]
@@ -239,7 +306,12 @@ fn same_xy_linear_and_guided_arrive_and_bind_target_despite_z_difference() {
         let projectile = sim
             .launch_projectile(source, target, shot, 1 << 32)
             .unwrap();
-        sim.step(&[]).unwrap();
+        for _ in 0..8 {
+            if !sim.is_alive_slot(projectile) {
+                break;
+            }
+            sim.step(&[]).unwrap();
+        }
         assert!(!sim.is_alive_slot(projectile), "{profile}");
         assert_eq!(sim.entities.health.get(target.slot), Some(&60), "{profile}");
     }

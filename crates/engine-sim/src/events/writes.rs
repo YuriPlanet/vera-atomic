@@ -37,6 +37,7 @@ enum Field {
     Destroy,
     Modifier(ModifierKind, SlotHandle),
     Status(StatusId),
+    Impulse,
     Launch(TemplateId, SlotHandle),
     Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
     TileTransfer(TileResourceId, CellCoord, CounterId, i64, Option<i64>),
@@ -62,6 +63,7 @@ enum Write {
     Destroy,
     Modifier(ModifierKind, SlotHandle, ModifierWrite),
     Status(StatusId, bool),
+    Impulse(i128, i128, i128, engine_schema::LocomotorId, bool),
     Launch(TemplateId, SlotHandle),
     Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
     TileTransfer(TileResourceId, CellCoord, CounterId, i64, Option<i64>),
@@ -118,6 +120,7 @@ impl Write {
             Self::Destroy => Field::Destroy,
             Self::Modifier(kind, source, _) => Field::Modifier(kind, source),
             Self::Status(id, _) => Field::Status(id),
+            Self::Impulse(..) => Field::Impulse,
             Self::Launch(id, source) => Field::Launch(id, source),
             Self::Transfer(from, target, to, factor, limit) => {
                 Field::Transfer(from, target, to, factor, limit)
@@ -162,6 +165,20 @@ impl Write {
                 a.cancel |= b.cancel;
             }
             (Self::Damage(_, a), Self::Damage(_, b)) | (Self::Heal(a), Self::Heal(b)) => *a += b,
+            (
+                Self::Impulse(ax, ay, az, profile, explicit),
+                Self::Impulse(bx, by, bz, other_profile, other_explicit),
+            ) => {
+                *ax = ax.saturating_add(bx);
+                *ay = ay.saturating_add(by);
+                *az = az.saturating_add(bz);
+                if other_explicit && !*explicit
+                    || other_explicit == *explicit && other_profile < *profile
+                {
+                    *profile = other_profile;
+                    *explicit = other_explicit;
+                }
+            }
             (Self::Modifier(_, _, a), Self::Modifier(_, _, b)) => *a = (*a).min(b),
             (Self::TileEffect(_) | Self::PreventDeath | Self::SetDamage(_) | Self::Destroy, _) => {}
             (Self::HouseOutcome(a), Self::HouseOutcome(b)) => debug_assert_eq!(*a, b),
@@ -243,6 +260,10 @@ fn spend_effect_work(budget: &mut usize, count: usize, rule: EffectOrigin) -> Bu
 }
 
 impl PendingWrite {
+    pub(super) fn impulse_rule(self) -> Option<EffectOrigin> {
+        matches!(self.op, Write::Impulse(..)).then_some(self.rule)
+    }
+
     pub(super) fn place_at_target(self) -> Option<(SlotHandle, CellCoord, EffectOrigin)> {
         match self.op {
             Write::Topology(crate::topology::TopologyOp::PlaceAt { entity, cell }) => {

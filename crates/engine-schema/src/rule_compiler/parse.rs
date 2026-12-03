@@ -262,7 +262,6 @@ enumeration!(CostMode { "Prepay" => Prepay, "DuringCharge" => DuringCharge, "Pay
 enumeration!(QueueMode { "SingleThread" => SingleThread, "MultiThread_Parallel" => MultiThreadParallel });
 enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Transfer });
 enumeration!(LocomotorMode { "GroundTrack" => GroundTrack, "GroundWheel" => GroundWheel, "Infantry" => Infantry, "Flight" => Flight, "Ballistic" => Ballistic });
-enumeration!(Trajectory { "Linear" => Linear, "Arc" => Arc, "Guided" => Guided, "Vertical" => Vertical, "Raise" => Raise });
 enumeration!(SplashShape { "Circle" => Circle, "Square" => Square });
 enumeration!(AreaShape { "Cylinder" => Cylinder, "Sphere" => Sphere });
 enumeration!(AreaSort { "Nearest" => Nearest, "Farthest" => Farthest, "LowestHP" => LowestHp, "DeterministicRandom" => DeterministicRandom });

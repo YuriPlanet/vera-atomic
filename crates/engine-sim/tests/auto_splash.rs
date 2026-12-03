@@ -36,6 +36,7 @@ fn map_rect(width: i32, height: i32) -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -261,6 +262,7 @@ fn oversized_splash_rejects_all_hits_then_retries_after_targets_leave() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -336,6 +338,7 @@ fn automatic_splash_shares_the_frame_probe_budget() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,

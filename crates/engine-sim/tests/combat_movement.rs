@@ -40,6 +40,7 @@ fn setup_with_isolated_cell(rules: &str, isolated: Option<CellCoord>) -> (Sim, S
                         (
                             cell(x, y),
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: if isolated == Some(cell(x, y)) { 0 } else { 15 },
@@ -76,7 +77,7 @@ fn move_to(entity: EntityId, target: i32) -> Command {
 }
 
 #[test]
-fn stop_finishes_reserved_cell_and_rejects_foreign_group_atomically() {
+fn stop_holds_the_current_straight_position_and_rejects_foreign_group_atomically() {
     let (mut sim, symbols) = setup();
     sim.step(&[
         spawn(&symbols, "Unarmed", 0, 0),
@@ -101,11 +102,18 @@ fn stop_finishes_reserved_cell_and_rejects_foreign_group_atomically() {
     for _ in 0..8 {
         sim.step(&[]).unwrap();
     }
-    assert_eq!(sim.position(ids[0]), Some(position(2, 1)));
+    let stopped = sim.position(ids[0]).unwrap();
+    assert_eq!(stopped.x.to_bits(), 2_i64 << 32);
+    assert_eq!(stopped.cell_floor(), cell(2, 1));
     for _ in 0..4 {
         sim.step(&[]).unwrap();
     }
-    assert_eq!(sim.position(ids[0]), Some(position(2, 1)));
+    assert_eq!(sim.position(ids[0]), Some(stopped));
+    sim.step(&[spawn(&symbols, "Unarmed", 1, 0)]).unwrap();
+    assert_eq!(
+        sim.step(&[spawn(&symbols, "Unarmed", 2, 0)]),
+        Err(engine_sim::StepError::InvalidPosition)
+    );
 }
 
 #[test]
@@ -475,6 +483,7 @@ fn force_chase_keeps_its_reachable_destination_in_a_branched_corridor() {
                     (
                         coord,
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: if coord == cell(3, 4) { 0 } else { 15 },

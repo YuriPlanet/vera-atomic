@@ -27,6 +27,7 @@ fn rectangular_map(width: i32, height: i32) -> Arc<StaticMap> {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,
@@ -411,7 +412,9 @@ fn weapon_sequence_retries_when_its_first_set_cannot_fit_entity_capacity() {
 
     let ini = "[Tag:Marked]\n[Entity:Shooter]\nWeapons.Slots=Gun\n\
 [Entity:Victim]\nVitality.MaxHP=100\n[Entity:Scenery]\n\
-[Entity:Bolt]\nLocomotor=Flight\n[Locomotor:Flight]\nMode=Ballistic\nSpeed=1\n\
+[Entity:Bolt]\nLocomotor=Flight\nEvents=FlightArrived,FlightTimeout\n[Locomotor:Flight]\nMode=Ballistic\nSpeed=1\n\
+[Event:FlightArrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\
+[Event:FlightTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
 [SearchArea:Acquisition]\nRadius=1\n[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\n\
 [Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Staged\n\
 [Effect:Staged]\nSequence=Shot\n\
@@ -466,7 +469,9 @@ fn weapon_sequence_retries_when_its_first_set_cannot_fit_entity_capacity() {
 fn newly_launched_projectile_validates_status_after_the_entire_bucket_commits() {
     let ini = "[Counter:Ready]\nScope=Global\nMin=0\nMax=1\nInitial=0\n\
 [Entity:Shooter]\nWeapons.Slots=Gun\n[Entity:Victim]\nVitality.MaxHP=100\n\
-[Entity:Bolt]\nLocomotor=Flight\nStatuses=Mounted\n[Locomotor:Flight]\nMode=Ballistic\nSpeed=1\n\
+[Entity:Bolt]\nLocomotor=Flight\nStatuses=Mounted\nEvents=FlightArrived,FlightTimeout\n[Locomotor:Flight]\nMode=Ballistic\nSpeed=1\n\
+[Event:FlightArrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\
+[Event:FlightTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
 [Status:Mounted]\nRemoveValidator=Keep\n[Condition:Keep]\nOp=Cond_CounterGTE(Global,Ready,1)\n\
 [SearchArea:Acquisition]\nRadius=1\n[WeaponSlot:Gun]\nSearchArea=Acquisition\nAbility=Fire\n\
 [Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Bolt),Eff_AddCounter(Global,Ready,1)\n";

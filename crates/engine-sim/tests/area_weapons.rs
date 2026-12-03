@@ -16,6 +16,7 @@ fn setup(input: &str) -> (Sim, Symbols) {
                 (
                     CellCoord { x, y: 2 },
                     TerrainCell {
+                        land_type: 0,
                         blocked: false,
                         edges: 15,
                         height: if x == 4 { 8 } else { 0 },
@@ -205,9 +206,16 @@ Vitality.MaxHP=100
 [Entity:Bolt]
 Locomotor=Flight
 Vitality.MaxHP=100
+Events=FlightArrived,FlightTimeout
 [Locomotor:Flight]
 Mode=Ballistic
 Speed=1
+[Event:FlightArrived]
+Event=OnReachTarget
+Effect=Eff_DestroyEntity(Self)
+[Event:FlightTimeout]
+Event=OnMotionTimeout
+Effect=Eff_DestroyEntity(Self)
 [SearchArea:LaunchRange]
 Radius=12
 [WeaponSlot:Gun]

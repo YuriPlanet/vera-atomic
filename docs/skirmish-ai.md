@@ -1,12 +1,12 @@
 # 数据驱动遭遇战 AI
 
-指挥官按 House 授权，通过玩家使用的同一命令入口提交建造、选点、采集、集结、攻移和攻击。仿真负责权限、费用、能力、冷却及占位校验。录像保存这些普通命令与逐帧哈希，读回时直接执行录像输入。AI 的决策状态由应用层维护。当前基线为 Rules V23、State Hash V32、Replay V30。[配置原稿](../crates/engine-client/scenarios/classic-ai/ai.ini) · [命令入口](../crates/engine-client/src/session.rs)
+指挥官按 House 授权，通过玩家使用的同一命令入口提交建造、选点、采集、集结、攻移和攻击。仿真负责权限、费用、能力、冷却及占位校验。录像保存这些普通命令与逐帧哈希，读回时直接执行录像输入。AI 的决策状态由应用层维护。当前格式为 Rules V24、State Hash V33、Replay V31。[配置原稿](../crates/engine-client/scenarios/classic-ai/ai.ini) · [命令入口](../crates/engine-client/src/session.rs)
 
 ## 无头验收
 
 ```powershell
 $scene = './crates/engine-client/scenarios/classic-ai'
-$replay = './target/classic-ai-v30.vareplay'
+$replay = './target/classic-ai-v31.vareplay'
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record-ai-skirmish "$scene/scene.ini" "$scene/rules.ini" "$scene/ai.ini" $replay
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-ai-skirmish "$scene/scene.ini" "$scene/rules.ini" $replay
 ```
@@ -18,12 +18,12 @@ cargo run --locked -p engine-client --no-default-features --features app --bin v
 | 部署建造场 | 4 | 6 |
 | 电力就绪 | 40 | 48 |
 | 矿场落位 | 80 | 97 |
-| 矿石入账 / 宝石入账 | 113 / 113 | 102 / 124 |
-| 步兵 / 坦克出厂 | 136 / 256 | 172 / 303 |
+| 矿石入账 / 宝石入账 | 109 / 109 | 102 / 124 |
+| 步兵 / 坦克出厂 | 136 / 256 | 172 / 310 |
 | 科技解锁 / 超武 | 272 / 320 | 321 / 370 |
-| 败北 / 胜利 | 1,021 | 1,022 |
+| 胜利 / 败北 | 1,195 | 1,194 |
 
-录像校验覆盖 1,021 条输入帧，末帧哈希 `51f14866bba1cdad`，全帧摘要 `2503665e3aeb4707`。应用侧单帧规划工作峰值 2,597，异常预算熔断为零。无头回归比较记录会话、第二个独立会话与录像回读，观察到实际超武伤害 220、高地额外射程、具名弹头和弹道连射、受击还击、隐形与反隐、治疗与解控、辐射、升星、点燃树木和领取工具箱。[固定摘要回归](../crates/engine-client/src/bin/support/ai_skirmish/tests.rs) · [可观测行为](../crates/engine-client/src/bin/support/ai_skirmish/match_observation.rs)
+V31 本机无头录像校验覆盖 1,194 条输入帧，末帧哈希 `02b6631472b826ff`，全帧摘要 `a7c531ae10bb554f`。应用侧单帧规划工作峰值 3,744，异常预算熔断为零。无头回归比较记录会话、第二个独立会话与录像回读，观察到实际超武伤害 220、高地额外射程、具名弹头和弹道连射、受击还击、隐形与反隐、治疗与解控、辐射、升星、点燃树木和领取工具箱。[固定摘要回归](../crates/engine-client/src/bin/support/ai_skirmish/tests.rs) · [可观测行为](../crates/engine-client/src/bin/support/ai_skirmish/match_observation.rs)
 
 ## 窗口入口
 
@@ -45,19 +45,19 @@ $game = $env:VERA_ASSET_ROOT
 cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP --scene "$classic/retail-scene.ini" --rules "$classic/rules.ini" --ai "$classic/ai.ini" --sidebar "$classic/sidebar.ini" --visuals "$classic/visuals.ini" --strings "$classic/strings.ini" --audio "$anytown/audio.ini"
 ```
 
-场景的 `[Retail]` 将列出的矿物覆盖物装配为瓦片库存。每格初始值由场景的 `OreAmount` 与 `GemAmount` 给出。Anytown 设置 `OreSpread=0`，保留已有矿格的再生，公路和广场上不会长出新矿格。省略 `OreSpread` 时继承规则预设的金矿扩散配置。地图导入保留原始覆盖物数据字节。显式映射的围墙和树木以地面实体占位，销毁后释放真实地格。中立景物使用专用 House，胜负由参赛 House 结算。现有 CnCNet L1 启动仍使用原参数和默认地图投影。F5 复用启动时的地图与导入计划。[零售场景](../crates/engine-client/scenarios/classic-ai/retail-scene.ini) · [CnCNet L1](cncnet-l1.md)
+场景的 `[Retail]` 将列出的矿物覆盖物装配为瓦片库存。每格初始值由场景的 `OreAmount` 与 `GemAmount` 给出。Anytown 通过 `OreLandTypes` 允许原矿格所在的全部材料再生，并设置 `OreSpread=0`，因此公路和广场上不会长出新矿格。省略这些字段时分别继承规则预设的材料筛选和金矿扩散配置；材料名由规则编译器校验。地图导入保留原始覆盖物数据字节。显式映射的围墙和树木以地面实体占位，销毁后释放真实地格。中立景物使用专用 House，胜负由参赛 House 结算。现有 CnCNet L1 启动仍使用原参数和默认地图投影。F5 复用启动时的地图与导入计划。[零售场景](../crates/engine-client/scenarios/classic-ai/retail-scene.ini) · [CnCNet L1](cncnet-l1.md)
 
 无头指挥官可录制并在另一个进程复验同一零售地图。回放读取已记录的出生和命令，使用与窗口相同的动态覆盖物投影和资源规则。
 
 ```powershell
 $classic = './crates/engine-client/scenarios/classic-ai'
 $game = $env:VERA_ASSET_ROOT
-$replay = './target/classic-anytown-v30.vareplay'
+$replay = './target/classic-anytown-v31.vareplay'
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record-ai-skirmish "$classic/retail-scene.ini" "$classic/rules.ini" "$classic/ai.ini" $replay --retail $game multimd.mix XMP03T4.MAP
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-ai-skirmish "$classic/retail-scene.ini" "$classic/rules.ini" $replay --retail $game multimd.mix XMP03T4.MAP
 ```
 
-关闭矿石扩散后，Anytown 的无头录制在 640 条输入帧内由 House 0 获胜，97 条 AI 命令由标准玩家入口提交。独立进程复验全部 640 帧，末帧哈希为 `e6c66a63e1cd1870`。第 241 帧离屏读回确认 470 个资源格均来自初始地图，矿场、兵营和重工的逐像素深度同时用于绘制和拾取。离屏画面使用零售地形和九个已验证的 Cameo。交互手感和设备播放由用户窗口实测。
+关闭矿石扩散并显式允许原矿格材料后，Anytown 的 V31 无头录制在 856 条输入帧内由 House 0 获胜，103 条 AI 命令由标准玩家入口提交。独立进程复验全部 856 帧，末帧哈希为 `4a3cc7bcfe6f178a`，事件诊断和 AI 预算延期均为零。V30 历史验收中，第 241 帧离屏读回确认 470 个资源格均来自初始地图，矿场、兵营和重工的逐像素深度同时用于绘制和拾取。离屏画面使用零售地形和九个已验证的 Cameo。交互手感和设备播放由用户窗口实测。
 
 ## 声明契约
 

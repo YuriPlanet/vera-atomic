@@ -23,6 +23,11 @@ pub(super) struct Statuses {
     entries: DenseSparseSet<Vec<Entry>>,
     // Derived index of active statuses with damage hooks, ordered by status ID.
     responses: DenseSparseSet<Vec<StatusId>>,
+    // Derived only from active statuses that actually override a locomotor.
+    locomotor_overrides: DenseSparseSet<Vec<StatusId>>,
+    locomotor_effective: DenseSparseSet<Result<engine_schema::LocomotorId, ()>>,
+    locomotor_before: DenseSparseSet<Result<Option<engine_schema::LocomotorId>, ()>>,
+    locomotor_dirty: Vec<SlotHandle>,
     validation: queue::Queue,
     ready: Vec<(SlotHandle, StatusId)>,
     scratch: conditions::Scratch,
@@ -103,6 +108,9 @@ impl Statuses {
         if entries.is_empty() {
             self.entries.remove(entity.slot);
         }
+        if changed && !present && def.override_locomotor.is_some() {
+            self.update_locomotor(rules, entity.slot, id, false);
+        }
         if let Some(index) = removed_ready {
             self.remove_ready(index);
         }
@@ -142,6 +150,9 @@ impl Statuses {
         self.entries.remove(entity.slot);
         self.validation.remove_entity(entity);
         self.responses.remove(entity.slot);
+        self.locomotor_overrides.remove(entity.slot);
+        self.locomotor_effective.remove(entity.slot);
+        self.locomotor_before.remove(entity.slot);
         self.timers.remove_entity(entity);
         self.expirations.remove_entity(entity);
     }
@@ -153,6 +164,60 @@ impl Statuses {
     pub(super) fn active(&self, entity: SlotHandle) -> impl Iterator<Item = StatusId> + '_ {
         self.entries_for(entity)
             .filter_map(|entry| entry.active.then_some(entry.id))
+    }
+
+    pub(super) fn locomotor(
+        &self,
+        entity: SlotHandle,
+    ) -> Result<Option<engine_schema::LocomotorId>, ()> {
+        self.locomotor_effective
+            .get(entity.slot)
+            .copied()
+            .map_or(Ok(None), |result| result.map(Some))
+    }
+
+    fn mark_locomotor_dirty(
+        &mut self,
+        entity: SlotHandle,
+        before: Result<Option<engine_schema::LocomotorId>, ()>,
+    ) {
+        if self.locomotor_before.get(entity.slot).is_none() {
+            self.locomotor_before.insert(entity.slot, before);
+            self.locomotor_dirty.push(entity);
+        }
+    }
+
+    fn update_locomotor(&mut self, rules: &Rules, slot: u32, id: StatusId, active: bool) {
+        set_response(&mut self.locomotor_overrides, slot, id, active);
+        let Some(ids) = self.locomotor_overrides.get(slot) else {
+            self.locomotor_effective.remove(slot);
+            return;
+        };
+        let mut selected = None;
+        let mut conflict = false;
+        for &id in ids {
+            let status = &rules.statuses[id.0 as usize];
+            let profile = status.override_locomotor.expect("override index");
+            match selected {
+                None => selected = Some((status.override_priority, profile)),
+                Some((priority, _)) if status.override_priority > priority => {
+                    selected = Some((status.override_priority, profile));
+                    conflict = false;
+                }
+                Some((priority, previous))
+                    if status.override_priority == priority && previous != profile =>
+                {
+                    conflict = true
+                }
+                _ => {}
+            }
+        }
+        if let Some((_, profile)) = selected {
+            self.locomotor_effective
+                .insert(slot, if conflict { Err(()) } else { Ok(profile) });
+        } else {
+            self.locomotor_effective.remove(slot);
+        }
     }
 
     pub(super) fn ids(&self, entity: SlotHandle) -> impl Iterator<Item = StatusId> + '_ {
@@ -354,12 +419,19 @@ impl Sim {
     }
 
     pub(super) fn set_status_presence(&mut self, entity: SlotHandle, id: StatusId, present: bool) {
+        let before = self.rules.statuses[id.0 as usize]
+            .override_locomotor
+            .is_some()
+            .then(|| self.entities.statuses.locomotor(entity));
         if self
             .entities
             .statuses
             .set(&self.rules, entity, id, present, self.frame)
         {
             self.invalidate_effective_modifiers(entity);
+            if let Some(before) = before {
+                self.entities.statuses.mark_locomotor_dirty(entity, before);
+            }
         }
     }
     /// Number of overdue validation records, including newly mounted statuses.
@@ -548,6 +620,13 @@ impl Sim {
                     active,
                 );
             }
+            if def.override_locomotor.is_some() && active != was_active {
+                let before = self.entities.statuses.locomotor(entity);
+                self.entities.statuses.mark_locomotor_dirty(entity, before);
+                self.entities
+                    .statuses
+                    .update_locomotor(&self.rules, entity.slot, id, active);
+            }
             let target = TimerTarget::Entity(entity);
             let kind = TimerKind::Signal(EventId(id.0));
             if !active {
@@ -566,6 +645,21 @@ impl Sim {
             }
         }
         self.entities.statuses.changes = changes;
+        let dirty = std::mem::take(&mut self.entities.statuses.locomotor_dirty);
+        for entity in dirty {
+            if !self.is_alive_slot(entity) {
+                continue;
+            }
+            let Some(before) = self.entities.statuses.locomotor_before.remove(entity.slot) else {
+                continue;
+            };
+            if self.ground_locomotor_for_override(entity, before)
+                != self
+                    .ground_locomotor_for_override(entity, self.entities.statuses.locomotor(entity))
+            {
+                self.ground_locomotor_changed(entity);
+            }
+        }
     }
     pub(super) fn drain_due_statuses<const TRACE: bool>(
         &mut self,

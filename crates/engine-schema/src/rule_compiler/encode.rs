@@ -6,11 +6,29 @@
 //! Each table is encoded in the order below, each sequence is prefixed with a
 //! little-endian u32 length, and each optional value with a one-byte presence
 //! marker. Enum discriminants are explicit and must never be renumbered.
+use super::terrain::{LandTypeMask, SurfaceMask};
 use super::typed::*;
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
 
 trait Encode {
     fn encode(&self, out: &mut Vec<u8>);
+}
+impl Encode for LandTypeMask {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+    }
+}
+impl Encode for SurfaceMask {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+    }
+}
+impl<T: Encode, const N: usize> Encode for [T; N] {
+    fn encode(&self, out: &mut Vec<u8>) {
+        for value in self {
+            value.encode(out);
+        }
+    }
 }
 impl Encode for u8 {
     fn encode(&self, out: &mut Vec<u8>) {
@@ -111,7 +129,7 @@ plain_enum!(CostMode { CostMode::Prepay => 0, CostMode::DuringCharge => 1, CostM
 plain_enum!(QueueMode { QueueMode::SingleThread => 0, QueueMode::MultiThreadParallel => 1 });
 plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceLost::Transfer => 2 });
 plain_enum!(LocomotorMode { LocomotorMode::GroundTrack => 0, LocomotorMode::GroundWheel => 1, LocomotorMode::Infantry => 2, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4 });
-plain_enum!(Trajectory { Trajectory::Linear => 0, Trajectory::Arc => 1, Trajectory::Guided => 2, Trajectory::Vertical => 3, Trajectory::Raise => 4 });
+plain_enum!(InitialAim { InitialAim::None => 0, InitialAim::Full => 1, InitialAim::Horizontal => 2 });
 plain_enum!(SplashShape { SplashShape::Circle => 0, SplashShape::Square => 1 });
 plain_enum!(AreaShape { AreaShape::Cylinder => 0, AreaShape::Sphere => 1 });
 plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort::LowestHp => 2, AreaSort::DeterministicRandom => 3 });
@@ -149,6 +167,9 @@ impl Encode for EventOp {
             Self::Spawn => variant!(out, 0),
             Self::ProducedFromFactory => variant!(out, 1),
             Self::ReachTarget => variant!(out, 2),
+            Self::Landed => variant!(out, 44),
+            Self::LandingBlocked => variant!(out, 45),
+            Self::MotionTimeout => variant!(out, 46),
             Self::CellEntered => variant!(out, 43),
             Self::Fire => variant!(out, 41),
             Self::StatusExpired(status) => variant!(out, 42, status),
@@ -194,6 +215,13 @@ impl Encode for ConditionOp {
 impl Encode for EffectOp {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
+            Self::ApplyImpulse {
+                actor,
+                origin,
+                vector,
+                radial,
+                locomotor,
+            } => variant!(out, 62, actor, origin, vector, radial, locomotor),
             Self::SetTag {
                 actor,
                 tag,
@@ -345,6 +373,8 @@ record!(RouteCycleDef {
     auto_start
 });
 record!(StatusDef {
+    override_locomotor,
+    override_priority,
     modifiers,
     duration,
     period,
@@ -444,18 +474,32 @@ record!(UiButtonDef {
     visible_conditions,
     enabled_conditions
 });
-record!(ProjectileFlightDef {
-    trajectory,
-    height,
-    flight_time,
-    scatter,
+record!(VectorMotionDef {
+    min_speed,
+    acceleration,
+    drag,
+    gravity,
+    max_fall_speed,
     turn_rate,
+    homing,
+    preferred_height,
+    lift_rate,
+    ballistic_aim,
+    initial_aim,
+    flight_time,
+    launch_velocity,
+    homing_delay,
+    homing_altitude,
+    scatter,
     lifetime
 });
 record!(LocomotorDef {
     mode,
     speed,
-    projectile
+    surfaces,
+    speed_by_land,
+    turn_rate,
+    vector_motion
 });
 record!(UiSlotDef { color });
 record!(ArmorDef { parent });
@@ -496,6 +540,13 @@ impl Encode for (i32, i32, i64) {
         self.2.encode(out);
     }
 }
+impl Encode for (i64, i64, i64) {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+        self.1.encode(out);
+        self.2.encode(out);
+    }
+}
 record!(ElevationModelDef {
     damage_by_delta,
     range_by_delta
@@ -506,11 +557,12 @@ record!(TileResourceDef {
     growth,
     spread,
     pulse,
-    cells
+    cells,
+    land_types
 });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 23];
+    let mut out = vec![0x56, 0x41, 0, 24];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);

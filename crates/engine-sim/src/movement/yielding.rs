@@ -55,9 +55,10 @@ impl Sim {
         {
             return false;
         }
-        let template = &self.rules.templates()[self.entities.templates[i].0 as usize];
-        let Some(locomotor) = template
-            .locomotor
+        let Some(locomotor) = self
+            .effective_ground_locomotor(entity)
+            .ok()
+            .flatten()
             .map(|id| &self.rules.locomotors[id.0 as usize])
         else {
             return false;
@@ -77,7 +78,13 @@ impl Sim {
             };
             let cell = CellCoord { x, y };
             if forbidden.binary_search(&cell).is_err()
-                && map.can_cross(blocked, cell)
+                && map.can_cross_surfaces(blocked, cell, locomotor.surfaces.0)
+                && map.cell(cell).is_some_and(|terrain| {
+                    locomotor
+                        .speed_by_land
+                        .get(terrain.land_type as usize)
+                        .is_some_and(|speed| *speed > 0)
+                })
                 && self.movement.occupancy.owner(cell).is_none()
             {
                 destination = Some(cell);
@@ -141,6 +148,7 @@ impl Movement {
             .expect("pending yield has a reservation");
         self.occupancy.remove(destination, entity);
         unit.path.clear();
+        unit.straight = false;
         unit.orders.pop_front();
         debug_assert!(unit.orders.is_empty() && unit.request.is_none());
         self.active.set(entity.slot as usize, false);

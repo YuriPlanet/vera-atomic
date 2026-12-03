@@ -127,6 +127,7 @@ fn owner_transfer_emits_only_for_the_house_losing_its_last_tag() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,

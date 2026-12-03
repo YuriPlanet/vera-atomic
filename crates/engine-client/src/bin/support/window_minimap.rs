@@ -163,7 +163,9 @@ impl Minimap {
                 template
                     .locomotor
                     .and_then(|id| rules.locomotors.get(id.0 as usize))
-                    .is_some_and(|locomotor| locomotor.projectile.is_some())
+                    .is_some_and(|locomotor| {
+                        locomotor.mode == Some(engine_schema::LocomotorMode::Ballistic)
+                    })
             })
             .collect();
     }

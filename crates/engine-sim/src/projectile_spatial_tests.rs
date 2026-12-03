@@ -8,8 +8,10 @@ use engine_schema::compile_ini;
 #[test]
 fn ordinary_flights_cost_no_vitality_visits_when_crossing_chunks() {
     let ini = "[Entity:Shooter]\n[Entity:Target]\nVitality.MaxHP=100\n\
-[Entity:Bolt]\nLocomotor=Flight\n\
-[Locomotor:Flight]\nMode=Ballistic\nSpeed=0.5\n";
+[Entity:Bolt]\nLocomotor=Flight\nEvents=FlightArrived,FlightTimeout\n\
+[Locomotor:Flight]\nMode=Ballistic\nSpeed=0.5\n\
+[Event:FlightArrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\
+[Event:FlightTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n";
     let compiled = compile_ini("unindexed-projectiles.ini", ini).unwrap();
     let shooter = compiled.symbols.template("Shooter").unwrap();
     let target = compiled.symbols.template("Target").unwrap();
@@ -20,6 +22,7 @@ fn ordinary_flights_cost_no_vitality_visits_when_crossing_chunks() {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        land_type: 0,
                         height: 0,
                         blocked: false,
                         edges: 15,

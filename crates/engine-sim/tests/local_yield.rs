@@ -38,6 +38,7 @@ fn scenario(block_south_edge: bool) -> (Sim, [TemplateId; 6], AbilityId) {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges,
@@ -128,6 +129,7 @@ fn open_map() -> StaticMap {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -315,6 +317,7 @@ fn a_single_row_factory_exit_can_clear_into_the_cell_beyond_it() {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        land_type: 0,
                         height: 0,
                         blocked: false,
                         edges: 15,
@@ -353,6 +356,7 @@ fn a_mobile_factory_cannot_yield_to_its_own_order() {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        land_type: 0,
                         height: 0,
                         blocked: false,
                         edges: 15,

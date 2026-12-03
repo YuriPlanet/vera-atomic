@@ -72,6 +72,43 @@ fn unsupported_named_leaf_names_the_operation_and_reference() {
 }
 
 #[test]
+fn landing_events_require_map_but_projectile_timeout_does_not() {
+    for (trigger, kind) in [
+        ("OnLanded", engine_schema::EventKind::Landed),
+        ("OnLandingBlocked", engine_schema::EventKind::LandingBlocked),
+        ("OnCellEntered", engine_schema::EventKind::CellEntered),
+    ] {
+        let input = format!("[Entity:Unit]\nEvents=Test\n[Event:Test]\nEvent={trigger}\n");
+        let compiled = compile_ini("map-event.ini", &input).unwrap();
+        let event = EventId(0);
+        let error = Sim::try_new(compiled.rules, 1)
+            .err()
+            .expect("event requires a map");
+        assert!(
+            error
+                .details
+                .iter()
+                .any(|detail| detail.subject == RuntimeUnsupported::Event(event)
+                    && detail.reason == RuntimeUnsupportedReason::Trigger(kind))
+        );
+        let rules = compile_ini("map-event.ini", &input).unwrap().rules;
+        assert!(
+            Sim::try_new_on_map(
+                rules,
+                vec![HouseSetup {
+                    side: 0,
+                    alliance: 0
+                }],
+                Arc::new(StaticMap::from_cells(Vec::new()).unwrap())
+            )
+            .is_ok()
+        );
+    }
+    let rules = compile_ini("timeout.ini", "[Locomotor:F]\nMode=Ballistic\n[Entity:Shot]\nLocomotor=F\nEvents=Timeout\n[Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n").unwrap().rules;
+    assert!(Sim::try_new(rules, 1).is_ok());
+}
+
+#[test]
 fn cast_and_ejection_rejections_retain_the_named_effect() {
     for (definition, site) in [
         (

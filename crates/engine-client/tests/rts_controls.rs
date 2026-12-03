@@ -42,6 +42,7 @@ fn scene() -> SessionHost {
                     (
                         CellCoord { x, y },
                         TerrainCell {
+                            land_type: 0,
                             blocked: false,
                             edges: 15,
                             height: 0,

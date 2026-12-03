@@ -27,6 +27,7 @@ fn map() -> Arc<StaticMap> {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -45,11 +46,12 @@ const PROJECTILE: &str = "[Tag:Target]\n[Warhead:Acquire]\n\
 [Entity:Shooter]\nVitality.MaxHP=100\nWeapons.Slots=Gun\nEvents=Dealt\n\
 [Entity:Replacement]\nVitality.MaxHP=100\nEvents=Dealt\n\
 [Entity:Victim]\nVitality.MaxHP=100\nTags=Target\n\
-[Entity:Shot]\nComponents=Transform,EcaHost\nLocomotor=Shell\nEvents=Impact\n\
+[Entity:Shot]\nComponents=Transform,EcaHost\nLocomotor=Shell\nEvents=Impact,ProjectileTimeout\n\
 [SearchArea:GunAcquisition]\nRadius=8\n[WeaponSlot:Gun]\nSearchArea=GunAcquisition\nAbility=Fire\nTargetFilter=Enemy\n\
 [Filter:Enemy]\nAllowRelation=Enemy\nRequireTags=Target\n\
 [Ability:Fire]\nTriggerMode=Auto\nCooldown=100\nEffects=Eff_SpawnEntity(Shot)\n\
 [Event:Impact]\nEvent=OnReachTarget\nEffect=Eff_DealDamage(Target,20),Eff_DestroyEntity(Self)\n\
+[Event:ProjectileTimeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n\
 [Event:Dealt]\nEvent=OnPostDealDamage\nEffect=Eff_AddCounter(Global,Dealt,1)\n";
 
 #[test]

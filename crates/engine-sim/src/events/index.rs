@@ -13,6 +13,9 @@ pub(crate) enum Bucket {
     EnterContainer,
     ExitContainer,
     ReachTarget,
+    Landed,
+    LandingBlocked,
+    MotionTimeout,
     CellEntered,
     Fire,
     Counter(CounterId),
@@ -86,6 +89,9 @@ impl EventRules {
                 EventKind::EnterContainer => Bucket::EnterContainer,
                 EventKind::ExitContainer => Bucket::ExitContainer,
                 EventKind::ReachTarget => Bucket::ReachTarget,
+                EventKind::Landed => Bucket::Landed,
+                EventKind::LandingBlocked => Bucket::LandingBlocked,
+                EventKind::MotionTimeout => Bucket::MotionTimeout,
                 EventKind::CellEntered => {
                     result.tracks_cell_entries |= rule.global || !rule.templates.is_empty();
                     Bucket::CellEntered

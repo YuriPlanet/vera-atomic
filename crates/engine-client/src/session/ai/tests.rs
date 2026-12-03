@@ -29,6 +29,7 @@ fn duel(rules: &str) -> SessionHost {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        land_type: 0,
                         height: 0,
                         blocked: false,
                         edges: 15,
@@ -188,6 +189,7 @@ fn placement_falls_back_when_ore_is_empty_and_another_blueprint_cannot_fit() {
                 (
                     CellCoord { x, y: 0 },
                     TerrainCell {
+                        land_type: 0,
                         height: 0,
                         blocked: false,
                         edges: 15,

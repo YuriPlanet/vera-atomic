@@ -26,6 +26,7 @@ fn map() -> Arc<StaticMap> {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -212,6 +213,76 @@ fn moving_transform_checks_footprint_and_replaces_at_center() {
 }
 
 #[test]
+fn transform_rejects_incompatible_material_and_rolls_back_the_whole_bucket() {
+    let input = "[Counter:Morph]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+[Counter:Marker]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+[Locomotor:Both]\nMode=GroundTrack\nSpeed=0.5\nSurfaces=Ground|Water\n\
+[Locomotor:Zero]\nMode=GroundTrack\nSpeed=0.5\nSpeedByLand=Clear(0)\n\
+[Entity:Old]\nLocomotor=Both\nCounters=Morph,Marker\nEvents=Change\n\
+[Entity:Building]\n[Entity:NoSpeed]\nLocomotor=Zero\n\
+[Entity:Wide]\nFootprint=Offset(0,0),Offset(1,0)\n\
+[Event:Change]\nEvent=OnCounterChanged(Morph)\nEffect=Eff_AddCounter(Self,Marker,1),Eff_TransformEntity(Self,TARGET)\n";
+    for (target, land, neighbor) in [("Building", 3, 0), ("NoSpeed", 0, 0), ("Wide", 0, 3)] {
+        let compiled =
+            compile_ini("transform-surface.ini", &input.replace("TARGET", target)).unwrap();
+        let old = compiled.symbols.template("Old").unwrap();
+        let morph = compiled.symbols.counter("Morph").unwrap();
+        let marker = compiled.symbols.counter("Marker").unwrap();
+        let ground = TerrainCell {
+            land_type: land,
+            height: 0,
+            blocked: false,
+            edges: 15,
+        };
+        let world = Arc::new(
+            StaticMap::from_cells(vec![
+                (CellCoord { x: 0, y: 0 }, ground),
+                (
+                    CellCoord { x: 1, y: 0 },
+                    TerrainCell {
+                        land_type: neighbor,
+                        ..ground
+                    },
+                ),
+            ])
+            .unwrap(),
+        );
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            world,
+        )
+        .unwrap();
+        sim.step(&[Command::Spawn {
+            template: old,
+            house: HouseId(0),
+            position: Position {
+                x: SimFixed::from_bits(1 << 31),
+                y: SimFixed::from_bits(1 << 31),
+            },
+        }])
+        .unwrap();
+        let entity = sim.entities().next().unwrap();
+        sim.step(&[Command::AddCounter {
+            target: ScopeTarget::Entity(entity),
+            counter: morph,
+            delta: 1,
+        }])
+        .unwrap();
+        assert_eq!(sim.template(entity), Some(old));
+        assert_eq!(sim.counter(ScopeTarget::Entity(entity), marker), Some(0));
+        assert!(
+            sim.diagnostics()
+                .iter()
+                .any(|d| d.kind == DiagnosticKind::InvalidTopology)
+        );
+    }
+}
+
+#[test]
 fn container_notifications_bind_passenger_and_host() {
     let ini = "[Tag:HostTag]\n[Tag:Entered]\n[Tag:Exited]\n[Tag:HostSeen]\n\
 [Entity:Host]\nTags=HostTag\nContainer.Capacity=2\n[Entity:Unit]\nEvents=Start,EnteredEvent,Leave,ExitedEvent\n\
@@ -295,6 +366,7 @@ Op=Eff_DealDamage(Target,6)";
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,

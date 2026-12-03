@@ -37,6 +37,7 @@ fn rally_skips_non_factory_with_same_tag() {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,

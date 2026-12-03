@@ -32,6 +32,19 @@ pub(super) fn group_leaf(effect: Effect) -> Option<Effect> {
         Effect::ApplyStatus(ActorSelector::TargetGroup, id) => {
             Some(Effect::ApplyStatus(ActorSelector::Target, id))
         }
+        Effect::ApplyImpulse {
+            actor: ActorSelector::TargetGroup,
+            origin,
+            vector,
+            radial,
+            locomotor,
+        } => Some(Effect::ApplyImpulse {
+            actor: ActorSelector::Target,
+            origin,
+            vector,
+            radial,
+            locomotor,
+        }),
         Effect::RemoveStatus(ActorSelector::TargetGroup, id) => {
             Some(Effect::RemoveStatus(ActorSelector::Target, id))
         }
@@ -112,6 +125,7 @@ pub(super) fn cast_effect_problem(
                         | Effect::TransformEntity(..)
                         | Effect::TransferOwner(..)
                         | Effect::RestoreOwner(_)
+                        | Effect::ApplyImpulse { .. }
                 ))
                 && effect_supported(rules, event_rules, context, effect, timer_ok)
         };
@@ -307,6 +321,11 @@ impl Sim {
                     &mut budget,
                     Some(request.captured),
                 )?;
+                if plan.is_some()
+                    && let Some(rule) = writes.pending.iter().find_map(|write| write.impulse_rule())
+                {
+                    return Err((rule, DiagnosticKind::InvalidTopology));
+                }
                 let mut claims = Vec::new();
                 for write in &writes.pending {
                     let Some((entity, cell, rule)) = write.place_at_target() else {

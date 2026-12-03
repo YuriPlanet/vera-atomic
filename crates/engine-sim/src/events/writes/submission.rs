@@ -237,6 +237,11 @@ impl Sim {
                     }
                 }
             }
+            Write::Impulse(x, y, z, profile, explicit) => {
+                if let SlotTarget::Entity(target) = write.target {
+                    self.apply_impulse(target, (x, y, z), profile, explicit);
+                }
+            }
             Write::Heal(amount) => {
                 let SlotTarget::Entity(target) = write.target else {
                     unreachable!("heal target must be an entity");

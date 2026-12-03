@@ -54,6 +54,7 @@ fn parallel_orders_share_capacity_and_recalculate_remaining_work() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,
@@ -137,6 +138,7 @@ fn zero_speed_suspends_work_and_resuming_keeps_prior_progress() {
                     (
                         CellCoord { x, y: 0 },
                         TerrainCell {
+                            land_type: 0,
                             height: 0,
                             blocked: false,
                             edges: 15,

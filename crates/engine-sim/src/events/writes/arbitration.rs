@@ -70,6 +70,25 @@ impl Sim {
                 }
             })
             .collect();
+        let mut impulse_targets: Vec<_> = writes
+            .iter()
+            .filter_map(|write| {
+                if let (SlotTarget::Entity(entity), Write::Impulse(..)) = (write.target, write.op) {
+                    Some((entity, write.rule))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        impulse_targets.sort_unstable();
+        for &(entity, rule) in &impulse_targets {
+            if (enqueue_blocked.binary_search(&entity).is_ok()
+                && destroyed_entities.binary_search(&entity).is_err())
+                || moves.iter().any(|movement| movement.0 == entity)
+            {
+                return Err((rule, DiagnosticKind::InvalidTopology));
+            }
+        }
         moves.sort_unstable();
         for (index, &(entity, x, y, rule)) in moves.iter().enumerate() {
             if enqueue_blocked.binary_search(&entity).is_ok()
@@ -290,6 +309,15 @@ impl Sim {
                     return Err((
                         merged.rule.min(next.rule),
                         DiagnosticKind::ConflictingCounterWrites,
+                    ));
+                }
+                if let (Write::Impulse(_, _, _, a, true), Write::Impulse(_, _, _, b, true)) =
+                    (merged.op, next.op)
+                    && a != b
+                {
+                    return Err((
+                        merged.rule.min(next.rule),
+                        DiagnosticKind::ConflictingImpulseProfiles,
                     ));
                 }
                 if let (Write::HouseOutcome(a), Write::HouseOutcome(b)) = (merged.op, next.op)

@@ -29,6 +29,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> TileResourceDef {
     let growth: i64 = reader.optional("Growth").unwrap_or_default();
     let spread: i64 = reader.optional("Spread").unwrap_or_default();
     let pulse = reader.optional("Pulse");
+    let land_types = reader.optional("LandTypes").unwrap_or_default();
     let cells: Vec<Cell> = reader.optional("Cells").unwrap_or_default();
     for (key, valid, message) in [
         ("Capacity", capacity > 0, "Capacity must be positive"),
@@ -64,5 +65,6 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> TileResourceDef {
         spread,
         pulse,
         cells,
+        land_types,
     }
 }

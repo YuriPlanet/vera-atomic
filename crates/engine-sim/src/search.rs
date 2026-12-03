@@ -8,17 +8,32 @@ use std::collections::{BinaryHeap, VecDeque};
 pub(super) const SEARCH_LIMIT: usize = 100_000;
 pub(super) const FORMATION_LIMIT: usize = 65_536;
 
-pub(super) const NEIGHBORS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+pub(super) const NEIGHBORS: [(i32, i32); 8] = [
+    (1, 0),
+    (0, 1),
+    (-1, 0),
+    (0, -1),
+    (1, 1),
+    (-1, 1),
+    (-1, -1),
+    (1, -1),
+];
 
 fn distance(a: CellCoord, b: CellCoord) -> u64 {
-    (i64::from(a.x) - i64::from(b.x)).unsigned_abs()
-        + (i64::from(a.y) - i64::from(b.y)).unsigned_abs()
+    let x = (i64::from(a.x) - i64::from(b.x)).unsigned_abs();
+    let y = (i64::from(a.y) - i64::from(b.y)).unsigned_abs();
+    14 * x.min(y) + 10 * (x.max(y) - x.min(y))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SearchFailure {
     NoPath,
     Budget,
+}
+
+pub(super) struct SearchProfile<'a> {
+    pub surfaces: u8,
+    pub speed_by_land: &'a [i64; 9],
 }
 
 #[derive(Clone, Copy, Default)]
@@ -49,8 +64,8 @@ impl SearchWorkspace {
     pub(super) fn find_path(
         &mut self,
         map: &StaticMap,
-        start: CellCoord,
-        target: CellCoord,
+        (start, target): (CellCoord, CellCoord),
+        profile: &SearchProfile<'_>,
         occupied: impl Fn(CellCoord) -> bool,
         remaining_pops: &mut usize,
         path: &mut VecDeque<CellCoord>,
@@ -99,12 +114,26 @@ impl SearchWorkspace {
                     continue;
                 };
                 let next = CellCoord { x, y };
-                if !map.can_cross(cell, next) || occupied(next) {
+                let passable = |point| {
+                    map.cell(point).is_some_and(|terrain| {
+                        profile
+                            .speed_by_land
+                            .get(terrain.land_type as usize)
+                            .is_some_and(|speed| *speed > 0)
+                    }) && !occupied(point)
+                };
+                if !map.can_cross_surfaces(cell, next, profile.surfaces)
+                    || !passable(next)
+                    || (dx != 0
+                        && dy != 0
+                        && (!passable(CellCoord { x, y: cell.y })
+                            || !passable(CellCoord { x: cell.x, y })))
+                {
                     continue;
                 }
                 let index = bounds.index(next).expect("crossable neighbor is in bounds");
                 let visit = &mut self.visits[index.as_usize()];
-                let cost = cost + 1;
+                let cost = cost + if dx != 0 && dy != 0 { 14 } else { 10 };
                 if visit.stamp != self.stamp || cost < visit.cost {
                     *visit = Visit {
                         stamp: self.stamp,
@@ -183,6 +212,7 @@ mod tests {
             height: 0,
             blocked: false,
             edges: 15,
+            land_type: 0,
         };
         StaticMap::from_cells(
             (-radius..=radius)
@@ -201,8 +231,11 @@ mod tests {
         assert_eq!(
             search.find_path(
                 &map,
-                cell(0, 0),
-                cell(1, 1),
+                (cell(0, 0), cell(1, 1)),
+                &SearchProfile {
+                    surfaces: 1,
+                    speed_by_land: &[1; 9]
+                },
                 |_| false,
                 &mut budget,
                 &mut path
@@ -216,15 +249,71 @@ mod tests {
         search
             .find_path(
                 &map,
-                cell(0, 0),
-                cell(1, 1),
+                (cell(0, 0), cell(1, 1)),
+                &SearchProfile {
+                    surfaces: 1,
+                    speed_by_land: &[1; 9],
+                },
                 |_| false,
                 &mut budget,
                 &mut path,
             )
             .unwrap();
+        assert_eq!(path, VecDeque::from([cell(1, 1)]));
+        assert_eq!(budget, 18);
+    }
+
+    #[test]
+    fn diagonal_rejects_occupied_corners_and_respects_surface_speed() {
+        let map = flat(2);
+        let mut search = SearchWorkspace::default();
+        let mut path = VecDeque::new();
+        let mut budget = 100;
+        search
+            .find_path(
+                &map,
+                (cell(0, 0), cell(1, 1)),
+                &SearchProfile {
+                    surfaces: 1,
+                    speed_by_land: &[1; 9],
+                },
+                |point| point == cell(1, 0),
+                &mut budget,
+                &mut path,
+            )
+            .unwrap();
         assert_eq!(path, VecDeque::from([cell(0, 1), cell(1, 1)]));
-        assert_eq!(budget, 17);
+
+        let mut budget = 100;
+        assert_eq!(
+            search.find_path(
+                &map,
+                (cell(0, 0), cell(1, 1)),
+                &SearchProfile {
+                    surfaces: 2,
+                    speed_by_land: &[1; 9]
+                },
+                |_| false,
+                &mut budget,
+                &mut path
+            ),
+            Err(SearchFailure::NoPath)
+        );
+        let mut budget = 100;
+        assert_eq!(
+            search.find_path(
+                &map,
+                (cell(0, 0), cell(1, 1)),
+                &SearchProfile {
+                    surfaces: 1,
+                    speed_by_land: &[0; 9]
+                },
+                |_| false,
+                &mut budget,
+                &mut path
+            ),
+            Err(SearchFailure::NoPath)
+        );
     }
 
     #[test]
@@ -250,6 +339,7 @@ mod tests {
             height: 0,
             blocked: false,
             edges: 15,
+            land_type: 0,
         };
         let map = StaticMap::from_cells((0..512).map(|y| (cell(-1, y), ground)).collect()).unwrap();
         let mut next = 0;

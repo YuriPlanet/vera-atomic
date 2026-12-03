@@ -12,6 +12,7 @@ fn tile(height: i16, blocked: bool, edges: u8) -> TerrainCell {
         height,
         blocked,
         edges,
+        land_type: 0,
     }
 }
 
@@ -42,6 +43,52 @@ fn chunks_edges_and_hash_are_stable() {
     ])
     .unwrap();
     assert!(!asymmetric.can_cross(c(0, 0), c(1, 0)));
+}
+
+#[test]
+fn material_controls_surface_and_map_identity_with_strict_corners() {
+    let ground = tile(0, false, 15);
+    let water = TerrainCell {
+        land_type: 3,
+        ..ground
+    };
+    let land = StaticMap::from_cells(vec![(c(0, 0), ground), (c(1, 0), ground)]).unwrap();
+    let coast = StaticMap::from_cells(vec![(c(0, 0), ground), (c(1, 0), water)]).unwrap();
+    assert_ne!(land.fingerprint(), coast.fingerprint());
+    assert!(!coast.can_cross(c(0, 0), c(1, 0)));
+    assert!(!coast.can_cross_surfaces(c(0, 0), c(1, 0), 2));
+    assert!(coast.can_cross_surfaces(c(0, 0), c(1, 0), 3));
+    let obstructed = StaticMap::from_cells(vec![
+        (c(0, 0), water),
+        (
+            c(1, 0),
+            TerrainCell {
+                blocked: true,
+                ..water
+            },
+        ),
+    ])
+    .unwrap();
+    assert!(!obstructed.can_cross_surfaces(c(0, 0), c(1, 0), 2));
+    let diagonal = StaticMap::from_cells(vec![
+        (c(0, 0), ground),
+        (c(1, 0), ground),
+        (c(0, 1), water),
+        (c(1, 1), ground),
+    ])
+    .unwrap();
+    assert!(!diagonal.can_cross(c(0, 0), c(1, 1)));
+    assert!(diagonal.can_cross_surfaces(c(0, 0), c(1, 1), 3));
+    assert!(
+        StaticMap::from_cells(vec![(
+            c(0, 0),
+            TerrainCell {
+                land_type: 9,
+                ..ground
+            }
+        )])
+        .is_err()
+    );
 }
 
 #[test]

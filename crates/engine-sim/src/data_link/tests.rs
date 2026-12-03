@@ -23,6 +23,7 @@ fn deferred_child_update_is_atomic_and_keep_freezes_committed_value() {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        land_type: 0,
                         height: 0,
                         blocked: false,
                         edges: 15,
@@ -106,6 +107,7 @@ fn refresh_passes_are_fair_and_survive_reverse_index_churn() {
                 (
                     CellCoord { x, y },
                     TerrainCell {
+                        land_type: 0,
                         height: 0,
                         blocked: false,
                         edges: 15,

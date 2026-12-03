@@ -157,7 +157,7 @@ impl Sim {
             .into_iter()
             .map(|cell| BlueprintPreviewCell {
                 cell,
-                available: self.preflight_cell_available(cell, None),
+                available: self.preflight_cell_available(cell, None, 1),
             })
             .collect();
         let valid = cells.iter().all(|cell| cell.available);
@@ -193,7 +193,7 @@ impl Sim {
         };
         if cells
             .iter()
-            .all(|&cell| self.preflight_cell_available(cell, None))
+            .all(|&cell| self.preflight_cell_available(cell, None, 1))
         {
             Ok(Some(cells))
         } else {
@@ -236,7 +236,7 @@ impl Sim {
         let mut out = Vec::with_capacity(sorted.len());
         for &op in &sorted {
             let entity = op.entity();
-            if !self.is_alive_slot(entity) {
+            if !self.is_alive_slot(entity) || self.entities.airborne.get(entity.slot).is_some() {
                 return Err(TopologyPreflightError::Invalid);
             }
             let state = self.topology_state(entity);
@@ -244,6 +244,7 @@ impl Sim {
                 TopologyOp::Enter { host, .. } | TopologyOp::Attach { host, .. } => {
                     if !self.is_alive_slot(host)
                         || host == entity
+                        || self.entities.airborne.get(host.slot).is_some()
                         || self.entities.projectiles.get(entity.slot).is_some()
                         || self.entities.projectiles.get(host.slot).is_some()
                         || state.parent.is_some()
@@ -337,10 +338,24 @@ impl Sim {
         let Some(cells) = self.preflight_footprint(entity, center, work)? else {
             return Ok(None);
         };
-        if cells
-            .iter()
-            .all(|&cell| self.preflight_cell_available(cell, Some(reserved)))
-        {
+        let template =
+            &self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize];
+        let locomotor = (!self.topology_state(entity).blueprint)
+            .then_some(template.locomotor)
+            .flatten()
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize));
+        let surfaces = locomotor.map_or(1, |locomotor| locomotor.surfaces.0);
+        if cells.iter().all(|&cell| {
+            self.preflight_cell_available(cell, Some(reserved), surfaces)
+                && locomotor.is_none_or(|locomotor| {
+                    self.map
+                        .as_ref()
+                        .and_then(|map| map.cell(cell))
+                        .is_some_and(|terrain| {
+                            locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
+                        })
+                })
+        }) {
             Ok(Some(cells))
         } else {
             Ok(None)
@@ -362,8 +377,17 @@ impl Sim {
         Ok(self.template_cells(template, center))
     }
 
-    fn preflight_cell_available(&self, cell: CellCoord, reserved: Option<&Reservations>) -> bool {
+    fn preflight_cell_available(
+        &self,
+        cell: CellCoord,
+        reserved: Option<&Reservations>,
+        surfaces: u8,
+    ) -> bool {
         self.movement.cell_available(self.map.as_deref(), cell)
+            && self.map.as_ref().is_some_and(|map| {
+                map.cell(cell)
+                    .is_some_and(|terrain| terrain.allows_surface(surfaces))
+            })
             && !reserved.is_some_and(|reserved| reserved.contains(cell))
     }
 
@@ -452,6 +476,7 @@ mod tests {
                         (
                             CellCoord { x, y },
                             TerrainCell {
+                                land_type: 0,
                                 height: 0,
                                 blocked: false,
                                 edges: 15,

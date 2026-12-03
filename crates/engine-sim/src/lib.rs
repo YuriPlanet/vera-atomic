@@ -256,6 +256,9 @@ pub enum DiagnosticKind {
     AreaWorkLimit,
     ConflictingDamageWrites,
     ConflictingCounterWrites,
+    ConflictingImpulseProfiles,
+    ConflictingLocomotorOverrides,
+    InvalidImpulse,
     ConflictingHouseOutcomeWrites,
     InvalidDamageRewrite,
 }
@@ -277,6 +280,7 @@ pub use trace::{
     CastTraceOutcome, MAX_RULE_TRACE_PER_FRAME, RuleTraceContext, RuleTraceEvent, RuleTraceRecord,
     TraceBudget, TraceRuleOutcome, TraceStatusChange, TraceWeaponOutcome,
 };
+mod airborne;
 mod area_effects;
 mod auto_production;
 mod conditions;
@@ -329,6 +333,7 @@ mod tile_effects;
 mod tile_resources;
 mod timers;
 mod topology;
+mod vector_motion;
 pub use topology::preview::{BlueprintPreview, BlueprintPreviewCell, BlueprintPreviewError};
 mod ui_view;
 pub use ui_view::*;
@@ -380,6 +385,7 @@ pub struct Sim {
     tile_resources: tile_resources::TileResources,
     gather: gather::Gather,
     projectile_updates: Vec<projectile::FlightUpdate>,
+    airborne_scratch: airborne::Scratch,
     splash_work_remaining: usize,
     effect_work_remaining: usize,
     topology_work_remaining: usize,
@@ -544,6 +550,7 @@ impl Sim {
             tile_resources,
             gather,
             projectile_updates: Vec::new(),
+            airborne_scratch: airborne::Scratch::default(),
             splash_work_remaining: MAX_FRAME_SPLASH_WORK,
             effect_work_remaining: MAX_FRAME_EFFECT_WORK,
             topology_work_remaining: topology::preflight::MAX_TOPOLOGY_WORK,
