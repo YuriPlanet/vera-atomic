@@ -7,7 +7,7 @@ license.workspace = true
 [features]
 default = ["app", "window"]
 app = ["dep:engine-assets", "dep:engine-map", "dep:engine-net", "dep:engine-schema", "dep:engine-sim"]
-window = ["dep:wgpu", "dep:winit", "dep:pollster", "dep:bytemuck"]
+window = ["dep:wgpu", "dep:winit", "dep:pollster", "dep:bytemuck", "dep:cpal"]
 
 [dependencies]
 engine-render-proto = { path = "../engine-render-proto" }
@@ -21,6 +21,7 @@ wgpu = { version = "30", optional = true }
 winit = { version = "0.30", optional = true }
 pollster = { version = "0.4", optional = true }
 bytemuck = { version = "1", features = ["derive"], optional = true }
+cpal = { version = "0.17", optional = true }
 
 [[bin]]
 name = "vera-client"

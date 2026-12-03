@@ -12,6 +12,8 @@ use engine_render_proto::Handle;
 use engine_sim::{AbilityTarget, Command, EntityId, HouseId};
 use std::collections::BTreeSet;
 
+#[path = "window_controls/feedback.rs"]
+mod feedback;
 #[path = "window_controls/groups.rs"]
 mod groups;
 #[path = "window_controls/hotkeys.rs"]
@@ -20,12 +22,15 @@ mod hotkeys;
 mod keyboard;
 #[path = "window_controls/overlay.rs"]
 mod overlay;
+pub use feedback::{ControlFeedback, CursorKind};
 pub use groups::ControlGroups;
 #[cfg(test)]
 use groups::{GroupAction, group_action, group_matches_selection};
 pub use hotkeys::Hotkeys;
 use hotkeys::{Action, WindowKey};
-pub use overlay::{append_cursor, append_rally_points, append_shortcuts};
+pub use overlay::{
+    append_context_cursor, append_order_flash, append_rally_points, append_shortcuts,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TargetMode {
@@ -179,12 +184,21 @@ fn ordinary_click(
     }
 }
 impl super::App {
-    fn pick_entity(&self, camera: &Camera) -> Option<EntityId> {
+    pub(crate) fn pick_entity(&self, camera: &Camera) -> Option<EntityId> {
+        self.pick_at(camera, &self.display_frame, &self.display_sprites)
+    }
+
+    pub(crate) fn pick_at(
+        &self,
+        camera: &Camera,
+        frame: &engine_render_proto::RenderFramePacket,
+        sprites: &engine_client::sprite::SpriteScene,
+    ) -> Option<EntityId> {
         select_visible(
             camera,
             &self.terrain_index,
-            &self.frame.entities,
-            &self.visuals.sprites,
+            &frame.entities,
+            sprites,
             self.cursor,
             self.cursor,
         )
@@ -208,6 +222,8 @@ impl super::App {
             target,
             append: false,
         }));
+        self.controls
+            .flash(camera.world(self.cursor), CursorKind::Move);
         true
     }
 
@@ -221,32 +237,25 @@ impl super::App {
             }
             return false;
         }
-        if self.selected.is_empty() {
-            return false;
-        }
-        if let Some(entity) = self.pick_entity(camera) {
-            let Some(input) = self.session.host.input_frame(&self.frame, LOCAL_HOUSE) else {
-                return false;
-            };
-            if input.relation(Handle(entity.to_wire()))
-                != Some(engine_client::session::input::InputRelation::Enemy)
-            {
-                return false;
+        let picked = self.pick_entity(camera);
+        match self.context_cursor(camera, picked) {
+            CursorKind::Attack => {
+                let Some(entity) = picked else {
+                    return false;
+                };
+                let entities =
+                    self.selected_capability(engine_client::session::input::InputCapability::Armed);
+                if let Some(command) = attack_order(entities, entity) {
+                    self.orders.push_back(PendingInput::Ability(command));
+                    self.controls
+                        .flash(camera.world(self.cursor), CursorKind::Attack);
+                }
+                true
             }
-            let entities = input.selected(
-                &self.selected,
-                engine_client::session::input::InputCapability::Armed,
-            );
-            if let Some(command) = attack_order(entities, entity) {
-                self.orders.push_back(PendingInput::Ability(command));
-            }
-            return true;
-        }
-        let all = self.owned_selected(false);
-        if !all.is_empty() && self.owned_selected(true).len() == all.len() {
-            self.issue_target(camera, TargetMode::Rally, false)
-        } else {
-            self.issue_move(camera)
+            CursorKind::Rally => self.issue_target(camera, TargetMode::Rally, false),
+            CursorKind::Move => self.issue_move(camera),
+            CursorKind::Blocked => true,
+            _ => false,
         }
     }
 
@@ -282,7 +291,7 @@ impl super::App {
             }
             return;
         }
-        let Some(camera) = self.camera else {
+        let Some(camera) = self.display_camera else {
             return;
         };
         let target = self.sidebar.as_ref().and_then(|sidebar| sidebar.target);
@@ -326,6 +335,16 @@ impl super::App {
                                 sidebar.tactical_ability(&self.session.host, entity, role)
                         {
                             self.orders.push_back(PendingInput::Ability(command));
+                            let kind = match role {
+                                engine_client::sidebar::TacticalAbility::Deploy => {
+                                    CursorKind::Deploy
+                                }
+                                engine_client::sidebar::TacticalAbility::Repair => {
+                                    CursorKind::Repair
+                                }
+                                engine_client::sidebar::TacticalAbility::Sell => CursorKind::Sell,
+                            };
+                            self.controls.flash(camera.world(self.cursor), kind);
                         }
                         return;
                     }
@@ -362,6 +381,33 @@ impl super::App {
                 };
                 let click = (start[0] - self.cursor[0]).hypot(start[1] - self.cursor[1]) < 5.0;
                 if click {
+                    if let Some(entity) = self.pick_entity(&camera) {
+                        let handle = Handle(entity.to_wire());
+                        if self.session.host.sim().owner(entity) == Some(LOCAL_HOUSE) {
+                            if self
+                                .controls
+                                .double_click(handle, std::time::Instant::now())
+                            {
+                                self.controls.last_type = None;
+                                self.select_same_type(&camera, handle, false);
+                                return;
+                            }
+                            if !self.shift
+                                && self.selected.contains(&handle)
+                                && let Some(sidebar) = &mut self.sidebar
+                                && let Some(command) = sidebar.tactical_ability(
+                                    &self.session.host,
+                                    entity,
+                                    engine_client::sidebar::TacticalAbility::Deploy,
+                                )
+                            {
+                                self.orders.push_back(PendingInput::Ability(command));
+                                self.controls
+                                    .flash(camera.world(self.cursor), CursorKind::Deploy);
+                                return;
+                            }
+                        }
+                    }
                     let route = ordinary_click(
                         self.right_click_orders,
                         false,
@@ -376,11 +422,13 @@ impl super::App {
                 let found = select_visible(
                     &camera,
                     &self.terrain_index,
-                    &self.frame.entities,
-                    &self.visuals.sprites,
+                    &self.display_frame.entities,
+                    &self.display_sprites,
                     start,
                     self.cursor,
                 );
+                let previous_selection = self.selected.clone();
+                self.controls.last_type = None;
                 if !self.shift {
                     self.selected.clear();
                 }
@@ -393,6 +441,9 @@ impl super::App {
                     .collect();
                 self.selected
                     .extend(found.into_iter().filter(|handle| local.contains(handle)));
+                if self.selected != previous_selection && !self.selected.is_empty() {
+                    self.queue_selection_voice();
+                }
             }
             (MouseButton::Right, ElementState::Pressed) => {
                 self.right_pressed = Some(self.cursor);
@@ -477,8 +528,8 @@ impl super::App {
             select_visible(
                 camera,
                 &self.terrain_index,
-                &self.frame.entities,
-                &self.visuals.sprites,
+                &self.display_frame.entities,
+                &self.display_sprites,
                 self.cursor,
                 self.cursor,
             )
@@ -501,6 +552,13 @@ impl super::App {
             return false;
         };
         self.orders.push_back(PendingInput::Ability(command));
+        let kind = match mode {
+            TargetMode::Guard => CursorKind::Guard,
+            TargetMode::AttackMove => CursorKind::AttackMove,
+            TargetMode::Rally => CursorKind::Rally,
+            TargetMode::ForceAttack => CursorKind::ForceAttack,
+        };
+        self.controls.flash(camera.world(self.cursor), kind);
         self.order_rejected = false;
         true
     }

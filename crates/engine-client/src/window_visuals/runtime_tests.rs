@@ -237,6 +237,44 @@ fn image(visuals: &SceneVisuals, entity: Entity, index: usize) -> Arc<SpriteFram
 }
 
 #[test]
+fn subframe_body_turn_uses_cached_sprites_without_rotating_turret() {
+    let compiled = compile_ini(
+        "practice",
+        "[Entity:Scout]\n[Entity:Tank]\nWeapons.Slots=Gun\n[WeaponSlot:Gun]\n",
+    )
+    .unwrap();
+    let text = INI.replace(
+        "[Visual:Tank]",
+        "[Visual:Tank]\nBodyTurnPerTick=16384\nIdle.Start=1\nIdle.Facings=8",
+    );
+    let config =
+        VisualConfig::compile("visual", &text, &compiled.rules, &compiled.symbols).unwrap();
+    let mut visuals = SceneVisuals::load(config, &Practice, None).unwrap();
+    let mut tank = entity(1, compiled.symbols.template("Tank").unwrap().0, 0, 0);
+    update(&mut visuals, 1, &[tank], &[]);
+    tank.facing = 16384;
+    update(&mut visuals, 2, &[tank], &[]);
+    let mut start = visuals.sprites.clone();
+    let mut middle = visuals.sprites.clone();
+    let mut end = visuals.sprites.clone();
+    visuals.interpolate_facing(&mut start, 0.0).unwrap();
+    visuals.interpolate_facing(&mut middle, 0.5).unwrap();
+    visuals.interpolate_facing(&mut end, 1.0).unwrap();
+    assert!(!Arc::ptr_eq(
+        &start.instances[0].frame,
+        &middle.instances[0].frame
+    ));
+    assert!(!Arc::ptr_eq(
+        &middle.instances[0].frame,
+        &end.instances[0].frame
+    ));
+    assert!(Arc::ptr_eq(
+        &start.instances[1].frame,
+        &end.instances[1].frame
+    ));
+}
+
+#[test]
 fn turret_tracks_a_live_target_at_a_bounded_rate_and_only_the_barrel_recoils() {
     let Fixture {
         mut visuals,

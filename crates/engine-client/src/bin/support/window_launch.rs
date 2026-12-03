@@ -21,16 +21,18 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let is_grid = args.first().is_some_and(|arg| arg == "--grid");
     if !is_spawn && !is_grid && args.len() < 3 {
         return Err(
-            "Usage: vera-client <game-directory> <archive> <map-entry> [count] or vera-client --grid --scene INI\nOptions: [--ai INI] [--scene INI] [--frames N] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--hotkeys INI] [--csf PATH] [--strings INI] [--audio INI] [--right-click-orders]".into(),
+            "Usage: vera-client <game-directory> <archive> <map-entry> [count] or vera-client --grid --scene INI\nOptions: [--ai INI] [--scene INI] [--frames N] [--tps 15|20|30|60] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--hotkeys INI] [--csf PATH] [--strings INI] [--audio INI] [--mute] [--right-click-orders]".into(),
         );
     }
     let mut count = 1000;
     let mut count_set = false;
     let mut frames = None;
+    let mut tps = None;
     let mut record = None;
     let mut scene_file = None;
     let mut config_paths = ConfigPaths::default();
     let mut right_click_orders = false;
+    let mut audio_muted = false;
     let mut i = if is_spawn || is_grid { 1 } else { 3 };
     while i < args.len() {
         let flag = args[i].as_str();
@@ -55,9 +57,24 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             ));
         } else if args[i] == "--right-click-orders" {
             right_click_orders = true;
+        } else if args[i] == "--mute" {
+            audio_muted = true;
+        } else if args[i] == "--tps" {
+            i += 1;
+            if tps.is_some() {
+                return Err("--tps may only be specified once".into());
+            }
+            let rate = args
+                .get(i)
+                .ok_or("--tps requires a value")?
+                .parse::<u32>()?;
+            if timing::tick_interval(rate).is_none() {
+                return Err("--tps must be 15, 20, 30, or 60".into());
+            }
+            tps = Some(rate);
         } else if is_spawn {
             return Err(
-                "-SPAWN accepts --visuals INI, --sidebar INI, --hotkeys INI, --csf PATH, --strings INI, --audio INI and --right-click-orders".into(),
+                "-SPAWN accepts --visuals INI, --sidebar INI, --hotkeys INI, --csf PATH, --strings INI, --audio INI, --mute, --tps and --right-click-orders".into(),
             );
         } else if args[i] == "--rules" {
             i += 1;
@@ -135,12 +152,28 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     }
     session.host.enable_presentation();
     let frame = session.host.snapshot();
+    let previous_frame = frame.clone();
+    let tps = tps.unwrap_or(15);
+    let tick_period = timing::tick_interval(tps).expect("validated rate");
     let visual_alpha = session.host.visual_alpha();
     let meter_colors = meter_colors(session.host.rules());
-    let sidebar = files.sidebar(session.host.rules(), session.host.symbols(), None)?;
+    let mut sidebar = files.sidebar(session.host.rules(), session.host.symbols(), None)?;
+    let mut minimap = sidebar.as_mut().map(|sidebar| {
+        sidebar.enable_minimap();
+        let mut minimap = window_minimap::Minimap::new(session.host.terrain());
+        minimap.set_rules(session.host.rules());
+        minimap
+    });
     let audio = files
-        .audio(session.host.symbols())?
+        .audio(session.host.rules(), session.host.symbols())?
         .map(engine_client::presentation::audio::AudioScheduler::new);
+    let audio_player = audio.as_ref().filter(|_| !audio_muted).map(|schedule| {
+        window_audio::player(
+            config_paths.audio.as_deref(),
+            art.as_ref().map(|art| art.source()),
+            schedule.config(),
+        )
+    });
     let bounds = session.host.map().bounds();
     let mut visuals = match (
         files.visual_config(session.host.rules(), session.host.symbols())?,
@@ -150,7 +183,12 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         (Some(_), None) => return Err("authored grids use built-in graphics".into()),
         (None, _) => SceneVisuals::new(bounds),
     };
+    if let Some(minimap) = &mut minimap {
+        minimap.set_house_colors(visuals.config());
+    }
     visuals.update(&frame, &frame.transient_fx.cues, &visual_alpha)?;
+    let display_frame = frame.clone();
+    let display_sprites = visuals.sprites.clone();
     let cache_stats = CacheStats::default();
     let terrain = session.host.terrain();
     let (terrain_index, terrain_geometry) = if let Some(art) = &art {
@@ -180,13 +218,22 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         window_size,
         session,
         frame,
+        previous_frame,
+        display_frame,
+        display_sprites,
         presentation: Handoff::new(PRESENTATION_QUEUE_CAPACITY),
         audio,
+        audio_player,
+        audio_feedback: Default::default(),
+        audio_muted,
         audio_started: 0,
         audio_dropped: 0,
         visuals,
+        shake: Default::default(),
         sidebar,
         sidebar_pressed: None,
+        minimap,
+        dragging_minimap: false,
         visual_alpha,
         meter_colors,
         terrain_index,
@@ -194,14 +241,18 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         cache_stats,
         gpu: None,
         camera: None,
+        display_camera: None,
         selected: BTreeSet::new(),
         cursor: [0.0, 0.0],
+        cursor_inside: false,
+        focused: true,
         world_pressed: None,
         pan: None,
         right_pressed: None,
         right_dragged: false,
         right_click_orders,
         hotkeys,
+        controls: Default::default(),
         center_on_observer: scene_file.is_some(),
         tactical_mode: None,
         shift: false,
@@ -212,7 +263,11 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         last_group: None,
         patrol: None,
         orders: VecDeque::new(),
-        next_tick: Instant::now() + TICK,
+        next_tick: Instant::now() + tick_period,
+        next_redraw: Instant::now(),
+        last_camera_tick: Instant::now(),
+        tick_period,
+        tps,
         frames,
         recording: record.is_some(),
         ticks: 0,

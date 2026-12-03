@@ -1,0 +1,278 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use engine_assets::{ArchiveSource, AssetError, SharedBytes};
+
+use engine_client::{
+    presentation::audio::{AudioConfig, AudioEvent},
+    session::{SessionHost, audio_output::AudioPlayer},
+};
+use engine_render_proto::{
+    Entity, Handle, RenderFramePacket,
+    fx::{AudioTrigger, Cue, CueKind, Point},
+};
+use engine_schema::CounterId;
+use engine_sim::{AbilityDiagnosticKind, Command, EntityId, ProductionDiagnosticKind, ScopeTarget};
+
+use super::window_sidebar::LOCAL_HOUSE;
+
+const VOICE_INTERVAL: Duration = Duration::from_millis(250);
+const UI_SEQUENCE: u32 = u32::MAX - 7;
+const CENTER: Point = Point { x: 0, y: 0, z: 0 };
+
+struct NoArchives;
+
+impl ArchiveSource for NoArchives {
+    fn read(&self, _name: &str, _max: usize) -> Result<Option<SharedBytes>, AssetError> {
+        Ok(None)
+    }
+}
+
+pub(super) fn player(
+    ini_path: Option<&Path>,
+    assets: Option<&impl ArchiveSource>,
+    config: &AudioConfig,
+) -> AudioPlayer {
+    let base = ini_path
+        .and_then(Path::parent)
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    assets.map_or_else(
+        || AudioPlayer::new(base, &NoArchives, config),
+        |assets| AudioPlayer::new(base, assets, config),
+    )
+}
+
+#[derive(Clone, Copy)]
+struct Prompt {
+    event: AudioEvent,
+    template: Option<u32>,
+    position: Point,
+}
+
+impl Prompt {
+    fn for_entity(event: AudioEvent, entity: &Entity) -> Self {
+        Self {
+            event,
+            template: Some(entity.template_id),
+            position: Point {
+                x: entity.x,
+                y: entity.y,
+                z: entity.z,
+            },
+        }
+    }
+
+    fn global(event: AudioEvent) -> Self {
+        Self {
+            event,
+            template: None,
+            position: CENTER,
+        }
+    }
+
+    fn trigger(self, config: &AudioConfig, frame: u64, offset: u32) -> Option<AudioTrigger> {
+        config.trigger_ui(
+            self.event,
+            self.template,
+            frame,
+            UI_SEQUENCE + offset,
+            self.position,
+        )
+    }
+}
+
+fn owned(frame: &RenderFramePacket, handle: Handle) -> Option<&Entity> {
+    frame
+        .entities
+        .iter()
+        .find(|entity| entity.handle == handle && entity.house == LOCAL_HOUSE.0)
+}
+
+#[derive(Default)]
+pub(super) struct AudioFeedback {
+    selection: Option<Handle>,
+    order: Option<Prompt>,
+    eva: Option<Prompt>,
+    last_voice: Option<Instant>,
+    low_power: bool,
+}
+
+impl AudioFeedback {
+    pub(super) fn selected(&mut self, handle: Option<Handle>) {
+        self.selection = handle;
+    }
+
+    pub(super) fn submitted(
+        &mut self,
+        host: &SessionHost,
+        frame: &RenderFramePacket,
+        command: &Command,
+        rejected: bool,
+    ) {
+        match command {
+            Command::Move { entities, .. } | Command::Patrol { entities, .. } if !rejected => {
+                self.order = order_voice(frame, AudioEvent::Move, entities);
+            }
+            Command::Attack { entities, .. }
+            | Command::AttackMove { entities, .. }
+            | Command::ForceAttack { entities, .. }
+                if !rejected =>
+            {
+                self.order = order_voice(frame, AudioEvent::Attack, entities);
+            }
+            Command::RequestAbility {
+                caster, ability, ..
+            } => {
+                let Some(caster) = owned(frame, Handle(caster.to_wire())) else {
+                    return;
+                };
+                let Some(definition) = host.rules().abilities.get(ability.0 as usize) else {
+                    return;
+                };
+                let insufficient = if definition.queue_manager.is_some() {
+                    host.sim()
+                        .production_diagnostics()
+                        .iter()
+                        .any(|item| item.kind == ProductionDiagnosticKind::InsufficientFunds)
+                } else {
+                    host.sim()
+                        .ability_diagnostics()
+                        .iter()
+                        .any(|item| item.kind == AbilityDiagnosticKind::InsufficientFunds)
+                };
+                if rejected && insufficient {
+                    self.eva = Some(Prompt::for_entity(AudioEvent::Funds, caster));
+                } else if !rejected && definition.queue_manager.is_some() {
+                    self.eva = Some(Prompt::for_entity(AudioEvent::Building, caster));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn triggers(
+        &mut self,
+        config: &AudioConfig,
+        host: &SessionHost,
+        previous: &RenderFramePacket,
+        current: &RenderFramePacket,
+        cues: &[Cue],
+        now: Instant,
+    ) -> Vec<AudioTrigger> {
+        let selected = self
+            .selection
+            .take()
+            .and_then(|handle| owned(current, handle));
+        let voice = self
+            .order
+            .take()
+            .or_else(|| selected.map(|entity| Prompt::for_entity(AudioEvent::Select, entity)));
+        let voice = voice
+            .filter(|_| voice_ready(self.last_voice, now))
+            .and_then(|prompt| prompt.trigger(config, current.frame, 0));
+        if voice.is_some() {
+            self.last_voice = Some(now);
+        }
+        let low_power = std::mem::replace(&mut self.low_power, low_power(config, host));
+        let low_power =
+            (!low_power && self.low_power).then_some(Prompt::global(AudioEvent::LowPower));
+        let ready = cues.iter().find_map(|cue| match cue.kind {
+            CueKind::UnitProduced { entity, .. } => owned(current, entity).and_then(|entity| {
+                Prompt::for_entity(AudioEvent::Ready, entity).trigger(config, current.frame, 2)
+            }),
+            _ => None,
+        });
+        let under_attack = cues.iter().find_map(|cue| match cue.kind {
+            CueKind::DamageApplied { entity, .. } => owned(current, entity)
+                .or_else(|| owned(previous, entity))
+                .filter(|entity| {
+                    !entity.blueprint_pending
+                        && entity.health.is_some()
+                        && host.rules().templates()[entity.template_id as usize]
+                            .locomotor
+                            .is_none()
+                })
+                .and_then(|entity| {
+                    Prompt::for_entity(AudioEvent::BaseUnderAttack, entity).trigger(
+                        config,
+                        current.frame,
+                        4,
+                    )
+                }),
+            _ => None,
+        });
+        [
+            voice,
+            self.eva
+                .take()
+                .and_then(|prompt| prompt.trigger(config, current.frame, 1)),
+            ready,
+            low_power.and_then(|prompt| prompt.trigger(config, current.frame, 3)),
+            under_attack,
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
+
+fn voice_ready(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|last| now.saturating_duration_since(last) >= VOICE_INTERVAL)
+}
+
+fn order_voice(frame: &RenderFramePacket, event: AudioEvent, ids: &[EntityId]) -> Option<Prompt> {
+    ids.iter()
+        .find_map(|id| owned(frame, Handle(id.to_wire())))
+        .map(|entity| Prompt::for_entity(event, entity))
+}
+
+fn low_power(config: &AudioConfig, host: &SessionHost) -> bool {
+    let value = |counter| {
+        host.sim()
+            .counter(ScopeTarget::House(LOCAL_HOUSE), CounterId(counter))
+    };
+    config
+        .power_counter()
+        .and_then(value)
+        .is_some_and(|supply| supply < config.power_demand_counter().and_then(value).unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voice_cooldown_follows_wall_time() {
+        let now = Instant::now();
+        assert!(voice_ready(None, now));
+        assert!(!voice_ready(Some(now), now + Duration::from_millis(249)));
+        assert!(voice_ready(Some(now), now + Duration::from_millis(250)));
+    }
+
+    #[test]
+    #[ignore = "requires an owned RA2/YR installation in VERA_RETAIL_ASSETS"]
+    fn owned_retail_audio_decodes_without_opening_a_device() {
+        let dir = std::env::var_os("VERA_RETAIL_ASSETS").expect("set VERA_RETAIL_ASSETS");
+        let source = crate::support::retail::open_audio_sources(Path::new(&dir)).unwrap();
+        let symbols = engine_schema::compile_ini(
+            "rules.ini",
+            include_str!("../../../scenarios/anytown/rules.ini"),
+        )
+        .unwrap()
+        .symbols;
+        let config = AudioConfig::compile(
+            "audio.ini",
+            include_str!("../../../scenarios/anytown/audio.ini"),
+            &symbols,
+        )
+        .unwrap();
+        let player = AudioPlayer::new(Path::new("."), &source, &config);
+        assert_eq!(player.decoded_count(), 29);
+    }
+}

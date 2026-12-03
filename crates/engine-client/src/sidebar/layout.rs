@@ -63,8 +63,53 @@ pub struct SidebarLayout {
     panel: usize,
     revision: u64,
     hits: Vec<([f32; 4], Hit)>,
+    details: Vec<([f32; 4], Vec<String>, usize)>,
 }
 impl SidebarLayout {
+    pub fn batch_limit_at(&self, point: [f32; 2]) -> usize {
+        self.details
+            .iter()
+            .rev()
+            .find(|(rect, _, _)| contains(*rect, point))
+            .map_or(1, |(_, _, count)| *count)
+    }
+
+    pub fn tooltip(&self, point: [f32; 2]) -> Vec<SidebarDraw> {
+        let Some((_, lines, _)) = self
+            .details
+            .iter()
+            .rev()
+            .find(|(rect, _, _)| contains(*rect, point))
+        else {
+            return Vec::new();
+        };
+        let width = 210.0_f32.min(self.bounds[0].max(0.0));
+        if width < 30.0 {
+            return Vec::new();
+        }
+        let height = 8.0 + lines.len() as f32 * 12.0;
+        let area = [
+            self.bounds[0] - width,
+            point[1].min((self.bounds[3] - height).max(0.0)),
+            self.bounds[0],
+            0.0,
+        ];
+        let area = [area[0], area[1], area[2], area[1] + height];
+        let mut draws = vec![SidebarDraw::Rect {
+            rect: area,
+            color: [0.04, 0.06, 0.05, 0.96],
+        }];
+        for (index, line) in lines.iter().enumerate() {
+            text(
+                &mut draws,
+                area,
+                [area[0] + 4.0, area[1] + 4.0 + index as f32 * 12.0],
+                line,
+                [0.92, 0.92, 0.88, 1.0],
+            );
+        }
+        draws
+    }
     /// True for the complete sidebar, including non-interactive background.
     pub fn contains(&self, point: [f32; 2]) -> bool {
         contains(self.bounds, point)
@@ -209,6 +254,7 @@ impl Sidebar {
             panel: self.active,
             revision: self.revision,
             hits: Vec::new(),
+            details: Vec::new(),
         };
         let foreground = [0.92, 0.92, 0.88, 1.0];
         rect(&mut out.draws, bounds, bounds, [0.06, 0.08, 0.09, 0.96]);
@@ -220,9 +266,9 @@ impl Sidebar {
         for (i, panel) in self.config.panels.iter().enumerate() {
             let tab = [
                 bounds[0] + tab_width * i as f32,
-                0.0,
+                self.top_inset,
                 bounds[0] + tab_width * (i + 1) as f32,
-                tab_height,
+                self.top_inset + tab_height,
             ];
             if let Some(hit) = rect(
                 &mut out.draws,
@@ -255,7 +301,10 @@ impl Sidebar {
         text(
             &mut out.draws,
             bounds,
-            [bounds[0] + 4.0, self.config.tab_height as f32 + 4.0],
+            [
+                bounds[0] + 4.0,
+                self.top_inset + self.config.tab_height as f32 + 4.0,
+            ],
             self.text("UI:UNAVAILABLE", "UI UNAVAILABLE"),
             [0.92, 0.92, 0.88, 1.0],
         );
@@ -321,7 +370,7 @@ impl Sidebar {
             );
             return out;
         }
-        let tab_height = self.config.tab_height as f32;
+        let tab_height = self.top_inset + self.config.tab_height as f32;
         let mut status = [""; 3];
         let mut lines = 0;
         for (slot, (key, fallback)) in status.iter_mut().zip(hints) {
@@ -431,122 +480,170 @@ impl Sidebar {
             };
             let mut ratio = None;
             let mut enabled = can_rule;
-            let action = match def.action {
-                Action::PreviewBlueprint(ability) => {
-                    let entity = focused.filter(|entity| {
-                        self.config
-                            .blueprint
-                            .get(entity.template as usize)
-                            .copied()
-                            .unwrap_or(false)
-                            && pending_blueprints.contains(&entity.entity)
-                    });
-                    enabled &= entity.is_some();
-                    if let Some(ability) = ability {
-                        enabled &= entity.is_some_and(|entity| {
-                            self.config
-                                .mounted_abilities
-                                .get(entity.template as usize)
-                                .is_some_and(|ids| ids.contains(&ability))
-                                && entity.abilities.iter().any(|view| {
-                                    view.ability == ability.0
-                                        && view.phase == AbilityPhase::Idle
-                                        && !view.busy
-                                        && !view.suspended
-                                })
-                        });
-                    }
-                    entity.map(|entity| SidebarAction::PreviewBlueprint {
-                        entity: entity.entity,
-                        ability,
-                    })
-                }
+            let mut batch_limit = 1;
+            let ready = match def.action {
                 Action::RequestAbility(ability) => {
-                    let caster = match panel.context {
-                        PanelContext::House => house_abilities
-                            .iter()
-                            .filter(|(_, id)| *id == ability.0)
-                            .map(|(handle, _)| *handle)
-                            .min(),
-                        PanelContext::Entity => focused
-                            .filter(|entity| {
+                    self.ready.iter().find(|(id, _, _)| *id == ability).copied()
+                }
+                Action::PreviewBlueprint(_) => None,
+            };
+            let action = if let Some((_, entity, ability)) = ready {
+                enabled = true;
+                status = self.text("UI:READY", "READY").to_owned();
+                Some(SidebarAction::PreviewBlueprint { entity, ability })
+            } else {
+                match def.action {
+                    Action::PreviewBlueprint(ability) => {
+                        let entity = focused.filter(|entity| {
+                            self.config
+                                .blueprint
+                                .get(entity.template as usize)
+                                .copied()
+                                .unwrap_or(false)
+                                && pending_blueprints.contains(&entity.entity)
+                        });
+                        enabled &= entity.is_some();
+                        if let Some(ability) = ability {
+                            enabled &= entity.is_some_and(|entity| {
                                 self.config
                                     .mounted_abilities
                                     .get(entity.template as usize)
                                     .is_some_and(|ids| ids.contains(&ability))
-                            })
-                            .map(|entity| entity.entity),
-                    };
-                    enabled &= caster.is_some();
-                    if let Some((manager, scope)) = def.manager {
-                        let q = packet.queues.iter().find(|q| match (scope, q.key) {
-                            (Scope::House, QueueKey::House { manager: id }) => id == manager.0,
-                            (
-                                Scope::Entity,
-                                QueueKey::Entity {
-                                    entity,
-                                    manager: id,
-                                },
-                            ) => Some(entity) == self.focus && id == manager.0,
-                            _ => false,
-                        });
-                        enabled &=
-                            q.is_some_and(|queue| queue.orders.len() < usize::from(queue.capacity));
-                        if let Some(queue) = q {
-                            status = format!("{}/{}", queue.orders.len(), queue.capacity);
-                            if let Some(order) =
-                                queue.orders.iter().find(|order| order.ability == ability.0)
-                            {
-                                status = format!(
-                                    "{} {}/{}",
-                                    production_phase(self, order.phase),
-                                    queue.orders.len(),
-                                    queue.capacity
-                                );
-                                ratio = order.progress.and_then(progress);
+                                    && entity.abilities.iter().any(|view| {
+                                        view.ability == ability.0
+                                            && view.phase == AbilityPhase::Idle
+                                            && !view.busy
+                                            && !view.suspended
+                                    })
+                            });
+                        }
+                        entity.map(|entity| SidebarAction::PreviewBlueprint {
+                            entity: entity.entity,
+                            ability,
+                        })
+                    }
+                    Action::RequestAbility(ability) => {
+                        let caster = match panel.context {
+                            PanelContext::House => house_abilities
+                                .iter()
+                                .filter(|(_, id)| *id == ability.0)
+                                .map(|(handle, _)| *handle)
+                                .min(),
+                            PanelContext::Entity => focused
+                                .filter(|entity| {
+                                    self.config
+                                        .mounted_abilities
+                                        .get(entity.template as usize)
+                                        .is_some_and(|ids| ids.contains(&ability))
+                                })
+                                .map(|entity| entity.entity),
+                        };
+                        enabled &= caster.is_some();
+                        if let Some((manager, scope)) = def.manager {
+                            let q = packet.queues.iter().find(|q| match (scope, q.key) {
+                                (Scope::House, QueueKey::House { manager: id }) => id == manager.0,
+                                (
+                                    Scope::Entity,
+                                    QueueKey::Entity {
+                                        entity,
+                                        manager: id,
+                                    },
+                                ) => Some(entity) == self.focus && id == manager.0,
+                                _ => false,
+                            });
+                            enabled &= q.is_some_and(|queue| {
+                                queue.orders.len() < usize::from(queue.capacity)
+                            });
+                            if let Some(queue) = q {
+                                batch_limit = usize::from(queue.capacity)
+                                    .saturating_sub(queue.orders.len())
+                                    .min(5);
+                                status = format!("{}/{}", queue.orders.len(), queue.capacity);
+                                if let Some(order) =
+                                    queue.orders.iter().find(|order| order.ability == ability.0)
+                                {
+                                    status = format!(
+                                        "{} {}/{}",
+                                        production_phase(self, order.phase),
+                                        queue.orders.len(),
+                                        queue.capacity
+                                    );
+                                    ratio = order.progress.and_then(progress);
+                                }
+                            } else {
+                                status = self.text("UI:QUEUEUNKNOWN", "QUEUE UNKNOWN").into();
                             }
                         } else {
-                            status = self.text("UI:QUEUEUNKNOWN", "QUEUE UNKNOWN").into();
-                        }
-                    } else {
-                        let ability_view = caster
-                            .and_then(|caster| {
-                                packet
-                                    .selected
-                                    .iter()
-                                    .find(|entity| entity.entity == caster)
-                            })
-                            .and_then(|entity| {
-                                entity
-                                    .abilities
-                                    .iter()
-                                    .find(|view| view.ability == ability.0)
+                            let ability_view = caster
+                                .and_then(|caster| {
+                                    packet
+                                        .selected
+                                        .iter()
+                                        .find(|entity| entity.entity == caster)
+                                })
+                                .and_then(|entity| {
+                                    entity
+                                        .abilities
+                                        .iter()
+                                        .find(|view| view.ability == ability.0)
+                                });
+                            enabled &= ability_view.is_some_and(|view| {
+                                view.phase == AbilityPhase::Idle && !view.busy && !view.suspended
                             });
-                        enabled &= ability_view.is_some_and(|view| {
-                            view.phase == AbilityPhase::Idle && !view.busy && !view.suspended
-                        });
-                        if let Some(view) = ability_view {
-                            status = if view.waiting_for_funds {
-                                self.text("UI:NOFUNDS", "NO FUNDS").into()
-                            } else if view.zero_speed {
-                                self.text("UI:PAUSED", "PAUSED").into()
+                            if let Some(view) = ability_view {
+                                status = if view.waiting_for_funds {
+                                    self.text("UI:NOFUNDS", "NO FUNDS").into()
+                                } else if view.zero_speed {
+                                    self.text("UI:PAUSED", "PAUSED").into()
+                                } else {
+                                    ability_phase(self, view.phase).into()
+                                };
+                                ratio = view.progress.and_then(progress);
                             } else {
-                                ability_phase(self, view.phase).into()
-                            };
-                            ratio = view.progress.and_then(progress);
-                        } else {
-                            status = self.text("UI:ABILITYUNKNOWN", "ABILITY UNKNOWN").into();
+                                status = self.text("UI:ABILITYUNKNOWN", "ABILITY UNKNOWN").into();
+                            }
                         }
+                        caster.map(|caster| SidebarAction::RequestAbility { caster, ability })
                     }
-                    caster.map(|caster| SidebarAction::RequestAbility { caster, ability })
                 }
             };
-            let color = if enabled {
+            let color = if ready.is_some() {
+                if (packet.frame / 8).is_multiple_of(2) {
+                    [0.65, 0.57, 0.12, 1.0]
+                } else {
+                    [0.4, 0.42, 0.12, 1.0]
+                }
+            } else if enabled {
                 [0.22, 0.31, 0.25, 1.0]
             } else {
                 [0.17, 0.17, 0.17, 1.0]
             };
             if let Some(visible) = rect(&mut out.draws, body_bounds, button_rect, color) {
+                let mut details = vec![def.label.clone()];
+                if let Some((name, amount)) = &def.cost {
+                    details.push(format!("{}: {}", name, amount));
+                } else {
+                    details.push("COST: NONE".to_owned());
+                }
+                details.push(if status.is_empty() {
+                    if enabled { "AVAILABLE" } else { "UNAVAILABLE" }.to_owned()
+                } else {
+                    status.clone()
+                });
+                details.push(format!(
+                    "UI CONDITIONS: {}",
+                    if can_rule {
+                        "MET"
+                    } else {
+                        "NOT MET OR UNKNOWN"
+                    }
+                ));
+                if def.conditions.is_empty() {
+                    details.push("REQUIREMENTS: NONE".to_owned());
+                } else {
+                    details.extend(def.conditions.iter().take(6).cloned());
+                }
+                out.details.push((visible, details, batch_limit));
                 // A partially clipped row is never activated outside its visible area.
                 out.hits.push((
                     visible,

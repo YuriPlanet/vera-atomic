@@ -1,0 +1,59 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Presentation-only samples for body and body-attached visual layers.
+use super::SceneVisuals;
+use engine_client::{
+    sprite::SpriteScene,
+    visuals::{VisualError, VisualPose},
+};
+use engine_render_proto::Entity;
+
+pub(super) struct Sample {
+    pub index: usize,
+    pub entity: Entity,
+    pub previous: u16,
+    pub pose: VisualPose,
+    pub layer: Option<usize>,
+}
+
+fn short_arc(previous: u16, current: u16, alpha: f32) -> u16 {
+    let delta = i32::from(current.wrapping_sub(previous) as i16);
+    previous.wrapping_add((delta as f32 * alpha.clamp(0.0, 1.0)).round() as i32 as u16)
+}
+
+impl SceneVisuals {
+    /// Reuses the asset cache; does not mutate simulation observations or turret aim.
+    pub fn interpolate_facing(
+        &mut self,
+        sprites: &mut SpriteScene,
+        alpha: f32,
+    ) -> Result<(), VisualError> {
+        let Some((config, assets)) = &mut self.assets else {
+            return Ok(());
+        };
+        for sample in &self.body_samples {
+            let mut entity = sample.entity;
+            entity.facing = short_arc(sample.previous, entity.facing, alpha);
+            let resolved = if let Some(layer) = sample.layer {
+                assets.resolve_layer(config, &entity, layer, sample.pose)?
+            } else {
+                assets.resolve_frame(config, &entity, sample.pose)?
+            };
+            sprites.instances[sample.index].frame = resolved.frame;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_arc;
+    #[test]
+    fn interpolates_both_ways_across_wrap_without_turning_the_long_way() {
+        assert_eq!(short_arc(65_000, 536, 0.0), 65_000);
+        assert_eq!(short_arc(65_000, 536, 0.5), 0);
+        assert_eq!(short_arc(65_000, 536, 1.0), 536);
+        assert_eq!(short_arc(536, 65_000, 0.5), 0);
+    }
+}

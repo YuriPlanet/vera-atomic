@@ -26,6 +26,7 @@ mod markers;
 mod runtime_tests;
 #[cfg(test)]
 mod skirmish_tests;
+mod subframe;
 pub use effects::append_effects;
 use effects::{Effect, Shape, Smudges};
 pub use gauges::{append_meters, meter_colors};
@@ -41,6 +42,7 @@ pub struct SceneVisuals {
     pub sprites: SpriteScene,
     pub authored_sprites: usize,
     animation: animation::Animation,
+    body_samples: Vec<subframe::Sample>,
     effects: Vec<Effect>,
     smudges: Smudges,
 }
@@ -120,6 +122,7 @@ impl SceneVisuals {
         }
 
         self.sprites.instances.clear();
+        self.body_samples.clear();
         self.authored_sprites = 0;
         self.animation.index_targets(frame);
         if let Some((config, assets)) = &mut self.assets {
@@ -145,6 +148,19 @@ impl SceneVisuals {
                 }) {
                     let layer_pose = layer.pose_with_motion(now, started, moving);
                     let resolved = assets.resolve_layer(config, entity, index, layer_pose)?;
+                    if !layer.turret_facing
+                        && let Some(previous) = sprite
+                            .previous_body_facing
+                            .filter(|&old| old != entity.facing)
+                    {
+                        self.body_samples.push(subframe::Sample {
+                            index: self.sprites.instances.len(),
+                            entity: *entity,
+                            previous,
+                            pose: layer_pose,
+                            layer: Some(index),
+                        });
+                    }
                     self.sprites.instances.push(SpriteInstance {
                         entity: entity.handle,
                         frame: resolved.frame,
@@ -156,6 +172,18 @@ impl SceneVisuals {
                 }
                 let pose = def.pose_with_motion(now, started, moving);
                 let resolved = assets.resolve_frame(config, entity, pose)?;
+                if let Some(previous) = sprite
+                    .previous_body_facing
+                    .filter(|&old| old != entity.facing)
+                {
+                    self.body_samples.push(subframe::Sample {
+                        index: self.sprites.instances.len(),
+                        entity: *entity,
+                        previous,
+                        pose,
+                        layer: None,
+                    });
+                }
                 self.sprites.instances.push(SpriteInstance {
                     entity: entity.handle,
                     frame: resolved.frame,
@@ -169,6 +197,19 @@ impl SceneVisuals {
                 }) {
                     let layer_pose = layer.pose_with_motion(now, started, moving);
                     let resolved = assets.resolve_layer(config, entity, index, layer_pose)?;
+                    if !layer.turret_facing
+                        && let Some(previous) = sprite
+                            .previous_body_facing
+                            .filter(|&old| old != entity.facing)
+                    {
+                        self.body_samples.push(subframe::Sample {
+                            index: self.sprites.instances.len(),
+                            entity: *entity,
+                            previous,
+                            pose: layer_pose,
+                            layer: Some(index),
+                        });
+                    }
                     self.sprites.instances.push(SpriteInstance {
                         entity: entity.handle,
                         frame: resolved.frame,

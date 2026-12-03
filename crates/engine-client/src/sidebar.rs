@@ -23,6 +23,8 @@ pub struct Sidebar {
     scroll_rows: usize,
     observer: Option<u32>,
     revision: u64,
+    top_inset: f32,
+    ready: Vec<(AbilityId, Handle, Option<AbilityId>)>,
 }
 
 impl Sidebar {
@@ -34,7 +36,55 @@ impl Sidebar {
             scroll_rows: 0,
             observer: None,
             revision: 0,
+            top_inset: 0.0,
+            ready: Vec::new(),
         }
+    }
+
+    pub fn set_top_inset(&mut self, inset: f32) {
+        self.top_inset = inset.max(0.0);
+    }
+
+    pub fn width(&self, viewport: [u32; 2]) -> f32 {
+        self.config.width.min(viewport[0]) as f32
+    }
+
+    pub fn set_ready_blueprints(&mut self, ready: Vec<(AbilityId, Handle, Option<AbilityId>)>) {
+        self.ready = ready;
+    }
+
+    pub fn placement_for(&self, template: usize) -> Option<(UiButtonId, Option<AbilityId>)> {
+        let mounted = self.config.mounted_abilities.get(template)?;
+        let mut explicit = None;
+        let mut generic = None;
+        for button in &self.config.buttons {
+            match button.action {
+                config::Action::PreviewBlueprint(Some(ability)) if mounted.contains(&ability) => {
+                    if explicit.is_some_and(|(_, previous)| previous != ability) {
+                        return None;
+                    }
+                    explicit = Some((button.rule_button, ability));
+                }
+                config::Action::PreviewBlueprint(None) => generic = Some(button.rule_button),
+                _ => {}
+            }
+        }
+        explicit
+            .map(|(button, ability)| (button, Some(ability)))
+            .or_else(|| generic.map(|button| (button, None)))
+    }
+
+    pub fn production_outputs(&self) -> Vec<(AbilityId, u32)> {
+        self.config
+            .buttons
+            .iter()
+            .filter_map(|button| match button.action {
+                config::Action::RequestAbility(ability) => {
+                    button.output.map(|output| (ability, output))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn text<'a>(&'a self, key: &str, fallback: &'a str) -> &'a str {
@@ -51,6 +101,8 @@ impl Sidebar {
             scroll_rows: active.map_or(0, |_| self.scroll_rows),
             observer: self.observer,
             revision: self.revision,
+            top_inset: self.top_inset,
+            ready: Vec::new(),
         }
     }
 

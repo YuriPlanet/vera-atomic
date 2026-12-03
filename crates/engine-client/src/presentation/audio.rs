@@ -4,7 +4,7 @@
 //! Schedule presentation audio on logical frame boundaries.
 
 use super::{AudioKey, mapped_audio_triggers};
-use engine_render_proto::fx::{AudioTrigger, Cue};
+use engine_render_proto::fx::{AudioTrigger, Cue, Point};
 use std::{cmp::Reverse, collections::BTreeMap};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +35,8 @@ impl AudioPriority {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioSound {
     pub asset: String,
+    pub(crate) variants: Vec<String>,
+    pub(crate) control: AudioControl,
     pub channel: AudioChannel,
     pub duration: u16,
     pub(crate) priority: AudioPriority,
@@ -43,12 +45,34 @@ pub struct AudioSound {
     pub(crate) dedup: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AudioControl {
+    Random,
+    All,
+}
+
+/// Window-local semantic events, optionally mapped for a particular template.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AudioEvent {
+    Select,
+    Move,
+    Attack,
+    Building,
+    Ready,
+    Funds,
+    LowPower,
+    BaseUnderAttack,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioConfig {
     pub(crate) effect_limit: u16,
     pub(crate) eva_queue: u16,
     pub(crate) sounds: Vec<AudioSound>,
     pub(crate) rules: BTreeMap<AudioKey, u32>,
+    pub(crate) events: BTreeMap<(AudioEvent, Option<u32>), u32>,
+    pub(crate) power_counter: Option<u32>,
+    pub(crate) power_demand_counter: Option<u32>,
 }
 
 impl Default for AudioConfig {
@@ -58,6 +82,9 @@ impl Default for AudioConfig {
             eva_queue: 16,
             sounds: Vec::new(),
             rules: BTreeMap::new(),
+            events: BTreeMap::new(),
+            power_counter: None,
+            power_demand_counter: None,
         }
     }
 }
@@ -67,6 +94,35 @@ impl AudioConfig {
 
     pub fn sound(&self, id: u32) -> Option<&AudioSound> {
         self.sounds.get(id as usize)
+    }
+
+    pub fn power_counter(&self) -> Option<u32> {
+        self.power_counter
+    }
+
+    pub fn power_demand_counter(&self) -> Option<u32> {
+        self.power_demand_counter
+    }
+
+    /// Prefer a template-specific binding, then the generic event binding.
+    pub fn trigger_ui(
+        &self,
+        event: AudioEvent,
+        template: Option<u32>,
+        frame: u64,
+        sequence: u32,
+        position: Point,
+    ) -> Option<AudioTrigger> {
+        let sound = self
+            .events
+            .get(&(event, template))
+            .or_else(|| self.events.get(&(event, None)))?;
+        Some(AudioTrigger {
+            frame,
+            sequence,
+            sound: *sound,
+            position,
+        })
     }
 
     /// Resolve logical cues against the precompiled lookup table.
@@ -146,6 +202,19 @@ impl AudioScheduler {
     /// consume the producer's shared cue capacity.
     pub fn advance_cues(&mut self, frame: u64, cues: &[Cue]) -> AudioBatch {
         let triggers = self.config.triggers(cues);
+        self.advance(frame, &triggers)
+    }
+
+    /// Admit simulation cues and window-local triggers together.
+    pub fn advance_combined(
+        &mut self,
+        frame: u64,
+        cues: &[Cue],
+        extra: &[AudioTrigger],
+    ) -> AudioBatch {
+        let mut triggers = self.config.triggers(cues);
+        triggers.extend_from_slice(extra);
+        triggers.sort_by_key(|trigger| (trigger.frame, trigger.sequence));
         self.advance(frame, &triggers)
     }
 
@@ -312,6 +381,8 @@ mod tests {
     fn effect(priority: AudioPriority) -> AudioSound {
         AudioSound {
             asset: "effect".into(),
+            variants: Vec::new(),
+            control: AudioControl::Random,
             channel: AudioChannel::Effect,
             duration: 2,
             priority,

@@ -1,6 +1,6 @@
 # RTS 操控、落位与胜负
 
-窗口按 Vera20k 默认键表映射已有操作。左键选取或下达上下文命令，左拖框选，右键短点取消，右拖平移。方向键平移，滚轮缩放。习惯 Vera20k 可选右键下令模式时，可用 `--right-click-orders` 启动。
+窗口沿用 Vera20k 风格的左键下令，也可用 `--right-click-orders` 切换。左拖框选，右拖平移，滚轮缩放。方向键平移，按住 `Shift` 加速。小地图可点击或拖动跳转，镜头定位使用侧栏左侧战术视口的中心。[VERA20K](https://github.com/YuriPlanet/vera20k)
 
 | 操作 | 默认输入 |
 | --- | --- |
@@ -10,13 +10,21 @@
 | 强攻地格或实体、强移 | `Ctrl` 加左键、`Alt` 加左键 |
 | 工厂集结 | 选中工厂并点击地图地面 |
 | 部署、维修、变卖 | `D` 对所选单位部署，`K` 或 `L` 切换模式后点击目标 |
+| 同类选择 | 双击自有单位选择战术视口内的同类单位。`T` 从当前选区选择屏内同类，再按一次扩展到全图 |
+| 视口定位 | `H` 回到自有基地，`Space` 跳到最近交战或本方生产完成的位置 |
+| 自点部署 | 单击已选中的自有单位，执行该单位已配置且当前可用的部署能力 |
 | 建筑、防御、步兵、载具页签 | `Q`、`W`、`E`、`R`，取决于场景配置 |
 | 本机编组 | `Ctrl` 加数字 1–0 保存，数字召回，`Shift` 加数字追加选择，`Alt` 加数字或双按同一数字居中 |
 | 巡逻草稿 | `Z` 打开，用当前下令键点地打点，再按 `Z` 或 `Enter` 提交，`Shift+Enter` 追加，`Esc` 取消 |
+| 游戏速度 | `F6` 降一档、`F7` 升一档，启动时用 `--tps 15\|20\|30\|60` 任选一档。默认 15，每 15 个逻辑帧对应一秒标准速度 |
 
 攻移与警戒复用武器的索敌条件和预算。攻移交战后继续原路线，警戒追击受警戒点附近的武器搜索范围约束，失去目标后返回。停止会让单位走完已预留的一格并清空移动订单。强攻实体保留显式实体筛选，允许覆盖缺省敌对关系。强攻地格校验地层、表面、射程和选择条件，`TargetFilter` 与交互标签索引用于实体候选。地格可发射弹体或触发正半径溅射，受害者按弹头命中规则处理。只具备直接命中能力的空槽会让出选择，实际提交的射击才开始冷却。[移动回归](../crates/engine-sim/tests/combat_movement.rs) · [强攻回归](../crates/engine-sim/tests/force_attack.rs)
 
-窗口可用 `--hotkeys INI` 读取局部键位覆盖。`[Hotkeys]` 支持 `Stop`、`Guard`、`Deploy`、`Repair`、`Sell`、`Route`、`Structure`、`Defense`、`Infantry` 和 `Unit`。每个值是一枚 ASCII 字母，未填写的动作沿用默认键位，最终字母需各自唯一。编组数字、鼠标组合与 `Esc`、`Enter` 使用表中的固定行为。[键位配置与回归](../crates/engine-client/src/bin/support/window_controls/hotkeys.rs)
+窗口可用 `--hotkeys INI` 读取局部键位覆盖。`[Hotkeys]` 支持 `Stop`、`Guard`、`Deploy`、`Repair`、`Sell`、`Route`、`Structure`、`Defense`、`Infantry`、`Unit`、`SelectType`、`Home` 和 `Event`。每个值为一枚 ASCII 字母或 `Space`，最终绑定需各自唯一。`EdgeScroll=yes` 开启贴边滚屏。编组数字、鼠标组合与 `Esc`、`Enter` 使用表中的固定行为。[键位配置与回归](../crates/engine-client/src/bin/support/window_controls/hotkeys.rs)
+
+悬停战术地图时，光标反映当前下令方式及可用性，单位和建筑显示生命条。移动标记为绿色，攻击和强攻为红色，标记在目标处收拢。侧栏上悬停能看到名称、费用和当前状态，`Shift` 加左键按可用队列和余额提交最多五次。建筑就绪时可点击建造条目进入占地预览，也可从原放置页进入。小地图地形按场景缓存，上层显示阵营、当前战术视口和事件标记，阵营取视觉配置 `[House:N]` 的代表色，缺省使用 32 色表。[侧栏回归](../crates/engine-client/src/bin/support/window_sidebar/tests.rs) · [小地图配色回归](../crates/engine-client/src/bin/support/window_minimap.rs)
+
+渲染在相邻逻辑快照间插值实体和弹体的 XY 和高度，传送和句柄更换当帧直接显示新姿态。VXL 车体缺省每逻辑帧最多转 `4096` 个十六位转角单位，SHP 缺省即时朝向，可在主 `[Visual:模板名]` 配置 `BodyTurnPerTick`。在重型弹体的主视觉声明中设置 `ImpactShake=1` 到 `4` 可开启短促视口微震，数值是最大像素位移。侧栏继续使用固定像素位置。摄像机节奏独立于录制步数。[插值回归](../crates/engine-client/src/presentation/timing.rs)
 
 `SetRallyPoint` 为有生产能力且在图的自有工厂保存绝对格坐标，同时适用于 `Scope=Entity` 和 `Scope=House`。生产能力配置 `EjectEffect=Eff_MoveTo(Child,RallyPoint)` 时，实际负责出厂的工厂提供集结点。未设置命令集结点时使用 `RallyOffset`。易主或销毁会清除该工厂的集结点。[生产和集结回归](../crates/engine-sim/tests/eject_effects.rs)
 

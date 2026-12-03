@@ -23,8 +23,13 @@ jobs:
         run: |
           $dependencies = cargo tree --locked -p engine-client --no-default-features --features app --edges normal --prefix none
           if ($LASTEXITCODE -ne 0) { throw 'cargo tree failed' }
-          if ($dependencies -match '^(wgpu(?:-[^ ]+)?|winit) ') { throw 'Headless build includes window dependencies' }
+          if ($dependencies -match '^(wgpu(?:-[^ ]+)?|winit|cpal|alsa(?:-sys)?) ') { throw 'Headless build includes interactive dependencies' }
           cargo check --locked -p engine-client --no-default-features --features app --bin vera-headless
+      - name: Install Linux desktop audio headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libasound2-dev
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

@@ -291,7 +291,7 @@ fn draw(
         &capture.frame,
         &visuals.sprites,
         &colors,
-        &capture.selection,
+        (&capture.selection, None),
     );
     append_footprint(&mut geometry, &capture.preview);
     append_sidebar(&mut geometry, &camera, &capture.sidebar);

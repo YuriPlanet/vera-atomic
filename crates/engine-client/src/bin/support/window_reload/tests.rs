@@ -154,7 +154,7 @@ fn presentation_and_rule_location_edits_keep_the_recording_frame() {
             rules: rule(&format!("; line moved\n{BASE}")),
             sidebar: file("sandbox-sidebar.ini", LAB_SIDEBAR),
             visuals: file("sandbox-visuals.ini", HOUSE_COLORS),
-            hotkeys: file("sandbox-hotkeys.ini", "[Hotkeys]\nStop=T\n"),
+            hotkeys: file("sandbox-hotkeys.ini", "[Hotkeys]\nStop=U\n"),
             ..Default::default()
         },
     )
@@ -167,7 +167,7 @@ fn presentation_and_rule_location_edits_keep_the_recording_frame() {
             .is_some_and(|next| next.sprites.instances.len() == 1)
     );
     assert!(candidate.hotkeys.is_some_and(|next| {
-        next.resolve(KeyCode::KeyT, &winit::keyboard::Key::Character("t".into()))
+        next.resolve(KeyCode::KeyU, &winit::keyboard::Key::Character("u".into()))
             .is_some()
     }));
     let symbol = candidate

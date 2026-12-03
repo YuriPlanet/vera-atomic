@@ -314,7 +314,7 @@ fn retail_units_render_in_anytown() {
         &packet,
         &visuals.sprites,
         &super::meter_colors(host.rules()),
-        &selected,
+        (&selected, None),
     );
     assert_eq!(bars, 3);
     let rgba = pollster::block_on(render_offscreen(&camera, &cached, &draws)).unwrap();

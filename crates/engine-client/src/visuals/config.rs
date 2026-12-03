@@ -142,6 +142,10 @@ pub struct VisualDef {
     pub(crate) depth_mode: ShpDepthMode,
     pub(crate) depth_bias: i32,
     pub idle: FrameLayout,
+    /// Maximum presentation body turn per logical frame, in u16 turn units; zero snaps.
+    pub body_turn_per_tick: u16,
+    /// Maximum viewport displacement in pixels when this projectile arrives.
+    pub impact_shake: u8,
     pub(crate) moving: Option<FrameLayout>,
     pub fire: Option<FrameLayout>,
     pub(crate) inf_death: Option<FrameLayout>,

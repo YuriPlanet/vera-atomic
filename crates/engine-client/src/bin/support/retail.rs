@@ -19,6 +19,10 @@ struct Sources {
     art_archives: Vec<MixArchive>,
 }
 
+pub fn open_audio_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapError> {
+    source_stack(asset_dir)
+}
+
 pub struct RetailArt {
     pub terrain: TerrainArt,
     sources: Sources,

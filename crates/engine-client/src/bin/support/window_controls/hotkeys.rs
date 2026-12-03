@@ -18,9 +18,12 @@ pub(crate) enum Action {
     Defense,
     Infantry,
     Unit,
+    SelectType,
+    Home,
+    Event,
 }
 
-const ACTIONS: [(Action, &str, char); 10] = [
+const ACTIONS: [(Action, &str, char); 13] = [
     (Action::Stop, "Stop", 'S'),
     (Action::Guard, "Guard", 'G'),
     (Action::Deploy, "Deploy", 'D'),
@@ -31,6 +34,9 @@ const ACTIONS: [(Action, &str, char); 10] = [
     (Action::Defense, "Defense", 'W'),
     (Action::Infantry, "Infantry", 'E'),
     (Action::Unit, "Unit", 'R'),
+    (Action::SelectType, "SelectType", 'T'),
+    (Action::Home, "Home", 'H'),
+    (Action::Event, "Event", ' '),
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,12 +53,14 @@ pub(crate) enum WindowKey {
 
 pub struct Hotkeys {
     bindings: [char; ACTIONS.len()],
+    edge_scroll: bool,
 }
 
 impl Default for Hotkeys {
     fn default() -> Self {
         Self {
             bindings: ACTIONS.map(|(_, _, key)| key),
+            edge_scroll: false,
         }
     }
 }
@@ -70,6 +78,7 @@ impl Hotkeys {
         let mut result = Self::default();
         let mut binding_lines = [0; ACTIONS.len()];
         let mut section_line = 0;
+        let mut edge_line = 0;
         for line in ini::lines(text) {
             if line.content.starts_with('[') {
                 if section_line != 0
@@ -88,6 +97,18 @@ impl Hotkeys {
             let (name, value) = line
                 .pair()
                 .ok_or_else(|| invalid(line.number, "expected Action=Letter"))?;
+            if name.trim().eq_ignore_ascii_case("EdgeScroll") {
+                if edge_line != 0 {
+                    return Err(invalid(line.number, "duplicate EdgeScroll"));
+                }
+                edge_line = line.number;
+                result.edge_scroll = match value.trim().to_ascii_lowercase().as_str() {
+                    "true" | "yes" | "1" => true,
+                    "false" | "no" | "0" => false,
+                    _ => return Err(invalid(line.number, "EdgeScroll must be true or false")),
+                };
+                continue;
+            }
             let index = ACTIONS
                 .iter()
                 .position(|(_, action, _)| action.eq_ignore_ascii_case(name.trim()))
@@ -99,11 +120,18 @@ impl Hotkeys {
                 ));
             }
             let value = value.trim().as_bytes();
-            if value.len() != 1 || !value[0].is_ascii_alphabetic() {
-                return Err(invalid(line.number, "key must be one ASCII letter"));
-            }
+            let key = if value.eq_ignore_ascii_case(b"Space") {
+                ' '
+            } else if value.len() == 1 && value[0].is_ascii_alphabetic() {
+                char::from(value[0].to_ascii_uppercase())
+            } else {
+                return Err(invalid(
+                    line.number,
+                    "key must be one ASCII letter or Space",
+                ));
+            };
             binding_lines[index] = line.number;
-            result.bindings[index] = char::from(value[0].to_ascii_uppercase());
+            result.bindings[index] = key;
         }
         if section_line == 0 {
             return Err(invalid(0, "hotkeys INI requires [Hotkeys]"));
@@ -131,6 +159,10 @@ impl Hotkeys {
         self.bindings[index]
     }
 
+    pub(crate) fn edge_scroll(&self) -> bool {
+        self.edge_scroll
+    }
+
     pub(crate) fn resolve(&self, physical: KeyCode, logical: &Key) -> Option<WindowKey> {
         let group = match physical {
             KeyCode::Digit1 => Some(0),
@@ -155,6 +187,13 @@ impl Hotkeys {
             KeyCode::ArrowDown => return Some(WindowKey::Down),
             KeyCode::ArrowLeft => return Some(WindowKey::Left),
             KeyCode::ArrowRight => return Some(WindowKey::Right),
+            KeyCode::Space => {
+                return self
+                    .bindings
+                    .iter()
+                    .position(|&key| key == ' ')
+                    .map(|i| WindowKey::Action(ACTIONS[i].0));
+            }
             _ => {}
         }
         let Key::Character(text) = logical else {
@@ -193,7 +232,7 @@ mod tests {
         );
         assert_eq!(
             keys.resolve(KeyCode::Space, &Key::Character("?".into())),
-            None
+            Some(WindowKey::Action(Action::Event))
         );
         for bad in [
             "",
@@ -213,6 +252,29 @@ mod tests {
         assert_eq!(
             conflict.to_string(),
             "edited.keys.ini:2 [Hotkeys]: hotkeys conflict: G"
+        );
+    }
+
+    #[test]
+    fn navigation_and_edge_scrolling_can_be_overridden_without_conflicts() {
+        let keys = Hotkeys::parse(
+            "keys.ini",
+            "[Hotkeys]\nEvent=V\nHome=Space\nSelectType=H\nEdgeScroll=yes\n",
+        )
+        .unwrap();
+        assert!(keys.edge_scroll());
+        assert_eq!(
+            keys.resolve(KeyCode::Space, &Key::Character(" ".into())),
+            Some(WindowKey::Action(Action::Home))
+        );
+        assert_eq!(
+            keys.resolve(KeyCode::KeyV, &Key::Character("v".into())),
+            Some(WindowKey::Action(Action::Event))
+        );
+        assert!(!Hotkeys::default().edge_scroll());
+        assert!(Hotkeys::parse("keys.ini", "[Hotkeys]\nEdgeScroll=maybe").is_err());
+        assert!(
+            Hotkeys::parse("keys.ini", "[Hotkeys]\nEdgeScroll=true\nEdgeScroll=false").is_err()
         );
     }
 }
