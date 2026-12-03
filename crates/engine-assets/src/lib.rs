@@ -3,6 +3,7 @@
 
 //! Binary readers for Westwood assets, ported from VERA20K. See NOTICE.md.
 pub mod archive_source;
+pub mod audio;
 mod blowfish;
 pub mod csf_file;
 pub mod error;

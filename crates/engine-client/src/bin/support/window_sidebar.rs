@@ -3,7 +3,11 @@
 
 #[cfg(test)]
 use std::path::Path;
-use std::{collections::BTreeSet, error::Error, io};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    io,
+};
 
 use engine_client::{
     session::SessionHost,
@@ -29,6 +33,11 @@ pub(super) const MAX_LAYOUT_BYTES: usize = 1024 * 1024;
 const MAX_OBSERVED_SELECTION: usize = 256;
 const MAX_PRODUCTION_ADMISSION_WORK: usize = 16_384;
 const MAX_TACTICAL_CONDITION_WORK: usize = 16_384;
+
+fn minimap_inset(viewport: [u32; 2]) -> f32 {
+    let height = viewport[1].saturating_sub(220).min(156);
+    if height >= 64 { height as f32 } else { 0.0 }
+}
 #[path = "window_sidebar/casters.rs"]
 mod casters;
 #[path = "window_sidebar/target.rs"]
@@ -41,9 +50,24 @@ use target::{Feedback, has_target_input, waiting_target, waiting_target_live};
 
 pub struct WindowSidebar {
     sidebar: Sidebar,
+    minimap_enabled: bool,
     pub layout: Option<SidebarLayout>,
     pub preview: Option<EntityId>,
     pub target: Option<WaitingTarget>,
+    tracked: Option<(EntityId, AbilityId)>,
+    request_pending: bool,
+    tracked_cast: Option<CastId>,
+    feedback: Option<(u64, Feedback)>,
+    pending_target: Option<(WaitingTarget, AbilityTarget)>,
+    cache: Option<SidebarCache>,
+}
+
+struct SidebarCache {
+    frame: u64,
+    viewport: [u32; 2],
+    selection: BTreeSet<Handle>,
+    preview: Option<EntityId>,
+    target: Option<WaitingTarget>,
     tracked: Option<(EntityId, AbilityId)>,
     request_pending: bool,
     tracked_cast: Option<CastId>,
@@ -97,6 +121,7 @@ impl WindowSidebar {
         };
         Ok(Self {
             sidebar,
+            minimap_enabled: previous.is_some_and(|state| state.minimap_enabled),
             layout: None,
             preview: previous.and_then(|state| state.preview),
             target: previous.and_then(|state| state.target),
@@ -105,6 +130,7 @@ impl WindowSidebar {
             tracked_cast: previous.and_then(|state| state.tracked_cast),
             feedback: previous.and_then(|state| state.feedback),
             pending_target: previous.and_then(|state| state.pending_target),
+            cache: None,
         })
     }
 
@@ -119,6 +145,25 @@ impl WindowSidebar {
         selection: &BTreeSet<Handle>,
         viewport: [u32; 2],
     ) -> Result<(), Box<dyn Error>> {
+        if self.minimap_enabled {
+            self.sidebar.set_top_inset(minimap_inset(viewport));
+        }
+        if self.layout.is_some()
+            && self.cache.as_ref().is_some_and(|cache| {
+                cache.frame == frame.frame
+                    && cache.viewport == viewport
+                    && cache.selection == *selection
+                    && cache.preview == self.preview
+                    && cache.target == self.target
+                    && cache.tracked == self.tracked
+                    && cache.request_pending == self.request_pending
+                    && cache.tracked_cast == self.tracked_cast
+                    && cache.feedback == self.feedback
+                    && cache.pending_target == self.pending_target
+            })
+        {
+            return Ok(());
+        }
         let mut owned_selection = selection
             .iter()
             .filter_map(|entity| EntityId::from_wire(entity.0))
@@ -159,6 +204,51 @@ impl WindowSidebar {
             host.sim().is_blueprint_pending(id) == Some(true)
                 && host.sim().owner(id) == Some(LOCAL_HOUSE)
         });
+        let mut pending_by_template = BTreeMap::<u32, Vec<Handle>>::new();
+        for entity in &frame.entities {
+            if entity.house == LOCAL_HOUSE.0 && entity.blueprint_pending {
+                pending_by_template
+                    .entry(entity.template_id)
+                    .or_default()
+                    .push(entity.handle);
+            }
+        }
+        for entities in pending_by_template.values_mut() {
+            entities.sort_unstable();
+        }
+        let mut ready = Vec::new();
+        let mut placement_budget = MAX_TACTICAL_CONDITION_WORK;
+        for (ability, template) in self.sidebar.production_outputs() {
+            let Some((button, placement)) = self.sidebar.placement_for(template as usize) else {
+                continue;
+            };
+            for &entity in pending_by_template.get(&template).into_iter().flatten() {
+                let Some(id) = EntityId::from_wire(entity.0) else {
+                    continue;
+                };
+                let allowed = host
+                    .sim()
+                    .observe_ui_button(
+                        LOCAL_HOUSE,
+                        UiButtonContext::Entity(id),
+                        button,
+                        &mut placement_budget,
+                    )
+                    .is_ok_and(|view| view.visible && view.enabled);
+                let idle = placement.is_none_or(|placement| {
+                    host.sim()
+                        .observe_ability(LOCAL_HOUSE, id, placement)
+                        .is_ok_and(|view| {
+                            view.phase == UiAbilityPhase::Idle && !view.busy && !view.suspended
+                        })
+                });
+                if allowed && idle {
+                    ready.push((ability, entity, placement));
+                    break;
+                }
+            }
+        }
+        self.sidebar.set_ready_blueprints(ready);
         let candidates = house_casters(host, frame, &self.sidebar.house_abilities());
         let mut selected = Vec::new();
         for id in focus.into_iter().chain(self.tracked.map(|(id, _)| id)) {
@@ -185,6 +275,7 @@ impl WindowSidebar {
             Ok(packet) => packet,
             Err(UiObservationError::BudgetExceeded) => {
                 self.set_unavailable(host, viewport);
+                self.cache_refresh(frame.frame, viewport, selection);
                 return Ok(());
             }
             Err(error) => {
@@ -207,11 +298,50 @@ impl WindowSidebar {
             pending.as_slice(),
             status,
         ));
+        self.cache_refresh(frame.frame, viewport, selection);
         Ok(())
+    }
+
+    fn cache_refresh(&mut self, frame: u64, viewport: [u32; 2], selection: &BTreeSet<Handle>) {
+        self.cache = Some(SidebarCache {
+            frame,
+            viewport,
+            selection: selection.clone(),
+            preview: self.preview,
+            target: self.target,
+            tracked: self.tracked,
+            request_pending: self.request_pending,
+            tracked_cast: self.tracked_cast,
+            feedback: self.feedback,
+            pending_target: self.pending_target,
+        });
     }
 
     pub fn contains(&self, viewport: [u32; 2], point: [f32; 2]) -> bool {
         self.sidebar.contains(viewport, point)
+    }
+
+    pub fn width(&self, viewport: [u32; 2]) -> f32 {
+        self.sidebar.width(viewport)
+    }
+
+    pub fn enable_minimap(&mut self) {
+        self.minimap_enabled = true;
+        self.layout = None;
+    }
+
+    pub fn minimap_rect(&self, viewport: [u32; 2]) -> Option<[f32; 4]> {
+        let height = minimap_inset(viewport);
+        if !self.minimap_enabled || height == 0.0 {
+            return None;
+        }
+        let width = self.sidebar.width(viewport);
+        Some([
+            viewport[0] as f32 - width + 4.0,
+            4.0,
+            viewport[0] as f32 - 4.0,
+            height - 4.0,
+        ])
     }
 
     fn set_unavailable(&mut self, host: &SessionHost, viewport: [u32; 2]) {
@@ -259,6 +389,28 @@ impl WindowSidebar {
         entity: EntityId,
         role: TacticalAbility,
     ) -> Option<Command> {
+        let ability = self.available_tactical_ability(host, entity, role)?;
+        self.ability_request(host, entity, ability)
+    }
+
+    pub fn can_tactical_ability(
+        &self,
+        host: &SessionHost,
+        entity: EntityId,
+        role: TacticalAbility,
+    ) -> bool {
+        self.available_tactical_ability(host, entity, role)
+            .is_some_and(|ability| {
+                !has_target_input(host.rules(), ability) || self.tracked.is_none()
+            })
+    }
+
+    fn available_tactical_ability(
+        &self,
+        host: &SessionHost,
+        entity: EntityId,
+        role: TacticalAbility,
+    ) -> Option<AbilityId> {
         if host.sim().owner(entity) != Some(LOCAL_HOUSE) || host.sim().position(entity).is_none() {
             return None;
         }
@@ -307,7 +459,7 @@ impl WindowSidebar {
                 found = Some(ability);
             }
         }
-        self.ability_request(host, entity, found?)
+        found
     }
 
     fn ability_request(
@@ -390,6 +542,44 @@ impl WindowSidebar {
             }
             SidebarAction::Consumed | SidebarAction::Ignored => None,
         }
+    }
+
+    pub fn click_batch(
+        &mut self,
+        point: [f32; 2],
+        host: &SessionHost,
+        shift: bool,
+    ) -> Vec<Command> {
+        let limit = self
+            .layout
+            .as_ref()
+            .map_or(1, |layout| layout.batch_limit_at(point))
+            .min(5);
+        let Some(command) = self.click(point, host) else {
+            return Vec::new();
+        };
+        let mut count = 1;
+        if shift && let Command::RequestAbility { ability, .. } = command {
+            let def = &host.rules().abilities[ability.0 as usize];
+            if def.queue_manager.is_some() {
+                count = limit;
+                if let Some(cost) = def.cost {
+                    let current = host
+                        .sim()
+                        .counter(engine_sim::ScopeTarget::House(LOCAL_HOUSE), cost.counter)
+                        .unwrap_or(0);
+                    let min = host.rules().counters()[cost.counter.0 as usize].min;
+                    if cost.amount > 0 {
+                        count = count.min(
+                            (i128::from(current).saturating_sub(i128::from(min)).max(0)
+                                / i128::from(cost.amount))
+                            .min(5) as usize,
+                        );
+                    }
+                }
+            }
+        }
+        vec![command; count]
     }
 
     pub fn footprint(

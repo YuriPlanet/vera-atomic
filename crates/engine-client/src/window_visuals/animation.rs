@@ -54,6 +54,7 @@ pub(super) struct Animation {
 
 pub(super) struct Animated {
     pub entity: Entity,
+    pub previous_body_facing: Option<u16>,
     pub firing_since: Option<u64>,
     pub moving_since: Option<u64>,
 }
@@ -82,8 +83,12 @@ impl Animated {
 
 /// The shortest signed arc, including a stable half-turn tie.
 fn turn(previous: u16, desired: u16, frames: u64) -> u16 {
+    turn_by(previous, desired, frames, TURN_PER_FRAME)
+}
+
+fn turn_by(previous: u16, desired: u16, frames: u64, per_frame: u64) -> u16 {
     let delta = i32::from(desired.wrapping_sub(previous) as i16);
-    let limit = frames.saturating_mul(TURN_PER_FRAME).min(32_768) as i32;
+    let limit = frames.saturating_mul(per_frame).min(32_768) as i32;
     previous.wrapping_add(delta.clamp(-limit, limit) as u16)
 }
 
@@ -249,8 +254,11 @@ impl Animation {
             .definition(entity.template_id)
             .expect("observed visual definition");
         let layers = config.layers(entity.template_id);
+        let logical_facing = entity.facing;
         let turret = layers.iter().any(|layer| layer.turret_facing);
-        let track = turret
+        let body_turn = def.body_turn_per_tick != 0;
+        let track = body_turn
+            || turret
             || def.has_move()
             || def.death_duration().is_some()
             || layers.iter().any(VisualLayer::has_move);
@@ -262,6 +270,14 @@ impl Animation {
                 && sample.entity.template_id == entity.template_id
                 && can_interpolate(&sample.entity, &entity)
         });
+        if body_turn && let Some(old) = continuous {
+            entity.facing = turn_by(
+                old.entity.facing,
+                entity.facing,
+                now - old.frame,
+                u64::from(def.body_turn_per_tick),
+            );
+        }
         let shot = self
             .shots
             .get_mut(&handle)
@@ -291,10 +307,10 @@ impl Animation {
                     .filter(|shot| now.saturating_sub(shot.frame) < AIM_TICKS)
                     .and_then(|shot| heading(xy, self.target(shot.target).unwrap_or(shot.aim)))
                     .or(move_heading)
-                    .unwrap_or(entity.facing);
+                    .unwrap_or(logical_facing);
                 let yaw = continuous
                     .and_then(|old| old.entity.turret_facing)
-                    .unwrap_or(entity.facing);
+                    .unwrap_or(logical_facing);
                 entity.turret_facing = Some(turn(
                     yaw,
                     desired,
@@ -313,6 +329,9 @@ impl Animation {
         }
         Animated {
             entity,
+            previous_body_facing: body_turn
+                .then(|| continuous.map(|old| old.entity.facing))
+                .flatten(),
             firing_since: shot.map(|shot| shot.frame),
             moving_since,
         }
@@ -403,7 +422,7 @@ impl Animation {
 
 #[cfg(test)]
 mod tests {
-    use super::turn;
+    use super::{turn, turn_by};
 
     #[test]
     fn turning_across_zero_takes_the_short_arc_without_skipping_a_frame_limit() {
@@ -412,5 +431,6 @@ mod tests {
         assert_eq!(turn(65_000, 8_000, 1), 3_560);
         assert_eq!(turn(65_000, 8_000, 0), 65_000);
         assert_eq!(turn(65_000, 8_000, u64::MAX), 8_000);
+        assert_eq!(turn_by(65_000, 8_000, 1, 1_024), 488);
     }
 }

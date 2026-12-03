@@ -6,6 +6,13 @@ use crate::support::demo::{DemoSession, RuleLayerFile};
 use engine_client::sidebar::SidebarDraw;
 use engine_map::{StaticMap, TerrainCell};
 use engine_math::SimFixed;
+
+#[test]
+fn minimap_leaves_room_for_small_window_controls() {
+    assert_eq!(super::minimap_inset([800, 180]), 0.0);
+    assert_eq!(super::minimap_inset([800, 300]), 80.0);
+    assert_eq!(super::minimap_inset([800, 600]), 156.0);
+}
 use engine_schema::{IniLayer, compile_layers};
 use engine_sim::{HouseSetup, Position};
 
@@ -71,6 +78,7 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
     let config = SidebarConfig::compile("ui.ini", &ui, host.rules(), host.symbols()).unwrap();
     let mut sidebar = WindowSidebar {
         sidebar: Sidebar::new(config),
+        minimap_enabled: false,
         layout: None,
         preview: None,
         target: None,
@@ -79,6 +87,7 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
         tracked_cast: None,
         feedback: None,
         pending_target: None,
+        cache: None,
     };
     let entity = host
         .sim()
@@ -280,6 +289,7 @@ fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
     let config = SidebarConfig::compile("ui", &ui, host.rules(), host.symbols()).unwrap();
     let mut sidebar = WindowSidebar {
         sidebar: Sidebar::new(config),
+        minimap_enabled: false,
         layout: None,
         preview: None,
         target: None,
@@ -288,6 +298,7 @@ fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
         tracked_cast: None,
         feedback: None,
         pending_target: None,
+        cache: None,
     };
     let ids: Vec<_> = host.sim().entities().collect();
     let owned = ids[0];
@@ -472,6 +483,7 @@ Tags=FactoryEligible
     .unwrap();
     let mut sidebar = WindowSidebar {
         sidebar: Sidebar::new(config),
+        minimap_enabled: false,
         layout: None,
         preview: None,
         target: None,
@@ -480,6 +492,7 @@ Tags=FactoryEligible
         tracked_cast: None,
         feedback: None,
         pending_target: None,
+        cache: None,
     };
     let frame = host.snapshot();
     let mut handles: Vec<_> = frame.entities.iter().map(|e| e.handle).collect();
@@ -601,6 +614,15 @@ fn configured_hits_submit_trusted_production_and_targeting_then_preview_read_onl
     sidebar
         .refresh(host, &host.snapshot(), &no_selection, viewport)
         .unwrap();
+    let batch = sidebar.click_batch(button(&sidebar, "Build"), host, true);
+    assert_eq!(batch.len(), 2, "the queue has room for two standard orders");
+    assert!(batch.iter().all(|command| matches!(
+        command,
+        Command::RequestAbility {
+            house: LOCAL_HOUSE,
+            ..
+        }
+    )));
     let build = sidebar.click(button(&sidebar, "Build"), host).unwrap();
     assert!(matches!(
         build,
@@ -640,6 +662,14 @@ fn configured_hits_submit_trusted_production_and_targeting_then_preview_read_onl
         .refresh(host, &show, &no_selection, viewport)
         .unwrap();
     assert!(shows(&sidebar, "BLUEPRINT READY"));
+    let hit = sidebar
+        .layout
+        .as_ref()
+        .unwrap()
+        .identity_at(button(&sidebar, "Build"));
+    assert!(
+        matches!(hit, Some(engine_client::sidebar::SidebarHit::Button(SidebarAction::PreviewBlueprint { entity, .. })) if entity == plan)
+    );
     let cast = sidebar
         .click(button(&sidebar, "Mark Entity"), host)
         .unwrap();

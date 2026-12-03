@@ -105,7 +105,7 @@ cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03
 
 点击 `Mark Entity` 后点地图上可见的实体，提交目标时会短暂高亮。`Mark Area` 请选择步兵附近的格子。按 `Esc` 退出预览或取消技能选点。重放带额外规则层的窗口录像时，给 `vera-headless verify` 传入同一份 `--rules`。[House 原稿](crates/engine-client/tests/fixtures/sidebar-house.ini) · [侧栏布局原稿](crates/engine-client/tests/fixtures/sidebar-house.ui.ini)
 
-默认左键选择或下令，右键取消，右拖平移。可用 `--right-click-orders` 切换到 Vera20k 可选的右键下令模式。按 `Z` 打开巡逻草稿，选点后按 `Enter` 提交。将两份示例文件改为 `rts-controls.ini` 和 `rts-controls.ui.ini`，即可用 `D` 部署，`K` 维修，`L` 变卖。选中部署后的工厂，按 `Q` 打开建造页，生产完成后在 `Placement` 页点 `Place Annex` 并选择可用地格。[默认键表与规则契约](docs/rts-controls.md)
+默认左键选择或下令，右键取消，右拖平移。用 `--right-click-orders` 切换右键下令。`T` 或双击可选同类，`H` 回基地，`Space` 跳到最近战况。点建造页内的就绪建筑即可预览占地，原放置页也可使用。窗口默认 15 TPS，可用 `--tps` 或 `F6` / `F7` 切换档位。`--audio` 加载声音映射，`--mute` 静音。[键表与侧栏](docs/rts-controls.md) · [音频配置](docs/presentation-audio.md)
 
 **窗口录制与无界面逐帧核验**（从首次下达指令开始计帧，默认录 1,000 帧）：
 

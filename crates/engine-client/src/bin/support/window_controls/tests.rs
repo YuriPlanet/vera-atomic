@@ -228,3 +228,56 @@ fn targeted_orders_preserve_entity_cell_and_append() {
             .is_none()
     );
 }
+
+#[test]
+fn context_cursor_and_order_classification_reject_blocked_and_unarmed_targets() {
+    use engine_client::session::input::InputRelation::{Enemy, Owned};
+    use feedback::classify_context;
+    assert_eq!(
+        classify_context(false, None, false, false, false, true),
+        CursorKind::Select
+    );
+    assert_eq!(
+        classify_context(true, Some(Enemy), true, true, false, true),
+        CursorKind::Attack
+    );
+    assert_eq!(
+        classify_context(true, Some(Enemy), false, true, false, true),
+        CursorKind::Blocked
+    );
+    assert_eq!(
+        classify_context(true, Some(Owned), true, true, false, true),
+        CursorKind::Select
+    );
+    assert_eq!(
+        classify_context(true, None, true, true, false, false),
+        CursorKind::Blocked
+    );
+    assert_eq!(
+        classify_context(true, None, true, true, false, true),
+        CursorKind::Move
+    );
+    assert_eq!(
+        classify_context(true, None, false, false, true, true),
+        CursorKind::Rally
+    );
+}
+
+#[test]
+fn blueprint_pointer_requires_both_a_live_target_and_valid_footprint() {
+    assert!(!feedback::placement_valid(false, false));
+    assert!(!feedback::placement_valid(false, true));
+    assert!(!feedback::placement_valid(true, false));
+    assert!(feedback::placement_valid(true, true));
+}
+
+#[test]
+fn double_click_requires_same_live_handle_and_short_interval() {
+    let mut controls = ControlFeedback::default();
+    let now = std::time::Instant::now();
+    assert!(!controls.double_click(Handle(1), now));
+    assert!(!controls.double_click(Handle(2), now));
+    assert!(controls.double_click(Handle(2), now + std::time::Duration::from_millis(399)));
+    assert!(!controls.double_click(Handle(2), now + std::time::Duration::from_millis(400)));
+    assert!(!controls.double_click(Handle(2), now + std::time::Duration::from_millis(801)));
+}

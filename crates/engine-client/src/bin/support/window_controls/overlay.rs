@@ -4,29 +4,97 @@
 use super::*;
 use engine_client::geometry::{Geometry, Vertex};
 
-/// Draw a physical-pixel targeting crosshair without changing picking or depth.
-pub fn append_cursor(geometry: &mut Geometry<'_>, camera: &Camera, cursor: [f32; 2]) {
+/// Draw a local order cursor. Color and the center marker distinguish the order.
+pub fn append_context_cursor(
+    geometry: &mut Geometry<'_>,
+    camera: &Camera,
+    cursor: [f32; 2],
+    kind: CursorKind,
+) {
+    append_cursor_shape(geometry, camera, cursor, kind, 1.0, 1.0);
+}
+
+fn append_cursor_shape(
+    geometry: &mut Geometry<'_>,
+    camera: &Camera,
+    cursor: [f32; 2],
+    kind: CursorKind,
+    scale: f32,
+    alpha: f32,
+) {
     let mut vertices = Vec::with_capacity(24);
     let [x, y] = cursor.map(f32::round);
-    for [left, top, right, bottom] in [
+    let mut color = match kind {
+        CursorKind::Blocked => [1.0, 0.2, 0.2, 1.0],
+        CursorKind::Attack | CursorKind::ForceAttack | CursorKind::AttackMove => {
+            [1.0, 0.35, 0.1, 1.0]
+        }
+        CursorKind::Move | CursorKind::Rally | CursorKind::Guard => [0.2, 1.0, 0.2, 1.0],
+        CursorKind::Deploy | CursorKind::Repair | CursorKind::Sell => [1.0, 0.8, 0.15, 1.0],
+        CursorKind::Select | CursorKind::Skill => [0.2, 1.0, 1.0, 1.0],
+    };
+    color[3] *= alpha;
+    let mut segments = vec![
         [x - 10.0, y - 1.0, x - 4.0, y + 1.0],
         [x + 4.0, y - 1.0, x + 10.0, y + 1.0],
         [x - 1.0, y - 10.0, x + 1.0, y - 4.0],
         [x - 1.0, y + 4.0, x + 1.0, y + 10.0],
-    ] {
+    ];
+    // Separate silhouettes for orders sharing a color.
+    let marker = match kind {
+        CursorKind::Select => 0,
+        CursorKind::Move => 1,
+        CursorKind::Blocked => 2,
+        CursorKind::Attack => 1,
+        CursorKind::ForceAttack => 2,
+        CursorKind::AttackMove => 3,
+        CursorKind::Guard => 2,
+        CursorKind::Rally => 3,
+        CursorKind::Deploy => 1,
+        CursorKind::Repair => 2,
+        CursorKind::Sell => 3,
+        CursorKind::Skill => 4,
+    };
+    for index in 0..marker {
+        let offset = index as f32 * 3.0;
+        segments.push([x + 11.0, y - 5.0 + offset, x + 14.0, y - 3.0 + offset]);
+    }
+    for [left, top, right, bottom] in segments {
         let points = [
-            camera.world([left, top]),
-            camera.world([right, top]),
-            camera.world([right, bottom]),
-            camera.world([left, bottom]),
+            camera.world([x + (left - x) * scale, y + (top - y) * scale]),
+            camera.world([x + (right - x) * scale, y + (top - y) * scale]),
+            camera.world([x + (right - x) * scale, y + (bottom - y) * scale]),
+            camera.world([x + (left - x) * scale, y + (bottom - y) * scale]),
         ];
         vertices.extend([0, 1, 2, 0, 2, 3].map(|i| Vertex {
             position: points[i],
-            color: [0.2, 1.0, 1.0, 1.0],
+            color,
             depth: 0.0,
         }));
     }
     geometry.append_overlay(&vertices);
+}
+
+/// Expire world-anchored order feedback using wall time, independently of simulation ticks.
+pub fn append_order_flash(
+    geometry: &mut Geometry<'_>,
+    camera: &Camera,
+    feedback: &ControlFeedback,
+    now: std::time::Instant,
+) {
+    if let Some((point, kind, started)) = feedback.flash
+        && now.saturating_duration_since(started) < std::time::Duration::from_millis(500)
+    {
+        let progress = now.saturating_duration_since(started).as_secs_f32() / 0.5;
+        append_cursor_shape(
+            geometry,
+            camera,
+            camera.screen(point),
+            kind,
+            1.8 - progress,
+            1.0 - progress,
+        );
+    }
 }
 
 /// Show selected owned factories' persistent rally points as small world flags.

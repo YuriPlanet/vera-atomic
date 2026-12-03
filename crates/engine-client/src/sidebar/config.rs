@@ -55,6 +55,9 @@ pub(super) struct Button {
     pub action: Action,
     pub manager: Option<(QueueManagerId, Scope)>,
     pub tactical_action: Option<TacticalAbility>,
+    pub output: Option<u32>,
+    pub cost: Option<(String, i64)>,
+    pub conditions: Vec<String>,
 }
 impl Button {
     pub fn ability(&self) -> Option<AbilityId> {
@@ -440,6 +443,87 @@ impl SidebarConfig {
                     .transpose()?;
                 let label = label(&mut fields, source, &section, line, strings)?;
                 no_fields(fields, source, &section)?;
+                let ability_def = match action {
+                    Action::RequestAbility(id) | Action::PreviewBlueprint(Some(id)) => {
+                        rules.abilities.get(id.0 as usize)
+                    }
+                    Action::PreviewBlueprint(None) => None,
+                };
+                let output = ability_def
+                    .and_then(|def| def.produce_entity)
+                    .map(|id| id.0);
+                let cost = ability_def.and_then(|def| def.cost).map(|cost| {
+                    let name = symbols
+                        .iter()
+                        .find(|entry| entry.kind == RuleKind::Counter && entry.id == cost.counter.0)
+                        .map_or_else(|| "COST".to_owned(), |entry| entry.name.clone());
+                    (name, cost.amount)
+                });
+                let conditions = rule_def
+                    .visible_conditions
+                    .iter()
+                    .chain(&rule_def.enabled_conditions)
+                    .chain(
+                        ability_def
+                            .into_iter()
+                            .flat_map(|def| &def.start_conditions),
+                    )
+                    .map(|condition| match condition {
+                        engine_schema::ConditionOp::Ref(id) => symbols
+                            .iter()
+                            .find(|entry| entry.kind == RuleKind::Condition && entry.id == id.0)
+                            .map_or_else(|| "CONDITION".to_owned(), |entry| entry.name.clone()),
+                        engine_schema::ConditionOp::OwnerHasEntityWithTag(id) => {
+                            let name = symbols
+                                .iter()
+                                .find(|entry| entry.kind == RuleKind::Tag && entry.id == id.0)
+                                .map_or("UNIT", |entry| entry.name.as_str());
+                            format!("REQUIRES {name}")
+                        }
+                        engine_schema::ConditionOp::Always => "ALWAYS".to_owned(),
+                        engine_schema::ConditionOp::HasTag { tag, present, .. } => {
+                            let name = symbols
+                                .iter()
+                                .find(|entry| entry.kind == RuleKind::Tag && entry.id == tag.0)
+                                .map_or("TAG", |entry| entry.name.as_str());
+                            format!("{} {name}", if *present { "REQUIRES" } else { "FORBIDS" })
+                        }
+                        engine_schema::ConditionOp::CompareValue {
+                            left,
+                            right,
+                            comparison,
+                        } => {
+                            let value = |input: &engine_schema::ValueInput| match input {
+                                engine_schema::ValueInput::Integer(number) => number.to_string(),
+                                engine_schema::ValueInput::Counter(_, id) => symbols
+                                    .iter()
+                                    .find(|entry| {
+                                        entry.kind == RuleKind::Counter && entry.id == id.0
+                                    })
+                                    .map_or_else(|| "VALUE".to_owned(), |entry| entry.name.clone()),
+                                engine_schema::ValueInput::Expr(_) => "EXPRESSION".to_owned(),
+                            };
+                            let operator = match comparison {
+                                engine_schema::CounterComparison::Greater => ">",
+                                engine_schema::CounterComparison::GreaterOrEqual => ">=",
+                                engine_schema::CounterComparison::Less => "<",
+                            };
+                            format!("{} {operator} {}", value(left), value(right))
+                        }
+                        engine_schema::ConditionOp::EntityAlive(_) => {
+                            "ENTITY MUST BE ALIVE".to_owned()
+                        }
+                        engine_schema::ConditionOp::SameOwner(_, _) => {
+                            "SAME OWNER REQUIRED".to_owned()
+                        }
+                        engine_schema::ConditionOp::TriggeredTimesGte(_, _, count) => {
+                            format!("EVENT COUNT AT LEAST {count}")
+                        }
+                        engine_schema::ConditionOp::Chance { .. } => {
+                            "CHANCE REQUIREMENT".to_owned()
+                        }
+                    })
+                    .collect();
                 buttons.push(Button {
                     panel,
                     rule_button,
@@ -447,6 +531,9 @@ impl SidebarConfig {
                     action,
                     manager,
                     tactical_action,
+                    output,
+                    cost,
+                    conditions,
                 });
             } else if section.starts_with("Resource:") {
                 let name = required(&mut fields, source, &section, line, "Counter")?;

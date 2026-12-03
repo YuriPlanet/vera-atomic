@@ -5,7 +5,7 @@ use engine_client::{
     Camera,
     geometry::{self, CacheStats, StaticGeometry},
     gpu::Gpu,
-    presentation::{Handoff, PublishError},
+    presentation::{Handoff, PublishError, timing},
     project_entity,
     sidebar::SidebarHit,
     sidebar_render::{append_footprint, append_sidebar},
@@ -13,6 +13,8 @@ use engine_client::{
 };
 #[path = "bin/support/mod.rs"]
 mod support;
+#[path = "bin/support/window_audio.rs"]
+mod window_audio;
 #[path = "bin/support/window_controls.rs"]
 mod window_controls;
 #[path = "bin/support/window_display.rs"]
@@ -23,6 +25,8 @@ mod window_input;
 mod window_inspector;
 #[path = "bin/support/window_launch.rs"]
 mod window_launch;
+#[path = "bin/support/window_minimap.rs"]
+mod window_minimap;
 #[path = "bin/support/window_outcome.rs"]
 mod window_outcome;
 #[path = "bin/support/window_reload.rs"]
@@ -43,7 +47,8 @@ use std::{
 use support::demo::DemoSession;
 use support::scene::SceneFile;
 use window_controls::{
-    ControlGroups, Hotkeys, TargetMode, append_cursor, append_rally_points, append_shortcuts,
+    ControlFeedback, ControlGroups, Hotkeys, TargetMode, append_context_cursor, append_order_flash,
+    append_rally_points, append_shortcuts,
 };
 use window_input::{PendingInput, queue_target, skill_rejected};
 use window_inspector::Inspector;
@@ -62,7 +67,6 @@ use winit::{
     window::{Window, WindowId},
 };
 
-const TICK: Duration = Duration::from_millis(50);
 const PRESENTATION_QUEUE_CAPACITY: usize = 65_536;
 fn waits_for_first_order(recording: bool, ticks: u64, has_order: bool) -> bool {
     recording && ticks == 0 && !has_order
@@ -71,6 +75,7 @@ fn waits_for_first_order(recording: bool, ticks: u64, has_order: bool) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct TitleState {
     frame: u64,
+    tps: u32,
     selected: usize,
     patrol_points: Option<usize>,
     order_rejected: bool,
@@ -101,13 +106,22 @@ struct App {
     session: DemoSession,
     window_size: [u32; 2],
     frame: RenderFramePacket,
+    previous_frame: RenderFramePacket,
+    display_frame: RenderFramePacket,
+    display_sprites: engine_client::sprite::SpriteScene,
     presentation: Handoff,
     audio: Option<engine_client::presentation::audio::AudioScheduler>,
+    audio_player: Option<engine_client::session::audio_output::AudioPlayer>,
+    audio_feedback: window_audio::AudioFeedback,
+    audio_muted: bool,
     audio_started: usize,
     audio_dropped: usize,
     visuals: SceneVisuals,
+    shake: window_display::ViewportShake,
     sidebar: Option<WindowSidebar>,
     sidebar_pressed: Option<([f32; 2], Option<SidebarHit>)>,
+    minimap: Option<window_minimap::Minimap>,
+    dragging_minimap: bool,
     visual_alpha: Vec<Option<i64>>,
     meter_colors: Vec<[f32; 3]>,
     terrain_index: TerrainIndex,
@@ -115,14 +129,18 @@ struct App {
     cache_stats: CacheStats,
     gpu: Option<Gpu>,
     camera: Option<Camera>,
+    display_camera: Option<Camera>,
     selected: BTreeSet<Handle>,
     cursor: [f32; 2],
+    cursor_inside: bool,
+    focused: bool,
     world_pressed: Option<WorldPress>,
     pan: Option<[f32; 2]>,
     right_pressed: Option<[f32; 2]>,
     right_dragged: bool,
     right_click_orders: bool,
     hotkeys: Hotkeys,
+    controls: ControlFeedback,
     center_on_observer: bool,
     tactical_mode: Option<engine_client::sidebar::TacticalAbility>,
     shift: bool,
@@ -134,6 +152,10 @@ struct App {
     patrol: Option<Vec<(i32, i32)>>,
     orders: VecDeque<PendingInput>,
     next_tick: Instant,
+    next_redraw: Instant,
+    last_camera_tick: Instant,
+    tick_period: Duration,
+    tps: u32,
     frames: Option<u64>,
     recording: bool,
     ticks: u64,
@@ -146,6 +168,46 @@ struct App {
 }
 
 impl App {
+    fn tick_camera(&mut self, now: Instant) {
+        let elapsed = now
+            .saturating_duration_since(self.last_camera_tick)
+            .as_secs_f32()
+            .min(0.1);
+        self.last_camera_tick = now;
+        if !self.hotkeys.edge_scroll() || !self.focused || !self.cursor_inside || self.pan.is_some()
+        {
+            return;
+        }
+        if let Some(camera) = &mut self.camera {
+            if self
+                .sidebar
+                .as_ref()
+                .is_some_and(|sidebar| sidebar.contains(camera.size.map(|v| v as u32), self.cursor))
+            {
+                return;
+            }
+            let direction = timing::edge_direction(self.cursor, camera.size);
+            camera.center[0] += direction[0] * 480.0 * elapsed / camera.zoom;
+            camera.center[1] += direction[1] * 480.0 * elapsed / camera.zoom;
+        }
+    }
+
+    fn change_speed(&mut self, faster: bool) {
+        let index = timing::RATES
+            .iter()
+            .position(|&rate| rate == self.tps)
+            .unwrap_or(0);
+        let next = if faster {
+            (index + 1).min(timing::RATES.len() - 1)
+        } else {
+            index.saturating_sub(1)
+        };
+        self.tps = timing::RATES[next];
+        self.tick_period = timing::tick_interval(self.tps).expect("supported rate");
+        self.next_tick = Instant::now() + self.tick_period;
+        self.previous_frame = self.frame.clone();
+    }
+
     fn deliver_cues(&mut self) -> Result<(), engine_client::visuals::VisualError> {
         let batch = self.presentation.take();
         if batch.dropped != 0 {
@@ -158,10 +220,19 @@ impl App {
             );
         }
         if let Some(audio) = &mut self.audio {
-            let admitted = audio.advance_cues(self.frame.frame, &batch.cues);
-            self.audio_started = self.audio_started.saturating_add(admitted.starts.len());
-            self.audio_dropped = self.audio_dropped.saturating_add(admitted.dropped);
+            let extra = self.audio_feedback.triggers(
+                audio.config(),
+                &self.session.host,
+                &self.previous_frame,
+                &self.frame,
+                &batch.cues,
+                Instant::now(),
+            );
+            let admitted = audio.advance_combined(self.frame.frame, &batch.cues, &extra);
+            self.play_admitted(&admitted);
         }
+        self.note_tactical_event(&batch.cues);
+        self.note_heavy_impacts(&batch.cues);
         let dropped = self
             .visuals
             .update(&self.frame, &batch.cues, &self.visual_alpha)?;
@@ -177,6 +248,9 @@ impl App {
     }
 
     fn sidebar_input(&mut self, button: MouseButton, state: ElementState) -> bool {
+        if button == MouseButton::Left && self.minimap_input(state) {
+            return true;
+        }
         let (Some(sidebar), Some(camera)) = (&mut self.sidebar, &self.camera) else {
             return false;
         };
@@ -205,7 +279,8 @@ impl App {
                 if clicked_in_panel {
                     self.target_mode = None;
                     self.tactical_mode = None;
-                    if let Some(command) = sidebar.click(self.cursor, &self.session.host) {
+                    for command in sidebar.click_batch(self.cursor, &self.session.host, self.shift)
+                    {
                         self.orders.push_back(PendingInput::Ability(command));
                     }
                 }
@@ -240,8 +315,8 @@ impl App {
             CastInput::Entity => select_visible(
                 camera,
                 &self.terrain_index,
-                &self.frame.entities,
-                &self.visuals.sprites,
+                &self.display_frame.entities,
+                &self.display_sprites,
                 self.cursor,
                 self.cursor,
             )
@@ -292,6 +367,9 @@ impl ApplicationHandler for App {
             camera.zoom = camera.zoom.max(1.5);
         }
         self.camera = Some(camera);
+        if self.sidebar.is_some() {
+            self.center_tactical(camera.center);
+        }
         match pollster::block_on(Gpu::new(
             event_loop.owned_display_handle(),
             window,
@@ -302,7 +380,8 @@ impl ApplicationHandler for App {
                 gpu.window.request_redraw();
                 self.gpu = Some(gpu);
                 self.shown_title = Some(self.title_state());
-                self.next_tick = Instant::now() + TICK;
+                self.next_tick = Instant::now() + self.tick_period;
+                self.next_redraw = Instant::now();
             }
             Err(e) => self.fail(event_loop, e),
         }
@@ -312,6 +391,7 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Focused(false) => {
+                self.focused = false;
                 self.world_pressed = None;
                 self.pan = None;
                 self.right_pressed = None;
@@ -320,7 +400,11 @@ impl ApplicationHandler for App {
                 self.control = false;
                 self.alt = false;
                 self.sidebar_pressed = None;
+                self.dragging_minimap = false;
             }
+            WindowEvent::Focused(true) => self.focused = true,
+            WindowEvent::CursorEntered { .. } => self.cursor_inside = true,
+            WindowEvent::CursorLeft { .. } => self.cursor_inside = false,
             WindowEvent::Resized(size) => {
                 if let Some(gpu) = &mut self.gpu {
                     gpu.resize(size.width, size.height);
@@ -347,6 +431,9 @@ impl ApplicationHandler for App {
                     *old = next;
                 }
                 self.cursor = next;
+                if self.dragging_minimap {
+                    self.pan_minimap(next);
+                }
                 if (self
                     .world_pressed
                     .as_ref()
@@ -400,6 +487,8 @@ impl ApplicationHandler for App {
             {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     match code {
+                        KeyCode::F6 => self.change_speed(false),
+                        KeyCode::F7 => self.change_speed(true),
                         KeyCode::F3 if self.reload.is_some() => self.toggle_inspector(),
                         KeyCode::F5 if self.reload.is_some() => self.reload_sandbox(),
                         KeyCode::Escape if self.reload_notice.is_some() => {
@@ -434,12 +523,46 @@ impl ApplicationHandler for App {
                     return;
                 }
                 let outcome = self.session.host.sim().house_outcome(LOCAL_HOUSE);
-                if let (Some(camera), Some(gpu)) = (&self.camera, &mut self.gpu) {
+                let now = Instant::now();
+                self.shake.advance(now);
+                let world_camera = self.world_camera();
+                let alpha = if self.previous_frame.frame.checked_add(1) == Some(self.frame.frame) {
+                    timing::alpha(now, self.next_tick, self.tick_period)
+                } else {
+                    1.0
+                };
+                let (display_frame, mut display_sprites) = timing::interpolate(
+                    &self.previous_frame,
+                    &self.frame,
+                    &self.visuals.sprites,
+                    alpha,
+                );
+                if let Err(error) = self.visuals.interpolate_facing(&mut display_sprites, alpha) {
+                    self.fail(event_loop, error);
+                    return;
+                }
+                let over_world = self.cursor_inside
+                    && self.camera.as_ref().is_some_and(|camera| {
+                        !self.sidebar.as_ref().is_some_and(|sidebar| {
+                            sidebar.contains(camera.size.map(|value| value as u32), self.cursor)
+                        })
+                    });
+                let picked = world_camera
+                    .as_ref()
+                    .filter(|_| over_world)
+                    .and_then(|camera| self.pick_at(camera, &display_frame, &display_sprites));
+                let context = world_camera
+                    .as_ref()
+                    .filter(|_| over_world)
+                    .map(|camera| self.context_cursor(camera, picked));
+                let hovered = picked.map(|id| Handle(id.to_wire()));
+                let minimap_rect = self.minimap_rect();
+                if let (Some(camera), Some(gpu)) = (&world_camera, &mut self.gpu) {
                     let mut draws = geometry::build_with_sprites(
                         camera,
                         &self.terrain_index,
                         &self.terrain_geometry,
-                        (&self.frame, &self.visual_alpha, &self.visuals.sprites),
+                        (&display_frame, &self.visual_alpha, &display_sprites),
                         &self.selected,
                         self.world_pressed
                             .as_ref()
@@ -457,10 +580,10 @@ impl ApplicationHandler for App {
                     append_meters(
                         &mut draws,
                         camera,
-                        &self.frame,
-                        &self.visuals.sprites,
+                        &display_frame,
+                        &display_sprites,
                         &self.meter_colors,
-                        &self.selected,
+                        (&self.selected, hovered),
                     );
                     append_rally_points(
                         &mut draws,
@@ -468,10 +591,11 @@ impl ApplicationHandler for App {
                         &self.terrain_index,
                         &self.selected,
                     );
+                    append_order_flash(&mut draws, camera, &self.controls, now);
                     append_shortcuts(&mut draws, camera, &self.hotkeys);
                     if let Some(sidebar) = &self.sidebar {
                         if let Some(entity) = sidebar.target_marker(self.frame.frame) {
-                            append_target_indicator(&mut draws, &self.frame, entity);
+                            append_target_indicator(&mut draws, &display_frame, entity);
                         }
                         if sidebar.preview.is_some()
                             && !sidebar.contains(camera.size.map(|value| value as u32), self.cursor)
@@ -481,17 +605,20 @@ impl ApplicationHandler for App {
                                 sidebar.footprint(&self.session.host, &self.terrain_index, anchor);
                             append_footprint(&mut draws, &cells);
                         }
-                        if self.target_mode.is_some()
-                            || self.tactical_mode.is_some()
-                            || sidebar.target.is_some()
-                        {
-                            append_cursor(&mut draws, camera, self.cursor);
-                        }
                         if let Some(layout) = &sidebar.layout {
                             append_sidebar(&mut draws, camera, &layout.draws);
+                            if let (Some(minimap), Some(rect)) = (&mut self.minimap, minimap_rect) {
+                                append_sidebar(
+                                    &mut draws,
+                                    camera,
+                                    &minimap.draws(rect, camera, &display_frame),
+                                );
+                            }
+                            append_sidebar(&mut draws, camera, &layout.tooltip(self.cursor));
                         }
-                    } else if self.target_mode.is_some() || self.tactical_mode.is_some() {
-                        append_cursor(&mut draws, camera, self.cursor);
+                    }
+                    if let Some(kind) = context {
+                        append_context_cursor(&mut draws, camera, self.cursor, kind);
                     }
                     window_outcome::append(&mut draws, camera, outcome);
                     if let Some(notice) = &self.reload_notice {
@@ -515,9 +642,17 @@ impl ApplicationHandler for App {
                             self.selected.first().copied(),
                         );
                     }
-                    if let Err(e) = gpu.render(camera, &draws) {
-                        self.fail(event_loop, e);
-                        return;
+                    match gpu.render_presented(camera, &draws) {
+                        Ok(true) => {
+                            self.display_camera = Some(*camera);
+                            self.display_frame = display_frame;
+                            self.display_sprites = display_sprites;
+                        }
+                        Ok(false) => {}
+                        Err(error) => {
+                            self.fail(event_loop, error);
+                            return;
+                        }
                     }
                 }
                 self.update_title();
@@ -546,8 +681,15 @@ impl ApplicationHandler for App {
             self.ticks,
             !self.orders.is_empty() || self.session.host.has_ai(),
         ) {
-            self.next_tick = Instant::now() + TICK;
-            event_loop.set_control_flow(ControlFlow::Wait);
+            self.next_tick = Instant::now() + self.tick_period;
+            if Instant::now() >= self.next_redraw {
+                self.tick_camera(Instant::now());
+                if let Some(gpu) = &self.gpu {
+                    gpu.window.request_redraw();
+                }
+                self.next_redraw = Instant::now() + timing::REDRAW_INTERVAL;
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_redraw));
             return;
         }
         let now = Instant::now();
@@ -589,11 +731,19 @@ impl ApplicationHandler for App {
                 }
                 self.order_rejected =
                     target.is_none() && (self.session.order_rejected() || rejected);
+                if self.audio.is_some() {
+                    self.audio_feedback.submitted(
+                        &self.session.host,
+                        &self.frame,
+                        &command,
+                        rejected || self.session.order_rejected(),
+                    );
+                }
             }
             if let Some(sidebar) = &mut self.sidebar {
                 sidebar.observe_target_submission(&self.session.host);
             }
-            self.frame = self.session.host.snapshot();
+            self.previous_frame = std::mem::replace(&mut self.frame, self.session.host.snapshot());
             let frame_number = self.frame.frame;
             let cues = std::mem::replace(
                 &mut self.frame.transient_fx,
@@ -602,6 +752,9 @@ impl ApplicationHandler for App {
                     ..Default::default()
                 },
             );
+            if let Some(minimap) = &mut self.minimap {
+                minimap.observe(&cues);
+            }
             let result = self.presentation.publish(&cues);
             let result = if result == Err(PublishError::FrameGap) {
                 self.presentation
@@ -627,7 +780,7 @@ impl ApplicationHandler for App {
                 .collect();
             self.selected.retain(|handle| live.contains(handle));
             self.ticks += 1;
-            self.next_tick = now + TICK;
+            self.next_tick = timing::advance_deadline(self.next_tick, now, self.tick_period);
             self.update_title();
             if self.recording && self.frames.is_some_and(|limit| self.ticks >= limit) {
                 event_loop.exit();
@@ -637,7 +790,15 @@ impl ApplicationHandler for App {
                 gpu.window.request_redraw();
             }
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_tick));
+        if now >= self.next_redraw {
+            self.tick_camera(now);
+            if let Some(gpu) = &self.gpu {
+                gpu.window.request_redraw();
+            }
+            self.next_redraw =
+                timing::advance_deadline(self.next_redraw, now, timing::REDRAW_INTERVAL);
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_tick.min(self.next_redraw)));
     }
 }
 

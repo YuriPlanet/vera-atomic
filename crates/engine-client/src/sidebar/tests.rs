@@ -138,6 +138,60 @@ fn fixture_layout_requests_house_context_draws_real_progress_and_hits() {
 }
 
 #[test]
+fn ready_production_tile_opens_matching_blueprint_and_exposes_details() {
+    let c = compiled(HOUSE);
+    let config = SidebarConfig::compile("house.ui.ini", HOUSE_UI, &c.rules, &c.symbols).unwrap();
+    let mut sidebar = Sidebar::new(config);
+    let req = sidebar.ui_request(HouseId(0), &[], None).unwrap();
+    let build = c.symbols.ability("BuildPlan").unwrap();
+    let template = c.symbols.template("Plan").unwrap();
+    let blueprint = Handle((2_u64 << 32) | 8);
+    assert!(matches!(
+        sidebar.placement_for(template.0 as usize),
+        Some((_, None))
+    ));
+    assert!(sidebar.production_outputs().contains(&(build, template.0)));
+    sidebar.set_ready_blueprints(vec![(build, blueprint, None)]);
+    let mut p = packet(&c, &req, vec![]);
+    p.queues.push(ProductionQueue {
+        key: QueueKey::House {
+            manager: req.house_managers[0].0,
+        },
+        capacity: 2,
+        orders: vec![],
+    });
+    let layout = sidebar.layout(&p, [800, 600], &[], &[], &[]);
+    assert_eq!(
+        sidebar.click(&layout, [565.0, 45.0]),
+        SidebarAction::PreviewBlueprint {
+            entity: blueprint,
+            ability: None
+        }
+    );
+    let tooltip = layout.tooltip([565.0, 45.0]);
+    assert!(
+        tooltip
+            .iter()
+            .any(|draw| matches!(draw, SidebarDraw::Text { text, .. } if text == "Build"))
+    );
+    assert!(
+        tooltip
+            .iter()
+            .any(|draw| matches!(draw, SidebarDraw::Text { text, .. } if text == "Funds: 10"))
+    );
+    assert!(
+        tooltip
+            .iter()
+            .any(|draw| matches!(draw, SidebarDraw::Text { text, .. } if text == "READY"))
+    );
+    assert!(
+        tooltip
+            .iter()
+            .any(|draw| matches!(draw, SidebarDraw::Text { text, .. } if text.contains("Scout")))
+    );
+}
+
+#[test]
 fn localized_labels_hints_and_literal_fallback_reach_layout() {
     let compiled = compiled(HOUSE);
     let ui = HOUSE_UI

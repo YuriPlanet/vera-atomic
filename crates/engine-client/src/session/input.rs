@@ -52,6 +52,17 @@ pub enum InputRelation {
     Enemy,
 }
 
+/// Allocation-free capability and hover summary for a single input frame.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct InputSummary {
+    pub selected: bool,
+    pub movable: bool,
+    pub armed: bool,
+    pub factory: bool,
+    pub factories_only: bool,
+    pub hovered: Option<InputRelation>,
+}
+
 /// Borrowed for one frame. Selection queries scan visible entities once, then
 /// preserve the stable selected-handle order; no rule traversal occurs per entity.
 pub struct InputFrame<'a> {
@@ -93,6 +104,48 @@ impl SessionHost {
 }
 
 impl InputFrame<'_> {
+    fn selected_template(
+        &self,
+        entity: &Entity,
+        selection: &BTreeSet<Handle>,
+    ) -> Option<TemplateCapabilities> {
+        if entity.house != self.observer.0
+            || !selection.contains(&entity.handle)
+            || EntityId::from_wire(entity.handle.0).is_none()
+        {
+            return None;
+        }
+        self.templates.get(entity.template_id as usize).copied()
+    }
+
+    /// Evaluate selection capabilities and the hovered relation in one scan.
+    pub fn selection_summary(
+        &self,
+        selection: &BTreeSet<Handle>,
+        hovered: Option<Handle>,
+    ) -> InputSummary {
+        if selection.is_empty() && hovered.is_none() {
+            return InputSummary::default();
+        }
+        let mut result = InputSummary::default();
+        let mut non_factory = false;
+        for entity in &self.frame.entities {
+            if hovered == Some(entity.handle) && result.hovered.is_none() {
+                result.hovered = self.relation_of(entity);
+            }
+            if let Some(template) = self.selected_template(entity, selection) {
+                result.selected = true;
+                result.movable |= template.movable;
+                result.armed |= template.armed;
+                let factory = template.factory && !entity.blueprint_pending;
+                result.factory |= factory;
+                non_factory |= !factory;
+            }
+        }
+        result.factories_only = result.selected && !non_factory;
+        result
+    }
+
     fn relation_of(&self, entity: &Entity) -> Option<InputRelation> {
         if entity.house >= self.house_count {
             return None;
@@ -122,10 +175,7 @@ impl InputFrame<'_> {
     ) -> Vec<EntityId> {
         let mut result = Vec::new();
         for entity in &self.frame.entities {
-            if entity.house != self.observer.0 || !selection.contains(&entity.handle) {
-                continue;
-            }
-            let Some(template) = self.templates.get(entity.template_id as usize) else {
+            let Some(template) = self.selected_template(entity, selection) else {
                 continue;
             };
             let allowed = match capability {
@@ -234,6 +284,46 @@ mod tests {
             observation.relation(Handle(ids[3].to_wire())),
             Some(InputRelation::Enemy)
         );
+        let summary = observation.selection_summary(&selection, Some(Handle(ids[3].to_wire())));
+        assert!(summary.selected && summary.movable && summary.armed);
+        assert!(!summary.factories_only);
+        assert_eq!(summary.hovered, Some(InputRelation::Enemy));
+        let factory_selection = BTreeSet::from([Handle(ids[1].to_wire())]);
+        let factory = observation.selection_summary(&factory_selection, None);
+        assert!(factory.selected && factory.factories_only);
+        assert!(!factory.movable && !factory.armed);
+        assert_eq!(
+            observation.selection_summary(&BTreeSet::new(), None),
+            InputSummary::default()
+        );
+        for handles in [
+            selection.clone(),
+            factory_selection,
+            BTreeSet::from([Handle(ids[0].to_wire()), Handle(ids[3].to_wire())]),
+            BTreeSet::from([Handle(u64::MAX)]),
+        ] {
+            let flags = observation.selection_summary(&handles, None);
+            let all = observation.selected(&handles, InputCapability::Any);
+            let factories = observation.selected(&handles, InputCapability::Factory);
+            assert_eq!(flags.selected, !all.is_empty());
+            assert_eq!(
+                flags.movable,
+                !observation
+                    .selected(&handles, InputCapability::Movable)
+                    .is_empty()
+            );
+            assert_eq!(
+                flags.armed,
+                !observation
+                    .selected(&handles, InputCapability::Armed)
+                    .is_empty()
+            );
+            assert_eq!(flags.factory, !factories.is_empty());
+            assert_eq!(
+                flags.factories_only,
+                !all.is_empty() && all.len() == factories.len()
+            );
+        }
         assert_eq!(
             observation.selected(&selection, InputCapability::Any),
             ids[..3]

@@ -4,7 +4,7 @@
 use super::{IniError, Section, diagnostic, sections};
 use crate::presentation::{
     AudioKey,
-    audio::{AudioChannel, AudioConfig, AudioPriority, AudioSound},
+    audio::{AudioChannel, AudioConfig, AudioControl, AudioEvent, AudioPriority, AudioSound},
 };
 use engine_schema::{RuleKind, Symbols};
 use std::{collections::BTreeMap, ops::RangeInclusive};
@@ -92,6 +92,7 @@ impl AudioConfig {
         let mut config = Self::default();
         let mut definitions = BTreeMap::new();
         let mut cues = Vec::new();
+        let mut events = Vec::new();
         let mut all_sections = sections(source, text, MAX_SECTIONS)?;
         all_sections.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         for section in all_sections {
@@ -100,6 +101,22 @@ impl AudioConfig {
             if name == "Audio" {
                 config.effect_limit = reader.number("Limit", Some(config.effect_limit), 1..=256)?;
                 config.eva_queue = reader.number("EVAQueue", Some(config.eva_queue), 0..=64)?;
+                if let Some((line, name)) = reader.section.fields.remove("PowerCounter") {
+                    config.power_counter = Some(
+                        symbols
+                            .counter(&name)
+                            .ok_or_else(|| reader.error(line, "unknown power counter"))?
+                            .0,
+                    );
+                }
+                if let Some((line, name)) = reader.section.fields.remove("PowerDemandCounter") {
+                    config.power_demand_counter = Some(
+                        symbols
+                            .counter(&name)
+                            .ok_or_else(|| reader.error(line, "unknown power demand counter"))?
+                            .0,
+                    );
+                }
             } else if let Some(sound) = name.strip_prefix("Sound:") {
                 if sound.is_empty() || sound.contains(':') || config.sounds.len() == MAX_SOUNDS {
                     return Err(reader.error(
@@ -110,6 +127,9 @@ impl AudioConfig {
                 let definition = read_sound(&mut reader)?;
                 definitions.insert(sound.to_owned(), config.sounds.len() as u32);
                 config.sounds.push(definition);
+            } else if name.starts_with("Event:") {
+                events.push(reader);
+                continue;
             } else if name.starts_with("Cue:") {
                 cues.push(reader);
                 continue;
@@ -139,14 +159,83 @@ impl AudioConfig {
             }
             reader.finish()?;
         }
+        for mut reader in events {
+            let name = &reader.section.name["Event:".len()..];
+            let (kind, subject) = name
+                .split_once(':')
+                .map_or((name, None), |(a, b)| (a, Some(b)));
+            let event = match kind {
+                "Select" => AudioEvent::Select,
+                "Move" => AudioEvent::Move,
+                "Attack" => AudioEvent::Attack,
+                "Building" => AudioEvent::Building,
+                "Ready" => AudioEvent::Ready,
+                "Funds" => AudioEvent::Funds,
+                "LowPower" => AudioEvent::LowPower,
+                "BaseUnderAttack" => AudioEvent::BaseUnderAttack,
+                _ => return Err(reader.error(reader.section.line, "unknown audio event")),
+            };
+            let template = match subject {
+                Some(name) => Some(
+                    symbols
+                        .template(name)
+                        .ok_or_else(|| reader.error(reader.section.line, "unknown event template"))?
+                        .0,
+                ),
+                None => None,
+            };
+            let (line, sound) = reader.text("Sound")?;
+            let id = definitions
+                .get(&sound)
+                .copied()
+                .ok_or_else(|| reader.error(line, format!("unknown sound {sound}")))?;
+            if config.events.insert((event, template), id).is_some() {
+                return Err(reader.error(reader.section.line, "duplicate audio event binding"));
+            }
+            reader.finish()?;
+        }
         Ok(config)
     }
 }
 
 fn read_sound(reader: &mut Reader<'_>) -> Result<AudioSound, IniError> {
     use AudioPriority::{Critical, High, Low, Lowest, Normal};
+    let asset = reader.section.fields.remove("Asset");
+    let sounds = reader.section.fields.remove("Sounds");
+    let names = match (asset, sounds) {
+        (Some((_, asset)), None) if !asset.is_empty() => vec![asset],
+        (None, Some((line, sounds))) => {
+            let names: Vec<_> = sounds
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .filter(|part| !part.is_empty())
+                .map(|name| name.strip_prefix('$').unwrap_or(name).to_owned())
+                .collect();
+            if names.is_empty()
+                || names.len() > 64
+                || names
+                    .iter()
+                    .any(|name| name.is_empty() || name.starts_with('$'))
+            {
+                return Err(reader.error(line, "Sounds must contain 1..=64 asset names"));
+            }
+            names
+        }
+        _ => {
+            return Err(reader.error(
+                reader.section.line,
+                "specify exactly one of Asset or Sounds",
+            ));
+        }
+    };
+    let control = reader.choice(
+        "Control",
+        AudioControl::Random,
+        &[("random", AudioControl::Random), ("all", AudioControl::All)],
+    )?;
     Ok(AudioSound {
-        asset: reader.text("Asset")?.1,
+        asset: names[0].clone(),
+        variants: names,
+        control,
         channel: reader.choice(
             "Channel",
             AudioChannel::Effect,
@@ -234,7 +323,7 @@ mod tests {
         assert_eq!(audio_triggers[0].position, pose.position);
         assert_eq!(
             config.sound(audio_triggers[0].sound).unwrap().asset,
-            "infantry-fire"
+            "igiat1a"
         );
         let mut handoff = Handoff::new(2);
         handoff
@@ -278,6 +367,58 @@ mod tests {
         assert_eq!(
             AudioConfig::compile("audio.ini", &format!("{a}{b}"), &symbols).unwrap(),
             AudioConfig::compile("audio.ini", &format!("{b}{a}"), &symbols).unwrap()
+        );
+    }
+
+    #[test]
+    fn window_events_resolve_template_fallback_and_counter() {
+        use engine_render_proto::fx::Point;
+        let symbols = compile_ini("rules.ini", RULES).unwrap().symbols;
+        let ini = "[Sound:Generic]\nAsset=g.wav\nDuration=2\n[Sound:Specific]\nAsset=s.wav\nDuration=2\n[Event:Select]\nSound=Generic\n[Event:Select:Infantry]\nSound=Specific\n";
+        let config = AudioConfig::compile("audio.ini", ini, &symbols).unwrap();
+        let position = Point { x: 0, y: 0, z: 0 };
+        let specific = config
+            .trigger_ui(
+                AudioEvent::Select,
+                Some(symbols.template("Infantry").unwrap().0),
+                1,
+                0,
+                position,
+            )
+            .unwrap();
+        let fallback = config
+            .trigger_ui(AudioEvent::Select, None, 1, 1, position)
+            .unwrap();
+        assert_eq!(config.sound(specific.sound).unwrap().asset, "s.wav");
+        assert_eq!(config.sound(fallback.sound).unwrap().asset, "g.wav");
+        assert!(
+            config
+                .trigger_ui(AudioEvent::Attack, None, 1, 2, position)
+                .is_none()
+        );
+        assert!(
+            AudioConfig::compile("audio.ini", "[Audio]\nPowerCounter=Missing\n", &symbols).is_err()
+        );
+    }
+
+    #[test]
+    fn sound_variants_accept_traditional_and_comma_separators() {
+        let symbols = compile_ini("rules.ini", RULES).unwrap().symbols;
+        let ini = "[Sound:Voice]\nSounds=$one $two,three.wav\nControl=all\nDuration=3\n";
+        let config = AudioConfig::compile("audio.ini", ini, &symbols).unwrap();
+        assert_eq!(config.sounds[0].variants, ["one", "two", "three.wav"]);
+        assert_eq!(config.sounds[0].control, AudioControl::All);
+        assert!(
+            AudioConfig::compile(
+                "audio.ini",
+                "[Sound:A]\nAsset=a\nSounds=b\nDuration=1\n",
+                &symbols
+            )
+            .is_err()
+        );
+        assert!(
+            AudioConfig::compile("audio.ini", "[Sound:A]\nSounds=$$a\nDuration=1\n", &symbols)
+                .is_err()
         );
     }
 }

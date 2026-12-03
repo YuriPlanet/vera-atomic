@@ -12,6 +12,8 @@ use engine_schema::{Compilation, RuleKind, Rules, Symbols};
 use engine_sim::{Command, HouseSetup, InitError, RuntimeUnsupported, Sim};
 
 pub mod ai;
+#[cfg(feature = "window")]
+pub mod audio_output;
 mod cues;
 pub mod input;
 mod inspection;

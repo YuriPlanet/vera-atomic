@@ -35,7 +35,7 @@ pub fn append_meters(
     frame: &RenderFramePacket,
     sprites: &SpriteScene,
     colors: &[[f32; 3]],
-    selected: &BTreeSet<Handle>,
+    (selected, hovered): (&BTreeSet<Handle>, Option<Handle>),
 ) -> usize {
     let sprite_tops: HashMap<_, _> = sprites
         .instances
@@ -52,7 +52,9 @@ pub fn append_meters(
     for entity in &frame.entities {
         let health = entity.health.filter(|gauge| {
             gauge.maximum > 0
-                && (gauge.current < gauge.maximum || selected.contains(&entity.handle))
+                && (gauge.current < gauge.maximum
+                    || selected.contains(&entity.handle)
+                    || hovered == Some(entity.handle))
         });
         let meters = meter_anchors.get_mut(&entity.handle);
         if meters.is_none() && health.is_none() {

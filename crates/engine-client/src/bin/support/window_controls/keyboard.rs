@@ -7,6 +7,61 @@ use crate::window_input::queue_cancel;
 use std::time::{Duration, Instant};
 
 impl super::super::App {
+    fn on_tactical_screen(&self, camera: &Camera, entity: &engine_render_proto::Entity) -> bool {
+        let p = camera.screen(engine_client::project_entity(entity));
+        let right = camera.size[0]
+            - self
+                .sidebar
+                .as_ref()
+                .map_or(0.0, |sidebar| sidebar.width(camera.size.map(|v| v as u32)));
+        p[0] >= 0.0 && p[1] >= 0.0 && p[0] < right && p[1] < camera.size[1]
+    }
+
+    pub(super) fn select_same_type(&mut self, camera: &Camera, reference: Handle, whole_map: bool) {
+        let Some(template) = self
+            .frame
+            .entities
+            .iter()
+            .find(|e| e.handle == reference && e.house == LOCAL_HOUSE.0)
+            .map(|e| e.template_id)
+        else {
+            return;
+        };
+        let previous_selection = self.selected.clone();
+        self.selected = self
+            .display_frame
+            .entities
+            .iter()
+            .filter(|e| {
+                EntityId::from_wire(e.handle.0)
+                    .is_some_and(|id| self.session.host.sim().owner(id) == Some(LOCAL_HOUSE))
+                    && e.template_id == template
+                    && (whole_map || self.on_tactical_screen(camera, e))
+            })
+            .map(|e| e.handle)
+            .collect();
+        if self.selected != previous_selection && !self.selected.is_empty() {
+            self.queue_selection_voice();
+        }
+    }
+
+    pub(crate) fn center_tactical(&mut self, point: [f32; 2]) {
+        let Some(camera) = self.camera else {
+            return;
+        };
+        let right = camera.size[0]
+            - self
+                .sidebar
+                .as_ref()
+                .map_or(0.0, |sidebar| sidebar.width(camera.size.map(|v| v as u32)));
+        if let Some(camera) = &mut self.camera {
+            camera.center = [
+                point[0] + (camera.size[0] - right) * 0.5 / camera.zoom,
+                point[1],
+            ];
+        }
+    }
+
     fn finish_patrol(&mut self, append: bool) {
         if let Some(points) = self.patrol.take()
             && !self.selected.is_empty()
@@ -33,6 +88,8 @@ impl super::super::App {
 
     pub(crate) fn key(&mut self, code: WindowKey) {
         if let WindowKey::Group(group) = code {
+            self.controls.last_type = None;
+            let previous_selection = self.selected.clone();
             let sim = self.session.host.sim();
             let rules = self.session.host.rules();
             let now = Instant::now();
@@ -70,9 +127,10 @@ impl super::super::App {
                         .is_some_and(|def| def.locomotor.is_some())
                 },
             );
-            if action == GroupAction::Center
-                && let Some(camera) = &mut self.camera
-            {
+            if self.selected != previous_selection && !self.selected.is_empty() {
+                self.queue_selection_voice();
+            }
+            if action == GroupAction::Center {
                 let (sum, count) = self
                     .frame
                     .entities
@@ -83,7 +141,7 @@ impl super::super::App {
                         ([sum[0] + p[0], sum[1] + p[1]], n + 1)
                     });
                 if count != 0 {
-                    camera.center = [sum[0] / count as f32, sum[1] / count as f32];
+                    self.center_tactical([sum[0] / count as f32, sum[1] / count as f32]);
                 }
             }
             return;
@@ -92,6 +150,63 @@ impl super::super::App {
             return;
         }
         match code {
+            WindowKey::Action(Action::SelectType) => {
+                if let (Some(camera), Some(reference)) =
+                    (self.display_camera, self.selected.first().copied())
+                {
+                    let Some(template) = self
+                        .frame
+                        .entities
+                        .iter()
+                        .find(|e| e.handle == reference)
+                        .map(|e| e.template_id)
+                    else {
+                        return;
+                    };
+                    let screen: BTreeSet<_> = self
+                        .display_frame
+                        .entities
+                        .iter()
+                        .filter(|e| {
+                            EntityId::from_wire(e.handle.0).is_some_and(|id| {
+                                self.session.host.sim().owner(id) == Some(LOCAL_HOUSE)
+                            }) && e.template_id == template
+                                && self.on_tactical_screen(&camera, e)
+                        })
+                        .map(|e| e.handle)
+                        .collect();
+                    let whole_map = self.controls.last_type == Some(template)
+                        && !screen.is_empty()
+                        && screen.is_subset(&self.selected);
+                    self.select_same_type(&camera, reference, whole_map);
+                    self.controls.last_type = Some(template);
+                }
+            }
+            WindowKey::Action(Action::Home) => {
+                let sim = self.session.host.sim();
+                let rules = self.session.host.rules();
+                let base = self
+                    .frame
+                    .entities
+                    .iter()
+                    .filter(|e| e.house == LOCAL_HOUSE.0)
+                    .filter(|e| {
+                        EntityId::from_wire(e.handle.0)
+                            .and_then(|id| sim.template(id))
+                            .and_then(|id| rules.templates().get(id.0 as usize))
+                            .is_some_and(|def| def.locomotor.is_none())
+                    })
+                    .min_by_key(|e| e.handle)
+                    .map(engine_client::project_entity);
+                if let Some(base) = base {
+                    self.center_tactical(base);
+                }
+            }
+            WindowKey::Action(Action::Event) => {
+                if let Some(point) = self.controls.last_event {
+                    self.center_tactical(point);
+                }
+            }
             WindowKey::Action(Action::Guard) => {
                 let entities = self.movable_selected();
                 if let Some(command) = guard_here(entities) {
@@ -176,7 +291,7 @@ impl super::super::App {
             }
             WindowKey::Up | WindowKey::Down | WindowKey::Left | WindowKey::Right => {
                 if let Some(camera) = &mut self.camera {
-                    let d = 80.0 / camera.zoom;
+                    let d = if self.shift { 160.0 } else { 80.0 } / camera.zoom;
                     match code {
                         WindowKey::Up => camera.center[1] -= d,
                         WindowKey::Down => camera.center[1] += d,

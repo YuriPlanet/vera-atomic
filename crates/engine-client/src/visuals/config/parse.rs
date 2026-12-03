@@ -378,6 +378,38 @@ impl VisualConfig {
                     ));
                 }
                 let vxl = matches!(kind, VisualKind::Vxl { .. });
+                if layer_name.is_some() && fields.contains_key("BodyTurnPerTick") {
+                    return Err(error(
+                        source,
+                        &section,
+                        line,
+                        "BodyTurnPerTick requires the primary Visual",
+                    ));
+                }
+                let body_turn_per_tick: u16 = number(
+                    &mut fields,
+                    source,
+                    &section,
+                    "BodyTurnPerTick",
+                    if vxl { 4096 } else { 0 },
+                )?;
+                if body_turn_per_tick > 32768 {
+                    return Err(error(
+                        source,
+                        &section,
+                        line,
+                        "BodyTurnPerTick must be 0..=32768",
+                    ));
+                }
+                let impact_shake: u8 = number(&mut fields, source, &section, "ImpactShake", 0)?;
+                if impact_shake > 4 || (impact_shake != 0 && layer_name.is_some()) {
+                    return Err(error(
+                        source,
+                        &section,
+                        line,
+                        "ImpactShake is 0..=4 on a primary Visual",
+                    ));
+                }
                 let depth_field = fields.remove("DepthMode");
                 if let Some((at, _)) = &depth_field
                     && vxl
@@ -509,6 +541,8 @@ impl VisualConfig {
                     depth_mode,
                     depth_bias,
                     idle: animation.idle,
+                    body_turn_per_tick,
+                    impact_shake,
                     moving: animation.moving,
                     fire: animation.fire,
                     inf_death: animation.inf_death,

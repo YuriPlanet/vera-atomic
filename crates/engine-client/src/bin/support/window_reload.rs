@@ -184,10 +184,35 @@ impl ConfigFiles {
         )
     }
 
-    pub fn audio(&self, symbols: &Symbols) -> Result<Option<AudioConfig>, ini::IniError> {
+    pub fn audio(
+        &self,
+        rules: &Rules,
+        symbols: &Symbols,
+    ) -> Result<Option<AudioConfig>, ini::IniError> {
         self.audio
             .as_ref()
-            .map(|file| AudioConfig::compile(&file.name, &file.text, symbols))
+            .map(|file| {
+                let config = AudioConfig::compile(&file.name, &file.text, symbols)?;
+                for (field, counter) in [
+                    ("PowerCounter", config.power_counter()),
+                    ("PowerDemandCounter", config.power_demand_counter()),
+                ] {
+                    if counter.is_some_and(|id| {
+                        rules.counters()[id as usize].scope != engine_schema::Scope::House
+                    }) {
+                        let line = ini::lines(&file.text)
+                            .find(|line| line.pair().is_some_and(|(key, _)| key.trim() == field))
+                            .map_or(0, |line| line.number);
+                        return Err(ini::diagnostic(
+                            &file.name,
+                            "Audio",
+                            line,
+                            format!("{field} requires a House counter"),
+                        ));
+                    }
+                }
+                Ok(config)
+            })
             .transpose()
     }
 
@@ -342,7 +367,7 @@ impl SandboxReload {
             .transpose()?;
         let audio = if reset || files.audio != self.accepted.audio {
             files
-                .audio(names)?
+                .audio(host.rules(), names)?
                 .filter(|config| reset || current.audio != Some(config))
                 .map(AudioScheduler::new)
         } else {
@@ -414,13 +439,29 @@ impl App {
             },
             || Ok(support::retail::open_visual_sources(&reload.asset_dir)?),
         )?;
+        let audio_player = next
+            .audio
+            .as_ref()
+            .filter(|_| !self.audio_muted)
+            .map(|audio| {
+                let assets = (!reload.asset_dir.as_os_str().is_empty())
+                    .then(|| support::retail::open_audio_sources(&reload.asset_dir).ok())
+                    .flatten();
+                window_audio::player(
+                    reload.paths.audio.as_deref(),
+                    assets.as_ref(),
+                    audio.config(),
+                )
+            });
 
         if let (Some(visuals), Some(gpu)) = (&next.visuals, &mut self.gpu) {
             gpu.replace_sprite_materials(&visuals.sprites)?;
         }
+        let reset = next.world.is_some();
         if let Some(world) = next.world {
             self.session = world.session;
             self.frame = world.frame;
+            self.previous_frame = self.frame.clone();
             self.visual_alpha = world.visual_alpha;
             self.meter_colors = meter_colors(self.session.host.rules());
             self.presentation = Handoff::new(PRESENTATION_QUEUE_CAPACITY);
@@ -429,6 +470,9 @@ impl App {
             self.patrol = None;
             self.world_pressed = None;
             self.sidebar_pressed = None;
+            self.dragging_minimap = false;
+            self.controls = Default::default();
+            self.shake = Default::default();
             self.right_pressed = None;
             self.right_dragged = false;
             self.pan = None;
@@ -440,7 +484,8 @@ impl App {
             self.ticks = 0;
             self.audio_started = 0;
             self.audio_dropped = 0;
-            self.next_tick = Instant::now() + TICK;
+            self.next_tick = Instant::now() + self.tick_period;
+            self.next_redraw = Instant::now();
             self.reset_inspector();
         }
         if let Some(symbols) = next.symbols {
@@ -449,7 +494,8 @@ impl App {
                 inspector.update_symbols(self.session.host.symbols());
             }
         }
-        if let Some(sidebar) = next.sidebar {
+        if let Some(mut sidebar) = next.sidebar {
+            sidebar.enable_minimap();
             self.sidebar = Some(sidebar);
             self.sidebar_pressed = None;
             self.shown_title = None;
@@ -457,11 +503,24 @@ impl App {
         if let Some(visuals) = next.visuals {
             self.visuals = visuals;
         }
+        self.display_frame = self.frame.clone();
+        self.display_sprites = self.visuals.sprites.clone();
+        self.display_camera = None;
         if let Some(hotkeys) = next.hotkeys {
             self.hotkeys = hotkeys;
         }
         if let Some(audio) = next.audio {
+            self.audio_player = audio_player;
+            self.audio_feedback = Default::default();
             self.audio = Some(audio);
+        }
+        if self.sidebar.is_some() && (self.minimap.is_none() || reset) {
+            let mut minimap = window_minimap::Minimap::new(self.session.host.terrain());
+            minimap.set_rules(self.session.host.rules());
+            self.minimap = Some(minimap);
+        }
+        if let Some(minimap) = &mut self.minimap {
+            minimap.set_house_colors(self.visuals.config());
         }
         if let Some(reload) = &mut self.reload {
             reload.accepted = next.files;

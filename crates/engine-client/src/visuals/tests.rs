@@ -114,6 +114,43 @@ fn vpl_bytes(mapped: u8) -> Vec<u8> {
 fn rules() -> engine_schema::Compilation {
     compile_ini("rules.ini", "[Entity:Tank]\nAppearance.Alpha=75%\nWeapons.Slots=Gun\n[WeaponSlot:Gun]\n[Entity:Plan]\nBlueprint=yes\nFootprint=Offset(0,0)\n").unwrap()
 }
+
+#[test]
+fn body_turn_defaults_to_voxel_only_and_shp_can_opt_in() {
+    let c = rules();
+    let source = "[Visual:Tank]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\nBodyTurnPerTick=2048\n[Visual:Plan]\nKind=VXL\nImage=plan.vxl\nHVA=plan.hva\nPalette=unit.pal\n";
+    let config = VisualConfig::compile("visual.ini", source, &c.rules, &c.symbols).unwrap();
+    assert_eq!(
+        config
+            .definition(c.symbols.template("Tank").unwrap().0)
+            .unwrap()
+            .body_turn_per_tick,
+        2048
+    );
+    assert_eq!(
+        config
+            .definition(c.symbols.template("Plan").unwrap().0)
+            .unwrap()
+            .body_turn_per_tick,
+        4096
+    );
+    let default_shp = source.replace("BodyTurnPerTick=2048\n", "");
+    let config = VisualConfig::compile("visual.ini", &default_shp, &c.rules, &c.symbols).unwrap();
+    assert_eq!(
+        config
+            .definition(c.symbols.template("Tank").unwrap().0)
+            .unwrap()
+            .body_turn_per_tick,
+        0
+    );
+    for invalid in ["32769", "-1", "bad"] {
+        let source = source.replace(
+            "BodyTurnPerTick=2048",
+            &format!("BodyTurnPerTick={invalid}"),
+        );
+        assert!(VisualConfig::compile("visual.ini", &source, &c.rules, &c.symbols).is_err());
+    }
+}
 fn entity(template_id: u32, pending: bool) -> Entity {
     Entity {
         handle: Handle(1),
