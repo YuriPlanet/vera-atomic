@@ -79,6 +79,67 @@ fn packet(c: &Compilation, request: &UiRequest, selected: Vec<SelectedEntity>) -
 }
 
 #[test]
+fn cameo_uses_read_only_shp_palette_and_missing_art_falls_back() {
+    use engine_assets::{ArchiveSource, AssetError, SharedBytes};
+    struct Assets(bool);
+    impl ArchiveSource for Assets {
+        fn read(&self, name: &str, _max: usize) -> Result<Option<SharedBytes>, AssetError> {
+            if !self.0 {
+                return Ok(None);
+            }
+            let bytes = if name == "cameo.pal" {
+                vec![21u8; 768]
+            } else if name == "test.shp" {
+                let mut bytes = Vec::new();
+                for value in [0u16, 2, 2, 1, 0, 0, 2, 2] {
+                    bytes.extend(value.to_le_bytes());
+                }
+                bytes.extend([0u8; 12]);
+                bytes.extend(32u32.to_le_bytes());
+                bytes.extend([1, 2, 3, 0]);
+                bytes
+            } else {
+                return Ok(None);
+            };
+            Ok(Some(SharedBytes::from(Arc::<[u8]>::from(bytes))))
+        }
+    }
+    let c = compiled(HOUSE);
+    let ui = HOUSE_UI.replace("Label=Build", "Label=Build\nCameo=test.shp");
+    let config = SidebarConfig::compile("house.ui.ini", &ui, &c.rules, &c.symbols).unwrap();
+    let mut sidebar = Sidebar::new(config);
+    sidebar.load_cameos(&Assets(true));
+    let image = sidebar.cameos.get("test.shp").expect("decoded icon");
+    assert_eq!((image.width, image.height), (2, 2));
+    assert_eq!(
+        image
+            .runs
+            .iter()
+            .map(|(_, left, right, _)| right - left)
+            .sum::<u16>(),
+        3
+    );
+    sidebar.load_cameos(&Assets(false));
+    assert!(sidebar.cameos.is_empty());
+}
+
+#[test]
+fn font_path_is_relative_to_the_sidebar_file() {
+    let c = compiled(HOUSE);
+    let ui = HOUSE_UI.replace("[Sidebar]", "[Sidebar]\nFont=fonts/ui.ttf");
+    let config = SidebarConfig::compile("scenario/sidebar.ini", &ui, &c.rules, &c.symbols).unwrap();
+    let sidebar = Sidebar::new(config);
+    assert_eq!(
+        sidebar.font_path(),
+        Some(std::path::Path::new("scenario/fonts/ui.ttf"))
+    );
+    let invalid = HOUSE_UI.replace("[Sidebar]", "[Sidebar]\nFont=../outside.ttf");
+    assert!(
+        SidebarConfig::compile("scenario/sidebar.ini", &invalid, &c.rules, &c.symbols).is_err()
+    );
+}
+
+#[test]
 fn fixture_layout_requests_house_context_draws_real_progress_and_hits() {
     let c = compiled(HOUSE);
     let config = SidebarConfig::compile("house.ui.ini", HOUSE_UI, &c.rules, &c.symbols).unwrap();
@@ -201,7 +262,15 @@ fn ready_production_tile_opens_matching_blueprint_and_exposes_details() {
             manager: req.house_managers[0].0,
         },
         capacity: 2,
-        orders: vec![],
+        orders: vec![ProductionOrder {
+            id: 91,
+            ability: build.0,
+            progress: None,
+            phase: ProductionPhase::Charging,
+            assigned: Some(true),
+            held: false,
+            waiting_for_funds: false,
+        }],
     });
     let layout = sidebar.layout(&p, [800, 600], &[], &[], &[]);
     assert_eq!(
@@ -210,6 +279,34 @@ fn ready_production_tile_opens_matching_blueprint_and_exposes_details() {
             entity: blueprint,
             ability: None
         }
+    );
+    let key = p.queues[0].key;
+    let point = [565.0, 45.0];
+    let pressed = layout.production_action_at(point);
+    assert_eq!(
+        pressed,
+        Some(SidebarAction::ProductionHold {
+            key,
+            order: 91,
+            held: true
+        })
+    );
+    assert_eq!(sidebar.right_click(&layout, point), pressed.unwrap());
+    p.queues[0].orders[0].id = 92;
+    let replacement = sidebar.layout(&p, [800, 600], &[], &[], &[]);
+    assert_ne!(replacement.production_action_at(point), pressed);
+    p.queues[0].orders[0].held = true;
+    let held = sidebar.layout(&p, [800, 600], &[], &[], &[]);
+    assert_eq!(
+        sidebar.click(&held, point),
+        SidebarAction::PreviewBlueprint {
+            entity: blueprint,
+            ability: None
+        }
+    );
+    assert_eq!(
+        sidebar.right_click(&held, point),
+        SidebarAction::ProductionCancel { key, order: 92 }
     );
     let tooltip = layout.tooltip([565.0, 45.0]);
     assert!(

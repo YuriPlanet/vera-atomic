@@ -33,11 +33,23 @@ impl DemoSession {
         entry: &str,
         replay: &Replay,
         layer: Option<&RuleLayerFile>,
+        scene: Option<&super::super::scene::SceneFile>,
     ) -> Result<Vec<u64>, Box<dyn Error>> {
-        let imported = retail::load_retail_map(root, archive, entry)?;
-        let rules = compile_demo_rules(layer)?.rules;
+        let (rules, map) = if let Some(scene) = scene {
+            let config = scene
+                .retail()
+                .ok_or_else(|| io::Error::other("verify --scene requires [Retail]"))?;
+            let imported =
+                retail::load_retail_scene_map(root, archive, entry, &config.projection())?;
+            let plan = RetailPlan::new(&imported, scene)?;
+            let rules = compile_retail_rules(layer, &plan.imported_rules)?.rules;
+            (rules, Arc::new(imported.map))
+        } else {
+            let imported = retail::load_retail_map(root, archive, entry)?;
+            (compile_demo_rules(layer)?.rules, Arc::new(imported.map))
+        };
         replay
-            .verify_on_map(rules, Arc::new(imported.map))
+            .verify_on_map(rules, map)
             .map_err(|error| io::Error::other(format!("{error:?}")).into())
     }
 }

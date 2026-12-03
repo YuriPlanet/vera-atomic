@@ -91,11 +91,24 @@ pub struct ResourceCell {
     pub capacity: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AimTarget {
+    Entity(Handle),
+    Cell { x: i32, y: i32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AimIntent {
+    pub source: Handle,
+    pub target: AimTarget,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RenderFramePacket {
     pub frame: u64,
     pub entities: Vec<Entity>,
     pub resources: std::sync::Arc<[ResourceCell]>,
+    pub aim_intents: std::sync::Arc<[AimIntent]>,
     pub meters: Vec<EntityMeter>,
     /// Handles whose configured meter bindings could not be observed.
     pub meter_errors: Vec<MeterError>,

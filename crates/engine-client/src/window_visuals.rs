@@ -21,10 +21,12 @@ use engine_render_proto::{
 mod animation;
 mod cloak;
 mod effects;
+mod extended;
 mod gauges;
 mod markers;
 #[cfg(test)]
 mod runtime_tests;
+mod shadow;
 #[cfg(test)]
 mod skirmish_tests;
 mod subframe;
@@ -44,6 +46,8 @@ pub struct SceneVisuals {
     pub authored_sprites: usize,
     animation: animation::Animation,
     cloak: cloak::CloakFades,
+    state_tints: extended::StateTints,
+    debris: extended::Debris,
     body_samples: Vec<subframe::Sample>,
     effects: Vec<Effect>,
     smudges: Smudges,
@@ -100,6 +104,8 @@ impl SceneVisuals {
     pub fn copy_transients(&mut self, previous: &Self) {
         self.animation.copy_transients(&previous.animation);
         self.cloak.clone_from(&previous.cloak);
+        self.state_tints.clone_from(&previous.state_tints);
+        self.debris.clone_from(&previous.debris);
         self.effects.clone_from(&previous.effects);
         self.smudges.copy_from(&previous.smudges);
     }
@@ -111,10 +117,13 @@ impl SceneVisuals {
     ) {
         self.cloak
             .observe(frame, self.assets.as_ref().map(|(config, _)| config), host);
+        self.state_tints
+            .observe(frame, self.assets.as_ref().map(|(config, _)| config), host);
     }
 
     pub fn apply_cloak(&self, sprites: &mut SpriteScene, frame: u64, alpha: f32) {
         self.cloak.apply(sprites, frame, alpha);
+        self.state_tints.apply(sprites);
     }
 
     pub fn update(
@@ -125,6 +134,7 @@ impl SceneVisuals {
     ) -> Result<usize, VisualError> {
         let now = frame.frame;
         self.effects.retain(|effect| effect.opacity(now) > 0.0);
+        self.debris.retain_at(now);
         self.smudges.retain_at(now);
         self.animation
             .begin(now, self.assets.as_ref().map(|(config, _)| config));
@@ -147,15 +157,29 @@ impl SceneVisuals {
             let stage = ((i128::from(resource.amount.min(resource.capacity)) * 12 - 1)
                 / i128::from(resource.capacity)
                 + 1) as u8;
+            let visual = if let Some((config, assets)) = &mut self.assets {
+                assets.resolve_resource(
+                    config,
+                    resource.resource,
+                    resource.amount,
+                    resource.capacity,
+                )?
+            } else {
+                None
+            };
             self.sprites.instances.push(SpriteInstance {
                 entity: Handle(u64::MAX),
-                frame: self.markers.resource(resource.resource, stage),
+                frame: visual.map_or_else(
+                    || self.markers.resource(resource.resource, stage),
+                    |value| value.frame,
+                ),
                 position: [
                     resource.x as f32 + 0.5,
                     resource.y as f32 + 0.5,
                     f32::from(resource.height) * (13.0 / 32.0) + 0.01,
                 ],
                 opacity: 1.0,
+                tint: [1.0; 3],
                 primary: false,
                 pickable: false,
                 pick_through: true,
@@ -185,17 +209,40 @@ impl SceneVisuals {
                 }) {
                     let layer_pose = layer.pose_with_motion(now, started, moving);
                     let resolved = assets.resolve_layer(config, entity, index, layer_pose)?;
-                    if !layer.turret_facing
-                        && let Some(previous) = sprite
+                    let shadow_index = shadow::append(
+                        &mut self.sprites,
+                        entity,
+                        sprite.layer_anchor(layer, now, position),
+                        &resolved,
+                    );
+                    if let Some(previous) = if layer.turret_facing {
+                        sprite
+                            .previous_turret_facing
+                            .filter(|&old| Some(old) != entity.turret_facing)
+                    } else {
+                        sprite
                             .previous_body_facing
                             .filter(|&old| old != entity.facing)
-                    {
+                    } {
+                        if let Some(shadow_index) = shadow_index {
+                            self.body_samples.push(subframe::Sample {
+                                index: shadow_index,
+                                entity: *entity,
+                                previous,
+                                pose: layer_pose,
+                                layer: Some(index),
+                                turret: layer.turret_facing,
+                                shadow: true,
+                            });
+                        }
                         self.body_samples.push(subframe::Sample {
                             index: self.sprites.instances.len(),
                             entity: *entity,
                             previous,
                             pose: layer_pose,
                             layer: Some(index),
+                            turret: layer.turret_facing,
+                            shadow: false,
                         });
                     }
                     self.sprites.instances.push(SpriteInstance {
@@ -203,6 +250,7 @@ impl SceneVisuals {
                         frame: resolved.frame,
                         position: sprite.layer_anchor(layer, now, position),
                         opacity: resolved.opacity,
+                        tint: [1.0; 3],
                         primary: false,
                         pickable: layer.pickable,
                         pick_through: false,
@@ -210,16 +258,30 @@ impl SceneVisuals {
                 }
                 let pose = def.pose_with_motion(now, started, moving);
                 let resolved = assets.resolve_frame(config, entity, pose)?;
+                let shadow_index = shadow::append(&mut self.sprites, entity, position, &resolved);
                 if let Some(previous) = sprite
                     .previous_body_facing
                     .filter(|&old| old != entity.facing)
                 {
+                    if let Some(index) = shadow_index {
+                        self.body_samples.push(subframe::Sample {
+                            index,
+                            entity: *entity,
+                            previous,
+                            pose,
+                            layer: None,
+                            turret: false,
+                            shadow: true,
+                        });
+                    }
                     self.body_samples.push(subframe::Sample {
                         index: self.sprites.instances.len(),
                         entity: *entity,
                         previous,
                         pose,
                         layer: None,
+                        turret: false,
+                        shadow: false,
                     });
                 }
                 self.sprites.instances.push(SpriteInstance {
@@ -227,6 +289,7 @@ impl SceneVisuals {
                     frame: resolved.frame,
                     position,
                     opacity: resolved.opacity,
+                    tint: [1.0; 3],
                     primary: true,
                     pickable: true,
                     pick_through: false,
@@ -236,17 +299,40 @@ impl SceneVisuals {
                 }) {
                     let layer_pose = layer.pose_with_motion(now, started, moving);
                     let resolved = assets.resolve_layer(config, entity, index, layer_pose)?;
-                    if !layer.turret_facing
-                        && let Some(previous) = sprite
+                    let shadow_index = shadow::append(
+                        &mut self.sprites,
+                        entity,
+                        sprite.layer_anchor(layer, now, position),
+                        &resolved,
+                    );
+                    if let Some(previous) = if layer.turret_facing {
+                        sprite
+                            .previous_turret_facing
+                            .filter(|&old| Some(old) != entity.turret_facing)
+                    } else {
+                        sprite
                             .previous_body_facing
                             .filter(|&old| old != entity.facing)
-                    {
+                    } {
+                        if let Some(shadow_index) = shadow_index {
+                            self.body_samples.push(subframe::Sample {
+                                index: shadow_index,
+                                entity: *entity,
+                                previous,
+                                pose: layer_pose,
+                                layer: Some(index),
+                                turret: layer.turret_facing,
+                                shadow: true,
+                            });
+                        }
                         self.body_samples.push(subframe::Sample {
                             index: self.sprites.instances.len(),
                             entity: *entity,
                             previous,
                             pose: layer_pose,
                             layer: Some(index),
+                            turret: layer.turret_facing,
+                            shadow: false,
                         });
                     }
                     self.sprites.instances.push(SpriteInstance {
@@ -254,6 +340,7 @@ impl SceneVisuals {
                         frame: resolved.frame,
                         position: sprite.layer_anchor(layer, now, position),
                         opacity: resolved.opacity,
+                        tint: [1.0; 3],
                         primary: false,
                         pickable: layer.pickable,
                         pick_through: false,
@@ -272,6 +359,7 @@ impl SceneVisuals {
                     frame,
                     position,
                     opacity: marker_opacity(entity, visual_alpha),
+                    tint: [1.0; 3],
                     primary: true,
                     pickable: true,
                     pick_through: false,
@@ -281,6 +369,10 @@ impl SceneVisuals {
         self.animation.finish(now);
         for cue in cues {
             dropped += self.apply_effects(cue, now);
+        }
+        if let Some((config, assets)) = &mut self.assets {
+            self.debris
+                .append(config, assets, &mut self.sprites, self.bounds, now)?;
         }
         Ok(dropped)
     }
@@ -298,7 +390,7 @@ impl SceneVisuals {
         if let Some(effect) = self.effect(cue, muzzle)
             && effect.opacity(now) > 0.0
         {
-            if self.effects.len() < MAX_ACTIVE_EFFECTS {
+            if self.effects.len() + self.debris.count() < MAX_ACTIVE_EFFECTS {
                 self.effects.push(effect);
             } else {
                 dropped += 1;
@@ -307,12 +399,37 @@ impl SceneVisuals {
         if let Some(config) = config
             && let Some(point) = cue_point(cue.kind).filter(|&point| self.in_map(point))
         {
+            if let Some(style) = config.light(&cue.kind)
+                && age < u64::from(style.ticks)
+            {
+                if self.effects.len() + self.debris.count() < MAX_ACTIVE_EFFECTS {
+                    self.effects.push(Effect {
+                        shape: Shape::Light {
+                            center: world(point),
+                            radius: f32::from(style.radius) * engine_client::HALF_WIDTH / 256.0,
+                        },
+                        color: style.color.map(|channel| f32::from(channel) / 255.0),
+                        frame: cue.frame,
+                        duration: u64::from(style.ticks),
+                    });
+                } else {
+                    dropped += 1;
+                }
+            }
+            if let Some(style) = config.debris(&cue.kind)
+                && age < u64::from(style.ticks)
+            {
+                let allowance =
+                    MAX_ACTIVE_EFFECTS.saturating_sub(self.effects.len() + self.debris.count());
+                dropped += self.debris.capture(cue, point, style, allowance);
+            }
             if let Some(style) = config.particles(&cue.kind)
                 && age < u64::from(style.ticks)
             {
                 let emitter = muzzle.unwrap_or(point);
                 if self.in_map(emitter) {
-                    let available = MAX_ACTIVE_EFFECTS - self.effects.len();
+                    let available =
+                        MAX_ACTIVE_EFFECTS.saturating_sub(self.effects.len() + self.debris.count());
                     let count = usize::from(style.count).min(available);
                     self.effects.extend(
                         (0..count as u8).map(|index| Effect::particle(cue, emitter, style, index)),

@@ -64,6 +64,39 @@ fn force(shooter: EntityId, target: AbilityTarget) -> Command {
 }
 
 #[test]
+fn render_view_reads_existing_attack_intent_without_changing_state() {
+    let (mut sim, symbols) = setup(RULES);
+    sim.step(&[
+        spawn(&symbols, "Shooter", 1, 0),
+        spawn(&symbols, "Victim", 3, 0),
+    ])
+    .unwrap();
+    let ids: Vec<_> = sim.entities().collect();
+    sim.step(&[force(ids[0], AbilityTarget::Entity(ids[1]))])
+        .unwrap();
+    let hash = sim.state_hash();
+    let mut aim = None;
+    sim.visit_render_entities(|view| {
+        if view.entity == ids[0] {
+            aim = view.aim_target();
+        }
+    });
+    assert_eq!(aim, Some(engine_sim::RenderAimTarget::Entity(ids[1])));
+    assert_eq!(sim.state_hash(), hash);
+    sim.step(&[force(ids[0], AbilityTarget::Cell(CellCoord { x: 4, y: 0 }))])
+        .unwrap();
+    sim.visit_render_entities(|view| {
+        if view.entity == ids[0] {
+            aim = view.aim_target();
+        }
+    });
+    assert_eq!(
+        aim,
+        Some(engine_sim::RenderAimTarget::Cell(CellCoord { x: 4, y: 0 }))
+    );
+}
+
+#[test]
 fn force_fire_allows_allies_and_preserves_explicit_relation_filters() {
     let (mut sim, symbols) = setup(RULES);
     sim.step(&[

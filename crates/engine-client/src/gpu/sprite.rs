@@ -14,19 +14,20 @@ struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var picture_sampler: sampler;
 @group(1) @binding(2) var depth_picture: texture_2d<f32>;
-struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) opacity: f32 };
-struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) depth: f32, @location(2) opacity: f32 };
+struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) opacity: f32, @location(4) tint: vec3<f32> };
+struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) depth: f32, @location(2) opacity: f32, @location(3) tint: vec3<f32> };
 struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
 @vertex fn vs_main(v: Input) -> Output {
     var o: Output;
     let p = (v.position - camera.center_zoom.xy) * camera.center_zoom.z;
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, 0.0, 1.0);
-    o.uv = v.uv; o.depth = v.depth; o.opacity = v.opacity;
+    o.uv = v.uv; o.depth = v.depth; o.opacity = v.opacity; o.tint = v.tint;
     return o;
 }
 @fragment fn fs_main(v: Output) -> Fragment {
     var o: Fragment;
     o.color = textureSample(picture, picture_sampler, v.uv);
+    o.color = vec4<f32>(o.color.rgb * v.tint, o.color.a);
     o.color.a *= v.opacity;
     if (o.color.a <= 0.0) { discard; }
     let dims = textureDimensions(depth_picture);
@@ -44,6 +45,7 @@ struct SpriteVertex {
     uv: [f32; 2],
     depth: f32,
     opacity: f32,
+    tint: [f32; 3],
 }
 
 struct Material {
@@ -68,7 +70,10 @@ impl Materials {
         item: &SpriteInstance,
         upload: impl FnOnce(Arc<SpriteFrame>) -> Material,
     ) -> Result<Option<usize>, Box<dyn Error>> {
-        if item.position.iter().any(|p| !p.is_finite()) || !item.opacity.is_finite() {
+        if item.position.iter().any(|p| !p.is_finite())
+            || !item.opacity.is_finite()
+            || item.tint.iter().any(|p| !p.is_finite())
+        {
             return Err("invalid sprite frame or world position".into());
         }
         if item.opacity <= 0.0 {
@@ -171,7 +176,7 @@ impl Sprites {
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<SpriteVertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32] })] },
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32, 4 => Float32x3] })] },
             fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
             primitive: Default::default(), depth_stencil: Some(depth_state(write, wgpu::CompareFunction::LessEqual)),
@@ -275,6 +280,7 @@ impl Sprites {
                 uv,
                 depth: mode.at(item.position),
                 opacity: item.opacity.clamp(0.0, 1.0),
+                tint: item.tint.map(|value| value.clamp(0.0, 1.0)),
             };
             let corners = [
                 make(min, [0.0, 0.0]),
@@ -422,6 +428,7 @@ mod tests {
             )),
             position: [0.5, 0.5, 0.0],
             opacity: 1.0,
+            tint: [1.0; 3],
             primary: true,
             pickable: true,
             pick_through: false,

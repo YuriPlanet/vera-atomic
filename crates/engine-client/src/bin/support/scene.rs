@@ -17,6 +17,7 @@ use engine_sim::{Command, HouseId, HouseSetup, MAX_ENTITIES, MAX_PLAYERS, Positi
 const MAX_SCENE_BYTES: usize = 4 * 1024 * 1024;
 
 mod grid;
+mod retail;
 
 #[derive(Clone, Debug)]
 struct Spawn {
@@ -34,6 +35,7 @@ pub struct SceneFile {
     houses: Vec<HouseSetup>,
     spawns: Vec<Spawn>,
     grid: Option<grid::Grid>,
+    retail: Option<retail::RetailConfig>,
 }
 
 fn invalid(source: &str, section: &str, line: usize, message: &str) -> io::Error {
@@ -60,13 +62,16 @@ impl SceneFile {
         let mut spawns = Vec::new();
         let mut occupied = BTreeSet::new();
         let mut grid = None;
+        let mut retail = None;
         for Section {
             name: section,
             line,
             mut fields,
         } in sections
         {
-            if section == "Map" {
+            if section == "Retail" {
+                retail = Some(retail::RetailConfig::parse(source, line, &mut fields)?);
+            } else if section == "Map" {
                 grid = Some(grid::Grid::parse(source, line, &mut fields)?);
             } else if let Some(name) = section.strip_prefix("House:") {
                 let id = number(name, source, &section, line, "House ID")?;
@@ -166,12 +171,27 @@ impl SceneFile {
                 "unknown House",
             ));
         }
+        if let Some(config) = &retail
+            && (grid.is_some() || config.neutral_house as usize >= houses.len())
+        {
+            return Err(invalid(
+                source,
+                "Retail",
+                0,
+                "retail requires an existing neutral House and no grid Map",
+            ));
+        }
         Ok(Self {
             source: source.to_owned(),
             houses: houses.into_values().collect(),
             spawns,
             grid,
+            retail,
         })
+    }
+
+    pub(crate) fn retail(&self) -> Option<&retail::RetailConfig> {
+        self.retail.as_ref()
     }
 
     pub fn grid_map(&self) -> io::Result<StaticMap> {

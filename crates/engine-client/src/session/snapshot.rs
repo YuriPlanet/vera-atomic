@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use engine_render_proto::{
-    Entity, EntityMeter, Gauge, Handle, Layer, MeterError, RenderFramePacket, ResourceCell,
+    AimIntent, AimTarget, Entity, EntityMeter, Gauge, Handle, Layer, MeterError, RenderFramePacket,
+    ResourceCell,
     fx::{Cue, CueKind},
 };
 use engine_sim::{HouseId, UiObservationError};
@@ -75,6 +76,7 @@ impl SessionHost {
         let mut visibility_budget = 65_536;
         let bounds = self.map().bounds();
         let mut resources = Vec::new();
+        let mut aim_intents = Vec::new();
         self.sim.visit_tile_resources(|view| {
             if let Some(cell) = self.map().cell(view.cell) {
                 resources.push(ResourceCell {
@@ -102,6 +104,21 @@ impl SessionHost {
                 return;
             }
             let handle = Handle(view.entity.to_wire());
+            if let Some(target) = view.aim_target() {
+                let target = match target {
+                    engine_sim::RenderAimTarget::Entity(id) => {
+                        AimTarget::Entity(Handle(id.to_wire()))
+                    }
+                    engine_sim::RenderAimTarget::Cell(cell) => AimTarget::Cell {
+                        x: cell.x,
+                        y: cell.y,
+                    },
+                };
+                aim_intents.push(AimIntent {
+                    source: handle,
+                    target,
+                });
+            }
             entities.push(Entity {
                 handle,
                 x: view.pose.position.x.to_bits(),
@@ -147,17 +164,32 @@ impl SessionHost {
             }
         });
         let mut transient_fx = self.presentation_frame();
+        if observer.is_some() {
+            retain_observed_aims(&mut aim_intents, &entities);
+        }
         transient_fx.audio_triggers = audio_triggers(&transient_fx.cues, audio);
         RenderFramePacket {
             frame: self.sim.frame(),
             entities,
             resources: resources.into(),
+            aim_intents: aim_intents.into(),
             meters,
             meter_errors,
             meter_budget_exhausted,
             transient_fx,
         }
     }
+}
+
+fn retain_observed_aims(aims: &mut Vec<AimIntent>, entities: &[Entity]) {
+    let visible: BTreeSet<_> = entities.iter().map(|entity| entity.handle).collect();
+    aims.retain(|intent| {
+        visible.contains(&intent.source)
+            && match intent.target {
+                AimTarget::Entity(target) => visible.contains(&target),
+                AimTarget::Cell { .. } => true,
+            }
+    });
 }
 
 fn retain_observed_cues(
@@ -214,6 +246,47 @@ fn retain_observed_cues(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn aim_intents_only_expose_visible_generations() {
+        let entity = |handle| Entity {
+            handle: Handle(handle),
+            x: 0,
+            y: 0,
+            z: 0,
+            layer: Layer::Ground,
+            surface_id: 0,
+            facing: 0,
+            house: 0,
+            template_id: 0,
+            blueprint_pending: false,
+            health: None,
+            turret_facing: None,
+            teleport_seq: None,
+        };
+        let mut aims = vec![
+            AimIntent {
+                source: Handle(1),
+                target: AimTarget::Entity(Handle(2)),
+            },
+            AimIntent {
+                source: Handle(1),
+                target: AimTarget::Entity(Handle((1 << 32) | 2)),
+            },
+            AimIntent {
+                source: Handle(9),
+                target: AimTarget::Cell { x: 1, y: 2 },
+            },
+            AimIntent {
+                source: Handle(1),
+                target: AimTarget::Cell { x: 3, y: 4 },
+            },
+        ];
+        retain_observed_aims(&mut aims, &[entity(1), entity(2)]);
+        assert_eq!(aims.len(), 2);
+        assert_eq!(aims[0].target, AimTarget::Entity(Handle(2)));
+        assert_eq!(aims[1].target, AimTarget::Cell { x: 3, y: 4 });
+    }
 
     #[test]
     fn observer_effects_do_not_disclose_hidden_damage_or_death() {

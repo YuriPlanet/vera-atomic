@@ -8,7 +8,7 @@ use engine_client::{
     presentation::{Handoff, PublishError, timing},
     project_entity,
     sidebar::SidebarHit,
-    sidebar_render::{append_footprint, append_sidebar},
+    sidebar_render::{append_footprint, append_sidebar, append_sidebar_with_font},
     terrain::TerrainIndex,
 };
 #[path = "bin/support/mod.rs"]
@@ -647,7 +647,12 @@ impl ApplicationHandler for App {
                             append_footprint(&mut draws, &cells);
                         }
                         if let Some(layout) = &sidebar.layout {
-                            append_sidebar(&mut draws, camera, &layout.draws);
+                            append_sidebar_with_font(
+                                &mut draws,
+                                camera,
+                                &layout.draws,
+                                sidebar.font_path(),
+                            );
                             if let (Some(minimap), Some(rect)) = (&mut self.minimap, minimap_rect) {
                                 append_sidebar(
                                     &mut draws,
@@ -655,7 +660,12 @@ impl ApplicationHandler for App {
                                     &minimap.draws(rect, camera, &display_frame),
                                 );
                             }
-                            append_sidebar(&mut draws, camera, &layout.tooltip(self.cursor));
+                            append_sidebar_with_font(
+                                &mut draws,
+                                camera,
+                                &layout.tooltip(self.cursor),
+                                sidebar.font_path(),
+                            );
                         }
                     }
                     if let Some(kind) = context {

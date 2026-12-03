@@ -112,11 +112,13 @@ pub struct SpriteInstance {
     /// Absolute world x, y, z in cell units.
     pub position: [f32; 3],
     pub opacity: f32,
+    /// Presentation-only RGB multiplier; picking and depth are unchanged.
+    pub tint: [f32; 3],
     /// Primary artwork anchors entity selection and health bars exactly once.
     pub primary: bool,
     /// A non-pickable part still occludes items behind its visible pixels.
     pub pickable: bool,
-    /// Ground decoration is ignored by entity picking and interpolation.
+    /// Ground decoration is ignored by entity picking.
     pub pick_through: bool,
 }
 
@@ -234,6 +236,7 @@ mod tests {
             frame: Arc::new(SpriteFrame::new(3, 1, 0, offset_y, rgba, depth.into())),
             position,
             opacity,
+            tint: [1.0; 3],
             primary: true,
             pickable: true,
             pick_through: false,

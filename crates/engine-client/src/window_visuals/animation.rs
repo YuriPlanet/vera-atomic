@@ -51,11 +51,13 @@ pub(super) struct Animation {
     observed: BTreeMap<Handle, Observation>,
     deaths: Vec<Death>,
     targets: Vec<(Handle, [i64; 2])>,
+    aims: BTreeMap<Handle, [i64; 2]>,
 }
 
 pub(super) struct Animated {
     pub entity: Entity,
     pub previous_body_facing: Option<u16>,
+    pub previous_turret_facing: Option<u16>,
     pub firing_since: Option<u64>,
     pub moving_since: Option<u64>,
 }
@@ -237,10 +239,12 @@ impl Animation {
 
     pub fn index_targets(&mut self, frame: &RenderFramePacket) {
         self.targets.clear();
+        self.aims.clear();
         if self
             .shots
             .values()
             .any(|shot| shot.target.is_some() && frame.frame.saturating_sub(shot.frame) < AIM_TICKS)
+            || !frame.aim_intents.is_empty()
         {
             self.targets.extend(
                 frame
@@ -249,6 +253,18 @@ impl Animation {
                     .map(|entity| (entity.handle, [entity.x, entity.y])),
             );
             self.targets.sort_unstable_by_key(|&(handle, _)| handle);
+        }
+        for intent in frame.aim_intents.iter() {
+            let point = match intent.target {
+                engine_render_proto::AimTarget::Entity(handle) => self.target(Some(handle)),
+                engine_render_proto::AimTarget::Cell { x, y } => Some([
+                    (i64::from(x) << 32) + (1_i64 << 31),
+                    (i64::from(y) << 32) + (1_i64 << 31),
+                ]),
+            };
+            if let Some(point) = point {
+                self.aims.insert(intent.source, point);
+            }
         }
     }
 
@@ -306,9 +322,16 @@ impl Animation {
             moving_since =
                 move_heading.map(|_| continuous.and_then(|old| old.moving_since).unwrap_or(now));
             if turret && entity.turret_facing.is_none() {
-                let desired = shot
-                    .filter(|shot| now.saturating_sub(shot.frame) < AIM_TICKS)
-                    .and_then(|shot| heading(xy, self.target(shot.target).unwrap_or(shot.aim)))
+                let desired = self
+                    .aims
+                    .get(&handle)
+                    .and_then(|&point| heading(xy, point))
+                    .or_else(|| {
+                        shot.filter(|shot| now.saturating_sub(shot.frame) < AIM_TICKS)
+                            .and_then(|shot| {
+                                heading(xy, self.target(shot.target).unwrap_or(shot.aim))
+                            })
+                    })
                     .or(move_heading)
                     .unwrap_or(logical_facing);
                 let yaw = continuous
@@ -335,6 +358,7 @@ impl Animation {
             previous_body_facing: body_turn
                 .then(|| continuous.map(|old| old.entity.facing))
                 .flatten(),
+            previous_turret_facing: continuous.and_then(|old| old.entity.turret_facing),
             firing_since: shot.map(|shot| shot.frame),
             moving_since,
         }
@@ -407,6 +431,16 @@ impl Animation {
                     warhead: death.warhead,
                 },
             )?;
+            let _ = super::shadow::append(
+                scene,
+                entity,
+                world(Point {
+                    x: entity.x,
+                    y: entity.y,
+                    z: entity.z,
+                }),
+                &resolved,
+            );
             scene.instances.push(SpriteInstance {
                 entity: entity.handle,
                 frame: resolved.frame,
@@ -416,6 +450,7 @@ impl Animation {
                     z: entity.z,
                 }),
                 opacity: resolved.opacity,
+                tint: [1.0; 3],
                 primary: false,
                 pickable: false,
                 pick_through: false,

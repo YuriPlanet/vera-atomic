@@ -133,11 +133,23 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             None,
         )
     } else {
-        let (map, art) =
-            support::retail::load_retail_map_with_art(Path::new(&args[0]), &args[1], &args[2])?;
+        let (map, art) = if let Some(config) = scene.as_ref().and_then(|scene| scene.retail()) {
+            support::retail::load_retail_scene_map_with_art(
+                Path::new(&args[0]),
+                &args[1],
+                &args[2],
+                &config.projection(),
+            )?
+        } else {
+            support::retail::load_retail_map_with_art(Path::new(&args[0]), &args[1], &args[2])?
+        };
         (
             if let Some(scene) = &scene {
-                DemoSession::from_map_with_scene(map.map, files.rules.as_ref(), scene)?
+                if scene.retail().is_some() {
+                    DemoSession::from_retail_scene(map, files.rules.as_ref(), scene)?
+                } else {
+                    DemoSession::from_map_with_scene(map.map, files.rules.as_ref(), scene)?
+                }
             } else {
                 DemoSession::from_map_with_layer(map.map, count, files.rules.as_ref())?
             },
@@ -158,6 +170,15 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let visual_alpha = session.host.visual_alpha();
     let meter_colors = meter_colors(session.host.rules());
     let mut sidebar = files.sidebar(session.host.rules(), session.host.symbols(), None)?;
+    if let (Some(sidebar), Some(art)) = (&mut sidebar, &art)
+        && sidebar.has_cameos()
+    {
+        if let Ok(source) = art.cameo_source() {
+            sidebar.load_cameos(&source);
+        } else {
+            sidebar.load_cameos(art.source());
+        }
+    }
     let mut minimap = sidebar.as_mut().map(|sidebar| {
         sidebar.enable_minimap();
         let mut minimap = window_minimap::Minimap::new(session.host.terrain());
@@ -210,6 +231,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         } else {
             PathBuf::from(&args[0])
         },
+        retail_plan: session.retail_plan(),
         paths: config_paths,
         accepted: files,
         scene,

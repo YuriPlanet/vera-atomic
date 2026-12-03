@@ -131,6 +131,35 @@ pub struct LoadedMap {
     pub map: StaticMap,
     pub header: native::MapHeader,
     pub visuals: TerrainVisuals,
+    pub objects: RetailObjects,
+}
+
+#[derive(Default)]
+pub struct ProjectionOptions {
+    pub dynamic_walls: Vec<String>,
+    pub dynamic_terrain: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct RetailObjects {
+    pub overlays: Vec<OverlayRecord>,
+    pub terrain: Vec<TerrainRecord>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverlayRecord {
+    pub cell: CellCoord,
+    pub id: u8,
+    pub name: Option<String>,
+    pub data: Option<u8>,
+    pub wall: bool,
+    pub tiberium: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TerrainRecord {
+    pub cell: CellCoord,
+    pub name: String,
 }
 
 /// Non-authoritative terrain data for the same playable cells as `map`.
@@ -156,6 +185,15 @@ pub fn project_map(
     entry_name: &str,
     bytes: &[u8],
     sources: &impl ArchiveSource,
+) -> Result<LoadedMap, MapError> {
+    project_map_with_options(entry_name, bytes, sources, &ProjectionOptions::default())
+}
+
+pub fn project_map_with_options(
+    entry_name: &str,
+    bytes: &[u8],
+    sources: &impl ArchiveSource,
+    options: &ProjectionOptions,
 ) -> Result<LoadedMap, MapError> {
     let map_ini = native::ini(bytes, entry_name)?;
     let parsed = native::parse_native_sections(entry_name, &map_ini)?;
@@ -191,7 +229,7 @@ pub fn project_map(
     for (section, entries) in map_ini {
         rules.entry(section).or_default().extend(entries);
     }
-    project(parsed, theater, sources, &rules, clear, entry_name)
+    project(parsed, theater, sources, &rules, clear, entry_name, options)
 }
 fn project(
     parsed: NativeMap,
@@ -200,6 +238,7 @@ fn project(
     rules: &Sections,
     clear: usize,
     name: &str,
+    options: &ProjectionOptions,
 ) -> Result<LoadedMap, MapError> {
     let overlays = overlay_names(rules);
     let land_names = [
@@ -237,7 +276,21 @@ fn project(
     let mut translated_tiles = BTreeMap::new();
     let mut cells = BTreeMap::new();
     let bounds = playfield(&parsed.header, name)?;
-    let terrain: BTreeSet<_> = parsed.terrain.iter().map(|v| v.0).collect();
+    let dynamic_walls: BTreeSet<_> = options
+        .dynamic_walls
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    let dynamic_terrain: BTreeSet<_> = options
+        .dynamic_terrain
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    let mut terrain = BTreeMap::<CellCoord, Vec<&str>>::new();
+    for (cell, name) in &parsed.terrain {
+        terrain.entry(*cell).or_default().push(name);
+    }
+    let mut objects = RetailObjects::default();
     for cell in &parsed.cells {
         if !playable(cell.coord, bounds) {
             continue;
@@ -272,13 +325,34 @@ fn project(
                 }) || usize::from(h.ramp_type) >= RAMP.len()
             }
         };
-        blocked |= terrain.contains(&cell.coord);
+        if let Some(entries) = terrain.get(&cell.coord) {
+            for &name in entries {
+                objects.terrain.push(TerrainRecord {
+                    cell: cell.coord,
+                    name: name.to_owned(),
+                });
+                blocked |= !dynamic_terrain.contains(&name.to_ascii_lowercase());
+            }
+        }
         if let Some(packed) = &parsed.overlay {
             let idx = cell.coord.y as usize * 512 + cell.coord.x as usize;
             if let Some(&overlay) = packed.get(idx)
                 && overlay != 255
             {
-                blocked |= overlay_blocked[usize::from(overlay)];
+                let typ = overlays.get(usize::from(overlay));
+                let wall = typ.is_some_and(|typ| enabled(native::value(rules, typ, "wall"), false));
+                let tiberium =
+                    typ.is_some_and(|typ| enabled(native::value(rules, typ, "tiberium"), false));
+                objects.overlays.push(OverlayRecord {
+                    cell: cell.coord,
+                    id: overlay,
+                    name: typ.cloned(),
+                    data: parsed.overlay_data.as_ref().map(|data| data[idx]),
+                    wall,
+                    tiberium,
+                });
+                let dynamic = wall && typ.is_some_and(|typ| dynamic_walls.contains(typ));
+                blocked |= overlay_blocked[usize::from(overlay)] && !dynamic;
             }
         }
         if cells
@@ -345,6 +419,7 @@ fn project(
             theater,
             cells: visual_cells,
         },
+        objects,
     })
 }
 

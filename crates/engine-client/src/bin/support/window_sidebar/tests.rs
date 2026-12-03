@@ -588,6 +588,56 @@ Tags=FactoryEligible
 }
 
 #[test]
+fn entity_queue_fallback_keeps_factory_identity_for_pause_and_resume() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let rules = RuleLayerFile::read(&fixtures.join("sidebar-entity.ini")).unwrap();
+    let cells = (0..24)
+        .flat_map(|y| {
+            (0..24).map(move |x| {
+                (
+                    CellCoord { x, y },
+                    TerrainCell {
+                        height: 0,
+                        blocked: false,
+                        edges: 15,
+                    },
+                )
+            })
+        })
+        .collect();
+    let map = StaticMap::from_cells(cells).unwrap();
+    let mut session = DemoSession::from_map_with_layer(map, 1, Some(&rules)).unwrap();
+    let host = &mut session.host;
+    let mut sidebar = WindowSidebar::load(&fixtures.join("sidebar-entity.ui.ini"), host).unwrap();
+    let empty = BTreeSet::new();
+    let viewport = [800, 600];
+    sidebar
+        .refresh(host, &host.snapshot(), &empty, viewport)
+        .unwrap();
+    let build = sidebar.click(button(&sidebar, "Build"), host).unwrap();
+    let caster = match &build {
+        Command::RequestAbility { caster, .. } => *caster,
+        _ => panic!("expected production"),
+    };
+    host.step(&[build]).unwrap();
+    sidebar
+        .refresh(host, &host.snapshot(), &empty, viewport)
+        .unwrap();
+    let hold = sidebar.right_click(button(&sidebar, "Build")).unwrap();
+    assert!(
+        matches!(&hold, Command::SetProductionHold { operation: OperationId::EntityProduction { entity, .. }, held: true, .. } if *entity == caster)
+    );
+    host.step(&[hold]).unwrap();
+    sidebar
+        .refresh(host, &host.snapshot(), &empty, viewport)
+        .unwrap();
+    let resume = sidebar.click(button(&sidebar, "Build"), host).unwrap();
+    assert!(
+        matches!(resume, Command::SetProductionHold { operation: OperationId::EntityProduction { entity, .. }, held: false, .. } if entity == caster)
+    );
+}
+
+#[test]
 fn configured_hits_submit_trusted_production_and_targeting_then_preview_read_only() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let rules = RuleLayerFile::read(&fixtures.join("sidebar-house.ini")).unwrap();

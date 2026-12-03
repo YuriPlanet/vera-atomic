@@ -24,9 +24,12 @@ const NEIGHBORS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 mod commands;
 mod map;
 mod replay;
+mod retail_scene;
+pub(crate) use retail_scene::RetailPlan;
 mod scenario;
 pub use commands::Order;
 use map::{center_coordinate, layout};
+pub(crate) use scenario::compile_retail_rules;
 pub use scenario::{RuleLayerFile, compile_demo_rules};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,9 +42,14 @@ pub struct DemoProgress {
 pub struct DemoSession {
     pub(crate) host: SessionHost,
     waypoints: [(i32, i32); 3],
+    retail_plan: Option<Arc<RetailPlan>>,
 }
 
 impl DemoSession {
+    pub(crate) fn retail_plan(&self) -> Option<Arc<RetailPlan>> {
+        self.retail_plan.clone()
+    }
+
     pub fn step(&mut self, order: Option<Order>) -> Result<(), Box<dyn Error>> {
         self.host
             .step(order.map(Order::command).transpose()?.as_slice())

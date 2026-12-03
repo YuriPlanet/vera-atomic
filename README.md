@@ -5,7 +5,7 @@
 VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mod 创作者**的 **原子化 INI 驱动 RTS 引擎**。它保留红警经典的格网微操手感，直接复用现有 `MIX / SHP / VXL / HVA / TMP / PAL / .map` 资源与双层 INI 习惯；Mod 作者无需编写任何编程语言，也不再受限于 C++ 补丁钩子，即可通过标签、计数器、条件、状态、效果链与高层预设自由拼装新玩法，而不追逐 1:1 复刻 `gamemd.exe` 或历史冷门包袱。
 
 > [!NOTE]
-> **当前阶段**完成 M4b 核心闭环的无头验收。F3 因果检查、F5 沙盒热重载、分期生产和瓦片资源已接入经典遭遇战预设。双 AI 场景通过部署、双资源入账、出厂、超武和胜负的逐帧复跑。32 玩家、20,000 实体规模基准另外覆盖六种仿真场景。[路线图](docs/roadmap.md) · [双 AI 无头验收](docs/skirmish-ai.md)
+> **当前阶段**完成 M4b 经典遭遇战的无头闭环。双 AI 逐帧复跑覆盖真实出厂、两种矿物入账、战斗与胜负。零售 Anytown 接入真实矿石阶段、Cameo 和中文侧栏。窗口操作和设备音频留待用户实测。32 玩家、20,000 实体规模基准另行覆盖六种仿真场景。[路线图](docs/roadmap.md) · [无头验收和零售启动](docs/skirmish-ai.md)
 
 ---
 
@@ -13,7 +13,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
-| **规则与编译** | 分层 INI、相对文件包含、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V22 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
+| **规则与编译** | 分层 INI、相对文件包含、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V23 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
 | **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`、自动武器与弹道、分期生产、共享采集与稀疏瓦片资源、多段选点技能、容器与挂点、陆地蓝图占地、局部友军让格、RTS 操控与数据化胜负、V30 回放 | 混合地形占地、复杂容器组合、空中碰撞 |
 | **地图与资产** | 原版 `.map` 地形高度与 `GroundTrack` 通行网格导入、A* 有界寻路与局部编队、按需地格信号、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 只读解码 | 桥梁表面、32 玩家战争迷雾、`.vpak` 容器（署名清单与离线内容指纹） |
 | **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，TMP/SHP/VXL 深度渲染、附属图层与平面 VPL 光照、可重绑热键、声明式侧栏、[Anytown 完整对局](docs/anytown-skirmish.md)、[应用层遭遇战 AI](docs/skirmish-ai.md)、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 扩展表现、CnCNet 战役启动、L2 锁步联机 |

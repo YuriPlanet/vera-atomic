@@ -1,0 +1,111 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Sparse resource artwork is keyed by compiled TileResource identity.
+use super::{FrameLayout, Remap, ShpDepthMode, VisualDef, VisualKind};
+use crate::ini::{Fields, IniError, diagnostic as error, number, required};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) fn compile(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    line: usize,
+    name: &str,
+) -> Result<VisualDef, IniError> {
+    let image = required(fields, source, section, line, "Image")?;
+    let palette = required(fields, source, section, line, "Palette")?;
+    let start: u32 = number(fields, source, section, "Start", 0)?;
+    let frames: u32 = number(fields, source, section, "Frames", 1)?;
+    let depth_bias: i32 = number(fields, source, section, "DepthBias", 12)?;
+    if depth_bias.unsigned_abs() > 8192 {
+        return Err(error(
+            source,
+            section,
+            line,
+            "DepthBias is outside the supported range",
+        ));
+    }
+    let depth_mode = match fields
+        .remove("DepthMode")
+        .as_ref()
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("Flat")
+    {
+        "Flat" => ShpDepthMode::Flat,
+        "Ground" => ShpDepthMode::Ground,
+        "Vertical" => ShpDepthMode::Vertical,
+        _ => {
+            return Err(error(
+                source,
+                section,
+                line,
+                "DepthMode must be Flat, Ground or Vertical",
+            ));
+        }
+    };
+    if frames == 0 || start.checked_add(frames - 1).is_none() {
+        return Err(error(
+            source,
+            section,
+            line,
+            "resource frames must be positive and in range",
+        ));
+    }
+    let anchor = fields
+        .remove("Anchor")
+        .map(|(at, value)| {
+            let vals: Vec<i32> = value
+                .split(',')
+                .map(|v| v.trim().parse::<i32>())
+                .collect::<Result<_, _>>()
+                .map_err(|_| error(source, section, at, "Anchor requires two pixel offsets"))?;
+            if vals.len() != 2 || vals.iter().any(|v| v.unsigned_abs() > 8192) {
+                return Err(error(
+                    source,
+                    section,
+                    at,
+                    "Anchor requires two pixel offsets",
+                ));
+            }
+            Ok([vals[0], vals[1]])
+        })
+        .transpose()?
+        .unwrap_or([0, 0]);
+    Ok(VisualDef {
+        template_id: 0,
+        template_name: name.to_owned(),
+        kind: VisualKind::Shp,
+        image,
+        palette,
+        vpl: None,
+        anchor,
+        depth_mode,
+        depth_bias,
+        shadow: false,
+        idle: FrameLayout {
+            start,
+            facings: 1,
+            facing_stride: frames,
+            frames,
+            ticks_per_frame: 1,
+            facing_offset: 0,
+        },
+        body_turn_per_tick: 0,
+        impact_shake: 0,
+        cloak_fade: None,
+        state_tint: None,
+        light: None,
+        debris: None,
+        moving: None,
+        fire: None,
+        inf_death: None,
+        inf_death_warheads: BTreeMap::new(),
+        remap: Remap::None,
+        alpha: None,
+        fire_flh: BTreeMap::new(),
+        fire_beam: BTreeSet::new(),
+        particle: None,
+        smudge: None,
+    })
+}

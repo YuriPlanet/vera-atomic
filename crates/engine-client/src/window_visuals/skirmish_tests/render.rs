@@ -385,6 +385,126 @@ fn retail_anytown_complete_match_with_gpu_profile() {
 }
 
 #[test]
+#[ignore = "captures the installed retail scenario with an offscreen GPU adapter"]
+fn retail_classic_skirmish_effect_image() {
+    use engine_client::session::ai::AiPlan;
+    use engine_client::sidebar::StringTable;
+
+    let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT"));
+    let output = PathBuf::from(
+        std::env::var_os("VERA_SKIRMISH_ARTIFACT_DIR").expect("set output directory"),
+    );
+    let classic = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/classic-ai");
+    let scene = SceneFile::read(&classic.join("retail-scene.ini")).unwrap();
+    let rules = RuleLayerFile::read(&classic.join("rules.ini")).unwrap();
+    let (loaded, art) = retail::load_retail_scene_map_with_art(
+        &root,
+        "multimd.mix",
+        "XMP03T4.MAP",
+        &scene.retail().unwrap().projection(),
+    )
+    .unwrap();
+    let mut host = DemoSession::from_retail_scene(loaded, Some(&rules), &scene)
+        .unwrap()
+        .host;
+    host.enable_presentation();
+    let ai = std::fs::read_to_string(classic.join("ai.ini")).unwrap();
+    host.configure_ai(Some(
+        AiPlan::compile(
+            "classic-ai/ai.ini",
+            &ai,
+            host.rules(),
+            host.symbols(),
+            host.houses().len(),
+        )
+        .unwrap(),
+    ))
+    .unwrap();
+    for _ in 0..240 {
+        host.step(&[]).unwrap();
+    }
+    let strings = std::fs::read_to_string(classic.join("strings.ini")).unwrap();
+    let strings = StringTable::compile(None, Some(("classic-ai/strings.ini", &strings))).unwrap();
+    let sidebar_path = classic.join("sidebar.ini");
+    let sidebar_ini = std::fs::read_to_string(&sidebar_path).unwrap();
+    let mut sidebar = WindowSidebar::compile_with_strings(
+        &sidebar_path.to_string_lossy(),
+        &sidebar_ini,
+        host.rules(),
+        host.symbols(),
+        None,
+        &strings,
+    )
+    .unwrap();
+    sidebar.load_cameos(&art.cameo_source().unwrap());
+    assert!(sidebar.select_tactical_tab(TacticalTab::Structure));
+    let yard = collect(&host, PLAYER, "Yard");
+    assert!(
+        !yard.is_empty(),
+        "the classic AI should deploy the base before the capture"
+    );
+    let frame = host.snapshot_for(PLAYER, None);
+    assert!(frame.resources.iter().any(|resource| resource.amount > 0));
+    sidebar
+        .refresh(&host, &frame, &selection(&yard), SCREEN)
+        .unwrap();
+
+    let visual_ini = std::fs::read_to_string(classic.join("visuals.ini")).unwrap();
+    let config = VisualConfig::compile(
+        "classic-ai/visuals.ini",
+        &visual_ini,
+        host.rules(),
+        host.symbols(),
+    )
+    .unwrap();
+    let mut visuals = SceneVisuals::load(config, art.source(), host.map().bounds()).unwrap();
+    visuals
+        .update(&frame, &frame.transient_fx.cues, &host.visual_alpha())
+        .unwrap();
+    let index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
+    let terrain =
+        StaticGeometry::with_art(host.terrain(), &art.terrain, &CacheStats::default()).unwrap();
+    let mut center = project_cell(112, 101, index.height(112, 101));
+    center[0] += 105.0;
+    let camera = Camera {
+        center,
+        zoom: 1.0,
+        size: SCREEN.map(|value| value as f32),
+    };
+    let selected = selection(&yard);
+    let mut geometry = geometry::build_with_sprites(
+        &camera,
+        &index,
+        &terrain,
+        (&frame, &[], &visuals.sprites),
+        &selected,
+        None,
+        &[],
+    );
+    append_effects(&mut geometry, &camera, &index, &visuals, frame.frame);
+    append_meters(
+        &mut geometry,
+        &camera,
+        &frame,
+        &visuals.sprites,
+        &meter_colors(host.rules()),
+        (&selected, None),
+    );
+    append_sidebar(
+        &mut geometry,
+        &camera,
+        &sidebar.layout.as_ref().unwrap().draws,
+    );
+    let capture = pollster::block_on(profile_offscreen(&camera, &terrain, &geometry, 1)).unwrap();
+    assert!(capture.draw_calls.terrain > 0 && capture.draw_calls.opaque_sprites > 0);
+    println!(
+        "classic preview frame={} adapter={} draws={:?}",
+        frame.frame, capture.adapter_name, capture.draw_calls
+    );
+    write_ppm(&output.join("classic-skirmish.ppm"), &capture.rgba);
+}
+
+#[test]
 #[ignore = "requires a GPU adapter for repository-owned illustrative geometry"]
 fn anytown_synthetic_effect_image() {
     let Match {

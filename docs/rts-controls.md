@@ -26,6 +26,8 @@
 
 悬停战术地图时，光标反映当前下令方式及可用性，单位和建筑显示生命条。移动标记为绿色，攻击和强攻为红色，标记在目标处收拢。侧栏上悬停能看到名称、费用和当前状态，`Shift` 加左键按可用队列和余额提交最多五次。建筑就绪时可点击建造条目进入占地预览，也可从原放置页进入。小地图地形按场景缓存，上层显示阵营、当前战术视口和事件标记，阵营取视觉配置 `[House:N]` 的代表色，缺省使用 32 色表。[侧栏回归](../crates/engine-client/src/bin/support/window_sidebar/tests.rs) · [小地图配色回归](../crates/engine-client/src/bin/support/window_minimap.rs)
 
+侧栏按钮可选 `Cameo` 指定只读资产源中的 SHP 逻辑名，使用同一资产源的 `cameo.pal`。缺失或无效时保留文字按钮。`[Sidebar]` 的可选 `Font` 相对于侧栏配置文件指定本机字体，也可通过 `VERA_UI_FONT` 或本机可用的 Windows 中文字体提供。没有可用字形时显示占位框。预设随仓库提供配置和素材名称。合成回归覆盖配色、透明、裁剪及缺图回退。已从本机零售素材解码九个 60×48 Cameo，并在离屏画面绘出。中文采用本机字库做了不同字形的无头验证，窗口规模性能另行实测。[侧栏资源回归](../crates/engine-client/src/sidebar/tests.rs) · [叠层裁剪回归](../crates/engine-client/src/sidebar_render/tests.rs)
+
 渲染在相邻逻辑快照间插值实体和弹体的 XY 和高度，传送和句柄更换当帧直接显示新姿态。VXL 车体缺省每逻辑帧最多转 `4096` 个十六位转角单位，SHP 缺省即时朝向，可在主 `[Visual:模板名]` 配置 `BodyTurnPerTick`。在重型弹体的主视觉声明中设置 `ImpactShake=1` 到 `4` 可开启短促视口微震，数值是最大像素位移。侧栏继续使用固定像素位置。摄像机节奏独立于录制步数。[插值回归](../crates/engine-client/src/presentation/timing.rs)
 
 `SetRallyPoint` 为有生产能力且在图的自有工厂保存绝对格坐标，同时适用于 `Scope=Entity` 和 `Scope=House`。生产能力配置 `EjectEffect=Eff_MoveTo(Child,RallyPoint)` 时，实际负责出厂的工厂提供集结点。未设置命令集结点时使用 `RallyOffset`。易主或销毁会清除该工厂的集结点。[生产和集结回归](../crates/engine-sim/tests/eject_effects.rs)

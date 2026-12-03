@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use support::{
-    demo::{RuleLayerFile, compile_demo_rules},
+    demo::{RetailPlan, RuleLayerFile, compile_demo_rules, compile_retail_rules},
     scene::SceneFile,
 };
 
@@ -230,6 +230,7 @@ pub(super) struct SandboxReload {
     pub scene: Option<SceneFile>,
     pub count: usize,
     pub asset_dir: PathBuf,
+    pub retail_plan: Option<std::sync::Arc<RetailPlan>>,
 }
 
 pub(super) struct ReloadNotice {
@@ -268,17 +269,22 @@ struct PreparedReload {
 }
 
 impl SandboxReload {
-    fn prepare<S: ArchiveSource>(
+    fn prepare<S: ArchiveSource, C: ArchiveSource>(
         &self,
         files: ConfigFiles,
         current: CurrentSandbox<'_>,
-        load_assets: impl FnOnce() -> Result<S, Box<dyn Error>>,
+        load_assets: impl Fn() -> Result<S, Box<dyn Error>>,
+        load_cameos: impl Fn() -> Result<C, Box<dyn Error>>,
     ) -> Result<PreparedReload, Box<dyn Error>> {
         let mut world = None;
         let mut symbols = None;
         let ai_changed = files.ai != self.accepted.ai;
         if files.rules != self.accepted.rules || ai_changed {
-            let compiled = compile_demo_rules(files.rules.as_ref())?;
+            let compiled = if let Some(plan) = &self.retail_plan {
+                compile_retail_rules(files.rules.as_ref(), &plan.imported_rules)?
+            } else {
+                compile_demo_rules(files.rules.as_ref())?
+            };
             let next_symbols = compiled.symbols.iter();
             let old_symbols = current.host.symbols().iter();
             if !ai_changed
@@ -290,12 +296,25 @@ impl SandboxReload {
             {
                 symbols = Some(compiled.symbols);
             } else {
-                let mut session = DemoSession::from_compiled(
-                    current.host.shared_map(),
-                    compiled,
-                    self.count,
-                    self.scene.as_ref(),
-                )?;
+                let mut session = if let Some(plan) = &self.retail_plan {
+                    let scene = self
+                        .scene
+                        .as_ref()
+                        .ok_or("retail reload requires its initial scene")?;
+                    DemoSession::from_retail_plan(
+                        current.host.shared_map(),
+                        plan.clone(),
+                        compiled,
+                        scene,
+                    )?
+                } else {
+                    DemoSession::from_compiled(
+                        current.host.shared_map(),
+                        compiled,
+                        self.count,
+                        self.scene.as_ref(),
+                    )?
+                };
                 let ai = files.ai(&session.host, session.host.symbols())?;
                 session.host.configure_ai(ai)?;
                 if current.recording {
@@ -324,6 +343,15 @@ impl SandboxReload {
         } else {
             None
         };
+        if let Some(sidebar) = &mut sidebar
+            && sidebar.has_cameos()
+        {
+            if let Ok(source) = load_cameos() {
+                sidebar.load_cameos(&source);
+            } else if let Ok(source) = load_assets() {
+                sidebar.load_cameos(&source);
+            }
+        }
         if let (Some(sidebar), Some(viewport)) = (&mut sidebar, current.viewport) {
             let empty = BTreeSet::new();
             sidebar.refresh(
@@ -438,6 +466,7 @@ impl App {
                 recording: self.recording,
             },
             || Ok(support::retail::open_visual_sources(&reload.asset_dir)?),
+            || Ok(support::retail::open_cameo_sources(&reload.asset_dir)?),
         )?;
         let audio_player = next
             .audio

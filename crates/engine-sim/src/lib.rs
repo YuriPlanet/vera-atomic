@@ -284,7 +284,7 @@ mod damage;
 mod data_link;
 mod effects;
 mod entity_view;
-pub use entity_view::RenderEntityView;
+pub use entity_view::{RenderAimTarget, RenderEntityView};
 mod events;
 mod frame;
 mod gather;

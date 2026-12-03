@@ -116,6 +116,7 @@ fn sandbox() -> (SandboxReload, DemoSession) {
         scene: Some(scene),
         count: 0,
         asset_dir: PathBuf::new(),
+        retail_plan: None,
     };
     (reload, session)
 }
@@ -139,6 +140,7 @@ fn prepare(
             viewport: Some([960, 640]),
             recording: true,
         },
+        || Ok(NoAssets),
         || Ok(NoAssets),
     )
 }
@@ -332,6 +334,7 @@ fn equivalent_visual_text_updates_source_without_opening_the_archive() {
                 recording: true,
             },
             || -> Result<NoAssets, Box<dyn Error>> { panic!("equivalent visuals reopened assets") },
+            || Ok(NoAssets),
         )
         .unwrap();
     assert_eq!(candidate.files.visuals.unwrap().text, changed);
@@ -430,6 +433,7 @@ fn an_inherited_anchor_follows_visual_reload_without_restarting() {
                 recording: true,
             },
             || Ok(Sprites),
+            || Ok(NoAssets),
         )
         .unwrap();
     assert!(next.world.is_none());
@@ -519,4 +523,128 @@ fn ai_config_error_keeps_session_and_valid_policy_restarts_recording() {
     restarted.host.step(&[]).unwrap();
     assert_eq!(active.host.finish_recording().unwrap().frame_count(), 1);
     assert_eq!(restarted.host.finish_recording().unwrap().frame_count(), 1);
+}
+
+#[test]
+fn retail_reload_reuses_initial_map_and_keeps_world_for_equivalent_rules() {
+    use engine_map::{
+        native::MapHeader,
+        retail::{LoadedMap, OverlayRecord, RetailObjects, TerrainVisuals},
+        theater::Theater,
+    };
+    use std::sync::Arc;
+    let scene = SceneFile::parse("retail-scene.ini", "[Retail]\nNeutralHouse=1\nNeutralTemplate=NeutralMarker\nOreResource=OreField\nGemResource=GemField\nWallTemplate=RetailWall\nTreeTemplate=Tree\nOreAmount=1\nGemAmount=1\nOreOverlays=TIB01\nGemOverlays=GEM01\nWallOverlays=WALL\nTreeTypes=TREE01\n[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=1\nAlliance=1\n[Spawn:Scout]\nTemplate=Scout\nHouse=0\nCell=0,0\n").unwrap();
+    let text = "[Entity:NeutralMarker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=Neutralize\n[Event:Neutralize]\nEvent=OnSpawn\nEffect=Eff_DefeatHouse(OwnerHouse),Eff_DestroyEntity(Self)\n[TileResource:OreField]\nCapacity=10\nInterval=10\n[TileResource:GemField]\nCapacity=10\nInterval=10\n";
+    let map = StaticMap::from_cells(
+        (0..4)
+            .map(|x| {
+                (
+                    CellCoord { x, y: 0 },
+                    TerrainCell {
+                        height: 0,
+                        blocked: false,
+                        edges: 15,
+                    },
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+    let imported = LoadedMap {
+        map,
+        header: MapHeader {
+            theater: "TEMPERATE".into(),
+            size: [0, 0, 4, 1],
+            local_size: [0, 0, 4, 1],
+        },
+        visuals: TerrainVisuals {
+            theater: Theater::from_ini("theater", b"", "tem").unwrap(),
+            cells: vec![],
+        },
+        objects: RetailObjects {
+            overlays: vec![OverlayRecord {
+                cell: CellCoord { x: 1, y: 0 },
+                id: 1,
+                name: Some("tib01".into()),
+                data: Some(7),
+                wall: false,
+                tiberium: true,
+            }],
+            terrain: vec![],
+        },
+    };
+    let mut active = DemoSession::from_retail_scene(imported, rule(text).as_ref(), &scene).unwrap();
+    active.host.start_recording().unwrap();
+    active.host.step(&[]).unwrap();
+    let reload = SandboxReload {
+        paths: ConfigPaths::default(),
+        accepted: ConfigFiles {
+            rules: rule(text),
+            ..Default::default()
+        },
+        scene: Some(scene),
+        count: 0,
+        asset_dir: PathBuf::from("definitely-missing-assets"),
+        retail_plan: active.retail_plan(),
+    };
+    let equivalent = prepare(
+        &reload,
+        &active,
+        ConfigFiles {
+            rules: rule(&format!("; comment\n{text}")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(equivalent.world.is_none());
+    assert!(equivalent.symbols.is_some());
+    let changed = prepare(
+        &reload,
+        &active,
+        ConfigFiles {
+            rules: rule(&format!("{text}\n[Locomotor:Ground]\nSpeed=0.25\n")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let restarted = changed.world.expect("gameplay change must restart").session;
+    assert!(Arc::ptr_eq(
+        &active.host.shared_map(),
+        &restarted.host.shared_map()
+    ));
+    let mut resources = Vec::new();
+    restarted
+        .host
+        .sim()
+        .visit_tile_resources(|cell| resources.push((cell.cell, cell.amount)));
+    assert!(resources.contains(&(CellCoord { x: 1, y: 0 }, 1)));
+}
+
+#[test]
+fn sidebar_without_cameos_does_not_open_language_archives() {
+    let (reload, active) = sandbox();
+    let host = &active.host;
+    let result = reload
+        .prepare(
+            ConfigFiles {
+                rules: rule(BASE),
+                sidebar: file("sidebar.ini", LAB_SIDEBAR),
+                ..Default::default()
+            },
+            CurrentSandbox {
+                host,
+                frame: &host.snapshot(),
+                visual_alpha: &host.visual_alpha(),
+                visuals: &SceneVisuals::new(host.map().bounds()),
+                sidebar: None,
+                audio: None,
+                selected: &BTreeSet::new(),
+                viewport: Some([960, 640]),
+                recording: true,
+            },
+            || Ok(NoAssets),
+            || -> Result<NoAssets, Box<dyn Error>> { panic!("unused cameo source opened") },
+        )
+        .unwrap();
+    assert!(result.sidebar.is_some());
 }

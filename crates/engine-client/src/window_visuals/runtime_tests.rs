@@ -390,6 +390,66 @@ fn turret_tracks_a_live_target_at_a_bounded_rate_and_only_the_barrel_recoils() {
 }
 
 #[test]
+fn committed_target_rotates_turret_before_any_shot_and_interpolates() {
+    let Fixture {
+        mut visuals,
+        tank,
+        scout,
+        ..
+    } = fixture();
+    let shooter = entity(1, tank, CELL / 2, CELL / 2);
+    let target = entity(7, scout, shooter.x, shooter.y + 2 * CELL);
+    update(&mut visuals, 1, &[shooter, target], &[]);
+    let idle = image(&visuals, shooter, 1);
+    let mut frame = packet(2, &[shooter, target]);
+    frame.aim_intents = vec![engine_render_proto::AimIntent {
+        source: shooter.handle,
+        target: engine_render_proto::AimTarget::Entity(target.handle),
+    }]
+    .into();
+    visuals.update(&frame, &[], &[]).unwrap();
+    let first_turn = visuals
+        .body_samples
+        .iter()
+        .find(|sample| sample.turret && sample.layer == Some(0))
+        .unwrap();
+    assert_eq!(first_turn.previous, 0);
+    assert_eq!(first_turn.entity.turret_facing, Some(4_096));
+    // This eight-facing SHP uses 8,192 turn units per sprite frame.
+    assert!(Arc::ptr_eq(&image(&visuals, shooter, 1), &idle));
+
+    frame.frame = 3;
+    visuals.update(&frame, &[], &[]).unwrap();
+    let second_turn = visuals
+        .body_samples
+        .iter()
+        .find(|sample| sample.turret && sample.layer == Some(0))
+        .unwrap();
+    assert_eq!(second_turn.previous, 4_096);
+    assert_eq!(second_turn.entity.turret_facing, Some(8_192));
+    let advanced = image(&visuals, shooter, 1);
+    assert!(!Arc::ptr_eq(&advanced, &idle));
+    let mut early = visuals.sprites.clone();
+    visuals.interpolate_facing(&mut early, 0.0).unwrap();
+    let part = early
+        .instances
+        .iter()
+        .filter(|item| item.entity == shooter.handle)
+        .nth(1)
+        .unwrap();
+    assert!(Arc::ptr_eq(&part.frame, &idle));
+    let mut late = visuals.sprites.clone();
+    visuals.interpolate_facing(&mut late, 1.0).unwrap();
+    let part = late
+        .instances
+        .iter()
+        .filter(|item| item.entity == shooter.handle)
+        .nth(1)
+        .unwrap();
+    assert!(Arc::ptr_eq(&part.frame, &advanced));
+}
+
+#[test]
 fn infantry_uses_motion_fire_and_a_non_interactive_death_clip_after_slot_reuse() {
     let Fixture {
         mut visuals,

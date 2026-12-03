@@ -60,8 +60,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("vera-headless record-synthetic combat OUTPUT");
         println!("vera-headless verify-synthetic combat INPUT");
         println!("vera-headless trace-synthetic combat OUTPUT");
-        println!("vera-headless record-ai-skirmish SCENE RULES AI OUTPUT [FRAMES]");
-        println!("vera-headless verify-ai-skirmish SCENE RULES INPUT");
+        println!(
+            "vera-headless record-ai-skirmish SCENE RULES AI OUTPUT [FRAMES] [--retail ASSET_ROOT ARCHIVE ENTRY]"
+        );
+        println!(
+            "vera-headless verify-ai-skirmish SCENE RULES INPUT [--retail ASSET_ROOT ARCHIVE ENTRY]"
+        );
         println!(
             "vera-headless bench m2-scale mixed|burst|status|production|abilities|yielding HASH_OUTPUT"
         );
@@ -250,12 +254,6 @@ fn run() -> Result<(), Box<dyn Error>> {
         None
     };
     let scene_path = if let Some(index) = options.iter().position(|arg| arg == "--scene") {
-        if operation == "verify" {
-            return Err(io::Error::other(
-                "verify uses setup from the recording; --scene is not accepted",
-            )
-            .into());
-        }
         let path = options
             .get(index + 1)
             .ok_or_else(|| io::Error::other("--scene requires a path"))?
@@ -274,12 +272,17 @@ fn run() -> Result<(), Box<dyn Error>> {
             return Err(io::Error::other("unexpected trailing argument").into());
         }
         let replay = Replay::read_file(output.as_ref().expect("verify has an input"))?;
+        let scene = scene_path
+            .as_ref()
+            .map(|path| support::scene::SceneFile::read(Path::new(path)))
+            .transpose()?;
         let hashes = DemoSession::verify_retail(
             &root,
             &archive.to_string_lossy(),
             &entry.to_string_lossy(),
             &replay,
             rules.as_ref(),
+            scene.as_ref(),
         )?;
         println!(
             "verified_frames={} final_hash={:016x}",

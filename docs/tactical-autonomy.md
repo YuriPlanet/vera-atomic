@@ -16,7 +16,7 @@ M4b 将采集、散开和生产暂停接到标准玩家命令。Rules V23、Stat
 - 武装单位受敌方实际伤害时，空闲或警戒状态可按现有武器筛选和活动范围还击。正在执行显式移动的单位保留订单。[纯 INI 移动回归](../crates/engine-sim/tests/tactical_ground.rs)
 - 允许通行的上坡边上，履带保留当前定点速度，步兵使用四分之三，轮式使用二分之一。地面平路和下坡沿用各自的 `Speed`。
 - 侧栏对进行中的生产首次右键暂停，再右键取消退款，左键恢复。手动暂停保留队列顺序和付款记录，资金不足使用既有自动等钱流程。[生产回归](production.md)
-- 自动武器从明确命中效果取得弹头，跳过最终护甲倍率为零的候选。手动强攻仍可提交。地面多格目标的自动索敌、开火及追击停步按离射手最近的实际占用格中心计算射程。球形探测使用该中心的 XY 和实体高度。溅射从爆点计算最近占用格，同一实体只结算一次，继续使用原有帧预算和整次查询取消规则。[免疫索敌回归](../crates/engine-sim/tests/automatic_verses.rs) · [多格射程回归](../crates/engine-sim/tests/footprint_weapon_range.rs) · [多格溅射回归](../crates/engine-sim/src/splash.rs)
+- 自动武器从明确命中效果取得弹头，跳过最终护甲倍率为零的候选。手动强攻仍可提交。地面多格目标的自动索敌、开火及追击停步按离射手最近的实际占用格中心计算射程。球形射程使用该中心的 XY 和实体高度。溅射从爆点计算最近占用格，同一实体只结算一次，继续使用原有帧预算和整次查询取消规则。[免疫索敌回归](../crates/engine-sim/tests/automatic_verses.rs) · [多格射程回归](../crates/engine-sim/tests/footprint_weapon_range.rs) · [多格溅射回归](../crates/engine-sim/src/splash.rs)
 
 ## 隐形与表现提示
 

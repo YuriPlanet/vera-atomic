@@ -3,6 +3,7 @@
 
 //! Physical-pixel sidebar and world-space placement feedback.
 
+mod font;
 mod glyph;
 #[cfg(test)]
 mod tests;
@@ -92,9 +93,45 @@ fn rect(out: &mut Vec<Vertex>, camera: &Camera, mut bounds: [f32; 4], color: [f3
 /// Draw the ordered sidebar DTO as one final overlay. Glyphs use a 6×8 cell;
 /// unsupported characters use a visible box instead of disappearing.
 pub fn append_sidebar(geometry: &mut Geometry<'_>, camera: &Camera, draws: &[SidebarDraw]) {
+    append_sidebar_impl(geometry, camera, draws, true, None);
+}
+
+pub fn append_sidebar_with_font(
+    geometry: &mut Geometry<'_>,
+    camera: &Camera,
+    draws: &[SidebarDraw],
+    font_path: Option<&std::path::Path>,
+) {
+    append_sidebar_impl(geometry, camera, draws, true, font_path);
+}
+
+fn append_sidebar_impl(
+    geometry: &mut Geometry<'_>,
+    camera: &Camera,
+    draws: &[SidebarDraw],
+    use_font: bool,
+    font_path: Option<&std::path::Path>,
+) {
     let mut vertices = Vec::new();
     for draw in draws {
         match draw {
+            SidebarDraw::Cameo {
+                rect: bounds,
+                clip,
+                image,
+            } => {
+                let sx = (bounds[2] - bounds[0]) / f32::from(image.width);
+                let sy = (bounds[3] - bounds[1]) / f32::from(image.height);
+                for &(y, left, right, color) in &image.runs {
+                    let area = [
+                        (bounds[0] + f32::from(left) * sx).max(clip[0]),
+                        (bounds[1] + f32::from(y) * sy).max(clip[1]),
+                        (bounds[0] + f32::from(right) * sx).min(clip[2]),
+                        (bounds[1] + f32::from(y + 1) * sy).min(clip[3]),
+                    ];
+                    rect(&mut vertices, camera, area, color);
+                }
+            }
             SidebarDraw::Rect {
                 rect: bounds,
                 color,
@@ -108,11 +145,34 @@ pub fn append_sidebar(geometry: &mut Geometry<'_>, camera: &Camera, draws: &[Sid
                 if *scale == 0 {
                     continue;
                 }
+                let scale_value = *scale;
                 let scale = *scale as f32;
-                for (index, ch) in text.chars().enumerate() {
-                    let x = origin[0] + index as f32 * 6.0 * scale;
+                let mut x = origin[0];
+                for ch in text.chars() {
                     if x >= camera.size[0] {
                         break;
+                    }
+                    if let Some(pixels) = use_font
+                        .then(|| font::pixels(ch, scale_value, font_path))
+                        .flatten()
+                    {
+                        for (dx, dy, alpha) in pixels {
+                            let mut color = *color;
+                            color[3] *= f32::from(alpha) / 255.0;
+                            rect(
+                                &mut vertices,
+                                camera,
+                                [
+                                    x + dx as f32,
+                                    origin[1] + dy as f32,
+                                    x + dx as f32 + 1.0,
+                                    origin[1] + dy as f32 + 1.0,
+                                ],
+                                color,
+                            );
+                        }
+                        x += 12.0 * scale;
+                        continue;
                     }
                     for (y, row) in glyph::rows(ch).into_iter().enumerate() {
                         // Adjacent pixels on the same row share one quad.
@@ -140,6 +200,11 @@ pub fn append_sidebar(geometry: &mut Geometry<'_>, camera: &Camera, draws: &[Sid
                             );
                         }
                     }
+                    x += if ch.is_ascii() {
+                        6.0 * scale
+                    } else {
+                        12.0 * scale
+                    };
                 }
             }
         }

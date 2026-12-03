@@ -462,6 +462,7 @@ dependencies = [
 name = "engine-client"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "bytemuck",
  "cpal",
  "engine-assets",

@@ -32,6 +32,14 @@ impl RetailArt {
     pub fn source(&self) -> &impl ArchiveSource {
         &self.sources
     }
+
+    /// Reuse this world's already-open asset stack and append optional language cameos.
+    pub fn cameo_source(&self) -> Result<impl ArchiveSource + '_, MapError> {
+        Ok(BorrowedCameos {
+            base: &self.sources,
+            archives: self.sources.cameo_archives()?,
+        })
+    }
 }
 impl ArchiveSource for Sources {
     fn read(
@@ -51,7 +59,52 @@ impl ArchiveSource for Sources {
     }
 }
 
+struct BorrowedCameos<'a> {
+    base: &'a Sources,
+    archives: Vec<MixArchive>,
+}
+impl ArchiveSource for BorrowedCameos<'_> {
+    fn read(
+        &self,
+        name: &str,
+        max: usize,
+    ) -> Result<Option<SharedBytes>, engine_assets::AssetError> {
+        if let Some(value) = self.base.read(name, max)? {
+            return Ok(Some(value));
+        }
+        for archive in &self.archives {
+            if let Some(value) = archive.read(name, max)? {
+                return Ok(Some(value));
+            }
+        }
+        Ok(None)
+    }
+}
 impl Sources {
+    fn cameo_archives(&self) -> Result<Vec<MixArchive>, MapError> {
+        let mut result = Vec::new();
+        for (parent_name, child_name) in
+            [("langmd.mix", "cameomd.mix"), ("language.mix", "cameo.mix")]
+        {
+            let parent = self
+                .loose
+                .read(parent_name, 1024 * 1024 * 1024)
+                .map_err(|error| err(parent_name, "source", error.to_string()))?
+                .map(|bytes| {
+                    MixArchive::from_shared(bytes)
+                        .map_err(|error| err(parent_name, "MIX", error.to_string()))
+                })
+                .transpose()?;
+            if let Some(child) = child_archive(&self.loose, parent.as_slice(), child_name)? {
+                result.push(child);
+            }
+            if let Some(parent) = parent {
+                result.push(parent);
+            }
+        }
+        Ok(result)
+    }
+
     fn extend_for_art(&mut self) -> Result<(), MapError> {
         let outer = &self.archives[self.archives.len() - OUTER_ARCHIVES.len()..];
         let mut extra = Vec::new();
@@ -155,6 +208,35 @@ pub fn load_retail_map_with_art(
     attach_art(imported, sources)
 }
 
+/// Project explicitly selected retail objects as dynamic scenario occupants.
+pub fn load_retail_scene_map(
+    asset_dir: &Path,
+    mix_name: &str,
+    entry_name: &str,
+    options: &engine_map::retail::ProjectionOptions,
+) -> Result<LoadedMap, MapError> {
+    let sources = source_stack(asset_dir)?;
+    project_retail_entry_with_options(&sources, mix_name, entry_name, options)
+}
+
+pub fn load_retail_scene_map_with_art(
+    asset_dir: &Path,
+    mix_name: &str,
+    entry_name: &str,
+    options: &engine_map::retail::ProjectionOptions,
+) -> Result<(LoadedMap, RetailArt), MapError> {
+    let sources = source_stack(asset_dir)?;
+    let imported = project_retail_entry_with_options(&sources, mix_name, entry_name, options)?;
+    attach_art(imported, sources)
+}
+/// Open the normal mod/loose asset stack followed by verified retail cameo packs.
+pub fn open_cameo_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapError> {
+    let mut sources = source_stack(asset_dir)?;
+    sources.extend_for_art()?;
+    let cameo = sources.cameo_archives()?;
+    sources.art_archives.extend(cameo);
+    Ok(sources)
+}
 /// Reopen read-only sprite sources without decoding a second map or terrain atlas.
 pub fn open_visual_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapError> {
     let mut sources = source_stack(asset_dir)?;
@@ -176,11 +258,25 @@ fn project_retail_entry(
     mix_name: &str,
     entry_name: &str,
 ) -> Result<LoadedMap, MapError> {
+    project_retail_entry_with_options(
+        sources,
+        mix_name,
+        entry_name,
+        &engine_map::retail::ProjectionOptions::default(),
+    )
+}
+
+fn project_retail_entry_with_options(
+    sources: &Sources,
+    mix_name: &str,
+    entry_name: &str,
+    options: &engine_map::retail::ProjectionOptions,
+) -> Result<LoadedMap, MapError> {
     let archive_bytes = need(&sources.loose, mix_name, 1024 * 1024 * 1024)?;
     let archive =
         MixArchive::from_shared(archive_bytes).map_err(|e| err(mix_name, "MIX", e.to_string()))?;
     let bytes = need(&archive, entry_name, 16 * 1024 * 1024)?;
-    engine_map::retail::project_map(entry_name, &bytes, sources)
+    engine_map::retail::project_map_with_options(entry_name, &bytes, sources, options)
 }
 
 /// Project a loose map file using the same asset resolution as MIX entries.

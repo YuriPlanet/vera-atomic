@@ -89,9 +89,6 @@ pub fn interpolate(
         }
     }
     for sprite in &mut sprites.instances {
-        if sprite.pick_through {
-            continue;
-        }
         if let Some(offset) = offsets.get(&sprite.entity) {
             for (position, delta) in sprite.position.iter_mut().zip(offset) {
                 *position += delta;
@@ -189,6 +186,7 @@ mod tests {
                     frame: image.clone(),
                     position: [1.0, 2.0, 3.0],
                     opacity: 1.0,
+                    tint: [1.0; 3],
                     primary: true,
                     pickable: true,
                     pick_through: false,
@@ -225,10 +223,11 @@ mod tests {
         let image = Arc::new(SpriteFrame::new(1, 1, 0, 0, vec![255; 4], vec![0.0]));
         let scene = SpriteScene {
             instances: vec![SpriteInstance {
-                entity: Handle(1),
+                entity: Handle(u64::MAX),
                 frame: image,
                 position: [0.5, 0.5, 0.0],
                 opacity: 1.0,
+                tint: [1.0; 3],
                 primary: false,
                 pickable: false,
                 pick_through: true,
