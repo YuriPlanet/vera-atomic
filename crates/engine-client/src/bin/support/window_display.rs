@@ -3,9 +3,36 @@
 
 use super::*;
 use engine_render_proto::fx::{Cue, CueKind};
-use window_minimap::Minimap;
 
 const SHAKE_TIME: Duration = Duration::from_millis(180);
+
+pub(super) fn tactical_edge(
+    layout: &engine_client::sidebar::hud_layout::HudLayout,
+    cursor: [f32; 2],
+) -> [f32; 2] {
+    if !engine_client::sidebar::hud_layout::HudLayout::contains(layout.tactical, cursor)
+        || window_overlay::settings_hit(layout, cursor)
+    {
+        return [0.0, 0.0];
+    }
+    let rect = layout.tactical;
+    timing::edge_direction(
+        [cursor[0] - rect[0], cursor[1] - rect[1]],
+        [rect[2] - rect[0], rect[3] - rect[1]],
+    )
+}
+
+pub(super) fn center_on_tactical(
+    camera: &Camera,
+    layout: &engine_client::sidebar::hud_layout::HudLayout,
+    point: [f32; 2],
+) -> [f32; 2] {
+    let rect = layout.tactical;
+    [
+        point[0] + (camera.size[0] - rect[0] - rect[2]) * 0.5 / camera.zoom,
+        point[1] + (camera.size[1] - rect[1] - rect[3]) * 0.5 / camera.zoom,
+    ]
+}
 
 #[derive(Default)]
 pub(super) struct ViewportShake {
@@ -43,6 +70,25 @@ fn project_point(point: engine_render_proto::fx::Point) -> [f32; 2] {
 }
 
 impl App {
+    pub(super) fn clear_pointer_capture(&mut self) {
+        self.world_pressed = None;
+        self.sidebar_pressed = None;
+        self.right_pressed = None;
+        self.right_dragged = false;
+        self.pan = None;
+        self.dragging_minimap = false;
+        self.settings_pressed = false;
+        self.command_pressed = None;
+        self.strip_pressed = false;
+        self.overlay.cancel_press();
+    }
+    pub(super) fn hud_layout(&self) -> Option<engine_client::sidebar::hud_layout::HudLayout> {
+        let screen = self.camera?.size.map(|value| value.max(1.0) as u32);
+        Some(self.sidebar.as_ref().map_or_else(
+            || engine_client::sidebar::hud_layout::HudLayout::new(screen, 0, false, true),
+            |sidebar| sidebar.hud_layout(screen),
+        ))
+    }
     pub(super) fn world_camera(&self) -> Option<Camera> {
         self.camera.map(|camera| self.shake.camera(camera))
     }
@@ -60,13 +106,14 @@ impl App {
                         return None;
                     }
                     let [x, y] = camera.screen(project_point(pose.position));
-                    let viewport = camera.size.map(|value| value as u32);
-                    let right = camera.size[0]
-                        - self
-                            .sidebar
-                            .as_ref()
-                            .map_or(0.0, |sidebar| sidebar.width(viewport));
-                    (x >= 0.0 && y >= 0.0 && x < right && y < camera.size[1]).then_some(intensity)
+                    self.hud_layout()
+                        .is_some_and(|layout| {
+                            engine_client::sidebar::hud_layout::HudLayout::contains(
+                                layout.tactical,
+                                [x, y],
+                            )
+                        })
+                        .then_some(intensity)
                 }
                 _ => None,
             })
@@ -187,8 +234,11 @@ impl App {
         }
         if self.minimap.is_some()
             && self
-                .minimap_rect()
-                .is_some_and(|rect| Minimap::contains(rect, self.cursor))
+                .hud_layout()
+                .and_then(|layout| layout.radar_inner)
+                .is_some_and(|rect| {
+                    engine_client::sidebar::hud_layout::HudLayout::contains(rect, self.cursor)
+                })
         {
             self.dragging_minimap = true;
             self.world_pressed = None;
@@ -203,14 +253,11 @@ impl App {
         false
     }
 
-    pub(super) fn minimap_rect(&self) -> Option<[f32; 4]> {
-        self.sidebar
-            .as_ref()?
-            .minimap_rect(self.camera?.size.map(|value| value as u32))
-    }
-
     pub(super) fn pan_minimap(&mut self, cursor: [f32; 2]) {
-        if let (Some(minimap), Some(rect)) = (&self.minimap, self.minimap_rect()) {
+        if let (Some(minimap), Some(rect)) = (
+            &self.minimap,
+            self.hud_layout().and_then(|layout| layout.radar_inner),
+        ) {
             self.center_tactical(minimap.world_at(rect, cursor));
         }
     }
@@ -282,6 +329,42 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edge_scrolling_uses_tactical_viewport_and_excludes_controls() {
+        let layout =
+            engine_client::sidebar::hud_layout::HudLayout::new([800, 600], 240, true, true);
+        assert_eq!(
+            tactical_edge(&layout, [300.0, layout.tactical[3] - 1.0]),
+            [0.0, 1.0]
+        );
+        assert_eq!(
+            tactical_edge(&layout, [300.0, layout.tactical[3] + 1.0]),
+            [0.0, 0.0]
+        );
+        assert_eq!(tactical_edge(&layout, [799.0, 300.0]), [0.0, 0.0]);
+        let settings = layout.settings.unwrap();
+        assert_eq!(
+            tactical_edge(&layout, [settings[0] + 1.0, settings[1] + 1.0]),
+            [0.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn camera_centers_map_point_in_visible_tactical_region() {
+        let layout =
+            engine_client::sidebar::hud_layout::HudLayout::new([800, 600], 240, true, true);
+        let mut camera = Camera {
+            center: [0.0, 0.0],
+            size: [800.0, 600.0],
+            zoom: 2.0,
+        };
+        let target = [120.0, -40.0];
+        camera.center = center_on_tactical(&camera, &layout, target);
+        let rect = layout.tactical;
+        let actual = camera.world([(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0]);
+        assert!((actual[0] - target[0]).abs() < 0.001 && (actual[1] - target[1]).abs() < 0.001);
+    }
 
     #[test]
     fn shake_moves_world_but_keeps_pixel_anchored_hud_stable() {

@@ -79,19 +79,27 @@ impl Materials {
         if item.opacity <= 0.0 {
             return Ok(None);
         }
-        let key = Arc::as_ptr(&item.frame) as usize;
+        self.prepare_frame(&item.frame, upload).map(Some)
+    }
+
+    fn prepare_frame(
+        &mut self,
+        frame: &Arc<SpriteFrame>,
+        upload: impl FnOnce(Arc<SpriteFrame>) -> Material,
+    ) -> Result<usize, Box<dyn Error>> {
+        let key = Arc::as_ptr(frame) as usize;
         if let Entry::Vacant(entry) = self.entries.entry(key) {
-            if !item.frame.valid() {
+            if !frame.valid() {
                 return Err("invalid sprite frame".into());
             }
-            let size = item.frame.rgba.len() + item.frame.depth.len() * 4;
+            let size = frame.rgba.len() + frame.depth.len() * 4;
             if self.bytes.saturating_add(size) > MATERIAL_BYTES {
                 return Err("sprite GPU cache budget exhausted".into());
             }
-            entry.insert(upload(Arc::clone(&item.frame)));
+            entry.insert(upload(Arc::clone(frame)));
             self.bytes += size;
         }
-        Ok(Some(key))
+        Ok(key)
     }
 }
 
@@ -99,11 +107,17 @@ pub(super) struct Sprites {
     layout: wgpu::BindGroupLayout,
     opaque: wgpu::RenderPipeline,
     transparent: wgpu::RenderPipeline,
+    overlay: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     materials: Materials,
+    overlay_cache: Materials,
     buffer: wgpu::Buffer,
     capacity: u64,
     batches: Vec<Batch>,
+    overlay_buffer: wgpu::Buffer,
+    overlay_capacity: u64,
+    overlay_materials: Vec<usize>,
+    overlay_vertices: Vec<SpriteVertex>,
 }
 
 impl Sprites {
@@ -170,7 +184,7 @@ impl Sprites {
             label: Some("sprite shader"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
-        let pipeline = |write| {
+        let pipeline = |write, compare| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sprite"), layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(),
@@ -179,7 +193,7 @@ impl Sprites {
                     attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32, 4 => Float32x3] })] },
             fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
-            primitive: Default::default(), depth_stencil: Some(depth_state(write, wgpu::CompareFunction::LessEqual)),
+            primitive: Default::default(), depth_stencil: Some(depth_state(write, compare)),
             multisample: Default::default(), multiview_mask: None, cache: None,
         })
         };
@@ -190,16 +204,112 @@ impl Sprites {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let overlay_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("overlay texture vertices"),
+            size: capacity,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Self {
             layout,
-            opaque: pipeline(true),
-            transparent: pipeline(false),
+            opaque: pipeline(true, wgpu::CompareFunction::LessEqual),
+            transparent: pipeline(false, wgpu::CompareFunction::LessEqual),
+            overlay: pipeline(false, wgpu::CompareFunction::Always),
             sampler,
             materials: Materials::default(),
+            overlay_cache: Materials::default(),
             buffer,
             capacity,
             batches: Vec::new(),
+            overlay_buffer,
+            overlay_capacity: capacity,
+            overlay_materials: Vec::new(),
+            overlay_vertices: Vec::new(),
         }
+    }
+
+    pub(super) fn prepare_overlays(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        textures: &[crate::geometry::OverlayTexture],
+    ) -> Result<(), Box<dyn Error>> {
+        self.overlay_vertices.clear();
+        self.overlay_materials.clear();
+        // Keep cached textures while a caller still owns their frames.
+        self.overlay_cache
+            .entries
+            .retain(|_, material| Arc::strong_count(&material.frame) > 1);
+        self.overlay_cache.bytes = self
+            .overlay_cache
+            .entries
+            .values()
+            .map(|material| material.frame.rgba.len() + material.frame.depth.len() * 4)
+            .sum();
+        for texture in textures {
+            if texture
+                .rect
+                .iter()
+                .chain(&texture.uv)
+                .any(|v| !v.is_finite())
+            {
+                return Err("invalid overlay texture coordinates".into());
+            }
+            let key = self.overlay_cache.prepare_frame(&texture.frame, |frame| {
+                Self::material(device, queue, &self.layout, &self.sampler, frame)
+            })?;
+            self.overlay_materials.push(key);
+            let [x0, y0, x1, y1] = texture.rect;
+            let [u0, v0, u1, v1] = texture.uv;
+            let make = |position, uv| SpriteVertex {
+                position,
+                uv,
+                depth: 0.0,
+                opacity: 1.0,
+                tint: [1.0; 3],
+            };
+            let corners = [
+                make([x0, y0], [u0, v0]),
+                make([x1, y0], [u1, v0]),
+                make([x1, y1], [u1, v1]),
+                make([x0, y1], [u0, v1]),
+            ];
+            self.overlay_vertices.extend_from_slice(&[
+                corners[0], corners[1], corners[2], corners[0], corners[2], corners[3],
+            ]);
+        }
+        let bytes = bytemuck::cast_slice(&self.overlay_vertices);
+        if bytes.len() as u64 > self.overlay_capacity {
+            self.overlay_capacity = (bytes.len() as u64).next_power_of_two();
+            self.overlay_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("overlay texture vertices"),
+                size: self.overlay_capacity,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        if !bytes.is_empty() {
+            queue.write_buffer(&self.overlay_buffer, 0, bytes);
+        }
+        Ok(())
+    }
+
+    pub(super) fn draw_overlay(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        camera: &wgpu::BindGroup,
+        index: usize,
+    ) {
+        pass.set_pipeline(&self.overlay);
+        pass.set_bind_group(0, camera, &[]);
+        pass.set_bind_group(
+            1,
+            &self.overlay_cache.entries[&self.overlay_materials[index]].bind_group,
+            &[],
+        );
+        pass.set_vertex_buffer(0, self.overlay_buffer.slice(..));
+        let start = index as u32 * 6;
+        pass.draw(start..start + 6, 0..1);
     }
 
     /// Upload the replacement materials under an independent budget. The old

@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use engine_schema::{
-    AbilityId, CastInput, CounterId, RuleKind, Rules, Scope, Symbols, TagId, TileResourceId,
-    TriggerMode,
+    AbilityId, CastInput, ConditionId, CounterId, RuleKind, Rules, Scope, Symbols, TagId,
+    TileResourceId, TriggerMode,
 };
 use engine_sim::HouseId;
 
@@ -38,6 +38,7 @@ pub(super) struct Operation {
 
 #[derive(Clone, Debug)]
 pub(super) enum Condition {
+    Named(ConditionId),
     CounterAtLeast(CounterId, i64),
     CounterBelow(CounterId, i64),
     OwnAtLeast(TagId, u16),
@@ -453,6 +454,13 @@ impl<'a> Parser<'a> {
                 Ok(n)
             };
             let condition = match (name, args.as_slice()) {
+                ("Condition", [name]) => Condition::Named(ConditionId(
+                    self.symbols
+                        .iter()
+                        .find(|symbol| symbol.kind == RuleKind::Condition && symbol.name == *name)
+                        .ok_or_else(|| self.error(line, format!("unknown condition {name}")))?
+                        .id,
+                )),
                 ("CounterAtLeast", [c, n]) => {
                     Condition::CounterAtLeast(self.counter(line, c)?, number(n)?)
                 }

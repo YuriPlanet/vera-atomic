@@ -16,6 +16,7 @@ use std::{
     path::Path,
     sync::{
         Arc,
+        atomic::{AtomicU8, Ordering},
         mpsc::{self, SyncSender},
     },
 };
@@ -45,15 +46,26 @@ struct Mixer {
     voices: Vec<Voice>,
     clips: Arc<ClipBank>,
     sample_rate: u64,
+    levels: Arc<[AtomicU8; 2]>,
 }
 
 impl Mixer {
-    fn new(clips: Arc<ClipBank>, sample_rate: u32) -> Self {
+    fn with_levels(clips: Arc<ClipBank>, sample_rate: u32, levels: Arc<[AtomicU8; 2]>) -> Self {
         Self {
             voices: Vec::with_capacity(VOICES),
             clips,
             sample_rate: u64::from(sample_rate),
+            levels,
         }
+    }
+
+    #[cfg(test)]
+    fn new(clips: Arc<ClipBank>, sample_rate: u32) -> Self {
+        Self::with_levels(
+            clips,
+            sample_rate,
+            Arc::new([AtomicU8::new(100), AtomicU8::new(100)]),
+        )
     }
 
     fn start(&mut self, request: Request) {
@@ -106,8 +118,10 @@ impl Mixer {
                 } else {
                     left
                 };
-                output[0] += i32::from(left);
-                output[1] += i32::from(right);
+                let channel = usize::from(voice.request.eva);
+                let level = i32::from(self.levels[channel].load(Ordering::Relaxed));
+                output[0] += i32::from(left) * level / 100;
+                output[1] += i32::from(right) * level / 100;
                 voice.position += u64::from(clip.sample_rate);
                 if voice.position / self.sample_rate >= (clip.samples.len() / channels) as u64
                     && (!voice.request.all
@@ -142,6 +156,7 @@ pub struct AudioPlayer {
     sender: Option<SyncSender<Request>>,
     stream: Option<cpal::Stream>,
     attempted: bool,
+    levels: Arc<[AtomicU8; 2]>,
 }
 
 impl AudioPlayer {
@@ -251,7 +266,14 @@ impl AudioPlayer {
             sender: None,
             stream: None,
             attempted: false,
+            levels: Arc::new([AtomicU8::new(100), AtomicU8::new(100)]),
         }
+    }
+
+    /// Set a channel's output level, including currently playing voices.
+    pub fn set_volume(&mut self, channel: AudioChannel, percent: u8) {
+        let index = usize::from(channel == AudioChannel::Eva);
+        self.levels[index].store(percent.min(100), Ordering::Relaxed);
     }
 
     /// Number of configured sounds with a decoded sample.
@@ -308,7 +330,8 @@ impl AudioPlayer {
     }
 
     fn open(&mut self) {
-        self.open_with(open_default);
+        let levels = self.levels.clone();
+        self.open_with(|clips| open_default(clips, levels));
     }
 
     fn open_with(
@@ -323,7 +346,10 @@ impl AudioPlayer {
     }
 }
 
-fn open_default(clips: Arc<ClipBank>) -> Option<(SyncSender<Request>, cpal::Stream)> {
+fn open_default(
+    clips: Arc<ClipBank>,
+    levels: Arc<[AtomicU8; 2]>,
+) -> Option<(SyncSender<Request>, cpal::Stream)> {
     let device = cpal::default_host().default_output_device()?;
     let supported = device.default_output_config().ok()?;
     let format = supported.sample_format();
@@ -332,7 +358,7 @@ fn open_default(clips: Arc<ClipBank>) -> Option<(SyncSender<Request>, cpal::Stre
         return None;
     }
     let (sender, receiver) = mpsc::sync_channel::<Request>(VOICES);
-    let mixer = Mixer::new(clips, config.sample_rate);
+    let mixer = Mixer::with_levels(clips, config.sample_rate, levels);
     let stream = match format {
         cpal::SampleFormat::I8 => output_stream::<i8>(&device, &config, mixer, receiver),
         cpal::SampleFormat::I16 => output_stream::<i16>(&device, &config, mixer, receiver),
@@ -435,6 +461,20 @@ mod tests {
     }
 
     #[test]
+    fn channel_levels_change_active_voices_independently() {
+        let bank = Arc::new(vec![vec![Some(clip(48000, 1, &[1000, 1000, 1000]))]]);
+        let mut mixer = Mixer::new(bank, 48000);
+        mixer.start(request(0, 0, false, false));
+        mixer.start(request(0, 0, false, true));
+        assert_eq!(mixer.next_frame(), [2000, 2000]);
+        mixer.levels[0].store(50, Ordering::Relaxed);
+        mixer.levels[1].store(0, Ordering::Relaxed);
+        assert_eq!(mixer.next_frame(), [500, 500]);
+        mixer.levels[1].store(100, Ordering::Relaxed);
+        assert_eq!(mixer.next_frame(), [1500, 1500]);
+    }
+
+    #[test]
     fn all_variants_play_in_order_on_one_eva_voice() {
         let bank = Arc::new(vec![vec![
             Some(clip(48000, 1, &[100])),
@@ -481,6 +521,7 @@ mod tests {
             sender: None,
             stream: None,
             attempted: false,
+            levels: Arc::new([AtomicU8::new(100), AtomicU8::new(100)]),
         };
         player.open_with(|_| None);
         assert!(player.attempted);

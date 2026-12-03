@@ -9,14 +9,22 @@ use engine_math::SimFixed;
 use engine_schema::{IniLayer, compile_layers};
 use engine_sim::{HouseSetup, Position};
 
+#[path = "tests/casters.rs"]
+mod casters;
 #[path = "tests/targeting.rs"]
 mod targeting;
 
 #[test]
 fn minimap_leaves_room_for_small_window_controls() {
-    assert_eq!(super::minimap_inset([800, 180]), 0.0);
-    assert_eq!(super::minimap_inset([800, 300]), 80.0);
-    assert_eq!(super::minimap_inset([800, 600]), 156.0);
+    use engine_client::sidebar::hud_layout::HudLayout;
+    let inset = |screen| {
+        HudLayout::new(screen, 240, true, true)
+            .radar_outer
+            .map_or(0.0, |area| area[3] + 4.0)
+    };
+    assert_eq!(inset([800, 180]), 0.0);
+    assert_eq!(inset([800, 300]), 80.0);
+    assert_eq!(inset([800, 600]), 156.0);
 }
 
 #[test]

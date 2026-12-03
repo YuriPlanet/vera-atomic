@@ -86,6 +86,82 @@ fn started_cast_is_targeted_after_its_start_condition_changes() {
 }
 
 #[test]
+fn named_conditions_are_house_scoped_read_only_and_bounded() {
+    use engine_schema::{ConditionId, RuleKind};
+
+    let rules = RULES.to_owned()
+        + "\n[Condition:Enough]\nOp=Cond_CounterGTE(OwnerHouse,Funds,10)\n\
+[Condition:EntityOnly]\nOp=Cond_EntityAlive(Self)\n";
+    let mut host = duel(&rules);
+    let funds = host.symbols().counter("Funds").unwrap();
+    host.step(&[Command::AddCounter {
+        target: ScopeTarget::House(HouseId(1)),
+        counter: funds,
+        delta: -10,
+    }])
+    .unwrap();
+    let id = |name: &str| {
+        ConditionId(
+            host.symbols()
+                .iter()
+                .find(|s| s.kind == RuleKind::Condition && s.name == name)
+                .unwrap()
+                .id,
+        )
+    };
+    let condition = Condition::Named(id("Enough"));
+    let unsupported = Condition::Named(id("EntityOnly"));
+    let map = StaticMap::from_cells(vec![(
+        CellCoord { x: 0, y: 0 },
+        TerrainCell {
+            land_type: 0,
+            height: 0,
+            blocked: false,
+            edges: 15,
+        },
+    )])
+    .unwrap();
+    let units = vec![vec![], vec![]];
+    let mut ctx = Context {
+        sim: host.sim(),
+        rules: host.rules(),
+        map: &map,
+        house: HouseId(0),
+        units: &units,
+        frame: host.sim().frame(),
+        claimed: &[],
+        may_start: true,
+        cast: None,
+    };
+    let hash = host.sim().state_hash();
+    let mut counts = BTreeMap::new();
+    assert!(test_condition(
+        &ctx,
+        &condition,
+        &mut counts,
+        &mut Work(100)
+    ));
+    ctx.house = HouseId(1);
+    assert!(!test_condition(
+        &ctx,
+        &condition,
+        &mut counts,
+        &mut Work(100)
+    ));
+    ctx.house = HouseId(0);
+    assert!(!test_condition(
+        &ctx,
+        &unsupported,
+        &mut counts,
+        &mut Work(100)
+    ));
+    let mut limited = Work(2);
+    assert!(!test_condition(&ctx, &condition, &mut counts, &mut limited));
+    assert_eq!(limited.0, 0);
+    assert_eq!(host.sim().state_hash(), hash);
+}
+
+#[test]
 fn unaffordable_cast_falls_back_to_the_lower_priority_funding_order() {
     let rules = RULES
         .replace("Initial=10", "Initial=0")

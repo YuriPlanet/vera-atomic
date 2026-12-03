@@ -70,6 +70,7 @@ impl SidebarLayout {
                     Hit::Button(
                         action @ (SidebarAction::RequestAbility { .. }
                         | SidebarAction::ProductionHold { .. }
+                        | SidebarAction::CastHold { .. }
                         | SidebarAction::PreviewBlueprint { .. }),
                     ) => Some(SidebarHit::Button(action)),
                     _ => None,
@@ -79,6 +80,22 @@ impl SidebarLayout {
     }
 
     pub fn production_action_at(&self, point: [f32; 2]) -> Option<SidebarAction> {
+        if let Some(&(_, caster, cast, held)) = self
+            .cast_hits
+            .iter()
+            .rev()
+            .find(|(bounds, ..)| contains(*bounds, point))
+        {
+            return Some(if held {
+                SidebarAction::CastCancel { caster, cast }
+            } else {
+                SidebarAction::CastHold {
+                    caster,
+                    cast,
+                    held: true,
+                }
+            });
+        }
         self.production_hits
             .iter()
             .rev()
@@ -97,7 +114,7 @@ impl SidebarLayout {
     }
 }
 fn contains(rect: [f32; 4], p: [f32; 2]) -> bool {
-    p[0] >= rect[0] && p[0] < rect[2] && p[1] >= rect[1] && p[1] < rect[3]
+    crate::sidebar::hud_layout::HudLayout::contains(rect, p)
 }
 
 impl Sidebar {

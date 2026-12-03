@@ -229,6 +229,7 @@ fn entity_queue_and_preview_require_focused_live_pending_entity() {
         bindings: vec![],
         binding_errors: vec![],
         abilities: vec![ability(mark.0), ability(area.0)],
+        statuses: vec![],
     };
     let mut p = packet(&c, &req, vec![selected]);
     p.queues.push(ProductionQueue {
@@ -260,6 +261,7 @@ fn entity_queue_and_preview_require_focused_live_pending_entity() {
         bindings: vec![],
         binding_errors: vec![],
         abilities: vec![],
+        statuses: vec![],
     };
     let p = packet(&c, &req, vec![selected]);
     let already_placed = sidebar.layout(&p, [800, 600], &[], &[], &[]);
@@ -329,6 +331,7 @@ fn house_skill_uses_chosen_caster_state_instead_of_focused_entity() {
         bindings: vec![],
         binding_errors: vec![],
         abilities: vec![skill],
+        statuses: vec![],
     };
     let mut a_skill = ability(mark.0);
     a_skill.phase = AbilityPhase::Cooldown;

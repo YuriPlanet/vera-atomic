@@ -22,15 +22,19 @@ mod hotkeys;
 mod keyboard;
 #[path = "window_controls/overlay.rs"]
 mod overlay;
+#[path = "window_controls/selection.rs"]
+mod selection;
 pub use feedback::{ControlFeedback, CursorKind};
 pub use groups::ControlGroups;
 #[cfg(test)]
 use groups::{GroupAction, group_action, group_matches_selection};
 pub use hotkeys::Hotkeys;
-use hotkeys::{Action, WindowKey};
+pub(super) use hotkeys::{Action, WindowKey};
 pub use overlay::{
     append_context_cursor, append_order_flash, append_rally_points, append_shortcuts,
 };
+pub(super) use selection::clipped_drag;
+use selection::{is_drag, select_drag};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TargetMode {
@@ -99,7 +103,12 @@ impl TargetMode {
     }
 }
 
-fn exclusive_pointer(right_button: bool, pressed: bool, right_down: bool, left_down: bool) -> bool {
+pub(super) fn exclusive_pointer(
+    right_button: bool,
+    pressed: bool,
+    right_down: bool,
+    left_down: bool,
+) -> bool {
     if right_button {
         !(pressed && left_down)
     } else {
@@ -365,6 +374,9 @@ impl super::App {
                         .as_ref()
                         .is_some_and(|pressed| pressed.button == MouseButton::Right),
                 self.world_pressed.is_some()
+                    || self.dragging_minimap
+                    || self.settings_pressed
+                    || self.strip_pressed
                     || self
                         .sidebar_pressed
                         .as_ref()
@@ -373,7 +385,14 @@ impl super::App {
         {
             return;
         }
-        if self.sidebar_input(button, state) {
+        let finishing_selection_drag = button == MouseButton::Left
+            && state == ElementState::Released
+            && self
+                .world_pressed
+                .as_ref()
+                .and_then(WorldPress::selection_origin)
+                .is_some_and(|start| is_drag(start, self.cursor));
+        if !finishing_selection_drag && self.sidebar_input(button, state) {
             if button == MouseButton::Right && state == ElementState::Released {
                 self.right_pressed = None;
                 self.pan = None;
@@ -508,14 +527,26 @@ impl super::App {
                         return;
                     }
                 }
-                let found = select_visible(
-                    &camera,
-                    &self.terrain_index,
-                    &self.display_frame.entities,
-                    &self.display_sprites,
-                    start,
-                    self.cursor,
-                );
+                let found = if click {
+                    select_visible(
+                        &camera,
+                        &self.terrain_index,
+                        &self.display_frame.entities,
+                        &self.display_sprites,
+                        start,
+                        self.cursor,
+                    )
+                } else if let Some(layout) = self.hud_layout() {
+                    select_drag(
+                        &camera,
+                        &self.display_frame.entities,
+                        layout.tactical,
+                        start,
+                        self.cursor,
+                    )
+                } else {
+                    BTreeSet::new()
+                };
                 let previous_selection = self.selected.clone();
                 self.controls.last_type = None;
                 if !self.shift {

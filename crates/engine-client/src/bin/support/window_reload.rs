@@ -449,8 +449,9 @@ impl App {
 
     fn try_reload(&mut self) -> Result<&'static str, Box<dyn Error>> {
         let reload = self.reload.as_ref().ok_or("no sandbox configuration")?;
+        let files = reload.paths.read()?;
         let next = reload.prepare(
-            reload.paths.read()?,
+            files,
             CurrentSandbox {
                 host: &self.session.host,
                 frame: &self.frame,
@@ -468,20 +469,35 @@ impl App {
             || Ok(support::retail::open_visual_sources(&reload.asset_dir)?),
             || Ok(support::retail::open_cameo_sources(&reload.asset_dir)?),
         )?;
-        let audio_player = next
-            .audio
-            .as_ref()
-            .filter(|_| !self.audio_muted)
-            .map(|audio| {
-                let assets = (!reload.asset_dir.as_os_str().is_empty())
-                    .then(|| support::retail::open_audio_sources(&reload.asset_dir).ok())
-                    .flatten();
-                window_audio::player(
-                    reload.paths.audio.as_deref(),
-                    assets.as_ref(),
-                    audio.config(),
-                )
-            });
+        let mut audio_player = next.audio.as_ref().map(|audio| {
+            let assets = (!reload.asset_dir.as_os_str().is_empty())
+                .then(|| support::retail::open_audio_sources(&reload.asset_dir).ok())
+                .flatten();
+            window_audio::player(
+                reload.paths.audio.as_deref(),
+                assets.as_ref(),
+                audio.config(),
+            )
+        });
+        if let Some(player) = &mut audio_player {
+            use engine_client::presentation::audio::AudioChannel;
+            player.set_volume(
+                AudioChannel::Effect,
+                if self.overlay.fx_muted {
+                    0
+                } else {
+                    self.overlay.fx
+                },
+            );
+            player.set_volume(
+                AudioChannel::Eva,
+                if self.overlay.eva_muted {
+                    0
+                } else {
+                    self.overlay.eva
+                },
+            );
+        }
 
         if let (Some(visuals), Some(gpu)) = (&next.visuals, &mut self.gpu) {
             gpu.replace_sprite_materials(&visuals.sprites)?;

@@ -49,11 +49,12 @@ fn assert_building_front(
         .iter()
         .find(|item| item.primary && item.entity == enemy_yard.handle)
         .unwrap();
-    let (matches, _) = sampled_sprite_pixels(camera, item, rgba, |[dx, dy], screen| {
-        (-32..=32).contains(&dx)
-            && (16..=40).contains(&dy)
-            && sprite::pick(camera, terrain, scene, screen) == Some(item.entity)
-    });
+    let (matches, _) =
+        sampled_sprite_pixels(camera, item, rgba, capture.tactical, |[dx, dy], screen| {
+            (-32..=32).contains(&dx)
+                && (16..=40).contains(&dy)
+                && sprite::pick(camera, terrain, scene, screen) == Some(item.entity)
+        });
     println!("retail_yard_footprint_pixels_drawn_and_pickable={matches}");
     assert!(
         matches >= 80,
@@ -87,7 +88,8 @@ fn assert_retail_aprons(
             .find(|item| item.entity == handle && !item.primary && !item.pickable)
             .unwrap();
         // The old constant depth of 62 clipped the forward rows of these pads.
-        let (matches, sampled) = sampled_sprite_pixels(camera, apron, rgba, |[_, dy], _| dy > 62);
+        let (matches, sampled) =
+            sampled_sprite_pixels(camera, apron, rgba, capture.tactical, |[_, dy], _| dy > 62);
         println!("retail_apron={name} forward_pixels_drawn={matches}/{sampled}");
         assert!(
             sampled >= 400 && matches * 10 >= sampled * 9,
@@ -100,6 +102,7 @@ fn sampled_sprite_pixels(
     camera: &Camera,
     item: &sprite::SpriteInstance,
     rgba: &[u8],
+    tactical: [f32; 4],
     include: impl Fn([i32; 2], [f32; 2]) -> bool,
 ) -> (usize, usize) {
     let [x, y, z] = item.position;
@@ -116,9 +119,10 @@ fn sampled_sprite_pixels(
         }
         let sx = (left + dx as f32).round() as i32;
         let sy = (top + dy as f32).round() as i32;
-        if !(0..SCREEN[0] as i32 - 252).contains(&sx)
-            || !(0..SCREEN[1] as i32).contains(&sy)
-            || !include([dx, dy], [sx as f32 + 0.5, sy as f32 + 0.5])
+        if !engine_client::sidebar::hud_layout::HudLayout::contains(
+            tactical,
+            [sx as f32, sy as f32],
+        ) || !include([dx, dy], [sx as f32 + 0.5, sy as f32 + 0.5])
         {
             continue;
         }
@@ -442,6 +446,7 @@ fn retail_classic_skirmish_effect_image() {
         &strings,
     )
     .unwrap();
+    sidebar.enable_minimap();
     sidebar.load_cameos(&art.cameo_source().unwrap());
     assert!(sidebar.select_tactical_tab(TacticalTab::Structure));
     let yard = collect(&host, PLAYER, "Yard");
@@ -489,6 +494,10 @@ fn retail_classic_skirmish_effect_image() {
         size: SCREEN.map(|value| value as f32),
     };
     let selected = selection(&yard);
+    let mut minimap = crate::window_minimap::Minimap::new(host.terrain());
+    minimap.set_rules(host.rules());
+    minimap.set_house_colors(visuals.config());
+    let hud = sidebar.hud_layout(SCREEN);
     let mut geometry = geometry::build_with_sprites(
         &camera,
         &index,
@@ -511,6 +520,24 @@ fn retail_classic_skirmish_effect_image() {
         &mut geometry,
         &camera,
         &sidebar.layout.as_ref().unwrap().draws,
+    );
+    if let (Some(outer), Some(inner)) = (hud.radar_outer, hud.radar_inner) {
+        append_sidebar(
+            &mut geometry,
+            &camera,
+            &minimap.draws(outer, inner, hud.tactical, &camera, &frame),
+        );
+    }
+    append_sidebar(
+        &mut geometry,
+        &camera,
+        &crate::window_overlay::settings_draws(&hud),
+    );
+    let commands = crate::window_command_strip::available(&host, &frame, &selected, Some(&sidebar));
+    append_sidebar(
+        &mut geometry,
+        &camera,
+        &crate::window_command_strip::draws(&hud, commands, None),
     );
     let capture = pollster::block_on(profile_offscreen(&camera, &terrain, &geometry, 1)).unwrap();
     assert!(capture.draw_calls.terrain > 0 && capture.draw_calls.opaque_sprites > 0);
@@ -542,9 +569,10 @@ fn retail_classic_skirmish_effect_image() {
             depths.any(|depth| depth != first_depth),
             "{name} body depth is flat"
         );
-        let (drawn, _) = sampled_sprite_pixels(&camera, item, &capture.rgba, |_, screen| {
-            sprite::pick(&camera, &index, &visuals.sprites, screen) == Some(building.handle)
-        });
+        let (drawn, _) =
+            sampled_sprite_pixels(&camera, item, &capture.rgba, hud.tactical, |_, screen| {
+                sprite::pick(&camera, &index, &visuals.sprites, screen) == Some(building.handle)
+            });
         println!("{name} visible and pickable sprite pixels={drawn}");
         assert!(
             drawn >= 80,
@@ -556,6 +584,12 @@ fn retail_classic_skirmish_effect_image() {
         frame.frame, capture.adapter_name, capture.draw_calls
     );
     write_ppm(&output.join("classic-skirmish.ppm"), &capture.rgba);
+    let mut overlay =
+        crate::window_overlay::Overlay::new(crate::window_overlay::ClockPolicy::Local, false);
+    overlay.open = true;
+    append_sidebar(&mut geometry, &camera, &overlay.draws(camera.size, 15));
+    let menu = pollster::block_on(profile_offscreen(&camera, &terrain, &geometry, 1)).unwrap();
+    write_ppm(&output.join("classic-settings.ppm"), &menu.rgba);
 }
 
 #[test]

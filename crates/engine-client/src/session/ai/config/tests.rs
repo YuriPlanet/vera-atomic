@@ -45,6 +45,26 @@ fn resolves_all_order_and_condition_forms() {
 }
 
 #[test]
+fn named_conditions_resolve_only_condition_symbols() {
+    let rules = engine_schema::compile_ini(
+        "rules.ini",
+        &(RULES.to_owned() + "\n[Condition:Enough]\nOp=Cond_CounterGTE(OwnerHouse,Money,75)\n"),
+    )
+    .unwrap();
+    let ai = VALID.replace("CounterAtLeast(Money,75)", "Condition(Enough)");
+    let plan = AiPlan::compile("ai.ini", &ai, &rules.rules, &rules.symbols, 2).unwrap();
+    assert!(matches!(
+        plan.commanders[0].orders[0].conditions[0],
+        Condition::Named(_)
+    ));
+    for missing in ["Missing", "Money"] {
+        let text = ai.replace("Condition(Enough)", &format!("Condition({missing})"));
+        let error = AiPlan::compile("ai.ini", &text, &rules.rules, &rules.symbols, 2).unwrap_err();
+        assert!(error.message.contains("unknown condition"));
+    }
+}
+
+#[test]
 fn request_accepts_active_non_production_ability() {
     let text = "[Commander:0]\nPeriod=1\nWork=1\nOrders=Deploy\n\
 [Order:Deploy]\nKind=Request\nCaster=MCV\nAbility=Deploy\n";

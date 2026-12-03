@@ -14,6 +14,7 @@ pub struct OffscreenDrawCalls {
     pub effects: usize,
     /// `Draw::Dynamic` includes overlays and other dynamic colored geometry.
     pub dynamic: usize,
+    pub textures: usize,
 }
 
 /// A repeated offscreen render on one adapter, device and upload cache.
@@ -108,6 +109,7 @@ async fn render_profile(
     let textured = terrain::TexturedTerrain::new(&device, &queue, &camera_layout, format, terrain)?;
     let mut sprites = sprite::Sprites::new(&device, &camera_layout, format);
     sprites.prepare(&device, &queue, geometry.sprites, geometry.depth_mode)?;
+    sprites.prepare_overlays(&device, &queue, &geometry.textures)?;
     let static_data = if textured.is_some() {
         &[][..]
     } else {
@@ -164,6 +166,7 @@ async fn render_profile(
             queue.write_buffer(&dynamic_buffer, 0, dynamic_data);
         }
         sprites.prepare(&device, &queue, geometry.sprites, geometry.depth_mode)?;
+        sprites.prepare_overlays(&device, &queue, &geometry.textures)?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("offscreen frame"),
         });
@@ -231,6 +234,7 @@ async fn render_profile(
             Draw::Terrain(_) => draw_calls.terrain += 1,
             Draw::Effect(_) | Draw::SurfaceEffect(_) => draw_calls.effects += 1,
             Draw::Dynamic(_) => draw_calls.dynamic += 1,
+            Draw::Texture(_) => draw_calls.textures += 1,
         }
     }
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -301,6 +305,59 @@ fn vertex_buffer(device: &wgpu::Device, data: &[u8], label: &str) -> wgpu::Buffe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(feature = "app")]
+    #[ignore = "requires a graphics adapter"]
+    fn overlay_texture_respects_transparency_clip_and_vector_order() {
+        use crate::{
+            sidebar::SidebarDraw,
+            sidebar_render::append_sidebar,
+            sprite::{SpriteFrame, SpriteScene},
+        };
+        use engine_render_proto::TerrainPacket;
+        let scene = SpriteScene::default();
+        let mut geometry = Geometry::empty(&scene);
+        let camera = Camera {
+            center: [0.0, 0.0],
+            zoom: 1.0,
+            size: [32.0, 32.0],
+        };
+        let image = Arc::new(SpriteFrame::new(
+            2,
+            1,
+            0,
+            0,
+            vec![255, 0, 0, 255, 0, 0, 0, 0],
+            vec![0.0; 2],
+        ));
+        append_sidebar(
+            &mut geometry,
+            &camera,
+            &[
+                SidebarDraw::Rect {
+                    rect: [0.0, 0.0, 32.0, 32.0],
+                    color: [0.0, 0.0, 1.0, 1.0],
+                },
+                SidebarDraw::Texture {
+                    rect: [0.0, 0.0, 32.0, 16.0],
+                    clip: [4.0, 0.0, 32.0, 16.0],
+                    image,
+                },
+                SidebarDraw::Rect {
+                    rect: [8.0, 4.0, 12.0, 8.0],
+                    color: [0.0, 1.0, 0.0, 1.0],
+                },
+            ],
+        );
+        let terrain = StaticGeometry::new(&TerrainPacket::default(), &CacheStats::default());
+        let pixels = pollster::block_on(render_offscreen(&camera, &terrain, &geometry)).unwrap();
+        let pixel = |x: usize, y: usize| &pixels[(y * 32 + x) * 4..(y * 32 + x + 1) * 4];
+        assert_eq!(pixel(2, 2), [0, 0, 255, 255]);
+        assert_eq!(pixel(6, 2), [255, 0, 0, 255]);
+        assert_eq!(pixel(10, 5), [0, 255, 0, 255]);
+        assert_eq!(pixel(24, 2), [0, 0, 255, 255]);
+    }
     use crate::{
         geometry::{self, CacheStats},
         sprite::{SpriteFrame, SpriteInstance, SpriteScene},

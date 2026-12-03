@@ -32,7 +32,7 @@ pub fn gpu_depth(depth: f32, range: [f32; 2]) -> f32 {
     (1.0 - (depth - range[0]) / (range[1] - range[0]).max(1.0)).clamp(0.0, 1.0)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SpriteFrame {
     pub width: u32,
     pub height: u32,
