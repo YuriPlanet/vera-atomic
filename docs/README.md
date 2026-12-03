@@ -1,0 +1,64 @@
+# VERA Atomic 文档总索引
+
+> **当前验证基线**：截至 `PR #58`（**Rules V25 / State Hash V34 / Replay V32**），已完成 **M0–M4b + Locomotor V2**；下一阶段为 **M4c（泛技能化大一统与局内体验打磨）→ M5（32 玩家迷雾、桥梁表面、实证并行与 CnCNet L2 锁步联机）→ M6 / V2**。
+>
+> **总入口**：[工程约束合同](../AGENTS.md) · [项目概览与验证命令](../README.md)
+
+---
+
+## 1. 宪章、总规格与路线图
+
+| 文档 | 内容说明 |
+| :--- | :--- |
+| [工程约束合同](../AGENTS.md) | 终端零编程、纯局内边界、三大统一支柱、仿真确定性、文件/升版上限与评审合并铁律 |
+| [总规格书与长期蓝图](atomic-engine-spec.md) | 项目初心与基本约定、三大统一支柱与务实工程权衡、8-Crate 拓扑、VERA20K 复用分层、CnCNet 边界与 10 大原子原语 |
+| [开发路线图与验收状态](roadmap.md) | 当前基线总览、M0–M4b 与 Locomotor V2 已勾选项、M4c/M5/M6/V2 待办里程碑与实测记录 |
+| [架构图纸](architecture.md) | 模块数据流图、Cargo 依赖边界矩阵、深度缓冲渲染与各运行阶段衔接 |
+
+## 2. 原语契约与规则编译
+
+| 文档 | 内容说明 |
+| :--- | :--- |
+| [原语接口契约](primitive-contracts.md) | 十类核心原语的所有权、阶段顺序、坐标交接、生命周期与跨线程表现边界 |
+| [规则编译器说明](rule-compiler.md) | 分层 INI 与 `[#include]`、`@Preset` 宏与旧键展开、静态环检查、数值编码与地形材料/方向查询 |
+| [主动技能](abilities.md) | 有地图的多段选点、费用模式、捕获组、取消退款与因果追踪 |
+| [生产与经济](production.md) | 双模生产队列（`Scope=Entity` / `Scope=House`）、分期扣费与停表、`BuildSpeed` 与工厂数据链 |
+| [容器、挂点与拓扑](topology.md) | 离散 `Container`、在图旋转 `Attachment`、蓝图占地、变形继承与归属控制 |
+| [状态与预设组合](status.md) | 稀疏 `Status` 生命周期、修饰器栈、周期脉冲、同步伤害响应与状态预设回归 |
+
+## 3. 战斗、弹道、移动与瓦片机制
+
+| 文档 | 内容说明 |
+| :--- | :--- |
+| [自动武器与冷却预算](automatic-weapons.md) | 武器槽位选择、连射 `Burst`/`BurstDelay`、多格建筑测距、冷却计算与预算上限 |
+| [伤害原语与数值表达式](damage-primitives.md) | 同步可改写伤害阶段、有界定点 `ValueExpr`、护甲继承查表与 `CasterHouse` 阵营归属 |
+| [串联效果与同桶语义](effect-sequences.md) | `Set` 合并写入、`Sequence` 同帧分阶段提交、事件重命名回归与派生预算熔断 |
+| [向量弹道、溅射与碰撞](projectile-flight.md) | 统一 3D 向量运动、三维冲量 `Eff_ApplyImpulse`、沿途地表/墙体碰撞、通用碾压与弹头溅射 |
+| [瓦片信号与战斗回放](tile-effects.md) | 稀疏地格信号区（辐射/医疗）、周期刷新以及 500 帧战斗黄金录像契约 |
+| [战术自治与可见性](tactical-autonomy.md) | 全玩家共享采集循环、地面散开与受击还击、隐形可见性与观察过滤、自动索敌护甲过滤 |
+| [遭遇战底座契约](skirmish-foundation.md) | 分期生产、稀疏瓦片资源再生、`[ElevationModel]` 高地修正、矩形占地与可破坏占格实体 |
+
+## 4. 局内体验、AI、表现与 CnCNet 适配
+
+| 文档 | 内容说明 |
+| :--- | :--- |
+| [RTS 操控、落位与胜负](rts-controls.md) | 默认键表与 `--hotkeys` 覆盖、上下文指令、小地图、编组、巡逻与数据化胜负规则 |
+| [Anytown 零售完整对局](anytown-skirmish.md) | Anytown 零售地图与素材渲染、SHP/VXL 合成、F3 因果检查与 F5 沙盒热重载说明 |
+| [数据驱动遭遇战 AI](skirmish-ai.md) | 指挥官 INI 语法、旧 `AIBasePlanningSide`/`TeamType`/`AIScript`/`AITrigger` 映射、双 AI 无头及零售整局验收 |
+| [声明式音频与 EVA 调度](presentation-audio.md) | `.wav`/`audio.bag`/`audio.idx` 解码、并发上限、冷却优先级、EVA 队列及本地设备输出 |
+| [扩展表现与地图实体](extended-effects.md) | 状态染色 `Paintball`、渐淡点光斑、有界 `VoxelAnim` 碎片、工具箱与可燃树木纯 INI 回归 |
+| [CnCNet L1 本地场景启动](cncnet-l1.md) | 外部 CnCNet 启动器 `-SPAWN` / `spawn.ini` 适配契约、边界隔离与本地实测范围 |
+
+## 5. 架构决策记录（ADR）
+
+| 文档 | 内容说明 |
+| :--- | :--- |
+| [具名效果叶与多级引用](adr-named-effect-leaves.md) | 事件与自动武器复用具名 `Op` 叶效果、保留三锚点上下文与工作预算的决策记录 |
+| [空间查询、筛选与冷却顺序](adr-search-filter-cooldown.md) | 分块空间索引、交互标签分桶 `IndexTag`、`SearchArea` 排序截断与零浪费冷却顺序 |
+
+---
+
+## 文档维护约定
+
+- 每篇文档均须严格区分**静态编译通过**、**无头确定性回放验收**与**用户窗口手感 / 性能实测**三类证据边界。
+- 严禁将 `LOCAL.md` 中的任何本机绝对路径或受版权保护的零售资产写入本目录任意文件。
