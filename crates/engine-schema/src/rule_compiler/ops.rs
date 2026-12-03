@@ -51,6 +51,7 @@ impl Parse for EventOp {
             ("OnLanded", []) => Self::Landed,
             ("OnLandingBlocked", []) => Self::LandingBlocked,
             ("OnMotionTimeout", []) => Self::MotionTimeout,
+            ("OnContact", []) => Self::Contact,
             ("OnCellEntered", []) => Self::CellEntered,
             ("OnFire", []) => Self::Fire,
             ("OnStatusExpired", [status]) => Self::StatusExpired(StatusId::parse(status, i)?),

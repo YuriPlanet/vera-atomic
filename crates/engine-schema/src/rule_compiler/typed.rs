@@ -4,6 +4,8 @@
 //! Immutable, typed rule tables shared by the compiler and simulator.
 
 use super::terrain::{LandTypeMask, SurfaceMask};
+/// Bound per-candidate collision matching work for one vector controller.
+pub const MAX_COLLISION_TAGS: usize = 8;
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
 
 macro_rules! ids { ($($name:ident),* $(,)?) => {$ (
@@ -108,6 +110,7 @@ pub enum LocomotorMode {
     Infantry,
     Flight,
     Ballistic,
+    Teleport,
 }
 /// Axes used to initialize a vector controller toward its target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -118,6 +121,10 @@ pub enum InitialAim {
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VectorMotionDef {
+    /// Desired orbit radius in Q32.32 cells; zero does not force circling.
+    pub circling_radius: i64,
+    pub blocked_by_tags: Vec<TagId>,
+    pub blocked_by_terrain: bool,
     pub min_speed: i64,
     pub acceleration: i64,
     pub drag: i64,
@@ -154,6 +161,7 @@ pub enum EventOp {
     Landed,
     LandingBlocked,
     MotionTimeout,
+    Contact,
     CellEntered,
     Fire,
     StatusExpired(StatusId),
@@ -334,9 +342,14 @@ pub enum SourceOp {
     EntityCounter(CounterId),
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RouteCycleSource {
+    TileResources(Vec<TileResourceId>),
+    EntityFilter { filter: FilterId, signal: EventId },
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RouteCycleDef {
-    pub resources: Vec<TileResourceId>,
+    pub source: RouteCycleSource,
     pub counters: Vec<CounterId>,
     pub depot_filter: Option<FilterId>,
     pub signal: Option<EventId>,
@@ -347,6 +360,8 @@ pub struct RouteCycleDef {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct EntityDef {
     pub route_cycle: Option<RouteCycleDef>,
+    /// Vertical extent above the entity origin, Q32.32 cells.
+    pub collision_height: i64,
     /// Hidden while this authored tag is present; detection uses the indexed tag.
     pub visibility_hidden_tag: Option<TagId>,
     pub visibility_detector_tag: Option<TagId>,
@@ -438,6 +453,12 @@ pub enum AreaShape {
     #[default]
     Cylinder,
     Sphere,
+    Cone {
+        cos_half_angle: i64,
+    },
+    Line {
+        half_width: i64,
+    },
 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AreaSort {
@@ -545,6 +566,8 @@ pub struct LocomotorDef {
     pub speed_by_land: [i64; 9],
     /// Ground turn limit in 1/65536 turns per frame; 32768 is immediate.
     pub turn_rate: u16,
+    pub crush_tags: Vec<TagId>,
+    pub crush_filter: Option<FilterId>,
     pub vector_motion: Option<VectorMotionDef>,
 }
 impl Default for LocomotorDef {
@@ -555,6 +578,8 @@ impl Default for LocomotorDef {
             surfaces: SurfaceMask::GROUND,
             speed_by_land: [1_i64 << 32; 9],
             turn_rate: 32768,
+            crush_tags: Vec::new(),
+            crush_filter: None,
             vector_motion: None,
         }
     }
@@ -576,6 +601,7 @@ pub enum SplashShape {
     #[default]
     Circle,
     Square,
+    Sphere,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

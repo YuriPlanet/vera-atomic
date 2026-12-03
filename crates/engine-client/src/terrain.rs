@@ -10,6 +10,7 @@ struct IndexedCell {
     index: usize,
     height: i16,
     walkable: bool,
+    all_walkable: bool,
 }
 pub struct TerrainIndex {
     heights: HashMap<(i32, i32), IndexedCell>,
@@ -53,11 +54,13 @@ impl TerrainIndex {
                     cell.index = i;
                     cell.height = c.height;
                     cell.walkable |= !c.blocked;
+                    cell.all_walkable &= !c.blocked;
                 })
                 .or_insert(IndexedCell {
                     index: i,
                     height: c.height,
                     walkable: !c.blocked,
+                    all_walkable: !c.blocked,
                 });
             let p = project_cell(c.x, c.y, c.height);
             let (min, max) = art.map_or_else(
@@ -112,6 +115,15 @@ impl TerrainIndex {
     }
     pub fn height(&self, x: i32, y: i32) -> i16 {
         self.heights.get(&(x, y)).map_or(0, |cell| cell.height)
+    }
+
+    /// Whether a previously picked coordinate permits the current ground input path.
+    pub fn is_walkable_cell(&self, x: i32, y: i32) -> bool {
+        // A point may have been picked through any of several overlapping art
+        // records. Conservatively exclude ground units if any record blocks it.
+        self.heights
+            .get(&(x, y))
+            .is_some_and(|cell| cell.all_walkable)
     }
 
     /// Sample the same visible pixel depth as picking on one known terrain cell.
@@ -426,6 +438,8 @@ mod tests {
         };
         let camera = Camera::fit(&terrain, [800.0, 600.0]);
         let center = camera.screen(project_cell(0, 0, 0));
+        assert!(!TerrainIndex::new(&terrain).is_walkable_cell(0, 0));
+        assert!(!TerrainIndex::new(&terrain).is_walkable_cell(1, 0));
         assert_eq!(
             TerrainIndex::new(&terrain).pick_walkable(&camera, center),
             Some((0, 0))

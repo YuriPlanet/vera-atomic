@@ -175,6 +175,13 @@ impl Sim {
             moves.dedup_by_key(|movement| movement.0);
             let mut destinations = Vec::with_capacity(moves.len());
             for (entity, x, y, rule) in moves {
+                if self.entities.air_flights.get(entity.slot).is_some() {
+                    let destination = self
+                        .preflight_air_movement(entity, CellCoord { x, y })
+                        .ok_or((rule, DiagnosticKind::InvalidTopology))?;
+                    destinations.push((entity, destination));
+                    continue;
+                }
                 let destination = self
                     .preflight_single_movement(
                         entity,

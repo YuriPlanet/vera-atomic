@@ -32,6 +32,7 @@ impl Sim {
             capture.begin_frame();
         }
         self.diagnostics.clear();
+        self.vector_collision_budget_exhausted = false;
         self.splash_work_remaining = MAX_FRAME_SPLASH_WORK;
         self.effect_work_remaining = MAX_FRAME_EFFECT_WORK;
         self.topology_work_remaining = topology::preflight::MAX_TOPOLOGY_WORK;
@@ -207,9 +208,7 @@ impl Sim {
                     append,
                 } => {
                     let entities = self.movement_entities(entities);
-                    if self.issue_movement(house, &entities, &[target], append, false) {
-                        self.cancel_gather(&entities);
-                    }
+                    self.issue_combined_movement(house, &entities, &[target], append, false);
                     None
                 }
                 Command::Patrol {
@@ -219,9 +218,7 @@ impl Sim {
                     append,
                 } => {
                     let entities = self.movement_entities(entities);
-                    if self.issue_movement(house, &entities, points, append, true) {
-                        self.cancel_gather(&entities);
-                    }
+                    self.issue_combined_movement(house, &entities, points, append, true);
                     None
                 }
                 Command::AttackMove {
@@ -239,7 +236,7 @@ impl Sim {
                     ref entities,
                 } => {
                     let entities = self.movement_entities(entities);
-                    self.issue_stop(house, &entities);
+                    self.issue_combined_stop(house, &entities);
                     None
                 }
                 Command::Guard {
@@ -316,8 +313,26 @@ impl Sim {
             }
         }
         self.roots = roots;
-        self.advance_movement();
-        self.advance_airborne::<TRACE>(&mut frame_derived, &mut frame_fused);
+        // Reserve every phase even if its first entity is created later in
+        // this frame. This keeps event barriers stable and avoids starvation.
+        let mut collision_budgets = [VECTOR_COLLISION_BUDGET / 3; 3];
+        for offset in 0..(VECTOR_COLLISION_BUDGET % 3) {
+            collision_budgets[(self.frame as usize % 3 + offset) % 3] += 1;
+        }
+        let mut collision_exhausted = false;
+        self.advance_movement::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.advance_airborne_with_collision::<TRACE>(
+            &mut frame_derived,
+            &mut frame_fused,
+            &mut collision_budgets[0],
+            &mut collision_exhausted,
+        );
+        self.advance_air_flights::<TRACE>(
+            &mut frame_derived,
+            &mut frame_fused,
+            &mut collision_budgets[1],
+            &mut collision_exhausted,
+        );
         self.refresh_attachments();
         let mut cell_entries = std::mem::take(&mut self.cell_entry_events);
         for event in cell_entries.drain(..) {
@@ -326,7 +341,13 @@ impl Sim {
             }
         }
         self.cell_entry_events = cell_entries;
-        self.advance_projectiles::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.advance_projectiles_with_collision::<TRACE>(
+            &mut frame_derived,
+            &mut frame_fused,
+            &mut collision_budgets[2],
+            &mut collision_exhausted,
+        );
+        self.vector_collision_budget_exhausted = collision_exhausted;
         self.advance_tile_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_tile_resources::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_gather::<TRACE>(&mut frame_derived, &mut frame_fused);

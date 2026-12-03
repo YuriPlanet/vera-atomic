@@ -3,31 +3,13 @@
 
 //! Shared single-target weapon checks for orders and bounded pursuit.
 use super::*;
-use engine_schema::{AreaShape, SearchAreaDef, WeaponSlotDef};
+use engine_schema::{SearchAreaDef, WeaponSlotDef};
 
 #[derive(Clone, Copy)]
 struct EntityTargetCheck {
     require_range: bool,
     default_relation: Option<Relation>,
-}
-
-pub(super) fn inside_area(area: SearchAreaDef, origin: SpatialPose, target: SpatialPose) -> bool {
-    let dx = i128::from(origin.position.x.to_bits()) - i128::from(target.position.x.to_bits());
-    let dy = i128::from(origin.position.y.to_bits()) - i128::from(target.position.y.to_bits());
-    let Some(mut distance) = dx
-        .checked_mul(dx)
-        .and_then(|v| dy.checked_mul(dy).and_then(|y| v.checked_add(y)))
-    else {
-        return false;
-    };
-    if area.shape == AreaShape::Sphere {
-        let dz = i128::from(origin.z.to_bits()) - i128::from(target.z.to_bits());
-        let Some(squared) = dz.checked_mul(dz).and_then(|z| distance.checked_add(z)) else {
-            return false;
-        };
-        distance = squared;
-    }
-    distance <= i128::from(area.radius).pow(2)
+    aim_at_target: bool,
 }
 
 impl Sim {
@@ -50,6 +32,26 @@ impl Sim {
         target: SlotHandle,
         budget: &mut usize,
     ) -> Result<Option<(SpatialPose, CellCoord)>, ()> {
+        self.weapon_contact_pose_filtered(origin, target, None, budget)
+    }
+
+    pub(super) fn weapon_area_contact_pose(
+        &self,
+        origin: SpatialPose,
+        target: SlotHandle,
+        area: spatial::SearchArea,
+        budget: &mut usize,
+    ) -> Result<Option<(SpatialPose, CellCoord)>, ()> {
+        self.weapon_contact_pose_filtered(origin, target, Some(area), budget)
+    }
+
+    fn weapon_contact_pose_filtered(
+        &self,
+        origin: SpatialPose,
+        target: SlotHandle,
+        area: Option<spatial::SearchArea>,
+        budget: &mut usize,
+    ) -> Result<Option<(SpatialPose, CellCoord)>, ()> {
         let Some(pose) = self.spatial_pose_slot(target) else {
             return Ok(None);
         };
@@ -59,7 +61,9 @@ impl Sim {
         };
         let footprint = &self.rules.templates()[template.0 as usize].footprint;
         if !self.has_occupied_multi_cell_footprint(target, pose) {
-            return Ok(Some((pose, anchor)));
+            return Ok(area
+                .is_none_or(|area| area.distance_squared(pose).is_some())
+                .then_some((pose, anchor)));
         }
         let mut best = None;
         for &(dx, dy) in footprint {
@@ -75,6 +79,12 @@ impl Sim {
                 x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
                 y: SimFixed::from_bits((i64::from(y) << 32) + (1 << 31)),
             };
+            if area.is_some_and(|area| {
+                area.distance_squared(SpatialPose { position, ..pose })
+                    .is_none()
+            }) {
+                continue;
+            }
             let dx = i128::from(origin.position.x.to_bits()) - i128::from(position.x.to_bits());
             let dy = i128::from(origin.position.y.to_bits()) - i128::from(position.y.to_bits());
             let Some(distance) = dx
@@ -141,10 +151,21 @@ impl Sim {
             ),
         );
         if check.require_range {
-            let Some((contact, _)) = self.weapon_contact_pose(origin, target, budget)? else {
-                return Ok(false);
+            let event = Event {
+                bucket: None,
+                subject: SlotTarget::Entity(shooter),
+                source: Some(shooter),
+                caster_house: self.owner_slot(shooter),
+                target: check.aim_at_target.then_some(target),
+                target_cell: None,
+                depth: 0,
+                sequence_parent: None,
             };
-            if !inside_area(target_area, origin, contact) {
+            let geometry = self.area_geometry(shooter, origin, event, target_area)?;
+            if self
+                .weapon_area_contact_pose(origin, target, geometry, budget)?
+                .is_none()
+            {
                 return Ok(false);
             }
         }
@@ -211,6 +232,7 @@ impl Sim {
             EntityTargetCheck {
                 require_range,
                 default_relation: Some(Relation::Enemy),
+                aim_at_target: true,
             },
         )
     }
@@ -229,6 +251,7 @@ impl Sim {
             EntityTargetCheck {
                 require_range,
                 default_relation: None,
+                aim_at_target: true,
             },
         )
     }
@@ -284,21 +307,34 @@ impl Sim {
             .is_some_and(|l| area_effects::layer(l) != Layer::Ground)
             || area.surface_id.is_some_and(|id| id != 0)
             || (require_range
-                && !inside_area(
-                    SearchAreaDef {
-                        radius: elevation_radius(
-                            base_range,
-                            elevation_factor(
-                                &self.rules.elevation_model.range_by_delta,
-                                origin.z,
-                                pose.z,
+                && self
+                    .area_geometry(
+                        shooter,
+                        origin,
+                        Event {
+                            bucket: None,
+                            subject: SlotTarget::Entity(shooter),
+                            source: Some(shooter),
+                            caster_house: Some(owner),
+                            target: None,
+                            target_cell: Some(cell),
+                            depth: 0,
+                            sequence_parent: None,
+                        },
+                        SearchAreaDef {
+                            radius: elevation_radius(
+                                base_range,
+                                elevation_factor(
+                                    &self.rules.elevation_model.range_by_delta,
+                                    origin.z,
+                                    pose.z,
+                                ),
                             ),
-                        ),
-                        ..area
-                    },
-                    origin,
-                    pose,
-                ))
+                            ..area
+                        },
+                    )?
+                    .distance_squared(pose)
+                    .is_none())
         {
             return Ok(false);
         }
@@ -429,6 +465,7 @@ impl Sim {
                         default_relation: burst
                             .is_some_and(|(_, automatic)| automatic)
                             .then_some(Relation::Enemy),
+                        aim_at_target: !burst.is_some_and(|(_, automatic)| automatic),
                     },
                     budget,
                 )?,
@@ -442,6 +479,7 @@ impl Sim {
                             EntityTargetCheck {
                                 require_range: true,
                                 default_relation: Some(Relation::Enemy),
+                                aim_at_target: !burst.is_some_and(|(_, automatic)| automatic),
                             },
                             budget,
                         )?

@@ -4,7 +4,7 @@
 //! Observer-bound input projection over the same visible frame used for picking.
 use std::collections::BTreeSet;
 
-use engine_render_proto::{Entity, Handle, RenderFramePacket};
+use engine_render_proto::{Entity, Handle, Layer, RenderFramePacket};
 use engine_schema::{LocomotorMode, Rules};
 use engine_sim::{EntityId, HouseId};
 
@@ -12,7 +12,8 @@ use super::SessionHost;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct TemplateCapabilities {
-    movable: bool,
+    ground_movable: bool,
+    air_movable: bool,
     armed: bool,
     factory: bool,
 }
@@ -22,19 +23,25 @@ pub(super) fn template_capabilities(rules: &Rules) -> Vec<TemplateCapabilities> 
         .templates()
         .iter()
         .map(|template| TemplateCapabilities {
-            movable: template
+            ground_movable: template.footprint.len() <= 1
+                && template
+                    .locomotor
+                    .and_then(|id| rules.locomotors.get(id.0 as usize))
+                    .is_some_and(|locomotor| {
+                        matches!(
+                            locomotor.mode,
+                            Some(
+                                LocomotorMode::GroundTrack
+                                    | LocomotorMode::GroundWheel
+                                    | LocomotorMode::Infantry
+                                    | LocomotorMode::Teleport
+                            )
+                        )
+                    }),
+            air_movable: template
                 .locomotor
                 .and_then(|id| rules.locomotors.get(id.0 as usize))
-                .is_some_and(|locomotor| {
-                    matches!(
-                        locomotor.mode,
-                        Some(
-                            LocomotorMode::GroundTrack
-                                | LocomotorMode::GroundWheel
-                                | LocomotorMode::Infantry
-                        )
-                    )
-                }),
+                .is_some_and(|locomotor| locomotor.mode == Some(LocomotorMode::Flight)),
             armed: !template.weapon_slots.is_empty(),
             factory: template.abilities.iter().any(|id| {
                 rules
@@ -50,6 +57,8 @@ pub(super) fn template_capabilities(rules: &Rules) -> Vec<TemplateCapabilities> 
 pub enum InputCapability {
     Any,
     Movable,
+    GroundMovable,
+    AirMovable,
     Armed,
     Factory,
 }
@@ -66,10 +75,25 @@ pub enum InputRelation {
 pub struct InputSummary {
     pub selected: bool,
     pub movable: bool,
+    pub ground_movable: bool,
+    pub air_movable: bool,
     pub armed: bool,
     pub factory: bool,
     pub factories_only: bool,
     pub hovered: Option<InputRelation>,
+}
+
+impl InputSummary {
+    /// A non-walkable surface can be addressed only by selected active aircraft.
+    pub fn movement_capability(self, walkable: bool) -> Option<InputCapability> {
+        if walkable && self.movable {
+            Some(InputCapability::Movable)
+        } else if self.air_movable {
+            Some(InputCapability::AirMovable)
+        } else {
+            None
+        }
+    }
 }
 
 /// Borrowed for one frame. Selection queries scan visible entities once, then
@@ -113,6 +137,15 @@ impl SessionHost {
 }
 
 impl InputFrame<'_> {
+    fn movement(template: TemplateCapabilities, entity: &Entity) -> (bool, bool) {
+        if entity.blueprint_pending {
+            return (false, false);
+        }
+        (
+            template.ground_movable && entity.layer == Layer::Ground && entity.surface_id == 0,
+            template.air_movable && entity.layer == Layer::Air,
+        )
+    }
     fn selected_template(
         &self,
         entity: &Entity,
@@ -144,7 +177,10 @@ impl InputFrame<'_> {
             }
             if let Some(template) = self.selected_template(entity, selection) {
                 result.selected = true;
-                result.movable |= template.movable;
+                let (ground, air) = Self::movement(template, entity);
+                result.ground_movable |= ground;
+                result.air_movable |= air;
+                result.movable |= ground || air;
                 result.armed |= template.armed;
                 let factory = template.factory && !entity.blueprint_pending;
                 result.factory |= factory;
@@ -189,7 +225,12 @@ impl InputFrame<'_> {
             };
             let allowed = match capability {
                 InputCapability::Any => true,
-                InputCapability::Movable => template.movable,
+                InputCapability::Movable => {
+                    let (ground, air) = Self::movement(template, entity);
+                    ground || air
+                }
+                InputCapability::GroundMovable => Self::movement(template, entity).0,
+                InputCapability::AirMovable => Self::movement(template, entity).1,
                 InputCapability::Armed => template.armed,
                 InputCapability::Factory => template.factory && !entity.blueprint_pending,
             };
@@ -218,10 +259,80 @@ mod tests {
             "[Locomotor:A]\nMode=Infantry\n[Locomotor:B]\nMode=GroundWheel\n[Locomotor:C]\nMode=GroundTrack\n[Locomotor:D]\nMode=Flight\n[Entity:A]\nLocomotor=A\n[Entity:B]\nLocomotor=B\n[Entity:C]\nLocomotor=C\n[Entity:D]\nLocomotor=D\n",
         ).unwrap().rules;
         let capabilities = template_capabilities(&rules);
-        assert!(capabilities[0].movable);
-        assert!(capabilities[1].movable);
-        assert!(capabilities[2].movable);
-        assert!(!capabilities[3].movable);
+        assert!(capabilities[0].ground_movable);
+        assert!(capabilities[1].ground_movable);
+        assert!(capabilities[2].ground_movable);
+        assert!(!capabilities[3].ground_movable);
+        assert!(capabilities[3].air_movable);
+    }
+
+    #[test]
+    fn frame_pose_and_mixed_selection_control_movement_inputs() {
+        let compiled = engine_schema::compile_ini(
+            "input-poses.ini",
+            "[Locomotor:Ground]\nMode=GroundTrack\n[Locomotor:Jump]\nMode=Teleport\n[Locomotor:Air]\nMode=Flight\n[Entity:Ground]\nLocomotor=Ground\n[Entity:Jump]\nLocomotor=Jump\n[Entity:Air]\nLocomotor=Air\n",
+        ).unwrap();
+        let templates = template_capabilities(&compiled.rules);
+        let entity = |handle, name, layer, house, blueprint_pending| Entity {
+            handle: Handle(handle),
+            x: 0,
+            y: 0,
+            z: 0,
+            layer,
+            surface_id: 0,
+            facing: 0,
+            house,
+            template_id: compiled.symbols.template(name).unwrap().0,
+            blueprint_pending,
+            health: None,
+            turret_facing: None,
+            teleport_seq: None,
+        };
+        let frame = RenderFramePacket {
+            entities: vec![
+                entity(0, "Ground", Layer::Ground, 0, false),
+                entity(1, "Ground", Layer::Air, 0, false),
+                entity(2, "Jump", Layer::Ground, 0, false),
+                entity(3, "Air", Layer::Air, 0, false),
+                entity(4, "Air", Layer::Ground, 0, false),
+                entity(5, "Air", Layer::Air, 1, false),
+                entity(6, "Ground", Layer::Ground, 0, true),
+            ],
+            ..RenderFramePacket::default()
+        };
+        let input = InputFrame {
+            frame: &frame,
+            observer: HouseId(0),
+            allied: 1,
+            house_count: 2,
+            templates: &templates,
+        };
+        let selection = (0..=6).map(Handle).collect::<BTreeSet<_>>();
+        let handles = |capability| {
+            input
+                .selected(&selection, capability)
+                .into_iter()
+                .map(EntityId::to_wire)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(handles(InputCapability::Movable), vec![0, 2, 3]);
+        assert_eq!(handles(InputCapability::GroundMovable), vec![0, 2]);
+        assert_eq!(handles(InputCapability::AirMovable), vec![3]);
+        let summary = input.selection_summary(&selection, None);
+        assert!(summary.movable && summary.ground_movable && summary.air_movable);
+        assert_eq!(
+            summary.movement_capability(true),
+            Some(InputCapability::Movable)
+        );
+        assert_eq!(
+            summary.movement_capability(false),
+            Some(InputCapability::AirMovable)
+        );
+        let ground = input.selection_summary(&BTreeSet::from([Handle(0), Handle(2)]), None);
+        assert_eq!(ground.movement_capability(false), None);
+        let inactive =
+            input.selection_summary(&BTreeSet::from([Handle(1), Handle(4), Handle(6)]), None);
+        assert!(!inactive.movable && !inactive.ground_movable && !inactive.air_movable);
     }
 
     #[test]

@@ -405,6 +405,32 @@ impl Sim {
             return false;
         }
         let members = source.clone();
+        // A single explicit Move may aim at an eligible occupant. The normal
+        // contact transaction still decides whether that cell can be entered.
+        let mut contact_checks = 0;
+        let direct_contact = if source.len() == 1
+            && points.len() == 1
+            && kind == OrderKind::Move
+            && self.actual_ground_occupant(points[0]).is_some()
+        {
+            let mut remaining = FORMATION_LIMIT;
+            let candidate = self.contact_candidate_fresh(source[0], points[0], &mut remaining);
+            contact_checks = FORMATION_LIMIT - remaining;
+            match candidate {
+                Ok(target) => target.map(|target| (points[0], target)),
+                Err(()) => {
+                    self.movement.work.candidate_checks += contact_checks;
+                    self.movement.diagnostics.push(MovementDiagnostic {
+                        frame: self.frame,
+                        entity: None,
+                        kind: MovementDiagnosticKind::FormationBudget,
+                    });
+                    return false;
+                }
+            }
+        } else {
+            None
+        };
         let profiles: Vec<_> = members
             .iter()
             .map(|&entity| {
@@ -466,9 +492,9 @@ impl Sim {
                         .speed_by_land
                         .get(c.land_type as usize)
                         .is_some_and(|speed| *speed > 0)
-            }) && occupancy
-                .owner(cell)
-                .is_none_or(|owner| members.binary_search(&owner).is_ok())
+            }) && occupancy.owner(cell).is_none_or(|owner| {
+                members.binary_search(&owner).is_ok() || direct_contact == Some((cell, owner))
+            })
         };
         self.movement.picked.resize(bounds.len(), 0);
         let mut assigned = vec![Vec::with_capacity(points.len()); source.len()];
@@ -481,7 +507,8 @@ impl Sim {
             let stamp = self.movement.pick_stamp;
             let picked = &mut self.movement.picked;
             let mut destinations = vec![None; source.len()];
-            let mut checked = 0;
+            let mut checked = contact_checks;
+            let mut exhausted = false;
             for (i, cell) in cells.iter().enumerate() {
                 let x = i64::from(target.x) + i64::from(cell.x) - center_x;
                 let y = i64::from(target.y) + i64::from(cell.y) - center_y;
@@ -489,6 +516,10 @@ impl Sim {
                     && let Some(index) = bounds.index(CellCoord { x, y })
                 {
                     let destination = CellCoord { x, y };
+                    if checked >= FORMATION_LIMIT {
+                        exhausted = true;
+                        break;
+                    }
                     checked += 1;
                     if picked[index.as_usize()] != stamp && available(source[i], destination) {
                         picked[index.as_usize()] = stamp;
@@ -496,8 +527,7 @@ impl Sim {
                     }
                 }
             }
-            let mut exhausted = false;
-            if destinations.iter().any(Option::is_none) {
+            if !exhausted && destinations.iter().any(Option::is_none) {
                 let mut matcher = FormationMatcher::new(&masks, destinations, map);
                 formation_candidates(bounds, target, |cell| {
                     if formation_spend(&mut checked).is_err() {
@@ -584,6 +614,7 @@ impl Sim {
         let unit = self.movement.units.get_mut(entity.slot).unwrap();
         if !append {
             unit.straight = false;
+            unit.last_contact = None;
             if let Some(request) = unit.request.take() {
                 self.movement.requests.remove(&request);
             }

@@ -15,6 +15,23 @@ const RULES: &str = "\
 [Event:Blocked]\nEvent=OnLandingBlocked\nEffect=Eff_AddCounter(Self,Blocked,1)\n";
 
 fn setup(ini: &str, water: bool) -> (Sim, EntityId, EntityId, CounterId, CounterId) {
+    setup_terrain(ini, water, None)
+}
+
+fn setup_terrain(
+    ini: &str,
+    water: bool,
+    cliff_x: Option<i32>,
+) -> (Sim, EntityId, EntityId, CounterId, CounterId) {
+    setup_at(ini, water, cliff_x, 1)
+}
+
+fn setup_at(
+    ini: &str,
+    water: bool,
+    cliff_x: Option<i32>,
+    unit_x: i32,
+) -> (Sim, EntityId, EntityId, CounterId, CounterId) {
     let compiled = engine_schema::compile_ini("impulse.ini", ini).unwrap();
     let source = compiled.symbols.template("Source").unwrap();
     let unit = compiled.symbols.template("Unit").unwrap();
@@ -27,7 +44,7 @@ fn setup(ini: &str, water: bool) -> (Sim, EntityId, EntityId, CounterId, Counter
                 CellCoord { x, y },
                 engine_map::TerrainCell {
                     land_type: if water && x >= 2 { 3 } else { 0 },
-                    height: 0,
+                    height: if cliff_x == Some(x) { 10 } else { 0 },
                     blocked: false,
                     edges: 15,
                 },
@@ -57,7 +74,7 @@ fn setup(ini: &str, water: bool) -> (Sim, EntityId, EntityId, CounterId, Counter
         Command::Spawn {
             template: unit,
             house: HouseId(0),
-            position: position(1),
+            position: position(unit_x),
         },
     ])
     .unwrap();
@@ -125,6 +142,106 @@ fn impulse_preserves_live_identity_and_lands_with_occupancy() {
     );
     assert_eq!(sim.counter(ScopeTarget::Entity(unit), landed), Some(1));
     assert_eq!(sim.counter(ScopeTarget::Entity(unit), blocked), Some(0));
+}
+
+fn terrain_collision_rules() -> impl std::ops::Deref<Target = str> {
+    RULES
+        .replace("Lifetime=30", "Lifetime=30\nBlockedByTerrain=yes")
+        .replace(
+            "Events=Kick,Landed,Blocked",
+            "Events=Kick,Landed,Blocked,Reach",
+        )
+        + "[Counter:Reach]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Event:Reach]\nEvent=OnReachTarget\nEffect=Eff_AddCounter(Self,Reach,1)\n"
+}
+
+#[test]
+fn downward_terrain_hit_uses_safe_landing_not_reach_event() {
+    let ini = terrain_collision_rules();
+    let reach = engine_schema::compile_ini("terrain-reach.ini", &ini)
+        .unwrap()
+        .symbols
+        .counter("Reach")
+        .unwrap();
+    let (mut sim, source, unit, landed, blocked) = setup(&ini, false);
+    let handle = sim.registry.get(unit).unwrap();
+    kick(&mut sim, source, unit);
+    for _ in 0..6 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.spatial_pose(unit).unwrap().layer, Layer::Ground);
+    assert_eq!(
+        sim.movement
+            .occupant(sim.position(unit).unwrap().cell_floor()),
+        Some(handle)
+    );
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), landed), Some(1));
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), blocked), Some(0));
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), reach), Some(0));
+}
+
+#[test]
+fn downward_terrain_hit_with_no_safe_cell_remains_blocked_in_air() {
+    let ini = terrain_collision_rules().replace("1,0,2,0,Throw", "2,0,2,0,Throw");
+    let reach = engine_schema::compile_ini("terrain-blocked.ini", &ini)
+        .unwrap()
+        .symbols
+        .counter("Reach")
+        .unwrap();
+    let (mut sim, source, unit, landed, blocked) = setup(&ini, true);
+    let handle = sim.registry.get(unit).unwrap();
+    kick(&mut sim, source, unit);
+    for _ in 0..7 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.spatial_pose(unit).unwrap().layer, Layer::Air);
+    assert!(!sim.movement.has_anchor(handle));
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), landed), Some(0));
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), blocked), Some(1));
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), reach), Some(0));
+    assert!(
+        sim.entities
+            .airborne
+            .get(handle.slot)
+            .unwrap()
+            .landing_cell
+            .is_some()
+    );
+}
+
+#[test]
+fn rising_cliff_side_hit_still_emits_reach_and_keeps_the_unit_airborne() {
+    let ini = terrain_collision_rules();
+    let reach = engine_schema::compile_ini("terrain-cliff.ini", &ini)
+        .unwrap()
+        .symbols
+        .counter("Reach")
+        .unwrap();
+    let (mut sim, source, unit, landed, blocked) = setup_terrain(&ini, false, Some(2));
+    kick(&mut sim, source, unit);
+    for _ in 0..4 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.spatial_pose(unit).unwrap().layer, Layer::Air);
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), landed), Some(0));
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), blocked), Some(0));
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), reach), Some(1));
+}
+
+#[test]
+fn descending_negative_boundary_lands_on_the_actual_hit_cell() {
+    let ini = terrain_collision_rules()
+        .replace("Gravity=1", "Gravity=0.75")
+        .replace("1,0,2,0,Throw", "-1,0,1,0,Throw");
+    let (mut sim, source, unit, landed, _) = setup_at(&ini, false, None, 5);
+    kick(&mut sim, source, unit);
+    sim.step(&[]).unwrap();
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.spatial_pose(unit).unwrap().layer, Layer::Ground);
+    assert_eq!(
+        sim.position(unit).unwrap().cell_floor(),
+        CellCoord { x: 3, y: 5 }
+    );
+    assert_eq!(sim.counter(ScopeTarget::Entity(unit), landed), Some(1));
 }
 
 #[test]

@@ -242,6 +242,7 @@ fn damage_group(
 pub(crate) struct BucketWrites {
     pub(super) leaves: Vec<(EffectOrigin, Effect, Event)>,
     expanded: Vec<(EffectOrigin, Effect, Event)>,
+    expanded_rebound: Vec<bool>,
     bound_targets: Vec<Option<SlotHandle>>,
     pub(super) pending: Vec<PendingWrite>,
     ordered_rules: Vec<(i32, usize)>,
@@ -354,6 +355,7 @@ impl BucketWrites {
     pub(super) fn clear(&mut self) {
         self.leaves.clear();
         self.expanded.clear();
+        self.expanded_rebound.clear();
         self.bound_targets.clear();
         self.pending.clear();
     }

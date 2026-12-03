@@ -4,9 +4,7 @@
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
 use engine_schema::compile_ini;
-use engine_sim::{
-    AbilityTarget, Command, HouseId, HouseSetup, Position, RuntimeUnsupported, ScopeTarget, Sim,
-};
+use engine_sim::{AbilityTarget, Command, HouseId, HouseSetup, Layer, Position, ScopeTarget, Sim};
 use std::sync::Arc;
 
 fn map(heights: &[(i32, i32, i16)]) -> Arc<StaticMap> {
@@ -57,7 +55,7 @@ fn houses() -> Vec<HouseSetup> {
 }
 
 #[test]
-fn all_ground_modes_move_and_flight_is_rejected_at_initialization() {
+fn all_ground_modes_move_and_flight_spawns_in_air() {
     for mode in ["GroundTrack", "GroundWheel", "Infantry"] {
         let input = format!(
             "[Locomotor:Motor]\nMode={mode}\nSpeed=0.5\n[Entity:Unit]\nLocomotor=Motor\nComponents=Transform,CommandQueue\n"
@@ -136,14 +134,15 @@ fn all_ground_modes_move_and_flight_is_rejected_at_initialization() {
     )
     .unwrap();
     let template = flight.symbols.template("Plane").unwrap();
-    let error = Sim::try_new_on_map(flight.rules, houses(), map(&[]))
-        .err()
-        .expect("flight needs runtime support");
-    assert!(
-        error
-            .unsupported_operations
-            .contains(&RuntimeUnsupported::Entity(template))
-    );
+    let mut sim = Sim::try_new_on_map(flight.rules, houses(), map(&[])).unwrap();
+    sim.step(&[Command::Spawn {
+        template,
+        house: HouseId(0),
+        position: position(1, 1),
+    }])
+    .unwrap();
+    let plane = sim.entities().next().unwrap();
+    assert_eq!(sim.spatial_pose(plane).unwrap().layer, Layer::Air);
 }
 
 const GUN: &str = "\

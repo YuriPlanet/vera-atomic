@@ -31,7 +31,7 @@ impl SlotDeadline for Deadline {
 struct Task {
     owner: SlotHandle,
     house: HouseId,
-    resource: TileResourceId,
+    source: TaskSource,
     mine: Option<CellCoord>,
     excluded: Option<CellCoord>,
     depot: Option<SlotHandle>,
@@ -51,6 +51,12 @@ struct Task {
     best: Option<(u64, CellCoord, SlotHandle)>,
     best_anchor: Option<CellCoord>,
     best_template: Option<TemplateId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TaskSource {
+    Resource(TileResourceId),
+    Entity,
 }
 
 #[derive(Default)]

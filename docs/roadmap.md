@@ -116,8 +116,8 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 ## Locomotor V2 前置专题
 
 - [x] [PR #56](https://github.com/YuriPlanet/vera-atomic/pull/56) 完成架构瘦身、分页稀疏瓦片存储统一和修饰器缓存。Rules V23、State Hash V32、Replay V30 保持不变；六个规模场景在 Windows 和 Linux 的 500 帧哈希与原基线逐帧一致。[跨平台规模验收](https://github.com/YuriPlanet/vera-atomic/actions/runs/47046768271)
-- [ ] PR #57 实现地形材料和资源生长限制、八向地面寻路、向量运动、状态移动器覆盖和三维冲量，格式为 Rules V24、State Hash V33、Replay V31。本机无头完成两份 500 帧黄金及输入差分、Classic 1,194 帧与零售 Anytown 856 帧独立进程回放；原始 Anytown 矿格再生及禁止扩散已用本机素材验证。窗口手感与 20,000 实体混战性能未测，PR 和双平台 CI 尚待完成。[规则配置](rule-compiler.md#地形材料与移动) · [向量参数](projectile-flight.md#向量运动参数) · [无头对局](skirmish-ai.md#无头验收)
-- [ ] PR #58 待推进：悬停和固定翼、瞬移、方向几何、沿途碰撞、碾压及多栖综合验收。尚未纳入 PR #57 的验收结论。
+- [x] [PR #57](https://github.com/YuriPlanet/vera-atomic/pull/57) 实现地形材料和资源生长限制、八向地面寻路、向量运动、状态移动器覆盖和三维冲量，格式为 Rules V24、State Hash V33、Replay V31。本机无头完成两份 500 帧黄金及输入差分、Classic 1,194 帧与零售 Anytown 856 帧独立进程回放；原始 Anytown 矿格再生及禁止扩散已用本机素材验证。Windows 和 Linux 常规 CI 通过，六组规模场景各 500 帧跨平台一致；这不代表窗口手感、20,000 实体混战或同屏渲染性能。[常规 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47055353326) · [规模一致性](https://github.com/YuriPlanet/vera-atomic/actions/runs/47055352163) · [规则配置](rule-compiler.md#地形材料与移动)
+- [x] [PR #58](https://github.com/YuriPlanet/vera-atomic/pull/58) 的本机静态及无头验收覆盖悬停和固定翼、通用实体路线、瞬移、方向几何、地表扫掠碰撞、碾压与冲量；600 帧综合 INI 录像逐帧回读一致。Rules V25、State Hash V34、Replay V32；两份 500 帧黄金验证第 200 帧输入差分，Classic 与实际 Anytown 各经独立进程录制和复验。双平台结果以该 PR 的 CI 为准，窗口手感、混战与同屏性能未测。[综合用例](../crates/engine-net/tests/amphibious_composite.rs) · [飞行与碰撞](projectile-flight.md) · [无头对局](skirmish-ai.md#无头验收)
 
 ## M5 多核、锁步联机与规模验收
 

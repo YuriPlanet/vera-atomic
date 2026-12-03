@@ -4,6 +4,32 @@
 use super::*;
 
 impl Sim {
+    /// A teleport uses the same validated occupancy transaction as group relocation,
+    /// while preserving the already admitted movement order and its counters.
+    pub(super) fn commit_teleport_order(&mut self, entity: SlotHandle, cell: CellCoord) -> bool {
+        let Some(plan) = self.plan_relocation(&[(entity, 0, 0)], cell) else {
+            return false;
+        };
+        let Some(mut unit) = self.movement.units.get(entity.slot).cloned() else {
+            return false;
+        };
+        let combat = self.movement.combat.contains(entity.slot as usize);
+        self.commit_relocation(&plan);
+        unit.path.clear();
+        unit.straight = false;
+        unit.reserved = None;
+        unit.request = None;
+        unit.last_contact = None;
+        self.movement.units.insert(entity.slot, unit);
+        self.movement.active.set(entity.slot as usize, true);
+        self.movement.combat.set(entity.slot as usize, combat);
+        self.commit_motion(MotionDelta {
+            entity,
+            action: MotionAction::Ready,
+        });
+        true
+    }
+
     /// A plan retains captured generations and treats the group's anchors and
     /// reservations as vacated, but blocks every unrelated occupant.
     pub(crate) fn plan_relocation(

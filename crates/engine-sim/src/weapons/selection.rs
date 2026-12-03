@@ -68,6 +68,7 @@ impl Sim {
             };
             let mut best = None;
             let source_pose = self.spatial_pose_slot(shooter).ok_or(())?;
+            let discovery_event = event;
             let exact_area = area;
             area.radius = elevation_radius(base_range, self.weapons.maximum_elevation_range);
             self.visit_area_matches(
@@ -94,7 +95,20 @@ impl Sim {
                             contact.z,
                         ),
                     );
-                    if !targeting::inside_area(target_area, source_pose, contact) {
+                    let geometry =
+                        self.area_geometry(shooter, source_pose, discovery_event, target_area)?;
+                    // The existing contact is already the nearest footprint
+                    // cell. Radial shapes can check it directly; directional
+                    // shapes may need a different cell that satisfies the arc.
+                    let inside = match target_area.shape {
+                        engine_schema::AreaShape::Cylinder | engine_schema::AreaShape::Sphere => {
+                            geometry.distance_squared(contact).is_some()
+                        }
+                        _ => self
+                            .weapon_area_contact_pose(source_pose, target, geometry, budget)?
+                            .is_some(),
+                    };
+                    if !inside {
                         return Ok(());
                     }
                     if area.target_filter.is_none()

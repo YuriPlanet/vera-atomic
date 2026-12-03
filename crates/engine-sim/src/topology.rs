@@ -244,6 +244,9 @@ impl Sim {
                 })
     }
     pub(super) fn can_spawn_topology(&self, template: TemplateId, position: Position) -> bool {
+        if self.template_air_profile(template).is_some() {
+            return self.air_spawn_pose(template, position).is_some();
+        }
         if self.map.is_none() {
             return true;
         }
@@ -322,6 +325,9 @@ impl Sim {
         template: TemplateId,
         position: Position,
     ) {
+        if self.template_air_profile(template).is_some() {
+            return;
+        }
         if self.rules.templates()[template.0 as usize]
             .blueprint
             .unwrap_or(false)

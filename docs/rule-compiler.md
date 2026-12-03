@@ -26,7 +26,7 @@
 
 ### 地形材料与移动
 
-下例为静态编译用例原稿，由 [规则测试](../crates/engine-schema/tests/vector_rules.rs) 直接编译；本次改动的运行时验收待完成。
+下例为静态编译用例原稿，由 [规则测试](../crates/engine-schema/tests/vector_rules.rs) 直接编译；地表准入和速度另有[运行回归](../crates/engine-sim/tests/movement/ground_v2.rs)。
 
 ```ini
 [Locomotor:L]
@@ -51,9 +51,15 @@ LandTypes=Clear,Rough
 
 `CastStep.Input` 可声明 `Entity` 或 `Cell`，`CaptureArea` 引用具名 `SearchArea`。例如黄金 04 使用两次格子选择，先捕获区域内单位，再以 `Eff_Relocate(TargetGroup,TargetCell)` 传送；当前运行约束见[主动技能契约](abilities.md)。[04 原稿](../crates/engine-schema/tests/fixtures/rule_compiler/04_chronosphere.ini)
 
-## 数值序列版本 24
+### 实体来源路线和方向查询
 
-`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。V24 开头为 `56 41 00 18`，接着是 `u32` 标签数及按固定顺序编码的规则表。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。V15 统一表达式输入、编码同步伤害顺序并简化弹头护甲表。V16 编码技能生产费用及队列容量和出口偏移。V17 增加启动条件、同主筛选和计数转移上限。V18 增加施法输入、捕获区域及重定位。V19 增加拓扑、归属与变形原语，并编码队列集结偏移。V20 一次编码队列作用域和并发上限、变形继承标志及多个数据链，并移除未接通的配置。V21 增加目标格蓝图落位、House 胜负写入和标签消失事件。V22 编码瓦片资源、高地倍率、连射、状态期限、概率、开火和跨格事件，并收口未接通的 UI 旧字段。技能触发模式保留可执行的 Active 与 Auto。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
+`RouteCycle` 可保留原有 `Resources` 瓦片资源来源，也可使用 `SourceFilter` 与 `SourceSignal` 选择实体来源。实体来源必须挂载一个路线计数器，并在载具自身订阅来源信号；信号的 `Self`、`Target` 是载具，`Source` 是选中的来源实体。计数达到上限后转往 `DepotFilter` 选中的同主终点，到下限后寻找来源。信号与效果由规则决定装载和交付内容，普通矿车继续使用原配置。[运行原稿](../crates/engine-sim/tests/fixtures/route-entity.ini) · [路线回归](../crates/engine-sim/tests/route_entity.rs)
+
+`SearchArea.Shape=Cone` 以 `Radius` 和 `CosHalfAngle` 描述正向扇区；`Shape=Line` 以 `Radius` 和 `HalfWidth` 描述前方矩形。两者包含边界，显式瞄准使用实际方向，零方向使用实体朝向。显式瞄准时，直线上共线目标以精确方向和欧氏长度判定；正宽直线对非共线目标按 Q32.32 归一化方向计算，存在定点舍入。[方向查询运行回归](../crates/engine-sim/tests/directional_area.rs)
+
+## 数值序列版本 25
+
+`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。V25 开头为 `56 41 00 19`，接着是 `u32` 标签数及按固定顺序编码的规则表。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。V15 统一表达式输入、编码同步伤害顺序并简化弹头护甲表。V16 编码技能生产费用及队列容量和出口偏移。V17 增加启动条件、同主筛选和计数转移上限。V18 增加施法输入、捕获区域及重定位。V19 增加拓扑、归属与变形原语，并编码队列集结偏移。V20 一次编码队列作用域和并发上限、变形继承标志及多个数据链，并移除未接通的配置。V21 增加目标格蓝图落位、House 胜负写入和标签消失事件。V22 编码瓦片资源、高地倍率、连射、状态期限、概率、开火和跨格事件，并收口未接通的 UI 旧字段。V23 加入自治规则，V24 编码地表与向量运动，V25 增加实体路线、飞行碰撞与方向形状。技能触发模式保留可执行的 Active 与 Auto。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs)
 
 下面列出十原语在当前静态格式中的表达入口；它们是数据模型映射，不等于对应运行时能力已完成。
 

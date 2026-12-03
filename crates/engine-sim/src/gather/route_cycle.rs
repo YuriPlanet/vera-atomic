@@ -3,16 +3,31 @@
 
 //! Installs, advances and settles scheduled route cycles.
 
-use super::Task;
+use super::{Task, TaskSource};
 use crate::{CellCoord, EntityId, HouseId, MAX_ENTITIES, Sim, SlotHandle, SlotTarget, TemplateId};
 use engine_schema::TileResourceId;
 
+mod entity;
 mod search;
 
 const TASKS_PER_FRAME: usize = 256;
 const WORK_PER_FRAME: usize = 16_384;
 const WORK_PER_TASK: usize = 128;
 const STALLED_FRAMES: u64 = 64;
+
+struct RouteSignal {
+    entity: SlotHandle,
+    endpoint: SlotHandle,
+    house: HouseId,
+    signal: engine_schema::EventId,
+    source: TaskSource,
+    returning: bool,
+    destination: CellCoord,
+    anchor: Option<CellCoord>,
+    template: Option<TemplateId>,
+    filter: Option<engine_schema::FilterId>,
+    filter_work: usize,
+}
 
 impl Sim {
     pub(crate) fn mount_route_cycle(&mut self, entity: SlotHandle, template: TemplateId) {
@@ -25,13 +40,19 @@ impl Sim {
         if !cycle.auto_start {
             return;
         }
-        let Some(&resource) = cycle.resources.first() else {
-            return;
+        let source = match &cycle.source {
+            engine_schema::RouteCycleSource::TileResources(resources) => {
+                let Some(&resource) = resources.first() else {
+                    return;
+                };
+                TaskSource::Resource(resource)
+            }
+            engine_schema::RouteCycleSource::EntityFilter { .. } => TaskSource::Entity,
         };
         let Some(house) = self.owner_slot(entity) else {
             return;
         };
-        self.start_route_cycle(entity, house, resource, None);
+        self.start_route_cycle(entity, house, source, None);
     }
     pub(crate) fn cancel_gather(&mut self, entities: &[SlotHandle]) {
         for &entity in entities {
@@ -45,7 +66,10 @@ impl Sim {
             .get(handle.slot as usize)?
             .as_ref()
             .filter(|t| t.owner == handle)
-            .map(|t| t.resource)
+            .and_then(|t| match t.source {
+                TaskSource::Resource(resource) => Some(resource),
+                TaskSource::Entity => None,
+            })
     }
     /// Whether an autonomous controller can change a route without discarding cargo work.
     pub fn gather_can_retarget(&self, entity: EntityId) -> bool {
@@ -103,7 +127,8 @@ impl Sim {
             };
             let locomotor = self.rules.locomotors.get(locomotor.0 as usize);
             let surfaces = locomotor.map_or(1, |locomotor| locomotor.surfaces.0);
-            if !cycle.resources.contains(&resource) {
+            if !matches!(&cycle.source, engine_schema::RouteCycleSource::TileResources(resources) if resources.contains(&resource))
+            {
                 continue;
             }
             if target.is_some_and(|cell| {
@@ -126,14 +151,14 @@ impl Sim {
             // Stop clears old move/combat intents while preserving the already
             // reserved half-step; it must precede installation of this task.
             self.issue_stop(house, &[entity]);
-            self.start_route_cycle(entity, house, resource, target);
+            self.start_route_cycle(entity, house, TaskSource::Resource(resource), target);
         }
     }
     fn start_route_cycle(
         &mut self,
         entity: SlotHandle,
         house: HouseId,
-        resource: TileResourceId,
+        source: TaskSource,
         target: Option<CellCoord>,
     ) {
         let Some(position) = self.spatial_pose_slot(entity) else {
@@ -144,7 +169,7 @@ impl Sim {
             Task {
                 owner: entity,
                 house,
-                resource,
+                source,
                 mine: target,
                 excluded: None,
                 depot: None,
@@ -207,7 +232,17 @@ impl Sim {
             else {
                 continue;
             };
-            let Some(index) = cycle.resources.iter().position(|id| *id == task.resource) else {
+            if task.source == TaskSource::Entity {
+                self.advance_entity_route(&mut gather, task, &mut budget, &mut signals);
+                continue;
+            }
+            let TaskSource::Resource(resource) = task.source else {
+                unreachable!()
+            };
+            let engine_schema::RouteCycleSource::TileResources(resources) = &cycle.source else {
+                continue;
+            };
+            let Some(index) = resources.iter().position(|id| *id == resource) else {
                 continue;
             };
             let Some(&counter) = cycle.counters.get(index) else {
@@ -232,7 +267,7 @@ impl Sim {
             let mut replan = false;
             let mined_out = task.mine.is_some_and(|cell| {
                 self.tile_resources
-                    .amount(cell, task.resource)
+                    .amount(cell, resource)
                     .is_none_or(|n| n <= 0)
             });
             if !task.returning && (full || (mined_out && has_any)) {
@@ -307,18 +342,19 @@ impl Sim {
                         let reserve = filter_work.saturating_add(1);
                         if budget.saturating_sub(before - work) >= reserve {
                             budget -= reserve;
-                            signals.push((
-                                task.owner,
-                                depot,
-                                task.house,
+                            signals.push(RouteSignal {
+                                entity: task.owner,
+                                endpoint: depot,
+                                house: task.house,
                                 signal,
-                                task.resource,
+                                source: task.source,
+                                returning: true,
                                 destination,
-                                task.depot_anchor,
-                                task.depot_template,
-                                depot_filter,
+                                anchor: task.depot_anchor,
+                                template: task.depot_template,
+                                filter: depot_filter,
                                 filter_work,
-                            ));
+                            });
                         } else {
                             gather.diagnostic = Some(self.frame);
                         }
@@ -413,18 +449,19 @@ impl Sim {
             gather.diagnostic = Some(self.frame);
         }
         self.gather = gather;
-        for (
+        for RouteSignal {
             entity,
-            depot,
+            endpoint: depot,
             house,
             signal,
-            resource,
+            source,
+            returning,
             destination,
             anchor,
             template,
             filter,
             filter_work,
-        ) in signals
+        } in signals
         {
             if *frame_fused {
                 break;
@@ -437,8 +474,8 @@ impl Sim {
                 .is_some_and(|task| {
                     task.owner == entity
                         && task.house == house
-                        && task.resource == resource
-                        && task.returning
+                        && task.source == source
+                        && task.returning == returning
                         && task.depot == Some(depot)
                         && task.destination == Some(destination)
                         && task.depot_anchor == anchor
@@ -447,13 +484,39 @@ impl Sim {
             if !task_valid || self.entities.airborne.get(entity.slot).is_some() {
                 continue;
             }
+            if source == TaskSource::Entity {
+                let eligible = self
+                    .template_slot(entity)
+                    .and_then(|id| self.rules.templates()[id.0 as usize].route_cycle.as_ref())
+                    .and_then(|cycle| cycle.counters.first())
+                    .and_then(|&counter| {
+                        let def = &self.rules.counters()[counter.0 as usize];
+                        self.counter_slot(SlotTarget::Entity(entity), counter)
+                            .map(|value| {
+                                if returning {
+                                    value > def.min
+                                } else {
+                                    value < def.max
+                                }
+                            })
+                    })
+                    .unwrap_or(false);
+                if !eligible {
+                    continue;
+                }
+            }
+            let position_valid = if source == TaskSource::Entity {
+                self.route_at_destination(entity, destination)
+            } else {
+                self.spatial_pose_slot(entity).is_some_and(|pose| {
+                    pose.layer == crate::Layer::Ground
+                        && pose.surface_id == 0
+                        && pose.position.cell_floor() == destination
+                })
+            };
             if !self.is_alive_slot(entity)
                 || self.owner_slot(entity) != Some(house)
-                || self.spatial_pose_slot(entity).is_none_or(|pose| {
-                    pose.layer != crate::Layer::Ground
-                        || pose.surface_id != 0
-                        || pose.position.cell_floor() != destination
-                })
+                || !position_valid
                 || self
                     .spatial_pose_slot(depot)
                     .is_none_or(|pose| Some(pose.position.cell_floor()) != anchor)
@@ -463,7 +526,14 @@ impl Sim {
                 continue;
             }
             let mut reserved = filter_work;
-            match self.valid_depot(entity, depot, filter, filter_work, &mut reserved) {
+            match self.valid_endpoint(
+                entity,
+                depot,
+                filter,
+                filter_work,
+                &mut reserved,
+                source != TaskSource::Entity || returning,
+            ) {
                 Ok(true) => {}
                 Ok(false) => {
                     self.invalidate_route_depot(entity, depot, destination);

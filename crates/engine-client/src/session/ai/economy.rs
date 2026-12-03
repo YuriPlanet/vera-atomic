@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use engine_map::CellCoord;
-use engine_schema::{AbilityId, Scope, TagId, TileResourceId};
+use engine_schema::{AbilityId, RouteCycleSource, Scope, TagId, TileResourceId};
 use engine_sim::{AbilityTarget, Command, EntityId, UiAbilityPhase, UiQueueRef};
 
 use super::{Context, Unit, Work, config::Order};
@@ -64,7 +64,9 @@ fn gather(
             .get(unit.template.0 as usize)?
             .route_cycle
             .as_ref();
-        if cycle.is_none_or(|cycle| !cycle.resources.contains(&resource))
+        if cycle.is_none_or(|cycle| {
+            !matches!(&cycle.source, RouteCycleSource::TileResources(resources) if resources.contains(&resource))
+        })
             || context.sim.gather_resource(unit.id) == Some(resource)
             || !context.sim.gather_can_retarget(unit.id)
         {

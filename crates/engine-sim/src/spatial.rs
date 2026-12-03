@@ -12,110 +12,8 @@ pub(super) fn spend(budget: &mut usize) -> Result<(), ()> {
     Ok(())
 }
 
-fn offsets(a: Position, b: Position) -> (i128, i128) {
-    (
-        i128::from(a.x.to_bits()) - i128::from(b.x.to_bits()),
-        i128::from(a.y.to_bits()) - i128::from(b.y.to_bits()),
-    )
-}
-
-/// Search origin and radius in Q32.32 map cells.
-#[derive(Clone, Copy)]
-pub(super) struct SearchArea {
-    origin: Position,
-    radius: i64,
-    z: i64,
-    shape: engine_schema::AreaShape,
-}
-
-impl SearchArea {
-    pub(super) fn new(origin: Position, radius: i64) -> Result<Self, ()> {
-        Self::world(
-            SpatialPose {
-                position: origin,
-                z: super::SimFixed::from_bits(0),
-                layer: Layer::Ground,
-                surface_id: 0,
-            },
-            radius,
-            engine_schema::AreaShape::Cylinder,
-        )
-    }
-
-    pub(super) fn world(
-        origin: SpatialPose,
-        radius: i64,
-        shape: engine_schema::AreaShape,
-    ) -> Result<Self, ()> {
-        (radius >= 0)
-            .then_some(Self {
-                origin: origin.position,
-                radius,
-                z: origin.z.to_bits(),
-                shape,
-            })
-            .ok_or(())
-    }
-
-    pub(super) fn distance_squared(self, pose: SpatialPose) -> Option<i128> {
-        let (dx, dy) = offsets(self.origin, pose.position);
-        let mut squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
-        if self.shape == engine_schema::AreaShape::Sphere {
-            let dz = i128::from(self.z) - i128::from(pose.z.to_bits());
-            squared = squared.checked_add(dz.checked_mul(dz)?)?;
-        }
-        (squared <= i128::from(self.radius).pow(2)).then_some(squared)
-    }
-
-    #[cfg(test)]
-    fn circular_distance_squared(self, position: Position) -> Option<i128> {
-        let (dx, dy) = offsets(self.origin, position);
-        let squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
-        (squared <= i128::from(self.radius).pow(2)).then_some(squared)
-    }
-
-    fn square_distance(self, position: Position) -> Option<i64> {
-        let (dx, dy) = offsets(self.origin, position);
-        let distance = dx.abs().max(dy.abs());
-        (distance <= i128::from(self.radius)).then_some(distance as i64)
-    }
-
-    pub(super) fn splash_distance(
-        self,
-        position: Position,
-        shape: engine_schema::SplashShape,
-    ) -> Option<i64> {
-        match shape {
-            engine_schema::SplashShape::Square => self.square_distance(position),
-            engine_schema::SplashShape::Circle => {
-                let (dx, dy) = offsets(self.origin, position);
-                let squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
-                (squared <= i128::from(self.radius).pow(2))
-                    .then(|| (squared as u128).isqrt() as i64)
-            }
-        }
-    }
-
-    pub(super) fn clipped_cells(self, bounds: CellBounds) -> Option<(CellCoord, CellCoord)> {
-        let radius = i128::from(self.radius);
-        let clip_axis = |origin: i64, first: i32, length: usize| {
-            let origin = i128::from(origin);
-            let first = i128::from(first);
-            let lower = ((origin - radius) >> 32).max(first);
-            let upper = ((origin + radius) >> 32).min(first + length as i128 - 1);
-            (lower <= upper).then_some((lower as i32, upper as i32))
-        };
-        let (left, right) = clip_axis(self.origin.x.to_bits(), bounds.min().x, bounds.width())?;
-        let (top, bottom) = clip_axis(self.origin.y.to_bits(), bounds.min().y, bounds.height())?;
-        Some((
-            CellCoord { x: left, y: top },
-            CellCoord {
-                x: right,
-                y: bottom,
-            },
-        ))
-    }
-}
+mod geometry;
+pub(super) use geometry::{Direction, SearchArea};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Membership {
@@ -651,8 +549,7 @@ impl SpatialIndex {
                                 if let Some((entity, pose)) = resolve_pose(link.entity.slot)
                                     && entity == link.entity
                                     && is_base_ground(pose)
-                                    && let Some(distance) =
-                                        area.splash_distance(pose.position, shape)
+                                    && let Some(distance) = area.splash_pose_distance(pose, shape)
                                 {
                                     matches.push((entity, distance));
                                 }
@@ -670,7 +567,7 @@ impl SpatialIndex {
                         && entity == link.entity
                         && pose.layer == layer
                         && pose.surface_id == surface_id
-                        && let Some(distance) = area.splash_distance(pose.position, shape)
+                        && let Some(distance) = area.splash_pose_distance(pose, shape)
                     {
                         matches.push((entity, distance));
                     }

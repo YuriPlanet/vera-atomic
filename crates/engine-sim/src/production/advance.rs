@@ -167,7 +167,7 @@ impl Sim {
                     self.record_presentation(crate::PresentationEvent::UnitProduced {
                         entity: self.registry.id(child).expect("produced entity"),
                         template,
-                        pose,
+                        pose: self.spatial_pose_slot(child).expect("produced pose"),
                         factory: self.registry.id(ready.factory).expect("producing factory"),
                     });
                 }

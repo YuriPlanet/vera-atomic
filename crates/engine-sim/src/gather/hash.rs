@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::Gather;
+use super::{Gather, TaskSource};
 use crate::{CellCoord, hash::Fnv};
 
 impl Gather {
@@ -12,7 +12,13 @@ impl Gather {
             hash.u32(task.owner.slot);
             hash.u32(task.owner.generation);
             hash.u32(task.house.0);
-            hash.u32(task.resource.0);
+            match task.source {
+                TaskSource::Resource(resource) => {
+                    hash.u8(0);
+                    hash.u32(resource.0);
+                }
+                TaskSource::Entity => hash.u8(1),
+            }
             hash.u8(u8::from(task.returning));
             hash_cell(hash, task.mine);
             hash_cell(hash, task.excluded);
