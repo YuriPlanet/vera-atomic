@@ -1,8 +1,23 @@
 # VERA Atomic 路线图
 
-更新于 2026 年 12 月 3 日，记录至 M4b 与正在推进的 Locomotor V2 前置专题。阶段编号沿用《原子化 INI 驱动 RTS 引擎》规格书。打勾表示已通过条目所列范围的验证。[总规格](atomic-engine-spec.md)
+更新于 2026 年 12 月 3 日，记录至已合入的 `Locomotor V2`（截至 `PR #58`）及后续 **M4c → M5 → M6 → V2** 规划。阶段编号沿用《原子化 INI 驱动 RTS 引擎》规格书，打勾表示已通过条目所列范围的验证。[文档总索引](README.md) · [总规格](atomic-engine-spec.md)
 
 M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已通过真实地图导入、地面移动、最小客户端、满 1,000 个实体的窗口追加巡逻及逐帧回放验收。M2 前置底座已通过仿真数据布局、表现缓存、模块职责及双平台规模验收。[架构图纸](architecture.md) · [工作区验证](../README.md#工作区与验证)
+
+## 当前基线与阶段总览
+
+- **当前已验证格式基线**：**Rules V25** · **State Hash V34** · **Replay V32**（截至 `PR #58`）。
+- **产品边界锁定**：外部启动器为 CnCNet 客户端，本仓库**只负责局内引擎**（不开发局外大厅、联机房间或主菜单壳 UI）。
+
+| 阶段 | 状态 | 核心定位与验证门禁 |
+| :--- | :--- | :--- |
+| **M0 – M3** | ✅ 已闭环 | 8-Crate 与门禁、6 套黄金 INI、`EntityStore`/ECA/伤害/状态、统一容器挂点、双模队列与数据链 |
+| **M4a – M4b** | ✅ 代码闭环 | 硬件深度 SHP/VXL/TMP、F3/F5 热重载、15 TPS+插值、`cpal` 音频、双 AI 无头与零售 Anytown 闭环（窗口手动实测待补） |
+| **Locomotor V2** | ✅ 已交付 | `PR #56–#58`：`LandType`、8 向/拉直、`VectorMotion`、三维冲量与活体抛射、空军、撞墙与碾压 |
+| **M4c（下一阶段）** | 🚧 待推进 | **泛技能化大一统**（打通 `abilities`/`production`/`weapons` 三孤岛）、动态限时 UI 按钮、显式优先级权重、窗口实测与 2 万实体剖析收口 |
+| **M5** | 📋 已规划 | 32 玩家迷雾、`SurfaceId` 桥梁与 `Clearance` 净空图、实证并行、快照重连与 CnCNet L2 联机 |
+| **M6** | 📋 已规划 | RA2/Ares/Phobos 迁移脚本、去符号 `.vrules`、`.vpak`/`.fingerprints`、Schema 稳定后 LSP/构筑器导出、轻量混装管理器 |
+| **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
 
 ## M0 规则编译与资产底座
 
@@ -78,12 +93,12 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] 交付保留生命比例的同格新代际变形，以及 `TransferOwner`、`RecordOwner`、`RestoreOwner` 归属组合。经验、计数器、挂载态和其他控制原语留待后续切片。[变形与归属](topology.md)
 - [x] 交付单厂 FIFO 生产队列、成功入队扣费、堵塞等待、真实出厂事件与销毁退款。规则 V16、状态 V23、录像 V21。[运行契约与回归](production.md)
 - [x] 扩展 `QueueManager` 支持双模生产配置（`Scope=Entity` 每厂独立产线为默认，`Scope=House` 阵营共享队列配主厂失效回退，均支持 `SingleThread` / `MultiThread_Parallel` 与 `Concurrency`）与 `ModifierStack` 速率倍乘（`BuildSpeed` / `RechargeSpeed`，支持归零暂停与变更时惰性重算进度）。
-- [x] 验收陆地多格建筑蓝图确认、出厂集结与父子数据链失联的 `Keep` 和 `Detach`。海陆混合占地、`Bib`、最近边缘测距、碾压与 `Transfer` 随后续切片交付。[黄金 05](production.md#工厂数据链与集结)
+- [x] 验收陆地多格建筑蓝图确认、出厂集结与父子数据链失联的 `Keep` 和 `Detach`。海陆混合占地、`Bib`、最近边缘测距、碾压与 `Transfer` 列入后续切片；当前 `Transfer` 可解析但运行期未支持，计划于 M4c-1 补齐。[黄金 05](production.md#工厂数据链与集结)
 - [x] 友军局部主动让格。实际阻塞时，闲置的同联盟单格单位按固定四邻格顺序寻找空位，以现有移动速率让出一格。保留敌军卡位、移动预留和离散停格。单格产品的工厂出口复用相同逻辑。[纯 INI 回归](../crates/engine-sim/tests/local_yield.rs) · [规模场景](../crates/engine-client/src/bin/support/scale_yielding.rs)
 - [x] 黄金 06 按 House 累计实际出厂并完成奖励排产，覆盖余量、工厂等待、退款补发和阵营隔离。黄金 02 验收固定路线、原子采矿转移及本 House 卸货。规则 V17、状态 V24、录像 V22。[生产与经济回归](production.md)
 - [x] 黄金 02、04、05、06 原稿进入运行时回归。规则 V19、状态 V26、录像 V24。
 - [x] M3 审查整改统一调度与取消，支持区域目标组、事件入队、出厂效果链与动态数据链，修正变形锚点和蓝图显示。规则 V20、状态 V27、录像 V25。[技能](abilities.md) · [生产](production.md) · [拓扑](topology.md)
-- [x] 冻结 M3 基线。House 队列在零工厂时可查询和取消，实体生产离图停表，透明度由客户端从规则求值，运行时拒载带具体字段或操作。规则 V20、状态 V28、录像 V26。生产分期扣费、单实体多队列、自动排产合并及 `SourceLost::Transfer` 随 M4a 垂直切片之后推进。[生产契约](production.md) · [拒载回归](../crates/engine-sim/tests/runtime_support.rs)
+- [x] 冻结 M3 基线。House 队列在零工厂时可查询和取消，实体生产离图停表，透明度由客户端从规则求值，运行时拒载带具体字段或操作。规则 V20、状态 V28、录像 V26。生产分期扣费、单实体多队列与自动排产合并随后续切片推进；`SourceLost::Transfer` 可解析但运行期尚未支持，计划于 M4c-1 推进。[生产契约](production.md) · [拒载回归](../crates/engine-sim/tests/runtime_support.rs)
 
 ## M4a 最小可玩垂直切片
 
@@ -119,19 +134,54 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] [PR #57](https://github.com/YuriPlanet/vera-atomic/pull/57) 实现地形材料和资源生长限制、八向地面寻路、向量运动、状态移动器覆盖和三维冲量，格式为 Rules V24、State Hash V33、Replay V31。本机无头完成两份 500 帧黄金及输入差分、Classic 1,194 帧与零售 Anytown 856 帧独立进程回放；原始 Anytown 矿格再生及禁止扩散已用本机素材验证。Windows 和 Linux 常规 CI 通过，六组规模场景各 500 帧跨平台一致；这不代表窗口手感、20,000 实体混战或同屏渲染性能。[常规 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47055353326) · [规模一致性](https://github.com/YuriPlanet/vera-atomic/actions/runs/47055352163) · [规则配置](rule-compiler.md#地形材料与移动)
 - [x] [PR #58](https://github.com/YuriPlanet/vera-atomic/pull/58) 的本机静态及无头验收覆盖悬停和固定翼、通用实体路线、瞬移、方向几何、地表扫掠碰撞、碾压与冲量；600 帧综合 INI 录像逐帧回读一致。Rules V25、State Hash V34、Replay V32；两份 500 帧黄金验证第 200 帧输入差分，Classic 与实际 Anytown 各经独立进程录制和复验。双平台结果以该 PR 的 CI 为准，窗口手感、混战与同屏性能未测。[综合用例](../crates/engine-net/tests/amphibious_composite.rs) · [飞行与碰撞](projectile-flight.md) · [无头对局](skirmish-ai.md#无头验收)
 
+## M4c 泛技能化大一统与局内体验打磨
+
+### M4c-1 泛技能化大一统（Unified Ability Pipeline）
+
+- [ ] 打通 `abilities`、`production` 与 `weapons` 三套校验与执行孤岛，建立单条正交 `[Ability:*]` 管线（`Trigger × StartCondition/Cooldown × QueueManager/Charge/CostMode/Hold/Cancel × CastSteps × ProduceEntity &/or Effects`），消除主动技能禁 `StartCondition`/`QueueManager`/`Hold` 与生产技能禁 `Cooldown`/`Effects`/`CastSteps` 的互斥限制。
+- [ ] 收拢 `abilities/charge.rs` 与 `production/charge.rs` 重复托管、分期扣费与停表暂停实现；现行工厂已支持地面与 `Flight` 子实体出厂及集结，M4c 增加选点/弹道出厂；用纯 INI 回归验证“蓄力花钱武器 / 选点空降生产 / 科技研发共享队列 / 直接挂载 `StartCondition=HasPower` 的超武”。
+- [ ] 在现有 `DataLink` 结构中补齐 `Transfer`，落实显式透明的目标优先级权重排序（替代黑盒 `GreatestThreat` 公式）；该切片计划格式为 Rules V26 / State Hash V35 / Replay V33，实际以实现、语义差分及验收为准。
+
+### M4c-2 局内体验与动态 UI 收口
+
+- [ ] 在用户窗口实测零售整局与多栖操作（鼠标、键位、15 TPS 变速与 60+ FPS 插值、`cpal` 语音与 EVA、Cameo 与中文侧栏、战斗手感），闭环反馈问题。
+- [ ] 落地效果器驱动的限时动态 UI 按钮（通过 `Status(Duration)` + `UiButton` 条件显隐与倒计时，零特化 `UiGrant` 状态）及局内基础暂停/键位/音量覆层（只做局内，绝不做局外大厅或主菜单）。
+- [ ] 评估可选 YR 皮肤与局内 Esc 覆层；推进应用层 AI 复用 `engine-schema` 的统一 House 条件。区域进出监听（`OnEnterArea`）尚未编码，择后评估并按实际语义变更确定版本。
+
+### M4c-3 规模剖析与收口
+
+- [ ] 在 2 万实体混战场景采集火焰图定热点；量化实体标签堆分配，若模板默认标签逐实体复制成为热点则改为从模板共享默认标签并用紧凑存储表达实体级增删，复核 `EffectiveModifiers` 与向量热路径开销后复验槽位复用和状态哈希。
+
 ## M5 多核、锁步联机与规模验收
 
+### M5-1 规模基线
+
 - [x] 建立 20,000 实体的稀疏状态回归，覆盖实际挂载数据的存储与哈希一致性。[规模回归](../crates/engine-sim/src/tests.rs)
-- [ ] 在 M1／M5 规模测试中量化实体标签的堆分配。若模板默认标签的逐实体复制成为热点，从模板共享默认标签，并用紧凑存储表达实体级增删，复验槽位复用和状态哈希。
-- [ ] 保留 YR 格网寻路手感（不做流场替代寻路），先以 2 万实体混战火焰图定热点，仅将实证高耗的只读阶段（如只读寻路、只读 `SearchArea` 索敌意向、表现快照打包）并行化，各阶段产出局部结果再按确定顺序仲裁提交。
-- [ ] 实现每格 32 位玩家迷雾（建筑残影记忆留在客户端表现层，不进仿真）、通用稀疏 `SurfaceId(u16)` 表面图（`surface_id == 0` 保留扁平快速路径，兼容单层桥与 V2 多层立交桥），以及接入既有格网 A* 的 `1 B/格` 静态 `Clearance` 净空图（保留 YR 格网占位手感，支持巨舰走宽航道，不引入连续物理软排斥），并验证跨表面与宽航道可达性。
-- [ ] 在移动与弹道专题设计沿途墙体与悬崖碰撞、通用碾压和步兵同格子位。目标优先级专题记录 `GreatestThreat` 用例的可观察行为，并用显式筛选及权重验证。
-- [ ] 实现锁步命令流、规则摘要握手、规范态确定性快照序列化（存档/读档、录像快进、断线重连且与连续运行 `state_hash` 一致）、断线检测和 CnCNet L2。UDP 与 Tunnel 适配由 `engine-net` 负责，连接使用本引擎的两端。
+
+### M5-2 32 玩家战争迷雾与雷达权限
+
+- [ ] 实现每格 32 位玩家迷雾与黑幕位图，按观察方视野过滤快照；小地图接入可选雷达建筑与电力启用条件，迷雾下的建筑残影记忆留在客户端表现层，绝不进入仿真状态。
+
+### M5-3 通用 `SurfaceId` 桥梁表面与 `Clearance` 净空图
+
+- [ ] 实现通用稀疏 `SurfaceId(u16)` 表面图（`surface_id == 0` 保留扁平快速路径，覆盖单层桥梁通行、占格、跨表面寻路与断桥连锁）以及接入既有格网 A* 的 `1 B/格` 静态 `Clearance` 净空图（支持巨舰走宽航道与海陆混合占地，不引入连续物理软排斥）。
+
+### M5-4 实证只读并行化与空间细节评估
+
+- [ ] 保留 YR 格网寻路手感（不做流场替代寻路），仅将火焰图实证高耗的只读阶段（只读寻路、只读 `SearchArea` 索敌意向、表现快照打包）并行化，各阶段产出局部结果再按确定顺序仲裁提交。
+- [ ] 结合 2 万实体规模压测数据评估并决定是否引入步兵同格多子位（Sub-cell）。
+
+### M5-5 规范态快照、CnCNet L2 锁步联机与 2 万实体终验收
+
+- [ ] 实现锁步命令流、规则摘要握手（`rules_fingerprint`）、规范态确定性快照序列化（存档/读档、录像快进、断线重连且与连续运行 `state_hash` 一致）、断线检测和 CnCNet L2。UDP 与 Tunnel 适配由 `engine-net` 负责，仅连接使用本引擎的两端。
 - [ ] 在 32 玩家槽、20,000 个同时存活实体的混合场景测量仿真与渲染。1 线程、8 线程与跨平台 1,200 帧哈希须一致，同引擎双端须通过 CnCNet Tunnel 完成联机验证。目标为仿真帧平均耗时小于 15 ms、客户端渲染小于 4 ms。验收记录硬件与运行配置。
 
-## M6 模组分发与 V2
+## M6 模组生态、迁移工具与分发
 
-- [ ] 提供原版、Ares、Phobos 的 INI 迁移工具，输出尚未覆盖的规则差异。
-- [ ] 实现去符号 `.vrules` 的文件导出与加载，以及 `.vpak` 打包与 `ArchiveSource` 后端。支持包头署名、文件完整性校验、可选签名、客户端加载/模组面板规范展示（不承诺防逆向 DRM，永久禁止 `.dll` / Wasm 解密插件）和离线 `.fingerprints` 内容比对。
-- [ ] 交付 Mod 管理器与可视化预设模板，支持轻量重命名、引用补正和 INI 导出。
-- [ ] 在 V2 实现自由角点高度网格、立体多层桥梁寻路和原版战役触发器迁移。评估可选的隔离扩展机制，保留纯 INI 创作路径。
+- [ ] 提供原版 RA2/YR、Ares、Phobos 的 INI 迁移转换脚本（覆盖无前导零小数、大小写不敏感与无前缀节名），输出尚未覆盖的规则差异报告。
+- [ ] 实现去符号 `.vrules` 导出与加载，以及 `.vpak` 打包与 `ArchiveSource` 后端（包头署名、`SHA-256` 校验、可选 Ed25519 签名、外部启动器模组面板规范展示与离线 `.fingerprints` 内容比对；不承诺防逆向 DRM，永久禁止 `.dll`/Wasm 解密插件）。
+- [ ] 在 Schema 稳定后跟进 IDE 补全 / LSP 与外部可视化构筑工具（如模板打包工程）的词典及模块导出契约，并交付轻量 Mod 混装管理器（自动重命名、引用补正，不以混装零冲突为目标）。
+
+## V2 长期演进
+
+- [ ] 在 V2 实现自由角点高度网格（彻底铲除预制斜坡）、立体多层桥梁地图与寻路、原版战役 `TEvent`/`TAction` 触发器迁移，以及可选的隔离极客扩展口（保持纯 INI 终端零编程生态主线）。

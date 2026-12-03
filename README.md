@@ -2,10 +2,10 @@
 
 **License:** `GPL-3.0-only` · **Language:** Rust (`Edition 2024`) · **Scale Target:** `32 Players / 20,000 Entities` · **Platforms:** `Windows / Linux`
 
-VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mod 创作者**的 **原子化 INI 驱动 RTS 引擎**。它保留红警经典的格网微操手感，直接复用现有 `MIX / SHP / VXL / HVA / TMP / PAL / .map` 资源与双层 INI 习惯；Mod 作者无需编写任何编程语言，也不再受限于 C++ 补丁钩子，即可通过标签、计数器、条件、状态、效果链与高层预设自由拼装新玩法，而不追逐 1:1 复刻 `gamemd.exe` 或历史冷门包袱。
+VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mod 创作者**的 **原子化 INI 驱动局内 RTS 引擎**。它保留红警经典的格网微操手感，直接复用现有 `MIX / SHP / VXL / HVA / TMP / PAL / .map` 资源与外部 CnCNet 启动器（**本仓库严格只负责局内引擎，不实现局外大厅、房间或主菜单壳 UI**）；Mod 作者无需编写任何编程语言，也不再受限于 C++ 补丁钩子，即可通过泛对象、泛技能、通用向量运动器与双层预设自由拼装玩法，而不追逐 1:1 复刻 `gamemd.exe` 或历史冷门包袱。
 
 > [!NOTE]
-> **当前阶段**完成 M4b 经典遭遇战的无头闭环。双 AI 逐帧复跑覆盖真实出厂、两种矿物入账、战斗与胜负。零售 Anytown 接入真实矿石阶段、Cameo 和中文侧栏。窗口操作和设备音频留待用户实测。32 玩家、20,000 实体规模基准另行覆盖六种仿真场景。[路线图](docs/roadmap.md) · [无头验收和零售启动](docs/skirmish-ai.md)
+> **当前阶段**：已交付 **M0–M4b 与 Locomotor V2**（`PR #56–#58`，基线 **Rules V25 / State Hash V34 / Replay V32**），包括双 AI 无头闭环、零售 Anytown 真实矿石/Cameo/中文侧栏、`LandType`、8 向与直行拉直寻路、3D 定点数向量核心、冲量活体抛射、空军、地表扫掠碰撞与标签碾压；窗口操控、15 TPS + 亚帧插值手感与设备音频留待用户实测。下一阶段进入 **M4c（泛技能化大一统与局内打磨）→ M5（迷雾、桥梁与 CnCNet L2 锁步联机）**。[文档总索引](docs/README.md) · [路线图](docs/roadmap.md) · [无头验收和零售启动](docs/skirmish-ai.md)
 
 ---
 
@@ -13,10 +13,10 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
-| **规则与编译** | 分层 INI、相对文件包含、数据驱动 `@Preset` 宏与旧字段兼容展开、循环组全量报错、V25 数值编码与符号表分离、6 套黄金场景静态编译 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移转换器 |
-| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`、自动武器与弹道、分期生产、共享采集与稀疏瓦片资源、多段选点技能、容器与挂点、陆地蓝图占地、飞行与有界地表碰撞、局部友军让格、RTS 操控与数据化胜负、V32 回放 | 混合地形占地、复杂容器组合、飞行实体之间的连续碰撞 |
-| **地图与资产** | 原版 `.map` 地形高度与 `GroundTrack` 通行网格导入、A* 有界寻路与局部编队、按需地格信号、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 只读解码 | 桥梁表面、32 玩家战争迷雾、`.vpak` 容器（署名清单与离线内容指纹） |
-| **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，TMP/SHP/VXL 深度渲染、附属图层与平面 VPL 光照、可重绑热键、声明式侧栏、[Anytown 完整对局](docs/anytown-skirmish.md)、[应用层遭遇战 AI](docs/skirmish-ai.md)、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 扩展表现、CnCNet 战役启动、L2 锁步联机 |
+| **规则与编译** | 分层 INI、`[#include]`、数据驱动 `@Preset` 宏与旧键兼容展开、循环组全量报错、V25 数值编码与符号表分离、6 套黄金场景静态编译与运行 | 泛技能化统一校验（M4c）、导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移脚本 |
+| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`（含 `Cone`/`Line`）、自动武器与连射、分期停表生产、全玩家共享采集与稀疏瓦片资源、多段选点技能、容器与挂点、陆地蓝图占地、统一 3D 向量运动与三维冲量（含活体抛射），以及空军、地表扫掠碰撞与标签碾压、隐形/反隐与还击、RTS 操控与数据化胜负、V32 回放 | M4c 泛技能化统一执行管线、M5 32 玩家迷雾与桥梁表面、多格移动与飞行实体间连续碰撞 |
+| **地图与资产** | 原版 `.map` 地形高度、`LandType` 地形材料与八向/直行拉直寻路、局部编队与友军让格、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 及 `.wav`/`audio.bag`/`audio.idx` 只读解码 | 通用 `SurfaceId` 单层桥梁、`Clearance` 净空图、`.vpak` 容器（署名清单与离线内容指纹） |
+| **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，15 TPS 基准+调速与亚帧插值，原生 `cpal` 音频/EVA，TMP/SHP/VXL 深度渲染与 SHP 阴影、Cameo 与中文侧栏、小地图、`Paintball`/点光/`VoxelAnim` 扩展表现、[Anytown 完整对局](docs/anytown-skirmish.md)、[应用层遭遇战 AI](docs/skirmish-ai.md)、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 效果器驱动的限时动态 UI 按钮（M4c）、M5 实证只读并行/规范态快照与 CnCNet L2 锁步联机（外部 CnCNet 客户端承担局外大厅） |
 
 ---
 
@@ -24,6 +24,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 | 文档 | 内容说明 |
 | :--- | :--- |
+| [文档总索引](docs/README.md) | 全部 24 篇规格、原语契约、战斗/体验专题与 ADR 决策记录的分类导航 |
 | [总规格书与长期蓝图](docs/atomic-engine-spec.md) | 10 个核心原子原语、12 条工程约束宪章、VERA20K 复用分层、CnCNet 接入规范、`.vrules`/`.vpak` 分发策略与 M0–M6 规划 |
 | [开发路线图与验收状态](docs/roadmap.md) | M0–M6 可勾选项、实测数据记录与当前阶段退出门禁 |
 | [架构图纸](docs/architecture.md) | 模块数据流图与 Workspace Crate 依赖矩阵 |
