@@ -116,6 +116,8 @@ pub struct SpriteInstance {
     pub primary: bool,
     /// A non-pickable part still occludes items behind its visible pixels.
     pub pickable: bool,
+    /// Ground decoration is ignored by entity picking and interpolation.
+    pub pick_through: bool,
 }
 
 impl SpriteInstance {
@@ -144,7 +146,8 @@ pub fn pick(
         .visible_depth(camera, screen)
         .unwrap_or(f32::NEG_INFINITY);
     let candidate = |(index, item): (usize, &SpriteInstance)| {
-        if !item.opacity.is_finite()
+        if item.pick_through
+            || !item.opacity.is_finite()
             || item.opacity <= 0.0
             || item.position.iter().any(|p| !p.is_finite())
         {
@@ -233,6 +236,7 @@ mod tests {
             opacity,
             primary: true,
             pickable: true,
+            pick_through: false,
         }
     }
 
@@ -288,6 +292,18 @@ mod tests {
             instances: vec![other, decoration.clone()],
         };
         assert_eq!(pick(&camera, &terrain, &scene, [10.5, 10.5]), None);
+        decoration.pick_through = true;
+        let scene = SpriteScene {
+            instances: vec![
+                item(2, [0.0; 3], 0, [255; 3], [0.0; 3], 1.0),
+                decoration.clone(),
+            ],
+        };
+        assert_eq!(
+            pick(&camera, &terrain, &scene, [10.5, 10.5]),
+            Some(Handle(2))
+        );
+        decoration.pick_through = false;
         decoration.pickable = true;
         let scene = SpriteScene {
             instances: vec![decoration],

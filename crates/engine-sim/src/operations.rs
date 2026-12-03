@@ -36,18 +36,21 @@ impl Sim {
         self.unmount_house_factory(entity);
         self.pause_factory_production(entity);
         self.suspend_ability(entity);
+        self.cancel_gather(&[entity]);
     }
 
     pub(super) fn resume_entity_operations(&mut self, entity: SlotHandle) {
         if let (Some(template), Some(house)) = (self.template_slot(entity), self.owner_slot(entity))
         {
             self.mount_house_factory(entity, template, house);
+            self.mount_route_cycle(entity, template);
         }
         self.resume_factory_production(entity);
         self.resume_ability(entity);
     }
 
     pub(super) fn retire_entity_operations(&mut self, entity: SlotHandle, refund: bool) {
+        self.cancel_gather(&[entity]);
         self.unmount_house_factory(entity);
         self.remove_factory_production(entity, refund);
         if !refund {

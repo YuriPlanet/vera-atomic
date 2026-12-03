@@ -58,7 +58,7 @@ impl Sim {
                         self.combined_modifier(*factory, ModifierKind::BuildSpeed)
                     });
                 if let Some(clock) = &mut order.clock {
-                    clock.change_rate(resume_at, rate);
+                    clock.change_rate(resume_at, if order.held { 0 } else { rate });
                 }
             }
             self.production.unschedule(Ready {

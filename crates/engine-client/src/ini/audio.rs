@@ -173,6 +173,8 @@ impl AudioConfig {
                 "Funds" => AudioEvent::Funds,
                 "LowPower" => AudioEvent::LowPower,
                 "BaseUnderAttack" => AudioEvent::BaseUnderAttack,
+                "Cloak" => AudioEvent::Cloak,
+                "Decloak" => AudioEvent::Decloak,
                 _ => return Err(reader.error(reader.section.line, "unknown audio event")),
             };
             let template = match subject {
@@ -184,6 +186,16 @@ impl AudioConfig {
                 ),
                 None => None,
             };
+            if matches!(event, AudioEvent::Cloak | AudioEvent::Decloak) {
+                let template = template.ok_or_else(|| {
+                    reader.error(reader.section.line, "tag edge requires an entity template")
+                })?;
+                let (line, name) = reader.text("Tag")?;
+                let tag = symbols
+                    .tag(&name)
+                    .ok_or_else(|| reader.error(line, "unknown event tag"))?;
+                config.tag_edges.insert((template, event), tag.0);
+            }
             let (line, sound) = reader.text("Sound")?;
             let id = definitions
                 .get(&sound)
@@ -288,6 +300,75 @@ mod tests {
 
     const AUDIO: &str = include_str!("../../scenarios/anytown/audio.ini");
     const RULES: &str = include_str!("../../scenarios/anytown/rules.ini");
+
+    #[test]
+    fn authored_tag_edges_drive_audio_without_replaying_unseen_history() {
+        use crate::presentation::tag_edges::{TagEdges, audio_triggers};
+        use engine_render_proto::{Entity, RenderFramePacket};
+        let symbols = compile_ini(
+            "rules.ini",
+            "[Tag:Entering]\n[Tag:Leaving]\n[Entity:Unit]\n",
+        )
+        .unwrap()
+        .symbols;
+        let text = "[Sound:In]\nAsset=in\nDuration=1\n[Sound:Out]\nAsset=out\nDuration=1\n[Event:Cloak:Unit]\nTag=Entering\nSound=In\n[Event:Decloak:Unit]\nTag=Leaving\nSound=Out\n";
+        let config = AudioConfig::compile("audio.ini", text, &symbols).unwrap();
+        let mut frame = RenderFramePacket::default();
+        frame.entities.push(Entity {
+            handle: Handle(1),
+            x: 1,
+            y: 2,
+            z: 3,
+            layer: Layer::Ground,
+            surface_id: 0,
+            facing: 0,
+            house: 0,
+            template_id: symbols.template("Unit").unwrap().0,
+            blueprint_pending: false,
+            health: None,
+            turret_facing: None,
+            teleport_seq: None,
+        });
+        let entering = symbols.tag("Entering").unwrap().0;
+        let leaving = symbols.tag("Leaving").unwrap().0;
+        let mut tracker = TagEdges::default();
+        assert!(tracker.observe(0, &frame, &config, |_, _| false).is_empty());
+        let edges = tracker.observe(0, &frame, &config, |_, tag| tag == entering);
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].event, AudioEvent::Cloak);
+        let mut scheduler = AudioScheduler::new(config.clone());
+        let starts = scheduler
+            .advance(1, &audio_triggers(1, &edges, &config))
+            .starts;
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts[0].trigger.position, Point { x: 1, y: 2, z: 3 });
+        assert!(
+            tracker
+                .observe(0, &frame, &config, |_, tag| tag == entering)
+                .is_empty()
+        );
+        let edges = tracker.observe(0, &frame, &config, |_, tag| tag == leaving);
+        assert_eq!(edges[0].event, AudioEvent::Decloak);
+        frame.entities.clear();
+        assert!(tracker.observe(0, &frame, &config, |_, _| true).is_empty());
+        frame.entities.push(Entity {
+            handle: Handle(1),
+            x: 1,
+            y: 2,
+            z: 3,
+            layer: Layer::Ground,
+            surface_id: 0,
+            facing: 0,
+            house: 0,
+            template_id: symbols.template("Unit").unwrap().0,
+            blueprint_pending: false,
+            health: None,
+            turret_facing: None,
+            teleport_seq: None,
+        });
+        assert!(tracker.observe(0, &frame, &config, |_, _| true).is_empty());
+        assert!(tracker.observe(1, &frame, &config, |_, _| true).is_empty());
+    }
 
     #[test]
     fn anytown_audio_resolves_symbols_and_delivers_through_the_frame_handoff() {

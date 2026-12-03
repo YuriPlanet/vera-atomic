@@ -9,6 +9,63 @@ const COMBAT_WORK_PER_FRAME: usize = 65_536;
 const COMBAT_WORK_PER_ENTITY: usize = 2_048;
 
 impl Sim {
+    /// Reuse guard planning after actual hostile damage. This adds no new
+    /// gameplay state or tuning key: weapon filters and guard range already
+    /// serve targeting, pursuit and return-to-post for other orders.
+    pub(crate) fn retaliate_after_damage(&mut self, victim: SlotHandle, source: SlotHandle) {
+        if !self.is_alive_slot(victim)
+            || !self.is_alive_slot(source)
+            || victim == source
+            || !self.hostile_attack_pair(victim, source)
+            || self.force_attack_target(victim).is_some()
+        {
+            return;
+        }
+        let Some(house) = self.owner_slot(victim) else {
+            return;
+        };
+        if !self.movement_actor_valid(house, victim) {
+            return;
+        }
+        let unit = self.movement.units.get(victim.slot);
+        let guard = unit
+            .and_then(|unit| unit.orders.front())
+            .is_some_and(|order| order.kind == OrderKind::Guard);
+        if !guard && unit.is_some_and(|unit| !unit.orders.is_empty() || unit.reserved.is_some()) {
+            return;
+        }
+        let Some(post) = unit
+            .and_then(|unit| unit.orders.front())
+            .filter(|order| order.kind == OrderKind::Guard)
+            .map(|order| order.points[order.index])
+            .or_else(|| {
+                self.movement.anchors[victim.slot as usize]
+                    .as_ref()
+                    .and_then(|anchor| anchor.cell)
+            })
+        else {
+            return;
+        };
+        let mut budget = COMBAT_WORK_PER_ENTITY;
+        let Some(origin) = self.spatial_pose_slot(victim) else {
+            return;
+        };
+        let Ok(Some((_, target))) = self.weapon_contact_pose(origin, source, &mut budget) else {
+            return;
+        };
+        if self.combat_move_target_valid(victim, source, &mut budget, false) != Ok(true)
+            || self.within_guard_area(victim, post, target, &mut budget) != Ok(true)
+        {
+            return;
+        }
+        if !guard {
+            self.install_movement_order(victim, vec![post], false, OrderKind::Guard);
+        }
+        if let Some(unit) = self.movement.units.get_mut(victim.slot) {
+            unit.combat_target = Some(source);
+        }
+    }
+
     pub(crate) fn issue_attack_move(
         &mut self,
         house: HouseId,
@@ -16,7 +73,9 @@ impl Sim {
         target: CellCoord,
         append: bool,
     ) {
-        self.issue_movement_kind(house, entities, &[target], append, OrderKind::AttackMove);
+        if self.issue_movement_kind(house, entities, &[target], append, OrderKind::AttackMove) {
+            self.cancel_gather(entities);
+        }
     }
 
     pub(crate) fn issue_guard(
@@ -26,7 +85,9 @@ impl Sim {
         target: Option<CellCoord>,
     ) {
         if let Some(target) = target {
-            self.issue_movement_kind(house, entities, &[target], false, OrderKind::Guard);
+            if self.issue_movement_kind(house, entities, &[target], false, OrderKind::Guard) {
+                self.cancel_gather(entities);
+            }
             return;
         }
         if self.map.is_none() || house.0 as usize >= self.houses.len() || entities.is_empty() {
@@ -43,6 +104,7 @@ impl Sim {
             self.reject_move();
             return;
         }
+        self.cancel_gather(&sorted);
         for entity in sorted {
             let anchor = self.movement.anchors[entity.slot as usize]
                 .as_ref()
@@ -74,6 +136,7 @@ impl Sim {
             self.reject_move();
             return;
         }
+        self.cancel_gather(&sorted);
         for entity in sorted {
             self.clear_force_attack(entity);
             self.cancel_combat_movement(entity);
@@ -304,10 +367,28 @@ impl Sim {
                 self.set_combat_paused(entity, true);
                 continue;
             }
-            let target_cell = self
-                .position_slot(target)
-                .expect("validated target")
-                .cell_floor();
+            let Some(origin) = self.spatial_pose_slot(entity) else {
+                continue;
+            };
+            let allowance = remaining.min(COMBAT_WORK_PER_ENTITY);
+            let mut budget = allowance;
+            let contact = self.weapon_contact_pose(origin, target, &mut budget);
+            remaining -= allowance - budget;
+            let target_cell = match contact {
+                Ok(Some((_, cell))) => cell,
+                Ok(None) => {
+                    self.clear_combat_target(entity, kind);
+                    continue;
+                }
+                Err(()) => {
+                    self.movement.diagnostics.push(MovementDiagnostic {
+                        frame: self.frame,
+                        entity: self.registry.id(entity),
+                        kind: MovementDiagnosticKind::CombatBudget,
+                    });
+                    continue;
+                }
+            };
             let allowance = remaining.min(COMBAT_WORK_PER_ENTITY);
             let mut budget = allowance;
             let within_area = self.within_guard_area(entity, post, target_cell, &mut budget);

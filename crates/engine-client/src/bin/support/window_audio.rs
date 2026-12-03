@@ -9,7 +9,10 @@ use std::{
 use engine_assets::{ArchiveSource, AssetError, SharedBytes};
 
 use engine_client::{
-    presentation::audio::{AudioConfig, AudioEvent},
+    presentation::{
+        audio::{AudioConfig, AudioEvent},
+        tag_edges::{self, TagEdges},
+    },
     session::{SessionHost, audio_output::AudioPlayer},
 };
 use engine_render_proto::{
@@ -101,6 +104,7 @@ pub(super) struct AudioFeedback {
     eva: Option<Prompt>,
     last_voice: Option<Instant>,
     low_power: bool,
+    tag_edges: TagEdges,
 }
 
 impl AudioFeedback {
@@ -116,7 +120,12 @@ impl AudioFeedback {
         rejected: bool,
     ) {
         match command {
-            Command::Move { entities, .. } | Command::Patrol { entities, .. } if !rejected => {
+            Command::Move { entities, .. }
+            | Command::Patrol { entities, .. }
+            | Command::Gather { entities, .. }
+            | Command::Scatter { entities, .. }
+                if !rejected =>
+            {
                 self.order = order_voice(frame, AudioEvent::Move, entities);
             }
             Command::Attack { entities, .. }
@@ -207,7 +216,15 @@ impl AudioFeedback {
                 }),
             _ => None,
         });
-        [
+        let edges = self
+            .tag_edges
+            .observe(LOCAL_HOUSE.0, current, config, |handle, tag| {
+                EntityId::from_wire(handle.0).is_some_and(|id| {
+                    host.sim()
+                        .has_tag(ScopeTarget::Entity(id), engine_schema::TagId(tag))
+                })
+            });
+        let mut triggers: Vec<_> = [
             voice,
             self.eva
                 .take()
@@ -218,7 +235,9 @@ impl AudioFeedback {
         ]
         .into_iter()
         .flatten()
-        .collect()
+        .collect();
+        triggers.extend(tag_edges::audio_triggers(current.frame, &edges, config));
+        triggers
     }
 }
 

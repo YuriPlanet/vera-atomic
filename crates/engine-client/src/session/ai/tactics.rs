@@ -139,6 +139,7 @@ impl Tactics {
                     .owner(id)
                     .is_some_and(|house| context.hostile(house))
                     && context.sim.is_alive(id)
+                    && context.sim.visible_to(context.house, id, &mut work.0) == Ok(true)
                     && context
                         .sim
                         .has_tag(engine_sim::ScopeTarget::Entity(id), target_tag)
@@ -377,7 +378,10 @@ fn hostile_target(
             if !work.spend() {
                 return None;
             }
-            if unit.blueprint || !context.has(unit, tag) {
+            if unit.blueprint
+                || !context.has(unit, tag)
+                || context.sim.visible_to(context.house, unit.id, &mut work.0) != Ok(true)
+            {
                 continue;
             }
             if after.is_none() {

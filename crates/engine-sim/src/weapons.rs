@@ -3,6 +3,7 @@
 //! Bounded automatic weapon selection on a map-indexed spatial snapshot.
 mod fire;
 mod ground;
+mod hit_warhead;
 mod orders;
 mod selection;
 mod targeting;
@@ -82,6 +83,8 @@ pub enum WeaponDiagnosticKind {
 pub(super) struct Weapons {
     // Derived once from immutable rules; it is not simulation state.
     ground_possible: Vec<bool>,
+    // Unambiguous carried hit warheads derived from immutable ability graphs.
+    hit_warheads: Vec<Option<engine_schema::WarheadId>>,
     active: BitSet,
     active_count: usize,
     cursor: Option<u32>,
@@ -96,7 +99,12 @@ impl Weapons {
     pub(super) fn new(rules: &Rules) -> Self {
         let mut graph = ground::GroundGraph::default();
         let mut ground_possible = vec![true; rules.abilities.len()];
+        let mut hit_warheads = vec![None; rules.abilities.len()];
         let mut examined = vec![false; rules.abilities.len()];
+        let global_impact = rules
+            .rules()
+            .iter()
+            .any(|event| event.global && event.event == EventKind::ReachTarget);
         for slot in &rules.weapon_slots {
             let Some(id) = slot.ability else {
                 continue;
@@ -110,9 +118,11 @@ impl Weapons {
             }
             examined[index] = true;
             ground_possible[index] = graph.possible(rules, &ability.effects);
+            hit_warheads[index] = hit_warhead::resolve(rules, &ability.effects, global_impact);
         }
         Self {
             ground_possible,
+            hit_warheads,
             active: BitSet::default(),
             active_count: 0,
             cursor: None,

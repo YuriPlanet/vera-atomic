@@ -33,6 +33,8 @@ pub enum ProductionPhase {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProductionOrder {
+    pub held: bool,
+    pub waiting_for_funds: bool,
     pub id: u64,
     pub ability: u32,
     pub progress: Option<Progress>,

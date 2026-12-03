@@ -323,6 +323,9 @@ fn army(host: &mut SessionHost, sidebar: &mut WindowSidebar) -> Vec<EntityId> {
             .tile_resource(cell(106, 104), engine_schema::TileResourceId(0)),
         Some(196)
     );
+    assert!(host.snapshot().resources.iter().any(|resource| {
+        (resource.x, resource.y, resource.amount, resource.capacity) == (106, 104, 196, 200)
+    }));
     assert!(sidebar.select_tactical_tab(TacticalTab::Unit));
     refresh(sidebar, host, &[factory]);
     let point = label(sidebar, "Tank 75");
@@ -336,11 +339,11 @@ fn army(host: &mut SessionHost, sidebar: &mut WindowSidebar) -> Vec<EntityId> {
             .any(|diagnostic| { diagnostic.kind == ProductionDiagnosticKind::InsufficientFunds })
     );
 
-    host.step(&[Command::Patrol {
+    host.step(&[Command::Gather {
         house: PLAYER,
         entities: vec![harvester],
-        points: vec![cell(111, 97), cell(106, 104)],
-        append: false,
+        resource: engine_schema::TileResourceId(0),
+        target: Some(cell(106, 104)),
     }])
     .unwrap();
     until(
@@ -402,9 +405,10 @@ fn play(map: StaticMap) -> Match {
         .host;
     let mut sidebar = WindowSidebar::load(&fixture("sidebar.ini"), &host).unwrap();
     let mcv = one(&host, PLAYER, "MCV");
+    let harvester = one(&host, PLAYER, "Harvester");
     let enemy_yard = one(&host, OPPONENT, "Yard");
     let enemy_tank = one(&host, OPPONENT, "Tank");
-    assert_eq!(host.sim().entities().count(), 6);
+    assert_eq!(host.sim().entities().count(), 5);
     assert_eq!(counter(&host, ScopeTarget::Global, "LivingHouses"), 2);
     assert_eq!(host.sim().house_outcome(PLAYER), Some(HouseOutcome::Active));
     assert_eq!(
@@ -419,7 +423,14 @@ fn play(map: StaticMap) -> Match {
     let deploy = sidebar
         .tactical_ability(&host, mcv, TacticalAbility::Deploy)
         .unwrap();
-    host.step(&[deploy]).unwrap();
+    host.step(&[
+        deploy,
+        Command::Stop {
+            house: PLAYER,
+            entities: vec![harvester],
+        },
+    ])
+    .unwrap();
     let yard = one(&host, PLAYER, "Yard");
     assert_cell_center(&host, yard, YARD);
     assert_cell_center(&host, enemy_yard, OPPONENT_YARD);

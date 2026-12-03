@@ -192,7 +192,11 @@ impl App {
         {
             self.dragging_minimap = true;
             self.world_pressed = None;
-            self.sidebar_pressed = Some((self.cursor, None));
+            self.sidebar_pressed = Some(SidebarPress {
+                button: MouseButton::Left,
+                start: self.cursor,
+                hit: None,
+            });
             self.pan_minimap(self.cursor);
             return true;
         }

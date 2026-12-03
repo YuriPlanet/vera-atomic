@@ -25,7 +25,16 @@ pub(super) fn template_capabilities(rules: &Rules) -> Vec<TemplateCapabilities> 
             movable: template
                 .locomotor
                 .and_then(|id| rules.locomotors.get(id.0 as usize))
-                .is_some_and(|locomotor| locomotor.mode == Some(LocomotorMode::GroundTrack)),
+                .is_some_and(|locomotor| {
+                    matches!(
+                        locomotor.mode,
+                        Some(
+                            LocomotorMode::GroundTrack
+                                | LocomotorMode::GroundWheel
+                                | LocomotorMode::Infantry
+                        )
+                    )
+                }),
             armed: !template.weapon_slots.is_empty(),
             factory: template.abilities.iter().any(|id| {
                 rules
@@ -201,6 +210,19 @@ mod tests {
     use engine_math::SimFixed;
     use engine_schema::{IniLayer, compile_layers};
     use engine_sim::{Command, HouseSetup, Position};
+
+    #[test]
+    fn all_supported_ground_locomotors_are_movable_inputs() {
+        let rules = engine_schema::compile_ini(
+            "input-modes.ini",
+            "[Locomotor:A]\nMode=Infantry\n[Locomotor:B]\nMode=GroundWheel\n[Locomotor:C]\nMode=GroundTrack\n[Locomotor:D]\nMode=Flight\n[Entity:A]\nLocomotor=A\n[Entity:B]\nLocomotor=B\n[Entity:C]\nLocomotor=C\n[Entity:D]\nLocomotor=D\n",
+        ).unwrap().rules;
+        let capabilities = template_capabilities(&rules);
+        assert!(capabilities[0].movable);
+        assert!(capabilities[1].movable);
+        assert!(capabilities[2].movable);
+        assert!(!capabilities[3].movable);
+    }
 
     #[test]
     fn input_frame_tracks_capabilities_alliance_ownership_and_generations() {

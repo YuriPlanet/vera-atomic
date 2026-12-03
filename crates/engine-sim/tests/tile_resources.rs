@@ -111,6 +111,19 @@ fn growth_spread_and_transfer_obey_per_cell_capacity() {
         );
         assert_eq!(sim.tile_resource(cell(2, 2), TileResourceId(0)), Some(3));
         assert_eq!(sim.tile_resource(cell(2, 1), TileResourceId(0)), Some(2));
+        let mut views = Vec::new();
+        let before = sim.state_hash();
+        sim.visit_tile_resources(|view| views.push(view));
+        assert_eq!(sim.state_hash(), before);
+        assert!(views.iter().any(|view| view.cell == cell(2, 2)
+            && view.resource == TileResourceId(0)
+            && view.amount == 3
+            && view.capacity == 10));
+        assert!(
+            views
+                .iter()
+                .any(|view| view.cell == cell(2, 1) && view.amount == 2)
+        );
         assert!(sim.diagnostics().is_empty());
     }
     assert_eq!(first.state_hash(), second.state_hash());
@@ -120,6 +133,27 @@ fn growth_spread_and_transfer_obey_per_cell_capacity() {
     second.step(&[]).unwrap();
     assert_eq!(first.state_hash(), second.state_hash());
     assert_eq!(first.tile_resource(cell(1, 2), TileResourceId(0)), Some(2));
+}
+
+#[test]
+fn resource_view_reports_empty_and_regrown_entries_for_each_type() {
+    let input = "[TileResource:First]\nCapacity=4\nInterval=1\nGrowth=1\nCells=Cell(2,2,0)\n\
+                 [TileResource:Second]\nCapacity=8\nInterval=1\nGrowth=2\nCells=Cell(2,2,0)\n";
+    let (mut sim, _) = setup(input);
+    let read = |sim: &Sim| {
+        let mut values = Vec::new();
+        sim.visit_tile_resources(|view| values.push((view.resource, view.amount, view.capacity)));
+        values
+    };
+    assert_eq!(
+        read(&sim),
+        vec![(TileResourceId(0), 0, 4), (TileResourceId(1), 0, 8)]
+    );
+    sim.step(&[]).unwrap();
+    assert_eq!(
+        read(&sim),
+        vec![(TileResourceId(0), 1, 4), (TileResourceId(1), 2, 8)]
+    );
 }
 
 #[test]

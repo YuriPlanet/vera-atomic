@@ -51,5 +51,6 @@ impl Sim {
         self.entities.owners[slot] = house;
         self.mount_auto_production(entity, self.entities.templates[slot], house);
         self.mount_house_factory(entity, self.entities.templates[slot], house);
+        self.mount_route_cycle(entity, self.entities.templates[slot]);
     }
 }

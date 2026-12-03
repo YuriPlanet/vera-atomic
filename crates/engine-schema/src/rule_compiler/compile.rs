@@ -123,7 +123,35 @@ pub fn compile(
                 if blueprint == Some(true) && !s.fields.contains_key("Footprint") {
                     r.report(&s.fields["Blueprint"], "Blueprint=yes requires Footprint");
                 }
+                let route_cycle = if s.fields.keys().any(|key| key.starts_with("RouteCycle.")) {
+                    let resources: Vec<TileResourceId> =
+                        r.required("RouteCycle.Resources").unwrap_or_default();
+                    let counters: Vec<CounterId> =
+                        r.required("RouteCycle.Counters").unwrap_or_default();
+                    let depot_filter = r.required("RouteCycle.DepotFilter");
+                    let signal = r.required("RouteCycle.Signal");
+                    let period = r.required("RouteCycle.Period").unwrap_or(0u64);
+                    let auto_start = r.optional("RouteCycle.AutoStart").unwrap_or(false);
+                    if resources.is_empty() || resources.len() != counters.len() || period == 0 {
+                        r.errors.push(error(&s.location.source, &s.location.section, s.location.line,
+                            "RouteCycle requires equally sized nonempty Resources/Counters and positive Period"));
+                    }
+                    Some(RouteCycleDef {
+                        resources,
+                        counters,
+                        depot_filter,
+                        signal,
+                        period,
+                        auto_start,
+                    })
+                } else {
+                    None
+                };
                 tables.entities.push(EntityDef {
+                    route_cycle,
+                    visibility_hidden_tag: r.optional("Visibility.HiddenTag"),
+                    visibility_detector_tag: r.optional("Visibility.DetectorTag"),
+                    visibility_detector_area: r.optional("Visibility.DetectorArea"),
                     container_capacity,
                     attachment_offset: r
                         .optional::<AttachmentOffset>("Attachment.Offset")
@@ -585,6 +613,39 @@ pub fn compile(
                     "Cost requires CostMode",
                 ));
             }
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    for (entity, section) in tables
+        .entities
+        .iter()
+        .zip(ordered.iter().filter(|s| s.kind == "Entity"))
+    {
+        let Some(cycle) = &entity.route_cycle else {
+            continue;
+        };
+        let valid_counters = cycle.counters.iter().all(|id| {
+            entity.counters.contains(id)
+                && tables
+                    .counters
+                    .get(id.0 as usize)
+                    .is_some_and(|c| c.scope == Scope::Entity)
+        });
+        let unique_resources = cycle
+            .resources
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .len()
+            == cycle.resources.len();
+        if !valid_counters
+            || !unique_resources
+            || cycle.signal.is_none_or(|id| !entity.events.contains(&id))
+        {
+            errors.push(error(&section.location.source, &section.location.section, section.location.line,
+                "RouteCycle requires unique resources, mounted Entity counters and a mounted signal event"));
         }
     }
     if !errors.is_empty() {

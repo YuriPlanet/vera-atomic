@@ -43,10 +43,47 @@ fn world(rules: engine_schema::Rules) -> Sim {
 }
 
 #[test]
+fn lethal_committed_hit_carries_its_warhead_without_changing_hash() {
+    let ini = "[Counter:Pulse]\nScope=Entity\nMin=0\nMax=2\nInitial=0\n\
+        [Warhead:Round]\n[Entity:Subject]\nVitality.MaxHP=10\nEvents=Hurt\n\
+        [Event:Hurt]\nEvent=OnCounterChanged(Pulse)\nEffect=Eff_DealDamage(Self,10,Warhead=Round)\n";
+    let c = compile_ini("lethal-warhead.ini", ini).unwrap();
+    let template = c.symbols.template("Subject").unwrap();
+    let pulse = c.symbols.counter("Pulse").unwrap();
+    let warhead = c
+        .symbols
+        .iter()
+        .find(|s| s.kind == engine_schema::RuleKind::Warhead && s.name == "Round")
+        .unwrap()
+        .id;
+    let mut observed = world(c.rules.clone());
+    let mut plain = world(c.rules);
+    observed.set_presentation_enabled(true);
+    let spawn = [Command::Spawn {
+        template,
+        house: HouseId(0),
+        position: position(0),
+    }];
+    observed.step(&spawn).unwrap();
+    plain.step(&spawn).unwrap();
+    let entity = observed.entities().next().unwrap();
+    let hit = [Command::AddCounter {
+        target: ScopeTarget::Entity(entity),
+        counter: pulse,
+        delta: 1,
+    }];
+    observed.step(&hit).unwrap();
+    plain.step(&hit).unwrap();
+    assert_eq!(observed.state_hash(), plain.state_hash());
+    assert!(observed.presentation_events().iter().any(|event| matches!(event,
+        PresentationEvent::EntityDestroyed { entity: target, warhead: Some(id), .. } if *target == entity && id.0 == warhead)));
+}
+
+#[test]
 fn lethal_damage_and_death_hook_emit_once_at_their_actual_commits() {
     let ini = "[Counter:Pulse]\nScope=Entity\nMin=0\nMax=2\nInitial=0\n\
-        [Entity:Subject]\nVitality.MaxHP=10\nEvents=Hurt,Death\n\
-        [Event:Hurt]\nEvent=OnCounterChanged(Pulse)\nEffect=Eff_DealDamage(Self,10)\n\
+        [Warhead:Round]\n[Entity:Subject]\nVitality.MaxHP=10\nEvents=Hurt,Death\n\
+        [Event:Hurt]\nEvent=OnCounterChanged(Pulse)\nEffect=Eff_DealDamage(Self,10,Warhead=Round)\n\
         [Event:Death]\nEvent=OnDeath\nEffect=Eff_DestroyEntity(Self)\n";
     let c = compile_ini("presentation-death.ini", ini).unwrap();
     let template = c.symbols.template("Subject").unwrap();
@@ -72,8 +109,8 @@ fn lethal_damage_and_death_hook_emit_once_at_their_actual_commits() {
     assert_eq!(observed.state_hash(), plain.state_hash());
     assert!(matches!(observed.presentation_events(), [
         PresentationEvent::DamageApplied { entity: damaged, template: dt, pose: Some(_) },
-        PresentationEvent::EntityDestroyed { entity: removed, template: rt, pose: Some(_) },
-    ] if *damaged == entity && *removed == entity && *dt == template && *rt == template));
+        PresentationEvent::EntityDestroyed { entity: removed, template: rt, pose: Some(_), warhead: Some(warhead) },
+    ] if *damaged == entity && *removed == entity && *dt == template && *rt == template && warhead.0 == 0));
     assert!(!observed.is_alive(entity));
     assert!(plain.presentation_events().is_empty());
 }
@@ -111,7 +148,7 @@ fn produced_cue_precedes_spawn_effect_destruction_and_is_not_replayed() {
     assert_eq!(observed.state_hash(), plain.state_hash());
     assert!(matches!(observed.presentation_events(), [
         PresentationEvent::UnitProduced { entity, template, factory: source, pose },
-        PresentationEvent::EntityDestroyed { entity: removed, template: removed_type, pose: Some(_) },
+        PresentationEvent::EntityDestroyed { entity: removed, template: removed_type, pose: Some(_), warhead: None },
     ] if entity == removed && *template == child_type && removed_type == template && *source == factory && pose.position == position(1)));
     observed.step(&[]).unwrap();
     plain.step(&[]).unwrap();

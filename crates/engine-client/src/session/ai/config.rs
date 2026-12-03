@@ -62,11 +62,9 @@ pub(super) enum Order {
         radius: u16,
         toward: Option<TileResourceId>,
     },
-    Patrol {
+    Gather {
         unit: TagId,
         resource: TileResourceId,
-        depot: TagId,
-        radius: u16,
     },
     Team {
         members: Vec<(TagId, u16)>,
@@ -385,11 +383,9 @@ impl<'a> Parser<'a> {
                     toward,
                 }
             }
-            "Patrol" => Order::Patrol {
+            "Gather" => Order::Gather {
                 unit: self.tag("Unit")?,
                 resource: self.resource("Resource")?,
-                depot: self.tag("Depot")?,
-                radius: self.bounded("Radius", 0u16, MAX_RADIUS)?,
             },
             "Team" => {
                 let (at, raw) = self.take("Members")?;

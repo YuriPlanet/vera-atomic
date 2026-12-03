@@ -37,6 +37,7 @@ impl Sim {
         }
         self.mount_auto_production(entity, template, house);
         self.mount_house_factory(entity, template, house);
+        self.mount_route_cycle(entity, template);
         self.event_rules
             .arm_entity(&mut self.timers, entity, template, self.frame);
         Ok(entity)

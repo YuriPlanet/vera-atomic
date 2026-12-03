@@ -5,6 +5,13 @@ use super::*;
 
 const MAX_YIELD_MODIFIER_WORK: usize = 65_536;
 
+fn can_yield(unit: &Unit) -> bool {
+    unit.orders.is_empty()
+        && unit.path.is_empty()
+        && unit.request.is_none()
+        && unit.reserved.is_none()
+}
+
 impl Sim {
     /// Schedule an idle ally's one-cell sidestep after the current movement
     /// awards. The source remains occupied until travel completes, while the
@@ -29,6 +36,11 @@ impl Sim {
                 != self.house_setup[self.entities.owners[i].0 as usize].alliance
             || self.movement.active.contains(i)
             || self.movement.moved_this_frame.contains(i)
+            || self
+                .movement
+                .units
+                .get(entity.slot)
+                .is_some_and(|unit| !can_yield(unit))
             || !self.can_relocate_topology(entity)
             || self
                 .movement
@@ -94,12 +106,7 @@ impl Sim {
             self.movement.units.insert(entity.slot, Unit::default());
         }
         let unit = self.movement.units.get_mut(entity.slot).unwrap();
-        debug_assert!(
-            unit.orders.is_empty()
-                && unit.path.is_empty()
-                && unit.request.is_none()
-                && unit.reserved.is_none()
-        );
+        debug_assert!(can_yield(unit));
         unit.path.push_back(destination);
         unit.orders.push_back(Order {
             points: vec![destination],

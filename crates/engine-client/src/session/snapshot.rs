@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use engine_render_proto::{
-    Entity, EntityMeter, Gauge, Handle, Layer, MeterError, RenderFramePacket,
+    Entity, EntityMeter, Gauge, Handle, Layer, MeterError, RenderFramePacket, ResourceCell,
+    fx::{Cue, CueKind},
 };
-use engine_sim::UiObservationError;
+use engine_sim::{HouseId, UiObservationError};
+use std::collections::BTreeSet;
 
 use super::SessionHost;
 use crate::presentation::{AudioRule, audio_triggers};
@@ -34,17 +36,65 @@ impl SessionHost {
         self.snapshot_with_budget(audio, 65_536)
     }
 
+    pub fn snapshot_for(
+        &self,
+        observer: HouseId,
+        previous: Option<&RenderFramePacket>,
+    ) -> RenderFramePacket {
+        let mut frame = self.snapshot_observed(&[], 65_536, Some(observer));
+        if !frame.transient_fx.cues.is_empty()
+            && self
+                .rules
+                .templates()
+                .iter()
+                .any(|def| def.visibility_hidden_tag.is_some())
+        {
+            retain_observed_cues(&mut frame.transient_fx.cues, &frame.entities, previous);
+        }
+        frame
+    }
+
     pub(super) fn snapshot_with_budget(
         &self,
         audio: &[AudioRule],
+        meter_budget: usize,
+    ) -> RenderFramePacket {
+        self.snapshot_observed(audio, meter_budget, None)
+    }
+
+    fn snapshot_observed(
+        &self,
+        audio: &[AudioRule],
         mut meter_budget: usize,
+        observer: Option<HouseId>,
     ) -> RenderFramePacket {
         let mut entities = Vec::new();
         let mut meters = Vec::new();
         let mut meter_errors = Vec::new();
         let mut meter_budget_exhausted = false;
+        let mut visibility_budget = 65_536;
         let bounds = self.map().bounds();
+        let mut resources = Vec::new();
+        self.sim.visit_tile_resources(|view| {
+            if let Some(cell) = self.map().cell(view.cell) {
+                resources.push(ResourceCell {
+                    x: view.cell.x,
+                    y: view.cell.y,
+                    height: cell.height,
+                    resource: view.resource.0,
+                    amount: view.amount,
+                    capacity: view.capacity,
+                });
+            }
+        });
         self.sim.visit_render_entities(|view| {
+            if observer.is_some_and(|house| {
+                self.sim
+                    .visible_to(house, view.entity, &mut visibility_budget)
+                    != Ok(true)
+            }) {
+                return;
+            }
             if bounds
                 .and_then(|bounds| bounds.index(view.pose.position.cell_floor()))
                 .is_none()
@@ -101,6 +151,7 @@ impl SessionHost {
         RenderFramePacket {
             frame: self.sim.frame(),
             entities,
+            resources: resources.into(),
             meters,
             meter_errors,
             meter_budget_exhausted,
@@ -109,9 +160,129 @@ impl SessionHost {
     }
 }
 
+fn retain_observed_cues(
+    cues: &mut Vec<Cue>,
+    entities: &[Entity],
+    previous: Option<&RenderFramePacket>,
+) {
+    let visible: BTreeSet<_> = entities.iter().map(|entity| entity.handle).collect();
+    let previous: BTreeSet<_> = previous
+        .into_iter()
+        .flat_map(|frame| &frame.entities)
+        .map(|entity| entity.handle)
+        .collect();
+    let launched: BTreeSet<_> = cues
+        .iter()
+        .filter_map(|cue| match cue.kind {
+            CueKind::ProjectileLaunched {
+                projectile, source, ..
+            } if visible.contains(&source) => Some(projectile),
+            _ => None,
+        })
+        .collect();
+    let destroyed: BTreeSet<_> = cues
+        .iter()
+        .filter_map(|cue| match cue.kind {
+            CueKind::EntityDestroyed { entity, .. } if previous.contains(&entity) => Some(entity),
+            _ => None,
+        })
+        .collect();
+    cues.retain(|cue| match cue.kind {
+        CueKind::WeaponFired { source, .. } | CueKind::ProjectileLaunched { source, .. } => {
+            visible.contains(&source)
+        }
+        CueKind::ProjectileArrived {
+            projectile, target, ..
+        } => {
+            previous.contains(&projectile)
+                || launched.contains(&projectile)
+                || target
+                    .is_some_and(|target| visible.contains(&target) || destroyed.contains(&target))
+        }
+        CueKind::EntityDestroyed { entity, .. } => {
+            destroyed.contains(&entity) || visible.contains(&entity)
+        }
+        CueKind::DamageApplied { entity, .. } => {
+            visible.contains(&entity) || destroyed.contains(&entity)
+        }
+        CueKind::UnitProduced { entity, .. } | CueKind::BlueprintPlaced { entity, .. } => {
+            visible.contains(&entity)
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn observer_effects_do_not_disclose_hidden_damage_or_death() {
+        let formerly_seen = Handle(1);
+        let hidden = Handle(2);
+        let previous = RenderFramePacket {
+            entities: vec![Entity {
+                handle: formerly_seen,
+                x: 0,
+                y: 0,
+                z: 0,
+                layer: Layer::Ground,
+                surface_id: 0,
+                facing: 0,
+                house: 1,
+                template_id: 0,
+                blueprint_pending: false,
+                health: None,
+                turret_facing: None,
+                teleport_seq: None,
+            }],
+            ..Default::default()
+        };
+        let mut cues = vec![
+            Cue {
+                frame: 2,
+                sequence: 0,
+                kind: CueKind::DamageApplied {
+                    entity: hidden,
+                    template: 0,
+                    pose: None,
+                },
+            },
+            Cue {
+                frame: 2,
+                sequence: 1,
+                kind: CueKind::EntityDestroyed {
+                    entity: hidden,
+                    template: 0,
+                    pose: None,
+                    warhead: Some(2),
+                },
+            },
+            Cue {
+                frame: 2,
+                sequence: 2,
+                kind: CueKind::DamageApplied {
+                    entity: formerly_seen,
+                    template: 0,
+                    pose: None,
+                },
+            },
+            Cue {
+                frame: 2,
+                sequence: 3,
+                kind: CueKind::EntityDestroyed {
+                    entity: formerly_seen,
+                    template: 0,
+                    pose: None,
+                    warhead: Some(2),
+                },
+            },
+        ];
+        retain_observed_cues(&mut cues, &[], Some(&previous));
+        assert_eq!(
+            cues.iter().map(|cue| cue.sequence).collect::<Vec<_>>(),
+            [2, 3]
+        );
+    }
 
     #[test]
     fn preserves_the_frame_protocol_layer_values() {

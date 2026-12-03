@@ -76,21 +76,25 @@ impl Sim {
                 area,
                 Some(Relation::Enemy),
                 budget,
-                |candidate, event, budget| {
+                |candidate, event, contact, budget| {
                     let target = candidate.entity;
-                    let Some(target_pose) = self.spatial_pose_slot(target) else {
+                    if !self.visible_to_slot(
+                        self.entities.owners[shooter.slot as usize],
+                        target,
+                        budget,
+                    )? {
                         return Ok(());
-                    };
+                    }
                     let mut target_area = exact_area;
                     target_area.radius = elevation_radius(
                         base_range,
                         elevation_factor(
                             &self.rules.elevation_model.range_by_delta,
                             source_pose.z,
-                            target_pose.z,
+                            contact.z,
                         ),
                     );
-                    if !targeting::inside_area(target_area, source_pose, target_pose) {
+                    if !targeting::inside_area(target_area, source_pose, contact) {
                         return Ok(());
                     }
                     if area.target_filter.is_none()
@@ -130,6 +134,9 @@ impl Sim {
                         Some(Relation::Enemy),
                         budget,
                     )? {
+                        return Ok(());
+                    }
+                    if !self.automatic_hit_possible(ability_id, target, budget)? {
                         return Ok(());
                     }
                     if best.is_none_or(|previous| candidate < previous) {

@@ -53,6 +53,7 @@ pub enum CueKind {
         entity: Handle,
         template: u32,
         pose: Option<Pose>,
+        warhead: Option<u32>,
     },
     DamageApplied {
         entity: Handle,

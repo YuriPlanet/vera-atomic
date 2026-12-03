@@ -19,14 +19,28 @@ use engine_client::{
     terrain::TerrainIndex,
 };
 use engine_map::CellCoord;
-use engine_render_proto::{Handle, RenderFramePacket};
+use engine_render_proto::{Handle, RenderFramePacket, ui::QueueKey};
 #[cfg(test)]
 use engine_schema::CastInput;
 use engine_schema::{AbilityId, Rules, Symbols};
 use engine_sim::{
-    AbilityTarget, CastId, Command, EntityId, HouseId, UiAbilityPhase, UiButtonContext,
-    UiObservationError,
+    AbilityTarget, CastId, Command, EntityId, HouseId, OperationId, ProductionOrderId,
+    UiAbilityPhase, UiButtonContext, UiObservationError,
 };
+
+fn production_operation(key: QueueKey, order: u64) -> Option<OperationId> {
+    let order = ProductionOrderId(order);
+    Some(match key {
+        QueueKey::Entity { entity, .. } => OperationId::EntityProduction {
+            entity: EntityId::from_wire(entity.0)?,
+            order,
+        },
+        QueueKey::House { manager } => OperationId::HouseProduction {
+            manager: engine_schema::QueueManagerId(manager),
+            order,
+        },
+    })
+}
 
 pub const LOCAL_HOUSE: HouseId = HouseId(0);
 pub(super) const MAX_LAYOUT_BYTES: usize = 1024 * 1024;
@@ -501,6 +515,17 @@ impl WindowSidebar {
     pub fn click(&mut self, point: [f32; 2], host: &SessionHost) -> Option<Command> {
         let command = self.sidebar.click(self.layout.as_ref()?, point);
         match command {
+            SidebarAction::ProductionHold { key, order, held } => {
+                Some(Command::SetProductionHold {
+                    house: LOCAL_HOUSE,
+                    operation: production_operation(key, order)?,
+                    held,
+                })
+            }
+            SidebarAction::ProductionCancel { key, order } => Some(Command::CancelOperation {
+                house: LOCAL_HOUSE,
+                operation: production_operation(key, order)?,
+            }),
             SidebarAction::RequestAbility { caster, ability } => {
                 let caster = EntityId::from_wire(caster.0)?;
                 self.ability_request(host, caster, ability)
@@ -541,6 +566,23 @@ impl WindowSidebar {
                 None
             }
             SidebarAction::Consumed | SidebarAction::Ignored => None,
+        }
+    }
+
+    pub fn right_click(&self, point: [f32; 2]) -> Option<Command> {
+        match self.sidebar.right_click(self.layout.as_ref()?, point) {
+            SidebarAction::ProductionHold { key, order, held } => {
+                Some(Command::SetProductionHold {
+                    house: LOCAL_HOUSE,
+                    operation: production_operation(key, order)?,
+                    held,
+                })
+            }
+            SidebarAction::ProductionCancel { key, order } => Some(Command::CancelOperation {
+                house: LOCAL_HOUSE,
+                operation: production_operation(key, order)?,
+            }),
+            _ => None,
         }
     }
 

@@ -11,6 +11,82 @@ use engine_schema::compile_ini;
 use std::{collections::BTreeMap, sync::Arc};
 
 struct Source(BTreeMap<String, Vec<u8>>);
+
+#[test]
+fn named_warhead_selects_death_layout_with_default_fallback() {
+    let compiled = compile_ini(
+        "rules.ini",
+        "[Warhead:Fire]\n[Warhead:Other]\n[Entity:Tank]\n",
+    )
+    .unwrap();
+    let text = "[Visual:Tank]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nSequence=Default\nDeathWarhead.Fire=Burn\n\
+        [Sequence:Default]\nInfDeath.Start=1\nInfDeath.Frames=2\n\
+        [Sequence:Burn]\nInfDeath.Start=3\nInfDeath.Frames=3\nInfDeath.Ticks=2\n";
+    let config =
+        VisualConfig::compile("visuals.ini", text, &compiled.rules, &compiled.symbols).unwrap();
+    let def = config
+        .definition(compiled.symbols.template("Tank").unwrap().0)
+        .unwrap();
+    let id = compiled
+        .symbols
+        .iter()
+        .find(|s| s.kind == engine_schema::RuleKind::Warhead && s.name == "Fire")
+        .unwrap()
+        .id;
+    assert_eq!(def.death_layout(Some(id)).unwrap().start, 3);
+    assert_eq!(def.death_duration_for(Some(id)), Some(6));
+    assert_eq!(def.death_layout(None).unwrap().start, 1);
+    assert_eq!(def.death_layout(Some(u32::MAX)).unwrap().start, 1);
+    let source = Source(BTreeMap::from([
+        ("unit.shp".into(), shp_frames(&[[1, 1]; 6])),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let unit = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let default = assets
+        .resolve_frame(&config, &unit, VisualPose::Death { elapsed_frames: 0 })
+        .unwrap();
+    let fire = assets
+        .resolve_frame(
+            &config,
+            &unit,
+            VisualPose::DeathByWarhead {
+                elapsed_frames: 0,
+                warhead: Some(id),
+            },
+        )
+        .unwrap();
+    let fallback = assets
+        .resolve_frame(
+            &config,
+            &unit,
+            VisualPose::DeathByWarhead {
+                elapsed_frames: 0,
+                warhead: Some(u32::MAX),
+            },
+        )
+        .unwrap();
+    assert!(!Arc::ptr_eq(&default.frame, &fire.frame));
+    assert!(Arc::ptr_eq(&default.frame, &fallback.frame));
+    assert!(
+        VisualConfig::compile(
+            "visuals.ini",
+            &text.replace("DeathWarhead.Fire", "DeathWarhead.Missing"),
+            &compiled.rules,
+            &compiled.symbols
+        )
+        .is_err()
+    );
+    assert!(
+        VisualConfig::compile(
+            "visuals.ini",
+            &text.replace("DeathWarhead.Fire=Burn", "DeathWarhead.Fire=Missing"),
+            &compiled.rules,
+            &compiled.symbols
+        )
+        .is_err()
+    );
+}
 impl ArchiveSource for Source {
     fn read(&self, name: &str, max: usize) -> Result<Option<SharedBytes>, AssetError> {
         match self.0.get(&name.to_ascii_lowercase()) {
@@ -755,6 +831,7 @@ Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
         template,
         entity,
         pose: None,
+        warhead: None,
     };
     let unrelated = CueKind::DamageApplied {
         template: u32::MAX,

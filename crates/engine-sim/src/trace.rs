@@ -370,7 +370,10 @@ impl Sim {
         let subject = match *command {
             Command::RequestAbility { caster, .. }
             | Command::SelectAbilityTarget { caster, .. } => Some(ScopeTarget::Entity(caster)),
-            Command::CancelOperation { operation, house } => Some(match operation {
+            Command::CancelOperation { operation, house }
+            | Command::SetProductionHold {
+                operation, house, ..
+            } => Some(match operation {
                 OperationId::EntityProduction { entity, .. }
                 | OperationId::EntityCast { entity, .. } => ScopeTarget::Entity(entity),
                 OperationId::HouseProduction { .. } => ScopeTarget::House(house),

@@ -372,6 +372,7 @@ mod tests {
             kind: CueKind::EntityDestroyed {
                 entity: Handle(1),
                 template: 0,
+                warhead: None,
                 pose: Some(Pose {
                     position: Point { x: 0, y: 0, z: 0 },
                     layer: Layer::Ground,

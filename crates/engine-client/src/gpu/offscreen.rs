@@ -426,6 +426,7 @@ mod tests {
                     opacity: 1.0,
                     primary: true,
                     pickable: true,
+                    pick_through: false,
                 }],
             };
             let camera = Camera {
@@ -491,6 +492,7 @@ mod tests {
                     opacity,
                     primary: true,
                     pickable: true,
+                    pick_through: false,
                 }
             };
         let render = |scene: &SpriteScene| {
@@ -600,6 +602,7 @@ mod tests {
                     opacity,
                     primary: true,
                     pickable: true,
+                    pick_through: false,
                     frame: Arc::new(SpriteFrame::new(
                         1,
                         1,

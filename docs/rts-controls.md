@@ -5,6 +5,8 @@
 | 操作 | 默认输入 |
 | --- | --- |
 | 停止、就地警戒 | `S`、`G`，就地警戒保留各单位当前落脚格或已经预留的下一格 |
+| 散开 | `X` 给受控地面单位选择附近合法空格 |
+| 采集 | 选中采集单位并右键点有库存的资源格，单位按声明往返采集和卸货 |
 | 普通攻击 | 选中武装单位并点击敌方实体 |
 | 攻移、指定警戒区 | `Ctrl+Shift` 加左键、`Ctrl+Alt` 加左键 |
 | 强攻地格或实体、强移 | `Ctrl` 加左键、`Alt` 加左键 |
@@ -20,7 +22,7 @@
 
 攻移与警戒复用武器的索敌条件和预算。攻移交战后继续原路线，警戒追击受警戒点附近的武器搜索范围约束，失去目标后返回。停止会让单位走完已预留的一格并清空移动订单。强攻实体保留显式实体筛选，允许覆盖缺省敌对关系。强攻地格校验地层、表面、射程和选择条件，`TargetFilter` 与交互标签索引用于实体候选。地格可发射弹体或触发正半径溅射，受害者按弹头命中规则处理。只具备直接命中能力的空槽会让出选择，实际提交的射击才开始冷却。[移动回归](../crates/engine-sim/tests/combat_movement.rs) · [强攻回归](../crates/engine-sim/tests/force_attack.rs)
 
-窗口可用 `--hotkeys INI` 读取局部键位覆盖。`[Hotkeys]` 支持 `Stop`、`Guard`、`Deploy`、`Repair`、`Sell`、`Route`、`Structure`、`Defense`、`Infantry`、`Unit`、`SelectType`、`Home` 和 `Event`。每个值为一枚 ASCII 字母或 `Space`，最终绑定需各自唯一。`EdgeScroll=yes` 开启贴边滚屏。编组数字、鼠标组合与 `Esc`、`Enter` 使用表中的固定行为。[键位配置与回归](../crates/engine-client/src/bin/support/window_controls/hotkeys.rs)
+窗口可用 `--hotkeys INI` 读取局部键位覆盖。`[Hotkeys]` 支持 `Stop`、`Guard`、`Scatter`、`Deploy`、`Repair`、`Sell`、`Route`、`Structure`、`Defense`、`Infantry`、`Unit`、`SelectType`、`Home` 和 `Event`。每个值为一枚 ASCII 字母或 `Space`，最终绑定需各自唯一。`EdgeScroll=yes` 开启贴边滚屏。编组数字、鼠标组合与 `Esc`、`Enter` 使用表中的固定行为。[键位配置与回归](../crates/engine-client/src/bin/support/window_controls/hotkeys.rs)
 
 悬停战术地图时，光标反映当前下令方式及可用性，单位和建筑显示生命条。移动标记为绿色，攻击和强攻为红色，标记在目标处收拢。侧栏上悬停能看到名称、费用和当前状态，`Shift` 加左键按可用队列和余额提交最多五次。建筑就绪时可点击建造条目进入占地预览，也可从原放置页进入。小地图地形按场景缓存，上层显示阵营、当前战术视口和事件标记，阵营取视觉配置 `[House:N]` 的代表色，缺省使用 32 色表。[侧栏回归](../crates/engine-client/src/bin/support/window_sidebar/tests.rs) · [小地图配色回归](../crates/engine-client/src/bin/support/window_minimap.rs)
 

@@ -19,6 +19,7 @@ use engine_render_proto::{
 };
 
 mod animation;
+mod cloak;
 mod effects;
 mod gauges;
 mod markers;
@@ -42,6 +43,7 @@ pub struct SceneVisuals {
     pub sprites: SpriteScene,
     pub authored_sprites: usize,
     animation: animation::Animation,
+    cloak: cloak::CloakFades,
     body_samples: Vec<subframe::Sample>,
     effects: Vec<Effect>,
     smudges: Smudges,
@@ -97,8 +99,22 @@ impl SceneVisuals {
 
     pub fn copy_transients(&mut self, previous: &Self) {
         self.animation.copy_transients(&previous.animation);
+        self.cloak.clone_from(&previous.cloak);
         self.effects.clone_from(&previous.effects);
         self.smudges.copy_from(&previous.smudges);
+    }
+
+    pub fn observe_cloak(
+        &mut self,
+        frame: &RenderFramePacket,
+        host: &engine_client::session::SessionHost,
+    ) {
+        self.cloak
+            .observe(frame, self.assets.as_ref().map(|(config, _)| config), host);
+    }
+
+    pub fn apply_cloak(&self, sprites: &mut SpriteScene, frame: u64, alpha: f32) {
+        self.cloak.apply(sprites, frame, alpha);
     }
 
     pub fn update(
@@ -124,6 +140,27 @@ impl SceneVisuals {
         self.sprites.instances.clear();
         self.body_samples.clear();
         self.authored_sprites = 0;
+        for resource in frame.resources.iter() {
+            if resource.amount <= 0 || resource.capacity <= 0 {
+                continue;
+            }
+            let stage = ((i128::from(resource.amount.min(resource.capacity)) * 12 - 1)
+                / i128::from(resource.capacity)
+                + 1) as u8;
+            self.sprites.instances.push(SpriteInstance {
+                entity: Handle(u64::MAX),
+                frame: self.markers.resource(resource.resource, stage),
+                position: [
+                    resource.x as f32 + 0.5,
+                    resource.y as f32 + 0.5,
+                    f32::from(resource.height) * (13.0 / 32.0) + 0.01,
+                ],
+                opacity: 1.0,
+                primary: false,
+                pickable: false,
+                pick_through: true,
+            });
+        }
         self.animation.index_targets(frame);
         if let Some((config, assets)) = &mut self.assets {
             self.animation
@@ -168,6 +205,7 @@ impl SceneVisuals {
                         opacity: resolved.opacity,
                         primary: false,
                         pickable: layer.pickable,
+                        pick_through: false,
                     });
                 }
                 let pose = def.pose_with_motion(now, started, moving);
@@ -191,6 +229,7 @@ impl SceneVisuals {
                     opacity: resolved.opacity,
                     primary: true,
                     pickable: true,
+                    pick_through: false,
                 });
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     !layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
@@ -217,6 +256,7 @@ impl SceneVisuals {
                         opacity: resolved.opacity,
                         primary: false,
                         pickable: layer.pickable,
+                        pick_through: false,
                     });
                 }
                 self.authored_sprites += 1;
@@ -234,6 +274,7 @@ impl SceneVisuals {
                     opacity: marker_opacity(entity, visual_alpha),
                     primary: true,
                     pickable: true,
+                    pick_through: false,
                 });
             }
         }
@@ -441,6 +482,7 @@ mod tests {
                     entity,
                     template,
                     pose,
+                    warhead: None,
                 }
             } else {
                 CueKind::DamageApplied {

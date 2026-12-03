@@ -417,6 +417,7 @@ fn mapped_sprite_skips_only_its_placeholder_and_effects_batch() {
             opacity: 1.0,
             primary: true,
             pickable: true,
+            pick_through: false,
         }],
     };
     let mut result = build_with_sprites(

@@ -16,9 +16,19 @@ const FACING_STEP: u16 = 2048;
 pub struct MarkerFrames {
     frames: BTreeMap<(u16, u32), Arc<SpriteFrame>>,
     blueprint: Option<Arc<SpriteFrame>>,
+    resources: BTreeMap<(u8, u8), Arc<SpriteFrame>>,
 }
 
 impl MarkerFrames {
+    /// A bounded cache of twelve amount stages and eight resource colors.
+    pub fn resource(&mut self, kind: u32, stage: u8) -> Arc<SpriteFrame> {
+        let key = ((kind % 8) as u8, stage.clamp(1, 12));
+        Arc::clone(
+            self.resources
+                .entry(key)
+                .or_insert_with(|| Arc::new(raster_resource(key.0, key.1))),
+        )
+    }
     pub fn frame(&mut self, facing: u16, house: u32) -> Arc<SpriteFrame> {
         let direction = facing.wrapping_add(FACING_STEP / 2) / FACING_STEP * FACING_STEP;
         let house = house % 32;
@@ -36,6 +46,34 @@ impl MarkerFrames {
                 .get_or_insert_with(|| Arc::new(raster_blueprint())),
         )
     }
+}
+
+fn raster_resource(kind: u8, stage: u8) -> SpriteFrame {
+    const PALETTE: [[u8; 3]; 8] = [
+        [225, 184, 50],
+        [80, 205, 220],
+        [188, 98, 220],
+        [98, 212, 112],
+        [232, 112, 75],
+        [122, 147, 238],
+        [220, 126, 181],
+        [204, 204, 204],
+    ];
+    const W: usize = 20;
+    const H: usize = 12;
+    let mut rgba = vec![0; W * H * 4];
+    let mut depth = vec![0.0; W * H];
+    let color = PALETTE[kind as usize];
+    for n in 0..usize::from(stage) {
+        let x = 2 + (n * 7 % 16);
+        let y = 2 + (n * 5 % 8);
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1)] {
+            let at = (y + dy) * W + x + dx;
+            rgba[at * 4..at * 4 + 4].copy_from_slice(&[color[0], color[1], color[2], 255]);
+            depth[at] = (y + dy) as f32 - 5.0;
+        }
+    }
+    SpriteFrame::new(W as u32, H as u32, -10, -6, rgba, depth)
 }
 
 fn edge([ax, ay]: [f32; 2], [bx, by]: [f32; 2], [x, y]: [f32; 2]) -> f32 {

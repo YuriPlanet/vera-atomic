@@ -4,6 +4,10 @@
 
 `RequestAbility` 绑定玩家 House、工厂句柄和已挂载能力。`CancelOperation` 的 `EntityProduction` 目标包含工厂句柄和订单 ID。错误请求返回诊断，当帧仍可执行其他命令。成功入队才扣款。取消订单或销毁 Entity 队列的工厂时，将未出厂订单的实扣金额退给原付款 House，并按计数器上限限幅。
 
+`SetProductionHold` 对指定 Entity 或 House 订单显式暂停或恢复。暂停保留已完成工时、付款和队列位置，阻止扣款和出厂；工厂、速度或资金变化不解除手动暂停。资金不足的自动停表仍可在到账后自动恢复。侧栏同一生产按钮首次右键暂停、再次右键取消退款，左键恢复手动暂停。此处为 VERA Atomic 交互规格，不声明已对原版游戏实测。[纯 INI 运行回归](../crates/engine-sim/tests/production_during_charge.rs)
+
+元逻辑检视：① 暂停不是周期筛选及效果链，必须在工时和出厂提交前同步截断；② 没有新增专属 INI 参数，沿用队列和工作时钟；③ 可暂停工时也适用于技能充能、冷却和通用计时任务；④ 实现仅补充操作状态并复用工作时钟及到期索引，不增设逐帧扫描。关联回归验证资金唤醒、恢复、工厂替换和退款；性能规模尚未单独实测。
+
 `Scope=House` 按 House 和队列管理器共享容量与订单。每笔订单优先使用自己的工厂。工厂不可用时，按槽位选择同 House、挂载对应能力且可用的后备工厂，并按该工厂的 `BuildSpeed` 结算进度。没有合格工厂的订单暂停并保留进度，让出并发槽，直到工厂恢复。即使失去最后一座工厂，付款 House 仍可按管理器查询队列，或用 `CancelOperation` 的 `HouseProduction` 目标和订单 ID 取消并释放队列额度。[House 队列运行回归](../crates/engine-sim/tests/house_production.rs)
 
 事件效果 `Eff_EnqueueAbility(Self|Source|Target,能力)` 使用选择器绑定工厂，并验证工厂挂载、启动条件、队列容量和费用。同桶竞争按队列、工厂槽位和能力 ID 仲裁；预付费用与其他计数器写入合并，事件改名不影响结果。[入队竞争运行回归](../crates/engine-sim/tests/event_enqueue.rs)
@@ -25,6 +29,10 @@
 实体工厂进入离图容器时保留付款和已完成的工时，暂停生产与出厂。退出后按当前 `BuildSpeed` 继续，已经完成的订单可尝试出厂。House 订单仍可由合格的在图工厂接手。在图挂点使用随宿主变换后的坐标探查出口。多格单位的全部占地必须可用，每帧的出口工作按候选足迹预留并计费。单格实体的所有有效出口均被阻挡时，工厂可以请求一名符合条件的友军从出口让开一格。[容器内工厂回归](../crates/engine-sim/tests/contained_production.rs) · [让格回归](../crates/engine-sim/tests/local_yield.rs)
 
 ## 自动奖励与矿车经济
+
+采集导航由 `RouteCycle` 组合既有瓦片资源、实体计数器、目标过滤器和具名事件：到达矿格后的采集仍由 `TileResource.Pulse` 和 `Eff_TransferTileCounter` 处理，只有到达自身所属且匹配过滤器的建筑实际占地相邻格后，循环任务才发送结算信号，由事件调用 `Eff_TransferCounterScaled`。账户空间不足时货物保留并按声明周期重试；矿格耗尽或装满后返航，结算后回原矿，原矿耗尽再寻新矿。玩家与 AI 均通过 `Gather` 命令选择资源类型和可选目标格。
+
+新增底座的四步检视：货物状态、采集脉冲、筛选条件与结算效果均可拆成既有原语；`RouteCycle` 字段直接引用这些原语，不另存资金倍率或采集数量；可复用的底层能力是带条件终点的持续寻址和抵达信号，可用于补给、回收或采集等不同路线任务；现有事件图缺少持续的瓦片目标寻址与回到相邻有效对象的执行状态，因此该状态和有界重试位于仿真，交易规则仍由纯 INI 事件描述。行为以 [运行回归](../crates/engine-sim/tests/gather.rs) 为准；规模性能尚未实测。
 
 生产能力可用 `TriggerMode=Auto`，配合正数的 House 计数费用和 `StartCondition`。余额增加、条件标签变化或队列腾空时，按槽位挑选首个合格的空闲工厂。自动检查每帧最多 65,536 次工作，单个能力的启动条件合计最多 4,096 次；条件预算不足时从原候选重试。手动生产条件使用独立的每 House 帧预算，耗尽时返回 `AdmissionWorkLimit`。事件也可用 `Eff_EnqueueAbility(工厂,能力)` 请求同一队列，预付费用和入队占槽一起仲裁。黄金 06 用实际出厂事件累计进度，用同一生产费用扣除一个门槛。待发额度保存在 House 计数器中，工厂销毁时未出厂奖励退回该计数器。[纯 INI 原稿](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) · [运行回归](../crates/engine-sim/tests/production_reward.rs)
 

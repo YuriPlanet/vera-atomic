@@ -89,6 +89,9 @@ pub fn interpolate(
         }
     }
     for sprite in &mut sprites.instances {
+        if sprite.pick_through {
+            continue;
+        }
         if let Some(offset) = offsets.get(&sprite.entity) {
             for (position, delta) in sprite.position.iter_mut().zip(offset) {
                 *position += delta;
@@ -188,6 +191,7 @@ mod tests {
                     opacity: 1.0,
                     primary: true,
                     pickable: true,
+                    pick_through: false,
                 })
                 .collect(),
         };
@@ -195,6 +199,44 @@ mod tests {
         assert_eq!(sprites.instances[0].position, [0.5, 1.0, 1.5]);
         assert_eq!(sprites.instances[1].position, [1.0, 2.0, 3.0]);
         assert_eq!(sprites.instances[2].position, [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn interpolation_shares_resource_snapshot_and_keeps_ground_decoration_fixed() {
+        let mut old = RenderFramePacket {
+            frame: 1,
+            ..Default::default()
+        };
+        old.entities.push(entity(1, 0, Some(0)));
+        let mut now = RenderFramePacket {
+            frame: 2,
+            ..Default::default()
+        };
+        now.entities.push(entity(1, 1_i64 << 32, Some(0)));
+        now.resources = vec![engine_render_proto::ResourceCell {
+            x: 0,
+            y: 0,
+            height: 0,
+            resource: 0,
+            amount: 1,
+            capacity: 2,
+        }]
+        .into();
+        let image = Arc::new(SpriteFrame::new(1, 1, 0, 0, vec![255; 4], vec![0.0]));
+        let scene = SpriteScene {
+            instances: vec![SpriteInstance {
+                entity: Handle(1),
+                frame: image,
+                position: [0.5, 0.5, 0.0],
+                opacity: 1.0,
+                primary: false,
+                pickable: false,
+                pick_through: true,
+            }],
+        };
+        let (interpolated, sprites) = interpolate(&old, &now, &scene, 0.5);
+        assert!(Arc::ptr_eq(&interpolated.resources, &now.resources));
+        assert_eq!(sprites.instances[0].position, [0.5, 0.5, 0.0]);
     }
 
     #[test]

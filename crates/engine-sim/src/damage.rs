@@ -257,7 +257,7 @@ impl Sim {
             self.entities.health.insert(hit.target.slot, next);
             self.damage.remaining = old.saturating_sub(next);
             if old > next {
-                self.presentation_entity_event(hit.target, false);
+                self.presentation_damage_applied(hit.target, hit.warhead.filter(|_| next == 0));
             }
             self.damage_event::<TRACE>(hit, Phase::PostTake, frame_derived, fused, &mut chain);
             if old > next
@@ -267,12 +267,21 @@ impl Sim {
             {
                 self.damage_event::<TRACE>(hit, Phase::PostDeal, frame_derived, fused, &mut chain);
             }
-        }
-        if next == 0 && self.is_alive_slot(hit.target) {
-            self.damage_event::<TRACE>(hit, Phase::Death, frame_derived, fused, &mut chain);
-            if self.is_alive_slot(hit.target) {
-                self.destroy_entity_with_refund::<TRACE>(hit.target, true);
+            if old > next
+                && next > 0
+                && let Some(source) = hit.source
+            {
+                self.retaliate_after_damage(hit.target, source);
             }
+        }
+        if next == 0 {
+            if self.is_alive_slot(hit.target) {
+                self.damage_event::<TRACE>(hit, Phase::Death, frame_derived, fused, &mut chain);
+                if self.is_alive_slot(hit.target) {
+                    self.destroy_entity_with_refund::<TRACE>(hit.target, true);
+                }
+            }
+            self.finish_presentation_hit();
         }
     }
 

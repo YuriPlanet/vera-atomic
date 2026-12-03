@@ -213,6 +213,18 @@ impl super::super::App {
                     self.orders.push_back(PendingInput::Ability(command));
                 }
             }
+            WindowKey::Action(Action::Scatter) => {
+                let entities = self.movable_selected();
+                if !entities.is_empty() {
+                    self.orders
+                        .push_back(PendingInput::Ability(Command::Scatter {
+                            house: LOCAL_HOUSE,
+                            entities,
+                        }));
+                }
+                self.target_mode = None;
+                self.patrol = None;
+            }
             WindowKey::Action(Action::Deploy) => {
                 self.tactical_selected(engine_client::sidebar::TacticalAbility::Deploy)
             }

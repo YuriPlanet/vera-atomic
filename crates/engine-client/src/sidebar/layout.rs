@@ -36,6 +36,15 @@ pub enum SidebarAction {
         caster: Handle,
         ability: AbilityId,
     },
+    ProductionHold {
+        key: QueueKey,
+        order: u64,
+        held: bool,
+    },
+    ProductionCancel {
+        key: QueueKey,
+        order: u64,
+    },
     PreviewBlueprint {
         entity: Handle,
         ability: Option<AbilityId>,
@@ -64,6 +73,7 @@ pub struct SidebarLayout {
     revision: u64,
     hits: Vec<([f32; 4], Hit)>,
     details: Vec<([f32; 4], Vec<String>, usize)>,
+    production_hits: Vec<([f32; 4], QueueKey, u64, bool)>,
 }
 impl SidebarLayout {
     pub fn batch_limit_at(&self, point: [f32; 2]) -> usize {
@@ -131,12 +141,31 @@ impl SidebarLayout {
                     Hit::Panel(panel) if panel != self.panel => Some(SidebarHit::Panel(panel)),
                     Hit::Button(
                         action @ (SidebarAction::RequestAbility { .. }
+                        | SidebarAction::ProductionHold { .. }
                         | SidebarAction::PreviewBlueprint { .. }),
                     ) => Some(SidebarHit::Button(action)),
                     _ => None,
                 })
             })
             .flatten()
+    }
+
+    pub fn production_action_at(&self, point: [f32; 2]) -> Option<SidebarAction> {
+        self.production_hits
+            .iter()
+            .rev()
+            .find(|(bounds, ..)| contains(*bounds, point))
+            .map(|&(_, key, order, held)| {
+                if held {
+                    SidebarAction::ProductionCancel { key, order }
+                } else {
+                    SidebarAction::ProductionHold {
+                        key,
+                        order,
+                        held: true,
+                    }
+                }
+            })
     }
 }
 fn contains(rect: [f32; 4], p: [f32; 2]) -> bool {
@@ -255,6 +284,7 @@ impl Sidebar {
             revision: self.revision,
             hits: Vec::new(),
             details: Vec::new(),
+            production_hits: Vec::new(),
         };
         let foreground = [0.92, 0.92, 0.88, 1.0];
         rect(&mut out.draws, bounds, bounds, [0.06, 0.08, 0.09, 0.96]);
@@ -481,6 +511,8 @@ impl Sidebar {
             let mut ratio = None;
             let mut enabled = can_rule;
             let mut batch_limit = 1;
+            let mut production_hit = None;
+            let mut resume = None;
             let ready = match def.action {
                 Action::RequestAbility(ability) => {
                     self.ready.iter().find(|(id, _, _)| *id == ability).copied()
@@ -562,9 +594,22 @@ impl Sidebar {
                                 if let Some(order) =
                                     queue.orders.iter().find(|order| order.ability == ability.0)
                                 {
+                                    production_hit = Some((queue.key, order.id, order.held));
+                                    if order.held {
+                                        resume = Some(SidebarAction::ProductionHold {
+                                            key: queue.key,
+                                            order: order.id,
+                                            held: false,
+                                        });
+                                        enabled = true;
+                                    }
                                     status = format!(
                                         "{} {}/{}",
-                                        production_phase(self, order.phase),
+                                        if order.waiting_for_funds && !order.held {
+                                            self.text("UI:NOFUNDS", "NO FUNDS")
+                                        } else {
+                                            production_phase(self, order.phase)
+                                        },
                                         queue.orders.len(),
                                         queue.capacity
                                     );
@@ -603,7 +648,9 @@ impl Sidebar {
                                 status = self.text("UI:ABILITYUNKNOWN", "ABILITY UNKNOWN").into();
                             }
                         }
-                        caster.map(|caster| SidebarAction::RequestAbility { caster, ability })
+                        resume.or_else(|| {
+                            caster.map(|caster| SidebarAction::RequestAbility { caster, ability })
+                        })
                     }
                 }
             };
@@ -644,6 +691,9 @@ impl Sidebar {
                     details.extend(def.conditions.iter().take(6).cloned());
                 }
                 out.details.push((visible, details, batch_limit));
+                if let Some((key, order, held)) = production_hit {
+                    out.production_hits.push((visible, key, order, held));
+                }
                 // A partially clipped row is never activated outside its visible area.
                 out.hits.push((
                     visible,
@@ -731,5 +781,17 @@ impl Sidebar {
             }
         }
         SidebarAction::Consumed
+    }
+
+    pub fn right_click(&self, layout: &SidebarLayout, point: [f32; 2]) -> SidebarAction {
+        if !layout.contains(point) {
+            return SidebarAction::Ignored;
+        }
+        if layout.panel != self.active || layout.revision != self.revision {
+            return SidebarAction::Consumed;
+        }
+        layout
+            .production_action_at(point)
+            .unwrap_or(SidebarAction::Consumed)
     }
 }

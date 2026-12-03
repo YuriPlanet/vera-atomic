@@ -142,6 +142,7 @@ fn budget_clear(host: &SessionHost) -> bool {
         && !sim.movement_work().yield_modifier_budget_exhausted
         && !sim.status_validation_diagnostic()
         && sim.tile_resource_diagnostic().is_none()
+        && sim.gather_diagnostic().is_none()
 }
 
 #[test]
@@ -198,7 +199,7 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
     let mut expected = Vec::new();
     let mut strike_damage = None;
     let mut peak_work = 0;
-    let mut defeat = None;
+    let mut defeats = [None; 2];
     for _ in 0..DEFAULT_FRAMES {
         let old_money = houses.map(|house| house_counter(&first.host, house, "Money"));
         let old_yard_health = yard_health(&first.host, HouseId(1));
@@ -226,13 +227,13 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         let first_strike_before = observed[0].strike;
         for (index, &house) in houses.iter().enumerate() {
             observed[index].observe(&first.host, house, old_money[index]);
+            if sim.house_outcome(house) == Some(HouseOutcome::Defeated) {
+                defeats[index].get_or_insert(sim.frame());
+            }
         }
         if first_strike_before.is_none() && observed[0].strike.is_some() {
             let remaining = yard_health(&first.host, HouseId(1)).unwrap_or(0);
             strike_damage = old_yard_health.map(|before| before - remaining);
-        }
-        if sim.house_outcome(HouseId(0)) == Some(HouseOutcome::Defeated) {
-            defeat.get_or_insert(sim.frame());
         }
         if winner(&first).is_some() {
             break;
@@ -240,11 +241,18 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
     }
     let sim = first.host.sim();
     println!("milestones={observed:?} strike_damage={strike_damage:?}");
-    assert_eq!(winner(&first), Some(HouseId(1)));
-    assert_eq!(sim.house_outcome(HouseId(0)), Some(HouseOutcome::Defeated));
+    let winning_house = winner(&first).expect("the match must reach victory");
+    let losing_house = houses
+        .into_iter()
+        .find(|house| *house != winning_house)
+        .unwrap();
+    assert_eq!(
+        sim.house_outcome(losing_house),
+        Some(HouseOutcome::Defeated)
+    );
     let base = first.host.symbols().tag("BaseCore").unwrap();
     assert!(sim.entities().all(|entity| {
-        sim.owner(entity) != Some(HouseId(0)) || !sim.has_tag(ScopeTarget::Entity(entity), base)
+        sim.owner(entity) != Some(losing_house) || !sim.has_tag(ScopeTarget::Entity(entity), base)
     }));
     assert!(observed.iter().all(Milestones::ordered), "{observed:?}");
     assert!(
@@ -257,7 +265,7 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
     );
     let final_frame = sim.frame();
     let mut replay = first.host.finish_recording().unwrap();
-    let mut mark = [[None; 4]; 2];
+    let mut mark = [[None; 5]; 2];
     let mut first_input = None;
     for index in 0..replay.frame_count() {
         let commands = replay.frame_commands_mut(index).unwrap();
@@ -273,6 +281,7 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
                 Command::Move { house, .. } => (house, Some(0)),
                 Command::AttackMove { house, .. } => (house, Some(1)),
                 Command::Attack { house, .. } => (house, Some(2)),
+                Command::Gather { house, .. } => (house, Some(4)),
                 Command::SelectAbilityTarget {
                     house,
                     target: AbilityTarget::Cell(_),
@@ -289,13 +298,16 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
     }
     assert!(
         mark.iter()
-            .all(|house| (0..2).all(|kind| house[kind].is_some()) && house[3].is_some())
+            .all(|house| (0..2).all(|kind| house[kind].is_some())
+                && house[3].is_some()
+                && house[4].is_some())
             && mark.iter().any(|house| house[2].is_some()),
         "{mark:?}"
     );
     let replayed = first.host.verify(&replay).unwrap();
     assert_eq!(replayed, expected);
-    assert_eq!(replayed.len(), 2501);
+    assert_eq!(replayed.len() as u64 + 1, final_frame);
+    let defeat = defeats[losing_house.0 as usize];
     assert_eq!(defeat, Some(final_frame - 1));
     let digest = replayed
         .iter()
@@ -303,12 +315,13 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
             engine_math::mix_u64(digest ^ hash)
         });
     println!(
-        "defeat={} victory={final_frame} commands={mark:?} recorded={} final={:016x} digest={digest:016x} peak_ai_work={peak_work}",
+        "winner={} defeat={} victory={final_frame} commands={mark:?} recorded={} final={:016x} digest={digest:016x} peak_ai_work={peak_work}",
+        winning_house.0,
         defeat.unwrap(),
         replayed.len(),
         replayed.last().unwrap()
     );
-    assert_eq!(digest, 0xc35a_0dbe_f08c_2a7f);
+    assert_eq!(digest, 0xc352_c123_da87_0cae);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(

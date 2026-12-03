@@ -265,6 +265,166 @@ fn units(s: &Case) -> usize {
 }
 
 #[test]
+fn manual_hold_survives_funding_and_resumes_only_on_command() {
+    for scope in ["Entity", "House"] {
+        let mut s = setup(scope, 10);
+        s.sim.step(&[request(&s)]).unwrap();
+        s.sim.step(&[]).unwrap();
+        s.sim.step(&[]).unwrap();
+        let order = s.sim.production_queue(s.factory)[0].id;
+        let operation = if scope == "Entity" {
+            OperationId::EntityProduction {
+                entity: s.factory,
+                order,
+            }
+        } else {
+            OperationId::HouseProduction {
+                manager: s.manager,
+                order,
+            }
+        };
+        s.sim
+            .step(&[Command::SetProductionHold {
+                house: HouseId(0),
+                operation,
+                held: true,
+            }])
+            .unwrap();
+        let credit = add(ScopeTarget::House(HouseId(0)), s.money, 30);
+        s.sim.step(&[credit]).unwrap();
+        for _ in 0..5 {
+            s.sim.step(&[]).unwrap();
+        }
+        assert_eq!(
+            money(&s),
+            30,
+            "{scope}: credit must not resume a manual hold"
+        );
+        assert_eq!(units(&s), 0);
+        s.sim
+            .step(&[Command::SetProductionHold {
+                house: HouseId(0),
+                operation,
+                held: false,
+            }])
+            .unwrap();
+        for _ in 0..5 {
+            s.sim.step(&[]).unwrap();
+        }
+        assert_eq!(money(&s), 0);
+        assert_eq!(units(&s), 1);
+    }
+}
+
+#[test]
+fn held_house_order_keeps_payment_across_factory_loss_and_can_refund() {
+    let mut s = setup("House", 100);
+    s.sim.step(&[request(&s)]).unwrap();
+    s.sim.step(&[]).unwrap();
+    let order = s.sim.production_queue(s.factory)[0].id;
+    let operation = OperationId::HouseProduction {
+        manager: s.manager,
+        order,
+    };
+    s.sim
+        .step(&[Command::SetProductionHold {
+            house: HouseId(0),
+            operation,
+            held: true,
+        }])
+        .unwrap();
+    let paid = money(&s);
+    s.sim
+        .step(&[Command::Despawn { entity: s.factory }])
+        .unwrap();
+    s.sim.step(&[spawn(s.factory_type, 4, 5)]).unwrap();
+    for _ in 0..5 {
+        s.sim.step(&[]).unwrap();
+    }
+    assert_eq!(money(&s), paid);
+    assert_eq!(units(&s), 0);
+    s.sim
+        .step(&[Command::CancelOperation {
+            house: HouseId(0),
+            operation,
+        }])
+        .unwrap();
+    assert_eq!(money(&s), 100);
+    assert_eq!(s.sim.production_work().pending_orders, 0);
+}
+
+#[test]
+fn held_completed_order_does_not_retry_blocked_exit_until_resumed() {
+    let mut s = setup("Entity", 100);
+    s.sim
+        .step(&[
+            spawn(s.host_type, 5, 5),
+            spawn(s.host_type, 4, 6),
+            request(&s),
+        ])
+        .unwrap();
+    for _ in 0..4 {
+        s.sim.step(&[]).unwrap();
+    }
+    let order = s.sim.production_queue(s.factory)[0].id;
+    let operation = OperationId::EntityProduction {
+        entity: s.factory,
+        order,
+    };
+    s.sim
+        .step(&[Command::SetProductionHold {
+            house: HouseId(0),
+            operation,
+            held: true,
+        }])
+        .unwrap();
+    let blocker = s
+        .sim
+        .entities()
+        .find(|&id| s.sim.template(id) == Some(s.host_type))
+        .unwrap();
+    s.sim.step(&[Command::Despawn { entity: blocker }]).unwrap();
+    for _ in 0..4 {
+        s.sim.step(&[]).unwrap();
+        assert_eq!(s.sim.production_work().attempts, 0);
+        assert_eq!(units(&s), 0);
+    }
+    s.sim
+        .step(&[Command::SetProductionHold {
+            house: HouseId(0),
+            operation,
+            held: false,
+        }])
+        .unwrap();
+    assert_eq!(units(&s), 1);
+}
+
+#[test]
+fn hold_rejects_wrong_queue_scope_without_changing_order() {
+    let mut s = setup("Entity", 100);
+    s.sim.step(&[request(&s)]).unwrap();
+    let order = s.sim.production_queue(s.factory)[0].id;
+    s.sim
+        .step(&[Command::SetProductionHold {
+            house: HouseId(0),
+            operation: OperationId::HouseProduction {
+                manager: s.manager,
+                order,
+            },
+            held: true,
+        }])
+        .unwrap();
+    assert_eq!(
+        s.sim.production_diagnostics()[0].kind,
+        ProductionDiagnosticKind::InvalidOrder
+    );
+    for _ in 0..5 {
+        s.sim.step(&[]).unwrap();
+    }
+    assert_eq!(units(&s), 1);
+}
+
+#[test]
 fn charges_evenly_and_preserves_completed_order_until_exit_is_clear() {
     let mut s = setup("Entity", 100);
     s.sim

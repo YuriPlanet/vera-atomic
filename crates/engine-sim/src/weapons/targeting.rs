@@ -31,6 +31,71 @@ pub(super) fn inside_area(area: SearchAreaDef, origin: SpatialPose, target: Spat
 }
 
 impl Sim {
+    pub(crate) fn has_occupied_multi_cell_footprint(
+        &self,
+        target: SlotHandle,
+        pose: SpatialPose,
+    ) -> bool {
+        spatial::is_base_ground(pose)
+            && self.template_slot(target).is_some_and(|template| {
+                self.rules.templates()[template.0 as usize].footprint.len() > 1
+            })
+            && self.movement.occupant(pose.position.cell_floor()) == Some(target)
+    }
+    /// Return the nearest occupied footprint cell, retaining the target's
+    /// layer and height. Ordinary and unoccupied entities retain their pose.
+    pub(crate) fn weapon_contact_pose(
+        &self,
+        origin: SpatialPose,
+        target: SlotHandle,
+        budget: &mut usize,
+    ) -> Result<Option<(SpatialPose, CellCoord)>, ()> {
+        let Some(pose) = self.spatial_pose_slot(target) else {
+            return Ok(None);
+        };
+        let anchor = pose.position.cell_floor();
+        let Some(template) = self.template_slot(target) else {
+            return Ok(None);
+        };
+        let footprint = &self.rules.templates()[template.0 as usize].footprint;
+        if !self.has_occupied_multi_cell_footprint(target, pose) {
+            return Ok(Some((pose, anchor)));
+        }
+        let mut best = None;
+        for &(dx, dy) in footprint {
+            spend(budget)?;
+            let (Some(x), Some(y)) = (anchor.x.checked_add(dx), anchor.y.checked_add(dy)) else {
+                continue;
+            };
+            let cell = CellCoord { x, y };
+            if self.movement.occupant(cell) != Some(target) {
+                continue;
+            }
+            let position = Position {
+                x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
+                y: SimFixed::from_bits((i64::from(y) << 32) + (1 << 31)),
+            };
+            let dx = i128::from(origin.position.x.to_bits()) - i128::from(position.x.to_bits());
+            let dy = i128::from(origin.position.y.to_bits()) - i128::from(position.y.to_bits());
+            let Some(distance) = dx
+                .checked_mul(dx)
+                .and_then(|x| dy.checked_mul(dy).and_then(|y| x.checked_add(y)))
+            else {
+                continue;
+            };
+            let candidate = (distance, y, x, cell, position);
+            if best
+                .as_ref()
+                .is_none_or(|old: &(i128, i32, i32, CellCoord, Position)| {
+                    (candidate.0, candidate.1, candidate.2) < (old.0, old.1, old.2)
+                })
+            {
+                best = Some(candidate);
+            }
+        }
+        Ok(best.map(|(_, _, _, cell, position)| (SpatialPose { position, ..pose }, cell)))
+    }
+
     /// Checks the same layer, membership and authored filters as area discovery.
     /// Forced fire passes no default relation; explicit relation filters still apply.
     fn weapon_target_matches(
@@ -43,6 +108,9 @@ impl Sim {
         budget: &mut usize,
     ) -> Result<bool, ()> {
         spend(budget)?;
+        if !self.visible_to_slot(self.entities.owners[shooter.slot as usize], target, budget)? {
+            return Ok(false);
+        }
         let (area, base_range) = area;
         let (Some(origin), Some(target_pose)) = (
             self.spatial_pose_slot(shooter),
@@ -72,8 +140,13 @@ impl Sim {
                 target_pose.z,
             ),
         );
-        if check.require_range && !inside_area(target_area, origin, target_pose) {
-            return Ok(false);
+        if check.require_range {
+            let Some((contact, _)) = self.weapon_contact_pose(origin, target, budget)? else {
+                return Ok(false);
+            };
+            if !inside_area(target_area, origin, contact) {
+                return Ok(false);
+            }
         }
         let Some(ability) = slot
             .ability
@@ -378,6 +451,12 @@ impl Sim {
                 }
             };
             if !allowed {
+                continue;
+            }
+            if burst.is_some_and(|(_, automatic)| automatic)
+                && let ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) = target
+                && !self.automatic_hit_possible(ability_id, target, budget)?
+            {
                 continue;
             }
             let firepower =
