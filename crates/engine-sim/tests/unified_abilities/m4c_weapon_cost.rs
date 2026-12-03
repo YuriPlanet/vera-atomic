@@ -1,0 +1,379 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use engine_map::{CellCoord, StaticMap, TerrainCell};
+use engine_math::SimFixed;
+use engine_schema::compile_ini;
+use engine_sim::{
+    AbilityTarget, Command, EntityId, HouseId, HouseSetup, MAX_DERIVED_EVENTS, Position,
+    ScopeTarget, Sim,
+};
+use std::sync::Arc;
+
+const RULES: &str = "\
+[Counter:Ammo]\nScope=House\nMin=0\nMax=100\nInitial=3\n\
+[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+[Counter:Score]\nScope=Entity\nMin=0\nMax=100\nInitial=0\n\
+[Tag:Allowed]\n\
+[Entity:Shooter]\nWeapons.Slots=Gun\n\
+[Entity:Near]\nVitality.MaxHP=100\n\
+[Entity:Far]\nVitality.MaxHP=100\nTags=Allowed\n\
+[SearchArea:Aim]\nRadius=6\n\
+[WeaponSlot:Gun]\nAbility=Shot\nSearchArea=Aim\n\
+[Ability:Shot]\nTriggerMode=Auto\nCooldown=10\nCostMode=PayOnCast\nCost=Ammo(3)\nEffects=Eff_DealDamage(Target,10)\n";
+
+fn map() -> Arc<StaticMap> {
+    Arc::new(
+        StaticMap::from_cells(
+            (0..8)
+                .flat_map(|y| {
+                    (0..8).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                land_type: 0,
+                                height: 0,
+                                blocked: false,
+                                edges: 15,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap(),
+    )
+}
+
+fn pos(x: i32, y: i32) -> Position {
+    Position {
+        x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
+        y: SimFixed::from_bits((i64::from(y) << 32) + (1 << 31)),
+    }
+}
+
+fn setup(input: &str, placements: &[(&str, u8, i32, i32)]) -> (Sim, Vec<EntityId>) {
+    let compiled = compile_ini("weapon-cost.ini", input).unwrap();
+    let houses = (0..2)
+        .map(|i| HouseSetup {
+            side: i,
+            alliance: i,
+        })
+        .collect();
+    let mut sim = Sim::try_new_on_map(compiled.rules, houses, map()).unwrap();
+    let commands: Vec<_> = placements
+        .iter()
+        .map(|&(name, house, x, y)| Command::Spawn {
+            template: compiled.symbols.template(name).unwrap(),
+            house: HouseId(house.into()),
+            position: pos(x, y),
+        })
+        .collect();
+    sim.step(&commands).unwrap();
+    let ids = sim.entities().collect();
+    (sim, ids)
+}
+
+#[test]
+fn target_start_condition_selects_next_candidate() {
+    let input = RULES.replace(
+        "Cooldown=10\nCostMode",
+        "Cooldown=10\nStartCondition=Cond_HasTag(Target,Allowed)\nCostMode",
+    );
+    let compiled = compile_ini("weapon-cost.ini", &input).unwrap();
+    let ammo = compiled.symbols.counter("Ammo").unwrap();
+    let (sim, ids) = setup(
+        &input,
+        &[("Shooter", 0, 1, 1), ("Near", 1, 2, 1), ("Far", 1, 3, 1)],
+    );
+    assert_eq!(sim.health(ids[1]), Some((100, 100)));
+    assert_eq!(sim.health(ids[2]), Some((90, 100)));
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), ammo), Some(0));
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(1)), ammo), Some(3));
+}
+
+#[test]
+fn shared_house_ammo_is_rechecked_after_each_shot() {
+    let compiled = compile_ini("weapon-cost.ini", RULES).unwrap();
+    let ammo = compiled.symbols.counter("Ammo").unwrap();
+    let (sim, ids) = setup(
+        RULES,
+        &[("Shooter", 0, 1, 1), ("Shooter", 0, 1, 2), ("Far", 1, 3, 1)],
+    );
+    assert_eq!(sim.health(ids[2]), Some((90, 100)));
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), ammo), Some(0));
+}
+
+#[test]
+fn selection_frame_saturation_does_not_starve_earlier_paid_shot() {
+    use engine_sim::WeaponDiagnosticKind;
+
+    let input = "\
+[Counter:Ammo]\nScope=House\nMin=0\nMax=3\nInitial=3\n\
+[Tag:Close]\n\
+[Entity:Fast]\nWeapons.Slots=FastGun\n\
+[Entity:Slow]\nWeapons.Slots=SlowGun\n\
+[Entity:CloseVictim]\nVitality.MaxHP=100\nTags=Close\n\
+[Entity:Victim]\nVitality.MaxHP=100\n\
+[SearchArea:Near]\nRadius=2\nIndexTag=Close\n\
+[SearchArea:Wide]\nRadius=64\n\
+[WeaponSlot:FastGun]\nAbility=PaidShot\nSearchArea=Near\n\
+[WeaponSlot:SlowGun]\nAbility=SlowShot\nSearchArea=Wide\n\
+[Ability:PaidShot]\nTriggerMode=Auto\nCooldown=10\nStartCondition=Cond_HasTag(Target,Close)\nCostMode=PayOnCast\nCost=Ammo(3)\nEffects=Eff_DealDamage(Target,10)\n\
+[Ability:SlowShot]\nTriggerMode=Auto\nCooldown=10\nEffects=Eff_DealDamage(Target,10)\n";
+    let compiled = compile_ini("weapon-saturation.ini", input).unwrap();
+    let fast = compiled.symbols.template("Fast").unwrap();
+    let slow = compiled.symbols.template("Slow").unwrap();
+    let close = compiled.symbols.template("CloseVictim").unwrap();
+    let victim = compiled.symbols.template("Victim").unwrap();
+    let ammo = compiled.symbols.counter("Ammo").unwrap();
+    let large = Arc::new(
+        StaticMap::from_cells(
+            (0..80)
+                .flat_map(|y| {
+                    (0..80).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                land_type: 0,
+                                height: 0,
+                                blocked: false,
+                                edges: 15,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let houses = (0..2)
+        .map(|i| HouseSetup {
+            side: i,
+            alliance: i,
+        })
+        .collect();
+    let mut sim = Sim::try_new_on_map(compiled.rules, houses, large).unwrap();
+    let mut commands = vec![
+        Command::Spawn {
+            template: fast,
+            house: HouseId(0),
+            position: pos(1, 70),
+        },
+        Command::Spawn {
+            template: close,
+            house: HouseId(1),
+            position: pos(2, 70),
+        },
+    ];
+    commands.extend((0..40).map(|x| Command::Spawn {
+        template: slow,
+        house: HouseId(0),
+        position: pos(x, 40),
+    }));
+    commands.extend((0..40).flat_map(|y| {
+        (0..60).map(move |x| Command::Spawn {
+            template: victim,
+            house: HouseId(1),
+            position: pos(x, y),
+        })
+    }));
+    sim.step(&commands).unwrap();
+    let close_id = sim
+        .entities()
+        .find(|&id| sim.template(id) == Some(close))
+        .unwrap();
+    assert!(
+        sim.weapon_diagnostics()
+            .iter()
+            .any(|d| d.kind == WeaponDiagnosticKind::FrameBudget)
+    );
+    assert_eq!(sim.health(close_id), Some((90, 100)));
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), ammo), Some(0));
+}
+
+#[test]
+fn entity_ammo_is_per_mount_and_refill_retries_without_cooldown() {
+    let input = RULES
+        .replace(
+            "Scope=House\nMin=0\nMax=100\nInitial=3",
+            "Scope=Entity\nMin=0\nMax=100\nInitial=3",
+        )
+        .replace("Weapons.Slots=Gun", "Weapons.Slots=Gun\nCounters=Ammo");
+    let compiled = compile_ini("weapon-cost.ini", &input).unwrap();
+    let ammo = compiled.symbols.counter("Ammo").unwrap();
+    let (mut sim, ids) = setup(
+        &input,
+        &[("Shooter", 0, 1, 1), ("Shooter", 0, 1, 2), ("Far", 1, 3, 1)],
+    );
+    assert_eq!(sim.health(ids[2]), Some((80, 100)));
+    assert_eq!(sim.counter(ScopeTarget::Entity(ids[0]), ammo), Some(0));
+    assert_eq!(sim.counter(ScopeTarget::Entity(ids[1]), ammo), Some(0));
+    for _ in 0..10 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.health(ids[2]), Some((80, 100)));
+    sim.step(&[Command::AddCounter {
+        target: ScopeTarget::Entity(ids[0]),
+        counter: ammo,
+        delta: 3,
+    }])
+    .unwrap();
+    assert_eq!(sim.health(ids[2]), Some((70, 100)));
+    assert_eq!(sim.counter(ScopeTarget::Entity(ids[0]), ammo), Some(0));
+    assert_eq!(sim.counter(ScopeTarget::Entity(ids[1]), ammo), Some(0));
+}
+
+#[test]
+fn empty_effect_does_not_pay_or_start_cooldown_in_direct_and_sequence_paths() {
+    for sequence in [false, true] {
+        let effect = if sequence {
+            "Chain\n[Effect:Chain]\nSequence=Leaf\n[Effect:Leaf]\nOp=Eff_AddCounter(Target,Score,Counter(Target,Switch))"
+        } else {
+            "Eff_AddCounter(Target,Score,Counter(Target,Switch))"
+        };
+        let input = RULES.replace("Eff_DealDamage(Target,10)", effect);
+        let compiled = compile_ini("weapon-cost.ini", &input).unwrap();
+        let ammo = compiled.symbols.counter("Ammo").unwrap();
+        let switch = compiled.symbols.counter("Switch").unwrap();
+        let score = compiled.symbols.counter("Score").unwrap();
+        let (mut sim, ids) = setup(&input, &[("Shooter", 0, 1, 1), ("Far", 1, 3, 1)]);
+        assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), ammo), Some(3));
+        assert_eq!(sim.counter(ScopeTarget::Entity(ids[1]), score), Some(0));
+        sim.step(&[Command::AddCounter {
+            target: ScopeTarget::Entity(ids[1]),
+            counter: switch,
+            delta: 1,
+        }])
+        .unwrap();
+        assert_eq!(sim.counter(ScopeTarget::Entity(ids[1]), score), Some(1));
+        assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), ammo), Some(0));
+    }
+}
+
+#[test]
+fn setting_an_existing_tag_does_not_pay_or_start_cooldown() {
+    let input = RULES.replace(
+        "Eff_DealDamage(Target,10)",
+        "Eff_SetTag(Target,Allowed,true)",
+    );
+    let compiled = compile_ini("weapon-cost.ini", &input).unwrap();
+    let ammo = compiled.symbols.counter("Ammo").unwrap();
+    let allowed = compiled.symbols.tag("Allowed").unwrap();
+    let near = compiled.symbols.template("Near").unwrap();
+    let (mut sim, ids) = setup(&input, &[("Shooter", 0, 1, 1), ("Far", 1, 3, 1)]);
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), ammo), Some(3));
+    sim.step(&[
+        Command::Despawn { entity: ids[1] },
+        Command::Spawn {
+            template: near,
+            house: HouseId(1),
+            position: pos(3, 1),
+        },
+    ])
+    .unwrap();
+    let target = sim
+        .entities()
+        .find(|&id| sim.template(id) == Some(near))
+        .unwrap();
+    assert!(sim.has_tag(ScopeTarget::Entity(target), allowed));
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), ammo), Some(0));
+}
+
+#[test]
+fn unsupported_weapon_costs_are_rejected_at_initialization() {
+    for input in [
+        RULES.replace("CostMode=PayOnCast", "CostMode=Prepay"),
+        RULES.replace(
+            "Scope=House\nMin=0\nMax=100\nInitial=3",
+            "Scope=Entity\nMin=0\nMax=100\nInitial=3",
+        ),
+    ] {
+        let compiled = compile_ini("weapon-cost.ini", &input).unwrap();
+        let houses = vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }];
+        assert!(Sim::try_new_on_map(compiled.rules, houses, map()).is_err());
+    }
+    assert!(
+        compile_ini(
+            "weapon-cost.ini",
+            &RULES.replace("CostMode=PayOnCast\n", "")
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn exhausted_event_budget_rejects_effect_and_debit_together() {
+    let counters: String = (0..MAX_DERIVED_EVENTS)
+        .map(|i| format!("[Counter:C{i}]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n"))
+        .collect();
+    let effects = (0..MAX_DERIVED_EVENTS)
+        .map(|i| format!("Eff_AddCounter(Self,C{i},1)"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let input = format!(
+        "{}\n{counters}",
+        RULES.replace("Eff_DealDamage(Target,10)", &effects)
+    );
+    let compiled = compile_ini("weapon-cost.ini", &input).unwrap();
+    let ammo = compiled.symbols.counter("Ammo").unwrap();
+    let first = compiled.symbols.counter("C0").unwrap();
+    let (sim, ids) = setup(&input, &[("Shooter", 0, 1, 1), ("Far", 1, 3, 1)]);
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), ammo), Some(3));
+    assert_eq!(sim.counter(ScopeTarget::Entity(ids[0]), first), Some(0));
+    assert!(!sim.weapon_diagnostics().is_empty() || !sim.diagnostics().is_empty());
+}
+
+#[test]
+fn empty_ground_slot_falls_through_to_paid_splash_including_sequence() {
+    for sequence in [false, true] {
+        let effect = if sequence {
+            "Chain\n[Effect:Chain]\nSequence=BlastLeaf\n[Effect:BlastLeaf]\nOp=Eff_DealDamage(Target,10,Warhead=Blast)"
+        } else {
+            "Eff_DealDamage(Target,10,Warhead=Blast)"
+        };
+        let input = RULES
+            .replace("Weapons.Slots=Gun", "Weapons.Slots=Empty,Gun")
+            .replace("[WeaponSlot:Gun]", "[WeaponSlot:Empty]\nAbility=EmptyShot\nSearchArea=Aim\n[Ability:EmptyShot]\nTriggerMode=Auto\nCooldown=10\nCostMode=PayOnCast\nCost=Ammo(3)\nEffects=Eff_DealDamage(Target,10)\n[WeaponSlot:Gun]")
+            .replace("Eff_DealDamage(Target,10)\n", &format!("{effect}\n"));
+        // Keep the first slot empty for an unbound ground target.
+        let input = input.replace(
+            &format!("Effects={effect}\n[WeaponSlot:Gun]"),
+            "Effects=Eff_DealDamage(Target,10)\n[WeaponSlot:Gun]",
+        ) + "\n[Warhead:Blast]\nCellSpread=1\nPercentAtMax=1\n";
+        let compiled = compile_ini("weapon-cost.ini", &input).unwrap();
+        let ammo = compiled.symbols.counter("Ammo").unwrap();
+        let (mut sim, ids) = setup(&input, &[("Shooter", 0, 1, 1)]);
+        sim.step(&[Command::ForceAttack {
+            house: HouseId(0),
+            entities: vec![ids[0]],
+            target: AbilityTarget::Cell(CellCoord { x: 3, y: 1 }),
+        }])
+        .unwrap();
+        assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), ammo), Some(0));
+    }
+}
+
+#[test]
+fn weapon_projectile_still_notifies_spawn_once_on_first_flight() {
+    let input = RULES.replace("Eff_DealDamage(Target,10)", "Eff_SpawnEntity(Bolt)")
+        + "\n[Counter:Births]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
+[Locomotor:Arc]\nMode=Ballistic\nTrajectory=Arc\nFlightTime=10\nHeight=1\n\
+[Entity:Bolt]\nLocomotor=Arc\nEvents=Born,Arrived,Timeout\n\
+[Event:Born]\nEvent=OnSpawn\nEffect=Eff_AddCounter(OwnerHouse,Births,1)\n\
+[Event:Arrived]\nEvent=OnReachTarget\nEffect=Eff_DestroyEntity(Self)\n\
+[Event:Timeout]\nEvent=OnMotionTimeout\nEffect=Eff_DestroyEntity(Self)\n";
+    let compiled = compile_ini("weapon-projectile.ini", &input).unwrap();
+    let births = compiled.symbols.counter("Births").unwrap();
+    let (mut sim, _) = setup(&input, &[("Shooter", 0, 1, 1), ("Far", 1, 3, 1)]);
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), births), Some(0));
+    sim.step(&[]).unwrap();
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), births), Some(1));
+    for _ in 0..4 {
+        sim.step(&[]).unwrap();
+        assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), births), Some(1));
+    }
+}

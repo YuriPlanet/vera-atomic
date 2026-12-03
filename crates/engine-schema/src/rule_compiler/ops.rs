@@ -87,6 +87,9 @@ impl Parse for ConditionOp {
                 Self::Chance { pct, salt }
             }
             ("Cond_EntityAlive", [a0]) => Self::EntityAlive(ActorSelector::parse(a0, i)?),
+            ("Cond_HasStatus", [actor, status]) => {
+                Self::HasStatus(ActorSelector::parse(actor, i)?, StatusId::parse(status, i)?)
+            }
             ("Cond_SameOwner", [a, b]) => {
                 Self::SameOwner(ActorSelector::parse(a, i)?, ActorSelector::parse(b, i)?)
             }

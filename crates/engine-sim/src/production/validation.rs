@@ -19,14 +19,21 @@ pub(crate) fn validate_ability(
         .abilities
         .get(ability.0 as usize)
         .ok_or("Abilities reference")?;
+    abilities::validate_cast_fields(rules, ability, has_map)?;
+    validate_ability_birth(rules, ability)?;
     let manager = def
         .queue_manager
         .and_then(|id| rules.queue_managers.get(id.0 as usize))
         .ok_or("QueueManager reference")?;
-    let child = def
-        .produce_entity
-        .and_then(|id| rules.templates().get(id.0 as usize))
-        .ok_or("ProduceEntity reference")?;
+    let child = match def.produce_entity {
+        Some(id) => Some(
+            rules
+                .templates()
+                .get(id.0 as usize)
+                .ok_or("ProduceEntity reference")?,
+        ),
+        None => None,
+    };
     let concurrency_ok = match manager.mode {
         Some(QueueMode::SingleThread) => manager.concurrency.is_none_or(|n| n == 1),
         Some(QueueMode::MultiThreadParallel) => manager.concurrency.is_some_and(|n| n > 0),
@@ -45,13 +52,14 @@ pub(crate) fn validate_ability(
             "QueueManager.Capacity",
         ),
         (
-            (1..=256).contains(&manager.exit_offsets.len()),
+            if child.is_some() {
+                (1..=256).contains(&manager.exit_offsets.len())
+            } else {
+                manager.exit_offsets.len() <= 256
+            },
             "QueueManager.ExitOffsets",
         ),
-        (
-            def.charge_time.is_some_and(|n| n > 0),
-            "ChargeTime (production requires a positive duration)",
-        ),
+        (def.charge_time.is_none_or(|n| n >= 0), "ChargeTime"),
         (
             matches!(
                 def.trigger_mode,
@@ -59,15 +67,7 @@ pub(crate) fn validate_ability(
             ),
             "TriggerMode (production accepts Active or Auto)",
         ),
-        (
-            def.cost_mode
-                .is_none_or(|mode| matches!(mode, CostMode::Prepay | CostMode::DuringCharge)),
-            "CostMode (production accepts Prepay or DuringCharge)",
-        ),
-        (def.target_filter.is_none(), "TargetFilter on production"),
-        (def.cooldown.is_none(), "Cooldown on production"),
-        (def.effects.is_empty(), "Effects on production"),
-        (def.cast_steps.is_empty(), "CastSteps on production"),
+        (def.cooldown.is_none_or(|n| n >= 0), "Cooldown"),
     ];
     if let Some((_, field)) = basic.into_iter().find(|(supported, _)| !*supported) {
         return Err(field);
@@ -75,10 +75,6 @@ pub(crate) fn validate_ability(
     if def.trigger_mode == Some(TriggerMode::Auto) && def.cost.is_none()
         || def.cost.is_some_and(|cost| {
             cost.amount <= 0
-                || !matches!(
-                    def.cost_mode,
-                    Some(CostMode::Prepay | CostMode::DuringCharge)
-                )
                 || rules
                     .counters()
                     .get(cost.counter.0 as usize)
@@ -97,13 +93,47 @@ pub(crate) fn validate_ability(
     if !conditions_ok {
         return Err("StartCondition or its evaluation budget");
     }
+    Ok(())
+}
+
+pub(crate) fn validate_ability_birth(
+    rules: &Rules,
+    ability: AbilityId,
+) -> Result<(), &'static str> {
+    let def = rules
+        .abilities
+        .get(ability.0 as usize)
+        .ok_or("Abilities reference")?;
+    let Some(template) = def.produce_entity else {
+        return if !def.eject_effect.is_empty() || !def.data_links.is_empty() {
+            Err("EjectEffect or DataLink without ProduceEntity")
+        } else {
+            Ok(())
+        };
+    };
+    let child = rules
+        .templates()
+        .get(template.0 as usize)
+        .ok_or("ProduceEntity reference")?;
     if child.locomotor.is_some_and(|id| {
         rules.locomotors.get(id.0 as usize).is_none_or(|locomotor| {
             !crate::movement::is_ground_mode(locomotor.mode)
                 && locomotor.mode != Some(engine_schema::LocomotorMode::Flight)
+                && locomotor.mode != Some(engine_schema::LocomotorMode::Ballistic)
         })
     }) {
-        return Err("ProduceEntity.Locomotor (production supports ground and flight children)");
+        return Err(
+            "ProduceEntity.Locomotor (production supports ground, flight and ballistic children)",
+        );
+    }
+    if def.queue_manager.is_none()
+        && def
+            .cast_steps
+            .last()
+            .and_then(|id| rules.cast_steps.get(id.0 as usize))
+            .is_none_or(|step| step.input.is_none())
+    {
+        return Err("ProduceEntity requires a target in its final CastStep");
     }
     if def.data_links.len() > 16
         || def

@@ -44,6 +44,9 @@ pub(super) fn condition_supported(
         Condition::SameOwner(a, b) => entity_actor(a) && entity_actor(b),
         Condition::OwnerHasEntityWithTag(_) => true,
         Condition::EntityAlive(actor) => entity_actor(actor),
+        Condition::HasStatus(actor, status) => {
+            entity_actor(actor) && rules.statuses.get(status.0 as usize).is_some()
+        }
         Condition::TriggeredTimesGte(actor, _, count) => {
             count >= 0 && (entity_actor(actor) || actor == ActorSelector::Global)
         }

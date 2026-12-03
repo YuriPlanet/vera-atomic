@@ -199,6 +199,7 @@ pub(crate) struct PendingWrite {
 pub(super) struct PreparedWrites {
     pub(super) remaining: i64,
     pub(super) topology: Vec<crate::topology::PreparedTopology>,
+    pub(super) retired: Vec<SlotHandle>,
 }
 
 #[derive(Clone, Copy)]
@@ -248,6 +249,7 @@ pub(crate) struct BucketWrites {
     ordered_rules: Vec<(i32, usize)>,
     stage_rule_ids: Vec<usize>,
     stage_pending: Vec<PendingWrite>,
+    stage_retired: Vec<SlotHandle>,
 }
 
 fn spend_effect_work(budget: &mut usize, count: usize, rule: EffectOrigin) -> BucketResult {
@@ -274,15 +276,15 @@ impl PendingWrite {
         }
     }
 
-    pub(super) fn cast_debit(
+    pub(super) fn ability_debit(
         event: Event,
         origin: EffectOrigin,
-        house: HouseId,
+        target: SlotTarget,
         counter: CounterId,
         amount: i64,
     ) -> Self {
         Self {
-            target: SlotTarget::House(house),
+            target,
             op: Write::Counter(
                 counter,
                 CounterWrite {
@@ -298,6 +300,60 @@ impl PendingWrite {
 }
 
 impl BucketWrites {
+    /// Reserve the product alongside allocations and cell claims already
+    /// accepted by the prepared write set.
+    pub(super) fn birth_fits(
+        &self,
+        sim: &Sim,
+        birth: &crate::production::AbilityBirthPlan,
+        topology: &[crate::topology::PreparedTopology],
+        budget: &mut DerivedBudget,
+        origin: EffectOrigin,
+    ) -> BucketResult<bool> {
+        let (retired_storage, retired_external) = sim.transform_retired_slots(&self.pending);
+        let launches = self
+            .pending
+            .iter()
+            .filter(|w| matches!(w.op, Write::Launch(..)))
+            .count();
+        if sim.registry.available().saturating_sub(retired_external) <= launches
+            || sim.entities.available().saturating_sub(retired_storage) <= launches
+        {
+            return Ok(false);
+        }
+        let mut claims = sim.prepared_topology_cells(topology);
+        budget.spend_topology(claims.len().saturating_add(birth.claims.len()), origin)?;
+        for write in &self.pending {
+            match (write.target, write.op) {
+                (_, Write::Move(to)) => {
+                    budget.spend_topology(1, origin)?;
+                    claims.push(to);
+                }
+                (SlotTarget::Entity(entity), Write::Transform(template, _)) => {
+                    budget.spend_topology(
+                        sim.rules.templates()[template.0 as usize]
+                            .footprint
+                            .len()
+                            .max(1),
+                        origin,
+                    )?;
+                    if let Some(cells) = sim
+                        .transform_pose(entity, template)
+                        .and_then(|pose| sim.template_cells(template, pose.position.cell_floor()))
+                    {
+                        claims.extend(cells);
+                    }
+                }
+                _ => {}
+            }
+        }
+        claims.sort_unstable();
+        Ok(!birth
+            .claims
+            .iter()
+            .any(|cell| claims.binary_search(cell).is_ok()))
+    }
+
     /// A proposed cast fee must not turn an otherwise empty stage into a cast.
     pub(super) fn preview_gameplay_writes(
         &mut self,
@@ -341,7 +397,44 @@ impl BucketWrites {
             self.stage_pending.push(debit);
             sim.prepare_writes(&mut self.stage_pending, &mut all_budget, None)?;
             let other = self.stage_pending.iter().any(|write| {
-                !matches!(write.op, Write::Counter(id, _) if write.target == debit.target && id == counter)
+                match write.op {
+                    Write::Counter(id, _) if write.target == debit.target && id == counter => false,
+                    Write::Tag(tag, present) => {
+                        // Entity tags have an independent base even when a
+                        // DataLink supplies the same effective tag.
+                        let old = match write.target {
+                            SlotTarget::Entity(entity) => sim.entities.entity_components
+                                [entity.slot as usize]
+                                .tags
+                                .binary_search(&tag.0)
+                                .is_ok(),
+                            target => sim.has_tag_slot(target, tag),
+                        };
+                        old != present
+                    }
+                    Write::Status(id, present) => {
+                        let SlotTarget::Entity(entity) = write.target else {
+                            return false;
+                        };
+                        let exists = sim.entities.statuses.contains(entity, id);
+                        if present {
+                            !exists || sim.rules.statuses[id.0 as usize].duration.is_some()
+                        } else {
+                            exists
+                        }
+                    }
+                    Write::Modifier(kind, source, modifier) => {
+                        let SlotTarget::Entity(entity) = write.target else {
+                            return false;
+                        };
+                        let requested = match modifier {
+                            ModifierWrite::Remove => None,
+                            ModifierWrite::Set(factor) => Some(factor),
+                        };
+                        sim.entities.modifiers.get(entity, source, kind) != requested
+                    }
+                    _ => true,
+                }
             });
             Ok(other || value(&self.stage_pending) != fee_only)
         })();

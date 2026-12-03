@@ -159,9 +159,7 @@ impl Sim {
                         .rules
                         .abilities
                         .get(ability.0 as usize)
-                        .is_some_and(|def| {
-                            def.queue_manager.is_some() || def.produce_entity.is_some()
-                        })
+                        .is_some_and(|def| def.queue_manager.is_some())
                     {
                         self.request_production(house, caster, ability)
                     } else {
@@ -178,7 +176,12 @@ impl Sim {
                     operation,
                     held,
                 } => {
-                    self.set_production_hold(house, operation, held);
+                    match operation {
+                        OperationId::EntityCast { entity, cast } => {
+                            self.set_cast_hold(house, entity, cast, held);
+                        }
+                        _ => self.set_production_hold(house, operation, held),
+                    }
                     None
                 }
                 Command::SelectAbilityTarget {

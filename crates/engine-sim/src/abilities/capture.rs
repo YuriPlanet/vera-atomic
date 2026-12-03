@@ -97,11 +97,7 @@ impl Sim {
                 }
             }
             self.area_work_remaining = budget;
-        } else if step.target_filter.is_some()
-            || self.rules.abilities[session.ability.0 as usize]
-                .target_filter
-                .is_some()
-        {
+        } else if step.target_filter.is_some() {
             return Err(AbilityDiagnosticKind::Unsupported);
         }
         let Some(area_id) = step.capture_area else {
@@ -196,6 +192,8 @@ mod tests {
             stage: 0,
             clock: WorkClock::new(0, 0, 1_i64 << 32),
             charge_complete: true,
+            held: false,
+            queued: None,
             charge_due: None,
             waiting_for_charge_funds: false,
             paid: 0,

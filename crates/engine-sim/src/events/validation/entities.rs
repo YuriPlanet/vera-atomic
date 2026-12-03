@@ -116,7 +116,7 @@ pub(super) fn problem(
         let Some(def) = rules.abilities.get(ability.0 as usize) else {
             return Some(Ability(ability, "Abilities reference"));
         };
-        if def.queue_manager.is_some() || def.produce_entity.is_some() {
+        if def.queue_manager.is_some() {
             if let Err(field) = production::validate_ability(rules, ability, has_map) {
                 return Some(Ability(ability, field));
             }
@@ -145,17 +145,25 @@ pub(super) fn problem(
             if let Err(field) = abilities::validate_active_ability(rules, ability, has_map) {
                 return Some(Ability(ability, field));
             }
-            if let Some((site, problem)) = super::super::cast::cast_effect_problem(
-                rules,
-                event_rules,
-                template,
-                ability,
-                effects,
-            ) {
+            if let Err(field) = production::validate_ability_birth(rules, ability) {
+                return Some(Ability(ability, field));
+            }
+            if let Some(problem) =
+                super::super::eject::problem(rules, event_rules, ability, effects)
+            {
                 return Some(RuntimeUnsupportedReason::AbilityEffect(
-                    ability, site, problem,
+                    ability,
+                    AbilityEffectSite::EjectEffect,
+                    problem,
                 ));
             }
+        }
+        if let Some((site, problem)) =
+            super::super::cast::cast_effect_problem(rules, event_rules, template, ability, effects)
+        {
+            return Some(RuntimeUnsupportedReason::AbilityEffect(
+                ability, site, problem,
+            ));
         }
     }
     None

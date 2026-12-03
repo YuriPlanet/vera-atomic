@@ -36,6 +36,11 @@ pub(super) struct Queue {
     cancelled: Vec<TimerKind>,
 }
 impl Queue {
+    pub(super) fn due(&self, target: TimerTarget, kind: TimerKind) -> Option<u64> {
+        let index = self.find(target, kind).ok()?;
+        let heap_index = self.entries(target)[index].heap_index;
+        (heap_index != DISARMED).then(|| self.heap[heap_index].due)
+    }
     fn key(target: TimerTarget, kind: TimerKind) -> (u32, TimerKind) {
         let TimerTarget::Entity(entity) = target else {
             unreachable!("entity statuses only")

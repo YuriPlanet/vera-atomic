@@ -165,6 +165,11 @@ impl Sim {
         // Arbitrate in stable entity order after all decisions use the same snapshot.
         shots.sort_unstable_by_key(|shot| (shot.source, shot.weapon_index));
         let mut finished_shooter = None;
+        // Selection can exhaust its budget after earlier intents were chosen.
+        // Keep rechecks bounded independently so those intents are not starved.
+        let mut recheck_frame = PER_FRAME;
+        let mut recheck_shooter = None;
+        let mut recheck_remaining = PER_SHOOTER;
         for shot in shots.drain(..) {
             if *fused {
                 if TRACE {
@@ -226,10 +231,50 @@ impl Sim {
                 source: Some(shot.source),
                 caster_house: self.owner_slot(shot.source),
                 target,
-                target_cell: None,
+                target_cell: match shot.target {
+                    ForceTarget::Cell(cell) => Some(cell),
+                    _ => None,
+                },
                 depth: 0,
                 sequence_parent: None,
             };
+            let ability = &self.rules.abilities[shot.ability.0 as usize];
+            if ability.cost.is_some() || !ability.start_conditions.is_empty() {
+                if recheck_shooter != Some(shot.source) {
+                    recheck_shooter = Some(shot.source);
+                    recheck_remaining = PER_SHOOTER;
+                }
+                let allowance = recheck_frame.min(recheck_remaining);
+                let mut work = allowance;
+                let allowed = self
+                    .weapon_can_pay(shot.source, shot.ability, &mut work)
+                    .and_then(|can_pay| {
+                        if can_pay {
+                            self.weapon_start_allowed(shot.ability, event, &mut work)
+                        } else {
+                            Ok(false)
+                        }
+                    });
+                let spent = allowance - work;
+                recheck_frame -= spent;
+                recheck_remaining -= spent;
+                match allowed {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(()) => {
+                        self.weapons.diagnostics.push(WeaponDiagnostic {
+                            entity: self.registry.id(shot.source),
+                            kind: if recheck_frame == 0 {
+                                WeaponDiagnosticKind::FrameBudget
+                            } else {
+                                WeaponDiagnosticKind::ShooterBudget
+                            },
+                        });
+                        finished_shooter = Some(shot.source);
+                        continue;
+                    }
+                }
+            }
             // Capture before dispatch: a successful effect can destroy either
             // endpoint before the accepted shot is reported.
             let observation = self.presentation.as_ref().map(|_| {

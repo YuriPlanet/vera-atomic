@@ -19,6 +19,20 @@ pub(super) struct Modifiers {
 }
 
 impl Modifiers {
+    /// Read the independent contribution for one target/source/kind key.
+    pub(super) fn get(
+        &self,
+        target: SlotHandle,
+        source: SlotHandle,
+        kind: ModifierKind,
+    ) -> Option<i64> {
+        let entries = self.targets.get(target.slot)?;
+        let index = entries
+            .binary_search_by_key(&(kind, source), |entry| (entry.kind, entry.source))
+            .ok()?;
+        Some(entries[index].factor)
+    }
+
     pub(super) fn set(
         &mut self,
         target: SlotHandle,

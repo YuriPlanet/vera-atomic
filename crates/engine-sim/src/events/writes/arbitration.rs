@@ -42,6 +42,17 @@ impl Sim {
         destroyed.sort_unstable_by_key(|(entity, write)| (*entity, write.rule));
         destroyed.dedup_by_key(|(entity, _)| *entity);
         let destroyed_entities: Vec<_> = destroyed.iter().map(|(entity, _)| *entity).collect();
+        let mut retired = destroyed_entities.clone();
+        retired.extend(
+            writes
+                .iter()
+                .filter_map(|write| match (write.target, write.op) {
+                    (SlotTarget::Entity(entity), Write::Transform(..)) => Some(entity),
+                    _ => None,
+                }),
+        );
+        retired.sort_unstable();
+        retired.dedup();
         let mut invalidated =
             self.prepare_ownership_and_transforms(writes, budget, &destroyed_entities)?;
         let topology: Vec<_> = writes
@@ -250,6 +261,25 @@ impl Sim {
                     damage_origin: None,
                 });
             }
+            for (lane, order, caster) in self.queued_casts_invalidated_by(&invalidated) {
+                if let Some((house, counter, amount)) =
+                    self.production_refund_for_queued(lane, order, caster, &invalidated)
+                {
+                    writes.push(PendingWrite {
+                        target: SlotTarget::House(house),
+                        op: Write::Counter(
+                            counter,
+                            CounterWrite {
+                                amount: i128::from(amount),
+                                set: None,
+                            },
+                        ),
+                        rule: origin.rule,
+                        event: origin.event,
+                        damage_origin: None,
+                    });
+                }
+            }
         }
         self.prepare_enqueues(writes, &enqueue_blocked)?;
         let has_transfers = writes
@@ -429,6 +459,7 @@ impl Sim {
         Ok(PreparedWrites {
             remaining: rewrite.map_or(self.damage.remaining, |(remaining, _)| remaining),
             topology: prepared_topology,
+            retired,
         })
     }
 

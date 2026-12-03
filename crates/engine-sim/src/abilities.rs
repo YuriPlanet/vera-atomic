@@ -8,12 +8,15 @@ mod advance;
 mod capture;
 pub(crate) mod charge;
 mod hash;
+mod hold;
+mod queued;
 use crate::slot_deadline::{SlotDeadline, SlotDeadlineHeap};
 use crate::work_clock::WorkClock;
 mod validation;
 mod view;
 use capture::Watcher;
-pub(super) use validation::validate_active_ability;
+use queued::QueuedCast;
+pub(super) use validation::{validate_active_ability, validate_cast_fields};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CastId(pub u64);
@@ -51,6 +54,8 @@ pub enum AbilityDiagnosticKind {
     Unsupported,
     Busy,
     Cooldown,
+    StartCondition,
+    AdmissionWorkLimit,
     InsufficientFunds,
     InvalidCast,
     InvalidTarget,
@@ -102,6 +107,8 @@ struct Session {
     stage: u16,
     clock: WorkClock,
     charge_complete: bool,
+    held: bool,
+    queued: Option<QueuedCast>,
     charge_due: Option<u64>,
     waiting_for_charge_funds: bool,
     paid: i64,
@@ -126,6 +133,8 @@ impl Session {
             stage: self.stage,
             clock: self.clock,
             charge_complete: self.charge_complete,
+            held: self.held,
+            queued: self.queued,
             charge_due: self.charge_due,
             waiting_for_charge_funds: self.waiting_for_charge_funds,
             paid: self.paid,
@@ -215,6 +224,11 @@ impl Abilities {
 }
 
 impl Sim {
+    fn cast_is_held(&self, session: &Session) -> bool {
+        session.queued.map_or(session.held, |queued| {
+            self.queued_order_is_held(queued.lane, queued.order, session.caster)
+        })
+    }
     pub(super) fn reject_ability(&mut self, kind: AbilityDiagnosticKind) {
         self.abilities.reject(kind);
     }
@@ -247,17 +261,13 @@ impl Sim {
     }
     fn ability_counter_delta(&mut self, house: HouseId, counter: CounterId, delta: i64) {
         let target = SlotTarget::House(house);
-        if self.add_counter(target, counter, delta) {
+        if self.operation_write_counter(house, counter, delta) {
             self.operation_counter_events
                 .push(Event::counter(target, counter, 0));
         }
     }
     fn can_pay_ability(&self, house: HouseId, counter: CounterId, amount: i64) -> bool {
-        let Some(old) = self.counter_slot(SlotTarget::House(house), counter) else {
-            return false;
-        };
-        i128::from(old) - i128::from(amount)
-            >= i128::from(self.rules.counters()[counter.0 as usize].min)
+        self.operation_can_pay(house, counter, amount)
     }
     pub(super) fn reset_ability_diagnostics(&mut self) {
         self.abilities.diagnostics.clear();
@@ -328,6 +338,18 @@ impl Sim {
         let duration = def.charge_time.unwrap_or(0) as u64;
         let cost = def.cost.map(|c| (c.counter, c.amount));
         let mode = def.cost_mode.unwrap_or(CostMode::Prepay);
+        match self.check_ability_admission(house, caster, ability, None) {
+            Ok(true) => {}
+            Ok(false) => {
+                self.abilities.reject(AbilityDiagnosticKind::StartCondition);
+                return;
+            }
+            Err(()) => {
+                self.abilities
+                    .reject(AbilityDiagnosticKind::AdmissionWorkLimit);
+                return;
+            }
+        }
         if mode == CostMode::Prepay
             && cost.is_some_and(|(counter, amount)| !self.can_pay_ability(house, counter, amount))
         {
@@ -359,6 +381,8 @@ impl Sim {
             stage: 0,
             clock: WorkClock::new(duration, self.frame, rate),
             charge_complete: false,
+            held: false,
+            queued: None,
             charge_due: None,
             waiting_for_charge_funds: false,
             paid,
@@ -405,7 +429,7 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
             return;
         }
-        if session.charging() {
+        if session.charging() || self.cast_is_held(session) {
             self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
             return;
         }
@@ -473,7 +497,7 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
             return;
         }
-        self.remove_cast(caster, true);
+        self.finish_session_cast(caster, false, true);
     }
     fn remove_cast(&mut self, caster: SlotHandle, refund: bool) {
         let Some(s) = self
@@ -563,6 +587,11 @@ impl Sim {
                 session.refund_committed = true;
             }
         }
+        for (_, _, caster) in self.queued_casts_invalidated_by(&[entity]) {
+            if let Some(session) = self.abilities.session_mut(caster) {
+                session.refund_committed = true;
+            }
+        }
     }
     pub(super) fn remove_ability_entity(&mut self, entity: SlotHandle) {
         let mut affected: Vec<_> = self
@@ -599,7 +628,18 @@ impl Sim {
             {
                 refunds.push(((s.house, counter), i128::from(s.paid)));
             }
-            self.remove_cast(caster, false);
+            if let Some(queued) = s.queued {
+                self.remove_cast(caster, false);
+                self.finish_queued_cast(
+                    queued.lane,
+                    queued.order,
+                    caster,
+                    false,
+                    !s.refund_committed,
+                );
+            } else {
+                self.remove_cast(caster, false);
+            }
         }
         refunds.sort_unstable_by_key(|entry| entry.0);
         let mut i = 0;

@@ -167,6 +167,26 @@ impl HouseFactories {
         self.candidates(house, ability)
             .find(|&handle| valid(handle))
     }
+
+    /// Prefer the current producer; otherwise use the first available slot.
+    pub(super) fn choose_cast(
+        &self,
+        sim: &Sim,
+        house: HouseId,
+        manager: QueueManagerId,
+        ability: AbilityId,
+        preferred: SlotHandle,
+    ) -> Option<SlotHandle> {
+        let available = |candidate| {
+            self.choose(sim, house, manager, ability, candidate) == Some(candidate)
+                && sim.queued_cast_available(candidate, ability)
+        };
+        if available(preferred) {
+            return Some(preferred);
+        }
+        self.candidates(house, ability)
+            .find(|&candidate| available(candidate))
+    }
 }
 
 impl Sim {
@@ -187,6 +207,7 @@ impl Sim {
                 self.production
                     .house_factories
                     .choose(self, house, manager, order.ability, order.factory)
+                    .filter(|&factory| !order.casting || factory == order.factory)
                     .map(|factory| (index, factory))
             })
             .take(concurrency)

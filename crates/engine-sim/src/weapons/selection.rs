@@ -44,7 +44,7 @@ impl Sim {
                     TimerKind::AbilityCooldown(weapon_index as u32),
                 )
                 .is_some_and(|due| due > self.frame);
-            let ready = rate != 0 && !cooling;
+            let mut ready = rate != 0 && !cooling;
             if TRACE {
                 has_ready |= ready;
             }
@@ -54,6 +54,15 @@ impl Sim {
             let slot = &self.rules.weapon_slots[id.0 as usize];
             let ability_id = slot.ability.unwrap();
             let ability = &self.rules.abilities[ability_id.0 as usize];
+            if ready
+                && ability.cost.is_some()
+                && !self.weapon_can_pay(shooter, ability_id, budget)?
+            {
+                ready = false;
+                if !combat_move || threat.is_some() {
+                    continue;
+                }
+            }
             let mut area = slot.search_area.unwrap();
             let base_range = range_base(area.radius, range);
             let event = Event {
@@ -129,6 +138,12 @@ impl Sim {
                             }
                             return Ok(());
                         }
+                    }
+                    if ready
+                        && !ability.start_conditions.is_empty()
+                        && !self.weapon_start_allowed(ability_id, event, budget)?
+                    {
+                        return Ok(());
                     }
                     if !self.target_filter(
                         slot.target_filter

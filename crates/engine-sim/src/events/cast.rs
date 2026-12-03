@@ -175,7 +175,115 @@ pub(super) fn cast_effect_problem(
     None
 }
 
+struct CastBucket<'a, 'b> {
+    request: &'a CastExecution<'b>,
+    birth: Option<&'a crate::production::AbilityBirthPlan>,
+    event: EventContext,
+}
+
 impl Sim {
+    fn commit_cast_bucket_with_birth<const TRACE: bool>(
+        &mut self,
+        cast: CastBucket<'_, '_>,
+        writes: &mut BucketWrites,
+        lanes: Vec<sequence::Lane>,
+        queue: &mut Vec<Event>,
+        chain: &mut ChainProgress,
+        frame_derived: &mut usize,
+    ) -> BucketResult<Option<(bool, Option<SlotHandle>)>> {
+        let CastBucket {
+            request,
+            birth,
+            event: context,
+        } = cast;
+        let Some(birth) = birth else {
+            return self
+                .commit_bucket::<TRACE>(context, writes, lanes, queue, chain, frame_derived)
+                .map(|committed| Some((committed, None)));
+        };
+        let mut budget =
+            DerivedBudget::new(context.event.depth, chain.status.derived, *frame_derived);
+        budget.topology_remaining = self.topology_work_remaining;
+        if let Some(lane) = lanes.first() {
+            budget.reserve(lane.rule)?;
+        }
+        let prepared = self.prepare_writes(&mut writes.pending, &mut budget, context.firepower);
+        self.topology_work_remaining = budget.topology_remaining;
+        let prepared = prepared?;
+        let fits = writes.birth_fits(
+            self,
+            birth,
+            &prepared.topology,
+            &mut budget,
+            EffectOrigin::Cast(request.id, request.stage),
+        );
+        self.topology_work_remaining = budget.topology_remaining;
+        if !fits? {
+            return Ok(None);
+        }
+        let committed = lanes.is_empty() || !writes.pending.is_empty();
+        chain.status.derived += budget.reserved;
+        *frame_derived += budget.reserved;
+        self.damage.remaining = prepared.remaining;
+        let child = self.materialize_ability_birth(
+            request.caster,
+            request.house,
+            request.ability,
+            birth,
+            request.target,
+        );
+        let mut commit_context = context;
+        if !lanes.is_empty() {
+            let token = chain.token(&mut self.damage);
+            let id = self.sequences.push(
+                sequence::Group::new(context, lanes, token),
+                context.event.sequence_parent,
+            );
+            commit_context.event.sequence_parent = Some(id);
+        }
+        let mut retired = prepared.retired;
+        retired.push(child);
+        self.commit_writes::<TRACE>(
+            &writes.pending,
+            prepared.topology,
+            &retired,
+            commit_context,
+            queue,
+            chain,
+        );
+        Ok(Some((committed, Some(child))))
+    }
+
+    /// Attach a fee only when the action has an effect, preserving sequence
+    /// barriers and charging preview work to the current topology budget.
+    pub(super) fn attach_ability_debit(
+        &mut self,
+        event: Event,
+        writes: &mut BucketWrites,
+        lanes: &mut [sequence::Lane],
+        debit: PendingWrite,
+        external_gameplay: bool,
+        derived: (usize, usize),
+    ) -> BucketResult<bool> {
+        let has_gameplay = if external_gameplay {
+            true
+        } else {
+            let mut preview = DerivedBudget::new(event.depth, derived.0, derived.1);
+            preview.topology_remaining = self.topology_work_remaining;
+            let result = writes.preview_gameplay_writes(self, &mut preview, debit);
+            self.topology_work_remaining = preview.topology_remaining;
+            result?
+        };
+        if has_gameplay {
+            writes.pending.push(debit);
+        } else if let Some(first) = lanes.first_mut() {
+            first.initial_debit = Some(debit);
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
     fn reject_cast_no_effect<const TRACE: bool>(&mut self, cast: CastId, stage: u16) {
         self.reject_ability(AbilityDiagnosticKind::NoEffect);
         if TRACE {
@@ -246,6 +354,18 @@ impl Sim {
                 return CastStepResult::Blocked;
             }
         }
+        let stage = usize::from(request.stage);
+        let ability = &self.rules.abilities[request.ability.0 as usize];
+        let creates_product =
+            stage + 1 >= ability.cast_steps.len() && ability.produce_entity.is_some();
+        let birth = if creates_product {
+            match self.plan_ability_birth(request.caster, request.ability, request.target_cell) {
+                Ok(Some(plan)) => Some(plan),
+                Ok(None) | Err(()) => return CastStepResult::Blocked,
+            }
+        } else {
+            None
+        };
         let origin = EffectOrigin::Cast(request.id, request.stage);
         let mut writes = std::mem::take(&mut self.event_writes);
         let mut queue = std::mem::take(&mut self.chain);
@@ -257,7 +377,6 @@ impl Sim {
         let mut plan = None;
         let mut blocked = false;
         let ability = &self.rules.abilities[request.ability.0 as usize];
-        let stage = usize::from(request.stage);
         let local = ability
             .cast_steps
             .get(stage)
@@ -315,6 +434,14 @@ impl Sim {
                 if blocked {
                     return Ok(firepower);
                 }
+                if let (Some(relocation), Some(birth)) = (&plan, &birth)
+                    && relocation
+                        .iter()
+                        .any(|(_, cell)| birth.claims.contains(cell))
+                {
+                    blocked = true;
+                    return Ok(firepower);
+                }
                 self.collect_leaves_with_group(
                     event,
                     &mut writes,
@@ -362,28 +489,31 @@ impl Sim {
         let mut no_effect = false;
         let result = result.and_then(|firepower| {
             if let Some((counter, amount)) = request.pay_on_cast {
-                let debit = PendingWrite::cast_debit(event, origin, request.house, counter, amount);
-                let has_gameplay = if plan.is_some() {
-                    true
-                } else {
-                    let mut preview =
-                        DerivedBudget::new(event.depth, chain.status.derived, *frame_derived);
-                    preview.topology_remaining = self.topology_work_remaining;
-                    let result = writes.preview_gameplay_writes(self, &mut preview, debit);
-                    self.topology_work_remaining = preview.topology_remaining;
-                    result?
-                };
-                if has_gameplay {
-                    writes.pending.push(debit);
-                } else if let Some(first) = lanes.first_mut() {
-                    first.initial_debit = Some(debit);
-                } else {
+                let debit = PendingWrite::ability_debit(
+                    event,
+                    origin,
+                    SlotTarget::House(request.house),
+                    counter,
+                    amount,
+                );
+                if !self.attach_ability_debit(
+                    event,
+                    &mut writes,
+                    &mut lanes,
+                    debit,
+                    plan.is_some() || birth.is_some(),
+                    (chain.status.derived, *frame_derived),
+                )? {
                     no_effect = true;
-                    return Ok(false);
+                    return Ok(None);
                 }
             }
-            self.commit_bucket::<TRACE>(
-                EventContext { event, firepower },
+            self.commit_cast_bucket_with_birth::<TRACE>(
+                CastBucket {
+                    request: &request,
+                    birth: birth.as_ref(),
+                    event: EventContext { event, firepower },
+                },
                 &mut writes,
                 lanes,
                 &mut queue,
@@ -398,8 +528,12 @@ impl Sim {
             self.reject_cast_no_effect::<TRACE>(request.id, request.stage);
             return CastStepResult::Rejected;
         }
-        let immediate = match result {
-            Ok(committed) => committed || plan.is_some(),
+        let (immediate, born) = match result {
+            Ok(Some((committed, born))) => (committed || plan.is_some() || born.is_some(), born),
+            Ok(None) => {
+                self.chain = queue;
+                return CastStepResult::Blocked;
+            }
             Err(error) => {
                 self.fail_bucket::<TRACE>(error, &mut chain, frame_fused);
                 self.chain = queue;
@@ -408,6 +542,17 @@ impl Sim {
         };
         if let Some(plan) = plan {
             self.commit_relocation(&plan);
+        }
+        if let Some(child) = born {
+            self.complete_queued_birth_before_notify(request.caster, request.id);
+            self.notify_ability_birth::<TRACE>(
+                request.caster,
+                child,
+                request.house,
+                request.ability,
+                frame_derived,
+                frame_fused,
+            );
         }
         if TRACE && immediate {
             self.trace_cast_outcome(None, request.id, request.stage, CastTraceOutcome::Committed);

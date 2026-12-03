@@ -119,6 +119,15 @@ impl Flight {
 }
 
 impl Sim {
+    /// The common birth path already dispatched this projectile's OnSpawn.
+    pub(super) fn mark_projectile_spawn_notified(&mut self, entity: SlotHandle) {
+        self.entities
+            .projectiles
+            .get_mut(entity.slot)
+            .expect("new ballistic projectile has flight state")
+            .spawned = true;
+    }
+
     /// Launch from two live handles. The projectile does not occupy a ground cell.
     /// Non-guided projectiles aim at the target's launch position. Impact binds
     /// Target only if the same generation is still in the destination cell.

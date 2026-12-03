@@ -8,10 +8,12 @@ impl Sim {
         &mut self,
         writes: &[PendingWrite],
         topology: Vec<crate::topology::PreparedTopology>,
+        retired: &[SlotHandle],
         context: EventContext,
         queue: &mut Vec<Event>,
         chain: &mut ChainProgress,
     ) {
+        self.set_data_link_retirements(retired);
         // Capture all damage multipliers before any topology or lifecycle write.
         let mut elevations = std::mem::take(&mut self.damage.elevation_factors);
         if !self.rules.elevation_model.damage_by_delta.is_empty() {
@@ -118,6 +120,8 @@ impl Sim {
         }
         elevations.clear();
         self.damage.elevation_factors = elevations;
+        self.finalize_data_link_transfers();
+        self.clear_data_link_retirements();
         self.flush_pending_statuses::<TRACE>();
     }
 

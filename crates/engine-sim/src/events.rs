@@ -156,6 +156,10 @@ impl Sim {
 
     pub(super) fn matches(&self, event: Event, condition: Condition) -> bool {
         match condition {
+            Condition::HasStatus(actor, status) => match self.actor_target(event, actor) {
+                Some(SlotTarget::Entity(entity)) => self.active_status(entity, status),
+                _ => false,
+            },
             Condition::Ref(id) => conditions::evaluate(self, event, id),
             Condition::EntityAlive(actor) => {
                 matches!(self.actor_target(event, actor), Some(SlotTarget::Entity(id)) if self.is_alive_slot(id))
@@ -295,6 +299,7 @@ impl Sim {
         self.commit_writes::<TRACE>(
             &writes.pending,
             prepared.topology,
+            &prepared.retired,
             commit_context,
             queue,
             chain,

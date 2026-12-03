@@ -172,6 +172,41 @@ pub struct UiButtonObservation {
 }
 
 impl Sim {
+    /// Evaluate a named condition in a house-only context, charging validation and evaluation work.
+    pub fn observe_house_condition(
+        &self,
+        house: HouseId,
+        condition: engine_schema::ConditionId,
+        budget: &mut usize,
+    ) -> Result<bool, UiObservationError> {
+        self.ui_house(house)?;
+        if self.rules.conditions.get(condition.0 as usize).is_none() {
+            return Err(UiObservationError::InvalidReference);
+        }
+        let op = Condition::Ref(condition);
+        conditions::supported_list_bounded(&self.rules, &[op], budget, &|item| {
+            Self::ui_condition_supported(&self.rules, item, false)
+        })
+        .map_err(|exhausted| {
+            if exhausted {
+                UiObservationError::BudgetExceeded
+            } else {
+                UiObservationError::Unsupported
+            }
+        })?;
+        let event = Event {
+            bucket: None,
+            subject: SlotTarget::House(house),
+            source: None,
+            caster_house: Some(house),
+            target: None,
+            target_cell: None,
+            depth: 0,
+            sequence_parent: None,
+        };
+        self.target_condition(event, op, budget)
+            .map_err(|()| UiObservationError::BudgetExceeded)
+    }
     pub(crate) fn ui_house(&self, house: HouseId) -> Result<(), UiObservationError> {
         if house.0 as usize >= self.houses.len() {
             Err(UiObservationError::InvalidHouse)
@@ -414,6 +449,9 @@ impl Sim {
             }
             Condition::HasTag { actor: a, .. } => actor(a),
             Condition::EntityAlive(a) => entity(a),
+            Condition::HasStatus(a, status) => {
+                entity(a) && rules.statuses.get(status.0 as usize).is_some()
+            }
             Condition::SameOwner(a, b) => entity(a) && entity(b),
             Condition::TriggeredTimesGte(a, _, n) => {
                 n >= 0 && (entity(a) || a == ActorSelector::Global)

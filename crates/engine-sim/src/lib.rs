@@ -305,6 +305,7 @@ pub use identity::EntityId;
 mod inspection;
 mod modifiers;
 mod movement;
+mod operation_charge;
 mod operations;
 mod owner;
 pub use movement::{
@@ -599,6 +600,10 @@ impl Sim {
         refund: bool,
         destroyed: bool,
     ) {
+        let owns_link_batch = !self.data_link_batch_active();
+        if owns_link_batch {
+            self.set_data_link_retirements(&[]);
+        }
         let observation = if destroyed {
             self.capture_presentation_entity_event(entity, true)
         } else {
@@ -645,6 +650,10 @@ impl Sim {
         self.entities.despawn(entity);
         for target in speed_targets {
             self.operation_speed_changed(target);
+        }
+        if owns_link_batch {
+            self.finalize_data_link_transfers();
+            self.clear_data_link_retirements();
         }
     }
     fn add_counter(&mut self, target: SlotTarget, id: CounterId, delta: i64) -> bool {

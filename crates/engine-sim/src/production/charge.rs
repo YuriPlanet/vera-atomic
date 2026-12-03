@@ -169,11 +169,7 @@ impl Sim {
                     continue;
                 }
                 let target = SlotTarget::House(order.payer);
-                let old = self
-                    .counter_slot(target, cost.counter)
-                    .expect("validated counter");
-                let minimum = self.rules.counters()[cost.counter.0 as usize].min;
-                if i128::from(old) - i128::from(installment) < i128::from(minimum) {
+                if !self.operation_can_pay(order.payer, cost.counter, installment) {
                     let payable = clock
                         .next_payment_work(cost.amount, order.paid)
                         .saturating_sub(WORK_PER_FRAME);
@@ -196,7 +192,7 @@ impl Sim {
                     }
                     continue;
                 }
-                if self.add_counter(target, cost.counter, -installment) {
+                if self.operation_write_counter(order.payer, cost.counter, -installment) {
                     self.operation_counter_events
                         .push(Event::counter(target, cost.counter, 0));
                 }

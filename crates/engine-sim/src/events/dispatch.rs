@@ -198,7 +198,27 @@ impl Sim {
         let ground = !eject && event.target.is_none() && event.target_cell.is_some();
         let ground_impact = ground && result.is_ok() && budget.ground_impact;
         self.save_write_budget(budget);
+        let mut no_effect = false;
         let accepted = result.and_then(|()| {
+            if !eject && let Some(cost) = self.rules.abilities[ability.0 as usize].cost {
+                let Some(target) = self.weapon_payer(source, ability) else {
+                    no_effect = true;
+                    return Ok(false);
+                };
+                let debit =
+                    PendingWrite::ability_debit(event, origin, target, cost.counter, cost.amount);
+                if !self.attach_ability_debit(
+                    event,
+                    &mut writes,
+                    &mut lanes,
+                    debit,
+                    ground_impact,
+                    (chain.status.derived, *frame_derived),
+                )? {
+                    no_effect = true;
+                    return Ok(false);
+                }
+            }
             self.commit_bucket::<TRACE>(
                 EventContext { event, firepower },
                 &mut writes,
@@ -212,13 +232,14 @@ impl Sim {
         writes.clear();
         self.event_writes = writes;
         let immediate = match accepted {
-            Ok(committed) => {
+            Ok(committed) if !no_effect => {
                 if eject {
                     committed
                 } else {
                     weapon_committed
                 }
             }
+            Ok(_) => false,
             Err(error) => {
                 self.fail_bucket::<TRACE>(error, &mut chain, frame_fused);
                 self.chain = queue;
