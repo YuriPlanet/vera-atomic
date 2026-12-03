@@ -5,6 +5,36 @@ use super::*;
 use crate::{geometry::Draw, sprite::SpriteScene};
 
 #[test]
+fn clipped_text_uses_shared_advance_and_never_draws_outside_parent() {
+    let scene = SpriteScene::default();
+    let mut geometry = Geometry::empty(&scene);
+    let camera = Camera {
+        center: [0.0, 0.0],
+        zoom: 1.0,
+        size: [100.0, 100.0],
+    };
+    assert_eq!(measure_text("A中B", 2), 48.0);
+    append_sidebar_impl(
+        &mut geometry,
+        &camera,
+        &[SidebarDraw::ClippedText {
+            origin: [0.0, 0.0],
+            text: "MMMM".into(),
+            color: [1.0; 4],
+            scale: 2,
+            clip: [5.0, 3.0, 17.0, 10.0],
+        }],
+        false,
+        None,
+    );
+    assert!(!geometry.vertices.is_empty());
+    for vertex in &geometry.vertices {
+        let [x, y] = camera.screen(vertex.position);
+        assert!((5.0..=17.0).contains(&x) && (3.0..=10.0).contains(&y));
+    }
+}
+
+#[test]
 fn texture_interleaves_with_vectors_and_clips_uvs() {
     let scene = SpriteScene::default();
     let mut geometry = Geometry::empty(&scene);
@@ -93,11 +123,14 @@ fn cameo_is_clipped_and_drawn_between_background_and_foreground() {
         zoom: 1.0,
         size: [100.0, 100.0],
     };
-    let image = std::sync::Arc::new(crate::sidebar::Cameo {
-        width: 2,
-        height: 1,
-        runs: vec![(0, 0, 2, [1.0, 0.0, 0.0, 1.0])],
-    });
+    let image = std::sync::Arc::new(crate::sidebar::Cameo::new(
+        2,
+        1,
+        0,
+        0,
+        vec![128, 80, 40, 255, 128, 80, 40, 255],
+        vec![0.0; 2],
+    ));
     let draws = [
         SidebarDraw::Rect {
             rect: [0.0, 0.0, 20.0, 20.0],
@@ -114,10 +147,20 @@ fn cameo_is_clipped_and_drawn_between_background_and_foreground() {
         },
     ];
     append_sidebar_impl(&mut geometry, &camera, &draws, false, None);
-    assert_eq!(geometry.vertices.len(), 18);
-    assert_eq!(geometry.vertices[6].color, [1.0, 0.0, 0.0, 1.0]);
-    assert_eq!(camera.screen(geometry.vertices[6].position)[0], 5.0);
-    assert_eq!(geometry.vertices[12].color, [0.0, 1.0, 0.0, 1.0]);
+    assert_eq!(
+        geometry.commands,
+        vec![Draw::Dynamic(0..6), Draw::Texture(0), Draw::Dynamic(6..12)]
+    );
+    assert_eq!(geometry.textures[0].uv, [0.25, 0.0, 0.75, 1.0]);
+    assert_eq!(
+        &geometry.textures[0].frame.rgba()[0..4],
+        &[128, 80, 40, 255]
+    );
+    assert_eq!(
+        camera.screen([geometry.textures[0].rect[0], geometry.textures[0].rect[1]])[0],
+        5.0
+    );
+    assert_eq!(geometry.vertices[6].color, [0.0, 1.0, 0.0, 1.0]);
 }
 
 #[test]

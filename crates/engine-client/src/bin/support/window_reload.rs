@@ -30,6 +30,7 @@ const MAX_VISUAL_BYTES: usize = 1024 * 1024;
 pub(super) struct ConfigPaths {
     pub rules: Option<PathBuf>,
     pub sidebar: Option<PathBuf>,
+    pub ui_layout: Option<PathBuf>,
     pub visuals: Option<PathBuf>,
     pub hotkeys: Option<PathBuf>,
     pub strings: Option<PathBuf>,
@@ -97,6 +98,7 @@ impl IniFile {
 pub(super) struct ConfigFiles {
     pub rules: Option<RuleLayerFile>,
     sidebar: Option<IniFile>,
+    ui_layout: Option<IniFile>,
     visuals: Option<IniFile>,
     hotkeys: Option<IniFile>,
     strings: Option<IniFile>,
@@ -110,6 +112,7 @@ impl ConfigPaths {
         Ok(ConfigFiles {
             rules: self.rules.as_deref().map(RuleLayerFile::read).transpose()?,
             sidebar: IniFile::read(self.sidebar.as_deref(), window_sidebar::MAX_LAYOUT_BYTES)?,
+            ui_layout: IniFile::read(self.ui_layout.as_deref(), window_sidebar::MAX_LAYOUT_BYTES)?,
             visuals: IniFile::read(self.visuals.as_deref(), MAX_VISUAL_BYTES)?,
             hotkeys: IniFile::read(self.hotkeys.as_deref(), Hotkeys::MAX_BYTES)?,
             strings: IniFile::read(self.strings.as_deref(), MAX_STRING_INI_BYTES)?,
@@ -124,6 +127,19 @@ impl ConfigPaths {
 }
 
 impl ConfigFiles {
+    pub fn canvas(
+        &self,
+        symbols: &Symbols,
+    ) -> Result<engine_client::ui_canvas::CanvasConfig, ini::IniError> {
+        let (source, text) = self.ui_layout.as_ref().map_or(
+            (
+                "ui-modern-default.ini",
+                include_str!("ui-modern-default.ini"),
+            ),
+            |file| (file.name.as_str(), file.text.as_str()),
+        );
+        engine_client::ui_canvas::CanvasConfig::compile(source, text, symbols)
+    }
     pub fn ai(
         &self,
         host: &SessionHost,
@@ -354,7 +370,7 @@ impl SandboxReload {
         }
         if let (Some(sidebar), Some(viewport)) = (&mut sidebar, current.viewport) {
             let empty = BTreeSet::new();
-            sidebar.refresh(
+            sidebar.refresh_canvas(
                 host,
                 frame,
                 if reset { &empty } else { current.selected },
@@ -469,6 +485,36 @@ impl App {
             || Ok(support::retail::open_visual_sources(&reload.asset_dir)?),
             || Ok(support::retail::open_cameo_sources(&reload.asset_dir)?),
         )?;
+        let next_host = next
+            .world
+            .as_ref()
+            .map_or(&self.session.host, |world| &world.session.host);
+        let canvas_config = next
+            .files
+            .canvas(next.symbols.as_ref().unwrap_or_else(|| next_host.symbols()))?;
+        let canvas_assets =
+            if engine_client::ui_canvas::assets::CanvasAssets::needs_assets(&canvas_config) {
+                let source = (!reload.asset_dir.as_os_str().is_empty())
+                    .then(|| support::retail::open_cameo_sources(&reload.asset_dir).ok())
+                    .flatten();
+                window_hud::assets::preload(
+                    &canvas_config,
+                    reload.paths.ui_layout.as_deref(),
+                    source.as_ref().map(|source| source as &dyn ArchiveSource),
+                )
+            } else {
+                engine_client::ui_canvas::assets::CanvasAssets::default()
+            };
+        let viewport = self.camera.as_ref().map_or(self.window_size, |camera| {
+            camera.size.map(|value| value.max(1.0) as u32)
+        });
+        let canvas = window_hud::CanvasState::prepared(
+            canvas_config,
+            canvas_assets,
+            next_host,
+            &self.selected,
+            viewport,
+        )?;
         let mut audio_player = next.audio.as_ref().map(|audio| {
             let assets = (!reload.asset_dir.as_os_str().is_empty())
                 .then(|| support::retail::open_audio_sources(&reload.asset_dir).ok())
@@ -502,7 +548,10 @@ impl App {
         if let (Some(visuals), Some(gpu)) = (&next.visuals, &mut self.gpu) {
             gpu.replace_sprite_materials(&visuals.sprites)?;
         }
+        self.clear_pointer_capture();
+        self.canvas = canvas;
         let reset = next.world.is_some();
+        self.canvas_cast.after_reload(reset);
         if let Some(world) = next.world {
             self.session = world.session;
             self.frame = world.frame;
@@ -514,7 +563,6 @@ impl App {
             self.orders.clear();
             self.patrol = None;
             self.world_pressed = None;
-            self.sidebar_pressed = None;
             self.dragging_minimap = false;
             self.controls = Default::default();
             self.shake = Default::default();
@@ -542,7 +590,6 @@ impl App {
         if let Some(mut sidebar) = next.sidebar {
             sidebar.enable_minimap();
             self.sidebar = Some(sidebar);
-            self.sidebar_pressed = None;
             self.shown_title = None;
         }
         if let Some(visuals) = next.visuals {
@@ -560,12 +607,16 @@ impl App {
             self.audio_feedback = Default::default();
             self.audio = Some(audio);
         }
-        if self.sidebar.is_some() && (self.minimap.is_none() || reset) {
+        if self.minimap.is_none() {
             let mut minimap = window_minimap::Minimap::new(self.session.host.terrain());
             minimap.set_rules(self.session.host.rules());
             self.minimap = Some(minimap);
         }
         if let Some(minimap) = &mut self.minimap {
+            if reset {
+                minimap.clear_pulses();
+                minimap.set_rules(self.session.host.rules());
+            }
             minimap.set_house_colors(self.visuals.config());
         }
         if let Some(reload) = &mut self.reload {

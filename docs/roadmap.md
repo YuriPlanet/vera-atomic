@@ -14,7 +14,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 | **M0 – M3** | ✅ 已闭环 | 8-Crate 与门禁、6 套黄金 INI、`EntityStore`/ECA/伤害/状态、统一容器挂点、双模队列与数据链 |
 | **M4a – M4b** | ✅ 代码闭环 | 硬件深度 SHP/VXL/TMP、F3/F5 热重载、15 TPS+插值、`cpal` 音频、双 AI 无头与零售 Anytown 闭环（窗口手动实测待补） |
 | **Locomotor V2** | ✅ 已交付 | `PR #56–#58`：`LandType`、8 向/拉直、`VectorMotion`、三维冲量与活体抛射、空军、撞墙与碾压 |
-| **M4c（当前阶段）** | M4c-1 完成规模回放；M4c-2 实现完成、用户体验待实测；M4c-3 待推进 | **泛技能化大一统**（打通 `abilities`/`production`/`weapons` 三孤岛）、动态限时 UI 按钮、显式优先级权重、窗口实测与 2 万实体剖析收口 |
+| **M4c（当前阶段）** | M4c-1 完成规模回放；#61 已合并；#62 画布实施中；#63 规模剖析尚待运行 | **泛技能化大一统**、动态限时 UI、[纯 INI 画布](ui-layout.md)配置/几何/交互验收及用户窗口体验 |
 | **M5** | 📋 已规划 | 32 玩家迷雾、`SurfaceId` 桥梁与 `Clearance` 净空图、实证并行、快照重连与 CnCNet L2 联机 |
 | **M6** | 📋 已规划 | RA2/Ares/Phobos 迁移脚本、去符号 `.vrules`、`.vpak`/`.fingerprints`、Schema 稳定后 LSP/构筑器导出、轻量混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
@@ -146,12 +146,12 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 ### M4c-2 局内体验与动态 UI 收口
 
-本切片（#61）实现局内矢量 HUD、效果器和状态驱动的限时按钮及 `ON HOLD` 状态、Classic AI 的具名 House 条件，以及客户端计时、暂停和 Esc 热键覆层。沿用 Rules V26 / State Hash V35 / Replay V33 基线及两份 500 帧黄金原稿。[侧栏 INI](../crates/engine-client/scenarios/classic-ai/sidebar.ini) · [状态规则](../crates/engine-client/scenarios/classic-ai/rules/extra.ini) · [Classic 用例](../crates/engine-client/tests/classic_m4c.rs)
+本切片（#61）已合并，实现局内矢量 HUD、效果器和状态驱动的限时按钮及 `ON HOLD` 状态、Classic AI 的具名 House 条件，以及客户端计时、暂停和 Esc 热键覆层。沿用 Rules V26 / State Hash V35 / Replay V33 基线及两份 500 帧黄金原稿。[侧栏 INI](../crates/engine-client/scenarios/classic-ai/sidebar.ini) · [状态规则](../crates/engine-client/scenarios/classic-ai/rules/extra.ini) · [Classic 用例](../crates/engine-client/tests/classic_m4c.rs)
 
 真实 Anytown 同机位 GPU 离屏读回确认 470/470 个存活资源格属于原始矿格。离屏检查不能代替用户窗口操作和设备音量实测；录像与锁步的暂停和调速限制须按各入口分别验证，不能由局部逻辑用例推断联机窗口行为。
 
 - [ ] 完成 #61 的用户窗口操作、手感和设备音量验收。
-- [ ] #62 设计并实现纯 INI 通用声明式 HUD 画布，覆盖可组合布局、资源与交互；按真实素材和窗口效果验证。
+- [ ] #62 实施[纯 INI 通用 HUD 画布](ui-layout.md)，验收可组合布局、资源、几何和交互路径；用户指出手感与参考有差距，实机效果留待确认。
 - [ ] 区域进出监听（`OnEnterArea`）尚未编码，择后评估并按实际语义变更确定版本。
 
 ### M4c-3（#63）规模剖析与收口

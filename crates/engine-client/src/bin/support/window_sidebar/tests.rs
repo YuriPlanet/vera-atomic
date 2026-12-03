@@ -9,6 +9,8 @@ use engine_math::SimFixed;
 use engine_schema::{IniLayer, compile_layers};
 use engine_sim::{HouseSetup, Position};
 
+#[path = "tests/canvas.rs"]
+mod canvas;
 #[path = "tests/casters.rs"]
 mod casters;
 #[path = "tests/targeting.rs"]
@@ -100,6 +102,9 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
         feedback: None,
         pending_target: None,
         cache: None,
+        active_observation: None,
+        canvas_grids: BTreeMap::new(),
+        canvas_snapshot: None,
     };
     let entity = host
         .sim()

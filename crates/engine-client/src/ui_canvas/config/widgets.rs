@@ -1,0 +1,434 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::{images, values::*};
+use crate::ini::{Fields, IniError};
+use crate::ui_canvas::*;
+use engine_schema::{AbilityId, ConditionId, CounterId, RuleKind, StatusId, Symbols, UiPanelId};
+use std::collections::BTreeMap;
+
+pub(super) struct Location<'a> {
+    pub source: &'a str,
+    pub section: &'a str,
+    pub line: usize,
+}
+
+fn named<T>(
+    name: &str,
+    kind: RuleKind,
+    wrap: impl FnOnce(u32) -> T,
+    optional: bool,
+    symbols: &Symbols,
+    location: Location<'_>,
+) -> Result<NamedId<T>, IniError> {
+    let Location {
+        source,
+        section,
+        line,
+    } = location;
+    if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+        return Err(fail(source, section, line, "invalid reference name"));
+    }
+    let id = match reference(symbols, kind, name, source, section, line) {
+        Ok(id) => Some(wrap(id)),
+        Err(_) if optional => None,
+        Err(error) => return Err(error),
+    };
+    Ok(NamedId {
+        name: name.to_owned(),
+        id,
+    })
+}
+pub(super) fn condition(
+    raw: &str,
+    optional: bool,
+    symbols: &Symbols,
+    source: &str,
+    section: &str,
+    line: usize,
+) -> Result<NamedId<ConditionId>, IniError> {
+    let name = raw
+        .strip_prefix("Condition(")
+        .and_then(|s| s.strip_suffix(')'))
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| fail(source, section, line, "expected Condition(Name)"))?;
+    named(
+        name,
+        RuleKind::Condition,
+        ConditionId,
+        optional,
+        symbols,
+        Location {
+            source,
+            section,
+            line,
+        },
+    )
+}
+pub(super) fn status(
+    name: &str,
+    optional: bool,
+    symbols: &Symbols,
+    source: &str,
+    section: &str,
+    line: usize,
+) -> Result<NamedId<StatusId>, IniError> {
+    named(
+        name,
+        RuleKind::Status,
+        StatusId,
+        optional,
+        symbols,
+        Location {
+            source,
+            section,
+            line,
+        },
+    )
+}
+fn counter(
+    name: &str,
+    optional: bool,
+    symbols: &Symbols,
+    source: &str,
+    section: &str,
+    line: usize,
+) -> Result<NamedId<CounterId>, IniError> {
+    named(
+        name,
+        RuleKind::Counter,
+        CounterId,
+        optional,
+        symbols,
+        Location {
+            source,
+            section,
+            line,
+        },
+    )
+}
+fn node_ref(
+    name: &str,
+    nodes: &BTreeMap<String, NodeId>,
+    source: &str,
+    section: &str,
+    line: usize,
+) -> Result<NodeId, IniError> {
+    nodes
+        .get(name)
+        .copied()
+        .ok_or_else(|| fail(source, section, line, format!("unknown node {name}")))
+}
+fn action(
+    raw: &str,
+    optional: bool,
+    nodes: &BTreeMap<String, NodeId>,
+    symbols: &Symbols,
+    source: &str,
+    section: &str,
+    line: usize,
+) -> Result<Action, IniError> {
+    let (kind, args) = raw
+        .split_once('(')
+        .and_then(|(kind, rest)| Some((kind, rest.strip_suffix(')')?)))
+        .ok_or_else(|| fail(source, section, line, "invalid Action"))?;
+    let args: Vec<_> = args.split(',').map(str::trim).collect();
+    match (kind, args.as_slice()) {
+        ("RequestAbility", [name]) if !name.is_empty() => Ok(Action::RequestAbility(named(
+            name,
+            RuleKind::Ability,
+            AbilityId,
+            optional,
+            symbols,
+            Location {
+                source,
+                section,
+                line,
+            },
+        )?)),
+        ("SwitchPanel", [name]) if !name.is_empty() => Ok(Action::SwitchPanel(named(
+            name,
+            RuleKind::UiPanel,
+            UiPanelId,
+            optional,
+            symbols,
+            Location {
+                source,
+                section,
+                line,
+            },
+        )?)),
+        ("ToggleOverlay", [name]) if !name.is_empty() => Ok(Action::ToggleOverlay(node_ref(
+            name, nodes, source, section, line,
+        )?)),
+        ("CommandAction", [name]) if !name.is_empty() && name.len() <= 128 => {
+            Ok(Action::CommandAction((*name).to_owned()))
+        }
+        ("ScrollSlotGrid", [name, delta]) => {
+            let delta = delta
+                .parse::<i32>()
+                .ok()
+                .filter(|&n| n != 0 && n.unsigned_abs() <= 1024)
+                .ok_or_else(|| fail(source, section, line, "invalid scroll delta"))?;
+            Ok(Action::ScrollSlotGrid {
+                grid: node_ref(name, nodes, source, section, line)?,
+                delta,
+            })
+        }
+        _ => Err(fail(source, section, line, "invalid Action")),
+    }
+}
+fn image(
+    fields: &mut Fields,
+    images_map: &BTreeMap<String, ImageSpec>,
+    source: &str,
+    section: &str,
+    at: usize,
+) -> Result<Option<ImageSpec>, IniError> {
+    if fields.contains_key("ImageRef") {
+        return images::image_ref(fields, "ImageRef", images_map, source, section);
+    }
+    if fields.contains_key("Image") || fields.contains_key("FallbackColor") {
+        return images::parse(fields, source, section, at).map(Some);
+    }
+    Ok(None)
+}
+
+pub(super) fn parse(
+    kind: &str,
+    fields: &mut Fields,
+    images_map: &BTreeMap<String, ImageSpec>,
+    nodes: &BTreeMap<String, NodeId>,
+    symbols: &Symbols,
+    optional: bool,
+    location: Location<'_>,
+) -> Result<Widget, IniError> {
+    let Location {
+        source,
+        section,
+        line: at,
+    } = location;
+    Ok(match kind {
+        "Image" => Widget::Image(
+            image(fields, images_map, source, section, at)?
+                .ok_or_else(|| fail(source, section, at, "ImageRef or image fields required"))?,
+        ),
+        "Button" => {
+            let (line, raw) = needed(fields, source, section, at, "Action")?;
+            let action = action(&raw, optional, nodes, symbols, source, section, line)?;
+            let image = image(fields, images_map, source, section, at)?;
+            let frame = |fields: &mut Fields, key| -> Result<Option<u32>, IniError> {
+                field(fields, key)
+                    .map(|(line, value)| {
+                        value
+                            .parse::<u32>()
+                            .ok()
+                            .filter(|&n| n <= 4095)
+                            .ok_or_else(|| fail(source, section, line, format!("invalid {key}")))
+                    })
+                    .transpose()
+            };
+            let label_mode = match value(fields, "LabelMode", "Always").as_str() {
+                "Always" => LabelMode::Always,
+                "Fallback" => LabelMode::Fallback,
+                _ => return Err(fail(source, section, at, "invalid LabelMode")),
+            };
+            Widget::Button(Button {
+                action,
+                image,
+                hover_frame: frame(fields, "HoverFrame")?,
+                pressed_frame: frame(fields, "PressedFrame")?,
+                disabled_frame: frame(fields, "DisabledFrame")?,
+                label: value(fields, "Label", ""),
+                label_mode,
+            })
+        }
+        "SlotGrid" => {
+            let (line, panel) = needed(fields, source, section, at, "Panel")?;
+            let panel = if panel == "Active" {
+                PanelRef::Active
+            } else {
+                PanelRef::Named(named(
+                    &panel,
+                    RuleKind::UiPanel,
+                    UiPanelId,
+                    optional,
+                    symbols,
+                    Location {
+                        source,
+                        section,
+                        line,
+                    },
+                )?)
+            };
+            let origin = if let Some((line, raw)) = field(fields, "Origin") {
+                tuple(&raw, source, section, line, "Origin")?
+            } else {
+                [0; 2]
+            };
+            let (line, raw) = needed(fields, source, section, at, "CellSize")?;
+            let cell_size: [u32; 2] = tuple(&raw, source, section, line, "CellSize")?;
+            let columns = integer(fields, source, section, "Columns", 2u16)?;
+            let pitch = [
+                integer(fields, source, section, "PitchX", cell_size[0])?,
+                integer(fields, source, section, "PitchY", cell_size[1])?,
+            ];
+            let max_slots = integer(fields, source, section, "MaxSlots", 256u16)?;
+            if origin.iter().any(|n: &i32| n.unsigned_abs() > 65_535)
+                || cell_size.iter().any(|&n| n == 0 || n > 4096)
+                || pitch.iter().any(|&n| n == 0 || n > 4096)
+                || !(1..=256).contains(&columns)
+                || !(1..=1024).contains(&max_slots)
+            {
+                return Err(fail(
+                    source,
+                    section,
+                    at,
+                    "invalid SlotGrid geometry or capacity",
+                ));
+            }
+            Widget::SlotGrid(SlotGrid {
+                panel,
+                origin,
+                cell_size,
+                columns,
+                pitch,
+                max_slots,
+                clock_overlay: images::image_ref(
+                    fields,
+                    "ClockOverlay",
+                    images_map,
+                    source,
+                    section,
+                )?,
+                hold_badge: images::image_ref(fields, "HoldBadge", images_map, source, section)?,
+                row_chrome: images::image_ref(fields, "RowChrome", images_map, source, section)?,
+            })
+        }
+        "CounterText" => {
+            let (line, raw) = needed(fields, source, section, at, "Value")?;
+            let text_value = if raw == "MatchTime" {
+                TextValue::MatchTime
+            } else {
+                let name = raw
+                    .strip_prefix("Counter(")
+                    .and_then(|s| s.strip_suffix(')'))
+                    .unwrap_or(&raw);
+                TextValue::Counter(counter(name, optional, symbols, source, section, line)?)
+            };
+            let align = match value(fields, "Align", "Left").as_str() {
+                "Left" => TextAlign::Left,
+                "Center" => TextAlign::Center,
+                "Right" => TextAlign::Right,
+                _ => return Err(fail(source, section, at, "invalid Align")),
+            };
+            let format = value(fields, "Format", "{value}");
+            if format.len() > 256 || !format.contains("{value}") {
+                return Err(fail(source, section, at, "Format must contain {value}"));
+            }
+            Widget::CounterText(CounterText {
+                value: text_value,
+                align,
+                format,
+            })
+        }
+        "CounterBar" => {
+            let supply = field(fields, "Supply");
+            let demand = field(fields, "Demand");
+            let number = field(fields, "Counter");
+            let max = field(fields, "Max");
+            let bar_value = match (supply, demand, number, max) {
+                (Some((a, supply)), Some((b, demand)), None, None) => BarValue::SupplyDemand {
+                    supply: counter(&supply, optional, symbols, source, section, a)?,
+                    demand: counter(&demand, optional, symbols, source, section, b)?,
+                },
+                (None, None, Some((line, number)), Some((at, max))) => {
+                    let max = max
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|&v| v > 0)
+                        .ok_or_else(|| fail(source, section, at, "invalid Max"))?;
+                    BarValue::CounterMax {
+                        counter: counter(&number, optional, symbols, source, section, line)?,
+                        max,
+                    }
+                }
+                _ => {
+                    return Err(fail(
+                        source,
+                        section,
+                        at,
+                        "CounterBar requires Supply/Demand or Counter/Max",
+                    ));
+                }
+            };
+            let orientation = match value(fields, "Orientation", "Horizontal").as_str() {
+                "Horizontal" => Orientation::Horizontal,
+                "Vertical" => Orientation::Vertical,
+                _ => return Err(fail(source, section, at, "invalid Orientation")),
+            };
+            let segments = integer(fields, source, section, "Segments", 1u16)?;
+            let tile_height = integer(fields, source, section, "TileHeight", 3u32)?;
+            if !(1..=1024).contains(&segments) || !(1..=4096).contains(&tile_height) {
+                return Err(fail(source, section, at, "invalid segments or TileHeight"));
+            }
+            Widget::CounterBar(CounterBar {
+                value: bar_value,
+                orientation,
+                segments,
+                tile_height,
+                image: images::image_ref(fields, "ImageRef", images_map, source, section)?,
+            })
+        }
+        "Minimap" => Widget::Minimap(Minimap {
+            disabled_when: field(fields, "DisabledWhen")
+                .map(|(line, raw)| condition(&raw, optional, symbols, source, section, line))
+                .transpose()?,
+            mask: images::image_ref(fields, "Mask", images_map, source, section)?,
+        }),
+        "Overlay" => Widget::Overlay(Overlay {
+            modal: boolean(fields, source, section, "Modal", false)?,
+            close_on_escape: boolean(fields, source, section, "Escape", true)?,
+            initially_open: boolean(fields, source, section, "InitiallyOpen", false)?,
+        }),
+        "Slider" => {
+            let target = match value(fields, "Target", "").as_str() {
+                "FxVolume" => SliderTarget::FxVolume,
+                "EvaVolume" => SliderTarget::EvaVolume,
+                _ => return Err(fail(source, section, at, "invalid Slider Target")),
+            };
+            let min = integer(fields, source, section, "Min", 0u8)?;
+            let max = integer(fields, source, section, "Max", 100u8)?;
+            let step = integer(fields, source, section, "Step", 5u8)?;
+            if max > 100 || min >= max || step == 0 || step > max - min {
+                return Err(fail(source, section, at, "invalid Slider range"));
+            }
+            Widget::Slider(Slider {
+                target,
+                min,
+                max,
+                step,
+            })
+        }
+        "PanelTabs" => {
+            let orientation = match value(fields, "Orientation", "Horizontal").as_str() {
+                "Horizontal" => Orientation::Horizontal,
+                "Vertical" => Orientation::Vertical,
+                _ => return Err(fail(source, section, at, "invalid Orientation")),
+            };
+            let gap = integer(fields, source, section, "TabGap", 2u32)?;
+            if gap > 4096 {
+                return Err(fail(source, section, at, "TabGap exceeds limit"));
+            }
+            Widget::PanelTabs(PanelTabs { orientation, gap })
+        }
+        _ => {
+            return Err(fail(
+                source,
+                section,
+                at,
+                format!("unsupported widget Type {kind}"),
+            ));
+        }
+    })
+}

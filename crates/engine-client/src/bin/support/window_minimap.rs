@@ -10,10 +10,20 @@ use engine_render_proto::{
     fx::{CueFrame, CueKind, Point},
 };
 use std::collections::VecDeque;
+use std::sync::Arc;
+
+#[path = "window_minimap/terrain.rs"]
+mod terrain;
 
 const GRID: usize = 64;
 const MAX_PULSES: usize = 128;
 const PULSE_FRAMES: u64 = 40;
+
+fn clip(rect: [f32; 4], bounds: [f32; 4]) -> Option<[f32; 4]> {
+    let clipped = engine_client::ui_canvas::layout::intersect(rect, bounds);
+    (clipped[0] < clipped[2] && clipped[1] < clipped[3]).then_some(clipped)
+}
+
 // Stable per-slot colors; no two of the supported 32 Houses share a fallback.
 const HOUSE_FALLBACKS: [[u8; 3]; 32] = [
     [51, 230, 77],
@@ -64,6 +74,7 @@ pub struct Minimap {
     min: [f32; 2],
     extent: [f32; 2],
     terrain: Vec<([f32; 2], [f32; 4])>,
+    terrain_image: Option<Arc<engine_client::sprite::SpriteFrame>>,
     pulses: VecDeque<(u64, [f32; 2])>,
     cached: Option<([f32; 4], Vec<SidebarDraw>)>,
     projectile_templates: Vec<bool>,
@@ -122,11 +133,42 @@ impl Minimap {
             min,
             extent,
             terrain,
+            terrain_image: None,
             pulses: VecDeque::new(),
             cached: None,
             projectile_templates: Vec::new(),
             house_colors: std::array::from_fn(fallback_color),
         }
+    }
+
+    /// Retain only a compact texture; no archive or TMP source remains live.
+    pub fn set_terrain_art(
+        &mut self,
+        terrain: &TerrainPacket,
+        art: &engine_render_proto::terrain_art::TerrainArt,
+        colors: &[[[u8; 3]; 2]],
+    ) {
+        self.terrain_image = terrain::texture(terrain, art, colors, self.min, self.extent);
+        self.cached = None;
+    }
+
+    pub fn clear_pulses(&mut self) {
+        self.pulses.clear();
+    }
+
+    /// Aspect-fit the projected playable map into the declared radar rectangle.
+    pub fn content_rect(&self, rect: [f32; 4]) -> [f32; 4] {
+        let width = (rect[2] - rect[0]).max(0.0);
+        let height = (rect[3] - rect[1]).max(0.0);
+        let scale = (width / self.extent[0]).min(height / self.extent[1]);
+        let size = [self.extent[0] * scale, self.extent[1] * scale];
+        let left = rect[0] + (width - size[0]) * 0.5;
+        let top = rect[1] + (height - size[1]) * 0.5;
+        [left, top, left + size[0], top + size[1]]
+    }
+
+    pub fn contains_map(&self, rect: [f32; 4], point: [f32; 2]) -> bool {
+        engine_client::ui_canvas::layout::contains(self.content_rect(rect), point)
     }
 
     /// Replace every slot on each update, so removing a mod cannot retain its colors.
@@ -171,6 +213,7 @@ impl Minimap {
     }
 
     fn screen(&self, rect: [f32; 4], world: [f32; 2]) -> [f32; 2] {
+        let rect = self.content_rect(rect);
         [
             rect[0] + (world[0] - self.min[0]) / self.extent[0] * (rect[2] - rect[0]),
             rect[1] + (world[1] - self.min[1]) / self.extent[1] * (rect[3] - rect[1]),
@@ -179,6 +222,7 @@ impl Minimap {
 
     /// Clamp drags to the map edge even when the pointer leaves the panel.
     pub fn world_at(&self, rect: [f32; 4], point: [f32; 2]) -> [f32; 2] {
+        let rect = self.content_rect(rect);
         let x = ((point[0] - rect[0]) / (rect[2] - rect[0]).max(1.0)).clamp(0.0, 1.0);
         let y = ((point[1] - rect[1]) / (rect[3] - rect[1]).max(1.0)).clamp(0.0, 1.0);
         [
@@ -221,28 +265,37 @@ impl Minimap {
         if rect[2] <= rect[0] || rect[3] <= rect[1] {
             return Vec::new();
         }
+        let content = self.content_rect(rect);
         if self
             .cached
             .as_ref()
             .is_none_or(|(bounds, _)| *bounds != rect)
         {
-            let mut terrain = Vec::with_capacity(self.terrain.len() + 1);
+            let mut terrain = Vec::with_capacity(self.terrain.len() + 2);
             terrain.push(SidebarDraw::Rect {
                 rect,
                 color: [0.025, 0.035, 0.025, 1.0],
             });
-            let pixel = [
-                (rect[2] - rect[0]) / GRID as f32,
-                (rect[3] - rect[1]) / GRID as f32,
-            ];
-            for &(p, color) in &self.terrain {
-                let x = rect[0] + p[0] * (rect[2] - rect[0]);
-                let y = rect[1] + p[1] * (rect[3] - rect[1]);
-                if let Some(cell) = engine_client::sidebar::hud_layout::HudLayout::clip(
-                    [x, y, x + pixel[0].max(1.0), y + pixel[1].max(1.0)],
-                    rect,
-                ) {
-                    terrain.push(SidebarDraw::Rect { rect: cell, color });
+            if let Some(image) = &self.terrain_image {
+                terrain.push(SidebarDraw::Texture {
+                    rect: content,
+                    clip: rect,
+                    image: Arc::clone(image),
+                });
+            } else {
+                let pixel = [
+                    (content[2] - content[0]) / GRID as f32,
+                    (content[3] - content[1]) / GRID as f32,
+                ];
+                for &(p, color) in &self.terrain {
+                    let x = content[0] + p[0] * (content[2] - content[0]);
+                    let y = content[1] + p[1] * (content[3] - content[1]);
+                    if let Some(cell) = clip(
+                        [x, y, x + pixel[0].max(1.0), y + pixel[1].max(1.0)],
+                        content,
+                    ) {
+                        terrain.push(SidebarDraw::Rect { rect: cell, color });
+                    }
                 }
             }
             self.cached = Some((rect, terrain));
@@ -263,10 +316,7 @@ impl Minimap {
                 continue;
             }
             let p = self.screen(rect, project_entity(entity));
-            if let Some(marker) = engine_client::sidebar::hud_layout::HudLayout::clip(
-                [p[0] - 1.0, p[1] - 1.0, p[0] + 1.0, p[1] + 1.0],
-                rect,
-            ) {
+            if let Some(marker) = clip([p[0] - 1.0, p[1] - 1.0, p[0] + 1.0, p[1] + 1.0], content) {
                 out.push(SidebarDraw::Rect {
                     rect: marker,
                     color: self
@@ -281,7 +331,7 @@ impl Minimap {
         let b = self.screen(rect, camera.world([tactical[2], tactical[3]]));
         outline(
             &mut out,
-            rect,
+            content,
             [a[0], a[1], b[0], b[1]],
             [1.0, 1.0, 1.0, 1.0],
         );
@@ -294,7 +344,7 @@ impl Minimap {
             let radius = 2.0 + (age as f32 / 4.0).min(7.0);
             outline(
                 &mut out,
-                rect,
+                content,
                 [p[0] - radius, p[1] - radius, p[0] + radius, p[1] + radius],
                 [1.0, 0.75, 0.1, 1.0],
             );
@@ -416,6 +466,41 @@ mod tests {
             [700.0, 30.0]
         ));
         assert!(map.terrain.len() <= GRID * GRID);
+    }
+
+    #[test]
+    fn aspect_fit_uses_same_rectangle_for_draw_hit_and_inverse() {
+        let map = Minimap::new(&TerrainPacket {
+            cells: vec![
+                Cell {
+                    x: -8,
+                    y: 3,
+                    height: 0,
+                    blocked: false,
+                },
+                Cell {
+                    x: 8,
+                    y: 9,
+                    height: 0,
+                    blocked: false,
+                },
+            ],
+        });
+        let rect = [0.0, 0.0, 400.0, 100.0];
+        let content = map.content_rect(rect);
+        assert!((content[2] - content[0]) < 400.0 || (content[3] - content[1]) < 100.0);
+        assert!(!map.contains_map(rect, [0.0, 0.0]));
+        let world = project_cell(0, 5, 0);
+        let point = map.screen(rect, world);
+        assert!(map.contains_map(rect, point));
+        let inverse = map.world_at(rect, point);
+        assert!((inverse[0] - world[0]).abs() < 0.001 && (inverse[1] - world[1]).abs() < 0.001);
+        let zoomed = [20.0, 30.0, 220.0, 230.0];
+        let inverse_zoomed = map.world_at(zoomed, map.screen(zoomed, world));
+        assert!(
+            (inverse_zoomed[0] - world[0]).abs() < 0.001
+                && (inverse_zoomed[1] - world[1]).abs() < 0.001
+        );
     }
 
     #[test]

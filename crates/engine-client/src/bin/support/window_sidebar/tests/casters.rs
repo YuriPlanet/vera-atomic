@@ -100,6 +100,9 @@ fn house_button_keeps_the_actual_active_caster_when_another_is_idle() {
         feedback: None,
         pending_target: None,
         cache: None,
+        active_observation: None,
+        canvas_grids: BTreeMap::new(),
+        canvas_snapshot: None,
     };
     // A background cast is not an active interactive tool until the client tracks it.
     assert!(!sidebar.has_active_target());

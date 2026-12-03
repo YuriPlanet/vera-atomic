@@ -48,6 +48,8 @@ const MAX_OBSERVED_SELECTION: usize = 256;
 const MAX_PRODUCTION_ADMISSION_WORK: usize = 16_384;
 const MAX_TACTICAL_CONDITION_WORK: usize = 16_384;
 
+#[path = "window_sidebar/canvas.rs"]
+mod canvas;
 #[path = "window_sidebar/casters.rs"]
 mod casters;
 #[path = "window_sidebar/target.rs"]
@@ -56,7 +58,8 @@ use casters::{entity_factory_focus, house_casters};
 pub use target::WaitingTarget;
 #[cfg(test)]
 use target::target_outcome;
-use target::{Feedback, has_target_input, waiting_target, waiting_target_live};
+use target::{Feedback, waiting_target};
+pub(super) use target::{has_target_input, waiting_target_live};
 
 pub struct WindowSidebar {
     sidebar: Sidebar,
@@ -70,6 +73,9 @@ pub struct WindowSidebar {
     feedback: Option<(u64, Feedback)>,
     pending_target: Option<(WaitingTarget, AbilityTarget)>,
     cache: Option<SidebarCache>,
+    active_observation: Option<canvas::GridObservation>,
+    canvas_grids: BTreeMap<engine_client::ui_canvas::NodeId, canvas::GridState>,
+    canvas_snapshot: Option<(u64, BTreeSet<Handle>)>,
 }
 
 struct SidebarCache {
@@ -161,6 +167,9 @@ impl WindowSidebar {
             feedback: previous.and_then(|state| state.feedback),
             pending_target: previous.and_then(|state| state.pending_target),
             cache: None,
+            active_observation: None,
+            canvas_grids: BTreeMap::new(),
+            canvas_snapshot: None,
         })
     }
 
@@ -168,6 +177,7 @@ impl WindowSidebar {
         self.sidebar.text(key, fallback)
     }
 
+    #[cfg(test)]
     pub fn refresh(
         &mut self,
         host: &SessionHost,
@@ -175,27 +185,50 @@ impl WindowSidebar {
         selection: &BTreeSet<Handle>,
         viewport: [u32; 2],
     ) -> Result<(), Box<dyn Error>> {
-        if self.minimap_enabled {
+        self.refresh_inner(host, frame, selection, viewport, true)
+    }
+
+    pub fn refresh_canvas(
+        &mut self,
+        host: &SessionHost,
+        frame: &RenderFramePacket,
+        selection: &BTreeSet<Handle>,
+        viewport: [u32; 2],
+    ) -> Result<(), Box<dyn Error>> {
+        self.refresh_inner(host, frame, selection, viewport, false)
+    }
+
+    fn refresh_inner(
+        &mut self,
+        host: &SessionHost,
+        frame: &RenderFramePacket,
+        selection: &BTreeSet<Handle>,
+        viewport: [u32; 2],
+        legacy_layout: bool,
+    ) -> Result<(), Box<dyn Error>> {
+        if legacy_layout && self.minimap_enabled {
             let top = self
                 .hud_layout(viewport)
                 .radar_outer
                 .map_or(0.0, |area| area[3] + 4.0);
             self.sidebar.set_top_inset(top);
         }
-        if self.layout.is_some()
-            && self.cache.as_ref().is_some_and(|cache| {
-                cache.frame == frame.frame
-                    && cache.viewport == viewport
-                    && cache.selection == *selection
-                    && cache.preview == self.preview
-                    && cache.target == self.target
-                    && cache.tracked == self.tracked
-                    && cache.request_pending == self.request_pending
-                    && cache.tracked_cast == self.tracked_cast
-                    && cache.feedback == self.feedback
-                    && cache.pending_target == self.pending_target
-            })
-        {
+        if (if legacy_layout {
+            self.layout.is_some()
+        } else {
+            self.active_observation.is_some()
+        }) && self.cache.as_ref().is_some_and(|cache| {
+            cache.frame == frame.frame
+                && cache.viewport == viewport
+                && cache.selection == *selection
+                && cache.preview == self.preview
+                && cache.target == self.target
+                && cache.tracked == self.tracked
+                && cache.request_pending == self.request_pending
+                && cache.tracked_cast == self.tracked_cast
+                && cache.feedback == self.feedback
+                && cache.pending_target == self.pending_target
+        }) {
             return Ok(());
         }
         let mut owned_selection = selection
@@ -323,7 +356,18 @@ impl WindowSidebar {
         let packet = match host.ui_snapshot(&request) {
             Ok(packet) => packet,
             Err(UiObservationError::BudgetExceeded) => {
-                self.set_unavailable(host, viewport);
+                if legacy_layout {
+                    self.set_unavailable(host, viewport);
+                } else {
+                    self.active_observation = None;
+                    self.target = self
+                        .target
+                        .filter(|target| target.is_current(host))
+                        .or_else(|| {
+                            let (caster, ability) = self.tracked?;
+                            waiting_target_live(host, caster, ability)
+                        });
+                }
                 self.cache_refresh(frame.frame, viewport, selection);
                 return Ok(());
             }
@@ -339,14 +383,24 @@ impl WindowSidebar {
         let pending = focus
             .filter(|&entity| host.sim().is_blueprint_pending(entity) == Some(true))
             .map(|entity| Handle(entity.to_wire()));
-        let status = self.status(frame.frame, blueprint_page, ready_blueprint.is_some());
-        self.layout = Some(self.sidebar.layout_with_hints(
-            &packet,
-            viewport,
-            &candidates,
-            pending.as_slice(),
-            status,
-        ));
+        if legacy_layout {
+            let status = self.status(frame.frame, blueprint_page, ready_blueprint.is_some());
+            self.layout = Some(self.sidebar.layout_with_hints(
+                &packet,
+                viewport,
+                &candidates,
+                pending.as_slice(),
+                status,
+            ));
+        }
+        self.active_observation = Some(canvas::GridObservation {
+            panel: self.sidebar.active_panel(),
+            request,
+            packet,
+            focus,
+            candidates,
+            pending: pending.as_slice().to_vec(),
+        });
         self.cache_refresh(frame.frame, viewport, selection);
         Ok(())
     }
@@ -366,6 +420,7 @@ impl WindowSidebar {
         });
     }
 
+    #[cfg(test)]
     pub fn contains(&self, viewport: [u32; 2], point: [f32; 2]) -> bool {
         self.sidebar.contains(viewport, point)
     }
@@ -376,6 +431,7 @@ impl WindowSidebar {
     }
 
     fn set_unavailable(&mut self, host: &SessionHost, viewport: [u32; 2]) {
+        self.active_observation = None;
         self.layout = Some(
             self.sidebar
                 .unavailable_layout(viewport, host.sim().frame()),
@@ -389,14 +445,6 @@ impl WindowSidebar {
             });
     }
 
-    /// Release the pending submission guard only after the host has stepped it.
-    pub fn scroll(&mut self, rows: i32) {
-        if rows != 0 {
-            self.sidebar.scroll(rows);
-            self.layout = None;
-        }
-    }
-
     /// Whether any button declares this tactical action.
     pub fn has_tactical_ability(&self, role: TacticalAbility) -> bool {
         !self.sidebar.tactical_bindings(role).is_empty()
@@ -404,11 +452,16 @@ impl WindowSidebar {
 
     /// Select a configured tactical page. Unknown roles leave the page unchanged.
     pub fn select_tactical_tab(&mut self, tab: TacticalTab) -> bool {
+        let previous = self.sidebar.active_panel();
         if !self.sidebar.select_tactical_tab(tab) {
             return false;
         }
         self.layout = None;
         self.preview = None;
+        if self.sidebar.active_panel() != previous {
+            self.cache = None;
+            self.invalidate_canvas();
+        }
         true
     }
 
@@ -529,8 +582,13 @@ impl WindowSidebar {
         })
     }
 
+    #[cfg(test)]
     pub fn click(&mut self, point: [f32; 2], host: &SessionHost) -> Option<Command> {
         let command = self.sidebar.click(self.layout.as_ref()?, point);
+        self.execute_action(command, host)
+    }
+
+    fn execute_action(&mut self, command: SidebarAction, host: &SessionHost) -> Option<Command> {
         match command {
             SidebarAction::ProductionHold { key, order, held } => {
                 Some(Command::SetProductionHold {
@@ -595,12 +653,15 @@ impl WindowSidebar {
             SidebarAction::PanelChanged => {
                 self.layout = None;
                 self.preview = None;
+                self.cache = None;
+                self.invalidate_canvas();
                 None
             }
             SidebarAction::Consumed | SidebarAction::Ignored => None,
         }
     }
 
+    #[cfg(test)]
     pub fn right_click(&self, point: [f32; 2]) -> Option<Command> {
         match self.sidebar.right_click(self.layout.as_ref()?, point) {
             SidebarAction::ProductionHold { key, order, held } => {
@@ -633,6 +694,7 @@ impl WindowSidebar {
         }
     }
 
+    #[cfg(test)]
     pub fn click_batch(
         &mut self,
         point: [f32; 2],
@@ -647,6 +709,15 @@ impl WindowSidebar {
         let Some(command) = self.click(point, host) else {
             return Vec::new();
         };
+        Self::batch_command(host, command, shift, limit)
+    }
+
+    fn batch_command(
+        host: &SessionHost,
+        command: Command,
+        shift: bool,
+        limit: usize,
+    ) -> Vec<Command> {
         let mut count = 1;
         if shift && let Command::RequestAbility { ability, .. } = command {
             let def = &host.rules().abilities[ability.0 as usize];

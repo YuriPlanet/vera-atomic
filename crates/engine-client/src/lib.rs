@@ -20,6 +20,8 @@ pub mod sprite;
 pub mod terrain;
 mod terrain_art;
 #[cfg(feature = "app")]
+pub mod ui_canvas;
+#[cfg(feature = "app")]
 pub mod visuals;
 pub use terrain_art::TerrainArtError;
 

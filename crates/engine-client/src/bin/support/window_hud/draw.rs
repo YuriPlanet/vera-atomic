@@ -1,0 +1,372 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Convert the resolved canvas into ordered presentation draw commands.
+use crate::{window_minimap::Minimap, window_sidebar::LOCAL_HOUSE};
+use engine_client::{
+    Camera,
+    session::SessionHost,
+    sidebar::SidebarDraw,
+    ui_canvas::{
+        BarValue, CanvasConfig, NodeId, Orientation, SliderTarget, TextAlign, TextValue, Widget,
+        assets::CanvasAssets,
+        layout::{CanvasLayout, intersect},
+    },
+};
+use engine_render_proto::RenderFramePacket;
+use engine_sim::ScopeTarget;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) struct DrawContext<'a> {
+    pub config: &'a CanvasConfig,
+    pub layout: &'a CanvasLayout,
+    pub host: &'a SessionHost,
+    pub frame: &'a RenderFramePacket,
+    pub camera: &'a Camera,
+    pub minimap: Option<&'a mut Minimap>,
+    pub disabled: &'a BTreeSet<NodeId>,
+    pub timers: &'a BTreeMap<NodeId, (u64, u64)>,
+    pub active: &'a BTreeSet<NodeId>,
+    pub hover: Option<NodeId>,
+    pub pressed: Option<NodeId>,
+    pub fx: u8,
+    pub eva: u8,
+    pub extras: &'a BTreeMap<NodeId, Vec<SidebarDraw>>,
+}
+
+fn counter(host: &SessionHost, id: Option<engine_schema::CounterId>) -> Option<i64> {
+    host.sim().counter(ScopeTarget::House(LOCAL_HOUSE), id?)
+}
+
+fn visible_rect(rect: [f32; 4], clip: [f32; 4]) -> Option<[f32; 4]> {
+    let area = intersect(rect, clip);
+    (area[0] < area[2] && area[1] < area[3]).then_some(area)
+}
+
+fn add_clipped(out: &mut Vec<SidebarDraw>, items: Vec<SidebarDraw>, clip: [f32; 4]) {
+    for item in items {
+        match item {
+            SidebarDraw::Rect { rect, color } => {
+                if let Some(rect) = visible_rect(rect, clip) {
+                    out.push(SidebarDraw::Rect { rect, color });
+                }
+            }
+            SidebarDraw::Text {
+                origin,
+                text,
+                color,
+                scale,
+            } => out.push(SidebarDraw::ClippedText {
+                origin,
+                text,
+                color,
+                scale,
+                clip,
+            }),
+            SidebarDraw::ClippedText {
+                origin,
+                text,
+                color,
+                scale,
+                clip: own,
+            } => out.push(SidebarDraw::ClippedText {
+                origin,
+                text,
+                color,
+                scale,
+                clip: intersect(own, clip),
+            }),
+            SidebarDraw::Cameo {
+                rect,
+                clip: own,
+                image,
+            } => out.push(SidebarDraw::Cameo {
+                rect,
+                clip: intersect(own, clip),
+                image,
+            }),
+            SidebarDraw::Texture {
+                rect,
+                clip: own,
+                image,
+            } => out.push(SidebarDraw::Texture {
+                rect,
+                clip: intersect(own, clip),
+                image,
+            }),
+        }
+    }
+}
+
+fn text(
+    out: &mut Vec<SidebarDraw>,
+    rect: [f32; 4],
+    clip: [f32; 4],
+    value: String,
+    align: TextAlign,
+    scale: u32,
+) {
+    let width = engine_client::sidebar_render::measure_text(&value, scale);
+    let x = match align {
+        TextAlign::Left => rect[0],
+        TextAlign::Center => (rect[0] + rect[2] - width) / 2.0,
+        TextAlign::Right => rect[2] - width,
+    };
+    out.push(SidebarDraw::ClippedText {
+        origin: [x, rect[1]],
+        text: value,
+        color: [0.95, 0.95, 0.86, 1.0],
+        scale,
+        clip: intersect(rect, clip),
+    });
+}
+
+fn show_button_label(mode: engine_client::ui_canvas::LabelMode, draws: &[SidebarDraw]) -> bool {
+    mode == engine_client::ui_canvas::LabelMode::Always
+        || !draws
+            .iter()
+            .any(|draw| matches!(draw, SidebarDraw::Texture { .. }))
+}
+
+pub(super) fn canvas_draws(
+    mut context: DrawContext<'_>,
+    assets: &mut CanvasAssets,
+) -> Vec<SidebarDraw> {
+    let mut out = Vec::new();
+    let scale = context.layout.scale;
+    for placed in &context.layout.nodes {
+        let Some(node) = context.config.node(placed.id) else {
+            continue;
+        };
+        let Some(area) = visible_rect(placed.rect, placed.clip) else {
+            continue;
+        };
+        match &node.widget {
+            Widget::Image(spec) => {
+                out.extend(assets.draw(spec, None, placed.rect, placed.clip, scale))
+            }
+            Widget::Button(button) => {
+                let disabled = context.disabled.contains(&node.id);
+                let frame = if disabled {
+                    button.disabled_frame
+                } else if context.pressed == Some(node.id) || context.active.contains(&node.id) {
+                    button.pressed_frame
+                } else if context.hover == Some(node.id) {
+                    button.hover_frame
+                } else {
+                    None
+                };
+                let image = button
+                    .image
+                    .as_ref()
+                    .map(|spec| assets.draw(spec, frame, placed.rect, placed.clip, scale))
+                    .unwrap_or_default();
+                let show_label = show_button_label(button.label_mode, &image);
+                if image.is_empty() {
+                    out.push(SidebarDraw::Rect {
+                        rect: area,
+                        color: if disabled {
+                            [0.15, 0.15, 0.15, 1.0]
+                        } else {
+                            [0.24, 0.31, 0.27, 1.0]
+                        },
+                    });
+                } else {
+                    out.extend(image);
+                }
+                if show_label {
+                    text(
+                        &mut out,
+                        placed.rect,
+                        placed.clip,
+                        button.label.clone(),
+                        TextAlign::Center,
+                        1,
+                    );
+                }
+            }
+            Widget::CounterText(value) => {
+                let value_text = match &value.value {
+                    TextValue::Counter(id) => counter(context.host, id.id)
+                        .map_or_else(|| "?".into(), |value| value.to_string()),
+                    TextValue::MatchTime => {
+                        let seconds = context.frame.frame / 15;
+                        format!("{:02}:{:02}", seconds / 60, seconds % 60)
+                    }
+                };
+                text(
+                    &mut out,
+                    placed.rect,
+                    placed.clip,
+                    value.format.replace("{value}", &value_text),
+                    value.align,
+                    1,
+                );
+            }
+            Widget::CounterBar(bar) => {
+                let ratio = match &bar.value {
+                    BarValue::SupplyDemand { supply, demand } => counter(context.host, supply.id)
+                        .zip(counter(context.host, demand.id))
+                        .map(|(s, d)| {
+                            if d > 0 {
+                                s.max(0) as f32 / d as f32
+                            } else {
+                                1.0
+                            }
+                        }),
+                    BarValue::CounterMax { counter: id, max } => {
+                        counter(context.host, id.id).map(|v| v.max(0) as f32 / *max as f32)
+                    }
+                }
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.0);
+                out.push(SidebarDraw::Rect {
+                    rect: area,
+                    color: [0.08, 0.10, 0.09, 1.0],
+                });
+                let segments = usize::from(bar.segments.max(1));
+                let filled = if segments == 1 {
+                    usize::from(ratio > 0.0)
+                } else {
+                    (ratio * segments as f32).ceil() as usize
+                };
+                for index in 0..filled.min(segments) {
+                    let mut fill = placed.rect;
+                    match bar.orientation {
+                        Orientation::Horizontal => {
+                            let pitch = (placed.rect[2] - placed.rect[0]) / segments as f32;
+                            fill[0] += pitch * index as f32;
+                            fill[2] = fill[0] + pitch * if segments == 1 { ratio } else { 1.0 };
+                        }
+                        Orientation::Vertical => {
+                            let natural = (bar.tile_height as f32 * scale).max(1.0);
+                            let pitch = if segments == 1 {
+                                placed.rect[3] - placed.rect[1]
+                            } else {
+                                natural.min((placed.rect[3] - placed.rect[1]) / segments as f32)
+                            };
+                            fill[3] -= pitch * index as f32;
+                            fill[1] = fill[3] - pitch * if segments == 1 { ratio } else { 1.0 };
+                        }
+                    }
+                    if let Some(spec) = &bar.image {
+                        let image = assets.draw(spec, None, fill, placed.clip, scale);
+                        if image.is_empty() {
+                            if let Some(fill) = visible_rect(fill, placed.clip) {
+                                out.push(SidebarDraw::Rect {
+                                    rect: fill,
+                                    color: [0.25, 0.8, 0.35, 1.0],
+                                });
+                            }
+                        } else {
+                            out.extend(image);
+                        }
+                    } else if let Some(fill) = visible_rect(fill, placed.clip) {
+                        out.push(SidebarDraw::Rect {
+                            rect: fill,
+                            color: [0.25, 0.8, 0.35, 1.0],
+                        });
+                    }
+                }
+            }
+            Widget::Minimap(map) => {
+                if context.disabled.contains(&node.id) {
+                    out.push(SidebarDraw::Rect {
+                        rect: area,
+                        color: [0.04, 0.04, 0.04, 1.0],
+                    });
+                    if let Some(mask) = &map.mask {
+                        out.extend(assets.draw(mask, None, placed.rect, placed.clip, scale));
+                    }
+                } else if let Some(minimap) = context.minimap.as_deref_mut() {
+                    let items = minimap.draws(
+                        placed.rect,
+                        placed.rect,
+                        context.layout.tactical,
+                        context.camera,
+                        context.frame,
+                    );
+                    add_clipped(&mut out, items, placed.clip);
+                }
+            }
+            Widget::Overlay(_) => out.push(SidebarDraw::Rect {
+                rect: area,
+                color: [0.05, 0.07, 0.07, 0.98],
+            }),
+            Widget::Slider(slider) => {
+                let value = match slider.target {
+                    SliderTarget::FxVolume => context.fx,
+                    SliderTarget::EvaVolume => context.eva,
+                };
+                let ratio = f32::from(value.saturating_sub(slider.min))
+                    / f32::from(slider.max - slider.min);
+                out.push(SidebarDraw::Rect {
+                    rect: area,
+                    color: [0.12, 0.14, 0.13, 1.0],
+                });
+                let fill = [
+                    placed.rect[0],
+                    placed.rect[1],
+                    placed.rect[0] + (placed.rect[2] - placed.rect[0]) * ratio.clamp(0.0, 1.0),
+                    placed.rect[3],
+                ];
+                if let Some(fill) = visible_rect(fill, placed.clip) {
+                    out.push(SidebarDraw::Rect {
+                        rect: fill,
+                        color: [0.4, 0.7, 0.45, 1.0],
+                    });
+                }
+            }
+            Widget::Container | Widget::SlotGrid(_) | Widget::PanelTabs(_) => {}
+        }
+        if let Some(extra) = context.extras.get(&node.id) {
+            add_clipped(&mut out, extra.clone(), placed.clip);
+        }
+        if let Some(&(remaining, total)) = context.timers.get(&node.id)
+            && total > 0
+        {
+            let width = (placed.rect[2] - placed.rect[0])
+                * (remaining as f32 / total as f32).clamp(0.0, 1.0);
+            let bar = [
+                placed.rect[0],
+                placed.rect[3] - 3.0,
+                placed.rect[0] + width,
+                placed.rect[3],
+            ];
+            if let Some(rect) = visible_rect(bar, placed.clip) {
+                out.push(SidebarDraw::Rect {
+                    rect,
+                    color: [0.85, 0.75, 0.25, 1.0],
+                });
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+    use engine_client::{sprite::SpriteFrame, ui_canvas::LabelMode};
+    use std::sync::Arc;
+
+    #[test]
+    fn fallback_label_is_visible_only_without_a_real_texture() {
+        let texture = SidebarDraw::Texture {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            clip: [0.0, 0.0, 1.0, 1.0],
+            image: Arc::new(SpriteFrame::new(1, 1, 0, 0, vec![255; 4], vec![0.0])),
+        };
+        let fallback = SidebarDraw::Rect {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            color: [0.0; 4],
+        };
+        assert!(!show_button_label(
+            LabelMode::Fallback,
+            std::slice::from_ref(&texture)
+        ));
+        assert!(show_button_label(LabelMode::Always, &[texture]));
+        assert!(show_button_label(LabelMode::Fallback, &[fallback]));
+        assert!(show_button_label(LabelMode::Fallback, &[]));
+    }
+}

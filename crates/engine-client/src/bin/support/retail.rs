@@ -25,6 +25,7 @@ pub fn open_audio_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapErr
 
 pub struct RetailArt {
     pub terrain: TerrainArt,
+    pub radar: Vec<[[u8; 3]; 2]>,
     sources: Sources,
 }
 
@@ -249,8 +250,15 @@ fn attach_art(
     mut sources: Sources,
 ) -> Result<(LoadedMap, RetailArt), MapError> {
     sources.extend_for_art()?;
-    let terrain = art::decode_terrain(&imported, &sources)?;
-    Ok((imported, RetailArt { terrain, sources }))
+    let (terrain, radar) = art::decode_terrain_with_radar(&imported, &sources)?;
+    Ok((
+        imported,
+        RetailArt {
+            terrain,
+            radar,
+            sources,
+        },
+    ))
 }
 
 fn project_retail_entry(

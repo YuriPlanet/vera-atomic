@@ -5,7 +5,7 @@
 VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mod 创作者**的 **原子化 INI 驱动局内 RTS 引擎**。它保留红警经典的格网微操手感，直接复用现有 `MIX / SHP / VXL / HVA / TMP / PAL / .map` 资源与外部 CnCNet 启动器（**本仓库严格只负责局内引擎，不实现局外大厅、房间或主菜单壳 UI**）；Mod 作者无需编写任何编程语言，也不再受限于 C++ 补丁钩子，即可通过泛对象、泛技能、通用向量运动器与双层预设自由拼装玩法，而不追逐 1:1 复刻 `gamemd.exe` 或历史冷门包袱。
 
 > [!NOTE]
-> **当前阶段**：已交付 **M0–M4b 与 Locomotor V2**（`PR #56–#58`，已验收历史基线 **Rules V25 / State Hash V34 / Replay V32**；M4c-1 本机验收格式为 **Rules V26 / State Hash V35 / Replay V33**；双平台规模回放已通过）。M4c-2 实现局内矢量 HUD、限时按钮与 AI 条件；窗口操控、15 TPS + 亚帧插值手感和设备音频留待用户实测。M4c-3 与 M5（迷雾、桥梁与 CnCNet L2 锁步联机）仍待推进。[文档总索引](docs/README.md) · [路线图](docs/roadmap.md) · [无头验收和零售启动](docs/skirmish-ai.md)
+> **当前阶段**：已交付 **M0–M4b 与 Locomotor V2**（`PR #56–#58`，已验收历史基线 **Rules V25 / State Hash V34 / Replay V32**；当前格式为 **Rules V26 / State Hash V35 / Replay V33**；M4c-1 双平台规模回放已通过）。M4c-2（#61）已合并，用户指出手感与参考有差距；#62 实施纯 INI HUD 画布，验收配置、几何与交互路径，实机手感留待确认。#63 规模剖析尚待运行。[画布配置](docs/ui-layout.md) · [文档总索引](docs/README.md) · [路线图](docs/roadmap.md)
 
 ---
 
@@ -16,7 +16,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 | **规则与编译** | 分层 INI、`[#include]`、数据驱动 `@Preset` 宏与旧键兼容展开、循环组全量报错、V26 数值编码与符号表分离、6 套黄金场景静态编译与运行 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移脚本 |
 | **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`（含 `Cone`/`Line`）、自动武器与连射、分期停表生产、全玩家共享采集与稀疏瓦片资源、多段选点技能、容器与挂点、陆地蓝图占地、统一 3D 向量运动与三维冲量（含活体抛射），以及空军、地表扫掠碰撞与标签碾压、隐形/反隐与还击、RTS 操控与数据化胜负、V33 回放、M4c-1 主动/队列能力与武器条件及费用的本机回归 | M5 32 玩家迷雾与桥梁表面、多格移动与飞行实体间连续碰撞 |
 | **地图与资产** | 原版 `.map` 地形高度、`LandType` 地形材料与八向/直行拉直寻路、局部编队与友军让格、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 及 `.wav`/`audio.bag`/`audio.idx` 只读解码 | 通用 `SurfaceId` 单层桥梁、`Clearance` 净空图、`.vpak` 容器（署名清单与离线内容指纹） |
-| **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，15 TPS 基准+调速与亚帧插值，原生 `cpal` 音频/EVA，TMP/SHP/VXL 深度渲染与 SHP 阴影、Cameo 与中文侧栏、小地图、局内矢量 HUD 与 Esc 覆层、[Anytown 完整对局](docs/anytown-skirmish.md)、[应用层遭遇战 AI](docs/skirmish-ai.md)、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 纯 INI 通用声明式画布（#62）；M5 实证只读并行/规范态快照与 CnCNet L2 锁步联机（外部 CnCNet 客户端承担局外大厅） |
+| **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，15 TPS 基准+调速与亚帧插值，原生 `cpal` 音频/EVA，TMP/SHP/VXL 深度渲染与 SHP 阴影、Cameo 与中文侧栏、小地图、局内矢量 HUD 与 Esc 覆层、[Anytown 完整对局](docs/anytown-skirmish.md)、[应用层遭遇战 AI](docs/skirmish-ai.md)、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | [纯 INI 通用声明式画布](docs/ui-layout.md)（#62 验收配置、几何与交互）；M5 实证只读并行/规范态快照与 CnCNet L2 锁步联机（外部 CnCNet 客户端承担局外大厅） |
 
 ---
 
@@ -56,7 +56,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 本次切片（#61）实现局内矢量 HUD、状态驱动的限时按钮、AI 具名条件及客户端计时和暂停。动态按钮以 `TimerStatus` 与 `Cond_HasStatus` 绑定状态与倒计时，暂停中的操作显示 `ON HOLD`；Esc 提供局内暂停与热键覆层。侧栏和游戏规则仍由 INI 配置。[侧栏配置](crates/engine-client/scenarios/classic-ai/sidebar.ini) · [状态与技能规则](crates/engine-client/scenarios/classic-ai/rules/extra.ini)
 
-真实 Anytown 同机位 GPU 离屏读回确认 470/470 个资源格来自原始地图；离屏结果不能代替用户窗口操作和设备音量实测。后续 #62 计划提供纯 INI 通用声明式 HUD 画布，#63 根据规模剖析推进性能与标签存储。
+真实 Anytown 同机位 GPU 离屏读回确认 470/470 个资源格来自原始地图；离屏结果不能代替用户窗口操作和设备音量实测。#62 的[纯 INI 画布](docs/ui-layout.md)以配置、几何和交互路径为验收范围；用户指出的实际手感差距仍需实机确认。#63 的规模剖析尚待运行。
 
 ## 工作区与验证
 

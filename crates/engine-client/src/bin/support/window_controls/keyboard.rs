@@ -9,9 +9,8 @@ use std::time::{Duration, Instant};
 impl super::super::App {
     fn on_tactical_screen(&self, camera: &Camera, entity: &engine_render_proto::Entity) -> bool {
         let p = camera.screen(engine_client::project_entity(entity));
-        self.hud_layout().is_some_and(|layout| {
-            engine_client::sidebar::hud_layout::HudLayout::contains(layout.tactical, p)
-        })
+        self.hud_layout()
+            .is_some_and(|layout| engine_client::ui_canvas::layout::contains(layout.tactical, p))
     }
 
     pub(super) fn select_same_type(&mut self, camera: &Camera, reference: Handle, whole_map: bool) {
@@ -43,11 +42,11 @@ impl super::super::App {
     }
 
     pub(crate) fn center_tactical(&mut self, point: [f32; 2]) {
-        let Some(layout) = self.hud_layout() else {
+        let Some(tactical) = self.hud_layout().map(|layout| layout.tactical) else {
             return;
         };
         if let Some(camera) = &mut self.camera {
-            camera.center = crate::window_display::center_on_tactical(camera, &layout, point);
+            camera.center = crate::window_display::center_on_tactical(camera, tactical, point);
         }
     }
 
@@ -285,11 +284,11 @@ impl super::super::App {
                 }
             }
             WindowKey::Escape => {
+                self.canvas_cast.cancel(&mut self.orders);
                 self.patrol = None;
                 self.target_mode = None;
                 self.tactical_mode = None;
                 self.world_pressed = None;
-                self.sidebar_pressed = None;
                 if let Some(sidebar) = &mut self.sidebar {
                     let target_active = sidebar.has_active_target();
                     sidebar.preview = None;

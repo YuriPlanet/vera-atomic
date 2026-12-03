@@ -21,7 +21,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let is_grid = args.first().is_some_and(|arg| arg == "--grid");
     if !is_spawn && !is_grid && args.len() < 3 {
         return Err(
-            "Usage: vera-client <game-directory> <archive> <map-entry> [count] or vera-client --grid --scene INI\nOptions: [--ai INI] [--scene INI] [--frames N] [--tps 15|20|30|60] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--hotkeys INI] [--csf PATH] [--strings INI] [--audio INI] [--mute] [--right-click-orders]".into(),
+            "Usage: vera-client <game-directory> <archive> <map-entry> [count] or vera-client --grid --scene INI\nOptions: [--ai INI] [--scene INI] [--frames N] [--tps 15|20|30|60] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--ui-layout INI] [--hotkeys INI] [--csf PATH] [--strings INI] [--audio INI] [--mute] [--right-click-orders]".into(),
         );
     }
     let mut count = 1000;
@@ -40,6 +40,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             "--hotkeys" => Some(&mut config_paths.hotkeys),
             "--visuals" => Some(&mut config_paths.visuals),
             "--sidebar" => Some(&mut config_paths.sidebar),
+            "--ui-layout" => Some(&mut config_paths.ui_layout),
             "--csf" => Some(&mut config_paths.csf),
             "--strings" => Some(&mut config_paths.strings),
             "--audio" => Some(&mut config_paths.audio),
@@ -74,7 +75,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             tps = Some(rate);
         } else if is_spawn {
             return Err(
-                "-SPAWN accepts --visuals INI, --sidebar INI, --hotkeys INI, --csf PATH, --strings INI, --audio INI, --mute, --tps and --right-click-orders".into(),
+                "-SPAWN accepts --visuals INI, --sidebar INI, --ui-layout INI, --hotkeys INI, --csf PATH, --strings INI, --audio INI, --mute, --tps and --right-click-orders".into(),
             );
         } else if args[i] == "--rules" {
             i += 1;
@@ -157,6 +158,36 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             Some(art),
         )
     };
+    let canvas_config = files.canvas(session.host.symbols())?;
+    let canvas_assets =
+        if engine_client::ui_canvas::assets::CanvasAssets::needs_assets(&canvas_config) {
+            if let Some(art) = &art {
+                if let Ok(source) = art.cameo_source() {
+                    window_hud::assets::preload(
+                        &canvas_config,
+                        config_paths.ui_layout.as_deref(),
+                        Some(&source),
+                    )
+                } else {
+                    window_hud::assets::preload(
+                        &canvas_config,
+                        config_paths.ui_layout.as_deref(),
+                        Some(art.source()),
+                    )
+                }
+            } else {
+                window_hud::assets::preload(&canvas_config, config_paths.ui_layout.as_deref(), None)
+            }
+        } else {
+            engine_client::ui_canvas::assets::CanvasAssets::default()
+        };
+    let canvas = window_hud::CanvasState::prepared(
+        canvas_config,
+        canvas_assets,
+        &session.host,
+        &std::collections::BTreeSet::new(),
+        window_size,
+    )?;
     let ai = files.ai(&session.host, session.host.symbols())?;
     session.host.configure_ai(ai)?;
     if record.is_some() {
@@ -179,10 +210,12 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             sidebar.load_cameos(art.source());
         }
     }
-    let mut minimap = sidebar.as_mut().map(|sidebar| {
-        sidebar.enable_minimap();
+    let mut minimap = Some({
         let mut minimap = window_minimap::Minimap::new(session.host.terrain());
         minimap.set_rules(session.host.rules());
+        if let Some(art) = &art {
+            minimap.set_terrain_art(session.host.terrain(), &art.terrain, &art.radar);
+        }
         minimap
     });
     let audio = files
@@ -248,6 +281,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let mut app = App {
         window_size,
         session,
+        canvas,
+        canvas_cast: crate::window_canvas_cast::CanvasCast::default(),
         frame,
         previous_frame,
         display_frame,
@@ -257,15 +292,11 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         audio_player,
         audio_feedback: Default::default(),
         overlay: window_overlay::Overlay::new(window_overlay::ClockPolicy::Local, audio_muted),
-        settings_pressed: false,
-        command_pressed: None,
-        strip_pressed: false,
         audio_started: 0,
         audio_dropped: 0,
         visuals,
         shake: Default::default(),
         sidebar,
-        sidebar_pressed: None,
         minimap,
         dragging_minimap: false,
         visual_alpha,

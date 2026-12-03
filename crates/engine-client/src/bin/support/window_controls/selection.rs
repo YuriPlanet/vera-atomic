@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Tactical viewport clipping shared by the selection preview and commit.
-use engine_client::{Camera, project_entity, sidebar::hud_layout::HudLayout};
+use engine_client::{Camera, project_entity, ui_canvas::layout::contains};
 use engine_render_proto::{Entity, Handle};
 use std::collections::BTreeSet;
 
-pub(super) fn is_drag(start: [f32; 2], end: [f32; 2]) -> bool {
+pub(crate) fn is_drag(start: [f32; 2], end: [f32; 2]) -> bool {
     (start[0] - end[0]).hypot(start[1] - end[1]) >= 5.0
 }
 
@@ -41,7 +41,7 @@ pub(super) fn select_drag(
         .iter()
         .filter_map(|entity| {
             let point = camera.screen(project_entity(entity));
-            (HudLayout::contains(viewport, point)
+            (contains(viewport, point)
                 && point[0] >= start[0].min(end[0])
                 && point[0] <= start[0].max(end[0])
                 && point[1] >= start[1].min(end[1])
@@ -76,7 +76,7 @@ mod tests {
 
     #[test]
     fn selection_excludes_hud_and_keeps_real_drag_release() {
-        let layout = HudLayout::new([800, 600], 240, true, true);
+        let tactical = [0.0, 0.0, 560.0, 552.0];
         let camera = Camera {
             center: [0.0, 0.0],
             zoom: 1.0,
@@ -84,24 +84,18 @@ mod tests {
         };
         let mut boundary = entity(4, 8, 8);
         boundary.y += (4 * (1_i64 << 32)) / 5;
-        assert_eq!(
-            camera.screen(project_entity(&boundary))[1],
-            layout.tactical[3]
-        );
+        assert_eq!(camera.screen(project_entity(&boundary))[1], tactical[3]);
         let entities = [entity(1, 6, 6), entity(2, 9, 9), entity(3, 6, 0), boundary];
         let start = [350.0, 400.0];
         let end = [700.0, 590.0];
         assert!(is_drag(start, end));
-        let clipped = clipped_drag(layout.tactical, start, end).unwrap();
-        assert_eq!(clipped.1, [layout.tactical[2], layout.tactical[3]]);
+        let clipped = clipped_drag(tactical, start, end).unwrap();
+        assert_eq!(clipped.1, [tactical[2], tactical[3]]);
         assert_eq!(
-            select_drag(&camera, &entities, layout.tactical, start, end),
+            select_drag(&camera, &entities, tactical, start, end),
             BTreeSet::from([Handle(1)])
         );
-        assert!(!HudLayout::contains(
-            layout.tactical,
-            [layout.tactical[2], layout.tactical[3]]
-        ));
+        assert!(!contains(tactical, [tactical[2], tactical[3]]));
         assert!(!is_drag([100.0, 100.0], [103.0, 103.0]));
         assert!(is_drag([100.0, 100.0], [105.0, 100.0]));
     }

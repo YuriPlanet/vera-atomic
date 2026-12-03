@@ -21,18 +21,31 @@ impl SidebarLayout {
         else {
             return Vec::new();
         };
-        let width = 210.0_f32.min(self.bounds[0].max(0.0));
+        let width = match self.tooltip_viewport {
+            Some([width, _]) => 210.0_f32.min(width as f32),
+            None => 210.0_f32.min(self.bounds[0].max(0.0)),
+        };
         if width < 30.0 {
             return Vec::new();
         }
         let height = 8.0 + lines.len() as f32 * 12.0;
-        let area = [
-            self.bounds[0] - width,
-            point[1].min((self.bounds[3] - height).max(0.0)),
-            self.bounds[0],
-            0.0,
-        ];
-        let area = [area[0], area[1], area[2], area[1] + height];
+        let (left, top, bottom) =
+            if let Some([viewport_width, viewport_height]) = self.tooltip_viewport {
+                let right_room = viewport_width as f32 - self.bounds[2];
+                let left = if right_room >= width {
+                    self.bounds[2]
+                } else if self.bounds[0] >= width {
+                    self.bounds[0] - width
+                } else {
+                    point[0].clamp(0.0, (viewport_width as f32 - width).max(0.0))
+                };
+                let top = point[1].clamp(0.0, (viewport_height as f32 - height).max(0.0));
+                (left, top, (top + height).min(viewport_height as f32))
+            } else {
+                let top = point[1].min((self.bounds[3] - height).max(0.0));
+                (self.bounds[0] - width, top, top + height)
+            };
+        let area = [left, top, left + width, bottom];
         let mut draws = vec![SidebarDraw::Rect {
             rect: area,
             color: [0.04, 0.06, 0.05, 0.96],
@@ -118,6 +131,42 @@ fn contains(rect: [f32; 4], p: [f32; 2]) -> bool {
 }
 
 impl Sidebar {
+    /// Fixed-panel grids share the same actions without changing the active panel.
+    pub fn click_grid(&self, layout: &SidebarLayout, point: [f32; 2]) -> SidebarAction {
+        if !layout.contains(point) {
+            return SidebarAction::Ignored;
+        }
+        if layout.revision != self.revision {
+            return SidebarAction::Consumed;
+        }
+        layout
+            .hits
+            .iter()
+            .rev()
+            .find_map(|(bounds, hit)| {
+                if !contains(*bounds, point) {
+                    return None;
+                }
+                match hit {
+                    Hit::Button(action) => Some(*action),
+                    Hit::Panel(_) => None,
+                }
+            })
+            .unwrap_or(SidebarAction::Consumed)
+    }
+
+    pub fn right_click_grid(&self, layout: &SidebarLayout, point: [f32; 2]) -> SidebarAction {
+        if !layout.contains(point) {
+            return SidebarAction::Ignored;
+        }
+        if layout.revision != self.revision {
+            return SidebarAction::Consumed;
+        }
+        layout
+            .production_action_at(point)
+            .unwrap_or(SidebarAction::Consumed)
+    }
+
     /// Whether a physical-pixel point is inside the sidebar, including its background.
     pub fn contains(&self, viewport: [u32; 2], point: [f32; 2]) -> bool {
         contains(self.bounds(viewport), point)

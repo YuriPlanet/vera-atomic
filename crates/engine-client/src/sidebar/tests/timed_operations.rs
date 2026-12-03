@@ -59,6 +59,9 @@ fn finite_timer_and_cast_controls_use_the_focused_caster() {
     );
     let point = [685.0, 57.0];
     let layout = sidebar.layout(&p, [800, 600], &[], &[], &[]);
+    assert!(layout.grid_visuals[1].waiting_for_funds);
+    assert!(!layout.grid_visuals[1].held);
+    assert_eq!(layout.grid_visuals[1].progress, Some(0.5));
     assert_eq!(
         sidebar.right_click(&layout, point),
         SidebarAction::CastHold {
@@ -70,6 +73,7 @@ fn finite_timer_and_cast_controls_use_the_focused_caster() {
     assert!(layout.draws.iter().any(|d| matches!(d, SidebarDraw::Rect { rect, color } if *color == [0.2, 0.75, 0.3, 1.0] && (rect[2]-rect[0]-54.0).abs() < 1.0)));
     p.selected[1].abilities[0].held = Some(true);
     let layout = sidebar.layout(&p, [800, 600], &[], &[], &[]);
+    assert!(layout.grid_visuals[1].held);
     assert_eq!(
         sidebar.right_click(&layout, point),
         SidebarAction::CastCancel {

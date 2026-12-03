@@ -87,6 +87,46 @@ fn file(name: &str, text: &str) -> Option<IniFile> {
     })
 }
 
+#[test]
+fn unavailable_observer_layout_is_rejected_before_replacing_canvas() {
+    let (reload, active) = sandbox();
+    let host = &active.host;
+    let mut current = window_hud::CanvasState::prepared(
+        reload.accepted.canvas(host.symbols()).unwrap(),
+        engine_client::ui_canvas::assets::CanvasAssets::default(),
+        host,
+        &BTreeSet::new(),
+        [960, 640],
+    )
+    .unwrap();
+    let previous_tactical = current.layout.as_ref().unwrap().tactical;
+    let previous_hash = host.sim().state_hash();
+    let files = ConfigFiles {
+        ui_layout: file(
+            "side-one.ini",
+            "[UiLayouts]\nSide1=Other\n[UiLayout:Other]\nRoots=Field\nWidth=800\nHeight=600\n[UiRegion:Field]\nType=Tactical\nDock=Fill\n",
+        ),
+        ..Default::default()
+    };
+    let config = files.canvas(host.symbols()).unwrap();
+    let replacement = window_hud::CanvasState::prepared(
+        config,
+        engine_client::ui_canvas::assets::CanvasAssets::default(),
+        host,
+        &BTreeSet::new(),
+        [960, 640],
+    );
+    assert!(replacement.is_err());
+    assert_eq!(
+        current
+            .resolve(host, &BTreeSet::new(), [960, 640])
+            .unwrap()
+            .tactical,
+        previous_tactical
+    );
+    assert_eq!(host.sim().state_hash(), previous_hash);
+}
+
 fn sandbox() -> (SandboxReload, DemoSession) {
     let scene = SceneFile::parse(
         "sandbox-scene.ini",
@@ -164,7 +204,7 @@ fn presentation_and_rule_location_edits_keep_the_recording_frame() {
     )
     .unwrap();
     assert!(candidate.world.is_none());
-    assert!(candidate.sidebar.is_some_and(|next| next.layout.is_some()));
+    assert!(candidate.sidebar.is_some());
     assert!(
         candidate
             .visuals
@@ -366,10 +406,8 @@ fn replacing_strings_and_audio_keeps_the_active_capture() {
     .unwrap();
     assert!(next.world.is_none());
     assert!(next.audio.is_some());
-    let draws = next.sidebar.unwrap().layout.unwrap().draws;
-    assert!(draws.iter().any(|draw| matches!(draw,
-        engine_client::sidebar::SidebarDraw::Text { text, .. } if text == "Local lab"
-    )));
+    let panels = next.sidebar.unwrap().panel_info();
+    assert!(panels.iter().any(|panel| panel.label == "Local lab"));
     assert_eq!(old_hash, active.host.sim().state_hash());
     active.host.step(&[]).unwrap();
     let replay = active.host.finish_recording().unwrap();

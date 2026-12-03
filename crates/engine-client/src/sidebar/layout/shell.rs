@@ -44,6 +44,8 @@ impl Sidebar {
             details: Vec::new(),
             production_hits: Vec::new(),
             cast_hits: Vec::new(),
+            tooltip_viewport: None,
+            grid_visuals: Vec::new(),
         };
         let foreground = [0.92, 0.92, 0.88, 1.0];
         rect(&mut out.draws, bounds, bounds, [0.06, 0.08, 0.09, 0.96]);

@@ -5,6 +5,10 @@
 use super::*;
 use std::time::{Duration, Instant};
 
+#[cfg(all(test, feature = "app"))]
+#[path = "offscreen/cameo_tests.rs"]
+mod cameo_tests;
+
 /// Actual draw calls in the prepared geometry and sprite batches.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OffscreenDrawCalls {
@@ -211,6 +215,7 @@ async fn render_profile(
                     terrain_texture: textured.as_ref(),
                     dynamic_buffer: &dynamic_buffer,
                     sprites: &sprites,
+                    extent: [width, height],
                 },
             );
         }

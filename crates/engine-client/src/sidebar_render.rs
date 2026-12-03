@@ -90,6 +90,37 @@ fn rect(out: &mut Vec<Vertex>, camera: &Camera, mut bounds: [f32; 4], color: [f3
     );
 }
 
+fn clipped_rect(
+    out: &mut Vec<Vertex>,
+    camera: &Camera,
+    bounds: [f32; 4],
+    clip: [f32; 4],
+    color: [f32; 4],
+) {
+    if clip.iter().any(|v| !v.is_finite()) {
+        return;
+    }
+    rect(
+        out,
+        camera,
+        [
+            bounds[0].max(clip[0]),
+            bounds[1].max(clip[1]),
+            bounds[2].min(clip[2]),
+            bounds[3].min(clip[3]),
+        ],
+        color,
+    );
+}
+
+/// Width of the same cell advances used by both bitmap and optional CJK glyphs.
+pub fn measure_text(text: &str, scale: u32) -> f32 {
+    text.chars()
+        .map(|ch| if ch.is_ascii() { 6.0 } else { 12.0 })
+        .sum::<f32>()
+        * scale as f32
+}
+
 /// Draw the ordered sidebar DTO as one final overlay. Glyphs use a 6×8 cell;
 /// unsupported characters use a visible box instead of disappearing.
 pub fn append_sidebar(geometry: &mut Geometry<'_>, camera: &Camera, draws: &[SidebarDraw]) {
@@ -116,6 +147,11 @@ fn append_sidebar_impl(
     for draw in draws {
         match draw {
             SidebarDraw::Texture {
+                rect: bounds,
+                clip,
+                image,
+            }
+            | SidebarDraw::Cameo {
                 rect: bounds,
                 clip,
                 image,
@@ -152,23 +188,6 @@ fn append_sidebar_impl(
                     uv,
                 });
             }
-            SidebarDraw::Cameo {
-                rect: bounds,
-                clip,
-                image,
-            } => {
-                let sx = (bounds[2] - bounds[0]) / f32::from(image.width);
-                let sy = (bounds[3] - bounds[1]) / f32::from(image.height);
-                for &(y, left, right, color) in &image.runs {
-                    let area = [
-                        (bounds[0] + f32::from(left) * sx).max(clip[0]),
-                        (bounds[1] + f32::from(y) * sy).max(clip[1]),
-                        (bounds[0] + f32::from(right) * sx).min(clip[2]),
-                        (bounds[1] + f32::from(y + 1) * sy).min(clip[3]),
-                    ];
-                    rect(&mut vertices, camera, area, color);
-                }
-            }
             SidebarDraw::Rect {
                 rect: bounds,
                 color,
@@ -178,7 +197,18 @@ fn append_sidebar_impl(
                 text,
                 color,
                 scale,
+            }
+            | SidebarDraw::ClippedText {
+                origin,
+                text,
+                color,
+                scale,
+                ..
             } => {
+                let clip = match draw {
+                    SidebarDraw::ClippedText { clip, .. } => *clip,
+                    _ => [0.0, 0.0, camera.size[0], camera.size[1]],
+                };
                 if *scale == 0 {
                     continue;
                 }
@@ -196,7 +226,7 @@ fn append_sidebar_impl(
                         for (dx, dy, alpha) in pixels {
                             let mut color = *color;
                             color[3] *= f32::from(alpha) / 255.0;
-                            rect(
+                            clipped_rect(
                                 &mut vertices,
                                 camera,
                                 [
@@ -205,6 +235,7 @@ fn append_sidebar_impl(
                                     x + dx as f32 + 1.0,
                                     origin[1] + dy as f32 + 1.0,
                                 ],
+                                clip,
                                 color,
                             );
                         }
@@ -224,7 +255,7 @@ fn append_sidebar_impl(
                                 col += 1;
                             }
                             let top = origin[1] + y as f32 * scale;
-                            rect(
+                            clipped_rect(
                                 &mut vertices,
                                 camera,
                                 [
@@ -233,6 +264,7 @@ fn append_sidebar_impl(
                                     x + col as f32 * scale,
                                     top + scale,
                                 ],
+                                clip,
                                 *color,
                             );
                         }

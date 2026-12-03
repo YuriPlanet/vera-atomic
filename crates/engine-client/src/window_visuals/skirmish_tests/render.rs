@@ -21,6 +21,9 @@ use std::{
     path::Path,
 };
 
+#[path = "canvas_capture.rs"]
+mod canvas_capture;
+
 fn write_ppm(path: &Path, rgba: &[u8]) {
     let [width, height] = SCREEN;
     let mut file = BufWriter::new(std::fs::File::create_new(path).unwrap());
@@ -483,6 +486,32 @@ fn retail_classic_skirmish_effect_image() {
     visuals
         .update(&frame, &frame.transient_fx.cues, &host.visual_alpha())
         .unwrap();
+    for (name, dimensions) in [("Wall", [42, 43]), ("Defense", [48, 29])] {
+        let template = host.symbols().template(name).unwrap();
+        let entities: Vec<_> = frame
+            .entities
+            .iter()
+            .filter(|entity| entity.template_id == template.0 && !entity.blueprint_pending)
+            .collect();
+        assert!(!entities.is_empty(), "capture must contain {name}");
+        for entity in entities {
+            let item = visuals
+                .sprites
+                .instances
+                .iter()
+                .find(|item| item.entity == entity.handle && item.primary)
+                .expect("placed object has a primary sprite");
+            assert_eq!([item.frame.width, item.frame.height], dimensions, "{name}");
+            assert!(
+                item.frame
+                    .rgba()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] != 0)
+            );
+        }
+    }
     let index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
     let terrain =
         StaticGeometry::with_art(host.terrain(), &art.terrain, &CacheStats::default()).unwrap();
@@ -497,6 +526,23 @@ fn retail_classic_skirmish_effect_image() {
     let mut minimap = crate::window_minimap::Minimap::new(host.terrain());
     minimap.set_rules(host.rules());
     minimap.set_house_colors(visuals.config());
+    minimap.set_terrain_art(host.terrain(), &art.terrain, &art.radar);
+    if let Some(directory) = std::env::var_os("VERA_CANVAS_CAPTURE_DIR") {
+        canvas_capture::capture(
+            &PathBuf::from(directory),
+            &host,
+            &frame,
+            &camera,
+            &index,
+            &terrain,
+            &visuals,
+            &selected,
+            &mut sidebar,
+            &mut minimap,
+            art.source(),
+        );
+        return;
+    }
     let hud = sidebar.hud_layout(SCREEN);
     let mut geometry = geometry::build_with_sprites(
         &camera,
@@ -528,17 +574,6 @@ fn retail_classic_skirmish_effect_image() {
             &minimap.draws(outer, inner, hud.tactical, &camera, &frame),
         );
     }
-    append_sidebar(
-        &mut geometry,
-        &camera,
-        &crate::window_overlay::settings_draws(&hud),
-    );
-    let commands = crate::window_command_strip::available(&host, &frame, &selected, Some(&sidebar));
-    append_sidebar(
-        &mut geometry,
-        &camera,
-        &crate::window_command_strip::draws(&hud, commands, None),
-    );
     let capture = pollster::block_on(profile_offscreen(&camera, &terrain, &geometry, 1)).unwrap();
     assert!(capture.draw_calls.terrain > 0 && capture.draw_calls.opaque_sprites > 0);
     for name in ["Refinery", "Barracks", "WarFactory"] {
@@ -584,12 +619,6 @@ fn retail_classic_skirmish_effect_image() {
         frame.frame, capture.adapter_name, capture.draw_calls
     );
     write_ppm(&output.join("classic-skirmish.ppm"), &capture.rgba);
-    let mut overlay =
-        crate::window_overlay::Overlay::new(crate::window_overlay::ClockPolicy::Local, false);
-    overlay.open = true;
-    append_sidebar(&mut geometry, &camera, &overlay.draws(camera.size, 15));
-    let menu = pollster::block_on(profile_offscreen(&camera, &terrain, &geometry, 1)).unwrap();
-    write_ppm(&output.join("classic-settings.ppm"), &menu.rgba);
 }
 
 #[test]
