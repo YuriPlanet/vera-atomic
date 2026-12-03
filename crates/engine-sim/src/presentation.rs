@@ -3,7 +3,7 @@
 
 //! Optional presentation observations; never authoritative simulation state.
 use super::{EntityId, Position, Sim, SimFixed, SlotHandle, SpatialPose};
-use engine_schema::{AbilityId, TemplateId, WeaponSlotId};
+use engine_schema::{AbilityId, TemplateId, WarheadId, WeaponSlotId};
 
 /// Maximum observations retained for one frame; later observations are counted.
 pub const MAX_PRESENTATION_EVENTS_PER_FRAME: usize = 65_536;
@@ -42,6 +42,7 @@ pub enum PresentationEvent {
         entity: EntityId,
         template: TemplateId,
         pose: Option<SpatialPose>,
+        warhead: Option<WarheadId>,
     },
     DamageApplied {
         entity: EntityId,
@@ -66,12 +67,14 @@ pub(super) struct PresentationCapture {
     events: Vec<PresentationEvent>,
     dropped: usize,
     teleports: Vec<Option<(u32, u64)>>,
+    lethal_hit: Option<(SlotHandle, WarheadId)>,
 }
 
 impl PresentationCapture {
     pub(super) fn begin_frame(&mut self) {
         self.events.clear();
         self.dropped = 0;
+        self.lethal_hit = None;
     }
 
     fn record(&mut self, event: PresentationEvent) {
@@ -155,10 +158,22 @@ impl Sim {
         }
     }
 
-    /// Called only after a logical destruction or HP loss has committed.
-    pub(super) fn presentation_entity_event(&mut self, entity: SlotHandle, destroyed: bool) {
-        if let Some(event) = self.capture_presentation_entity_event(entity, destroyed) {
+    pub(super) fn presentation_damage_applied(
+        &mut self,
+        entity: SlotHandle,
+        lethal_warhead: Option<WarheadId>,
+    ) {
+        if let Some(capture) = &mut self.presentation {
+            capture.lethal_hit = lethal_warhead.map(|warhead| (entity, warhead));
+        }
+        if let Some(event) = self.capture_presentation_entity_event(entity, false) {
             self.record_presentation(event);
+        }
+    }
+
+    pub(super) fn finish_presentation_hit(&mut self) {
+        if let Some(capture) = &mut self.presentation {
+            capture.lethal_hit = None;
         }
     }
 
@@ -168,7 +183,7 @@ impl Sim {
         entity: SlotHandle,
         destroyed: bool,
     ) -> Option<PresentationEvent> {
-        self.presentation.as_ref()?;
+        let capture = self.presentation.as_ref()?;
         let entity_id = self.registry.id(entity).expect("live observed entity");
         let template = self.entities.templates[entity.slot as usize];
         let pose = self.spatial_pose_slot(entity);
@@ -177,6 +192,10 @@ impl Sim {
                 entity: entity_id,
                 template,
                 pose,
+                warhead: capture.lethal_hit.and_then(|(target, warhead)| {
+                    (entity == target && self.entities.health.get(entity.slot) == Some(&0))
+                        .then_some(warhead)
+                }),
             }
         } else {
             PresentationEvent::DamageApplied {

@@ -93,6 +93,20 @@ enum WorldPress {
     Tactical(engine_client::sidebar::TacticalAbility),
 }
 
+struct SidebarPress {
+    button: MouseButton,
+    start: [f32; 2],
+    hit: Option<SidebarHit>,
+}
+
+impl SidebarPress {
+    fn matches(&self, cursor: [f32; 2], hit: Option<SidebarHit>) -> bool {
+        self.hit.is_some()
+            && self.hit == hit
+            && (self.start[0] - cursor[0]).hypot(self.start[1] - cursor[1]) < 5.0
+    }
+}
+
 impl WorldPress {
     fn selection_origin(&self) -> Option<[f32; 2]> {
         match self {
@@ -119,7 +133,7 @@ struct App {
     visuals: SceneVisuals,
     shake: window_display::ViewportShake,
     sidebar: Option<WindowSidebar>,
-    sidebar_pressed: Option<([f32; 2], Option<SidebarHit>)>,
+    sidebar_pressed: Option<SidebarPress>,
     minimap: Option<window_minimap::Minimap>,
     dragging_minimap: bool,
     visual_alpha: Vec<Option<i64>>,
@@ -236,6 +250,7 @@ impl App {
         let dropped = self
             .visuals
             .update(&self.frame, &batch.cues, &self.visual_alpha)?;
+        self.visuals.observe_cloak(&self.frame, &self.session.host);
         if dropped != 0 {
             eprintln!("presentation effects dropped: {dropped}");
         }
@@ -255,33 +270,57 @@ impl App {
             return false;
         };
         let over_panel = sidebar.contains(camera.size.map(|value| value as u32), self.cursor);
-        let hit = sidebar
-            .layout
-            .as_ref()
-            .and_then(|layout| layout.identity_at(self.cursor));
+        let hit = sidebar.layout.as_ref().and_then(|layout| {
+            if button == MouseButton::Right {
+                layout
+                    .production_action_at(self.cursor)
+                    .map(SidebarHit::Button)
+            } else {
+                layout.identity_at(self.cursor)
+            }
+        });
         match (button, state) {
-            (MouseButton::Left, ElementState::Pressed) if over_panel => {
-                self.sidebar_pressed = Some((self.cursor, hit));
+            (MouseButton::Left | MouseButton::Right, ElementState::Pressed) if over_panel => {
+                self.sidebar_pressed = Some(SidebarPress {
+                    button,
+                    start: self.cursor,
+                    hit,
+                });
                 self.world_pressed = None;
                 true
             }
-            (MouseButton::Left, ElementState::Released)
-                if self.sidebar_pressed.is_some() || over_panel =>
+            (MouseButton::Left | MouseButton::Right, ElementState::Released)
+                if self
+                    .sidebar_pressed
+                    .as_ref()
+                    .is_some_and(|pressed| pressed.button == button)
+                    || over_panel =>
             {
                 let clicked_in_panel = over_panel
-                    && self.sidebar_pressed.take().is_some_and(|(start, armed)| {
-                        armed.is_some()
-                            && hit == armed
-                            && (start[0] - self.cursor[0]).hypot(start[1] - self.cursor[1]) < 5.0
+                    && self.sidebar_pressed.as_ref().is_some_and(|pressed| {
+                        pressed.button == button && pressed.matches(self.cursor, hit)
                     });
-                self.sidebar_pressed = None;
+                if self
+                    .sidebar_pressed
+                    .as_ref()
+                    .is_some_and(|pressed| pressed.button == button)
+                {
+                    self.sidebar_pressed = None;
+                }
                 self.world_pressed = None;
                 if clicked_in_panel {
                     self.target_mode = None;
                     self.tactical_mode = None;
-                    for command in sidebar.click_batch(self.cursor, &self.session.host, self.shift)
-                    {
-                        self.orders.push_back(PendingInput::Ability(command));
+                    if button == MouseButton::Right {
+                        if let Some(command) = sidebar.right_click(self.cursor) {
+                            self.orders.push_back(PendingInput::Ability(command));
+                        }
+                    } else {
+                        for command in
+                            sidebar.click_batch(self.cursor, &self.session.host, self.shift)
+                        {
+                            self.orders.push_back(PendingInput::Ability(command));
+                        }
                     }
                 }
                 true
@@ -541,6 +580,8 @@ impl ApplicationHandler for App {
                     self.fail(event_loop, error);
                     return;
                 }
+                self.visuals
+                    .apply_cloak(&mut display_sprites, self.frame.frame, alpha);
                 let over_world = self.cursor_inside
                     && self.camera.as_ref().is_some_and(|camera| {
                         !self.sidebar.as_ref().is_some_and(|sidebar| {
@@ -743,7 +784,11 @@ impl ApplicationHandler for App {
             if let Some(sidebar) = &mut self.sidebar {
                 sidebar.observe_target_submission(&self.session.host);
             }
-            self.previous_frame = std::mem::replace(&mut self.frame, self.session.host.snapshot());
+            let current = self
+                .session
+                .host
+                .snapshot_for(LOCAL_HOUSE, Some(&self.frame));
+            self.previous_frame = std::mem::replace(&mut self.frame, current);
             let frame_number = self.frame.frame;
             let cues = std::mem::replace(
                 &mut self.frame.transient_fx,

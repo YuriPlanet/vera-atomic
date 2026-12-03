@@ -9,6 +9,7 @@ use winit::keyboard::{Key, KeyCode};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Action {
     Stop,
+    Scatter,
     Guard,
     Deploy,
     Repair,
@@ -23,8 +24,9 @@ pub(crate) enum Action {
     Event,
 }
 
-const ACTIONS: [(Action, &str, char); 13] = [
+const ACTIONS: [(Action, &str, char); 14] = [
     (Action::Stop, "Stop", 'S'),
+    (Action::Scatter, "Scatter", 'X'),
     (Action::Guard, "Guard", 'G'),
     (Action::Deploy, "Deploy", 'D'),
     (Action::Repair, "Repair", 'K'),
@@ -216,10 +218,14 @@ mod tests {
     use super::*;
     #[test]
     fn binding_overrides_are_strict_and_do_not_touch_physical_groups() {
-        let keys =
-            Hotkeys::parse("keys.ini", "\u{feff}[Hotkeys]\r\nStop=X\r\nGuard=S\r\n").unwrap();
         assert_eq!(
-            keys.resolve(KeyCode::KeyQ, &Key::Character("x".into())),
+            Hotkeys::default().resolve(KeyCode::KeyX, &Key::Character("x".into())),
+            Some(WindowKey::Action(Action::Scatter))
+        );
+        let keys =
+            Hotkeys::parse("keys.ini", "\u{feff}[Hotkeys]\r\nStop=Y\r\nGuard=S\r\n").unwrap();
+        assert_eq!(
+            keys.resolve(KeyCode::KeyQ, &Key::Character("y".into())),
             Some(WindowKey::Action(Action::Stop))
         );
         assert_eq!(

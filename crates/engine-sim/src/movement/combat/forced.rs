@@ -24,9 +24,28 @@ impl Sim {
                     self.clear_force_attack(entity);
                     return;
                 }
-                self.position_slot(target)
-                    .expect("validated target")
-                    .cell_floor()
+                let Some(origin) = self.spatial_pose_slot(entity) else {
+                    return;
+                };
+                let allowance = (*remaining).min(COMBAT_WORK_PER_ENTITY);
+                let mut budget = allowance;
+                let result = self.weapon_contact_pose(origin, target, &mut budget);
+                *remaining -= allowance - budget;
+                match result {
+                    Ok(Some((_, cell))) => cell,
+                    Ok(None) => {
+                        self.clear_force_attack(entity);
+                        return;
+                    }
+                    Err(()) => {
+                        self.movement.diagnostics.push(MovementDiagnostic {
+                            frame: self.frame,
+                            entity: self.registry.id(entity),
+                            kind: MovementDiagnosticKind::CombatBudget,
+                        });
+                        return;
+                    }
+                }
             }
             crate::weapons::ForceTarget::Cell(cell) => cell,
         };

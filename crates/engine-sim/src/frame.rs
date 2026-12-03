@@ -172,6 +172,14 @@ impl Sim {
                     self.cancel_operation::<TRACE>(house, operation);
                     None
                 }
+                Command::SetProductionHold {
+                    house,
+                    operation,
+                    held,
+                } => {
+                    self.set_production_hold(house, operation, held);
+                    None
+                }
                 Command::SelectAbilityTarget {
                     house,
                     caster,
@@ -199,7 +207,9 @@ impl Sim {
                     append,
                 } => {
                     let entities = self.movement_entities(entities);
-                    self.issue_movement(house, &entities, &[target], append, false);
+                    if self.issue_movement(house, &entities, &[target], append, false) {
+                        self.cancel_gather(&entities);
+                    }
                     None
                 }
                 Command::Patrol {
@@ -209,7 +219,9 @@ impl Sim {
                     append,
                 } => {
                     let entities = self.movement_entities(entities);
-                    self.issue_movement(house, &entities, points, append, true);
+                    if self.issue_movement(house, &entities, points, append, true) {
+                        self.cancel_gather(&entities);
+                    }
                     None
                 }
                 Command::AttackMove {
@@ -266,6 +278,24 @@ impl Sim {
                     self.issue_rally(house, &factories, target);
                     None
                 }
+                Command::Gather {
+                    house,
+                    ref entities,
+                    resource,
+                    target,
+                } => {
+                    let entities = self.movement_entities(entities);
+                    self.issue_gather(house, &entities, resource, target);
+                    None
+                }
+                Command::Scatter {
+                    house,
+                    ref entities,
+                } => {
+                    let entities = self.movement_entities(entities);
+                    self.issue_scatter(house, &entities);
+                    None
+                }
             };
             if let Some(root) = root {
                 self.roots.push(root);
@@ -298,6 +328,7 @@ impl Sim {
         self.advance_projectiles::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_tile_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_tile_resources::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.advance_gather::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.drain_operation_counters::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_production::<TRACE>(&mut frame_derived, &mut frame_fused);

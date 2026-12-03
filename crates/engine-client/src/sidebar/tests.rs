@@ -97,6 +97,8 @@ fn fixture_layout_requests_house_context_draws_real_progress_and_hits() {
         },
         capacity: 2,
         orders: vec![ProductionOrder {
+            held: false,
+            waiting_for_funds: false,
             id: 9,
             ability: build.0,
             progress: Some(Progress {
@@ -118,6 +120,47 @@ fn fixture_layout_requests_house_context_draws_real_progress_and_hits() {
             caster,
             ability: build
         }
+    );
+    let key = p.queues[0].key;
+    assert_eq!(
+        sidebar.right_click(&layout, [565.0, 45.0]),
+        SidebarAction::ProductionHold {
+            key,
+            order: 9,
+            held: true
+        }
+    );
+    let point = [565.0, 45.0];
+    p.queues[0].capacity = 1;
+    let full_layout = sidebar.layout(&p, [800, 600], &[(caster, build.0)], &[], &[]);
+    assert_eq!(full_layout.identity_at(point), None);
+    let pressed = full_layout.production_action_at(point);
+    assert_eq!(
+        pressed,
+        Some(SidebarAction::ProductionHold {
+            key,
+            order: 9,
+            held: true,
+        })
+    );
+    p.queues[0].orders[0].id = 10;
+    let replacement = sidebar.layout(&p, [800, 600], &[(caster, build.0)], &[], &[]);
+    assert_ne!(replacement.production_action_at(point), pressed);
+    p.queues[0].orders[0].id = 9;
+    p.queues[0].orders[0].held = true;
+    p.queues[0].orders[0].phase = ProductionPhase::Paused;
+    let held_layout = sidebar.layout(&p, [800, 600], &[], &[], &[]);
+    assert_eq!(
+        sidebar.click(&held_layout, [565.0, 45.0]),
+        SidebarAction::ProductionHold {
+            key,
+            order: 9,
+            held: false
+        }
+    );
+    assert_eq!(
+        sidebar.right_click(&held_layout, [565.0, 45.0]),
+        SidebarAction::ProductionCancel { key, order: 9 }
     );
     assert_eq!(
         sidebar.click(&layout, [799.0, 500.0]),

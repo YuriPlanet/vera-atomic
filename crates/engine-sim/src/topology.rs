@@ -314,6 +314,9 @@ impl Sim {
     fn occupy_cells(&mut self, entity: SlotHandle, position: Position, cells: &[CellCoord]) {
         self.movement.spawn(entity, position);
         let center = position.cell_floor();
+        if cells.len() > 1 {
+            self.movement.mark_footprint_anchor(entity, center);
+        }
         for &cell in cells.iter().filter(|&&cell| cell != center) {
             self.movement.occupy_extra(entity, cell);
         }

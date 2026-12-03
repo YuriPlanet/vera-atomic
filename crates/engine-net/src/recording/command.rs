@@ -10,6 +10,33 @@ fn cell_to(out: &mut Vec<u8>, value: CellCoord) {
     out.extend_from_slice(&value.y.to_le_bytes());
 }
 
+fn optional_cell_to(out: &mut Vec<u8>, value: Option<CellCoord>) {
+    out.push(u8::from(value.is_some()));
+    if let Some(cell) = value {
+        cell_to(out, cell);
+    }
+}
+
+fn operation_to(out: &mut Vec<u8>, operation: OperationId) {
+    match operation {
+        OperationId::EntityProduction { entity, order } => {
+            out.push(0);
+            u64_to(out, entity.to_wire());
+            u64_to(out, order.0);
+        }
+        OperationId::EntityCast { entity, cast } => {
+            out.push(1);
+            u64_to(out, entity.to_wire());
+            u64_to(out, cast.0);
+        }
+        OperationId::HouseProduction { manager, order } => {
+            out.push(2);
+            u32_to(out, manager.0);
+            u64_to(out, order.0);
+        }
+    }
+}
+
 fn target_to(out: &mut Vec<u8>, target: ScopeTarget) {
     match target {
         ScopeTarget::Entity(handle) => {
@@ -128,23 +155,7 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
             Command::CancelOperation { house, operation } => {
                 out.push(7);
                 u32_to(out, house.0);
-                match operation {
-                    OperationId::EntityProduction { entity, order } => {
-                        out.push(0);
-                        u64_to(out, entity.to_wire());
-                        u64_to(out, order.0);
-                    }
-                    OperationId::EntityCast { entity, cast } => {
-                        out.push(1);
-                        u64_to(out, entity.to_wire());
-                        u64_to(out, cast.0);
-                    }
-                    OperationId::HouseProduction { manager, order } => {
-                        out.push(2);
-                        u32_to(out, manager.0);
-                        u64_to(out, order.0);
-                    }
-                }
+                operation_to(out, *operation);
             }
             Command::SelectAbilityTarget {
                 house,
@@ -183,13 +194,7 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
                 out.push(11);
                 u32_to(out, house.0);
                 handles_to(out, entities)?;
-                match target {
-                    None => out.push(0),
-                    Some(cell) => {
-                        out.push(1);
-                        cell_to(out, *cell);
-                    }
-                }
+                optional_cell_to(out, *target);
             }
             Command::ForceAttack {
                 house,
@@ -220,6 +225,33 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
                 u32_to(out, house.0);
                 handles_to(out, entities)?;
                 u64_to(out, target.to_wire());
+            }
+            Command::Gather {
+                house,
+                entities,
+                resource,
+                target,
+            } => {
+                out.push(15);
+                u32_to(out, house.0);
+                handles_to(out, entities)?;
+                u32_to(out, resource.0);
+                optional_cell_to(out, *target);
+            }
+            Command::Scatter { house, entities } => {
+                out.push(16);
+                u32_to(out, house.0);
+                handles_to(out, entities)?;
+            }
+            Command::SetProductionHold {
+                house,
+                operation,
+                held,
+            } => {
+                out.push(17);
+                u32_to(out, house.0);
+                operation_to(out, *operation);
+                out.push(u8::from(*held));
             }
         }
         if out.len() as u64 > MAX_BYTES {
@@ -254,7 +286,13 @@ fn validate_references(command: &Command) -> io::Result<()> {
         }
         | Command::Guard {
             house, entities, ..
-        } => bad_house(house) || entities.iter().any(bad_handle),
+        }
+        | Command::Gather {
+            house, entities, ..
+        }
+        | Command::Scatter { house, entities } => {
+            bad_house(house) || entities.iter().any(bad_handle)
+        }
         Command::ForceAttack {
             house,
             entities,
@@ -273,7 +311,10 @@ fn validate_references(command: &Command) -> io::Result<()> {
             house, factories, ..
         } => bad_house(house) || factories.iter().any(bad_handle),
         Command::RequestAbility { house, caster, .. } => bad_house(house) || bad_handle(caster),
-        Command::CancelOperation { house, operation } => {
+        Command::CancelOperation { house, operation }
+        | Command::SetProductionHold {
+            house, operation, ..
+        } => {
             bad_house(house)
                 || match operation {
                     OperationId::EntityProduction { entity, .. }
@@ -300,6 +341,32 @@ fn validate_references(command: &Command) -> io::Result<()> {
 }
 
 impl Input<'_> {
+    fn optional_cell(&mut self) -> io::Result<Option<CellCoord>> {
+        if self.bool()? {
+            self.cell().map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn operation(&mut self) -> io::Result<OperationId> {
+        match self.u8()? {
+            0 => Ok(OperationId::EntityProduction {
+                entity: self.handle()?,
+                order: ProductionOrderId(self.u64()?),
+            }),
+            1 => Ok(OperationId::EntityCast {
+                entity: self.handle()?,
+                cast: CastId(self.u64()?),
+            }),
+            2 => Ok(OperationId::HouseProduction {
+                manager: QueueManagerId(self.u32()?),
+                order: ProductionOrderId(self.u64()?),
+            }),
+            _ => Err(invalid("unknown replay operation")),
+        }
+    }
+
     fn ability_target(&mut self) -> io::Result<AbilityTarget> {
         match self.u8()? {
             0 => Ok(AbilityTarget::Entity(self.handle()?)),
@@ -367,25 +434,10 @@ impl Input<'_> {
                 caster: self.handle()?,
                 ability: AbilityId(self.u32()?),
             }),
-            7 => {
-                let house = self.house()?;
-                let operation = match self.u8()? {
-                    0 => OperationId::EntityProduction {
-                        entity: self.handle()?,
-                        order: ProductionOrderId(self.u64()?),
-                    },
-                    1 => OperationId::EntityCast {
-                        entity: self.handle()?,
-                        cast: CastId(self.u64()?),
-                    },
-                    2 => OperationId::HouseProduction {
-                        manager: QueueManagerId(self.u32()?),
-                        order: ProductionOrderId(self.u64()?),
-                    },
-                    _ => return Err(invalid("unknown cancellable operation")),
-                };
-                Ok(Command::CancelOperation { house, operation })
-            }
+            7 => Ok(Command::CancelOperation {
+                house: self.house()?,
+                operation: self.operation()?,
+            }),
             8 => {
                 let house = self.house()?;
                 let caster = self.handle()?;
@@ -416,11 +468,7 @@ impl Input<'_> {
             11 => Ok(Command::Guard {
                 house: self.house()?,
                 entities: self.list(MAX_ENTITIES, Self::handle)?,
-                target: if self.bool()? {
-                    Some(self.cell()?)
-                } else {
-                    None
-                },
+                target: self.optional_cell()?,
             }),
             12 => Ok(Command::ForceAttack {
                 house: self.house()?,
@@ -437,6 +485,21 @@ impl Input<'_> {
                 entities: self.list(MAX_ENTITIES, Self::handle)?,
                 target: self.handle()?,
             }),
+            15 => Ok(Command::Gather {
+                house: self.house()?,
+                entities: self.list(MAX_ENTITIES, Self::handle)?,
+                resource: TileResourceId(self.u32()?),
+                target: self.optional_cell()?,
+            }),
+            16 => Ok(Command::Scatter {
+                house: self.house()?,
+                entities: self.list(MAX_ENTITIES, Self::handle)?,
+            }),
+            17 => Ok(Command::SetProductionHold {
+                house: self.house()?,
+                operation: self.operation()?,
+                held: self.bool()?,
+            }),
             _ => Err(invalid("unknown replay command")),
         }
     }
@@ -445,6 +508,75 @@ impl Input<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tactical_autonomy_commands_have_fixed_codes_and_reject_truncation() {
+        let house = HouseId(4);
+        let entity = EntityId::from_wire((3_u64 << 32) | 1).unwrap();
+        let cases = [
+            (
+                15,
+                Command::Gather {
+                    house,
+                    entities: vec![entity],
+                    resource: TileResourceId(5),
+                    target: Some(CellCoord { x: -2, y: 11 }),
+                },
+            ),
+            (
+                15,
+                Command::Gather {
+                    house,
+                    entities: vec![entity],
+                    resource: TileResourceId(5),
+                    target: None,
+                },
+            ),
+            (
+                16,
+                Command::Scatter {
+                    house,
+                    entities: vec![entity],
+                },
+            ),
+            (
+                17,
+                Command::SetProductionHold {
+                    house,
+                    operation: OperationId::EntityProduction {
+                        entity,
+                        order: ProductionOrderId(9),
+                    },
+                    held: true,
+                },
+            ),
+            (
+                17,
+                Command::SetProductionHold {
+                    house,
+                    operation: OperationId::HouseProduction {
+                        manager: QueueManagerId(1),
+                        order: ProductionOrderId(3),
+                    },
+                    held: false,
+                },
+            ),
+        ];
+        for (opcode, command) in cases {
+            let mut bytes = Vec::new();
+            commands_to(&mut bytes, std::slice::from_ref(&command)).unwrap();
+            assert_eq!(&bytes[..9], &[1, 0, 0, 0, opcode, 4, 0, 0, 0]);
+            assert_eq!(
+                Input(&bytes).list(MAX_COMMANDS, Input::command).unwrap(),
+                [command]
+            );
+            assert!(
+                Input(&bytes[..bytes.len() - 1])
+                    .list(MAX_COMMANDS, Input::command)
+                    .is_err()
+            );
+        }
+    }
 
     #[test]
     fn rts_commands_have_fixed_layout_and_reject_invalid_inputs() {

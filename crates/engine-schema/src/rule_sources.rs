@@ -19,7 +19,7 @@ struct Layer {
     text: String,
 }
 
-/// Included sources precede their parent. Later sibling entries override earlier ones.
+/// Sources are read once and ordered by their last depth-first occurrence.
 #[derive(Debug, PartialEq, Eq)]
 pub struct RuleSources(Vec<Layer>);
 
@@ -96,7 +96,8 @@ impl RuleSources {
         }
         let mut order = Vec::with_capacity(nodes.len());
         let mut visited = 0;
-        dependency_order(&nodes, 0, &mut visited, &mut order);
+        include_order(&nodes, 0, &mut visited, &mut order);
+        order.reverse();
         Ok(Self(
             order
                 .into_iter()
@@ -276,14 +277,16 @@ fn find_cycles(nodes: &[Node], errors: &mut Vec<Diagnostic>) {
     }
 }
 
-fn dependency_order(nodes: &[Node], index: usize, visited: &mut u64, order: &mut Vec<usize>) {
+fn include_order(nodes: &[Node], index: usize, visited: &mut u64, order: &mut Vec<usize>) {
     let flag = 1 << index;
     if *visited & flag != 0 {
         return;
     }
     *visited |= flag;
-    for edge in &nodes[index].edges {
-        dependency_order(nodes, edge.to, visited, order);
+    // Traverse the reverse of the expanded depth-first walk. Visiting each node
+    // once keeps its last forward occurrence without expanding shared subgraphs.
+    for edge in nodes[index].edges.iter().rev() {
+        include_order(nodes, edge.to, visited, order);
     }
     order.push(index);
 }

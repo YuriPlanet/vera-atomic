@@ -112,6 +112,7 @@ impl Sim {
             paid: admission_cost.map_or(0, |cost| cost.amount),
             during_charge: def.cost_mode == Some(CostMode::DuringCharge),
             waiting_for_funds: false,
+            held: false,
             clock: None,
             retry_due: None,
         };

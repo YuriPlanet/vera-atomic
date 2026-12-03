@@ -112,6 +112,8 @@ pub enum UiProductionPhase {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UiProductionOrder {
+    pub held: bool,
+    pub waiting_for_funds: bool,
     pub id: ProductionOrderId,
     pub ability: AbilityId,
     pub progress: Option<UiProgress>,

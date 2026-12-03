@@ -7,7 +7,7 @@ const RULES: &str = include_str!("../../../../scenarios/anytown/rules.ini");
 const VALID: &str = "[Commander:1]\nPeriod=15\nWork=100\nOrders=Build,Place,Harvest,Attack,Cast,Rally\n\
 [Order:Build]\nKind=Request\nCaster=Yard\nAbility=BuildPowerPlant\nPriority=5\nWeight=2\nWhen=CounterAtLeast(Money,75),CounterBelow(Money,1000),OwnAtLeast(Yard,1),OwnBelow(PowerReady,1),PowerAtLeast(Money,Money,0)\n\
 [Order:Place]\nKind=Place\nSubject=PowerPlant\nAbility=PlacePowerPlant\nAnchor=Yard\nRadius=10\nToward=OreField\n\
-[Order:Harvest]\nKind=Patrol\nUnit=HarvesterUnit\nResource=OreField\nDepot=Refinery\nRadius=20\n\
+[Order:Harvest]\nKind=Gather\nUnit=HarvesterUnit\nResource=OreField\n\
 [Order:Attack]\nKind=Team\nMembers=Count(Infantry,3),Count(Tank,2)\nRally=Yard\nTarget=BaseCore\nReplan=30\n\
 [Order:Cast]\nKind=Cast\nCaster=PowerPlant\nAbility=PlacePowerPlant\nTarget=Yard\nAim=Cell\n\
 [Order:Rally]\nKind=Rally\nCaster=Barracks\nTarget=Yard\nRadius=2\n";

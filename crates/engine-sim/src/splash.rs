@@ -76,6 +76,43 @@ impl Sim {
             def.splash_surface_id,
             budget,
         )?;
+        if self.movement.has_footprints()
+            && area_effects::layer(def.splash_layer) == Layer::Ground
+            && def.splash_surface_id == 0
+        {
+            // A multi-cell footprint is indexed by its anchor in the spatial
+            // index; use its actual occupied cells for both discovery and distance.
+            contacts.retain(|&(entity, _)| {
+                self.spatial_pose_slot(entity)
+                    .is_none_or(|pose| !self.has_occupied_multi_cell_footprint(entity, pose))
+            });
+            if let Some((first, last)) = self
+                .map
+                .as_ref()
+                .and_then(|map| map.bounds())
+                .and_then(|bounds| area.clipped_cells(bounds))
+            {
+                self.movement
+                    .visit_footprints(first, last, budget, |cell, entity| {
+                        let Some((indexed, pose)) = self.indexed_pose(entity.slot) else {
+                            return Ok(());
+                        };
+                        if indexed != entity || !spatial::is_base_ground(pose) {
+                            return Ok(());
+                        }
+                        let position = Position {
+                            x: SimFixed::from_bits((i64::from(cell.x) << 32) + (1_i64 << 31)),
+                            y: SimFixed::from_bits((i64::from(cell.y) << 32) + (1_i64 << 31)),
+                        };
+                        if let Some(distance) = area.splash_distance(position, def.splash_shape) {
+                            contacts.push((entity, distance));
+                        }
+                        Ok(())
+                    })?;
+            }
+            contacts.sort_unstable_by_key(|&(entity, distance)| (entity, distance));
+            contacts.dedup_by_key(|entry| entry.0);
+        }
         let one = 1_i128 << 32;
         for (_, distance) in &mut contacts {
             *distance = (one
@@ -548,6 +585,70 @@ mod tests {
         assert_ne!(replacement, ids[1]);
         sim.step(&[]).unwrap();
         assert_eq!(sim.health(replacement), Some((100, 200)));
+    }
+
+    #[test]
+    fn footprint_splash_uses_nearest_cell_and_commits_one_hit() {
+        let ini = "[Warhead:Blast]\nCellSpread=2\nPercentAtMax=0.5\n\
+[Entity:Source]\nComponents=Transform\n\
+[Entity:Building]\nComponents=Transform,Vitality\nVitality.MaxHP=200\nFootprint=Rect(2,2)\n\
+[Ability:Ground]\nTriggerMode=Active\nEffects=Eff_DealDamage(Target,100,Warhead=Blast)\n";
+        let compiled = compile_ini("footprint-splash.ini", ini).unwrap();
+        let source = compiled.symbols.template("Source").unwrap();
+        let building = compiled.symbols.template("Building").unwrap();
+        let ability = compiled.symbols.ability("Ground").unwrap();
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map(9, 6),
+        )
+        .unwrap();
+        sim.step(&[
+            Command::Spawn {
+                template: source,
+                house: HouseId(0),
+                position: center(0, 0),
+            },
+            Command::Spawn {
+                template: building,
+                house: HouseId(0),
+                position: center(4, 2),
+            },
+        ])
+        .unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        let target = sim.registry.get(ids[1]).unwrap();
+        let contacts = |sim: &Sim, at| {
+            let mut budget = MAX_FRAME_SPLASH_WORK;
+            sim.ground_damage_contacts(at, 100, Some(WarheadId(0)), &mut budget)
+                .unwrap()
+                .into_iter()
+                .filter(|&(entity, _)| entity == target)
+                .collect::<Vec<_>>()
+        };
+        // The anchor is three cells from the blast; its nearest occupied cell
+        // is two cells away, exactly on the positive falloff boundary.
+        assert_eq!(contacts(&sim, center(7, 2)), vec![(target, 50)]);
+        assert_eq!(contacts(&sim, center(5, 2)), vec![(target, 100)]);
+        assert!(
+            sim.ground_damage_contacts(center(7, 2), 100, Some(WarheadId(0)), &mut 1)
+                .is_err()
+        );
+        let mut derived = 0;
+        let mut fused = false;
+        assert!(sim.dispatch_ground_weapon(
+            sim.registry.get(ids[0]).unwrap(),
+            CellCoord { x: 7, y: 2 },
+            ability,
+            1_i64 << 32,
+            &mut derived,
+            &mut fused
+        ));
+        sim.step(&[]).unwrap();
+        assert_eq!(sim.health(ids[1]), Some((150, 200)));
     }
 
     #[test]

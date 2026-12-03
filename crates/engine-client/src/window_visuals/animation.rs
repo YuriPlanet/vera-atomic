@@ -42,6 +42,7 @@ struct Observation {
 struct Death {
     entity: Entity,
     frame: u64,
+    warhead: Option<u32>,
 }
 
 #[derive(Default)]
@@ -120,7 +121,7 @@ impl Animation {
                     .zip(
                         config
                             .definition(death.entity.template_id)
-                            .and_then(|def| def.death_duration()),
+                            .and_then(|def| def.death_duration_for(death.warhead)),
                     )
                     .is_some_and(|(elapsed, duration)| elapsed < duration)
             });
@@ -186,6 +187,7 @@ impl Animation {
                 entity: handle,
                 template,
                 pose,
+                warhead,
             } => {
                 self.shots.remove(&handle);
                 let previous = self.observed.remove(&handle);
@@ -194,7 +196,7 @@ impl Animation {
                 };
                 if !on_map
                     || def
-                        .death_duration()
+                        .death_duration_for(warhead)
                         .is_none_or(|duration| elapsed >= duration)
                 {
                     return 0;
@@ -225,6 +227,7 @@ impl Animation {
                         teleport_seq: None,
                     },
                     frame: cue.frame,
+                    warhead,
                 });
             }
             _ => {}
@@ -399,8 +402,9 @@ impl Animation {
             let resolved = assets.resolve_frame(
                 config,
                 entity,
-                VisualPose::Death {
+                VisualPose::DeathByWarhead {
                     elapsed_frames: now - death.frame,
+                    warhead: death.warhead,
                 },
             )?;
             scene.instances.push(SpriteInstance {
@@ -414,6 +418,7 @@ impl Animation {
                 opacity: resolved.opacity,
                 primary: false,
                 pickable: false,
+                pick_through: false,
             });
         }
         Ok(())

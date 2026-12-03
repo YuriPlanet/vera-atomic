@@ -25,7 +25,14 @@ pub(crate) fn compute_unsupported(
             entity,
             has_map,
             &mut effect_validation,
-        ) {
+        )
+        .or_else(|| {
+            (!visibility::supported(rules, entity, has_map)).then_some(
+                RuntimeUnsupportedReason::Field(
+                    "Visibility (requires a supported detector area on a map)",
+                ),
+            )
+        }) {
             unsupported.reject(RuntimeUnsupported::Entity(template), None, reason);
         }
     }

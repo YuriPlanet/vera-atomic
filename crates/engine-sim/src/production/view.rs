@@ -119,6 +119,7 @@ impl Sim {
                 .clock
                 .map(|clock| UiProgress::from_clock(clock, self.frame));
             let phase = match order.clock {
+                _ if order.held => UiProductionPhase::Paused,
                 None => UiProductionPhase::Queued,
                 Some(_) if assigned == Some(false) => UiProductionPhase::Paused,
                 Some(_) if order.retry_due.is_some() => UiProductionPhase::WaitingExit,
@@ -127,6 +128,8 @@ impl Sim {
                 Some(_) => UiProductionPhase::Charging,
             };
             result.orders.push(UiProductionOrder {
+                held: order.held,
+                waiting_for_funds: order.waiting_for_funds,
                 id: order.id,
                 ability: order.ability,
                 progress,

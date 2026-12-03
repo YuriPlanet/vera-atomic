@@ -80,10 +80,22 @@ pub struct Entity {
     pub teleport_seq: Option<u64>,
 }
 
+/// Live resource amount on a map cell, shared by display and cell queries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResourceCell {
+    pub x: i32,
+    pub y: i32,
+    pub height: i16,
+    pub resource: u32,
+    pub amount: i64,
+    pub capacity: i64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RenderFramePacket {
     pub frame: u64,
     pub entities: Vec<Entity>,
+    pub resources: std::sync::Arc<[ResourceCell]>,
     pub meters: Vec<EntityMeter>,
     /// Handles whose configured meter bindings could not be observed.
     pub meter_errors: Vec<MeterError>,

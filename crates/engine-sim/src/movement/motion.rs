@@ -46,8 +46,26 @@ impl Sim {
                         .statuses
                         .factor_bounded(&self.rules, entity, kind, base_factor, &mut budget)
                         .expect("unlimited movement modifier work");
-                    let speed = ((i128::from(base_speed) * i128::from(factor)) >> 32)
+                    let mut speed = ((i128::from(base_speed) * i128::from(factor)) >> 32)
                         .clamp(0, 1i128 << 32) as i64;
+                    let from = self.movement.anchors[i]
+                        .as_ref()
+                        .unwrap()
+                        .cell
+                        .expect("unit has a ground anchor");
+                    // Mode semantics apply only while traversing an allowed uphill edge;
+                    // the map's edge mask remains the authority for traversability.
+                    if self.map.as_ref().is_some_and(|map| {
+                        map.cell(from)
+                            .zip(map.cell(to))
+                            .is_some_and(|(a, b)| b.height > a.height)
+                    }) {
+                        speed = match self.rules.locomotors[locomotor.0 as usize].mode {
+                            Some(engine_schema::LocomotorMode::Infantry) => speed - speed / 4,
+                            Some(engine_schema::LocomotorMode::GroundWheel) => speed - speed / 2,
+                            _ => speed,
+                        };
+                    }
                     let pending_yield = unit
                         .orders
                         .front()
@@ -66,11 +84,6 @@ impl Sim {
                     if speed == 0 {
                         continue;
                     }
-                    let from = self.movement.anchors[i]
-                        .as_ref()
-                        .unwrap()
-                        .cell
-                        .expect("unit has a ground anchor");
                     let reserve = unit.reserved.is_none();
                     if reserve
                         && self

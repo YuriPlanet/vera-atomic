@@ -151,7 +151,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         session.host.start_recording()?;
     }
     session.host.enable_presentation();
-    let frame = session.host.snapshot();
+    let frame = session.host.snapshot_for(LOCAL_HOUSE, None);
     let previous_frame = frame.clone();
     let tps = tps.unwrap_or(15);
     let tick_period = timing::tick_interval(tps).expect("validated rate");
@@ -187,6 +187,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         minimap.set_house_colors(visuals.config());
     }
     visuals.update(&frame, &frame.transient_fx.cues, &visual_alpha)?;
+    visuals.observe_cloak(&frame, &session.host);
     let display_frame = frame.clone();
     let display_sprites = visuals.sprites.clone();
     let cache_stats = CacheStats::default();

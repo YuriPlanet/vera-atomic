@@ -509,9 +509,25 @@ impl VisualAssets {
                     0
                 },
             ),
-            VisualPose::Death { elapsed_frames } => {
+            VisualPose::Death { elapsed_frames }
+            | VisualPose::DeathByWarhead {
+                elapsed_frames,
+                warhead: None,
+            } => {
                 let layout = def
                     .inf_death
+                    .ok_or_else(|| error(&def.image, "visual has no InfDeath layout"))?;
+                (
+                    layout,
+                    elapsed_frames.min(layout.duration().saturating_sub(1)),
+                )
+            }
+            VisualPose::DeathByWarhead {
+                elapsed_frames,
+                warhead,
+            } => {
+                let layout = def
+                    .death_layout(warhead)
                     .ok_or_else(|| error(&def.image, "visual has no InfDeath layout"))?;
                 (
                     layout,

@@ -62,6 +62,8 @@ pub enum AudioEvent {
     Funds,
     LowPower,
     BaseUnderAttack,
+    Cloak,
+    Decloak,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +73,7 @@ pub struct AudioConfig {
     pub(crate) sounds: Vec<AudioSound>,
     pub(crate) rules: BTreeMap<AudioKey, u32>,
     pub(crate) events: BTreeMap<(AudioEvent, Option<u32>), u32>,
+    pub(crate) tag_edges: BTreeMap<(u32, AudioEvent), u32>,
     pub(crate) power_counter: Option<u32>,
     pub(crate) power_demand_counter: Option<u32>,
 }
@@ -83,6 +86,7 @@ impl Default for AudioConfig {
             sounds: Vec::new(),
             rules: BTreeMap::new(),
             events: BTreeMap::new(),
+            tag_edges: BTreeMap::new(),
             power_counter: None,
             power_demand_counter: None,
         }
@@ -94,6 +98,16 @@ impl AudioConfig {
 
     pub fn sound(&self, id: u32) -> Option<&AudioSound> {
         self.sounds.get(id as usize)
+    }
+
+    pub(crate) fn tag_edges(&self, template: u32) -> impl Iterator<Item = (AudioEvent, u32)> + '_ {
+        self.tag_edges
+            .range((template, AudioEvent::Select)..=(template, AudioEvent::Decloak))
+            .map(|(&(_, event), &tag)| (event, tag))
+    }
+
+    pub(crate) fn has_tag_edges(&self) -> bool {
+        !self.tag_edges.is_empty()
     }
 
     pub fn power_counter(&self) -> Option<u32> {

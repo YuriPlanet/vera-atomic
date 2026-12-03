@@ -6,6 +6,7 @@
 mod admission;
 mod advance;
 mod charge;
+mod hold;
 mod house;
 mod request;
 mod validation;
@@ -47,11 +48,15 @@ struct Order {
     paid: i64,
     during_charge: bool,
     waiting_for_funds: bool,
+    held: bool,
     clock: Option<crate::work_clock::WorkClock>,
     retry_due: Option<u64>,
 }
 impl Order {
     fn due(self) -> Option<u64> {
+        if self.held {
+            return None;
+        }
         if self.during_charge && self.cost.is_some_and(|cost| self.paid < cost.amount) {
             return None;
         }
@@ -65,7 +70,7 @@ impl Order {
         let cost = self
             .cost
             .filter(|cost| self.during_charge && self.paid < cost.amount)?;
-        if self.waiting_for_funds {
+        if self.waiting_for_funds || self.held {
             return None;
         }
         let clock = self.clock?;
@@ -77,10 +82,14 @@ impl Order {
             id: self.id,
             ability: self.ability,
             payer: self.payer,
-            due_frame: self.retry_due.or_else(|| {
-                self.clock
-                    .and_then(|clock| clock.deadline(clock.duration_units()))
-            }),
+            due_frame: if self.held {
+                None
+            } else {
+                self.retry_due.or_else(|| {
+                    self.clock
+                        .and_then(|clock| clock.deadline(clock.duration_units()))
+                })
+            },
         }
     }
 }
@@ -231,6 +240,7 @@ impl Production {
                 h.i64(order.paid);
                 h.u8(order.during_charge as u8);
                 h.u8(order.waiting_for_funds as u8);
+                h.u8(order.held as u8);
             }
         }
         h.u64(u64::MAX);
@@ -449,8 +459,11 @@ impl Sim {
                         let charge = self.rules.abilities[order.ability.0 as usize]
                             .charge_time
                             .unwrap() as u64;
-                        order.clock =
-                            Some(crate::work_clock::WorkClock::new(charge, self.frame, speed));
+                        order.clock = Some(crate::work_clock::WorkClock::new(
+                            charge,
+                            self.frame,
+                            if order.held { 0 } else { speed },
+                        ));
                     }
                 }
                 lane.due = lane
@@ -488,14 +501,21 @@ impl Sim {
                     if let Some(clock) = &mut order.clock {
                         clock.change_rate(
                             self.frame,
-                            if order.waiting_for_funds { 0 } else { speed },
+                            if order.waiting_for_funds || order.held {
+                                0
+                            } else {
+                                speed
+                            },
                         );
                     } else if selected.is_some() {
                         let charge = self.rules.abilities[order.ability.0 as usize]
                             .charge_time
                             .unwrap() as u64;
-                        order.clock =
-                            Some(crate::work_clock::WorkClock::new(charge, self.frame, speed));
+                        order.clock = Some(crate::work_clock::WorkClock::new(
+                            charge,
+                            self.frame,
+                            if order.held { 0 } else { speed },
+                        ));
                     }
                 }
                 lane.charge_due = assignments
@@ -566,7 +586,14 @@ impl Sim {
         };
         for order in &mut lane.orders {
             if let Some(clock) = &mut order.clock {
-                clock.change_rate(self.frame, if order.waiting_for_funds { 0 } else { speed });
+                clock.change_rate(
+                    self.frame,
+                    if order.waiting_for_funds || order.held {
+                        0
+                    } else {
+                        speed
+                    },
+                );
             }
         }
         self.production.unschedule(old);

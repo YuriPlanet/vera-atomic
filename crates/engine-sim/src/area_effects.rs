@@ -47,12 +47,19 @@ impl Sim {
         area: SearchAreaDef,
         default_relation: Option<Relation>,
         budget: &mut usize,
-        visit: impl FnMut(AreaMatch, Event, &mut usize) -> Result<(), ()>,
+        visit: impl FnMut(AreaMatch, Event, SpatialPose, &mut usize) -> Result<(), ()>,
     ) -> Result<(), ()> {
         let Some(pose) = self.spatial_pose_slot(origin) else {
             return Ok(());
         };
-        self.visit_area_matches_at((origin, pose), event, area, default_relation, budget, visit)
+        self.visit_area_matches_at(
+            (origin, pose),
+            event,
+            area,
+            (default_relation, true),
+            budget,
+            visit,
+        )
     }
 
     fn visit_area_matches_at(
@@ -60,10 +67,11 @@ impl Sim {
         origin_pose: (SlotHandle, SpatialPose),
         event: Event,
         area: SearchAreaDef,
-        default_relation: Option<Relation>,
+        mode: (Option<Relation>, bool),
         budget: &mut usize,
-        mut visit: impl FnMut(AreaMatch, Event, &mut usize) -> Result<(), ()>,
+        mut visit: impl FnMut(AreaMatch, Event, SpatialPose, &mut usize) -> Result<(), ()>,
     ) -> Result<(), ()> {
+        let (default_relation, weapon_footprints) = mode;
         let (origin, pose) = origin_pose;
         let geometry = spatial::SearchArea::world(pose, area.radius, area.shape)?;
         let relation_source = match event.subject {
@@ -80,12 +88,12 @@ impl Sim {
         } else {
             0
         };
-        self.spatial.visit_area(
-            geometry,
-            area.index_tag,
-            |index| self.indexed_pose(index),
-            budget,
-            |target, pose, distance, budget| {
+        let footprints = weapon_footprints
+            && area.layer.is_none_or(|value| layer(value) == Layer::Ground)
+            && area.surface_id.is_none_or(|value| value == 0)
+            && self.movement.has_footprints();
+        let mut process =
+            |target: SlotHandle, pose: SpatialPose, distance: i128, budget: &mut usize| {
                 if area.layer.is_some_and(|value| layer(value) != pose.layer)
                     || area
                         .surface_id
@@ -127,10 +135,59 @@ impl Sim {
                         rank,
                     },
                     bound,
+                    pose,
                     budget,
                 )
+            };
+        self.spatial.visit_area(
+            geometry,
+            area.index_tag,
+            |index| self.indexed_pose(index),
+            budget,
+            |target, pose, distance, budget| {
+                if footprints && self.has_occupied_multi_cell_footprint(target, pose) {
+                    return Ok(());
+                }
+                process(target, pose, distance, budget)
             },
-        )
+        )?;
+        if footprints
+            && let Some((first, last)) = self
+                .map
+                .as_ref()
+                .and_then(|map| map.bounds())
+                .and_then(|bounds| geometry.clipped_cells(bounds))
+        {
+            let mut candidates = Vec::new();
+            self.movement
+                .visit_footprints(first, last, budget, |_, target| {
+                    let Some((indexed, pose)) = self.indexed_pose(target.slot) else {
+                        return Ok(());
+                    };
+                    if indexed != target
+                        || !self.has_occupied_multi_cell_footprint(target, pose)
+                        || area.index_tag.map_or_else(
+                            || self.entities.health.get(target.slot).is_none(),
+                            |tag| !self.has_tag_slot(SlotTarget::Entity(target), tag),
+                        )
+                    {
+                        return Ok(());
+                    }
+                    candidates.push(target);
+                    Ok(())
+                })?;
+            candidates.sort_unstable();
+            candidates.dedup();
+            for target in candidates {
+                let Some((contact, _)) = self.weapon_contact_pose(pose, target, budget)? else {
+                    continue;
+                };
+                if let Some(distance) = geometry.distance_squared(contact) {
+                    process(target, contact, distance, budget)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Keep only the best bounded set and expose it after a complete query.
@@ -160,9 +217,9 @@ impl Sim {
             (origin, pose),
             event,
             area,
-            None,
+            (None, false),
             budget,
-            |candidate, _, _| {
+            |candidate, _, _, _| {
                 if matches.len() < limit {
                     matches.push(candidate);
                 } else if let Some(mut worst) = matches.peek_mut()

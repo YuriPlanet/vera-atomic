@@ -151,8 +151,9 @@ pub fn append_shortcuts(geometry: &mut Geometry<'_>, camera: &Camera, hotkeys: &
         SidebarDraw::Text {
             origin: [4.0, 2.0],
             text: format!(
-                "{} STOP  {} GUARD  {} DEPLOY  {} REPAIR  {} SELL  {} ROUTE",
+                "{} STOP  {} SCATTER  {} GUARD  {} DEPLOY  {} REPAIR  {} SELL  {} ROUTE",
                 hotkeys.letter(Action::Stop),
+                hotkeys.letter(Action::Scatter),
                 hotkeys.letter(Action::Guard),
                 hotkeys.letter(Action::Deploy),
                 hotkeys.letter(Action::Repair),

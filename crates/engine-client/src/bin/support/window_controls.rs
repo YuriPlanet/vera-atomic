@@ -107,6 +107,44 @@ fn exclusive_pointer(right_button: bool, pressed: bool, right_down: bool, left_d
     }
 }
 
+fn gather_order(
+    host: &engine_client::session::SessionHost,
+    selected: Vec<EntityId>,
+    cell: CellCoord,
+) -> Option<Command> {
+    let sim = host.sim();
+    for index in 0..host.rules().tile_resources.len() {
+        let resource = engine_schema::TileResourceId(index as u32);
+        if sim
+            .tile_resource(cell, resource)
+            .is_none_or(|amount| amount <= 0)
+        {
+            continue;
+        }
+        let entities: Vec<_> = selected
+            .iter()
+            .copied()
+            .filter(|&entity| {
+                sim.owner(entity) == Some(LOCAL_HOUSE)
+                    && sim
+                        .template(entity)
+                        .and_then(|id| host.rules().templates().get(id.0 as usize))
+                        .and_then(|def| def.route_cycle.as_ref())
+                        .is_some_and(|cycle| cycle.resources.contains(&resource))
+            })
+            .collect();
+        if !entities.is_empty() {
+            return Some(Command::Gather {
+                house: LOCAL_HOUSE,
+                entities,
+                resource,
+                target: Some(cell),
+            });
+        }
+    }
+    None
+}
+
 fn guard_here(entities: Vec<EntityId>) -> Option<Command> {
     (!entities.is_empty()).then_some(Command::Guard {
         house: LOCAL_HOUSE,
@@ -227,6 +265,23 @@ impl super::App {
         true
     }
 
+    fn issue_gather_order(&mut self, camera: &Camera) -> bool {
+        let Some((x, y)) = self.terrain_index.pick_walkable(camera, self.cursor) else {
+            return false;
+        };
+        let Some(command) = gather_order(
+            &self.session.host,
+            self.movable_selected(),
+            CellCoord { x, y },
+        ) else {
+            return false;
+        };
+        self.orders.push_back(PendingInput::Ability(command));
+        self.controls
+            .flash(camera.world(self.cursor), CursorKind::Move);
+        true
+    }
+
     fn context_order(&mut self, camera: &Camera) -> bool {
         if let Some(points) = &mut self.patrol {
             if let Some(target) = self.terrain_index.pick_walkable(camera, self.cursor) {
@@ -238,6 +293,9 @@ impl super::App {
             return false;
         }
         let picked = self.pick_entity(camera);
+        if picked.is_none() && self.issue_gather_order(camera) {
+            return true;
+        }
         match self.context_cursor(camera, picked) {
             CursorKind::Attack => {
                 let Some(entity) = picked else {
@@ -278,8 +336,16 @@ impl super::App {
             && !exclusive_pointer(
                 button == MouseButton::Right,
                 state == ElementState::Pressed,
-                self.right_pressed.is_some(),
-                self.world_pressed.is_some() || self.sidebar_pressed.is_some(),
+                self.right_pressed.is_some()
+                    || self
+                        .sidebar_pressed
+                        .as_ref()
+                        .is_some_and(|pressed| pressed.button == MouseButton::Right),
+                self.world_pressed.is_some()
+                    || self
+                        .sidebar_pressed
+                        .as_ref()
+                        .is_some_and(|pressed| pressed.button == MouseButton::Left),
             )
         {
             return;
@@ -460,6 +526,12 @@ impl super::App {
                 }
                 if target.is_some() || preview || self.tactical_mode.is_some() {
                     self.key(WindowKey::Escape);
+                } else if self.patrol.is_none()
+                    && click_chord(self.control, self.shift, self.alt).is_none()
+                    && self.pick_entity(&camera).is_none()
+                    && self.issue_gather_order(&camera)
+                {
+                    // The gathering order consumed this click.
                 } else if self.right_click_orders {
                     if let Some(chord) = click_chord(self.control, self.shift, self.alt) {
                         match chord {

@@ -57,7 +57,7 @@ impl SearchArea {
             .ok_or(())
     }
 
-    fn distance_squared(self, pose: SpatialPose) -> Option<i128> {
+    pub(super) fn distance_squared(self, pose: SpatialPose) -> Option<i128> {
         let (dx, dy) = offsets(self.origin, pose.position);
         let mut squared = dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)?;
         if self.shape == engine_schema::AreaShape::Sphere {
@@ -80,7 +80,11 @@ impl SearchArea {
         (distance <= i128::from(self.radius)).then_some(distance as i64)
     }
 
-    fn splash_distance(self, position: Position, shape: engine_schema::SplashShape) -> Option<i64> {
+    pub(super) fn splash_distance(
+        self,
+        position: Position,
+        shape: engine_schema::SplashShape,
+    ) -> Option<i64> {
         match shape {
             engine_schema::SplashShape::Square => self.square_distance(position),
             engine_schema::SplashShape::Circle => {
@@ -92,7 +96,7 @@ impl SearchArea {
         }
     }
 
-    fn clipped_cells(self, bounds: CellBounds) -> Option<(CellCoord, CellCoord)> {
+    pub(super) fn clipped_cells(self, bounds: CellBounds) -> Option<(CellCoord, CellCoord)> {
         let radius = i128::from(self.radius);
         let clip_axis = |origin: i64, first: i32, length: usize| {
             let origin = i128::from(origin);

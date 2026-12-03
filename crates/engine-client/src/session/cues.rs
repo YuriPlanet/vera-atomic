@@ -86,10 +86,12 @@ fn cue_kind(event: PresentationEvent) -> CueKind {
             entity,
             template,
             pose: place,
+            warhead,
         } => CueKind::EntityDestroyed {
             entity: handle(entity),
             template: template.0,
             pose: place.map(pose),
+            warhead: warhead.map(|id| id.0),
         },
         PresentationEvent::DamageApplied {
             entity,

@@ -4,7 +4,7 @@
 use super::*;
 
 impl Sim {
-    pub(super) fn hostile_attack_pair(&self, shooter: SlotHandle, target: SlotHandle) -> bool {
+    pub(crate) fn hostile_attack_pair(&self, shooter: SlotHandle, target: SlotHandle) -> bool {
         let (Some(source), Some(target)) = (self.owner_slot(shooter), self.owner_slot(target))
         else {
             return false;
@@ -85,6 +85,7 @@ impl Sim {
         }
         for &shooter in shooters {
             if self.weapons.active.contains(shooter.slot as usize) {
+                self.cancel_gather(&[shooter]);
                 self.weapons.bursts.remove(shooter.slot);
                 self.entities
                     .force_attack
@@ -160,6 +161,7 @@ impl Sim {
             });
             return;
         };
+        self.cancel_gather(shooters);
         for &shooter in shooters {
             self.weapons.bursts.remove(shooter.slot);
             self.entities.force_attack.insert(shooter.slot, target);

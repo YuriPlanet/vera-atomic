@@ -46,10 +46,22 @@ pub struct FrameLayout {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VisualPose {
-    Idle { elapsed_frames: u64 },
-    Moving { elapsed_frames: u64 },
-    Firing { elapsed_frames: u64 },
-    Death { elapsed_frames: u64 },
+    Idle {
+        elapsed_frames: u64,
+    },
+    Moving {
+        elapsed_frames: u64,
+    },
+    Firing {
+        elapsed_frames: u64,
+    },
+    Death {
+        elapsed_frames: u64,
+    },
+    DeathByWarhead {
+        elapsed_frames: u64,
+        warhead: Option<u32>,
+    },
 }
 
 impl FrameLayout {
@@ -121,10 +133,21 @@ impl VisualDef {
         self.inf_death.map(FrameLayout::duration)
     }
 
+    pub fn death_duration_for(&self, warhead: Option<u32>) -> Option<u64> {
+        self.death_layout(warhead).map(FrameLayout::duration)
+    }
+
+    pub(crate) fn death_layout(&self, warhead: Option<u32>) -> Option<FrameLayout> {
+        warhead
+            .and_then(|id| self.inf_death_warheads.get(&id).copied())
+            .or(self.inf_death)
+    }
+
     pub(crate) fn layouts(&self) -> impl Iterator<Item = FrameLayout> {
         [Some(self.idle), self.moving, self.fire, self.inf_death]
             .into_iter()
             .flatten()
+            .chain(self.inf_death_warheads.values().copied())
     }
 }
 
@@ -146,9 +169,11 @@ pub struct VisualDef {
     pub body_turn_per_tick: u16,
     /// Maximum viewport displacement in pixels when this projectile arrives.
     pub impact_shake: u8,
+    pub cloak_fade: Option<CloakFade>,
     pub(crate) moving: Option<FrameLayout>,
     pub fire: Option<FrameLayout>,
     pub(crate) inf_death: Option<FrameLayout>,
+    pub(crate) inf_death_warheads: BTreeMap<u32, FrameLayout>,
     pub remap: Remap,
     pub alpha: Option<f32>,
     /// F/L/H in leptons, indexed by logical weapon-slot ID.
@@ -156,6 +181,14 @@ pub struct VisualDef {
     pub fire_beam: BTreeSet<u32>,
     particle: Option<Triggered<ParticleStyle>>,
     smudge: Option<Triggered<SmudgeStyle>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CloakFade {
+    pub out_tag: engine_schema::TagId,
+    pub in_tag: engine_schema::TagId,
+    pub hidden_tag: engine_schema::TagId,
+    pub frames: u16,
 }
 
 /// An independently cached image attached to the same logical entity.

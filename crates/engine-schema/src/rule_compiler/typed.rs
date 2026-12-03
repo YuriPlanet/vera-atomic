@@ -319,7 +319,23 @@ pub enum SourceOp {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RouteCycleDef {
+    pub resources: Vec<TileResourceId>,
+    pub counters: Vec<CounterId>,
+    pub depot_filter: Option<FilterId>,
+    pub signal: Option<EventId>,
+    pub period: u64,
+    pub auto_start: bool,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct EntityDef {
+    pub route_cycle: Option<RouteCycleDef>,
+    /// Hidden while this authored tag is present; detection uses the indexed tag.
+    pub visibility_hidden_tag: Option<TagId>,
+    pub visibility_detector_tag: Option<TagId>,
+    /// A detector's area, whose radius and shape govern exposure.
+    pub visibility_detector_area: Option<SearchAreaId>,
     pub container_capacity: Option<u16>,
     /// Offset from attachment host in Q32.32 cells.
     pub attachment_offset: Option<(i64, i64, i64)>,

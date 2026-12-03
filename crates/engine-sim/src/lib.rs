@@ -15,7 +15,7 @@ use engine_math::SimFixed;
 pub use engine_schema::Rules;
 use engine_schema::{
     ActorSelector, Component, Condition, CounterId, Effect, EventId, EventKind, Scope, TagId,
-    TemplateId,
+    TemplateId, TileResourceId,
 };
 use std::sync::Arc;
 
@@ -170,6 +170,22 @@ pub enum Command {
         cast: CastId,
         target: AbilityTarget,
     },
+    Gather {
+        house: HouseId,
+        entities: Vec<EntityId>,
+        resource: TileResourceId,
+        /// With no selected cell, the gatherer finds a nearby source.
+        target: Option<CellCoord>,
+    },
+    Scatter {
+        house: HouseId,
+        entities: Vec<EntityId>,
+    },
+    SetProductionHold {
+        house: HouseId,
+        operation: OperationId,
+        held: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -271,6 +287,7 @@ mod entity_view;
 pub use entity_view::RenderEntityView;
 mod events;
 mod frame;
+mod gather;
 mod hash;
 mod house_outcome;
 pub use house_outcome::HouseOutcome;
@@ -314,6 +331,8 @@ pub use topology::preview::{BlueprintPreview, BlueprintPreviewCell, BlueprintPre
 mod ui_view;
 pub use ui_view::*;
 mod values;
+mod visibility;
+pub use visibility::VisibilityError;
 mod weapons;
 mod work_clock;
 use events::{Bucket, Event};
@@ -322,7 +341,7 @@ pub use tile_effects::{
     MAX_ACTIVE_TILE_EFFECTS, TILE_EFFECTS_PER_FRAME, TILE_PLACEMENTS_PER_FRAME,
     TileEffectDiagnostic,
 };
-pub use tile_resources::{MAX_ACTIVE_TILE_RESOURCES, TileResourceDiagnostic};
+pub use tile_resources::{MAX_ACTIVE_TILE_RESOURCES, TileResourceDiagnostic, TileResourceView};
 pub use weapons::{WeaponDiagnostic, WeaponDiagnosticKind};
 
 pub struct Sim {
@@ -357,6 +376,7 @@ pub struct Sim {
     damage: damage::Damage,
     tile_effects: tile_effects::TileEffects,
     tile_resources: tile_resources::TileResources,
+    gather: gather::Gather,
     projectile_updates: Vec<projectile::FlightUpdate>,
     splash_work_remaining: usize,
     effect_work_remaining: usize,
@@ -366,6 +386,8 @@ pub struct Sim {
     tile_placements_remaining: usize,
     weapons: weapons::Weapons,
     spatial: spatial::SpatialIndex,
+    // Derived from immutable detector areas; excluded from simulation state.
+    visibility_detector_radius: Option<i64>,
     production: production::Production,
     abilities: abilities::Abilities,
     // Derived from immutable rules; UI-only and intentionally excluded from state_hash.
@@ -421,7 +443,8 @@ impl Sim {
     ) -> Result<Self, InitError> {
         let house_count = setups.len() as u32;
         let event_rules = events::EventRules::new(&rules);
-        let unsupported = events::compute_unsupported(&rules, &event_rules, map.is_some());
+        let mut unsupported = events::compute_unsupported(&rules, &event_rules, map.is_some());
+        let gather = gather::Gather::new(&rules, map.is_some(), &mut unsupported);
         if !unsupported.details.is_empty() {
             return Err(unsupported);
         }
@@ -464,6 +487,7 @@ impl Sim {
                 error
             })?;
         let weapons = weapons::Weapons::new(&rules);
+        let visibility_detector_radius = visibility::max_detector_radius(&rules);
         let mut spatial = spatial::SpatialIndex::new(map.as_deref());
         spatial.configure_tags(
             rules.tag_count(),
@@ -476,6 +500,12 @@ impl Sim {
                         .weapon_slots
                         .iter()
                         .filter_map(|slot| slot.search_area.and_then(|area| area.index_tag)),
+                )
+                .chain(
+                    rules
+                        .templates()
+                        .iter()
+                        .filter_map(|entity| entity.visibility_detector_tag),
                 ),
         );
         Ok(Self {
@@ -510,6 +540,7 @@ impl Sim {
             damage: damage::Damage::default(),
             tile_effects,
             tile_resources,
+            gather,
             projectile_updates: Vec::new(),
             splash_work_remaining: MAX_FRAME_SPLASH_WORK,
             effect_work_remaining: MAX_FRAME_EFFECT_WORK,
@@ -519,6 +550,7 @@ impl Sim {
             tile_placements_remaining: TILE_PLACEMENTS_PER_FRAME,
             weapons,
             spatial,
+            visibility_detector_radius,
             production: production::Production::default(),
             abilities: abilities::Abilities::default(),
             ui_button_validation,

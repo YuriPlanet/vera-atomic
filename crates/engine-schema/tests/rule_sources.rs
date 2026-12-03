@@ -88,15 +88,118 @@ fn include_order_is_deterministic_with_shared_dependencies() {
         .layers()
         .map(|layer| layer.name.to_owned())
         .collect();
-    assert_eq!(&labels[..3], ["shared.ini", "a.ini", "b.ini"]);
+    assert!(labels[0].ends_with("main.ini"));
+    assert_eq!(&labels[1..], ["a.ini", "b.ini", "shared.ini"]);
     assert_eq!(labels.len(), 4);
-    assert_eq!(initial(&sources), 3);
+    assert_eq!(initial(&sources), 1);
 
     ws.write(
         "main.ini",
         "[#include]\nfirst=a.ini\nsecond=b.ini\n[Counter:C]\nInitial=4\n",
     );
-    assert_eq!(initial(&read(&ws.entry())), 4);
+    assert_eq!(initial(&read(&ws.entry())), 1);
+
+    // The later sibling overrides an earlier subtree when it has no include.
+    ws.write("b.ini", "[Counter:C]\nInitial=3\n");
+    assert_eq!(initial(&read(&ws.entry())), 3);
+}
+
+#[test]
+fn shared_include_uses_last_occurrence_and_preserves_winning_provenance() {
+    let ws = Workspace::new();
+    ws.write(
+        "main.ini",
+        "[Counter:C]\nScope=House\nMin=0\nMax=10\nInitial=4\n[#include]\na=a.ini\nb=b.ini\n",
+    );
+    ws.write(
+        "a.ini",
+        "[Counter:C]\nInitial=2\n[#include]\nshared=shared.ini\nother=other.ini\n",
+    );
+    ws.write(
+        "b.ini",
+        "[Counter:C]\nInitial=3\n[#include]\nshared=shared.ini\n",
+    );
+    ws.write("other.ini", "[Counter:C]\nInitial=5\n");
+    ws.write("shared.ini", "[Counter:C]\nInitial=7\n");
+    let sources = read(&ws.entry());
+    let labels: Vec<_> = sources
+        .layers()
+        .map(|layer| layer.name.to_owned())
+        .collect();
+    assert!(labels[0].ends_with("main.ini"));
+    assert_eq!(&labels[1..], ["a.ini", "other.ini", "b.ini", "shared.ini"]);
+    assert_eq!(initial(&sources), 7);
+
+    ws.write(
+        "shared.ini",
+        "; shared winner\n[Counter:C]\nInitial=invalid\n",
+    );
+    let sources = read(&ws.entry());
+    let errors = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap_err();
+    assert!(errors.iter().any(|error| error.source == "shared.ini"
+        && error.section == "Counter:C"
+        && error.line == 3
+        && error.message.contains("invalid integer")));
+}
+
+#[test]
+fn nested_include_overrides_parent_and_the_winning_file_owns_errors() {
+    let ws = Workspace::new();
+    ws.write(
+        "main.ini",
+        "[Counter:C]\nScope=House\nMin=0\nMax=10\nInitial=4\n[#include]\nchild=child.ini\n",
+    );
+    ws.write(
+        "child.ini",
+        "[Counter:C]\nInitial=2\n[#include]\nnested=nested.ini\n",
+    );
+    ws.write("nested.ini", "[Counter:C]\nInitial=7\n");
+    assert_eq!(initial(&read(&ws.entry())), 7);
+    ws.write("nested.ini", "; provenance\n[Counter:C]\nInitial=invalid\n");
+    let sources = read(&ws.entry());
+    let errors = compile_layers(&sources.layers().collect::<Vec<_>>()).unwrap_err();
+    assert!(errors.iter().any(|error| error.source == "nested.ini"
+        && error.section == "Counter:C"
+        && error.line == 3
+        && error.message.contains("invalid integer")));
+}
+
+#[test]
+fn rejects_include_graph_exceeding_unique_file_limit() {
+    let ws = Workspace::new();
+    let mut entry = String::from("[#include]\n");
+    for index in 0..64 {
+        let name = format!("child{index}.ini");
+        ws.write(&name, "[Tag:T]\n");
+        entry.push_str(&format!("entry{index}={name}\n"));
+    }
+    ws.write("main.ini", &entry);
+    let errors = RuleSources::read(&ws.entry()).unwrap_err();
+    assert!(errors.iter().any(
+        |error| error.section == "#include" && error.message.contains("at most 64 rule files")
+    ));
+}
+
+#[test]
+fn repeated_references_and_large_files_obey_existing_budgets() {
+    let ws = Workspace::new();
+    ws.write("shared.ini", "[Tag:T]\n");
+    let mut entry = String::from("[#include]\n");
+    for index in 0..257 {
+        entry.push_str(&format!("entry{index}=shared.ini\n"));
+    }
+    ws.write("main.ini", &entry);
+    let errors = RuleSources::read(&ws.entry()).unwrap_err();
+    assert!(errors.iter().any(|error| error.section == "#include"
+        && error.message.contains("at most 256 include entries")));
+
+    ws.write("main.ini", &"x".repeat(1024 * 1024 + 1));
+    let errors = RuleSources::read(&ws.entry()).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("exceeds the byte limit"))
+    );
 }
 
 #[test]

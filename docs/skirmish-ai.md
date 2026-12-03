@@ -1,12 +1,12 @@
 # 数据驱动遭遇战 AI
 
-指挥官按 House 授权，通过玩家使用的同一命令入口提交建造、选点、巡逻、集结、攻移和攻击。仿真负责权限、费用、能力、冷却及占位校验。录像保存这些普通命令与逐帧哈希，读回时直接执行录像输入。AI 本身是应用层状态，规则、仿真哈希与录像继续使用 V22、V31、V29。[配置原稿](../crates/engine-client/scenarios/classic-ai/ai.ini) · [命令入口](../crates/engine-client/src/session.rs)
+指挥官按 House 授权，通过玩家使用的同一命令入口提交建造、选点、采集、集结、攻移和攻击。仿真负责权限、费用、能力、冷却及占位校验。录像保存这些普通命令与逐帧哈希，读回时直接执行录像输入。AI 的决策状态由应用层维护。当前基线为 Rules V23、State Hash V32、Replay V30。[配置原稿](../crates/engine-client/scenarios/classic-ai/ai.ini) · [命令入口](../crates/engine-client/src/session.rs)
 
 ## 无头验收
 
 ```powershell
 $scene = './crates/engine-client/scenarios/classic-ai'
-$replay = './target/classic-ai-v29.vareplay'
+$replay = './target/classic-ai-v30.vareplay'
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record-ai-skirmish "$scene/scene.ini" "$scene/rules.ini" "$scene/ai.ini" $replay
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-ai-skirmish "$scene/scene.ini" "$scene/rules.ini" $replay
 ```
@@ -18,12 +18,12 @@ cargo run --locked -p engine-client --no-default-features --features app --bin v
 | 部署建造场 | 4 | 6 |
 | 电力就绪 | 40 | 48 |
 | 矿场落位 | 80 | 97 |
-| 矿石入账 / 晶体入账 | 88 / 90 | 111 / 120 |
+| 矿石入账 / 晶体入账 | 86 / 109 | 102 / 124 |
 | 步兵 / 坦克出厂 | 136 / 256 | 165 / 303 |
 | 科技解锁 / 超武 | 272 / 336 | 321 / 391 |
-| 败北 / 胜利 | 2,501 | 2,502 |
+| 败北 / 胜利 | 825 | 826 |
 
-录像校验覆盖 2,501 条输入帧，末帧哈希 `6bd5f7b2b8c4adf1`，全帧摘要 `c35a0dbef08c2a7f`。跟踪到一次 150 点的超武实际伤害，应用侧单帧规划工作峰值 2,762，异常预算熔断为零。此结果来自合成场景的无头运行。[固定摘要回归](../crates/engine-client/src/bin/support/ai_skirmish/tests.rs)
+录像校验覆盖 825 条输入帧，末帧哈希 `951f1a94f27dd87b`，全帧摘要 `c352c123da870cae`。跟踪到一次 150 点的超武实际伤害，应用侧单帧规划工作峰值 2,581，异常预算熔断为零。此结果来自合成场景的无头运行。[固定摘要回归](../crates/engine-client/src/bin/support/ai_skirmish/tests.rs)
 
 ## 窗口入口
 
@@ -38,7 +38,7 @@ cargo run --locked -p engine-client --bin vera-client -- --grid --scene "$scene/
 
 - `[Commander:编号]` 的 `Period` 定义决策节拍，`Work` 定义单次预算，`Orders` 最多列 64 条规则。到期 House 共用一次在图实体观测，按优先级处理，通过确定性加权挑选同级规则。逐帧总决策工作上限 65,536，每个指挥官最多提交一条命令。共享额度不够时按原到期帧优先重试。
 - `When` 支持 House 计数器阈值、在图拥有数量和供电净额。它控制新命令的启动条件。已启动的主动能力按原会话等待并提交目标。
-- `Request` 按能力与角色选择实体，生产同时查看实体或 House 队列。`Place` 按实占足迹寻找与己方锚点相邻的合法格，`Toward` 可让候选偏向矿区。`Rally` 设置指定工厂的出口集结。`Patrol` 在有存量的资源格与同 House 的停靠点之间选择普通巡逻路线，存量耗尽时可分批寻找新生矿格。
+- `Request` 按能力与角色选择实体，生产同时查看实体或 House 队列。`Place` 按实占足迹寻找与己方锚点相邻的合法格，`Toward` 可让候选偏向矿区。`Rally` 设置指定工厂的出口集结。`Gather` 让带指定 `Unit` 标签的空载采集单位采集 `Resource`，寻矿、近距卸货和重试使用玩家共用的路线调度。
 - `Team` 按 `Members` 声明顺序从空闲单位挑选，每个存活单位只分给一支队伍。标签重叠的配置可先声明约束更窄的组员。小队依次集结、攻移、追击或原地警戒，目标死亡、队伍失员或连续停滞时重新规划。`Cast` 使用标准命令启动技能，只有发起策略持有该施法实例的后续选点。[AI 配置校验](../crates/engine-client/src/session/ai/config.rs) · [经济与放置](../crates/engine-client/src/session/ai/economy.rs) · [战术](../crates/engine-client/src/session/ai/tactics.rs)
 
 | 旧数据 | 转写到现有 INI 的含义 |

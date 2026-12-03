@@ -300,6 +300,7 @@ record!(CounterDef {
 });
 impl Encode for EntityDef {
     fn encode(&self, out: &mut Vec<u8>) {
+        self.route_cycle.encode(out);
         self.components.encode(out);
         self.tags.encode(out);
         self.max_hp.encode(out);
@@ -330,8 +331,19 @@ impl Encode for EntityDef {
             y.encode(out);
         }
         self.blueprint.encode(out);
+        self.visibility_hidden_tag.encode(out);
+        self.visibility_detector_tag.encode(out);
+        self.visibility_detector_area.encode(out);
     }
 }
+record!(RouteCycleDef {
+    resources,
+    counters,
+    depot_filter,
+    signal,
+    period,
+    auto_start
+});
 record!(StatusDef {
     modifiers,
     duration,
@@ -498,7 +510,7 @@ record!(TileResourceDef {
 });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 22];
+    let mut out = vec![0x56, 0x41, 0, 23];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -720,7 +732,7 @@ mod tests {
             ..EntityDef::default()
         }
         .encode(&mut bytes);
-        let mut expected = vec![0; 36];
+        let mut expected = vec![0; 37]; // Includes the absent route cycle.
         expected.extend_from_slice(&[1, 0, 1, 1]); // capacity, offset presence
         expected.extend_from_slice(&1i64.to_le_bytes());
         expected.extend_from_slice(&(-2i64).to_le_bytes());
@@ -728,6 +740,7 @@ mod tests {
         expected.extend_from_slice(&[1, 0, 0, 0]); // footprint length
         expected.extend_from_slice(&[0; 8]);
         expected.extend_from_slice(&[1, 1]); // blueprint presence and value
+        expected.extend_from_slice(&[0, 0, 0]); // visibility fields absent
         assert_eq!(bytes, expected);
         bytes.clear();
         QueueManagerDef {

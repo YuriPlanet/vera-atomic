@@ -7,6 +7,73 @@ use super::*;
 use crate::search::{FORMATION_LIMIT, formation_candidates};
 
 impl Sim {
+    /// Scatter checks four adjacent cells per actor in stable handle order.
+    pub(crate) fn issue_scatter(&mut self, house: HouseId, entities: &[SlotHandle]) {
+        if self.map.is_none() || house.0 as usize >= self.houses.len() || entities.is_empty() {
+            self.reject_move();
+            return;
+        }
+        let mut actors = entities.to_vec();
+        actors.sort_unstable();
+        if actors.windows(2).any(|pair| pair[0] == pair[1])
+            || actors
+                .iter()
+                .any(|&entity| !self.movement_actor_valid(house, entity))
+        {
+            self.reject_move();
+            return;
+        }
+        let map = self.map.as_ref().unwrap();
+        let Some(bounds) = map.bounds() else { return };
+        self.movement.picked.resize(bounds.len(), 0);
+        if self.movement.pick_stamp == u32::MAX {
+            self.movement.picked.fill(0);
+            self.movement.pick_stamp = 0;
+        }
+        self.movement.pick_stamp += 1;
+        let stamp = self.movement.pick_stamp;
+        let mut destinations = Vec::with_capacity(actors.len());
+        for (index, &actor) in actors.iter().enumerate() {
+            let origin = self
+                .movement
+                .units
+                .get(actor.slot)
+                .and_then(|unit| unit.reserved)
+                .or_else(|| {
+                    self.movement.anchors[actor.slot as usize]
+                        .as_ref()
+                        .and_then(|a| a.cell)
+                })
+                .expect("validated anchor");
+            let directions = [(1_i32, 0_i32), (0, 1), (-1, 0), (0, -1)];
+            for offset in 0..directions.len() {
+                self.movement.work.candidate_checks += 1;
+                let (dx, dy) = directions[(index + offset) % directions.len()];
+                let (Some(x), Some(y)) = (origin.x.checked_add(dx), origin.y.checked_add(dy))
+                else {
+                    continue;
+                };
+                let cell = CellCoord { x, y };
+                let Some(grid_index) = bounds.index(cell) else {
+                    continue;
+                };
+                if map.can_cross(origin, cell)
+                    && self.movement.occupancy.owner(cell).is_none()
+                    && self.movement.picked[grid_index.as_usize()] != stamp
+                {
+                    self.movement.picked[grid_index.as_usize()] = stamp;
+                    destinations.push((actor, cell));
+                    break;
+                }
+            }
+        }
+        for (actor, destination) in destinations {
+            self.install_movement_order(actor, vec![destination], false, OrderKind::Move);
+            self.cancel_gather(&[actor]);
+        }
+        self.movement.work.orders_accepted += 1;
+    }
+
     /// Resolve once against existing occupancy and cells claimed by this bucket.
     pub(crate) fn preflight_single_movement(
         &self,
@@ -79,7 +146,7 @@ impl Sim {
         points: &[CellCoord],
         append: bool,
         patrol: bool,
-    ) {
+    ) -> bool {
         self.issue_movement_kind(
             house,
             entities,
@@ -90,7 +157,7 @@ impl Sim {
             } else {
                 OrderKind::Move
             },
-        );
+        )
     }
 
     pub(super) fn movement_actor_valid(&self, house: HouseId, entity: SlotHandle) -> bool {
@@ -121,10 +188,10 @@ impl Sim {
         points: &[CellCoord],
         append: bool,
         kind: OrderKind,
-    ) {
+    ) -> bool {
         let Some(map) = self.map.as_ref() else {
             self.reject_move();
-            return;
+            return false;
         };
         if house.0 as usize >= self.houses.len()
             || entities.is_empty()
@@ -135,7 +202,7 @@ impl Sim {
                 .any(|&p| !map.cell(p).is_some_and(|c| !c.blocked))
         {
             self.reject_move();
-            return;
+            return false;
         }
         let mut source = entities.to_vec();
         source.sort_unstable();
@@ -163,7 +230,7 @@ impl Sim {
             })
         {
             self.reject_move();
-            return;
+            return false;
         }
         let members = source.clone();
         source.sort_by_key(|e| {
@@ -255,7 +322,7 @@ impl Sim {
                         MovementDiagnosticKind::FormationFull
                     },
                 });
-                return;
+                return false;
             }
             let mut candidates = candidates.into_iter();
             for (assigned, destination) in assigned.iter_mut().zip(destinations) {
@@ -275,6 +342,7 @@ impl Sim {
             self.install_movement_order(entity, destinations, append, entity_kind);
         }
         self.movement.work.orders_accepted += 1;
+        true
     }
 
     pub(crate) fn commit_prepared_movement(&mut self, entity: SlotHandle, destination: CellCoord) {

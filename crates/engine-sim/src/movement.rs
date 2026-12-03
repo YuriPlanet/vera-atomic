@@ -207,6 +207,10 @@ impl Movement {
     }
     pub(super) fn occupy_extra(&mut self, entity: SlotHandle, cell: CellCoord) {
         self.occupancy.insert(cell, entity);
+        self.occupancy.mark_footprint(cell, entity);
+    }
+    pub(super) fn mark_footprint_anchor(&mut self, entity: SlotHandle, cell: CellCoord) {
+        self.occupancy.mark_footprint(cell, entity);
     }
     pub(super) fn release_extra(&mut self, entity: SlotHandle, cell: CellCoord) {
         self.occupancy.remove(cell, entity);
@@ -224,9 +228,20 @@ impl Movement {
     fn occupied(&self, cell: CellCoord) -> bool {
         self.occupancy.owner(cell).is_some()
     }
-    #[cfg(test)]
     pub(super) fn occupant(&self, cell: CellCoord) -> Option<SlotHandle> {
         self.occupancy.owner(cell)
+    }
+    pub(super) fn has_footprints(&self) -> bool {
+        self.occupancy.has_footprints()
+    }
+    pub(super) fn visit_footprints(
+        &self,
+        first: CellCoord,
+        last: CellCoord,
+        budget: &mut usize,
+        visit: impl FnMut(CellCoord, SlotHandle) -> Result<(), ()>,
+    ) -> Result<(), ()> {
+        self.occupancy.visit_footprints(first, last, budget, visit)
     }
     pub(super) fn spawn(&mut self, entity: SlotHandle, position: Position) {
         let i = entity.slot as usize;

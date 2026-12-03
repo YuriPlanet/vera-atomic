@@ -3,7 +3,8 @@
 
 //! Compile visual parameters against the current typed rules.
 use super::{
-    FrameLayout, Remap, ShpDepthMode, VisualConfig, VisualDef, VisualKind, VisualLayer, effects,
+    CloakFade, FrameLayout, Remap, ShpDepthMode, VisualConfig, VisualDef, VisualKind, VisualLayer,
+    effects,
 };
 use crate::ini::{self, Fields, IniError, Section, diagnostic as error, number, required};
 use engine_assets::pal_file::Color;
@@ -340,6 +341,18 @@ impl VisualConfig {
                         })
                     })
                     .transpose()?;
+                let cloak_fade = fields.remove("CloakFade").map(|(at, value)| {
+                    let parse = || {
+                        let [out, reveal, frames]: [&str; 3] = value.split(',').map(str::trim).collect::<Vec<_>>().try_into().ok()?;
+                        let out_tag = symbols.tag(out)?;
+                        let in_tag = symbols.tag(reveal)?;
+                        let hidden_tag = rules.templates().get(index)?.visibility_hidden_tag?;
+                        let frames = frames.parse::<u16>().ok()?;
+                        (layer_name.is_none() && out_tag != in_tag && out_tag != hidden_tag && in_tag != hidden_tag && frames > 0)
+                            .then_some(CloakFade { out_tag, in_tag, hidden_tag, frames })
+                    };
+                    parse().ok_or_else(|| error(source, &section, at, "CloakFade requires two distinct phase tags, a positive frame count and Visibility.HiddenTag on the primary template"))
+                }).transpose()?;
                 let kind = required(&mut fields, source, &section, line, "Kind")?;
                 let image = required(&mut fields, source, &section, line, "Image")?;
                 let palette = required(&mut fields, source, &section, line, "Palette")?;
@@ -454,6 +467,42 @@ impl VisualConfig {
                 } else {
                     clips(&mut fields, source, &section, line, vxl)?
                 };
+                let mut inf_death_warheads = BTreeMap::new();
+                let death_keys: Vec<_> = fields
+                    .keys()
+                    .filter(|key| key.starts_with("DeathWarhead."))
+                    .cloned()
+                    .collect();
+                for key in death_keys {
+                    let (at, sequence) = fields.remove(&key).unwrap();
+                    if vxl || layer_name.is_some() {
+                        return Err(error(
+                            source,
+                            &section,
+                            at,
+                            "DeathWarhead requires a primary SHP Visual",
+                        ));
+                    }
+                    let name = key.strip_prefix("DeathWarhead.").unwrap();
+                    let warhead = symbols
+                        .iter()
+                        .find(|symbol| symbol.kind == RuleKind::Warhead && symbol.name == name)
+                        .ok_or_else(|| {
+                            error(source, &section, at, format!("unknown warhead {name}"))
+                        })?;
+                    let layout = sequences
+                        .get(&sequence)
+                        .and_then(|clip| clip.inf_death)
+                        .ok_or_else(|| {
+                            error(
+                                source,
+                                &section,
+                                at,
+                                format!("Sequence {sequence} has no InfDeath layout"),
+                            )
+                        })?;
+                    inf_death_warheads.insert(warhead.id, layout);
+                }
                 let remap = match fields
                     .remove("Remap")
                     .as_ref()
@@ -543,9 +592,11 @@ impl VisualConfig {
                     idle: animation.idle,
                     body_turn_per_tick,
                     impact_shake,
+                    cloak_fade,
                     moving: animation.moving,
                     fire: animation.fire,
                     inf_death: animation.inf_death,
+                    inf_death_warheads,
                     remap,
                     alpha,
                     fire_flh,

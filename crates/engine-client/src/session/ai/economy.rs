@@ -10,14 +10,12 @@ use engine_sim::{AbilityTarget, Command, EntityId, UiAbilityPhase, UiQueueRef};
 
 use super::{Context, Unit, Work, config::Order};
 
-mod patrol;
-
 #[cfg(test)]
 mod tests;
 
 #[derive(Default)]
 pub(super) struct Economy {
-    patrol: patrol::Patrol,
+    _private: (),
 }
 
 impl Economy {
@@ -36,14 +34,7 @@ impl Economy {
                 radius,
                 toward,
             } => place(context, subject, ability, anchor, radius, toward, work),
-            Order::Patrol {
-                unit,
-                resource,
-                depot,
-                radius,
-            } => self
-                .patrol
-                .plan(context, unit, resource, depot, radius, work),
+            Order::Gather { unit, resource } => gather(context, unit, resource, work),
             Order::Rally {
                 caster,
                 target,
@@ -52,6 +43,41 @@ impl Economy {
             _ => None,
         }
     }
+}
+
+fn gather(
+    context: &Context<'_>,
+    tag: TagId,
+    resource: TileResourceId,
+    work: &mut Work,
+) -> Option<Command> {
+    for &unit in context.own() {
+        if !work.spend() {
+            return None;
+        }
+        if unit.blueprint || !context.has(unit, tag) {
+            continue;
+        }
+        let cycle = context
+            .rules
+            .templates()
+            .get(unit.template.0 as usize)?
+            .route_cycle
+            .as_ref();
+        if cycle.is_none_or(|cycle| !cycle.resources.contains(&resource))
+            || context.sim.gather_resource(unit.id) == Some(resource)
+            || !context.sim.gather_can_retarget(unit.id)
+        {
+            continue;
+        }
+        return Some(Command::Gather {
+            house: context.house,
+            entities: vec![unit.id],
+            resource,
+            target: None,
+        });
+    }
+    None
 }
 
 fn request(

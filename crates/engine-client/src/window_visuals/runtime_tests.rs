@@ -203,6 +203,7 @@ fn destroy(frame: u64, entity: Entity) -> Cue {
             entity: entity.handle,
             template: entity.template_id,
             pose: Some(pose(entity)),
+            warhead: None,
         },
     }
 }
@@ -213,6 +214,46 @@ fn packet(frame: u64, entities: &[Entity]) -> RenderFramePacket {
         entities: entities.to_vec(),
         ..Default::default()
     }
+}
+
+#[test]
+fn resource_sprites_follow_live_amount_and_reappear_after_regrowth() {
+    use engine_render_proto::ResourceCell;
+    let mut scene = SceneVisuals::default();
+    let mut frame = packet(1, &[]);
+    frame.resources = vec![ResourceCell {
+        x: 2,
+        y: 3,
+        height: 0,
+        resource: 4,
+        amount: 12,
+        capacity: 12,
+    }]
+    .into();
+    scene.update(&frame, &[], &[]).unwrap();
+    assert_eq!(scene.sprites.instances.len(), 1);
+    let full = scene.sprites.instances[0].frame.clone();
+    assert!(!scene.sprites.instances[0].pickable);
+    assert!(scene.sprites.instances[0].pick_through);
+    Arc::make_mut(&mut frame.resources)[0].amount = 1;
+    frame.frame += 1;
+    scene.update(&frame, &[], &[]).unwrap();
+    assert_eq!(scene.sprites.instances.len(), 1);
+    assert!(!std::sync::Arc::ptr_eq(
+        &full,
+        &scene.sprites.instances[0].frame
+    ));
+    Arc::make_mut(&mut frame.resources)[0].amount = 0;
+    frame.frame += 1;
+    scene.update(&frame, &[], &[]).unwrap();
+    assert!(scene.sprites.instances.is_empty());
+    Arc::make_mut(&mut frame.resources)[0].amount = 12;
+    frame.frame += 1;
+    scene.update(&frame, &[], &[]).unwrap();
+    assert!(std::sync::Arc::ptr_eq(
+        &full,
+        &scene.sprites.instances[0].frame
+    ));
 }
 
 fn update(visuals: &mut SceneVisuals, frame: u64, entities: &[Entity], cues: &[Cue]) {

@@ -19,6 +19,16 @@ pub struct TileResourceDiagnostic {
     pub frame: u64,
 }
 
+/// Read-only resource presentation data. Amount may be zero while a cell
+/// remains scheduled for future growth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TileResourceView {
+    pub cell: CellCoord,
+    pub resource: TileResourceId,
+    pub amount: i64,
+    pub capacity: i64,
+}
+
 #[derive(Clone, Copy)]
 struct Entry {
     id: TileResourceId,
@@ -162,6 +172,28 @@ impl Sim {
     /// Current quantity at a populated resource cell.
     pub fn tile_resource(&self, cell: CellCoord, id: TileResourceId) -> Option<i64> {
         self.tile_resources.amount(cell, id)
+    }
+
+    /// Visit the bounded set of populated resource entries in canonical order.
+    /// This exposes current state without adding simulation or hash state.
+    pub fn visit_tile_resources(&self, mut visit: impl FnMut(TileResourceView)) {
+        for (page_index, page) in self.tile_resources.pages.iter().enumerate() {
+            let Some(page) = page else { continue };
+            for (offset, entries) in page.cells.iter().enumerate() {
+                if entries.is_empty() {
+                    continue;
+                }
+                let cell = self.tile_resources.cell(page_index * PAGE_SIZE + offset);
+                for entry in entries {
+                    visit(TileResourceView {
+                        cell,
+                        resource: entry.id,
+                        amount: entry.amount,
+                        capacity: self.rules.tile_resources[entry.id.0 as usize].capacity,
+                    });
+                }
+            }
+        }
     }
 
     /// Whether due work was deferred by the resource budget this frame.

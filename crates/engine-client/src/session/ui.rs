@@ -78,6 +78,8 @@ fn queue(q: UiProductionQueue) -> proto::ProductionQueue {
             .orders
             .into_iter()
             .map(|order| proto::ProductionOrder {
+                held: order.held,
+                waiting_for_funds: order.waiting_for_funds,
                 id: order.id.0,
                 ability: order.ability.0,
                 progress: order.progress.map(progress),

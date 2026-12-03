@@ -9,6 +9,7 @@ use engine_render_proto::{
 };
 
 pub mod audio;
+pub mod tag_edges;
 pub mod timing;
 
 /// Interpolation requires a stable full identity and known unchanged sequence.

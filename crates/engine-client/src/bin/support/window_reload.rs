@@ -303,7 +303,7 @@ impl SandboxReload {
                 }
                 session.host.enable_presentation();
                 world = Some(RestartedSandbox {
-                    frame: session.host.snapshot(),
+                    frame: session.host.snapshot_for(LOCAL_HOUSE, None),
                     visual_alpha: session.host.visual_alpha(),
                     session,
                 });
@@ -505,6 +505,7 @@ impl App {
         }
         self.display_frame = self.frame.clone();
         self.display_sprites = self.visuals.sprites.clone();
+        self.visuals.observe_cloak(&self.frame, &self.session.host);
         self.display_camera = None;
         if let Some(hotkeys) = next.hotkeys {
             self.hotkeys = hotkeys;

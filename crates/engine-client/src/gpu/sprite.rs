@@ -424,6 +424,7 @@ mod tests {
             opacity: 1.0,
             primary: true,
             pickable: true,
+            pick_through: false,
         }
     }
 

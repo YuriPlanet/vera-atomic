@@ -14,7 +14,7 @@ use std::{error::Error, ffi::OsString, io, path::Path, path::PathBuf, sync::Arc}
 #[path = "ai_skirmish/tests.rs"]
 mod tests;
 
-const DEFAULT_FRAMES: u64 = 3_000;
+const DEFAULT_FRAMES: u64 = 4_000;
 
 fn take_path(
     args: &mut impl Iterator<Item = OsString>,
