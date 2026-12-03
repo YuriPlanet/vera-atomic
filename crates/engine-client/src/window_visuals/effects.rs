@@ -17,6 +17,10 @@ const MAX_SMUDGES: usize = 512;
 
 #[derive(Clone)]
 pub(super) enum Shape {
+    Light {
+        center: [f32; 3],
+        radius: f32,
+    },
     Flare {
         center: [f32; 3],
         radius: f32,
@@ -111,6 +115,15 @@ pub fn append_effects(
         let [r, g, b] = effect.color;
         let color = [r, g, b, effect.opacity(frame)];
         match effect.shape {
+            Shape::Light {
+                center: [x, y, z],
+                radius,
+            } => {
+                let depth = geometry.depth_at([x, y, z]) + 0.25 * (15.0 / (13.0 / 32.0));
+                let vertices =
+                    light_vertices(project(x, y, z + 0.25), radius, [r, g, b, color[3] * 0.25]);
+                geometry.append_effect(&vertices, depth);
+            }
             Shape::Flare {
                 center: [x, y, z],
                 radius,
@@ -175,6 +188,28 @@ fn draw_smudge(
             geometry.append_surface_effect(&[inside, a, b]);
         }
     }
+}
+
+fn light_vertices([x, y]: [f32; 2], radius: f32, color: [f32; 4]) -> [Vertex; 12] {
+    let rim = [
+        [x - radius, y],
+        [x, y - radius * 0.5],
+        [x + radius, y],
+        [x, y + radius * 0.5],
+    ];
+    std::array::from_fn(|index| {
+        let corner = index / 3;
+        let (position, color) = match index % 3 {
+            0 => ([x, y], color),
+            1 => (rim[corner], [color[0], color[1], color[2], 0.0]),
+            _ => (rim[(corner + 1) % 4], [color[0], color[1], color[2], 0.0]),
+        };
+        Vertex {
+            position,
+            color,
+            depth: 0.0,
+        }
+    })
 }
 
 fn draw_diamond(
@@ -242,4 +277,32 @@ pub(super) fn append_quad(
         depth: 0.0,
     });
     geometry.append_effect(&vertices, depth);
+}
+
+#[cfg(test)]
+mod light_tests {
+    use super::light_vertices;
+
+    #[test]
+    fn light_fades_from_center_to_the_configured_isometric_radius() {
+        let vertices = light_vertices([10.0, 20.0], 30.0, [1.0, 0.5, 0.25, 0.25]);
+        assert_eq!(vertices.len(), 12);
+        assert!(
+            vertices
+                .iter()
+                .step_by(3)
+                .all(|v| v.position == [10.0, 20.0] && v.color[3] == 0.25)
+        );
+        assert!(
+            vertices
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| i % 3 != 0)
+                .all(|(_, v)| v.color[3] == 0.0)
+        );
+        assert_eq!(vertices[1].position, [-20.0, 20.0]);
+        assert_eq!(vertices[2].position, [10.0, 5.0]);
+        assert_eq!(vertices[5].position, [40.0, 20.0]);
+        assert_eq!(vertices[8].position, [10.0, 35.0]);
+    }
 }

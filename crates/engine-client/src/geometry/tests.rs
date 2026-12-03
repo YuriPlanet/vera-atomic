@@ -415,6 +415,7 @@ fn mapped_sprite_skips_only_its_placeholder_and_effects_batch() {
             frame: Arc::new(SpriteFrame::new(1, 1, 0, 0, vec![255; 4], vec![4.0])),
             position: [0.0; 3],
             opacity: 1.0,
+            tint: [1.0; 3],
             primary: true,
             pickable: true,
             pick_through: false,

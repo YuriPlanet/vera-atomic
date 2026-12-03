@@ -3,6 +3,13 @@
 
 use super::*;
 
+/// Already committed target intent, exposed only for presentation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderAimTarget {
+    Entity(EntityId),
+    Cell(CellCoord),
+}
+
 /// Borrowed render projection of a live, spatial entity. The internal slot is
 /// never exposed and stays valid for the duration of the immutable visit.
 pub struct RenderEntityView<'a> {
@@ -19,6 +26,22 @@ pub struct RenderEntityView<'a> {
 }
 
 impl RenderEntityView<'_> {
+    pub fn aim_target(&self) -> Option<RenderAimTarget> {
+        let target = self.sim.force_attack_target(self.slot).or_else(|| {
+            self.sim
+                .presentation_combat_target(self.slot)
+                .map(weapons::ForceTarget::HostileEntity)
+        })?;
+        match target {
+            weapons::ForceTarget::Cell(cell) => Some(RenderAimTarget::Cell(cell)),
+            weapons::ForceTarget::Entity(slot) | weapons::ForceTarget::HostileEntity(slot) => self
+                .sim
+                .is_alive_slot(slot)
+                .then(|| self.sim.registry.id(slot))
+                .flatten()
+                .map(RenderAimTarget::Entity),
+        }
+    }
     /// Visit authored bindings with the same shared budget and diagnostics as
     /// `Sim::visit_entity_bindings`, without resolving the external ID again.
     pub fn visit_bindings(

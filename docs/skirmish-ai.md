@@ -11,19 +11,19 @@ cargo run --locked -p engine-client --no-default-features --features app --bin v
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-ai-skirmish "$scene/scene.ini" "$scene/rules.ini" $replay
 ```
 
-这个 48×28 格的合成场景从双方各一辆基地车和矿车开始。电力供应、建筑耗电、双资源、兵种前置、防御和胜负在多层包含的规则中声明。已落位基地设施拥有 `BaseCore` 标签，失去最后一项时结算败北。围墙作为占格实体参与战斗。验收读取原稿，观察部署、供电、矿场、两种资源入账、步兵和坦克出厂、科技、超武伤害及基地失守，再比较两个独立 AI 会话与录像读回的全部帧。[场景原稿](../crates/engine-client/scenarios/classic-ai/scene.ini) · [规则入口](../crates/engine-client/scenarios/classic-ai/rules.ini) · [运行回归](../crates/engine-client/src/bin/support/ai_skirmish/tests.rs)
+这个 48×28 格的合成场景为双方配备基地车、矿车与一支小队。矿石每单位折算 25，宝石折算 50，共用 `Money`。两种矿物的独立账户由采集专项回归覆盖。电厂产出随生命值变化，低电使在建工时按半速累计，同类工厂每档叠加 1.25 倍。已落位基地设施拥有 `BaseCore` 标签，失去最后一项后结算败北。围墙作为占格实体参与战斗。[场景原稿](../crates/engine-client/scenarios/classic-ai/scene.ini) · [规则入口](../crates/engine-client/scenarios/classic-ai/rules.ini) · [采集专项](../crates/engine-sim/tests/gather.rs)
 
 | 首次达到的逻辑帧 | House 0 | House 1 |
 | --- | ---: | ---: |
 | 部署建造场 | 4 | 6 |
 | 电力就绪 | 40 | 48 |
 | 矿场落位 | 80 | 97 |
-| 矿石入账 / 晶体入账 | 86 / 109 | 102 / 124 |
-| 步兵 / 坦克出厂 | 136 / 256 | 165 / 303 |
-| 科技解锁 / 超武 | 272 / 336 | 321 / 391 |
-| 败北 / 胜利 | 825 | 826 |
+| 矿石入账 / 宝石入账 | 113 / 113 | 102 / 124 |
+| 步兵 / 坦克出厂 | 136 / 256 | 172 / 303 |
+| 科技解锁 / 超武 | 272 / 320 | 321 / 370 |
+| 败北 / 胜利 | 1,021 | 1,022 |
 
-录像校验覆盖 825 条输入帧，末帧哈希 `951f1a94f27dd87b`，全帧摘要 `c352c123da870cae`。跟踪到一次 150 点的超武实际伤害，应用侧单帧规划工作峰值 2,581，异常预算熔断为零。此结果来自合成场景的无头运行。[固定摘要回归](../crates/engine-client/src/bin/support/ai_skirmish/tests.rs)
+录像校验覆盖 1,021 条输入帧，末帧哈希 `51f14866bba1cdad`，全帧摘要 `2503665e3aeb4707`。应用侧单帧规划工作峰值 2,597，异常预算熔断为零。无头回归比较记录会话、第二个独立会话与录像回读，观察到实际超武伤害 220、高地额外射程、具名弹头和弹道连射、受击还击、隐形与反隐、治疗与解控、辐射、升星、点燃树木和领取工具箱。[固定摘要回归](../crates/engine-client/src/bin/support/ai_skirmish/tests.rs) · [可观测行为](../crates/engine-client/src/bin/support/ai_skirmish/match_observation.rs)
 
 ## 窗口入口
 
@@ -33,6 +33,31 @@ cargo run --locked -p engine-client --bin vera-client -- --grid --scene "$scene/
 ```
 
 `--grid` 使用场景的 `[Map]` 和客户端内建图形。现有地图启动方式也可用 `--ai` 指定指挥官文件。样例默认双 AI。想由自己指挥 House 0 时，可复制 AI 配置并移去 `[Commander:0]` 与其独占的 `[Order:WestTeam]`。F5 一起验证玩法规则与指挥官配置。改动其中之一时，从同一场景重启并建立新的录像，以重新建立施法会话的绑定。[场景格网](../crates/engine-client/src/bin/support/scene/grid.rs) · [侧栏原稿](../crates/engine-client/scenarios/classic-ai/sidebar.ini)
+
+## Anytown 零售地图
+
+将 `VERA_ASSET_ROOT` 设为自己安装的 YR 素材目录。窗口用相同的经典规则与指挥官配置读取 Anytown 的地形、阵营配色、侧栏图标和资源 SHP。中文覆盖可通过 `--strings` 加载。示例音色复用已经校验过素材名的 Anytown 音频配置。
+
+```powershell
+$classic = './crates/engine-client/scenarios/classic-ai'
+$anytown = './crates/engine-client/scenarios/anytown'
+$game = $env:VERA_ASSET_ROOT
+cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP --scene "$classic/retail-scene.ini" --rules "$classic/rules.ini" --ai "$classic/ai.ini" --sidebar "$classic/sidebar.ini" --visuals "$classic/visuals.ini" --strings "$classic/strings.ini" --audio "$anytown/audio.ini"
+```
+
+场景的 `[Retail]` 将列出的矿物覆盖物装配为瓦片库存。每格初始值由场景的 `OreAmount` 与 `GemAmount` 给出。地图导入保留原始覆盖物数据字节。显式映射的围墙和树木以地面实体占位，销毁后释放真实地格。中立景物使用专用 House，胜负由参赛 House 结算。现有 CnCNet L1 启动仍使用原参数和默认地图投影。F5 复用启动时的地图与导入计划。[零售场景](../crates/engine-client/scenarios/classic-ai/retail-scene.ini) · [CnCNet L1](cncnet-l1.md)
+
+无头指挥官可录制并在另一个进程复验同一零售地图。回放读取已记录的出生和命令，使用与窗口相同的动态覆盖物投影和资源规则。
+
+```powershell
+$classic = './crates/engine-client/scenarios/classic-ai'
+$game = $env:VERA_ASSET_ROOT
+$replay = './target/classic-anytown-v30.vareplay'
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record-ai-skirmish "$classic/retail-scene.ini" "$classic/rules.ini" "$classic/ai.ini" $replay --retail $game multimd.mix XMP03T4.MAP
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-ai-skirmish "$classic/retail-scene.ini" "$classic/rules.ini" $replay --retail $game multimd.mix XMP03T4.MAP
+```
+
+Anytown 的无头录制在 622 条输入帧内由 House 0 获胜，101 条 AI 命令由标准玩家入口提交。独立进程复验全部 622 帧，末帧哈希为 `148b976b536a41e4`。使用零售地形和九个已验证的 Cameo 离屏捕获了中文建造页。交互手感和设备播放由用户窗口实测。
 
 ## 声明契约
 

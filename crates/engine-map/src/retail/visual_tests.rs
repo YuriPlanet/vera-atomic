@@ -149,3 +149,53 @@ fn missing_projection_tile_keeps_existing_error_context() {
     assert_eq!(error.section, "IsoMapPack5");
     assert_eq!(error.cell, Some(CellCoord { x: 13, y: 14 }));
 }
+
+#[test]
+fn packed_retail_objects_preserve_data_and_only_opted_in_objects_unblock() {
+    let mut source = Source::new();
+    source.files.insert("rulesmd.ini".into(), Arc::from(&b"[Clear]\nTrack=1\n[Tiberium]\nTrack=1\n[OverlayTypes]\n0=wall\n1=tib01\n[wall]\nWall=yes\n[tib01]\nTiberium=yes\n"[..]));
+    let map = format!(
+        "{MAP}[Basic]\nNewINIFormat=4\n[Terrain]\n14014=TREE01\n[OverlayPack]\n1=FQAAIP4MHP/+AQAA/gEA//4BAAH+8QP/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gA==\n[OverlayDataPack]\n1=FQAAIP4MHAD+AQAH/gEAAP4BAAT+8QMAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgA==\n"
+    );
+    let default = project_map("retail-fixture", map.as_bytes(), &source).unwrap();
+    let wall = CellCoord { x: 12, y: 14 };
+    let tree = CellCoord { x: 14, y: 14 };
+    assert!(default.map.cell(wall).unwrap().blocked);
+    assert!(default.map.cell(tree).unwrap().blocked);
+    assert_eq!(
+        default
+            .objects
+            .overlays
+            .iter()
+            .find(|entry| entry.cell == wall)
+            .unwrap()
+            .data,
+        Some(7)
+    );
+    assert_eq!(
+        default
+            .objects
+            .overlays
+            .iter()
+            .find(|entry| entry.cell == tree)
+            .unwrap()
+            .data,
+        Some(4)
+    );
+    assert_eq!(default.objects.terrain[0].name, "TREE01");
+    let options = ProjectionOptions {
+        dynamic_walls: vec!["wall".into()],
+        dynamic_terrain: vec!["tree01".into()],
+    };
+    let mapped =
+        project_map_with_options("retail-fixture", map.as_bytes(), &source, &options).unwrap();
+    assert!(!mapped.map.cell(wall).unwrap().blocked);
+    assert!(!mapped.map.cell(tree).unwrap().blocked);
+    assert!(
+        mapped
+            .objects
+            .overlays
+            .iter()
+            .any(|entry| entry.cell == tree && entry.tiberium)
+    );
+}

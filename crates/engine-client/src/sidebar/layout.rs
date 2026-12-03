@@ -25,6 +25,11 @@ pub enum SidebarDraw {
         color: [f32; 4],
         scale: u32,
     },
+    Cameo {
+        rect: [f32; 4],
+        clip: [f32; 4],
+        image: std::sync::Arc<super::Cameo>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -212,13 +217,29 @@ fn text_scaled(
     let glyph = scale as f32;
     if origin[0] < bounds[0]
         || origin[1] < bounds[1]
-        || origin[1] + 8.0 * glyph > bounds[3]
+        || origin[1]
+            + if value.is_ascii() {
+                8.0 * glyph
+            } else {
+                11.0 * glyph
+            }
+            > bounds[3]
         || origin[0] >= bounds[2]
     {
         return;
     }
-    let max_chars = ((bounds[2] - origin[0]) / (6.0 * glyph)).floor() as usize;
-    let text: String = value.chars().take(max_chars).collect();
+    let mut width = 0.0;
+    let text: String = value
+        .chars()
+        .take_while(|ch| {
+            width += if ch.is_ascii() {
+                6.0 * glyph
+            } else {
+                12.0 * glyph
+            };
+            width <= bounds[2] - origin[0]
+        })
+        .collect();
     if !text.is_empty() {
         out.push(SidebarDraw::Text {
             origin,
@@ -511,7 +532,29 @@ impl Sidebar {
             let mut ratio = None;
             let mut enabled = can_rule;
             let mut batch_limit = 1;
-            let mut production_hit = None;
+            // Right-click controls the live order independently of whether the
+            // left-click action is currently a completed blueprint preview.
+            let queue = def.manager.and_then(|(manager, scope)| {
+                packet.queues.iter().find(|q| match (scope, q.key) {
+                    (Scope::House, QueueKey::House { manager: id }) => id == manager.0,
+                    (
+                        Scope::Entity,
+                        QueueKey::Entity {
+                            entity,
+                            manager: id,
+                        },
+                    ) => Some(entity) == self.focus && id == manager.0,
+                    _ => false,
+                })
+            });
+            let production_hit = match (def.action, queue) {
+                (Action::RequestAbility(ability), Some(queue)) => queue
+                    .orders
+                    .iter()
+                    .find(|order| order.ability == ability.0)
+                    .map(|order| (queue.key, order.id, order.held)),
+                _ => None,
+            };
             let mut resume = None;
             let ready = match def.action {
                 Action::RequestAbility(ability) => {
@@ -571,22 +614,11 @@ impl Sidebar {
                                 .map(|entity| entity.entity),
                         };
                         enabled &= caster.is_some();
-                        if let Some((manager, scope)) = def.manager {
-                            let q = packet.queues.iter().find(|q| match (scope, q.key) {
-                                (Scope::House, QueueKey::House { manager: id }) => id == manager.0,
-                                (
-                                    Scope::Entity,
-                                    QueueKey::Entity {
-                                        entity,
-                                        manager: id,
-                                    },
-                                ) => Some(entity) == self.focus && id == manager.0,
-                                _ => false,
-                            });
-                            enabled &= q.is_some_and(|queue| {
+                        if def.manager.is_some() {
+                            enabled &= queue.is_some_and(|queue| {
                                 queue.orders.len() < usize::from(queue.capacity)
                             });
-                            if let Some(queue) = q {
+                            if let Some(queue) = queue {
                                 batch_limit = usize::from(queue.capacity)
                                     .saturating_sub(queue.orders.len())
                                     .min(5);
@@ -594,7 +626,6 @@ impl Sidebar {
                                 if let Some(order) =
                                     queue.orders.iter().find(|order| order.ability == ability.0)
                                 {
-                                    production_hit = Some((queue.key, order.id, order.held));
                                     if order.held {
                                         resume = Some(SidebarAction::ProductionHold {
                                             key: queue.key,
@@ -666,6 +697,30 @@ impl Sidebar {
                 [0.17, 0.17, 0.17, 1.0]
             };
             if let Some(visible) = rect(&mut out.draws, body_bounds, button_rect, color) {
+                let cameo = def.cameo.as_ref().and_then(|name| self.cameos.get(name));
+                let icon_width = if cameo.is_some() {
+                    (row_height - 8.0).max(0.0).min(cell_width / 2.0)
+                } else {
+                    0.0
+                };
+                if let Some(image) = cameo {
+                    let factor = (icon_width / f32::from(image.width))
+                        .min(icon_width / f32::from(image.height));
+                    let actual_width = f32::from(image.width) * factor;
+                    let actual_height = f32::from(image.height) * factor;
+                    let left = x + 4.0 + (icon_width - actual_width) / 2.0;
+                    let image_top = top + 4.0 + (icon_width - actual_height) / 2.0;
+                    out.draws.push(SidebarDraw::Cameo {
+                        rect: [
+                            left,
+                            image_top,
+                            left + actual_width,
+                            image_top + actual_height,
+                        ],
+                        clip: visible,
+                        image: std::sync::Arc::clone(image),
+                    });
+                }
                 let mut details = vec![def.label.clone()];
                 if let Some((name, amount)) = &def.cost {
                     details.push(format!("{}: {}", name, amount));
@@ -706,14 +761,14 @@ impl Sidebar {
                 text(
                     &mut out.draws,
                     visible,
-                    [x + 4.0, top + 4.0],
+                    [x + 4.0 + icon_width, top + 4.0],
                     &def.label,
                     foreground,
                 );
                 text(
                     &mut out.draws,
                     visible,
-                    [x + 4.0, top + 16.0],
+                    [x + 4.0 + icon_width, top + 16.0],
                     &status,
                     if enabled {
                         foreground

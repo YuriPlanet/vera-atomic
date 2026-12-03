@@ -52,6 +52,7 @@ pub(super) struct Button {
     pub panel: usize,
     pub rule_button: UiButtonId,
     pub label: String,
+    pub cameo: Option<String>,
     pub action: Action,
     pub manager: Option<(QueueManagerId, Scope)>,
     pub tactical_action: Option<TacticalAbility>,
@@ -80,6 +81,7 @@ pub(super) struct Resource {
 #[derive(Clone, Debug)]
 pub struct SidebarConfig {
     pub(super) strings: StringTable,
+    pub(super) font: Option<std::path::PathBuf>,
     pub(super) width: u32,
     pub(super) tab_height: u32,
     pub(super) columns: u32,
@@ -221,6 +223,28 @@ impl SidebarConfig {
         let columns = number(&mut settings, source, "Sidebar", "Columns", 2)?;
         let gap = number(&mut settings, source, "Sidebar", "Gap", 4)?;
         let row_height = number(&mut settings, source, "Sidebar", "RowHeight", 40)?;
+        let font = settings
+            .remove("Font")
+            .map(|(line, value)| {
+                let path = std::path::Path::new(&value);
+                if value.is_empty()
+                    || path
+                        .components()
+                        .any(|part| !matches!(part, std::path::Component::Normal(_)))
+                {
+                    return Err(err(
+                        source,
+                        "Sidebar",
+                        line,
+                        "Font must be a relative path without parent components",
+                    ));
+                }
+                Ok(std::path::Path::new(source)
+                    .parent()
+                    .unwrap_or_else(|| std::path::Path::new(""))
+                    .join(path))
+            })
+            .transpose()?;
         no_fields(settings, source, "Sidebar")?;
         if !(100..=1024).contains(&width)
             || !(16..=128).contains(&tab_height)
@@ -441,6 +465,17 @@ impl SidebarConfig {
                         Ok(role)
                     })
                     .transpose()?;
+                let cameo = fields.remove("Cameo").map(|(_, value)| value);
+                if cameo.as_ref().is_some_and(|value| {
+                    value.is_empty()
+                        || value.len() > 128
+                        || value.contains(['\\', ':'])
+                        || value
+                            .split('/')
+                            .any(|part| part.is_empty() || part == "." || part == "..")
+                }) {
+                    return Err(err(source, &section, line, "invalid Cameo asset name"));
+                }
                 let label = label(&mut fields, source, &section, line, strings)?;
                 no_fields(fields, source, &section)?;
                 let ability_def = match action {
@@ -528,6 +563,7 @@ impl SidebarConfig {
                     panel,
                     rule_button,
                     label,
+                    cameo,
                     action,
                     manager,
                     tactical_action,
@@ -572,6 +608,7 @@ impl SidebarConfig {
         }
         Ok(Self {
             strings: strings.clone(),
+            font,
             width,
             tab_height,
             columns,

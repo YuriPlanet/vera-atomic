@@ -56,7 +56,7 @@ fn minimap_inset(viewport: [u32; 2]) -> f32 {
 mod casters;
 #[path = "window_sidebar/target.rs"]
 mod target;
-use casters::house_casters;
+use casters::{entity_factory_focus, house_casters};
 pub use target::WaitingTarget;
 #[cfg(test)]
 use target::target_outcome;
@@ -90,6 +90,18 @@ struct SidebarCache {
 }
 
 impl WindowSidebar {
+    pub fn font_path(&self) -> Option<&std::path::Path> {
+        self.sidebar.font_path()
+    }
+    pub fn has_cameos(&self) -> bool {
+        self.sidebar.has_cameos()
+    }
+
+    pub fn load_cameos(&mut self, source: &impl engine_assets::ArchiveSource) {
+        self.sidebar.load_cameos(source);
+        self.layout = None;
+        self.cache = None;
+    }
     #[cfg(test)]
     pub fn load(path: &Path, host: &SessionHost) -> Result<Self, Box<dyn Error>> {
         let text = engine_client::ini::read(path, MAX_LAYOUT_BYTES)?;
@@ -190,12 +202,26 @@ impl WindowSidebar {
             .min()
             .and_then(|handle| EntityId::from_wire(handle.0));
         let blueprint_page = self.sidebar.uses_blueprint_as_default_focus();
+        let production_abilities = self.sidebar.entity_production_abilities();
         let focus = if blueprint_page {
             owned_selection
                 .find(|&entity| host.sim().is_blueprint_pending(entity) == Some(true))
                 .or(ready_blueprint)
         } else {
-            owned_selection.next()
+            let suitable = owned_selection.find(|&entity| {
+                production_abilities.is_empty()
+                    || host
+                        .sim()
+                        .template(entity)
+                        .and_then(|template| host.rules().templates().get(template.0 as usize))
+                        .is_some_and(|template| {
+                            template
+                                .abilities
+                                .iter()
+                                .any(|id| production_abilities.contains(id))
+                        })
+            });
+            suitable.or_else(|| entity_factory_focus(host, frame, &production_abilities))
         };
         self.tracked = self.tracked.filter(|&(caster, ability)| {
             host.sim().owner(caster) == Some(LOCAL_HOUSE)

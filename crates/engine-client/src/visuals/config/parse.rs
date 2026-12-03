@@ -4,7 +4,7 @@
 //! Compile visual parameters against the current typed rules.
 use super::{
     CloakFade, FrameLayout, Remap, ShpDepthMode, VisualConfig, VisualDef, VisualKind, VisualLayer,
-    effects,
+    effects, extended,
 };
 use crate::ini::{self, Fields, IniError, Section, diagnostic as error, number, required};
 use engine_assets::pal_file::Color;
@@ -253,7 +253,9 @@ impl VisualConfig {
         let mut sequences = BTreeMap::new();
         let mut result = Self {
             defs: vec![None; rules.templates().len()],
+            extended_effects: vec![None; rules.templates().len()],
             layers: vec![Vec::new(); rules.templates().len()],
+            resources: vec![None; rules.tile_resources.len()],
             rules_alpha: rules
                 .templates()
                 .iter()
@@ -273,6 +275,54 @@ impl VisualConfig {
                 }
                 let sequence = clips(&mut fields, source, &section, line, false)?;
                 sequences.insert(name.to_owned(), sequence);
+            } else if let Some(name) = section.strip_prefix("ResourceVisual:") {
+                let id = symbols
+                    .iter()
+                    .find(|s| s.kind == RuleKind::TileResource && s.name == name)
+                    .ok_or_else(|| {
+                        error(
+                            source,
+                            &section,
+                            line,
+                            format!("unknown tile resource {name}"),
+                        )
+                    })?
+                    .id as usize;
+                if result.resources.get(id).is_none_or(Option::is_some) {
+                    return Err(error(
+                        source,
+                        &section,
+                        line,
+                        "duplicate or invalid resource",
+                    ));
+                }
+                result.resources[id] = Some(super::resources::compile(
+                    &mut fields,
+                    source,
+                    &section,
+                    line,
+                    name,
+                )?);
+            } else if let Some(name) = section.strip_prefix("VisualEffects:") {
+                let template = symbols.template(name).ok_or_else(|| {
+                    error(source, &section, line, "unknown VisualEffects template")
+                })?;
+                let tint = extended::state_tint(&mut fields, source, &section, line, symbols)?;
+                let light = extended::light(&mut fields, source, &section, line)?;
+                let debris = extended::debris(&mut fields, source, &section, line, symbols)?;
+                if tint.is_none() && light.is_none() && debris.is_none() {
+                    return Err(error(
+                        source,
+                        &section,
+                        line,
+                        "VisualEffects requires at least one effect",
+                    ));
+                }
+                result.extended_effects[template.0 as usize] = Some(extended::ExtendedVisual {
+                    tint,
+                    light,
+                    debris,
+                });
             } else if let Some(id) = section.strip_prefix("House:") {
                 let house: usize = id
                     .parse()
@@ -391,6 +441,23 @@ impl VisualConfig {
                     ));
                 }
                 let vxl = matches!(kind, VisualKind::Vxl { .. });
+                let shadow = match fields
+                    .remove("Shadow")
+                    .as_ref()
+                    .map(|(_, value)| value.as_str())
+                    .unwrap_or("no")
+                {
+                    "yes" if !vxl => true,
+                    "no" => false,
+                    _ => {
+                        return Err(error(
+                            source,
+                            &section,
+                            line,
+                            "Shadow must be yes or no and requires SHP",
+                        ));
+                    }
+                };
                 if layer_name.is_some() && fields.contains_key("BodyTurnPerTick") {
                     return Err(error(
                         source,
@@ -579,6 +646,20 @@ impl VisualConfig {
                 }
                 let particle = effects::particles(&mut fields, source, &section, line)?;
                 let smudge = effects::smudge(&mut fields, source, &section, line)?;
+                let state_tint =
+                    extended::state_tint(&mut fields, source, &section, line, symbols)?;
+                let light = extended::light(&mut fields, source, &section, line)?;
+                let debris = extended::debris(&mut fields, source, &section, line, symbols)?;
+                if layer_name.is_some()
+                    && (state_tint.is_some() || light.is_some() || debris.is_some())
+                {
+                    return Err(error(
+                        source,
+                        &section,
+                        line,
+                        "Tint, Light and Debris require the primary Visual",
+                    ));
+                }
                 let visual = VisualDef {
                     template_id: template.0,
                     template_name: name.into(),
@@ -589,10 +670,14 @@ impl VisualConfig {
                     anchor,
                     depth_mode,
                     depth_bias,
+                    shadow,
                     idle: animation.idle,
                     body_turn_per_tick,
                     impact_shake,
                     cloak_fade,
+                    state_tint,
+                    light,
+                    debris,
                     moving: animation.moving,
                     fire: animation.fire,
                     inf_death: animation.inf_death,
@@ -724,6 +809,53 @@ impl VisualConfig {
             }
             if let Some((key, (at, _))) = fields.into_iter().next() {
                 return Err(error(source, &section, at, format!("unknown field {key}")));
+            }
+        }
+        for definition in result.defs.iter().flatten() {
+            if let Some(debris) = definition.debris {
+                let valid = result.definition(debris.template).is_some_and(|def| {
+                    matches!(&def.kind, VisualKind::Vxl { .. }) && def.remap == Remap::None
+                });
+                if !valid {
+                    return Err(error(
+                        source,
+                        &format!("Visual:{}", definition.template_name),
+                        0,
+                        "Debris.Visual requires a configured VXL primary visual without House remap",
+                    ));
+                }
+            }
+        }
+        for (id, effect) in result
+            .extended_effects
+            .iter()
+            .enumerate()
+            .filter_map(|(id, effect)| effect.map(|effect| (id, effect)))
+        {
+            if let Some(def) = result.defs[id].as_ref()
+                && ((effect.tint.is_some() && def.state_tint.is_some())
+                    || (effect.light.is_some() && def.light.is_some())
+                    || (effect.debris.is_some() && def.debris.is_some()))
+            {
+                return Err(error(
+                    source,
+                    "VisualEffects",
+                    0,
+                    "duplicate effect between VisualEffects and Visual",
+                ));
+            }
+            if let Some(debris) = effect.debris {
+                let valid = result.definition(debris.template).is_some_and(|def| {
+                    matches!(&def.kind, VisualKind::Vxl { .. }) && def.remap == Remap::None
+                });
+                if !valid {
+                    return Err(error(
+                        source,
+                        "VisualEffects",
+                        0,
+                        "Debris.Visual requires a configured VXL primary visual without House remap",
+                    ));
+                }
             }
         }
         Ok(result)

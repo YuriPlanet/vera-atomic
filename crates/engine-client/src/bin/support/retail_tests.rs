@@ -636,3 +636,41 @@ fn retail_map_loader_reports_missing_or_invalid_map_package_and_entry() {
         ("test.map", "source")
     );
 }
+
+#[test]
+fn cameo_stack_reads_both_language_packs_after_loose_and_mod_sources() {
+    use engine_assets::ArchiveSource;
+    let dir = TempDir::new();
+    let md_icons = mix(&[
+        ("md.shp", b"md"),
+        ("priority.shp", b"language"),
+        ("cameo.pal", b"palette"),
+    ]);
+    let base_icons = mix(&[("base.shp", b"base"), ("md.shp", b"old")]);
+    dir.put("ra2md.mix", &mix(&[]));
+    dir.put("ra2.mix", &mix(&[]));
+    dir.put(
+        "expandmd01.mix",
+        &mix(&[("priority.shp", b"mod"), ("loose.shp", b"mod")]),
+    );
+    dir.put("loose.shp", b"loose");
+    dir.put("langmd.mix", &mix(&[("cameomd.mix", &md_icons)]));
+    dir.put("language.mix", &mix(&[("cameo.mix", &base_icons)]));
+    let source = super::open_cameo_sources(&dir.0).unwrap();
+    for (name, expected) in [
+        ("md.shp", &b"md"[..]),
+        ("base.shp", &b"base"[..]),
+        ("priority.shp", &b"mod"[..]),
+        ("loose.shp", &b"loose"[..]),
+        ("cameo.pal", &b"palette"[..]),
+    ] {
+        assert_eq!(
+            &*source.read(name, 100).unwrap().unwrap(),
+            expected,
+            "{name}"
+        );
+    }
+    assert!(source.read("unknown.shp", 100).unwrap().is_none());
+    let visual = super::open_visual_sources(&dir.0).unwrap();
+    assert!(visual.read("md.shp", 100).unwrap().is_none());
+}

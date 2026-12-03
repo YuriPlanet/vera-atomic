@@ -9,6 +9,13 @@ const COMBAT_WORK_PER_FRAME: usize = 65_536;
 const COMBAT_WORK_PER_ENTITY: usize = 2_048;
 
 impl Sim {
+    pub(crate) fn presentation_combat_target(&self, entity: SlotHandle) -> Option<SlotHandle> {
+        self.movement
+            .units
+            .get(entity.slot)?
+            .combat_target
+            .filter(|&target| self.is_alive_slot(target))
+    }
     /// Reuse guard planning after actual hostile damage. This adds no new
     /// gameplay state or tuning key: weapon filters and guard range already
     /// serve targeting, pursuit and return-to-post for other orders.

@@ -34,6 +34,23 @@ pub fn compile_demo_rules(layer: Option<&RuleLayerFile>) -> io::Result<Compilati
     .map_err(rule_errors)
 }
 
+pub(crate) fn compile_retail_rules(
+    layer: Option<&RuleLayerFile>,
+    imported: &str,
+) -> io::Result<Compilation> {
+    let mut layers = vec![IniLayer {
+        name: "demo.ini",
+        text: DEMO_RULES,
+    }];
+    if let Some(layer) = layer {
+        layers.extend(layer.0.layers());
+    }
+    layers.push(IniLayer {
+        name: "retail-map-resources",
+        text: imported,
+    });
+    compile_layers(&layers).map_err(rule_errors)
+}
 fn rule_errors(errors: Vec<Diagnostic>) -> io::Error {
     let messages = errors.iter().take(16).map(|error| {
         format!(
@@ -68,8 +85,14 @@ impl DemoSession {
         layer: Option<&RuleLayerFile>,
         scene: &super::super::scene::SceneFile,
     ) -> Result<Self, Box<dyn Error>> {
-        let imported = retail::load_retail_map(root, archive, entry)?;
-        Self::from_map_with_scene(imported.map, layer, scene)
+        if let Some(config) = scene.retail() {
+            let imported =
+                retail::load_retail_scene_map(root, archive, entry, &config.projection())?;
+            Self::from_retail_scene(imported, layer, scene)
+        } else {
+            let imported = retail::load_retail_map(root, archive, entry)?;
+            Self::from_map_with_scene(imported.map, layer, scene)
+        }
     }
 
     pub fn load(
@@ -106,6 +129,7 @@ impl DemoSession {
             return Ok(Self {
                 host: SessionHost::new_shared(map, compiled, houses, setup)?,
                 waypoints: [(0, 0); 3],
+                retail_plan: None,
             });
         }
         if count == 0 || count > MAX_ENTITIES {
@@ -134,6 +158,7 @@ impl DemoSession {
         Ok(Self {
             host: SessionHost::new_shared(map, compiled, houses, setup)?,
             waypoints,
+            retail_plan: None,
         })
     }
 
@@ -232,6 +257,7 @@ impl DemoSession {
         Ok(Self {
             host: SessionHost::new(map, compiled, houses, setup)?,
             waypoints: [(0, 0); 3],
+            retail_plan: None,
         })
     }
 }

@@ -1,0 +1,338 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Assemble explicitly selected retail map records into the authored scenario.
+use super::*;
+use engine_map::retail::LoadedMap;
+use engine_schema::Compilation;
+use std::collections::BTreeSet;
+
+pub(crate) struct RetailPlan {
+    pub(crate) imported_rules: String,
+    scenery: Vec<(CellCoord, String)>,
+}
+
+impl RetailPlan {
+    pub(crate) fn new(
+        imported: &LoadedMap,
+        scene: &super::super::scene::SceneFile,
+    ) -> Result<Self, Box<dyn Error>> {
+        let config = scene
+            .retail()
+            .ok_or_else(|| io::Error::other("scene has no [Retail] mapping"))?;
+        if config.ore_resource == config.gem_resource {
+            return Err(io::Error::other("retail ore and gem resources must be distinct").into());
+        }
+        let mut ore = Vec::new();
+        let mut gems = Vec::new();
+        let mut scenery = Vec::new();
+        let mut occupied = BTreeSet::new();
+        for overlay in &imported.objects.overlays {
+            let Some(name) = &overlay.name else { continue };
+            if overlay.tiberium && config.ore_overlays.contains(name) {
+                ore.push(overlay.cell);
+            } else if overlay.tiberium && config.gem_overlays.contains(name) {
+                gems.push(overlay.cell);
+            }
+            if overlay.wall
+                && config.walls.contains(name)
+                && imported
+                    .map
+                    .cell(overlay.cell)
+                    .is_some_and(|cell| !cell.blocked)
+            {
+                if !occupied.insert(overlay.cell) {
+                    return Err(io::Error::other("overlapping retail objects").into());
+                }
+                scenery.push((overlay.cell, config.wall_template.clone()));
+            }
+        }
+        for terrain in &imported.objects.terrain {
+            if config
+                .trees
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&terrain.name))
+                && imported
+                    .map
+                    .cell(terrain.cell)
+                    .is_some_and(|cell| !cell.blocked)
+            {
+                if !occupied.insert(terrain.cell) {
+                    return Err(io::Error::other("overlapping retail objects").into());
+                }
+                scenery.push((terrain.cell, config.tree_template.clone()));
+            }
+        }
+        ore.sort_unstable_by_key(|cell| (cell.y, cell.x));
+        gems.sort_unstable_by_key(|cell| (cell.y, cell.x));
+        scenery.sort_unstable_by_key(|(cell, _)| (cell.y, cell.x));
+        let cells = |items: &[CellCoord], amount: i64| {
+            items
+                .iter()
+                .map(|cell| format!("Cell({},{},{amount})", cell.x, cell.y))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let imported_rules = format!(
+            "[TileResource:{}]\nCells={}\n[TileResource:{}]\nCells={}\n",
+            config.ore_resource,
+            cells(&ore, config.ore_amount),
+            config.gem_resource,
+            cells(&gems, config.gem_amount)
+        );
+        Ok(Self {
+            imported_rules,
+            scenery,
+        })
+    }
+}
+
+impl DemoSession {
+    pub fn from_retail_scene(
+        imported: LoadedMap,
+        layer: Option<&RuleLayerFile>,
+        scene: &super::super::scene::SceneFile,
+    ) -> Result<Self, Box<dyn Error>> {
+        let plan = Arc::new(RetailPlan::new(&imported, scene)?);
+        let compiled = scenario::compile_retail_rules(layer, &plan.imported_rules)?;
+        Self::from_retail_plan(Arc::new(imported.map), plan, compiled, scene)
+    }
+
+    pub(crate) fn from_retail_plan(
+        map: Arc<StaticMap>,
+        plan: Arc<RetailPlan>,
+        compiled: Compilation,
+        scene: &super::super::scene::SceneFile,
+    ) -> Result<Self, Box<dyn Error>> {
+        let config = scene
+            .retail()
+            .ok_or_else(|| io::Error::other("scene has no [Retail] mapping"))?;
+        let (houses, mut setup) = scene.assemble(&map, &compiled.symbols)?;
+        if setup.len() + plan.scenery.len() + 1 > MAX_ENTITIES {
+            return Err(io::Error::other("retail scenery exceeds entity limit").into());
+        }
+        let position = setup
+            .iter()
+            .find_map(|command| match command {
+                Command::Spawn { position, .. } => Some(*position),
+                _ => None,
+            })
+            .ok_or_else(|| io::Error::other("retail scene requires a player spawn anchor"))?;
+        if setup.iter().any(|command| matches!(command, Command::Spawn { house, .. } if house.0 == config.neutral_house)) {
+            return Err(io::Error::other("retail neutral house must not own player spawns").into());
+        }
+        let neutral_marker = compiled
+            .symbols
+            .template(&config.neutral_template)
+            .ok_or_else(|| io::Error::other("unknown retail neutral marker template"))?;
+        let marker = &compiled.rules.templates()[neutral_marker.0 as usize];
+        if marker.blueprint != Some(true) || marker.footprint.as_slice() != [(0, 0)] {
+            return Err(
+                io::Error::other("retail neutral marker must be a single-cell blueprint").into(),
+            );
+        }
+        setup.push(Command::Spawn {
+            template: neutral_marker,
+            house: HouseId(config.neutral_house),
+            position,
+        });
+        for (cell, name) in &plan.scenery {
+            let template = compiled
+                .symbols
+                .template(name)
+                .ok_or_else(|| io::Error::other(format!("unknown retail template {name}")))?;
+            setup.push(Command::Spawn {
+                template,
+                house: HouseId(config.neutral_house),
+                position: Position {
+                    x: center_coordinate(cell.x),
+                    y: center_coordinate(cell.y),
+                },
+            });
+        }
+        Ok(Self {
+            host: SessionHost::new_shared(map, compiled, houses, setup)?,
+            retail_plan: Some(plan),
+            waypoints: [(0, 0); 3],
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_map::{
+        TerrainCell,
+        native::MapHeader,
+        retail::{OverlayRecord, RetailObjects, TerrainRecord, TerrainVisuals},
+        theater::Theater,
+    };
+
+    #[test]
+    fn mapped_resources_and_scenery_are_part_of_the_same_headless_world() {
+        let scene = super::super::super::scene::SceneFile::parse("scene.ini", "[Retail]\nNeutralHouse=2\nNeutralTemplate=NeutralMarker\nOreResource=OreField\nGemResource=GemField\nWallTemplate=RetailWall\nTreeTemplate=Tree\nOreAmount=40\nGemAmount=20\nOreOverlays=TIB01\nGemOverlays=GEM01\nWallOverlays=WALL\nTreeTypes=TREE01\n[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=1\nAlliance=1\n[House:2]\nSide=2\nAlliance=2\n[Spawn:Worker]\nTemplate=Worker\nHouse=0\nCell=0,0\n[Spawn:Base0]\nTemplate=Base\nHouse=0\nCell=0,4\n[Spawn:Base1]\nTemplate=Base\nHouse=1\nCell=7,4\n").unwrap();
+        let rules = RuleLayerFile::new("rules.ini".into(), "[Tag:Registered]\n[Tag:BaseCore]\n[Counter:LivingHouses]\nScope=Global\nMin=0\nMax=32\nInitial=0\n[Entity:Base]\nTags=BaseCore\nEvents=JoinMatch\n[Event:JoinMatch]\nEvent=OnSpawn\nCondition=Cond_HasTag(OwnerHouse,Registered,false)\nEffect=Eff_AddCounter(Global,LivingHouses,1),Eff_SetTag(OwnerHouse,Registered,true)\n[Event:BaseLost]\nGlobal=yes\nEvent=OnHouseTagLost(BaseCore)\nEffect=Eff_DefeatHouse(OwnerHouse)\n[Event:HouseDefeated]\nGlobal=yes\nEvent=OnHouseDefeated\nCondition=Cond_HasTag(OwnerHouse,Registered)\nEffect=Eff_AddCounter(Global,LivingHouses,-1),Eff_SignalAfter(Global,CheckVictory,1)\n[Event:CheckVictory]\nGlobal=yes\nEvent=OnCustomSignal(CheckVictory)\nCondition=Cond_CounterGT(Global,LivingHouses,0),Cond_CounterLT(Global,LivingHouses,2)\nEffect=Eff_VictoryHouse(Global)\n[Counter:Cargo]\nScope=Entity\nMin=0\nMax=100\nInitial=0\n[Entity:NeutralMarker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=Neutralize\n[Event:Neutralize]\nEvent=OnSpawn\nEffect=Eff_DefeatHouse(OwnerHouse),Eff_DestroyEntity(Self)\n[Entity:Worker]\nCounters=Cargo\nEvents=Harvest\n[Event:Harvest]\nEvent=OnCustomSignal(Harvest)\nEffect=Eff_TransferTileCounter(OreField,Self,Cargo,1,1)\n[Entity:RetailWall]\nVitality.MaxHP=10\n[Entity:Tree]\nVitality.MaxHP=10\n[Entity:Shooter]\nWeapons.Slots=Gun\n[SearchArea:Range]\nRadius=8\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=1\nEffects=Eff_DealDamage(Target,10)\n[TileResource:OreField]\nCapacity=100\nInterval=1\nPulse=Harvest\n[TileResource:GemField]\nCapacity=100\nInterval=1000\n".into());
+        let map = StaticMap::from_cells(
+            (0..5)
+                .flat_map(|y| {
+                    (0..8).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                height: 0,
+                                blocked: false,
+                                edges: 15,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap();
+        let overlay = |x, name: &str, wall, tiberium| OverlayRecord {
+            cell: CellCoord { x, y: 2 },
+            id: 0,
+            name: Some(name.into()),
+            data: Some(7),
+            wall,
+            tiberium,
+        };
+        let imported = LoadedMap {
+            map,
+            header: MapHeader {
+                theater: "TEMPERATE".into(),
+                size: [0, 0, 8, 5],
+                local_size: [0, 0, 8, 5],
+            },
+            visuals: TerrainVisuals {
+                theater: Theater::from_ini("theater.ini", b"", "tem").unwrap(),
+                cells: vec![],
+            },
+            objects: RetailObjects {
+                overlays: vec![
+                    overlay(2, "tib01", false, true),
+                    overlay(3, "gem01", false, true),
+                    overlay(4, "wall", true, false),
+                ],
+                terrain: vec![TerrainRecord {
+                    cell: CellCoord { x: 5, y: 2 },
+                    name: "TREE01".into(),
+                }],
+            },
+        };
+        let mut session = DemoSession::from_retail_scene(imported, Some(&rules), &scene).unwrap();
+        assert_eq!(
+            session.host.sim().house_outcome(HouseId(2)),
+            Some(engine_sim::HouseOutcome::Defeated)
+        );
+        let mut resources = Vec::new();
+        session
+            .host
+            .sim()
+            .visit_tile_resources(|cell| resources.push((cell.cell, cell.amount)));
+        assert!(resources.contains(&(CellCoord { x: 2, y: 2 }, 40)));
+        assert!(resources.contains(&(CellCoord { x: 3, y: 2 }, 20)));
+        let worker = session.host.symbols().template("Worker").unwrap();
+        session
+            .host
+            .step(&[Command::Spawn {
+                template: worker,
+                house: HouseId(0),
+                position: Position {
+                    x: center_coordinate(2),
+                    y: center_coordinate(2),
+                },
+            }])
+            .unwrap();
+        let miner = session
+            .host
+            .sim()
+            .entities()
+            .find(|&id| {
+                session
+                    .host
+                    .sim()
+                    .position(id)
+                    .is_some_and(|pos| pos.cell_floor() == CellCoord { x: 2, y: 2 })
+            })
+            .unwrap();
+        let cargo = session.host.symbols().counter("Cargo").unwrap();
+        assert_eq!(
+            session
+                .host
+                .sim()
+                .counter(engine_sim::ScopeTarget::Entity(miner), cargo),
+            Some(1)
+        );
+        let wall = session
+            .host
+            .sim()
+            .entities()
+            .find(|&id| {
+                session.host.sim().template(id) == session.host.symbols().template("RetailWall")
+            })
+            .unwrap();
+        let shooter = session.host.symbols().template("Shooter").unwrap();
+        session
+            .host
+            .step(&[Command::Spawn {
+                template: shooter,
+                house: HouseId(0),
+                position: Position {
+                    x: center_coordinate(0),
+                    y: center_coordinate(2),
+                },
+            }])
+            .unwrap();
+        assert!(!session.host.sim().is_alive(wall));
+        let worker = session.host.symbols().template("Worker").unwrap();
+        session
+            .host
+            .step(&[Command::Spawn {
+                template: worker,
+                house: HouseId(0),
+                position: Position {
+                    x: center_coordinate(4),
+                    y: center_coordinate(2),
+                },
+            }])
+            .unwrap();
+        let base = session.host.symbols().template("Base").unwrap();
+        let enemy_base = session
+            .host
+            .sim()
+            .entities()
+            .find(|&id| {
+                session.host.sim().template(id) == Some(base)
+                    && session.host.sim().owner(id) == Some(HouseId(1))
+            })
+            .unwrap();
+        session
+            .host
+            .step(&[Command::Despawn { entity: enemy_base }])
+            .unwrap();
+        for _ in 0..3 {
+            session.host.step(&[]).unwrap();
+        }
+        assert_eq!(
+            session.host.sim().house_outcome(HouseId(0)),
+            Some(engine_sim::HouseOutcome::Victorious)
+        );
+        assert_eq!(
+            session.host.sim().house_outcome(HouseId(1)),
+            Some(engine_sim::HouseOutcome::Defeated)
+        );
+        assert_eq!(
+            session.host.sim().house_outcome(HouseId(2)),
+            Some(engine_sim::HouseOutcome::Defeated)
+        );
+        assert!(session.host.sim().entities().any(|id| {
+            session.host.sim().template(id) == Some(worker)
+                && session
+                    .host
+                    .sim()
+                    .position(id)
+                    .is_some_and(|pos| pos.cell_floor() == CellCoord { x: 4, y: 2 })
+        }));
+    }
+}

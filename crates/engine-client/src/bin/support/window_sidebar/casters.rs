@@ -4,6 +4,52 @@
 use super::*;
 use std::collections::BTreeMap;
 
+/// Pick one live, local, on-map factory in stable handle order. Queue identity
+/// remains attached to this factory even when its queue becomes full.
+pub(super) fn entity_factory_focus(
+    host: &SessionHost,
+    frame: &RenderFramePacket,
+    abilities: &[AbilityId],
+) -> Option<EntityId> {
+    let mut budget = MAX_PRODUCTION_ADMISSION_WORK;
+    frame
+        .entities
+        .iter()
+        .filter_map(|entity| {
+            let id = EntityId::from_wire(entity.handle.0)?;
+            if host.sim().owner(id) != Some(LOCAL_HOUSE) || host.sim().position(id).is_none() {
+                return None;
+            }
+            let template = host.sim().template(id)?;
+            let mounted = &host.rules().templates().get(template.0 as usize)?.abilities;
+            if !mounted.iter().any(|ability| abilities.contains(ability)) {
+                return None;
+            }
+            let queued = !host.sim().production_queue(id).is_empty();
+            let ready = mounted
+                .iter()
+                .filter(|ability| abilities.contains(ability))
+                .any(|ability| {
+                    host.sim()
+                        .observe_production_admission(LOCAL_HOUSE, id, *ability, &mut budget)
+                        .is_ok_and(|ready| ready)
+                });
+            Some((
+                if queued {
+                    0
+                } else if ready {
+                    1
+                } else {
+                    2
+                },
+                id.to_wire(),
+                id,
+            ))
+        })
+        .min_by_key(|(rank, handle, _)| (*rank, *handle))
+        .map(|(_, _, id)| id)
+}
+
 pub(super) fn house_casters(
     host: &SessionHost,
     frame: &RenderFramePacket,

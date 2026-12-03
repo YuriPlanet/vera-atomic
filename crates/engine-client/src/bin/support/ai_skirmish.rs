@@ -11,6 +11,9 @@ use engine_sim::{HouseId, HouseOutcome};
 use std::{error::Error, ffi::OsString, io, path::Path, path::PathBuf, sync::Arc};
 
 #[cfg(test)]
+#[path = "ai_skirmish/match_observation.rs"]
+mod match_observation;
+#[cfg(test)]
 #[path = "ai_skirmish/tests.rs"]
 mod tests;
 
@@ -25,9 +28,52 @@ fn take_path(
         .ok_or_else(|| io::Error::other(format!("missing {label}")))
 }
 
-fn open(scene: &Path, rules: &Path) -> Result<DemoSession, Box<dyn Error>> {
+struct RetailMap {
+    root: PathBuf,
+    archive: OsString,
+    entry: OsString,
+}
+
+fn retail_map(mut arguments: impl Iterator<Item = OsString>) -> io::Result<Option<RetailMap>> {
+    let Some(option) = arguments.next() else {
+        return Ok(None);
+    };
+    if option != "--retail" {
+        return Err(io::Error::other(
+            "expected --retail ASSET_ROOT ARCHIVE ENTRY",
+        ));
+    }
+    let map = RetailMap {
+        root: take_path(&mut arguments, "retail asset root")?,
+        archive: arguments
+            .next()
+            .ok_or_else(|| io::Error::other("missing retail archive"))?,
+        entry: arguments
+            .next()
+            .ok_or_else(|| io::Error::other("missing retail map entry"))?,
+    };
+    if arguments.next().is_some() {
+        return Err(io::Error::other("unexpected trailing argument"));
+    }
+    Ok(Some(map))
+}
+
+fn open(
+    scene: &Path,
+    rules: &Path,
+    retail: Option<&RetailMap>,
+) -> Result<DemoSession, Box<dyn Error>> {
     let scene = SceneFile::read(scene)?;
     let layer = RuleLayerFile::read(rules)?;
+    if let Some(map) = retail {
+        return DemoSession::load_scene(
+            &map.root,
+            &map.archive.to_string_lossy(),
+            &map.entry.to_string_lossy(),
+            Some(&layer),
+            &scene,
+        );
+    }
     DemoSession::from_map_with_scene(scene.grid_map()?, Some(&layer), &scene)
 }
 
@@ -56,14 +102,17 @@ pub(super) fn record(mut args: impl Iterator<Item = OsString>) -> Result<(), Box
     let rules = take_path(&mut args, "RULES")?;
     let ai = take_path(&mut args, "AI")?;
     let output = take_path(&mut args, "OUTPUT")?;
-    let limit = match args.next() {
-        Some(frames) => frames.to_string_lossy().parse::<u64>()?,
-        None => DEFAULT_FRAMES,
+    let mut optional = args.peekable();
+    let limit = if optional.peek().is_some_and(|arg| arg != "--retail") {
+        optional.next().unwrap().to_string_lossy().parse::<u64>()?
+    } else {
+        DEFAULT_FRAMES
     };
-    if limit == 0 || limit > MAX_RECORDING_FRAMES as u64 || args.next().is_some() {
+    if limit == 0 || limit > MAX_RECORDING_FRAMES as u64 {
         return Err(io::Error::other("expected a positive supported frame limit").into());
     }
-    let mut session = open(&scene, &rules)?;
+    let retail = retail_map(optional)?;
+    let mut session = open(&scene, &rules, retail.as_ref())?;
     configure(&mut session, &ai)?;
     session.host.start_recording()?;
     let mut submitted = 0;
@@ -97,16 +146,27 @@ pub(super) fn verify(mut args: impl Iterator<Item = OsString>) -> Result<(), Box
     let scene = take_path(&mut args, "SCENE")?;
     let rules = take_path(&mut args, "RULES")?;
     let input = take_path(&mut args, "INPUT")?;
-    if args.next().is_some() {
-        return Err(io::Error::other("unexpected trailing argument").into());
-    }
-    let map = Arc::new(SceneFile::read(&scene)?.grid_map()?);
+    let retail = retail_map(args)?;
+    let scene = SceneFile::read(&scene)?;
     let layer = RuleLayerFile::read(&rules)?;
-    let compiled = compile_demo_rules(Some(&layer))?;
     let replay = Replay::read_file(input)?;
-    let hashes = replay
-        .verify_on_map(compiled.rules, map)
-        .map_err(|error| io::Error::other(format!("replay verification: {error:?}")))?;
+    let hashes = if let Some(map) = retail {
+        DemoSession::verify_retail(
+            &map.root,
+            &map.archive.to_string_lossy(),
+            &map.entry.to_string_lossy(),
+            &replay,
+            Some(&layer),
+            Some(&scene),
+        )?
+    } else {
+        replay
+            .verify_on_map(
+                compile_demo_rules(Some(&layer))?.rules,
+                Arc::new(scene.grid_map()?),
+            )
+            .map_err(|error| io::Error::other(format!("replay verification: {error:?}")))?
+    };
     println!(
         "verified_frames={} final_hash={:016x}",
         hashes.len(),

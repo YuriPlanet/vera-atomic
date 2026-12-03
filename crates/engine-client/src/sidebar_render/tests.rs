@@ -25,7 +25,7 @@ fn overlay_respects_physical_pixels_and_draws_missing_glyphs() {
             scale: 1,
         },
     ];
-    append_sidebar(&mut geometry, &camera, &draws);
+    append_sidebar_impl(&mut geometry, &camera, &draws, false, None);
     assert_eq!(geometry.vertices.len(), 6 + 12 * 6);
     assert_eq!(geometry.commands, vec![Draw::Dynamic(0..78)]);
     for vertex in &geometry.vertices {
@@ -35,6 +35,42 @@ fn overlay_respects_physical_pixels_and_draws_missing_glyphs() {
     }
     let p = camera.screen(geometry.vertices[0].position);
     assert!((p[0] - 2.0).abs() < 0.001 && (p[1] - 3.0).abs() < 0.001);
+}
+
+#[test]
+fn cameo_is_clipped_and_drawn_between_background_and_foreground() {
+    let scene = SpriteScene::default();
+    let mut geometry = Geometry::empty(&scene);
+    let camera = Camera {
+        center: [0.0, 0.0],
+        zoom: 1.0,
+        size: [100.0, 100.0],
+    };
+    let image = std::sync::Arc::new(crate::sidebar::Cameo {
+        width: 2,
+        height: 1,
+        runs: vec![(0, 0, 2, [1.0, 0.0, 0.0, 1.0])],
+    });
+    let draws = [
+        SidebarDraw::Rect {
+            rect: [0.0, 0.0, 20.0, 20.0],
+            color: [0.0, 0.0, 0.0, 1.0],
+        },
+        SidebarDraw::Cameo {
+            rect: [0.0, 0.0, 20.0, 10.0],
+            clip: [5.0, 0.0, 15.0, 10.0],
+            image,
+        },
+        SidebarDraw::Rect {
+            rect: [6.0, 1.0, 7.0, 2.0],
+            color: [0.0, 1.0, 0.0, 1.0],
+        },
+    ];
+    append_sidebar_impl(&mut geometry, &camera, &draws, false, None);
+    assert_eq!(geometry.vertices.len(), 18);
+    assert_eq!(geometry.vertices[6].color, [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(camera.screen(geometry.vertices[6].position)[0], 5.0);
+    assert_eq!(geometry.vertices[12].color, [0.0, 1.0, 0.0, 1.0]);
 }
 
 #[test]

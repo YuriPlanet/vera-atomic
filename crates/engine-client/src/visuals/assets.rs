@@ -53,6 +53,7 @@ impl Default for AssetLimits {
 pub struct ResolvedVisual {
     pub frame: Arc<SpriteFrame>,
     pub opacity: f32,
+    pub shadow: Option<Arc<SpriteFrame>>,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -83,7 +84,9 @@ pub struct VisualAssets {
     materials: Vec<MaterialKey>,
     material_by_template: Vec<Option<u32>>,
     material_by_layer: Vec<Vec<u32>>,
+    material_by_resource: Vec<Option<u32>>,
     frames: BTreeMap<FrameKey, Arc<SpriteFrame>>,
+    shadows: BTreeMap<(u32, u32), Arc<SpriteFrame>>,
     blank: Option<Arc<SpriteFrame>>,
     cached_bytes: usize,
     limits: AssetLimits,
@@ -193,7 +196,9 @@ impl VisualAssets {
                 .iter()
                 .map(|layers| vec![0; layers.len()])
                 .collect(),
+            material_by_resource: vec![None; config.resources.len()],
             frames: BTreeMap::new(),
+            shadows: BTreeMap::new(),
             blank: None,
             cached_bytes: 0,
             limits,
@@ -222,7 +227,12 @@ impl VisualAssets {
                     .enumerate()
                     .map(move |(index, layer)| (template, Some(index), &layer.visual))
             });
-        for (template, layer, def) in primary.chain(layers) {
+        let resources = config
+            .resources
+            .iter()
+            .enumerate()
+            .filter_map(|(id, def)| def.as_ref().map(|def| (id, Some(usize::MAX), def)));
+        for (template, layer, def) in primary.chain(layers).chain(resources) {
             let palette = def.palette.to_ascii_lowercase();
             if let std::collections::btree_map::Entry::Vacant(entry) = out.palettes.entry(palette) {
                 let bytes = read_asset(
@@ -288,6 +298,13 @@ impl VisualAssets {
                         out.shps.insert(image.clone(), shp);
                     }
                     let shp = &out.shps[&image];
+                    if def.shadow && (shp.frames.is_empty() || !shp.frames.len().is_multiple_of(2))
+                    {
+                        return Err(error(
+                            &def.image,
+                            "Shadow requires two equal SHP frame halves",
+                        ));
+                    }
                     for layout in def.layouts() {
                         let end = layout
                             .max_frame(false)
@@ -297,6 +314,26 @@ impl VisualAssets {
                                 &def.image,
                                 format!("frame {end} exceeds SHP frame count {}", shp.frames.len()),
                             ));
+                        }
+                        if def.shadow && end as usize >= shp.frames.len() / 2 {
+                            return Err(error(&def.image, "visual frame overlaps SHP shadow half"));
+                        }
+                        if def.shadow {
+                            let shadow_start = (shp.frames.len() / 2) as u32;
+                            let shadow_layout = FrameLayout {
+                                start: layout.start + shadow_start,
+                                ..layout
+                            };
+                            if let Some(invalid) = bad_shp_frames.get(&image)
+                                && first_bad_shp_frame(
+                                    shadow_layout,
+                                    end as usize + shadow_start as usize,
+                                    invalid,
+                                )
+                                .is_some()
+                            {
+                                return Err(error(&def.image, "shadow frame exceeds size budget"));
+                            }
                         }
                         if let Some(invalid) = bad_shp_frames.get(&image)
                             && let Some(index) = first_bad_shp_frame(layout, end as usize, invalid)
@@ -406,7 +443,9 @@ impl VisualAssets {
                 out.materials.push(material);
                 next
             });
-            if let Some(layer) = layer {
+            if layer == Some(usize::MAX) {
+                out.material_by_resource[template] = Some(id);
+            } else if let Some(layer) = layer {
                 out.material_by_layer[template][layer] = id;
             } else {
                 out.material_by_template[template] = Some(id);
@@ -434,7 +473,7 @@ impl VisualAssets {
             .copied()
             .flatten()
             .ok_or_else(|| error(&def.image, "visual definition was not loaded"))?;
-        self.resolve_def(config, entity, pose, def, entity.facing, material)
+        self.resolve_def(config, Some(entity), pose, def, entity.facing, material)
     }
 
     /// Resolve one attached part with the same bounded caches as its primary image.
@@ -460,13 +499,53 @@ impl VisualAssets {
             .and_then(|layers| layers.get(index))
             .copied()
             .ok_or_else(|| error(&layer.visual.image, "visual layer was not loaded"))?;
-        self.resolve_def(config, entity, pose, &layer.visual, facing, material)
+        self.resolve_def(config, Some(entity), pose, &layer.visual, facing, material)
+    }
+
+    /// Resolve a positive resource amount to its authored SHP stage.
+    pub fn resolve_resource(
+        &mut self,
+        config: &VisualConfig,
+        resource: u32,
+        amount: i64,
+        capacity: i64,
+    ) -> Result<Option<ResolvedVisual>, VisualError> {
+        let Some(def) = config.resource_definition(resource) else {
+            return Ok(None);
+        };
+        if amount <= 0 || capacity <= 0 {
+            return Ok(None);
+        }
+        let material = self
+            .material_by_resource
+            .get(resource as usize)
+            .copied()
+            .flatten()
+            .ok_or_else(|| error(&def.image, "resource visual was not loaded"))?;
+        let frames = def.idle.frames;
+        let stage = if capacity == 1 {
+            frames - 1
+        } else {
+            ((i128::from(amount.min(capacity) - 1) * i128::from(frames - 1))
+                / i128::from(capacity - 1)) as u32
+        };
+        self.resolve_def(
+            config,
+            None,
+            VisualPose::Idle {
+                elapsed_frames: u64::from(stage),
+            },
+            def,
+            0,
+            material,
+        )
+        .map(Some)
     }
 
     fn resolve_def(
         &mut self,
         config: &VisualConfig,
-        entity: &Entity,
+        entity: Option<&Entity>,
         pose: VisualPose,
         def: &VisualDef,
         facing: u16,
@@ -548,7 +627,9 @@ impl VisualAssets {
                         as u32
             }
         };
-        let house = (def.remap == Remap::House).then_some(entity.house);
+        let house = entity
+            .filter(|_| def.remap == Remap::House)
+            .map(|entity| entity.house);
         let colors = house
             .map(|house| {
                 config.house_colors(house).ok_or_else(|| {
@@ -576,10 +657,17 @@ impl VisualAssets {
             },
             remap,
         };
+        let shadow = if def.shadow {
+            Some(self.resolve_shadow(def, material_id, frame)?)
+        } else {
+            None
+        };
+        let material = &self.materials[material_id as usize];
         if let Some(frame) = self.frames.get(&key) {
             return Ok(ResolvedVisual {
                 frame: Arc::clone(frame),
-                opacity: config.alpha(entity),
+                opacity: entity.map_or(1.0, |entity| config.alpha(entity)),
+                shadow,
             });
         }
         if matches!(def.kind, VisualKind::Shp)
@@ -595,9 +683,10 @@ impl VisualAssets {
             return Ok(ResolvedVisual {
                 frame: Arc::clone(blank),
                 opacity: 0.0,
+                shadow,
             });
         }
-        if self.frames.len() >= self.limits.max_cached_frames {
+        if self.frames.len() + self.shadows.len() >= self.limits.max_cached_frames {
             return Err(error(&def.image, "frame cache count exhausted"));
         }
         let palette = self
@@ -629,8 +718,78 @@ impl VisualAssets {
         self.cached_bytes = next;
         Ok(ResolvedVisual {
             frame,
-            opacity: config.alpha(entity),
+            opacity: entity.map_or(1.0, |entity| config.alpha(entity)),
+            shadow,
         })
+    }
+
+    fn resolve_shadow(
+        &mut self,
+        def: &VisualDef,
+        material: u32,
+        frame: u32,
+    ) -> Result<Arc<SpriteFrame>, VisualError> {
+        let key = (material, frame);
+        if let Some(cached) = self.shadows.get(&key) {
+            return Ok(Arc::clone(cached));
+        }
+        if self.frames.len() + self.shadows.len() >= self.limits.max_cached_frames {
+            return Err(error(&def.image, "frame cache count exhausted"));
+        }
+        let image = &self.materials[material as usize].image;
+        let shp = self
+            .shps
+            .get(image)
+            .ok_or_else(|| error(&def.image, "SHP was not loaded"))?;
+        let half = shp.frames.len() / 2;
+        if !shp.frames.len().is_multiple_of(2) || frame as usize >= half {
+            return Err(error(&def.image, "invalid SHP shadow frame"));
+        }
+        let part = shp
+            .frames
+            .get(half + frame as usize)
+            .ok_or_else(|| error(&def.image, "invalid SHP shadow frame"))?;
+        if empty_shp_frame(part) {
+            let blank = self.blank.get_or_insert_with(|| {
+                Arc::new(SpriteFrame::new(1, 1, 0, 0, vec![0; 4], vec![0.0]))
+            });
+            return Ok(Arc::clone(blank));
+        }
+        let rgba: Vec<u8> = part
+            .pixels
+            .iter()
+            .flat_map(|&p| [0, 0, 0, if p == 0 { 0 } else { 128 }])
+            .collect();
+        let offset_y = i32::from(part.frame_y as i16) - def.anchor[1];
+        let depth: Vec<f32> = part
+            .pixels
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                if p == 0 {
+                    f32::NEG_INFINITY
+                } else {
+                    offset_y as f32 + (i / usize::from(part.frame_width)) as f32 + 1.0
+                }
+            })
+            .collect();
+        let bytes = rgba.len() + depth.len() * 4;
+        let next = self
+            .cached_bytes
+            .checked_add(bytes)
+            .filter(|&n| n <= self.limits.max_cached_bytes)
+            .ok_or_else(|| error(&def.image, "frame cache byte budget exhausted"))?;
+        let result = Arc::new(SpriteFrame::new(
+            u32::from(part.frame_width),
+            u32::from(part.frame_height),
+            i32::from(part.frame_x as i16) - def.anchor[0],
+            offset_y,
+            rgba,
+            depth,
+        ));
+        self.cached_bytes = next;
+        self.shadows.insert(key, Arc::clone(&result));
+        Ok(result)
     }
 
     fn render(

@@ -8,9 +8,12 @@ use engine_render_proto::fx::{CueKind, Point};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod effects;
+mod extended;
 mod parse;
+mod resources;
 use effects::Triggered;
 pub use effects::{ParticleStyle, Recoil, SmudgeStyle};
+pub use extended::{DebrisStyle, LightStyle, StateTint};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum VisualKind {
@@ -164,12 +167,16 @@ pub struct VisualDef {
     pub anchor: [i32; 2],
     pub(crate) depth_mode: ShpDepthMode,
     pub(crate) depth_bias: i32,
+    pub shadow: bool,
     pub idle: FrameLayout,
     /// Maximum presentation body turn per logical frame, in u16 turn units; zero snaps.
     pub body_turn_per_tick: u16,
     /// Maximum viewport displacement in pixels when this projectile arrives.
     pub impact_shake: u8,
     pub cloak_fade: Option<CloakFade>,
+    pub state_tint: Option<StateTint>,
+    pub light: Option<LightStyle>,
+    pub debris: Option<DebrisStyle>,
     pub(crate) moving: Option<FrameLayout>,
     pub fire: Option<FrameLayout>,
     pub(crate) inf_death: Option<FrameLayout>,
@@ -224,12 +231,56 @@ impl VisualLayer {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualConfig {
     pub(crate) defs: Vec<Option<VisualDef>>,
+    extended_effects: Vec<Option<extended::ExtendedVisual>>,
     pub(crate) layers: Vec<Vec<VisualLayer>>,
+    pub(crate) resources: Vec<Option<VisualDef>>,
     pub(crate) rules_alpha: Vec<Option<f32>>,
     pub(crate) houses: [Option<[Color; 16]>; 32],
 }
 
 impl VisualConfig {
+    pub fn has_state_tints(&self) -> bool {
+        self.defs
+            .iter()
+            .flatten()
+            .any(|def| def.state_tint.is_some())
+            || self
+                .extended_effects
+                .iter()
+                .flatten()
+                .any(|effect| effect.tint.is_some())
+    }
+    pub fn state_tint(&self, template: u32) -> Option<StateTint> {
+        self.extended_effects
+            .get(template as usize)
+            .copied()
+            .flatten()
+            .and_then(|effect| effect.tint)
+            .or_else(|| self.definition(template).and_then(|def| def.state_tint))
+    }
+    pub fn light(&self, cue: &CueKind) -> Option<LightStyle> {
+        let (_, template) = effects::cue_owner(cue);
+        self.extended_effects
+            .get(template as usize)
+            .copied()
+            .flatten()
+            .and_then(|effect| effect.light)
+            .or_else(|| self.definition(template).and_then(|def| def.light))
+            .filter(|style| style.matches(cue))
+    }
+    pub fn debris(&self, cue: &CueKind) -> Option<DebrisStyle> {
+        let (_, template) = effects::cue_owner(cue);
+        self.extended_effects
+            .get(template as usize)
+            .copied()
+            .flatten()
+            .and_then(|effect| effect.debris)
+            .or_else(|| self.definition(template).and_then(|def| def.debris))
+            .filter(|style| style.matches(cue))
+    }
+    pub fn resource_definition(&self, resource: u32) -> Option<&VisualDef> {
+        self.resources.get(resource as usize)?.as_ref()
+    }
     pub fn definition(&self, template: u32) -> Option<&VisualDef> {
         self.defs.get(template as usize)?.as_ref()
     }

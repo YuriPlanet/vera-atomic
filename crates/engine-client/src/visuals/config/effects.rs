@@ -64,7 +64,7 @@ pub(super) fn cue_owner(cue: &CueKind) -> (Trigger, u32) {
     }
 }
 
-fn trigger(
+pub(super) fn trigger(
     fields: &mut Fields,
     source: &str,
     section: &str,
@@ -90,7 +90,7 @@ fn trigger(
     }
 }
 
-fn bounded<T: Copy + FromStr + PartialOrd + std::fmt::Display>(
+pub(super) fn bounded<T: Copy + FromStr + PartialOrd + std::fmt::Display>(
     fields: &mut Fields,
     source: &str,
     section: &str,
@@ -128,7 +128,7 @@ pub(super) fn rgb_hex(value: &str) -> Option<[u8; 3]> {
     Some([(color >> 16) as u8, (color >> 8) as u8, color as u8])
 }
 
-fn color(
+pub(super) fn color(
     fields: &mut Fields,
     source: &str,
     section: &str,

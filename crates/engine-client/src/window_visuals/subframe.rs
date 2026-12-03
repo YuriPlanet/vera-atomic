@@ -15,6 +15,8 @@ pub(super) struct Sample {
     pub previous: u16,
     pub pose: VisualPose,
     pub layer: Option<usize>,
+    pub turret: bool,
+    pub shadow: bool,
 }
 
 fn short_arc(previous: u16, current: u16, alpha: f32) -> u16 {
@@ -34,13 +36,25 @@ impl SceneVisuals {
         };
         for sample in &self.body_samples {
             let mut entity = sample.entity;
-            entity.facing = short_arc(sample.previous, entity.facing, alpha);
+            if sample.turret {
+                if let Some(facing) = entity.turret_facing {
+                    entity.turret_facing = Some(short_arc(sample.previous, facing, alpha));
+                }
+            } else {
+                entity.facing = short_arc(sample.previous, entity.facing, alpha);
+            }
             let resolved = if let Some(layer) = sample.layer {
                 assets.resolve_layer(config, &entity, layer, sample.pose)?
             } else {
                 assets.resolve_frame(config, &entity, sample.pose)?
             };
-            sprites.instances[sample.index].frame = resolved.frame;
+            if sample.shadow {
+                if let Some(shadow) = resolved.shadow {
+                    sprites.instances[sample.index].frame = shadow;
+                }
+            } else {
+                sprites.instances[sample.index].frame = resolved.frame;
+            }
         }
         Ok(())
     }

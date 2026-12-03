@@ -424,6 +424,7 @@ mod tests {
                     )),
                     position: [0.5, 0.5, f32::from(height) * (13.0 / 32.0)],
                     opacity: 1.0,
+                    tint: [1.0; 3],
                     primary: true,
                     pickable: true,
                     pick_through: false,
@@ -490,6 +491,7 @@ mod tests {
                     frame: Arc::new(SpriteFrame::new(3, 1, 0, offset_y, rgba, depth.into())),
                     position,
                     opacity,
+                    tint: [1.0; 3],
                     primary: true,
                     pickable: true,
                     pick_through: false,
@@ -580,6 +582,20 @@ mod tests {
             crate::sprite::pick(&camera, &index, &transparent, [10.5, 10.5]),
             Some(Handle(4))
         );
+        let mut red = item(5, [0.0; 3], 0, [255; 3], [255; 3], [0.0; 3], 1.0);
+        red.tint = [1.0, 0.0, 0.0];
+        let tinted = SpriteScene {
+            instances: vec![red],
+        };
+        let pixels = render(&tinted);
+        assert_eq!(
+            &pixels[(10 * 20 + 10) * 4..(10 * 20 + 10) * 4 + 4],
+            &[255, 0, 0, 255]
+        );
+        assert_eq!(
+            crate::sprite::pick(&camera, &index, &tinted, [10.5, 10.5]),
+            Some(Handle(5))
+        );
     }
 
     #[test]
@@ -600,6 +616,7 @@ mod tests {
                     entity: Handle(id),
                     position: [0.0; 3],
                     opacity,
+                    tint: [1.0; 3],
                     primary: true,
                     pickable: true,
                     pick_through: false,
