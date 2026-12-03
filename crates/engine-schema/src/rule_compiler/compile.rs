@@ -261,15 +261,23 @@ pub fn compile(
                 {
                     r.report(field, "MaxTargets must be between 1 and 256");
                 }
+                let sort_mode = r.optional("SortMode").unwrap_or_default();
+                let priority_profile = area::priority(&mut r, sort_mode).map(|profile| {
+                    let id = u32::try_from(tables.area_priorities.len())
+                        .expect("priority profiles exceed u32");
+                    tables.area_priorities.push(profile);
+                    id
+                });
                 tables.search_areas.push(SearchAreaDef {
                     radius,
                     shape: area::shape(&mut r),
-                    sort_mode: r.optional("SortMode").unwrap_or_default(),
+                    sort_mode,
                     max_targets,
                     layer: r.optional("Layer"),
                     surface_id: r.optional("SurfaceId"),
                     index_tag: r.optional("IndexTag"),
                     target_filter: r.optional("TargetFilter"),
+                    priority_profile,
                 });
             }
             Kind::WeaponSlot => {
@@ -309,6 +317,7 @@ pub fn compile(
             }),
             Kind::DataLink => tables.data_links.push(DataLinkDef {
                 on_source_lost: r.required("OnSourceLost"),
+                transfer_filter: r.optional("TransferFilter"),
                 conditions: r.optional("Condition").unwrap_or_default(),
                 apply_to_child: r.optional("ApplyToChild").unwrap_or_default(),
             }),
@@ -481,12 +490,15 @@ pub fn compile(
     {
         if let Some(cost) = ability.cost {
             let field = &section.fields["Cost"];
-            if tables.counters[cost.counter.0 as usize].scope != Scope::House {
+            if !matches!(
+                tables.counters[cost.counter.0 as usize].scope,
+                Scope::House | Scope::Entity
+            ) {
                 errors.push(error(
                     &field.location.source,
                     &field.location.section,
                     field.location.line,
-                    "Cost counter must have House scope",
+                    "Cost counter must have House or Entity scope",
                 ));
             }
             if !section.fields.contains_key("CostMode") {

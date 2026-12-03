@@ -54,8 +54,13 @@ fn production_static_validation_rejects_invalid_costs_and_offsets() {
             "{field}: {errors:?}"
         );
     }
-    let errors = compile("[Counter:Money]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Ability:Build]\nCost=Money(1)\nCostMode=Prepay\n").unwrap_err();
-    assert!(errors.iter().any(|e| e.message.contains("House scope")));
+    assert!(compile("[Counter:Money]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n[Ability:Build]\nCost=Money(1)\nCostMode=Prepay\n").is_ok());
+    let errors = compile("[Counter:Money]\nScope=Global\nMin=0\nMax=10\nInitial=0\n[Ability:Build]\nCost=Money(1)\nCostMode=Prepay\n").unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("House or Entity scope"))
+    );
     for (field, expected) in [
         ("Capacity=0", "between 1 and 256"),
         ("Capacity=257", "between 1 and 256"),

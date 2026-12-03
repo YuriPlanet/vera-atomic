@@ -68,142 +68,92 @@ impl Sim {
             lane.factory = factory;
             ready.factory = factory;
             let def = &self.rules.abilities[order.ability.0 as usize];
-            let template = def.produce_entity.unwrap();
-            let manager = &self.rules.queue_managers[def.queue_manager.unwrap().0 as usize];
-            let origin = self.position_slot(ready.factory).unwrap().cell_floor();
-            let cells = self.rules.templates()[template.0 as usize]
-                .footprint
-                .len()
-                .max(1);
-            let mut position = None;
-            for &(dx, dy) in &manager.exit_offsets {
-                if cells
-                    > MAX_PRODUCTION_EXIT_CELL_WORK - self.production.work.exit_cell_budget_used
-                {
-                    self.production.work.exit_budget_deferred = true;
-                    break;
-                }
-                self.production.work.exit_probes += 1;
-                self.production.work.exit_cell_budget_used += cells;
-                let Some((x, y)) = origin.x.checked_add(dx).zip(origin.y.checked_add(dy)) else {
-                    continue;
+            let use_cast = def.produce_entity.is_none()
+                || !def.cast_steps.is_empty()
+                || !def.effects.is_empty()
+                || def.cooldown.is_some()
+                || def.cost_mode == Some(CostMode::PayOnCast)
+                || def
+                    .produce_entity
+                    .and_then(|id| self.rules.templates()[id.0 as usize].locomotor)
+                    .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+                    .is_some_and(|locomotor| {
+                        locomotor.mode == Some(engine_schema::LocomotorMode::Ballistic)
+                    });
+            if use_cast {
+                let factory = if let QueueKey::House(house, manager) = lane.key {
+                    self.production
+                        .house_factories
+                        .choose_cast(self, house, manager, order.ability, factory)
+                        .unwrap_or(factory)
+                } else {
+                    factory
                 };
-                let pos = Position {
-                    x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
-                    y: SimFixed::from_bits((i64::from(y) << 32) + (1 << 31)),
-                };
-                if self.can_spawn_topology(template, pos) {
-                    position = Some(pos);
-                    break;
-                }
-            }
-            // Only an empty footprint or the single anchor offset (0, 0) can
-            // ask one idle ally to step aside; multi-cell products still wait.
-            // Preserve the normal exit preference: probe every configured exit
-            // first, and leave spawning to a later frame after travel completes.
-            if position.is_none()
-                && !self.production.work.exit_budget_deferred
-                && self.registry.can_allocate()
-                && self.entities.available() > 0
-                && (self.rules.templates()[template.0 as usize]
-                    .footprint
-                    .is_empty()
-                    || self.rules.templates()[template.0 as usize]
-                        .footprint
-                        .as_slice()
-                        == [(0, 0)])
-            {
-                let exits: Vec<_> = manager
-                    .exit_offsets
-                    .iter()
-                    .filter_map(|&(dx, dy)| {
-                        Some(CellCoord {
-                            x: origin.x.checked_add(dx)?,
-                            y: origin.y.checked_add(dy)?,
-                        })
-                    })
-                    .collect();
-                // Queue managers validate at most 256 offsets. Keep their
-                // preference order and use stack storage for a sorted lookup.
-                let mut sorted = [origin; 257];
-                sorted[1..1 + exits.len()].copy_from_slice(&exits);
-                let forbidden = &mut sorted[..1 + exits.len()];
-                forbidden.sort_unstable();
-                for &cell in &exits {
-                    if self.request_local_yield(ready.factory, cell, forbidden) {
-                        break;
+                lane.factory = factory;
+                let pay_on_cast = (def.cost_mode == Some(CostMode::PayOnCast))
+                    .then_some(order.cost)
+                    .flatten()
+                    .map(|cost| (cost.counter, cost.amount - order.paid));
+                match self.start_queued_cast(
+                    factory,
+                    order.payer,
+                    order.ability,
+                    index,
+                    order.id,
+                    pay_on_cast,
+                ) {
+                    Ok(_) => {
+                        lane.orders[order_index].factory = factory;
+                        lane.orders[order_index].casting = true;
+                        lane.orders[order_index].retry_due = None;
+                    }
+                    Err(_) => {
+                        lane.orders[order_index].retry_due = Some(self.frame.saturating_add(1));
+                        self.production.diagnostics.push(ProductionDiagnostic {
+                            kind: ProductionDiagnosticKind::CastUnavailable,
+                        });
                     }
                 }
+                self.reschedule_next(lane);
+                continue;
             }
-            if self.production.work.exit_budget_deferred {
+            let plan = self.plan_ability_birth(ready.factory, order.ability, None);
+            if plan.is_err() {
                 self.production.lanes[index] = Some(lane);
                 self.production.schedule(ready);
                 break;
             }
-            if let Some(position) =
-                position.filter(|_| self.registry.can_allocate() && self.entities.available() > 0)
+            if let Some(plan) = plan
+                .ok()
+                .flatten()
+                .filter(|_| self.registry.can_allocate() && self.entities.available() > 0)
             {
-                let links = self.rules.abilities[order.ability.0 as usize]
-                    .data_links
-                    .clone();
-                let pose = SpatialPose {
-                    position,
-                    z: self.terrain_z(position).unwrap_or(SimFixed::from_bits(0)),
-                    layer: Layer::Ground,
-                    surface_id: 0,
-                };
-                let child = self
-                    .register_spawn(template, order.payer, pose)
-                    .expect("prevalidated production spawn");
-                self.spawn_topology(child, template, position);
-                for link in links {
-                    self.materialize_data_link(ready.factory, child, link);
-                }
+                let child = self.materialize_ability_birth(
+                    ready.factory,
+                    order.payer,
+                    order.ability,
+                    &plan,
+                    None,
+                );
                 lane.orders.remove(order_index);
                 self.release_production_capacity(order.payer, 1);
                 self.production.work.produced += 1;
                 self.reschedule_next(lane);
-                if self.presentation.is_some() {
-                    self.record_presentation(crate::PresentationEvent::UnitProduced {
-                        entity: self.registry.id(child).expect("produced entity"),
-                        template,
-                        pose: self.spatial_pose_slot(child).expect("produced pose"),
-                        factory: self.registry.id(ready.factory).expect("producing factory"),
-                    });
-                }
-                let event = Event {
-                    bucket: Some(Bucket::Spawn),
-                    subject: SlotTarget::Entity(child),
-                    source: None,
-                    caster_house: Some(order.payer),
-                    target: None,
-                    target_cell: None,
-                    depth: 0,
-                    sequence_parent: None,
-                };
-                self.drain_immediate::<TRACE>(event, derived, fused);
-                self.drain_operation_counters::<TRACE>(derived, fused);
-                let notice = ProducedNotice {
-                    factory: ready.factory,
+                self.notify_ability_birth::<TRACE>(
+                    ready.factory,
                     child,
-                    payer: order.payer,
-                    ability: order.ability,
-                    eject_pending: true,
-                };
-                if *fused {
-                    if self.is_alive_slot(child) {
-                        self.production.produced_notice = Some(notice);
-                    }
-                } else {
-                    self.notify_produced::<TRACE>(notice, derived, fused);
-                }
+                    order.payer,
+                    order.ability,
+                    derived,
+                    fused,
+                );
             } else {
                 lane.orders[order_index].retry_due = Some(self.frame.saturating_add(1));
                 self.reschedule_next(lane);
             }
         }
     }
-    fn notify_produced<const TRACE: bool>(
+    pub(super) fn notify_produced<const TRACE: bool>(
         &mut self,
         mut notice: ProducedNotice,
         derived: &mut usize,

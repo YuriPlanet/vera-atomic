@@ -433,6 +433,7 @@ impl Sim {
         let start = burst.map_or(0, |(index, _)| index as usize);
         let end = burst.map_or(entity.weapon_slots.len(), |_| start.saturating_add(1));
         let slots = entity.weapon_slots.get(start..end).unwrap_or(&[]);
+        let mut retry_gated = false;
         for (offset, id) in slots.iter().enumerate() {
             let weapon_index = start + offset;
             spend(budget)?;
@@ -491,6 +492,31 @@ impl Sim {
             if !allowed {
                 continue;
             }
+            if ability.cost.is_some() || !ability.start_conditions.is_empty() {
+                let event = Event {
+                    bucket: None,
+                    subject: SlotTarget::Entity(shooter),
+                    source: Some(shooter),
+                    caster_house: Some(owner),
+                    target: match target {
+                        ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
+                            Some(target)
+                        }
+                        ForceTarget::Cell(_) => None,
+                    },
+                    target_cell: match target {
+                        ForceTarget::Cell(cell) => Some(cell),
+                        _ => None,
+                    },
+                    depth: 0,
+                    sequence_parent: None,
+                };
+                if !self.weapon_can_pay(shooter, ability_id, budget)?
+                    || !self.weapon_start_allowed(ability_id, event, budget)?
+                {
+                    continue;
+                }
+            }
             if burst.is_some_and(|(_, automatic)| automatic)
                 && let ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) = target
                 && !self.automatic_hit_possible(ability_id, target, budget)?
@@ -518,8 +544,13 @@ impl Sim {
                 cooldown: cooldown as u64,
                 automatic: burst.is_some_and(|(_, automatic)| automatic),
             };
-            if matches!(target, ForceTarget::Cell(_)) {
+            if matches!(target, ForceTarget::Cell(_))
+                || retry_gated
+                || ability.cost.is_some()
+                || !ability.start_conditions.is_empty()
+            {
                 ground_shots.push(intent);
+                retry_gated = true;
             } else {
                 return Ok(ForcedSelection::Ready(Some(intent)));
             }

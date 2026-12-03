@@ -478,17 +478,15 @@ fn unsupported_ability_fields_and_event_enqueue_are_rejected_at_initialization()
             .contains(&RuntimeUnsupported::Entity(factory))
     );
 
-    for modified in [
-        fixture.replacen("CostMode=Prepay", "CostMode=PayOnCast", 1),
-        fixture.replacen(
+    {
+        let modified = fixture.replacen(
             "TriggerMode=Active",
             &format!(
                 "TriggerMode=Active\nStartCondition={}",
                 vec!["Cond_Always()"; 4097].join(",")
             ),
             1,
-        ),
-    ] {
+        );
         let compiled = compile_ini("unsupported.ini", &modified).unwrap();
         let factory = compiled.symbols.template("Factory").unwrap();
         let map = Arc::new(

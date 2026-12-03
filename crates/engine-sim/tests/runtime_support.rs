@@ -11,14 +11,14 @@ use engine_sim::{
 };
 
 #[test]
-fn unsupported_production_cost_mode_names_the_ability_and_field() {
+fn ejection_without_a_product_names_the_ability_and_field() {
     let compiled = compile_ini(
         "production.ini",
         "\
         [Entity:Factory]\nAbilities=Build\n[Entity:Unit]\n\
         [QueueManager:Queue]\nMode=SingleThread\nExitOffsets=Offset(1,0)\n\
         [Ability:Build]\nTriggerMode=Active\nQueueManager=Queue\nChargeTime=2\n\
-        ProduceEntity=Unit\nCostMode=PayOnCast\n",
+        EjectEffect=Eff_DestroyEntity(Child)\n",
     )
     .unwrap();
     let factory = compiled.symbols.template("Factory").unwrap();
@@ -33,16 +33,16 @@ fn unsupported_production_cost_mode_names_the_ability_and_field() {
         map,
     )
     .err()
-    .expect("unsupported production cost mode");
+    .expect("ejection requires a product");
     assert_eq!(
         error.unsupported_operations,
         [RuntimeUnsupported::Entity(factory)]
     );
     assert!(
         matches!(error.details[0].reason, RuntimeUnsupportedReason::Ability(id, field)
-        if id == build && field.starts_with("CostMode"))
+        if id == build && field.starts_with("EjectEffect"))
     );
-    assert!(error.to_string().contains("production accepts Prepay"));
+    assert!(error.to_string().contains("without ProduceEntity"));
 }
 
 #[test]

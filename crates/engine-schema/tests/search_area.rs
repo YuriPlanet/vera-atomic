@@ -39,6 +39,7 @@ fn search_area_compiles_all_fields_and_child_reference() {
         surface_id: Some(65535),
         index_tag: Some(TagId(0)),
         target_filter: Some(FilterId(0)),
+        priority_profile: None,
     };
     assert_eq!(compiled.rules.search_areas, vec![area]);
     assert_eq!(compiled.rules.weapon_slots[0].search_area, Some(area));

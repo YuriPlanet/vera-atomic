@@ -94,6 +94,9 @@ pub(crate) fn compute_unsupported(
             conditions::supported(rules, Condition::Ref(id), &|op| match op {
                 Condition::Always | Condition::Chance { .. } => true,
                 Condition::EntityAlive(actor) => actor == ActorSelector::Self_,
+                Condition::HasStatus(actor, status) => {
+                    actor == ActorSelector::Self_ && rules.statuses.get(status.0 as usize).is_some()
+                }
                 Condition::HasTag { actor, .. } => {
                     primitives::tag_actor(actor)
                         && !matches!(actor, ActorSelector::Source | ActorSelector::Target)

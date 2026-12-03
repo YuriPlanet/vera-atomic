@@ -23,6 +23,9 @@ impl Sim {
             else {
                 continue;
             };
+            if self.cast_is_held(&session) {
+                continue;
+            }
             work += 1;
             self.abilities.work.attempts += 1;
             let lateness = self.frame.saturating_sub(ready.due);
@@ -37,7 +40,7 @@ impl Sim {
                     .iter()
                     .any(|&(member, _, _)| !self.is_alive_slot(member))
             {
-                self.remove_cast(session.caster, true);
+                self.finish_session_cast(session.caster, false, true);
                 continue;
             }
             if !self.is_spatial(session.caster) {
@@ -55,7 +58,7 @@ impl Sim {
                     capture_area: step.capture_area,
                 });
             if steps > 0 && step.is_none() {
-                self.remove_cast(session.caster, true);
+                self.finish_session_cast(session.caster, false, true);
                 continue;
             }
             if step.as_ref().is_some_and(|step| step.input.is_some()) && session.selection.is_none()
@@ -217,7 +220,7 @@ impl Sim {
                     .iter()
                     .any(|&(member, _, _)| !self.is_alive_slot(member))
                 {
-                    self.remove_cast(session.caster, true);
+                    self.finish_session_cast(session.caster, false, true);
                     continue;
                 }
                 // Restoring the prior group cannot exceed the membership limit:
@@ -228,11 +231,15 @@ impl Sim {
             if result == CastStepResult::Completed && final_step {
                 self.abilities.work.completed += 1;
                 self.start_cast_cooldown(&session);
-                self.remove_cast(session.caster, false);
+                self.finish_session_cast(session.caster, true, false);
                 continue;
             }
             if invalidated {
-                self.remove_cast(session.caster, true);
+                let refund = self
+                    .abilities
+                    .session(session.caster)
+                    .is_some_and(|s| !s.refund_committed);
+                self.finish_session_cast(session.caster, false, refund);
                 continue;
             }
             match result {
@@ -256,10 +263,16 @@ impl Sim {
                         .session_mut(session.caster)
                         .unwrap()
                         .selection = None;
+                    if step.is_none_or(|step| step.input.is_none()) {
+                        self.abilities.ready.set(Ready {
+                            due: self.frame.saturating_add(1),
+                            caster: session.caster,
+                        });
+                    }
                 }
                 CastStepResult::Rejected => {
                     if step.is_none_or(|step| step.input.is_none()) {
-                        self.remove_cast(session.caster, true);
+                        self.finish_session_cast(session.caster, false, true);
                     } else {
                         self.abilities
                             .session_mut(session.caster)

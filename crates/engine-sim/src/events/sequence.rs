@@ -219,8 +219,8 @@ impl Sim {
                             budget.reserve(lane.rule)?;
                         }
                         let accepted = if let Some(debit) = group.pending_cast_debit {
-                            let has_gameplay =
-                                writes.preview_gameplay_writes(self, &mut budget, debit)?;
+                            let has_gameplay = ground_impact
+                                || writes.preview_gameplay_writes(self, &mut budget, debit)?;
                             if has_gameplay {
                                 writes.pending.push(debit);
                                 group.pending_cast_debit = None;
@@ -244,6 +244,7 @@ impl Sim {
                         self.commit_writes::<TRACE>(
                             &writes.pending,
                             prepared.topology,
+                            &prepared.retired,
                             group.context,
                             &mut queue,
                             &mut chain,

@@ -22,6 +22,14 @@ impl Abilities {
             h.u32(u32::from(s.stage));
             s.clock.hash(h);
             h.u8(s.charge_complete as u8);
+            h.u8(s.held as u8);
+            if let Some(queued) = s.queued {
+                h.u8(1);
+                h.u64(queued.lane as u64);
+                h.u64(queued.order.0);
+            } else {
+                h.u8(0);
+            }
             h.u64(s.charge_due.unwrap_or(u64::MAX));
             h.u8(s.waiting_for_charge_funds as u8);
             h.i64(s.paid);

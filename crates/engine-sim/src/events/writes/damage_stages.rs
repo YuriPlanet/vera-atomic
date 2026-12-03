@@ -52,6 +52,7 @@ impl Sim {
         let damage_before = (self.damage.remaining, self.damage.absorbed);
         let mut stage_rules = std::mem::take(&mut writes.stage_rule_ids);
         let mut prepared = std::mem::take(&mut writes.stage_pending);
+        let mut retired = std::mem::take(&mut writes.stage_retired);
         let result = ordered.chunk_by(|a, b| a.0 == b.0).try_for_each(|stage| {
             stage_rules.clear();
             stage_rules.extend(stage.iter().map(|&(_, id)| id));
@@ -70,6 +71,7 @@ impl Sim {
             self.collect_leaves(event, writes, budget)?;
             let old = self.damage.remaining;
             let prepared_stage = self.prepare_writes(&mut writes.pending, derived, None)?;
+            retired.extend_from_slice(&prepared_stage.retired);
             debug_assert!(
                 prepared_stage.topology.is_empty(),
                 "ordered damage stages cannot change topology"
@@ -112,11 +114,13 @@ impl Sim {
             }
             (self.damage.remaining, self.damage.absorbed) = damage_before;
             prepared.clear();
+            retired.clear();
         }
         ordered.clear();
         writes.ordered_rules = ordered;
         writes.stage_rule_ids = stage_rules;
         writes.stage_pending = prepared;
+        writes.stage_retired = retired;
         writes.clear();
         result
     }
@@ -129,8 +133,16 @@ impl Sim {
         chain: &mut ChainProgress,
     ) {
         if !writes.stage_pending.is_empty() {
-            self.commit_writes::<TRACE>(&writes.stage_pending, Vec::new(), context, queue, chain);
+            self.commit_writes::<TRACE>(
+                &writes.stage_pending,
+                Vec::new(),
+                &writes.stage_retired,
+                context,
+                queue,
+                chain,
+            );
             writes.stage_pending.clear();
+            writes.stage_retired.clear();
         }
     }
 }

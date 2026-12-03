@@ -116,6 +116,11 @@ impl Sim {
                 },
             );
         }
+        let casting = order.casting;
+        let caster = order.factory;
         self.reschedule_next(lane);
+        if casting {
+            self.hold_queued_cast(caster, index, id, held);
+        }
     }
 }

@@ -198,6 +198,7 @@ pub enum ModifierKind {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConditionOp {
+    HasStatus(ActorSelector, StatusId),
     HasTag {
         actor: ActorSelector,
         tag: TagId,
@@ -467,6 +468,7 @@ pub enum AreaSort {
     Farthest,
     LowestHp,
     DeterministicRandom,
+    HighestPriority,
 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AreaLayer {
@@ -486,6 +488,7 @@ pub struct SearchAreaDef {
     pub surface_id: Option<u16>,
     pub index_tag: Option<TagId>,
     pub target_filter: Option<FilterId>,
+    pub priority_profile: Option<u32>,
 }
 impl Default for SearchAreaDef {
     fn default() -> Self {
@@ -498,8 +501,15 @@ impl Default for SearchAreaDef {
             surface_id: None,
             index_tag: None,
             target_filter: None,
+            priority_profile: None,
         }
     }
+}
+/// Authored additive weights, evaluated only for priority-ranked searches.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AreaPriorityDef {
+    pub templates: Vec<(TemplateId, i32)>,
+    pub tags: Vec<(TagId, i32)>,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WeaponSlotDef {
@@ -537,6 +547,7 @@ pub struct CastStepDef {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DataLinkDef {
     pub on_source_lost: Option<SourceLost>,
+    pub transfer_filter: Option<FilterId>,
     pub conditions: Vec<ConditionOp>,
     pub apply_to_child: Vec<EffectOp>,
 }
@@ -653,6 +664,7 @@ pub struct TypedTables {
     pub abilities: Vec<AbilityDef>,
     pub filters: Vec<FilterDef>,
     pub search_areas: Vec<SearchAreaDef>,
+    pub area_priorities: Vec<AreaPriorityDef>,
     pub weapon_slots: Vec<WeaponSlotDef>,
     pub ui_bindings: Vec<UiBindingDef>,
     pub cast_steps: Vec<CastStepDef>,

@@ -4,8 +4,47 @@
 //! Compile shape-specific parameters into a single typed area shape.
 
 use super::super::error;
-use super::super::parse::{Fixed, Index, Parse, Reader};
-use super::super::typed::AreaShape;
+use super::super::parse::{Fixed, Index, Parse, Reader, call, list};
+use super::super::typed::{AreaPriorityDef, AreaShape, AreaSort};
+use crate::{TagId, TemplateId};
+use std::collections::BTreeSet;
+
+struct Weights<T>(Vec<(T, i32)>);
+impl<T: Parse + Ord + Copy> Parse for Weights<T> {
+    fn parse(s: &str, index: &mut Index) -> Result<Self, String> {
+        let mut result = Vec::new();
+        let mut seen = BTreeSet::new();
+        for item in list(s)? {
+            let (name, args) = call(item)?;
+            let [weight] = args.as_slice() else {
+                return Err("expected Name(weight)".into());
+            };
+            let id = T::parse(name, index)?;
+            if !seen.insert(id) {
+                return Err("duplicate priority reference".into());
+            }
+            result.push((id, i32::parse(weight, index)?));
+        }
+        Ok(Self(result))
+    }
+}
+
+pub(super) fn priority(reader: &mut Reader<'_>, sort: AreaSort) -> Option<AreaPriorityDef> {
+    let templates = reader.optional::<Weights<TemplateId>>("PriorityTemplates");
+    let tags = reader.optional::<Weights<TagId>>("PriorityTags");
+    if sort != AreaSort::HighestPriority {
+        for key in ["PriorityTemplates", "PriorityTags"] {
+            if let Some(field) = reader.section.fields.get(key) {
+                reader.report(field, "priority weights require SortMode=HighestPriority");
+            }
+        }
+        return None;
+    }
+    Some(AreaPriorityDef {
+        templates: templates.map_or_else(Vec::new, |x| x.0),
+        tags: tags.map_or_else(Vec::new, |x| x.0),
+    })
+}
 
 enum ShapeName {
     Cylinder,

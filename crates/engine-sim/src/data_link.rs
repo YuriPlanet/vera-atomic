@@ -92,6 +92,12 @@ pub(super) struct DataLinks {
     scratch_decisions: Vec<(usize, bool)>,
     scratch_old_tags: Vec<TagId>,
     scratch_tags: Vec<TagId>,
+    transfer_work_remaining: usize,
+    transfer_work_exhausted: bool,
+    // Ephemeral bucket preflight output, cleared before commit_writes returns.
+    transfer_retirements: Vec<SlotHandle>,
+    transfer_batch_active: bool,
+    pending_transfers: Vec<transfer::PendingTransfer>,
 }
 
 pub(super) fn supported(rules: &Rules, id: DataLinkId) -> bool {
@@ -100,10 +106,18 @@ pub(super) fn supported(rules: &Rules, id: DataLinkId) -> bool {
     };
     if !matches!(
         def.on_source_lost,
-        Some(SourceLost::Keep | SourceLost::Detach)
+        Some(SourceLost::Keep | SourceLost::Detach | SourceLost::Transfer)
     ) || def.conditions.len() > MAX_LINK_CONDITIONS
         || def.apply_to_child.len() > MAX_LINK_EFFECTS
     {
+        return false;
+    }
+    if match def.on_source_lost {
+        Some(SourceLost::Transfer) => def
+            .transfer_filter
+            .is_none_or(|id| !transfer::filter_supported(rules, id)),
+        _ => def.transfer_filter.is_some(),
+    } {
         return false;
     }
     if !def.conditions.iter().all(|&condition| {
@@ -384,136 +398,6 @@ impl Sim {
         }
     }
 
-    /// Called before the entity's generation changes, and before its base tags are removed.
-    pub(super) fn remove_data_links(&mut self, entity: SlotHandle) {
-        if self
-            .entities
-            .data_links
-            .source_cursors
-            .get(entity.slot)
-            .is_some_and(|cursor| cursor.source == entity)
-        {
-            self.entities.data_links.source_cursors.remove(entity.slot);
-        }
-        if self
-            .entities
-            .data_links
-            .child_pending
-            .get(entity.slot)
-            .is_some_and(|(child, _)| *child == entity)
-        {
-            self.entities.data_links.child_pending.remove(entity.slot);
-        }
-        if let Some(links) = self.entities.data_links.children.get(entity.slot) {
-            let count = links.links.len();
-            let tags = links.tags.clone();
-            for index in (0..count).rev() {
-                let link = self
-                    .entities
-                    .data_links
-                    .children
-                    .get(entity.slot)
-                    .unwrap()
-                    .links[index];
-                self.entities
-                    .data_links
-                    .unlink_reverse(entity, index, &link);
-                self.entities
-                    .data_links
-                    .children
-                    .get_mut(entity.slot)
-                    .unwrap()
-                    .links[index]
-                    .reverse_index = None;
-            }
-            self.entities.data_links.children.remove(entity.slot);
-            self.invalidate_effective_modifiers(entity);
-            for tag in tags {
-                // Children observe source loss, not an intermediate loss of the
-                // dying source's own inherited tags. Keep freezes their last value.
-                self.sync_link_tag_one(entity, tag, true);
-            }
-        }
-        while let Some((child, index)) = self
-            .entities
-            .data_links
-            .sources
-            .get(entity.slot)
-            .and_then(|refs| refs.last())
-            .copied()
-        {
-            let keep = self
-                .entities
-                .data_links
-                .children
-                .get(child.slot)
-                .is_some_and(|links| {
-                    links.links[index].source == entity && links.links[index].keep
-                });
-            if keep {
-                let refs = self
-                    .entities
-                    .data_links
-                    .sources
-                    .get_mut(entity.slot)
-                    .unwrap();
-                refs.pop();
-                if refs.is_empty() {
-                    self.entities.data_links.sources.remove(entity.slot);
-                }
-                self.entities
-                    .data_links
-                    .children
-                    .get_mut(child.slot)
-                    .unwrap()
-                    .links[index]
-                    .reverse_index = None;
-            } else {
-                let link = self
-                    .entities
-                    .data_links
-                    .children
-                    .get(child.slot)
-                    .unwrap()
-                    .links[index];
-                self.entities.data_links.unlink_reverse(child, index, &link);
-                let links = self
-                    .entities
-                    .data_links
-                    .children
-                    .get_mut(child.slot)
-                    .unwrap();
-                links.links[index].reverse_index = None;
-                let speed_changed = links.links[index].active
-                    && links.links[index].affects_operation_speed(&self.rules);
-                links.links[index].active = false;
-                links.rebuild_tags(&self.rules);
-                if link.active {
-                    self.invalidate_effective_modifiers(child);
-                }
-                if speed_changed {
-                    self.operation_speed_changed(child);
-                }
-                if link.active {
-                    let tags: Vec<_> = self.rules.data_links[link.id.0 as usize]
-                        .apply_to_child
-                        .iter()
-                        .filter_map(|effect| {
-                            if let Effect::SetTag { tag, .. } = effect {
-                                Some(*tag)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-                    for tag in tags {
-                        self.sync_link_tag(child, tag, true);
-                    }
-                }
-            }
-        }
-    }
-
     /// Update the effective tag index without changing the independent base tag.
     pub(super) fn sync_link_tag(&mut self, child: SlotHandle, tag: TagId, old: bool) {
         if self.sync_link_tag_one(child, tag, old) {
@@ -554,7 +438,34 @@ impl Sim {
 
     pub(super) fn begin_data_link_frame(&mut self) {
         self.entities.data_links.work_remaining = LINK_WORK_PER_FRAME;
+        self.entities.data_links.transfer_work_remaining = LINK_WORK_PER_FRAME;
+        self.entities.data_links.transfer_work_exhausted = false;
         self.drain_data_link_work();
+    }
+
+    /// Whether a source-loss transfer exhausted its per-frame work budget.
+    pub fn data_link_transfer_work_exhausted(&self) -> bool {
+        self.entities.data_links.transfer_work_exhausted
+    }
+
+    pub(super) fn set_data_link_retirements(&mut self, retired: &[SlotHandle]) {
+        debug_assert!(!self.entities.data_links.transfer_batch_active);
+        self.entities.data_links.transfer_batch_active = true;
+        let pending = &mut self.entities.data_links.transfer_retirements;
+        pending.clear();
+        pending.extend_from_slice(retired);
+        pending.sort_unstable();
+        pending.dedup();
+    }
+
+    pub(super) fn data_link_batch_active(&self) -> bool {
+        self.entities.data_links.transfer_batch_active
+    }
+
+    pub(super) fn clear_data_link_retirements(&mut self) {
+        debug_assert!(self.entities.data_links.pending_transfers.is_empty());
+        self.entities.data_links.transfer_batch_active = false;
+        self.entities.data_links.transfer_retirements.clear();
     }
 
     fn drain_data_link_work(&mut self) {
@@ -710,7 +621,12 @@ impl Sim {
     }
 }
 
+mod lifecycle;
 mod state_hash;
+mod transfer;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod transfer_tests;

@@ -4,9 +4,11 @@
 //! Bounded, non-recursive evaluation of compiled condition expressions.
 use super::{Condition, Event, Rules, Sim};
 use engine_math::mix_u64;
-use engine_schema::ConditionId;
+use engine_schema::{AbilityId, ConditionId};
 
+mod actor_scope;
 mod ui;
+pub(super) use actor_scope::actor_inputs_available;
 pub(super) use ui::{UiButtonValidation, UiConditions};
 
 const MAX_VISITS: usize = 4096;
@@ -101,7 +103,6 @@ pub(super) fn supported_list(
     })
 }
 
-#[cfg(test)]
 pub(super) fn supported_list_bounded(
     rules: &Rules,
     roots: &[Condition],
@@ -117,6 +118,31 @@ pub(super) fn supported_list_bounded(
         supported_root(rules, &mut work, remaining, primitive, true)?;
     }
     Ok(())
+}
+
+pub(crate) fn ability_start_conditions_supported(rules: &Rules, ability: AbilityId) -> bool {
+    rules.abilities.get(ability.0 as usize).is_some_and(|def| {
+        supported_list(rules, &def.start_conditions, &|op| {
+            super::target_filter::condition_supported(rules, op)
+        })
+    })
+}
+
+impl Sim {
+    pub(crate) fn ability_start_conditions_checked(
+        &self,
+        ability: AbilityId,
+        event: Event,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        let def = self.rules.abilities.get(ability.0 as usize).ok_or(())?;
+        for &condition in &def.start_conditions {
+            if !self.target_condition(event, condition, budget)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 }
 
 fn supported_root(

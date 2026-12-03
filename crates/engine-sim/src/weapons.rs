@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Bounded automatic weapon selection on a map-indexed spatial snapshot.
 mod fire;
+mod gate;
 mod ground;
 mod hit_warhead;
 mod orders;
@@ -17,7 +18,7 @@ use super::{
     timers::{TimerKind, TimerTarget},
     *,
 };
-use engine_schema::{AbilityId, ModifierKind, Relation, TriggerMode};
+use engine_schema::{AbilityId, CostMode, ModifierKind, Relation, TriggerMode};
 
 const PER_SHOOTER: usize = 2048;
 const PER_FRAME: usize = 65536;
@@ -250,7 +251,22 @@ pub(super) fn supported(
                     .target_filter
                     .is_none_or(|f| target_filter::supported(rules, f))
                 && ability.trigger_mode == Some(TriggerMode::Auto)
-                && ability.start_conditions.is_empty()
+                && crate::conditions::ability_start_conditions_supported(
+                    rules,
+                    slot.ability.expect("validated weapon ability"),
+                )
+                && match (ability.cost_mode, ability.cost) {
+                    (None, None) => true,
+                    (Some(CostMode::PayOnCast), Some(cost)) if cost.amount > 0 => rules
+                        .counters()
+                        .get(cost.counter.0 as usize)
+                        .is_some_and(|counter| match counter.scope {
+                            Scope::House => true,
+                            Scope::Entity => entity.counters.contains(&cost.counter),
+                            _ => false,
+                        }),
+                    _ => false,
+                }
                 && ability.cooldown.is_some_and(|v| v > 0)
                 && events::ability_effects_supported(
                     rules,
@@ -260,7 +276,6 @@ pub(super) fn supported(
                     validation,
                 )
                 && ability.charge_time.is_none()
-                && ability.cost_mode.is_none()
                 && ability.cast_steps.is_empty()
                 && ability.queue_manager.is_none()
                 && ability.produce_entity.is_none()

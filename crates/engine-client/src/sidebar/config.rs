@@ -516,6 +516,15 @@ impl SidebarConfig {
                             format!("REQUIRES {name}")
                         }
                         engine_schema::ConditionOp::Always => "ALWAYS".to_owned(),
+                        engine_schema::ConditionOp::HasStatus(_, status) => {
+                            let name = symbols
+                                .iter()
+                                .find(|entry| {
+                                    entry.kind == RuleKind::Status && entry.id == status.0
+                                })
+                                .map_or("STATUS", |entry| entry.name.as_str());
+                            format!("REQUIRES {name}")
+                        }
                         engine_schema::ConditionOp::HasTag { tag, present, .. } => {
                             let name = symbols
                                 .iter()

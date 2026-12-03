@@ -1,6 +1,8 @@
 # 生产入队与出厂
 
-地面工厂通过 `Entity.Abilities` 挂载生产能力。能力使用 `TriggerMode=Active`、正整数帧 `ChargeTime`、`ProduceEntity` 和 `QueueManager`。生产费用由 `Cost=House计数器(正整数)` 指定。`CostMode=Prepay` 入队扣费，`CostMode=DuringCharge` 随生产进度分期扣费，资金恢复后继续。`Scope=Entity` 是缺省值，`Mode=SingleThread` 一次处理一笔订单，`Mode=MultiThread_Parallel` 配合 `Concurrency` 可同时处理多笔。`Capacity` 缺省为 1，包含生产中与等待出厂的订单。`ExitOffsets` 按声明顺序相对工厂格探查出口。[预付原稿](../crates/engine-sim/tests/fixtures/production.ini) · [分期运行回归](../crates/engine-sim/tests/production_during_charge.rs) · [并发与变速运行回归](../crates/engine-sim/tests/production_parallel.rs)
+> M4c-1 本机回归和门禁已通过，当前格式为 Rules V26 / State Hash V35 / Replay V33。双平台 CI、用户窗口操作及图形设备表现尚待实测。
+
+工厂通过 `Entity.Abilities` 挂载生产能力。既有生产使用 `TriggerMode=Active`、`ChargeTime`、`ProduceEntity` 和 `QueueManager`；M4c-1 支持使用同一队列但不产出实体的研发效果及多段选点。生产费用由 `Cost=House计数器(正整数)` 指定。`CostMode=Prepay` 入队扣费，`CostMode=DuringCharge` 随生产进度分期扣费，资金恢复后继续。`Scope=Entity` 是缺省值，`Mode=SingleThread` 一次处理一笔订单，`Mode=MultiThread_Parallel` 配合 `Concurrency` 可同时处理多笔。`Capacity` 缺省为 1，包含生产中与等待出厂的订单。`ExitOffsets` 按声明顺序相对工厂格探查出口。[预付原稿](../crates/engine-sim/tests/fixtures/production.ini) · [分期运行回归](../crates/engine-sim/tests/production_during_charge.rs) · [并发与变速运行回归](../crates/engine-sim/tests/production_parallel.rs)
 
 `RequestAbility` 绑定玩家 House、工厂句柄和已挂载能力。`CancelOperation` 的 `EntityProduction` 目标包含工厂句柄和订单 ID。错误请求返回诊断，当帧仍可执行其他命令。成功入队才扣款。取消订单或销毁 Entity 队列的工厂时，将未出厂订单的实扣金额退给原付款 House，并按计数器上限限幅。
 
@@ -8,7 +10,7 @@
 
 元逻辑检视：① 暂停不是周期筛选及效果链，必须在工时和出厂提交前同步截断；② 没有新增专属 INI 参数，沿用队列和工作时钟；③ 可暂停工时也适用于技能充能、冷却和通用计时任务；④ 实现仅补充操作状态并复用工作时钟及到期索引，不增设逐帧扫描。关联回归验证资金唤醒、恢复、工厂替换和退款；性能规模尚未单独实测。
 
-`Scope=House` 按 House 和队列管理器共享容量与订单。每笔订单优先使用自己的工厂。工厂不可用时，按槽位选择同 House、挂载对应能力且可用的后备工厂，并按该工厂的 `BuildSpeed` 结算进度。没有合格工厂的订单暂停并保留进度，让出并发槽，直到工厂恢复。即使失去最后一座工厂，付款 House 仍可按管理器查询队列，或用 `CancelOperation` 的 `HouseProduction` 目标和订单 ID 取消并释放队列额度。[House 队列运行回归](../crates/engine-sim/tests/house_production.rs)
+`Scope=House` 按 House 和队列管理器共享容量与订单。每笔订单优先使用自己的工厂。尚未绑定选点会话的工厂不可用时，按槽位选择同 House、挂载对应能力且可用的后备工厂，并按该工厂的 `BuildSpeed` 结算进度。没有合格工厂的订单暂停并保留进度，让出并发槽，直到工厂恢复。即使失去最后一座工厂，付款 House 仍可按管理器查询队列，或用 `CancelOperation` 的 `HouseProduction` 目标和订单 ID 取消并释放队列额度。[House 队列运行回归](../crates/engine-sim/tests/house_production.rs)
 
 事件效果 `Eff_EnqueueAbility(Self|Source|Target,能力)` 使用选择器绑定工厂，并验证工厂挂载、启动条件、队列容量和费用。同桶竞争按队列、工厂槽位和能力 ID 仲裁；预付费用与其他计数器写入合并，事件改名不影响结果。[入队竞争运行回归](../crates/engine-sim/tests/event_enqueue.rs)
 
@@ -18,9 +20,17 @@
 
 黄金移动场景记录堵塞期间的已扣费用、恢复后成功出厂与第二笔订单销毁退款。远端生产规模场景在 32 玩家、20,000 实体下让 9,984 笔订单同时等待出口，并分批释放占用，记录工作量、等待和逐帧哈希。[运行回归](../crates/engine-sim/tests/production.rs) · [规模场景](../crates/engine-client/src/bin/support/scale_production.rs)
 
+## M4c-1 队列研发与选点
+
+[无产物研发 INI 原稿](../crates/engine-sim/tests/fixtures/unified_research.ini) 使用 House 队列、预付费用和 `Effects` 增加本 House 的研发计数，不配置 `ProduceEntity`。对应[回归源码](../crates/engine-sim/tests/unified_abilities.rs)覆盖暂停、取消退款、完成和阵营隔离。[选点研发原稿](../crates/engine-sim/tests/fixtures/unified_research_target.ini)展示队列中多段 `CastSteps`。
+
+有 `QueueManager` 的地面或 `Flight` 产物使用 `ExitOffsets`；无队列的 `ProduceEntity` 需要最终目标格。`Ballistic` 从施法者发射；队列产物优先使用明确选中的目标，否则按声明顺序使用第一个合法的 `ExitOffset`。常规产物和组合效果产物共用出生预检、登记和通知，各入口仍保留自己的调度顺序。复合队列订单在通知之前释放队列占位；直接主动能力的选点落位受阻时需重新选点，无选点生产则自动重试。[弹道产物 INI](../crates/engine-sim/tests/fixtures/unified_ballistic.ini) · [组合产物 INI](../crates/engine-sim/tests/fixtures/unified_product.ini) · [测试源码](../crates/engine-sim/tests/unified_abilities.rs)
+
 ## 工厂数据链与集结
 
-黄金 05 使用 `DataLink` 和 `EjectEffect=Eff_MoveTo(Child,RallyPoint)`。`RallyOffset` 相对工厂格定义集结目标。出厂效果可组合集结和普通叶效果，移动落点在同桶占位预检中确定。缺集结点时移动叶跳过，其余效果继续执行。运行器支持 `OnSourceLost=Keep` 与 `Detach`，并将数据链提供的标签和武器伤害倍率作为子体的独立贡献。`Keep` 在来源销毁后保留贡献；`Detach` 移除该链贡献，不清除子体独立拥有的标签或修饰器。`Transfer` 等其他失联策略在初始化时报不支持。[黄金原稿](../crates/engine-schema/tests/fixtures/rule_compiler/05_factory.ini) · [运行测试](../crates/engine-sim/tests/factory_data_link.rs)
+黄金 05 使用 `DataLink` 和 `EjectEffect=Eff_MoveTo(Child,RallyPoint)`。`RallyOffset` 相对工厂格定义集结目标。出厂效果可组合集结和普通叶效果，移动落点在同桶占位预检中确定。缺集结点时移动叶跳过，其余效果继续执行。已验收运行器支持 `OnSourceLost=Keep` 与 `Detach`，并将数据链提供的标签和武器伤害倍率作为子体的独立贡献。`Keep` 在来源销毁后保留贡献；`Detach` 移除该链贡献，不清除子体独立拥有的标签或修饰器。M4c-1 的 `Transfer` 显式筛选与失联行为见下文。[黄金原稿](../crates/engine-schema/tests/fixtures/rule_compiler/05_factory.ini) · [运行测试](../crates/engine-sim/tests/factory_data_link.rs)
+
+`OnSourceLost=Transfer` 要求显式声明 `TransferFilter`，`Keep` / `Detach` 不接受该字段；筛选器不支持 `Neutral` 关系或 `Source`，使用 `Source` 会在初始化时得到类型化诊断。同桶先清退贡献，再从共同后态按槽位选择首个与原来源同 House 的合格存活候选，排除退场实体；按稳定顺序先在临时反向图纳入已规划转接并判定是否成环，跳过成环候选后再批量应用。转接后重新求值数据链贡献；每帧固定 65,536 单位工作预算，无合格候选或预算耗尽时移除该链贡献，耗尽可诊断。[转接测试源码](../crates/engine-sim/tests/data_link_transfer.rs)
 
 `EjectEffect` 使用共享效果执行器，`Child` 是产出的单位，`Source` 是工厂。增益和移动可放在同一效果桶；无集结点时移动为空操作，目标不可用导致桶预检失败时整桶不提交。[组合效果运行回归](../crates/engine-sim/tests/eject_effects.rs)
 

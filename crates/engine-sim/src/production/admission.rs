@@ -68,7 +68,7 @@ impl Sim {
         }
         let def = self.rules.abilities.get(ability.0 as usize)?;
         let (key, used, capacity) = self.production_slots(factory, ability)?;
-        let charge = u64::try_from(def.charge_time?).ok()?;
+        let charge = u64::try_from(def.charge_time.unwrap_or(0)).ok()?;
         self.frame.checked_add(charge)?;
         if matches!(key, QueueKey::Entity(..))
             && let Some(lane) = self
@@ -81,7 +81,10 @@ impl Sim {
         {
             return None;
         }
-        let admission_cost = if def.cost_mode == Some(CostMode::DuringCharge) {
+        let admission_cost = if matches!(
+            def.cost_mode,
+            Some(CostMode::DuringCharge | CostMode::PayOnCast)
+        ) {
             None
         } else {
             def.cost
@@ -113,6 +116,7 @@ impl Sim {
             during_charge: def.cost_mode == Some(CostMode::DuringCharge),
             waiting_for_funds: false,
             held: false,
+            casting: false,
             clock: None,
             retry_due: None,
         };
@@ -153,17 +157,14 @@ impl Sim {
         ability: AbilityId,
     ) -> Option<(ProductionOrderId, Option<CounterId>)> {
         let (payer, cost) = self.production_candidate(factory, ability)?;
-        if let Some(AbilityCost { counter, amount }) = cost {
-            let target = SlotTarget::House(payer);
-            let old = self.counter_slot(target, counter)?;
-            let min = self.rules.counters()[counter.0 as usize].min;
-            if i128::from(old) - i128::from(amount) < i128::from(min) {
-                return None;
-            }
+        if let Some(AbilityCost { counter, amount }) = cost
+            && !self.operation_can_pay(payer, counter, amount)
+        {
+            return None;
         }
         let id = self.enqueue_prepaid(factory, ability)?;
         let changed = cost.and_then(|AbilityCost { counter, amount }| {
-            self.add_counter(SlotTarget::House(payer), counter, -amount)
+            self.operation_write_counter(payer, counter, -amount)
                 .then_some(counter)
         });
         Some((id, changed))

@@ -36,6 +36,8 @@ INI 的 `Entity.Components` 编译为 `Vec<Component>`，其他实体字段按 `
 
 **已实现**的实体标签使用分页位集，非默认实体计数值与 `Status` 按需挂载，销毁时清理对应条目。初始化支持 `Transform`、`Counters`、`EcaHost`、带生命上限的 `Vitality`、声明式状态及自动 `Weapons`。实体通过 `Locomotor` 引用移动器。投射物使用 `Ballistic`，`GroundTrack`、`GroundWheel` 和 `Infantry` 共用地面移动核心。`CommandQueue` 支持地图移动命令，UI 绑定和外观声明的执行由各自运行器接入。[状态契约](status.md) · [规则编译](rule-compiler.md)
 
+`Cond_HasStatus(Self,Timed)` 仅在所选实体的状态已激活且尚未过期时为真；等待验证、被禁用、过期或不存在时为假。有限状态的只读观察返回剩余帧数与配置总帧数，实体无效、状态未激活、已过期或永久时返回无值。House 条件只读观察使用调用方工作预算，验证和求值分别扣费，并区分预算耗尽与不支持的上下文。[状态和观察回归](../crates/engine-sim/tests/unified_abilities/priority_status_observation.rs)
+
 ### 3. 作用域标签
 
 INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件和效果携带 `ActorSelector`、`TagId(u32)` 与布尔值。标签定义与默认模板标签属于 `Rules`，活动标签状态属于 `engine-sim`。
@@ -59,6 +61,8 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 `[Filter:名称]` 的 `AllowRelation`、`RequireTags`、`ForbidTags` 和 `Condition` 编译为 `FilterDef` 的关系枚举、`TagId` 列表及条件操作列表；技能、施放步骤和武器槽通过 `FilterId` 引用。定义属于 `Rules`，拟读取的候选对象和关系属于仿真状态。
 
 **运行时验收**覆盖自动武器槽和事件 `SearchArea` 的候选筛选。筛选器按关系、必需标签、禁止标签、条件的顺序读取实体快照。支持 `Self`、`Ally` 和 `Enemy`，`Neutral` 由运行器报告尚不可执行。区域形状、排序与预算由[区域查询契约](adr-search-filter-cooldown.md)定义。
+
+`SortMode=HighestPriority` 可用 `PriorityTemplates=Tank(10),Worker(-3)` 和 `PriorityTags=Important(5),Exposed(-1)` 设置有符号整数权重。候选分数是匹配模板权重与所有当前匹配标签权重之和，未配置者贡献零；先按分数降序、同分按距离升序、再按句柄排序，之后截取 `MaxTargets`。模板和标签每个候选逐项扣既有区域查询预算，耗尽时整次查询失败且不提交部分结果；其他排序模式不扫描权重。非法引用、重复权重和其他排序模式配置权重均报编译错误。该排序可组合到维修、自动攻击和通用效果器目标选择，筛选依旧由 `Filter` 配置。[规则编译回归](../crates/engine-schema/tests/priority_status.rs) · [运行回归](../crates/engine-sim/tests/unified_abilities/priority_status_observation.rs)
 
 ### 7. 事件、条件与效果
 
@@ -84,7 +88,7 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 容器进出、挂点、蓝图确认及变形共用占位预检。同桶使用前态预留所有受影响的格；冲突或拓扑预算不足时丢弃整桶。施法重定位与其他改变位置或身份的效果可由 `Sequence` 显式安排先后。[拓扑契约](topology.md)
 
-挂载在武器槽中的自动瞬时伤害和发射实体能力已进入运行时。生产能力支持排队、扣费、出厂和取消，数据链以独立贡献处理 `Keep` 和 `Detach`。[生产队列与数据链](production.md) 有地图的主动能力支持充能、三种付费模式、多段选点和取消，按到期帧有界调度，捕获组与重定位在施法阶段直接绑定。[主动技能契约](abilities.md) 槽位筛选在移动后基于同一前态求值，冷却使用到期帧计时器。活动飞行从同一位置快照计算，提交位置后按槽位处理到达事件。发射归属使用发射事件前态。正半径范围伤害共享每帧 65,536 次分块和候选访问预算。[自动武器契约](automatic-weapons.md) · [飞行契约](projectile-flight.md)
+挂载在武器槽中的自动瞬时伤害和发射实体能力已进入运行时。生产能力支持排队、扣费、出厂和取消，数据链以独立贡献处理 `Keep`、`Detach` 和带显式筛选的 `Transfer`。[生产队列与数据链](production.md) 有地图的主动能力支持充能、三种付费模式、多段选点和取消，按到期帧有界调度，捕获组与重定位在施法阶段直接绑定。[主动技能契约](abilities.md) 槽位筛选在移动后基于同一前态求值，冷却使用到期帧计时器。活动飞行从同一位置快照计算，提交位置后按槽位处理到达事件。发射归属使用发射事件前态。正半径范围伤害共享每帧 65,536 次分块和候选访问预算。[自动武器契约](automatic-weapons.md) · [飞行契约](projectile-flight.md)
 
 ### 9. 移动器与指令链
 

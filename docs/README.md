@@ -1,6 +1,6 @@
 # VERA Atomic 文档总索引
 
-> **当前验证基线**：截至 `PR #58`（**Rules V25 / State Hash V34 / Replay V32**），已完成 **M0–M4b + Locomotor V2**；下一阶段为 **M4c（泛技能化大一统与局内体验打磨）→ M5（32 玩家迷雾、桥梁表面、实证并行与 CnCNet L2 锁步联机）→ M6 / V2**。
+> **基线与状态**：已验收历史基线为 **Rules V25 / State Hash V34 / Replay V32**，对应 M0–M4b 与 Locomotor V2。M4c-1 已通过本机回归与门禁，当前格式为 **Rules V26 / State Hash V35 / Replay V33**；远端双平台结果待验；M4c-2/3、M5（32 玩家迷雾、桥梁表面、实证并行与 CnCNet L2 锁步联机）及 M6 / V2 仍属规划。
 >
 > **总入口**：[工程约束合同](../AGENTS.md) · [项目概览与验证命令](../README.md)
 

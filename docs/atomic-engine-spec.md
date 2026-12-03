@@ -32,7 +32,7 @@
 | 决策维度 | 当前基线结论 | 说明与边界 |
 | :--- | :--- | :--- |
 | **V1 玩法兼容范围** | **通用原语底座 + V1 现代直觉经典遭遇战包** | 底层原子原语直接覆盖 YR 与高频扩展通用能力（护盾、拦截、护甲继承、替身等）；V1 官方预设包按现代直觉重做经典遭遇战（保留“神似”手感，不复刻 `Verses=2%` 挂标签或负伤害清寄生等历史怪癖），视觉聚焦现有 `SHP / VXL / TMP / PAL`（真彩序列帧留后期）；Ares / Phobos 老补丁 INI 批量迁移与战役 `TEvent`/`TAction` 触发器留待 M6 / V2 |
-| **父子数据链失联策略** | 编译期显式指定；运行期支持 `Keep` / `Detach` | 工厂与产出单位通过代数句柄建立数据链：`DataLink.OnSourceLost` 必须在规则中显式指定（`Keep` / `Detach` / `Transfer`），无隐式默认；`Transfer` 可解析但运行期尚不支持，列入 M4c-1；例如遥控坦克显式配 `OnSourceLost=Detach` |
+| **父子数据链失联策略** | 编译期显式指定；M4c-1 集成 `Transfer` | 工厂与产出单位通过代数句柄建立数据链：`DataLink.OnSourceLost` 必须在规则中显式指定（`Keep` / `Detach` / `Transfer`），无隐式默认；`Transfer` 与显式 `TransferFilter` 已通过 M4c-1 本机回归；例如遥控坦克显式配 `OnSourceLost=Detach` |
 | **高层封装 INI 语法** | **同时支持隐式兼容键值与显式模板调用** | 编译器加载期同时展开传统键值对（如 `Primary=120mm`、`Shield.Strength=300`）与显式模板语法（如 `@Preset=StandardShield(300)`） |
 | **V1 地形系统边界** | **原版高度/阻挡导入 + 稀疏瓦片 AE + 桥梁表面 ID** | 辐射等效果直接作为稀疏 AE 挂在地形瓦片上；桥梁作为普通实体通过表面 ID 取代 `OnBridge`；自由角点高度网格划入 V2 |
 | **现有 CnCNet 客户端接入** | **作为外围适配层分两阶段接入（L1 进 M2、L2 进 M5）** | 复用 Modder 现成的 DTA/XNA CnCNet 客户端处理大厅/选图/战役菜单；适配器严格隔离在 `engine-client` 与 `engine-net`，`engine-sim` 完全无感知，不与旧 `gamemd.exe` 跨引擎联机 |
@@ -160,7 +160,7 @@ flowchart TD
 | 5 | **Validators (判定条件)** | 静态编译的树/扁平谓词字节码（`AND/OR/NOT`） | 比较标签、距离、生命值、所属方、计数器数值、状态（如原 Mission）、地形表面 | 技能前置、武器选用条件、科技树按钮显隐、事件触发过滤 |
 | 6 | **Target Filters (目标筛选器)** | 基于 Chunk 空间网格的区域查询 + Validator 过滤 | 半径/扇形/全图、敌我关系、Tag 白/黑名单、抑制者/指引者节点、目标表面可达性 | 超武选区与屏蔽、武器索敌（含 **A 射 B 导**）、移动合法目的地（吞并 `MovementZone`） |
 | 7 | **ECA (事件-条件-效果器)** | 精准分桶订阅 `EventBus` + 深度限流 BFS `EffectQueue` + **可嵌套效果节点链** + **同步可改写伤害管线** + **一等计时器与声明式 `Status`** | 监听移动/开火/部署/转向/停止/进出容器(`OnEnterContainer`/`OnExitContainer`)/伤害拦截(`OnPreArmorDamage`/`OnPreTakeDamage`/`OnPreFatalDamage`/`OnPostTakeDamage`)/死亡/计时/计数变更；区域进出监听为待评估目标；`SearchArea`/`Set`/叶效果器沿 `(Caster, Source, Target)` 三锚点透传上下文；`Status` 聚合修饰器、周期计时、伤害响应、视觉层与 `DisableValidator`/`RemoveValidator`；同帧层数增删确定性合并；内置 `ForceMission`/`ClearTarget`/`TransferOwner`/`RestoreOwner`/`SetLocomotorOverride`/`SetControlFlags`/`TransformEntity`/`PreventDeath` | 护盾减伤（含自身护甲/上限/穿透）、点防御拦截、护甲遗传 `Verses` 计算、复仇/反馈、心控转移与还原、混乱毒气、强改移动器、单位变形、辐射瓦片 AE、10 动员兵触发造犀牛 |
-| 8 | **Unified Abilities (技能)** | 状态机 `Idle / Charging / Casting / Channeling / Cooldown`（M4c 向单条正交管线合流） | 现行 `TriggerMode` 为 `Active` / `Auto`；被动、持续等为设计目标。充能、冷却、费用、暂停取消与多段选点按现有分支能力支持；技能与 UI 解耦。M4c 计划消除主动、生产、武器三套分支的互斥隔离 | 原版超级武器（建筑绑定技能）、全部武器系统、工厂生产技能 + 队列管理器 + 父子数据链、科技研发 |
+| 8 | **Unified Abilities (技能)** | 状态机 `Idle / Charging / Casting / Channeling / Cooldown`（M4c 向单条正交管线合流） | 现行 `TriggerMode` 为 `Active` / `Auto`；被动、持续等为设计目标。充能、冷却、费用、暂停取消与多段选点按现有分支能力支持；技能与 UI 解耦。M4c-1 已通过主动与队列的共享效果步进、武器条件及可选费用的本机回归；各入口仍有自身能力限制 | 原版超级武器（建筑绑定技能）、全部武器系统、工厂生产技能 + 队列管理器 + 父子数据链、科技研发 |
 | 9 | **Locomotors & Command Chains** | 统一 `GroundGrid`（8 向 A* + 直行拉直 + `LandType`）× `VectorMotion`（Q32.32 3D 质点向量）× `VecDeque<CommandNode>`（`Locomotor V2` 已交付） | 统一驱动步兵、履带、轮式、海军/两栖、悬停/固定翼、瞬移与弹道；受控下降已有验证，具名降落伞待纯 INI 验证；支持 `Status.OverrideLocomotor`、`Eff_ApplyImpulse` 三维冲量、沿途碰撞、通用 `Crush` 碾压与安全离/落地占格 | 统一全部运动器；RA3 牛蛙式活体抛射；路径点排队巡逻；建筑蓝图 = 半透明无碰撞普通实体；AI 小队行动 |
 | 10 | **Data-Driven UI & Visual Layers** | 声明式画布节点 + 自动排布器 + 排序规则 + `UiBinding` 订阅 + **声明式视觉层（Visual Layers）** | 位置与功能解耦；面板切换；超武排序；**效果器动态授予/回收限时按钮**；计数器绑定；状态条件驱动多态动画（取代 `artmd` 组合膨胀）、步兵 `Sequence`/`InfDeath`、`FireFLH`/炮管后坐、粒子、`Smudge`/`VoxelAnim`/`Paintball`/光源 | 侧边栏、建造页签、第二经济数字条、动态技能按钮、科技树、建筑/单位全表现层 |
 
@@ -252,7 +252,7 @@ flowchart TD
 | **C5** | **确定性与第一天回放** | `engine-sim` 禁用墙钟与非确定浮点；随机数由 `(frame, pass_seed, entity_handle)` 派生每实体独立流。从 M1 起内建指令录像 + 逐帧 `state_hash` | 每次 CI 跑跨平台/多核回放哈希比对，不一致直接红灯 |
 | **C6** | **事件零轮询、顺序无关与熔断** | 事件按类型与实体模板分桶。同桶规则基于同一前态批量求值，先后依赖由显式事件阶段或串联事件表达。计时器按到期帧索引，派生事件按广度优先处理。深度上限为 16，并执行单链与全帧派生预算。超限记录诊断并熔断 | 保留循环熔断与事件重命名回归。诊断带规则 ID，可通过符号表定位 INI。M2 补齐来源展示 |
 | **C7** | **并行读写分离与表现防火墙** | 计算阶段通过局部写集递交跨实体写入，冲突按确定顺序仲裁，阶段末权威提交。当前地面移动单线程顺序更新临时预留表，M5 接入独立意向收集与并行计算。应用入口装配仿真与协议，表现库只消费帧快照协议，`UiBindingPacket` 随 M4 接入 | 锁定 crate 依赖边界与表现数据所有权，禁止整世界 `Clone` |
-| **C8** | **句柄隔离、`EntityStore` 与静态一致性** | 内部关系使用 `EntityHandle(slot, gen)`，外部命令使用不透明实体 ID。`Move`、`Patrol` 校验存活与所属 House，`Spawn`、`Despawn`、`AddCounter`、`SetAlliance` 由可信入口提交。由 `EntityStore` 维护等长与哈希不变量。数据链声明 `OnSourceLost = Keep \| Detach \| Transfer`；现行运行期支持 `Keep` / `Detach`，`Transfer` 待 M4c-1。实体同名标签冲突报错，组件与字段保持单一真相，静态环检查报告各循环组的全部构环引用 | 数据链与静态校验、平行表等长不变量、玩家命令归属回归 |
+| **C8** | **句柄隔离、`EntityStore` 与静态一致性** | 内部关系使用 `EntityHandle(slot, gen)`，外部命令使用不透明实体 ID。`Move`、`Patrol` 校验存活与所属 House，`Spawn`、`Despawn`、`AddCounter`、`SetAlliance` 由可信入口提交。由 `EntityStore` 维护等长与哈希不变量。数据链声明 `OnSourceLost = Keep \| Detach \| Transfer`；`Keep` / `Detach` / `Transfer` 及显式筛选均有本机运行回归。实体同名标签冲突报错，组件与字段保持单一真相，静态环检查报告各循环组的全部构环引用 | 数据链与静态校验、平行表等长不变量、玩家命令归属回归 |
 | **C9** | **8-Crate 单向 DAG 与文件上限** | 物理拆分为 8 个单向小 Crate；单业务文件软上限 **1,000 行**（超过即拆） | CI 检查单文件行数与 `Cargo.lock`/workspace 拓扑 |
 | **C10** | **双层 INI 封装铁律** | 原子原语与高层预设（隐式兼容 + `@Preset` 模板）同步交付；Mod 管理器仅提供轻量自动重命名/引用补正，绝不将“任意混装零冲突”设为引擎目标 | 预设包编译等价性测试（预设展开产物 == 手写原子表） |
 | **C11** | **6 大黄金纯 INI 回归门禁** | CI 持续验证 6 个纯 INI 静态编译夹具；运行时端到端按 M2/M3 阶段逐项验收 | 主干必过测试，不得跳过或放宽断言 |
@@ -279,8 +279,8 @@ flowchart LR
     M6 --> V2["V2 角点高度网格与立体多层桥"]
 ```
 
-- **M0–M4b 与 Locomotor V2（已完成）**：规则编译器、8-Crate 边界、ECA 总线、伤害管线、双模队列与数据链、wgpu 硬件深度渲染、F3/F5 创作者调试、15 TPS + 亚帧插值、`cpal` 音频、双 AI 无头与零售 Anytown 闭环，以及 `LandType` / 8 向寻路 / 3D 定点数向量核心 / 冲量抛射 / 空军 / 撞墙 / 碾压均已合入主干并持续回归（基线 **Rules V25 / State Hash V34 / Replay V32**）。
-- **M4c（当前下一阶段）：泛技能化大一统与局内体验打磨**：打通 `abilities`、`production`、`weapons` 三套校验与蓄力孤岛，建立单条正交 `[Ability:*]` 管线，在现有 `DataLink` 结构补齐 `Transfer` 并交付显式目标优先级权重；推进状态/条件驱动的限时动态 UI 按钮、可选 YR 皮肤与局内 Esc 覆层、统一 House 条件及用户窗口手动试玩；以 2 万实体混战剖析和按实测决定的标签共享完成规模收口（严格局内，绝不建设局外大厅/主菜单）。
+- **M0–M4b 与 Locomotor V2（已完成）**：规则编译器、8-Crate 边界、ECA 总线、伤害管线、双模队列与数据链、wgpu 硬件深度渲染、F3/F5 创作者调试、15 TPS + 亚帧插值、`cpal` 音频、双 AI 无头与零售 Anytown 闭环，以及 `LandType` / 8 向寻路 / 3D 定点数向量核心 / 冲量抛射 / 空军 / 撞墙 / 碾压均已合入主干并持续回归（已验收历史基线 **Rules V25 / State Hash V34 / Replay V32**）；M4c-1 本机验收格式 **Rules V26 / State Hash V35 / Replay V33**；远端双平台结果待验。
+- **M4c（当前阶段）：泛技能化大一统与局内体验打磨**：M4c-1 已通过主动与队列共用效果步进、武器条件及可选费用、`DataLink` 的 `Transfer` 与显式目标优先级权重的本机回归；M4c-2/3 计划推进状态/条件驱动的限时动态 UI 按钮、可选 YR 皮肤与局内 Esc 覆层、统一 House 条件、用户窗口手动试玩及 2 万实体混战剖析和按实测决定的标签共享（严格局内，绝不建设局外大厅/主菜单）。
 - **M5（规模、迷雾、桥梁与联机）**：32 玩家战争迷雾（残影留表现层）、`SurfaceId(u16)` 桥梁与 `Clearance` 净空图、实证只读阶段并行化、规范态确定性快照、CnCNet L2 锁步联机与 `< 15ms / < 4ms` 性能验收。
 - **M6（生态迁移与模组分发）**：RA2/YR/Ares/Phobos INI 迁移脚本与差异清单、去符号 `.vrules` 与署名 `.vpak`/`.fingerprints`、Schema 稳定后的 LSP 与可视化模板工程词典导出、轻量 Mod 混装管理器（自动重命名/引用补正，不承诺无冲突）。
 - **V2（地图底座演进）**：自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、原版战役触发器迁移与可选隔离极客扩展口（保持纯 INI 生态底线）。

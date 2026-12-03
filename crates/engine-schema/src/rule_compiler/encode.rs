@@ -131,7 +131,7 @@ plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceL
 plain_enum!(LocomotorMode { LocomotorMode::GroundTrack => 0, LocomotorMode::GroundWheel => 1, LocomotorMode::Infantry => 2, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4, LocomotorMode::Teleport => 5 });
 plain_enum!(InitialAim { InitialAim::None => 0, InitialAim::Full => 1, InitialAim::Horizontal => 2 });
 plain_enum!(SplashShape { SplashShape::Circle => 0, SplashShape::Square => 1, SplashShape::Sphere => 2 });
-plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort::LowestHp => 2, AreaSort::DeterministicRandom => 3 });
+plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort::LowestHp => 2, AreaSort::DeterministicRandom => 3, AreaSort::HighestPriority => 4 });
 plain_enum!(AreaLayer { AreaLayer::Ground => 0, AreaLayer::Air => 1, AreaLayer::Subterranean => 2 });
 plain_enum!(Color { Color::Blue => 0, Color::Red => 1, Color::Green => 2, Color::Yellow => 3, Color::White => 4 });
 plain_enum!(CounterComparison { CounterComparison::Greater => 0, CounterComparison::GreaterOrEqual => 1, CounterComparison::Less => 2 });
@@ -210,6 +210,7 @@ impl Encode for EventOp {
 impl Encode for ConditionOp {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
+            Self::HasStatus(actor, status) => variant!(out, 15, actor, status),
             Self::HasTag {
                 actor,
                 tag,
@@ -448,8 +449,27 @@ record!(SearchAreaDef {
     layer,
     surface_id,
     index_tag,
-    target_filter
+    target_filter,
+    priority_profile
 });
+impl Encode for AreaPriorityDef {
+    fn encode(&self, out: &mut Vec<u8>) {
+        u32::try_from(self.templates.len())
+            .expect("priority templates exceed u32")
+            .encode(out);
+        for (id, weight) in &self.templates {
+            id.encode(out);
+            weight.encode(out);
+        }
+        u32::try_from(self.tags.len())
+            .expect("priority tags exceed u32")
+            .encode(out);
+        for (id, weight) in &self.tags {
+            id.encode(out);
+            weight.encode(out);
+        }
+    }
+}
 record!(WeaponSlotDef {
     search_area,
     ability,
@@ -470,6 +490,7 @@ record!(CastStepDef {
 });
 record!(DataLinkDef {
     on_source_lost,
+    transfer_filter,
     conditions,
     apply_to_child
 });
@@ -586,7 +607,7 @@ record!(TileResourceDef {
 });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 25];
+    let mut out = vec![0x56, 0x41, 0, 26];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -598,6 +619,7 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.abilities.encode(&mut out);
     tables.filters.encode(&mut out);
     tables.search_areas.encode(&mut out);
+    tables.area_priorities.encode(&mut out);
     tables.weapon_slots.encode(&mut out);
     tables.ui_bindings.encode(&mut out);
     tables.cast_steps.encode(&mut out);

@@ -126,7 +126,7 @@ impl AutoProduction {
                     .copied()
                     .filter(|id| {
                         let def = &rules.abilities[id.0 as usize];
-                        def.trigger_mode == Some(TriggerMode::Auto) && def.produce_entity.is_some()
+                        def.trigger_mode == Some(TriggerMode::Auto) && def.queue_manager.is_some()
                     })
                     .collect();
                 abilities.sort_unstable();
@@ -147,7 +147,7 @@ impl AutoProduction {
             condition_counters: vec![false; rules.counters().len()],
         };
         for (index, ability) in rules.abilities.iter().enumerate() {
-            if ability.trigger_mode != Some(TriggerMode::Auto) || ability.produce_entity.is_none() {
+            if ability.trigger_mode != Some(TriggerMode::Auto) || ability.queue_manager.is_none() {
                 continue;
             }
             if let Some(cost) = ability.cost

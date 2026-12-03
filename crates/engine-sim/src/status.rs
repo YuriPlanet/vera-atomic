@@ -8,6 +8,7 @@ use std::num::NonZeroUsize;
 use storage::DenseSparseSet;
 use timers::{TimerKind, TimerTarget};
 
+mod observation;
 mod queue;
 
 #[derive(Clone, Copy)]

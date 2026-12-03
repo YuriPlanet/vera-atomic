@@ -28,6 +28,12 @@ pub(super) fn condition_supported(rules: &Rules, c: Condition) -> bool {
             entity(a) && entity(b)
         }
         Condition::OwnerHasEntityWithTag(_) => true,
+        Condition::HasStatus(actor, status) => {
+            matches!(
+                actor,
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+            ) && rules.statuses.get(status.0 as usize).is_some()
+        }
         _ => false,
     })
 }
@@ -73,6 +79,18 @@ impl Sim {
                 Relation::Enemy
             }
         };
+        self.target_filter_with_relation(filter, event, target, relation, default_relation, budget)
+    }
+
+    pub(super) fn target_filter_with_relation(
+        &self,
+        filter: Option<&FilterDef>,
+        event: Event,
+        target: SlotHandle,
+        relation: Relation,
+        default_relation: Option<Relation>,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
         let Some(filter) = filter else {
             return Ok(true);
         };

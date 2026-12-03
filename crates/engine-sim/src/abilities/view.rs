@@ -77,11 +77,12 @@ impl Sim {
             selected: active.and_then(|s| s.selection.map(|v| v.public)),
             cooldown_until,
             waiting_for_funds: active.is_some_and(|s| s.waiting_for_charge_funds),
-            suspended: active.is_some_and(|_| !self.is_spatial(caster)),
+            suspended: active.is_some_and(|s| self.cast_is_held(s) || !self.is_spatial(caster)),
             zero_speed: active.is_some_and(|s| {
                 s.charging()
                     && !s.clock.running()
                     && !s.waiting_for_charge_funds
+                    && !s.held
                     && self.is_spatial(caster)
             }),
             busy: session.is_some(),

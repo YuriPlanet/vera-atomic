@@ -1,8 +1,16 @@
 # 主动技能与多段选点
 
+> M4c-1 本机回归和门禁已通过，当前格式为 Rules V26 / State Hash V35 / Replay V33。双平台 CI、用户窗口操作及图形设备表现尚待实测。
+
 `RequestAbility` 带玩家 House、施法实体和能力 ID。成功请求后，可从只读快照取得 `CastId`，用 `SelectAbilityTarget` 提交实体或格子，用 `CancelOperation` 的 `EntityCast` 目标取消指定会话。命令入口校验施法者及其 House，过期 ID 无法操作新会话。
 
 省略 `ChargeTime` 时按零帧充能，`Cooldown` 在最后阶段成功后开始。`Cost=Money(100)` 引用正数 House 计数费用。`Prepay` 请求时扣款，`DuringCharge` 在实际产生下一笔费用时扣款，余额不足时暂停并等待同一账户入账。`PayOnCast` 随最后阶段首笔有效效果事务提交。取消退还已付金额。每个会话每帧最多处理一次充能结算，效果执行与重试另受每帧 256 次尝试上限约束。`RechargeSpeed` 按 Q32.32 倍率更新剩余进度，归零或进入容器时暂停，出容器后保留原会话与已付金额。捕获区域消耗空间查询预算，全局最多保留 65,536 个捕获成员关系。[充能与容器回归](../crates/engine-sim/tests/charge_scheduler.rs)
+
+## M4c-1 共享能力
+
+主动与队列能力接入共享的具名效果步进、`StartCondition`、充能和费用处理；队列可只运行 `Effects` 而不声明 `ProduceEntity`。队列充能后的多段选点复用 `CastId`，订单保留队列位置和费用所有权，`Hold` 可暂停选点。已绑定选点会话的来源或捕获实体失效时取消订单并退款；未绑定会话的 House 待办仍可由合格工厂接手。[无产物研发 INI 原稿](../crates/engine-sim/tests/fixtures/unified_research.ini) · [选点研发 INI 原稿](../crates/engine-sim/tests/fixtures/unified_research_target.ini) · [回归源码](../crates/engine-sim/tests/unified_abilities.rs)
+
+武器入口支持 `StartCondition` 和可选费用：武器费用须使用 `PayOnCast`，账户为 House 计数器或武器实体已挂载的 Entity 计数器，余额按计数器 `Min` 检查；每次连射分别付费。费用与首个有效效果或 `Sequence` 同桶提交；无效效果、预算拒绝或提交失败不扣款，也不启动冷却。武器入口仍不支持 `ChargeTime` 和 `CastSteps`，不能将主动技能的所有字段直接套用到武器。[武器条件与费用回归源码](../crates/engine-sim/tests/unified_abilities/m4c_weapon_cost.rs)
 
 ## 黄金 04：两次选格
 

@@ -1,12 +1,12 @@
 # VERA Atomic 路线图
 
-更新于 2026 年 12 月 3 日，记录至已合入的 `Locomotor V2`（截至 `PR #58`）及后续 **M4c → M5 → M6 → V2** 规划。阶段编号沿用《原子化 INI 驱动 RTS 引擎》规格书，打勾表示已通过条目所列范围的验证。[文档总索引](README.md) · [总规格](atomic-engine-spec.md)
+更新于 2026 年 12 月 3 日，记录至已合入的 `Locomotor V2`、本机验收通过的 M4c-1 及后续 **M4c-2/3 → M5 → M6 → V2** 规划。阶段编号沿用《原子化 INI 驱动 RTS 引擎》规格书，打勾表示已通过条目所列范围的验证。[文档总索引](README.md) · [总规格](atomic-engine-spec.md)
 
 M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已通过真实地图导入、地面移动、最小客户端、满 1,000 个实体的窗口追加巡逻及逐帧回放验收。M2 前置底座已通过仿真数据布局、表现缓存、模块职责及双平台规模验收。[架构图纸](architecture.md) · [工作区验证](../README.md#工作区与验证)
 
 ## 当前基线与阶段总览
 
-- **当前已验证格式基线**：**Rules V25** · **State Hash V34** · **Replay V32**（截至 `PR #58`）。
+- **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机验收格式为 **Rules V26** · **State Hash V35** · **Replay V33**；远端双平台结果待验。
 - **产品边界锁定**：外部启动器为 CnCNet 客户端，本仓库**只负责局内引擎**（不开发局外大厅、联机房间或主菜单壳 UI）。
 
 | 阶段 | 状态 | 核心定位与验证门禁 |
@@ -14,7 +14,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 | **M0 – M3** | ✅ 已闭环 | 8-Crate 与门禁、6 套黄金 INI、`EntityStore`/ECA/伤害/状态、统一容器挂点、双模队列与数据链 |
 | **M4a – M4b** | ✅ 代码闭环 | 硬件深度 SHP/VXL/TMP、F3/F5 热重载、15 TPS+插值、`cpal` 音频、双 AI 无头与零售 Anytown 闭环（窗口手动实测待补） |
 | **Locomotor V2** | ✅ 已交付 | `PR #56–#58`：`LandType`、8 向/拉直、`VectorMotion`、三维冲量与活体抛射、空军、撞墙与碾压 |
-| **M4c（下一阶段）** | 🚧 待推进 | **泛技能化大一统**（打通 `abilities`/`production`/`weapons` 三孤岛）、动态限时 UI 按钮、显式优先级权重、窗口实测与 2 万实体剖析收口 |
+| **M4c（当前阶段）** | 🚧 M4c-1 本机通过、远端待验；M4c-2/3 待推进 | **泛技能化大一统**（打通 `abilities`/`production`/`weapons` 三孤岛）、动态限时 UI 按钮、显式优先级权重、窗口实测与 2 万实体剖析收口 |
 | **M5** | 📋 已规划 | 32 玩家迷雾、`SurfaceId` 桥梁与 `Clearance` 净空图、实证并行、快照重连与 CnCNet L2 联机 |
 | **M6** | 📋 已规划 | RA2/Ares/Phobos 迁移脚本、去符号 `.vrules`、`.vpak`/`.fingerprints`、Schema 稳定后 LSP/构筑器导出、轻量混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
@@ -93,12 +93,12 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] 交付保留生命比例的同格新代际变形，以及 `TransferOwner`、`RecordOwner`、`RestoreOwner` 归属组合。经验、计数器、挂载态和其他控制原语留待后续切片。[变形与归属](topology.md)
 - [x] 交付单厂 FIFO 生产队列、成功入队扣费、堵塞等待、真实出厂事件与销毁退款。规则 V16、状态 V23、录像 V21。[运行契约与回归](production.md)
 - [x] 扩展 `QueueManager` 支持双模生产配置（`Scope=Entity` 每厂独立产线为默认，`Scope=House` 阵营共享队列配主厂失效回退，均支持 `SingleThread` / `MultiThread_Parallel` 与 `Concurrency`）与 `ModifierStack` 速率倍乘（`BuildSpeed` / `RechargeSpeed`，支持归零暂停与变更时惰性重算进度）。
-- [x] 验收陆地多格建筑蓝图确认、出厂集结与父子数据链失联的 `Keep` 和 `Detach`。海陆混合占地、`Bib`、最近边缘测距、碾压与 `Transfer` 列入后续切片；当前 `Transfer` 可解析但运行期未支持，计划于 M4c-1 补齐。[黄金 05](production.md#工厂数据链与集结)
+- [x] 验收陆地多格建筑蓝图确认、出厂集结与父子数据链失联的 `Keep` 和 `Detach`。海陆混合占地、`Bib`、最近边缘测距、碾压与 `Transfer` 列入后续切片；当时 `Transfer` 可解析但运行期未支持，M4c-1 已通过本机回归。[黄金 05](production.md#工厂数据链与集结)
 - [x] 友军局部主动让格。实际阻塞时，闲置的同联盟单格单位按固定四邻格顺序寻找空位，以现有移动速率让出一格。保留敌军卡位、移动预留和离散停格。单格产品的工厂出口复用相同逻辑。[纯 INI 回归](../crates/engine-sim/tests/local_yield.rs) · [规模场景](../crates/engine-client/src/bin/support/scale_yielding.rs)
 - [x] 黄金 06 按 House 累计实际出厂并完成奖励排产，覆盖余量、工厂等待、退款补发和阵营隔离。黄金 02 验收固定路线、原子采矿转移及本 House 卸货。规则 V17、状态 V24、录像 V22。[生产与经济回归](production.md)
 - [x] 黄金 02、04、05、06 原稿进入运行时回归。规则 V19、状态 V26、录像 V24。
 - [x] M3 审查整改统一调度与取消，支持区域目标组、事件入队、出厂效果链与动态数据链，修正变形锚点和蓝图显示。规则 V20、状态 V27、录像 V25。[技能](abilities.md) · [生产](production.md) · [拓扑](topology.md)
-- [x] 冻结 M3 基线。House 队列在零工厂时可查询和取消，实体生产离图停表，透明度由客户端从规则求值，运行时拒载带具体字段或操作。规则 V20、状态 V28、录像 V26。生产分期扣费、单实体多队列与自动排产合并随后续切片推进；`SourceLost::Transfer` 可解析但运行期尚未支持，计划于 M4c-1 推进。[生产契约](production.md) · [拒载回归](../crates/engine-sim/tests/runtime_support.rs)
+- [x] 冻结 M3 基线。House 队列在零工厂时可查询和取消，实体生产离图停表，透明度由客户端从规则求值，运行时拒载带具体字段或操作。规则 V20、状态 V28、录像 V26。生产分期扣费、单实体多队列与自动排产合并随后续切片推进；当时 `SourceLost::Transfer` 可解析但运行期尚未支持，M4c-1 已通过本机回归。[生产契约](production.md) · [拒载回归](../crates/engine-sim/tests/runtime_support.rs)
 
 ## M4a 最小可玩垂直切片
 
@@ -138,9 +138,11 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 ### M4c-1 泛技能化大一统（Unified Ability Pipeline）
 
-- [ ] 打通 `abilities`、`production` 与 `weapons` 三套校验与执行孤岛，建立单条正交 `[Ability:*]` 管线（`Trigger × StartCondition/Cooldown × QueueManager/Charge/CostMode/Hold/Cancel × CastSteps × ProduceEntity &/or Effects`），消除主动技能禁 `StartCondition`/`QueueManager`/`Hold` 与生产技能禁 `Cooldown`/`Effects`/`CastSteps` 的互斥限制。
-- [ ] 收拢 `abilities/charge.rs` 与 `production/charge.rs` 重复托管、分期扣费与停表暂停实现；现行工厂已支持地面与 `Flight` 子实体出厂及集结，M4c 增加选点/弹道出厂；用纯 INI 回归验证“蓄力花钱武器 / 选点空降生产 / 科技研发共享队列 / 直接挂载 `StartCondition=HasPower` 的超武”。
-- [ ] 在现有 `DataLink` 结构中补齐 `Transfer`，落实显式透明的目标优先级权重排序（替代黑盒 `GreatestThreat` 公式）；该切片计划格式为 Rules V26 / State Hash V35 / Replay V33，实际以实现、语义差分及验收为准。
+本机依次通过依赖门禁、格式、严格 Clippy 和锁定依赖的工作区测试；定向统一能力 33/33、数据链 7/7 通过。两份 500 帧黄金回放、第 200 帧输入差分和独立进程录制/校验通过。Windows 与 Linux CI、20,000 实体混战剖析、用户窗口和图形设备实测仍待完成。
+
+- [x] 本机回归主动与队列共享效果步进、`StartCondition`、费用、暂停取消和多段选点；武器支持条件及可选费用，各入口仍遵守自身支持范围。[统一能力用例](../crates/engine-sim/tests/unified_abilities.rs) · [武器费用用例](../crates/engine-sim/tests/unified_abilities/m4c_weapon_cost.rs)
+- [x] 本机回归无产物研发、队列与直接能力产物、`Ballistic` 选点、效果和出厂事务；订单选点期间保留队列占位与费用所有权。[研发原稿](../crates/engine-sim/tests/fixtures/unified_research.ini) · [组合产物原稿](../crates/engine-sim/tests/fixtures/unified_product.ini) · [能力契约](abilities.md) · [生产契约](production.md)
+- [x] 本机回归带显式 `TransferFilter` 的数据链转接和目标优先级权重排序。当前格式 Rules V26 / State Hash V35 / Replay V33。[数据链用例](../crates/engine-sim/tests/data_link_transfer.rs) · [排序用例](../crates/engine-sim/tests/unified_abilities/priority_status_observation.rs)
 
 ### M4c-2 局内体验与动态 UI 收口
 

@@ -31,6 +31,24 @@ pub(super) fn supported(rules: &Rules, area: SearchAreaDef) -> bool {
         && area
             .target_filter
             .is_none_or(|filter| target_filter::supported(rules, filter))
+        && match (area.sort_mode, area.priority_profile) {
+            (AreaSort::HighestPriority, Some(id)) => rules
+                .area_priorities
+                .get(id as usize)
+                .is_some_and(|profile| {
+                    profile
+                        .templates
+                        .iter()
+                        .all(|(id, _)| (id.0 as usize) < rules.templates().len())
+                        && profile
+                            .tags
+                            .iter()
+                            .all(|(id, _)| (id.0 as usize) < rules.tag_count())
+                }),
+            (AreaSort::HighestPriority, None) => false,
+            (_, None) => true,
+            (_, Some(_)) => false,
+        }
 }
 
 pub(super) fn layer(value: AreaLayer) -> Layer {
@@ -44,6 +62,7 @@ pub(super) fn layer(value: AreaLayer) -> Layer {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct AreaMatch {
     rank: i128,
+    tie_distance: i128,
     pub(super) entity: SlotHandle,
 }
 
@@ -169,11 +188,35 @@ impl Sim {
                     AreaSort::DeterministicRandom => i128::from(engine_math::mix_u64(
                         sort_seed ^ (u64::from(target.slot) << 32) ^ u64::from(target.generation),
                     )),
+                    AreaSort::HighestPriority => {
+                        let profile =
+                            &self.rules.area_priorities[area.priority_profile.ok_or(())? as usize];
+                        let mut score = 0_i128;
+                        let template = self.template_slot(target);
+                        for &(id, weight) in &profile.templates {
+                            spatial::spend(budget)?;
+                            if template == Some(id) {
+                                score += i128::from(weight);
+                            }
+                        }
+                        for &(id, weight) in &profile.tags {
+                            spatial::spend(budget)?;
+                            if self.has_tag_slot(SlotTarget::Entity(target), id) {
+                                score += i128::from(weight);
+                            }
+                        }
+                        -score
+                    }
                 };
                 visit(
                     AreaMatch {
                         entity: target,
                         rank,
+                        tie_distance: if area.sort_mode == AreaSort::HighestPriority {
+                            distance
+                        } else {
+                            0
+                        },
                     },
                     bound,
                     pose,
