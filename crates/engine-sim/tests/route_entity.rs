@@ -9,9 +9,27 @@ use std::sync::Arc;
 
 const INPUT: &str = include_str!("fixtures/route-entity.ini");
 
+fn with_flight(input: &str, flight: &str) -> Box<str> {
+    let normalized = input.replace("\r\n", "\n");
+    let ground = "Mode=GroundTrack\nSpeed=1";
+    assert_eq!(normalized.matches(ground).count(), 1);
+    normalized
+        .replacen(ground, flight.trim_end_matches('\n'), 1)
+        .into_boxed_str()
+}
+
 #[test]
 fn earlier_entity_service_filling_another_actor_cancels_its_stale_load() {
-    let ini = INPUT.replace("Mode=GroundTrack\nSpeed=1", "Mode=Flight\nSpeed=0.5\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5")
+    for input in [
+        INPUT.replace("\r\n", "\n"),
+        INPUT.replace("\r\n", "\n").replace('\n', "\r\n"),
+    ] {
+        check_earlier_entity_service(&input);
+    }
+}
+
+fn check_earlier_entity_service(input: &str) {
+    let ini = with_flight(input, "Mode=Flight\nSpeed=0.5\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5")
         .replace("Eff_AddCounter(Self,Cargo,1),Eff_AddCounter(Source,Stock,-1)",
             "Eff_AddCounter(Self,Cargo,1),Eff_AddCounter(Source,Stock,-1),Eff_SearchArea(Self,FillArea,FillActor)")
         + "[SearchArea:FillArea]\nRadius=2\nIndexTag=Carrier\nMaxTargets=2\n[Effect:FillActor]\nOp=Eff_SetCounter(Target,Cargo,1)\n";
@@ -141,6 +159,15 @@ fn entity_source_and_destination_reuse_one_route_with_source_binding() {
 
 #[test]
 fn hover_and_fixed_wing_share_the_entity_endpoint_route() {
+    for input in [
+        INPUT.replace("\r\n", "\n"),
+        INPUT.replace("\r\n", "\n").replace('\n', "\r\n"),
+    ] {
+        check_flight_routes(&input);
+    }
+}
+
+fn check_flight_routes(input: &str) {
     for (kind, flight) in [
         (
             "hover",
@@ -151,7 +178,7 @@ fn hover_and_fixed_wing_share_the_entity_endpoint_route() {
             "Mode=Flight\nSpeed=0.5\nMinSpeed=0.25\nTurnRate=0.1\nCirclingRadius=2\nPreferredHeight=2\nLiftRate=0.5\n",
         ),
     ] {
-        let ini = INPUT.replace("Mode=GroundTrack\nSpeed=1\n", flight);
+        let ini = with_flight(input, flight);
         let compiled = compile_ini("flight-route.ini", &ini).unwrap();
         let ground = TerrainCell {
             land_type: 0,
