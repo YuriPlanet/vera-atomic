@@ -217,67 +217,47 @@ impl Sim {
                 }
             }
         }
-        // Derive all production and ability refunds only after conflict checks.
+        // Resolve refund identities against the shared pre-state. Factory
+        // attribution wins when the same queued operation is also invalidated
+        // through a captured member; no lifecycle mutation occurs here.
         let mut refundable = destroyed;
         refundable.append(&mut invalidated);
         refundable.sort_unstable_by_key(|(entity, write)| (*entity, write.rule));
         refundable.dedup_by_key(|(entity, _)| *entity);
+        let mut refund_operations = Vec::new();
         for &(factory, write) in &refundable {
             if self.is_alive_slot(factory) {
-                self.production_refunds(factory, |payer, counter, amount| {
-                    writes.push(PendingWrite {
-                        target: SlotTarget::House(payer),
-                        op: Write::Counter(
-                            counter,
-                            CounterWrite {
-                                amount: i128::from(amount),
-                                set: None,
-                            },
-                        ),
-                        rule: write.rule,
-                        event: write.event,
-                        damage_origin: None,
-                    })
+                self.visit_production_refund_operations(factory, |operation| {
+                    refund_operations.push(operation);
+                    self.append_operation_refund(writes, operation, write);
                 });
             }
         }
+        // Queue entries have distinct owners; this sorted prefix identifies
+        // operations already credited through their retiring factory.
+        refund_operations.sort_unstable();
+        let factory_count = refund_operations.len();
         if let Some(&(_, origin)) = refundable
             .iter()
             .min_by_key(|(_, write)| (write.target, write.rule))
         {
             let invalidated: Vec<_> = refundable.iter().map(|(entity, _)| *entity).collect();
-            for (_, _, house, counter, amount) in self.ability_refunds_for_destroy(&invalidated) {
-                writes.push(PendingWrite {
-                    target: SlotTarget::House(house),
-                    op: Write::Counter(
-                        counter,
-                        CounterWrite {
-                            amount: i128::from(amount),
-                            set: None,
-                        },
-                    ),
-                    rule: origin.rule,
-                    event: origin.event,
-                    damage_origin: None,
-                });
-            }
-            for (lane, order, caster) in self.queued_casts_invalidated_by(&invalidated) {
-                if let Some((house, counter, amount)) =
-                    self.production_refund_for_queued(lane, order, caster, &invalidated)
+            for (operation, queued) in self.invalidated_cast_operations(&invalidated) {
+                if refund_operations[..factory_count]
+                    .binary_search(&operation)
+                    .is_ok()
                 {
-                    writes.push(PendingWrite {
-                        target: SlotTarget::House(house),
-                        op: Write::Counter(
-                            counter,
-                            CounterWrite {
-                                amount: i128::from(amount),
-                                set: None,
-                            },
-                        ),
-                        rule: origin.rule,
-                        event: origin.event,
-                        damage_origin: None,
-                    });
+                    continue;
+                }
+                let record = self.operation_store.record(operation);
+                let credit = record.refund_credit().is_some();
+                // A queued session is marked even if it has no credit, matching
+                // invalidation cleanup of a still-executing selection session.
+                if queued || credit {
+                    refund_operations.push(operation);
+                    if credit {
+                        self.append_operation_refund(writes, operation, origin);
+                    }
                 }
             }
         }
@@ -460,7 +440,31 @@ impl Sim {
             remaining: rewrite.map_or(self.damage.remaining, |(remaining, _)| remaining),
             topology: prepared_topology,
             retired,
+            refund_operations,
         })
+    }
+
+    fn append_operation_refund(
+        &self,
+        writes: &mut Vec<PendingWrite>,
+        operation: crate::operation_store::OperationHandle,
+        origin: PendingWrite,
+    ) {
+        let record = self.operation_store.record(operation);
+        let cost = record.cost.expect("refundable operation cost");
+        writes.push(PendingWrite {
+            target: SlotTarget::House(record.payer),
+            op: Write::Counter(
+                cost.counter,
+                CounterWrite {
+                    amount: i128::from(record.paid),
+                    set: None,
+                },
+            ),
+            rule: origin.rule,
+            event: origin.event,
+            damage_origin: None,
+        });
     }
 
     fn counter_write_candidate(

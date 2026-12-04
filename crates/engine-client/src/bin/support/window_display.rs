@@ -83,8 +83,21 @@ impl App {
             .ok_or("canvas has no camera")?
             .size
             .map(|value| value.max(1.0) as u32);
+        let side = self
+            .session
+            .host
+            .houses()
+            .get(LOCAL_HOUSE.0 as usize)
+            .ok_or("missing observer house")?
+            .side;
         self.canvas
-            .resolve(&self.session.host, &self.selected, screen)
+            .resolve_for_side(
+                &self.session.host,
+                &self.selected,
+                screen,
+                side,
+                self.sidebar.as_ref(),
+            )
             .ok_or_else(|| "no canvas layout for observer side".to_owned())?;
         Ok(())
     }
@@ -241,9 +254,12 @@ impl App {
                     .unwrap_or(true)
             });
         if !radar_drag_allowed(self.canvas.presented_disabled(capture.node), unavailable)
-            || !self
-                .canvas
-                .eligible_now(&self.session.host, &self.selected, capture.node)
+            || !self.canvas.eligible_now(
+                &self.session.host,
+                &self.selected,
+                capture.node,
+                self.sidebar.as_ref(),
+            )
         {
             // Keep button ownership until release, but do not continue panning.
             self.dragging_minimap = false;

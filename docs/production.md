@@ -8,7 +8,7 @@
 
 `SetProductionHold` 对指定 Entity 或 House 订单显式暂停或恢复。暂停保留已完成工时、付款和队列位置，阻止扣款和出厂；工厂、速度或资金变化不解除手动暂停。资金不足的自动停表仍可在到账后自动恢复。侧栏同一生产按钮首次右键暂停、再次右键取消退款，左键恢复手动暂停。此处为 VERA Atomic 交互规格，不声明已对原版游戏实测。[纯 INI 运行回归](../crates/engine-sim/tests/production_during_charge.rs)
 
-当前仿真专题收敛生产订单与选点会话的操作账本：费用、实付、时钟和暂停各有一份权威记录；订单 `OperationId` 管理队列生命周期，临时 `CastId` 只用于当前施法实体的选点会话。退款和取消从同一账本结算，生产与能力各阶段的工作预算仍独立。已有 INI 语法不变。[操作记录](../crates/engine-sim/src/operation_store.rs) · [选点研发原稿](../crates/engine-sim/tests/fixtures/unified_research_target.ini)
+生产是技能的真子集，只特化队列分配以及产物放置、出厂，技能可用性、费用、充能、暂停、取消、退款和提交遵循共享语义，不另设生产业务账本。生产订单与选点会话的费用、实付、时钟和暂停各有一份权威操作记录；订单 `OperationId` 管理队列生命周期，临时 `CastId` 只用于当前施法实体的选点会话。队列亦可用于仅执行 `Effects` 的研发，无须 `ProduceEntity`。各入口原有调度顺序、阶段预算与命令编码保持各自契约，已有 INI 语法不变。[操作记录](../crates/engine-sim/src/operation_store.rs) · [选点研发原稿](../crates/engine-sim/tests/fixtures/unified_research_target.ini)
 
 同一槽位的旧代实体已终止施法、但其队列暂未释放时，若变形产生的新代实体在 `OnSpawn` 中尝试向该槽入队，系统拒绝这次交易，不扣除资金，也不破坏队列。旧代清理后，新代实体的合法请求仍可正常受理。包含该场景的 `operation_ledger` 定向回归已通过 6/6，覆盖扣款、无孤儿订单及新工厂后续受理。[回归源码](../crates/engine-sim/tests/operation_ledger.rs)
 

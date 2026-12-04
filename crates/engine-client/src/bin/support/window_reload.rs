@@ -528,6 +528,7 @@ impl App {
             next_host,
             &self.selected,
             viewport,
+            candidate_sidebar,
         )?;
         let mut audio_player = next.audio.as_ref().map(|audio| {
             let assets = (!reload.asset_dir.as_os_str().is_empty())

@@ -196,6 +196,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         &session.host,
         &std::collections::BTreeSet::new(),
         window_size,
+        sidebar.as_ref(),
     )?;
     let ai = files.ai(&session.host, session.host.symbols())?;
     session.host.configure_ai(ai)?;

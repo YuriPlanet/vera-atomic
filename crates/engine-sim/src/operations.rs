@@ -2,8 +2,47 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::operation_store::{OperationHandle, OperationRecord, RefundCredit};
 
 impl Sim {
+    /// Apply credits at the caller's existing lifecycle boundary, coalescing by
+    /// payer and counter before clamping and publishing counter-change events.
+    pub(super) fn credit_operation_refund(&mut self, record: OperationRecord) {
+        if let Some((key, amount)) = record.refund_credit() {
+            self.credit_refund(key, amount);
+        }
+    }
+
+    pub(super) fn credit_operation_refunds(&mut self, refunds: &mut [RefundCredit]) {
+        refunds.sort_unstable_by_key(|entry| entry.0);
+        let mut index = 0;
+        while index < refunds.len() {
+            let ((house, counter), mut amount) = refunds[index];
+            index += 1;
+            while index < refunds.len() && refunds[index].0 == (house, counter) {
+                amount += refunds[index].1;
+                index += 1;
+            }
+            self.credit_refund((house, counter), amount);
+        }
+    }
+
+    fn credit_refund(&mut self, (house, counter): (HouseId, CounterId), amount: i128) {
+        let target = SlotTarget::House(house);
+        if let Some(value) = self.counter_candidate(target, counter, amount) {
+            self.set_counter(target, counter, value);
+            self.operation_counter_events
+                .push(Event::counter(target, counter, 0));
+        }
+    }
+
+    /// Mark exactly the generations whose refunds were authorized by preflight.
+    pub(super) fn mark_operation_refunds(&mut self, handles: &[OperationHandle]) {
+        for &handle in handles {
+            self.operation_store.record_mut(handle).refund_committed = true;
+        }
+    }
+
     pub(super) fn cancel_operation<const TRACE: bool>(
         &mut self,
         house: HouseId,
@@ -53,9 +92,6 @@ impl Sim {
         self.cancel_gather(&[entity]);
         self.unmount_house_factory(entity);
         self.remove_factory_production(entity, refund);
-        if !refund {
-            self.mark_ability_refunds_for_destroy(entity);
-        }
         self.remove_ability_entity(entity);
     }
 

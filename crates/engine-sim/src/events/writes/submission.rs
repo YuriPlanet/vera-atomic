@@ -4,16 +4,26 @@
 use super::*;
 
 impl Sim {
+    pub(in crate::events) fn authorize_prepared_writes(
+        &mut self,
+        prepared: PreparedWrites,
+    ) -> AuthorizedWrites {
+        self.mark_operation_refunds(&prepared.refund_operations);
+        AuthorizedWrites {
+            topology: prepared.topology,
+            retired: prepared.retired,
+        }
+    }
+
     pub(in crate::events) fn commit_writes<const TRACE: bool>(
         &mut self,
         writes: &[PendingWrite],
-        topology: Vec<crate::topology::PreparedTopology>,
-        retired: &[SlotHandle],
+        prepared: &mut AuthorizedWrites,
         context: EventContext,
         queue: &mut Vec<Event>,
         chain: &mut ChainProgress,
     ) {
-        self.set_data_link_retirements(retired);
+        self.set_data_link_retirements(&prepared.retired);
         // Capture all damage multipliers before any topology or lifecycle write.
         let mut elevations = std::mem::take(&mut self.damage.elevation_factors);
         if !self.rules.elevation_model.damage_by_delta.is_empty() {
@@ -44,7 +54,7 @@ impl Sim {
                 )
             }));
         }
-        if !topology.is_empty() {
+        if !prepared.topology.is_empty() {
             let notifications: Vec<_> = writes
                 .iter()
                 .filter_map(|write| {
@@ -72,7 +82,7 @@ impl Sim {
                     })
                 })
                 .collect();
-            self.commit_topology(topology);
+            self.commit_topology(std::mem::take(&mut prepared.topology));
             queue.extend(notifications);
         }
         for (index, &write) in writes.iter().enumerate().filter(|(_, write)| {
@@ -375,7 +385,6 @@ impl Sim {
                 } else {
                     None
                 };
-                self.mark_ability_refunds_for_destroy(entity);
                 self.despawn_entity_with_refund::<TRACE>(entity, false);
                 let child = self
                     .register_spawn(template, house, pose)
@@ -421,7 +430,6 @@ impl Sim {
                 if let SlotTarget::Entity(entity) = write.target
                     && self.is_alive_slot(entity)
                 {
-                    self.mark_ability_refunds_for_destroy(entity);
                     self.destroy_entity_with_refund::<TRACE>(entity, false);
                 }
             }

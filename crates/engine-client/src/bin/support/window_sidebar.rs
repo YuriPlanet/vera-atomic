@@ -68,7 +68,6 @@ pub struct WindowSidebar {
     pub preview: Option<EntityId>,
     feedback: Option<(u64, Feedback)>,
     cache: Option<SidebarCache>,
-    active_observation: Option<canvas::GridObservation>,
     canvas_grids: BTreeMap<engine_client::ui_canvas::NodeId, canvas::GridState>,
     canvas_snapshot: Option<canvas::CanvasSnapshot>,
 }
@@ -152,7 +151,6 @@ impl WindowSidebar {
             preview: previous.and_then(|state| state.preview),
             feedback: previous.and_then(|state| state.feedback),
             cache: None,
-            active_observation: None,
             canvas_grids: BTreeMap::new(),
             canvas_snapshot: None,
         })
@@ -198,17 +196,19 @@ impl WindowSidebar {
                 .map_or(0.0, |area| area[3] + 4.0);
             self.sidebar.set_top_inset(top);
         }
-        if (if legacy_layout {
-            self.layout.is_some()
-        } else {
-            self.active_observation.is_some()
-        }) && self.cache.as_ref().is_some_and(|cache| {
-            cache.frame == frame.frame
-                && cache.viewport == viewport
-                && cache.selection == *selection
-                && cache.preview == self.preview
-                && cache.feedback == self.feedback
-        }) {
+        let canvas_observation_current = !legacy_layout
+            && self.canvas_observation_cached(frame.frame, selection, self.sidebar.active_panel());
+        if canvas_observation_current
+            || (legacy_layout
+                && self.layout.is_some()
+                && self.cache.as_ref().is_some_and(|cache| {
+                    cache.frame == frame.frame
+                        && cache.viewport == viewport
+                        && cache.selection == *selection
+                        && cache.preview == self.preview
+                        && cache.feedback == self.feedback
+                }))
+        {
             return Ok(());
         }
         let mut owned_selection = selection
@@ -312,9 +312,13 @@ impl WindowSidebar {
             Err(UiObservationError::BudgetExceeded) => {
                 if legacy_layout {
                     self.set_unavailable(host, viewport);
-                } else {
-                    self.active_observation = None;
                 }
+                self.cache_canvas_observation(
+                    frame.frame,
+                    selection,
+                    self.sidebar.active_panel(),
+                    None,
+                );
                 self.cache_refresh(frame.frame, viewport, selection);
                 return Ok(());
             }
@@ -335,7 +339,7 @@ impl WindowSidebar {
                 status,
             ));
         }
-        self.active_observation = Some(canvas::GridObservation {
+        let observation = canvas::GridObservation {
             panel: self.sidebar.active_panel(),
             request,
             packet,
@@ -343,7 +347,8 @@ impl WindowSidebar {
             candidates,
             pending: pending.as_slice().to_vec(),
             blueprint_ready: ready_blueprint.is_some(),
-        });
+        };
+        self.cache_canvas_observation(frame.frame, selection, observation.panel, Some(observation));
         self.cache_refresh(frame.frame, viewport, selection);
         Ok(())
     }
@@ -369,7 +374,6 @@ impl WindowSidebar {
     }
 
     fn set_unavailable(&mut self, host: &SessionHost, viewport: [u32; 2]) {
-        self.active_observation = None;
         self.layout = Some(
             self.sidebar
                 .unavailable_layout(viewport, host.sim().frame()),
@@ -379,6 +383,10 @@ impl WindowSidebar {
     /// Whether any button declares this tactical action.
     pub fn has_tactical_ability(&self, role: TacticalAbility) -> bool {
         !self.sidebar.tactical_bindings(role).is_empty()
+    }
+
+    pub(crate) fn has_panel(&self, id: engine_schema::UiPanelId) -> bool {
+        self.sidebar.has_panel(id)
     }
 
     /// Select a configured tactical page. Unknown roles leave the page unchanged.

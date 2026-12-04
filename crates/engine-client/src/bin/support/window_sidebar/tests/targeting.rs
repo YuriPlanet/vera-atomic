@@ -84,7 +84,6 @@ fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
         preview: None,
         feedback: None,
         cache: None,
-        active_observation: None,
         canvas_grids: BTreeMap::new(),
         canvas_snapshot: None,
     };
@@ -277,7 +276,6 @@ Tags=FactoryEligible
         preview: None,
         feedback: None,
         cache: None,
-        active_observation: None,
         canvas_grids: BTreeMap::new(),
         canvas_snapshot: None,
     };

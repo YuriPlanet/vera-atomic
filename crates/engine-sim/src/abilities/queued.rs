@@ -127,44 +127,6 @@ impl Sim {
         }
     }
 
-    pub(crate) fn queued_casts_invalidated_by(
-        &self,
-        entities: &[SlotHandle],
-    ) -> Vec<(usize, ProductionOrderId, SlotHandle)> {
-        let mut affected = Vec::new();
-        for &entity in entities {
-            if let Some(watchers) = self.abilities.watchers.get(entity.slot as usize) {
-                affected.extend(
-                    watchers
-                        .iter()
-                        .filter(|w| w.member == entity)
-                        .map(|w| (w.caster, w.cast)),
-                );
-            }
-            if let Some(s) = self.abilities.session(entity) {
-                affected.push((entity, s.id));
-            }
-        }
-        affected.sort_unstable();
-        affected.dedup();
-        affected
-            .into_iter()
-            .filter_map(|(caster, id)| {
-                let s = self.abilities.session(caster).filter(|s| s.id == id)?;
-                let final_stage = usize::from(s.stage) + 1
-                    >= self.rules.abilities
-                        [self.operation_store.record(s.operation).ability.0 as usize]
-                        .cast_steps
-                        .len();
-                if s.executing && final_stage {
-                    return None;
-                }
-                let q = s.queued?;
-                Some((q.lane, q.order, caster))
-            })
-            .collect()
-    }
-
     pub(crate) fn queued_cast_committing(
         &self,
         caster: SlotHandle,

@@ -2,9 +2,30 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::abilities::Ready;
+use crate::operation_store::{OperationHandle, OperationRecord};
 use crate::slot_deadline::SlotDeadlineHeap;
 use crate::storage::BitSet;
+use crate::work_clock::WORK_PER_FRAME;
 use crate::*;
+use engine_schema::CostMode;
+
+pub(crate) enum InstallmentResult {
+    Settled,
+    InsufficientFunds { house: HouseId, counter: CounterId },
+}
+
+impl OperationRecord {
+    pub(crate) fn next_charge_work(&self) -> u128 {
+        let clock = self.clock.expect("operation clock");
+        if let Some(cost) = self.cost
+            && self.mode == CostMode::DuringCharge
+            && self.paid < cost.amount
+        {
+            return clock.next_payment_work(cost.amount, self.paid);
+        }
+        clock.duration_units()
+    }
+}
 
 type ChargeFunds = ((HouseId, CounterId), Vec<SlotHandle>);
 
@@ -100,6 +121,47 @@ impl ChargeSchedule {
 }
 
 impl Sim {
+    pub(crate) fn settle_operation_installment(
+        &mut self,
+        operation: OperationHandle,
+    ) -> InstallmentResult {
+        let record = *self.operation_store.record(operation);
+        let Some(cost) = record
+            .cost
+            .filter(|_| record.mode == CostMode::DuringCharge)
+        else {
+            return InstallmentResult::Settled;
+        };
+        let clock = record.clock.expect("operation clock");
+        let installment = clock.payment_due(self.frame, cost.amount, record.paid);
+        if installment <= 0 {
+            return InstallmentResult::Settled;
+        }
+        if !self.operation_can_pay(record.payer, cost.counter, installment) {
+            let payable = record.next_charge_work().saturating_sub(WORK_PER_FRAME);
+            let current = self.operation_store.record_mut(operation);
+            current
+                .clock
+                .as_mut()
+                .expect("operation clock")
+                .pause_at(self.frame, payable);
+            current.waiting_for_funds = true;
+            return InstallmentResult::InsufficientFunds {
+                house: record.payer,
+                counter: cost.counter,
+            };
+        }
+        if self.operation_write_counter(record.payer, cost.counter, -installment) {
+            self.operation_counter_events.push(Event::counter(
+                SlotTarget::House(record.payer),
+                cost.counter,
+                0,
+            ));
+        }
+        self.operation_store.record_mut(operation).paid += installment;
+        InstallmentResult::Settled
+    }
+
     pub(crate) fn operation_can_pay(
         &self,
         house: HouseId,

@@ -43,6 +43,10 @@ impl Sidebar {
     pub(super) fn panel_index(&self, id: UiPanelId) -> Option<usize> {
         self.config.panels.iter().position(|panel| panel.rule == id)
     }
+    /// Whether this sidebar actually contains the configured panel.
+    pub fn has_panel(&self, id: UiPanelId) -> bool {
+        self.panel_index(id).is_some()
+    }
     pub fn panel_info(&self) -> Vec<PanelInfo> {
         self.config
             .panels

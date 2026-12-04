@@ -97,7 +97,6 @@ fn house_button_keeps_the_actual_active_caster_when_another_is_idle() {
         preview: None,
         feedback: None,
         cache: None,
-        active_observation: None,
         canvas_grids: BTreeMap::new(),
         canvas_snapshot: None,
     };

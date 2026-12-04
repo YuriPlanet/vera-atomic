@@ -326,8 +326,8 @@ impl Sim {
                 return None;
             }
         }
-        if mode == CostMode::Prepay
-            && cost.is_some_and(|cost| !self.can_pay_ability(house, cost.counter, cost.amount))
+        let upfront_cost = OperationRecord::upfront_cost(cost, mode);
+        if upfront_cost.is_some_and(|cost| !self.can_pay_ability(house, cost.counter, cost.amount))
         {
             self.abilities
                 .reject(AbilityDiagnosticKind::InsufficientFunds);
@@ -339,29 +339,18 @@ impl Sim {
         } else {
             self.abilities.exhausted = true;
         }
-        let paid = if mode == CostMode::Prepay {
-            cost.map_or(0, |cost| cost.amount)
-        } else {
-            0
-        };
         let rate = self.combined_modifier(caster, engine_schema::ModifierKind::RechargeSpeed);
         let index = caster.slot as usize;
         if self.abilities.sessions.len() <= index {
             self.abilities.sessions.resize_with(index + 1, || None);
         }
-        let operation = self.operation_store.insert(OperationRecord {
+        let operation = self.operation_store.insert(OperationRecord::new(
             ability,
-            payer: house,
+            house,
             cost,
             mode,
-            paid,
-            clock: Some(WorkClock::new(duration, self.frame, rate)),
-            held: false,
-            waiting_for_funds: false,
-            charge_complete: false,
-            charge_due: None,
-            refund_committed: false,
-        });
+            Some(WorkClock::new(duration, self.frame, rate)),
+        ));
         self.abilities.sessions[index] = Some(Session {
             id,
             caster,
@@ -374,8 +363,8 @@ impl Sim {
             executing: false,
             invalidated: false,
         });
-        if let Some(cost) = cost
-            && paid > 0
+        if let Some(cost) = upfront_cost
+            && cost.amount > 0
         {
             self.ability_counter_delta(house, cost.counter, -cost.amount);
         }
@@ -508,21 +497,16 @@ impl Sim {
         }
         self.abilities
             .remove_watchers(s.caster, s.id, &s.captured, &s.watcher_indices);
-        if s.queued.is_none()
-            && refund
-            && !record.refund_committed
-            && record.paid > 0
-            && let Some(cost) = record.cost
-        {
-            self.ability_counter_delta(record.payer, cost.counter, record.paid);
+        if s.queued.is_none() && refund {
+            self.credit_operation_refund(record);
         }
         self.operation_store.release(s.operation);
     }
-    /// Snapshot each affected session once across all destroyed entities.
-    pub(super) fn ability_refunds_for_destroy(
+    /// Resolve captured and caster invalidations once against the event pre-state.
+    pub(super) fn invalidated_cast_operations(
         &self,
         entities: &[SlotHandle],
-    ) -> Vec<(SlotHandle, CastId, HouseId, CounterId, i64)> {
+    ) -> Vec<(OperationHandle, bool)> {
         let mut affected = Vec::new();
         for &entity in entities {
             if let Some(watchers) = self.abilities.watchers.get(entity.slot as usize) {
@@ -546,42 +530,21 @@ impl Sim {
                     .abilities
                     .session(caster)
                     .filter(|session| session.id == id)?;
-                if session.queued.is_some() {
-                    return None;
-                }
                 let record = self.operation_store.record(session.operation);
-                let count = self.rules.abilities[record.ability.0 as usize]
+                let steps = self.rules.abilities[record.ability.0 as usize]
                     .cast_steps
                     .len();
-                if session.executing && usize::from(session.stage) + 1 >= count {
+                if session.executing && usize::from(session.stage) + 1 >= steps {
                     return None;
                 }
-                let cost = record.cost?;
-                (record.paid > 0 && !record.refund_committed).then_some((
-                    caster,
-                    id,
-                    record.payer,
-                    cost.counter,
-                    record.paid,
-                ))
+                if session.queued.is_some() {
+                    Some((session.operation, true))
+                } else {
+                    (record.paid > 0 && record.cost.is_some() && !record.refund_committed)
+                        .then_some((session.operation, false))
+                }
             })
             .collect()
-    }
-    /// Call only after the refund's containing bucket has passed preflight.
-    pub(super) fn mark_ability_refunds_for_destroy(&mut self, entity: SlotHandle) {
-        for (caster, id, _, _, _) in self.ability_refunds_for_destroy(&[entity]) {
-            if let Some(operation) = self
-                .abilities
-                .session(caster)
-                .filter(|session| session.id == id)
-                .map(|session| session.operation)
-            {
-                self.operation_store.record_mut(operation).refund_committed = true;
-            }
-        }
-        for (lane, order, caster) in self.queued_casts_invalidated_by(&[entity]) {
-            self.mark_queued_refund_committed(lane, order, caster);
-        }
     }
     pub(super) fn remove_ability_entity(&mut self, entity: SlotHandle) {
         let mut affected: Vec<_> = self
@@ -613,12 +576,8 @@ impl Sim {
                 continue;
             }
             let record = *self.operation_store.record(s.operation);
-            if s.queued.is_none()
-                && !record.refund_committed
-                && record.paid > 0
-                && let Some(cost) = record.cost
-            {
-                refunds.push(((record.payer, cost.counter), i128::from(record.paid)));
+            if s.queued.is_none() {
+                refunds.extend(record.refund_credit());
             }
             if let Some(queued) = s.queued {
                 self.remove_cast(caster, false);
@@ -633,22 +592,7 @@ impl Sim {
                 self.remove_cast(caster, false);
             }
         }
-        refunds.sort_unstable_by_key(|entry| entry.0);
-        let mut i = 0;
-        while i < refunds.len() {
-            let ((house, counter), mut amount) = refunds[i];
-            i += 1;
-            while i < refunds.len() && refunds[i].0 == (house, counter) {
-                amount += refunds[i].1;
-                i += 1;
-            }
-            let target = SlotTarget::House(house);
-            if let Some(value) = self.counter_candidate(target, counter, amount) {
-                self.set_counter(target, counter, value);
-                self.operation_counter_events
-                    .push(Event::counter(target, counter, 0));
-            }
-        }
+        self.credit_operation_refunds(&mut refunds);
         if let Some(slot) = self.abilities.cooldowns.get_mut(entity.slot as usize) {
             *slot = None;
         }

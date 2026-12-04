@@ -14,7 +14,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 | **M0 – M3** | ✅ 已闭环 | 8-Crate 与门禁、6 套黄金 INI、`EntityStore`/ECA/伤害/状态、统一容器挂点、双模队列与数据链 |
 | **M4a – M4b** | ✅ 代码闭环 | 硬件深度 SHP/VXL/TMP、F3/F5 热重载、15 TPS+插值、`cpal` 音频、双 AI 无头与零售 Anytown 闭环（窗口手动实测待补） |
 | **Locomotor V2** | ✅ 已交付 | `PR #56–#58`：`LandType`、8 向/拉直、`VectorMotion`、三维冲量与活体抛射、空军、撞墙与碾压 |
-| **M4c（当前阶段）** | M4c-1 完成规模回放；#61–#63 已合并；操作账本与位姿专题验证待完成，M4c-3 规模剖析待运行 | **泛技能化大一统**、动态限时 UI、[纯 INI 画布](ui-layout.md)配置/几何/交互及用户窗口体验 |
+| **M4c（当前阶段）** | M4c-1 完成规模回放，#61–#63 已合并，操作账本与位姿专题已验收。M4c-3 规模剖析待运行 | **泛技能化大一统**、动态限时 UI、[纯 INI 画布](ui-layout.md)配置/几何/交互及用户窗口体验 |
 | **M5** | 📋 已规划 | 32 玩家迷雾、`SurfaceId` 桥梁与 `Clearance` 净空图、实证并行、快照重连与 CnCNet L2 联机 |
 | **M6** | 📋 已规划 | RA2/Ares/Phobos 迁移脚本、去符号 `.vrules`、`.vpak`/`.fingerprints`、Schema 稳定后 LSP/构筑器导出、轻量混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
@@ -145,6 +145,8 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] 本机回归带显式 `TransferFilter` 的数据链转接和目标优先级权重排序。该基线格式为 Rules V26 / State Hash V35 / Replay V33。[数据链用例](../crates/engine-sim/tests/data_link_transfer.rs) · [排序用例](../crates/engine-sim/tests/unified_abilities/priority_status_observation.rs)
 
 ### M4c-2 局内体验与动态 UI 收口
+
+泛技能化合同明确生产是技能的真子集：生产特化队列分配和产物放置、出厂，共享技能的可用性和操作账本；队列也可执行仅含效果的研发。[技能](abilities.md) · [生产](production.md)
 
 本切片（#61）已合并，实现局内矢量 HUD、效果器和状态驱动的限时按钮及 `ON HOLD` 状态、Classic AI 的具名 House 条件，以及客户端计时、暂停和 Esc 热键覆层。沿用 Rules V26 / State Hash V35 / Replay V33 基线及两份 500 帧黄金原稿。[侧栏 INI](../crates/engine-client/scenarios/classic-ai/sidebar.ini) · [状态规则](../crates/engine-client/scenarios/classic-ai/rules/extra.ini) · [Classic 用例](../crates/engine-client/tests/classic_m4c.rs)
 

@@ -16,6 +16,47 @@ pub struct ProductionOperationView {
 }
 
 impl Sim {
+    /// Current batch capacity, including the queue, global limit, and upfront affordability.
+    /// Start conditions remain subject to the separate bounded admission observation.
+    pub fn observe_production_batch_capacity(
+        &self,
+        observer: HouseId,
+        entity: EntityId,
+        ability: AbilityId,
+    ) -> Result<usize, UiObservationError> {
+        let factory = self.ui_owned(observer, entity)?;
+        let template = self
+            .template_slot(factory)
+            .ok_or(UiObservationError::InvalidEntity)?;
+        if !self.rules.templates()[template.0 as usize]
+            .abilities
+            .contains(&ability)
+        {
+            return Err(UiObservationError::InvalidReference);
+        }
+        let Some((payer, upfront)) = self.production_candidate(factory, ability) else {
+            return Ok(0);
+        };
+        let (_, used, capacity) = self
+            .production_slots(factory, ability)
+            .ok_or(UiObservationError::InvalidReference)?;
+        let mut available = capacity
+            .saturating_sub(used)
+            .min(self.production_global_slots());
+        if let Some(cost) = upfront
+            && cost.amount > 0
+        {
+            let balance = self
+                .counter_slot(SlotTarget::House(payer), cost.counter)
+                .ok_or(UiObservationError::InvalidReference)?;
+            let minimum = self.rules.counters()[cost.counter.0 as usize].min;
+            let affordable =
+                (i128::from(balance) - i128::from(minimum)).max(0) / i128::from(cost.amount);
+            available = available.min(usize::try_from(affordable).unwrap_or(usize::MAX));
+        }
+        Ok(available)
+    }
+
     /// Observe an exact live order belonging to the trusted observer's House.
     pub fn observe_production_operation(
         &self,

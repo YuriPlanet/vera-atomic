@@ -104,6 +104,7 @@ impl WindowSidebar {
                 self.layout = None;
                 self.preview = None;
                 self.cache = None;
+                self.reset_active_grid_scrolls();
                 self.invalidate_canvas();
                 None
             }
@@ -154,8 +155,7 @@ impl WindowSidebar {
         let limit = self
             .layout
             .as_ref()
-            .map_or(1, |layout| layout.batch_limit_at(point))
-            .min(5);
+            .map_or(1, |layout| layout.batch_limit_at(point));
         let Some(command) = self.click(point, host) else {
             return Vec::new();
         };
@@ -169,24 +169,20 @@ impl WindowSidebar {
         limit: usize,
     ) -> Vec<Command> {
         let mut count = 1;
-        if shift && let Command::RequestAbility { ability, .. } = command {
+        if shift
+            && let Command::RequestAbility {
+                house,
+                caster,
+                ability,
+            } = command
+        {
             let def = &host.rules().abilities[ability.0 as usize];
             if def.queue_manager.is_some() {
-                count = limit;
-                if let Some(cost) = def.cost {
-                    let current = host
-                        .sim()
-                        .counter(engine_sim::ScopeTarget::House(LOCAL_HOUSE), cost.counter)
-                        .unwrap_or(0);
-                    let min = host.rules().counters()[cost.counter.0 as usize].min;
-                    if cost.amount > 0 {
-                        count = count.min(
-                            (i128::from(current).saturating_sub(i128::from(min)).max(0)
-                                / i128::from(cost.amount))
-                            .min(5) as usize,
-                        );
-                    }
-                }
+                count = host
+                    .sim()
+                    .observe_production_batch_capacity(house, caster, ability)
+                    .unwrap_or(0)
+                    .min(limit);
             }
         }
         vec![command; count]

@@ -80,14 +80,10 @@ impl Sim {
         {
             return None;
         }
-        let admission_cost = if matches!(
-            def.cost_mode,
-            Some(CostMode::DuringCharge | CostMode::PayOnCast)
-        ) {
-            None
-        } else {
-            def.cost
-        };
+        let admission_cost = crate::operation_store::OperationRecord::upfront_cost(
+            def.cost,
+            def.cost_mode.unwrap_or(CostMode::Prepay),
+        );
         (used < capacity).then_some((payer, admission_cost))
     }
 
@@ -97,7 +93,7 @@ impl Sim {
         factory: SlotHandle,
         ability: AbilityId,
     ) -> Option<ProductionOrderId> {
-        let (payer, admission_cost) = self.production_candidate(factory, ability)?;
+        let (payer, _) = self.production_candidate(factory, ability)?;
         let def = &self.rules.abilities[ability.0 as usize];
         let id = ProductionOrderId(self.production.next_id);
         if let Some(next) = self.production.next_id.checked_add(1) {
@@ -115,19 +111,13 @@ impl Sim {
         };
         let operation = self
             .operation_store
-            .insert(crate::operation_store::OperationRecord {
+            .insert(crate::operation_store::OperationRecord::new(
                 ability,
                 payer,
-                cost: def.cost,
-                mode: def.cost_mode.unwrap_or(CostMode::Prepay),
-                paid: admission_cost.map_or(0, |cost| cost.amount),
-                clock: None,
-                held: false,
-                waiting_for_funds: false,
-                charge_complete: false,
-                charge_due: None,
-                refund_committed: false,
-            });
+                def.cost,
+                def.cost_mode.unwrap_or(CostMode::Prepay),
+                None,
+            ));
         let order = Order {
             id,
             operation,

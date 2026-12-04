@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::abilities::Ready as ChargeReady;
-use crate::work_clock::WORK_PER_FRAME;
+use crate::operation_charge::InstallmentResult;
 use engine_schema::ModifierKind;
 
 /// Queue indices occupy a separate scheduler from entity slots.
@@ -177,47 +177,26 @@ impl Sim {
                 {
                     continue;
                 }
-                let record = *self.operation_store.record(order.operation);
-                let cost = record.cost.expect("scheduled paid order");
-                let clock = record.clock.expect("scheduled work clock");
-                let installment = clock.payment_due(self.frame, cost.amount, record.paid);
-                if installment <= 0 {
-                    continue;
-                }
-                let target = SlotTarget::House(record.payer);
-                if !self.operation_can_pay(record.payer, cost.counter, installment) {
-                    let payable = clock
-                        .next_payment_work(cost.amount, record.paid)
-                        .saturating_sub(WORK_PER_FRAME);
-                    let current = self.operation_store.record_mut(order.operation);
-                    current
-                        .clock
-                        .as_mut()
-                        .expect("scheduled work clock")
-                        .pause_at(self.frame, payable);
-                    current.waiting_for_funds = true;
+                if let InstallmentResult::InsufficientFunds { house, counter } =
+                    self.settle_operation_installment(order.operation)
+                {
                     self.production
                         .charge_schedule
-                        .block((record.payer, cost.counter), lane_owner(index));
+                        .block((house, counter), lane_owner(index));
                     self.production.diagnostics.push(ProductionDiagnostic {
                         kind: ProductionDiagnosticKind::InsufficientFunds,
                     });
                     if TRACE {
+                        let ability = self.operation_store.record(order.operation).ability;
                         self.trace_entity(
                             self.registry.id(order.factory),
                             RuleTraceEvent::ProductionDiagnostic {
-                                ability: Some(record.ability),
+                                ability: Some(ability),
                                 kind: ProductionDiagnosticKind::InsufficientFunds,
                             },
                         );
                     }
-                    continue;
                 }
-                if self.operation_write_counter(record.payer, cost.counter, -installment) {
-                    self.operation_counter_events
-                        .push(Event::counter(target, cost.counter, 0));
-                }
-                self.operation_store.record_mut(order.operation).paid += installment;
             }
             self.reschedule_next(lane);
             self.drain_operation_counters::<TRACE>(derived, fused);

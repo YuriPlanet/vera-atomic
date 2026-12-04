@@ -71,14 +71,14 @@ impl Order {
 
     fn charge_due(self, store: &OperationStore) -> Option<u64> {
         let record = store.record(self.operation);
-        let cost = record
+        record
             .cost
             .filter(|cost| record.mode == CostMode::DuringCharge && record.paid < cost.amount)?;
         if record.waiting_for_funds || record.held {
             return None;
         }
         let clock = record.clock?;
-        clock.deadline(clock.next_payment_work(cost.amount, record.paid))
+        clock.deadline(record.next_charge_work())
     }
 
     fn snapshot(&self, store: &OperationStore) -> ProductionOrderSnapshot {
@@ -399,37 +399,14 @@ impl Sim {
     fn refund_orders(&mut self, orders: impl IntoIterator<Item = Order>) {
         let mut refunds: Vec<_> = orders
             .into_iter()
-            .filter_map(|order| {
-                let record = self.operation_store.record(order.operation);
-                if record.paid <= 0 || record.refund_committed {
-                    return None;
-                }
-                record
-                    .cost
-                    .map(|cost| ((record.payer, cost.counter), i128::from(record.paid)))
-            })
+            .filter_map(|order| self.operation_store.record(order.operation).refund_credit())
             .collect();
-        refunds.sort_unstable_by_key(|entry| entry.0);
-        let mut index = 0;
-        while index < refunds.len() {
-            let ((payer, counter), mut amount) = refunds[index];
-            index += 1;
-            while index < refunds.len() && refunds[index].0 == (payer, counter) {
-                amount += refunds[index].1;
-                index += 1;
-            }
-            let target = SlotTarget::House(payer);
-            if let Some(value) = self.counter_candidate(target, counter, amount) {
-                self.set_counter(target, counter, value);
-                self.operation_counter_events
-                    .push(Event::counter(target, counter, 0));
-            }
-        }
+        self.credit_operation_refunds(&mut refunds);
     }
-    pub(super) fn production_refunds(
+    pub(super) fn visit_production_refund_operations(
         &self,
         factory: SlotHandle,
-        mut add: impl FnMut(HouseId, CounterId, i64),
+        mut visit: impl FnMut(OperationHandle),
     ) {
         if let Some(lane) = self
             .production
@@ -443,10 +420,8 @@ impl Sim {
                     continue;
                 }
                 let record = self.operation_store.record(order.operation);
-                if !record.refund_committed
-                    && let Some(AbilityCost { counter, .. }) = record.cost
-                {
-                    add(record.payer, counter, record.paid);
+                if !record.refund_committed && record.cost.is_some() {
+                    visit(order.operation);
                 }
             }
         }
@@ -696,7 +671,8 @@ impl Sim {
         });
         self.reschedule_next(lane);
         if refund {
-            self.refund_orders([order]);
+            let record = *self.operation_store.record(order.operation);
+            self.credit_operation_refund(record);
         }
         self.operation_store.release(order.operation);
         true

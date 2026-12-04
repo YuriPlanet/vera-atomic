@@ -20,8 +20,7 @@ impl Sim {
         self.entities.recorded_owner.remove(entity.slot);
     }
 
-    /// Caller preflights refunds as bucket counter writes and marks ability
-    /// refunds before entering this lifecycle transition.
+    /// Caller preflights and marks operation refunds before this transition.
     pub(super) fn commit_owner_change(&mut self, entity: SlotHandle, house: HouseId) {
         let slot = entity.slot as usize;
         let old = self.entities.owners[slot];

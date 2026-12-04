@@ -37,52 +37,6 @@ impl Sim {
         self.set_production_hold(house, operation, held);
     }
 
-    /// Refund for an invalidated queued session, excluding entity lanes that
-    /// the normal factory-destruction arbitration already refunds wholesale.
-    pub(crate) fn production_refund_for_queued(
-        &self,
-        lane: usize,
-        id: ProductionOrderId,
-        caster: SlotHandle,
-        invalidated: &[SlotHandle],
-    ) -> Option<(HouseId, CounterId, i64)> {
-        let lane = self.production.lanes.get(lane)?.as_ref()?;
-        if matches!(lane.key, QueueKey::Entity(owner, _) if invalidated.contains(&owner)) {
-            return None;
-        }
-        let order = lane.orders.iter().find(|order| {
-            order.id == id
-                && order.casting
-                && order.factory == caster
-                && self.operation_store.record(order.operation).paid > 0
-        })?;
-        let record = self.operation_store.record(order.operation);
-        (!record.refund_committed).then_some((record.payer, record.cost?.counter, record.paid))
-    }
-
-    /// Mark a refund already committed by the enclosing event bucket.
-    pub(crate) fn mark_queued_refund_committed(
-        &mut self,
-        lane: usize,
-        id: ProductionOrderId,
-        caster: SlotHandle,
-    ) {
-        let operation = self
-            .production
-            .lanes
-            .get(lane)
-            .and_then(Option::as_ref)
-            .and_then(|lane| {
-                lane.orders
-                    .iter()
-                    .find(|order| order.id == id && order.casting && order.factory == caster)
-            })
-            .map(|order| order.operation);
-        if let Some(operation) = operation {
-            self.operation_store.record_mut(operation).refund_committed = true;
-        }
-    }
-
     /// Resolve the original queue slot only after its associated cast has ended.
     pub(crate) fn finish_queued_cast(
         &mut self,
