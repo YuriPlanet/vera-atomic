@@ -291,7 +291,6 @@ impl Sim {
 }
 
 mod validation;
-pub(super) use validation::ability_effects_supported;
 pub(crate) use validation::compute_unsupported;
 
 #[cfg(test)]

@@ -68,7 +68,8 @@ fn duel(rules: &str) -> SessionHost {
 
 #[test]
 fn started_cast_is_targeted_after_its_start_condition_changes() {
-    let mut host = duel(RULES);
+    let rules = RULES.replace("TriggerMode=Active", "TriggerMode=Active,Auto");
+    let mut host = duel(&rules);
     let plan = AiPlan::compile("duel-ai.ini", AI, host.rules(), host.symbols(), 2).unwrap();
     host.configure_ai(Some(plan)).unwrap();
     let victim = host.sim().entities().nth(1).unwrap();

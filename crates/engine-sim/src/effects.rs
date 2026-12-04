@@ -48,21 +48,11 @@ pub(super) struct EventValidation {
 }
 
 impl EventValidation {
-    /// Check reachable leaves and the longest named path in linear graph work.
-    pub(super) fn event_supported(
-        &mut self,
-        rules: &Rules,
-        effects: &[Effect],
-        primitive: &impl Fn(Effect, bool) -> bool,
-    ) -> bool {
-        self.event_problem(rules, effects, primitive).is_none()
-    }
-
     pub(super) fn event_problem(
         &mut self,
         rules: &Rules,
         effects: &[Effect],
-        primitive: &impl Fn(Effect, bool) -> bool,
+        primitive: &impl Fn(Effect, bool, bool) -> bool,
     ) -> Option<RuntimeUnsupportedEffect> {
         use RuntimeUnsupportedEffect::{Graph as EffectGraph, Operation as UnsupportedEffect};
         let Self {
@@ -84,7 +74,7 @@ impl EventValidation {
             match effect {
                 Effect::Ref(root) => stack.push((root, false, false, false, false)),
                 Effect::SearchArea(_, _, child) => {
-                    if !primitive(effect, false) {
+                    if !primitive(effect, false, false) {
                         return Some(UnsupportedEffect {
                             operation: effect,
                             named: None,
@@ -92,7 +82,7 @@ impl EventValidation {
                     }
                     stack.push((child, false, true, false, false));
                 }
-                _ if !primitive(effect, false) => {
+                _ if !primitive(effect, false, false) => {
                     return Some(UnsupportedEffect {
                         operation: effect,
                         named: None,
@@ -176,7 +166,7 @@ impl EventValidation {
                 match op {
                     Effect::Ref(child) => stack.push((child, child_staged, in_area, in_set, false)),
                     Effect::SearchArea(_, _, child) => {
-                        if !primitive(op, child_staged) {
+                        if !primitive(op, child_staged, in_area) {
                             return Some(UnsupportedEffect {
                                 operation: op,
                                 named: Some(id),
@@ -184,7 +174,7 @@ impl EventValidation {
                         }
                         stack.push((child, child_staged, true, in_set, false));
                     }
-                    _ if !primitive(op, child_staged) => {
+                    _ if !primitive(op, child_staged, in_area) => {
                         return Some(UnsupportedEffect {
                             operation: op,
                             named: Some(id),

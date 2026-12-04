@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Conservative, bounded analysis of a ground order's unbound Target.
+//! Conservative, bounded analysis of effects reachable from a ground order.
 use super::*;
 
 #[derive(Default)]
@@ -12,7 +12,7 @@ pub(super) struct GroundGraph {
 }
 
 impl GroundGraph {
-    pub(super) fn possible(&mut self, rules: &Rules, roots: &[Effect]) -> bool {
+    pub(super) fn possible(&mut self, rules: &Rules, roots: &[Effect], target_bound: bool) -> bool {
         self.seen.resize(rules.effects.len(), 0);
         if self.stamp == u32::MAX {
             self.seen.fill(0);
@@ -55,9 +55,9 @@ impl GroundGraph {
                     self.pending
                         .extend(def.sequence.iter().copied().map(Effect::Ref));
                 }
-                Effect::SearchArea(ActorSelector::Target, _, _) => {}
+                Effect::SearchArea(ActorSelector::Target, _, _) if !target_bound => {}
                 Effect::SearchArea(..) => return true,
-                effect if leaf_possible(rules, effect) => return true,
+                effect if leaf_possible(rules, effect, target_bound) => return true,
                 _ => {}
             }
         }
@@ -65,8 +65,8 @@ impl GroundGraph {
     }
 }
 
-fn leaf_possible(rules: &Rules, effect: Effect) -> bool {
-    let bound = |actor| actor != ActorSelector::Target;
+fn leaf_possible(rules: &Rules, effect: Effect, target_bound: bool) -> bool {
+    let bound = |actor| target_bound || actor != ActorSelector::Target;
     match effect {
         Effect::DealDamage(
             _,
@@ -79,13 +79,15 @@ fn leaf_possible(rules: &Rules, effect: Effect) -> bool {
             delta: engine_schema::ValueInput::Counter(ActorSelector::Target, _),
             ..
         }
-        | Effect::SetCounter(_, _, engine_schema::ValueInput::Counter(ActorSelector::Target, _)) => {
+        | Effect::SetCounter(_, _, engine_schema::ValueInput::Counter(ActorSelector::Target, _))
+            if !target_bound =>
+        {
             false
         }
         Effect::DealDamage(ActorSelector::Target, engine_schema::ValueInput::Integer(0), _, _) => {
             false
         }
-        Effect::DealDamage(ActorSelector::Target, _, warhead, source) => {
+        Effect::DealDamage(ActorSelector::Target, _, warhead, source) if !target_bound => {
             source.is_none_or(bound)
                 && warhead.is_some_and(|id| {
                     rules
@@ -94,7 +96,7 @@ fn leaf_possible(rules: &Rules, effect: Effect) -> bool {
                         .is_none_or(|def| def.cell_spread > 0)
                 })
         }
-        Effect::DealDamage(_, _, _, Some(ActorSelector::Target)) => false,
+        Effect::DealDamage(_, _, _, Some(ActorSelector::Target)) if !target_bound => false,
         Effect::SetTag { actor, .. } | Effect::AddCounter { actor, .. } => bound(actor),
         Effect::SetCounter(actor, ..)
         | Effect::ResetCounter(actor, ..)

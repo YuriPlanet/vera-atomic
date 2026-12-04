@@ -64,24 +64,27 @@ impl Sim {
         let (index, order_id) = match operation {
             OperationId::EntityProduction { entity, order } => {
                 let slot = self.ui_owned(observer, entity).ok()?;
-                let index = slot.slot as usize;
-                let lane = self.production.lanes.get(index)?.as_ref()?;
+                let handle = self.actor_order_lane(slot, order)?;
+                let lane = self.lane(handle)?;
                 if !matches!(lane.key, QueueKey::Entity(owner, _) if owner == slot) {
                     return None;
                 }
-                (index, order)
+                (handle, order)
             }
             OperationId::HouseProduction { manager, order } => {
-                let index = self.production.house_factories.lane(observer, manager)?;
-                let lane = self.production.lanes.get(index)?.as_ref()?;
+                let handle = self
+                    .production
+                    .registry
+                    .lookup(QueueKey::House(observer, manager))?;
+                let lane = self.lane(handle)?;
                 if lane.key != QueueKey::House(observer, manager) {
                     return None;
                 }
-                (index, order)
+                (handle, order)
             }
             OperationId::EntityCast { .. } => return None,
         };
-        let lane = self.production.lanes.get(index)?.as_ref()?;
+        let lane = self.lane(index)?;
         // IDs increase globally and orders are appended or removed without reordering.
         let position = lane
             .orders
@@ -89,10 +92,11 @@ impl Sim {
             .ok()?;
         let handle = *lane.orders.get(position)?;
         let order = handle.queue(&self.operation_store);
+        let executor = handle.executor(&self.operation_store);
         let record = self.operation_store.record(handle);
         let cast = if order.casting {
             self.queued_cast_id(handle)
-                .and_then(|cast| self.registry.id(order.factory).map(|entity| (entity, cast)))
+                .and_then(|cast| self.registry.id(executor).map(|entity| (entity, cast)))
         } else {
             None
         };
@@ -154,10 +158,22 @@ impl Sim {
                                 .get(id.0 as usize)
                                 .is_some_and(|ability| ability.queue_manager == Some(manager))
                         })
+                    && !self.rules.templates()[template.0 as usize]
+                        .weapon_slots
+                        .iter()
+                        .any(|slot| {
+                            self.rules
+                                .weapon_slots
+                                .get(slot.0 as usize)
+                                .and_then(|slot| slot.ability)
+                                .and_then(|ability| self.rules.abilities.get(ability.0 as usize))
+                                .is_some_and(|ability| ability.queue_manager == Some(manager))
+                        })
                 {
                     return Err(UiObservationError::InvalidReference);
                 }
-                (QueueKey::Entity(slot, manager), Some(slot.slot as usize))
+                let key = QueueKey::Entity(slot, manager);
+                (key, self.production.registry.lookup(key))
             }
             UiQueueRef::House { .. } => {
                 if def.scope.unwrap_or(Scope::Entity) != Scope::House {
@@ -165,7 +181,9 @@ impl Sim {
                 }
                 (
                     QueueKey::House(observer, manager),
-                    self.production.house_factories.lane(observer, manager),
+                    self.production
+                        .registry
+                        .lookup(QueueKey::House(observer, manager)),
                 )
             }
         };
@@ -175,8 +193,7 @@ impl Sim {
             orders: Vec::new(),
         };
         let Some(lane) = index
-            .and_then(|i| self.production.lanes.get(i))
-            .and_then(Option::as_ref)
+            .and_then(|handle| self.lane(handle))
             .filter(|lane| lane.key == expected)
         else {
             return Ok(result);
@@ -193,6 +210,7 @@ impl Sim {
         for (index, &handle) in lane.orders.iter().enumerate() {
             let record = self.operation_store.record(handle);
             let order = handle.queue(&self.operation_store);
+            let executor = handle.executor(&self.operation_store);
             let assigned = match key {
                 UiQueueRef::Entity { .. } => {
                     Some(index < concurrency && self.is_spatial(lane.factory))
@@ -200,11 +218,11 @@ impl Sim {
                 UiQueueRef::House { .. } => {
                     if record.clock.is_some_and(|clock| clock.running()) {
                         Some(true)
-                    } else if !self.is_alive_slot(order.factory)
-                        || self.owner_slot(order.factory) != Some(observer)
-                        || !self
-                            .spatial_pose_slot(order.factory)
-                            .is_some_and(|pose| pose.layer == Layer::Ground)
+                    } else if !self.is_alive_slot(executor)
+                        || self.owner_slot(executor) != Some(observer)
+                        || (record.trigger.weapon().is_some() && !self.is_spatial(executor))
+                        || (record.trigger.weapon().is_none()
+                            && !self.factory_executor_eligible(executor, record.ability))
                     {
                         Some(false)
                     } else {

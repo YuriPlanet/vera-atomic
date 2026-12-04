@@ -6,7 +6,6 @@ use engine_schema::ValueInput;
 
 mod entities;
 pub(super) mod primitives;
-pub(crate) use primitives::ability_effects_supported;
 
 fn valid_ground_surfaces(surfaces: engine_schema::SurfaceMask) -> bool {
     surfaces.0 & 3 != 0 && surfaces.0 & !7 == 0
@@ -283,7 +282,7 @@ pub(crate) fn compute_unsupported(
                     _ => false,
                 }
         };
-        let supported_effect = |effect, deferred| {
+        let supported_effect = |effect, deferred, _in_area| {
             if e.order.is_some()
                 && (deferred
                     || !matches!(
@@ -319,6 +318,9 @@ pub(crate) fn compute_unsupported(
                                 if has_map && (rules.tile_effects.iter().any(|def| def.signal == signal)
                                     || rules.tile_resources.iter().any(|def| def.pulse == Some(signal)))),
                         launch: false,
+                        target_entity: true,
+                        bound_target: false,
+                        weapon_ground: false,
                     },
                     effect,
                     timer_ok,
@@ -348,7 +350,14 @@ pub(crate) fn compute_unsupported(
         } else {
             effect_validation
                 .event_problem(rules, &e.effects, &supported_effect)
-                .map(RuntimeUnsupportedReason::Effect)
+                .map(|problem| {
+                    typed_enqueue_reason(
+                        rules,
+                        has_map,
+                        problem,
+                        RuntimeUnsupportedReason::Effect(problem),
+                    )
+                })
         };
         if let Some(reason) = reason {
             if status_event {
@@ -370,6 +379,24 @@ pub(crate) fn compute_unsupported(
         }
     }
     unsupported
+}
+
+fn typed_enqueue_reason(
+    rules: &Rules,
+    has_map: bool,
+    problem: RuntimeUnsupportedEffect,
+    fallback: RuntimeUnsupportedReason,
+) -> RuntimeUnsupportedReason {
+    if let RuntimeUnsupportedEffect::Operation {
+        operation: Effect::EnqueueAbility(_, ability),
+        ..
+    } = problem
+        && let Err(field) =
+            abilities::validate_automatic_cast_fields(rules, ability, has_map, false)
+    {
+        return RuntimeUnsupportedReason::Ability(ability, field);
+    }
+    fallback
 }
 
 // Follow only configurations reachable from entity mounts or attached rules.

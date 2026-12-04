@@ -124,7 +124,12 @@ macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => 
 plain_enum!(Scope { Scope::Entity => 0, Scope::House => 1, Scope::Ally => 2, Scope::Global => 3 });
 plain_enum!(Component { Component::Transform => 0, Component::Vitality => 1, Component::Weapons => 4, Component::Appearance => 5, Component::Collider => 6, Component::EcaHost => 7, Component::Counters => 8, Component::Abilities => 9, Component::CommandQueue => 10, Component::UiBindings => 11 });
 plain_enum!(Relation { Relation::Self_ => 0, Relation::Ally => 1, Relation::Enemy => 2, Relation::Neutral => 3 });
-plain_enum!(TriggerMode { TriggerMode::Active => 0, TriggerMode::Auto => 1 });
+impl Encode for TriggerMode {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.bits().encode(out);
+    }
+}
+plain_enum!(AutoSearchOrigin { AutoSearchOrigin::Self_ => 0, AutoSearchOrigin::Previous => 1 });
 plain_enum!(CostMode { CostMode::Prepay => 0, CostMode::DuringCharge => 1, CostMode::PayOnCast => 2 });
 plain_enum!(QueueMode { QueueMode::SingleThread => 0, QueueMode::MultiThreadParallel => 1 });
 plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceLost::Transfer => 2 });
@@ -485,6 +490,8 @@ record!(UiBindingDef {
 record!(CastStepDef {
     input,
     capture_area,
+    auto_search_area,
+    auto_search_origin,
     target_filter,
     effects
 });
@@ -610,7 +617,7 @@ record!(TileResourceDef {
 });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 27];
+    let mut out = vec![0x56, 0x41, 0, 28];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);

@@ -12,6 +12,15 @@ pub(crate) fn validate_ability(
     ability: AbilityId,
     has_map: bool,
 ) -> Result<(), &'static str> {
+    validate_queue_fields(rules, ability, has_map, false)
+}
+
+pub(crate) fn validate_queue_fields(
+    rules: &Rules,
+    ability: AbilityId,
+    has_map: bool,
+    weapon: bool,
+) -> Result<(), &'static str> {
     if !has_map {
         return Err("QueueManager without a map");
     }
@@ -19,8 +28,12 @@ pub(crate) fn validate_ability(
         .abilities
         .get(ability.0 as usize)
         .ok_or("Abilities reference")?;
-    abilities::validate_cast_fields(rules, ability, has_map)?;
-    validate_ability_birth(rules, ability)?;
+    if weapon {
+        abilities::validate_weapon_cast_fields(rules, ability, has_map)?;
+    } else {
+        abilities::validate_cast_fields(rules, ability, has_map)?;
+    }
+    validate_ability_birth_for(rules, ability, weapon)?;
     let manager = def
         .queue_manager
         .and_then(|id| rules.queue_managers.get(id.0 as usize))
@@ -52,7 +65,7 @@ pub(crate) fn validate_ability(
             "QueueManager.Capacity",
         ),
         (
-            if child.is_some() {
+            if child.is_some() && !weapon {
                 (1..=256).contains(&manager.exit_offsets.len())
             } else {
                 manager.exit_offsets.len() <= 256
@@ -60,30 +73,21 @@ pub(crate) fn validate_ability(
             "QueueManager.ExitOffsets",
         ),
         (def.charge_time.is_none_or(|n| n >= 0), "ChargeTime"),
-        (
-            matches!(
-                def.trigger_mode,
-                Some(TriggerMode::Active | TriggerMode::Auto)
-            ),
-            "TriggerMode (production accepts Active or Auto)",
-        ),
         (def.cooldown.is_none_or(|n| n >= 0), "Cooldown"),
     ];
     if let Some((_, field)) = basic.into_iter().find(|(supported, _)| !*supported) {
         return Err(field);
     }
-    if def.trigger_mode == Some(TriggerMode::Auto) && def.cost.is_none()
-        || def.cost.is_some_and(|cost| {
-            cost.amount <= 0
-                || rules
-                    .counters()
-                    .get(cost.counter.0 as usize)
-                    .is_none_or(|counter| !matches!(counter.scope, Scope::House | Scope::Entity))
-        })
-    {
+    if def.cost.is_some_and(|cost| {
+        cost.amount <= 0
+            || rules
+                .counters()
+                .get(cost.counter.0 as usize)
+                .is_none_or(|counter| !matches!(counter.scope, Scope::House | Scope::Entity))
+    }) {
         return Err("Cost (paid production requires a positive House or Entity counter debit)");
     }
-    let conditions_ok = if def.trigger_mode == Some(TriggerMode::Auto) {
+    let conditions_ok = if !weapon && def.trigger_mode.is_some_and(TriggerMode::allows_auto) {
         auto_production::start_conditions_supported(rules, ability)
     } else {
         conditions::supported_list(rules, &def.start_conditions, &|condition| {
@@ -99,6 +103,14 @@ pub(crate) fn validate_ability(
 pub(crate) fn validate_ability_birth(
     rules: &Rules,
     ability: AbilityId,
+) -> Result<(), &'static str> {
+    validate_ability_birth_for(rules, ability, false)
+}
+
+pub(crate) fn validate_ability_birth_for(
+    rules: &Rules,
+    ability: AbilityId,
+    trigger_binding: bool,
 ) -> Result<(), &'static str> {
     let def = rules
         .abilities
@@ -127,6 +139,7 @@ pub(crate) fn validate_ability_birth(
         );
     }
     if def.queue_manager.is_none()
+        && !trigger_binding
         && def
             .cast_steps
             .last()

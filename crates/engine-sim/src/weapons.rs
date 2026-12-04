@@ -5,6 +5,7 @@ mod fire;
 mod gate;
 mod ground;
 mod hit_warhead;
+mod operations;
 mod orders;
 mod selection;
 mod targeting;
@@ -12,12 +13,12 @@ mod targeting;
 mod tests;
 use super::spatial::spend;
 use super::{
-    events::{Event, EventRules},
+    events::Event,
     hash::Fnv,
     storage::{BitSet, DenseSparseSet},
     *,
 };
-use engine_schema::{AbilityId, CostMode, ModifierKind, Relation, TriggerMode};
+use engine_schema::{AbilityId, CastInput, CostMode, ModifierKind, Relation};
 
 const PER_SHOOTER: usize = 2048;
 const PER_FRAME: usize = 65536;
@@ -37,17 +38,6 @@ struct FireIntent {
     firepower: i64,
     weapon_index: u32,
     cooldown: u64,
-    automatic: bool,
-}
-
-#[derive(Clone, Copy)]
-struct Burst {
-    target: ForceTarget,
-    source_owner: HouseId,
-    target_owner: Option<HouseId>,
-    weapon_index: u32,
-    remaining: u16,
-    next_due: u64,
     automatic: bool,
 }
 
@@ -92,7 +82,9 @@ pub(super) struct Weapons {
     shots: Vec<FireIntent>,
     observations: Vec<(SlotHandle, Option<SlotHandle>)>,
     expired_orders: Vec<SlotHandle>,
-    bursts: DenseSparseSet<Burst>,
+    operations: operations::WeaponOperations,
+    interrupted: DenseSparseSet<u32>,
+    suppressed_slots: DenseSparseSet<(u32, Vec<u32>)>,
     maximum_elevation_range: i64,
 }
 impl Weapons {
@@ -117,8 +109,25 @@ impl Weapons {
                 continue;
             }
             examined[index] = true;
-            ground_possible[index] = graph.possible(rules, &ability.effects);
-            hit_warheads[index] = hit_warhead::resolve(rules, &ability.effects, global_impact);
+            let cell_inputs = abilities::weapon_cell_inputs_resolvable(rules, id);
+            let final_entity = ability.cast_steps.last().is_some_and(|step| {
+                rules.cast_steps.get(step.0 as usize).is_some_and(|step| {
+                    step.input == Some(CastInput::Entity) && step.auto_search_area.is_some()
+                })
+            });
+            ground_possible[index] = cell_inputs
+                && (ability.produce_entity.is_some()
+                    || graph.possible(rules, &ability.effects, final_entity)
+                    || ability.cast_steps.iter().any(|step| {
+                        rules.cast_steps.get(step.0 as usize).is_some_and(|step| {
+                            let entity = step.input == Some(CastInput::Entity)
+                                && step.auto_search_area.is_some();
+                            graph.possible(rules, &step.effects, entity)
+                        })
+                    }));
+            if ability.cast_steps.is_empty() && ability.produce_entity.is_none() {
+                hit_warheads[index] = hit_warhead::resolve(rules, &ability.effects, global_impact);
+            }
         }
         Self {
             ground_possible,
@@ -130,7 +139,9 @@ impl Weapons {
             shots: Vec::new(),
             observations: Vec::new(),
             expired_orders: Vec::new(),
-            bursts: DenseSparseSet::default(),
+            operations: operations::WeaponOperations::default(),
+            interrupted: DenseSparseSet::default(),
+            suppressed_slots: DenseSparseSet::default(),
             maximum_elevation_range: rules
                 .elevation_model
                 .range_by_delta
@@ -143,16 +154,21 @@ impl Weapons {
     }
     pub(super) fn clear_diagnostics(&mut self) {
         self.diagnostics.clear();
+        while let Some(&slot) = self.interrupted.slots.last() {
+            self.interrupted.remove(slot);
+        }
+        while let Some(&slot) = self.suppressed_slots.slots.last() {
+            self.suppressed_slots.remove(slot);
+        }
     }
     pub(super) fn spawn(&mut self, entity: SlotHandle, count: usize) {
         if count > 0 {
-            self.bursts.remove(entity.slot);
             self.active.set(entity.slot as usize, true);
             self.active_count += 1;
         }
     }
     pub(super) fn despawn(&mut self, entity: SlotHandle) {
-        self.bursts.remove(entity.slot);
+        self.operations.retire_shooter(entity);
         if self.active.contains(entity.slot as usize) {
             self.active.set(entity.slot as usize, false);
             self.active_count -= 1;
@@ -162,6 +178,7 @@ impl Weapons {
         }
     }
     pub(super) fn hash(&self, h: &mut Fnv) {
+        self.operations.hash_schedule(h);
         h.u64(self.active_count as u64);
         for slot in self.active.iter_from(0) {
             h.u32(slot as u32);
@@ -173,53 +190,10 @@ impl Weapons {
             }
             None => h.u8(0),
         }
-        for slot in self.active.iter_from(0) {
-            if let Some(burst) = self.bursts.get(slot as u32).copied() {
-                h.u8(1);
-                h.u32(slot as u32);
-                h.u32(burst.weapon_index);
-                h.u32(u32::from(burst.remaining));
-                h.u64(burst.next_due);
-                h.u8(u8::from(burst.automatic));
-                h.u32(burst.source_owner.0);
-                match burst.target_owner {
-                    Some(owner) => {
-                        h.u8(1);
-                        h.u32(owner.0);
-                    }
-                    None => h.u8(0),
-                }
-                match burst.target {
-                    ForceTarget::Entity(target) => {
-                        h.u8(0);
-                        h.u32(target.slot);
-                        h.u32(target.generation);
-                    }
-                    ForceTarget::Cell(cell) => {
-                        h.u8(1);
-                        h.u32(cell.x as u32);
-                        h.u32(cell.y as u32);
-                    }
-                    ForceTarget::HostileEntity(target) => {
-                        h.u8(2);
-                        h.u32(target.slot);
-                        h.u32(target.generation);
-                    }
-                }
-            }
-        }
-        h.u8(0);
     }
 }
 
-pub(super) fn supported(
-    rules: &Rules,
-    event_rules: &EventRules,
-    template: TemplateId,
-    entity: &engine_schema::EntityDef,
-    has_map: bool,
-    validation: &mut effects::EventValidation,
-) -> bool {
+pub(super) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_map: bool) -> bool {
     if entity.weapon_slots.is_empty() {
         return !entity.components.contains(&Component::Weapons);
     }
@@ -249,37 +223,13 @@ pub(super) fn supported(
                 && ability
                     .target_filter
                     .is_none_or(|f| target_filter::supported(rules, f))
-                && ability.trigger_mode == Some(TriggerMode::Auto)
-                && crate::conditions::ability_start_conditions_supported(
+                && abilities::validate_weapon_cast_fields(
                     rules,
                     slot.ability.expect("validated weapon ability"),
+                    has_map,
                 )
-                && match (ability.cost_mode, ability.cost) {
-                    (None, None) => true,
-                    (Some(CostMode::PayOnCast), Some(cost)) if cost.amount > 0 => rules
-                        .counters()
-                        .get(cost.counter.0 as usize)
-                        .is_some_and(|counter| match counter.scope {
-                            Scope::House => true,
-                            Scope::Entity => entity.counters.contains(&cost.counter),
-                            _ => false,
-                        }),
-                    _ => false,
-                }
-                && ability.cooldown.is_some_and(|v| v > 0)
-                && events::ability_effects_supported(
-                    rules,
-                    event_rules,
-                    template,
-                    ability,
-                    validation,
-                )
-                && ability.charge_time.is_none()
-                && ability.cast_steps.is_empty()
-                && ability.queue_manager.is_none()
-                && ability.produce_entity.is_none()
-                && ability.eject_effect.is_empty()
-                && ability.data_links.is_empty()
+                .is_ok()
+                && ability.cooldown.is_none_or(|v| v >= 0)
         })
 }
 

@@ -333,7 +333,10 @@ impl Sim {
                 if queue.scope.unwrap_or(Scope::Entity) == Scope::Entity {
                     managers.push(manager);
                 }
-            } else if def.trigger_mode == Some(engine_schema::TriggerMode::Active) {
+            } else if def
+                .trigger_mode
+                .is_some_and(engine_schema::TriggerMode::allows_active)
+            {
                 abilities.push(self.observe_mounted_ability(slot, id));
             }
         }

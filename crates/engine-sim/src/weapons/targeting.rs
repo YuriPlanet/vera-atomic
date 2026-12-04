@@ -13,6 +13,72 @@ struct EntityTargetCheck {
 }
 
 impl Sim {
+    /// Recheck the exact selected slot and retained target before an operation advances.
+    pub(crate) fn validate_weapon_trigger(
+        &self,
+        trigger: crate::operation_store::WeaponTrigger,
+        ability: AbilityId,
+        source_owner: HouseId,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        let shooter = trigger.shooter;
+        if self.owner_slot(shooter) != Some(source_owner)
+            || self.spatial_pose_slot(shooter).is_none()
+        {
+            return Ok(false);
+        }
+        let Some(template) = self.template_slot(shooter) else {
+            return Ok(false);
+        };
+        let Some(slot) = self.rules.templates()[template.0 as usize]
+            .weapon_slots
+            .get(trigger.weapon_index as usize)
+            .and_then(|id| self.rules.weapon_slots.get(id.0 as usize))
+            .filter(|slot| slot.ability == Some(ability))
+        else {
+            return Ok(false);
+        };
+        let Some(area) = slot.search_area else {
+            return Ok(false);
+        };
+        let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
+        let area = (area, range_base(area.radius, range));
+        match trigger.target {
+            ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
+                if self.owner_slot(target) != trigger.target_owner
+                    || (matches!(trigger.target, ForceTarget::HostileEntity(_))
+                        && !self.hostile_attack_pair(shooter, target))
+                {
+                    return Ok(false);
+                }
+                if !self.weapon_target_matches(
+                    shooter,
+                    target,
+                    slot,
+                    area,
+                    EntityTargetCheck {
+                        require_range: true,
+                        default_relation: (trigger.automatic
+                            || matches!(trigger.target, ForceTarget::HostileEntity(_)))
+                        .then_some(Relation::Enemy),
+                        aim_at_target: !trigger.automatic,
+                    },
+                    budget,
+                )? || (trigger.automatic
+                    && !self.automatic_hit_possible(ability, target, budget)?)
+                {
+                    return Ok(false);
+                }
+            }
+            ForceTarget::Cell(cell) => {
+                if !self.weapon_cell_matches(shooter, cell, slot, area, true, budget)? {
+                    return Ok(false);
+                }
+            }
+        };
+        Ok(true)
+    }
+
     pub(crate) fn has_occupied_multi_cell_footprint(
         &self,
         target: SlotHandle,
@@ -394,7 +460,6 @@ impl Sim {
         target: ForceTarget,
         budget: &mut usize,
         ground_shots: &mut Vec<FireIntent>,
-        burst: Option<(u32, bool)>,
     ) -> Result<ForcedSelection, ()> {
         if self.spatial_pose_slot(shooter).is_none() {
             return Ok(ForcedSelection::Ready(None));
@@ -430,13 +495,16 @@ impl Sim {
         let range = self.combined_modifier_bounded(shooter, ModifierKind::Range, budget)?;
         let mut has_ready = false;
         let initial_ground_shots = if TRACE { ground_shots.len() } else { 0 };
-        let start = burst.map_or(0, |(index, _)| index as usize);
-        let end = burst.map_or(entity.weapon_slots.len(), |_| start.saturating_add(1));
-        let slots = entity.weapon_slots.get(start..end).unwrap_or(&[]);
         let mut retry_gated = false;
-        for (offset, id) in slots.iter().enumerate() {
-            let weapon_index = start + offset;
+        for (weapon_index, id) in entity.weapon_slots.iter().enumerate() {
             spend(budget)?;
+            if self.weapon_retrigger_suppressed(shooter, weapon_index as u32)
+                || self
+                    .weapon_operation(shooter, weapon_index as u32)
+                    .is_some()
+            {
+                continue;
+            }
             if self
                 .weapon_cooldown_due(shooter, weapon_index as u32)
                 .is_some_and(|due| due > self.frame)
@@ -449,6 +517,9 @@ impl Sim {
             let slot = &self.rules.weapon_slots[id.0 as usize];
             let ability_id = slot.ability.unwrap();
             let ability = &self.rules.abilities[ability_id.0 as usize];
+            if !self.weapon_queue_available(shooter, ability_id, budget)? {
+                continue;
+            }
             let area = slot.search_area.unwrap();
             let area = (area, range_base(area.radius, range));
             let allowed = match target {
@@ -459,10 +530,8 @@ impl Sim {
                     area,
                     EntityTargetCheck {
                         require_range: true,
-                        default_relation: burst
-                            .is_some_and(|(_, automatic)| automatic)
-                            .then_some(Relation::Enemy),
-                        aim_at_target: !burst.is_some_and(|(_, automatic)| automatic),
+                        default_relation: None,
+                        aim_at_target: true,
                     },
                     budget,
                 )?,
@@ -476,7 +545,7 @@ impl Sim {
                             EntityTargetCheck {
                                 require_range: true,
                                 default_relation: Some(Relation::Enemy),
-                                aim_at_target: !burst.is_some_and(|(_, automatic)| automatic),
+                                aim_at_target: true,
                             },
                             budget,
                         )?
@@ -507,21 +576,15 @@ impl Sim {
                     depth: 0,
                     sequence_parent: None,
                 };
-                if !self.weapon_can_pay(shooter, ability_id, budget)?
+                if !self.weapon_can_pay(shooter, ability_id, weapon_index as u32, budget)?
                     || !self.weapon_start_allowed(ability_id, event, budget)?
                 {
                     continue;
                 }
             }
-            if burst.is_some_and(|(_, automatic)| automatic)
-                && let ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) = target
-                && !self.automatic_hit_possible(ability_id, target, budget)?
-            {
-                continue;
-            }
             let firepower =
                 self.combined_modifier_bounded(shooter, ModifierKind::WeaponDamage, budget)?;
-            let cooldown = ((ability.cooldown.unwrap() as u128) << 32)
+            let cooldown = ((ability.cooldown.unwrap_or(0) as u128) << 32)
                 .div_ceil(rate as u128)
                 .min(u128::from(u64::MAX));
             let intent = FireIntent {
@@ -538,7 +601,7 @@ impl Sim {
                 firepower,
                 weapon_index: weapon_index as u32,
                 cooldown: cooldown as u64,
-                automatic: burst.is_some_and(|(_, automatic)| automatic),
+                automatic: false,
             };
             if matches!(target, ForceTarget::Cell(_))
                 || retry_gated

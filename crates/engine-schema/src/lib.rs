@@ -16,13 +16,13 @@ pub use rule_compiler::{
     UiPanelDef, UiSlotDef, ValueExprDef, VectorMotionDef, WarheadDef, WeaponSlotDef,
 };
 pub use rule_compiler::{
-    AbilityId, ActorSelector, ArmorId, CastInput, CastStepId, Color, Component, ConditionId,
-    ConditionOp, CostMode, CounterComparison, DataLinkId, DestinationSelector, EffectId, EffectOp,
-    EventId, EventOp, FilterId, InitialAim, LandType, LandTypeMask, LocomotorId, LocomotorMode,
-    ModifierKind, QueueManagerId, QueueMode, Relation, SearchAreaId, SourceLost, SourceOp,
-    StatusId, SurfaceMask, TileEffectId, TileResourceId, TransformInherit, TriggerMode,
-    UiBindingId, UiButtonId, UiPanelId, UiSlotId, ValueExprId, ValueInput, ValueOp, WarheadId,
-    WeaponSlotId,
+    AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, Color, Component,
+    ConditionId, ConditionOp, CostMode, CounterComparison, DataLinkId, DestinationSelector,
+    EffectId, EffectOp, EventId, EventOp, FilterId, InitialAim, LandType, LandTypeMask,
+    LocomotorId, LocomotorMode, ModifierKind, QueueManagerId, QueueMode, Relation, SearchAreaId,
+    SourceLost, SourceOp, StatusId, SurfaceMask, TileEffectId, TileResourceId, TransformInherit,
+    TriggerMode, UiBindingId, UiButtonId, UiPanelId, UiSlotId, ValueExprId, ValueInput, ValueOp,
+    WarheadId, WeaponSlotId,
 };
 pub use rule_compiler::{IniLayer, Kind as RuleKind, Symbol as RuleSymbol, compile_layers};
 pub use rule_sources::RuleSources;
@@ -221,7 +221,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 27]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 28]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

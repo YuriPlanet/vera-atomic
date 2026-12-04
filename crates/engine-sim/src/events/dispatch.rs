@@ -270,7 +270,7 @@ impl Sim {
         immediate || staged
     }
 
-    fn settle_after_root<const TRACE: bool>(
+    pub(super) fn settle_after_root<const TRACE: bool>(
         &mut self,
         pending_before: usize,
         chains_before: usize,

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{OperationHandle, OperationStore, PayerAccount};
-use crate::production::{ProductionOrderId, ProductionOrderSnapshot};
+use crate::production::{LaneHandle, ProductionOrderId, ProductionOrderSnapshot};
 use crate::{ScopeTarget, Sim, SlotHandle};
 use engine_schema::CostMode;
 
@@ -10,13 +10,28 @@ use engine_schema::CostMode;
 #[derive(Clone, Copy)]
 pub(crate) struct QueueOperation {
     pub(crate) id: ProductionOrderId,
-    pub(crate) factory: SlotHandle,
+    /// Factory handoff is mutable; weapon executors come from the trigger.
+    pub(crate) factory: Option<SlotHandle>,
     pub(crate) casting: bool,
     pub(crate) retry_due: Option<u64>,
-    pub(crate) lane: usize,
+    pub(crate) lane: LaneHandle,
 }
 
 impl OperationHandle {
+    pub(crate) fn executor(self, store: &OperationStore) -> SlotHandle {
+        let record = store.record(self);
+        record.trigger.weapon().map_or_else(
+            || {
+                record
+                    .queue
+                    .expect("queued operation")
+                    .factory
+                    .expect("factory executor")
+            },
+            |weapon| weapon.shooter,
+        )
+    }
+
     pub(crate) fn queue(self, store: &OperationStore) -> QueueOperation {
         store.record(self).queue.expect("queued operation")
     }
@@ -44,7 +59,10 @@ impl OperationHandle {
         record
             .cost
             .filter(|cost| record.mode == CostMode::DuringCharge && record.paid < cost.amount)?;
-        if record.waiting_for_funds || record.held {
+        if record.waiting_for_funds
+            || record.held
+            || record.queue.is_some_and(|queue| queue.casting)
+        {
             return None;
         }
         let clock = record.clock?;

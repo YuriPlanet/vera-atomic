@@ -166,6 +166,8 @@ impl Sim {
             return Ok(());
         }
         if let Effect::DealDamage(actor, input, warhead, source) = effect {
+            let weapon_action = matches!(rule, EffectOrigin::Ability(..))
+                || self.weapon_cast_operation(event, rule).is_some();
             let mut center = bound_target
                 .map(SlotTarget::Entity)
                 .or_else(|| self.actor_target(event, actor));
@@ -176,8 +178,7 @@ impl Sim {
             let ground = event.target_cell.filter(|_| {
                 bound_target.is_none()
                     && event.target.is_none()
-                    && ((actor == ActorSelector::Target
-                        && (matches!(rule, EffectOrigin::Ability(..)) || ground_impact))
+                    && ((actor == ActorSelector::Target && (weapon_action || ground_impact))
                         || (ground_impact
                             && actor == ActorSelector::Self_
                             && warhead.is_some_and(|id| {
@@ -204,11 +205,7 @@ impl Sim {
             };
             // A ground weapon's zero Target damage has no contacts to apply.
             // Do not spend splash work before trying the next weapon slot.
-            if damage == 0
-                && ground.is_some()
-                && actor == ActorSelector::Target
-                && matches!(rule, EffectOrigin::Ability(..))
-            {
+            if damage == 0 && ground.is_some() && actor == ActorSelector::Target && weapon_action {
                 return Ok(());
             }
             let damage_origin = if let Some(source) = source {
@@ -218,7 +215,11 @@ impl Sim {
                 let Some(house) = self.owner_slot(source) else {
                     return Ok(());
                 };
-                Some(DamageOrigin { source, house })
+                Some(DamageOrigin {
+                    source,
+                    house,
+                    weapon_cast: weapon_action && matches!(rule, EffectOrigin::Cast(..)),
+                })
             } else {
                 None
             };
@@ -240,7 +241,7 @@ impl Sim {
             .map_err(|()| (rule, DiagnosticKind::SplashWorkLimit))?;
             if damage != 0
                 && ground.is_some()
-                && matches!(rule, EffectOrigin::Ability(..))
+                && weapon_action
                 && warhead.is_some_and(|id| self.rules.warheads[id.0 as usize].cell_spread > 0)
             {
                 budget.ground_impact = true;
@@ -258,7 +259,8 @@ impl Sim {
         }
 
         if let Effect::SpawnEntity(template) = effect
-            && matches!(rule, EffectOrigin::Ability(..))
+            && (matches!(rule, EffectOrigin::Ability(..))
+                || self.weapon_cast_operation(event, rule).is_some())
             && event.target.is_none()
             && event.target_cell.is_some()
             && bound_target.is_none()

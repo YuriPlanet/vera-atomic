@@ -3,6 +3,12 @@
 
 use super::*;
 
+pub(crate) struct ProductionAdmission {
+    pub(crate) id: ProductionOrderId,
+    pub(crate) operation: OperationHandle,
+    pub(crate) changed: Option<(PayerAccount, CounterId)>,
+}
+
 impl Sim {
     pub(crate) fn production_slots(
         &self,
@@ -17,12 +23,11 @@ impl Sim {
             Scope::House => QueueKey::House(self.owner_slot(factory)?, manager_id),
             _ => return None,
         };
-        let index = match key {
-            QueueKey::Entity(factory, _) => Some(factory.slot as usize),
-            QueueKey::House(house, manager) => self.production.house_factories.lane(house, manager),
-        };
-        let used = index
-            .and_then(|index| self.production.lanes.get(index))
+        let used = self
+            .production
+            .registry
+            .lookup(key)
+            .and_then(|handle| self.production.lanes.get(handle.slot as usize))
             .and_then(Option::as_ref)
             .filter(|lane| lane.key == key)
             .map_or(0, |lane| lane.orders.len());
@@ -45,41 +50,31 @@ impl Sim {
         factory: SlotHandle,
         ability: AbilityId,
     ) -> Option<ProductionCandidate> {
-        if self.map.is_none()
-            || !self.is_alive_slot(factory)
+        self.queue_candidate(factory, ability, TriggerContext::Manual)
+    }
+
+    pub(crate) fn queue_candidate(
+        &self,
+        factory: SlotHandle,
+        ability: AbilityId,
+        trigger: TriggerContext,
+    ) -> Option<ProductionCandidate> {
+        if !self.is_alive_slot(factory)
             || self.production.exhausted
             || self.production.count >= MAX_ENTITIES
         {
             return None;
         }
         let initiator_house = self.owner_slot(factory)?;
-        if self.spatial_pose_slot(factory)?.layer != Layer::Ground {
-            return None;
-        }
-        let template = self.template_slot(factory)?;
-        let locomotor = self.rules.templates()[template.0 as usize].locomotor;
-        if locomotor.is_some_and(|id| {
-            self.rules
-                .locomotors
-                .get(id.0 as usize)
-                .is_none_or(|l| !crate::movement::is_ground_mode(l.mode))
-        }) {
-            return None;
-        }
         let def = self.rules.abilities.get(ability.0 as usize)?;
+        if trigger.weapon().is_some() {
+            self.spatial_pose_slot(factory)?;
+        } else if !self.factory_executor_eligible(factory, ability) {
+            return None;
+        }
         let (key, used, capacity) = self.production_slots(factory, ability)?;
         let charge = u64::try_from(def.charge_time.unwrap_or(0)).ok()?;
         self.frame.checked_add(charge)?;
-        if matches!(key, QueueKey::Entity(..))
-            && let Some(lane) = self
-                .production
-                .lanes
-                .get(factory.slot as usize)
-                .and_then(Option::as_ref)
-            && lane.key != key
-        {
-            return None;
-        }
         let admission_cost = crate::operation_store::OperationRecord::upfront_cost(
             def.cost,
             def.cost_mode.unwrap_or(CostMode::Prepay),
@@ -90,7 +85,36 @@ impl Sim {
             payer,
             cost: admission_cost,
             key,
+            trigger,
         })
+    }
+
+    pub(super) fn factory_executor_eligible(
+        &self,
+        factory: SlotHandle,
+        ability: AbilityId,
+    ) -> bool {
+        let Some(pose) = self.spatial_pose_slot(factory) else {
+            return false;
+        };
+        let Some(def) = self.rules.abilities.get(ability.0 as usize) else {
+            return false;
+        };
+        if def.produce_entity.is_none() {
+            return true;
+        }
+        let Some(template) = self.template_slot(factory) else {
+            return false;
+        };
+        pose.layer == Layer::Ground
+            && self.rules.templates()[template.0 as usize]
+                .locomotor
+                .is_none_or(|id| {
+                    self.rules
+                        .locomotors
+                        .get(id.0 as usize)
+                        .is_some_and(|locomotor| crate::movement::is_ground_mode(locomotor.mode))
+                })
     }
 
     /// Commit an already arbitrated order. The caller owns the counter write.
@@ -99,7 +123,9 @@ impl Sim {
         factory: SlotHandle,
         ability: AbilityId,
         candidate: ProductionCandidate,
-    ) -> Option<ProductionOrderId> {
+    ) -> Option<(ProductionOrderId, OperationHandle)> {
+        let handle = self.production.registry.ensure(candidate.key)?;
+        let index = handle.slot as usize;
         let id = ProductionOrderId(self.production.next_id);
         if let Some(next) = self.production.next_id.checked_add(1) {
             self.production.next_id = next;
@@ -107,28 +133,22 @@ impl Sim {
             self.production.exhausted = true;
         }
         let key = candidate.key;
-        let index = match key {
-            QueueKey::Entity(factory, _) => factory.slot as usize,
-            QueueKey::House(house, manager) => self
-                .production
-                .house_factories
-                .ensure_lane(house, manager)?,
-        };
         let operation =
             self.create_operation(ability, candidate.initiator_house, candidate.payer, None);
+        self.operation_store.record_mut(operation).trigger = candidate.trigger;
         self.operation_store.record_mut(operation).queue = Some(QueueOperation {
             id,
-            factory,
+            factory: candidate.trigger.weapon().is_none().then_some(factory),
             casting: false,
             retry_due: None,
-            lane: index,
+            lane: handle,
         });
         if self.production.lanes.len() <= index {
             self.production.lanes.resize_with(index + 1, || None);
         }
         let mut lane = self.production.lanes[index].take().unwrap_or_else(|| Lane {
             key,
-            index,
+            handle,
             factory,
             ready: None,
             charge: None,
@@ -138,7 +158,7 @@ impl Sim {
         lane.orders.push_back(operation);
         self.reschedule_next(lane);
         self.production.count += 1;
-        Some(id)
+        Some((id, operation))
     }
 
     /// Atomically admit and charge a request after its caller checks start conditions.
@@ -146,19 +166,40 @@ impl Sim {
         &mut self,
         factory: SlotHandle,
         ability: AbilityId,
-    ) -> Option<(ProductionOrderId, Option<(PayerAccount, CounterId)>)> {
-        let candidate = self.production_candidate(factory, ability)?;
+        trigger: TriggerContext,
+    ) -> Option<ProductionAdmission> {
+        let candidate = self.queue_candidate(factory, ability, trigger)?;
         if let Some(cost) = candidate.cost
             && !self.operation_payment_allowed(candidate.payer, cost)
         {
             return None;
         }
-        let id = self.enqueue_prepaid(factory, ability, candidate)?;
+        let (id, operation) = self.enqueue_prepaid(factory, ability, candidate)?;
         let changed = candidate.cost.and_then(|AbilityCost { counter, amount }| {
             let payer = candidate.payer?;
             self.operation_write_counter(payer, counter, -amount)
                 .then_some((payer, counter))
         });
-        Some((id, changed))
+        Some(ProductionAdmission {
+            id,
+            operation,
+            changed,
+        })
+    }
+
+    /// The weapon adapter has already checked target conditions and work budget.
+    pub(crate) fn enqueue_weapon_operation(
+        &mut self,
+        ability: AbilityId,
+        trigger: crate::operation_store::WeaponTrigger,
+    ) -> Option<OperationHandle> {
+        let ProductionAdmission {
+            operation, changed, ..
+        } = self.admit_production(trigger.shooter, ability, TriggerContext::Weapon(trigger))?;
+        if let Some((payer, counter)) = changed {
+            self.operation_counter_events
+                .push(Event::counter(payer.target(), counter, 0));
+        }
+        Some(operation)
     }
 }

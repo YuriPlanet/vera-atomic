@@ -161,3 +161,129 @@ fn unspecified_armor_entry_falls_back_to_full_damage() {
     assert_eq!(sim.health(ids[2]), Some((80, 100)));
     assert!(fired_at(&sim, ids[2]));
 }
+
+#[test]
+fn immune_trigger_target_still_allows_an_effectful_earlier_cast_stage() {
+    let ini = RULES
+        .replace("[Entity:Shooter]\nWeapons.Slots=Gun", "[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired")
+        .replace(
+            "Cooldown=1\nEffects=Eff_DealDamage(Target,20,Warhead=Round)",
+            "ChargeTime=1\nCooldown=100\nCastSteps=Mark\nEffects=Eff_DealDamage(Target,20,Warhead=Round)\n\
+[CastStep:Mark]\nInput=Entity\nEffects=Eff_SetTag(Target,Marked,true)",
+        )
+        + "\n[Tag:Marked]\n[Counter:FireCount]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
+[Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,FireCount,1)\n";
+    let (mut sim, symbols) = setup(&ini);
+    let marked = symbols.tag("Marked").unwrap();
+    let fired = symbols.counter("FireCount").unwrap();
+    sim.step(&[
+        spawn(&symbols, "Shooter", 0, 0),
+        spawn(&symbols, "ImmuneUnit", 1, 1),
+    ])
+    .unwrap();
+    let ids: Vec<_> = sim.entities().collect();
+    for _ in 0..8 {
+        if sim.counter(engine_sim::ScopeTarget::House(HouseId(0)), fired) == Some(1) {
+            break;
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert!(sim.has_tag(engine_sim::ScopeTarget::Entity(ids[1]), marked));
+    assert_eq!(sim.health(ids[1]), Some((100, 100)));
+    assert_eq!(
+        sim.counter(engine_sim::ScopeTarget::House(HouseId(0)), fired),
+        Some(1)
+    );
+}
+
+#[test]
+fn immune_trigger_target_does_not_hide_a_search_stage_that_retargets_damage() {
+    let ini = RULES
+        .replace("[Entity:Shooter]\nWeapons.Slots=Gun", "[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired")
+        .replace("[Entity:ImmuneUnit]\nVitality", "[Entity:ImmuneUnit]\nTags=ImmuneTag\nVitality")
+        .replace("[Entity:EffectiveUnit]\nVitality", "[Entity:EffectiveUnit]\nTags=Allowed\nVitality")
+        .replace("SearchArea=Range\nAbility=Shot", "SearchArea=Range\nAbility=Shot\nTargetFilter=OnlyImmune")
+        .replace(
+            "Cooldown=1\nEffects=Eff_DealDamage(Target,20,Warhead=Round)",
+            "ChargeTime=1\nCooldown=100\nCastSteps=Pick\nEffects=Eff_DealDamage(Target,20,Warhead=Round)\n\
+[CastStep:Pick]\nInput=Entity\nAutoSearchArea=Other",
+        )
+        + "\n[Tag:ImmuneTag]\n[Tag:Allowed]\n[Filter:OnlyImmune]\nRequireTags=ImmuneTag\n\
+[SearchArea:Other]\nRadius=8\nIndexTag=Allowed\n\
+[Counter:FireCount]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
+[Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,FireCount,1)\n";
+    let (mut sim, symbols) = setup(&ini);
+    let fired = symbols.counter("FireCount").unwrap();
+    sim.step(&[
+        spawn(&symbols, "Shooter", 0, 0),
+        spawn(&symbols, "ImmuneUnit", 1, 1),
+        spawn(&symbols, "EffectiveUnit", 1, 3),
+    ])
+    .unwrap();
+    let ids: Vec<_> = sim.entities().collect();
+    for _ in 0..8 {
+        if sim.counter(engine_sim::ScopeTarget::House(HouseId(0)), fired) == Some(1) {
+            break;
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.health(ids[1]), Some((100, 100)));
+    assert_eq!(sim.health(ids[2]), Some((80, 100)));
+    assert_eq!(
+        sim.counter(engine_sim::ScopeTarget::House(HouseId(0)), fired),
+        Some(1)
+    );
+}
+
+#[test]
+fn immune_trigger_target_does_not_hide_product_only_or_composite_birth() {
+    for composite in [false, true] {
+        let effects = if composite {
+            "Effects=Eff_DealDamage(Target,20,Warhead=Round)\n"
+        } else {
+            ""
+        };
+        let ability =
+            format!("ChargeTime=1\nCooldown=100\nQueueManager=Q\nProduceEntity=Child\n{effects}");
+        let ini = RULES
+            .replace(
+                "[Entity:Shooter]\nWeapons.Slots=Gun",
+                "[Entity:Shooter]\nWeapons.Slots=Gun\nEvents=Fired",
+            )
+            .replace(
+                "Cooldown=1\nEffects=Eff_DealDamage(Target,20,Warhead=Round)\n",
+                &ability,
+            )
+            + "\n[Entity:Child]\n[QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
+[Counter:FireCount]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
+[Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,FireCount,1)\n";
+        let (mut sim, symbols) = setup(&ini);
+        let child = symbols.template("Child").unwrap();
+        let fired = symbols.counter("FireCount").unwrap();
+        sim.step(&[
+            spawn(&symbols, "Shooter", 0, 0),
+            spawn(&symbols, "ImmuneUnit", 1, 3),
+        ])
+        .unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        for _ in 0..8 {
+            if sim.counter(engine_sim::ScopeTarget::House(HouseId(0)), fired) == Some(1) {
+                break;
+            }
+            sim.step(&[]).unwrap();
+        }
+        let born = sim
+            .entities()
+            .find(|&id| sim.template(id) == Some(child))
+            .expect("immune trigger still yields a product");
+        assert_eq!(
+            sim.position(born).unwrap().cell_floor(),
+            CellCoord { x: 1, y: 0 }
+        );
+        assert_eq!(sim.health(ids[1]), Some((100, 100)));
+        assert_eq!(
+            sim.counter(engine_sim::ScopeTarget::House(HouseId(0)), fired),
+            Some(1)
+        );
+    }
+}

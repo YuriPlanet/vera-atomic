@@ -27,7 +27,11 @@ impl Sim {
         owners.dedup();
         let mut deferred = Vec::new();
         for group in owners.chunk_by(|a, b| a.0 == b.0) {
-            let index = group[0].0;
+            let handle = group[0].0;
+            if self.production.registry.key(handle).is_none() {
+                continue;
+            }
+            let index = handle.slot as usize;
             let Some(lane) = self.production.lanes.get_mut(index).and_then(Option::take) else {
                 deferred.extend(group.iter().map(|entry| entry.1));
                 continue;
@@ -103,9 +107,9 @@ impl Sim {
                 if self
                     .production
                     .lanes
-                    .get(queue.lane)
+                    .get(queue.lane.slot as usize)
                     .and_then(Option::as_ref)
-                    .is_some_and(|lane| lane.charge == Some(ready))
+                    .is_some_and(|lane| lane.handle == queue.lane && lane.charge == Some(ready))
                 {
                     let store = &self.operation_store;
                     let due = ready.charge_due(store).expect("scheduled charge");
@@ -117,11 +121,12 @@ impl Sim {
                 }
                 continue;
             }
-            let index = queue.lane;
+            let index = queue.lane.slot as usize;
             let Some(mut lane) = self.production.lanes.get_mut(index).and_then(Option::take) else {
                 continue;
             };
-            if lane.charge != Some(ready)
+            if lane.handle != queue.lane
+                || lane.charge != Some(ready)
                 || !ready
                     .charge_due(&self.operation_store)
                     .is_some_and(|due| due <= self.frame)
@@ -171,7 +176,7 @@ impl Sim {
                     if TRACE {
                         let ability = self.operation_store.record(*order).ability;
                         self.trace_entity(
-                            self.registry.id(order.queue(&self.operation_store).factory),
+                            self.registry.id(order.executor(&self.operation_store)),
                             RuleTraceEvent::ProductionDiagnostic {
                                 ability: Some(ability),
                                 kind: ProductionDiagnosticKind::InsufficientFunds,

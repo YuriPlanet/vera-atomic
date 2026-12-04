@@ -12,7 +12,7 @@ impl Sim {
         &mut self,
         caster: SlotHandle,
         operation: OperationHandle,
-        lane: usize,
+        lane: crate::production::LaneHandle,
         order: ProductionOrderId,
     ) -> Result<CastId, AbilityDiagnosticKind> {
         let record = *self.operation_store.record(operation);
@@ -24,7 +24,8 @@ impl Sim {
         if self.operation_store.casts.get(operation).is_some() {
             return Err(AbilityDiagnosticKind::Busy);
         }
-        if self.ability_cooldown_due(caster, ability).is_some() {
+        if record.trigger.weapon().is_none() && self.ability_cooldown_due(caster, ability).is_some()
+        {
             return Err(AbilityDiagnosticKind::Cooldown);
         }
         if self.abilities.exhausted {
@@ -35,31 +36,8 @@ impl Sim {
                 .queue
                 .is_some_and(|q| q.lane == lane && q.id == order)
         );
-        let id = CastId(self.abilities.next_id);
-        if let Some(next) = self.abilities.next_id.checked_add(1) {
-            self.abilities.next_id = next;
-        } else {
-            self.abilities.exhausted = true;
-        }
-        self.operation_store.retain(operation);
         self.operation_store.record_mut(operation).charge_complete = true;
-        self.operation_store.casts.insert(
-            operation,
-            Session {
-                id,
-                caster,
-                operation,
-                caster_index: 0,
-                stage: 0,
-                selection: None,
-                captured: Vec::new(),
-                watcher_indices: Vec::new(),
-                executing: false,
-                invalidated: false,
-                ready_due: None,
-                ready_after_funds: None,
-            },
-        );
+        let id = self.mount_operation_cast(caster, operation, true)?;
         self.set_cast_ready(operation, self.frame);
         Ok(id)
     }
@@ -127,6 +105,15 @@ impl Sim {
         let Some(queued) = self.operation_store.record(operation).queue else {
             return;
         };
+        if self
+            .operation_store
+            .record(operation)
+            .trigger
+            .weapon()
+            .is_some_and(|weapon| weapon.burst_remaining > 1)
+        {
+            return;
+        }
         if self.finish_queued_cast(queued.lane, queued.id, caster, true, false) {
             self.note_queued_product_completed();
         }

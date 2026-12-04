@@ -216,6 +216,7 @@ pub(super) struct AuthorizedWrites {
 struct DamageOrigin {
     source: SlotHandle,
     house: HouseId,
+    weapon_cast: bool,
 }
 
 // Preserve a captured generation even if it has since died; only a missing
@@ -236,9 +237,10 @@ fn damage_group(
     firepower: Option<i64>,
 ) -> (Option<HouseId>, Option<SlotHandle>, Option<i64>) {
     if let Some(origin) = write.damage_origin {
-        let firepower = firepower.filter(
-            |_| matches!(write.rule, EffectOrigin::Ability(_, caster) if caster == origin.source),
-        );
+        let firepower = firepower.filter(|_| {
+            matches!(write.rule, EffectOrigin::Ability(_, caster) if caster == origin.source)
+                || origin.weapon_cast && write.event.source == Some(origin.source)
+        });
         (Some(origin.house), Some(origin.source), firepower)
     } else {
         (
@@ -369,46 +371,52 @@ impl BucketWrites {
         &mut self,
         sim: &Sim,
         budget: &mut DerivedBudget,
-        debit: PendingWrite,
+        debit: Option<PendingWrite>,
+        strict: bool,
     ) -> BucketResult<bool> {
         if self.pending.is_empty() {
             return Ok(false);
         }
-        let Write::OperationDebit(counter, fee) = debit.op else {
-            unreachable!("cast debit is a counter write");
-        };
-        let current = sim
-            .damage
-            .stage_counter(debit.target, counter)
-            .or_else(|| sim.counter_slot(debit.target, counter))
-            .expect("validated cast debit counter");
-        let def = &sim.rules.counters()[counter.0 as usize];
-        let fee_only = (i128::from(fee.set.unwrap_or(current)) + fee.amount)
-            .clamp(i128::from(def.min), i128::from(def.max));
+        let fee = debit.map(|debit| {
+            let Write::OperationDebit(counter, fee) = debit.op else {
+                unreachable!("cast debit is a counter write");
+            };
+            let current = sim
+                .damage
+                .stage_counter(debit.target, counter)
+                .or_else(|| sim.counter_slot(debit.target, counter))
+                .expect("validated cast debit counter");
+            let def = &sim.rules.counters()[counter.0 as usize];
+            let fee_only = (i128::from(fee.set.unwrap_or(current)) + fee.amount)
+                .clamp(i128::from(def.min), i128::from(def.max));
+            (debit.target, counter, i128::from(current), fee_only)
+        });
         let mut all_budget = *budget;
         let result = (|| {
             // Compare the result with the fee alone. Counter writes can merge
             // with the fee, so merely excluding a fee-tagged write is unsound.
-            let value = |writes: &[PendingWrite]| {
-                writes
-                    .iter()
-                    .find_map(|write| {
-                        if write.target == debit.target
-                            && let Write::Counter(id, counter_write) = write.op
-                            && id == counter
-                        {
-                            return Some(counter_write.amount);
-                        }
-                        None
-                    })
-                    .unwrap_or(i128::from(current))
-            };
             self.stage_pending.clone_from(&self.pending);
-            self.stage_pending.push(debit);
+            if let Some(debit) = debit {
+                self.stage_pending.push(debit);
+            }
             sim.prepare_writes(&mut self.stage_pending, &mut all_budget, None)?;
             let other = self.stage_pending.iter().any(|write| {
                 match write.op {
-                    Write::Counter(id, _) if write.target == debit.target && id == counter => false,
+                    Write::Counter(id, counter) => {
+                        if let Some((target, fee_id, _, fee_only)) = fee
+                            && write.target == target
+                            && id == fee_id
+                        {
+                            counter.amount != fee_only
+                        } else if strict {
+                            sim.damage
+                                .stage_counter(write.target, id)
+                                .or_else(|| sim.counter_slot(write.target, id))
+                                .is_some_and(|current| counter.amount != i128::from(current))
+                        } else {
+                            true
+                        }
+                    }
                     Write::Tag(tag, present) => {
                         // Entity tags have an independent base even when a
                         // DataLink supplies the same effective tag.
@@ -446,7 +454,13 @@ impl BucketWrites {
                     _ => true,
                 }
             });
-            Ok(other || value(&self.stage_pending) != fee_only)
+            Ok(other
+                || fee.is_some_and(|(target, id, current, fee_only)| {
+                    !self.stage_pending.iter().any(|write| {
+                        write.target == target
+                            && matches!(write.op, Write::Counter(counter, _) if counter == id)
+                    }) && current != fee_only
+                }))
         })();
         // Preview work is real work, even when preparation fails. Derived
         // event reservations remain provisional until the actual commit.

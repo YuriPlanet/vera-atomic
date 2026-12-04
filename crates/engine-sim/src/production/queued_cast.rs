@@ -4,6 +4,31 @@
 use super::*;
 
 impl Sim {
+    pub(super) fn release_queue_owner(&mut self, operation: OperationHandle) {
+        let record = *self.operation_store.record(operation);
+        if record.queue.is_some_and(|queue| !queue.casting)
+            && let Some(weapon) = record.trigger.weapon()
+        {
+            self.unregister_weapon_operation(weapon.shooter, weapon.weapon_index, operation);
+        }
+        self.release_operation(operation);
+    }
+
+    pub(crate) fn cancel_weapon_queue_operation(
+        &mut self,
+        operation: OperationHandle,
+        refund: bool,
+    ) {
+        let Some(record) = self.operation_store.get(operation) else {
+            return;
+        };
+        if record.trigger.weapon().is_none() {
+            return;
+        }
+        let Some(queue) = record.queue else { return };
+        self.remove_production_order(queue.lane, queue.id, refund, true);
+    }
+
     pub(crate) fn note_queued_product_completed(&mut self) {
         self.production.work.produced += 1;
     }
@@ -12,15 +37,16 @@ impl Sim {
     pub(crate) fn hold_queued_cast_order(
         &mut self,
         house: HouseId,
-        lane: usize,
+        lane: LaneHandle,
         id: ProductionOrderId,
         held: bool,
     ) {
         let Some(key) = self
             .production
             .lanes
-            .get(lane)
+            .get(lane.slot as usize)
             .and_then(Option::as_ref)
+            .filter(|entry| entry.handle == lane)
             .map(|lane| lane.key)
         else {
             return;
@@ -40,7 +66,7 @@ impl Sim {
     /// Resolve the original queue slot only after its associated cast has ended.
     pub(crate) fn finish_queued_cast(
         &mut self,
-        lane: usize,
+        lane: LaneHandle,
         id: ProductionOrderId,
         caster: SlotHandle,
         success: bool,
@@ -49,12 +75,15 @@ impl Sim {
         let matches = self
             .production
             .lanes
-            .get(lane)
+            .get(lane.slot as usize)
             .and_then(Option::as_ref)
+            .filter(|entry| entry.handle == lane)
             .is_some_and(|lane| {
                 lane.orders.iter().any(|order| {
                     let queue = order.queue(&self.operation_store);
-                    queue.id == id && queue.casting && queue.factory == caster
+                    queue.id == id
+                        && queue.casting
+                        && order.executor(&self.operation_store) == caster
                 })
             });
         matches && self.remove_production_order(lane, id, !success && refund, false)

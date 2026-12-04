@@ -27,7 +27,7 @@
 
 [PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 使用 Rules V27 / State Hash V38 / Replay V36，配置角度门控、转弯倍率和跨格余量，调整绕障平滑、让格、编队和静态连通域预检。[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 已通过；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 覆盖 32 玩家、20,000 存活实体各配置 500 帧并比较双平台哈希。回放不测窗口手感或实际混战渲染性能。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。客户端改动保持 V27 / V38 / V36；实机窗口手感和 GPU 性能待测。[纯 INI 用例](../crates/engine-sim/tests/pathfinding_feel.rs)
 
-当前技能生命周期迁移代码使用 **Rules V27 / State Hash V39 / Replay V37**。冷却按实体代际与能力或武器槽键统一保存，账户和跨帧操作状态同时迁移；本批门禁与回放结果以实际运行记录为准，历史录像保留原源码版本用于校验。
+当前技能生命周期迁移代码使用 **Rules V28 / State Hash V39 / Replay V37**。冷却按实体代际与能力或武器槽键统一保存，账户和跨帧操作状态同时迁移；V28 规则编码包含组合触发和施法阶段自动选点配置。本批门禁与回放结果以实际运行记录为准，历史录像保留原源码版本用于校验。
 
 > [!NOTE]
 > **三项不走极端的务实权衡（架构推荐）**：
@@ -168,7 +168,7 @@ flowchart TD
 | 5 | **Validators (判定条件)** | 静态编译的树/扁平谓词字节码（`AND/OR/NOT`） | 比较标签、距离、生命值、所属方、计数器数值、状态（如原 Mission）、地形表面 | 技能前置、武器选用条件、科技树按钮显隐、事件触发过滤 |
 | 6 | **Target Filters (目标筛选器)** | 基于 Chunk 空间网格的区域查询 + Validator 过滤 | 半径/扇形/全图、敌我关系、Tag 白/黑名单、抑制者/指引者节点、目标表面可达性 | 超武选区与屏蔽、武器索敌（含 **A 射 B 导**）、移动合法目的地（吞并 `MovementZone`） |
 | 7 | **ECA (事件-条件-效果器)** | 精准分桶订阅 `EventBus` + 深度限流 BFS `EffectQueue` + **可嵌套效果节点链** + **同步可改写伤害管线** + **一等计时器与声明式 `Status`** | 监听移动/开火/部署/转向/停止/进出容器(`OnEnterContainer`/`OnExitContainer`)/伤害拦截(`OnPreArmorDamage`/`OnPreTakeDamage`/`OnPreFatalDamage`/`OnPostTakeDamage`)/死亡/计时/计数变更；区域进出监听为待评估目标；`SearchArea`/`Set`/叶效果器沿 `(Caster, Source, Target)` 三锚点透传上下文；`Status` 聚合修饰器、周期计时、伤害响应、视觉层与 `DisableValidator`/`RemoveValidator`；同帧层数增删确定性合并；内置 `ForceMission`/`ClearTarget`/`TransferOwner`/`RestoreOwner`/`SetLocomotorOverride`/`SetControlFlags`/`TransformEntity`/`PreventDeath` | 护盾减伤（含自身护甲/上限/穿透）、点防御拦截、护甲遗传 `Verses` 计算、复仇/反馈、心控转移与还原、混乱毒气、强改移动器、单位变形、辐射瓦片 AE、10 动员兵触发造犀牛 |
-| 8 | **Unified Abilities (技能)** | 状态机 `Idle / Charging / Casting / Channeling / Cooldown`（M4c 向单条正交管线合流） | 现行 `TriggerMode` 为 `Active` / `Auto`；被动、持续等为设计目标。充能、冷却、费用、暂停取消与多段选点按现有分支能力支持；技能与 UI 解耦。M4c-1 已通过主动与队列的共享效果步进、武器条件及可选费用的本机回归；各入口仍有自身能力限制 | 原版超级武器（建筑绑定技能）、全部武器系统、工厂生产技能 + 队列管理器 + 父子数据链、科技研发 |
+| 8 | **Unified Abilities (技能)** | 状态机 `Idle / Charging / Casting / Channeling / Cooldown`（M4c 向单条正交管线合流） | `TriggerMode` 支持 `Active`、`Auto` 及组合；被动、持续等为设计目标。技能与 UI 解耦。自动阶段选点及跨入口组合正在本批验收；M4c-1 主动与队列的共享效果步进、武器条件及可选费用已有本机回归 | 原版超级武器（建筑绑定技能）、全部武器系统、工厂生产技能 + 队列管理器 + 父子数据链、科技研发 |
 | 9 | **Locomotors & Command Chains** | 统一 `GroundGrid`（8 向 A* + 直行拉直 + `LandType`）× `VectorMotion`（Q32.32 3D 质点向量）× `VecDeque<CommandNode>`（`Locomotor V2` 已交付） | 统一驱动步兵、履带、轮式、海军/两栖、悬停/固定翼、瞬移与弹道；受控下降已有验证，具名降落伞待纯 INI 验证；支持 `Status.OverrideLocomotor`、`Eff_ApplyImpulse` 三维冲量、沿途碰撞、通用 `Crush` 碾压与安全离/落地占格 | 统一全部运动器；RA3 牛蛙式活体抛射；路径点排队巡逻；建筑蓝图 = 半透明无碰撞普通实体；AI 小队行动 |
 | 10 | **Data-Driven UI & Visual Layers** | 声明式画布节点 + 自动排布器 + 排序规则 + `UiBinding` 订阅 + **声明式视觉层（Visual Layers）** | 位置与功能解耦；面板切换；超武排序；**效果器动态授予/回收限时按钮**；计数器绑定；状态条件驱动多态动画（取代 `artmd` 组合膨胀）、步兵 `Sequence`/`InfDeath`、`FireFLH`/炮管后坐、粒子、`Smudge`/`VoxelAnim`/`Paintball`/光源 | 侧边栏、建造页签、第二经济数字条、动态技能按钮、科技树、建筑/单位全表现层 |
 

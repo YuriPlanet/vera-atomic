@@ -156,7 +156,7 @@ fn direct_button_uses_the_selected_house_or_entity_wallet() {
             .replace("\r\n", "\n")
             .replace(
                 "[Ability:MarkEntity]\nTriggerMode=Active",
-                "[Ability:MarkEntity]\nTriggerMode=Active\nCostMode=Prepay\nCost=Wallet(30)",
+                "[Ability:MarkEntity]\nTriggerMode=Active,Auto\nCostMode=Prepay\nCost=Wallet(30)",
             );
         let source =
             if scope == "Entity" {

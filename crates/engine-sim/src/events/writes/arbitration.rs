@@ -11,6 +11,12 @@ impl Sim {
         budget: &mut DerivedBudget,
         firepower: Option<i64>,
     ) -> BucketResult<PreparedWrites> {
+        // A weapon stage that commits this bucket owns its fee until this
+        // preflight succeeds. Other operations affected by the same writes
+        // still receive their normal refund authorization.
+        let committing_weapon = writes
+            .iter()
+            .find_map(|write| self.weapon_cast_operation(write.event, write.rule));
         // A host's children are destroyed by the same commit. Resolve this
         // complete set before preparing any competing identity operation or refund.
         let mut destroyed: Vec<_> = writes
@@ -253,6 +259,11 @@ impl Sim {
                 self.visit_production_refund_operations(factory, |operation| {
                     affected_operations.push((operation, write));
                 });
+                for operation in self.weapon_operations(factory) {
+                    if !self.operation_committing(operation) {
+                        affected_operations.push((operation, write));
+                    }
+                }
                 self.operation_store
                     .visit_payer_operations(factory, |operation| {
                         if !self.operation_committing(operation) {
@@ -270,6 +281,7 @@ impl Sim {
                 affected_operations.push((operation, origin));
             }
         }
+        affected_operations.retain(|(operation, _)| Some(*operation) != committing_weapon);
         affected_operations.sort_unstable_by_key(|(operation, write)| (*operation, write.rule));
         affected_operations.dedup_by_key(|(operation, _)| *operation);
         let mut refund_operations = Vec::with_capacity(affected_operations.len());

@@ -201,26 +201,22 @@ fn runtime_rejects_unmapped_or_incomplete_weapons() {
     let c = compile_ini("auto.ini", INPUT).unwrap();
     assert!(Sim::try_new(c.rules, 2).is_err());
     assert!(compile_ini("invalid-range.ini", &INPUT.replace("Radius=8", "Radius=65")).is_err());
-    for invalid in [
-        INPUT.replace("Cooldown=2", "Cooldown=0"),
-        INPUT.replace(
-            "Eff_DealDamage(Target,20,Warhead=Round)",
-            "Eff_SpawnEntity(GroundUnit)",
-        ),
-    ] {
-        let rules = compile_ini("invalid.ini", &invalid).unwrap().rules;
-        assert!(
-            Sim::try_new_on_map(
-                rules,
-                vec![HouseSetup {
-                    side: 0,
-                    alliance: 0
-                }],
-                map()
-            )
-            .is_err()
-        );
-    }
+    let invalid = INPUT.replace(
+        "Eff_DealDamage(Target,20,Warhead=Round)",
+        "Eff_SpawnEntity(GroundUnit)",
+    );
+    let rules = compile_ini("invalid.ini", &invalid).unwrap().rules;
+    assert!(
+        Sim::try_new_on_map(
+            rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0
+            }],
+            map()
+        )
+        .is_err()
+    );
 }
 
 #[test]

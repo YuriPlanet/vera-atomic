@@ -257,7 +257,26 @@ macro_rules! enumeration { ($t:ident { $($s:literal => $v:ident),* $(,)? }) => {
 enumeration!(Scope { "Entity" => Entity, "House" => House, "Ally" => Ally, "Global" => Global });
 enumeration!(Component { "Transform" => Transform, "Vitality" => Vitality, "Weapons" => Weapons, "Appearance" => Appearance, "Collider" => Collider, "EcaHost" => EcaHost, "Counters" => Counters, "Abilities" => Abilities, "CommandQueue" => CommandQueue, "UiBindings" => UiBindings });
 enumeration!(Relation { "Self" => Self_, "Ally" => Ally, "Enemy" => Enemy, "Neutral" => Neutral });
-enumeration!(TriggerMode { "Active" => Active, "Auto" => Auto });
+impl Parse for TriggerMode {
+    fn parse(s: &str, _: &mut Index) -> Result<Self, String> {
+        let mut result = None;
+        for item in list(s)? {
+            let mode = match item {
+                "Active" => Self::ACTIVE,
+                "Auto" => Self::AUTO,
+                _ => return Err(format!("invalid TriggerMode value {item}")),
+            };
+            if result.is_some_and(|previous: Self| {
+                (mode == Self::ACTIVE && previous.allows_active())
+                    || (mode == Self::AUTO && previous.allows_auto())
+            }) {
+                return Err(format!("duplicate TriggerMode value {item}"));
+            }
+            result = Some(result.map_or(mode, |previous| previous | mode));
+        }
+        result.ok_or_else(|| "TriggerMode must contain Active or Auto".into())
+    }
+}
 enumeration!(CostMode { "Prepay" => Prepay, "DuringCharge" => DuringCharge, "PayOnCast" => PayOnCast });
 enumeration!(QueueMode { "SingleThread" => SingleThread, "MultiThread_Parallel" => MultiThreadParallel });
 enumeration!(SourceLost { "Keep" => Keep, "Detach" => Detach, "Transfer" => Transfer });
@@ -268,6 +287,7 @@ enumeration!(AreaLayer { "Ground" => Ground, "Air" => Air, "Subterranean" => Sub
 enumeration!(Color { "Blue" => Blue, "Red" => Red, "Green" => Green, "Yellow" => Yellow, "White" => White });
 enumeration!(DestinationSelector { "RallyPoint" => RallyPoint, "Target" => Target, "TargetCell" => TargetCell });
 enumeration!(CastInput { "Entity" => Entity, "Cell" => Cell });
+enumeration!(AutoSearchOrigin { "Self" => Self_, "Previous" => Previous });
 
 pub struct Fixed(pub i64);
 impl Parse for Fixed {

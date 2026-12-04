@@ -26,7 +26,7 @@ impl Sim {
         if !self.rules.templates()[template.0 as usize]
             .abilities
             .contains(&ability)
-            || def.trigger_mode != Some(TriggerMode::Active)
+            || !def.trigger_mode.is_some_and(TriggerMode::allows_active)
         {
             return Ok(false);
         }
@@ -180,7 +180,7 @@ impl Sim {
             return (None, None);
         }
         let def = &self.rules.abilities[ability.0 as usize];
-        if def.trigger_mode != Some(TriggerMode::Active) {
+        if !def.trigger_mode.is_some_and(TriggerMode::allows_active) {
             self.production_reject(ProductionDiagnosticKind::Unsupported);
             return (None, None);
         }
@@ -228,7 +228,12 @@ impl Sim {
         } else {
             None
         };
-        let Some((id, counter)) = self.admit_production(factory, ability) else {
+        let Some(ProductionAdmission {
+            id,
+            changed: counter,
+            ..
+        }) = self.admit_production(factory, ability, TriggerContext::Manual)
+        else {
             return (None, None);
         };
         let operation = key.map(|key| match key {

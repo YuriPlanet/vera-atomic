@@ -47,9 +47,21 @@ pub(super) fn value_supported(
     input: ValueInput,
     allow_damage_context: bool,
 ) -> bool {
+    value_supported_with_target(rules, input, allow_damage_context, true)
+}
+
+pub(super) fn value_supported_with_target(
+    rules: &Rules,
+    input: ValueInput,
+    allow_damage_context: bool,
+    target_entity: bool,
+) -> bool {
+    let actor_ok = |actor| actor != ActorSelector::Target || target_entity;
     let id = match input {
         ValueInput::Integer(_) => return true,
-        ValueInput::Counter(actor, counter) => return counter_supported(rules, actor, counter),
+        ValueInput::Counter(actor, counter) => {
+            return actor_ok(actor) && counter_supported(rules, actor, counter);
+        }
         ValueInput::Expr(id) => id,
     };
     let Some(definition) = rules.value_exprs.get(id.0 as usize) else {
@@ -62,9 +74,24 @@ pub(super) fn value_supported(
     for op in &definition.ops {
         let operands = match *op {
             ValueOp::Integer(_) | ValueOp::Constant(_) => 0,
-            ValueOp::Hp(actor) | ValueOp::MaxHp(actor) if entity_actor(actor) => 0,
-            ValueOp::Distance(first, second) if entity_actor(first) && entity_actor(second) => 0,
-            ValueOp::Counter(actor, counter) if counter_supported(rules, actor, counter) => 0,
+            ValueOp::Hp(actor) | ValueOp::MaxHp(actor)
+                if entity_actor(actor) && actor_ok(actor) =>
+            {
+                0
+            }
+            ValueOp::Distance(first, second)
+                if entity_actor(first)
+                    && entity_actor(second)
+                    && actor_ok(first)
+                    && actor_ok(second) =>
+            {
+                0
+            }
+            ValueOp::Counter(actor, counter)
+                if actor_ok(actor) && counter_supported(rules, actor, counter) =>
+            {
+                0
+            }
             ValueOp::Raw | ValueOp::Absorbed | ValueOp::Final if allow_damage_context => 0,
             ValueOp::ArmorFactor(armor)
                 if allow_damage_context && rules.armors.get(armor.0 as usize).is_some() =>

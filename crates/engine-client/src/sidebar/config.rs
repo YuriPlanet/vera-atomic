@@ -412,7 +412,10 @@ impl SidebarConfig {
                             .abilities
                             .get(id.0 as usize)
                             .ok_or_else(|| err(source, &section, line, "invalid Ability ID"))?;
-                        if ability.trigger_mode != Some(engine_schema::TriggerMode::Active) {
+                        if !ability
+                            .trigger_mode
+                            .is_some_and(engine_schema::TriggerMode::allows_active)
+                        {
                             return Err(err(source, &section, line, "Ability must be active"));
                         }
                         let manager = ability
@@ -457,7 +460,7 @@ impl SidebarConfig {
                                     err(source, &section, line, "invalid Ability ID")
                                 })?;
                             let step = def.cast_steps.first().and_then(|id| rules.cast_steps.get(id.0 as usize));
-                                if def.trigger_mode != Some(engine_schema::TriggerMode::Active)
+                                if !def.trigger_mode.is_some_and(engine_schema::TriggerMode::allows_active)
                                 || step.is_none_or(|step| step.input != Some(engine_schema::CastInput::Cell)
                                     || !has_immediate_placement(rules, &step.effects))
                                 {

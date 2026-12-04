@@ -122,7 +122,7 @@ impl Sim {
         )
     }
 
-    fn visit_area_matches_at(
+    pub(super) fn visit_area_matches_at(
         &self,
         origin_pose: (SlotHandle, SpatialPose),
         event: Event,

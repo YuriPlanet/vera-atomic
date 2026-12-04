@@ -182,7 +182,11 @@ impl Sim {
                         .lanes
                         .iter()
                         .any(|lane| matches!(lane.rule, EffectOrigin::Ability(..)));
-                let ground_action = ability_action
+                let weapon_operation = group
+                    .lanes
+                    .iter()
+                    .find_map(|lane| self.weapon_cast_operation(lane.event, lane.rule));
+                let ground_action = (ability_action || weapon_operation.is_some())
                     && group.context.event.target.is_none()
                     && group.context.event.target_cell.is_some();
                 let mut writes = std::mem::take(&mut self.event_writes);
@@ -194,64 +198,100 @@ impl Sim {
                     *frame_derived,
                 );
                 budget.topology_remaining = self.topology_work_remaining;
-                let result =
-                    (|| {
-                        for lane in &mut group.lanes {
-                            if let Some(effect) = lane.next(&self.rules, &mut work.effects)? {
-                                let event = Event {
-                                    depth: group.context.event.depth,
-                                    sequence_parent: group.context.event.sequence_parent,
-                                    ..lane.event
-                                };
-                                writes.leaves.push((lane.rule, effect, event));
+                let result = (|| {
+                    for lane in &mut group.lanes {
+                        if let Some(effect) = lane.next(&self.rules, &mut work.effects)? {
+                            let event = Event {
+                                depth: group.context.event.depth,
+                                sequence_parent: group.context.event.sequence_parent,
+                                ..lane.event
+                            };
+                            writes.leaves.push((lane.rule, effect, event));
+                        }
+                    }
+                    let captured = group.lanes.iter().find_map(|lane| lane.captured.as_deref());
+                    self.collect_leaves_with_group(
+                        group.context.event,
+                        &mut writes,
+                        &mut work,
+                        captured,
+                    )?;
+                    let ground_impact = ground_action && work.ground_impact;
+                    group.lanes.retain_mut(|lane| lane.remaining(&self.rules));
+                    if let Some(lane) = group.lanes.first() {
+                        budget.reserve(lane.rule)?;
+                    }
+                    let accepted = if let Some(operation) = weapon_operation {
+                        let can_pay = self.weapon_cast_can_pay(operation);
+                        let debit = group.pending_cast_debit;
+                        let has_gameplay = ground_impact
+                            || writes.preview_gameplay_writes(
+                                self,
+                                &mut budget,
+                                if can_pay { debit } else { None },
+                                true,
+                            )?;
+                        if has_gameplay {
+                            if debit.is_some()
+                                && !can_pay
+                                && self.wait_weapon_cast_payment(operation)
+                            {
+                                writes.pending.clear();
+                                group.lanes.clear();
+                                return Ok(false);
                             }
-                        }
-                        let captured = group.lanes.iter().find_map(|lane| lane.captured.as_deref());
-                        self.collect_leaves_with_group(
-                            group.context.event,
-                            &mut writes,
-                            &mut work,
-                            captured,
-                        )?;
-                        let ground_impact = ground_action && work.ground_impact;
-                        group.lanes.retain_mut(|lane| lane.remaining(&self.rules));
-                        if let Some(lane) = group.lanes.first() {
-                            budget.reserve(lane.rule)?;
-                        }
-                        let accepted = if let Some(debit) = group.pending_cast_debit {
-                            let has_gameplay = ground_impact
-                                || writes.preview_gameplay_writes(self, &mut budget, debit)?;
-                            if has_gameplay {
+                            if let Some(debit) = debit {
                                 writes.pending.push(debit);
                                 group.pending_cast_debit = None;
-                            } else {
-                                // The stage may be effective only when the fee is
-                                // omitted (for example, an unaffordable enqueue).
-                                writes.pending.clear();
                             }
-                            has_gameplay
                         } else {
-                            true
-                        };
-                        let prepared = self.prepare_writes(
-                            &mut writes.pending,
-                            &mut budget,
-                            group.context.firepower,
-                        )?;
-                        chain.status.derived += budget.reserved;
-                        *frame_derived += budget.reserved;
-                        self.damage.remaining = prepared.remaining;
-                        let mut authorized = self.authorize_prepared_writes(prepared);
-                        self.commit_writes::<TRACE>(
-                            &writes.pending,
-                            &mut authorized,
-                            group.context,
-                            &mut queue,
-                            &mut chain,
-                        );
-                        Ok(accepted
-                            && (!ability_action || ground_impact || !writes.pending.is_empty()))
-                    })();
+                            writes.pending.clear();
+                        }
+                        has_gameplay
+                    } else if let Some(debit) = group.pending_cast_debit {
+                        let has_gameplay = ground_impact
+                            || writes.preview_gameplay_writes(
+                                self,
+                                &mut budget,
+                                Some(debit),
+                                false,
+                            )?;
+                        if has_gameplay {
+                            writes.pending.push(debit);
+                            group.pending_cast_debit = None;
+                        } else {
+                            // The stage may be effective only when the fee is
+                            // omitted (for example, an unaffordable enqueue).
+                            writes.pending.clear();
+                        }
+                        has_gameplay
+                    } else {
+                        true
+                    };
+                    let prepared = self.prepare_writes(
+                        &mut writes.pending,
+                        &mut budget,
+                        group.context.firepower,
+                    )?;
+                    chain.status.derived += budget.reserved;
+                    *frame_derived += budget.reserved;
+                    self.damage.remaining = prepared.remaining;
+                    let mut authorized = self.authorize_prepared_writes(prepared);
+                    self.commit_writes::<TRACE>(
+                        &writes.pending,
+                        &mut authorized,
+                        group.context,
+                        &mut queue,
+                        &mut chain,
+                    );
+                    if accepted && let Some(operation) = weapon_operation {
+                        self.commit_weapon_cast_effect(operation);
+                    }
+                    Ok(accepted
+                        && (!(ability_action || weapon_operation.is_some())
+                            || ground_impact
+                            || !writes.pending.is_empty()))
+                })();
                 self.topology_work_remaining = budget.topology_remaining;
                 self.save_write_budget(work);
                 writes.clear();

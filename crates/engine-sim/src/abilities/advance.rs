@@ -52,6 +52,30 @@ impl Sim {
             if !self.is_spatial(session.caster) {
                 continue;
             }
+            if operation.trigger.weapon().is_some() {
+                if self.combined_modifier(session.caster, engine_schema::ModifierKind::AttackSpeed)
+                    == 0
+                {
+                    continue;
+                }
+                let mut budget = self.area_work_remaining;
+                let valid = self.validate_weapon_operation(handle, &mut budget);
+                self.area_work_remaining = budget;
+                match valid {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.cancel_weapon_operation(handle);
+                        continue;
+                    }
+                    Err(()) => {
+                        self.set_cast_ready(handle, self.frame.saturating_add(1));
+                        continue;
+                    }
+                }
+                if !self.begin_next_weapon_shot::<TRACE>(handle) {
+                    continue;
+                }
+            }
             let ability = &self.rules.abilities[operation.ability.0 as usize];
             let steps = ability.cast_steps.len();
             let step = ability
@@ -62,14 +86,44 @@ impl Sim {
                     input: step.input,
                     target_filter: step.target_filter,
                     capture_area: step.capture_area,
+                    auto_search_area: step.auto_search_area,
+                    auto_search_origin: step.auto_search_origin,
                 });
             if steps > 0 && step.is_none() {
                 self.finish_session_cast(handle, false, true);
                 continue;
             }
-            if step.as_ref().is_some_and(|step| step.input.is_some()) && session.selection.is_none()
+            if let Some(step) = step
+                && step.input.is_some()
+                && session.selection.is_none()
             {
-                continue;
+                if !operation.trigger.is_automatic() {
+                    continue;
+                }
+                match self.automatic_cast_selection(&session, step) {
+                    automatic::AutoSelection::Selected(selection) => {
+                        self.operation_store
+                            .casts
+                            .get_mut(handle)
+                            .unwrap()
+                            .selection = Some(selection);
+                        session.selection = Some(selection);
+                    }
+                    automatic::AutoSelection::Missing => {
+                        self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
+                        if operation.trigger.weapon().is_some() && step.auto_search_area.is_none() {
+                            self.cancel_weapon_operation(handle);
+                        } else {
+                            self.set_cast_ready(handle, self.frame.saturating_add(1));
+                        }
+                        continue;
+                    }
+                    automatic::AutoSelection::Budget => {
+                        self.abilities.reject(AbilityDiagnosticKind::CaptureBudget);
+                        self.set_cast_ready(handle, self.frame.saturating_add(1));
+                        continue;
+                    }
+                }
             }
             if let Some(selection) = session.selection
                 && selection
@@ -90,16 +144,27 @@ impl Sim {
                     .get_mut(handle)
                     .unwrap()
                     .selection = None;
+                if operation.trigger.is_automatic() {
+                    if operation.trigger.weapon().is_some()
+                        && step.is_none_or(|s| s.auto_search_area.is_none())
+                    {
+                        self.cancel_weapon_operation(handle);
+                    } else {
+                        self.set_cast_ready(handle, self.frame.saturating_add(1));
+                    }
+                }
                 continue;
             }
             let final_step = usize::from(session.stage) + 1 >= steps;
             let outstanding = operation.cost.and_then(|cost| {
-                (final_step
+                ((final_step && operation.trigger.weapon().is_none()
+                    || operation.trigger.weapon().is_some() && !session.weapon_effectful)
                     && operation.mode == CostMode::PayOnCast
                     && operation.paid < cost.amount)
                     .then_some((cost.counter, cost.amount - operation.paid))
             });
-            if let Some((counter, amount)) = outstanding
+            if operation.trigger.weapon().is_none()
+                && let Some((counter, amount)) = outstanding
                 && !self.can_pay_ability(operation.payer, counter, amount)
             {
                 self.abilities
@@ -144,6 +209,9 @@ impl Sim {
                             .get_mut(handle)
                             .unwrap()
                             .selection = None;
+                        if operation.trigger.is_automatic() {
+                            self.set_cast_ready(handle, self.frame.saturating_add(1));
+                        }
                         continue;
                     };
                     selection.cell = position.cell_floor();
@@ -171,6 +239,9 @@ impl Sim {
                             .get_mut(handle)
                             .unwrap()
                             .selection = None;
+                        if operation.trigger.is_automatic() {
+                            self.set_cast_ready(handle, self.frame.saturating_add(1));
+                        }
                         continue;
                     }
                 };
@@ -197,6 +268,9 @@ impl Sim {
                             .get_mut(handle)
                             .unwrap()
                             .selection = None;
+                        if operation.trigger.is_automatic() {
+                            self.set_cast_ready(handle, self.frame.saturating_add(1));
+                        }
                         continue;
                     }
                     previous_capture = Some(old);
@@ -213,14 +287,32 @@ impl Sim {
             let actual = self.operation_store.casts.get_mut(handle).unwrap();
             actual.executing = true;
             let captured = std::mem::take(&mut actual.captured);
+            let pinned = operation.trigger.weapon().map(|weapon| weapon.target);
+            let (target, target_cell) = if let Some(selection) = session.selection {
+                (selection.entity, Some(selection.cell))
+            } else {
+                match pinned {
+                    Some(
+                        crate::weapons::ForceTarget::Entity(entity)
+                        | crate::weapons::ForceTarget::HostileEntity(entity),
+                    ) => (
+                        Some(entity),
+                        self.position_slot(entity).map(Position::cell_floor),
+                    ),
+                    Some(crate::weapons::ForceTarget::Cell(cell)) => (None, Some(cell)),
+                    None => (None, None),
+                }
+            };
             let request = CastExecution {
                 id: session.id,
                 caster: session.caster,
                 house: operation.initiator_house,
                 ability: operation.ability,
+                trigger: operation.trigger,
+                had_prior_weapon_effect: session.weapon_effectful,
                 stage: session.stage,
-                target: session.selection.and_then(|s| s.entity),
-                target_cell: session.selection.map(|s| s.cell),
+                target,
+                target_cell,
                 captured: &captured,
                 pay_on_cast: outstanding.map(|(counter, amount)| {
                     (operation.payer.expect("cost has payer"), counter, amount)
@@ -233,12 +325,19 @@ impl Sim {
             actual.captured = captured;
             actual.executing = false;
             let invalidated = actual.invalidated;
-            if result == CastStepResult::Completed
+            if result.completed()
+                && let Some(selection) = session.selection
+            {
+                actual.previous_cell = Some(selection.cell);
+            }
+            let weapon_effectful = actual.weapon_effectful;
+            if result.completed()
+                && operation.trigger.weapon().is_none()
                 && let Some((_, amount)) = outstanding
             {
                 self.operation_store.record_mut(session.operation).paid += amount;
             }
-            if result != CastStepResult::Completed
+            if !result.completed()
                 && !invalidated
                 && let Some(previous) = previous_capture
             {
@@ -254,10 +353,21 @@ impl Sim {
                 self.set_cast_capture(handle, previous)
                     .expect("prior capture fits");
             }
-            if result == CastStepResult::Completed && final_step {
+            if result.completed() && final_step {
                 self.abilities.work.completed += 1;
-                self.start_cast_cooldown(&session);
-                self.finish_session_cast(handle, true, false);
+                if operation.trigger.weapon().is_some() {
+                    if weapon_effectful {
+                        self.complete_weapon_shot(handle);
+                    } else {
+                        self.abilities.reject(AbilityDiagnosticKind::NoEffect);
+                        let weapon = operation.trigger.weapon().expect("weapon trigger");
+                        self.suppress_weapon_retrigger(weapon.shooter, weapon.weapon_index);
+                        self.cancel_weapon_operation(handle);
+                    }
+                } else {
+                    self.start_cast_cooldown(&session);
+                    self.finish_session_cast(handle, true, false);
+                }
                 continue;
             }
             if invalidated {
@@ -268,8 +378,11 @@ impl Sim {
                 self.finish_session_cast(handle, false, refund);
                 continue;
             }
+            if self.operation_store.record(handle).waiting_for_funds {
+                continue;
+            }
             match result {
-                CastStepResult::Completed => {
+                CastStepResult::Completed | CastStepResult::CompletedEmpty => {
                     let actual = self.operation_store.casts.get_mut(handle).unwrap();
                     actual.stage += 1;
                     actual.selection = None;
@@ -277,7 +390,7 @@ impl Sim {
                         [operation.ability.0 as usize]
                         .cast_steps[usize::from(actual.stage)]
                     .0 as usize];
-                    if next.input.is_none() {
+                    if next.input.is_none() || operation.trigger.is_automatic() {
                         self.set_cast_ready(handle, self.frame);
                     }
                 }
@@ -287,12 +400,19 @@ impl Sim {
                         .get_mut(handle)
                         .unwrap()
                         .selection = None;
-                    if step.is_none_or(|step| step.input.is_none()) {
+                    if step.is_none_or(|step| step.input.is_none())
+                        || operation.trigger.is_automatic()
+                    {
                         self.set_cast_ready(handle, self.frame.saturating_add(1));
                     }
                 }
                 CastStepResult::Rejected => {
-                    if step.is_none_or(|step| step.input.is_none()) {
+                    if let Some(weapon) = operation.trigger.weapon() {
+                        self.suppress_weapon_retrigger(weapon.shooter, weapon.weapon_index);
+                    }
+                    if step.is_none_or(|step| step.input.is_none())
+                        || operation.trigger.is_automatic()
+                    {
                         self.finish_session_cast(handle, false, true);
                     } else {
                         self.operation_store

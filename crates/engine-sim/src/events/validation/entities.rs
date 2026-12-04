@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use engine_schema::{EntityDef, LocomotorMode};
+use engine_schema::{EntityDef, LocomotorMode, TriggerMode};
 
 pub(super) fn problem(
     rules: &Rules,
@@ -13,6 +13,24 @@ pub(super) fn problem(
     effects: &mut effects::EventValidation,
 ) -> Option<RuntimeUnsupportedReason> {
     use RuntimeUnsupportedReason::{Ability, Field};
+
+    if !has_map {
+        let automatic_queue = entity.abilities.iter().copied().find(|id| {
+            rules.abilities.get(id.0 as usize).is_some_and(|def| {
+                def.queue_manager.is_some()
+                    && def.trigger_mode.is_some_and(TriggerMode::allows_auto)
+            })
+        });
+        let weapon = entity.weapon_slots.iter().find_map(|id| {
+            rules
+                .weapon_slots
+                .get(id.0 as usize)
+                .and_then(|slot| slot.ability)
+        });
+        if let Some(ability) = automatic_queue.or(weapon) {
+            return Some(Ability(ability, "automatic cast requires a map"));
+        }
+    }
 
     let locomotor = entity
         .locomotor
@@ -115,6 +133,46 @@ pub(super) fn problem(
             .get(id.0 as usize)
             .and_then(|slot| slot.ability)
     }) {
+        if let Err(field) = abilities::validate_weapon_cast_fields(rules, ability, has_map) {
+            return Some(Ability(ability, field));
+        }
+        if rules
+            .abilities
+            .get(ability.0 as usize)
+            .is_some_and(|def| def.queue_manager.is_some())
+            && let Err(field) = production::validate_queue_fields(rules, ability, has_map, true)
+        {
+            return Some(Ability(ability, field));
+        }
+        if let Err(field) = production::validate_ability_birth_for(rules, ability, true) {
+            return Some(Ability(ability, field));
+        }
+        if let Some(problem) = super::super::eject::problem(rules, event_rules, ability, effects) {
+            return Some(super::typed_enqueue_reason(
+                rules,
+                has_map,
+                problem,
+                RuntimeUnsupportedReason::AbilityEffect(
+                    ability,
+                    AbilityEffectSite::EjectEffect,
+                    problem,
+                ),
+            ));
+        }
+        if let Some((site, problem)) = super::super::cast::weapon_cast_effect_problem(
+            rules,
+            event_rules,
+            template,
+            ability,
+            effects,
+        ) {
+            return Some(super::typed_enqueue_reason(
+                rules,
+                has_map,
+                problem,
+                RuntimeUnsupportedReason::AbilityEffect(ability, site, problem),
+            ));
+        }
         if rules
             .abilities
             .get(ability.0 as usize)
@@ -130,12 +188,11 @@ pub(super) fn problem(
             return Some(Ability(ability, "Cost Entity counter is not mounted"));
         }
     }
-    if !super::super::weapons::supported(rules, event_rules, template, entity, has_map, effects) {
+    if !super::super::weapons::supported(rules, entity, has_map) {
         return Some(Field(
             "Weapons.Slots or the mounted weapon's SearchArea, filters or Ability",
         ));
     }
-    let mut manager = None;
     for &ability in &entity.abilities {
         let Some(def) = rules.abilities.get(ability.0 as usize) else {
             return Some(Ability(ability, "Abilities reference"));
@@ -150,19 +207,31 @@ pub(super) fn problem(
             return Some(Ability(ability, "Cost Entity counter is not mounted"));
         }
         if def.queue_manager.is_some() {
+            if def.trigger_mode.is_some_and(TriggerMode::allows_auto)
+                && let Err(field) =
+                    abilities::validate_automatic_cast_fields(rules, ability, has_map, false)
+            {
+                return Some(Ability(ability, field));
+            }
             if let Err(field) = production::validate_ability(rules, ability, has_map) {
                 return Some(Ability(ability, field));
             }
             if let Some(problem) =
                 super::super::eject::problem(rules, event_rules, ability, effects)
             {
-                return Some(RuntimeUnsupportedReason::AbilityEffect(
-                    ability,
-                    AbilityEffectSite::EjectEffect,
+                return Some(super::typed_enqueue_reason(
+                    rules,
+                    has_map,
                     problem,
+                    RuntimeUnsupportedReason::AbilityEffect(
+                        ability,
+                        AbilityEffectSite::EjectEffect,
+                        problem,
+                    ),
                 ));
             }
-            if entity.locomotor.is_some()
+            if def.produce_entity.is_some()
+                && entity.locomotor.is_some()
                 && locomotor.is_none_or(|l| !movement::is_ground_mode(l.mode))
             {
                 return Some(Ability(
@@ -170,10 +239,6 @@ pub(super) fn problem(
                     "factory Locomotor.Mode (requires ground movement)",
                 ));
             }
-            if manager.is_some() && manager != def.queue_manager {
-                return Some(Ability(ability, "second QueueManager on one entity"));
-            }
-            manager = def.queue_manager;
         } else {
             if let Err(field) = abilities::validate_active_ability(rules, ability, has_map) {
                 return Some(Ability(ability, field));
@@ -184,18 +249,26 @@ pub(super) fn problem(
             if let Some(problem) =
                 super::super::eject::problem(rules, event_rules, ability, effects)
             {
-                return Some(RuntimeUnsupportedReason::AbilityEffect(
-                    ability,
-                    AbilityEffectSite::EjectEffect,
+                return Some(super::typed_enqueue_reason(
+                    rules,
+                    has_map,
                     problem,
+                    RuntimeUnsupportedReason::AbilityEffect(
+                        ability,
+                        AbilityEffectSite::EjectEffect,
+                        problem,
+                    ),
                 ));
             }
         }
         if let Some((site, problem)) =
             super::super::cast::cast_effect_problem(rules, event_rules, template, ability, effects)
         {
-            return Some(RuntimeUnsupportedReason::AbilityEffect(
-                ability, site, problem,
+            return Some(super::typed_enqueue_reason(
+                rules,
+                has_map,
+                problem,
+                RuntimeUnsupportedReason::AbilityEffect(ability, site, problem),
             ));
         }
     }

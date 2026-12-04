@@ -86,7 +86,7 @@ impl Sim {
         for &shooter in shooters {
             if self.weapons.active.contains(shooter.slot as usize) {
                 self.cancel_gather(&[shooter]);
-                self.weapons.bursts.remove(shooter.slot);
+                self.cancel_weapon_operations(shooter);
                 self.entities
                     .force_attack
                     .insert(shooter.slot, ForceTarget::HostileEntity(target));
@@ -102,7 +102,6 @@ impl Sim {
     /// Clears only the weapon order; movement and its reservations are untouched.
     pub(crate) fn clear_force_attack(&mut self, shooter: SlotHandle) {
         if self.entities.force_attack.remove(shooter.slot).is_some() {
-            self.weapons.bursts.remove(shooter.slot);
             self.force_movement_end(shooter);
         }
     }
@@ -163,7 +162,7 @@ impl Sim {
         };
         self.cancel_gather(shooters);
         for &shooter in shooters {
-            self.weapons.bursts.remove(shooter.slot);
+            self.cancel_weapon_operations(shooter);
             self.entities.force_attack.insert(shooter.slot, target);
             self.force_movement_start(shooter);
         }

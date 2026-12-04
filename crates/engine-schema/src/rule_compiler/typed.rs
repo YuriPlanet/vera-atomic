@@ -81,10 +81,33 @@ pub enum Relation {
     Enemy,
     Neutral,
 }
+/// Independently enabled sources of requests for an ability.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TriggerMode {
-    Active,
-    Auto,
+pub struct TriggerMode(u8);
+
+impl TriggerMode {
+    pub const ACTIVE: Self = Self(1);
+    pub const AUTO: Self = Self(2);
+
+    pub const fn allows_active(self) -> bool {
+        self.0 & Self::ACTIVE.0 != 0
+    }
+
+    pub const fn allows_auto(self) -> bool {
+        self.0 & Self::AUTO.0 != 0
+    }
+
+    pub(crate) const fn bits(self) -> u8 {
+        self.0
+    }
+}
+
+impl std::ops::BitOr for TriggerMode {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self::Output {
+        Self(self.0 | rhs.0)
+    }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CostMode {
@@ -539,8 +562,18 @@ pub struct UiBindingDef {
 pub struct CastStepDef {
     pub input: Option<CastInput>,
     pub capture_area: Option<SearchAreaId>,
+    /// Automatic selection area; independent of the area captured afterwards.
+    pub auto_search_area: Option<SearchAreaId>,
+    /// Defaults to Self when an automatic search area is configured.
+    pub auto_search_origin: Option<AutoSearchOrigin>,
     pub target_filter: Option<FilterId>,
     pub effects: Vec<EffectOp>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AutoSearchOrigin {
+    Self_,
+    Previous,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DataLinkDef {
