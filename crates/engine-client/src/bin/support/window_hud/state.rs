@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::window_sidebar::LOCAL_HOUSE;
+use crate::window_sidebar::{LOCAL_HOUSE, WindowSidebar};
 use engine_client::{
     session::SessionHost,
     ui_canvas::{
@@ -79,6 +79,10 @@ pub(crate) struct CanvasState {
     generation: u64,
 }
 
+fn panel_available(id: Option<engine_schema::UiPanelId>, sidebar: Option<&WindowSidebar>) -> bool {
+    id.is_some_and(|id| sidebar.is_some_and(|sidebar| sidebar.has_panel(id)))
+}
+
 struct PresentedCanvas {
     layout: Arc<CanvasLayout>,
     open: BTreeSet<NodeId>,
@@ -94,10 +98,16 @@ impl CanvasState {
         host: &SessionHost,
         selection: &BTreeSet<Handle>,
         viewport: [u32; 2],
+        sidebar: Option<&WindowSidebar>,
     ) -> Result<Self, String> {
         let mut candidate = Self::new(config, assets)?;
+        let side = host
+            .houses()
+            .get(LOCAL_HOUSE.0 as usize)
+            .ok_or("missing observer house")?
+            .side;
         candidate
-            .resolve(host, selection, viewport)
+            .resolve_for_side(host, selection, viewport, side, sidebar)
             .ok_or("canvas has no usable layout for observer side")?;
         Ok(candidate)
     }
@@ -240,6 +250,7 @@ impl CanvasState {
         host: &SessionHost,
         selection: &BTreeSet<Handle>,
         target: NodeId,
+        sidebar: Option<&WindowSidebar>,
     ) -> bool {
         let Some(side) = host
             .houses()
@@ -315,7 +326,7 @@ impl CanvasState {
                                 && !view.suspended
                         });
                 }
-                Action::SwitchPanel(panel) => return panel.id.is_some(),
+                Action::SwitchPanel(panel) => return panel_available(panel.id, sidebar),
                 _ => {}
             }
         }
@@ -399,6 +410,7 @@ impl CanvasState {
         None
     }
 
+    #[cfg(test)]
     pub fn resolve(
         &mut self,
         host: &SessionHost,
@@ -406,7 +418,7 @@ impl CanvasState {
         viewport: [u32; 2],
     ) -> Option<&CanvasLayout> {
         let side = host.houses().get(LOCAL_HOUSE.0 as usize)?.side;
-        self.resolve_for_side(host, selection, viewport, side)
+        self.resolve_for_side(host, selection, viewport, side, None)
     }
 
     pub fn resolve_for_side(
@@ -415,6 +427,7 @@ impl CanvasState {
         selection: &BTreeSet<Handle>,
         viewport: [u32; 2],
         side: u32,
+        sidebar: Option<&WindowSidebar>,
     ) -> Option<&CanvasLayout> {
         let key = (host.sim().frame(), viewport, side, self.generation);
         if self.key != Some(key) || self.selection != *selection {
@@ -507,7 +520,7 @@ impl CanvasState {
                                 }
                             })
                         }),
-                        Action::SwitchPanel(panel) => panel.id.is_none(),
+                        Action::SwitchPanel(panel) => !panel_available(panel.id, sidebar),
                         _ => false,
                     };
                     if unavailable {

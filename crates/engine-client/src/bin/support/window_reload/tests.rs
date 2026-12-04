@@ -97,6 +97,7 @@ fn unavailable_observer_layout_is_rejected_before_replacing_canvas() {
         host,
         &BTreeSet::new(),
         [960, 640],
+        None,
     )
     .unwrap();
     let previous_tactical = current.layout.as_ref().unwrap().tactical;
@@ -115,6 +116,7 @@ fn unavailable_observer_layout_is_rejected_before_replacing_canvas() {
         host,
         &BTreeSet::new(),
         [960, 640],
+        None,
     );
     assert!(replacement.is_err());
     assert_eq!(

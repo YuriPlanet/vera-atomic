@@ -26,7 +26,7 @@ pub(super) struct CanvasSnapshot {
     frame: u64,
     selection: BTreeSet<Handle>,
     preview: Option<EntityId>,
-    pub(super) observations: BTreeMap<UiPanelId, GridObservation>,
+    pub(super) observations: BTreeMap<UiPanelId, Option<GridObservation>>,
 }
 
 #[derive(Default)]
@@ -48,6 +48,46 @@ struct PresentedGrid {
 }
 
 impl WindowSidebar {
+    pub(super) fn canvas_observation_cached(
+        &self,
+        frame: u64,
+        selection: &BTreeSet<Handle>,
+        panel: UiPanelId,
+    ) -> bool {
+        self.canvas_snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.frame == frame
+                && snapshot.selection == *selection
+                && snapshot.preview == self.preview
+                && snapshot.observations.contains_key(&panel)
+        })
+    }
+
+    pub(super) fn cache_canvas_observation(
+        &mut self,
+        frame: u64,
+        selection: &BTreeSet<Handle>,
+        panel: UiPanelId,
+        observation: Option<GridObservation>,
+    ) {
+        if !self.canvas_snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.frame == frame
+                && snapshot.selection == *selection
+                && snapshot.preview == self.preview
+        }) {
+            self.canvas_snapshot = Some(CanvasSnapshot {
+                frame,
+                selection: selection.clone(),
+                preview: self.preview,
+                observations: BTreeMap::new(),
+            });
+        }
+        self.canvas_snapshot
+            .as_mut()
+            .unwrap()
+            .observations
+            .insert(panel, observation);
+    }
+
     pub fn canvas_readout_draws(
         &self,
         frame: &RenderFramePacket,
@@ -57,10 +97,13 @@ impl WindowSidebar {
         budget: &mut engine_client::ui_canvas::budget::HudBudget,
         target: Option<WaitingTarget>,
     ) -> Vec<SidebarDraw> {
-        let blueprint_ready = self
-            .active_observation
+        let observation = self
+            .canvas_snapshot
             .as_ref()
-            .is_some_and(|view| view.blueprint_ready);
+            .filter(|snapshot| snapshot.frame == frame.frame && snapshot.preview == self.preview)
+            .and_then(|snapshot| snapshot.observations.get(&self.sidebar.active_panel()))
+            .and_then(Option::as_ref);
+        let blueprint_ready = observation.is_some_and(|view| view.blueprint_ready);
         let hints = self.status(
             frame.frame,
             self.sidebar.uses_blueprint_as_default_focus(),
@@ -68,7 +111,7 @@ impl WindowSidebar {
             target,
         );
         self.sidebar.canvas_readout(
-            self.active_observation.as_ref().map(|view| &view.packet),
+            observation.map(|view| &view.packet),
             rect,
             clip,
             scale,
@@ -103,7 +146,6 @@ impl WindowSidebar {
 
     /// A new canvas configuration may reuse node IDs for different panels.
     pub fn reset_canvas_configuration(&mut self) {
-        self.active_observation = None;
         self.canvas_snapshot = None;
         self.canvas_grids.clear();
     }
@@ -168,7 +210,7 @@ impl WindowSidebar {
             return Vec::new();
         }
         let ability = self.sidebar.canvas_button_ability(presented.panel, button);
-        let mut limit = presented.hits.batch_limit_at(point).min(5);
+        let limit = presented.hits.batch_limit_at(point);
         let command = match action {
             SidebarAction::RequestAbility {
                 caster,
@@ -189,36 +231,7 @@ impl WindowSidebar {
                     .abilities
                     .get(requested.0 as usize)
                     .is_some_and(|def| {
-                        if let Some(manager) = def.queue_manager {
-                            if shift {
-                                let key = match host
-                                    .rules()
-                                    .queue_managers
-                                    .get(manager.0 as usize)
-                                    .and_then(|manager| manager.scope)
-                                {
-                                    Some(engine_schema::Scope::House) => {
-                                        Some(engine_sim::UiQueueRef::House { manager })
-                                    }
-                                    Some(engine_schema::Scope::Entity) => {
-                                        Some(engine_sim::UiQueueRef::Entity {
-                                            entity: caster,
-                                            manager,
-                                        })
-                                    }
-                                    _ => None,
-                                };
-                                let Some(queue) = key.and_then(|key| {
-                                    host.sim()
-                                        .observe_production_bounded(LOCAL_HOUSE, key, &mut budget)
-                                        .ok()
-                                }) else {
-                                    return false;
-                                };
-                                limit = limit.min(
-                                    usize::from(queue.capacity).saturating_sub(queue.orders.len()),
-                                );
-                            }
+                        if def.queue_manager.is_some() {
                             host.sim()
                                 .observe_production_admission(
                                     LOCAL_HOUSE,
@@ -378,10 +391,11 @@ impl WindowSidebar {
         })
     }
     pub(super) fn invalidate_canvas(&mut self) {
-        self.active_observation = None;
-        self.canvas_snapshot = None;
         for state in self.canvas_grids.values_mut() {
             state.layout = None;
+            if state.follows_active {
+                state.presented = None;
+            }
         }
     }
     pub(super) fn reset_active_grid_scrolls(&mut self) {
@@ -500,11 +514,20 @@ impl WindowSidebar {
         canvas: &CanvasLayout,
         budget: &mut engine_client::ui_canvas::budget::HudBudget,
     ) -> Result<(), UiObservationError> {
-        let cached = self.canvas_snapshot.take().filter(|cached| {
-            cached.frame == frame.frame
-                && cached.selection == *selection
-                && cached.preview == self.preview
-        });
+        let mut snapshot = self
+            .canvas_snapshot
+            .take()
+            .filter(|cached| {
+                cached.frame == frame.frame
+                    && cached.selection == *selection
+                    && cached.preview == self.preview
+            })
+            .unwrap_or_else(|| CanvasSnapshot {
+                frame: frame.frame,
+                selection: selection.clone(),
+                preview: self.preview,
+                observations: BTreeMap::new(),
+            });
         self.canvas_grids.retain(|id, _| {
             config
                 .node(*id)
@@ -514,18 +537,6 @@ impl WindowSidebar {
             state.layout = None;
         }
         let active = self.sidebar.active_panel();
-        let panel_ids: BTreeSet<_> = self
-            .sidebar
-            .panel_info()
-            .into_iter()
-            .map(|info| info.id)
-            .collect();
-        let mut observations = cached.map_or_else(BTreeMap::new, |cached| cached.observations);
-        if let Some(observation) = self.active_observation.take()
-            && observation.packet.frame == frame.frame
-        {
-            observations.insert(observation.panel, observation);
-        }
         for placed in &canvas.nodes {
             let Some(node) = config.node(placed.id) else {
                 continue;
@@ -545,17 +556,17 @@ impl WindowSidebar {
                     None => continue,
                 },
             };
-            if !panel_ids.contains(&panel) {
+            if !self.sidebar.has_panel(panel) {
                 continue;
             }
-            if let std::collections::btree_map::Entry::Vacant(entry) = observations.entry(panel) {
-                let Some(observation) = self.observe_canvas_panel(panel, host, frame, selection)?
-                else {
-                    continue;
-                };
-                entry.insert(observation);
+            if let std::collections::btree_map::Entry::Vacant(entry) =
+                snapshot.observations.entry(panel)
+            {
+                entry.insert(self.observe_canvas_panel(panel, host, frame, selection)?);
             }
-            let observation = &observations[&panel];
+            let Some(observation) = snapshot.observations[&panel].as_ref() else {
+                continue;
+            };
             let state = self.canvas_grids.entry(placed.id).or_default();
             state.context = Some((panel, observation.request.button_context));
             state.follows_active = matches!(grid.panel, PanelRef::Active);
@@ -582,13 +593,7 @@ impl WindowSidebar {
             };
             state.layout = self.sidebar.layout_grid(&observation.packet, &mut view);
         }
-        self.active_observation = observations.remove(&active);
-        self.canvas_snapshot = Some(CanvasSnapshot {
-            frame: frame.frame,
-            selection: selection.clone(),
-            preview: self.preview,
-            observations,
-        });
+        self.canvas_snapshot = Some(snapshot);
         Ok(())
     }
 
@@ -666,7 +671,7 @@ impl WindowSidebar {
         else {
             return Vec::new();
         };
-        let limit = layout.batch_limit_at(point).min(5);
+        let limit = layout.batch_limit_at(point);
         let action = if right {
             self.sidebar.right_click_grid(layout, point)
         } else {

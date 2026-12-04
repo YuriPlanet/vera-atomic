@@ -146,9 +146,12 @@ impl App {
                     .is_some_and(|node| matches!(node.widget, Widget::Slider(_)));
                 if hit == Some(capture.node)
                     && !self.canvas.presented_disabled(capture.node)
-                    && self
-                        .canvas
-                        .eligible_now(&self.session.host, &self.selected, capture.node)
+                    && self.canvas.eligible_now(
+                        &self.session.host,
+                        &self.selected,
+                        capture.node,
+                        self.sidebar.as_ref(),
+                    )
                     && (slider || click_distance(capture.start, self.cursor))
                 {
                     self.canvas_activate(capture, event_loop);
@@ -465,9 +468,12 @@ impl App {
         _event_loop: &ActiveEventLoop,
     ) {
         if self.canvas.presented_disabled(id)
-            || !self
-                .canvas
-                .eligible_now(&self.session.host, &self.selected, id)
+            || !self.canvas.eligible_now(
+                &self.session.host,
+                &self.selected,
+                id,
+                self.sidebar.as_ref(),
+            )
         {
             return;
         }

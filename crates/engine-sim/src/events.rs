@@ -296,10 +296,10 @@ impl Sim {
                 .push(sequence::Group::new(context, lanes, token), parent);
             commit_context.event.sequence_parent = Some(id);
         }
+        let mut authorized = self.authorize_prepared_writes(prepared);
         self.commit_writes::<TRACE>(
             &writes.pending,
-            prepared.topology,
-            &prepared.retired,
+            &mut authorized,
             commit_context,
             queue,
             chain,

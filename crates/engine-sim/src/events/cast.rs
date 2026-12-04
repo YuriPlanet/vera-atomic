@@ -225,6 +225,7 @@ impl Sim {
         chain.status.derived += budget.reserved;
         *frame_derived += budget.reserved;
         self.damage.remaining = prepared.remaining;
+        let mut authorized = self.authorize_prepared_writes(prepared);
         let child = self.materialize_ability_birth(
             request.caster,
             request.house,
@@ -241,12 +242,10 @@ impl Sim {
             );
             commit_context.event.sequence_parent = Some(id);
         }
-        let mut retired = prepared.retired;
-        retired.push(child);
+        authorized.retired.push(child);
         self.commit_writes::<TRACE>(
             &writes.pending,
-            prepared.topology,
-            &retired,
+            &mut authorized,
             commit_context,
             queue,
             chain,

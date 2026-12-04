@@ -2,32 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use crate::work_clock::WORK_PER_FRAME;
+use crate::operation_charge::InstallmentResult;
 use engine_schema::ModifierKind;
 
 pub(crate) use crate::operation_charge::ChargeSchedule;
-
-impl OperationRecord {
-    fn next_charge_work(&self) -> u128 {
-        let clock = self.clock.expect("direct operation clock");
-        if let Some(cost) = self.cost
-            && self.mode == CostMode::DuringCharge
-            && self.paid < cost.amount
-        {
-            return clock.next_payment_work(cost.amount, self.paid);
-        }
-        clock.duration_units()
-    }
-
-    fn payment_due(&self, frame: u64) -> i64 {
-        let Some(cost) = self.cost.filter(|_| self.mode == CostMode::DuringCharge) else {
-            return 0;
-        };
-        self.clock
-            .expect("direct operation clock")
-            .payment_due(frame, cost.amount, self.paid)
-    }
-}
 
 impl Sim {
     pub(crate) fn schedule_charge(&mut self, caster: SlotHandle) {
@@ -191,40 +169,27 @@ impl Sim {
 
     fn advance_charge<const TRACE: bool>(&mut self, caster: SlotHandle) {
         let operation = self.abilities.session(caster).unwrap().operation;
-        let record = *self.operation_store.record(operation);
-        let installment = record.payment_due(self.frame);
-        if installment > 0 {
-            let counter = record.cost.expect("installment cost").counter;
-            let house = record.payer;
-            if !self.can_pay_ability(house, counter, installment) {
-                if TRACE {
-                    self.trace_entity(
-                        self.registry.id(caster),
-                        RuleTraceEvent::AbilityDiagnostic {
-                            ability: Some(record.ability),
-                            kind: AbilityDiagnosticKind::InsufficientFunds,
-                        },
-                    );
-                }
-                let payable = record.next_charge_work().saturating_sub(WORK_PER_FRAME);
-                let record = self.operation_store.record_mut(operation);
-                record
-                    .clock
-                    .as_mut()
-                    .expect("direct operation clock")
-                    .pause_at(self.frame, payable);
-                record.charge_due = None;
-                record.waiting_for_funds = true;
-                self.abilities.charge_schedule.remove(caster);
-                self.abilities
-                    .charge_schedule
-                    .block((house, counter), caster);
-                self.abilities
-                    .reject(AbilityDiagnosticKind::InsufficientFunds);
-                return;
+        if let InstallmentResult::InsufficientFunds { house, counter } =
+            self.settle_operation_installment(operation)
+        {
+            if TRACE {
+                let ability = self.operation_store.record(operation).ability;
+                self.trace_entity(
+                    self.registry.id(caster),
+                    RuleTraceEvent::AbilityDiagnostic {
+                        ability: Some(ability),
+                        kind: AbilityDiagnosticKind::InsufficientFunds,
+                    },
+                );
             }
-            self.ability_counter_delta(house, counter, -installment);
-            self.operation_store.record_mut(operation).paid += installment;
+            self.operation_store.record_mut(operation).charge_due = None;
+            self.abilities.charge_schedule.remove(caster);
+            self.abilities
+                .charge_schedule
+                .block((house, counter), caster);
+            self.abilities
+                .reject(AbilityDiagnosticKind::InsufficientFunds);
+            return;
         }
         let record = self.operation_store.record_mut(operation);
         if record

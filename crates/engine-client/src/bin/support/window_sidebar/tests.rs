@@ -43,6 +43,8 @@ fn submit_target(
     }
 }
 
+#[path = "tests/batch.rs"]
+mod batch;
 #[path = "tests/canvas.rs"]
 mod canvas;
 #[path = "tests/casters.rs"]
@@ -132,7 +134,6 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
         preview: None,
         feedback: None,
         cache: None,
-        active_observation: None,
         canvas_grids: BTreeMap::new(),
         canvas_snapshot: None,
     };

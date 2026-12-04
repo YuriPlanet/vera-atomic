@@ -6,7 +6,7 @@
 
 客户端可通过 `step_with_ability_receipt` 取得该帧第一条命令实际准入的 `OperationId`；无准入时返回空值，不能从其他命令的诊断推断结果。队列订单的 `OperationId` 标识订单，选点时的 `CastId` 标识当前施法实体上的会话；两者不互换，House 队列更换工厂后会话凭证可能改变。
 
-当前专题将直接施法与队列订单的费用、已付金额、工作时钟和手动暂停等状态收敛到一份操作记录，选点会话和订单引用同一记录；取消和退款、会话释放、队列接管及独立调度预算的回归验证这一约束。该实现不引入新的 INI 字段。[操作记录](../crates/engine-sim/src/operation_store.rs) · [队列选点](../crates/engine-sim/src/abilities/queued.rs)
+生产是技能的真子集：生产特化队列分配及产物放置、出厂，复用技能可用性、费用、充能、暂停、取消、退款与提交，不建立独立业务规则或账本。直接施法与队列订单的费用、已付金额、工作时钟和手动暂停等状态收敛到一份操作记录，选点会话和订单引用同一记录；各入口的调度顺序、工作预算和命令编码仍按既有契约执行。该实现不引入新的 INI 字段。[操作记录](../crates/engine-sim/src/operation_store.rs) · [队列选点](../crates/engine-sim/src/abilities/queued.rs) · [生产](production.md)
 
 省略 `ChargeTime` 时按零帧充能，`Cooldown` 在最后阶段成功后开始。`Cost=Money(100)` 引用正数 House 计数费用。`Prepay` 请求时扣款，`DuringCharge` 在实际产生下一笔费用时扣款，余额不足时暂停并等待同一账户入账。`PayOnCast` 随最后阶段首笔有效效果事务提交。取消退还已付金额。每个会话每帧最多处理一次充能结算，效果执行与重试另受每帧 256 次尝试上限约束。`RechargeSpeed` 按 Q32.32 倍率更新剩余进度，归零或进入容器时暂停，出容器后保留原会话与已付金额。捕获区域消耗空间查询预算，全局最多保留 65,536 个捕获成员关系。[充能与容器回归](../crates/engine-sim/tests/charge_scheduler.rs)
 

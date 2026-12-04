@@ -202,9 +202,12 @@ impl ApplicationHandler for App {
                 };
                 if let Some(id) = self.canvas.presented_hit(self.cursor) {
                     if !self.canvas.presented_disabled(id)
-                        && self
-                            .canvas
-                            .eligible_now(&self.session.host, &self.selected, id)
+                        && self.canvas.eligible_now(
+                            &self.session.host,
+                            &self.selected,
+                            id,
+                            self.sidebar.as_ref(),
+                        )
                         && let Some(sidebar) = &mut self.sidebar
                     {
                         sidebar.canvas_grid_scroll(id, (-amount).round() as i32);

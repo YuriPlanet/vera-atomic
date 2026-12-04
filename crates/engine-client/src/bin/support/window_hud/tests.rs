@@ -19,7 +19,8 @@ const RULES: &str = "\
 [Entity:Bare]\n[Entity:Caster]\nAbilities=Act\nEvents=Grant\n\
 [Event:Grant]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Window)\n\
 [Status:Window]\nDuration=8\n\
-[Ability:Act]\nTriggerMode=Active\nEffects=Eff_AddCounter(OwnerHouse,Gate,0)\n";
+[Ability:Act]\nTriggerMode=Active\nEffects=Eff_AddCounter(OwnerHouse,Gate,0)\n\
+[UiPanel:Available]\n[UiPanel:Absent]\n";
 
 const UI: &str = "\
 [UiLayouts]\nDefault=Main\nSide1=Other\nScaleMode=Fixed\n\
@@ -105,6 +106,109 @@ fn visible(state: &CanvasState, id: NodeId) -> bool {
         .nodes
         .iter()
         .any(|node| node.id == id)
+}
+
+#[test]
+fn optional_switch_panel_tracks_loaded_sidebar_and_reload_candidate() {
+    use crate::window_sidebar::WindowSidebar;
+    use engine_client::sidebar::StringTable;
+
+    let (host, _, _) = setup();
+    let source = "[UiLayouts]\nDefault=Main\nScaleMode=Fixed\n\
+[UiLayout:Main]\nRoots=Present,Missing,Unknown\nWidth=800\nHeight=600\n\
+[UiWidget:Present]\nType=Button\nOptional=yes\nAction=SwitchPanel(Available)\nW=60\nH=30\n\
+[UiWidget:Missing]\nType=Button\nOptional=yes\nAction=SwitchPanel(Absent)\nX=60\nW=60\nH=30\n\
+[UiWidget:Unknown]\nType=Button\nOptional=yes\nAction=SwitchPanel(Unknown)\nX=120\nW=60\nH=30\n";
+    let config = CanvasConfig::compile("optional-panels.ini", source, host.symbols()).unwrap();
+    let strings = StringTable::default();
+    let sidebar = |name: &str| {
+        let text = format!(
+            "[Sidebar]\nWidth=240\n[Panel:{name}]\nRulePanel={name}\nContext=House\nLabel={name}\n"
+        );
+        WindowSidebar::compile_with_strings(
+            "sidebar.ini",
+            &text,
+            host.rules(),
+            host.symbols(),
+            None,
+            &strings,
+        )
+        .unwrap()
+    };
+    let available = sidebar("Available");
+    let absent = sidebar("Absent");
+    let panels = available
+        .panel_info()
+        .iter()
+        .map(|panel| panel.id)
+        .collect::<Vec<_>>();
+    assert!(config.validate_context(host.rules(), Some(&panels)).is_ok());
+    let required = source.replace(
+        "Optional=yes\nAction=SwitchPanel(Absent)",
+        "Action=SwitchPanel(Absent)",
+    );
+    let required = CanvasConfig::compile("required.ini", &required, host.symbols()).unwrap();
+    assert!(
+        required
+            .validate_context(host.rules(), Some(&panels))
+            .is_err()
+    );
+
+    let selection = BTreeSet::new();
+    let mut state = CanvasState::prepared(
+        config,
+        CanvasAssets::default(),
+        &host,
+        &selection,
+        [800, 600],
+        Some(&available),
+    )
+    .unwrap();
+    let present = id(&state, "Present");
+    let missing = id(&state, "Missing");
+    let unknown = id(&state, "Unknown");
+    assert!(!state.eligible_now(&host, &selection, present, None));
+    assert!(!state.disabled.contains(&present));
+    assert!(state.disabled.contains(&missing));
+    assert!(state.disabled.contains(&unknown));
+    assert!(state.eligible_now(&host, &selection, present, Some(&available)));
+    assert!(!state.eligible_now(&host, &selection, missing, Some(&available)));
+    assert!(!state.eligible_now(&host, &selection, unknown, Some(&available)));
+    state.commit_presented(false);
+    assert!(!state.presented_disabled(present));
+
+    // A release from the old frame must use the new sidebar, before the next draw.
+    assert!(!state.eligible_now(&host, &selection, present, Some(&absent)));
+    // F5 builds an independent candidate against the replacement sidebar.
+    let config = CanvasConfig::compile("optional-panels.ini", source, host.symbols()).unwrap();
+    let candidate = CanvasState::prepared(
+        config,
+        CanvasAssets::default(),
+        &host,
+        &selection,
+        [800, 600],
+        Some(&absent),
+    )
+    .unwrap();
+    assert!(candidate.disabled.contains(&present));
+    assert!(!candidate.disabled.contains(&missing));
+    assert!(candidate.capture.is_none());
+    assert!(candidate.presented_hit([10.0, 10.0]).is_none());
+    let config = CanvasConfig::compile("optional-panels.ini", source, host.symbols()).unwrap();
+    let no_sidebar = CanvasState::prepared(
+        config,
+        CanvasAssets::default(),
+        &host,
+        &selection,
+        [800, 600],
+        None,
+    )
+    .unwrap();
+    assert!(
+        [present, missing, unknown]
+            .iter()
+            .all(|id| no_sidebar.disabled.contains(id))
+    );
 }
 
 #[test]
@@ -259,7 +363,7 @@ fn active_side_visibility_modal_escape_and_grid_hit() {
         id(&state, "OtherDialog"),
     );
     state
-        .resolve_for_side(&host, &selection, [800, 600], 0)
+        .resolve_for_side(&host, &selection, [800, 600], 0, None)
         .unwrap();
     assert!(!visible(&state, hidden) && !visible(&state, child));
     assert!(!visible(&state, other));
@@ -277,13 +381,13 @@ fn active_side_visibility_modal_escape_and_grid_hit() {
     );
     state.toggle(upper);
     state
-        .resolve_for_side(&host, &selection, [800, 600], 0)
+        .resolve_for_side(&host, &selection, [800, 600], 0, None)
         .unwrap();
     assert!(!state.modal());
     assert_eq!(state.escape_overlay(), Some(lower));
     state.toggle(lower);
     state
-        .resolve_for_side(&host, &selection, [800, 600], 0)
+        .resolve_for_side(&host, &selection, [800, 600], 0, None)
         .unwrap();
     assert_eq!(state.hit([10.0, 10.0]), Some(grid));
     host.step(&[Command::AddCounter {
@@ -293,11 +397,11 @@ fn active_side_visibility_modal_escape_and_grid_hit() {
     }])
     .unwrap();
     state
-        .resolve_for_side(&host, &selection, [800, 600], 0)
+        .resolve_for_side(&host, &selection, [800, 600], 0, None)
         .unwrap();
     assert!(visible(&state, hidden) && visible(&state, child));
     state
-        .resolve_for_side(&host, &selection, [800, 600], 1)
+        .resolve_for_side(&host, &selection, [800, 600], 1, None)
         .unwrap();
     assert!(visible(&state, other));
     assert!(!state.modal());
@@ -310,12 +414,12 @@ fn help_button_and_f1_share_overlay_opening_rule() {
     let selection = BTreeSet::new();
     let dialog = id(&state, "OtherDialog");
     state
-        .resolve_for_side(&host, &selection, [800, 600], 1)
+        .resolve_for_side(&host, &selection, [800, 600], 1, None)
         .unwrap();
     assert_eq!(super::input::help_overlay_to_open(&state), None);
     state.toggle(dialog);
     state
-        .resolve_for_side(&host, &selection, [800, 600], 1)
+        .resolve_for_side(&host, &selection, [800, 600], 1, None)
         .unwrap();
     assert_eq!(super::input::help_overlay_to_open(&state), Some(dialog));
     assert_eq!(
@@ -340,7 +444,7 @@ fn timed_button_uses_owned_mounted_caster_and_survives_expiry() {
     assert_eq!(selected_caster(&host, &selection, Some(ability)), Some(own));
     let timed = id(&state, "Timed");
     state
-        .resolve_for_side(&host, &selection, [800, 600], 0)
+        .resolve_for_side(&host, &selection, [800, 600], 0, None)
         .unwrap();
     assert!(visible(&state, timed));
     assert!(state.timers.contains_key(&timed));
@@ -348,7 +452,7 @@ fn timed_button_uses_owned_mounted_caster_and_survives_expiry() {
         host.step(&[]).unwrap();
     }
     state
-        .resolve_for_side(&host, &selection, [800, 600], 0)
+        .resolve_for_side(&host, &selection, [800, 600], 0, None)
         .unwrap();
     assert!(
         visible(&state, timed),
@@ -365,14 +469,14 @@ fn dropped_candidate_keeps_last_presented_hit_until_commit_or_invalidation() {
     let lower = id(&state, "Lower");
     let grid = id(&state, "Grid");
     state
-        .resolve_for_side(&host, &selection, [800, 600], 0)
+        .resolve_for_side(&host, &selection, [800, 600], 0, None)
         .unwrap();
     state.commit_presented(false);
     assert_eq!(state.presented_hit([10.0, 10.0]), Some(upper));
     state.toggle(upper);
     state.toggle(lower);
     state
-        .resolve_for_side(&host, &selection, [800, 600], 0)
+        .resolve_for_side(&host, &selection, [800, 600], 0, None)
         .unwrap();
     assert_eq!(state.hit([10.0, 10.0]), Some(grid));
     assert_eq!(state.presented_hit([10.0, 10.0]), Some(upper));

@@ -36,7 +36,13 @@ pub(crate) fn draw_for_frame(
 ) -> Result<Vec<SidebarDraw>, Box<dyn Error>> {
     let viewport = ctx.camera.size.map(|value| value.max(1.0) as u32);
     state
-        .resolve_for_side(ctx.host, ctx.selection, viewport, ctx.side)
+        .resolve_for_side(
+            ctx.host,
+            ctx.selection,
+            viewport,
+            ctx.side,
+            ctx.sidebar.as_deref(),
+        )
         .ok_or("canvas layout unavailable")?;
     let layout = state.layout.as_ref().ok_or("canvas layout unavailable")?;
     let mut extras = BTreeMap::new();

@@ -200,6 +200,13 @@ pub(super) struct PreparedWrites {
     pub(super) remaining: i64,
     pub(super) topology: Vec<crate::topology::PreparedTopology>,
     pub(super) retired: Vec<SlotHandle>,
+    pub(super) refund_operations: Vec<crate::operation_store::OperationHandle>,
+}
+
+/// Preflighted lifecycle writes whose operation refunds are committed.
+pub(super) struct AuthorizedWrites {
+    pub(super) topology: Vec<crate::topology::PreparedTopology>,
+    pub(super) retired: Vec<SlotHandle>,
 }
 
 #[derive(Clone, Copy)]

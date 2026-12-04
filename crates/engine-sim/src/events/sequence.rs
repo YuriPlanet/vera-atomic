@@ -241,10 +241,10 @@ impl Sim {
                         chain.status.derived += budget.reserved;
                         *frame_derived += budget.reserved;
                         self.damage.remaining = prepared.remaining;
+                        let mut authorized = self.authorize_prepared_writes(prepared);
                         self.commit_writes::<TRACE>(
                             &writes.pending,
-                            prepared.topology,
-                            &prepared.retired,
+                            &mut authorized,
                             group.context,
                             &mut queue,
                             &mut chain,

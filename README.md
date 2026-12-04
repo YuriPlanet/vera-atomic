@@ -4,6 +4,8 @@
 
 VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mod 创作者**的 **原子化 INI 驱动局内 RTS 引擎**。它保留红警经典的格网微操手感，直接复用现有 `MIX / SHP / VXL / HVA / TMP / PAL / .map` 资源与外部 CnCNet 启动器（**本仓库严格只负责局内引擎，不实现局外大厅、房间或主菜单壳 UI**）；Mod 作者无需编写任何编程语言，也不再受限于 C++ 补丁钩子，即可通过泛对象、泛技能、通用向量运动器与双层预设自由拼装玩法，而不追逐 1:1 复刻 `gamemd.exe` 或历史冷门包袱。
 
+生产是技能的真子集：队列分配和产物放置、出厂是生产特化，共享技能的可用性与操作账本；队列也可执行无产物的研发效果。[技能](docs/abilities.md) · [生产](docs/production.md)
+
 > [!NOTE]
 > **当前阶段**：已交付 **M0–M4b 与 Locomotor V2**（`PR #56–#58`，历史基线 **Rules V25 / State Hash V34 / Replay V32**；M4c-1 双平台规模回放通过）。#61、纯 INI HUD 画布 #62 及[零升版修补 #63](https://github.com/YuriPlanet/vera-atomic/pull/63) 已合并，其基线为 **Rules V26 / State Hash V35 / Replay V33**。当前仿真专题合并操作账本与实体位姿来源，代码格式为 **Rules V26 / State Hash V36 / Replay V34**；四项本地门禁和双平台规模回放已通过，详见 [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)。用户指出手感与参考有差距，实机手感及 M4c-3 的 2 万实体混战性能待测。[画布配置](docs/ui-layout.md) · [文档总索引](docs/README.md) · [路线图](docs/roadmap.md)
 

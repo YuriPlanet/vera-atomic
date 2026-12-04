@@ -71,6 +71,10 @@ impl Sim {
             self.collect_leaves(event, writes, budget)?;
             let old = self.damage.remaining;
             let prepared_stage = self.prepare_writes(&mut writes.pending, derived, None)?;
+            assert!(
+                prepared_stage.refund_operations.is_empty(),
+                "ordered damage stages cannot retire operations"
+            );
             retired.extend_from_slice(&prepared_stage.retired);
             debug_assert!(
                 prepared_stage.topology.is_empty(),
@@ -133,16 +137,20 @@ impl Sim {
         chain: &mut ChainProgress,
     ) {
         if !writes.stage_pending.is_empty() {
+            let mut authorized = AuthorizedWrites {
+                topology: Vec::new(),
+                retired: std::mem::take(&mut writes.stage_retired),
+            };
             self.commit_writes::<TRACE>(
                 &writes.stage_pending,
-                Vec::new(),
-                &writes.stage_retired,
+                &mut authorized,
                 context,
                 queue,
                 chain,
             );
             writes.stage_pending.clear();
-            writes.stage_retired.clear();
+            authorized.retired.clear();
+            writes.stage_retired = authorized.retired;
         }
     }
 }

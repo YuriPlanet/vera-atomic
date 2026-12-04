@@ -4,9 +4,11 @@
 //! Flat operation records shared by queue entries and target-selection sessions.
 
 use crate::{HouseId, hash, work_clock::WorkClock};
-use engine_schema::{AbilityCost, AbilityId, CostMode};
+use engine_schema::{AbilityCost, AbilityId, CostMode, CounterId};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) type RefundCredit = ((HouseId, CounterId), i128);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct OperationHandle {
     pub(crate) slot: u32,
     pub(crate) generation: u32,
@@ -25,6 +27,42 @@ pub(crate) struct OperationRecord {
     pub charge_complete: bool,
     pub charge_due: Option<u64>,
     pub refund_committed: bool,
+}
+
+impl OperationRecord {
+    pub(crate) fn upfront_cost(cost: Option<AbilityCost>, mode: CostMode) -> Option<AbilityCost> {
+        cost.filter(|_| mode == CostMode::Prepay)
+    }
+
+    pub(crate) fn new(
+        ability: AbilityId,
+        payer: HouseId,
+        cost: Option<AbilityCost>,
+        mode: CostMode,
+        clock: Option<WorkClock>,
+    ) -> Self {
+        Self {
+            ability,
+            payer,
+            cost,
+            mode,
+            paid: Self::upfront_cost(cost, mode).map_or(0, |cost| cost.amount),
+            clock,
+            held: false,
+            waiting_for_funds: false,
+            charge_complete: false,
+            charge_due: None,
+            refund_committed: false,
+        }
+    }
+
+    pub(crate) fn refund_credit(self) -> Option<RefundCredit> {
+        if self.refund_committed || self.paid <= 0 {
+            return None;
+        }
+        self.cost
+            .map(|cost| ((self.payer, cost.counter), i128::from(self.paid)))
+    }
 }
 
 struct Slot {

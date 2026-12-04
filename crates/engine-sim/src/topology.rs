@@ -413,9 +413,6 @@ impl Sim {
             .copied()
             .min()
         {
-            if !refund {
-                self.mark_ability_refunds_for_destroy(child);
-            }
             if destroyed {
                 self.destroy_entity_with_refund::<TRACE>(child, refund);
             } else {
