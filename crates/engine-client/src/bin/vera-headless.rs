@@ -67,7 +67,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             "vera-headless verify-ai-skirmish SCENE RULES INPUT [--retail ASSET_ROOT ARCHIVE ENTRY]"
         );
         println!(
-            "vera-headless bench m2-scale mixed|burst|status|production|abilities|yielding HASH_OUTPUT"
+            "vera-headless bench m2-scale mixed|burst|status|production|abilities|yielding|mixed-combat-off|mixed-combat-on HASH_OUTPUT"
         );
         return Ok(());
     }

@@ -6,7 +6,7 @@ use super::*;
 pub(crate) struct ProductionAdmission {
     pub(crate) id: ProductionOrderId,
     pub(crate) operation: OperationHandle,
-    pub(crate) changed: Option<(PayerAccount, CounterId)>,
+    pub(crate) counter_event: Option<Event>,
 }
 
 impl Sim {
@@ -175,15 +175,14 @@ impl Sim {
             return None;
         }
         let (id, operation) = self.enqueue_prepaid(factory, ability, candidate)?;
-        let changed = candidate.cost.and_then(|AbilityCost { counter, amount }| {
+        let counter_event = candidate.cost.and_then(|AbilityCost { counter, amount }| {
             let payer = candidate.payer?;
-            self.operation_write_counter(payer, counter, -amount)
-                .then_some((payer, counter))
+            self.operation_debit(payer, counter, amount)
         });
         Some(ProductionAdmission {
             id,
             operation,
-            changed,
+            counter_event,
         })
     }
 
@@ -194,11 +193,12 @@ impl Sim {
         trigger: crate::operation_store::WeaponTrigger,
     ) -> Option<OperationHandle> {
         let ProductionAdmission {
-            operation, changed, ..
+            operation,
+            counter_event,
+            ..
         } = self.admit_production(trigger.shooter, ability, TriggerContext::Weapon(trigger))?;
-        if let Some((payer, counter)) = changed {
-            self.operation_counter_events
-                .push(Event::counter(payer.target(), counter, 0));
+        if let Some(event) = counter_event {
+            self.operation_counter_events.push(event);
         }
         Some(operation)
     }

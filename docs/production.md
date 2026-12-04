@@ -2,7 +2,7 @@
 
 > 当前技能生命周期迁移代码使用 Rules V28 / State Hash V39 / Replay V37。本批验收以实际运行记录为准。历史基线与验证范围见[文档索引](README.md)。
 
-实体通过 `Entity.Abilities` 挂载队列能力，能力通过 `QueueManager` 指定队列。队列可组合 `ChargeTime`、`ProduceEntity`、`Effects` 和 `CastSteps`；仅执行效果的研发无需声明产物。主动请求使用 `TriggerMode=Active`，自动排队使用 `Auto`，两种入口可配置为 `Active,Auto`。仅由事件入队的能力可省略 `TriggerMode`，`WeaponSlot` 引用的能力也由武器槽触发。生产费用使用 `Cost=计数器(正整数)`，按计数器的 `Scope` 确定付款账户。`CostMode=Prepay` 入队扣费，`DuringCharge` 随工时分期扣费，`PayOnCast` 在最终有效提交时扣费；费用可省略。缺资订单等待对应账户入账后重试。
+实体通过 `Entity.Abilities` 挂载队列能力，能力通过 `QueueManager` 指定队列。队列可组合 `ChargeTime`、`ProduceEntity`、`Effects` 和 `CastSteps`；仅执行效果的研发无需声明产物。主动请求使用 `TriggerMode=Active`，自动排队使用 `Auto`，两种入口可配置为 `Active,Auto`。仅由事件入队的能力可省略 `TriggerMode`，`WeaponSlot` 引用的能力也由武器槽触发。生产费用使用 `Cost=计数器(正整数)`，按计数器的 `Scope` 确定付款账户。`CostMode=Prepay` 入队扣费，`DuringCharge` 随工时分期扣费；普通队列的 `PayOnCast` 在最终有效提交时扣费，武器队列按每发首次有效提交结算。费用可省略。缺资订单等待对应账户入账后重试。
 
 `QueueManager.Scope` 决定订单位置与容量共享范围，缺省为 `Entity`。实体队列按实体代际和管理器键控，House 队列按 House 和管理器键控；同一实体可同时拥有不同管理器的队列，每条队列独立计算容量。这与费用计数器的 `Scope` 相互独立。`Mode=SingleThread` 一次处理一笔订单，`Mode=MultiThread_Parallel` 配合 `Concurrency` 可同时处理多笔。`Capacity` 缺省为 1，包含生产中与等待出厂的订单。普通工厂的 `ExitOffsets` 按声明顺序相对工厂格探查出口。[预付原稿](../crates/engine-sim/tests/fixtures/production.ini) · [分期回归源码](../crates/engine-sim/tests/production_during_charge.rs) · [并发与变速回归源码](../crates/engine-sim/tests/production_parallel.rs)
 
@@ -50,7 +50,7 @@
 
 新增底座的四步检视：货物状态、采集脉冲、筛选条件与结算效果均可拆成既有原语；`RouteCycle` 字段直接引用这些原语，不另存资金倍率或采集数量；可复用的底层能力是带条件终点的持续寻址和抵达信号，可用于补给、回收或采集等不同路线任务；现有事件图缺少持续的瓦片目标寻址与回到相邻有效对象的执行状态，因此该状态和有界重试位于仿真，交易规则仍由纯 INI 事件描述。行为以 [运行回归](../crates/engine-sim/tests/gather.rs) 为准；规模性能尚未实测。
 
-生产能力可用 `TriggerMode=Auto` 自动排队，并可结合 `StartCondition`；费用可省略，如配置费用，则使用正数的 House 或 Entity 计数费用。Entity 费用账户增加时，通过确定性的局部工作队列检查对应工厂。House 账户增加、相关标签或条件变化及队列腾空等信号可触发所属 House 的工厂扫描，按槽位检查合格的空闲工厂。若同一 Entity 计数器还被启动条件引用，其变化也可触发 House 扫描。局部检查与 House 扫描共用每帧 65,536 次工作预算，单个能力的启动条件合计最多 4,096 次。条件预算不足时从原候选重试。手动生产条件使用独立的每 House 帧预算，耗尽时返回 `AdmissionWorkLimit`。事件也可用 `Eff_EnqueueAbility(工厂,能力)` 请求同一队列，预付费用和入队占槽一起仲裁。黄金 06 用实际出厂事件累计进度，用同一生产费用扣除一个门槛。待发额度保存在 House 计数器中，工厂销毁时未出厂奖励退回该计数器。[纯 INI 原稿](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) · [回归源码](../crates/engine-sim/tests/production_reward.rs)
+生产能力可用 `TriggerMode=Auto` 自动排队，并可结合 `StartCondition`；费用可省略，如配置费用，则使用正数的 House 或 Entity 计数费用。Entity 费用账户增加时，通过确定性的局部工作队列检查对应工厂。House 账户增加、相关标签或条件变化及队列腾空等信号可触发所属 House 的工厂扫描，按槽位检查合格的空闲工厂。若同一 Entity 计数器还被启动条件引用，其变化也可触发 House 扫描。局部检查与 House 扫描共用每帧 65,536 次工作预算，单个能力的启动条件合计最多 4,096 次。条件预算不足时从原候选重试。手动生产与主动技能请求共享每 House 帧准入预算，耗尽时返回各入口相应的 `AdmissionWorkLimit`。事件也可用 `Eff_EnqueueAbility(工厂,能力)` 请求同一队列，预付费用和入队占槽一起仲裁。黄金 06 用实际出厂事件累计进度，用同一生产费用扣除一个门槛。待发额度保存在 House 计数器中，工厂销毁时未出厂奖励退回该计数器。[纯 INI 原稿](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) · [回归源码](../crates/engine-sim/tests/production_reward.rs)
 
 自动启动条件还支持工厂实体和所属 House 的计数比较，以及只依赖这些计数器和算术运算的值表达式；计数增减均可唤醒对应候选。血量、距离和联盟或全局计数依赖尚无完整唤醒链，自动生产在初始化时拒绝这些条件。主动生产在请求时使用通用条件验证。[条件唤醒运行回归](../crates/engine-sim/tests/auto_conditions.rs)
 

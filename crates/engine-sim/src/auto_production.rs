@@ -463,13 +463,9 @@ impl Sim {
                 mount.ability,
                 crate::operation_store::TriggerContext::Auto,
             )
-            && let Some((payer, counter)) = admission.changed
+            && let Some(event) = admission.counter_event
         {
-            self.drain_immediate::<TRACE>(
-                Event::counter(payer.target(), counter, 0),
-                derived,
-                fused,
-            );
+            self.drain_immediate::<TRACE>(event, derived, fused);
         }
     }
 

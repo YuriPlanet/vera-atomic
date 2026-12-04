@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $executable = (Resolve-Path -LiteralPath $Binary).Path
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-$profiles = @('mixed', 'burst', 'status', 'production', 'abilities', 'yielding')
+$profiles = @('mixed', 'burst', 'status', 'production', 'abilities', 'yielding', 'mixed-combat-off', 'mixed-combat-on')
 $artifactNames = @('environment.txt') + @($profiles | ForEach-Object { "$_.hashes"; "$_.log" })
 foreach ($name in $artifactNames) {
     if (Test-Path -LiteralPath (Join-Path $destination $name)) {

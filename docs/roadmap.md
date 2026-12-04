@@ -22,6 +22,16 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 | **M6** | 📋 已规划 | RA2/Ares/Phobos 迁移脚本、去符号 `.vrules`、`.vpak`/`.fingerprints`、Schema 稳定后 LSP/构筑器导出、轻量混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
 
+### 技能生命周期混战测量
+
+当前代码和本批零语义收口使用 **Rules V28 / State Hash V39 / Replay V37**。[PR #71](https://github.com/YuriPlanet/vera-atomic/pull/71) 已合并，作为本批对照的提交为 `a4288d29229a762b2f676702a5e79381097b6623`。两份各 500 帧的黄金场景用于逐帧哈希对照；六组历史规模场景分别覆盖常态移动、突发寻路、状态、生产积压、技能到期和友军让格。它们与下面的混战剖析是不同的验收项目。
+
+混战入口为 `vera-headless bench m2-scale mixed-combat-off HASH_OUTPUT` 与 `vera-headless bench m2-scale mixed-combat-on HASH_OUTPUT`。两者使用同一场景与输入：32 个玩家槽、20,000 个初始存活实体、500 帧，混合瞬时和充能武器、队列生产与研发、主动施法、地面与自由空间移动。`off` 不启用阶段观测，`on` 启用只读阶段观测；应比较两种模式及双平台的逐帧状态哈希，记录源码、规则、地图、构建和机器信息。[场景与统计实现](../crates/engine-client/src/bin/support/scale_mixed.rs) · [纯 INI 场景](../crates/engine-client/src/bin/support/scale_mixed.ini)
+
+步进与只读表现快照分别计时，报告均值和 P95；阶段计时不重叠，阶段内部触发的事件归触发它的父阶段。观测记录候选和工作预算、生产与技能到期处理数量、等待帧数及积压；进程峰值内存应随远端运行环境一并记录。`on` 包含观测开销，不能将其阶段耗时直接当成无观测步进耗时。无头仿真与快照测量不验证用户窗口手感、GPU 或同屏渲染性能。
+
+**本批结果：** 等待远端运行和日志；实际数据与对照结果将在此处集中记录。
+
 ## M0 规则编译与资产底座
 
 - [x] 建立八个 crate，CI 检查依赖白名单、单文件 1,000 行、仿真禁用类型与设施、格式和 Clippy。[工作区门禁](../.github/scripts/check-workspace.ps1)

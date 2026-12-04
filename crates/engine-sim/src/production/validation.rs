@@ -12,27 +12,27 @@ pub(crate) fn validate_ability(
     ability: AbilityId,
     has_map: bool,
 ) -> Result<(), &'static str> {
-    validate_queue_fields(rules, ability, has_map, false)
-}
-
-pub(crate) fn validate_queue_fields(
-    rules: &Rules,
-    ability: AbilityId,
-    has_map: bool,
-    weapon: bool,
-) -> Result<(), &'static str> {
     if !has_map {
         return Err("QueueManager without a map");
     }
+    rules
+        .abilities
+        .get(ability.0 as usize)
+        .ok_or("Abilities reference")?;
+    abilities::validate_cast_fields(rules, ability, has_map)?;
+    validate_queue_fields_after_cast(rules, ability, false)
+}
+
+/// Queue-specific checks after the caller has validated its trigger binding.
+pub(crate) fn validate_queue_fields_after_cast(
+    rules: &Rules,
+    ability: AbilityId,
+    weapon: bool,
+) -> Result<(), &'static str> {
     let def = rules
         .abilities
         .get(ability.0 as usize)
         .ok_or("Abilities reference")?;
-    if weapon {
-        abilities::validate_weapon_cast_fields(rules, ability, has_map)?;
-    } else {
-        abilities::validate_cast_fields(rules, ability, has_map)?;
-    }
     validate_ability_birth_for(rules, ability, weapon)?;
     let manager = def
         .queue_manager

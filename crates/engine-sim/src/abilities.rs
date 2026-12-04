@@ -267,13 +267,6 @@ impl Sim {
         let caster = self.registry.get(caster)?;
         self.ability_cooldown_due(caster, ability)
     }
-    fn ability_counter_delta(&mut self, payer: PayerAccount, counter: CounterId, delta: i64) {
-        let target = payer.target();
-        if self.operation_write_counter(payer, counter, delta) {
-            self.operation_counter_events
-                .push(Event::counter(target, counter, 0));
-        }
-    }
     fn can_pay_ability(
         &self,
         payer: Option<PayerAccount>,
@@ -384,8 +377,10 @@ impl Sim {
             .expect("cast id checked");
         if let Some(cost) = upfront_cost
             && cost.amount > 0
+            && let Some(event) =
+                self.operation_debit(payer.expect("cost has payer"), cost.counter, cost.amount)
         {
-            self.ability_counter_delta(payer.expect("cost has payer"), cost.counter, -cost.amount);
+            self.operation_counter_events.push(event);
         }
         self.schedule_charge(operation);
         Some(id)

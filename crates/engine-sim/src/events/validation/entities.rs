@@ -140,11 +140,16 @@ pub(super) fn problem(
             .abilities
             .get(ability.0 as usize)
             .is_some_and(|def| def.queue_manager.is_some())
-            && let Err(field) = production::validate_queue_fields(rules, ability, has_map, true)
+            && let Err(field) = production::validate_queue_fields_after_cast(rules, ability, true)
         {
             return Some(Ability(ability, field));
         }
-        if let Err(field) = production::validate_ability_birth_for(rules, ability, true) {
+        if rules
+            .abilities
+            .get(ability.0 as usize)
+            .is_some_and(|def| def.queue_manager.is_none())
+            && let Err(field) = production::validate_ability_birth_for(rules, ability, true)
+        {
             return Some(Ability(ability, field));
         }
         if let Some(problem) = super::super::eject::problem(rules, event_rules, ability, effects) {

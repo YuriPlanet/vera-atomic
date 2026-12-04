@@ -78,10 +78,11 @@ impl Sim {
         deferred
     }
 
-    pub(super) fn advance_production_charges<const TRACE: bool>(
+    pub(super) fn advance_production_charges<const TRACE: bool, const OBSERVE: bool>(
         &mut self,
         derived: &mut usize,
         fused: &mut bool,
+        stats: &mut FrameStats,
     ) {
         self.production.charge_started = true;
         if *fused {
@@ -161,11 +162,17 @@ impl Sim {
                 if assigned.binary_search(&order_index).is_err() {
                     continue;
                 }
-                if !order
+                let Some(due) = order
                     .charge_due(&self.operation_store)
-                    .is_some_and(|due| due <= self.frame)
-                {
+                    .filter(|&due| due <= self.frame)
+                else {
                     continue;
+                };
+                if OBSERVE {
+                    stats.production_charge_due_processed += 1;
+                    stats.production_charge_due_max_lateness = stats
+                        .production_charge_due_max_lateness
+                        .max(self.frame.saturating_sub(due));
                 }
                 if let InstallmentResult::InsufficientFunds =
                     self.settle_operation_installment(*order)

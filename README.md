@@ -13,7 +13,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 [PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 将地面移动升至 Rules V27 / State Hash V38 / Replay V36，覆盖纯 INI 转弯与余量、绕障平滑、局部让格、编队及静态连通域预检。[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 已通过；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 覆盖 32 玩家、20,000 存活实体的各配置 500 帧，并比较两平台哈希；该回放不等同于实际混战渲染性能或窗口手感实测。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。格式保持 V27 / V38 / V36；实机窗口和 GPU 性能待测。[移动规则](docs/rule-compiler.md#地形材料与移动) · [纯 INI 场景](crates/engine-sim/tests/pathfinding_feel.rs)
 
-当前技能生命周期迁移代码使用 **Rules V28 / State Hash V39 / Replay V37**；V28 编码支持组合触发和施法阶段自动选点。本批门禁、回放及平台验收结果以实际运行记录为准，历史录像应使用对应源码校验。[规则语法](docs/abilities.md#自动触发与阶段选点)
+当前代码格式为 **Rules V28 / State Hash V39 / Replay V37**；V28 编码支持组合触发和施法阶段自动选点。[PR #71](https://github.com/YuriPlanet/vera-atomic/pull/71) 已合并，基线提交为 `a4288d29229a762b2f676702a5e79381097b6623`。本批收口的门禁与回放结果以实际运行记录为准，历史录像应使用对应源码校验。[规则语法](docs/abilities.md#自动触发与阶段选点) · [混战测量口径](docs/roadmap.md#技能生命周期混战测量)
 
 ---
 
@@ -153,6 +153,8 @@ cargo build --release --locked -p engine-client --no-default-features --features
 ```
 
 Linux 下二进制无 `.exe` 后缀。远端 `M2 scale replay` 运行常态移动、突发寻路、超额状态验证、生产积压、技能到期和友军让格，各 500 帧，并逐帧比较 Windows 和 Linux 的哈希。日志记录步进延迟、峰值工作集和各场景的候选或调度工作量。混合战斗与同屏渲染的性能门槛见 M5。[规模工作流](.github/workflows/m2-scale.yml) · [路线图](docs/roadmap.md)
+
+混战剖析另用 `vera-headless bench m2-scale mixed-combat-off HASH_OUTPUT` 与 `mixed-combat-on HASH_OUTPUT`；场景和采样边界见[技能生命周期混战测量](docs/roadmap.md#技能生命周期混战测量)。
 
 **回放格式与基线刷新原则**
 

@@ -9,7 +9,9 @@ use engine_map::StaticMap;
 use engine_net::{Recorder, Replay, ReplayError};
 use engine_render_proto::{Cell, TerrainPacket};
 use engine_schema::{Compilation, RuleKind, Rules, Symbols};
-use engine_sim::{Command, HouseSetup, InitError, OperationId, RuntimeUnsupported, Sim};
+use engine_sim::{
+    Command, FrameObserver, HouseSetup, InitError, OperationId, RuntimeUnsupported, Sim,
+};
 
 pub mod ai;
 #[cfg(feature = "window")]
@@ -145,7 +147,18 @@ impl SessionHost {
     }
 
     pub fn step(&mut self, commands: &[Command]) -> Result<(), Box<dyn Error>> {
-        self.step_inner::<false>(commands).map(|_| ())
+        self.step_inner::<false>(commands, None).map(|_| ())
+    }
+
+    /// Measure phase boundaries through the normal session frame driver.
+    /// Recording and observation cannot currently be enabled together.
+    pub fn step_observed(
+        &mut self,
+        commands: &[Command],
+        observer: &mut dyn FrameObserver,
+    ) -> Result<(), Box<dyn Error>> {
+        self.step_inner::<false>(commands, Some(observer))
+            .map(|_| ())
     }
 
     /// Advance normally and return the first human command's admission, if any.
@@ -153,13 +166,19 @@ impl SessionHost {
         &mut self,
         commands: &[Command],
     ) -> Result<Option<OperationId>, Box<dyn Error>> {
-        self.step_inner::<true>(commands)
+        self.step_inner::<true>(commands, None)
     }
 
     fn step_inner<const RECEIPT: bool>(
         &mut self,
         commands: &[Command],
+        observer: Option<&mut dyn FrameObserver>,
     ) -> Result<Option<OperationId>, Box<dyn Error>> {
+        if observer.is_some() && self.capture.is_some() {
+            return Err(
+                io::Error::other("frame observation is unavailable while recording").into(),
+            );
+        }
         let has_human_command = !commands.is_empty();
         let commands = match &mut self.controller {
             Some(ai) => ai.commands(commands, &self.sim, &self.rules, &self.map),
@@ -172,6 +191,13 @@ impl SessionHost {
                 capture.step(&mut self.sim, commands)?;
                 None
             }
+        } else if let Some(observer) = observer {
+            self.sim
+                .step_observed(commands, observer)
+                .map_err(|error| {
+                    io::Error::other(format!("frame {}: {error:?}", self.sim.frame()))
+                })?;
+            None
         } else if RECEIPT && has_human_command {
             self.sim
                 .step_with_ability_receipt(commands)

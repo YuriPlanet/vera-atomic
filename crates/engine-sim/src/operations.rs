@@ -6,6 +6,8 @@ use crate::operation_store::{OperationHandle, OperationRecord, PayerAccount, Ref
 use crate::work_clock::WorkClock;
 use engine_schema::{AbilityCost, AbilityId};
 
+const ADMISSION_WORK_PER_HOUSE: usize = 8192;
+
 #[derive(Clone, Copy)]
 pub(crate) enum AdmissionOrder {
     PaymentFirst,
@@ -29,6 +31,45 @@ pub(crate) enum AdmissionResult {
 }
 
 impl Sim {
+    pub(crate) fn reset_operation_admission_work(&mut self) {
+        self.operation_store
+            .admission_work
+            .fill(ADMISSION_WORK_PER_HOUSE);
+    }
+
+    pub(crate) fn check_request_admission(
+        &mut self,
+        house: HouseId,
+        caster: SlotHandle,
+        ability: AbilityId,
+        target: Option<SlotHandle>,
+        payment: Option<(Option<PayerAccount>, AbilityCost)>,
+        order: AdmissionOrder,
+    ) -> AdmissionResult {
+        let mut budget = self.operation_store.admission_work[house.0 as usize];
+        let event = Event {
+            bucket: None,
+            subject: SlotTarget::Entity(caster),
+            source: Some(caster),
+            caster_house: Some(house),
+            target,
+            target_cell: None,
+            depth: 0,
+            sequence_parent: None,
+        };
+        let result = self.check_operation_admission(
+            OperationAdmission {
+                ability,
+                event,
+                payment,
+                payment_work: false,
+                order,
+            },
+            &mut budget,
+        );
+        self.operation_store.admission_work[house.0 as usize] = budget;
+        result
+    }
     /// Resolve and freeze the cost account while the initiating entity belongs
     /// to the requesting house. Entity counters must be explicitly mounted.
     pub(crate) fn resolve_operation_payer(
@@ -195,13 +236,16 @@ impl Sim {
         self.flushing_operation_funds = false;
     }
 
-    pub(crate) fn operation_write_counter(
+    /// Apply an immediate debit and return its counter event to the caller,
+    /// which owns the event's root or deferred dispatch boundary.
+    pub(crate) fn operation_debit(
         &mut self,
         payer: PayerAccount,
         counter: CounterId,
-        delta: i64,
-    ) -> bool {
-        self.add_counter(payer.target(), counter, delta)
+        amount: i64,
+    ) -> Option<Event> {
+        self.add_counter(payer.target(), counter, -amount)
+            .then(|| Event::counter(payer.target(), counter, 0))
     }
 
     pub(crate) fn operation_refund_credit(

@@ -4,10 +4,11 @@
 use super::*;
 
 impl Sim {
-    pub(super) fn select_weapon<const TRACE: bool>(
+    pub(super) fn select_weapon<const TRACE: bool, const OBSERVE: bool>(
         &self,
         shooter: SlotHandle,
         budget: &mut usize,
+        stats: &mut crate::FrameStats,
     ) -> Result<WeaponSelection, ()> {
         let entity =
             &self.rules.templates()[self.entities.templates[shooter.slot as usize].0 as usize];
@@ -94,6 +95,9 @@ impl Sim {
                 Some(Relation::Enemy),
                 budget,
                 |candidate, event, contact, budget| {
+                    if OBSERVE {
+                        stats.weapon_candidates += 1;
+                    }
                     let target = candidate.entity;
                     if !self.visible_to_slot(
                         self.entities.owners[shooter.slot as usize],
