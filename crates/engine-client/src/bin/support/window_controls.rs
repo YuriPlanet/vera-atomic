@@ -32,7 +32,8 @@ pub use hotkeys::Hotkeys;
 pub(super) use hotkeys::action_named;
 pub(super) use hotkeys::{Action, WindowKey};
 pub use overlay::{
-    append_context_cursor, append_order_flash, append_rally_points, append_shortcuts,
+    append_context_cursor, append_formation_preview, append_order_flash, append_rally_points,
+    append_shortcuts,
 };
 pub(super) use selection::clipped_drag;
 pub(crate) use selection::is_drag;
@@ -279,6 +280,15 @@ impl super::App {
         else {
             return false;
         };
+        if let Some(result) = self.issue_locked_formation(
+            CellCoord {
+                x: target.0,
+                y: target.1,
+            },
+            capability,
+        ) {
+            return result;
+        }
         let entities = self.selected_capability(capability);
         if entities.is_empty() {
             return false;
@@ -395,6 +405,35 @@ impl super::App {
                     })
                     .or_else(|| self.target_mode.map(WorldPress::Control))
                     .or_else(|| {
+                        (self.formation_key.is_some()
+                            && !preview
+                            && !self.control
+                            && !self.alt
+                            && self.patrol.is_none()
+                            && self
+                                .formation_units(
+                                    engine_client::session::input::InputCapability::Movable,
+                                )
+                                .len()
+                                >= 2)
+                            .then(|| {
+                                let path = crate::formation_line::FormationPath::new(
+                                    camera.world(self.cursor),
+                                    self.shift,
+                                );
+                                let (count, air_only) = self.formation_composition();
+                                WorldPress::Formation {
+                                    start: self.cursor,
+                                    path,
+                                    count,
+                                    air_only,
+                                    preview: Vec::new(),
+                                    dirty: true,
+                                    preview_at: None,
+                                }
+                            })
+                    })
+                    .or_else(|| {
                         (!preview)
                             .then(|| click_chord(self.control, self.shift, self.alt))
                             .flatten()
@@ -410,6 +449,17 @@ impl super::App {
                     return;
                 };
                 let start = match pressed {
+                    WorldPress::Formation { mut path, .. } => {
+                        path.push(camera.world(self.cursor));
+                        match crate::formation_lock::release(&path, target.is_none() && !preview) {
+                            crate::formation_lock::Release::Order => {
+                                self.issue_formation_path(&camera, &path);
+                                return;
+                            }
+                            crate::formation_lock::Release::Cancel => return,
+                            crate::formation_lock::Release::Ordinary => self.cursor,
+                        }
+                    }
                     WorldPress::Tactical(role) => {
                         if self.tactical_mode == Some(role)
                             && target.is_none()

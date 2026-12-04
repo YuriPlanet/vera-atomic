@@ -49,6 +49,7 @@ pub struct SceneVisuals {
     state_tints: extended::StateTints,
     debris: extended::Debris,
     body_samples: Vec<subframe::Sample>,
+    marker_samples: Vec<(usize, usize)>,
     effects: Vec<Effect>,
     smudges: Smudges,
 }
@@ -149,6 +150,7 @@ impl SceneVisuals {
 
         self.sprites.instances.clear();
         self.body_samples.clear();
+        self.marker_samples.clear();
         self.authored_sprites = 0;
         for resource in frame.resources.iter() {
             if resource.amount <= 0 || resource.capacity <= 0 {
@@ -190,7 +192,7 @@ impl SceneVisuals {
             self.animation
                 .append_deaths(config, assets, &mut self.sprites, now)?;
         }
-        for entity in &frame.entities {
+        for (entity_index, entity) in frame.entities.iter().enumerate() {
             let position = world(Point {
                 x: entity.x,
                 y: entity.y,
@@ -349,6 +351,10 @@ impl SceneVisuals {
                 self.authored_sprites += 1;
                 continue;
             } else {
+                if !entity.blueprint_pending {
+                    self.marker_samples
+                        .push((self.sprites.instances.len(), entity_index));
+                }
                 let frame = if entity.blueprint_pending {
                     self.markers.blueprint()
                 } else {

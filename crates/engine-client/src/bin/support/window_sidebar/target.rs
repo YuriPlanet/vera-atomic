@@ -26,6 +26,8 @@ pub(crate) enum Feedback {
     TargetRejected,
     TargetMissed,
     OrderRejected,
+    FormationLocked,
+    FormationUnlocked,
 }
 
 pub(crate) fn target_outcome(
@@ -149,6 +151,8 @@ impl WindowSidebar {
             Some(Feedback::TargetProcessing(_)) => &[("UI:TARGETPROCESSING", "TARGET PROCESSING")],
             Some(Feedback::TargetRejected) => &[TARGET_REJECTED],
             Some(Feedback::OrderRejected) => &[("UI:ORDERREJECTED", "ORDER REJECTED")],
+            Some(Feedback::FormationLocked) => &[("UI:FORMATIONLOCKED", "FORMATION LOCKED")],
+            Some(Feedback::FormationUnlocked) => &[("UI:FORMATIONUNLOCKED", "FORMATION UNLOCKED")],
             _ if blueprint_ready && blueprint_page => {
                 &[BLUEPRINT_READY, ("UI:CHOOSEPREVIEW", "CHOOSE PREVIEW")]
             }

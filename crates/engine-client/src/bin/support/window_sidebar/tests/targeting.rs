@@ -336,6 +336,7 @@ Tags=FactoryEligible
     crate::window_input::queue_target(&mut queue, target, selected);
     assert_eq!(queue.len(), 1);
     let (command, token) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+    let [command]: [Command; 1] = command.try_into().expect("expected one command");
     assert_eq!(token, Some((target, selected)));
     host.step(std::slice::from_ref(&command)).unwrap();
     cast.after_step(&host, Some(&command), None);
@@ -361,11 +362,13 @@ Tags=FactoryEligible
     crate::window_input::queue_cancel(&mut queue, next.cancel());
     assert_eq!(queue.len(), 1);
     let (cancel, token) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+    let [cancel]: [Command; 1] = cancel.try_into().expect("expected one command");
     assert_eq!(cancel, next.cancel());
     assert_eq!(token, None);
     queue.clear();
     crate::window_input::queue_target(&mut queue, next, selected);
     let (command, token) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+    let [command]: [Command; 1] = command.try_into().expect("expected one command");
     assert_eq!(token, Some((next, selected)));
     host.step(std::slice::from_ref(&command)).unwrap();
     cast.after_step(&host, Some(&command), None);

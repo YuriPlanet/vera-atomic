@@ -391,6 +391,7 @@ mod tests {
         assert!(cast.choose(&host, target, &mut queue));
         assert_eq!(queue.len(), 1);
         let (command, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+        let [command]: [Command; 1] = command.try_into().expect("expected one command");
         host.step(&[command]).unwrap();
         assert_eq!(
             host.sim().counter(
@@ -418,6 +419,7 @@ mod tests {
         assert_eq!(cast.current(&host), None);
         assert_eq!(queue.len(), 1);
         let (cancel, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+        let [cancel]: [Command; 1] = cancel.try_into().expect("expected one command");
         assert_eq!(cancel, step.cancel());
         host.step(&[cancel]).unwrap();
         assert!(host.sim().cast_session(own).is_none());
@@ -467,6 +469,7 @@ mod tests {
             &mut queue
         ));
         let (target, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+        let [target]: [Command; 1] = target.try_into().expect("expected one command");
         host.step(std::slice::from_ref(&target)).unwrap();
         cast.after_step(&host, Some(&target), None);
         assert!(!cast.active());
@@ -524,6 +527,7 @@ mod tests {
             let mut queue = VecDeque::new();
             assert!(cast.cancel(&mut queue));
             let (cancel, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+            let [cancel]: [Command; 1] = cancel.try_into().expect("expected one command");
             assert_eq!(
                 cancel,
                 Command::CancelOperation {
@@ -558,6 +562,7 @@ mod tests {
             assert!(cast.cancel(&mut queue));
             assert_eq!(queue.len(), 1, "cancel removes the matching queued target");
             let (cancel, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+            let [cancel]: [Command; 1] = cancel.try_into().expect("expected one command");
             assert_eq!(
                 cancel,
                 Command::CancelOperation {
@@ -587,6 +592,7 @@ mod tests {
                 &mut queue
             ));
             let (target, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+            let [target]: [Command; 1] = target.try_into().expect("expected one command");
             host.step(std::slice::from_ref(&target)).unwrap();
             cast.after_step(&host, Some(&target), None);
             assert_eq!(

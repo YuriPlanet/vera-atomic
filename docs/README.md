@@ -8,7 +8,7 @@
 
 [PR #66](https://github.com/YuriPlanet/vera-atomic/pull/66) 统一自由空间运动体，格式为 Rules V26 / State Hash V37 / Replay V35；Windows 与 Linux 六组 32 玩家、20,000 实体规模回放各 500 帧逐帧一致，并覆盖满世界变形。[规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904) · [飞行与碰撞](projectile-flight.md)
 
-当前地面移动专题的代码格式为 Rules V27 / State Hash V38 / Replay V36；纯 INI 手感用例、专题门禁、规模性能及用户窗口手感均以本专题验收结果为准。[移动规则](rule-compiler.md#地形材料与移动) · [验收原稿](../crates/engine-sim/tests/pathfinding_feel.rs)
+[PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 的代码格式为 Rules V27 / State Hash V38 / Replay V36；[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 与 [双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 已通过，规模回放覆盖 32 玩家、20,000 存活实体各配置 500 帧及双平台哈希比较。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。格式保持 V27 / V38 / V36；实机窗口手感和 GPU 性能待测。[移动规则](rule-compiler.md#地形材料与移动) · [验收原稿](../crates/engine-sim/tests/pathfinding_feel.rs)
 
 ---
 

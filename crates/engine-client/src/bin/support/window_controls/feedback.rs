@@ -38,7 +38,7 @@ impl ControlFeedback {
         double
     }
 
-    pub(super) fn flash(&mut self, point: [f32; 2], kind: CursorKind) {
+    pub(crate) fn flash(&mut self, point: [f32; 2], kind: CursorKind) {
         self.flash = Some((point, kind, Instant::now()));
     }
 }

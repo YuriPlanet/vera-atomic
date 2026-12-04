@@ -129,6 +129,7 @@ fn house_button_keeps_the_actual_active_caster_when_another_is_idle() {
     let mut queue = std::collections::VecDeque::new();
     assert!(controller.cancel(&mut queue));
     let (command, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+    let [command]: [Command; 1] = command.try_into().expect("expected one command");
     assert_eq!(command, expected);
 }
 

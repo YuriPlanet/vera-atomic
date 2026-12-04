@@ -8,6 +8,10 @@ use engine_client::{
     presentation::{Handoff, timing},
     terrain::TerrainIndex,
 };
+#[path = "bin/support/formation_line.rs"]
+mod formation_line;
+#[path = "bin/support/formation_lock.rs"]
+mod formation_lock;
 #[path = "bin/support/mod.rs"]
 mod support;
 #[path = "bin/support/window_audio.rs"]
@@ -78,6 +82,15 @@ struct TitleState {
 
 enum WorldPress {
     Select([f32; 2]),
+    Formation {
+        start: [f32; 2],
+        path: formation_line::FormationPath,
+        count: usize,
+        air_only: bool,
+        preview: Vec<[f32; 2]>,
+        dirty: bool,
+        preview_at: Option<Instant>,
+    },
     Target(WaitingTarget),
     Control(TargetMode),
     Chord(TargetMode, [f32; 2]),
@@ -88,7 +101,10 @@ enum WorldPress {
 impl WorldPress {
     fn selection_origin(&self) -> Option<[f32; 2]> {
         match self {
-            Self::Select(start) | Self::Chord(_, start) | Self::ForceMove(start) => Some(*start),
+            Self::Select(start)
+            | Self::Chord(_, start)
+            | Self::ForceMove(start)
+            | Self::Formation { start, .. } => Some(*start),
             Self::Target(_) | Self::Control(_) | Self::Tactical(_) => None,
         }
     }
@@ -133,6 +149,8 @@ struct App {
     right_dragged: bool,
     right_click_orders: bool,
     hotkeys: Hotkeys,
+    formation_key: Option<winit::keyboard::KeyCode>,
+    formation_locks: formation_lock::FormationLocks,
     controls: ControlFeedback,
     center_on_observer: bool,
     tactical_mode: Option<engine_client::sidebar::TacticalAbility>,

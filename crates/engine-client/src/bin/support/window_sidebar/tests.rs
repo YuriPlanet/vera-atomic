@@ -200,6 +200,7 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
     let mut queue = std::collections::VecDeque::new();
     assert!(cast.cancel(&mut queue));
     let (cancel, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+    let [cancel]: [Command; 1] = cancel.try_into().expect("expected one command");
     host.step(&[cancel]).unwrap();
     sidebar
         .refresh(&host, &host.snapshot(), &selection, [800, 600])
@@ -483,6 +484,7 @@ fn configured_hits_submit_trusted_production_and_targeting_then_preview_read_onl
     let mut queue = std::collections::VecDeque::new();
     assert!(controller.cancel(&mut queue));
     let (cancel, _) = queue.pop_front().unwrap().resolve(host).unwrap().unwrap();
+    let [cancel]: [Command; 1] = cancel.try_into().expect("expected one command");
     host.step(&[cancel]).unwrap();
     sidebar.clear_feedback();
     sidebar

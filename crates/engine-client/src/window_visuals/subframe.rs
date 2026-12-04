@@ -3,11 +3,12 @@
 
 //! Presentation-only samples for body and body-attached visual layers.
 use super::SceneVisuals;
+use engine_client::presentation::timing::short_arc;
 use engine_client::{
     sprite::SpriteScene,
     visuals::{VisualError, VisualPose},
 };
-use engine_render_proto::Entity;
+use engine_render_proto::{Entity, RenderFramePacket};
 
 pub(super) struct Sample {
     pub index: usize,
@@ -19,12 +20,19 @@ pub(super) struct Sample {
     pub shadow: bool,
 }
 
-fn short_arc(previous: u16, current: u16, alpha: f32) -> u16 {
-    let delta = i32::from(current.wrapping_sub(previous) as i16);
-    previous.wrapping_add((delta as f32 * alpha.clamp(0.0, 1.0)).round() as i32 as u16)
-}
-
 impl SceneVisuals {
+    /// Re-select fallback marker frames from the interpolated display packet.
+    pub fn interpolate_markers(&mut self, sprites: &mut SpriteScene, frame: &RenderFramePacket) {
+        for &(sprite_index, entity_index) in &self.marker_samples {
+            if let (Some(sprite), Some(entity)) = (
+                sprites.instances.get_mut(sprite_index),
+                frame.entities.get(entity_index),
+            ) {
+                sprite.frame = self.markers.frame(entity.facing, entity.house);
+            }
+        }
+    }
+
     /// Reuses the asset cache; does not mutate simulation observations or turret aim.
     pub fn interpolate_facing(
         &mut self,

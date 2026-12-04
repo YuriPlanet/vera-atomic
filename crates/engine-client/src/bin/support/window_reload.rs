@@ -578,6 +578,7 @@ impl App {
             self.meter_colors = meter_colors(self.session.host.rules());
             self.presentation = Handoff::new(PRESENTATION_QUEUE_CAPACITY);
             self.selected.clear();
+            self.formation_locks = Default::default();
             self.orders.clear();
             self.patrol = None;
             self.world_pressed = None;

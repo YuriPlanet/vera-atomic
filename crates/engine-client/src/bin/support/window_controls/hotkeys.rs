@@ -22,9 +22,11 @@ pub(crate) enum Action {
     SelectType,
     Home,
     Event,
+    FormationLine,
+    FormationLock,
 }
 
-const ACTIONS: [(Action, &str, char); 14] = [
+const ACTIONS: [(Action, &str, char); 16] = [
     (Action::Stop, "Stop", 'S'),
     (Action::Scatter, "Scatter", 'X'),
     (Action::Guard, "Guard", 'G'),
@@ -39,13 +41,16 @@ const ACTIONS: [(Action, &str, char); 14] = [
     (Action::SelectType, "SelectType", 'T'),
     (Action::Home, "Home", 'H'),
     (Action::Event, "Event", ' '),
+    (Action::FormationLine, "FormationLine", 'F'),
+    (Action::FormationLock, "FormationLock", 'O'),
 ];
+const LEGACY_ACTIONS: usize = 14;
 
-/// Resolve a presentation command through the same registry as keyboard bindings.
+/// Resolve a presentation command; held-only bindings are not click actions.
 pub(crate) fn action_named(name: &str) -> Option<Action> {
-    ACTIONS
-        .iter()
-        .find_map(|(action, key, _)| key.eq_ignore_ascii_case(name).then_some(*action))
+    ACTIONS.iter().find_map(|(action, key, _)| {
+        (*action != Action::FormationLine && key.eq_ignore_ascii_case(name)).then_some(*action)
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,14 +66,14 @@ pub(crate) enum WindowKey {
 }
 
 pub struct Hotkeys {
-    bindings: [char; ACTIONS.len()],
+    bindings: [Option<char>; ACTIONS.len()],
     edge_scroll: bool,
 }
 
 impl Default for Hotkeys {
     fn default() -> Self {
         Self {
-            bindings: ACTIONS.map(|(_, _, key)| key),
+            bindings: ACTIONS.map(|(_, _, key)| Some(key)),
             edge_scroll: false,
         }
     }
@@ -140,16 +145,29 @@ impl Hotkeys {
                 ));
             };
             binding_lines[index] = line.number;
-            result.bindings[index] = key;
+            result.bindings[index] = Some(key);
         }
         if section_line == 0 {
             return Err(invalid(0, "hotkeys INI requires [Hotkeys]"));
         }
+        // Existing explicit bindings keep their meaning when upgrading an old
+        // INI; only an implicit new default is removed to resolve that clash.
+        for index in LEGACY_ACTIONS..ACTIONS.len() {
+            if binding_lines[index] == 0
+                && (0..LEGACY_ACTIONS).any(|old| {
+                    binding_lines[old] != 0 && result.bindings[old] == result.bindings[index]
+                })
+            {
+                result.bindings[index] = None;
+            }
+        }
         for index in 0..result.bindings.len() {
-            let key = result.bindings[index];
+            let Some(key) = result.bindings[index] else {
+                continue;
+            };
             if let Some(first) = result.bindings[..index]
                 .iter()
-                .position(|&binding| binding == key)
+                .position(|&binding| binding == Some(key))
             {
                 return Err(invalid(
                     binding_lines[first].max(binding_lines[index]),
@@ -160,12 +178,17 @@ impl Hotkeys {
         Ok(result)
     }
 
-    pub(super) fn letter(&self, action: Action) -> char {
+    pub(crate) fn binding(&self, action: Action) -> Option<char> {
         let index = ACTIONS
             .iter()
             .position(|entry| entry.0 == action)
             .expect("known action");
         self.bindings[index]
+    }
+
+    pub(super) fn letter(&self, action: Action) -> char {
+        self.binding(action)
+            .expect("displayed legacy shortcut is bound")
     }
 
     pub(crate) fn edge_scroll(&self) -> bool {
@@ -200,7 +223,7 @@ impl Hotkeys {
                 return self
                     .bindings
                     .iter()
-                    .position(|&key| key == ' ')
+                    .position(|&key| key == Some(' '))
                     .map(|i| WindowKey::Action(ACTIONS[i].0));
             }
             _ => {}
@@ -215,7 +238,7 @@ impl Hotkeys {
         let key = char::from(bytes[0].to_ascii_uppercase());
         self.bindings
             .iter()
-            .position(|&binding| binding == key)
+            .position(|&binding| binding == Some(key))
             .map(|i| WindowKey::Action(ACTIONS[i].0))
     }
 }
@@ -223,6 +246,64 @@ impl Hotkeys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formation_defaults_and_legacy_explicit_bindings_are_compatible() {
+        let resolve = |keys: &Hotkeys, character: &str| {
+            keys.resolve(KeyCode::KeyA, &Key::Character(character.into()))
+        };
+        let defaults = Hotkeys::parse("default.ini", "[Hotkeys]\n").unwrap();
+        assert_eq!(
+            resolve(&defaults, "f"),
+            Some(WindowKey::Action(Action::FormationLine))
+        );
+        assert_eq!(
+            resolve(&defaults, "O"),
+            Some(WindowKey::Action(Action::FormationLock))
+        );
+        assert_eq!(action_named("formationline"), None);
+        assert_eq!(action_named("FormationLock"), Some(Action::FormationLock));
+
+        let legacy = Hotkeys::parse("legacy.ini", "[Hotkeys]\nStop=F\nGuard=O\n").unwrap();
+        assert_eq!(resolve(&legacy, "f"), Some(WindowKey::Action(Action::Stop)));
+        assert_eq!(
+            resolve(&legacy, "o"),
+            Some(WindowKey::Action(Action::Guard))
+        );
+        assert_eq!(legacy.binding(Action::FormationLine), None);
+        assert_eq!(legacy.binding(Action::FormationLock), None);
+
+        let custom = Hotkeys::parse(
+            "custom.ini",
+            "[Hotkeys]\nStop=F\nGuard=O\nFormationLine=J\nFormationLock=I\n",
+        )
+        .unwrap();
+        assert_eq!(resolve(&custom, "f"), Some(WindowKey::Action(Action::Stop)));
+        assert_eq!(
+            resolve(&custom, "o"),
+            Some(WindowKey::Action(Action::Guard))
+        );
+        assert_eq!(
+            resolve(&custom, "j"),
+            Some(WindowKey::Action(Action::FormationLine))
+        );
+        assert_eq!(
+            resolve(&custom, "i"),
+            Some(WindowKey::Action(Action::FormationLock))
+        );
+        assert_eq!(custom.binding(Action::FormationLine), Some('J'));
+        assert_eq!(custom.binding(Action::FormationLock), Some('I'));
+
+        for ini in [
+            "[Hotkeys]\nStop=F\nFormationLine=F\n",
+            "[Hotkeys]\nGuard=O\nFormationLock=O\n",
+            "[Hotkeys]\nFormationLine=J\nFormationLock=J\n",
+            "[Hotkeys]\nFormationLine=S\n",
+        ] {
+            assert!(Hotkeys::parse("conflict.ini", ini).is_err(), "{ini}");
+        }
+    }
+
     #[test]
     fn binding_overrides_are_strict_and_do_not_touch_physical_groups() {
         assert_eq!(

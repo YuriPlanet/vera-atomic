@@ -9,7 +9,8 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；#64 为 **Rules V26 / State Hash V36 / Replay V34**；#66 为 **Rules V26 / State Hash V37 / Replay V35**。当前地面移动专题代码格式为 **Rules V27 / State Hash V38 / Replay V36**。
 - **产品边界锁定**：外部启动器为 CnCNet 客户端，本仓库**只负责局内引擎**（不开发局外大厅、联机房间或主菜单壳 UI）。
 - **自由空间运动底座**以单一运动体存储和两阶段步进处理冲量、受控飞行和弹体，共享碰撞预算；#66 六组 32 玩家、20,000 实体各 500 帧规模回放及满世界变形在 Windows/Linux 逐帧一致。[规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904) · [飞行与碰撞](projectile-flight.md)
-- **地面移动手感**正在验证可配置转弯、余量与绕障，以及友军让格、编队和静态连通域；运行回归、规模性能和窗口手感以本专题验收结果为准。[纯 INI 场景](../crates/engine-sim/tests/pathfinding_feel.rs)
+- **地面移动手感**：#67 的可配置转弯、余量、绕障、友军让格、编队和静态连通域已通过[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085)；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 验证 32 玩家、20,000 存活实体各配置 500 帧并比较双平台哈希。实际混战渲染性能及窗口手感待测。[纯 INI 场景](../crates/engine-sim/tests/pathfinding_feel.rs)
+- **客户端编队与表现**：客户端已实现 `F` 拖线编队（`Shift` 方阵）、`O` 锁阵、普通移动保持队形，以及移动/攻击/编队地面波纹与最短弧朝向插值。客户端可执行程序无头测试 152 项通过、10 项忽略；两份既有 V36 录像各 500 帧逐帧一致，末帧分别为 `17498787253ec4bd`、`e85ab3eb93688aeb`，第 200 帧输入扰动产生分歧。格式保持 Rules V27 / State Hash V38 / Replay V36。窗口手感与 GPU 性能待实测。
 
 | 阶段 | 状态 | 核心定位与验证门禁 |
 | :--- | :--- | :--- |

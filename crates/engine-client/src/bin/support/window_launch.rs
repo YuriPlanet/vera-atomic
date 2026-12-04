@@ -326,6 +326,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         right_dragged: false,
         right_click_orders,
         hotkeys,
+        formation_key: None,
+        formation_locks: Default::default(),
         controls: Default::default(),
         center_on_observer: scene_file.is_some(),
         tactical_mode: None,

@@ -4,7 +4,8 @@
 use super::{
     App, WorldPress, waits_for_first_order,
     window_controls::{
-        append_context_cursor, append_order_flash, append_rally_points, append_shortcuts,
+        append_context_cursor, append_formation_preview, append_order_flash, append_rally_points,
+        append_shortcuts,
     },
     window_input::skill_rejected,
     window_inspector, window_outcome,
@@ -12,6 +13,7 @@ use super::{
     window_sidebar::LOCAL_HOUSE,
     window_visuals::{append_effects, append_meters, append_target_indicator},
 };
+use crate::formation_lock::{FormationPointer, formation_pointer};
 use engine_client::{
     Camera, geometry,
     gpu::Gpu,
@@ -164,6 +166,38 @@ impl ApplicationHandler for App {
                     *old = next;
                 }
                 self.cursor = next;
+                let formation_action = formation_pointer(
+                    self.canvas.modal() || self.canvas.presented_modal(),
+                    self.canvas.presented_hit(next).is_none()
+                        && self.hud_layout().is_some_and(|layout| {
+                            engine_client::ui_canvas::layout::contains(layout.tactical, next)
+                        }),
+                );
+                if formation_action == FormationPointer::Cancel
+                    && matches!(
+                        self.world_pressed.as_ref(),
+                        Some(WorldPress::Formation { .. })
+                    )
+                {
+                    self.clear_pointer_capture();
+                }
+                let formation_point = self
+                    .hud_layout()
+                    .and_then(|layout| {
+                        super::window_controls::clipped_drag(layout.tactical, next, next)
+                            .map(|(_, end)| end)
+                    })
+                    .unwrap_or(next);
+                if let Some(mut pressed) = self.world_pressed.take() {
+                    if let WorldPress::Formation { path, dirty, .. } = &mut pressed
+                        && formation_action == FormationPointer::Sample
+                        && let Some(camera) = self.display_camera
+                        && path.push(camera.world(formation_point))
+                    {
+                        *dirty = true;
+                    }
+                    self.world_pressed = Some(pressed);
+                }
                 if self.dragging_minimap {
                     self.pan_minimap(next);
                 }
@@ -226,9 +260,18 @@ impl ApplicationHandler for App {
                 self.control = m.state().control_key();
                 self.alt = m.state().alt_key();
             }
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state == ElementState::Pressed && !event.repeat =>
-            {
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
+                if let PhysicalKey::Code(code) = event.physical_key
+                    && self.formation_key == Some(code)
+                {
+                    self.formation_key = None;
+                }
+            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } if event.state == ElementState::Pressed && !event.repeat => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if self.canvas.modal() {
                         match code {
@@ -286,7 +329,28 @@ impl ApplicationHandler for App {
                             if let Some(key) =
                                 self.hotkeys.resolve(code, &event.key_without_modifiers())
                             {
-                                self.key(key);
+                                if is_synthetic
+                                    && matches!(
+                                        key,
+                                        super::window_controls::WindowKey::Action(
+                                            super::window_controls::Action::FormationLine
+                                                | super::window_controls::Action::FormationLock
+                                        )
+                                    )
+                                {
+                                    return;
+                                }
+                                if key
+                                    == super::window_controls::WindowKey::Action(
+                                        super::window_controls::Action::FormationLine,
+                                    )
+                                {
+                                    if !self.control && !self.alt {
+                                        self.formation_key = Some(code);
+                                    }
+                                } else {
+                                    self.key(key);
+                                }
                             }
                         }
                     }
@@ -309,6 +373,9 @@ impl ApplicationHandler for App {
                 let now = Instant::now();
                 self.shake.advance(now);
                 let world_camera = self.world_camera();
+                if let Some(camera) = self.display_camera {
+                    self.refresh_formation_preview(&camera, now);
+                }
                 let alpha = if self.previous_frame.frame.checked_add(1) == Some(self.frame.frame) {
                     timing::alpha(now, self.next_tick, self.tick_period)
                 } else {
@@ -324,6 +391,8 @@ impl ApplicationHandler for App {
                     self.fail(event_loop, error);
                     return;
                 }
+                self.visuals
+                    .interpolate_markers(&mut display_sprites, &display_frame);
                 self.visuals
                     .apply_cloak(&mut display_sprites, self.frame.frame, alpha);
                 let Some(tactical) = self.canvas.layout.as_deref().map(|layout| layout.tactical)
@@ -383,6 +452,7 @@ impl ApplicationHandler for App {
                         &self.selected,
                         self.world_pressed
                             .as_ref()
+                            .filter(|press| !matches!(press, WorldPress::Formation { .. }))
                             .and_then(WorldPress::selection_origin)
                             .and_then(|start| {
                                 super::window_controls::clipped_drag(tactical, start, self.cursor)
@@ -410,6 +480,9 @@ impl ApplicationHandler for App {
                         &self.terrain_index,
                         &self.selected,
                     );
+                    if let Some(WorldPress::Formation { preview, .. }) = &self.world_pressed {
+                        append_formation_preview(&mut draws, camera, preview);
+                    }
                     append_order_flash(&mut draws, camera, &self.controls, now);
                     append_shortcuts(&mut draws, camera, &self.hotkeys);
                     if let Some(sidebar) = &self.sidebar {
@@ -548,14 +621,17 @@ impl ApplicationHandler for App {
                 .map(Option::flatten)
                 .map_err(Box::<dyn Error>::from)
                 .and_then(|input| {
-                    let command = input.as_ref().map(|(command, _)| command);
+                    let commands = input
+                        .as_ref()
+                        .map_or(&[][..], |(commands, _)| commands.as_slice());
+                    let command = commands.first();
                     let receipt = if let Some(command) = command {
                         if self.canvas_cast.expects(command) {
                             self.session
                                 .host
                                 .step_with_ability_receipt(std::slice::from_ref(command))?
                         } else {
-                            self.session.host.step(std::slice::from_ref(command))?;
+                            self.session.host.step(commands)?;
                             None
                         }
                     } else {
@@ -574,23 +650,27 @@ impl ApplicationHandler for App {
             if let Some(inspector) = &mut self.inspector {
                 inspector.observe(&self.session.host);
             }
-            let tracked_request = input
-                .as_ref()
-                .is_some_and(|(command, _)| self.canvas_cast.expects(command));
+            let tracked_request = input.as_ref().is_some_and(|(commands, _)| {
+                commands
+                    .first()
+                    .is_some_and(|command| self.canvas_cast.expects(command))
+            });
             self.canvas_cast.after_step(
                 &self.session.host,
-                input.as_ref().map(|(command, _)| command),
+                input.as_ref().and_then(|(commands, _)| commands.first()),
                 receipt,
             );
-            if let Some((command, target)) = input {
+            if let Some((commands, target)) = input
+                && let Some(command) = commands.first()
+            {
                 let skill_rejected = if tracked_request {
                     receipt.is_none()
                 } else {
-                    skill_rejected(&self.session.host, &command)
+                    skill_rejected(&self.session.host, command)
                 };
                 let mut rejected = skill_rejected;
                 if let Some(sidebar) = &mut self.sidebar {
-                    rejected = sidebar.command_submitted(&command, &self.session.host, rejected);
+                    rejected = sidebar.command_submitted(command, &self.session.host, rejected);
                 }
                 if let Some((step, target)) = target {
                     self.canvas_cast.target_submitted(step, target);
@@ -598,12 +678,8 @@ impl ApplicationHandler for App {
                 let failed = rejected || (!tracked_request && self.session.order_rejected());
                 self.order_rejected = target.is_none() && failed;
                 if self.audio.is_some() {
-                    self.audio_feedback.submitted(
-                        &self.session.host,
-                        &self.frame,
-                        &command,
-                        failed,
-                    );
+                    self.audio_feedback
+                        .submitted(&self.session.host, &self.frame, command, failed);
                 }
             }
             if let Some(feedback) = self
@@ -653,6 +729,17 @@ impl ApplicationHandler for App {
                 .map(|entity| entity.handle)
                 .collect();
             self.selected.retain(|handle| live.contains(handle));
+            self.refresh_formation_selection();
+            if !self.formation_locks.is_empty() {
+                let owned = self
+                    .frame
+                    .entities
+                    .iter()
+                    .filter(|entity| entity.house == LOCAL_HOUSE.0)
+                    .map(|entity| entity.handle)
+                    .collect();
+                self.formation_locks.retain(&owned);
+            }
             self.ticks += 1;
             self.next_tick = timing::advance_deadline(self.next_tick, now, self.tick_period);
             self.update_title();

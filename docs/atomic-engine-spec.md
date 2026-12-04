@@ -25,7 +25,7 @@
 
 [PR #66](https://github.com/YuriPlanet/vera-atomic/pull/66) 将冲量、受控飞行与弹体统一存储并共享碰撞预算，格式为 Rules V26 / State Hash V37 / Replay V35；六组 32 玩家、20,000 实体的 500 帧回放在 Windows 与 Linux 逐帧一致，另覆盖满世界变形。[规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904) · [飞行与碰撞](projectile-flight.md)
 
-当前地面移动专题使用 Rules V27 / State Hash V38 / Replay V36，配置角度门控、转弯倍率和跨格余量，调整绕障平滑、让格、编队和静态连通域预检。专题回归、规模性能与用户窗口手感尚待验收。[纯 INI 用例](../crates/engine-sim/tests/pathfinding_feel.rs)
+[PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 使用 Rules V27 / State Hash V38 / Replay V36，配置角度门控、转弯倍率和跨格余量，调整绕障平滑、让格、编队和静态连通域预检。[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 已通过；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 覆盖 32 玩家、20,000 存活实体各配置 500 帧并比较双平台哈希。回放不测窗口手感或实际混战渲染性能。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。客户端改动保持 V27 / V38 / V36；实机窗口手感和 GPU 性能待测。[纯 INI 用例](../crates/engine-sim/tests/pathfinding_feel.rs)
 
 > [!NOTE]
 > **三项不走极端的务实权衡（架构推荐）**：
