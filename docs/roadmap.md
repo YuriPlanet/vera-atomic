@@ -6,7 +6,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 ## 当前基线与阶段总览
 
-- **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机验收格式为 **Rules V26** · **State Hash V35** · **Replay V33**；双平台规模回放已通过。
+- **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；M4c-1 双平台规模回放已通过。当前专题代码格式为 **Rules V26 / State Hash V36 / Replay V34**。
 - **产品边界锁定**：外部启动器为 CnCNet 客户端，本仓库**只负责局内引擎**（不开发局外大厅、联机房间或主菜单壳 UI）。
 
 | 阶段 | 状态 | 核心定位与验证门禁 |
@@ -14,7 +14,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 | **M0 – M3** | ✅ 已闭环 | 8-Crate 与门禁、6 套黄金 INI、`EntityStore`/ECA/伤害/状态、统一容器挂点、双模队列与数据链 |
 | **M4a – M4b** | ✅ 代码闭环 | 硬件深度 SHP/VXL/TMP、F3/F5 热重载、15 TPS+插值、`cpal` 音频、双 AI 无头与零售 Anytown 闭环（窗口手动实测待补） |
 | **Locomotor V2** | ✅ 已交付 | `PR #56–#58`：`LandType`、8 向/拉直、`VectorMotion`、三维冲量与活体抛射、空军、撞墙与碾压 |
-| **M4c（当前阶段）** | M4c-1 完成规模回放；#61、#62 已合并；画布修补覆盖布局、资源与输入，M4c-3 规模剖析待运行 | **泛技能化大一统**、动态限时 UI、[纯 INI 画布](ui-layout.md)配置/几何/交互验收及用户窗口体验 |
+| **M4c（当前阶段）** | M4c-1 完成规模回放；#61–#63 已合并；操作账本与位姿专题验证待完成，M4c-3 规模剖析待运行 | **泛技能化大一统**、动态限时 UI、[纯 INI 画布](ui-layout.md)配置/几何/交互及用户窗口体验 |
 | **M5** | 📋 已规划 | 32 玩家迷雾、`SurfaceId` 桥梁与 `Clearance` 净空图、实证并行、快照重连与 CnCNet L2 联机 |
 | **M6** | 📋 已规划 | RA2/Ares/Phobos 迁移脚本、去符号 `.vrules`、`.vpak`/`.fingerprints`、Schema 稳定后 LSP/构筑器导出、轻量混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
@@ -142,7 +142,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 - [x] 本机回归主动与队列共享效果步进、`StartCondition`、费用、暂停取消和多段选点；武器支持条件及可选费用，各入口仍遵守自身支持范围。[统一能力用例](../crates/engine-sim/tests/unified_abilities.rs) · [武器费用用例](../crates/engine-sim/tests/unified_abilities/m4c_weapon_cost.rs)
 - [x] 本机回归无产物研发、队列与直接能力产物、`Ballistic` 选点、效果和出厂事务；订单选点期间保留队列占位与费用所有权。[研发原稿](../crates/engine-sim/tests/fixtures/unified_research.ini) · [组合产物原稿](../crates/engine-sim/tests/fixtures/unified_product.ini) · [能力契约](abilities.md) · [生产契约](production.md)
-- [x] 本机回归带显式 `TransferFilter` 的数据链转接和目标优先级权重排序。当前格式 Rules V26 / State Hash V35 / Replay V33。[数据链用例](../crates/engine-sim/tests/data_link_transfer.rs) · [排序用例](../crates/engine-sim/tests/unified_abilities/priority_status_observation.rs)
+- [x] 本机回归带显式 `TransferFilter` 的数据链转接和目标优先级权重排序。该基线格式为 Rules V26 / State Hash V35 / Replay V33。[数据链用例](../crates/engine-sim/tests/data_link_transfer.rs) · [排序用例](../crates/engine-sim/tests/unified_abilities/priority_status_observation.rs)
 
 ### M4c-2 局内体验与动态 UI 收口
 
@@ -152,8 +152,8 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 - [ ] 完成 #61 的用户窗口操作、手感和设备音量验收。
 - [x] #62 合并[纯 INI 通用 HUD 画布](ui-layout.md)，提供可组合布局、资源、几何和交互路径。
-- [ ] 画布审查修补覆盖布局依赖、素材诊断、像素及命中、输入和资源读数；集中门禁及用户窗口手感待验。
-- [ ] 客户端施法入口统一后的直接回归待验；操作账本及位置来源权威属于后续集中仿真变更，届时按实际编码与语义变化确定格式版本并验收。
+- [x] [#63](https://github.com/YuriPlanet/vera-atomic/pull/63) 合并画布布局依赖、素材诊断、像素及命中、输入和资源读数修补；沿用 Rules V26 / State Hash V35 / Replay V33。
+- [x] 当前专题统一操作账本及位置来源：代码格式为 Rules V26 / State Hash V36 / Replay V34；四项本地门禁通过，工作区测试 1,323 通过，同槽代际的 `operation_ledger` 回归 6/6 已通过。Classic 本机对局复跑两次观测一致，胜方为 1，失败与胜利分别发生在第 1504、1505 帧，经济、战斗、指令里程碑和 AI 工作量与 V35 基线一致，V36 摘要已更新。两份各 500 帧黄金回放正常模式本机通过 2/2，输入差分首次发生在第 200 帧。Windows/Linux 六组各 500 帧规模回放通过，两平台工作计数与 V35 基线一致；实机手感另待验。[#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64) · [规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47256074947)
 - [ ] 区域进出监听（`OnEnterArea`）尚未编码，择后评估并按实际语义变更确定版本。
 
 ### M4c-3 规模剖析与收口

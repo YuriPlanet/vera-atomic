@@ -25,7 +25,11 @@ impl Sim {
             let Some(mut lane) = self.production.lanes.get_mut(index).and_then(Option::take) else {
                 continue;
             };
-            let manager_id = self.rules.abilities[lane.orders[0].ability.0 as usize]
+            let manager_id = self.rules.abilities[self
+                .operation_store
+                .record(lane.orders[0].operation)
+                .ability
+                .0 as usize]
                 .queue_manager
                 .expect("validated queue");
             let manager = &self.rules.queue_managers[manager_id.0 as usize];
@@ -44,21 +48,23 @@ impl Sim {
                 QueueKey::House(..) => self.house_assignments(&lane, concurrency),
             };
             for (order_index, order) in lane.orders.iter_mut().enumerate() {
-                if !order.waiting_for_funds
-                    || order.payer != house
-                    || order.cost.is_none_or(|cost| cost.counter != counter)
+                let record = *self.operation_store.record(order.operation);
+                if !record.waiting_for_funds
+                    || record.payer != house
+                    || record.cost.is_none_or(|cost| cost.counter != counter)
                 {
                     continue;
                 }
-                order.waiting_for_funds = false;
                 let rate = assigned
                     .iter()
                     .find(|(index, _)| *index == order_index)
                     .map_or(0, |(_, factory)| {
                         self.combined_modifier(*factory, ModifierKind::BuildSpeed)
                     });
-                if let Some(clock) = &mut order.clock {
-                    clock.change_rate(resume_at, if order.held { 0 } else { rate });
+                let record = self.operation_store.record_mut(order.operation);
+                record.waiting_for_funds = false;
+                if let Some(clock) = &mut record.clock {
+                    clock.change_rate(resume_at, if record.held { 0 } else { rate });
                 }
             }
             self.production.unschedule(Ready {
@@ -71,13 +77,15 @@ impl Sim {
     }
 
     pub(super) fn unregister_waiting_order(&mut self, lane: &Lane, removed: Order) {
+        let removed = self.operation_store.record(removed.operation);
         let Some(cost) = removed.cost.filter(|_| removed.waiting_for_funds) else {
             return;
         };
         if !lane.orders.iter().any(|order| {
-            order.waiting_for_funds
-                && order.payer == removed.payer
-                && order
+            let record = self.operation_store.record(order.operation);
+            record.waiting_for_funds
+                && record.payer == removed.payer
+                && record
                     .cost
                     .is_some_and(|other| other.counter == cost.counter)
         }) {
@@ -134,7 +142,11 @@ impl Sim {
                 factory: lane.factory,
                 index,
             });
-            let manager_id = self.rules.abilities[lane.orders[0].ability.0 as usize]
+            let manager_id = self.rules.abilities[self
+                .operation_store
+                .record(lane.orders[0].operation)
+                .ability
+                .0 as usize]
                 .queue_manager
                 .expect("validated queue");
             let manager = &self.rules.queue_managers[manager_id.0 as usize];
@@ -159,25 +171,34 @@ impl Sim {
                 if assigned.binary_search(&order_index).is_err() {
                     continue;
                 }
-                if !order.charge_due().is_some_and(|due| due <= self.frame) {
+                if !order
+                    .charge_due(&self.operation_store)
+                    .is_some_and(|due| due <= self.frame)
+                {
                     continue;
                 }
-                let cost = order.cost.expect("scheduled paid order");
-                let clock = order.clock.as_mut().expect("scheduled work clock");
-                let installment = clock.payment_due(self.frame, cost.amount, order.paid);
+                let record = *self.operation_store.record(order.operation);
+                let cost = record.cost.expect("scheduled paid order");
+                let clock = record.clock.expect("scheduled work clock");
+                let installment = clock.payment_due(self.frame, cost.amount, record.paid);
                 if installment <= 0 {
                     continue;
                 }
-                let target = SlotTarget::House(order.payer);
-                if !self.operation_can_pay(order.payer, cost.counter, installment) {
+                let target = SlotTarget::House(record.payer);
+                if !self.operation_can_pay(record.payer, cost.counter, installment) {
                     let payable = clock
-                        .next_payment_work(cost.amount, order.paid)
+                        .next_payment_work(cost.amount, record.paid)
                         .saturating_sub(WORK_PER_FRAME);
-                    clock.pause_at(self.frame, payable);
-                    order.waiting_for_funds = true;
+                    let current = self.operation_store.record_mut(order.operation);
+                    current
+                        .clock
+                        .as_mut()
+                        .expect("scheduled work clock")
+                        .pause_at(self.frame, payable);
+                    current.waiting_for_funds = true;
                     self.production
                         .charge_schedule
-                        .block((order.payer, cost.counter), lane_owner(index));
+                        .block((record.payer, cost.counter), lane_owner(index));
                     self.production.diagnostics.push(ProductionDiagnostic {
                         kind: ProductionDiagnosticKind::InsufficientFunds,
                     });
@@ -185,18 +206,18 @@ impl Sim {
                         self.trace_entity(
                             self.registry.id(order.factory),
                             RuleTraceEvent::ProductionDiagnostic {
-                                ability: Some(order.ability),
+                                ability: Some(record.ability),
                                 kind: ProductionDiagnosticKind::InsufficientFunds,
                             },
                         );
                     }
                     continue;
                 }
-                if self.operation_write_counter(order.payer, cost.counter, -installment) {
+                if self.operation_write_counter(record.payer, cost.counter, -installment) {
                     self.operation_counter_events
                         .push(Event::counter(target, cost.counter, 0));
                 }
-                order.paid += installment;
+                self.operation_store.record_mut(order.operation).paid += installment;
             }
             self.reschedule_next(lane);
             self.drain_operation_counters::<TRACE>(derived, fused);

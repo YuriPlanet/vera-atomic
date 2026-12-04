@@ -17,12 +17,9 @@ impl Abilities {
             h.u64(s.id.0);
             h.u32(s.caster.slot);
             h.u32(s.caster.generation);
-            h.u32(s.house.0);
-            h.u32(s.ability.0);
+            h.u32(s.operation.slot);
+            h.u32(s.operation.generation);
             h.u32(u32::from(s.stage));
-            s.clock.hash(h);
-            h.u8(s.charge_complete as u8);
-            h.u8(s.held as u8);
             if let Some(queued) = s.queued {
                 h.u8(1);
                 h.u64(queued.lane as u64);
@@ -30,22 +27,6 @@ impl Abilities {
             } else {
                 h.u8(0);
             }
-            h.u64(s.charge_due.unwrap_or(u64::MAX));
-            h.u8(s.waiting_for_charge_funds as u8);
-            h.i64(s.paid);
-            h.u8(s.refund_committed as u8);
-            if let Some((counter, amount)) = s.cost {
-                h.u8(1);
-                h.u32(counter.0);
-                h.i64(amount);
-            } else {
-                h.u8(0);
-            }
-            h.u8(match s.mode {
-                CostMode::Prepay => 0,
-                CostMode::DuringCharge => 1,
-                CostMode::PayOnCast => 2,
-            });
             if let Some(selection) = s.selection {
                 h.u8(1);
                 if let Some(entity) = selection.entity {

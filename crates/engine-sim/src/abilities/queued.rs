@@ -23,12 +23,13 @@ impl Sim {
     pub(crate) fn start_queued_cast(
         &mut self,
         caster: SlotHandle,
-        house: HouseId,
-        ability: AbilityId,
+        operation: OperationHandle,
         lane: usize,
         order: ProductionOrderId,
-        pay_on_cast: Option<(CounterId, i64)>,
     ) -> Result<CastId, AbilityDiagnosticKind> {
+        let record = *self.operation_store.record(operation);
+        let house = record.payer;
+        let ability = record.ability;
         if !self.is_spatial(caster) || self.owner_slot(caster) != Some(house) {
             return Err(AbilityDiagnosticKind::InvalidCaster);
         }
@@ -62,27 +63,19 @@ impl Sim {
         if self.abilities.sessions.len() <= index {
             self.abilities.sessions.resize_with(index + 1, || None);
         }
+        self.operation_store.retain(operation);
+        self.operation_store.record_mut(operation).charge_complete = true;
         self.abilities.sessions[index] = Some(Session {
             id,
             caster,
-            house,
-            ability,
+            operation,
             stage: 0,
-            clock: WorkClock::new(0, self.frame, 0),
-            charge_complete: true,
-            held: false,
             queued: Some(QueuedCast { lane, order }),
-            charge_due: None,
-            waiting_for_charge_funds: false,
-            paid: 0,
-            cost: pay_on_cast,
-            mode: CostMode::PayOnCast,
             selection: None,
             captured: Vec::new(),
             watcher_indices: Vec::new(),
             executing: false,
             invalidated: false,
-            refund_committed: false,
         });
         self.abilities.ready.set(Ready {
             due: self.frame,
@@ -159,7 +152,10 @@ impl Sim {
             .filter_map(|(caster, id)| {
                 let s = self.abilities.session(caster).filter(|s| s.id == id)?;
                 let final_stage = usize::from(s.stage) + 1
-                    >= self.rules.abilities[s.ability.0 as usize].cast_steps.len();
+                    >= self.rules.abilities
+                        [self.operation_store.record(s.operation).ability.0 as usize]
+                        .cast_steps
+                        .len();
                 if s.executing && final_stage {
                     return None;
                 }
@@ -179,7 +175,10 @@ impl Sim {
             s.queued == Some(QueuedCast { lane, order })
                 && s.executing
                 && usize::from(s.stage) + 1
-                    >= self.rules.abilities[s.ability.0 as usize].cast_steps.len()
+                    >= self.rules.abilities
+                        [self.operation_store.record(s.operation).ability.0 as usize]
+                        .cast_steps
+                        .len()
         })
     }
 

@@ -23,6 +23,7 @@ impl Sim {
             else {
                 continue;
             };
+            let operation = *self.operation_store.record(session.operation);
             if self.cast_is_held(&session) {
                 continue;
             }
@@ -46,7 +47,7 @@ impl Sim {
             if !self.is_spatial(session.caster) {
                 continue;
             }
-            let ability = &self.rules.abilities[session.ability.0 as usize];
+            let ability = &self.rules.abilities[operation.ability.0 as usize];
             let steps = ability.cast_steps.len();
             let step = ability
                 .cast_steps
@@ -86,11 +87,14 @@ impl Sim {
                 continue;
             }
             let final_step = usize::from(session.stage) + 1 >= steps;
-            let outstanding = session.cost.and_then(|(counter, amount)| {
-                (final_step && session.paid < amount).then_some((counter, amount - session.paid))
+            let outstanding = operation.cost.and_then(|cost| {
+                (final_step
+                    && operation.mode == CostMode::PayOnCast
+                    && operation.paid < cost.amount)
+                    .then_some((cost.counter, cost.amount - operation.paid))
             });
             if let Some((counter, amount)) = outstanding
-                && !self.can_pay_ability(session.house, counter, amount)
+                && !self.can_pay_ability(operation.payer, counter, amount)
             {
                 self.abilities
                     .reject(AbilityDiagnosticKind::InsufficientFunds);
@@ -98,7 +102,7 @@ impl Sim {
                     self.trace_entity(
                         self.registry.id(session.caster),
                         RuleTraceEvent::AbilityDiagnostic {
-                            ability: Some(session.ability),
+                            ability: Some(operation.ability),
                             kind: AbilityDiagnosticKind::InsufficientFunds,
                         },
                     );
@@ -121,7 +125,7 @@ impl Sim {
                             self.trace_entity(
                                 self.registry.id(session.caster),
                                 RuleTraceEvent::AbilityDiagnostic {
-                                    ability: Some(session.ability),
+                                    ability: Some(operation.ability),
                                     kind: AbilityDiagnosticKind::InvalidTarget,
                                 },
                             );
@@ -197,8 +201,8 @@ impl Sim {
             let request = CastExecution {
                 id: session.id,
                 caster: session.caster,
-                house: session.house,
-                ability: session.ability,
+                house: operation.payer,
+                ability: operation.ability,
                 stage: session.stage,
                 target: session.selection.and_then(|s| s.entity),
                 target_cell: session.selection.map(|s| s.cell),
@@ -212,6 +216,11 @@ impl Sim {
             actual.captured = captured;
             actual.executing = false;
             let invalidated = actual.invalidated;
+            if result == CastStepResult::Completed
+                && let Some((_, amount)) = outstanding
+            {
+                self.operation_store.record_mut(session.operation).paid += amount;
+            }
             if result != CastStepResult::Completed
                 && !invalidated
                 && let Some(previous) = previous_capture
@@ -238,7 +247,7 @@ impl Sim {
                 let refund = self
                     .abilities
                     .session(session.caster)
-                    .is_some_and(|s| !s.refund_committed);
+                    .is_some_and(|s| !self.operation_store.record(s.operation).refund_committed);
                 self.finish_session_cast(session.caster, false, refund);
                 continue;
             }
@@ -248,7 +257,7 @@ impl Sim {
                     actual.stage += 1;
                     actual.selection = None;
                     let next = &self.rules.cast_steps[self.rules.abilities
-                        [session.ability.0 as usize]
+                        [operation.ability.0 as usize]
                         .cast_steps[usize::from(actual.stage)]
                     .0 as usize];
                     if next.input.is_none() {

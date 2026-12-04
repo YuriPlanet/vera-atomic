@@ -73,7 +73,12 @@ impl Sim {
             .iter()
             .position(|order| order.id == id)
             .expect("validated order");
-        if lane.orders[position].held == held {
+        if self
+            .operation_store
+            .record(lane.orders[position].operation)
+            .held
+            == held
+        {
             self.production.lanes[index] = Some(lane);
             return;
         }
@@ -82,7 +87,11 @@ impl Sim {
             factory: lane.factory,
             index,
         });
-        let manager = self.rules.abilities[lane.orders[position].ability.0 as usize]
+        let manager = self.rules.abilities[self
+            .operation_store
+            .record(lane.orders[position].operation)
+            .ability
+            .0 as usize]
             .queue_manager
             .expect("validated queue");
         let def = &self.rules.queue_managers[manager.0 as usize];
@@ -105,11 +114,12 @@ impl Sim {
             self.combined_modifier(factory, engine_schema::ModifierKind::BuildSpeed)
         });
         let order = &mut lane.orders[position];
-        order.held = held;
-        if let Some(clock) = &mut order.clock {
+        let record = self.operation_store.record_mut(order.operation);
+        record.held = held;
+        if let Some(clock) = &mut record.clock {
             clock.change_rate(
                 self.frame,
-                if held || order.waiting_for_funds {
+                if held || record.waiting_for_funds {
                     0
                 } else {
                     rate

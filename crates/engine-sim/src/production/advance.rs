@@ -56,7 +56,9 @@ impl Sim {
                 .into_iter()
                 .filter_map(|(index, factory)| {
                     let order = lane.orders[index];
-                    let due = order.due().filter(|&due| due <= self.frame)?;
+                    let due = order
+                        .due(&self.operation_store)
+                        .filter(|&due| due <= self.frame)?;
                     Some((index, order, due, factory))
                 })
                 .min_by_key(|(_, order, due, _)| (*due, order.id))
@@ -67,7 +69,8 @@ impl Sim {
             };
             lane.factory = factory;
             ready.factory = factory;
-            let def = &self.rules.abilities[order.ability.0 as usize];
+            let record = *self.operation_store.record(order.operation);
+            let def = &self.rules.abilities[record.ability.0 as usize];
             let use_cast = def.produce_entity.is_none()
                 || !def.cast_steps.is_empty()
                 || !def.effects.is_empty()
@@ -84,24 +87,13 @@ impl Sim {
                 let factory = if let QueueKey::House(house, manager) = lane.key {
                     self.production
                         .house_factories
-                        .choose_cast(self, house, manager, order.ability, factory)
+                        .choose_cast(self, house, manager, record.ability, factory)
                         .unwrap_or(factory)
                 } else {
                     factory
                 };
                 lane.factory = factory;
-                let pay_on_cast = (def.cost_mode == Some(CostMode::PayOnCast))
-                    .then_some(order.cost)
-                    .flatten()
-                    .map(|cost| (cost.counter, cost.amount - order.paid));
-                match self.start_queued_cast(
-                    factory,
-                    order.payer,
-                    order.ability,
-                    index,
-                    order.id,
-                    pay_on_cast,
-                ) {
+                match self.start_queued_cast(factory, order.operation, index, order.id) {
                     Ok(_) => {
                         lane.orders[order_index].factory = factory;
                         lane.orders[order_index].casting = true;
@@ -117,7 +109,7 @@ impl Sim {
                 self.reschedule_next(lane);
                 continue;
             }
-            let plan = self.plan_ability_birth(ready.factory, order.ability, None);
+            let plan = self.plan_ability_birth(ready.factory, record.ability, None);
             if plan.is_err() {
                 self.production.lanes[index] = Some(lane);
                 self.production.schedule(ready);
@@ -130,20 +122,21 @@ impl Sim {
             {
                 let child = self.materialize_ability_birth(
                     ready.factory,
-                    order.payer,
-                    order.ability,
+                    record.payer,
+                    record.ability,
                     &plan,
                     None,
                 );
                 lane.orders.remove(order_index);
-                self.release_production_capacity(order.payer, 1);
+                self.release_production_capacity(record.payer, 1);
+                self.operation_store.release(order.operation);
                 self.production.work.produced += 1;
                 self.reschedule_next(lane);
                 self.notify_ability_birth::<TRACE>(
                     ready.factory,
                     child,
-                    order.payer,
-                    order.ability,
+                    record.payer,
+                    record.ability,
                     derived,
                     fused,
                 );

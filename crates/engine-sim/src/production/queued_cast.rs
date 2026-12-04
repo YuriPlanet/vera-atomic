@@ -8,23 +8,6 @@ impl Sim {
         self.production.work.produced += 1;
     }
 
-    pub(crate) fn queued_order_is_held(
-        &self,
-        lane: usize,
-        id: ProductionOrderId,
-        caster: SlotHandle,
-    ) -> bool {
-        self.production
-            .lanes
-            .get(lane)
-            .and_then(Option::as_ref)
-            .is_some_and(|lane| {
-                lane.orders.iter().any(|order| {
-                    order.id == id && order.casting && order.factory == caster && order.held
-                })
-            })
-    }
-
     /// Route cast-identified hold commands to the authoritative queue order.
     pub(crate) fn hold_queued_cast_order(
         &mut self,
@@ -68,9 +51,36 @@ impl Sim {
             return None;
         }
         let order = lane.orders.iter().find(|order| {
-            order.id == id && order.casting && order.factory == caster && order.paid > 0
+            order.id == id
+                && order.casting
+                && order.factory == caster
+                && self.operation_store.record(order.operation).paid > 0
         })?;
-        Some((order.payer, order.cost?.counter, order.paid))
+        let record = self.operation_store.record(order.operation);
+        (!record.refund_committed).then_some((record.payer, record.cost?.counter, record.paid))
+    }
+
+    /// Mark a refund already committed by the enclosing event bucket.
+    pub(crate) fn mark_queued_refund_committed(
+        &mut self,
+        lane: usize,
+        id: ProductionOrderId,
+        caster: SlotHandle,
+    ) {
+        let operation = self
+            .production
+            .lanes
+            .get(lane)
+            .and_then(Option::as_ref)
+            .and_then(|lane| {
+                lane.orders
+                    .iter()
+                    .find(|order| order.id == id && order.casting && order.factory == caster)
+            })
+            .map(|order| order.operation);
+        if let Some(operation) = operation {
+            self.operation_store.record_mut(operation).refund_committed = true;
+        }
     }
 
     /// Resolve the original queue slot only after its associated cast has ended.

@@ -50,6 +50,7 @@ impl Sim {
             .binary_search_by_key(&order_id, |order| order.id)
             .ok()?;
         let order = lane.orders.get(position)?;
+        let record = self.operation_store.record(order.operation);
         let cast = if order.casting {
             self.queued_cast_id(order.factory, index, order.id)
                 .and_then(|cast| self.registry.id(order.factory).map(|entity| (entity, cast)))
@@ -57,8 +58,8 @@ impl Sim {
             None
         };
         Some(ProductionOperationView {
-            ability: order.ability,
-            held: order.held,
+            ability: record.ability,
+            held: record.held,
             cast,
         })
     }
@@ -151,12 +152,13 @@ impl Sim {
             _ => 1,
         };
         for (index, order) in lane.orders.iter().enumerate() {
+            let record = self.operation_store.record(order.operation);
             let assigned = match key {
                 UiQueueRef::Entity { .. } => {
                     Some(index < concurrency && self.is_spatial(lane.factory))
                 }
                 UiQueueRef::House { .. } => {
-                    if order.clock.is_some_and(|clock| clock.running()) {
+                    if record.clock.is_some_and(|clock| clock.running()) {
                         Some(true)
                     } else if !self.is_alive_slot(order.factory)
                         || self.owner_slot(order.factory) != Some(observer)
@@ -170,11 +172,11 @@ impl Sim {
                     }
                 }
             };
-            let progress = order
+            let progress = record
                 .clock
                 .map(|clock| UiProgress::from_clock(clock, self.frame));
-            let phase = match order.clock {
-                _ if order.held => UiProductionPhase::Paused,
+            let phase = match record.clock {
+                _ if record.held => UiProductionPhase::Paused,
                 None => UiProductionPhase::Queued,
                 Some(_) if assigned == Some(false) => UiProductionPhase::Paused,
                 Some(_) if order.retry_due.is_some() => UiProductionPhase::WaitingExit,
@@ -183,10 +185,10 @@ impl Sim {
                 Some(_) => UiProductionPhase::Charging,
             };
             result.orders.push(UiProductionOrder {
-                held: order.held,
-                waiting_for_funds: order.waiting_for_funds,
+                held: record.held,
+                waiting_for_funds: record.waiting_for_funds,
                 id: order.id,
-                ability: order.ability,
+                ability: record.ability,
                 progress,
                 phase,
                 assigned,

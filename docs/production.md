@@ -1,12 +1,16 @@
 # 生产入队与出厂
 
-> M4c-1 本机回归和门禁已通过，当前格式为 Rules V26 / State Hash V35 / Replay V33。双平台 CI、用户窗口操作及图形设备表现尚待实测。
+> M4c-1 回归及双平台规模回放已通过；[#63](https://github.com/YuriPlanet/vera-atomic/pull/63) 客户端修补沿用 Rules V26 / State Hash V35 / Replay V33。当前操作账本代码为 Rules V26 / State Hash V36 / Replay V34；四项本地门禁与双平台规模回放已通过，详见 [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)；用户窗口手感仍待实测。
 
 工厂通过 `Entity.Abilities` 挂载生产能力。既有生产使用 `TriggerMode=Active`、`ChargeTime`、`ProduceEntity` 和 `QueueManager`；M4c-1 支持使用同一队列但不产出实体的研发效果及多段选点。生产费用由 `Cost=House计数器(正整数)` 指定。`CostMode=Prepay` 入队扣费，`CostMode=DuringCharge` 随生产进度分期扣费，资金恢复后继续。`Scope=Entity` 是缺省值，`Mode=SingleThread` 一次处理一笔订单，`Mode=MultiThread_Parallel` 配合 `Concurrency` 可同时处理多笔。`Capacity` 缺省为 1，包含生产中与等待出厂的订单。`ExitOffsets` 按声明顺序相对工厂格探查出口。[预付原稿](../crates/engine-sim/tests/fixtures/production.ini) · [分期运行回归](../crates/engine-sim/tests/production_during_charge.rs) · [并发与变速运行回归](../crates/engine-sim/tests/production_parallel.rs)
 
 `RequestAbility` 绑定玩家 House、工厂句柄和已挂载能力。`CancelOperation` 的 `EntityProduction` 目标包含工厂句柄和订单 ID。错误请求返回诊断，当帧仍可执行其他命令。成功入队才扣款。取消订单或销毁 Entity 队列的工厂时，将未出厂订单的实扣金额退给原付款 House，并按计数器上限限幅。
 
 `SetProductionHold` 对指定 Entity 或 House 订单显式暂停或恢复。暂停保留已完成工时、付款和队列位置，阻止扣款和出厂；工厂、速度或资金变化不解除手动暂停。资金不足的自动停表仍可在到账后自动恢复。侧栏同一生产按钮首次右键暂停、再次右键取消退款，左键恢复手动暂停。此处为 VERA Atomic 交互规格，不声明已对原版游戏实测。[纯 INI 运行回归](../crates/engine-sim/tests/production_during_charge.rs)
+
+当前仿真专题收敛生产订单与选点会话的操作账本：费用、实付、时钟和暂停各有一份权威记录；订单 `OperationId` 管理队列生命周期，临时 `CastId` 只用于当前施法实体的选点会话。退款和取消从同一账本结算，生产与能力各阶段的工作预算仍独立。已有 INI 语法不变。[操作记录](../crates/engine-sim/src/operation_store.rs) · [选点研发原稿](../crates/engine-sim/tests/fixtures/unified_research_target.ini)
+
+同一槽位的旧代实体已终止施法、但其队列暂未释放时，若变形产生的新代实体在 `OnSpawn` 中尝试向该槽入队，系统拒绝这次交易，不扣除资金，也不破坏队列。旧代清理后，新代实体的合法请求仍可正常受理。包含该场景的 `operation_ledger` 定向回归已通过 6/6，覆盖扣款、无孤儿订单及新工厂后续受理。[回归源码](../crates/engine-sim/tests/operation_ledger.rs)
 
 元逻辑检视：① 暂停不是周期筛选及效果链，必须在工时和出厂提交前同步截断；② 没有新增专属 INI 参数，沿用队列和工作时钟；③ 可暂停工时也适用于技能充能、冷却和通用计时任务；④ 实现仅补充操作状态并复用工作时钟及到期索引，不增设逐帧扫描。关联回归验证资金唤醒、恢复、工厂替换和退款；性能规模尚未单独实测。
 

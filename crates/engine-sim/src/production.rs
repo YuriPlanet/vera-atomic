@@ -18,6 +18,7 @@ pub(super) use validation::{ability_supported, validate_ability, validate_abilit
 pub use view::ProductionOperationView;
 
 use super::*;
+use crate::operation_store::{OperationHandle, OperationStore};
 use crate::slot_deadline::{SlotDeadline, SlotDeadlineHeap};
 use engine_schema::{AbilityCost, AbilityId, CostMode, QueueManagerId, QueueMode, TriggerMode};
 use std::collections::VecDeque;
@@ -45,53 +46,53 @@ pub struct ProductionOrderSnapshot {
 #[derive(Clone, Copy)]
 struct Order {
     id: ProductionOrderId,
-    ability: AbilityId,
-    payer: HouseId,
+    operation: OperationHandle,
     factory: SlotHandle,
-    cost: Option<AbilityCost>,
-    paid: i64,
-    during_charge: bool,
-    waiting_for_funds: bool,
-    held: bool,
     casting: bool,
-    clock: Option<crate::work_clock::WorkClock>,
     retry_due: Option<u64>,
 }
 impl Order {
-    fn due(self) -> Option<u64> {
-        if self.held || self.casting {
+    fn due(self, store: &OperationStore) -> Option<u64> {
+        let record = store.record(self.operation);
+        if record.held || self.casting {
             return None;
         }
-        if self.during_charge && self.cost.is_some_and(|cost| self.paid < cost.amount) {
+        if record.mode == CostMode::DuringCharge
+            && record.cost.is_some_and(|cost| record.paid < cost.amount)
+        {
             return None;
         }
         self.retry_due.or_else(|| {
-            self.clock
+            record
+                .clock
                 .and_then(|clock| clock.deadline(clock.duration_units()))
         })
     }
 
-    fn charge_due(self) -> Option<u64> {
-        let cost = self
+    fn charge_due(self, store: &OperationStore) -> Option<u64> {
+        let record = store.record(self.operation);
+        let cost = record
             .cost
-            .filter(|cost| self.during_charge && self.paid < cost.amount)?;
-        if self.waiting_for_funds || self.held {
+            .filter(|cost| record.mode == CostMode::DuringCharge && record.paid < cost.amount)?;
+        if record.waiting_for_funds || record.held {
             return None;
         }
-        let clock = self.clock?;
-        clock.deadline(clock.next_payment_work(cost.amount, self.paid))
+        let clock = record.clock?;
+        clock.deadline(clock.next_payment_work(cost.amount, record.paid))
     }
 
-    fn snapshot(&self) -> ProductionOrderSnapshot {
+    fn snapshot(&self, store: &OperationStore) -> ProductionOrderSnapshot {
+        let record = store.record(self.operation);
         ProductionOrderSnapshot {
             id: self.id,
-            ability: self.ability,
-            payer: self.payer,
-            due_frame: if self.held || self.casting {
+            ability: record.ability,
+            payer: record.payer,
+            due_frame: if record.held || self.casting {
                 None
             } else {
                 self.retry_due.or_else(|| {
-                    self.clock
+                    record
+                        .clock
                         .and_then(|clock| clock.deadline(clock.duration_units()))
                 })
             },
@@ -220,33 +221,16 @@ impl Production {
             h.u64(lane.orders.len() as u64);
             for order in &lane.orders {
                 h.u64(order.id.0);
-                h.u32(order.ability.0);
-                h.u32(order.payer.0);
+                h.u32(order.operation.slot);
+                h.u32(order.operation.generation);
                 h.u32(order.factory.slot);
                 h.u32(order.factory.generation);
-                if let Some(clock) = order.clock {
-                    h.u8(1);
-                    clock.hash(h);
-                } else {
-                    h.u8(0);
-                }
                 if let Some(due) = order.retry_due {
                     h.u8(1);
                     h.u64(due);
                 } else {
                     h.u8(0);
                 }
-                if let Some(AbilityCost { counter, amount }) = order.cost {
-                    h.u8(1);
-                    h.u32(counter.0);
-                    h.i64(amount);
-                } else {
-                    h.u8(0);
-                }
-                h.i64(order.paid);
-                h.u8(order.during_charge as u8);
-                h.u8(order.waiting_for_funds as u8);
-                h.u8(order.held as u8);
                 h.u8(order.casting as u8);
             }
         }
@@ -303,7 +287,10 @@ impl Sim {
         else {
             return Vec::new();
         };
-        lane.orders.iter().map(Order::snapshot).collect()
+        lane.orders
+            .iter()
+            .map(|order| order.snapshot(&self.operation_store))
+            .collect()
     }
 
     /// Read queue occupancy without allocating an order snapshot.
@@ -337,7 +324,10 @@ impl Sim {
         else {
             return Vec::new();
         };
-        lane.orders.iter().map(Order::snapshot).collect()
+        lane.orders
+            .iter()
+            .map(|order| order.snapshot(&self.operation_store))
+            .collect()
     }
 
     pub fn house_production_order(
@@ -354,7 +344,7 @@ impl Sim {
         lane.orders
             .iter()
             .find(|order| order.id == id)
-            .map(Order::snapshot)
+            .map(|order| order.snapshot(&self.operation_store))
     }
 
     pub(super) fn production_idle(&self, factory: SlotHandle) -> bool {
@@ -383,14 +373,15 @@ impl Sim {
                     .remove(charge::lane_owner(index));
                 lane.charge_due = None;
                 for order in &mut lane.orders {
-                    if let Some(clock) = &mut order.clock {
+                    if let Some(clock) = &mut self.operation_store.record_mut(order.operation).clock
+                    {
                         clock.change_rate(self.frame, 0);
                     }
                 }
                 lane.due = lane
                     .orders
                     .iter()
-                    .filter_map(|order| order.due())
+                    .filter_map(|order| order.due(&self.operation_store))
                     .min()
                     .unwrap_or(u64::MAX);
             }
@@ -408,11 +399,14 @@ impl Sim {
     fn refund_orders(&mut self, orders: impl IntoIterator<Item = Order>) {
         let mut refunds: Vec<_> = orders
             .into_iter()
-            .filter(|order| order.paid > 0)
             .filter_map(|order| {
-                order
+                let record = self.operation_store.record(order.operation);
+                if record.paid <= 0 || record.refund_committed {
+                    return None;
+                }
+                record
                     .cost
-                    .map(|cost| ((order.payer, cost.counter), i128::from(order.paid)))
+                    .map(|cost| ((record.payer, cost.counter), i128::from(record.paid)))
             })
             .collect();
         refunds.sort_unstable_by_key(|entry| entry.0);
@@ -448,8 +442,11 @@ impl Sim {
                 if order.casting && self.queued_cast_committing(factory, lane.index, order.id) {
                     continue;
                 }
-                if let Some(AbilityCost { counter, .. }) = order.cost {
-                    add(order.payer, counter, order.paid);
+                let record = self.operation_store.record(order.operation);
+                if !record.refund_committed
+                    && let Some(AbilityCost { counter, .. }) = record.cost
+                {
+                    add(record.payer, counter, record.paid);
                 }
             }
         }
@@ -461,7 +458,11 @@ impl Sim {
             self.production.active_lanes.set(lane.index, false);
             return;
         }
-        let manager_id = self.rules.abilities[lane.orders[0].ability.0 as usize]
+        let manager_id = self.rules.abilities[self
+            .operation_store
+            .record(lane.orders[0].operation)
+            .ability
+            .0 as usize]
             .queue_manager
             .unwrap();
         let manager = &self.rules.queue_managers[manager_id.0 as usize];
@@ -478,28 +479,29 @@ impl Sim {
                     0
                 };
                 for order in lane.orders.iter_mut().take(concurrency) {
-                    if order.clock.is_none() {
-                        let charge = self.rules.abilities[order.ability.0 as usize]
+                    let record = self.operation_store.record_mut(order.operation);
+                    if record.clock.is_none() {
+                        let charge = self.rules.abilities[record.ability.0 as usize]
                             .charge_time
                             .unwrap_or(0) as u64;
-                        order.clock = Some(crate::work_clock::WorkClock::new(
+                        record.clock = Some(crate::work_clock::WorkClock::new(
                             charge,
                             self.frame,
-                            if order.held { 0 } else { speed },
+                            if record.held { 0 } else { speed },
                         ));
                     }
                 }
                 lane.due = lane
                     .orders
                     .iter()
-                    .filter_map(|order| order.due())
+                    .filter_map(|order| order.due(&self.operation_store))
                     .min()
                     .unwrap_or(u64::MAX);
                 lane.charge_due = if spatial {
                     lane.orders
                         .iter()
                         .take(concurrency)
-                        .filter_map(|order| order.charge_due())
+                        .filter_map(|order| order.charge_due(&self.operation_store))
                         .min()
                 } else {
                     None
@@ -521,35 +523,38 @@ impl Sim {
                     } else {
                         0
                     };
-                    if let Some(clock) = &mut order.clock {
+                    let record = self.operation_store.record_mut(order.operation);
+                    if let Some(clock) = &mut record.clock {
                         clock.change_rate(
                             self.frame,
-                            if order.waiting_for_funds || order.held {
+                            if record.waiting_for_funds || record.held {
                                 0
                             } else {
                                 speed
                             },
                         );
                     } else if selected.is_some() {
-                        let charge = self.rules.abilities[order.ability.0 as usize]
+                        let charge = self.rules.abilities[record.ability.0 as usize]
                             .charge_time
                             .unwrap_or(0) as u64;
-                        order.clock = Some(crate::work_clock::WorkClock::new(
+                        record.clock = Some(crate::work_clock::WorkClock::new(
                             charge,
                             self.frame,
-                            if order.held { 0 } else { speed },
+                            if record.held { 0 } else { speed },
                         ));
                     }
                 }
                 lane.charge_due = assignments
                     .iter()
-                    .filter_map(|&(index, _)| lane.orders[index].charge_due())
+                    .filter_map(|&(index, _)| lane.orders[index].charge_due(&self.operation_store))
                     .min();
                 let next = assignments
                     .iter()
                     .filter_map(|&(index, factory)| {
                         let order = lane.orders[index];
-                        order.due().map(|due| (due, order.id, factory))
+                        order
+                            .due(&self.operation_store)
+                            .map(|due| (due, order.id, factory))
                     })
                     .min_by_key(|entry| (entry.0, entry.1));
                 if let Some((due, _, factory)) = next {
@@ -608,10 +613,11 @@ impl Sim {
             index: lane.index,
         };
         for order in &mut lane.orders {
-            if let Some(clock) = &mut order.clock {
+            let record = self.operation_store.record_mut(order.operation);
+            if let Some(clock) = &mut record.clock {
                 clock.change_rate(
                     self.frame,
-                    if order.waiting_for_funds || order.held {
+                    if record.waiting_for_funds || record.held {
                         0
                     } else {
                         speed
@@ -682,7 +688,7 @@ impl Sim {
             self.cancel_queued_cast(order.factory, index, id);
         }
         self.unregister_waiting_order(&lane, order);
-        self.release_production_capacity(order.payer, 1);
+        self.release_production_capacity(self.operation_store.record(order.operation).payer, 1);
         self.production.unschedule(Ready {
             due: lane.due,
             factory: lane.factory,
@@ -692,6 +698,7 @@ impl Sim {
         if refund {
             self.refund_orders([order]);
         }
+        self.operation_store.release(order.operation);
         true
     }
     pub(super) fn remove_factory_production(&mut self, factory: SlotHandle, refund: bool) {
@@ -733,19 +740,26 @@ impl Sim {
             }
         }
         for order in &removed {
-            if order.waiting_for_funds
-                && let Some(cost) = order.cost
+            let record = self.operation_store.record(order.operation);
+            if record.waiting_for_funds
+                && let Some(cost) = record.cost
             {
                 self.production
                     .charge_schedule
-                    .unblock((order.payer, cost.counter), charge::lane_owner(lane.index));
+                    .unblock((record.payer, cost.counter), charge::lane_owner(lane.index));
             }
         }
         if let Some(order) = removed.front() {
-            self.release_production_capacity(order.payer, removed.len());
+            self.release_production_capacity(
+                self.operation_store.record(order.operation).payer,
+                removed.len(),
+            );
         }
         if refund {
-            self.refund_orders(removed);
+            self.refund_orders(removed.iter().copied());
+        }
+        for order in removed {
+            self.operation_store.release(order.operation);
         }
         if !committing.is_empty() {
             lane.orders = committing;

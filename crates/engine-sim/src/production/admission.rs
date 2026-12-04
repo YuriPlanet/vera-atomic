@@ -76,8 +76,7 @@ impl Sim {
                 .lanes
                 .get(factory.slot as usize)
                 .and_then(Option::as_ref)
-            && self.rules.abilities[lane.orders[0].ability.0 as usize].queue_manager
-                != def.queue_manager
+            && lane.key != key
         {
             return None;
         }
@@ -106,20 +105,6 @@ impl Sim {
         } else {
             self.production.exhausted = true;
         }
-        let order = Order {
-            id,
-            ability,
-            payer,
-            factory,
-            cost: def.cost,
-            paid: admission_cost.map_or(0, |cost| cost.amount),
-            during_charge: def.cost_mode == Some(CostMode::DuringCharge),
-            waiting_for_funds: false,
-            held: false,
-            casting: false,
-            clock: None,
-            retry_due: None,
-        };
         let (key, _, _) = self.production_slots(factory, ability)?;
         let index = match key {
             QueueKey::Entity(factory, _) => factory.slot as usize,
@@ -127,6 +112,28 @@ impl Sim {
                 .production
                 .house_factories
                 .ensure_lane(house, manager)?,
+        };
+        let operation = self
+            .operation_store
+            .insert(crate::operation_store::OperationRecord {
+                ability,
+                payer,
+                cost: def.cost,
+                mode: def.cost_mode.unwrap_or(CostMode::Prepay),
+                paid: admission_cost.map_or(0, |cost| cost.amount),
+                clock: None,
+                held: false,
+                waiting_for_funds: false,
+                charge_complete: false,
+                charge_due: None,
+                refund_committed: false,
+            });
+        let order = Order {
+            id,
+            operation,
+            factory,
+            casting: false,
+            retry_due: None,
         };
         if self.production.lanes.len() <= index {
             self.production.lanes.resize_with(index + 1, || None);

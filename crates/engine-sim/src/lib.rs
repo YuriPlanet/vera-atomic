@@ -306,6 +306,7 @@ mod inspection;
 mod modifiers;
 mod movement;
 mod operation_charge;
+mod operation_store;
 mod operations;
 mod owner;
 pub use movement::{
@@ -405,6 +406,7 @@ pub struct Sim {
     visibility_detector_radius: Option<i64>,
     production: production::Production,
     abilities: abilities::Abilities,
+    operation_store: operation_store::OperationStore,
     // Derived from immutable rules; UI-only and intentionally excluded from state_hash.
     ui_button_validation: ui_view::UiButtonValidationCache,
     rule_trace: Option<trace::RuleTrace>,
@@ -571,6 +573,7 @@ impl Sim {
             visibility_detector_radius,
             production: production::Production::default(),
             abilities: abilities::Abilities::default(),
+            operation_store: operation_store::OperationStore::default(),
             ui_button_validation,
             rule_trace: None,
             presentation: None,
