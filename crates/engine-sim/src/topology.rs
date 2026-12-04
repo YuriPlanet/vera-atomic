@@ -289,7 +289,11 @@ impl Sim {
         let mut pose = self.spatial_pose_slot(entity)?;
         if pose.layer != Layer::Ground
             || pose.surface_id != 0
-            || self.entities.projectiles.get(entity.slot).is_some()
+            || self
+                .entities
+                .vector_bodies
+                .get(entity.slot)
+                .is_some_and(|body| body.phase == crate::vector_body::MotionPhase::Projectile)
             || self.topology_state(entity).parent.is_some()
             || self.has_children(entity)
             || self.rules.templates().get(template.0 as usize).is_none()

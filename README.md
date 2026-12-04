@@ -9,7 +9,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 > [!NOTE]
 > **当前阶段**：已交付 **M0–M4b 与 Locomotor V2**（`PR #56–#58`，历史基线 **Rules V25 / State Hash V34 / Replay V32**；M4c-1 双平台规模回放通过）。#61、纯 INI HUD 画布 #62 及[零升版修补 #63](https://github.com/YuriPlanet/vera-atomic/pull/63) 已合并，其基线为 **Rules V26 / State Hash V35 / Replay V33**。#64 合并操作账本与实体位姿来源，代码格式为 **Rules V26 / State Hash V36 / Replay V34**；四项本地门禁和双平台规模回放已通过，详见 [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)。用户指出手感与参考有差距，实机手感及 M4c-3 的 2 万实体混战性能待测。[画布配置](docs/ui-layout.md) · [文档总索引](docs/README.md) · [路线图](docs/roadmap.md)
 
-自由空间运动底座重构收敛冲量、受控飞行和弹体的公共步进与碰撞处理，保留各自的生命周期策略和既有帧内阶段。地面移动与编队代码按职责拆分。该改动沿用 Rules V26 / State Hash V36 / Replay V34。[飞行与碰撞](docs/projectile-flight.md)
+当前自由空间运动专题将冲量、受控飞行和弹体收敛到统一运动体存储与两阶段步进，共享碰撞预算。代码格式为 Rules V26 / State Hash V37 / Replay V35；专题验收及跨平台规模验证以本次检查结果为准。[飞行与碰撞](docs/projectile-flight.md)
 
 ---
 

@@ -378,20 +378,16 @@ impl Sim {
         frame_derived: &mut usize,
         fused: &mut bool,
     ) {
-        // Keep a reservation for every phase, including entities born later in the frame.
-        let mut budgets = [VECTOR_COLLISION_BUDGET / 3; 3];
-        for offset in 0..(VECTOR_COLLISION_BUDGET % 3) {
-            budgets[(self.frame as usize % 3 + offset) % 3] += 1;
-        }
+        let mut budget = VECTOR_COLLISION_BUDGET;
         let mut exhausted = false;
         self.advance_movement::<TRACE>(frame_derived, fused);
-        self.advance_airborne_with_collision::<TRACE>(
+        self.advance_vector_bodies::<TRACE>(
+            vector_body::MotionPhase::Body,
             frame_derived,
             fused,
-            &mut budgets[0],
+            &mut budget,
             &mut exhausted,
         );
-        self.advance_air_flights::<TRACE>(frame_derived, fused, &mut budgets[1], &mut exhausted);
         self.refresh_attachments();
         let mut entries = std::mem::take(&mut self.cell_entry_events);
         for event in entries.drain(..) {
@@ -400,10 +396,11 @@ impl Sim {
             }
         }
         self.cell_entry_events = entries;
-        self.advance_projectiles_with_collision::<TRACE>(
+        self.advance_vector_bodies::<TRACE>(
+            vector_body::MotionPhase::Projectile,
             frame_derived,
             fused,
-            &mut budgets[2],
+            &mut budget,
             &mut exhausted,
         );
         self.vector_collision_budget_exhausted = exhausted;

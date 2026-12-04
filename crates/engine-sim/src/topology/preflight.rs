@@ -237,8 +237,11 @@ impl Sim {
         for &op in &sorted {
             let entity = op.entity();
             if !self.is_alive_slot(entity)
-                || self.entities.airborne.get(entity.slot).is_some()
-                || self.entities.air_flights.get(entity.slot).is_some()
+                || self
+                    .entities
+                    .vector_bodies
+                    .get(entity.slot)
+                    .is_some_and(|body| body.phase == crate::vector_body::MotionPhase::Body)
             {
                 return Err(TopologyPreflightError::Invalid);
             }
@@ -247,10 +250,8 @@ impl Sim {
                 TopologyOp::Enter { host, .. } | TopologyOp::Attach { host, .. } => {
                     if !self.is_alive_slot(host)
                         || host == entity
-                        || self.entities.airborne.get(host.slot).is_some()
-                        || self.entities.air_flights.get(host.slot).is_some()
-                        || self.entities.projectiles.get(entity.slot).is_some()
-                        || self.entities.projectiles.get(host.slot).is_some()
+                        || self.entities.vector_bodies.get(host.slot).is_some()
+                        || self.entities.vector_bodies.get(entity.slot).is_some()
                         || state.parent.is_some()
                         || state.blueprint
                         || self.topology_state(host).parent.is_some()

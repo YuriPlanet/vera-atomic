@@ -205,7 +205,12 @@ impl Sim {
         if !self.is_alive_slot(child) {
             return;
         }
-        if self.entities.projectiles.get(child.slot).is_some() {
+        if self
+            .entities
+            .vector_bodies
+            .get(child.slot)
+            .is_some_and(|body| body.phase == crate::vector_body::MotionPhase::Projectile)
+        {
             self.mark_projectile_spawn_notified(child);
         }
         let event = Event {

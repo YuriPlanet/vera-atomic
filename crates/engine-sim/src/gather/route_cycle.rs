@@ -106,7 +106,14 @@ impl Sim {
         }
         for &entity in entities {
             if !self.is_alive_slot(entity)
-                || self.entities.airborne.get(entity.slot).is_some()
+                || self
+                    .entities
+                    .vector_bodies
+                    .get(entity.slot)
+                    .is_some_and(|body| {
+                        body.phase == crate::vector_body::MotionPhase::Body
+                            && matches!(body.guidance, crate::vector_body::VectorGuidance::Inertial)
+                    })
                 || self.owner_slot(entity) != Some(house)
                 || !self.can_move_topology(entity)
                 || self.spatial_pose_slot(entity).is_none()
@@ -481,7 +488,16 @@ impl Sim {
                         && task.depot_anchor == anchor
                         && task.depot_template == template
                 });
-            if !task_valid || self.entities.airborne.get(entity.slot).is_some() {
+            if !task_valid
+                || self
+                    .entities
+                    .vector_bodies
+                    .get(entity.slot)
+                    .is_some_and(|body| {
+                        body.phase == crate::vector_body::MotionPhase::Body
+                            && matches!(body.guidance, crate::vector_body::VectorGuidance::Inertial)
+                    })
+            {
                 continue;
             }
             if source == TaskSource::Entity {

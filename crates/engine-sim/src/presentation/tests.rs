@@ -249,12 +249,24 @@ fn direct_launch_and_fused_physical_arrival_are_observed_but_expiry_is_not() {
         );
         let mut derived = 0;
         let mut fused = true;
-        sim.advance_projectiles::<false>(&mut derived, &mut fused);
+        sim.advance_vector_bodies::<false>(
+            crate::vector_body::MotionPhase::Projectile,
+            &mut derived,
+            &mut fused,
+            &mut 65_536,
+            &mut false,
+        );
         assert!(sim.is_alive_slot(projectile));
         let arrivals = sim.presentation_events().iter().filter(|event| matches!(event, PresentationEvent::ProjectileArrived { projectile, .. } if *projectile == projectile_id)).count();
         assert_eq!(arrivals, usize::from(arrives));
         fused = false;
-        sim.advance_projectiles::<false>(&mut derived, &mut fused);
+        sim.advance_vector_bodies::<false>(
+            crate::vector_body::MotionPhase::Projectile,
+            &mut derived,
+            &mut fused,
+            &mut 65_536,
+            &mut false,
+        );
         assert!(!sim.is_alive_slot(projectile));
     }
 }

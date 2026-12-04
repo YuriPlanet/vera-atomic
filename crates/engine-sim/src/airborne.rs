@@ -6,118 +6,10 @@ use super::*;
 use engine_schema::LocomotorId;
 mod step;
 
+use vector_body::{GroundContactPolicy, MotionPhase, VectorBody, VectorGuidance};
 use vector_motion::{Vector3, VectorKinematics, VectorParams, VectorState};
 
 const LANDING_RADIUS: i32 = 4;
-
-type Update = (
-    SlotHandle,
-    AirborneState,
-    SpatialPose,
-    Option<SimFixed>,
-    bool,
-    bool,
-    Option<(Option<SlotHandle>, CellCoord)>,
-);
-
-#[derive(Default)]
-pub(super) struct Scratch {
-    slots: Vec<u32>,
-    updates: Vec<Update>,
-    pending: Vec<(u64, u32, u8)>,
-}
-
-/// One outstanding occurrence of each terminal notification per live entity.
-/// A new launch is rejected until these roots have started dispatch.
-#[derive(Clone, Copy, Default)]
-pub(super) struct PendingEvents {
-    frames: [Option<u64>; 4],
-    cells: [Option<CellCoord>; 4],
-    houses: [Option<HouseId>; 4],
-    targets: [Option<SlotHandle>; 4],
-}
-
-impl PendingEvents {
-    pub(super) fn hash(&self, h: &mut hash::Fnv) {
-        for (((frame, cell), house), target) in self
-            .frames
-            .into_iter()
-            .zip(self.cells)
-            .zip(self.houses)
-            .zip(self.targets)
-        {
-            if let Some(frame) = frame {
-                h.u8(1);
-                h.u64(frame);
-                if let Some(cell) = cell {
-                    h.u8(1);
-                    h.u32(cell.x as u32);
-                    h.u32(cell.y as u32);
-                } else {
-                    h.u8(0);
-                }
-                if let Some(target) = target {
-                    h.u8(1);
-                    h.u32(target.slot);
-                    h.u32(target.generation);
-                } else {
-                    h.u8(0);
-                }
-                if let Some(house) = house {
-                    h.u8(1);
-                    h.u32(house.0);
-                } else {
-                    h.u8(0);
-                }
-            } else {
-                h.u8(0);
-            }
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct AirborneState {
-    motion: VectorKinematics,
-    profile: LocomotorId,
-    explicit: bool,
-    age: u32,
-    blocked: bool,
-    landing_cell: Option<CellCoord>,
-    timed_out: bool,
-    halted: bool,
-    pub(super) ground_facing: u16,
-}
-
-impl AirborneState {
-    #[cfg(test)]
-    pub(super) fn motion(&self) -> VectorKinematics {
-        self.motion
-    }
-
-    pub(super) fn hash(&self, h: &mut hash::Fnv) {
-        for v in [self.motion.velocity, self.motion.facing] {
-            h.i64(v.x);
-            h.i64(v.y);
-            h.i64(v.z);
-        }
-        h.u8(self.motion.homing_active as u8);
-        h.u32(self.profile.0);
-        h.u8(self.explicit as u8);
-        h.u32(self.age);
-        h.u8(self.blocked as u8);
-        if let Some(cell) = self.landing_cell {
-            h.u8(1);
-            h.u32(cell.x as u32);
-            h.u32(cell.y as u32);
-        } else {
-            h.u8(0);
-        }
-        h.u8(self.timed_out as u8);
-        h.u8(self.halted as u8);
-        h.u32(u32::from(self.ground_facing));
-    }
-}
 
 impl Sim {
     pub(super) fn status_locomotor(&self, entity: SlotHandle) -> Result<Option<LocomotorId>, ()> {
@@ -159,15 +51,20 @@ impl Sim {
     ) -> Result<LocomotorId, DiagnosticKind> {
         if !self.is_alive_slot(entity)
             || !self.can_relocate_topology(entity)
-            || self.entities.airborne_events.get(entity.slot).is_some()
+            || self.entities.vector_events.get(entity.slot).is_some()
         {
             return Err(DiagnosticKind::InvalidImpulse);
         }
         let template =
             &self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize];
         if template.locomotor.is_none()
-            || (self.entities.airborne.get(entity.slot).is_none()
-                && !self.movement.has_anchor(entity))
+            || match self.entities.vector_bodies.get(entity.slot) {
+                Some(body) => {
+                    body.phase != MotionPhase::Body
+                        || !matches!(body.guidance, VectorGuidance::Inertial)
+                }
+                None => !self.movement.has_anchor(entity),
+            }
         {
             return Err(DiagnosticKind::InvalidImpulse);
         }
@@ -233,7 +130,7 @@ impl Sim {
         if impulse == (0, 0, 0) {
             return;
         }
-        if let Some(state) = self.entities.airborne.get_mut(entity.slot) {
+        if let Some(state) = self.entities.vector_bodies.get_mut(entity.slot) {
             state.motion.velocity = Vector3 {
                 x: clamp(i128::from(state.motion.velocity.x).saturating_add(impulse.0)),
                 y: clamp(i128::from(state.motion.velocity.y).saturating_add(impulse.1)),
@@ -264,20 +161,17 @@ impl Sim {
             facing: vector_motion::direction(Vector3::default(), delta),
             homing_active: false,
         };
-        self.entities.airborne.insert(
-            entity.slot,
-            AirborneState {
-                motion,
-                profile,
-                explicit,
-                age: 0,
-                blocked: false,
-                landing_cell: None,
-                timed_out: false,
-                halted: false,
-                ground_facing: facing,
-            },
+        let mut body = VectorBody::new(
+            profile,
+            pose,
+            motion,
+            MotionPhase::Body,
+            VectorGuidance::Inertial,
+            GroundContactPolicy::LandToGrid,
         );
+        body.explicit = explicit;
+        body.ground_facing = facing;
+        self.entities.vector_bodies.insert(entity.slot, body);
         pose.layer = Layer::Air;
         pose.surface_id = 0;
         self.commit_spatial_pose(entity, pose);
@@ -334,110 +228,36 @@ impl Sim {
         cell: Option<CellCoord>,
         target: Option<SlotHandle>,
     ) {
-        let house = self.owner_slot(entity);
-        if self.entities.airborne_events.get(entity.slot).is_none() {
-            self.entities
-                .airborne_events
-                .insert(entity.slot, PendingEvents::default());
-        }
-        let events = self
-            .entities
-            .airborne_events
-            .get_mut(entity.slot)
-            .expect("pending events");
-        debug_assert!(events.frames[kind].is_none());
-        events.frames[kind] = Some(self.frame);
-        events.cells[kind] = cell;
-        events.houses[kind] = house;
-        events.targets[kind] = target;
-    }
-
-    fn drain_airborne_events<const TRACE: bool>(
-        &mut self,
-        scratch: &mut Scratch,
-        frame_derived: &mut usize,
-        fused: &mut bool,
-    ) {
-        if *fused {
-            return;
-        }
-        scratch.pending.clear();
-        for &slot in &self.entities.airborne_events.slots {
-            let events = self
-                .entities
-                .airborne_events
-                .get(slot)
-                .expect("pending slot");
-            for (kind, frame) in events.frames.iter().enumerate() {
-                if let Some(frame) = frame {
-                    scratch.pending.push((*frame, slot, kind as u8));
-                }
-            }
-        }
-        scratch.pending.sort_unstable();
-        for &(_, slot, kind) in &scratch.pending {
-            if *fused {
-                break;
-            }
-            let Some(events) = self.entities.airborne_events.get_mut(slot) else {
-                continue;
-            };
-            if events.frames[kind as usize].take().is_none() {
-                continue;
-            }
-            let cell = events.cells[kind as usize].take();
-            let house = events.houses[kind as usize].take();
-            let target = events.targets[kind as usize].take();
-            if events.frames.iter().all(Option::is_none) {
-                self.entities.airborne_events.remove(slot);
-            }
-            let entity = SlotHandle {
-                slot,
-                generation: self.entities.generations[slot as usize],
-            };
-            if !self.is_alive_slot(entity) {
-                continue;
-            }
-            let bucket = match kind {
-                0 => Bucket::Landed,
-                1 => Bucket::LandingBlocked,
-                2 => Bucket::MotionTimeout,
-                _ => Bucket::ReachTarget,
-            };
-            self.drain::<TRACE>(
-                Event {
-                    bucket: Some(bucket),
-                    subject: SlotTarget::Entity(entity),
-                    source: None,
-                    caster_house: house,
-                    target,
-                    target_cell: cell,
-                    depth: 0,
-                    sequence_parent: None,
-                },
-                &[],
-                frame_derived,
-                fused,
-            );
-        }
-        scratch.pending.clear();
+        let bucket = match kind {
+            0 => Bucket::Landed,
+            1 => Bucket::LandingBlocked,
+            2 => Bucket::MotionTimeout,
+            _ => Bucket::ReachTarget,
+        };
+        self.queue_vector_event(
+            MotionPhase::Body,
+            self.frame,
+            Event {
+                bucket: Some(bucket),
+                subject: SlotTarget::Entity(entity),
+                source: None,
+                caster_house: self.owner_slot(entity),
+                target,
+                target_cell: cell,
+                depth: 0,
+                sequence_parent: None,
+            },
+        );
     }
 
     pub(super) fn air_event_pending(&self, entity: SlotHandle, kind: usize) -> bool {
-        self.entities
-            .airborne_events
-            .get(entity.slot)
-            .is_some_and(|events| events.frames[kind].is_some())
-    }
-
-    pub(super) fn drain_pending_airborne<const TRACE: bool>(
-        &mut self,
-        frame_derived: &mut usize,
-        fused: &mut bool,
-    ) {
-        let mut scratch = std::mem::take(&mut self.airborne_scratch);
-        self.drain_airborne_events::<TRACE>(&mut scratch, frame_derived, fused);
-        self.airborne_scratch = scratch;
+        let bucket = match kind {
+            0 => Bucket::Landed,
+            1 => Bucket::LandingBlocked,
+            2 => Bucket::MotionTimeout,
+            _ => Bucket::ReachTarget,
+        };
+        self.vector_event_pending(entity, bucket)
     }
 }
 

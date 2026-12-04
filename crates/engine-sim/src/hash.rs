@@ -7,7 +7,7 @@ impl Sim {
     /// FNV-1a over explicit little-endian fields in canonical slot/ID order.
     pub fn state_hash(&self) -> u64 {
         let mut h = Fnv(0xcbf29ce484222325);
-        h.bytes(b"VERA-SIM-STATE\x24");
+        h.bytes(b"VERA-SIM-STATE\x25");
         h.u64(self.rules_fingerprint);
         match self.map_fingerprint {
             Some(fingerprint) => {
@@ -34,25 +34,13 @@ impl Sim {
                 if let Some(&hp) = self.entities.health.get(i as u32) {
                     h.i64(hp);
                 }
-                if let Some(flight) = self.entities.projectiles.get(i as u32) {
+                if let Some(body) = self.entities.vector_bodies.get(i as u32) {
                     h.u8(1);
-                    flight.hash(&mut h);
+                    body.hash(&mut h);
                 } else {
                     h.u8(0);
                 }
-                if let Some(flight) = self.entities.airborne.get(i as u32) {
-                    h.u8(1);
-                    flight.hash(&mut h);
-                } else {
-                    h.u8(0);
-                }
-                if let Some(flight) = self.entities.air_flights.get(i as u32) {
-                    h.u8(1);
-                    flight.hash(&mut h);
-                } else {
-                    h.u8(0);
-                }
-                if let Some(events) = self.entities.airborne_events.get(i as u32) {
+                if let Some(events) = self.entities.vector_events.get(i as u32) {
                     h.u8(1);
                     events.hash(&mut h);
                 } else {

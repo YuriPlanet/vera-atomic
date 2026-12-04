@@ -9,9 +9,9 @@ mod step;
 mod tests;
 
 use course::course_target;
+use vector_body::{GroundContactPolicy, MotionPhase, VectorBody, VectorGuidance, WaypointGuidance};
 use vector_motion::{Vector3, VectorKinematics, VectorParams, VectorState};
 const NO_PATROL: u8 = u8::MAX;
-const EMPTY_CELL: CellCoord = CellCoord { x: 0, y: 0 };
 const ONE: i64 = 1_i64 << 32;
 
 pub(super) fn valid_controlled_profile(locomotor: &engine_schema::LocomotorDef) -> bool {
@@ -27,54 +27,22 @@ pub(super) fn valid_controlled_profile(locomotor: &engine_schema::LocomotorDef) 
         })
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct AirFlight {
-    pub motion: VectorKinematics,
-    pub facing: u16,
-    pub profile: engine_schema::LocomotorId,
-    pub age: u32,
-    pub points: [CellCoord; MAX_WAYPOINTS],
-    pub patrol: [u8; MAX_WAYPOINTS],
-    pub head: u8,
-    pub len: u8,
-    pub arrivals: u64,
-    pub cycles: u64,
-    pub route: bool,
-    pub blocked: bool,
-    pub halted: bool,
-    pub approach_retry: bool,
-    pub holding: CellCoord,
-}
-
-impl AirFlight {
-    pub(super) fn new(
-        pose: SpatialPose,
-        profile: engine_schema::LocomotorId,
-        velocity: Vector3,
-    ) -> Self {
-        let facing_vector = vector_motion::direction(Vector3::default(), velocity);
-        Self {
-            motion: VectorKinematics {
-                velocity,
-                facing: facing_vector,
-                homing_active: false,
-            },
-            facing: vector_motion::vector_facing(facing_vector, 0),
-            profile,
-            age: 0,
-            points: [EMPTY_CELL; MAX_WAYPOINTS],
-            patrol: [NO_PATROL; MAX_WAYPOINTS],
-            head: 0,
-            len: 0,
-            arrivals: 0,
-            cycles: 0,
-            route: false,
-            blocked: false,
-            halted: false,
-            approach_retry: false,
-            holding: pose.position.cell_floor(),
+impl VectorBody {
+    pub(super) fn waypoints(&self) -> Option<&WaypointGuidance> {
+        match &self.guidance {
+            VectorGuidance::Waypoints(waypoints) => Some(waypoints),
+            _ => None,
         }
     }
+
+    pub(super) fn waypoints_mut(&mut self) -> Option<&mut WaypointGuidance> {
+        match &mut self.guidance {
+            VectorGuidance::Waypoints(waypoints) => Some(waypoints),
+            _ => None,
+        }
+    }
+}
+impl WaypointGuidance {
     pub(super) fn remaining(&self) -> usize {
         if self.head >= self.len {
             return 0;
@@ -119,7 +87,7 @@ impl AirFlight {
         }
         self.route = route;
     }
-    fn arrived(&mut self) {
+    pub(super) fn arrived(&mut self) {
         self.approach_retry = false;
         self.arrivals = self.arrivals.saturating_add(1);
         let index = self.head as usize;
@@ -161,52 +129,6 @@ impl AirFlight {
             }
         }
     }
-    pub(super) fn hash(&self, h: &mut hash::Fnv) {
-        for v in [self.motion.velocity, self.motion.facing] {
-            h.i64(v.x);
-            h.i64(v.y);
-            h.i64(v.z);
-        }
-        h.u8(u8::from(self.motion.homing_active));
-        h.u32(u32::from(self.facing));
-        h.u32(self.profile.0);
-        h.u32(self.age);
-        h.u8(self.head);
-        h.u8(self.len);
-        for index in 0..usize::from(self.len) {
-            h.u32(self.points[index].x as u32);
-            h.u32(self.points[index].y as u32);
-            h.u8(self.patrol[index]);
-        }
-        h.u64(self.arrivals);
-        h.u64(self.cycles);
-        h.u8(u8::from(self.route));
-        h.u8(u8::from(self.blocked));
-        h.u8(u8::from(self.halted));
-        h.u8(u8::from(self.approach_retry));
-        h.u32(self.holding.x as u32);
-        h.u32(self.holding.y as u32);
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Update {
-    entity: SlotHandle,
-    state: AirFlight,
-    pose: SpatialPose,
-    reached: bool,
-    contact: bool,
-    collision: Option<(Option<SlotHandle>, CellCoord)>,
-    contact_cell: CellCoord,
-}
-#[derive(Default)]
-pub(super) struct Scratch {
-    updates: Vec<Update>,
-    terminals: Vec<(u32, usize)>,
-    slots: Vec<u32>,
-    collision_bits: storage::BitSet,
-    boundaries: Vec<SlotHandle>,
-    invalid_profiles: Vec<SlotHandle>,
 }
 
 impl Sim {
@@ -250,11 +172,28 @@ impl Sim {
         if def.min_speed > 0 && velocity.x == 0 && velocity.y == 0 {
             velocity.x = def.min_speed;
         }
-        self.entities
-            .air_flights
-            .insert(entity.slot, AirFlight::new(pose, profile, velocity));
+        let facing = vector_motion::direction(Vector3::default(), velocity);
+        let motion = VectorKinematics {
+            velocity,
+            facing,
+            homing_active: false,
+        };
+        let mut body = VectorBody::new(
+            profile,
+            pose,
+            motion,
+            MotionPhase::Body,
+            VectorGuidance::Waypoints(WaypointGuidance::new(pose)),
+            if def.min_speed == 0 && def.lift_rate > 0 && def.preferred_height > 0 {
+                GroundContactPolicy::HoverClamp
+            } else {
+                GroundContactPolicy::LandToGrid
+            },
+        );
+        body.ground_facing = vector_motion::vector_facing(facing, 0);
+        self.entities.vector_bodies.insert(entity.slot, body);
     }
-    fn air_landing_cell(&self, center: CellCoord) -> Option<CellCoord> {
+    pub(super) fn air_landing_cell(&self, center: CellCoord) -> Option<CellCoord> {
         let map = self.map.as_deref()?;
         for radius in 0_i32..=4 {
             for dy in -radius..=radius {

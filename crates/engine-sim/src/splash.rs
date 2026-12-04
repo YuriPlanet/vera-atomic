@@ -46,7 +46,10 @@ impl Sim {
         {
             return None;
         }
-        self.entities.projectiles.get(entity.slot)?;
+        self.entities
+            .vector_bodies
+            .get(entity.slot)
+            .filter(|body| body.phase == crate::vector_body::MotionPhase::Projectile)?;
         self.spatial_pose_slot(entity)
     }
     /// Expand direct or area damage before merging and reserving writes.

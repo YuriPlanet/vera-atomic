@@ -214,11 +214,52 @@ fn two_collision_shots() -> (Sim, [SlotHandle; 2]) {
 }
 
 #[test]
+fn first_sweep_collision_updates_spawn_target_cell() {
+    let ini = "[Counter:Cargo]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
+[TileResource:Ore]\nCapacity=10\nInterval=100\nCells=Cell(1,0,10),Cell(6,0,10)\n\
+[Locomotor:Shell]\nMode=Ballistic\nSpeed=1\nBlockedByTerrain=yes\n\
+[Entity:Source]\nComponents=Transform,Counters\nCounters=Cargo\n\
+[Entity:Shot]\nComponents=Transform,EcaHost\nLocomotor=Shell\nEvents=Spawn\n\
+[Event:Spawn]\nEvent=OnSpawn\nEffect=Eff_TransferTileCounter(Ore,Source,Cargo,1,1)\n";
+    let compiled = compile_ini("spawn-impact-cell.ini", ini).unwrap();
+    let source_type = compiled.symbols.template("Source").unwrap();
+    let shot = compiled.symbols.template("Shot").unwrap();
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map(Some(1)),
+    )
+    .unwrap();
+    sim.step(&[Command::Spawn {
+        template: source_type,
+        house: HouseId(0),
+        position: position(0),
+    }])
+    .unwrap();
+    let source = sim.registry.get(sim.entities().next().unwrap()).unwrap();
+    set_air(&mut sim, source, 1);
+    sim.launch_projectile_at_cell(source, CellCoord { x: 6, y: 0 }, shot, 1 << 32, HouseId(0))
+        .unwrap();
+    sim.step(&[]).unwrap();
+    assert_eq!(
+        sim.tile_resource(CellCoord { x: 1, y: 0 }, TileResourceId(0)),
+        Some(9)
+    );
+    assert_eq!(
+        sim.tile_resource(CellCoord { x: 6, y: 0 }, TileResourceId(0)),
+        Some(10)
+    );
+}
+
+#[test]
 fn budget_priority_is_independent_of_dense_storage_order() {
     let (mut a, shots) = two_collision_shots();
     let (mut b, same_shots) = two_collision_shots();
     assert_eq!(shots, same_shots);
-    let store = &mut b.entities.projectiles;
+    let store = &mut b.entities.vector_bodies;
     store.slots.swap(0, 1);
     store.values.swap(0, 1);
     for (index, &slot) in store.slots.iter().enumerate() {
@@ -230,7 +271,8 @@ fn budget_priority_is_independent_of_dense_storage_order() {
         b.frame = frame;
         for sim in [&mut a, &mut b] {
             let (mut derived, mut fused, mut exhausted) = (0, false, false);
-            sim.advance_projectiles_with_collision::<false>(
+            sim.advance_vector_bodies::<false>(
+                crate::vector_body::MotionPhase::Projectile,
                 &mut derived,
                 &mut fused,
                 &mut 2,

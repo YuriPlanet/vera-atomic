@@ -106,7 +106,11 @@ impl Sim {
 
     pub(super) fn movement_actor_valid(&self, house: HouseId, entity: SlotHandle) -> bool {
         if !self.is_alive_slot(entity)
-            || self.entities.airborne.get(entity.slot).is_some()
+            || self
+                .entities
+                .vector_bodies
+                .get(entity.slot)
+                .is_some_and(|body| body.phase == crate::vector_body::MotionPhase::Body)
             || self.entities.owners[entity.slot as usize] != house
             || !self.can_move_topology(entity)
             || self

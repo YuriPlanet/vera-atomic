@@ -7,12 +7,12 @@ use engine_schema::compile_ini;
 use std::sync::Arc;
 
 #[test]
-fn longest_clipped_sweep_fits_a_three_phase_share() {
+fn longest_clipped_sweep_fits_the_shared_budget() {
     // At most 512 boundaries per axis, two side cells per corner, and one
     // starting cell. Each costs a cell, one footprint occupant and eight tags.
     let max_cells = 1 + 2 * (512 + 512);
     let worst = max_cells * (2 + engine_schema::MAX_COLLISION_TAGS);
-    assert!(worst < 65_536 / 3);
+    assert!(worst < crate::VECTOR_COLLISION_BUDGET);
 }
 
 fn setup() -> (Sim, SlotHandle, TagId) {
@@ -302,7 +302,8 @@ fn projectile_budget_defers_whole_step_then_hits_actual_wall() {
         .unwrap();
     let original = sim.spatial_pose_slot(projectile).unwrap();
     let (mut derived, mut fused, mut exhausted) = (0, false, false);
-    sim.advance_projectiles_with_collision::<false>(
+    sim.advance_vector_bodies::<false>(
+        crate::vector_body::MotionPhase::Projectile,
         &mut derived,
         &mut fused,
         &mut 0,
@@ -314,7 +315,8 @@ fn projectile_budget_defers_whole_step_then_hits_actual_wall() {
     let mut budget = 100;
     exhausted = false;
     for _ in 0..3 {
-        sim.advance_projectiles_with_collision::<false>(
+        sim.advance_vector_bodies::<false>(
+            crate::vector_body::MotionPhase::Projectile,
             &mut derived,
             &mut fused,
             &mut budget,

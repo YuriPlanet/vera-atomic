@@ -1,189 +1,313 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+//! Ground-contact and inertial guidance policies for vector bodies.
 use super::*;
+use crate::vector_body::{VectorControl, VectorUpdate, WaypointGuidance};
 
 impl Sim {
-    #[cfg(test)]
-    pub(crate) fn advance_airborne<const TRACE: bool>(
+    pub(crate) fn prepare_ground_vector(
         &mut self,
-        frame_derived: &mut usize,
-        fused: &mut bool,
-    ) {
-        let mut budget = VECTOR_COLLISION_BUDGET;
-        self.advance_airborne_with_collision::<TRACE>(
-            frame_derived,
-            fused,
-            &mut budget,
-            &mut false,
-        );
-    }
-
-    pub(crate) fn advance_airborne_with_collision<const TRACE: bool>(
-        &mut self,
-        frame_derived: &mut usize,
-        fused: &mut bool,
-        collision_budget: &mut usize,
-        collision_exhausted: &mut bool,
-    ) {
-        if self.entities.airborne.slots.is_empty() && self.entities.airborne_events.slots.is_empty()
+        entity: SlotHandle,
+        body: &mut VectorBody,
+        old: SpatialPose,
+    ) -> Option<VectorControl> {
+        if body.halted {
+            return None;
+        }
+        let template = self.entities.templates[entity.slot as usize];
+        let native_flight = self.template_air_profile(template).is_some();
+        let selected_override = if body.explicit {
+            None
+        } else {
+            match self.status_locomotor(entity) {
+                Ok(selected) => selected,
+                Err(()) => {
+                    if matches!(body.guidance, VectorGuidance::Waypoints(_)) {
+                        self.record_air_profile_problem(entity);
+                    }
+                    return None;
+                }
+            }
+        };
+        let override_profile = selected_override.and_then(|id| {
+            self.rules
+                .locomotors
+                .get(id.0 as usize)
+                .map(|profile| (id, profile))
+        });
+        if native_flight
+            && override_profile
+                .is_some_and(|(_, profile)| !crate::air_flight::valid_controlled_profile(profile))
         {
+            self.record_air_profile_problem(entity);
+            return None;
+        }
+        let selected = override_profile
+            .filter(|(_, profile)| vector_motion::valid_locomotor(profile))
+            .map_or(body.profile, |(id, _)| id);
+        let flight_override = override_profile
+            .is_some_and(|(_, profile)| crate::air_flight::valid_controlled_profile(profile));
+        let switching_to_waypoints = !body.explicit
+            && !body.timed_out
+            && (native_flight || flight_override)
+            && matches!(body.guidance, VectorGuidance::Inertial);
+        if switching_to_waypoints {
+            body.guidance = VectorGuidance::Waypoints(WaypointGuidance::new(old));
+        } else if !body.explicit
+            && !native_flight
+            && !flight_override
+            && matches!(body.guidance, VectorGuidance::Waypoints(_))
+        {
+            body.guidance = VectorGuidance::Inertial;
+        }
+        if matches!(body.guidance, VectorGuidance::Waypoints(_)) {
+            if let Some(profile) = self
+                .rules
+                .locomotors
+                .get(selected.0 as usize)
+                .and_then(|profile| profile.vector_motion.as_ref())
+            {
+                body.ground_contact = if profile.min_speed == 0
+                    && profile.lift_rate > 0
+                    && profile.preferred_height > 0
+                {
+                    GroundContactPolicy::HoverClamp
+                } else {
+                    GroundContactPolicy::LandToGrid
+                };
+            }
+            return self.prepare_waypoint_vector(
+                entity,
+                body,
+                old,
+                selected,
+                switching_to_waypoints,
+            );
+        }
+        body.ground_contact = GroundContactPolicy::LandToGrid;
+        if !matches!(body.guidance, VectorGuidance::Inertial) {
+            return None;
+        }
+        let profile = self.rules.locomotors.get(selected.0 as usize)?;
+        let mut params = VectorParams::from_locomotor(profile);
+        let base = self.terrain_z(old.position).map_or(0, SimFixed::to_bits);
+        params.preferred_height = params.preferred_height.saturating_add(base);
+        params.homing_altitude = params.homing_altitude.saturating_add(base);
+        if !body.timed_out {
+            body.age = body.age.saturating_add(1);
+        }
+        Some(VectorControl {
+            vector: VectorState::from_pose(old, body.motion),
+            params: (!body.blocked && !body.timed_out).then_some(params),
+            target: None,
+            profile: selected,
+            ignore: None,
+            sweep: true,
+            spawn: false,
+        })
+    }
+    fn vector_terrain_contact(&self, update: &VectorUpdate) -> bool {
+        let Some((pose, target, cell)) = update.hit else {
+            return false;
+        };
+        if vector_collision::landed_on_terrain(self, update.old, pose, cell, target) {
+            return true;
+        }
+        if update.body.ground_contact != GroundContactPolicy::HoverClamp
+            || target.is_some()
+            || cell != update.old.position.cell_floor()
+        {
+            return false;
+        }
+        self.terrain_z(update.old.position)
+            .is_some_and(|ground| update.old.z == ground && pose.z == ground)
+    }
+    pub(crate) fn classify_ground_vector_contact(&self, update: &mut VectorUpdate) {
+        let hit_ground = self.vector_terrain_contact(update);
+
+        if update.hit.is_some() && !hit_ground {
+            if let VectorGuidance::Waypoints(ref mut waypoints) = update.body.guidance {
+                update.pose = update.old;
+                update.body.motion.velocity = Vector3::default();
+                update.body.halted = true;
+                waypoints.head = 0;
+                waypoints.len = 0;
+                waypoints.route = false;
+            }
             return;
         }
-        let mut scratch = std::mem::take(&mut self.airborne_scratch);
-        self.drain_airborne_events::<TRACE>(&mut scratch, frame_derived, fused);
-        scratch.slots.clear();
-        scratch
-            .slots
-            .extend_from_slice(&self.entities.airborne.slots);
-        scratch.slots.sort_unstable();
-        let count = scratch.slots.len();
-        for offset in 0..count {
-            let slot = scratch.slots[(self.frame as usize % count + offset) % count];
-            let entity = SlotHandle {
-                slot,
-                generation: self.entities.generations[slot as usize],
-            };
-            let mut state = *self.entities.airborne.get(slot).expect("airborne slot");
-            if state.halted {
-                continue;
-            }
-            let old_pose = self.stored_spatial_pose(slot as usize);
-            if !state.explicit && self.status_locomotor(entity).is_err() {
-                scratch
-                    .updates
-                    .push((entity, state, old_pose, None, false, false, None));
-                continue;
-            }
-            let mut profile_id = state.profile;
-            if !state.explicit
-                && let Ok(Some(id)) = self.status_locomotor(entity)
-                && self
-                    .rules
-                    .locomotors
-                    .get(id.0 as usize)
-                    .is_some_and(vector_motion::valid_locomotor)
-            {
-                profile_id = id;
-            }
-            let profile = &self.rules.locomotors[profile_id.0 as usize];
-            let mut params = VectorParams::from_locomotor(profile);
-            let current = old_pose.position;
-            let base = self.terrain_z(current).map_or(0, SimFixed::to_bits);
-            params.preferred_height = params.preferred_height.saturating_add(base);
-            params.homing_altitude = params.homing_altitude.saturating_add(base);
-            if !state.timed_out {
-                state.age = state.age.saturating_add(1);
-            }
-            let initial = VectorState::from_pose(old_pose, state.motion);
-            let mut body = vector_body::Body::advance(
-                old_pose,
-                initial,
-                (!state.blocked && !state.timed_out).then_some(params),
-                None,
-                state.age,
-            );
-            let vector = profile
-                .vector_motion
-                .as_ref()
-                .expect("validated vector profile");
-            let proposed = body.pose();
-            let collision = match body.sweep(
-                self,
-                proposed,
-                vector,
-                &[entity],
-                collision_budget,
-                collision_exhausted,
-            ) {
-                vector_collision::SweepResult::Clear => None,
-                vector_collision::SweepResult::Hit { pose, target, cell } => {
-                    if vector_collision::landed_on_terrain(self, old_pose, pose, cell, target) {
-                        state.landing_cell = Some(cell);
-                        None
-                    } else {
-                        body.set_velocity(Vector3::default());
-                        state.halted = true;
-                        Some((target, cell))
-                    }
-                }
-                vector_collision::SweepResult::Exhausted => {
-                    continue;
-                }
-            };
-            let position = body.pose().position;
-            let ground = state
-                .landing_cell
-                .and_then(|cell| self.map.as_ref()?.cell(cell))
-                .map(|terrain| engine_math::terrain_level_z(terrain.height))
-                .or_else(|| self.terrain_z(position));
-            let contact = collision.is_none()
-                && (state.landing_cell.is_some()
-                    || state.blocked
-                    || ground.is_none_or(|z| body.state().position.z <= z.to_bits()));
-            if contact && state.landing_cell.is_none() {
-                state.landing_cell = Some(position.cell_floor());
-            }
-            let timeout = collision.is_none()
-                && !state.timed_out
-                && profile
-                    .vector_motion
-                    .as_ref()
-                    .is_some_and(|v| v.lifetime > 0 && state.age >= v.lifetime);
-            if timeout {
-                state.timed_out = true;
-            }
-            let (next, motion) = body.proposal();
-            state.motion = motion;
-            scratch
-                .updates
-                .push((entity, state, next, ground, contact, timeout, collision));
+        if update.body.ground_contact != GroundContactPolicy::HoverClamp {
+            return;
         }
-        scratch.updates.sort_unstable_by_key(|update| update.0.slot);
-        for (entity, mut state, mut pose, ground, contact, timeout, collision) in
-            scratch.updates.drain(..)
+        let ground = update
+            .hit
+            .and_then(|(_, _, cell)| self.map.as_ref()?.cell(cell))
+            .map(|terrain| engine_math::terrain_level_z(terrain.height))
+            .or_else(|| self.terrain_z(update.pose.position));
+        if let Some(z) = ground
+            && (hit_ground || update.pose.z < z)
         {
-            if !self.is_alive_slot(entity) {
-                continue;
+            update.pose.z = z;
+            update.body.motion.velocity.z = 0;
+        }
+    }
+    pub(crate) fn finish_ground_vector(&mut self, mut update: VectorUpdate) {
+        let entity = update.entity;
+        if update.boundary {
+            self.record_air_boundary(entity);
+        }
+        if update.boundary_hold {
+            return;
+        }
+        let controlled = matches!(update.body.guidance, VectorGuidance::Waypoints(_));
+        let hit_ground = self.vector_terrain_contact(&update);
+
+        let collision = update.hit.filter(|_| !hit_ground);
+        if let Some((_, target, cell)) = collision {
+            update.body.motion.velocity = Vector3::default();
+            update.body.halted = true;
+            if let VectorGuidance::Waypoints(ref mut waypoints) = update.body.guidance {
+                waypoints.head = 0;
+                waypoints.len = 0;
+                waypoints.route = false;
+                update.pose = update.old;
             }
-            let mut landed = false;
-            if contact
-                && let Some(cell) = self.landing_cell(
-                    entity,
-                    state.landing_cell.expect("contact has a landing cell"),
-                )
+            if let Some(body) = self.entities.vector_bodies.get_mut(entity.slot) {
+                *body = update.body;
+            }
+            self.queue_airborne_hit(entity, 3, Some(cell), target);
+            return;
+        }
+        if hit_ground {
+            update.body.landing_cell = update.hit.map(|(_, _, cell)| cell);
+        }
+        let ground = update
+            .body
+            .landing_cell
+            .and_then(|cell| self.map.as_ref()?.cell(cell))
+            .map(|terrain| engine_math::terrain_level_z(terrain.height))
+            .or_else(|| self.terrain_z(update.pose.position));
+        let contact = if update.body.ground_contact == GroundContactPolicy::HoverClamp {
+            hit_ground || ground.is_some_and(|z| update.pose.z < z)
+        } else if controlled {
+            hit_ground
+                || ground.is_some_and(|z| update.pose.z <= z && update.body.motion.velocity.z < 0)
+        } else {
+            update.body.landing_cell.is_some()
+                || update.body.blocked
+                || ground.is_none_or(|z| update.pose.z <= z)
+        };
+        if contact && update.body.landing_cell.is_none() {
+            update.body.landing_cell = Some(update.pose.position.cell_floor());
+        }
+        let selected = if update.body.explicit {
+            update.body.profile
+        } else {
+            self.status_locomotor(entity)
+                .ok()
+                .flatten()
+                .filter(|id| {
+                    self.rules
+                        .locomotors
+                        .get(id.0 as usize)
+                        .is_some_and(vector_motion::valid_locomotor)
+                })
+                .unwrap_or(update.body.profile)
+        };
+        let timeout = !controlled
+            && !update.body.timed_out
+            && self
+                .rules
+                .locomotors
+                .get(selected.0 as usize)
+                .and_then(|profile| profile.vector_motion.as_ref())
+                .is_some_and(|profile| profile.lifetime > 0 && update.body.age >= profile.lifetime);
+        update.body.timed_out |= timeout;
+        if controlled {
+            update.body.ground_facing =
+                vector_motion::vector_facing(update.body.motion.facing, update.body.ground_facing);
+        }
+        let mut reached_waypoint = false;
+        if controlled {
+            let selected_profile = self
+                .rules
+                .locomotors
+                .get(selected.0 as usize)
+                .and_then(|p| p.vector_motion.as_ref());
+            if let (Some(profile), VectorGuidance::Waypoints(waypoints)) =
+                (selected_profile, &mut update.body.guidance)
             {
+                let destination = (waypoints.head < waypoints.len)
+                    .then(|| waypoints.points[waypoints.head as usize]);
+                let reached = destination.is_some_and(|cell| {
+                    if profile.min_speed == 0 {
+                        update.reached
+                    } else {
+                        let ground = self
+                            .terrain_z(update.old.position)
+                            .unwrap_or(SimFixed::from_bits(0))
+                            .to_bits();
+                        let preferred = ground.saturating_add(profile.preferred_height);
+                        update.pose.position.cell_floor() == cell
+                            && (i128::from(update.pose.z.to_bits()) - i128::from(preferred)).abs()
+                                <= i128::from(profile.lift_rate.max(1))
+                    }
+                });
+                if reached {
+                    waypoints.holding = destination.expect("reached waypoint");
+                    waypoints.arrived();
+                    reached_waypoint = true;
+                }
+            }
+        }
+        if contact && update.body.ground_contact == GroundContactPolicy::HoverClamp {
+            update.body.motion.velocity.z = 0;
+            update.body.landing_cell = None;
+            if let Some(body) = self.entities.vector_bodies.get_mut(entity.slot) {
+                *body = update.body;
+            }
+            return;
+        }
+        if contact {
+            let center = update
+                .body
+                .landing_cell
+                .expect("contact has a landing cell");
+            let template = self.entities.templates[entity.slot as usize];
+            let base_is_flight = self.template_air_profile(template).is_some();
+            let landing = if base_is_flight {
+                self.air_landing_cell(center)
+            } else {
+                self.landing_cell(entity, center)
+            };
+            if let Some(cell) = landing {
                 let pose = self.ground_pose_at_cell(cell).expect("valid landing cell");
                 self.movement.spawn(entity, pose.position);
-                self.movement.set_facing(entity, state.ground_facing);
+                self.movement.set_facing(entity, update.body.ground_facing);
                 self.commit_spatial_pose(entity, pose);
-                self.entities.airborne.remove(entity.slot);
+                self.entities.vector_bodies.remove(entity.slot);
                 self.queue_airborne_event(entity, 0, Some(cell));
-                landed = true;
-            } else {
-                if contact {
-                    if let Some(z) = ground {
-                        pose.z = z;
-                    }
-                    state.motion.velocity = Vector3::default();
-                    if !state.blocked {
-                        self.queue_airborne_event(entity, 1, state.landing_cell);
-                    }
-                    state.blocked = true;
-                }
-                pose.layer = Layer::Air;
-                pose.surface_id = 0;
-                self.commit_spatial_pose(entity, pose);
-                self.entities.airborne.insert(entity.slot, state);
+                return;
             }
-            if timeout && !landed {
-                self.queue_airborne_event(entity, 2, None);
+            if let Some(z) = ground {
+                update.pose.z = z;
+                self.commit_spatial_pose(entity, update.pose);
             }
-            if let Some((target, cell)) = collision {
-                self.queue_airborne_hit(entity, 3, Some(cell), target);
+            update.body.motion.velocity = Vector3::default();
+            if !update.body.blocked {
+                self.queue_airborne_event(entity, 1, update.body.landing_cell);
             }
+            update.body.blocked = true;
         }
-        self.drain_airborne_events::<TRACE>(&mut scratch, frame_derived, fused);
-        self.airborne_scratch = scratch;
+        if reached_waypoint && !contact {
+            self.queue_airborne_event(entity, 3, Some(update.pose.position.cell_floor()));
+        }
+        if let Some(body) = self.entities.vector_bodies.get_mut(entity.slot) {
+            *body = update.body;
+        }
+        if timeout {
+            self.queue_airborne_event(entity, 2, None);
+        }
     }
 }

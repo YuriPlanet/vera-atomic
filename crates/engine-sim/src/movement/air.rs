@@ -5,6 +5,9 @@
 use super::*;
 
 impl Sim {
+    fn air_waypoints(&self, entity: SlotHandle) -> Option<&crate::vector_body::WaypointGuidance> {
+        self.entities.vector_bodies.get(entity.slot)?.waypoints()
+    }
     pub(crate) fn record_air_boundary(&mut self, entity: SlotHandle) {
         self.movement.diagnostics.push(MovementDiagnostic {
             frame: self.frame,
@@ -25,8 +28,7 @@ impl Sim {
         target: CellCoord,
     ) -> Option<CellCoord> {
         (self.is_alive_slot(entity)
-            && self.entities.air_flights.get(entity.slot).is_some()
-            && self.entities.airborne.get(entity.slot).is_none()
+            && self.air_waypoints(entity).is_some()
             && self
                 .map
                 .as_ref()
@@ -39,10 +41,13 @@ impl Sim {
         let position = self.entities.positions[entity.slot as usize];
         let flight = self
             .entities
-            .air_flights
+            .vector_bodies
             .get_mut(entity.slot)
             .expect("preflighted air movement");
-        flight.set_order(&[target], false, false, false, position);
+        flight
+            .waypoints_mut()
+            .expect("preflighted guidance")
+            .set_order(&[target], false, false, false, position);
         flight.halted = false;
         self.movement.work.orders_accepted += 1;
     }
@@ -67,7 +72,7 @@ impl Sim {
         Some(
             sorted
                 .into_iter()
-                .partition(|entity| self.entities.air_flights.get(entity.slot).is_some()),
+                .partition(|entity| self.air_waypoints(*entity).is_some()),
         )
     }
 
@@ -103,14 +108,11 @@ impl Sim {
     }
 
     pub(super) fn air_movement_status(&self, entity: SlotHandle) -> Option<MovementStatus> {
-        self.entities
-            .air_flights
-            .get(entity.slot)
-            .map(|flight| MovementStatus {
-                ready: flight.head >= flight.len,
-                arrivals: flight.arrivals,
-                cycles: flight.cycles,
-            })
+        self.air_waypoints(entity).map(|flight| MovementStatus {
+            ready: flight.head >= flight.len,
+            arrivals: flight.arrivals,
+            cycles: flight.cycles,
+        })
     }
 
     pub(crate) fn issue_air_movement(
@@ -136,13 +138,9 @@ impl Sim {
             || sorted.iter().any(|&entity| {
                 !self.is_alive_slot(entity)
                     || self.owner_slot(entity) != Some(house)
-                    || self
-                        .entities
-                        .air_flights
-                        .get(entity.slot)
-                        .is_none_or(|flight| {
-                            append && flight.remaining() + points.len() > MAX_WAYPOINTS
-                        })
+                    || self.air_waypoints(entity).is_none_or(|flight| {
+                        append && flight.remaining() + points.len() > MAX_WAYPOINTS
+                    })
             })
         {
             self.reject_move();
@@ -154,12 +152,14 @@ impl Sim {
             }
             let position = self.entities.positions[entity.slot as usize];
             self.entities
-                .air_flights
+                .vector_bodies
                 .get_mut(entity.slot)
                 .expect("validated flight")
+                .waypoints_mut()
+                .expect("validated guidance")
                 .set_order(points, append, patrol, false, position);
             self.entities
-                .air_flights
+                .vector_bodies
                 .get_mut(entity.slot)
                 .expect("validated flight")
                 .halted = false;
@@ -177,7 +177,7 @@ impl Sim {
             || sorted.iter().any(|&entity| {
                 !self.is_alive_slot(entity)
                     || self.owner_slot(entity) != Some(house)
-                    || self.entities.air_flights.get(entity.slot).is_none()
+                    || self.air_waypoints(entity).is_none()
             })
         {
             self.reject_move();
@@ -188,9 +188,11 @@ impl Sim {
             self.clear_force_attack(entity);
             let flight = self
                 .entities
-                .air_flights
+                .vector_bodies
                 .get_mut(entity.slot)
-                .expect("validated flight");
+                .expect("validated flight")
+                .waypoints_mut()
+                .expect("validated guidance");
             flight.head = 0;
             flight.len = 0;
             flight.route = false;
@@ -210,18 +212,24 @@ impl Sim {
             return false;
         }
         let position = self.entities.positions[entity.slot as usize];
-        if let Some(flight) = self.entities.air_flights.get_mut(entity.slot) {
-            if flight.route
-                && flight.head < flight.len
-                && flight.points[flight.head as usize] == target
+        if let Some(flight) = self
+            .entities
+            .vector_bodies
+            .get_mut(entity.slot)
+            .filter(|body| body.waypoints().is_some())
+        {
+            let waypoints = flight.waypoints_mut().expect("validated guidance");
+            if waypoints.route
+                && waypoints.head < waypoints.len
+                && waypoints.points[waypoints.head as usize] == target
             {
                 return true;
             }
-            flight.set_order(&[target], false, false, true, position);
+            waypoints.set_order(&[target], false, false, true, position);
             flight.halted = false;
             return true;
         }
-        if self.entities.airborne.get(entity.slot).is_some() {
+        if self.entities.vector_bodies.get(entity.slot).is_some() {
             return false;
         }
         if self
@@ -250,7 +258,12 @@ impl Sim {
         if pose.position.cell_floor() != target {
             return false;
         }
-        if let Some(flight) = self.entities.air_flights.get(entity.slot) {
+        if let Some(flight) = self
+            .entities
+            .vector_bodies
+            .get(entity.slot)
+            .filter(|body| body.waypoints().is_some())
+        {
             if flight.blocked || flight.halted {
                 return false;
             }
@@ -275,6 +288,6 @@ impl Sim {
             return (i128::from(pose.z.to_bits()) - i128::from(expected)).abs()
                 <= i128::from(profile.lift_rate.max(1));
         }
-        self.entities.airborne.get(entity.slot).is_none() && !self.movement.in_transit(entity)
+        self.entities.vector_bodies.get(entity.slot).is_none() && !self.movement.in_transit(entity)
     }
 }

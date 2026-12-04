@@ -121,7 +121,13 @@ fn guided_keeps_last_aim_and_height_after_target_slot_reuse() {
     pose.z = SimFixed::from_int(7);
     sim.commit_spatial_pose(target, pose);
     sim.step(&[]).unwrap();
-    let old = *sim.entities.projectiles.get(projectile.slot).unwrap();
+    let old = *sim
+        .entities
+        .vector_bodies
+        .get(projectile.slot)
+        .unwrap()
+        .point_guidance()
+        .unwrap();
     assert_eq!(old.aim_z, SimFixed::from_int(7));
     let template = sim.template_slot(target).unwrap();
     sim.despawn_entity::<false>(target);
@@ -137,7 +143,13 @@ fn guided_keeps_last_aim_and_height_after_target_slot_reuse() {
         .find(|h| h.slot == target.slot)
         .unwrap();
     assert_ne!(replacement.generation, target.generation);
-    let flight = sim.entities.projectiles.get(projectile.slot).unwrap();
+    let flight = sim
+        .entities
+        .vector_bodies
+        .get(projectile.slot)
+        .unwrap()
+        .point_guidance()
+        .unwrap();
     assert_eq!((flight.aim, flight.aim_z), (old.aim, old.aim_z));
     for _ in 0..16 {
         if !sim.is_alive_slot(projectile) {
@@ -161,7 +173,13 @@ fn scatter_uses_terrain_or_target_height_based_on_aim_cell() {
         let projectile = sim
             .launch_projectile(source, target, shot, 1 << 32)
             .unwrap();
-        let flight = *sim.entities.projectiles.get(projectile.slot).unwrap();
+        let flight = *sim
+            .entities
+            .vector_bodies
+            .get(projectile.slot)
+            .unwrap()
+            .point_guidance()
+            .unwrap();
         if flight.aim.cell_floor() == pose.position.cell_floor() {
             assert_eq!(flight.aim_z, pose.z);
             same = true;
@@ -324,12 +342,12 @@ fn endpoint_height_snapshots_are_hashed_independently() {
         .launch_projectile(source, target, shot, 1 << 32)
         .unwrap();
     let original = sim.state_hash();
-    let flight = sim.entities.projectiles.get_mut(projectile.slot).unwrap();
-    flight.origin_z = SimFixed::from_int(-1);
+    let flight = sim.entities.vector_bodies.get_mut(projectile.slot).unwrap();
+    flight.launcher.as_mut().unwrap().origin_z = SimFixed::from_int(-1);
     assert_ne!(sim.state_hash(), original);
-    let flight = sim.entities.projectiles.get_mut(projectile.slot).unwrap();
-    flight.origin_z = engine_math::terrain_level_z(-2);
-    flight.aim_z = SimFixed::from_int(3);
+    let flight = sim.entities.vector_bodies.get_mut(projectile.slot).unwrap();
+    flight.launcher.as_mut().unwrap().origin_z = engine_math::terrain_level_z(-2);
+    flight.point_guidance_mut().unwrap().aim_z = SimFixed::from_int(3);
     assert_ne!(sim.state_hash(), original);
 }
 

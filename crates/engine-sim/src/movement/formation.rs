@@ -175,7 +175,11 @@ impl Sim {
             return Ok(None);
         };
         if !self.is_alive_slot(entity)
-            || self.entities.airborne.get(entity.slot).is_some()
+            || self
+                .entities
+                .vector_bodies
+                .get(entity.slot)
+                .is_some_and(|body| body.phase == crate::vector_body::MotionPhase::Body)
             || !self.can_move_topology(entity)
             || !map.cell(target).is_some_and(|cell| !cell.blocked)
         {

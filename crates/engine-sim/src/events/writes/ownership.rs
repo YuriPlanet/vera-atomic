@@ -118,7 +118,12 @@ impl Sim {
                     }
                 }
                 Write::Transform(template, inherit) => {
-                    if self.entities.airborne.get(entity.slot).is_some() {
+                    if self
+                        .entities
+                        .vector_bodies
+                        .get(entity.slot)
+                        .is_some_and(|body| body.phase == crate::vector_body::MotionPhase::Body)
+                    {
                         return Err((write.rule, DiagnosticKind::InvalidTopology));
                     }
                     let Some(def) = self.rules.templates().get(template.0 as usize) else {

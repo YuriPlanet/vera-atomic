@@ -6,8 +6,181 @@ use super::*;
 use vector_collision::SweepResult;
 use vector_motion::{Vector3, VectorKinematics, VectorParams, VectorState};
 
+mod advance;
+mod hash;
 #[cfg(test)]
 mod lifecycle_tests;
+pub(super) mod notifications;
+
+/// Frame barrier at which a vector body advances.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum MotionPhase {
+    Body,
+    Projectile,
+}
+
+/// Orthogonal source of the target used by the vector integrator.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum VectorGuidance {
+    Inertial,
+    Point(PointGuidance),
+    TrackEntity(PointGuidance),
+    Waypoints(WaypointGuidance),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct PointGuidance {
+    pub aim: Position,
+    pub aim_z: SimFixed,
+    pub target: Option<SlotHandle>,
+    pub target_was_air: bool,
+    pub scatter_x: i64,
+    pub scatter_y: i64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct WaypointGuidance {
+    pub points: [CellCoord; MAX_WAYPOINTS],
+    pub patrol: [u8; MAX_WAYPOINTS],
+    pub head: u8,
+    pub len: u8,
+    pub arrivals: u64,
+    pub cycles: u64,
+    pub route: bool,
+    pub approach_retry: bool,
+    pub holding: CellCoord,
+}
+
+impl WaypointGuidance {
+    pub(super) fn new(pose: SpatialPose) -> Self {
+        Self {
+            points: [CellCoord { x: 0, y: 0 }; MAX_WAYPOINTS],
+            patrol: [u8::MAX; MAX_WAYPOINTS],
+            head: 0,
+            len: 0,
+            arrivals: 0,
+            cycles: 0,
+            route: false,
+            approach_retry: false,
+            holding: pose.position.cell_floor(),
+        }
+    }
+}
+
+/// Policy applied when a swept body contacts the ground.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum GroundContactPolicy {
+    LandToGrid,
+    Impact,
+    HoverClamp,
+}
+
+/// Immutable launch context for an effect emitted when a body reaches a target.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LauncherContext {
+    pub source: SlotHandle,
+    pub caster_house: HouseId,
+    pub origin_z: SimFixed,
+    pub firepower: i64,
+}
+
+/// Canonical free-space state. Pose is stored once in EntityStore, not here.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct VectorBody {
+    pub motion: VectorKinematics,
+    pub profile: engine_schema::LocomotorId,
+    pub age: u32,
+    pub ground_facing: u16,
+    pub phase: MotionPhase,
+    pub guidance: VectorGuidance,
+    pub ground_contact: GroundContactPolicy,
+    pub explicit: bool,
+    pub blocked: bool,
+    pub halted: bool,
+    pub timed_out: bool,
+    pub landing_cell: Option<CellCoord>,
+    pub impact_target: Option<SlotHandle>,
+    pub impact_cell: Option<CellCoord>,
+    pub terminal: bool,
+    pub spawned: bool,
+    pub launcher: Option<LauncherContext>,
+}
+
+/// Transient, immutable-frame plan returned by one guidance policy.
+pub(super) struct VectorControl {
+    pub vector: VectorState,
+    pub params: Option<VectorParams>,
+    pub target: Option<Vector3>,
+    pub profile: engine_schema::LocomotorId,
+    pub ignore: Option<SlotHandle>,
+    pub sweep: bool,
+    pub spawn: bool,
+}
+
+/// A proposed frame result; the shared loop publishes all poses before events.
+#[derive(Clone, Copy)]
+pub(super) struct VectorUpdate {
+    pub entity: SlotHandle,
+    pub body: VectorBody,
+    pub old: SpatialPose,
+    pub pose: SpatialPose,
+    pub reached: bool,
+    pub hit: Option<(SpatialPose, Option<SlotHandle>, CellCoord)>,
+    pub spawn: bool,
+    pub deferred: bool,
+    pub boundary: bool,
+    pub boundary_hold: bool,
+}
+
+impl VectorBody {
+    pub(super) fn facing(&self) -> u16 {
+        match self.guidance {
+            VectorGuidance::Point(_) | VectorGuidance::TrackEntity(_) => {
+                vector_motion::vector_facing(self.motion.facing, 0)
+            }
+            VectorGuidance::Inertial | VectorGuidance::Waypoints(_) => self.ground_facing,
+        }
+    }
+
+    pub(super) fn new(
+        profile: engine_schema::LocomotorId,
+        _pose: SpatialPose,
+        motion: VectorKinematics,
+        phase: MotionPhase,
+        guidance: VectorGuidance,
+        ground_contact: GroundContactPolicy,
+    ) -> Self {
+        Self {
+            motion,
+            profile,
+            age: 0,
+            ground_facing: 0,
+            phase,
+            guidance,
+            ground_contact,
+            explicit: false,
+            blocked: false,
+            halted: false,
+            timed_out: false,
+            landing_cell: None,
+            impact_target: None,
+            impact_cell: None,
+            terminal: false,
+            spawned: false,
+            launcher: None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Scratch {
+    slots: Vec<u32>,
+    slot_bits: storage::BitSet,
+    pub(super) notification_roots: Vec<(u64, u32, usize, usize)>,
+    boundaries: Vec<SlotHandle>,
+    pub(super) updates: Vec<VectorUpdate>,
+}
 
 pub(super) struct Body {
     state: VectorState,
@@ -47,9 +220,6 @@ impl Body {
         }
     }
 
-    pub(super) fn state(&self) -> VectorState {
-        self.state
-    }
     pub(super) fn proposal(&self) -> (SpatialPose, VectorKinematics) {
         (self.pose(), self.state.kinematics())
     }
@@ -62,9 +232,6 @@ impl Body {
             y: pose.position.y.to_bits(),
             z: pose.z.to_bits(),
         };
-    }
-    pub(super) fn set_velocity(&mut self, velocity: Vector3) {
-        self.state.velocity = velocity;
     }
     pub(super) fn sweep(
         &mut self,
