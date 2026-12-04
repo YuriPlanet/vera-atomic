@@ -206,7 +206,13 @@ impl Sim {
             .filter_map(|(index, order)| {
                 self.production
                     .house_factories
-                    .choose(self, house, manager, order.ability, order.factory)
+                    .choose(
+                        self,
+                        house,
+                        manager,
+                        self.operation_store.record(order.operation).ability,
+                        order.factory,
+                    )
                     .filter(|&factory| !order.casting || factory == order.factory)
                     .map(|factory| (index, factory))
             })
@@ -282,7 +288,7 @@ impl Sim {
                 changed_factory.is_none_or(|factory| factory == order.factory)
                     && self.rules.templates()[template.0 as usize]
                         .abilities
-                        .contains(&order.ability)
+                        .contains(&self.operation_store.record(order.operation).ability)
             }) {
                 self.production.lanes[index] = Some(lane);
                 continue;

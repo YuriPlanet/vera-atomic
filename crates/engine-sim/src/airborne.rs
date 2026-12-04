@@ -4,14 +4,14 @@
 //! Temporary vector movement of live ground entities. Identity and components stay mounted.
 use super::*;
 use engine_schema::LocomotorId;
-use vector_motion::{Vector3, VectorParams, VectorState};
+use vector_motion::{Vector3, VectorKinematics, VectorParams, VectorState};
 
 const LANDING_RADIUS: i32 = 4;
 
 type Update = (
     SlotHandle,
     AirborneState,
-    Position,
+    SpatialPose,
     Option<SimFixed>,
     bool,
     bool,
@@ -76,7 +76,7 @@ impl PendingEvents {
 
 #[derive(Clone, Copy)]
 pub(super) struct AirborneState {
-    motion: VectorState,
+    motion: VectorKinematics,
     profile: LocomotorId,
     explicit: bool,
     age: u32,
@@ -89,11 +89,7 @@ pub(super) struct AirborneState {
 
 impl AirborneState {
     pub(super) fn hash(&self, h: &mut hash::Fnv) {
-        for v in [
-            self.motion.position,
-            self.motion.velocity,
-            self.motion.facing,
-        ] {
+        for v in [self.motion.velocity, self.motion.facing] {
             h.i64(v.x);
             h.i64(v.y);
             h.i64(v.z);
@@ -256,13 +252,7 @@ impl Sim {
         let facing = self.movement.facing(entity);
         self.cancel_gather(&[entity]);
         self.movement.despawn(entity);
-        let position = Vector3 {
-            x: pose.position.x.to_bits(),
-            y: pose.position.y.to_bits(),
-            z: pose.z.to_bits(),
-        };
-        let motion = VectorState {
-            position,
+        let motion = VectorKinematics {
             velocity: delta,
             facing: vector_motion::direction(Vector3::default(), delta),
             homing_active: false,
@@ -487,14 +477,11 @@ impl Sim {
             if state.halted {
                 continue;
             }
+            let old_pose = self.stored_spatial_pose(slot as usize);
             if !state.explicit && self.status_locomotor(entity).is_err() {
-                let position = Position {
-                    x: SimFixed::from_bits(state.motion.position.x),
-                    y: SimFixed::from_bits(state.motion.position.y),
-                };
                 scratch
                     .updates
-                    .push((entity, state, position, None, false, false, None));
+                    .push((entity, state, old_pose, None, false, false, None));
                 continue;
             }
             let mut profile_id = state.profile;
@@ -510,26 +497,23 @@ impl Sim {
             }
             let profile = &self.rules.locomotors[profile_id.0 as usize];
             let mut params = VectorParams::from_locomotor(profile);
-            let current = Position {
-                x: SimFixed::from_bits(state.motion.position.x),
-                y: SimFixed::from_bits(state.motion.position.y),
-            };
+            let current = old_pose.position;
             let base = self.terrain_z(current).map_or(0, SimFixed::to_bits);
             params.preferred_height = params.preferred_height.saturating_add(base);
             params.homing_altitude = params.homing_altitude.saturating_add(base);
             if !state.timed_out {
                 state.age = state.age.saturating_add(1);
             }
+            let mut motion = VectorState::from_pose(old_pose, state.motion);
             if !state.blocked && !state.timed_out {
-                state.motion = vector_motion::step(state.motion, params, None, state.age).state;
+                motion = vector_motion::step(motion, params, None, state.age).state;
             }
-            let old_pose = self.stored_spatial_pose(slot as usize);
             let proposed = SpatialPose {
                 position: Position {
-                    x: SimFixed::from_bits(state.motion.position.x),
-                    y: SimFixed::from_bits(state.motion.position.y),
+                    x: SimFixed::from_bits(motion.position.x),
+                    y: SimFixed::from_bits(motion.position.y),
                 },
-                z: SimFixed::from_bits(state.motion.position.z),
+                z: SimFixed::from_bits(motion.position.z),
                 ..old_pose
             };
             let vector = profile
@@ -547,7 +531,7 @@ impl Sim {
             ) {
                 vector_collision::SweepResult::Clear => None,
                 vector_collision::SweepResult::Hit { pose, target, cell } => {
-                    state.motion.position = Vector3 {
+                    motion.position = Vector3 {
                         x: pose.position.x.to_bits(),
                         y: pose.position.y.to_bits(),
                         z: pose.z.to_bits(),
@@ -556,7 +540,7 @@ impl Sim {
                         state.landing_cell = Some(cell);
                         None
                     } else {
-                        state.motion.velocity = Vector3::default();
+                        motion.velocity = Vector3::default();
                         state.halted = true;
                         Some((target, cell))
                     }
@@ -567,8 +551,8 @@ impl Sim {
                 }
             };
             let position = Position {
-                x: SimFixed::from_bits(state.motion.position.x),
-                y: SimFixed::from_bits(state.motion.position.y),
+                x: SimFixed::from_bits(motion.position.x),
+                y: SimFixed::from_bits(motion.position.y),
             };
             let ground = state
                 .landing_cell
@@ -578,7 +562,7 @@ impl Sim {
             let contact = collision.is_none()
                 && (state.landing_cell.is_some()
                     || state.blocked
-                    || ground.is_none_or(|z| state.motion.position.z <= z.to_bits()));
+                    || ground.is_none_or(|z| motion.position.z <= z.to_bits()));
             if contact && state.landing_cell.is_none() {
                 state.landing_cell = Some(position.cell_floor());
             }
@@ -591,12 +575,18 @@ impl Sim {
             if timeout {
                 state.timed_out = true;
             }
+            state.motion = motion.kinematics();
+            let next = SpatialPose {
+                position,
+                z: SimFixed::from_bits(motion.position.z),
+                ..old_pose
+            };
             scratch
                 .updates
-                .push((entity, state, position, ground, contact, timeout, collision));
+                .push((entity, state, next, ground, contact, timeout, collision));
         }
         scratch.updates.sort_unstable_by_key(|update| update.0.slot);
-        for (entity, mut state, position, ground, contact, timeout, collision) in
+        for (entity, mut state, mut pose, ground, contact, timeout, collision) in
             scratch.updates.drain(..)
         {
             if !self.is_alive_slot(entity) {
@@ -619,7 +609,7 @@ impl Sim {
             } else {
                 if contact {
                     if let Some(z) = ground {
-                        state.motion.position.z = z.to_bits();
+                        pose.z = z;
                     }
                     state.motion.velocity = Vector3::default();
                     if !state.blocked {
@@ -627,12 +617,8 @@ impl Sim {
                     }
                     state.blocked = true;
                 }
-                let pose = SpatialPose {
-                    position,
-                    z: SimFixed::from_bits(state.motion.position.z),
-                    layer: Layer::Air,
-                    surface_id: 0,
-                };
+                pose.layer = Layer::Air;
+                pose.surface_id = 0;
                 self.commit_spatial_pose(entity, pose);
                 self.entities.airborne.insert(entity.slot, state);
             }

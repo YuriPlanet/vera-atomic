@@ -1,8 +1,12 @@
 # 主动技能与多段选点
 
-> M4c-1 本机回归和门禁已通过，当前格式为 Rules V26 / State Hash V35 / Replay V33。双平台 CI、用户窗口操作及图形设备表现尚待实测。
+> M4c-1 回归及双平台规模回放已通过；[#63](https://github.com/YuriPlanet/vera-atomic/pull/63) 客户端修补沿用 Rules V26 / State Hash V35 / Replay V33。当前操作账本代码为 Rules V26 / State Hash V36 / Replay V34；首轮定向仿真 324/324、网络 5/5，完整门禁及远端结果尚待完成；用户窗口手感仍待实测。
 
 `RequestAbility` 带玩家 House、施法实体和能力 ID。成功请求后，可从只读快照取得 `CastId`，用 `SelectAbilityTarget` 提交实体或格子，用 `CancelOperation` 的 `EntityCast` 目标取消指定会话。命令入口校验施法者及其 House，过期 ID 无法操作新会话。
+
+客户端可通过 `step_with_ability_receipt` 取得该帧第一条命令实际准入的 `OperationId`；无准入时返回空值，不能从其他命令的诊断推断结果。队列订单的 `OperationId` 标识订单，选点时的 `CastId` 标识当前施法实体上的会话；两者不互换，House 队列更换工厂后会话凭证可能改变。
+
+当前专题将直接施法与队列订单的费用、已付金额、工作时钟和手动暂停等状态收敛到一份操作记录，选点会话和订单引用同一记录；取消和退款、会话释放、队列接管及独立调度预算的回归用于验证这一约束。该实现仍在验收，不引入新的 INI 字段。[操作记录](../crates/engine-sim/src/operation_store.rs) · [队列选点](../crates/engine-sim/src/abilities/queued.rs)
 
 省略 `ChargeTime` 时按零帧充能，`Cooldown` 在最后阶段成功后开始。`Cost=Money(100)` 引用正数 House 计数费用。`Prepay` 请求时扣款，`DuringCharge` 在实际产生下一笔费用时扣款，余额不足时暂停并等待同一账户入账。`PayOnCast` 随最后阶段首笔有效效果事务提交。取消退还已付金额。每个会话每帧最多处理一次充能结算，效果执行与重试另受每帧 256 次尝试上限约束。`RechargeSpeed` 按 Q32.32 倍率更新剩余进度，归零或进入容器时暂停，出容器后保留原会话与已付金额。捕获区域消耗空间查询预算，全局最多保留 65,536 个捕获成员关系。[充能与容器回归](../crates/engine-sim/tests/charge_scheduler.rs)
 

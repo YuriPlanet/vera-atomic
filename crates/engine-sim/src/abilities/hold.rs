@@ -23,7 +23,9 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCast);
             return;
         }
-        if session.house != house || self.owner_slot(caster) != Some(house) {
+        if self.operation_store.record(session.operation).payer != house
+            || self.owner_slot(caster) != Some(house)
+        {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
             return;
         }
@@ -38,23 +40,30 @@ impl Sim {
         let Some(session) = self.abilities.session(caster) else {
             return;
         };
-        if session.queued.is_none() && session.held == held {
+        let operation = session.operation;
+        let queued = session.queued.is_some();
+        let record = *self.operation_store.record(operation);
+        if !queued && record.held == held {
             return;
         }
-        let rate = if held || session.waiting_for_charge_funds || !self.is_spatial(caster) {
+        let rate = if held || record.waiting_for_funds || !self.is_spatial(caster) {
             0
         } else {
             self.combined_modifier(caster, engine_schema::ModifierKind::RechargeSpeed)
         };
-        let session = self.abilities.session_mut(caster).expect("live cast");
-        if session.queued.is_none() {
-            session.held = held;
+        if !queued {
+            let record = self.operation_store.record_mut(operation);
+            record.held = held;
+            if let Some(clock) = record.clock.as_mut() {
+                clock.change_rate(self.frame, rate);
+            }
         }
-        session.clock.change_rate(self.frame, rate);
         if held {
             self.abilities.ready.remove(caster);
             self.abilities.charge_schedule.remove(caster);
-            self.abilities.session_mut(caster).unwrap().charge_due = None;
+            if !queued {
+                self.operation_store.record_mut(operation).charge_due = None;
+            }
         } else {
             self.resume_ability(caster);
         }

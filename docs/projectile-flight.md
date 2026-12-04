@@ -27,6 +27,8 @@ Height=3
 
 旧的 `Trajectory`、`Height` 是输入兼容语法，由编译器展开；其展开不承诺逐帧复刻历史轨迹。所有飞行先从同一帧前态计算，再提交位置并按槽位处理事件。[向量推进器](../crates/engine-sim/src/vector_motion.rs) · [飞行回归](../crates/engine-sim/src/projectile/tests.rs)
 
+当前仿真专题将实体的持久 XYZ 统一由 `EntityStore` 的世界位姿持有；空军、冲量和弹道积分时从该位姿与各自的速度、方向等运动状态构造临时提案。目标、航路和发射高度仍保留各自含义。状态编码对权威 XYZ 只写一次，不改变规则 INI；碰撞预算耗尽、落地占格与轨迹事件的行为需由本专题回归和录像复验确认。[位姿提交](../crates/engine-sim/src/entity_view.rs) · [运动核](../crates/engine-sim/src/vector_motion.rs)
+
 ## 向量运动参数
 
 `Mode=Ballistic` 和 `Mode=Flight` 均可声明以下向量参数。`Flight` 接入悬停和最低速度飞行、移动与巡逻命令，并使用实体来源的通用 `RouteCycle`；其参数和逻辑测试不代表原版空军手感的兼容性结论。INI 中填写十进制数，规则与仿真内部采用 Q32.32 定点数。[飞行测试](../crates/engine-sim/tests/air_flight.rs) · [实体路线原稿](../crates/engine-sim/tests/fixtures/route-entity.ini)

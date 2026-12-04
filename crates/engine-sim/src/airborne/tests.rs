@@ -144,6 +144,36 @@ fn impulse_preserves_live_identity_and_lands_with_occupancy() {
     assert_eq!(sim.counter(ScopeTarget::Entity(unit), blocked), Some(0));
 }
 
+#[test]
+fn impulse_uses_stored_pose_and_discards_exhausted_motion() {
+    let ini = terrain_collision_rules();
+    let (mut sim, source, unit, _, _) = setup(&ini, false);
+    let handle = sim.registry.get(unit).unwrap();
+    kick(&mut sim, source, unit);
+    let pose = sim.spatial_pose(unit).unwrap();
+    let relocated = SpatialPose {
+        position: Position {
+            x: SimFixed::from_int(10),
+            ..pose.position
+        },
+        z: SimFixed::from_int(3),
+        ..pose
+    };
+    sim.commit_spatial_pose(handle, relocated);
+    let before = *sim.entities.airborne.get(handle.slot).unwrap();
+    let (mut derived, mut fused, mut exhausted) = (0, false, false);
+    sim.advance_airborne_with_collision::<false>(&mut derived, &mut fused, &mut 0, &mut exhausted);
+    assert!(exhausted);
+    assert_eq!(sim.spatial_pose(unit), Some(relocated));
+    let deferred = *sim.entities.airborne.get(handle.slot).unwrap();
+    assert_eq!(deferred.age, before.age);
+    assert_eq!(deferred.motion, before.motion);
+    sim.advance_airborne_with_collision::<false>(&mut derived, &mut fused, &mut 100, &mut false);
+    let moved = sim.spatial_pose(unit).unwrap();
+    assert_eq!(moved.position.x, SimFixed::from_int(11));
+    assert_eq!(moved.z, SimFixed::from_int(4));
+}
+
 fn terrain_collision_rules() -> impl std::ops::Deref<Target = str> {
     RULES
         .replace("Lifetime=30", "Lifetime=30\nBlockedByTerrain=yes")

@@ -332,3 +332,50 @@ fn endpoint_height_snapshots_are_hashed_independently() {
     flight.aim_z = SimFixed::from_int(3);
     assert_ne!(sim.state_hash(), original);
 }
+
+#[test]
+fn ballistic_motion_starts_from_stored_pose_after_relocation() {
+    let ini = "[Locomotor:Shell]\nMode=Ballistic\nSpeed=0.5\n\
+[Entity:Source]\nComponents=Transform\n\
+[Entity:Target]\nComponents=Transform\n\
+[Entity:Shot]\nComponents=Transform\nLocomotor=Shell\n";
+    let compiled = engine_schema::compile_ini("projectile-pose.ini", ini).unwrap();
+    let source = compiled.symbols.template("Source").unwrap();
+    let target = compiled.symbols.template("Target").unwrap();
+    let shot = compiled.symbols.template("Shot").unwrap();
+    let position = |x| Position {
+        x: SimFixed::from_int(x),
+        y: SimFixed::from_int(0),
+    };
+    let mut sim = Sim::new(compiled.rules, 1);
+    sim.step(&[
+        Command::Spawn {
+            template: source,
+            house: HouseId(0),
+            position: position(0),
+        },
+        Command::Spawn {
+            template: target,
+            house: HouseId(0),
+            position: position(10),
+        },
+    ])
+    .unwrap();
+    let ids: Vec<_> = sim.entities().collect();
+    let source = sim.registry.get(ids[0]).unwrap();
+    let target = sim.registry.get(ids[1]).unwrap();
+    let projectile = sim
+        .launch_projectile(source, target, shot, 1_i64 << 32)
+        .unwrap();
+    let pose = sim.spatial_pose_slot(projectile).unwrap();
+    let relocated = SpatialPose {
+        position: position(4),
+        z: SimFixed::from_int(2),
+        ..pose
+    };
+    sim.commit_spatial_pose(projectile, relocated);
+    sim.step(&[]).unwrap();
+    let next = sim.spatial_pose_slot(projectile).unwrap();
+    assert_eq!(next.position.x.to_bits(), (4_i64 << 32) + (1_i64 << 31));
+    assert_eq!(next.z, relocated.z);
+}

@@ -10,6 +10,7 @@ pub(crate) mod charge;
 mod hash;
 mod hold;
 mod queued;
+use crate::operation_store::{OperationHandle, OperationRecord};
 use crate::slot_deadline::{SlotDeadline, SlotDeadlineHeap};
 use crate::work_clock::WorkClock;
 mod validation;
@@ -102,24 +103,14 @@ struct StepInfo {
 struct Session {
     id: CastId,
     caster: SlotHandle,
-    house: HouseId,
-    ability: AbilityId,
+    operation: OperationHandle,
     stage: u16,
-    clock: WorkClock,
-    charge_complete: bool,
-    held: bool,
     queued: Option<QueuedCast>,
-    charge_due: Option<u64>,
-    waiting_for_charge_funds: bool,
-    paid: i64,
-    cost: Option<(CounterId, i64)>,
-    mode: CostMode,
     selection: Option<Selection>,
     captured: CapturedGroup,
     watcher_indices: Vec<usize>,
     executing: bool,
     invalidated: bool,
-    refund_committed: bool,
 }
 type CapturedGroup = Vec<(SlotHandle, i32, i32)>;
 impl Session {
@@ -128,28 +119,15 @@ impl Session {
         Self {
             id: self.id,
             caster: self.caster,
-            house: self.house,
-            ability: self.ability,
+            operation: self.operation,
             stage: self.stage,
-            clock: self.clock,
-            charge_complete: self.charge_complete,
-            held: self.held,
             queued: self.queued,
-            charge_due: self.charge_due,
-            waiting_for_charge_funds: self.waiting_for_charge_funds,
-            paid: self.paid,
-            cost: self.cost,
-            mode: self.mode,
             selection: self.selection,
             captured: Vec::new(),
             watcher_indices: Vec::new(),
             executing: self.executing,
             invalidated: self.invalidated,
-            refund_committed: self.refund_committed,
         }
-    }
-    fn charging(&self) -> bool {
-        !self.charge_complete
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -225,9 +203,7 @@ impl Abilities {
 
 impl Sim {
     fn cast_is_held(&self, session: &Session) -> bool {
-        session.queued.map_or(session.held, |queued| {
-            self.queued_order_is_held(queued.lane, queued.order, session.caster)
-        })
+        self.operation_store.record(session.operation).held
     }
     pub(super) fn reject_ability(&mut self, kind: AbilityDiagnosticKind) {
         self.abilities.reject(kind);
@@ -336,7 +312,7 @@ impl Sim {
             return None;
         }
         let duration = def.charge_time.unwrap_or(0) as u64;
-        let cost = def.cost.map(|c| (c.counter, c.amount));
+        let cost = def.cost;
         let mode = def.cost_mode.unwrap_or(CostMode::Prepay);
         match self.check_ability_admission(house, caster, ability, None) {
             Ok(true) => {}
@@ -351,7 +327,7 @@ impl Sim {
             }
         }
         if mode == CostMode::Prepay
-            && cost.is_some_and(|(counter, amount)| !self.can_pay_ability(house, counter, amount))
+            && cost.is_some_and(|cost| !self.can_pay_ability(house, cost.counter, cost.amount))
         {
             self.abilities
                 .reject(AbilityDiagnosticKind::InsufficientFunds);
@@ -364,7 +340,7 @@ impl Sim {
             self.abilities.exhausted = true;
         }
         let paid = if mode == CostMode::Prepay {
-            cost.map_or(0, |(_, amount)| amount)
+            cost.map_or(0, |cost| cost.amount)
         } else {
             0
         };
@@ -373,32 +349,35 @@ impl Sim {
         if self.abilities.sessions.len() <= index {
             self.abilities.sessions.resize_with(index + 1, || None);
         }
+        let operation = self.operation_store.insert(OperationRecord {
+            ability,
+            payer: house,
+            cost,
+            mode,
+            paid,
+            clock: Some(WorkClock::new(duration, self.frame, rate)),
+            held: false,
+            waiting_for_funds: false,
+            charge_complete: false,
+            charge_due: None,
+            refund_committed: false,
+        });
         self.abilities.sessions[index] = Some(Session {
             id,
             caster,
-            house,
-            ability,
+            operation,
             stage: 0,
-            clock: WorkClock::new(duration, self.frame, rate),
-            charge_complete: false,
-            held: false,
             queued: None,
-            charge_due: None,
-            waiting_for_charge_funds: false,
-            paid,
-            cost,
-            mode,
             selection: None,
             captured: Vec::new(),
             watcher_indices: Vec::new(),
             executing: false,
             invalidated: false,
-            refund_committed: false,
         });
-        if let Some((counter, amount)) = cost
+        if let Some(cost) = cost
             && paid > 0
         {
-            self.ability_counter_delta(house, counter, -amount);
+            self.ability_counter_delta(house, cost.counter, -cost.amount);
         }
         self.schedule_charge(caster);
         Some(id)
@@ -426,15 +405,16 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCast);
             return;
         }
-        if session.house != house || self.owner_slot(caster) != Some(house) {
+        let operation = self.operation_store.record(session.operation);
+        if operation.payer != house || self.owner_slot(caster) != Some(house) {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
             return;
         }
-        if session.charging() || self.cast_is_held(session) {
+        if !operation.charge_complete || self.cast_is_held(session) {
             self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
             return;
         }
-        let def = &self.rules.abilities[session.ability.0 as usize];
+        let def = &self.rules.abilities[operation.ability.0 as usize];
         let Some(step) = def
             .cast_steps
             .get(session.stage as usize)
@@ -494,7 +474,9 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCast);
             return;
         }
-        if s.house != house || self.owner_slot(caster) != Some(house) {
+        if self.operation_store.record(s.operation).payer != house
+            || self.owner_slot(caster) != Some(house)
+        {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
             return;
         }
@@ -515,22 +497,26 @@ impl Sim {
         }
         self.abilities.ready.remove(caster);
         self.abilities.charge_schedule.remove(caster);
-        if s.waiting_for_charge_funds
-            && let Some((counter, _)) = s.cost
+        let record = *self.operation_store.record(s.operation);
+        if s.queued.is_none()
+            && record.waiting_for_funds
+            && let Some(cost) = record.cost
         {
             self.abilities
                 .charge_schedule
-                .unblock((s.house, counter), caster);
+                .unblock((record.payer, cost.counter), caster);
         }
         self.abilities
             .remove_watchers(s.caster, s.id, &s.captured, &s.watcher_indices);
-        if refund
-            && !s.refund_committed
-            && s.paid > 0
-            && let Some((counter, _)) = s.cost
+        if s.queued.is_none()
+            && refund
+            && !record.refund_committed
+            && record.paid > 0
+            && let Some(cost) = record.cost
         {
-            self.ability_counter_delta(s.house, counter, s.paid);
+            self.ability_counter_delta(record.payer, cost.counter, record.paid);
         }
+        self.operation_store.release(s.operation);
     }
     /// Snapshot each affected session once across all destroyed entities.
     pub(super) fn ability_refunds_for_destroy(
@@ -560,19 +546,23 @@ impl Sim {
                     .abilities
                     .session(caster)
                     .filter(|session| session.id == id)?;
-                let count = self.rules.abilities[session.ability.0 as usize]
+                if session.queued.is_some() {
+                    return None;
+                }
+                let record = self.operation_store.record(session.operation);
+                let count = self.rules.abilities[record.ability.0 as usize]
                     .cast_steps
                     .len();
                 if session.executing && usize::from(session.stage) + 1 >= count {
                     return None;
                 }
-                let (counter, _) = session.cost?;
-                (session.paid > 0 && !session.refund_committed).then_some((
+                let cost = record.cost?;
+                (record.paid > 0 && !record.refund_committed).then_some((
                     caster,
                     id,
-                    session.house,
-                    counter,
-                    session.paid,
+                    record.payer,
+                    cost.counter,
+                    record.paid,
                 ))
             })
             .collect()
@@ -580,18 +570,17 @@ impl Sim {
     /// Call only after the refund's containing bucket has passed preflight.
     pub(super) fn mark_ability_refunds_for_destroy(&mut self, entity: SlotHandle) {
         for (caster, id, _, _, _) in self.ability_refunds_for_destroy(&[entity]) {
-            if let Some(session) = self
+            if let Some(operation) = self
                 .abilities
-                .session_mut(caster)
+                .session(caster)
                 .filter(|session| session.id == id)
+                .map(|session| session.operation)
             {
-                session.refund_committed = true;
+                self.operation_store.record_mut(operation).refund_committed = true;
             }
         }
-        for (_, _, caster) in self.queued_casts_invalidated_by(&[entity]) {
-            if let Some(session) = self.abilities.session_mut(caster) {
-                session.refund_committed = true;
-            }
+        for (lane, order, caster) in self.queued_casts_invalidated_by(&[entity]) {
+            self.mark_queued_refund_committed(lane, order, caster);
         }
     }
     pub(super) fn remove_ability_entity(&mut self, entity: SlotHandle) {
@@ -623,11 +612,13 @@ impl Sim {
                 self.abilities.session_mut(caster).unwrap().invalidated = true;
                 continue;
             }
-            if !s.refund_committed
-                && s.paid > 0
-                && let Some((counter, _)) = s.cost
+            let record = *self.operation_store.record(s.operation);
+            if s.queued.is_none()
+                && !record.refund_committed
+                && record.paid > 0
+                && let Some(cost) = record.cost
             {
-                refunds.push(((s.house, counter), i128::from(s.paid)));
+                refunds.push(((record.payer, cost.counter), i128::from(record.paid)));
             }
             if let Some(queued) = s.queued {
                 self.remove_cast(caster, false);
@@ -636,7 +627,7 @@ impl Sim {
                     queued.order,
                     caster,
                     false,
-                    !s.refund_committed,
+                    !record.refund_committed,
                 );
             } else {
                 self.remove_cast(caster, false);
@@ -663,7 +654,8 @@ impl Sim {
         }
     }
     fn start_cast_cooldown(&mut self, session: &Session) {
-        let delay = self.rules.abilities[session.ability.0 as usize]
+        let ability = self.operation_store.record(session.operation).ability;
+        let delay = self.rules.abilities[ability.0 as usize]
             .cooldown
             .unwrap_or(0) as u64;
         if delay == 0 || !self.is_alive_slot(session.caster) {
@@ -684,14 +676,11 @@ impl Sim {
             };
         }
         c.entries.retain(|&(_, due)| due > self.frame);
-        match c
-            .entries
-            .binary_search_by_key(&session.ability, |&(id, _)| id)
-        {
+        match c.entries.binary_search_by_key(&ability, |&(id, _)| id) {
             Ok(i) => c.entries[i].1 = self.frame.saturating_add(delay),
             Err(i) => c
                 .entries
-                .insert(i, (session.ability, self.frame.saturating_add(delay))),
+                .insert(i, (ability, self.frame.saturating_add(delay))),
         }
     }
 }

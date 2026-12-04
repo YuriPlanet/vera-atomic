@@ -3,7 +3,12 @@
 
 //! Persistent, map-bounded point flight for controllable entities.
 use super::*;
-use vector_motion::{Vector3, VectorParams, VectorState};
+mod course;
+#[cfg(test)]
+mod tests;
+
+use course::course_target;
+use vector_motion::{Vector3, VectorKinematics, VectorParams, VectorState};
 const NO_PATROL: u8 = u8::MAX;
 const EMPTY_CELL: CellCoord = CellCoord { x: 0, y: 0 };
 const ONE: i64 = 1_i64 << 32;
@@ -21,112 +26,9 @@ pub(super) fn valid_controlled_profile(locomotor: &engine_schema::LocomotorDef) 
         })
 }
 
-// Follow an inbound line through the requested cell rather than orbiting an
-// unreachable point inside a fixed-wing unit's minimum turning circle.
-fn course_target(
-    origin: CellCoord,
-    destination: Vector3,
-    current: VectorState,
-    params: &mut VectorParams,
-    retry: &mut bool,
-    bounds: engine_map::CellBounds,
-) -> Vector3 {
-    let start = Position::at_cell_center(origin);
-    let from = Vector3 {
-        x: start.x.to_bits(),
-        y: start.y.to_bits(),
-        z: destination.z,
-    };
-    let mut axis = vector_motion::direction(
-        from,
-        Vector3 {
-            z: from.z,
-            ..destination
-        },
-    );
-    if axis.x == 0 && axis.y == 0 {
-        axis = Vector3 {
-            x: current.facing.x,
-            y: current.facing.y,
-            z: 0,
-        };
-        if axis.x == 0 && axis.y == 0 {
-            axis.x = ONE;
-        }
-    }
-    let dx = i128::from(current.position.x) - i128::from(from.x);
-    let dy = i128::from(current.position.y) - i128::from(from.y);
-    let along = (dx * i128::from(axis.x) + dy * i128::from(axis.y)) / i128::from(ONE);
-    let lateral = (dx * i128::from(axis.y) - dy * i128::from(axis.x)) / i128::from(ONE);
-    let alignment = i128::from(current.facing.x) * i128::from(axis.x)
-        + i128::from(current.facing.y) * i128::from(axis.y);
-    let radius = if params.turn_rate > 0 {
-        (i128::from(params.min_speed) * i128::from(ONE) / i128::from(params.turn_rate))
-            .clamp(i128::from(ONE), i128::from(16 * ONE))
-    } else {
-        i128::from(ONE)
-    };
-    let goal_along = ((i128::from(destination.x) - i128::from(from.x)) * i128::from(axis.x)
-        + (i128::from(destination.y) - i128::from(from.y)) * i128::from(axis.y))
-        / i128::from(ONE);
-    if along > goal_along + i128::from(ONE) {
-        *retry = true;
-    }
-    if lateral.abs() > i128::from(ONE / 4)
-        || alignment < i128::from(ONE) * i128::from(ONE) * 98 / 100
-    {
-        params.speed = params.min_speed;
-    }
-    let clamp = |v: i128| v.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
-    if *retry {
-        // Re-enter a fixed staging area behind the target before another pass.
-        // Its clamp is guidance only: no physical position is teleported.
-        let low_x = i128::from(bounds.min().x) * i128::from(ONE);
-        let low_y = i128::from(bounds.min().y) * i128::from(ONE);
-        let high_x = low_x + bounds.width() as i128 * i128::from(ONE);
-        let high_y = low_y + bounds.height() as i128 * i128::from(ONE);
-        let margin_x = (radius + i128::from(ONE)).min((high_x - low_x) / 2);
-        let margin_y = (radius + i128::from(ONE)).min((high_y - low_y) / 2);
-        let stage = Vector3 {
-            x: clamp(
-                (i128::from(destination.x) - 3 * radius * i128::from(axis.x) / i128::from(ONE))
-                    .clamp(low_x + margin_x, high_x - margin_x),
-            ),
-            y: clamp(
-                (i128::from(destination.y) - 3 * radius * i128::from(axis.y) / i128::from(ONE))
-                    .clamp(low_y + margin_y, high_y - margin_y),
-            ),
-            z: destination.z,
-        };
-        let distance = (i128::from(current.position.x) - i128::from(stage.x))
-            .abs()
-            .max((i128::from(current.position.y) - i128::from(stage.y)).abs());
-        if distance <= radius * 2 && alignment > i128::from(ONE) * i128::from(ONE) * 9 / 10 {
-            *retry = false;
-        } else {
-            params.speed = params.min_speed;
-            return stage;
-        }
-    }
-    let desired = along.saturating_add(radius * 2);
-    Vector3 {
-        x: clamp(
-            i128::from(from.x)
-                + (desired * i128::from(axis.x) - lateral * i128::from(axis.y) * 2)
-                    / i128::from(ONE),
-        ),
-        y: clamp(
-            i128::from(from.y)
-                + (desired * i128::from(axis.y) + lateral * i128::from(axis.x) * 2)
-                    / i128::from(ONE),
-        ),
-        z: destination.z,
-    }
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct AirFlight {
-    pub motion: VectorState,
+    pub motion: VectorKinematics,
     pub facing: u16,
     pub profile: engine_schema::LocomotorId,
     pub age: u32,
@@ -149,15 +51,9 @@ impl AirFlight {
         profile: engine_schema::LocomotorId,
         velocity: Vector3,
     ) -> Self {
-        let position = Vector3 {
-            x: pose.position.x.to_bits(),
-            y: pose.position.y.to_bits(),
-            z: pose.z.to_bits(),
-        };
         let facing_vector = vector_motion::direction(Vector3::default(), velocity);
         Self {
-            motion: VectorState {
-                position,
+            motion: VectorKinematics {
                 velocity,
                 facing: facing_vector,
                 homing_active: false,
@@ -192,13 +88,10 @@ impl AirFlight {
         append: bool,
         patrol: bool,
         route: bool,
+        position: Position,
     ) {
         if !append || self.head >= self.len {
-            self.holding = Position {
-                x: SimFixed::from_bits(self.motion.position.x),
-                y: SimFixed::from_bits(self.motion.position.y),
-            }
-            .cell_floor();
+            self.holding = position.cell_floor();
             self.head = 0;
             self.len = 0;
             self.approach_retry = false;
@@ -268,11 +161,7 @@ impl AirFlight {
         }
     }
     pub(super) fn hash(&self, h: &mut hash::Fnv) {
-        for v in [
-            self.motion.position,
-            self.motion.velocity,
-            self.motion.facing,
-        ] {
+        for v in [self.motion.velocity, self.motion.facing] {
             h.i64(v.x);
             h.i64(v.y);
             h.i64(v.z);
@@ -502,6 +391,7 @@ impl Sim {
             if state.blocked {
                 continue;
             }
+            let mut vector = VectorState::from_pose(old, state.motion);
             let destination = (state.head < state.len).then(|| state.points[state.head as usize]);
             let goal = destination.or_else(|| {
                 (params.min_speed > 0
@@ -518,15 +408,15 @@ impl Sim {
                         ),
                     });
             if target.is_none() && params.min_speed == 0 {
-                state.motion.velocity.x = 0;
-                state.motion.velocity.y = 0;
+                vector.velocity.x = 0;
+                vector.velocity.y = 0;
             }
             if let Some(aim) = target {
                 if destination.is_some() && params.min_speed > 0 {
                     target = Some(course_target(
                         state.holding,
                         aim,
-                        state.motion,
+                        vector,
                         &mut params,
                         &mut state.approach_retry,
                         self.map
@@ -539,10 +429,10 @@ impl Sim {
                     && profile.vector_motion.as_ref().unwrap().circling_radius > 0
                 {
                     let radius = profile.vector_motion.as_ref().unwrap().circling_radius;
-                    let dx = i128::from(state.motion.position.x) - i128::from(aim.x);
-                    let dy = i128::from(state.motion.position.y) - i128::from(aim.y);
+                    let dx = i128::from(vector.position.x) - i128::from(aim.x);
+                    let dy = i128::from(vector.position.y) - i128::from(aim.y);
                     if dx.abs().max(dy.abs()) <= i128::from(radius) {
-                        let radial = vector_motion::direction(aim, state.motion.position);
+                        let radial = vector_motion::direction(aim, vector.position);
                         let tangent = if radial.x == 0 && radial.y == 0 {
                             Vector3 {
                                 x: 0,
@@ -589,14 +479,14 @@ impl Sim {
                     scratch.boundaries.push(entity);
                     boundary_reported = true;
                 }
-                let x = i128::from(state.motion.position.x);
-                let y = i128::from(state.motion.position.y);
+                let x = i128::from(vector.position.x);
+                let y = i128::from(vector.position.y);
                 let margin_x = radius.min(((max_x - min_x) / 2 - i128::from(ONE / 2)).max(0));
                 let margin_y = radius.min(((max_y - min_y) / 2 - i128::from(ONE / 2)).max(0));
-                let outside_turn = (x < min_x + margin_x && state.motion.velocity.x < 0)
-                    || (x > max_x - margin_x && state.motion.velocity.x > 0)
-                    || (y < min_y + margin_y && state.motion.velocity.y < 0)
-                    || (y > max_y - margin_y && state.motion.velocity.y > 0);
+                let outside_turn = (x < min_x + margin_x && vector.velocity.x < 0)
+                    || (x > max_x - margin_x && vector.velocity.x > 0)
+                    || (y < min_y + margin_y && vector.velocity.y < 0)
+                    || (y > max_y - margin_y && vector.velocity.y > 0);
                 if outside_turn {
                     let center = |low: i128, high: i128| {
                         ((low + high) / 2).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
@@ -614,17 +504,18 @@ impl Sim {
             }
             let mut arrived = false;
             if !state.blocked {
-                let step = vector_motion::step(state.motion, params, target, state.age);
-                state.motion = step.state;
+                let step = vector_motion::step(vector, params, target, state.age);
+                vector = step.state;
                 arrived = step.reached;
             }
+            state.motion = vector.kinematics();
             state.facing = vector_motion::vector_facing(state.motion.facing, state.facing);
             let mut pose = SpatialPose {
                 position: Position {
-                    x: SimFixed::from_bits(state.motion.position.x),
-                    y: SimFixed::from_bits(state.motion.position.y),
+                    x: SimFixed::from_bits(vector.position.x),
+                    y: SimFixed::from_bits(vector.position.y),
                 },
-                z: SimFixed::from_bits(state.motion.position.z),
+                z: SimFixed::from_bits(vector.position.z),
                 layer: Layer::Air,
                 surface_id: 0,
             };
@@ -639,7 +530,6 @@ impl Sim {
                 }
                 // Hold position in an impossible turn while retaining the
                 // bounded steering update. A later valid order can recover.
-                state.motion.position = stored.motion.position;
                 scratch.updates.push(Update {
                     entity,
                     state,
@@ -669,11 +559,6 @@ impl Sim {
                     cell,
                 } => {
                     pose = hit;
-                    state.motion.position = Vector3 {
-                        x: hit.position.x.to_bits(),
-                        y: hit.position.y.to_bits(),
-                        z: hit.z.to_bits(),
-                    };
                     let landing = vector_collision::landed_on_terrain(self, old, hit, cell, target);
                     if landing {
                         terrain_contact = Some(cell);
@@ -683,7 +568,6 @@ impl Sim {
                         // the movable unit remains on the valid side so a new
                         // reverse order can leave without intersecting it at t=0.
                         pose = old;
-                        state.motion.position = stored.motion.position;
                         state.motion.velocity = Vector3::default();
                         state.halted = true;
                         state.head = 0;
@@ -764,7 +648,6 @@ impl Sim {
                     state.blocked = true;
                     state.motion.velocity = Vector3::default();
                     if let Some(ground) = self.terrain_z(update.pose.position) {
-                        state.motion.position.z = ground.to_bits();
                         self.commit_spatial_pose(
                             update.entity,
                             SpatialPose {

@@ -60,7 +60,7 @@ impl Sim {
             bucket: None,
             subject: SlotTarget::Entity(session.caster),
             source: Some(session.caster),
-            caster_house: Some(session.house),
+            caster_house: Some(self.operation_store.record(session.operation).payer),
             target: selection.entity,
             target_cell: None,
             depth: 0,
@@ -72,7 +72,9 @@ impl Sim {
             }
             let mut budget = self.area_work_remaining;
             let filters = [
-                self.rules.abilities[session.ability.0 as usize].target_filter,
+                self.rules.abilities
+                    [self.operation_store.record(session.operation).ability.0 as usize]
+                    .target_filter,
                 step.target_filter,
             ];
             for filter in filters.into_iter().flatten() {
@@ -183,28 +185,18 @@ mod tests {
     use super::*;
     use engine_schema::compile_ini;
 
-    fn session(caster: SlotHandle) -> Session {
+    fn session(caster: SlotHandle, operation: OperationHandle) -> Session {
         Session {
             id: CastId(u64::from(caster.slot)),
             caster,
-            house: HouseId(0),
-            ability: AbilityId(0),
+            operation,
             stage: 0,
-            clock: WorkClock::new(0, 0, 1_i64 << 32),
-            charge_complete: true,
-            held: false,
             queued: None,
-            charge_due: None,
-            waiting_for_charge_funds: false,
-            paid: 0,
-            cost: None,
-            mode: CostMode::Prepay,
             selection: None,
             captured: Vec::new(),
             watcher_indices: Vec::new(),
             executing: false,
             invalidated: false,
-            refund_committed: false,
         }
     }
     fn group(count: usize) -> Vec<(SlotHandle, i32, i32)> {
@@ -407,7 +399,20 @@ mod tests {
                 slot: i,
                 generation: 7,
             };
-            sim.abilities.sessions[i as usize] = Some(session(caster));
+            let operation = sim.operation_store.insert(OperationRecord {
+                ability: AbilityId(0),
+                payer: HouseId(0),
+                cost: None,
+                mode: CostMode::Prepay,
+                paid: 0,
+                clock: Some(WorkClock::new(0, 0, 1_i64 << 32)),
+                held: false,
+                waiting_for_funds: false,
+                charge_complete: true,
+                charge_due: None,
+                refund_committed: false,
+            });
+            sim.abilities.sessions[i as usize] = Some(session(caster, operation));
             sim.set_cast_capture(caster, group(256)).unwrap();
         }
         assert_eq!(sim.abilities.capture_count, MAX_CAPTURED_MEMBERSHIPS);

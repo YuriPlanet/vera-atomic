@@ -36,12 +36,13 @@ impl Sim {
 
     pub(crate) fn commit_prepared_air_movement(&mut self, entity: SlotHandle, target: CellCoord) {
         self.clear_force_attack(entity);
+        let position = self.entities.positions[entity.slot as usize];
         let flight = self
             .entities
             .air_flights
             .get_mut(entity.slot)
             .expect("preflighted air movement");
-        flight.set_order(&[target], false, false, false);
+        flight.set_order(&[target], false, false, false, position);
         flight.halted = false;
         self.movement.work.orders_accepted += 1;
     }
@@ -151,11 +152,12 @@ impl Sim {
             if !append {
                 self.clear_force_attack(entity);
             }
+            let position = self.entities.positions[entity.slot as usize];
             self.entities
                 .air_flights
                 .get_mut(entity.slot)
                 .expect("validated flight")
-                .set_order(points, append, patrol, false);
+                .set_order(points, append, patrol, false, position);
             self.entities
                 .air_flights
                 .get_mut(entity.slot)
@@ -207,6 +209,7 @@ impl Sim {
         {
             return false;
         }
+        let position = self.entities.positions[entity.slot as usize];
         if let Some(flight) = self.entities.air_flights.get_mut(entity.slot) {
             if flight.route
                 && flight.head < flight.len
@@ -214,7 +217,7 @@ impl Sim {
             {
                 return true;
             }
-            flight.set_order(&[target], false, false, true);
+            flight.set_order(&[target], false, false, true, position);
             flight.halted = false;
             return true;
         }

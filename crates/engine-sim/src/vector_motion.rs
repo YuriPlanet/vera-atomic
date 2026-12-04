@@ -40,6 +40,13 @@ impl Vector3 {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct VectorKinematics {
+    pub velocity: Vector3,
+    pub facing: Vector3,
+    pub homing_active: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct VectorState {
     pub position: Vector3,
     pub velocity: Vector3,
@@ -47,6 +54,29 @@ pub(super) struct VectorState {
     pub facing: Vector3,
     /// Latches an optional launch gate once the configured threshold is met.
     pub homing_active: bool,
+}
+
+impl VectorState {
+    pub fn from_pose(pose: super::SpatialPose, motion: VectorKinematics) -> Self {
+        Self {
+            position: Vector3 {
+                x: pose.position.x.to_bits(),
+                y: pose.position.y.to_bits(),
+                z: pose.z.to_bits(),
+            },
+            velocity: motion.velocity,
+            facing: motion.facing,
+            homing_active: motion.homing_active,
+        }
+    }
+
+    pub fn kinematics(self) -> VectorKinematics {
+        VectorKinematics {
+            velocity: self.velocity,
+            facing: self.facing,
+            homing_active: self.homing_active,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -397,6 +427,34 @@ pub(super) fn step(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pose_conversion_preserves_fixed_bits_and_kinematics() {
+        let pose = crate::SpatialPose {
+            position: crate::Position {
+                x: crate::SimFixed::from_bits(i64::MIN),
+                y: crate::SimFixed::from_bits(i64::MAX),
+            },
+            z: crate::SimFixed::from_bits(-1),
+            layer: crate::Layer::Air,
+            surface_id: 0,
+        };
+        let kinematics = VectorKinematics {
+            velocity: Vector3 { x: -5, y: 7, z: 9 },
+            facing: Vector3 { x: 1, y: 2, z: 3 },
+            homing_active: true,
+        };
+        let state = VectorState::from_pose(pose, kinematics);
+        assert_eq!(
+            state.position,
+            Vector3 {
+                x: i64::MIN,
+                y: i64::MAX,
+                z: -1
+            }
+        );
+        assert_eq!(state.kinematics(), kinematics);
+    }
 
     fn params() -> VectorParams {
         VectorParams {

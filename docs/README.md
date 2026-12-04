@@ -1,6 +1,6 @@
 # VERA Atomic 文档总索引
 
-> **基线与状态**：已验收历史基线为 **Rules V25 / State Hash V34 / Replay V32**，对应 M0–M4b 与 Locomotor V2。M4c-1 双平台规模回放已通过，当前格式为 **Rules V26 / State Hash V35 / Replay V33**。#61 与纯 INI 画布 #62 已合并；后续修补覆盖布局校验、资源读数、绘制预算及输入路径。用户指出手感与参考有差距，实机手感及 M4c-3 的 2 万实体混战性能待测。
+> **基线与状态**：已验收历史基线为 **Rules V25 / State Hash V34 / Replay V32**，对应 M0–M4b 与 Locomotor V2。M4c-1 双平台规模回放已通过；#61、纯 INI 画布 #62 和[零升版修补 #63](https://github.com/YuriPlanet/vera-atomic/pull/63) 已合并，其基线为 **Rules V26 / State Hash V35 / Replay V33**。当前操作账本与实体位姿代码为 **Rules V26 / State Hash V36 / Replay V34**；首轮定向仿真 324/324、网络 5/5，完整门禁及远端结果尚待完成。实机手感及 M4c-3 的 2 万实体混战性能待测。
 >
 > **总入口**：[工程约束合同](../AGENTS.md) · [项目概览与验证命令](../README.md)
 

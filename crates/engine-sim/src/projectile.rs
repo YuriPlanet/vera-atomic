@@ -6,7 +6,7 @@ use super::events::{Bucket, Event};
 use super::hash::Fnv;
 use super::projectile_math as math;
 use super::vector_collision::{self, SweepResult};
-use super::vector_motion::{self, Vector3, VectorParams, VectorState};
+use super::vector_motion::{self, Vector3, VectorKinematics, VectorParams, VectorState};
 use super::*;
 use engine_schema::{LocomotorDef, LocomotorMode};
 
@@ -33,7 +33,7 @@ pub(super) struct Flight {
     scatter_y: i64,
     origin_z: SimFixed,
     aim_z: SimFixed,
-    motion: VectorState,
+    motion: VectorKinematics,
     age: u32,
     terminal: bool,
     arrival_pending: bool,
@@ -87,11 +87,7 @@ impl Flight {
         hash.i64(self.scatter_y);
         hash.i64(self.origin_z.to_bits());
         hash.i64(self.aim_z.to_bits());
-        for vector in [
-            self.motion.position,
-            self.motion.velocity,
-            self.motion.facing,
-        ] {
+        for vector in [self.motion.velocity, self.motion.facing] {
             hash.i64(vector.x);
             hash.i64(vector.y);
             hash.i64(vector.z);
@@ -256,7 +252,8 @@ impl Sim {
                         y: launch.1,
                         z: launch.2,
                     },
-                ),
+                )
+                .kinematics(),
                 age: 0,
                 terminal: false,
                 arrival_pending: false,
@@ -450,9 +447,10 @@ impl Sim {
                 };
                 flight.aim_z = self.projectile_aim_z(target, flight.aim);
             }
+            let motion = VectorState::from_pose(current, flight.motion);
             let mut step = if flight.terminal {
                 vector_motion::VectorStep {
-                    state: flight.motion,
+                    state: motion,
                     reached: false,
                 }
             } else {
@@ -472,7 +470,7 @@ impl Sim {
                     );
                 }
                 vector_motion::step(
-                    flight.motion,
+                    motion,
                     params,
                     Some(vector(flight.aim, flight.aim_z)),
                     flight.age,
@@ -511,13 +509,13 @@ impl Sim {
                         *collision_exhausted = true;
                         flight = stored_flight;
                         flight.spawned = true;
-                        step.state = flight.motion;
+                        step.state = VectorState::from_pose(current, flight.motion);
                         step.reached = false;
                         deferred = true;
                     }
                 }
             }
-            flight.motion = step.state;
+            flight.motion = step.state.kinematics();
             let arrived = step.reached;
             let expired =
                 !deferred && !flight.terminal && !arrived && flight.age >= profile.lifetime;

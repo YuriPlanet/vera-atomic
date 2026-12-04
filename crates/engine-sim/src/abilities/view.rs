@@ -45,9 +45,10 @@ impl Sim {
             })
             .filter(|&due| due > self.frame);
         let session = self.abilities.session(caster);
-        let active = session.filter(|s| s.ability == ability);
+        let active =
+            session.filter(|s| self.operation_store.record(s.operation).ability == ability);
         let phase = if let Some(s) = active {
-            if s.charging() {
+            if !self.operation_store.record(s.operation).charge_complete {
                 UiAbilityPhase::Charging
             } else if s.selection.is_some() {
                 UiAbilityPhase::Resolving
@@ -72,17 +73,32 @@ impl Sim {
             ability,
             cast: active.map(|s| s.id),
             phase,
-            progress: active.map(|s| UiProgress::from_clock(s.clock, self.frame)),
+            progress: active.map(|s| {
+                UiProgress::from_clock(
+                    if s.queued.is_some() {
+                        WorkClock::new(0, self.frame, 0)
+                    } else {
+                        self.operation_store
+                            .record(s.operation)
+                            .clock
+                            .expect("direct operation clock")
+                    },
+                    self.frame,
+                )
+            }),
             stage: active.map(|s| s.stage),
             selected: active.and_then(|s| s.selection.map(|v| v.public)),
             cooldown_until,
-            waiting_for_funds: active.is_some_and(|s| s.waiting_for_charge_funds),
+            waiting_for_funds: active.is_some_and(|s| {
+                s.queued.is_none() && self.operation_store.record(s.operation).waiting_for_funds
+            }),
             suspended: active.is_some_and(|s| self.cast_is_held(s) || !self.is_spatial(caster)),
             zero_speed: active.is_some_and(|s| {
-                s.charging()
-                    && !s.clock.running()
-                    && !s.waiting_for_charge_funds
-                    && !s.held
+                let record = self.operation_store.record(s.operation);
+                !record.charge_complete
+                    && record.clock.is_some_and(|clock| !clock.running())
+                    && !record.waiting_for_funds
+                    && !record.held
                     && self.is_spatial(caster)
             }),
             busy: session.is_some(),
@@ -92,6 +108,12 @@ impl Sim {
     pub fn cast_session(&self, caster: EntityId) -> Option<CastSnapshot> {
         let handle = self.registry.get(caster)?;
         let s = self.abilities.session(handle)?;
+        let record = self.operation_store.record(s.operation);
+        let clock = if s.queued.is_some() {
+            WorkClock::new(0, self.frame, 0)
+        } else {
+            record.clock.expect("direct operation clock")
+        };
         let captured = s
             .captured
             .iter()
@@ -100,20 +122,20 @@ impl Sim {
         Some(CastSnapshot {
             id: s.id,
             caster,
-            house: s.house,
-            ability: s.ability,
+            house: record.payer,
+            ability: record.ability,
             stage: s.stage,
-            phase: if s.charging() {
+            phase: if !record.charge_complete {
                 CastPhase::Charging
             } else if s.selection.is_some() {
                 CastPhase::Resolving
             } else {
                 CastPhase::WaitingForTarget
             },
-            charged_frames: (s.clock.progress_at(self.frame) / crate::work_clock::WORK_PER_FRAME)
+            charged_frames: (clock.progress_at(self.frame) / crate::work_clock::WORK_PER_FRAME)
                 as u64,
-            charge_frames: s.clock.duration(),
-            paid: s.paid,
+            charge_frames: clock.duration(),
+            paid: if s.queued.is_some() { 0 } else { record.paid },
             captured,
             selected: s.selection.map(|s| s.public),
         })
