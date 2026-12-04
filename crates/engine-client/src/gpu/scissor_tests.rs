@@ -82,22 +82,7 @@ fn world_is_clipped_but_later_hud_is_not() {
 #[cfg(feature = "app")]
 #[ignore = "requires a graphics adapter"]
 fn fractional_fit_world_and_sidebar_share_the_same_pixel() {
-    use crate::ui_canvas::{CanvasConfig, layout::CanvasLayout};
-    let rules =
-        engine_schema::compile_ini("demo.ini", include_str!("../bin/support/demo.ini")).unwrap();
-    let config = CanvasConfig::compile(
-        "modern.ini",
-        include_str!("../bin/support/ui-modern-default.ini"),
-        &rules.symbols,
-    )
-    .unwrap();
-    let layout = CanvasLayout::resolve(&config, [800, 598], 0).unwrap();
-    let side = config
-        .nodes
-        .iter()
-        .find(|node| node.name == "Side")
-        .unwrap()
-        .id;
+    let (layout, side) = crate::ui_canvas::layout::tests::default_fit_fixture();
     let side = layout.node(side).unwrap().rect;
     assert_eq!(layout.tactical[2], 561.0);
     assert_eq!(side[0], 561.0);

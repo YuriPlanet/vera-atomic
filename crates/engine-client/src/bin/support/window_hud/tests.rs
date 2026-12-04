@@ -203,38 +203,46 @@ fn default_frame_uses_sidebar_resources_and_localized_low_power() {
         .unwrap();
     let mut state = CanvasState::new(config, CanvasAssets::default()).unwrap();
     let frame = host.snapshot();
-    let camera = Camera {
-        center: [0.0, 0.0],
-        size: [800.0, 600.0],
-        zoom: 1.0,
-    };
-    let draws = draw_for_frame(
-        &mut state,
-        FrameContext {
-            host: &host,
-            frame: &frame,
-            selection: &BTreeSet::new(),
-            camera: &camera,
-            sidebar: Some(&mut sidebar),
-            minimap: None,
-            cursor: [-1.0, -1.0],
-            fx: 100,
-            eva: 100,
-            side: 0,
-            target: Some(target),
-        },
-    )
-    .unwrap();
-    for expected in [
-        "Gold: 70",
-        "Ore: 35",
-        "LOW ENERGY",
-        "SELECT TARGET",
-        "CLICK A MAP CELL",
-        "ESC TO CANCEL",
-    ] {
-        assert!(draws.iter().any(|draw| matches!(draw, SidebarDraw::ClippedText { origin, text, clip, .. }
-            if text.contains(expected) && origin[0] >= clip[0] && origin[1] >= clip[1] && origin[1] < clip[3])), "missing {expected}");
+    for size in [[800.0, 600.0], [800.0, 598.0]] {
+        let camera = Camera {
+            center: [0.0, 0.0],
+            size,
+            zoom: 1.0,
+        };
+        let draws = draw_for_frame(
+            &mut state,
+            FrameContext {
+                host: &host,
+                frame: &frame,
+                selection: &BTreeSet::new(),
+                camera: &camera,
+                sidebar: Some(&mut sidebar),
+                minimap: None,
+                cursor: [-1.0, -1.0],
+                fx: 100,
+                eva: 100,
+                side: 0,
+                target: Some(target),
+            },
+        )
+        .unwrap();
+        for expected in [
+            "Gold: 70",
+            "Ore: 35",
+            "LOW ENERGY",
+            "SELECT TARGET",
+            "CLICK A MAP CELL",
+            "ESC TO CANCEL",
+        ] {
+            assert!(
+                draws.iter().any(
+                    |draw| matches!(draw, SidebarDraw::ClippedText { origin, text, clip, scale, .. }
+                if text.contains(expected) && origin[0] >= clip[0] && origin[1] >= clip[1]
+                    && origin[1] + 11.0 * *scale <= clip[3] + 0.001)
+                ),
+                "missing or clipped {expected} at {size:?}"
+            );
+        }
     }
 }
 

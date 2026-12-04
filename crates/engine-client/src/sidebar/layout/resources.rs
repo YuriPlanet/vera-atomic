@@ -41,7 +41,15 @@ impl Sidebar {
                 });
             }
         };
-        let rows = ((bounds[3] - rect[1]).max(0.0) / (12.0 * scale)).floor() as usize;
+        // The final row needs its 11-pixel glyph/bar height, not a full
+        // 12-pixel advance to an absent following row.
+        let available = (bounds[3] - rect[1]).max(0.0);
+        let content_height = 11.0 * scale;
+        let rows = if available < content_height {
+            0
+        } else {
+            1 + ((available - content_height) / (12.0 * scale)).floor() as usize
+        };
         let power_rows = usize::from(self.config.power_meter.is_some() && rows > 0);
         let hint_rows = hints.len().min(rows.saturating_sub(power_rows));
         let resource_rows = rows.saturating_sub(power_rows + hint_rows);

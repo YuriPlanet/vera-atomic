@@ -83,6 +83,15 @@ fn sidebar_precedes_bar_and_tactical_even_if_field_is_listed_first() {
 
 #[test]
 fn default_fit_has_one_shared_pixel_boundary_for_drawing_and_input() {
+    let (layout, side) = default_fit_fixture();
+    assert_eq!(layout.tactical[2], 561.0);
+    assert_eq!(layout.node(side).unwrap().rect[0], 561.0);
+    assert!(contains(layout.tactical, [560.5, 100.0]));
+    assert!(!contains(layout.tactical, [561.0, 100.0]));
+    assert_eq!(layout.hit([561.0, 100.0], |id| id == side), Some(side));
+}
+
+pub(crate) fn default_fit_fixture() -> (CanvasLayout, NodeId) {
     let rules =
         engine_schema::compile_ini("demo.ini", include_str!("../../bin/support/demo.ini")).unwrap();
     let config = CanvasConfig::compile(
@@ -98,11 +107,7 @@ fn default_fit_has_one_shared_pixel_boundary_for_drawing_and_input() {
         .find(|node| node.name == "Side")
         .unwrap()
         .id;
-    assert_eq!(layout.tactical[2], 561.0);
-    assert_eq!(layout.node(side).unwrap().rect[0], 561.0);
-    assert!(contains(layout.tactical, [560.5, 100.0]));
-    assert!(!contains(layout.tactical, [561.0, 100.0]));
-    assert_eq!(layout.hit([561.0, 100.0], |id| id == side), Some(side));
+    (layout, side)
 }
 
 #[test]

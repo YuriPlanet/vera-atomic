@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 #[cfg(test)]
 #[path = "layout/tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 /// A half-open rectangle in screen pixels: left, top, right, bottom.
 pub type Rect = [f32; 4];
