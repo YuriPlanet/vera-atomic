@@ -80,6 +80,13 @@ fn append(
     let section = sections
         .get_mut(&(String::from("Entity"), entity.to_owned()))
         .expect("selected entity exists");
+    if key == "AutoNameTag" {
+        section.fields.entry(key.into()).or_insert_with(|| Field {
+            value: value.into(),
+            location: location.clone(),
+        });
+        return;
+    }
     let field = section.fields.entry(key.into()).or_insert_with(|| Field {
         value: String::new(),
         location: location.clone(),
@@ -318,10 +325,11 @@ fn apply(
             }
             Ok((kind, name, fields, ensure)) => {
                 let key = (kind.clone(), name.clone());
-                if let Some(existing) = sections.get(&key) {
+                if let Some(existing) = sections.get_mut(&key) {
                     if !ensure
                         || fields.iter().any(|(k, v)| {
-                            existing.fields.get(k).map(|f| &f.value) != Some(&v.value)
+                            !(kind == "Entity" && k == "AutoNameTag")
+                                && existing.fields.get(k).map(|f| &f.value) != Some(&v.value)
                         })
                     {
                         fail(
@@ -332,6 +340,14 @@ fn apply(
                             ),
                         );
                         return;
+                    }
+                    if kind == "Entity"
+                        && let Some(auto_name_tag) = fields.get("AutoNameTag")
+                    {
+                        existing
+                            .fields
+                            .entry("AutoNameTag".into())
+                            .or_insert_with(|| auto_name_tag.clone());
                     }
                 } else {
                     sections.insert(
@@ -462,6 +478,16 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
             let mut args = Vec::new();
             let mut loc = None;
             for (arg, field) in maps {
+                if field == "AutoNameTag" {
+                    if let Some(value) = sections.get(&key).unwrap().fields.get(field) {
+                        fail(
+                            errors,
+                            &value.location,
+                            "AutoNameTag is reserved and cannot be used as a PresetCompat mapping",
+                        );
+                    }
+                    continue;
+                }
                 if let Some(value) = sections.get_mut(&key).unwrap().fields.remove(field) {
                     if loc.is_none() {
                         loc = Some(value.location.clone());

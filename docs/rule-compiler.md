@@ -10,7 +10,9 @@
 
 标签条件使用 `Cond_HasTag(Actor,Harvester)`，第三个可选布尔参数可指定是否存在。计数器比较使用 `Cond_CounterGT(Actor,Cnt_OreLoad,0)`、`Cond_CounterGTE` 或 `Cond_CounterLT`，均显式指定选择器。标签和计数器效果分别使用 `Eff_SetTag(Child,Upgrade_A1,true)` 和 `Eff_AddCounter(Self,Cnt_OreLoad,1)`；选择器会保留在类型化规则中。
 
-`Counter.Scope` 支持 `Entity`、`House`、`Ally`、`Global`，初值须在 `Min` 与 `Max` 的闭区间内。编译器为每个实体声明同名标签，显式同名 `Tag` 会报错。省略 `Components` 时从受支持的实体字段推断组件，显式配置时校验与字段一致。`Condition` 的 `All`、`Any`、`Not` 和 `Effect` 的 `Sequence` 等同步引用按循环组报错，每组列出所有构环引用。异步事件链受运行时深度、单根和整帧预算约束。
+`Counter.Scope` 支持 `Entity`、`House`、`Ally`、`Global`，初值须在 `Min` 与 `Max` 的闭区间内。省略 `Components` 时从受支持的实体字段推断组件，显式配置时校验与字段一致。`Condition` 的 `All`、`Any`、`Not` 和 `Effect` 的 `Sequence` 等同步引用按循环组报错，每组列出所有构环引用。异步事件链受运行时深度、单根和整帧预算约束。
+
+编译器为每个实体注册同名标签，显式同名 `Tag` 始终报错。实体默认自动获得该标签；`[EntityDefaults] AutoNameTag=no` 可关闭自动添加，`[Entity:名称] AutoNameTag=yes|no` 可单独覆盖。分层规则先合并，预设展开后按实体显式键、预设、全局默认、`yes` 的顺序决定开关；多个预设提供该标量时首先展开的值生效。关闭自动添加仍可通过 `Tags=名称` 手动添加同名标签，且不会改变标签 ID 分配。[静态编译回归](../crates/engine-schema/tests/auto_name_tag.rs) · [出生、筛选与变形运行回归](../crates/engine-sim/tests/auto_name_tag.rs)
 
 ## 数据驱动预设
 
@@ -18,7 +20,7 @@
 
 `Preset.Arguments` 列出允许的参数，`Required` 列出必填参数，`Positional` 按顺序指定可用的位置参数，位置参数须放在具名参数之前。`Type.参数` 支持 `Name`（缺省）、`Int`、`Fixed`、`Bool`、`List`。`Int` 和 `Fixed` 可用 `Min.参数`、`Max.参数` 约束闭区间。多项列表参数用一对括号包住，展开时去掉该括号。`Default.参数` 按 `Arguments` 顺序求值，只能引用较早声明的参数。`${Entity}` 和 `${参数}` 可用于默认值、节名、字段值及绑定。[参数静态回归](../crates/engine-schema/tests/status.rs)
 
-`Templates` 列出按顺序展开的 `PresetSection`，后者通过 `Kind` 和 `Name` 指定生成节。`Ensure=yes` 允许复用已有节，并校验生成字段一致。`Bindings` 列出 `PresetBinding`。`Select=Self` 或 `Select=Tag:标签` 选择宿主或已有该标签的实体模板，`Field` 与 `Value` 将值追加到实体列表字段。标签选择在编译展开时完成，未匹配报错。`PresetCompat` 通过 `Preset` 和 `Map.参数=旧字段` 映射旧配置，同一实体不得同时调用该预设及其兼容字段。
+`Templates` 列出按顺序展开的 `PresetSection`，后者通过 `Kind` 和 `Name` 指定生成节。`Ensure=yes` 允许复用已有节，并校验生成字段一致；已有实体节的 `AutoNameTag` 按上述标量优先级填补缺省值，不参与一致性比较。`Bindings` 列出 `PresetBinding`。`Select=Self` 或 `Select=Tag:标签` 选择宿主或已有该标签的实体模板，`Field` 与 `Value` 将值追加到实体列表字段；`AutoNameTag` 是遵循上述优先级的标量。标签选择在编译展开时完成，未匹配报错；同名模板匹配不受 `AutoNameTag` 影响，因为该开关只控制实体出生标签。`PresetCompat` 通过 `Preset` 和 `Map.参数=旧字段` 映射旧配置，同一实体不得同时调用该预设及其兼容字段。`AutoNameTag` 为保留字段，兼容映射不得消费它；映射指向该字段且实体提供了它时报告编译错误。
 
 `Primary` 展开为武器槽。`Shield.Strength` 等旧字段可等价展开为 `StandardShield`，恢复信号的间隔和延迟使用帧。`Interceptor.Range` 作为 `PointDefense` 的 `Range` 参数展开到 `SearchArea.Radius`。`PointDefense`、`ArmoredShield`、`LifeSteal` 和 `ReflectDamage` 的运行与等价展开已有纯 INI 回归。[基础护盾回归](../crates/engine-sim/tests/damage.rs) · [战斗预设](status.md)
 
