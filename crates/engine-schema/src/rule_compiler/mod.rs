@@ -95,7 +95,8 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                     continue;
                 };
                 let Some((kind, name)) = inner.split_once(':').or_else(|| {
-                    (inner == "ElevationModel").then_some(("ElevationModel", "Global"))
+                    matches!(inner, "ElevationModel" | "EntityDefaults")
+                        .then_some((inner, "Global"))
                 }) else {
                     errors.push(error(layer.name, inner, line, "expected Kind:Name"));
                     continue;
@@ -105,7 +106,12 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                     errors.push(error(layer.name, inner, line, "expected [ElevationModel]"));
                     continue;
                 }
+                if kind == "EntityDefaults" && inner != "EntityDefaults" {
+                    errors.push(error(layer.name, inner, line, "expected [EntityDefaults]"));
+                    continue;
+                }
                 if (schema::kind(kind).is_none()
+                    && kind != "EntityDefaults"
                     && !matches!(
                         kind,
                         "Preset" | "PresetSection" | "PresetBinding" | "PresetCompat"
@@ -191,6 +197,16 @@ pub fn compile_layers(layers: &[IniLayer<'_>]) -> Result<Compilation, Vec<Diagno
     .collect();
     let (mut sections, mut errors) = load_sections(&layers);
     preset::expand(&mut sections, &mut errors);
+    let mut index = parse::Index::default();
+    let default_auto_tag = sections
+        .remove(&("EntityDefaults".into(), "Global".into()))
+        .map(|section| {
+            let mut reader = parse::Reader::new(&section, &mut index, &mut errors);
+            let enabled = reader.optional::<bool>("AutoNameTag").unwrap_or(true);
+            reader.finish();
+            enabled
+        })
+        .unwrap_or(true);
     {
         let entities: Vec<_> = sections
             .values()
@@ -218,6 +234,14 @@ pub fn compile_layers(layers: &[IniLayer<'_>]) -> Result<Compilation, Vec<Diagno
                     fields: BTreeMap::new(),
                 });
             let entity = sections.get_mut(&("Entity".into(), name.clone())).unwrap();
+            let mut reader = parse::Reader::new(entity, &mut index, &mut errors);
+            let auto_tag = reader
+                .optional::<bool>("AutoNameTag")
+                .unwrap_or(default_auto_tag);
+            entity.fields.remove("AutoNameTag");
+            if !auto_tag {
+                continue;
+            }
             let tags = entity.fields.entry("Tags".into()).or_insert_with(|| Field {
                 value: String::new(),
                 location,
