@@ -630,7 +630,7 @@ impl Sim {
             && let Some(op) = weapon_operation
             && self.weapon_cast_effectful(op)
         {
-            self.finish_weapon_operation::<TRACE>(op, true, snapshot, frame_derived, frame_fused);
+            self.finish_weapon_operation::<TRACE>(op, snapshot, frame_derived, frame_fused);
         }
         if weapon_operation.is_some_and(|op| {
             self.operation_store

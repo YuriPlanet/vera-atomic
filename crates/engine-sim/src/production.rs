@@ -21,7 +21,7 @@ pub(crate) use birth::AbilityBirthPlan;
 pub(crate) use registry::LaneHandle;
 pub(super) use validation::{
     ability_supported, validate_ability, validate_ability_birth, validate_ability_birth_for,
-    validate_queue_fields,
+    validate_queue_fields_after_cast,
 };
 pub use view::ProductionOperationView;
 
@@ -122,14 +122,12 @@ pub(super) struct Production {
     count: usize,
     produced_notice: Option<ProducedNotice>,
     work: ProductionWork,
-    admission_work: [usize; MAX_PLAYERS as usize],
     diagnostics: Vec<ProductionDiagnostic>,
 }
 
 /// Maximum number of factories that can attempt an exit per frame.
 pub const MAX_PRODUCTION_ATTEMPTS_PER_FRAME: usize = 256;
 pub const MAX_PRODUCTION_EXIT_CELL_WORK: usize = 65_536;
-const ADMISSION_WORK_PER_HOUSE: usize = 8192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProductionDiagnosticKind {
@@ -252,9 +250,6 @@ impl Sim {
     }
     pub(super) fn reset_production_work(&mut self) {
         self.production.work = ProductionWork::default();
-        self.production
-            .admission_work
-            .fill(ADMISSION_WORK_PER_HOUSE);
         self.production.diagnostics.clear();
         self.production.charge_started = false;
     }

@@ -23,6 +23,8 @@ const PATROLLERS: usize = 16;
 mod active_abilities;
 #[path = "scale_status.rs"]
 mod conditioned_status;
+#[path = "scale_mixed.rs"]
+mod mixed_combat;
 #[path = "scale_production.rs"]
 mod production;
 #[path = "scale_yielding.rs"]
@@ -59,9 +61,11 @@ pub fn run(profile: &str, output: &Path) -> Result<(), Box<dyn Error>> {
         "status" => return conditioned_status::run(output),
         "production" => return production::run(output),
         "yielding" => return yielding::run(output),
+        "mixed-combat-off" => return mixed_combat::run(output, false),
+        "mixed-combat-on" => return mixed_combat::run(output, true),
         _ => {
             return Err(io::Error::other(
-                "expected scale profile mixed, burst, status, production, abilities or yielding",
+                "expected scale profile mixed, burst, status, production, abilities, yielding, mixed-combat-off or mixed-combat-on",
             )
             .into());
         }

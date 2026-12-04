@@ -37,13 +37,18 @@ jobs:
           path: scale-results
       - name: Compare 500 hashes in each profile
         run: |
-          for profile in mixed burst status production abilities yielding; do
+          for profile in mixed burst status production abilities yielding mixed-combat-off mixed-combat-on; do
             linux="scale-results/m2-scale-ubuntu-latest/$profile.hashes"
             windows="scale-results/m2-scale-windows-latest/$profile.hashes"
             test "$(wc -l < "$linux")" -eq 500
             test "$(wc -l < "$windows")" -eq 500
+            test "$(grep -Ec '^[0-9a-f]{16}$' "$linux")" -eq 500
+            test "$(grep -Ec '^[0-9a-f]{16}$' "$windows")" -eq 500
             diff -u "$linux" "$windows"
             sha256sum "$linux"
+          done
+          for os in ubuntu-latest windows-latest; do
+            diff -u "scale-results/m2-scale-$os/mixed-combat-off.hashes" "scale-results/m2-scale-$os/mixed-combat-on.hashes"
           done
           linux="scale-results/m2-scale-ubuntu-latest/transform.log"
           windows="scale-results/m2-scale-windows-latest/transform.log"

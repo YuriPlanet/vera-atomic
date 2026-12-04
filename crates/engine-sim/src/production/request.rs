@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use crate::operations::{AdmissionOrder, AdmissionResult, OperationAdmission};
+use crate::operations::{AdmissionOrder, AdmissionResult};
 
 impl Sim {
     /// Inspect one factory's current admission using a caller-owned work budget.
@@ -62,40 +62,6 @@ impl Sim {
             sequence_parent: None,
         };
         self.ability_start_conditions_checked(ability, context, remaining)
-    }
-
-    pub(crate) fn check_request_admission(
-        &mut self,
-        house: HouseId,
-        caster: SlotHandle,
-        ability: AbilityId,
-        target: Option<SlotHandle>,
-        payment: Option<(Option<PayerAccount>, AbilityCost)>,
-        order: AdmissionOrder,
-    ) -> AdmissionResult {
-        let mut budget = self.production.admission_work[house.0 as usize];
-        let event = Event {
-            bucket: None,
-            subject: SlotTarget::Entity(caster),
-            source: Some(caster),
-            caster_house: Some(house),
-            target,
-            target_cell: None,
-            depth: 0,
-            sequence_parent: None,
-        };
-        let result = self.check_operation_admission(
-            OperationAdmission {
-                ability,
-                event,
-                payment,
-                payment_work: false,
-                order,
-            },
-            &mut budget,
-        );
-        self.production.admission_work[house.0 as usize] = budget;
-        result
     }
 
     fn production_reject(&mut self, kind: ProductionDiagnosticKind) {
@@ -229,9 +195,7 @@ impl Sim {
             None
         };
         let Some(ProductionAdmission {
-            id,
-            changed: counter,
-            ..
+            id, counter_event, ..
         }) = self.admit_production(factory, ability, TriggerContext::Manual)
         else {
             return (None, None);
@@ -243,10 +207,7 @@ impl Sim {
             },
             QueueKey::House(_, manager) => OperationId::HouseProduction { manager, order: id },
         });
-        (
-            counter.map(|(payer, counter)| Event::counter(payer.target(), counter, 0)),
-            operation,
-        )
+        (counter_event, operation)
     }
     pub(crate) fn request_cancel_production(
         &mut self,

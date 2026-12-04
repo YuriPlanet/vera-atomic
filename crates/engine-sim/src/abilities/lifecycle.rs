@@ -177,12 +177,11 @@ impl Sim {
         if let Some(due) = trigger.next_shot_due {
             self.set_cast_ready(operation, due);
         } else {
-            if let Some(cost) = upfront {
-                self.ability_counter_delta(
-                    payer.expect("cost has payer"),
-                    cost.counter,
-                    -cost.amount,
-                );
+            if let Some(cost) = upfront
+                && let Some(event) =
+                    self.operation_debit(payer.expect("cost has payer"), cost.counter, cost.amount)
+            {
+                self.operation_counter_events.push(event);
             }
             self.schedule_charge(operation);
         }
@@ -221,15 +220,17 @@ impl Sim {
                 .invalidated = true;
             return;
         }
-        self.unregister_weapon_operation(weapon.shooter, weapon.weapon_index, operation);
         if record.queue.is_some() {
             if refund {
                 self.credit_operation_refund(record, retiring);
             }
-            self.cancel_weapon_queue_operation(operation, false);
+            if !self.cancel_weapon_queue_operation(operation, false) {
+                self.unregister_weapon_operation(weapon.shooter, weapon.weapon_index, operation);
+            }
         } else if self.operation_store.casts.get(operation).is_some() {
             self.remove_cast_retiring(operation, refund, retiring);
         } else {
+            self.unregister_weapon_operation(weapon.shooter, weapon.weapon_index, operation);
             if refund {
                 self.credit_operation_refund(record, retiring);
             }
@@ -297,12 +298,14 @@ impl Sim {
                 .reject(AbilityDiagnosticKind::InsufficientFunds);
             return false;
         }
-        if let Some(cost) = upfront {
-            self.ability_counter_delta(
+        if let Some(cost) = upfront
+            && let Some(event) = self.operation_debit(
                 record.payer.expect("cost has payer"),
                 cost.counter,
-                -cost.amount,
-            );
+                cost.amount,
+            )
+        {
+            self.operation_counter_events.push(event);
         }
         let duration = self.rules.abilities[record.ability.0 as usize]
             .charge_time
@@ -340,7 +343,6 @@ impl Sim {
         };
         let invalidated = session.invalidated || !self.is_alive_slot(weapon.shooter);
         if weapon.burst_remaining <= 1 {
-            self.unregister_weapon_operation(weapon.shooter, weapon.weapon_index, operation);
             self.finish_session_cast(operation, true, false);
             return;
         }

@@ -2,11 +2,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::frame_observer::{NoFrameObserver, transition};
 
 impl Sim {
     /// Advances one frame. The first successful step returns frame 1.
     pub fn step(&mut self, commands: &[Command]) -> Result<u64, StepError> {
-        self.step_with_receipt_inner::<false>(commands)
+        self.step_with_receipt_inner::<false, false>(commands, &mut NoFrameObserver)
+            .map(|(frame, _)| frame)
+    }
+
+    /// Advance the same simulation frame while reporting phase boundaries.
+    pub fn step_observed(
+        &mut self,
+        commands: &[Command],
+        observer: &mut dyn FrameObserver,
+    ) -> Result<u64, StepError> {
+        self.step_with_receipt_inner::<false, true>(commands, observer)
             .map(|(frame, _)| frame)
     }
 
@@ -16,23 +27,26 @@ impl Sim {
         &mut self,
         commands: &[Command],
     ) -> Result<(u64, Option<OperationId>), StepError> {
-        self.step_with_receipt_inner::<true>(commands)
+        self.step_with_receipt_inner::<true, false>(commands, &mut NoFrameObserver)
     }
 
-    fn step_with_receipt_inner<const RECEIPT: bool>(
+    fn step_with_receipt_inner<const RECEIPT: bool, const OBSERVE: bool>(
         &mut self,
         commands: &[Command],
+        observer: &mut dyn FrameObserver,
     ) -> Result<(u64, Option<OperationId>), StepError> {
         if self.halted {
             return Err(StepError::Halted);
         }
+        let mut stats = FrameStats::default();
+        transition::<OBSERVE>(observer, FramePhase::Commands, &stats);
         let result = if self.rule_trace.is_some() {
             self.begin_rule_trace();
-            let result = self.step_inner::<true, RECEIPT>(commands);
+            let result = self.step_inner::<true, RECEIPT, OBSERVE>(commands, observer, &mut stats);
             self.publish_rule_trace();
             result
         } else {
-            self.step_inner::<false, RECEIPT>(commands)
+            self.step_inner::<false, RECEIPT, OBSERVE>(commands, observer, &mut stats)
         };
         if result.is_err() {
             self.halted = true;
@@ -40,12 +54,15 @@ impl Sim {
                 capture.begin_frame();
             }
         }
+        transition::<OBSERVE>(observer, FramePhase::End, &stats);
         result
     }
 
-    fn step_inner<const TRACE: bool, const RECEIPT: bool>(
+    fn step_inner<const TRACE: bool, const RECEIPT: bool, const OBSERVE: bool>(
         &mut self,
         commands: &[Command],
+        observer: &mut dyn FrameObserver,
+        stats: &mut FrameStats,
     ) -> Result<(u64, Option<OperationId>), StepError> {
         if let Some(capture) = &mut self.presentation {
             capture.begin_frame();
@@ -61,6 +78,7 @@ impl Sim {
         self.tile_effects.clear_diagnostic();
         self.weapons.clear_diagnostics();
         self.reset_production_work();
+        self.reset_operation_admission_work();
         self.reset_ability_diagnostics();
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
@@ -336,6 +354,7 @@ impl Sim {
                 self.trace_command_diagnostics(command, &mut operation_diagnostics);
             }
         }
+        transition::<OBSERVE>(observer, FramePhase::RootEvents, stats);
         self.begin_status_frame::<TRACE>();
         let mut roots = std::mem::take(&mut self.roots);
         let mut frame_derived = 0;
@@ -347,24 +366,46 @@ impl Sim {
             }
         }
         self.roots = roots;
-        self.advance_free_space::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.advance_free_space::<TRACE, OBSERVE>(
+            &mut frame_derived,
+            &mut frame_fused,
+            observer,
+            stats,
+        );
+        transition::<OBSERVE>(observer, FramePhase::Economy, stats);
         self.advance_tile_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_tile_resources::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_gather::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.drain_operation_counters::<TRACE>(&mut frame_derived, &mut frame_fused);
+        transition::<OBSERVE>(observer, FramePhase::WeaponValidation, stats);
         self.validate_live_weapon_operations();
-        self.advance_production::<TRACE>(&mut frame_derived, &mut frame_fused);
+        transition::<OBSERVE>(observer, FramePhase::Production, stats);
+        self.advance_production::<TRACE, OBSERVE>(&mut frame_derived, &mut frame_fused, stats);
+        if OBSERVE {
+            stats.production_oldest_due_lateness = self.production_oldest_due_lateness();
+        }
+        transition::<OBSERVE>(observer, FramePhase::Abilities, stats);
         self.advance_abilities::<TRACE>(&mut frame_derived, &mut frame_fused);
+        if OBSERVE {
+            let work = self.ability_work();
+            stats.ability_due_processed = work.attempts as u64;
+            stats.ability_charge_due_processed = work.charge_updates as u64;
+            stats.ability_due_max_lateness = work.max_lateness;
+            stats.ability_oldest_due_lateness = self.ability_oldest_due_lateness();
+        }
+        transition::<OBSERVE>(observer, FramePhase::Weapons, stats);
         if !frame_fused {
-            self.auto_weapons::<TRACE>(&mut frame_derived, &mut frame_fused);
+            self.auto_weapons::<TRACE, OBSERVE>(&mut frame_derived, &mut frame_fused, stats);
             self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
         }
+        transition::<OBSERVE>(observer, FramePhase::EcaStatus, stats);
         self.drain_due_events::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.drain_due_statuses::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.drain_operation_counters::<TRACE>(&mut frame_derived, &mut frame_fused);
+        transition::<OBSERVE>(observer, FramePhase::AutoProduction, stats);
         self.advance_auto_production::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.drain_operation_counters::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.settle_house_tag_lost::<TRACE>(&mut frame_derived, &mut frame_fused);
@@ -374,14 +415,18 @@ impl Sim {
         Ok((self.frame, receipt))
     }
 
-    pub(super) fn advance_free_space<const TRACE: bool>(
+    pub(super) fn advance_free_space<const TRACE: bool, const OBSERVE: bool>(
         &mut self,
         frame_derived: &mut usize,
         fused: &mut bool,
+        observer: &mut dyn FrameObserver,
+        stats: &mut FrameStats,
     ) {
         let mut budget = VECTOR_COLLISION_BUDGET;
         let mut exhausted = false;
+        transition::<OBSERVE>(observer, FramePhase::Ground, stats);
         self.advance_movement::<TRACE>(frame_derived, fused);
+        transition::<OBSERVE>(observer, FramePhase::VectorBody, stats);
         self.advance_vector_bodies::<TRACE>(
             vector_body::MotionPhase::Body,
             frame_derived,
@@ -389,6 +434,7 @@ impl Sim {
             &mut budget,
             &mut exhausted,
         );
+        transition::<OBSERVE>(observer, FramePhase::CellEvents, stats);
         self.refresh_attachments();
         let mut entries = std::mem::take(&mut self.cell_entry_events);
         for event in entries.drain(..) {
@@ -397,6 +443,7 @@ impl Sim {
             }
         }
         self.cell_entry_events = entries;
+        transition::<OBSERVE>(observer, FramePhase::VectorProjectile, stats);
         self.advance_vector_bodies::<TRACE>(
             vector_body::MotionPhase::Projectile,
             frame_derived,

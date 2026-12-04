@@ -18,15 +18,17 @@ impl Sim {
         &mut self,
         operation: OperationHandle,
         refund: bool,
-    ) {
+    ) -> bool {
         let Some(record) = self.operation_store.get(operation) else {
-            return;
+            return false;
         };
         if record.trigger.weapon().is_none() {
-            return;
+            return false;
         }
-        let Some(queue) = record.queue else { return };
-        self.remove_production_order(queue.lane, queue.id, refund, true);
+        let Some(queue) = record.queue else {
+            return false;
+        };
+        self.remove_production_order(queue.lane, queue.id, refund, true)
     }
 
     pub(crate) fn note_queued_product_completed(&mut self) {

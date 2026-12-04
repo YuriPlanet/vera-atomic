@@ -296,6 +296,8 @@ mod entity_view;
 pub use entity_view::{RenderAimTarget, RenderEntityView};
 mod events;
 mod frame;
+mod frame_observer;
+pub use frame_observer::{FrameObserver, FramePhase, FrameStats};
 mod gather;
 mod hash;
 mod house_outcome;

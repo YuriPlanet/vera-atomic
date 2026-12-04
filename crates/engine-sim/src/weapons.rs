@@ -202,7 +202,7 @@ pub(super) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_ma
             let Some(slot) = rules.weapon_slots.get(id.0 as usize) else {
                 return false;
             };
-            let Some(ability) = slot
+            let Some(_) = slot
                 .ability
                 .and_then(|id| rules.abilities.get(id.0 as usize))
             else {
@@ -220,16 +220,6 @@ pub(super) fn supported(rules: &Rules, entity: &engine_schema::EntityDef, has_ma
                 && slot
                     .target_filter
                     .is_none_or(|f| target_filter::supported(rules, f))
-                && ability
-                    .target_filter
-                    .is_none_or(|f| target_filter::supported(rules, f))
-                && abilities::validate_weapon_cast_fields(
-                    rules,
-                    slot.ability.expect("validated weapon ability"),
-                    has_map,
-                )
-                .is_ok()
-                && ability.cooldown.is_none_or(|v| v >= 0)
         })
 }
 

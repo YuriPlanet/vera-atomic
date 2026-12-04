@@ -109,6 +109,7 @@ pub(crate) struct OperationStore {
     slots: Vec<Slot>,
     free: Vec<u32>,
     pub(crate) casts: CastStore,
+    pub(crate) admission_work: [usize; crate::MAX_PLAYERS as usize],
     payers: PayerIndex,
 }
 

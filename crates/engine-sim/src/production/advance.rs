@@ -4,12 +4,19 @@
 use super::*;
 
 impl Sim {
-    pub(crate) fn advance_production<const TRACE: bool>(
+    pub(crate) fn production_oldest_due_lateness(&self) -> Option<u64> {
+        let operation = self.production.ready.head()?;
+        let due = operation.due(&self.operation_store)?;
+        self.frame.checked_sub(due)
+    }
+
+    pub(crate) fn advance_production<const TRACE: bool, const OBSERVE: bool>(
         &mut self,
         derived: &mut usize,
         fused: &mut bool,
+        stats: &mut FrameStats,
     ) {
-        self.advance_production_charges::<TRACE>(derived, fused);
+        self.advance_production_charges::<TRACE, OBSERVE>(derived, fused, stats);
         if !*fused && let Some(notice) = self.production.produced_notice.take() {
             self.notify_produced::<TRACE>(notice, derived, fused);
         }
@@ -73,7 +80,7 @@ impl Sim {
                     self.house_assignments(&lane, concurrency)
                 }
             };
-            let Some((order_index, order, factory)) = candidates
+            let Some((order_index, order, due, factory)) = candidates
                 .into_iter()
                 .filter_map(|(index, factory)| {
                     let order = lane.orders[index];
@@ -83,11 +90,16 @@ impl Sim {
                     Some((index, order, due, factory))
                 })
                 .min_by_key(|(_, order, due, _)| (*due, order.queue(&self.operation_store).id))
-                .map(|(index, order, _, factory)| (index, order, factory))
             else {
                 self.reschedule_next(lane);
                 continue;
             };
+            if OBSERVE {
+                stats.production_due_processed += 1;
+                stats.production_due_max_lateness = stats
+                    .production_due_max_lateness
+                    .max(self.frame.saturating_sub(due));
+            }
             lane.factory = factory;
             let record = *self.operation_store.record(order);
             let def = &self.rules.abilities[record.ability.0 as usize];
@@ -348,7 +360,11 @@ mod tests {
         );
         derived = 0;
         fused = false;
-        sim.advance_production::<false>(&mut derived, &mut fused);
+        sim.advance_production::<false, false>(
+            &mut derived,
+            &mut fused,
+            &mut FrameStats::default(),
+        );
         assert!(!fused);
         assert!(sim.production.produced_notice.is_none());
         assert_eq!(

@@ -8,6 +8,11 @@ use engine_schema::ModifierKind;
 pub(crate) use crate::operation_charge::ChargeSchedule;
 
 impl Sim {
+    pub(crate) fn ability_oldest_due_lateness(&self) -> Option<u64> {
+        let due = Self::cast_ready_key(&self.operation_store, self.abilities.ready.head()?).0;
+        (due <= self.frame).then(|| self.frame - due)
+    }
+
     fn cast_charge_key(
         store: &OperationStore,
         operation: OperationHandle,

@@ -148,9 +148,8 @@ impl Sim {
             self.operation_store.block_funds(operation);
             return InstallmentResult::InsufficientFunds;
         }
-        if self.operation_write_counter(payer, cost.counter, -installment) {
-            self.operation_counter_events
-                .push(Event::counter(payer.target(), cost.counter, 0));
+        if let Some(event) = self.operation_debit(payer, cost.counter, installment) {
+            self.operation_counter_events.push(event);
         }
         self.operation_store.record_mut(operation).paid += installment;
         InstallmentResult::Settled

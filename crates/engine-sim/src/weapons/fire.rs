@@ -5,10 +5,11 @@ use super::*;
 use crate::operations::{AdmissionOrder, AdmissionResult, OperationAdmission};
 
 impl Sim {
-    pub(crate) fn auto_weapons<const TRACE: bool>(
+    pub(crate) fn auto_weapons<const TRACE: bool, const OBSERVE: bool>(
         &mut self,
         frame_derived: &mut usize,
         fused: &mut bool,
+        stats: &mut crate::FrameStats,
     ) {
         if self.weapons.active_count == 0 {
             return;
@@ -66,8 +67,11 @@ impl Sim {
                         },
                         threat: None,
                     }),
-                None => self.select_weapon::<TRACE>(shooter, &mut work),
+                None => self.select_weapon::<TRACE, OBSERVE>(shooter, &mut work, stats),
             };
+            if OBSERVE {
+                stats.weapon_budget_units += (allowance - work) as u64;
+            }
             remaining -= allowance - work;
             self.weapons.cursor = Some(slot);
             match selected {
@@ -212,6 +216,9 @@ impl Sim {
                         }
                     });
                 let spent = allowance - work;
+                if OBSERVE {
+                    stats.weapon_budget_units += spent as u64;
+                }
                 recheck_frame -= spent;
                 recheck_remaining -= spent;
                 match valid {
@@ -248,6 +255,9 @@ impl Sim {
                 &mut work,
             );
             let spent = allowance - work;
+            if OBSERVE {
+                stats.weapon_budget_units += spent as u64;
+            }
             recheck_frame -= spent;
             recheck_remaining -= spent;
             match allowed {
@@ -270,25 +280,7 @@ impl Sim {
             }
             // Capture before dispatch: a successful effect can destroy either
             // endpoint before the accepted shot is reported.
-            let observation = self.presentation.as_ref().map(|_| {
-                let source_template = self.entities.templates[shot.source.slot as usize];
-                let weapon_slot = self.rules.templates()[source_template.0 as usize].weapon_slots
-                    [shot.weapon_index as usize];
-                PresentationEvent::WeaponFired {
-                    source: self.registry.id(shot.source).expect("validated shooter"),
-                    source_template,
-                    weapon_slot,
-                    weapon_index: shot.weapon_index,
-                    ability: shot.ability,
-                    source_pose,
-                    facing: self
-                        .facing_slot(shot.source)
-                        .expect("validated shooter facing"),
-                    target: target
-                        .map(|target| self.registry.id(target).expect("validated target")),
-                    aim,
-                }
-            });
+            let commit = self.capture_immediate_weapon_commit(shot, source_pose, aim);
             let (source_id, target_id) = if TRACE {
                 (
                     self.registry.id(shot.source),
@@ -341,48 +333,13 @@ impl Sim {
                     },
                 );
             }
-            if accepted && let Some(observation) = observation {
-                self.record_presentation(observation);
-            }
-            if accepted && self.is_alive_slot(shot.source) {
-                let template = self.entities.templates[shot.source.slot as usize];
-                let slot_id = self.rules.templates()[template.0 as usize].weapon_slots
-                    [shot.weapon_index as usize];
-                let slot = &self.rules.weapon_slots[slot_id.0 as usize];
-                let remaining = slot.burst.saturating_sub(1);
-                if remaining > 0 {
-                    let trigger = crate::operation_store::WeaponTrigger {
-                        shooter: shot.source,
-                        weapon_index: shot.weapon_index,
-                        target: shot.target,
-                        target_owner: shot.target_owner,
-                        automatic: shot.automatic,
-                        burst_remaining: remaining,
-                        next_shot_due: Some(self.frame.saturating_add(u64::from(slot.burst_delay))),
-                    };
-                    self.start_weapon_operation(shot.ability, trigger);
-                } else {
-                    self.set_weapon_cooldown(
-                        shot.source,
-                        shot.weapon_index,
-                        self.frame.saturating_add(shot.cooldown),
-                    );
-                }
-                if self.event_rules.accepts_fire(template) {
-                    self.drain::<TRACE>(
-                        Event {
-                            bucket: Some(events::Bucket::Fire),
-                            target_cell: match shot.target {
-                                ForceTarget::Cell(cell) => Some(cell),
-                                _ => None,
-                            },
-                            ..event
-                        },
-                        &[],
-                        frame_derived,
-                        fused,
-                    );
-                }
+            if accepted {
+                self.finish_weapon_shot::<TRACE>(
+                    commit,
+                    super::operations::WeaponFinish::Immediate(shot, event),
+                    frame_derived,
+                    fused,
+                );
             }
         }
         self.weapons.shots = shots;
