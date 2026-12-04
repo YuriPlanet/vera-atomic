@@ -28,6 +28,8 @@ mod markers;
 #[cfg(test)]
 mod retail_wall_tests;
 #[cfg(test)]
+mod runtime_selection_tests;
+#[cfg(test)]
 mod runtime_tests;
 mod shadow;
 #[cfg(test)]
@@ -71,9 +73,23 @@ pub fn select_visible(
 ) -> BTreeSet<Handle> {
     let click = (start[0] - end[0]).hypot(start[1] - end[1]) < 5.0;
     if !click || sprites.instances.is_empty() {
-        return select(camera, entities, start, end);
+        let mut selected = select(camera, entities, start, end);
+        if !sprites.instances.is_empty() {
+            let allowed = selectable_sprites(sprites);
+            selected.retain(|handle| allowed.contains(handle));
+        }
+        return selected;
     }
     pick(camera, terrain, sprites, end).into_iter().collect()
+}
+
+pub fn selectable_sprites(sprites: &SpriteScene) -> BTreeSet<Handle> {
+    sprites
+        .instances
+        .iter()
+        .filter(|item| item.primary && item.pickable && !item.pick_through)
+        .map(|item| item.entity)
+        .collect()
 }
 
 impl SceneVisuals {
@@ -262,8 +278,8 @@ impl SceneVisuals {
                         opacity: resolved.opacity,
                         tint: [1.0; 3],
                         primary: false,
-                        pickable: layer.pickable,
-                        pick_through: false,
+                        pickable: def.pickable && layer.pickable,
+                        pick_through: def.pick_through,
                     });
                 }
                 let pose = connected
@@ -304,8 +320,8 @@ impl SceneVisuals {
                     opacity: resolved.opacity,
                     tint: [1.0; 3],
                     primary: true,
-                    pickable: true,
-                    pick_through: false,
+                    pickable: def.pickable,
+                    pick_through: def.pick_through,
                 });
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     !layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
@@ -355,8 +371,8 @@ impl SceneVisuals {
                         opacity: resolved.opacity,
                         tint: [1.0; 3],
                         primary: false,
-                        pickable: layer.pickable,
-                        pick_through: false,
+                        pickable: def.pickable && layer.pickable,
+                        pick_through: def.pick_through,
                     });
                 }
                 self.authored_sprites += 1;
@@ -371,6 +387,10 @@ impl SceneVisuals {
                 } else {
                     self.markers.frame(entity.facing, entity.house)
                 };
+                let policy = self
+                    .assets
+                    .as_ref()
+                    .and_then(|(config, _)| config.definition(entity.template_id));
                 self.sprites.instances.push(SpriteInstance {
                     entity: entity.handle,
                     frame,
@@ -378,8 +398,8 @@ impl SceneVisuals {
                     opacity: marker_opacity(entity, visual_alpha),
                     tint: [1.0; 3],
                     primary: true,
-                    pickable: true,
-                    pick_through: false,
+                    pickable: policy.is_none_or(|def| def.pickable),
+                    pick_through: policy.is_some_and(|def| def.pick_through),
                 });
             }
         }

@@ -66,6 +66,8 @@ pub enum AbilityDiagnosticKind {
     InvalidTarget,
     CaptureBudget,
     NoEffect,
+    /// A placement branch found no destination while the containing action committed.
+    PlacementSkipped(DiagnosticKind),
     EffectFailure(DiagnosticKind),
     IdExhausted,
 }

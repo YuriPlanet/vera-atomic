@@ -277,15 +277,18 @@ impl Sim {
             let template = self.entities.templates[entity.slot as usize];
             let base_is_flight = self.template_air_profile(template).is_some();
             let landing = if base_is_flight {
-                self.air_landing_cell(center)
+                self.air_landing_cell(entity, center)
             } else {
                 self.landing_cell(entity, center)
             };
             if let Some(cell) = landing {
                 let pose = self.ground_pose_at_cell(cell).expect("valid landing cell");
-                self.movement.spawn(entity, pose.position);
+                let exclusive = !self.nonexclusive_entity(entity);
+                self.movement
+                    .spawn_with_occupancy(entity, pose.position, exclusive);
                 self.movement.set_facing(entity, update.body.ground_facing);
                 self.commit_spatial_pose(entity, pose);
+                self.note_cell_contact(entity, cell);
                 self.entities.vector_bodies.remove(entity.slot);
                 self.queue_airborne_event(entity, 0, Some(cell));
                 return;

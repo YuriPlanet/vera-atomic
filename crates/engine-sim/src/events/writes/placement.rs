@@ -1,0 +1,243 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Bounded placement planning against the same snapshot and bucket claims.
+
+use super::*;
+use engine_schema::{CellPlacementDef, CellPlacementOrder};
+
+fn gcd(mut a: usize, mut b: usize) -> usize {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+fn available_births(
+    storage: usize,
+    registry: usize,
+    retired_storage: usize,
+    retired_registry: usize,
+    other_births: usize,
+) -> usize {
+    storage
+        .saturating_sub(retired_storage)
+        .min(registry.saturating_sub(retired_registry))
+        .saturating_sub(other_births)
+}
+
+fn profile_key(profile: &CellPlacementDef) -> (u32, u8, u16, u32, u32, u32, u64, u8) {
+    (
+        profile.template.0,
+        profile.house,
+        profile.land_types.0,
+        profile.count_tag.0,
+        profile.max_existing,
+        profile.max_candidates,
+        profile.seed,
+        u8::from(profile.order == CellPlacementOrder::DeterministicRandom),
+    )
+}
+
+impl Sim {
+    pub(super) fn prepare_placements(
+        &self,
+        writes: &mut [PendingWrite],
+        topology: &[crate::topology::PreparedTopology],
+        budget: &mut DerivedBudget,
+        external_cells: &[CellCoord],
+        external_births: usize,
+    ) -> BucketResult<Vec<(EffectOrigin, DiagnosticKind)>> {
+        let mut order: Vec<usize> = writes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, w)| matches!(w.op, Write::PlaceEntity(_, None)).then_some(i))
+            .collect();
+        if order.is_empty() {
+            return Ok(Vec::new());
+        }
+        let origin = writes[order[0]].rule;
+        let sort_work = |n: usize| n.saturating_mul(n.checked_ilog2().unwrap_or(0) as usize + 1);
+        budget.spend_topology(sort_work(order.len()).saturating_add(writes.len()), origin)?;
+        order.sort_unstable_by_key(|&i| {
+            let w = writes[i];
+            let Write::PlaceEntity(id, _) = w.op else {
+                unreachable!()
+            };
+            (
+                profile_key(&self.rules.cell_placements[id.0 as usize]),
+                w.event.subject,
+                w.event.source,
+                w.event.target,
+                w.event.target_cell,
+                w.event.caster_house,
+            )
+        });
+        let mut claims = self.prepared_topology_cells(topology);
+        budget.spend_topology(topology.len().saturating_add(external_cells.len()), origin)?;
+        claims.extend_from_slice(external_cells);
+        claims.extend(self.topology_ground_destinations(topology));
+        for w in writes.iter() {
+            if let (SlotTarget::Entity(entity), Write::Transform(template, _)) = (w.target, w.op) {
+                budget.spend_topology(
+                    self.rules.templates()[template.0 as usize]
+                        .footprint
+                        .len()
+                        .max(1),
+                    w.rule,
+                )?;
+                if let Some(cells) = self
+                    .transform_pose(entity, template)
+                    .and_then(|pose| self.template_cells(template, pose.position.cell_floor()))
+                {
+                    claims.extend(cells);
+                }
+            }
+        }
+        budget.spend_topology(sort_work(claims.len()), origin)?;
+        claims.sort_unstable();
+        claims.dedup();
+        let map = self.map.as_ref().expect("placement requires map");
+        let Some(bounds) = map.bounds() else {
+            let mut diagnostics = Vec::new();
+            for index in order {
+                let write = writes[index];
+                let Write::PlaceEntity(id, _) = write.op else {
+                    unreachable!()
+                };
+                let profile = self.rules.cell_placements[id.0 as usize];
+                budget.spend_topology(self.houses.len(), write.rule)?;
+                if self.house_tags.total(profile.count_tag) < profile.max_existing {
+                    diagnostics.push((write.rule, DiagnosticKind::PlacementNoLegalCell));
+                }
+            }
+            return Ok(diagnostics);
+        };
+        let mut births: Vec<TemplateId> = Vec::new();
+        let mut diagnostics = Vec::new();
+        let launches = writes
+            .iter()
+            .filter(|w| matches!(w.op, Write::Launch(..)))
+            .count();
+        budget.spend_topology(writes.len(), origin)?;
+        let (retired_storage, retired_registry) = self.transform_retired_slots(writes);
+        let available = available_births(
+            self.entities.available(),
+            self.registry.available(),
+            retired_storage,
+            retired_registry,
+            launches.saturating_add(external_births),
+        );
+        for i in order {
+            let w = writes[i];
+            let Write::PlaceEntity(id, _) = w.op else {
+                unreachable!()
+            };
+            let profile = self.rules.cell_placements[id.0 as usize];
+            let mut staged = 0_u32;
+            budget.spend_topology(self.houses.len(), w.rule)?;
+            for template in &births {
+                let tags = &self.rules.templates()[template.0 as usize].tags;
+                budget.spend_topology(tags.len().max(1), w.rule)?;
+                staged += u32::from(tags.contains(&profile.count_tag));
+            }
+            if self
+                .house_tags
+                .total(profile.count_tag)
+                .saturating_add(staged)
+                >= profile.max_existing
+            {
+                continue;
+            }
+            if births.len() >= available {
+                return Err((w.rule, DiagnosticKind::EntityCapacity));
+            }
+            let len = bounds.len();
+            let limit = len.min(profile.max_candidates as usize);
+            let entropy = conditions::event_entropy(self.frame, w.event, profile.seed);
+            let (start, step) = match profile.order {
+                CellPlacementOrder::RowMajor => (0, 1),
+                CellPlacementOrder::DeterministicRandom => {
+                    let start = (entropy % len as u64) as usize;
+                    let mut step = ((entropy.rotate_left(29) % len as u64) as usize).max(1);
+                    for _ in 0..64 {
+                        if gcd(step, len) == 1 {
+                            break;
+                        }
+                        step = if step + 1 >= len { 1 } else { step + 1 };
+                    }
+                    if gcd(step, len) != 1 {
+                        step = 1;
+                    }
+                    (start, step)
+                }
+            };
+            let mut selected = None;
+            let mut at = start;
+            for _ in 0..limit {
+                budget.spend_topology(1, w.rule)?;
+                let cell = CellCoord {
+                    x: (i64::from(bounds.min().x) + (at % bounds.width()) as i64) as i32,
+                    y: (i64::from(bounds.min().y) + (at / bounds.width()) as i64) as i32,
+                };
+                at = ((at as u128 + step as u128) % len as u128) as usize;
+                let footprint_work = self.rules.templates()[profile.template.0 as usize]
+                    .footprint
+                    .len()
+                    .max(1);
+                let search_work = claims.len().checked_ilog2().unwrap_or(0) as usize + 1;
+                budget.spend_topology(footprint_work.saturating_mul(search_work + 1), w.rule)?;
+                let Some(cells) = self.template_cells(profile.template, cell) else {
+                    continue;
+                };
+                if cells.iter().any(|cell| {
+                    map.cell(*cell).is_none_or(|terrain| {
+                        terrain.blocked || !profile.land_types.contains_code(terrain.land_type)
+                    }) || claims.binary_search(cell).is_ok()
+                        || self.actual_ground_occupant(*cell).is_some()
+                        || !self.nonexclusive_cell_empty(*cell)
+                }) || !self.can_spawn_topology(profile.template, Position::at_cell_center(cell))
+                {
+                    continue;
+                }
+                for cell in cells {
+                    let index = claims
+                        .binary_search(&cell)
+                        .expect_err("candidate excludes claims");
+                    budget.spend_topology(claims.len().saturating_sub(index) + 1, w.rule)?;
+                    claims.insert(index, cell);
+                }
+                selected = Some(cell);
+                break;
+            }
+            if let Some(cell) = selected {
+                budget.reserve(w.rule)?;
+                writes[i].op = Write::PlaceEntity(id, Some(cell));
+                births.push(profile.template);
+            } else {
+                diagnostics.push((
+                    w.rule,
+                    if limit == len {
+                        DiagnosticKind::PlacementNoLegalCell
+                    } else {
+                        DiagnosticKind::PlacementSearchExhausted
+                    },
+                ));
+            }
+        }
+        Ok(diagnostics)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::available_births;
+
+    #[test]
+    fn independent_retiring_slots_remain_reserved_for_transforms() {
+        assert_eq!(available_births(1, 2, 1, 0, 0), 0);
+        assert_eq!(available_births(2, 1, 0, 1, 0), 0);
+        assert_eq!(available_births(2, 2, 1, 0, 1), 0);
+        assert_eq!(available_births(3, 3, 1, 0, 1), 1);
+    }
+}

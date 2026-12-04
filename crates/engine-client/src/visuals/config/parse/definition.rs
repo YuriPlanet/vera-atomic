@@ -494,6 +494,27 @@ pub(super) fn compile(
             "Tint, Light and Debris require the primary Visual",
         ));
     }
+    let primary_flag = |fields: &mut Fields, key: &str, default: bool| -> Result<bool, IniError> {
+        match fields.remove(key) {
+            None => Ok(default),
+            Some((_, value)) if value == "yes" => Ok(true),
+            Some((_, value)) if value == "no" => Ok(false),
+            Some((at, _)) => Err(error(
+                source,
+                section,
+                at,
+                format!("{key} must be yes or no"),
+            )),
+        }
+    };
+    let (pickable, pick_through) = if layer_name.is_none() {
+        (
+            primary_flag(fields, "Pickable", true)?,
+            primary_flag(fields, "PickThrough", false)?,
+        )
+    } else {
+        (true, false)
+    };
     let visual = VisualDef {
         template_id: template.0,
         template_name: name.into(),
@@ -501,6 +522,8 @@ pub(super) fn compile(
         image,
         palette,
         optional,
+        pickable,
+        pick_through,
         connectivity,
         vpl,
         anchor,

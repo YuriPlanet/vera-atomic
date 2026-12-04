@@ -4,6 +4,7 @@
 use super::*;
 
 mod leaf;
+mod weighted;
 
 #[derive(Clone, Copy)]
 struct LeafBinding {
@@ -34,19 +35,32 @@ impl Sim {
         if writes
             .leaves
             .iter()
-            .any(|(_, op, _)| matches!(op, Effect::Ref(_)))
+            .any(|(_, op, _)| matches!(op, Effect::Ref(_) | Effect::ChooseWeighted(_)))
         {
             let roots = std::mem::take(&mut writes.leaves);
             for (rule, root, event) in roots {
                 let mut stack = vec![(root, 0usize)];
                 while let Some((op, depth)) = stack.pop() {
-                    let Effect::Ref(id) = op else {
-                        writes.leaves.push((rule, op, event));
-                        continue;
+                    let id = match op {
+                        Effect::ChooseWeighted(id) => {
+                            if depth >= effects::MAX_REFERENCE_NODES {
+                                return Err((rule, DiagnosticKind::EffectWorkLimit));
+                            }
+                            let selected = self.choose_weighted(event, id, rule, budget)?;
+                            stack.push((Effect::Ref(selected), depth + 1));
+                            continue;
+                        }
+                        Effect::Ref(id) => {
+                            if depth >= effects::MAX_REFERENCE_NODES {
+                                return Err((rule, DiagnosticKind::EffectWorkLimit));
+                            }
+                            id
+                        }
+                        _ => {
+                            writes.leaves.push((rule, op, event));
+                            continue;
+                        }
                     };
-                    if depth >= effects::MAX_REFERENCE_NODES {
-                        return Err((rule, DiagnosticKind::EffectWorkLimit));
-                    }
                     spend_effect_work(&mut budget.effects, 1, rule)?;
                     let def = &self.rules.effects[id.0 as usize];
                     if let Some(op) = def.op {
@@ -99,6 +113,13 @@ impl Sim {
                     next.take().or_else(|| stack.pop())
                 {
                     match effect {
+                        Effect::ChooseWeighted(id) => {
+                            if depth >= effects::MAX_REFERENCE_NODES {
+                                return Err((rule, DiagnosticKind::EffectWorkLimit));
+                            }
+                            let selected = self.choose_weighted(event, id, rule, budget)?;
+                            stack.push((event, Effect::Ref(selected), depth + 1, rebound));
+                        }
                         Effect::SearchArea(actor, id, child) => {
                             if depth >= effects::MAX_REFERENCE_NODES {
                                 return Err((rule, DiagnosticKind::EffectWorkLimit));

@@ -133,6 +133,7 @@ impl Sim {
         let movement = &mut self.movement;
         let unit = movement.units.get_mut(i as u32).expect("active unit");
         let anchor = movement.anchors[i].as_mut().expect("active anchor");
+        let exclusive = !anchor.nonexclusive;
         match action {
             MotionAction::Contact { .. }
             | MotionAction::ContactDeferred
@@ -144,7 +145,9 @@ impl Sim {
                 actual,
             } => {
                 let released = if actual == from { reserved } else { from };
-                movement.occupancy.remove(released, entity);
+                if exclusive {
+                    movement.occupancy.remove(released, entity);
+                }
                 anchor.cell = Some(actual);
                 unit.reserved = None;
                 unit.retreat = false;
@@ -206,8 +209,10 @@ impl Sim {
                 ..
             } => {
                 if from != to {
-                    movement.occupancy.remove(from, entity);
-                    movement.occupancy.insert(to, entity);
+                    if exclusive {
+                        movement.occupancy.remove(from, entity);
+                        movement.occupancy.insert(to, entity);
+                    }
                     anchor.cell = Some(to);
                 }
                 anchor.facing = facing;
@@ -233,7 +238,9 @@ impl Sim {
                         .reserved
                         .take()
                         .expect("retreat retains destination reservation");
-                    movement.occupancy.remove(to, entity);
+                    if exclusive {
+                        movement.occupancy.remove(to, entity);
+                    }
                     unit.retreat = false;
                     unit.path.clear();
                     unit.replans = unit.replans.saturating_add(1);
@@ -323,12 +330,16 @@ impl Sim {
                     order.kind = OrderKind::Yielding;
                 }
                 if reserve {
-                    movement.occupancy.insert(to, entity);
+                    if exclusive {
+                        movement.occupancy.insert(to, entity);
+                    }
                     unit.reserved = Some(to);
                 }
                 anchor.facing = facing;
                 if arrived {
-                    movement.occupancy.remove(from, entity);
+                    if exclusive {
+                        movement.occupancy.remove(from, entity);
+                    }
                     unit.reserved = None;
                     anchor.cell = Some(to);
                     unit.path.pop_front();

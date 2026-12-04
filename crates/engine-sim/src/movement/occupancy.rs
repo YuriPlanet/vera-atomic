@@ -7,6 +7,7 @@ use super::{CellCoord, SlotHandle};
 pub(super) struct MotionReservations {
     overrides: Vec<Option<bool>>,
     touched: Vec<usize>,
+    nonexclusive: bool,
 }
 
 impl MotionReservations {
@@ -18,15 +19,24 @@ impl MotionReservations {
     }
 
     pub(super) fn occupied(&self, occupancy: &Occupancy, cell: CellCoord) -> bool {
+        if self.nonexclusive {
+            return false;
+        }
         let index = occupancy.index(cell);
         self.overrides[index].unwrap_or_else(|| occupancy.owners[index].is_some())
     }
 
     pub(super) fn set(&mut self, occupancy: &Occupancy, cell: CellCoord, occupied: bool) {
+        if self.nonexclusive {
+            return;
+        }
         let index = occupancy.index(cell);
         if self.overrides[index].replace(occupied).is_none() {
             self.touched.push(index);
         }
+    }
+    pub(super) fn set_nonexclusive(&mut self, nonexclusive: bool) {
+        self.nonexclusive = nonexclusive;
     }
 }
 

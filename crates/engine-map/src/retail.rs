@@ -164,6 +164,7 @@ pub struct LoadedMap {
 #[derive(Default)]
 pub struct ProjectionOptions {
     pub dynamic_walls: Vec<String>,
+    pub dynamic_crates: Vec<String>,
     pub dynamic_terrain: Vec<String>,
 }
 
@@ -179,6 +180,13 @@ pub struct RetailObjects {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WallDamageStage(pub u8);
 
+/// The one entity authority selected for a native overlay record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OverlayEntityKind {
+    Wall,
+    Crate,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OverlayRecord {
     pub cell: CellCoord,
@@ -187,8 +195,9 @@ pub struct OverlayRecord {
     pub data: Option<u8>,
     pub wall: bool,
     pub tiberium: bool,
+    pub crate_type: bool,
     /// The caller must materialize this record as an entity or reject the scene.
-    pub entity_selected: bool,
+    pub entity_selected: Option<OverlayEntityKind>,
 }
 
 impl OverlayRecord {
@@ -342,6 +351,11 @@ fn project(
         .iter()
         .map(|name| name.to_ascii_lowercase())
         .collect();
+    let dynamic_crates: BTreeSet<_> = options
+        .dynamic_crates
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
     let mut terrain = BTreeMap::<CellCoord, Vec<&str>>::new();
     for (cell, name) in &parsed.terrain {
         terrain.entry(*cell).or_default().push(name);
@@ -407,7 +421,24 @@ fn project(
                 let wall = typ.is_some_and(|typ| enabled(native::value(rules, typ, "wall"), false));
                 let tiberium =
                     typ.is_some_and(|typ| enabled(native::value(rules, typ, "tiberium"), false));
-                let entity_selected = wall && typ.is_some_and(|typ| dynamic_walls.contains(typ));
+                let crate_type =
+                    typ.is_some_and(|typ| enabled(native::value(rules, typ, "crate"), false));
+                let selected_wall = wall && typ.is_some_and(|typ| dynamic_walls.contains(typ));
+                let selected_crate =
+                    crate_type && typ.is_some_and(|typ| dynamic_crates.contains(typ));
+                let entity_selected = match (selected_wall, selected_crate) {
+                    (true, true) => {
+                        return Err(MapError::new(
+                            name,
+                            "OverlayPack",
+                            Some(cell.coord),
+                            "overlay selected as both wall and crate",
+                        ));
+                    }
+                    (true, false) => Some(OverlayEntityKind::Wall),
+                    (false, true) => Some(OverlayEntityKind::Crate),
+                    (false, false) => None,
+                };
                 objects.overlays.push(OverlayRecord {
                     cell: cell.coord,
                     id: overlay,
@@ -415,10 +446,13 @@ fn project(
                     data: parsed.overlay_data.as_ref().map(|data| data[idx]),
                     wall,
                     tiberium,
+                    crate_type,
                     entity_selected,
                 });
-                blocked |= overlay_blocked[usize::from(overlay)] && !entity_selected;
-                if let Some(material) = overlay_materials[usize::from(overlay)] {
+                blocked |= overlay_blocked[usize::from(overlay)] && entity_selected.is_none();
+                if entity_selected != Some(OverlayEntityKind::Crate)
+                    && let Some(material) = overlay_materials[usize::from(overlay)]
+                {
                     land_type = material;
                 }
             }

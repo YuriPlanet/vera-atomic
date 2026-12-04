@@ -88,7 +88,8 @@ fn imported() -> LoadedMap {
             data: Some(if y == 1 { 0x10 } else { 0 }),
             wall: true,
             tiberium: false,
-            entity_selected: true,
+            crate_type: false,
+            entity_selected: Some(engine_map::retail::OverlayEntityKind::Wall),
         })
         .collect();
     LoadedMap {

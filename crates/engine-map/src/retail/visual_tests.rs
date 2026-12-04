@@ -332,6 +332,7 @@ fn packed_retail_objects_preserve_data_and_only_opted_in_objects_unblock() {
     assert_eq!(default.objects.terrain[0].name, "TREE01");
     let options = ProjectionOptions {
         dynamic_walls: vec!["wall".into()],
+        dynamic_crates: vec![],
         dynamic_terrain: vec!["tree01".into()],
     };
     let mapped =
@@ -346,6 +347,7 @@ fn packed_retail_objects_preserve_data_and_only_opted_in_objects_unblock() {
             .find(|item| item.cell == wall)
             .unwrap()
             .entity_selected
+            .is_some()
     );
     assert!(mapped.objects.terrain[0].entity_selected);
     assert!(
@@ -366,7 +368,8 @@ fn wall_damage_stage_preserves_the_original_byte() {
         data: Some(0xa5),
         wall: true,
         tiberium: false,
-        entity_selected: true,
+        crate_type: false,
+        entity_selected: Some(OverlayEntityKind::Wall),
     };
     assert_eq!(record.wall_damage_stage(), Some(WallDamageStage(10)));
     assert_eq!(record.data, Some(0xa5));
@@ -391,6 +394,7 @@ fn selected_records_remove_only_their_own_blocking_contribution() {
     );
     let options = ProjectionOptions {
         dynamic_walls: vec!["WALL".into()],
+        dynamic_crates: vec![],
         dynamic_terrain: vec!["Tree01".into()],
     };
     let projected =
@@ -405,6 +409,7 @@ fn selected_records_remove_only_their_own_blocking_contribution() {
             .find(|item| item.cell == wall)
             .unwrap()
             .entity_selected
+            .is_some()
     );
     assert_eq!(
         projected
@@ -452,5 +457,59 @@ fn structure_projection_retains_even_outside_playfield_records() {
             .map
             .cell(projected.objects.structures[0].cell)
             .is_none()
+    );
+}
+
+#[test]
+fn crate_projection_is_explicit_and_preserves_underlying_land() {
+    let mut source = Source::new();
+    source.files.insert("rulesmd.ini".into(), Arc::from(&b"[Clear]\nTrack=1\n[Water]\nTrack=0\n[OverlayTypes]\n0=box\n1=ore\n[box]\nCrate=yes\nLand=Water\n[ore]\nTiberium=yes\n"[..]));
+    let map = map_with_two_overlays();
+    let plain = project_map("box.map", map.as_bytes(), &source).unwrap();
+    let options = ProjectionOptions {
+        dynamic_crates: vec!["BOX".into()],
+        ..ProjectionOptions::default()
+    };
+    let selected = project_map_with_options("box.map", map.as_bytes(), &source, &options).unwrap();
+    let cell = CellCoord { x: 12, y: 14 };
+    let record = selected
+        .objects
+        .overlays
+        .iter()
+        .find(|item| item.cell == cell)
+        .unwrap();
+    assert!(record.crate_type);
+    assert_eq!(record.entity_selected, Some(OverlayEntityKind::Crate));
+    assert_eq!(
+        plain
+            .objects
+            .overlays
+            .iter()
+            .find(|item| item.cell == cell)
+            .unwrap()
+            .entity_selected,
+        None
+    );
+    assert_eq!(selected.map.cell(cell).unwrap().land_type, 0);
+    assert!(!selected.map.cell(cell).unwrap().blocked);
+}
+
+#[test]
+fn one_native_overlay_cannot_select_both_wall_and_crate() {
+    let mut source = Source::new();
+    source.files.insert("rulesmd.ini".into(), Arc::from(&b"[Clear]\nTrack=1\n[OverlayTypes]\n0=hybrid\n1=ore\n[hybrid]\nWall=yes\nCrate=yes\n[ore]\nTiberium=yes\n"[..]));
+    let options = ProjectionOptions {
+        dynamic_walls: vec!["hybrid".into()],
+        dynamic_crates: vec!["hybrid".into()],
+        ..ProjectionOptions::default()
+    };
+    assert!(
+        project_map_with_options(
+            "overlap.map",
+            map_with_two_overlays().as_bytes(),
+            &source,
+            &options
+        )
+        .is_err()
     );
 }

@@ -11,6 +11,17 @@ impl Sim {
         budget: &mut DerivedBudget,
         firepower: Option<i64>,
     ) -> BucketResult<PreparedWrites> {
+        self.prepare_writes_with_claims(writes, budget, firepower, &[], 0)
+    }
+
+    pub(in crate::events) fn prepare_writes_with_claims(
+        &self,
+        writes: &mut Vec<PendingWrite>,
+        budget: &mut DerivedBudget,
+        firepower: Option<i64>,
+        external_cells: &[CellCoord],
+        external_births: usize,
+    ) -> BucketResult<PreparedWrites> {
         // A weapon stage that commits this bucket owns its fee until this
         // preflight succeeds. Other operations affected by the same writes
         // still receive their normal refund authorization.
@@ -150,6 +161,7 @@ impl Sim {
             for write in writes.iter() {
                 if let (SlotTarget::Entity(entity), Write::Transform(template, _)) =
                     (write.target, write.op)
+                    && !self.nonexclusive_template(template)
                 {
                     let position = self.position_slot(entity).expect("preflighted transform");
                     claims.extend(
@@ -190,6 +202,7 @@ impl Sim {
             for write in writes.iter() {
                 if let (SlotTarget::Entity(entity), Write::Transform(template, _)) =
                     (write.target, write.op)
+                    && !self.nonexclusive_template(template)
                 {
                     let origin = self
                         .position_slot(entity)
@@ -231,10 +244,12 @@ impl Sim {
                     )
                     .map_err(|()| (rule, DiagnosticKind::TopologyWorkLimit))?
                     .ok_or((rule, DiagnosticKind::InvalidTopology))?;
-                let claim = claims
-                    .binary_search(&destination)
-                    .expect_err("movement skips claimed cells");
-                claims.insert(claim, destination);
+                if !self.nonexclusive_entity(entity) {
+                    let claim = claims
+                        .binary_search(&destination)
+                        .expect_err("movement skips claimed cells");
+                    claims.insert(claim, destination);
+                }
                 destinations.push((entity, destination));
             }
             for write in writes.iter_mut() {
@@ -291,6 +306,34 @@ impl Sim {
             self.append_operation_refund(writes, operation, origin, &retired);
         }
         self.prepare_enqueues(writes, &enqueue_blocked)?;
+        let placement_diagnostics = self.prepare_placements(
+            writes,
+            &prepared_topology,
+            budget,
+            external_cells,
+            external_births,
+        )?;
+        let (departures, arrivals) = self.topology_contact_changes(&prepared_topology);
+        let cell_contacts = if arrivals.is_empty() {
+            Vec::new()
+        } else {
+            let origin = *writes
+                .iter()
+                .find(|write| matches!(write.op, Write::Topology(_)))
+                .expect("prepared topology has an origin");
+            let contacts = self
+                .cell_contact_batch(
+                    &departures,
+                    &arrivals,
+                    Some(origin.event),
+                    &mut budget.topology_remaining,
+                )
+                .map_err(|()| (origin.rule, DiagnosticKind::TopologyWorkLimit))?;
+            for _ in &contacts {
+                budget.reserve(origin.rule)?;
+            }
+            contacts
+        };
         let has_transfers = writes
             .iter()
             .any(|write| matches!(write.op, Write::Transfer(..) | Write::TileTransfer(..)));
@@ -327,13 +370,20 @@ impl Sim {
         let (retired_storage, retired_external) = self.transform_retired_slots(writes);
         let mut launch_capacity = (self.registry.available() - retired_external)
             .min(self.entities.available() - retired_storage);
+        launch_capacity = launch_capacity.saturating_sub(
+            writes
+                .iter()
+                .filter(|write| matches!(write.op, Write::PlaceEntity(_, Some(_))))
+                .count(),
+        );
         while read < writes.len() {
             let mut merged = writes[read];
             read += 1;
             while let Some(next) = writes.get(read)
                 && !matches!(
                     merged.op,
-                    Write::Launch(..)
+                    Write::PlaceEntity(..)
+                        | Write::Launch(..)
                         | Write::Enqueue(..)
                         | Write::Move(..)
                         | Write::Transfer(..)
@@ -470,6 +520,8 @@ impl Sim {
             topology: prepared_topology,
             retired,
             refund_operations,
+            placement_diagnostics,
+            cell_contacts,
         })
     }
 

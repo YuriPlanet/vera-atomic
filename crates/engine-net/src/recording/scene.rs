@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! V38 trusted scene layout; ordinary command opcodes are unchanged.
+//! Trusted scene layout introduced in V38 and retained in V39.
 
 use super::*;
 use engine_sim::{

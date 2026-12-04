@@ -21,11 +21,8 @@ pub(super) struct OperationBucket<'a> {
     pub(super) chain: &'a mut ChainProgress,
     pub(super) frame_derived: &'a mut usize,
     pub(super) birth: Option<OperationBirth<'a>>,
-}
-
-pub(super) enum OperationCommit<'a> {
-    Product(OperationBirth<'a>),
-    Bucket(OperationBucket<'a>),
+    pub(super) relocation_contacts: Option<(usize, EffectOrigin)>,
+    pub(super) relocation_cells: &'a [(SlotHandle, CellCoord)],
 }
 
 impl Sim {
@@ -39,7 +36,7 @@ impl Sim {
         )
     }
 
-    /// Product-only orders use the same commit entry without spending event work.
+    /// Product-only orders materialize without spending event work.
     pub(crate) fn commit_operation_product(
         &mut self,
         caster: SlotHandle,
@@ -56,23 +53,13 @@ impl Sim {
             plan,
             origin: EffectOrigin::Ability(ability, caster),
         };
-        match self.commit_operation::<false>(OperationCommit::Product(birth)) {
-            Ok(Some((_, Some(child)))) => child,
-            _ => unreachable!("product-only commit creates an entity"),
-        }
+        self.materialize_operation_product(&birth)
     }
 
     pub(super) fn commit_operation<const TRACE: bool>(
         &mut self,
-        operation: OperationCommit<'_>,
+        bucket: OperationBucket<'_>,
     ) -> BucketResult<Option<(bool, Option<SlotHandle>)>> {
-        let bucket = match operation {
-            OperationCommit::Bucket(bucket) => bucket,
-            OperationCommit::Product(birth) => {
-                let child = self.materialize_operation_product(&birth);
-                return Ok(Some((true, Some(child))));
-            }
-        };
         let OperationBucket {
             context,
             writes,
@@ -81,6 +68,8 @@ impl Sim {
             chain,
             frame_derived,
             birth,
+            relocation_contacts,
+            relocation_cells,
         } = bucket;
         let mut budget =
             DerivedBudget::new(context.event.depth, chain.status.derived, *frame_derived);
@@ -88,7 +77,26 @@ impl Sim {
         if let Some(lane) = lanes.first() {
             budget.reserve(lane.rule)?;
         }
-        let prepared = self.prepare_writes(&mut writes.pending, &mut budget, context.firepower);
+        if let Some((count, origin)) = relocation_contacts {
+            for _ in 0..count {
+                budget.reserve(origin)?;
+            }
+        }
+        let mut external_cells: Vec<_> = relocation_cells.iter().map(|&(_, cell)| cell).collect();
+        if let Some(birth) = &birth
+            && !birth.plan.ballistic
+            && let Some(cells) =
+                self.template_cells(birth.plan.template, birth.plan.position.cell_floor())
+        {
+            external_cells.extend(cells);
+        }
+        let prepared = self.prepare_writes_with_claims(
+            &mut writes.pending,
+            &mut budget,
+            context.firepower,
+            &external_cells,
+            usize::from(birth.is_some()),
+        );
         self.topology_work_remaining = budget.topology_remaining;
         let prepared = prepared?;
         if let Some(ref birth) = birth {

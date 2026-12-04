@@ -608,7 +608,9 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         replayed.len(),
         replayed.last().unwrap()
     );
-    assert_eq!(digest, 0xd95b_8b13_6381_d244);
+    // V39 replaces the adjacent-cell crate search with same-cell contact,
+    // changing the award timing and the ensuing deterministic match.
+    assert_eq!(digest, 0xe155_90d0_27bc_aefb);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(

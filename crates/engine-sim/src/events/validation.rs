@@ -7,6 +7,22 @@ use engine_schema::ValueInput;
 mod entities;
 pub(super) mod primitives;
 
+pub(crate) fn validate_placement_houses(
+    rules: &Rules,
+    house_count: u32,
+    unsupported: &mut InitError,
+) {
+    for (index, profile) in rules.cell_placements.iter().enumerate() {
+        if u32::from(profile.house) >= house_count {
+            unsupported.reject(
+                RuntimeUnsupported::CellPlacement(engine_schema::CellPlacementId(index as u32)),
+                None,
+                RuntimeUnsupportedReason::Field("House (must refer to an available player slot)"),
+            );
+        }
+    }
+}
+
 fn valid_ground_surfaces(surfaces: engine_schema::SurfaceMask) -> bool {
     surfaces.0 & 3 != 0 && surfaces.0 & !7 == 0
 }
@@ -208,6 +224,7 @@ pub(crate) fn compute_unsupported(
             && matches!(
                 e.event,
                 EventKind::CellEntered
+                    | EventKind::CellContact
                     | EventKind::Landed
                     | EventKind::LandingBlocked
                     | EventKind::Contact
@@ -225,6 +242,7 @@ pub(crate) fn compute_unsupported(
             | EventKind::EnterContainer
             | EventKind::ExitContainer
             | EventKind::CellEntered
+            | EventKind::CellContact
             | EventKind::Fire
             | EventKind::Landed
             | EventKind::LandingBlocked

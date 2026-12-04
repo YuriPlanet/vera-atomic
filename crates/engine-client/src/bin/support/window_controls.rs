@@ -571,6 +571,7 @@ impl super::App {
                     select_drag(
                         &camera,
                         &self.display_frame.entities,
+                        &self.display_sprites,
                         layout.tactical,
                         start,
                         self.cursor,

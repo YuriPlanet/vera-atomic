@@ -193,7 +193,11 @@ impl Sim {
         body.ground_facing = vector_motion::vector_facing(facing, 0);
         self.entities.vector_bodies.insert(entity.slot, body);
     }
-    pub(super) fn air_landing_cell(&self, center: CellCoord) -> Option<CellCoord> {
+    pub(super) fn air_landing_cell(
+        &self,
+        entity: SlotHandle,
+        center: CellCoord,
+    ) -> Option<CellCoord> {
         let map = self.map.as_deref()?;
         for radius in 0_i32..=4 {
             for dy in -radius..=radius {
@@ -209,7 +213,8 @@ impl Sim {
                     if map
                         .cell(cell)
                         .is_some_and(|c| movement::terrain_allows(None, c))
-                        && self.movement.cell_available(Some(map), cell)
+                        && (self.nonexclusive_entity(entity)
+                            || self.movement.cell_available(Some(map), cell))
                     {
                         return Some(cell);
                     }

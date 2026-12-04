@@ -92,8 +92,9 @@ impl Sim {
             target_cell.into_iter().map(Some).collect()
         };
         let cell_work = child.footprint.len().max(1);
-        let unoccupied =
-            child.blueprint.unwrap_or(false) || self.template_air_profile(template).is_some();
+        let unoccupied = child.blueprint.unwrap_or(false)
+            || self.template_air_profile(template).is_some()
+            || self.nonexclusive_template(template);
         for cell in &candidates {
             if cell_work
                 > MAX_PRODUCTION_EXIT_CELL_WORK - self.production.work.exit_cell_budget_used

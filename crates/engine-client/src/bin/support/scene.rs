@@ -11,7 +11,7 @@ use std::{
 use engine_client::ini::{self, Section, required};
 use engine_map::{CellCoord, StaticMap};
 use engine_math::SimFixed;
-use engine_schema::Symbols;
+use engine_schema::{CellOccupancy, Rules, Symbols};
 use engine_sim::{Command, HouseId, HouseSetup, MAX_ENTITIES, MAX_PLAYERS, Position};
 
 const MAX_SCENE_BYTES: usize = 4 * 1024 * 1024;
@@ -60,7 +60,6 @@ impl SceneFile {
         let sections = ini::sections(source, text, MAX_ENTITIES + MAX_PLAYERS as usize + 1)?;
         let mut houses = BTreeMap::new();
         let mut spawns = Vec::new();
-        let mut occupied = BTreeSet::new();
         let mut grid = None;
         let mut retail = None;
         let mut retail_mappings = Vec::new();
@@ -74,6 +73,7 @@ impl SceneFile {
                 retail = Some(retail::RetailConfig::parse(source, line, &mut fields)?);
             } else if [
                 "RetailWall:",
+                "RetailCrate:",
                 "RetailTerrain:",
                 "RetailStructure:",
                 "RetailOwner:",
@@ -137,9 +137,6 @@ impl SceneFile {
                         .parse()
                         .map_err(|_| invalid(source, &section, line, "invalid Cell y"))?,
                 };
-                if !occupied.insert(cell) {
-                    return Err(invalid(source, &section, line, "duplicate spawn cell"));
-                }
                 spawns.push(Spawn {
                     line,
                     name: name.to_owned(),
@@ -248,13 +245,25 @@ impl SceneFile {
         &self,
         map: &StaticMap,
         symbols: &Symbols,
+        rules: &Rules,
     ) -> io::Result<(Vec<HouseSetup>, Vec<Command>)> {
         let mut setup = Vec::with_capacity(self.spawns.len());
+        let mut occupied = BTreeSet::new();
         for spawn in &self.spawns {
             let section = format!("Spawn:{}", spawn.name);
             let template = symbols
                 .template(&spawn.template)
                 .ok_or_else(|| invalid(&self.source, &section, spawn.line, "unknown Template"))?;
+            if rules.templates()[template.0 as usize].occupancy == CellOccupancy::Exclusive
+                && !occupied.insert(spawn.cell)
+            {
+                return Err(invalid(
+                    &self.source,
+                    &section,
+                    spawn.line,
+                    "duplicate exclusive spawn cell",
+                ));
+            }
             if map.cell(spawn.cell).is_none_or(|cell| cell.blocked) {
                 return Err(invalid(
                     &self.source,
@@ -344,12 +353,22 @@ mod tests {
     }
 
     #[test]
+    fn authored_nonexclusive_spawn_may_share_an_existing_unit_cell() {
+        let scene = SceneFile::parse("scene.ini", "[House:0]\nSide=0\nAlliance=0\n[Spawn:Unit]\nTemplate=Scout\nHouse=0\nCell=0,0\n[Spawn:Box]\nTemplate=Box\nHouse=0\nCell=0,0\n").unwrap();
+        let rules = crate::support::demo::RuleLayerFile::new(
+            "rules.ini".into(),
+            "[Entity:Box]\nOccupiesCell=no\n".into(),
+        );
+        let session = DemoSession::from_map_with_scene(map(), Some(&rules), &scene).unwrap();
+        assert_eq!(session.host.sim().entities().count(), 2);
+    }
+
+    #[test]
     fn malformed_houses_fields_spawns_and_map_positions_fail_closed() {
         for bad in [
             SCENE.replace("[House:0]", "[House:2]"),
             SCENE.replace("[House:0]", "[House:00]"),
             SCENE.replace("House=1", "House=2"),
-            SCENE.replace("Cell=0,0", "Cell=2,0"),
             SCENE.replace("Cell=0,0", "Cell=0,0,1"),
             SCENE.replace("Alliance=9", "Alliance=9\nTypo=1"),
             format!("{SCENE}\n[Spawn:First]\nTemplate=Scout\nHouse=0\nCell=1,0\n"),
@@ -365,11 +384,12 @@ mod tests {
             SCENE.replace("Template=Scout", "Template=Missing"),
             SCENE.replace("Cell=0,0", "Cell=3,0"),
             SCENE.replace("Cell=0,0", "Cell=9,0"),
+            SCENE.replace("Cell=0,0", "Cell=2,0"),
         ] {
             assert!(
                 SceneFile::parse("bad", &bad)
                     .unwrap()
-                    .assemble(&map(), &compiled.symbols)
+                    .assemble(&map(), &compiled.symbols, &compiled.rules)
                     .is_err()
             );
         }

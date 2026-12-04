@@ -4,16 +4,17 @@
 //! Resolve selected native map records against the authored rules and scene.
 use super::*;
 use engine_client::damage_stages::health_from_stage;
-use engine_map::retail::LoadedMap;
+use engine_map::retail::{LoadedMap, OverlayEntityKind};
 use engine_schema::{Compilation, RuleKind, TileResourceId};
 use engine_sim::{InitialEntitySpawn, InitialScene, InitialTileResource};
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
-enum ObjectHealth {
-    Full,
+enum RetailSpawnKind {
+    Terrain,
+    Crate,
     Wall { stage: u32, levels: u32 },
-    Fraction(i32),
+    Structure(i32),
 }
 #[derive(Clone)]
 struct Object {
@@ -21,7 +22,7 @@ struct Object {
     template: String,
     house: u32,
     facing: u16,
-    health: ObjectHealth,
+    kind: RetailSpawnKind,
 }
 
 pub(crate) struct RetailPlan {
@@ -46,7 +47,7 @@ impl RetailPlan {
         let mut objects = Vec::new();
         for overlay in &imported.objects.overlays {
             let Some(name) = &overlay.name else {
-                if overlay.entity_selected {
+                if overlay.entity_selected.is_some() {
                     return Err(io::Error::other("selected overlay has no native name").into());
                 }
                 continue;
@@ -55,7 +56,7 @@ impl RetailPlan {
             let ore_selected = overlay.tiberium && config.ore_overlays.contains(&key);
             let gem_selected = overlay.tiberium && config.gem_overlays.contains(&key);
             if (ore_selected && gem_selected)
-                || (overlay.entity_selected && (ore_selected || gem_selected))
+                || (overlay.entity_selected.is_some() && (ore_selected || gem_selected))
             {
                 return Err(io::Error::other(format!(
                     "retail overlay {name} at ({},{}) maps to multiple authorities",
@@ -68,7 +69,7 @@ impl RetailPlan {
             } else if gem_selected {
                 gems.push(overlay.cell);
             }
-            if overlay.entity_selected {
+            if overlay.entity_selected == Some(OverlayEntityKind::Wall) {
                 if !overlay.wall {
                     return Err(
                         io::Error::other(format!("selected overlay {name} is not a wall")).into(),
@@ -83,10 +84,40 @@ impl RetailPlan {
                     template: mapping.template.clone(),
                     house: config.neutral_house,
                     facing: 0,
-                    health: ObjectHealth::Wall {
+                    kind: RetailSpawnKind::Wall {
                         stage: u32::from(stage),
                         levels: mapping.damage_levels,
                     },
+                });
+            }
+            if overlay.entity_selected == Some(OverlayEntityKind::Crate) {
+                if !overlay.crate_type {
+                    return Err(io::Error::other(format!(
+                        "selected overlay {name} is not a crate"
+                    ))
+                    .into());
+                }
+                let mapping = config.crates.get(&key).ok_or_else(|| {
+                    io::Error::other(format!("selected crate {name} has no mapping"))
+                })?;
+                let terrain = imported
+                    .map
+                    .cell(overlay.cell)
+                    .ok_or_else(|| io::Error::other("selected crate lies outside the map"))?;
+                let is_water = terrain.land_type == 3;
+                if is_water != (mapping.surface == super::super::scene::retail::CrateSurface::Water)
+                {
+                    return Err(io::Error::other(format!(
+                        "crate {name} surface does not match its cell"
+                    ))
+                    .into());
+                }
+                objects.push(Object {
+                    cell: overlay.cell,
+                    template: mapping.template.clone(),
+                    house: config.neutral_house,
+                    facing: 0,
+                    kind: RetailSpawnKind::Crate,
                 });
             }
         }
@@ -106,7 +137,7 @@ impl RetailPlan {
                     template: template.clone(),
                     house: config.neutral_house,
                     facing: 0,
-                    health: ObjectHealth::Full,
+                    kind: RetailSpawnKind::Terrain,
                 });
             }
         }
@@ -128,7 +159,7 @@ impl RetailPlan {
                     facing: u16::from(structure.facing)
                         .wrapping_mul(256)
                         .wrapping_add(40960),
-                    health: ObjectHealth::Fraction(structure.health),
+                    kind: RetailSpawnKind::Structure(structure.health),
                 });
             }
         }
@@ -205,9 +236,18 @@ impl RetailPlan {
                 io::Error::other(format!("unknown retail template {}", object.template))
             })?;
             let definition = &compiled.rules.templates()[template.0 as usize];
+            if matches!(object.kind, RetailSpawnKind::Crate)
+                != (definition.occupancy == engine_schema::CellOccupancy::NonExclusive)
+                && !matches!(object.kind, RetailSpawnKind::Structure(_))
+            {
+                return Err(io::Error::other(format!(
+                    "retail template {} has incompatible cell occupancy",
+                    object.template
+                )));
+            }
             if matches!(
-                object.health,
-                ObjectHealth::Full | ObjectHealth::Wall { .. }
+                object.kind,
+                RetailSpawnKind::Terrain | RetailSpawnKind::Wall { .. } | RetailSpawnKind::Crate
             ) && definition.locomotor.is_some_and(|id| {
                 compiled
                     .rules
@@ -224,14 +264,14 @@ impl RetailPlan {
                     })
             }) {
                 return Err(io::Error::other(format!(
-                    "retail wall or terrain template {} must occupy ground",
+                    "retail wall, terrain or crate template {} must occupy ground",
                     object.template
                 )));
             }
             let max = definition.max_hp;
-            let health_override = match object.health {
-                ObjectHealth::Full => None,
-                ObjectHealth::Wall { stage, levels } => Some(
+            let health_override = match object.kind {
+                RetailSpawnKind::Terrain | RetailSpawnKind::Crate => None,
+                RetailSpawnKind::Wall { stage, levels } => Some(
                     health_from_stage(
                         max.ok_or_else(|| io::Error::other("wall template requires vitality"))?,
                         levels,
@@ -243,7 +283,7 @@ impl RetailPlan {
                         ))
                     })?,
                 ),
-                ObjectHealth::Fraction(fraction) => {
+                RetailSpawnKind::Structure(fraction) => {
                     if !(1..=256).contains(&fraction) {
                         return Err(io::Error::other("structure health must be 1..=256"));
                     }
@@ -291,7 +331,7 @@ impl DemoSession {
         let config = scene
             .retail()
             .ok_or_else(|| io::Error::other("scene has no [Retail] mapping"))?;
-        let (houses, mut setup) = scene.assemble(&map, &compiled.symbols)?;
+        let (houses, mut setup) = scene.assemble(&map, &compiled.symbols, &compiled.rules)?;
         let position = setup
             .iter()
             .find_map(|command| match command {

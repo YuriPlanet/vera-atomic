@@ -346,6 +346,7 @@ impl Sim {
         let pending_before = self.damage.pending.len();
         let chains_before = self.damage.chains.len();
         let mut plan = None;
+        let mut relocation_contacts = Vec::new();
         let mut blocked = false;
         let ability = &self.rules.abilities[request.ability.0 as usize];
         let local = ability
@@ -523,24 +524,41 @@ impl Sim {
                     return Ok(None);
                 }
             }
-            self.commit_operation::<TRACE>(super::operation::OperationCommit::Bucket(
-                super::operation::OperationBucket {
-                    context: EventContext { event, firepower },
-                    writes: &mut writes,
-                    lanes,
-                    queue: &mut queue,
-                    chain: &mut chain,
-                    frame_derived,
-                    birth: birth.as_ref().map(|plan| super::operation::OperationBirth {
-                        caster: request.caster,
-                        house: request.house,
-                        ability: request.ability,
-                        target: request.target,
-                        plan,
-                        origin,
-                    }),
-                },
-            ))
+            if let Some(relocation) = &plan {
+                let arrivals: Vec<_> = relocation
+                    .iter()
+                    .copied()
+                    .filter(|&(entity, cell)| {
+                        self.position_slot(entity)
+                            .is_some_and(|position| position.cell_floor() != cell)
+                    })
+                    .collect();
+                let departures: Vec<_> = arrivals.iter().map(|&(entity, _)| entity).collect();
+                let mut remaining = self.topology_work_remaining;
+                let contacts =
+                    self.cell_contact_batch(&departures, &arrivals, Some(event), &mut remaining);
+                self.topology_work_remaining = remaining;
+                relocation_contacts =
+                    contacts.map_err(|()| (origin, DiagnosticKind::TopologyWorkLimit))?;
+            }
+            self.commit_operation::<TRACE>(super::operation::OperationBucket {
+                context: EventContext { event, firepower },
+                writes: &mut writes,
+                lanes,
+                queue: &mut queue,
+                chain: &mut chain,
+                frame_derived,
+                relocation_contacts: Some((relocation_contacts.len(), origin)),
+                relocation_cells: plan.as_deref().unwrap_or(&[]),
+                birth: birth.as_ref().map(|plan| super::operation::OperationBirth {
+                    caster: request.caster,
+                    house: request.house,
+                    ability: request.ability,
+                    target: request.target,
+                    plan,
+                    origin,
+                }),
+            })
         });
         let effective_writes = if request.trigger.weapon().is_some() {
             weapon_gameplay
@@ -580,6 +598,7 @@ impl Sim {
         let did_relocate = plan.is_some();
         if let Some(plan) = plan {
             self.commit_relocation(&plan);
+            queue.extend(relocation_contacts);
         }
         if immediate && let Some(op) = weapon_operation {
             self.commit_weapon_cast_effect(op);

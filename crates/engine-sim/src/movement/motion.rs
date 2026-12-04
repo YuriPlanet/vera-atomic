@@ -19,6 +19,10 @@ impl Sim {
                     slot: i as u32,
                     generation: self.entities.generations[i],
                 };
+                let nonexclusive = self.movement.anchors[i]
+                    .as_ref()
+                    .is_some_and(|anchor| anchor.nonexclusive);
+                self.movement.reservations.set_nonexclusive(nonexclusive);
                 let unit = self.movement.units.get(i as u32).expect("active unit");
                 // Finish an already reserved cell before pausing between cells.
                 if unit.combat_paused && unit.reserved.is_none() {
@@ -102,7 +106,8 @@ impl Sim {
                                     && pose.surface_id == 0
                                     && pose.position.cell_floor() == from
                             })
-                            && self.movement.occupancy.owner(from) == Some(entity)
+                            && (nonexclusive
+                                || self.movement.occupancy.owner(from) == Some(entity))
                             && map
                                 .cell(to)
                                 .is_some_and(|terrain| terrain_allows(Some(locomotor), terrain))

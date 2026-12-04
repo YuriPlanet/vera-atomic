@@ -253,6 +253,7 @@ impl Sim {
             Bucket::LandingBlocked => EventKind::LandingBlocked,
             Bucket::MotionTimeout => EventKind::MotionTimeout,
             Bucket::Contact => EventKind::Contact,
+            Bucket::CellContact => EventKind::CellContact,
             Bucket::CellEntered => EventKind::CellEntered,
             Bucket::Fire => EventKind::Fire,
             Bucket::StatusExpired(id) => EventKind::StatusExpired(id),

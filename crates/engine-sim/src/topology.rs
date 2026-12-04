@@ -71,8 +71,51 @@ impl Sim {
     pub(super) fn prepared_topology_cells(&self, prepared: &[PreparedTopology]) -> Vec<CellCoord> {
         prepared
             .iter()
+            .filter(|entry| !self.nonexclusive_entity(entry.op.entity()))
             .flat_map(|entry| entry.cells.iter().copied())
             .collect()
+    }
+
+    pub(super) fn topology_ground_destinations(
+        &self,
+        prepared: &[PreparedTopology],
+    ) -> Vec<CellCoord> {
+        prepared
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.op,
+                    TopologyOp::Exit { .. }
+                        | TopologyOp::Detach { .. }
+                        | TopologyOp::Place { .. }
+                        | TopologyOp::PlaceAt { .. }
+                )
+            })
+            .flat_map(|entry| entry.cells.iter().copied())
+            .collect()
+    }
+    pub(super) fn topology_contact_changes(
+        &self,
+        prepared: &[PreparedTopology],
+    ) -> (Vec<SlotHandle>, Vec<(SlotHandle, CellCoord)>) {
+        let departures = prepared.iter().map(|entry| entry.op.entity()).collect();
+        let arrivals = prepared
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.op,
+                    TopologyOp::Exit { .. } | TopologyOp::Detach { .. }
+                )
+            })
+            .flat_map(|entry| {
+                entry
+                    .cells
+                    .iter()
+                    .copied()
+                    .map(move |cell| (entry.op.entity(), cell))
+            })
+            .collect();
+        (departures, arrivals)
     }
     pub(super) fn topology_host(&self, entity: SlotHandle) -> Option<SlotHandle> {
         if !self.is_alive_slot(entity) {
@@ -176,6 +219,10 @@ impl Sim {
     pub(super) fn topology_blueprint_pending(&self, entity: SlotHandle) -> bool {
         self.topology_state(entity).blueprint
     }
+    pub(super) fn contact_spatial(&self, entity: SlotHandle) -> bool {
+        let state = self.topology_state(entity);
+        state.parent.is_none() && !state.blueprint
+    }
     pub(super) fn topology_facing(&self, entity: SlotHandle) -> u16 {
         match self.topology_state(entity).parent {
             Some(Parent::Attachment(host)) => self.movement.facing(host),
@@ -224,9 +271,14 @@ impl Sim {
         let locomotor = def
             .locomotor
             .and_then(|id| self.rules.locomotors.get(id.0 as usize));
-        let center_allowed = map
-            .cell(center)
-            .is_some_and(|cell| movement::terrain_allows(locomotor, cell));
+        let surface_neutral = self.nonexclusive_template(template) && locomotor.is_none();
+        let center_allowed = map.cell(center).is_some_and(|cell| {
+            if surface_neutral {
+                !cell.blocked
+            } else {
+                movement::terrain_allows(locomotor, cell)
+            }
+        });
         center_allowed
             && def
                 .footprint
@@ -238,8 +290,13 @@ impl Sim {
                         .checked_add(x)
                         .zip(center.y.checked_add(y))
                         .is_some_and(|(x, y)| {
-                            map.cell(CellCoord { x, y })
-                                .is_some_and(|c| c.allows_surface(1))
+                            map.cell(CellCoord { x, y }).is_some_and(|c| {
+                                if surface_neutral {
+                                    !c.blocked
+                                } else {
+                                    c.allows_surface(1)
+                                }
+                            })
                         })
                 })
     }
@@ -267,6 +324,10 @@ impl Sim {
                     map.cell(position.cell_floor())
                         .is_some_and(|c| c.allows_surface(1))
                 });
+        }
+        if self.nonexclusive_template(template) {
+            return movement::ground_spawn_cell_at_center(position).is_some()
+                && self.template_terrain_allows(template, position.cell_floor());
         }
         if !self.template_terrain_allows(template, position.cell_floor())
             || !self.movement.can_spawn(self.map.as_deref(), position)
@@ -320,6 +381,9 @@ impl Sim {
         if !self.template_terrain_allows(template, cell) {
             return None;
         }
+        if self.nonexclusive_template(template) {
+            return Some(pose);
+        }
         self.template_cells(template, cell)?
             .iter()
             .all(|&cell| {
@@ -362,6 +426,11 @@ impl Sim {
                 },
             );
         } else if self.map.is_some() {
+            if self.nonexclusive_template(template) {
+                self.movement.spawn_with_occupancy(entity, position, false);
+                self.add_nonexclusive_at(entity, position.cell_floor());
+                return;
+            }
             if self.rules.templates()[template.0 as usize].footprint.len() <= 1 {
                 self.movement.spawn(entity, position);
                 return;
@@ -373,6 +442,11 @@ impl Sim {
         }
     }
     fn occupy_cells(&mut self, entity: SlotHandle, position: Position, cells: &[CellCoord]) {
+        if self.nonexclusive_entity(entity) {
+            self.movement.spawn_with_occupancy(entity, position, false);
+            self.add_nonexclusive_at(entity, position.cell_floor());
+            return;
+        }
         self.movement.spawn(entity, position);
         let center = position.cell_floor();
         if cells.len() > 1 {
@@ -384,6 +458,14 @@ impl Sim {
     }
     pub(super) fn release_topology_occupancy(&mut self, entity: SlotHandle) {
         let state = self.topology_state(entity);
+        if state.parent.is_none()
+            && !state.blueprint
+            && let Some(pose) = self.spatial_pose_slot(entity)
+            && pose.layer == Layer::Ground
+            && pose.surface_id == 0
+        {
+            self.remove_nonexclusive_at(entity, pose.position.cell_floor());
+        }
         if self.map.is_some()
             && state.parent.is_none()
             && !state.blueprint

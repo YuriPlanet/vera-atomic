@@ -13,6 +13,18 @@ pub(crate) struct WallMapping {
     pub damage_levels: u32,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CrateSurface {
+    Land,
+    Water,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CrateMapping {
+    pub template: String,
+    pub surface: CrateSurface,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct RetailConfig {
     pub neutral_house: u32,
@@ -24,6 +36,7 @@ pub(crate) struct RetailConfig {
     pub ore_overlays: Vec<String>,
     pub gem_overlays: Vec<String>,
     pub walls: BTreeMap<String, WallMapping>,
+    pub crates: BTreeMap<String, CrateMapping>,
     pub trees: BTreeMap<String, String>,
     pub structures: BTreeMap<String, String>,
     pub owners: BTreeMap<String, u32>,
@@ -77,6 +90,7 @@ impl RetailConfig {
             ore_overlays: list(get(fields, "OreOverlays")?)?,
             gem_overlays: list(get(fields, "GemOverlays")?)?,
             walls: BTreeMap::new(),
+            crates: BTreeMap::new(),
             trees: BTreeMap::new(),
             structures: BTreeMap::new(),
             owners: BTreeMap::new(),
@@ -140,6 +154,28 @@ impl RetailConfig {
                         ));
                     }
                 }
+                "RetailCrate" => {
+                    let surface = match required(fields, source, section, line, "Surface")?.as_str()
+                    {
+                        "Land" => CrateSurface::Land,
+                        "Water" => CrateSurface::Water,
+                        _ => {
+                            return Err(invalid(
+                                source,
+                                section,
+                                line,
+                                "Surface must be Land or Water",
+                            ));
+                        }
+                    };
+                    if self
+                        .crates
+                        .insert(key, CrateMapping { template, surface })
+                        .is_some()
+                    {
+                        return Err(invalid(source, section, line, "duplicate crate mapping"));
+                    }
+                }
                 "RetailTerrain" => {
                     if self.trees.insert(key, template).is_some() {
                         return Err(invalid(source, section, line, "duplicate terrain mapping"));
@@ -163,6 +199,7 @@ impl RetailConfig {
     pub(crate) fn projection(&self) -> ProjectionOptions {
         ProjectionOptions {
             dynamic_walls: self.walls.keys().cloned().collect(),
+            dynamic_crates: self.crates.keys().cloned().collect(),
             dynamic_terrain: self.trees.keys().cloned().collect(),
         }
     }

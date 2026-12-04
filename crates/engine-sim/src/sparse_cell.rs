@@ -42,6 +42,13 @@ impl<T> SparseCellGrid<T> {
         }
     }
 
+    pub(super) fn entries(&self, index: usize) -> &[T] {
+        self.pages
+            .get(index / PAGE_SIZE)
+            .and_then(Option::as_ref)
+            .map_or(&[], |page| page.cells[index % PAGE_SIZE].as_slice())
+    }
+
     pub(super) fn get<K: Ord>(
         &self,
         index: usize,

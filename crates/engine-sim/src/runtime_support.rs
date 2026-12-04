@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use engine_schema::{
-    AbilityId, CastStepId, Component, ConditionOp, EffectId, EffectOp, EventId, EventOp, StatusId,
-    TileResourceId,
+    AbilityId, CastStepId, CellPlacementId, Component, ConditionOp, EffectId, EffectOp, EventId,
+    EventOp, StatusId, TileResourceId,
 };
 use std::fmt;
 
@@ -16,6 +16,7 @@ pub enum RuntimeUnsupported {
     Entity(TemplateId),
     Status(StatusId),
     TileResource(TileResourceId),
+    CellPlacement(CellPlacementId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

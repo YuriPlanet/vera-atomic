@@ -255,6 +255,8 @@ pub enum DiagnosticKind {
     TileCapacityLimit,
     EntityCapacity,
     EffectWorkLimit,
+    PlacementNoLegalCell,
+    PlacementSearchExhausted,
     AreaWorkLimit,
     ConflictingDamageWrites,
     ConflictingCounterWrites,
@@ -308,6 +310,7 @@ pub use identity::EntityId;
 mod inspection;
 mod modifiers;
 mod movement;
+mod nonexclusive;
 mod operation_charge;
 mod operation_store;
 mod operations;
@@ -387,6 +390,9 @@ pub struct Sim {
     house_counter_index: Vec<Option<usize>>,
     roots: Vec<Event>,
     cell_entry_events: Vec<Event>,
+    nonexclusive: nonexclusive::Nonexclusive,
+    cell_contact_work_remaining: usize,
+    cell_contact_budget_exhausted: bool,
     operation_counter_events: Vec<Event>,
     pending_operation_funds: Vec<operation_store::OperationHandle>,
     flushing_operation_funds: bool,
@@ -473,6 +479,7 @@ impl Sim {
         let house_count = setups.len() as u32;
         let event_rules = events::EventRules::new(&rules);
         let mut unsupported = events::compute_unsupported(&rules, &event_rules, map.is_some());
+        events::validate_placement_houses(&rules, house_count, &mut unsupported);
         let gather = gather::Gather::new(&rules, map.is_some(), &mut unsupported);
         if !unsupported.details.is_empty() {
             return Err(unsupported);
@@ -504,6 +511,7 @@ impl Sim {
         let mut movement = movement::Movement::new(map.as_deref());
         movement.prewarm_zones(map.as_deref(), &rules);
         let tile_effects = tile_effects::TileEffects::new(map.as_deref());
+        let nonexclusive = nonexclusive::Nonexclusive::new(map.as_deref());
         let tile_resources = match prepared_resources {
             Some(resources) => resources,
             None => tile_resources::TileResources::prepare(map.as_deref(), &rules, None).map_err(
@@ -558,6 +566,9 @@ impl Sim {
             house_counter_index,
             roots: Vec::new(),
             cell_entry_events: Vec::new(),
+            nonexclusive,
+            cell_contact_work_remaining: nonexclusive::CONTACT_WORK_PER_FRAME,
+            cell_contact_budget_exhausted: false,
             operation_counter_events: Vec::new(),
             pending_operation_funds: Vec::new(),
             flushing_operation_funds: false,

@@ -1,6 +1,6 @@
 # 数据驱动遭遇战 AI
 
-指挥官按 House 授权，通过玩家使用的同一命令入口提交建造、选点、采集、集结、攻移和攻击。仿真负责权限、费用、能力、冷却及占位校验。录像保存这些普通命令与逐帧哈希，读回时直接执行录像输入。AI 的决策状态由应用层维护。当前格式基线为 Rules V26、State Hash V35、Replay V33；Classic 指挥官可使用具名 House 条件。[配置原稿](../crates/engine-client/scenarios/classic-ai/ai.ini) · [命令入口](../crates/engine-client/src/session.rs)
+指挥官按 House 授权，通过玩家使用的同一命令入口提交建造、选点、采集、集结、攻移和攻击。仿真负责权限、费用、能力、冷却及占位校验。录像保存这些普通命令与逐帧哈希，读回时直接执行录像输入。AI 的决策状态由应用层维护。当前代码格式为 Rules V29、State Hash V40、Replay V39；Classic 指挥官可使用具名 House 条件。[配置原稿](../crates/engine-client/scenarios/classic-ai/ai.ini) · [命令入口](../crates/engine-client/src/session.rs)
 
 ## 无头验收
 
@@ -47,7 +47,7 @@ $game = $env:VERA_ASSET_ROOT
 cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP --scene "$classic/retail-scene.ini" --rules "$classic/retail-rules.ini" --ai "$classic/ai.ini" --sidebar "$classic/sidebar.ini" --visuals "$classic/visuals.ini" --strings "$classic/strings.ini" --audio "$anytown/audio.ini"
 ```
 
-场景的 `[Retail]` 将列出的矿物覆盖物装配为瓦片库存，`OreAmount` 与 `GemAmount` 是每格初始值。零售专用规则入口设置金矿的 `Spread=0` 与可再生地形材料，合成场景仍使用原有规则。`[RetailWall:原名]` 声明实体模板与损坏段数，`[RetailTerrain:原名]` 映射树木，`[RetailStructure:原名]` 与 `[RetailOwner:原名]` 可显式映射地图建筑和所有者；未选择的墙和地形对象保留原地图投影；未映射的 `[Structures]` 记录仅保留为读取结果，不生成仿真建筑或画面。安装地图原始记录含 80 个建筑（其中 79 个锚点位于当前投影范围），本场景没有映射它们。原始墙段和建筑初始生命值、朝向在出生事件之前装配，所选对象与足迹冲突会拒绝启动。场景导入实体视为已落位；普通 `[Spawn]` 保持原有蓝图出生行为。墙体的生命值采用场景配置，不模拟原版覆盖物 Strength 的概率算法。原版树的直瞄由通用筛选器排除，溅射等效果仍能造成伤害；独立的可燃树 INI 用例验证状态与余烬。中立景物使用专用 House；F5 与录像复验保留启动时的结构化装配。[零售场景](../crates/engine-client/scenarios/classic-ai/retail-scene.ini) · [CnCNet L1](cncnet-l1.md)
+场景的 `[Retail]` 将列出的矿物覆盖物装配为瓦片库存，`OreAmount` 与 `GemAmount` 是每格初始值。零售专用规则入口设置金矿的 `Spread=0` 与可再生地形材料，合成场景仍使用原有规则。`[RetailCrate:原名]` 选择陆箱或水箱实体与表面，`[RetailWall:原名]` 声明实体模板与损坏段数，`[RetailTerrain:原名]` 映射树木，`[RetailStructure:原名]` 与 `[RetailOwner:原名]` 可显式映射地图建筑和所有者；未选择的墙、箱子和地形对象保留原地图投影；未映射的 `[Structures]` 记录仅保留为读取结果，不生成仿真建筑或画面。安装地图原始记录含 80 个建筑（其中 79 个锚点位于当前投影范围），本场景没有映射它们。原始墙段和建筑初始生命值、朝向在出生事件之前装配，所选对象与足迹冲突会拒绝启动。场景导入实体视为已落位；普通 `[Spawn]` 保持原有蓝图出生行为。墙体的生命值采用场景配置，不模拟原版覆盖物 Strength 的概率算法。原版树的直瞄由通用筛选器排除，溅射等效果仍能造成伤害；独立的可燃树 INI 用例验证状态与余烬。中立景物使用专用 House；F5 与录像复验保留启动时的结构化装配。[零售场景](../crates/engine-client/scenarios/classic-ai/retail-scene.ini) · [CnCNet L1](cncnet-l1.md)
 
 在现有安装资源的一次无头导入验收中，Anytown 投影含 10,286 个地格、305 个金矿格、165 个宝石格，以及已实体化的 95 段围墙和 504 棵树；80 条原始建筑记录有 79 个锚点处于投影范围，当前场景未选择这些建筑。资源再生和不扩散按原始矿格验证；窗口手感、GPU 及规模性能不由这一验收证明。
 

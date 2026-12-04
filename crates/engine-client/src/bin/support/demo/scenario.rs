@@ -108,7 +108,7 @@ impl DemoSession {
         scene: Option<&super::super::scene::SceneFile>,
     ) -> Result<Self, Box<dyn Error>> {
         if let Some(scene) = scene {
-            let (houses, setup) = scene.assemble(&map, &compiled.symbols)?;
+            let (houses, setup) = scene.assemble(&map, &compiled.symbols, &compiled.rules)?;
             return Ok(Self {
                 host: SessionHost::new_shared(map, compiled, houses, setup)?,
                 waypoints: [(0, 0); 3],

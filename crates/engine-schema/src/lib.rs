@@ -24,6 +24,10 @@ pub use rule_compiler::{
     TriggerMode, UiBindingId, UiButtonId, UiPanelId, UiSlotId, ValueExprId, ValueInput, ValueOp,
     WarheadId, WeaponSlotId,
 };
+pub use rule_compiler::{
+    CellOccupancy, CellPlacementDef, CellPlacementId, CellPlacementOrder, WeightedChoice,
+    WeightedChoiceDef, WeightedChoiceId,
+};
 pub use rule_compiler::{IniLayer, Kind as RuleKind, Symbol as RuleSymbol, compile_layers};
 pub use rule_sources::RuleSources;
 pub type EventKind = EventOp;
@@ -221,7 +225,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 28]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 29]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {
