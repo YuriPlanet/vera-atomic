@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::operations::{AdmissionOrder, AdmissionResult, OperationAdmission};
 
 impl Sim {
     pub(crate) fn auto_weapons<const TRACE: bool>(
@@ -239,40 +240,43 @@ impl Sim {
                 sequence_parent: None,
             };
             let ability = &self.rules.abilities[shot.ability.0 as usize];
-            if ability.cost.is_some() || !ability.start_conditions.is_empty() {
-                if recheck_shooter != Some(shot.source) {
-                    recheck_shooter = Some(shot.source);
-                    recheck_remaining = PER_SHOOTER;
+            if recheck_shooter != Some(shot.source) {
+                recheck_shooter = Some(shot.source);
+                recheck_remaining = PER_SHOOTER;
+            }
+            let allowance = recheck_frame.min(recheck_remaining);
+            let mut work = allowance;
+            let allowed = self.check_operation_admission(
+                OperationAdmission {
+                    ability: shot.ability,
+                    event,
+                    payment: ability
+                        .cost
+                        .map(|cost| (self.weapon_payer(shot.source, shot.ability), cost)),
+                    payment_work: true,
+                    order: AdmissionOrder::PaymentFirst,
+                },
+                &mut work,
+            );
+            let spent = allowance - work;
+            recheck_frame -= spent;
+            recheck_remaining -= spent;
+            match allowed {
+                AdmissionResult::Allowed => {}
+                AdmissionResult::InsufficientFunds | AdmissionResult::ConditionDenied => {
+                    continue;
                 }
-                let allowance = recheck_frame.min(recheck_remaining);
-                let mut work = allowance;
-                let allowed = self
-                    .weapon_can_pay(shot.source, shot.ability, &mut work)
-                    .and_then(|can_pay| {
-                        if can_pay {
-                            self.weapon_start_allowed(shot.ability, event, &mut work)
+                AdmissionResult::WorkLimit => {
+                    self.weapons.diagnostics.push(WeaponDiagnostic {
+                        entity: self.registry.id(shot.source),
+                        kind: if recheck_frame == 0 {
+                            WeaponDiagnosticKind::FrameBudget
                         } else {
-                            Ok(false)
-                        }
+                            WeaponDiagnosticKind::ShooterBudget
+                        },
                     });
-                let spent = allowance - work;
-                recheck_frame -= spent;
-                recheck_remaining -= spent;
-                match allowed {
-                    Ok(true) => {}
-                    Ok(false) => continue,
-                    Err(()) => {
-                        self.weapons.diagnostics.push(WeaponDiagnostic {
-                            entity: self.registry.id(shot.source),
-                            kind: if recheck_frame == 0 {
-                                WeaponDiagnosticKind::FrameBudget
-                            } else {
-                                WeaponDiagnosticKind::ShooterBudget
-                            },
-                        });
-                        finished_shooter = Some(shot.source);
-                        continue;
-                    }
+                    finished_shooter = Some(shot.source);
+                    continue;
                 }
             }
             // Capture before dispatch: a successful effect can destroy either
@@ -384,9 +388,9 @@ impl Sim {
                 } else {
                     self.weapons.bursts.remove(shot.source.slot);
                 }
-                self.timers.set(
-                    TimerTarget::Entity(shot.source),
-                    TimerKind::AbilityCooldown(shot.weapon_index),
+                self.set_weapon_cooldown(
+                    shot.source,
+                    shot.weapon_index,
                     self.frame.saturating_add(delay),
                 );
                 let template = self.entities.templates[shot.source.slot as usize];

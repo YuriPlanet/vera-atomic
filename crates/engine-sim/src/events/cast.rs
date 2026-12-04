@@ -175,84 +175,7 @@ pub(super) fn cast_effect_problem(
     None
 }
 
-struct CastBucket<'a, 'b> {
-    request: &'a CastExecution<'b>,
-    birth: Option<&'a crate::production::AbilityBirthPlan>,
-    event: EventContext,
-}
-
 impl Sim {
-    fn commit_cast_bucket_with_birth<const TRACE: bool>(
-        &mut self,
-        cast: CastBucket<'_, '_>,
-        writes: &mut BucketWrites,
-        lanes: Vec<sequence::Lane>,
-        queue: &mut Vec<Event>,
-        chain: &mut ChainProgress,
-        frame_derived: &mut usize,
-    ) -> BucketResult<Option<(bool, Option<SlotHandle>)>> {
-        let CastBucket {
-            request,
-            birth,
-            event: context,
-        } = cast;
-        let Some(birth) = birth else {
-            return self
-                .commit_bucket::<TRACE>(context, writes, lanes, queue, chain, frame_derived)
-                .map(|committed| Some((committed, None)));
-        };
-        let mut budget =
-            DerivedBudget::new(context.event.depth, chain.status.derived, *frame_derived);
-        budget.topology_remaining = self.topology_work_remaining;
-        if let Some(lane) = lanes.first() {
-            budget.reserve(lane.rule)?;
-        }
-        let prepared = self.prepare_writes(&mut writes.pending, &mut budget, context.firepower);
-        self.topology_work_remaining = budget.topology_remaining;
-        let prepared = prepared?;
-        let fits = writes.birth_fits(
-            self,
-            birth,
-            &prepared.topology,
-            &mut budget,
-            EffectOrigin::Cast(request.id, request.stage),
-        );
-        self.topology_work_remaining = budget.topology_remaining;
-        if !fits? {
-            return Ok(None);
-        }
-        let committed = lanes.is_empty() || !writes.pending.is_empty();
-        chain.status.derived += budget.reserved;
-        *frame_derived += budget.reserved;
-        self.damage.remaining = prepared.remaining;
-        let mut authorized = self.authorize_prepared_writes(prepared);
-        let child = self.materialize_ability_birth(
-            request.caster,
-            request.house,
-            request.ability,
-            birth,
-            request.target,
-        );
-        let mut commit_context = context;
-        if !lanes.is_empty() {
-            let token = chain.token(&mut self.damage);
-            let id = self.sequences.push(
-                sequence::Group::new(context, lanes, token),
-                context.event.sequence_parent,
-            );
-            commit_context.event.sequence_parent = Some(id);
-        }
-        authorized.retired.push(child);
-        self.commit_writes::<TRACE>(
-            &writes.pending,
-            &mut authorized,
-            commit_context,
-            queue,
-            chain,
-        );
-        Ok(Some((committed, Some(child))))
-    }
-
     /// Attach a fee only when the action has an effect, preserving sequence
     /// barriers and charging preview work to the current topology budget.
     pub(super) fn attach_ability_debit(
@@ -507,18 +430,24 @@ impl Sim {
                     return Ok(None);
                 }
             }
-            self.commit_cast_bucket_with_birth::<TRACE>(
-                CastBucket {
-                    request: &request,
-                    birth: birth.as_ref(),
-                    event: EventContext { event, firepower },
+            self.commit_operation::<TRACE>(super::operation::OperationCommit::Bucket(
+                super::operation::OperationBucket {
+                    context: EventContext { event, firepower },
+                    writes: &mut writes,
+                    lanes,
+                    queue: &mut queue,
+                    chain: &mut chain,
+                    frame_derived,
+                    birth: birth.as_ref().map(|plan| super::operation::OperationBirth {
+                        caster: request.caster,
+                        house: request.house,
+                        ability: request.ability,
+                        target: request.target,
+                        plan,
+                        origin,
+                    }),
                 },
-                &mut writes,
-                lanes,
-                &mut queue,
-                &mut chain,
-                frame_derived,
-            )
+            ))
         });
         writes.clear();
         self.event_writes = writes;

@@ -510,63 +510,79 @@ fn successful_product_that_destroys_its_factory_is_not_refunded() {
 }
 
 #[test]
-fn produced_event_can_enqueue_after_composite_order_releases_capacity() {
-    let compiled = compile_ini(
-        "unified-enqueue.ini",
-        include_str!("fixtures/unified_enqueue_on_produced.ini"),
-    )
-    .unwrap();
-    let factory = compiled.symbols.template("Factory").unwrap();
-    let child = compiled.symbols.template("Child").unwrap();
-    let ability = compiled.symbols.ability("Build").unwrap();
-    let done = compiled.symbols.counter("Done").unwrap();
-    let mut sim = Sim::try_new_on_map(
-        compiled.rules,
-        vec![HouseSetup {
-            side: 0,
-            alliance: 0,
-        }],
-        map(),
-    )
-    .unwrap();
-    sim.step(&[Command::Spawn {
-        template: factory,
-        house: HouseId(0),
-        position: position(1, 1),
-    }])
-    .unwrap();
-    let factory_id = sim.entities().next().unwrap();
-    sim.step(&[Command::RequestAbility {
-        house: HouseId(0),
-        caster: factory_id,
-        ability,
-    }])
-    .unwrap();
-    for _ in 0..4 {
-        if sim.entities().any(|id| sim.template(id) == Some(child)) {
-            break;
-        }
-        sim.step(&[]).unwrap();
-    }
-    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), done), Some(1));
-    assert_eq!(sim.production_work().produced, 1);
-    assert_eq!(
-        sim.production_queue(factory_id).len(),
-        1,
-        "OnProduced must claim the released slot"
-    );
-    let product = sim
-        .entities()
-        .find(|&id| sim.template(id) == Some(child))
+fn produced_event_can_enqueue_after_order_releases_capacity() {
+    for composite in [false, true] {
+        let fixture = include_str!("fixtures/unified_enqueue_on_produced.ini");
+        let input = if composite {
+            fixture.to_owned()
+        } else {
+            fixture.replace("Effects=Eff_AddCounter(OwnerHouse,Done,1)", "")
+        };
+        let compiled = compile_ini("unified-enqueue.ini", &input).unwrap();
+        let factory = compiled.symbols.template("Factory").unwrap();
+        let child = compiled.symbols.template("Child").unwrap();
+        let ability = compiled.symbols.ability("Build").unwrap();
+        let done = compiled.symbols.counter("Done").unwrap();
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map(),
+        )
         .unwrap();
-    sim.step(&[Command::Despawn { entity: product }]).unwrap();
-    for _ in 0..4 {
-        if sim.counter(ScopeTarget::House(HouseId(0)), done) == Some(2) {
-            break;
+        sim.step(&[Command::Spawn {
+            template: factory,
+            house: HouseId(0),
+            position: position(1, 1),
+        }])
+        .unwrap();
+        let factory_id = sim.entities().next().unwrap();
+        sim.step(&[Command::RequestAbility {
+            house: HouseId(0),
+            caster: factory_id,
+            ability,
+        }])
+        .unwrap();
+        for _ in 0..4 {
+            if sim.entities().any(|id| sim.template(id) == Some(child)) {
+                break;
+            }
+            sim.step(&[]).unwrap();
         }
-        sim.step(&[]).unwrap();
+        assert_eq!(
+            sim.counter(ScopeTarget::House(HouseId(0)), done),
+            Some(i64::from(composite))
+        );
+        assert_eq!(sim.production_work().produced, 1);
+        assert_eq!(
+            sim.production_queue(factory_id).len(),
+            1,
+            "OnProduced must claim the released slot"
+        );
+        let product = sim
+            .entities()
+            .find(|&id| sim.template(id) == Some(child))
+            .unwrap();
+        sim.step(&[Command::Despawn { entity: product }]).unwrap();
+        for _ in 0..4 {
+            if sim.entities().any(|id| sim.template(id) == Some(child)) {
+                break;
+            }
+            sim.step(&[]).unwrap();
+        }
+        assert!(sim.entities().any(|id| sim.template(id) == Some(child)));
+        assert_eq!(
+            sim.counter(ScopeTarget::House(HouseId(0)), done),
+            Some(i64::from(composite) * 2)
+        );
+        assert_eq!(
+            sim.production_queue(factory_id).len(),
+            1,
+            "second OnProduced must claim the released slot"
+        );
     }
-    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), done), Some(2));
 }
 
 #[test]

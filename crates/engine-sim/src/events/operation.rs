@@ -1,0 +1,141 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use crate::production::AbilityBirthPlan;
+
+pub(super) struct OperationBirth<'a> {
+    pub(super) caster: SlotHandle,
+    pub(super) house: HouseId,
+    pub(super) ability: AbilityId,
+    pub(super) target: Option<SlotHandle>,
+    pub(super) plan: &'a AbilityBirthPlan,
+    pub(super) origin: EffectOrigin,
+}
+
+pub(super) struct OperationBucket<'a> {
+    pub(super) context: EventContext,
+    pub(super) writes: &'a mut BucketWrites,
+    pub(super) lanes: Vec<sequence::Lane>,
+    pub(super) queue: &'a mut Vec<Event>,
+    pub(super) chain: &'a mut ChainProgress,
+    pub(super) frame_derived: &'a mut usize,
+    pub(super) birth: Option<OperationBirth<'a>>,
+}
+
+pub(super) enum OperationCommit<'a> {
+    Product(OperationBirth<'a>),
+    Bucket(OperationBucket<'a>),
+}
+
+impl Sim {
+    fn materialize_operation_product(&mut self, birth: &OperationBirth<'_>) -> SlotHandle {
+        self.materialize_ability_birth(
+            birth.caster,
+            birth.house,
+            birth.ability,
+            birth.plan,
+            birth.target,
+        )
+    }
+
+    /// Product-only orders use the same commit entry without spending event work.
+    pub(crate) fn commit_operation_product(
+        &mut self,
+        caster: SlotHandle,
+        house: HouseId,
+        ability: AbilityId,
+        plan: &AbilityBirthPlan,
+        target: Option<SlotHandle>,
+    ) -> SlotHandle {
+        let birth = OperationBirth {
+            caster,
+            house,
+            ability,
+            target,
+            plan,
+            origin: EffectOrigin::Ability(ability, caster),
+        };
+        match self.commit_operation::<false>(OperationCommit::Product(birth)) {
+            Ok(Some((_, Some(child)))) => child,
+            _ => unreachable!("product-only commit creates an entity"),
+        }
+    }
+
+    pub(super) fn commit_operation<const TRACE: bool>(
+        &mut self,
+        operation: OperationCommit<'_>,
+    ) -> BucketResult<Option<(bool, Option<SlotHandle>)>> {
+        let bucket = match operation {
+            OperationCommit::Bucket(bucket) => bucket,
+            OperationCommit::Product(birth) => {
+                let child = self.materialize_operation_product(&birth);
+                return Ok(Some((true, Some(child))));
+            }
+        };
+        let OperationBucket {
+            context,
+            writes,
+            lanes,
+            queue,
+            chain,
+            frame_derived,
+            birth,
+        } = bucket;
+        let mut budget =
+            DerivedBudget::new(context.event.depth, chain.status.derived, *frame_derived);
+        budget.topology_remaining = self.topology_work_remaining;
+        if let Some(lane) = lanes.first() {
+            budget.reserve(lane.rule)?;
+        }
+        let prepared = self.prepare_writes(&mut writes.pending, &mut budget, context.firepower);
+        self.topology_work_remaining = budget.topology_remaining;
+        let prepared = prepared?;
+        if let Some(ref birth) = birth {
+            let fits = writes.birth_fits(
+                self,
+                birth.plan,
+                &prepared.topology,
+                &mut budget,
+                birth.origin,
+            );
+            self.topology_work_remaining = budget.topology_remaining;
+            if !fits? {
+                return Ok(None);
+            }
+        }
+        let committed = lanes.is_empty() || !writes.pending.is_empty();
+        chain.status.derived += budget.reserved;
+        *frame_derived += budget.reserved;
+        self.damage.remaining = prepared.remaining;
+        // Preserve the existing authorization order around sequence creation.
+        let mut prepared = Some(prepared);
+        let mut authorized = birth
+            .as_ref()
+            .map(|_| self.authorize_prepared_writes(prepared.take().expect("prepared writes")));
+        let child = birth.map(|birth| self.materialize_operation_product(&birth));
+        let mut commit_context = context;
+        if !lanes.is_empty() {
+            let token = chain.token(&mut self.damage);
+            let id = self.sequences.push(
+                sequence::Group::new(context, lanes, token),
+                context.event.sequence_parent,
+            );
+            commit_context.event.sequence_parent = Some(id);
+        }
+        let mut authorized = authorized.take().unwrap_or_else(|| {
+            self.authorize_prepared_writes(prepared.take().expect("prepared writes"))
+        });
+        if let Some(child) = child {
+            authorized.retired.push(child);
+        }
+        self.commit_writes::<TRACE>(
+            &writes.pending,
+            &mut authorized,
+            commit_context,
+            queue,
+            chain,
+        );
+        Ok(Some((committed, child)))
+    }
+}

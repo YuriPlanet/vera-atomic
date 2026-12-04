@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use crate::operations::{AdmissionOrder, AdmissionResult, OperationAdmission};
 
 impl Sim {
     /// Inspect one factory's current admission using a caller-owned work budget.
@@ -65,13 +66,15 @@ impl Sim {
         self.ability_start_conditions_checked(ability, context, remaining)
     }
 
-    pub(crate) fn check_ability_admission(
+    pub(crate) fn check_request_admission(
         &mut self,
         house: HouseId,
         caster: SlotHandle,
         ability: AbilityId,
         target: Option<SlotHandle>,
-    ) -> Result<bool, ()> {
+        cost: Option<AbilityCost>,
+        order: AdmissionOrder,
+    ) -> AdmissionResult {
         let mut budget = self.production.admission_work[house.0 as usize];
         let event = Event {
             bucket: None,
@@ -83,7 +86,16 @@ impl Sim {
             depth: 0,
             sequence_parent: None,
         };
-        let result = self.ability_start_conditions_checked(ability, event, &mut budget);
+        let result = self.check_operation_admission(
+            OperationAdmission {
+                ability,
+                event,
+                payment: cost.map(|cost| (Some(SlotTarget::House(house)), cost)),
+                payment_work: false,
+                order,
+            },
+            &mut budget,
+        );
         self.production.admission_work[house.0 as usize] = budget;
         result
     }
@@ -189,18 +201,25 @@ impl Sim {
             });
             return (None, None);
         };
-        if !self.production_can_pay(payer, cost) {
-            self.production_reject(ProductionDiagnosticKind::InsufficientFunds);
-            return (None, None);
-        }
-        let allowed = self.check_ability_admission(house, factory, ability, Some(factory));
+        let allowed = self.check_request_admission(
+            house,
+            factory,
+            ability,
+            Some(factory),
+            cost,
+            AdmissionOrder::PaymentFirst,
+        );
         match allowed {
-            Ok(true) => {}
-            Ok(false) => {
+            AdmissionResult::Allowed => {}
+            AdmissionResult::InsufficientFunds => {
+                self.production_reject(ProductionDiagnosticKind::InsufficientFunds);
+                return (None, None);
+            }
+            AdmissionResult::ConditionDenied => {
                 self.production_reject(ProductionDiagnosticKind::Unsupported);
                 return (None, None);
             }
-            Err(()) => {
+            AdmissionResult::WorkLimit => {
                 self.production_reject(ProductionDiagnosticKind::AdmissionWorkLimit);
                 return (None, None);
             }

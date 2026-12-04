@@ -94,7 +94,6 @@ impl Sim {
         ability: AbilityId,
     ) -> Option<ProductionOrderId> {
         let (payer, _) = self.production_candidate(factory, ability)?;
-        let def = &self.rules.abilities[ability.0 as usize];
         let id = ProductionOrderId(self.production.next_id);
         if let Some(next) = self.production.next_id.checked_add(1) {
             self.production.next_id = next;
@@ -109,15 +108,7 @@ impl Sim {
                 .house_factories
                 .ensure_lane(house, manager)?,
         };
-        let operation = self
-            .operation_store
-            .insert(crate::operation_store::OperationRecord::new(
-                ability,
-                payer,
-                def.cost,
-                def.cost_mode.unwrap_or(CostMode::Prepay),
-                None,
-            ));
+        let operation = self.create_operation(ability, payer, None);
         let order = Order {
             id,
             operation,
@@ -154,8 +145,8 @@ impl Sim {
         ability: AbilityId,
     ) -> Option<(ProductionOrderId, Option<CounterId>)> {
         let (payer, cost) = self.production_candidate(factory, ability)?;
-        if let Some(AbilityCost { counter, amount }) = cost
-            && !self.operation_can_pay(payer, counter, amount)
+        if let Some(cost) = cost
+            && !self.operation_payment_allowed(Some(SlotTarget::House(payer)), cost)
         {
             return None;
         }

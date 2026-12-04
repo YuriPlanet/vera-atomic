@@ -36,18 +36,7 @@ impl Sim {
         if self.abilities.session(caster).is_some() {
             return Err(AbilityDiagnosticKind::Busy);
         }
-        if self
-            .abilities
-            .cooldowns
-            .get(caster.slot as usize)
-            .and_then(Option::as_ref)
-            .filter(|c| c.generation == caster.generation)
-            .is_some_and(|c| {
-                c.entries
-                    .iter()
-                    .any(|&(id, due)| id == ability && due > self.frame)
-            })
-        {
+        if self.ability_cooldown_due(caster, ability).is_some() {
             return Err(AbilityDiagnosticKind::Cooldown);
         }
         if self.abilities.exhausted {
@@ -158,17 +147,7 @@ impl Sim {
     pub(crate) fn queued_cast_available(&self, caster: SlotHandle, ability: AbilityId) -> bool {
         self.is_spatial(caster)
             && self.abilities.session(caster).is_none()
-            && !self
-                .abilities
-                .cooldowns
-                .get(caster.slot as usize)
-                .and_then(Option::as_ref)
-                .filter(|c| c.generation == caster.generation)
-                .is_some_and(|c| {
-                    c.entries
-                        .iter()
-                        .any(|&(id, due)| id == ability && due > self.frame)
-                })
+            && self.ability_cooldown_due(caster, ability).is_none()
     }
 
     pub(crate) fn complete_queued_birth_before_notify(&mut self, caster: SlotHandle, cast: CastId) {

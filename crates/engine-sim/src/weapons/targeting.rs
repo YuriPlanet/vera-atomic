@@ -438,11 +438,7 @@ impl Sim {
             let weapon_index = start + offset;
             spend(budget)?;
             if self
-                .timers
-                .due(
-                    TimerTarget::Entity(shooter),
-                    TimerKind::AbilityCooldown(weapon_index as u32),
-                )
+                .weapon_cooldown_due(shooter, weapon_index as u32)
                 .is_some_and(|due| due > self.frame)
             {
                 continue;

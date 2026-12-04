@@ -4,6 +4,7 @@
 //! Sparse, event-woken automatic production using the normal production escrow.
 
 use super::*;
+use crate::operations::{AdmissionOrder, AdmissionResult, OperationAdmission};
 use engine_schema::{AbilityId, TriggerMode, ValueInput, ValueOp};
 
 const AUTO_WORK_PER_FRAME: usize = 65_536;
@@ -390,20 +391,23 @@ impl Sim {
                     depth: 0,
                     sequence_parent: None,
                 };
-                let mut eligible = true;
-                for &condition in &self.rules.abilities[mount.ability.0 as usize].start_conditions {
-                    match self.target_condition(event, condition, &mut budget) {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            eligible = false;
-                            break;
-                        }
-                        Err(()) => {
-                            self.auto_production.dirty |= bit;
-                            return;
-                        }
+                let eligible = match self.check_operation_admission(
+                    OperationAdmission {
+                        ability: mount.ability,
+                        event,
+                        payment: None,
+                        payment_work: false,
+                        order: AdmissionOrder::ConditionFirst,
+                    },
+                    &mut budget,
+                ) {
+                    AdmissionResult::Allowed => true,
+                    AdmissionResult::ConditionDenied | AdmissionResult::InsufficientFunds => false,
+                    AdmissionResult::WorkLimit => {
+                        self.auto_production.dirty |= bit;
+                        return;
                     }
-                }
+                };
                 self.auto_production.cursors[house_index] = mount.next_cursor();
                 if eligible
                     && let Some((_, changed)) = self.admit_production(mount.factory, mount.ability)

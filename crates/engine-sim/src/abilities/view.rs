@@ -31,19 +31,7 @@ impl Sim {
         ability: AbilityId,
     ) -> crate::ui_view::UiAbility {
         use crate::ui_view::{UiAbility, UiAbilityPhase, UiProgress};
-        let cooldown_until = self
-            .abilities
-            .cooldowns
-            .get(caster.slot as usize)
-            .and_then(Option::as_ref)
-            .filter(|c| c.generation == caster.generation)
-            .and_then(|c| {
-                c.entries
-                    .binary_search_by_key(&ability, |&(id, _)| id)
-                    .ok()
-                    .map(|index| c.entries[index].1)
-            })
-            .filter(|&due| due > self.frame);
+        let cooldown_until = self.observed_ability_cooldown_due(caster, ability);
         let session = self.abilities.session(caster);
         let active =
             session.filter(|s| self.operation_store.record(s.operation).ability == ability);

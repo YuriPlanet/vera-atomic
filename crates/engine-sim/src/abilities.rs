@@ -144,16 +144,11 @@ impl SlotDeadline for Ready {
     }
 }
 #[derive(Default)]
-struct Cooldowns {
-    generation: u32,
-    entries: Vec<(AbilityId, u64)>,
-}
-#[derive(Default)]
 pub(super) struct Abilities {
     sessions: Vec<Option<Session>>,
     watchers: Vec<Vec<Watcher>>,
     capture_count: usize,
-    cooldowns: Vec<Option<Cooldowns>>,
+    pub(super) cooldowns: crate::cooldowns::Cooldowns,
     ready: SlotDeadlineHeap<Ready>,
     charge_schedule: charge::ChargeSchedule,
     charge_started: bool,
@@ -225,15 +220,7 @@ impl Sim {
     }
     pub fn ability_cooldown_until(&self, caster: EntityId, ability: AbilityId) -> Option<u64> {
         let caster = self.registry.get(caster)?;
-        self.abilities
-            .cooldowns
-            .get(caster.slot as usize)?
-            .as_ref()
-            .filter(|c| c.generation == caster.generation)?
-            .entries
-            .iter()
-            .find(|&&(id, due)| id == ability && due > self.frame)
-            .map(|&(_, due)| due)
+        self.ability_cooldown_due(caster, ability)
     }
     fn ability_counter_delta(&mut self, house: HouseId, counter: CounterId, delta: i64) {
         let target = SlotTarget::House(house);
@@ -292,18 +279,7 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::Busy);
             return None;
         }
-        if self
-            .abilities
-            .cooldowns
-            .get(caster.slot as usize)
-            .and_then(Option::as_ref)
-            .filter(|c| c.generation == caster.generation)
-            .is_some_and(|c| {
-                c.entries
-                    .iter()
-                    .any(|&(id, due)| id == ability && due > self.frame)
-            })
-        {
+        if self.ability_cooldown_due(caster, ability).is_some() {
             self.abilities.reject(AbilityDiagnosticKind::Cooldown);
             return None;
         }
@@ -314,24 +290,30 @@ impl Sim {
         let duration = def.charge_time.unwrap_or(0) as u64;
         let cost = def.cost;
         let mode = def.cost_mode.unwrap_or(CostMode::Prepay);
-        match self.check_ability_admission(house, caster, ability, None) {
-            Ok(true) => {}
-            Ok(false) => {
+        let upfront_cost = OperationRecord::upfront_cost(cost, mode);
+        match self.check_request_admission(
+            house,
+            caster,
+            ability,
+            None,
+            upfront_cost,
+            crate::operations::AdmissionOrder::ConditionFirst,
+        ) {
+            crate::operations::AdmissionResult::Allowed => {}
+            crate::operations::AdmissionResult::ConditionDenied => {
                 self.abilities.reject(AbilityDiagnosticKind::StartCondition);
                 return None;
             }
-            Err(()) => {
+            crate::operations::AdmissionResult::WorkLimit => {
                 self.abilities
                     .reject(AbilityDiagnosticKind::AdmissionWorkLimit);
                 return None;
             }
-        }
-        let upfront_cost = OperationRecord::upfront_cost(cost, mode);
-        if upfront_cost.is_some_and(|cost| !self.can_pay_ability(house, cost.counter, cost.amount))
-        {
-            self.abilities
-                .reject(AbilityDiagnosticKind::InsufficientFunds);
-            return None;
+            crate::operations::AdmissionResult::InsufficientFunds => {
+                self.abilities
+                    .reject(AbilityDiagnosticKind::InsufficientFunds);
+                return None;
+            }
         }
         let id = CastId(self.abilities.next_id);
         if let Some(next) = self.abilities.next_id.checked_add(1) {
@@ -344,13 +326,11 @@ impl Sim {
         if self.abilities.sessions.len() <= index {
             self.abilities.sessions.resize_with(index + 1, || None);
         }
-        let operation = self.operation_store.insert(OperationRecord::new(
+        let operation = self.create_operation(
             ability,
             house,
-            cost,
-            mode,
             Some(WorkClock::new(duration, self.frame, rate)),
-        ));
+        );
         self.abilities.sessions[index] = Some(Session {
             id,
             caster,
@@ -593,9 +573,7 @@ impl Sim {
             }
         }
         self.credit_operation_refunds(&mut refunds);
-        if let Some(slot) = self.abilities.cooldowns.get_mut(entity.slot as usize) {
-            *slot = None;
-        }
+        self.retire_ability_cooldowns(entity);
     }
     fn start_cast_cooldown(&mut self, session: &Session) {
         let ability = self.operation_store.record(session.operation).ability;
@@ -605,26 +583,6 @@ impl Sim {
         if delay == 0 || !self.is_alive_slot(session.caster) {
             return;
         }
-        let index = session.caster.slot as usize;
-        if self.abilities.cooldowns.len() <= index {
-            self.abilities.cooldowns.resize_with(index + 1, || None);
-        }
-        let c = self.abilities.cooldowns[index].get_or_insert_with(|| Cooldowns {
-            generation: session.caster.generation,
-            entries: Vec::new(),
-        });
-        if c.generation != session.caster.generation {
-            *c = Cooldowns {
-                generation: session.caster.generation,
-                entries: Vec::new(),
-            };
-        }
-        c.entries.retain(|&(_, due)| due > self.frame);
-        match c.entries.binary_search_by_key(&ability, |&(id, _)| id) {
-            Ok(i) => c.entries[i].1 = self.frame.saturating_add(delay),
-            Err(i) => c
-                .entries
-                .insert(i, (ability, self.frame.saturating_add(delay))),
-        }
+        self.set_ability_cooldown(session.caster, ability, delay);
     }
 }

@@ -38,11 +38,7 @@ impl Sim {
             }
             *budget -= 1;
             let cooling = self
-                .timers
-                .due(
-                    TimerTarget::Entity(shooter),
-                    TimerKind::AbilityCooldown(weapon_index as u32),
-                )
+                .weapon_cooldown_due(shooter, weapon_index as u32)
                 .is_some_and(|due| due > self.frame);
             let mut ready = rate != 0 && !cooling;
             if TRACE {
