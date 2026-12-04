@@ -8,6 +8,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 - **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；M4c-1 双平台规模回放已通过。当前专题代码格式为 **Rules V26 / State Hash V36 / Replay V34**。
 - **产品边界锁定**：外部启动器为 CnCNet 客户端，本仓库**只负责局内引擎**（不开发局外大厅、联机房间或主菜单壳 UI）。
+- **自由空间运动底座**的公共步进与碰撞处理供冲量、受控飞行和弹体共用，各自保留生命周期策略及帧内阶段。地面移动与编队代码按职责拆分。重构保持 Rules V26 / State Hash V36 / Replay V34。[飞行与碰撞](projectile-flight.md)
 
 | 阶段 | 状态 | 核心定位与验证门禁 |
 | :--- | :--- | :--- |
@@ -155,7 +156,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [ ] 完成 #61 的用户窗口操作、手感和设备音量验收。
 - [x] #62 合并[纯 INI 通用 HUD 画布](ui-layout.md)，提供可组合布局、资源、几何和交互路径。
 - [x] [#63](https://github.com/YuriPlanet/vera-atomic/pull/63) 合并画布布局依赖、素材诊断、像素及命中、输入和资源读数修补；沿用 Rules V26 / State Hash V35 / Replay V33。
-- [x] 当前专题统一操作账本及位置来源：代码格式为 Rules V26 / State Hash V36 / Replay V34；四项本地门禁通过，工作区测试 1,323 通过，同槽代际的 `operation_ledger` 回归 6/6 已通过。Classic 本机对局复跑两次观测一致，胜方为 1，失败与胜利分别发生在第 1504、1505 帧，经济、战斗、指令里程碑和 AI 工作量与 V35 基线一致，V36 摘要已更新。两份各 500 帧黄金回放正常模式本机通过 2/2，输入差分首次发生在第 200 帧。Windows/Linux 六组各 500 帧规模回放通过，两平台工作计数与 V35 基线一致；实机手感另待验。[#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64) · [规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47256074947)
+- [x] #64 统一操作账本及位置来源：代码格式为 Rules V26 / State Hash V36 / Replay V34；四项本地门禁通过，工作区测试 1,323 通过，同槽代际的 `operation_ledger` 回归 6/6 已通过。Classic 本机对局复跑两次观测一致，胜方为 1，失败与胜利分别发生在第 1504、1505 帧，经济、战斗、指令里程碑和 AI 工作量与 V35 基线一致，V36 摘要已更新。两份各 500 帧黄金回放正常模式本机通过 2/2，输入差分首次发生在第 200 帧。Windows/Linux 六组各 500 帧规模回放通过，两平台工作计数与 V35 基线一致；实机手感另待验。[#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64) · [规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47256074947)
 - [ ] 区域进出监听（`OnEnterArea`）尚未编码，择后评估并按实际语义变更确定版本。
 
 ### M4c-3 规模剖析与收口

@@ -338,6 +338,7 @@ mod tile_effects;
 mod tile_resources;
 mod timers;
 mod topology;
+mod vector_body;
 mod vector_collision;
 mod vector_motion;
 pub use topology::preview::{BlueprintPreview, BlueprintPreviewCell, BlueprintPreviewError};

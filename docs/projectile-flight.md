@@ -25,9 +25,13 @@ Trajectory=Raise
 Height=3
 ```
 
-旧的 `Trajectory`、`Height` 是输入兼容语法，由编译器展开；其展开不承诺逐帧复刻历史轨迹。所有飞行先从同一帧前态计算，再提交位置并按槽位处理事件。[向量推进器](../crates/engine-sim/src/vector_motion.rs) · [飞行回归](../crates/engine-sim/src/projectile/tests.rs)
+旧的 `Trajectory`、`Height` 是输入兼容语法，由编译器展开；其展开不承诺逐帧复刻历史轨迹。各处理阶段按既有顺序生成并提交运动提案与事件。[向量推进器](../crates/engine-sim/src/vector_motion.rs) · [飞行回归](../crates/engine-sim/src/projectile/tests.rs)
 
-当前仿真专题将实体的持久 XYZ 统一由 `EntityStore` 的世界位姿持有；空军、冲量和弹道积分时从该位姿与各自的速度、方向等运动状态构造临时提案。目标、航路和发射高度仍保留各自含义。状态编码对权威 XYZ 只写一次，不改变规则 INI；本专题回归覆盖碰撞预算耗尽、落地占格与轨迹事件，并复验录像。[位姿提交](../crates/engine-sim/src/entity_view.rs) · [运动核](../crates/engine-sim/src/vector_motion.rs) · [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)
+#64 将实体持久 XYZ 的所有权统一交给 `EntityStore` 的世界位姿；空军、冲量和弹道积分时从该位姿与各自的速度、方向等运动状态构造临时提案。目标、航路和发射高度仍保留各自含义。状态编码对权威 XYZ 只写一次，不改变规则 INI；#64 的回归覆盖碰撞预算耗尽、落地占格与轨迹事件，并复验录像。[位姿提交](../crates/engine-sim/src/entity_view.rs) · [运动核](../crates/engine-sim/src/vector_motion.rs) · [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)
+
+自由空间运动底座通过 `vector_body::Body` 共用积分、扫掠碰撞及位姿和运动学提案。`Sim::advance_free_space` 编排分阶段的碰撞预算和执行顺序。冲量继续负责落地和超时，受控飞行负责航路、地图边界和落地，弹体负责飞行目标和事件。重构不新增规则配置或协议语义，沿用 Rules V26 / State Hash V36 / Replay V34。[运动体](../crates/engine-sim/src/vector_body.rs)
+
+生命周期测试覆盖纯 INI 配置的地面冲量与落地，以及地面、冲量、受控飞行和落地之间的句柄、标签、位姿与占格。冲量到受控飞行的切换由测试装置直接交接内部状态，当前公开 INI 接口未提供这一切换。[生命周期测试](../crates/engine-sim/src/vector_body/lifecycle_tests.rs)
 
 ## 向量运动参数
 

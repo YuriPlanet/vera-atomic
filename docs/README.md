@@ -1,10 +1,12 @@
 # VERA Atomic 文档总索引
 
-> **基线与状态**：已验收历史基线为 **Rules V25 / State Hash V34 / Replay V32**，对应 M0–M4b 与 Locomotor V2。M4c-1 双平台规模回放已通过；#61、纯 INI 画布 #62 和[零升版修补 #63](https://github.com/YuriPlanet/vera-atomic/pull/63) 已合并，其基线为 **Rules V26 / State Hash V35 / Replay V33**。当前操作账本与实体位姿代码为 **Rules V26 / State Hash V36 / Replay V34**；四项本地门禁与双平台规模回放已通过，见 [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)。实机手感及 M4c-3 的 2 万实体混战性能待测。
+> **基线与状态**：已验收历史基线为 **Rules V25 / State Hash V34 / Replay V32**，对应 M0–M4b 与 Locomotor V2。M4c-1 双平台规模回放已通过；#61、纯 INI 画布 #62 和[零升版修补 #63](https://github.com/YuriPlanet/vera-atomic/pull/63) 已合并，其基线为 **Rules V26 / State Hash V35 / Replay V33**。#64 的操作账本与实体位姿代码为 **Rules V26 / State Hash V36 / Replay V34**；四项本地门禁与双平台规模回放已通过，见 [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)。实机手感及 M4c-3 的 2 万实体混战性能待测。
 >
 > **总入口**：[工程约束合同](../AGENTS.md) · [项目概览与验证命令](../README.md)
 
 生产是技能的真子集，队列和产物落位的特化建立在共享技能与操作账本之上；参见[技能](abilities.md)和[生产](production.md)。
+
+自由空间运动底座将冲量、受控飞行和弹体的公共步进与碰撞处理收敛，生命周期策略及帧内阶段仍各自保留。地面移动与编队代码按职责拆分。本次重构保持 Rules V26 / State Hash V36 / Replay V34。[飞行与碰撞](projectile-flight.md)
 
 ---
 
