@@ -152,6 +152,17 @@ impl VisualAssets {
             ));
         }
         let (layout, elapsed) = match pose {
+            VisualPose::Connectivity { index } => {
+                let connectivity = def
+                    .connectivity
+                    .as_ref()
+                    .ok_or_else(|| error(&def.image, "visual has no connectivity layout"))?;
+                let layout = connectivity.layout();
+                if index >= layout.frames {
+                    return Err(error(&def.image, "connectivity frame is out of range"));
+                }
+                (layout, u64::from(index))
+            }
             VisualPose::Idle { elapsed_frames } => (def.idle, elapsed_frames),
             VisualPose::Moving { elapsed_frames } => {
                 (def.moving.unwrap_or(def.idle), elapsed_frames)

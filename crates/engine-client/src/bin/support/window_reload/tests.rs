@@ -575,7 +575,7 @@ fn retail_reload_reuses_initial_map_and_keeps_world_for_equivalent_rules() {
         theater::Theater,
     };
     use std::sync::Arc;
-    let scene = SceneFile::parse("retail-scene.ini", "[Retail]\nNeutralHouse=1\nNeutralTemplate=NeutralMarker\nOreResource=OreField\nGemResource=GemField\nWallTemplate=RetailWall\nTreeTemplate=Tree\nOreAmount=1\nGemAmount=1\nOreOverlays=TIB01\nGemOverlays=GEM01\nWallOverlays=WALL\nTreeTypes=TREE01\n[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=1\nAlliance=1\n[Spawn:Scout]\nTemplate=Scout\nHouse=0\nCell=0,0\n").unwrap();
+    let scene = SceneFile::parse("retail-scene.ini", "[Retail]\nNeutralHouse=1\nNeutralTemplate=NeutralMarker\nOreResource=OreField\nGemResource=GemField\nOreAmount=1\nGemAmount=1\nOreOverlays=TIB01\nGemOverlays=GEM01\n[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=1\nAlliance=1\n[Spawn:Scout]\nTemplate=Scout\nHouse=0\nCell=0,0\n").unwrap();
     let text = "[Entity:NeutralMarker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=Neutralize\n[Event:Neutralize]\nEvent=OnSpawn\nEffect=Eff_DefeatHouse(OwnerHouse),Eff_DestroyEntity(Self)\n[TileResource:OreField]\nCapacity=10\nInterval=10\n[TileResource:GemField]\nCapacity=10\nInterval=10\n";
     let map = StaticMap::from_cells(
         (0..4)
@@ -612,8 +612,10 @@ fn retail_reload_reuses_initial_map_and_keeps_world_for_equivalent_rules() {
                 data: Some(7),
                 wall: false,
                 tiberium: true,
+                entity_selected: false,
             }],
             terrain: vec![],
+            structures: vec![],
         },
     };
     let mut active = DemoSession::from_retail_scene(imported, rule(text).as_ref(), &scene).unwrap();

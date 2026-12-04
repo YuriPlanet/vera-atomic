@@ -244,6 +244,14 @@ impl Sim {
                 })
     }
     pub(super) fn can_spawn_topology(&self, template: TemplateId, position: Position) -> bool {
+        self.can_spawn_topology_as(template, position, false)
+    }
+    pub(super) fn can_spawn_topology_as(
+        &self,
+        template: TemplateId,
+        position: Position,
+        placed: bool,
+    ) -> bool {
         if self.template_air_profile(template).is_some() {
             return self.air_spawn_pose(template, position).is_some();
         }
@@ -251,7 +259,7 @@ impl Sim {
             return true;
         }
         let def = &self.rules.templates()[template.0 as usize];
-        if def.blueprint.unwrap_or(false) {
+        if def.blueprint.unwrap_or(false) && !placed {
             // Blueprints retain a legal anchor without claiming ground.
             return position.x.to_bits() & 0xffff_ffff == 0x8000_0000
                 && position.y.to_bits() & 0xffff_ffff == 0x8000_0000
@@ -329,12 +337,22 @@ impl Sim {
         template: TemplateId,
         position: Position,
     ) {
+        self.spawn_topology_as(entity, template, position, false);
+    }
+    pub(super) fn spawn_topology_as(
+        &mut self,
+        entity: SlotHandle,
+        template: TemplateId,
+        position: Position,
+        placed: bool,
+    ) {
         if self.template_air_profile(template).is_some() {
             return;
         }
         if self.rules.templates()[template.0 as usize]
             .blueprint
             .unwrap_or(false)
+            && !placed
         {
             self.set_topology_state(
                 entity,

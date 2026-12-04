@@ -44,6 +44,30 @@ fn read_asset(
     Ok(bytes)
 }
 
+fn read_optional_asset(
+    source: &impl ArchiveSource,
+    name: &str,
+    raw: &mut BTreeMap<String, SharedBytes>,
+    remaining: &mut usize,
+    maximum: usize,
+) -> Result<bool, VisualError> {
+    let key = name.to_ascii_lowercase();
+    if raw.contains_key(&key) {
+        return Ok(true);
+    }
+    let Some(bytes) = source
+        .read(name, maximum)
+        .map_err(|e| error(name, e.to_string()))?
+    else {
+        return Ok(false);
+    };
+    *remaining = remaining
+        .checked_sub(bytes.len())
+        .ok_or_else(|| error(name, "source byte budget exhausted"))?;
+    raw.insert(key, bytes);
+    Ok(true)
+}
+
 fn hva_matrix_count(name: &str, bytes: &[u8]) -> Result<usize, VisualError> {
     let header = bytes
         .get(16..24)
@@ -152,6 +176,29 @@ impl VisualAssets {
             .enumerate()
             .filter_map(|(id, def)| def.as_ref().map(|def| (id, Some(usize::MAX), def)));
         for (template, layer, def) in primary.chain(layers).chain(resources) {
+            if layer.is_some_and(|index| index != usize::MAX)
+                && out.material_by_template[template].is_none()
+            {
+                continue;
+            }
+            if layer.is_none()
+                && def.optional
+                && (!read_optional_asset(
+                    source,
+                    &def.image,
+                    &mut raw,
+                    &mut source_left,
+                    limits.max_asset_bytes,
+                )? || !read_optional_asset(
+                    source,
+                    &def.palette,
+                    &mut raw,
+                    &mut source_left,
+                    limits.max_asset_bytes.min(768),
+                )?)
+            {
+                continue;
+            }
             let palette = def.palette.to_ascii_lowercase();
             if let std::collections::btree_map::Entry::Vacant(entry) = out.palettes.entry(palette) {
                 let bytes = read_asset(

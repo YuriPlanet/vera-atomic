@@ -48,8 +48,40 @@ pub(super) struct TileResources {
     diagnostic: Option<TileResourceDiagnostic>,
 }
 
+pub(super) enum TileResourceInitError {
+    Rule(TileResourceId),
+    Replacement { index: usize, problem: SceneProblem },
+    Resource { index: usize, problem: SceneProblem },
+}
+
 impl TileResources {
-    pub(super) fn new(map: Option<&StaticMap>, rules: &Rules) -> Result<Self, TileResourceId> {
+    pub(super) fn prepare(
+        map: Option<&StaticMap>,
+        rules: &Rules,
+        scene: Option<&InitialScene>,
+    ) -> Result<Self, TileResourceInitError> {
+        let mut replaced = if scene.is_some_and(|scene| !scene.replace_resource_cells.is_empty()) {
+            vec![false; rules.tile_resources.len()]
+        } else {
+            Vec::new()
+        };
+        if let Some(scene) = scene {
+            for (index, id) in scene.replace_resource_cells.iter().copied().enumerate() {
+                let Some(flag) = replaced.get_mut(id.0 as usize) else {
+                    return Err(TileResourceInitError::Replacement {
+                        index,
+                        problem: SceneProblem::InvalidResource(id),
+                    });
+                };
+                if *flag {
+                    return Err(TileResourceInitError::Replacement {
+                        index,
+                        problem: SceneProblem::DuplicateReplacement(id),
+                    });
+                }
+                *flag = true;
+            }
+        }
         let mut result = Self {
             cells: SparseCellGrid::new(map.and_then(StaticMap::bounds)),
             deadlines: BinaryHeap::new(),
@@ -59,14 +91,48 @@ impl TileResources {
         for (id, def) in rules.tile_resources.iter().enumerate() {
             let id = TileResourceId(id as u32);
             if map.is_none() {
-                return Err(id);
+                return Err(TileResourceInitError::Rule(id));
+            }
+            if replaced.get(id.0 as usize).copied().unwrap_or(false) {
+                continue;
             }
             for &(x, y, amount) in &def.cells {
                 let cell = CellCoord { x, y };
                 if map.and_then(|map| map.cell(cell)).is_none()
                     || !result.insert(cell, id, amount, def.interval)
                 {
-                    return Err(id);
+                    return Err(TileResourceInitError::Rule(id));
+                }
+            }
+        }
+        if let Some(scene) = scene {
+            for (index, resource) in scene.resources.iter().enumerate() {
+                let reject = |problem| TileResourceInitError::Resource { index, problem };
+                let Some(def) = rules.tile_resources.get(resource.resource.0 as usize) else {
+                    return Err(reject(SceneProblem::InvalidResource(resource.resource)));
+                };
+                if map.and_then(|map| map.cell(resource.cell)).is_none() {
+                    return Err(reject(SceneProblem::InvalidCell(resource.cell)));
+                }
+                if resource.amount < 0 || resource.amount > def.capacity {
+                    return Err(reject(SceneProblem::InvalidResourceAmount(
+                        resource.resource,
+                        resource.amount,
+                    )));
+                }
+                if result.amount(resource.cell, resource.resource).is_some() {
+                    return Err(reject(SceneProblem::DuplicateResource(
+                        resource.resource,
+                        resource.cell,
+                    )));
+                }
+                if !result.insert(
+                    resource.cell,
+                    resource.resource,
+                    resource.amount,
+                    def.interval,
+                ) {
+                    return Err(reject(SceneProblem::ResourceCapacity));
                 }
             }
         }

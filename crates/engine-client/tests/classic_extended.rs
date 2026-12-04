@@ -148,3 +148,65 @@ fn damaged_tree_ignites_and_embers_hurt_a_passing_unit_after_removal() {
     assert!(sim.health(collector).unwrap().0 < 100);
     assert!(sim.diagnostics().is_empty());
 }
+
+#[test]
+fn stock_tree01_takes_damage_without_igniting() {
+    let base = BASE.replace(
+        "Eff_DealDamage(Target,5)",
+        "Eff_DealDamage(Target,5,Warhead=Blast)",
+    );
+    let compiled = engine_schema::compile_layers(&[
+        engine_schema::IniLayer { name: "base.ini", text: &base },
+        engine_schema::IniLayer { name: "extended.ini", text: include_str!("../scenarios/classic-ai/rules/extended.ini") },
+        engine_schema::IniLayer { name: "retail.ini", text: include_str!("../scenarios/classic-ai/rules/retail.ini") },
+        engine_schema::IniLayer { name: "test.ini", text: "[TileResource:OreField]\nCapacity=200\nInterval=4\n[WeaponSlot:Gun]\nTargetFilter=RetailCombatTarget\n[Warhead:Blast]\nCellSpread=2\nPercentAtMax=1\n" },
+    ]).unwrap();
+    let cells = (0..4)
+        .flat_map(|y| {
+            (0..8).map(move |x| {
+                (
+                    CellCoord { x, y },
+                    TerrainCell {
+                        land_type: 0,
+                        height: 0,
+                        blocked: false,
+                        edges: 15,
+                    },
+                )
+            })
+        })
+        .collect();
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![
+            HouseSetup {
+                side: 0,
+                alliance: 0,
+            },
+            HouseSetup {
+                side: 0,
+                alliance: 1,
+            },
+        ],
+        Arc::new(StaticMap::from_cells(cells).unwrap()),
+    )
+    .unwrap();
+    sim.step(&[
+        spawn(&compiled.symbols, "Attacker", 0, 1, 2),
+        spawn(&compiled.symbols, "RetailTREE01", 1, 4, 2),
+    ])
+    .unwrap();
+    let tree = sim
+        .entities()
+        .find(|&id| sim.template(id) == compiled.symbols.template("RetailTREE01"))
+        .unwrap();
+    assert_eq!(sim.health(tree), Some((200, 200)));
+    sim.step(&[spawn(&compiled.symbols, "Collector", 1, 5, 2)])
+        .unwrap();
+    assert_eq!(sim.health(tree), Some((195, 200)));
+    assert!(!sim.has_tag(
+        ScopeTarget::Entity(tree),
+        compiled.symbols.tag("TreeBurning").unwrap()
+    ));
+    assert!(sim.diagnostics().is_empty());
+}

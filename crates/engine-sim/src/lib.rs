@@ -328,7 +328,11 @@ mod projectile;
 mod projectile_math;
 #[cfg(test)]
 mod projectile_spatial_tests;
+mod scene;
 mod scopes;
+pub use scene::{
+    InitialEntitySpawn, InitialScene, InitialTileResource, SceneInitError, SceneProblem,
+};
 mod search;
 mod slot_deadline;
 mod sparse_cell;
@@ -445,7 +449,7 @@ impl Sim {
         let setups = (0..house_count)
             .map(|alliance| HouseSetup { side: 0, alliance })
             .collect();
-        Self::try_new_inner(rules, setups, None)
+        Self::try_new_inner(rules, setups, None, None)
     }
     pub fn try_new_on_map(
         rules: Rules,
@@ -458,12 +462,13 @@ impl Sim {
                 ..InitError::default()
             });
         }
-        Self::try_new_inner(rules, houses, Some(map))
+        Self::try_new_inner(rules, houses, Some(map), None)
     }
     fn try_new_inner(
         rules: Rules,
         setups: Vec<HouseSetup>,
         map: Option<Arc<StaticMap>>,
+        prepared_resources: Option<tile_resources::TileResources>,
     ) -> Result<Self, InitError> {
         let house_count = setups.len() as u32;
         let event_rules = events::EventRules::new(&rules);
@@ -499,18 +504,17 @@ impl Sim {
         let mut movement = movement::Movement::new(map.as_deref());
         movement.prewarm_zones(map.as_deref(), &rules);
         let tile_effects = tile_effects::TileEffects::new(map.as_deref());
-        let tile_resources =
-            tile_resources::TileResources::new(map.as_deref(), &rules).map_err(|id| {
-                let mut error = InitError::default();
-                error.reject(
-                    RuntimeUnsupported::TileResource(id),
-                    None,
-                    RuntimeUnsupportedReason::Field(
-                        "initial resource cells, map or resource capacity",
-                    ),
-                );
-                error
-            })?;
+        let tile_resources = match prepared_resources {
+            Some(resources) => resources,
+            None => tile_resources::TileResources::prepare(map.as_deref(), &rules, None).map_err(
+                |error| match error {
+                    tile_resources::TileResourceInitError::Rule(id) => {
+                        scene::resource_rule_error(id)
+                    }
+                    _ => unreachable!("no scene entries"),
+                },
+            )?,
+        };
         let weapons = weapons::Weapons::new(&rules);
         let visibility_detector_radius = visibility::max_detector_radius(&rules);
         let mut spatial = spatial::SpatialIndex::new(map.as_deref());

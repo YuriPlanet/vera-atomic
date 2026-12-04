@@ -16,6 +16,10 @@ pub(crate) struct Direction {
 }
 
 impl Direction {
+    pub(crate) fn components(self) -> (i64, i64) {
+        (self.x, self.y)
+    }
+
     pub(crate) fn between(from: Position, to: Position) -> Option<Self> {
         let dx = i128::from(to.x.to_bits()) - i128::from(from.x.to_bits());
         let dy = i128::from(to.y.to_bits()) - i128::from(from.y.to_bits());

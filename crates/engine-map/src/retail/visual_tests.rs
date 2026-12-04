@@ -292,7 +292,8 @@ fn packed_retail_objects_preserve_data_and_only_opted_in_objects_unblock() {
     source.files.insert("rulesmd.ini".into(), Arc::from(&b"[Clear]\nTrack=1\n[Tiberium]\nTrack=1\n[OverlayTypes]\n0=wall\n1=tib01\n[wall]\nWall=yes\n[tib01]\nTiberium=yes\n"[..]));
     let map = format!(
         "{MAP}[Basic]\nNewINIFormat=4\n[Terrain]\n14014=TREE01\n[OverlayPack]\n1=FQAAIP4MHP/+AQAA/gEA//4BAAH+8QP/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gAUAACD+ACD/gA==\n[OverlayDataPack]\n1=FQAAIP4MHAD+AQAH/gEAAP4BAAT+8QMAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgAUAACD+ACAAgA==\n"
-    );
+    )
+    .replace("FQAAIP4MHAD+AQAH", "FQAAIP4MHAD+AQCl");
     let default = project_map("retail-fixture", map.as_bytes(), &source).unwrap();
     let wall = CellCoord { x: 12, y: 14 };
     let tree = CellCoord { x: 14, y: 14 };
@@ -306,7 +307,17 @@ fn packed_retail_objects_preserve_data_and_only_opted_in_objects_unblock() {
             .find(|entry| entry.cell == wall)
             .unwrap()
             .data,
-        Some(7)
+        Some(0xa5)
+    );
+    assert_eq!(
+        default
+            .objects
+            .overlays
+            .iter()
+            .find(|entry| entry.cell == wall)
+            .unwrap()
+            .wall_damage_stage(),
+        Some(WallDamageStage(10))
     );
     assert_eq!(
         default
@@ -332,6 +343,114 @@ fn packed_retail_objects_preserve_data_and_only_opted_in_objects_unblock() {
             .objects
             .overlays
             .iter()
+            .find(|item| item.cell == wall)
+            .unwrap()
+            .entity_selected
+    );
+    assert!(mapped.objects.terrain[0].entity_selected);
+    assert!(
+        mapped
+            .objects
+            .overlays
+            .iter()
             .any(|entry| entry.cell == tree && entry.tiberium)
+    );
+}
+
+#[test]
+fn wall_damage_stage_preserves_the_original_byte() {
+    let mut record = OverlayRecord {
+        cell: CellCoord { x: 1, y: 1 },
+        id: 0,
+        name: Some("wall".into()),
+        data: Some(0xa5),
+        wall: true,
+        tiberium: false,
+        entity_selected: true,
+    };
+    assert_eq!(record.wall_damage_stage(), Some(WallDamageStage(10)));
+    assert_eq!(record.data, Some(0xa5));
+    record.data = None;
+    assert_eq!(record.wall_damage_stage(), None);
+    record.data = Some(0xa5);
+    record.wall = false;
+    assert_eq!(record.wall_damage_stage(), None);
+}
+
+#[test]
+fn selected_records_remove_only_their_own_blocking_contribution() {
+    let mut source = Source::new();
+    source.files.insert("rulesmd.ini".into(), Arc::from(&b"[Clear]\nTrack=1\n[OverlayTypes]\n0=wall\n1=ore\n[wall]\nWall=yes\n[ore]\nTiberium=yes\n"[..]));
+    source.files.insert(
+        "second01.tem".into(),
+        tmp(&[Some(0), Some(0), Some(0)]).into(),
+    );
+    let map = format!(
+        "{}[Terrain]\n14012=TREE01\n14012=ROCK01\n",
+        map_with_two_overlays()
+    );
+    let options = ProjectionOptions {
+        dynamic_walls: vec!["WALL".into()],
+        dynamic_terrain: vec!["Tree01".into()],
+    };
+    let projected =
+        project_map_with_options("overlap.map", map.as_bytes(), &source, &options).unwrap();
+    let wall = CellCoord { x: 12, y: 14 };
+    let next = CellCoord { x: 13, y: 14 };
+    assert!(
+        projected
+            .objects
+            .overlays
+            .iter()
+            .find(|item| item.cell == wall)
+            .unwrap()
+            .entity_selected
+    );
+    assert_eq!(
+        projected
+            .objects
+            .terrain
+            .iter()
+            .map(|item| item.entity_selected)
+            .collect::<Vec<_>>(),
+        [true, false]
+    );
+    assert!(projected.map.cell(wall).unwrap().blocked);
+    assert!(!projected.map.can_cross(wall, next));
+
+    let without_rock = map.replace("14012=ROCK01\n", "");
+    let projected =
+        project_map_with_options("clear.map", without_rock.as_bytes(), &source, &options).unwrap();
+    assert!(!projected.map.cell(wall).unwrap().blocked);
+    assert!(projected.map.can_cross(wall, next));
+    assert!(projected.map.can_cross(next, wall));
+
+    let mut tmp = tmp(&[Some(0), Some(0), Some(0)]);
+    let offset = u32::from_le_bytes(tmp[24..28].try_into().unwrap()) as usize;
+    tmp[offset + 41] = 7; // Underlying rock remains blocked after selecting both records.
+    source.files.insert("second01.tem".into(), tmp.into());
+    let blocked =
+        project_map_with_options("rock.map", without_rock.as_bytes(), &source, &options).unwrap();
+    assert_eq!(blocked.map.cell(wall).unwrap().land_type, 5);
+    assert!(blocked.map.cell(wall).unwrap().blocked);
+    assert!(!blocked.map.can_cross(wall, next));
+}
+
+#[test]
+fn structure_projection_retains_even_outside_playfield_records() {
+    let source = Source::new();
+    let map =
+        format!("{MAP}[Basic]\nNewINIFormat=4\n[Structures]\n0=Neutral,CAOILD,128,1,1,64,None\n");
+    let projected = project_map("structures.map", map.as_bytes(), &source).unwrap();
+    assert_eq!(projected.objects.structures.len(), 1);
+    assert_eq!(
+        projected.objects.structures[0].cell,
+        CellCoord { x: 1, y: 1 }
+    );
+    assert!(
+        projected
+            .map
+            .cell(projected.objects.structures[0].cell)
+            .is_none()
     );
 }

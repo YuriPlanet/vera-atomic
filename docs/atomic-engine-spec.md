@@ -27,7 +27,7 @@
 
 [PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 使用 Rules V27 / State Hash V38 / Replay V36，配置角度门控、转弯倍率和跨格余量，调整绕障平滑、让格、编队和静态连通域预检。[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 已通过；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 覆盖 32 玩家、20,000 存活实体各配置 500 帧并比较双平台哈希。回放不测窗口手感或实际混战渲染性能。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。客户端改动保持 V27 / V38 / V36；实机窗口手感和 GPU 性能待测。[纯 INI 用例](../crates/engine-sim/tests/pathfinding_feel.rs)
 
-当前技能生命周期迁移代码使用 **Rules V28 / State Hash V39 / Replay V37**。冷却按实体代际与能力或武器槽键统一保存，账户和跨帧操作状态同时迁移；V28 规则编码包含组合触发和施法阶段自动选点配置。本批门禁与回放结果以实际运行记录为准，历史录像保留原源码版本用于校验。
+当前代码使用 **Rules V28 / State Hash V39 / Replay V38**。录像包含结构化场景初始资源与实体；冷却按实体代际与能力或武器槽键统一保存，账户和跨帧操作状态同时迁移；V28 规则编码包含组合触发和施法阶段自动选点配置。本批门禁与回放结果以实际运行记录为准，历史录像保留原源码版本用于校验。
 
 主动与手动队列准入共享每 House 工作预算和条件、账户检查；瞬时扣款由操作层返回计数变化事件，各入口保持自己的派发时点，事件入队和 `PayOnCast` 仍在写集事务内仲裁。武器瞬发与跨帧路径共用单发收尾，生产仅特化队列分配和产物放置、出厂。性能测量与验收记录见[技能生命周期混战测量](roadmap.md#技能生命周期混战测量)。
 
@@ -198,7 +198,7 @@ flowchart TD
    - 原版遭遇战 AI 不另起孤立大系统：`AIBasePlanningSide` 归入基地布局策略，AI 造兵统计与 `AITrigger` 归入 House 级条件/计数器与事件评估，`TaskForce`/`TeamType` 组队执行原语 9 的指令链（承接 `AIScript`）。
 5. **声明式视觉层（Visual Layers）与真实地图杂项归宿**
    - 视觉表现是与逻辑原语并列的一等声明式原语，而非后期补丁：加载期将 `artmd` 中数以百计的组合动画键（`Active`/`Special`/`Production`/`LowPower` × `Damaged`/`Garrisoned`/`Powered`）、步兵 `Sequence`/`InfDeath`、`FireFLH`、炮管后坐、激光/电弧/拖尾、护盾受击/破盾特效与血条状态、粒子系统、弹坑 `Smudge`、体素碎片 `VoxelAnim`、染色 `Paintball` 与点光源统一展开为 **“状态条件 → 视觉层条目”** 送入 `RenderFramePacket`。
-   - 可燃树木（`Terrain`）、矿柱与工具箱（`Crate`/`Powerups`）归入统一实体；矿石生长扩散（`Tiberium`）、可破坏围墙（`Wall`）归入稀疏瓦片数据层；高地伤害/射程修正（`[ElevationModel]`）归入通用校验与管线常量表。
+   - 树木（`Terrain`）、围墙（`Wall`）、矿柱与工具箱（`Crate`/`Powerups`）归入统一实体；大面积矿石生长扩散（`Tiberium`）归入稀疏瓦片数据层；高地伤害/射程修正（`[ElevationModel]`）归入通用校验与管线常量表。
 6. **传统 INI 迁移前端兼容陷阱**
    - 真实 RA2/YR INI 广泛存在**无前导零小数**（如 `AccelerationFactor=.1`）、**大小写不敏感键名**与**无类型前缀节名**（`[SectionName]`）。原生原子格式保持严格语法，面向原版 INI 的兼容/迁移前端（M4/M6）必须显式覆盖这些历史语法测试。
 7. **轻量 2.5D 高度、通用稀疏 `SurfaceId` 与 `SearchArea` 排序**

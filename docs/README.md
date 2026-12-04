@@ -10,7 +10,7 @@
 
 [PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 的代码格式为 Rules V27 / State Hash V38 / Replay V36；[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 与 [双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 已通过，规模回放覆盖 32 玩家、20,000 存活实体各配置 500 帧及双平台哈希比较。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。格式保持 V27 / V38 / V36；实机窗口手感和 GPU 性能待测。[移动规则](rule-compiler.md#地形材料与移动) · [验收原稿](../crates/engine-sim/tests/pathfinding_feel.rs)
 
-当前代码格式为 **Rules V28 / State Hash V39 / Replay V37**：规则编码包含组合触发和阶段自动选点字段。[PR #71](https://github.com/YuriPlanet/vera-atomic/pull/71) 已合并，基线提交为 `a4288d29229a762b2f676702a5e79381097b6623`。本批收口门禁与回放验证以实际运行记录为准，历史录像需对应源码校验。[语法与范围](abilities.md#自动触发与阶段选点) · [混战测量口径](roadmap.md#技能生命周期混战测量)
+当前代码格式为 **Rules V28 / State Hash V39 / Replay V38**：规则编码包含组合触发和阶段自动选点字段，录像包含结构化初始场景。[PR #71](https://github.com/YuriPlanet/vera-atomic/pull/71) 已合并，基线提交为 `a4288d29229a762b2f676702a5e79381097b6623`。本批收口门禁与回放验证以实际运行记录为准，历史录像需对应源码校验。[语法与范围](abilities.md#自动触发与阶段选点) · [混战测量口径](roadmap.md#技能生命周期混战测量)
 
 实体同名标签可在编译期按全局和实体配置控制，规则、哈希与回放格式保持不变。[配置及回归范围](rule-compiler.md)
 

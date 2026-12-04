@@ -344,7 +344,7 @@ fn retail_anytown_complete_match_with_gpu_profile() {
     let log_dir = std::env::var_os("VERA_SKIRMISH_ARTIFACT_DIR").map(PathBuf::from);
     let (loaded, art) =
         retail::load_retail_map_with_art(&root, "multimd.mix", "XMP03T4.MAP").unwrap();
-    assert_eq!(loaded.map.fingerprint(), 0x09ac8cea222741b15);
+    assert_eq!(loaded.map.fingerprint(), 0x742af7f722e21092);
     let Match {
         host,
         replay,
@@ -403,7 +403,7 @@ fn retail_classic_skirmish_effect_image() {
     );
     let classic = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/classic-ai");
     let scene = SceneFile::read(&classic.join("retail-scene.ini")).unwrap();
-    let rules = RuleLayerFile::read(&classic.join("rules.ini")).unwrap();
+    let rules = RuleLayerFile::read(&classic.join("retail-rules.ini")).unwrap();
     let (loaded, art) = retail::load_retail_scene_map_with_art(
         &root,
         "multimd.mix",

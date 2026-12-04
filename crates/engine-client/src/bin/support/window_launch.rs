@@ -250,7 +250,13 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         files.visual_config(session.host.rules(), session.host.symbols())?,
         &art,
     ) {
-        (Some(config), Some(art)) => SceneVisuals::load(config, art.source(), bounds)?,
+        (Some(config), Some(art)) => {
+            if let (Some(plan), Some(scene)) = (session.retail_plan(), scene.as_ref()) {
+                config
+                    .validate_damage_stages(&plan.damage_stages(scene, session.host.symbols())?)?;
+            }
+            SceneVisuals::load(config, art.source(), bounds)?
+        }
         (Some(_), None) => return Err("authored grids use built-in graphics".into()),
         (None, _) => SceneVisuals::new(bounds),
     };

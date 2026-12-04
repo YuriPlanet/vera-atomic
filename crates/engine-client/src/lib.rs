@@ -4,6 +4,7 @@
 //! Presentation and input calculations, independent of simulation state.
 #![forbid(unsafe_code)]
 
+pub mod damage_stages;
 pub mod geometry;
 #[cfg(feature = "window")]
 pub mod gpu;

@@ -41,8 +41,7 @@ impl DemoSession {
                 .ok_or_else(|| io::Error::other("verify --scene requires [Retail]"))?;
             let imported =
                 retail::load_retail_scene_map(root, archive, entry, &config.projection())?;
-            let plan = RetailPlan::new(&imported, scene)?;
-            let rules = compile_retail_rules(layer, &plan.imported_rules)?.rules;
+            let rules = compile_demo_rules(layer)?.rules;
             (rules, Arc::new(imported.map))
         } else {
             let imported = retail::load_retail_map(root, archive, entry)?;

@@ -22,6 +22,12 @@ pub(super) fn vector_facing(heading: Vector3, fallback: u16) -> u16 {
     super::movement::straight::facing(origin, target)
 }
 
+/// Convert the unsigned turn encoding to a fixed-point horizontal unit vector.
+pub(super) fn facing_vector(facing: u16) -> Vector3 {
+    let (x, y) = super::spatial::Direction::facing(facing).components();
+    direction(Vector3::default(), Vector3 { x, y, z: 0 })
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct Vector3 {
     pub x: i64,

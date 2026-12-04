@@ -20,10 +20,13 @@ use engine_render_proto::{
 
 mod animation;
 mod cloak;
+mod connectivity;
 mod effects;
 mod extended;
 mod gauges;
 mod markers;
+#[cfg(test)]
+mod retail_wall_tests;
 #[cfg(test)]
 mod runtime_tests;
 mod shadow;
@@ -188,6 +191,10 @@ impl SceneVisuals {
             });
         }
         self.animation.index_targets(frame);
+        let connected = self
+            .assets
+            .as_ref()
+            .map(|(config, _)| connectivity::Index::new(config, frame));
         if let Some((config, assets)) = &mut self.assets {
             self.animation
                 .append_deaths(config, assets, &mut self.sprites, now)?;
@@ -200,6 +207,7 @@ impl SceneVisuals {
             });
             if let Some((config, assets)) = &mut self.assets
                 && let Some(def) = config.definition(entity.template_id)
+                && assets.has_template(entity.template_id)
             {
                 let sprite = self.animation.sample(config, *entity, now);
                 let entity = &sprite.entity;
@@ -258,7 +266,10 @@ impl SceneVisuals {
                         pick_through: false,
                     });
                 }
-                let pose = def.pose_with_motion(now, started, moving);
+                let pose = connected
+                    .as_ref()
+                    .and_then(|index| index.pose(config, entity))
+                    .unwrap_or_else(|| def.pose_with_motion(now, started, moving));
                 let resolved = assets.resolve_frame(config, entity, pose)?;
                 let shadow_index = shadow::append(&mut self.sprites, entity, position, &resolved);
                 if let Some(previous) = sprite

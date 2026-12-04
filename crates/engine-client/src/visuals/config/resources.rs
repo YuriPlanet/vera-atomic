@@ -78,6 +78,8 @@ pub(super) fn compile(
         kind: VisualKind::Shp,
         image,
         palette,
+        optional: false,
+        connectivity: None,
         vpl: None,
         anchor,
         depth_mode,

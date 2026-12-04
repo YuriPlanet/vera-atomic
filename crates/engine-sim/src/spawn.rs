@@ -3,9 +3,66 @@
 
 //! Common registration for command-spawned entities and launched projectiles.
 
-use super::{HouseId, Sim, SlotHandle, SpatialPose, StepError, TemplateId, spatial::Membership};
+use super::{
+    Bucket, Event, HouseId, Layer, Position, Sim, SimFixed, SlotHandle, SlotTarget, SpatialPose,
+    StepError, TemplateId, spatial::Membership,
+};
 
 impl Sim {
+    pub(super) fn spawn_root(
+        &mut self,
+        template: TemplateId,
+        house: HouseId,
+        position: Position,
+        initial: Option<(u16, Option<i64>)>,
+    ) -> Result<Event, StepError> {
+        if house.0 as usize >= self.houses.len() {
+            return Err(StepError::InvalidHouse(house));
+        }
+        let Some(def) = self.rules.templates().get(template.0 as usize) else {
+            return Err(StepError::InvalidTemplate(template));
+        };
+        if def
+            .locomotor
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+            .is_some_and(|locomotor| {
+                locomotor.mode == Some(engine_schema::LocomotorMode::Ballistic)
+            })
+        {
+            return Err(StepError::InvalidProjectileTemplate(template));
+        }
+        if !self.can_spawn_topology_as(template, position, initial.is_some()) {
+            return Err(StepError::InvalidPosition);
+        }
+        let pose = SpatialPose {
+            position,
+            z: self.terrain_z(position).unwrap_or(SimFixed::from_bits(0)),
+            layer: Layer::Ground,
+            surface_id: 0,
+        };
+        let entity = self.register_spawn(template, house, pose)?;
+        self.spawn_topology_as(entity, template, position, initial.is_some());
+        if let Some((facing, health)) = initial {
+            self.movement.set_facing(entity, facing);
+            if let Some(body) = self.entities.vector_bodies.get_mut(entity.slot) {
+                body.ground_facing = facing;
+                body.motion.facing = super::vector_motion::facing_vector(facing);
+            }
+            if let Some(health) = health {
+                self.entities.health.insert(entity.slot, health);
+            }
+        }
+        Ok(Event {
+            bucket: Some(Bucket::Spawn),
+            subject: SlotTarget::Entity(entity),
+            source: None,
+            caster_house: Some(house),
+            target: None,
+            target_cell: None,
+            depth: 0,
+            sequence_parent: None,
+        })
+    }
     pub(super) fn register_spawn(
         &mut self,
         template: TemplateId,

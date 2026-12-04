@@ -7,10 +7,12 @@ use engine_render_proto::Entity;
 use engine_render_proto::fx::{CueKind, Point};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod connectivity;
 mod effects;
 mod extended;
 mod parse;
 mod resources;
+pub use connectivity::Connectivity;
 use effects::Triggered;
 pub use effects::{ParticleStyle, Recoil, SmudgeStyle};
 pub use extended::{DebrisStyle, LightStyle, StateTint};
@@ -51,6 +53,9 @@ pub struct FrameLayout {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VisualPose {
+    Connectivity {
+        index: u32,
+    },
     Idle {
         elapsed_frames: u64,
     },
@@ -153,6 +158,7 @@ impl VisualDef {
             .into_iter()
             .flatten()
             .chain(self.inf_death_warheads.values().copied())
+            .chain(self.connectivity.as_ref().map(Connectivity::layout))
     }
 }
 
@@ -163,6 +169,10 @@ pub struct VisualDef {
     pub kind: VisualKind,
     pub image: String,
     pub palette: String,
+    /// Missing optional art falls back to the standard entity marker.
+    pub optional: bool,
+    /// A four-neighbor frame family, derived solely from the current frame.
+    pub connectivity: Option<Connectivity>,
     /// Optional voxel lighting table, independent of the gameplay rules.
     pub vpl: Option<String>,
     /// Pixels subtracted from the SHP canvas or VXL raster's foot-relative origin.

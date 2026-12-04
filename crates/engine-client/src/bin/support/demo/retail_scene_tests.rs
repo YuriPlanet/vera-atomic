@@ -1,0 +1,303 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use crate::support::scene::SceneFile;
+use engine_map::{
+    TerrainCell,
+    native::{MapHeader, StructureRecord},
+    retail::{OverlayRecord, RetailObjects, TerrainRecord, TerrainVisuals},
+    theater::Theater,
+};
+
+const SCENE: &str = "[Retail]\nNeutralHouse=1\nNeutralTemplate=NeutralMarker\nOreResource=OreField\nGemResource=GemField\nOreAmount=40\nGemAmount=20\nOreOverlays=TIB01\nGemOverlays=GEM01\n[RetailWall:GAWALL]\nTemplate=Wall\nDamageLevels=3\n[RetailTerrain:TREE01]\nTemplate=Tree01\n[RetailStructure:CAOILD]\nTemplate=Derrick\n[RetailOwner:Neutral]\nHouse=1\n[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=1\nAlliance=1\n[Spawn:Scout]\nTemplate=Scout\nHouse=0\nCell=0,0\n";
+const RULES: &str = "[Entity:NeutralMarker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=Neutralize\n[Event:Neutralize]\nEvent=OnSpawn\nEffect=Eff_DefeatHouse(OwnerHouse),Eff_DestroyEntity(Self)\n[Entity:Wall]\nVitality.MaxHP=300\nFootprint=Rect(1,1)\n[Entity:Tree01]\nVitality.MaxHP=200\nFootprint=Rect(1,1)\n[Entity:Derrick]\nVitality.MaxHP=200\nFootprint=Rect(1,1)\n[TileResource:OreField]\nCapacity=200\nInterval=4\nGrowth=1\nSpread=0\nCells=Cell(7,3,10)\n[TileResource:GemField]\nCapacity=100\nInterval=4\nCells=Cell(6,3,10)\n";
+
+fn fixture() -> LoadedMap {
+    let map = StaticMap::from_cells(
+        (0..4)
+            .flat_map(|y| {
+                (0..8).map(move |x| {
+                    (
+                        CellCoord { x, y },
+                        TerrainCell {
+                            land_type: 0,
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                        },
+                    )
+                })
+            })
+            .collect(),
+    )
+    .unwrap();
+    let overlay = |x, name: &str, wall, tiberium, data, entity_selected| OverlayRecord {
+        cell: CellCoord { x, y: 1 },
+        id: 1,
+        name: Some(name.into()),
+        data: Some(data),
+        wall,
+        tiberium,
+        entity_selected,
+    };
+    LoadedMap {
+        map,
+        header: MapHeader {
+            theater: "TEMPERATE".into(),
+            size: [0, 0, 8, 4],
+            local_size: [0, 0, 8, 4],
+        },
+        visuals: TerrainVisuals {
+            theater: Theater::from_ini("theater", b"", "tem").unwrap(),
+            cells: vec![],
+        },
+        objects: RetailObjects {
+            overlays: vec![
+                overlay(1, "tib01", false, true, 7, false),
+                overlay(2, "gem01", false, true, 7, false),
+                overlay(3, "gawall", true, false, 0x10, true),
+            ],
+            terrain: vec![TerrainRecord {
+                cell: CellCoord { x: 4, y: 1 },
+                name: "TREE01".into(),
+                entity_selected: true,
+            }],
+            structures: vec![StructureRecord {
+                key: "0".into(),
+                owner: "Neutral".into(),
+                type_id: "CAOILD".into(),
+                health: 128,
+                cell: CellCoord { x: 5, y: 1 },
+                facing: 64,
+            }],
+        },
+    }
+}
+
+#[test]
+fn typed_records_replace_only_selected_resources_and_replay() {
+    let scene = SceneFile::parse("scene.ini", SCENE).unwrap();
+    let rules = RuleLayerFile::new("rules.ini".into(), RULES.into());
+    let mut session = DemoSession::from_retail_scene(fixture(), Some(&rules), &scene).unwrap();
+    let sim = session.host.sim();
+    let find = |name: &str| {
+        let template = session.host.symbols().template(name).unwrap();
+        sim.entities()
+            .find(|&entity| sim.template(entity) == Some(template))
+            .unwrap()
+    };
+    assert_eq!(sim.health(find("Wall")), Some((200, 300)));
+    assert_eq!(sim.health(find("Tree01")), Some((200, 200)));
+    assert_eq!(sim.health(find("Derrick")), Some((100, 200)));
+    assert_eq!(sim.facing(find("Derrick")), Some(57344));
+    assert_eq!(
+        sim.house_outcome(HouseId(1)),
+        Some(engine_sim::HouseOutcome::Defeated)
+    );
+    let mut resources = Vec::new();
+    sim.visit_tile_resources(|item| resources.push((item.cell, item.amount)));
+    resources.sort_unstable();
+    assert_eq!(
+        resources,
+        [
+            (CellCoord { x: 1, y: 1 }, 40),
+            (CellCoord { x: 2, y: 1 }, 20)
+        ]
+    );
+    session.host.start_recording().unwrap();
+    for _ in 0..8 {
+        session.host.step(&[]).unwrap();
+    }
+    let replay = session.host.finish_recording().unwrap();
+    assert_eq!(
+        session.host.verify(&replay).unwrap().last().copied(),
+        Some(session.host.sim().state_hash())
+    );
+    let mut resources = Vec::new();
+    session
+        .host
+        .sim()
+        .visit_tile_resources(|item| resources.push((item.cell, item.amount)));
+    assert_eq!(resources.len(), 2);
+    assert!(
+        resources
+            .iter()
+            .any(|(cell, amount)| *cell == CellCoord { x: 1, y: 1 } && *amount > 40)
+    );
+}
+
+#[test]
+fn selected_records_fail_instead_of_being_silently_dropped() {
+    let scene = SceneFile::parse("scene.ini", SCENE).unwrap();
+    let rules = RuleLayerFile::new("rules.ini".into(), RULES.into());
+    let mut imported = fixture();
+    imported.objects.overlays[2].data = Some(0x30);
+    assert!(DemoSession::from_retail_scene(imported, Some(&rules), &scene).is_err());
+    let mut imported = fixture();
+    imported.objects.terrain[0].cell = imported.objects.overlays[2].cell;
+    assert!(DemoSession::from_retail_scene(imported, Some(&rules), &scene).is_err());
+    let mut imported = fixture();
+    imported.objects.structures[0].owner = "Unknown".into();
+    assert!(DemoSession::from_retail_scene(imported, Some(&rules), &scene).is_err());
+    let bad = format!("{SCENE}\n[RetailWall:NAWALL]\nTemplate=Wall\nDamageLevels=2\n");
+    let bad = SceneFile::parse("scene.ini", &bad).unwrap();
+    assert!(DemoSession::from_retail_scene(fixture(), Some(&rules), &bad).is_err());
+}
+
+#[test]
+fn missing_overlay_data_starts_selected_wall_intact() {
+    let scene = SceneFile::parse("scene.ini", SCENE).unwrap();
+    let rules = RuleLayerFile::new("rules.ini".into(), RULES.into());
+    let mut imported = fixture();
+    imported.objects.overlays[2].data = None;
+    let session = DemoSession::from_retail_scene(imported, Some(&rules), &scene).unwrap();
+    let wall = session.host.symbols().template("Wall").unwrap();
+    let entity = session
+        .host
+        .sim()
+        .entities()
+        .find(|&id| session.host.sim().template(id) == Some(wall))
+        .unwrap();
+    assert_eq!(session.host.sim().health(entity), Some((300, 300)));
+}
+
+#[test]
+fn one_overlay_cannot_create_two_authorities() {
+    let rules = RuleLayerFile::new("rules.ini".into(), RULES.into());
+    let scene = SceneFile::parse(
+        "scene.ini",
+        &SCENE.replace("OreOverlays=TIB01", "OreOverlays=TIB01,GAWALL"),
+    )
+    .unwrap();
+    let mut imported = fixture();
+    imported.objects.overlays[2].tiberium = true;
+    assert!(DemoSession::from_retail_scene(imported, Some(&rules), &scene).is_err());
+
+    let scene = SceneFile::parse(
+        "scene.ini",
+        &SCENE.replace("GemOverlays=GEM01", "GemOverlays=GEM01,TIB01"),
+    )
+    .unwrap();
+    assert!(DemoSession::from_retail_scene(fixture(), Some(&rules), &scene).is_err());
+
+    let scene = SceneFile::parse("scene.ini", SCENE).unwrap();
+    let mut imported = fixture();
+    imported.objects.overlays[0].cell = imported.objects.overlays[2].cell;
+    assert!(DemoSession::from_retail_scene(imported, Some(&rules), &scene).is_ok());
+}
+
+#[test]
+fn selected_wall_and_tree_require_ground_occupying_templates() {
+    let scene = SceneFile::parse("scene.ini", SCENE).unwrap();
+    for (template, selected_index) in [("Tree01", 0), ("Wall", 2)] {
+        let original = format!("[Entity:{template}]\n");
+        let replacement = format!("[Entity:{template}]\nLocomotor=Air\n");
+        let input = format!(
+            "{}\n[Locomotor:Air]\nMode=Flight\nSpeed=0.5\nGravity=0.5\n",
+            RULES.replace(&original, &replacement)
+        );
+        let rules = RuleLayerFile::new("rules.ini".into(), input);
+        let mut control = fixture();
+        if template == "Tree01" {
+            control.objects.terrain[selected_index].entity_selected = false;
+        } else {
+            control.objects.overlays[selected_index].entity_selected = false;
+        }
+        assert!(DemoSession::from_retail_scene(control, Some(&rules), &scene).is_ok());
+        let error = DemoSession::from_retail_scene(fixture(), Some(&rules), &scene)
+            .err()
+            .expect("non-ground mapping must be rejected");
+        assert!(error.to_string().contains("must occupy ground"));
+    }
+}
+
+#[test]
+#[ignore = "reads the installed retail archives from VERA_ASSET_ROOT"]
+fn actual_anytown_preserves_mapped_deposits_and_scenery() {
+    let root =
+        std::path::PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").expect("retail assets"));
+    let classic = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/classic-ai");
+    let scene = SceneFile::read(&classic.join("retail-scene.ini")).unwrap();
+    let rules = RuleLayerFile::read(&classic.join("retail-rules.ini")).unwrap();
+    let imported = crate::support::retail::load_retail_scene_map(
+        &root,
+        "multimd.mix",
+        "XMP03T4.MAP",
+        &scene.retail().unwrap().projection(),
+    )
+    .unwrap();
+    assert_eq!(imported.map.cells().count(), 10_286);
+    assert_eq!(imported.objects.structures.len(), 80);
+    assert_eq!(
+        imported
+            .objects
+            .structures
+            .iter()
+            .filter(|row| imported.map.cell(row.cell).is_some())
+            .count(),
+        79
+    );
+    let plan = RetailPlan::new(&imported, &scene).unwrap();
+    assert_eq!(plan.ore.len(), 305);
+    assert_eq!(plan.gems.len(), 165);
+    let expected_ore = plan.ore.clone();
+    let expected_scenery = plan.objects.len();
+    let walls = imported
+        .objects
+        .overlays
+        .iter()
+        .filter(|row| row.entity_selected)
+        .count();
+    assert_eq!(walls, 95);
+    for (name, count) in [("cafncb", 45), ("cafncw", 23), ("cakrmw", 27)] {
+        assert_eq!(
+            imported
+                .objects
+                .overlays
+                .iter()
+                .filter(|row| row.entity_selected && row.name.as_deref() == Some(name))
+                .count(),
+            count
+        );
+    }
+    let trees = imported
+        .objects
+        .terrain
+        .iter()
+        .filter(|row| row.entity_selected)
+        .count();
+    assert_eq!(trees, 504);
+    println!(
+        "map_cells={} ore={} gems={} walls={} trees={} structures={} mapped_entities={}",
+        imported.map.cells().count(),
+        plan.ore.len(),
+        plan.gems.len(),
+        walls,
+        trees,
+        imported.objects.structures.len(),
+        expected_scenery
+    );
+    let mut session = DemoSession::from_retail_scene(imported, Some(&rules), &scene).unwrap();
+    // Four authored units and the marker are handled separately; marker destroys itself.
+    assert_eq!(session.host.sim().entities().count(), expected_scenery + 4);
+    for _ in 0..4 {
+        session.host.step(&[]).unwrap();
+    }
+    let ore = session
+        .host
+        .symbols()
+        .iter()
+        .find(|symbol| symbol.kind == RuleKind::TileResource && symbol.name == "OreField")
+        .unwrap()
+        .id;
+    let mut actual = Vec::new();
+    session.host.sim().visit_tile_resources(|cell| {
+        if cell.resource.0 == ore {
+            assert_eq!(cell.amount, 101);
+            actual.push(cell.cell);
+        }
+    });
+    actual.sort_unstable_by_key(|cell| (cell.y, cell.x));
+    assert_eq!(actual, expected_ore);
+}

@@ -38,7 +38,7 @@ fn retail_anytown_raw_records() {
     assert_eq!(map.overlay_data.as_ref().unwrap().len(), 512 * 512);
     let loaded = load_retail_map(root, "multimd.mix", "XMP03T4.MAP").unwrap();
     assert_eq!(loaded.map.cells().count(), 10286);
-    assert_eq!(loaded.map.fingerprint(), 0x9ac8cea222741b15);
+    assert_eq!(loaded.map.fingerprint(), 0x742af7f722e21092);
     let mut seen = BTreeSet::new();
     let mut largest = 0;
     for (start, cell) in loaded.map.cells() {
@@ -96,7 +96,7 @@ fn retail_anytown_art_and_anchors() {
     let imported = super::project_retail_entry(&sources, "multimd.mix", "XMP03T4.MAP").unwrap();
     sources.extend_for_art().unwrap();
     let art = super::art::decode_terrain(&imported, &sources).unwrap();
-    assert_eq!(imported.map.fingerprint(), 0x9ac8cea222741b15);
+    assert_eq!(imported.map.fingerprint(), 0x742af7f722e21092);
     assert_eq!(art.cells.len(), 10_286);
     assert!(
         art.tiles
