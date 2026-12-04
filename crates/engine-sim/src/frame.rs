@@ -353,6 +353,7 @@ impl Sim {
         self.advance_gather::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.settle_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.drain_operation_counters::<TRACE>(&mut frame_derived, &mut frame_fused);
+        self.validate_live_weapon_operations();
         self.advance_production::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_abilities::<TRACE>(&mut frame_derived, &mut frame_fused);
         if !frame_fused {

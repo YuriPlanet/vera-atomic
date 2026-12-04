@@ -24,7 +24,11 @@ impl Sim {
                     previous.min(write.rule)
                 }));
             } else if let (Some(candidate), Some((key, used, capacity))) = (
-                self.production_candidate(factory, ability),
+                self.queue_candidate(
+                    factory,
+                    ability,
+                    crate::operation_store::TriggerContext::Enqueue,
+                ),
                 self.production_slots(factory, ability),
             ) {
                 candidates.push((key, factory, ability, candidate, used, capacity, *write));

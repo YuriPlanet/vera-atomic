@@ -28,6 +28,7 @@ impl Sim {
             return;
         }
         self.retire_entity_operations(entity, false);
+        self.forget_weapon_operations(entity);
         self.clear_force_attack(entity);
         self.cancel_combat_movement(entity);
         self.entities.rally_points.remove(entity.slot);

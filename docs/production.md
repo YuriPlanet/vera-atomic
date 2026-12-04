@@ -1,22 +1,22 @@
 # 生产入队与出厂
 
-> 当前技能生命周期迁移代码使用 Rules V27 / State Hash V39 / Replay V37。本批验收以实际运行记录为准。历史基线与验证范围见[文档索引](README.md)。
+> 当前技能生命周期迁移代码使用 Rules V28 / State Hash V39 / Replay V37。本批验收以实际运行记录为准。历史基线与验证范围见[文档索引](README.md)。
 
-工厂通过 `Entity.Abilities` 挂载生产能力。生产使用 `TriggerMode=Active`、`ChargeTime`、`ProduceEntity` 和 `QueueManager`，同一队列也可执行不产出实体的研发效果及多段选点。生产费用使用 `Cost=计数器(正整数)`，由计数器的 `Scope` 决定付款账户。`CostMode=Prepay` 入队扣费，`CostMode=DuringCharge` 随生产进度分期扣费，`CostMode=PayOnCast` 在最终有效提交时扣费。缺资订单等待对应账户入账后重试。
+实体通过 `Entity.Abilities` 挂载队列能力，能力通过 `QueueManager` 指定队列。队列可组合 `ChargeTime`、`ProduceEntity`、`Effects` 和 `CastSteps`；仅执行效果的研发无需声明产物。主动请求使用 `TriggerMode=Active`，自动排队使用 `Auto`，两种入口可配置为 `Active,Auto`。仅由事件入队的能力可省略 `TriggerMode`，`WeaponSlot` 引用的能力也由武器槽触发。生产费用使用 `Cost=计数器(正整数)`，按计数器的 `Scope` 确定付款账户。`CostMode=Prepay` 入队扣费，`DuringCharge` 随工时分期扣费，`PayOnCast` 在最终有效提交时扣费；费用可省略。缺资订单等待对应账户入账后重试。
 
-`QueueManager.Scope` 决定订单位置与容量共享范围，缺省为 `Entity`。它独立于费用计数器的 `Scope`。`Mode=SingleThread` 一次处理一笔订单，`Mode=MultiThread_Parallel` 配合 `Concurrency` 可同时处理多笔。`Capacity` 缺省为 1，包含生产中与等待出厂的订单。`ExitOffsets` 按声明顺序相对工厂格探查出口。[预付原稿](../crates/engine-sim/tests/fixtures/production.ini) · [分期回归源码](../crates/engine-sim/tests/production_during_charge.rs) · [并发与变速回归源码](../crates/engine-sim/tests/production_parallel.rs)
+`QueueManager.Scope` 决定订单位置与容量共享范围，缺省为 `Entity`。实体队列按实体代际和管理器键控，House 队列按 House 和管理器键控；同一实体可同时拥有不同管理器的队列，每条队列独立计算容量。这与费用计数器的 `Scope` 相互独立。`Mode=SingleThread` 一次处理一笔订单，`Mode=MultiThread_Parallel` 配合 `Concurrency` 可同时处理多笔。`Capacity` 缺省为 1，包含生产中与等待出厂的订单。普通工厂的 `ExitOffsets` 按声明顺序相对工厂格探查出口。[预付原稿](../crates/engine-sim/tests/fixtures/production.ini) · [分期回归源码](../crates/engine-sim/tests/production_during_charge.rs) · [并发与变速回归源码](../crates/engine-sim/tests/production_parallel.rs)
 
-`RequestAbility` 绑定玩家 House、工厂句柄和已挂载能力。`CancelOperation` 的 `EntityProduction` 目标包含工厂句柄和订单 ID。错误请求返回诊断，当帧仍可执行其他命令。预付款在成功入队时扣除。`House` 费用绑定准入时的 House，`Entity` 费用绑定发起操作且挂载该计数器的实体及其代际。共享队列更换工厂不会更换付款账户。取消订单时可退还的实扣金额返回原账户，并按计数器上限限幅。实体付款者销毁或换属时相关操作取消，失效账户不接收退款，同槽新实体、接手工厂和 House 钱包也不会代收。
+`RequestAbility` 绑定玩家 House、工厂句柄和已挂载能力。`CancelOperation` 的 `EntityProduction` 目标包含工厂句柄和订单 ID。错误请求返回诊断，当帧仍可执行其他命令。预付款在成功入队时扣除。`House` 费用绑定准入时的 House，`Entity` 费用绑定发起操作且挂载该计数器的实体及其代际。共享队列更换工厂不会更换付款账户。取消订单时可退还的实扣金额返回原账户，并按计数器上限限幅。实体付款者销毁或换属时相关操作取消；即将销毁的账户不接收退款，仍存活的原实体可在换属事务中收回退款，同槽新实体、接手工厂和 House 钱包不会代收。
 
 `SetProductionHold` 对指定 Entity 或 House 订单显式暂停或恢复。暂停保留已完成工时、付款和队列位置，阻止扣款和出厂；工厂、速度或资金变化不解除手动暂停。资金不足的自动停表仍可在到账后自动恢复。侧栏同一生产按钮首次右键暂停、再次右键取消退款，左键恢复手动暂停。此处为 VERA Atomic 交互规格，不声明已对原版游戏实测。[纯 INI 运行回归](../crates/engine-sim/tests/production_during_charge.rs)
 
-生产是技能的真子集，只特化队列分配以及产物放置、出厂，技能可用性、费用、充能、暂停、取消、退款和提交遵循共享语义，不另设生产业务账本。生产订单与选点会话共享一份权威操作记录，记录费用、实付、时钟和暂停状态。订单 `OperationId` 管理队列生命周期，临时 `CastId` 用于当前施法实体的选点会话。不同能力可同时在同一实体上运行，队列操作还受其自身容量与分配规则约束。队列亦可用于仅执行 `Effects` 的研发，无须 `ProduceEntity`。各入口按各自调度顺序、阶段预算与命令编码执行，已有 INI 语法不变。[操作记录](../crates/engine-sim/src/operation_store.rs) · [选点研发原稿](../crates/engine-sim/tests/fixtures/unified_research_target.ini)
+生产是技能的真子集，只特化队列分配以及产物放置、出厂，技能可用性、费用、充能、暂停、取消、退款和提交遵循共享语义，不另设生产业务账本。生产订单与选点会话共享一份权威操作记录，记录费用、实付、时钟和暂停状态。订单 `OperationId` 管理队列生命周期，临时 `CastId` 用于当前施法实体的选点会话。不同能力可同时在同一实体上运行，队列操作还受其自身容量与分配规则约束。队列亦可用于仅执行 `Effects` 的研发，无须 `ProduceEntity`。各入口按各自调度顺序和阶段预算执行。[操作记录](../crates/engine-sim/src/operation_store.rs) · [选点研发原稿](../crates/engine-sim/tests/fixtures/unified_research_target.ini)
 
-同一槽位的旧代实体已终止施法、但其队列暂未释放时，若变形产生的新代实体在 `OnSpawn` 中尝试向该槽入队，系统拒绝这次交易，不扣除资金，也不破坏队列。旧代清理后，新代实体的合法请求仍可正常受理。包含该场景的 `operation_ledger` 定向回归已通过 6/6，覆盖扣款、无孤儿订单及新工厂后续受理。[回归源码](../crates/engine-sim/tests/operation_ledger.rs)
+实体退休时清理其队列和付款账户索引；最终提交中的操作保留原账本直到提交返回。新实体复用槽位后使用新的代际句柄，旧操作的释放不会摘除新实体账户。[付款与代际回归源码](../crates/engine-sim/tests/operation_ledger.rs)
 
 元逻辑检视：① 暂停不是周期筛选及效果链，必须在工时和出厂提交前同步截断；② 没有新增专属 INI 参数，沿用队列和工作时钟；③ 可暂停工时也适用于技能充能、冷却和通用计时任务；④ 实现仅补充操作状态并复用工作时钟及到期索引，不增设逐帧扫描。关联回归验证资金唤醒、恢复、工厂替换和退款；性能规模尚未单独实测。
 
-`QueueManager.Scope=House` 按 House 和队列管理器共享容量与订单。每笔订单优先使用自己的工厂。尚未绑定选点会话的工厂不可用时，按槽位选择同 House、挂载对应能力且可用的后备工厂，并按该工厂的 `BuildSpeed` 结算进度。没有合格工厂的订单暂停并保留进度，让出并发槽，直到工厂恢复。House 队列归准入 House 管理，仍存续的订单可按管理器查询，或用 `CancelOperation` 的 `HouseProduction` 目标和订单 ID 取消并释放队列额度。若费用为 Entity 计数器，原付款实体仍须存活且属于准入 House，不能由接手工厂替换。[House 队列回归源码](../crates/engine-sim/tests/house_production.rs)
+`QueueManager.Scope=House` 按 House 和队列管理器共享容量与订单。普通生产订单优先使用自己的工厂；尚未绑定选点会话的工厂不可用时，按槽位选择同 House、挂载对应能力且可用的后备工厂，并按该工厂的 `BuildSpeed` 结算进度。没有合格工厂的订单暂停并保留进度，让出并发槽，直到工厂恢复。武器触发的队列订单绑定原射手，不由其他工厂接手。House 队列归准入 House 管理，仍存续的订单可按管理器查询，或用 `CancelOperation` 的 `HouseProduction` 目标和订单 ID 取消并释放队列额度。若费用为 Entity 计数器，原付款实体仍须存活且属于准入 House，不能由接手工厂替换。[House 队列回归源码](../crates/engine-sim/tests/house_production.rs)
 
 事件效果 `Eff_EnqueueAbility(Self|Source|Target,能力)` 使用选择器绑定工厂，并验证工厂挂载、启动条件、队列容量和费用。同桶竞争按队列、工厂槽位和能力 ID 仲裁；预付费用与其他计数器写入合并，事件改名不影响结果。[入队竞争运行回归](../crates/engine-sim/tests/event_enqueue.rs)
 
@@ -30,7 +30,7 @@
 
 [无产物研发 INI 原稿](../crates/engine-sim/tests/fixtures/unified_research.ini) 使用 House 队列、预付费用和 `Effects` 增加本 House 的研发计数，不配置 `ProduceEntity`。对应[回归源码](../crates/engine-sim/tests/unified_abilities.rs)覆盖暂停、取消退款、完成和阵营隔离。[选点研发原稿](../crates/engine-sim/tests/fixtures/unified_research_target.ini)展示队列中多段 `CastSteps`。
 
-有 `QueueManager` 的地面或 `Flight` 产物使用 `ExitOffsets`；无队列的 `ProduceEntity` 需要最终目标格。`Ballistic` 从施法者发射；队列产物优先使用明确选中的目标，否则按声明顺序使用第一个合法的 `ExitOffset`。常规产物和组合效果产物共用出生预检、登记和通知，各入口仍保留自己的调度顺序。复合队列订单在通知之前释放队列占位；直接主动能力的选点落位受阻时需重新选点，无选点生产则自动重试。[弹道产物 INI](../crates/engine-sim/tests/fixtures/unified_ballistic.ini) · [组合产物 INI](../crates/engine-sim/tests/fixtures/unified_product.ini) · [测试源码](../crates/engine-sim/tests/unified_abilities.rs)
+普通队列生产的地面或 `Flight` 产物使用 `ExitOffsets`。无队列的主动 `ProduceEntity` 使用最终目标格。`Ballistic` 从施法者发射。普通队列产物优先使用选中的目标，否则按声明顺序使用第一个合法的 `ExitOffset`。武器触发的弹道产物从绑定射手位置向绑定或选中的目标发射。非弹道产物优先使用围绕绑定执行者配置的 `ExitOffsets`。未配置出口偏移时，使用选中格或触发目标格作为落点。产物登记后先处理 `OnSpawn`。子体与来源仍有效时执行 `EjectEffect`。武器产物不发送 `OnProducedFromFactory`，普通工厂生产发送该通知。普通复合队列订单在通知之前释放队列占位。武器连射队列贯穿整个连射。末发产物在 `OnSpawn` 和 `EjectEffect` 前释放队列，前几发产物的通知不会释放队列。本机定向回归覆盖武器产物的出口阻塞、目标格回退、连射占位与射手失效。[武器队列用例](../crates/engine-sim/tests/pr3_weapon_queue.rs) · [弹道产物 INI](../crates/engine-sim/tests/fixtures/unified_ballistic.ini) · [组合产物 INI](../crates/engine-sim/tests/fixtures/unified_product.ini)
 
 ## 工厂数据链与集结
 
@@ -50,7 +50,7 @@
 
 新增底座的四步检视：货物状态、采集脉冲、筛选条件与结算效果均可拆成既有原语；`RouteCycle` 字段直接引用这些原语，不另存资金倍率或采集数量；可复用的底层能力是带条件终点的持续寻址和抵达信号，可用于补给、回收或采集等不同路线任务；现有事件图缺少持续的瓦片目标寻址与回到相邻有效对象的执行状态，因此该状态和有界重试位于仿真，交易规则仍由纯 INI 事件描述。行为以 [运行回归](../crates/engine-sim/tests/gather.rs) 为准；规模性能尚未实测。
 
-生产能力可用 `TriggerMode=Auto`，配合正数的 House 或 Entity 计数费用和 `StartCondition`。Entity 费用账户增加时，通过确定性的局部工作队列检查对应工厂。House 账户增加、相关标签或条件变化及队列腾空等信号可触发所属 House 的工厂扫描，按槽位检查合格的空闲工厂。若同一 Entity 计数器还被启动条件引用，其变化也可触发 House 扫描。局部检查与 House 扫描共用每帧 65,536 次工作预算，单个能力的启动条件合计最多 4,096 次。条件预算不足时从原候选重试。手动生产条件使用独立的每 House 帧预算，耗尽时返回 `AdmissionWorkLimit`。事件也可用 `Eff_EnqueueAbility(工厂,能力)` 请求同一队列，预付费用和入队占槽一起仲裁。黄金 06 用实际出厂事件累计进度，用同一生产费用扣除一个门槛。待发额度保存在 House 计数器中，工厂销毁时未出厂奖励退回该计数器。[纯 INI 原稿](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) · [回归源码](../crates/engine-sim/tests/production_reward.rs)
+生产能力可用 `TriggerMode=Auto` 自动排队，并可结合 `StartCondition`；费用可省略，如配置费用，则使用正数的 House 或 Entity 计数费用。Entity 费用账户增加时，通过确定性的局部工作队列检查对应工厂。House 账户增加、相关标签或条件变化及队列腾空等信号可触发所属 House 的工厂扫描，按槽位检查合格的空闲工厂。若同一 Entity 计数器还被启动条件引用，其变化也可触发 House 扫描。局部检查与 House 扫描共用每帧 65,536 次工作预算，单个能力的启动条件合计最多 4,096 次。条件预算不足时从原候选重试。手动生产条件使用独立的每 House 帧预算，耗尽时返回 `AdmissionWorkLimit`。事件也可用 `Eff_EnqueueAbility(工厂,能力)` 请求同一队列，预付费用和入队占槽一起仲裁。黄金 06 用实际出厂事件累计进度，用同一生产费用扣除一个门槛。待发额度保存在 House 计数器中，工厂销毁时未出厂奖励退回该计数器。[纯 INI 原稿](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) · [回归源码](../crates/engine-sim/tests/production_reward.rs)
 
 自动启动条件还支持工厂实体和所属 House 的计数比较，以及只依赖这些计数器和算术运算的值表达式；计数增减均可唤醒对应候选。血量、距离和联盟或全局计数依赖尚无完整唤醒链，自动生产在初始化时拒绝这些条件。主动生产在请求时使用通用条件验证。[条件唤醒运行回归](../crates/engine-sim/tests/auto_conditions.rs)
 

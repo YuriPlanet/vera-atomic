@@ -25,7 +25,11 @@ impl Sim {
         affected.dedup();
         let mut refunds = Vec::new();
         for group in affected.chunk_by(|a, b| a.0 == b.0) {
-            let index = group[0].0;
+            let handle = group[0].0;
+            if self.production.registry.key(handle).is_none() {
+                continue;
+            }
+            let index = handle.slot as usize;
             let Some(mut lane) = self.production.lanes.get_mut(index).and_then(Option::take) else {
                 continue;
             };
@@ -55,7 +59,7 @@ impl Sim {
                     record.refund_committed = true;
                 }
                 freed[record.initiator_house.0 as usize] += 1;
-                self.release_operation(operation);
+                self.release_queue_owner(operation);
             }
             for (house, count) in freed.into_iter().enumerate() {
                 if count != 0 {

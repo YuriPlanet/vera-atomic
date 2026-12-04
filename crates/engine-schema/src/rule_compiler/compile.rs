@@ -309,12 +309,32 @@ pub fn compile(
                 source: r.optional("Source"),
                 visual_slot: r.optional("VisualSlot"),
             }),
-            Kind::CastStep => tables.cast_steps.push(CastStepDef {
-                input: r.optional("Input"),
-                capture_area: r.optional("CaptureArea"),
-                target_filter: r.optional("TargetFilter"),
-                effects: r.optional("Effects").unwrap_or_default(),
-            }),
+            Kind::CastStep => {
+                let input = r.optional("Input");
+                let capture_area = r.optional("CaptureArea");
+                let auto_search_area = r.optional("AutoSearchArea");
+                let auto_search_origin = r.optional("AutoSearchOrigin");
+                let target_filter = r.optional("TargetFilter");
+                let effects = r.optional("Effects").unwrap_or_default();
+                if !s.fields.contains_key("Input")
+                    && let Some(field) = s.fields.get("AutoSearchArea")
+                {
+                    r.report(field, "AutoSearchArea requires Input");
+                }
+                if !s.fields.contains_key("AutoSearchArea")
+                    && let Some(field) = s.fields.get("AutoSearchOrigin")
+                {
+                    r.report(field, "AutoSearchOrigin requires AutoSearchArea");
+                }
+                tables.cast_steps.push(CastStepDef {
+                    input,
+                    capture_area,
+                    auto_search_area,
+                    auto_search_origin,
+                    target_filter,
+                    effects,
+                });
+            }
             Kind::DataLink => tables.data_links.push(DataLinkDef {
                 on_source_lost: r.required("OnSourceLost"),
                 transfer_filter: r.optional("TransferFilter"),
@@ -488,6 +508,24 @@ pub fn compile(
         .iter()
         .zip(ordered.iter().filter(|s| s.kind == "Ability"))
     {
+        let mut has_previous_selection = false;
+        for &step_id in &ability.cast_steps {
+            let Some(step) = tables.cast_steps.get(step_id.0 as usize) else {
+                continue;
+            };
+            if step.auto_search_origin == Some(AutoSearchOrigin::Previous)
+                && !has_previous_selection
+                && let Some(field) = section.fields.get("CastSteps")
+            {
+                errors.push(error(
+                    &field.location.source,
+                    &field.location.section,
+                    field.location.line,
+                    "AutoSearchOrigin=Previous requires an earlier CastStep with Input",
+                ));
+            }
+            has_previous_selection |= step.input.is_some();
+        }
         if let Some(cost) = ability.cost {
             let field = &section.fields["Cost"];
             if !matches!(

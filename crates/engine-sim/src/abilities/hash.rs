@@ -20,6 +20,14 @@ impl crate::operation_store::CastStore {
             h.u32(s.caster.slot);
             h.u32(s.caster.generation);
             h.u32(u32::from(s.stage));
+            h.u8(s.weapon_effectful as u8);
+            if let Some(cell) = s.previous_cell {
+                h.u8(1);
+                h.u32(cell.x as u32);
+                h.u32(cell.y as u32);
+            } else {
+                h.u8(0);
+            }
             if let Some(selection) = s.selection {
                 h.u8(1);
                 if let Some(entity) = selection.entity {

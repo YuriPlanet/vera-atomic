@@ -23,14 +23,15 @@ impl Sim {
                 break;
             };
             let queue = ready.queue(&self.operation_store);
-            let index = queue.lane;
+            let executor = ready.executor(&self.operation_store);
+            let index = queue.lane.slot as usize;
             let valid = self
                 .production
                 .lanes
                 .get(index)
                 .and_then(Option::as_ref)
-                .is_some_and(|lane| lane.ready == Some(ready))
-                && self.is_alive_slot(queue.factory);
+                .is_some_and(|lane| lane.handle == queue.lane && lane.ready == Some(ready))
+                && self.is_alive_slot(executor);
             if !valid {
                 if let Some(lane) = self
                     .production
@@ -45,7 +46,7 @@ impl Sim {
             }
             // The normal enter hook removes this deadline; defensively leave an
             // unexpected off-map lane dormant until its exit hook restores it.
-            if !self.is_spatial(queue.factory) {
+            if !self.is_spatial(executor) {
                 self.production.lanes[index]
                     .as_mut()
                     .expect("validated lane")
@@ -90,7 +91,8 @@ impl Sim {
             lane.factory = factory;
             let record = *self.operation_store.record(order);
             let def = &self.rules.abilities[record.ability.0 as usize];
-            let use_cast = def.produce_entity.is_none()
+            let use_cast = record.trigger.weapon().is_some()
+                || def.produce_entity.is_none()
                 || !def.cast_steps.is_empty()
                 || !def.effects.is_empty()
                 || def.cooldown.is_some()
@@ -103,7 +105,9 @@ impl Sim {
                         locomotor.mode == Some(engine_schema::LocomotorMode::Ballistic)
                     });
             if use_cast {
-                let factory = if let QueueKey::House(house, manager) = lane.key {
+                let factory = if let Some(weapon) = record.trigger.weapon() {
+                    Some(weapon.shooter)
+                } else if let QueueKey::House(house, manager) = lane.key {
                     self.production.house_factories.choose_cast(
                         self,
                         house,
@@ -130,7 +134,7 @@ impl Sim {
                 };
                 lane.factory = factory;
                 let order_id = order.queue(&self.operation_store).id;
-                match self.start_queued_cast(factory, order, index, order_id) {
+                match self.start_queued_cast(factory, order, lane.handle, order_id) {
                     Ok(_) => {
                         let queue = self
                             .operation_store
@@ -138,7 +142,9 @@ impl Sim {
                             .queue
                             .as_mut()
                             .expect("queued operation");
-                        queue.factory = factory;
+                        if queue.factory.is_some() {
+                            queue.factory = Some(factory);
+                        }
                         queue.casting = true;
                         queue.retry_due = None;
                     }
@@ -157,7 +163,7 @@ impl Sim {
                 self.reschedule_next(lane);
                 continue;
             }
-            let plan = self.plan_ability_birth(factory, record.ability, None);
+            let plan = self.plan_ability_birth(factory, record.ability, None, record.trigger);
             if plan.is_err() {
                 self.schedule_production_lane(&lane);
                 self.production.lanes[index] = Some(lane);
@@ -177,14 +183,17 @@ impl Sim {
                 );
                 lane.orders.remove(order_index);
                 self.release_production_capacity(record.initiator_house, 1);
-                self.release_operation(order);
+                self.release_queue_owner(order);
                 self.production.work.produced += 1;
                 self.reschedule_next(lane);
                 self.notify_ability_birth::<TRACE>(
-                    factory,
-                    child,
-                    record.initiator_house,
-                    record.ability,
+                    ProducedNotice::new(
+                        factory,
+                        child,
+                        record.initiator_house,
+                        record.ability,
+                        record.trigger.weapon().is_none(),
+                    ),
                     derived,
                     fused,
                 );
@@ -226,6 +235,9 @@ impl Sim {
             if self.is_alive_slot(notice.child) {
                 self.production.produced_notice = Some(notice);
             }
+            return;
+        }
+        if !notice.factory_notice {
             return;
         }
         let event = Event {
@@ -323,6 +335,7 @@ mod tests {
             payer: HouseId(0),
             ability,
             eject_pending: true,
+            factory_notice: true,
         };
         let mut derived = MAX_FRAME_DERIVED_EVENTS;
         let mut fused = false;

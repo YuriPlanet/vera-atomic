@@ -47,14 +47,19 @@ impl Sim {
             .filter_map(|op| self.operation_store.casts.get(op))
             .find(|s| {
                 let record = self.operation_store.record(s.operation);
-                record.ability == ability && record.queue.is_none()
+                record.ability == ability
+                    && record.queue.is_none()
+                    && !record.trigger.is_automatic()
             });
         let active = direct.or_else(|| {
             self.operation_store
                 .casts
                 .iter_caster(caster)
                 .filter_map(|op| self.operation_store.casts.get(op))
-                .filter(|s| self.operation_store.record(s.operation).ability == ability)
+                .filter(|s| {
+                    let record = self.operation_store.record(s.operation);
+                    record.ability == ability && !record.trigger.is_automatic()
+                })
                 .min_by_key(|s| s.id)
         });
         let phase = if let Some(s) = active {
@@ -146,7 +151,7 @@ impl Sim {
             stage: s.stage,
             phase: if !record.charge_complete {
                 CastPhase::Charging
-            } else if s.selection.is_some() {
+            } else if s.selection.is_some() || record.trigger.is_automatic() {
                 CastPhase::Resolving
             } else {
                 CastPhase::WaitingForTarget

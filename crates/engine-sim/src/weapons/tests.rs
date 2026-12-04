@@ -31,12 +31,12 @@ fn empty_burst_effect_releases_the_slot_but_keeps_the_live_target() {
         let (mut sim, ids) = setup(input, false);
         let tower = sim.registry.get(ids[0]).unwrap();
         assert_eq!(sim.health(ids[1]), Some((100, 100)));
-        assert!(sim.weapons.bursts.get(tower.slot).is_some());
+        assert!(sim.weapon_operation(tower, 0).is_some());
         sim.step(&[]).unwrap();
         sim.step(&[]).unwrap();
         assert_eq!(sim.health(ids[1]), Some((100, 100)));
         assert!(sim.is_alive_slot(sim.registry.get(ids[1]).unwrap()));
-        assert!(sim.weapons.bursts.get(tower.slot).is_none());
+        assert!(sim.weapon_operation(tower, 0).is_none());
     }
 }
 

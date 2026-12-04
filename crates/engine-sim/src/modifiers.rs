@@ -183,7 +183,10 @@ impl Modifiers {
 }
 
 pub(super) fn is_operation_speed(kind: ModifierKind) -> bool {
-    matches!(kind, ModifierKind::BuildSpeed | ModifierKind::RechargeSpeed)
+    matches!(
+        kind,
+        ModifierKind::BuildSpeed | ModifierKind::RechargeSpeed | ModifierKind::AttackSpeed
+    )
 }
 
 #[cfg(test)]

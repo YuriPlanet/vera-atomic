@@ -36,7 +36,7 @@ impl Sim {
             return;
         };
         let record = self.operation_store.record(operation);
-        if record.queue.is_some() {
+        if record.queue.is_some() && record.trigger.weapon().is_none() {
             return;
         }
         let clock = record.clock.expect("direct operation clock");
@@ -63,6 +63,37 @@ impl Sim {
 
     pub(crate) fn ability_speed_changed(&mut self, caster: SlotHandle) {
         for operation in self.operation_store.casts.for_caster(caster) {
+            let record = *self.operation_store.record(operation);
+            if record.trigger.weapon().is_some() {
+                let executing = self
+                    .operation_store
+                    .casts
+                    .get(operation)
+                    .is_some_and(|s| s.executing);
+                if executing {
+                    continue;
+                }
+                if self.combined_modifier(caster, ModifierKind::AttackSpeed) == 0 {
+                    self.remove_cast_ready(operation);
+                    self.remove_charge(operation);
+                    if !record.charge_complete {
+                        let current = self.operation_store.record_mut(operation);
+                        if let Some(clock) = current.clock.as_mut() {
+                            clock.change_rate(self.frame, 0);
+                        }
+                        current.charge_due = None;
+                    }
+                    continue;
+                }
+                if record.charge_complete
+                    && !record.held
+                    && !record.waiting_for_funds
+                    && self.is_spatial(caster)
+                {
+                    self.resume_cast(operation);
+                    continue;
+                }
+            }
             self.ability_operation_speed_changed(operation);
         }
     }
@@ -73,7 +104,7 @@ impl Sim {
         };
         let caster = session.caster;
         let record = self.operation_store.record(operation);
-        if record.queue.is_some()
+        if (record.queue.is_some() && record.trigger.weapon().is_none())
             || !self.is_spatial(caster)
             || record.charge_complete
             || record.waiting_for_funds
@@ -81,7 +112,12 @@ impl Sim {
         {
             return;
         }
-        let rate = self.combined_modifier(caster, ModifierKind::RechargeSpeed);
+        let modifier = if record.queue.is_some() {
+            ModifierKind::BuildSpeed
+        } else {
+            ModifierKind::RechargeSpeed
+        };
+        let rate = self.combined_modifier(caster, modifier);
         self.operation_store
             .record_mut(operation)
             .clock
@@ -96,7 +132,7 @@ impl Sim {
             self.remove_cast_ready(operation);
             self.remove_charge(operation);
             let record = self.operation_store.record_mut(operation);
-            if record.queue.is_none() {
+            if record.queue.is_none() || record.trigger.weapon().is_some() {
                 record
                     .clock
                     .as_mut()
@@ -120,10 +156,20 @@ impl Sim {
         if self.cast_is_held(session) || self.operation_store.record(operation).waiting_for_funds {
             return;
         }
+        if self
+            .operation_store
+            .record(operation)
+            .trigger
+            .weapon()
+            .is_some()
+            && self.combined_modifier(session.caster, ModifierKind::AttackSpeed) == 0
+        {
+            return;
+        }
         if !self.operation_store.record(operation).charge_complete {
             self.ability_operation_speed_changed(operation);
         } else {
-            let due = self
+            let mut due = self
                 .operation_store
                 .casts
                 .get_mut(operation)
@@ -132,6 +178,11 @@ impl Sim {
                 .take()
                 .unwrap_or(self.frame)
                 .max(self.frame);
+            if let Some(weapon) = self.operation_store.record(operation).trigger.weapon()
+                && let Some(next) = weapon.next_shot_due
+            {
+                due = due.max(next);
+            }
             self.set_cast_ready(operation, due);
         }
     }
@@ -153,14 +204,36 @@ impl Sim {
             }
             self.operation_store.record_mut(operation).waiting_for_funds = false;
             if self.is_spatial(caster) && !self.operation_store.record(operation).held {
+                if self
+                    .operation_store
+                    .record(operation)
+                    .trigger
+                    .weapon()
+                    .is_some()
+                    && self.combined_modifier(caster, ModifierKind::AttackSpeed) == 0
+                {
+                    continue;
+                }
                 if self.operation_store.record(operation).charge_complete {
                     self.resume_cast(operation);
                     continue;
                 }
-                if self.operation_store.record(operation).queue.is_some() {
+                if self.operation_store.record(operation).queue.is_some()
+                    && self
+                        .operation_store
+                        .record(operation)
+                        .trigger
+                        .weapon()
+                        .is_none()
+                {
                     continue;
                 }
-                let rate = self.combined_modifier(caster, ModifierKind::RechargeSpeed);
+                let modifier = if self.operation_store.record(operation).queue.is_some() {
+                    ModifierKind::BuildSpeed
+                } else {
+                    ModifierKind::RechargeSpeed
+                };
+                let rate = self.combined_modifier(caster, modifier);
                 self.operation_store
                     .record_mut(operation)
                     .clock
@@ -216,7 +289,7 @@ impl Sim {
         self.abilities.charge_schedule.reuse_batch(batch);
     }
 
-    fn advance_charge<const TRACE: bool>(&mut self, operation: OperationHandle) {
+    pub(super) fn advance_charge<const TRACE: bool>(&mut self, operation: OperationHandle) {
         let caster = self
             .operation_store
             .casts
@@ -224,6 +297,46 @@ impl Sim {
             .expect("live cast")
             .caster;
         self.remove_charge(operation);
+        if self
+            .operation_store
+            .record(operation)
+            .trigger
+            .weapon()
+            .is_some()
+        {
+            if self.combined_modifier(caster, ModifierKind::AttackSpeed) == 0 {
+                let record = self.operation_store.record_mut(operation);
+                record
+                    .clock
+                    .as_mut()
+                    .expect("weapon clock")
+                    .change_rate(self.frame, 0);
+                record.charge_due = None;
+                return;
+            }
+            let mut budget = self.area_work_remaining;
+            let valid = self.validate_weapon_operation(operation, &mut budget);
+            self.area_work_remaining = budget;
+            match valid {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.cancel_weapon_operation(operation);
+                    return;
+                }
+                Err(()) => {
+                    self.operation_store.record_mut(operation).charge_due =
+                        Some(self.frame.saturating_add(1));
+                    let store = &self.operation_store;
+                    self.abilities.charge_schedule.set_due_by(
+                        operation,
+                        self.frame.saturating_add(1),
+                        self.frame,
+                        |op| Self::cast_charge_key(store, op),
+                    );
+                    return;
+                }
+            }
+        }
         if let InstallmentResult::InsufficientFunds = self.settle_operation_installment(operation) {
             if TRACE {
                 let ability = self.operation_store.record(operation).ability;

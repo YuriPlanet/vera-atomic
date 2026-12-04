@@ -6,7 +6,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 ## 当前基线与阶段总览
 
-- **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；#64 为 **Rules V26 / State Hash V36 / Replay V34**；#66 为 **Rules V26 / State Hash V37 / Replay V35**；地面移动专题为 **Rules V27 / State Hash V38 / Replay V36**。当前技能生命周期迁移代码为 **Rules V27 / State Hash V39 / Replay V37**，本批门禁及回放验收以实际运行记录为准。
+- **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；#64 为 **Rules V26 / State Hash V36 / Replay V34**；#66 为 **Rules V26 / State Hash V37 / Replay V35**；地面移动专题为 **Rules V27 / State Hash V38 / Replay V36**。当前技能生命周期迁移代码为 **Rules V28 / State Hash V39 / Replay V37**，本批门禁及回放验收以实际运行记录为准。
 - **产品边界锁定**：外部启动器为 CnCNet 客户端，本仓库**只负责局内引擎**（不开发局外大厅、联机房间或主菜单壳 UI）。
 - **自由空间运动底座**以单一运动体存储和两阶段步进处理冲量、受控飞行和弹体，共享碰撞预算；#66 六组 32 玩家、20,000 实体各 500 帧规模回放及满世界变形在 Windows/Linux 逐帧一致。[规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904) · [飞行与碰撞](projectile-flight.md)
 - **地面移动手感**：#67 的可配置转弯、余量、绕障、友军让格、编队和静态连通域已通过[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085)；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 验证 32 玩家、20,000 存活实体各配置 500 帧并比较双平台哈希。实际混战渲染性能及窗口手感待测。[纯 INI 场景](../crates/engine-sim/tests/pathfinding_feel.rs)

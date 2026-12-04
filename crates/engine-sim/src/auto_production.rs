@@ -132,7 +132,8 @@ impl AutoProduction {
                     .copied()
                     .filter(|id| {
                         let def = &rules.abilities[id.0 as usize];
-                        def.trigger_mode == Some(TriggerMode::Auto) && def.queue_manager.is_some()
+                        def.trigger_mode.is_some_and(TriggerMode::allows_auto)
+                            && def.queue_manager.is_some()
                     })
                     .collect();
                 abilities.sort_unstable();
@@ -172,7 +173,9 @@ impl AutoProduction {
             condition_counters: vec![false; rules.counters().len()],
         };
         for (index, ability) in rules.abilities.iter().enumerate() {
-            if ability.trigger_mode != Some(TriggerMode::Auto) || ability.queue_manager.is_none() {
+            if !ability.trigger_mode.is_some_and(TriggerMode::allows_auto)
+                || ability.queue_manager.is_none()
+            {
                 continue;
             }
             if let Some(cost) = ability.cost
@@ -418,7 +421,7 @@ impl Sim {
         house: HouseId,
         budget: &mut usize,
     ) -> Result<bool, ()> {
-        if !self.production_idle(mount.factory) {
+        if !self.production_idle(mount.factory, mount.ability) {
             return Ok(false);
         }
         let event = Event {
@@ -455,8 +458,12 @@ impl Sim {
         fused: &mut bool,
     ) {
         if eligible
-            && let Some((_, changed)) = self.admit_production(mount.factory, mount.ability)
-            && let Some((payer, counter)) = changed
+            && let Some(admission) = self.admit_production(
+                mount.factory,
+                mount.ability,
+                crate::operation_store::TriggerContext::Auto,
+            )
+            && let Some((payer, counter)) = admission.changed
         {
             self.drain_immediate::<TRACE>(
                 Event::counter(payer.target(), counter, 0),

@@ -314,6 +314,7 @@ impl Sim {
         let retiring = std::mem::take(&mut self.retiring_accounts);
         self.cancel_payer_queued_operations(entity, refund, &retiring);
         self.cancel_payer_cast_operations(entity, refund, &retiring);
+        self.retire_weapon_operations(entity, refund, &retiring);
         self.retiring_accounts = retiring;
         self.cancel_gather(&[entity]);
         self.unmount_house_factory(entity);

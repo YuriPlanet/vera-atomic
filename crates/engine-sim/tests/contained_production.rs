@@ -135,7 +135,11 @@ fn setup() -> Case {
     let build = *c.rules.templates()[factory_type.0 as usize]
         .abilities
         .iter()
-        .find(|id| c.rules.abilities[id.0 as usize].trigger_mode == Some(TriggerMode::Active))
+        .find(|id| {
+            c.rules.abilities[id.0 as usize]
+                .trigger_mode
+                .is_some_and(TriggerMode::allows_active)
+        })
         .unwrap();
     let manager = c.rules.abilities[build.0 as usize].queue_manager.unwrap();
     let enabler = c.symbols.template("Enabler").unwrap();

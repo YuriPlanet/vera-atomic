@@ -145,7 +145,7 @@ fn cancel(operation: OperationId) -> Command {
 }
 
 #[test]
-fn transformed_factory_rejects_stale_lane_enqueue_without_orphaning_payment() {
+fn transformed_factory_new_lane_survives_old_generation_receipt() {
     let ini = "\
 [Counter:Money]\nScope=House\nMin=0\nMax=100\nInitial=100\n\
 [Counter:Spawned]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
@@ -161,7 +161,6 @@ fn transformed_factory_rejects_stale_lane_enqueue_without_orphaning_payment() {
     let new_type = compiled.symbols.template("NewFactory").unwrap();
     let soldier = compiled.symbols.template("Soldier").unwrap();
     let morph = compiled.symbols.ability("Morph").unwrap();
-    let train = compiled.symbols.ability("Train").unwrap();
     let money = compiled.symbols.counter("Money").unwrap();
     let spawned = compiled.symbols.counter("Spawned").unwrap();
     let map = Arc::new(
@@ -218,21 +217,24 @@ fn transformed_factory_rejects_stale_lane_enqueue_without_orphaning_payment() {
         sim.counter(ScopeTarget::House(HouseId(0)), spawned),
         Some(1)
     );
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), money), Some(70));
     assert_eq!(
-        sim.counter(ScopeTarget::House(HouseId(0)), money),
-        Some(100)
+        sim.production_queue(new).len(),
+        1,
+        "OnSpawn enqueues on the replacement lane"
     );
-    assert!(sim.production_queue(new).is_empty());
     assert!(
         sim.observe_production_operation(HouseId(0), operation)
             .is_none()
     );
     assert!(!sim.entities().any(|id| sim.template(id) == Some(soldier)));
 
-    let (_, admitted) = sim
-        .step_with_ability_receipt(&[request(new, train)])
-        .unwrap();
-    assert!(admitted.is_some(), "new factory can use its own lane");
+    sim.step(&[cancel(operation)]).unwrap();
+    assert_eq!(
+        sim.production_queue(new).len(),
+        1,
+        "old generation cannot cancel the new order"
+    );
     assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), money), Some(70));
     for _ in 0..8 {
         if sim.entities().any(|id| sim.template(id) == Some(soldier)) {

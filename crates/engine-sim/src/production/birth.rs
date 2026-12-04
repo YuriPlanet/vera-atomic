@@ -11,6 +11,7 @@ pub(crate) struct AbilityBirthPlan {
     pub(crate) claims: Vec<CellCoord>,
     pub(crate) ballistic: bool,
     pub(crate) target_cell: Option<CellCoord>,
+    pub(crate) factory_notice: bool,
 }
 
 impl Sim {
@@ -21,6 +22,7 @@ impl Sim {
         caster: SlotHandle,
         ability: AbilityId,
         target_cell: Option<CellCoord>,
+        trigger: TriggerContext,
     ) -> Result<Option<AbilityBirthPlan>, ()> {
         let def = &self.rules.abilities[ability.0 as usize];
         let Some(template) = def.produce_entity else {
@@ -34,11 +36,11 @@ impl Sim {
         let Some(origin) = self.position_slot(caster) else {
             return Ok(None);
         };
+        let factory_manager = def.queue_manager.filter(|_| trigger.weapon().is_none());
         if ballistic {
             let cell = target_cell.or_else(|| {
-                let manager = def
-                    .queue_manager
-                    .and_then(|id| self.rules.queue_managers.get(id.0 as usize))?;
+                let manager =
+                    factory_manager.and_then(|id| self.rules.queue_managers.get(id.0 as usize))?;
                 let origin = origin.cell_floor();
                 manager.exit_offsets.iter().find_map(|&(dx, dy)| {
                     let cell = CellCoord {
@@ -58,16 +60,25 @@ impl Sim {
                 claims: Vec::new(),
                 ballistic,
                 target_cell: Some(cell),
+                factory_notice: trigger.weapon().is_none(),
             }));
         }
-        let offsets: Vec<(i32, i32)> = match def.queue_manager {
+        // Explicit exits describe placement geometry for both factories and
+        // pinned weapon executors. Queue membership alone does not imply exits.
+        let exit_manager = def.queue_manager.filter(|id| {
+            trigger.weapon().is_none()
+                || !self.rules.queue_managers[id.0 as usize]
+                    .exit_offsets
+                    .is_empty()
+        });
+        let offsets: Vec<(i32, i32)> = match exit_manager {
             Some(id) => self.rules.queue_managers[id.0 as usize]
                 .exit_offsets
                 .clone(),
             None => Vec::new(),
         };
         let origin_cell = origin.cell_floor();
-        let candidates: Vec<Option<CellCoord>> = if def.queue_manager.is_some() {
+        let candidates: Vec<Option<CellCoord>> = if exit_manager.is_some() {
             offsets
                 .into_iter()
                 .map(|(dx, dy)| {
@@ -109,10 +120,11 @@ impl Sim {
                     claims,
                     ballistic,
                     target_cell,
+                    factory_notice: trigger.weapon().is_none(),
                 }));
             }
         }
-        if def.queue_manager.is_some()
+        if exit_manager.is_some()
             && self.registry.can_allocate()
             && self.entities.available() > 0
             && (child.footprint.is_empty() || child.footprint.as_slice() == [(0, 0)])
@@ -178,7 +190,8 @@ impl Sim {
         for link in links {
             self.materialize_data_link(caster, child, link);
         }
-        if self.presentation.is_some()
+        if plan.factory_notice
+            && self.presentation.is_some()
             && self.rules.abilities[ability.0 as usize]
                 .queue_manager
                 .is_some()
@@ -195,13 +208,11 @@ impl Sim {
 
     pub(crate) fn notify_ability_birth<const TRACE: bool>(
         &mut self,
-        caster: SlotHandle,
-        child: SlotHandle,
-        house: HouseId,
-        ability: AbilityId,
+        notice: ProducedNotice,
         derived: &mut usize,
         fused: &mut bool,
     ) {
+        let child = notice.child;
         if !self.is_alive_slot(child) {
             return;
         }
@@ -217,7 +228,7 @@ impl Sim {
             bucket: Some(Bucket::Spawn),
             subject: SlotTarget::Entity(child),
             source: None,
-            caster_house: Some(house),
+            caster_house: Some(notice.payer),
             target: None,
             target_cell: None,
             depth: 0,
@@ -225,13 +236,6 @@ impl Sim {
         };
         self.drain_immediate::<TRACE>(event, derived, fused);
         self.drain_operation_counters::<TRACE>(derived, fused);
-        let notice = ProducedNotice {
-            factory: caster,
-            child,
-            payer: house,
-            ability,
-            eject_pending: true,
-        };
         if *fused {
             if self.is_alive_slot(child) {
                 self.production.produced_notice = Some(notice);

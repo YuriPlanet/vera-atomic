@@ -122,7 +122,7 @@ fn same_owner_and_limited_transfer_have_explicit_layouts() {
     assert_eq!(bytes, [13, 0, 1]);
     bytes.clear();
     AbilityDef {
-        trigger_mode: Some(TriggerMode::Active),
+        trigger_mode: Some(TriggerMode::ACTIVE),
         start_conditions: vec![ConditionOp::SameOwner(
             ActorSelector::Self_,
             ActorSelector::Target,
@@ -130,7 +130,7 @@ fn same_owner_and_limited_transfer_have_explicit_layouts() {
         ..AbilityDef::default()
     }
     .encode(&mut bytes);
-    assert_eq!(&bytes[..9], &[1, 0, 1, 0, 0, 0, 13, 0, 1]);
+    assert_eq!(&bytes[..9], &[1, 1, 1, 0, 0, 0, 13, 0, 1]);
     bytes.clear();
     EffectOp::TransferCounterScaled(
         ActorSelector::Self_,
@@ -180,7 +180,29 @@ fn cast_inputs_and_relocation_have_stable_layouts() {
         ..CastStepDef::default()
     }
     .encode(&mut bytes);
-    assert_eq!(bytes, [1, 1, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(bytes, [1, 1, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn trigger_flags_and_auto_search_have_explicit_codes() {
+    let mut bytes = Vec::new();
+    TriggerMode::ACTIVE.encode(&mut bytes);
+    TriggerMode::AUTO.encode(&mut bytes);
+    (TriggerMode::ACTIVE | TriggerMode::AUTO).encode(&mut bytes);
+    assert_eq!(bytes, [1, 2, 3]);
+    bytes.clear();
+    CastStepDef {
+        input: Some(CastInput::Entity),
+        capture_area: Some(SearchAreaId(1)),
+        auto_search_area: Some(SearchAreaId(258)),
+        auto_search_origin: Some(AutoSearchOrigin::Previous),
+        ..CastStepDef::default()
+    }
+    .encode(&mut bytes);
+    assert_eq!(
+        bytes,
+        [1, 0, 1, 1, 0, 0, 0, 1, 2, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0]
+    );
 }
 
 #[test]

@@ -67,10 +67,31 @@ pub(super) fn cast_effect_problem(
     ability: AbilityId,
     validation: &mut effects::EventValidation,
 ) -> Option<(AbilityEffectSite, RuntimeUnsupportedEffect)> {
+    cast_effect_problem_for(rules, event_rules, template, ability, validation, false)
+}
+
+pub(super) fn weapon_cast_effect_problem(
+    rules: &Rules,
+    event_rules: &EventRules,
+    template: TemplateId,
+    ability: AbilityId,
+    validation: &mut effects::EventValidation,
+) -> Option<(AbilityEffectSite, RuntimeUnsupportedEffect)> {
+    cast_effect_problem_for(rules, event_rules, template, ability, validation, true)
+}
+
+fn cast_effect_problem_for(
+    rules: &Rules,
+    event_rules: &EventRules,
+    template: TemplateId,
+    ability: AbilityId,
+    validation: &mut effects::EventValidation,
+    weapon: bool,
+) -> Option<(AbilityEffectSite, RuntimeUnsupportedEffect)> {
     let def = rules.abilities.get(ability.0 as usize)?;
     let validate = |stage: (AbilityEffectSite, &[Effect]),
                     ending: &[Effect],
-                    input,
+                    input: Option<CastInput>,
                     validation: &mut effects::EventValidation| {
         let lists = [stage, (AbilityEffectSite::Effects, ending)];
         let mut relocates = false;
@@ -99,12 +120,22 @@ pub(super) fn cast_effect_problem(
             entity_subject: true,
             damage_values: false,
             self_damage_source: true,
-            launch: input == Some(CastInput::Entity),
+            launch: input == Some(CastInput::Entity) || weapon,
+            target_entity: input == Some(CastInput::Entity)
+                || (input.is_none() && (weapon || def.cast_steps.is_empty())),
+            bound_target: false,
+            weapon_ground: weapon && input == Some(CastInput::Cell),
         };
         let timer_ok =
             |actor, id, delay| ability_timer_supported(event_rules, template, actor, id, delay);
-        let supports = |effect, staged: bool| {
-            let effect = group_leaf(effect).unwrap_or(effect);
+        let supports = |effect, staged: bool, in_area: bool| {
+            let group = group_leaf(effect);
+            let effect = group.unwrap_or(effect);
+            let context = EffectContext {
+                target_entity: context.target_entity || in_area,
+                bound_target: group.is_some(),
+                ..context
+            };
             if let Effect::PlaceBlueprintAt(actor, destination) = effect {
                 return !relocates
                     && !staged
@@ -176,6 +207,17 @@ pub(super) fn cast_effect_problem(
 }
 
 impl Sim {
+    pub(super) fn weapon_cast_operation(
+        &self,
+        event: Event,
+        origin: EffectOrigin,
+    ) -> Option<crate::operation_store::OperationHandle> {
+        let EffectOrigin::Cast(id, stage) = origin else {
+            return None;
+        };
+        self.find_executing_weapon_cast(event.source?, id, stage)
+    }
+
     /// Attach a fee only when the action has an effect, preserving sequence
     /// barriers and charging preview work to the current topology budget.
     pub(super) fn attach_ability_debit(
@@ -192,7 +234,7 @@ impl Sim {
         } else {
             let mut preview = DerivedBudget::new(event.depth, derived.0, derived.1);
             preview.topology_remaining = self.topology_work_remaining;
-            let result = writes.preview_gameplay_writes(self, &mut preview, debit);
+            let result = writes.preview_gameplay_writes(self, &mut preview, Some(debit), false);
             self.topology_work_remaining = preview.topology_remaining;
             result?
         };
@@ -256,7 +298,9 @@ impl Sim {
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) -> CastStepResult {
-        if let Some((payer, counter, amount)) = request.pay_on_cast {
+        if request.trigger.weapon().is_none()
+            && let Some((payer, counter, amount)) = request.pay_on_cast
+        {
             let target = payer.target();
             let Some(old) = self.counter_slot(target, counter) else {
                 return CastStepResult::Rejected;
@@ -278,10 +322,15 @@ impl Sim {
         }
         let stage = usize::from(request.stage);
         let ability = &self.rules.abilities[request.ability.0 as usize];
-        let creates_product =
-            stage + 1 >= ability.cast_steps.len() && ability.produce_entity.is_some();
+        let final_stage = stage + 1 >= ability.cast_steps.len();
+        let creates_product = final_stage && ability.produce_entity.is_some();
         let birth = if creates_product {
-            match self.plan_ability_birth(request.caster, request.ability, request.target_cell) {
+            match self.plan_ability_birth(
+                request.caster,
+                request.ability,
+                request.target_cell,
+                request.trigger,
+            ) {
                 Ok(Some(plan)) => Some(plan),
                 Ok(None) | Err(()) => return CastStepResult::Blocked,
             }
@@ -309,6 +358,7 @@ impl Sim {
             &[]
         };
         let needs_firepower = request.target.is_some()
+            || request.trigger.weapon().is_some() && request.target_cell.is_some()
             || (!request.captured.is_empty() && (!local.is_empty() || !ending.is_empty()));
         let result = needs_firepower
             .then(|| {
@@ -398,6 +448,10 @@ impl Sim {
                 blocked |= claims.windows(2).any(|cells| cells[0] == cells[1]);
                 Ok(firepower)
             });
+        let ground_impact = request.trigger.weapon().is_some()
+            && request.target.is_none()
+            && request.target_cell.is_some()
+            && budget.ground_impact;
         self.save_write_budget(budget);
         if blocked && result.is_ok() {
             writes.clear();
@@ -409,18 +463,62 @@ impl Sim {
             return CastStepResult::Blocked;
         }
         let mut no_effect = false;
+        let mut waiting_funds = false;
+        let mut weapon_gameplay = false;
+        let weapon_operation = self.weapon_cast_operation(event, origin);
+        let snapshot = weapon_operation.and_then(|op| self.capture_weapon_commit(op));
         let result = result.and_then(|firepower| {
-            if let Some((payer, counter, amount)) = request.pay_on_cast {
-                let debit =
-                    PendingWrite::ability_debit(event, origin, payer.target(), counter, amount);
-                if !self.attach_ability_debit(
+            let debit = request.pay_on_cast.map(|(payer, counter, amount)| {
+                PendingWrite::ability_debit(event, origin, payer.target(), counter, amount)
+            });
+            if request.trigger.weapon().is_some() {
+                let can_pay = weapon_operation.is_none_or(|op| self.weapon_cast_can_pay(op));
+                let mut preview =
+                    DerivedBudget::new(event.depth, chain.status.derived, *frame_derived);
+                preview.topology_remaining = self.topology_work_remaining;
+                let effective = if plan.is_some() || birth.is_some() || ground_impact {
+                    Ok(true)
+                } else {
+                    writes.preview_gameplay_writes(
+                        self,
+                        &mut preview,
+                        if can_pay { debit } else { None },
+                        true,
+                    )
+                };
+                self.topology_work_remaining = preview.topology_remaining;
+                weapon_gameplay = effective?;
+                if weapon_gameplay {
+                    if let Some(op) = weapon_operation
+                        && debit.is_some()
+                        && !can_pay
+                        && self.wait_weapon_cast_payment(op)
+                    {
+                        waiting_funds = true;
+                        return Ok(None);
+                    }
+                    if let Some(debit) = debit {
+                        writes.pending.push(debit);
+                    }
+                } else {
+                    writes.pending.clear();
+                    if let (Some(debit), Some(first)) = (debit, lanes.first_mut()) {
+                        first.initial_debit = Some(debit);
+                    }
+                }
+            } else if let Some(debit) = debit {
+                let attached = self.attach_ability_debit(
                     event,
                     &mut writes,
                     &mut lanes,
                     debit,
-                    plan.is_some() || birth.is_some(),
+                    plan.is_some()
+                        || birth.is_some()
+                        || ground_impact
+                        || request.had_prior_weapon_effect,
                     (chain.status.derived, *frame_derived),
-                )? {
+                )?;
+                if !attached {
                     no_effect = true;
                     return Ok(None);
                 }
@@ -444,15 +542,31 @@ impl Sim {
                 },
             ))
         });
+        let effective_writes = if request.trigger.weapon().is_some() {
+            weapon_gameplay
+        } else {
+            !writes.pending.is_empty()
+        };
         writes.clear();
         self.event_writes = writes;
+        if waiting_funds {
+            self.chain = queue;
+            return CastStepResult::Blocked;
+        }
         if no_effect {
             self.chain = queue;
             self.reject_cast_no_effect::<TRACE>(request.id, request.stage);
             return CastStepResult::Rejected;
         }
         let (immediate, born) = match result {
-            Ok(Some((committed, born))) => (committed || plan.is_some() || born.is_some(), born),
+            Ok(Some((committed, born))) => {
+                let immediate = if request.trigger.weapon().is_some() {
+                    effective_writes || ground_impact || plan.is_some() || born.is_some()
+                } else {
+                    committed || plan.is_some() || born.is_some()
+                };
+                (immediate, born)
+            }
             Ok(None) => {
                 self.chain = queue;
                 return CastStepResult::Blocked;
@@ -463,16 +577,23 @@ impl Sim {
                 return CastStepResult::Rejected;
             }
         };
+        let did_relocate = plan.is_some();
         if let Some(plan) = plan {
             self.commit_relocation(&plan);
+        }
+        if immediate && let Some(op) = weapon_operation {
+            self.commit_weapon_cast_effect(op);
         }
         if let Some(child) = born {
             self.complete_queued_birth_before_notify(request.caster, request.id);
             self.notify_ability_birth::<TRACE>(
-                request.caster,
-                child,
-                request.house,
-                request.ability,
+                crate::production::ProducedNotice::new(
+                    request.caster,
+                    child,
+                    request.house,
+                    request.ability,
+                    request.trigger.weapon().is_none(),
+                ),
                 frame_derived,
                 frame_fused,
             );
@@ -484,16 +605,50 @@ impl Sim {
         self.drain_queue::<TRACE>(&mut queue, &[], frame_derived, frame_fused, &mut chain);
         queue.clear();
         self.chain = queue;
-        let staged = self.settle_own_hits::<TRACE>(
-            pending_before,
-            chains_before,
-            chain.token,
-            frame_derived,
-            frame_fused,
-        );
+        let simple_weapon = request.trigger.weapon().is_some()
+            && self.rules.abilities[request.ability.0 as usize]
+                .cast_steps
+                .is_empty();
+        let staged = if simple_weapon {
+            self.settle_after_root::<TRACE>(
+                pending_before,
+                chains_before,
+                chain.token,
+                frame_derived,
+                frame_fused,
+            )
+        } else {
+            self.settle_own_hits::<TRACE>(
+                pending_before,
+                chains_before,
+                chain.token,
+                frame_derived,
+                frame_fused,
+            )
+        };
+        if !request.had_prior_weapon_effect
+            && let Some(op) = weapon_operation
+            && self.weapon_cast_effectful(op)
+        {
+            self.finish_weapon_operation::<TRACE>(op, true, snapshot, frame_derived, frame_fused);
+        }
+        if weapon_operation.is_some_and(|op| {
+            self.operation_store
+                .get(op)
+                .is_some_and(|r| r.waiting_for_funds)
+        }) {
+            return CastStepResult::Blocked;
+        }
         if !immediate {
             if !staged {
-                if request.pay_on_cast.is_some()
+                if request.trigger.weapon().is_some()
+                    && (!final_stage || request.had_prior_weapon_effect)
+                    && !*frame_fused
+                    && self.ability_diagnostics().len() == diagnostics_before
+                {
+                    return CastStepResult::CompletedEmpty;
+                }
+                if (request.pay_on_cast.is_some() || request.trigger.weapon().is_some())
                     && !*frame_fused
                     && self.ability_diagnostics().len() == diagnostics_before
                 {
@@ -510,7 +665,17 @@ impl Sim {
                 );
             }
         }
-        CastStepResult::Completed
+        if request.trigger.weapon().is_some()
+            && !effective_writes
+            && !did_relocate
+            && born.is_none()
+            && !ground_impact
+            && !staged
+        {
+            CastStepResult::CompletedEmpty
+        } else {
+            CastStepResult::Completed
+        }
     }
 }
 

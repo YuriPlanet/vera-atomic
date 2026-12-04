@@ -40,7 +40,12 @@ impl Sim {
             let cooling = self
                 .weapon_cooldown_due(shooter, weapon_index as u32)
                 .is_some_and(|due| due > self.frame);
-            let mut ready = rate != 0 && !cooling;
+            let mut ready = rate != 0
+                && !cooling
+                && !self.weapon_retrigger_suppressed(shooter, weapon_index as u32)
+                && self
+                    .weapon_operation(shooter, weapon_index as u32)
+                    .is_none();
             if TRACE {
                 has_ready |= ready;
             }
@@ -50,9 +55,15 @@ impl Sim {
             let slot = &self.rules.weapon_slots[id.0 as usize];
             let ability_id = slot.ability.unwrap();
             let ability = &self.rules.abilities[ability_id.0 as usize];
+            if ready && !self.weapon_queue_available(shooter, ability_id, budget)? {
+                ready = false;
+                if !combat_move || threat.is_some() {
+                    continue;
+                }
+            }
             if ready
                 && ability.cost.is_some()
-                && !self.weapon_can_pay(shooter, ability_id, budget)?
+                && !self.weapon_can_pay(shooter, ability_id, weapon_index as u32, budget)?
             {
                 ready = false;
                 if !combat_move || threat.is_some() {
@@ -180,7 +191,7 @@ impl Sim {
                 }
                 let firepower =
                     self.combined_modifier_bounded(shooter, ModifierKind::WeaponDamage, budget)?;
-                let base = ability.cooldown.unwrap() as u128;
+                let base = ability.cooldown.unwrap_or(0) as u128;
                 let cooldown = (base << 32)
                     .div_ceil(rate as u128)
                     .min(u128::from(u64::MAX));

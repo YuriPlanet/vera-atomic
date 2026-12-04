@@ -16,39 +16,9 @@ struct Member {
 pub(super) struct HouseFactories {
     members: Vec<Option<Member>>,
     groups: Vec<((HouseId, AbilityId), storage::BitSet, usize)>,
-    lanes: Vec<((HouseId, QueueManagerId), usize)>,
 }
 
 impl HouseFactories {
-    pub(super) fn lane(&self, house: HouseId, manager: QueueManagerId) -> Option<usize> {
-        self.lanes
-            .binary_search_by_key(&(house, manager), |entry| entry.0)
-            .ok()
-            .map(|index| self.lanes[index].1)
-    }
-
-    pub(super) fn ensure_lane(&mut self, house: HouseId, manager: QueueManagerId) -> Option<usize> {
-        let key = (house, manager);
-        match self.lanes.binary_search_by_key(&key, |entry| entry.0) {
-            Ok(index) => Some(self.lanes[index].1),
-            Err(at) => {
-                let index = MAX_ENTITIES.checked_add(self.lanes.len())?;
-                u32::try_from(index).ok()?;
-                self.lanes.insert(at, (key, index));
-                Some(index)
-            }
-        }
-    }
-
-    pub(super) fn hash(&self, h: &mut hash::Fnv) {
-        h.u64(self.lanes.len() as u64);
-        for &((house, manager), index) in &self.lanes {
-            h.u32(house.0);
-            h.u32(manager.0);
-            h.u64(index as u64);
-        }
-    }
-
     pub(super) fn mount(
         &mut self,
         rules: &Rules,
@@ -152,9 +122,7 @@ impl HouseFactories {
             .is_some_and(|member| member.handle == handle && member.house == house)
             && sim.is_alive_slot(handle)
             && sim.owner_slot(handle) == Some(house)
-            && sim
-                .spatial_pose_slot(handle)
-                .is_some_and(|pose| pose.layer == Layer::Ground)
+            && sim.factory_executor_eligible(handle, ability)
             && sim
                 .template_slot(handle)
                 .is_some_and(|id| rules_ability(&sim.rules, id, ability, manager))
@@ -191,7 +159,9 @@ impl HouseFactories {
             .iter()
             .filter_map(|operation| {
                 let queue = operation.queue(&sim.operation_store);
-                queue.casting.then_some(queue.factory)
+                queue
+                    .casting
+                    .then_some(operation.executor(&sim.operation_store))
             })
             .collect();
         occupied.sort_unstable();
@@ -224,41 +194,30 @@ impl Sim {
             .iter()
             .enumerate()
             .filter_map(|(index, order)| {
+                let record = self.operation_store.record(*order);
+                if let Some(weapon) = record.trigger.weapon() {
+                    return (self.is_alive_slot(weapon.shooter)
+                        && self.owner_slot(weapon.shooter) == Some(record.initiator_house)
+                        && self.is_spatial(weapon.shooter))
+                    .then_some((index, weapon.shooter));
+                }
                 self.production
                     .house_factories
                     .choose(
                         self,
                         house,
                         manager,
-                        self.operation_store.record(*order).ability,
-                        order.queue(&self.operation_store).factory,
+                        record.ability,
+                        order.executor(&self.operation_store),
                     )
                     .filter(|&factory| {
                         let queue = order.queue(&self.operation_store);
-                        !queue.casting || factory == queue.factory
+                        !queue.casting || factory == order.executor(&self.operation_store)
                     })
                     .map(|factory| (index, factory))
             })
             .take(concurrency)
             .collect()
-    }
-
-    pub(super) fn factory_lane_index(&self, factory: SlotHandle) -> Option<usize> {
-        let template = self.template_slot(factory)?;
-        let ability = self.rules.templates()[template.0 as usize]
-            .abilities
-            .iter()
-            .copied()
-            .find(|id| {
-                self.rules
-                    .abilities
-                    .get(id.0 as usize)
-                    .is_some_and(|def| def.queue_manager.is_some())
-            })?;
-        match self.production_slots(factory, ability)?.0 {
-            QueueKey::Entity(factory, _) => Some(factory.slot as usize),
-            QueueKey::House(house, manager) => self.production.house_factories.lane(house, manager),
-        }
     }
 
     pub(crate) fn mount_house_factory(
@@ -292,8 +251,19 @@ impl Sim {
         house: HouseId,
         changed_factory: Option<SlotHandle>,
     ) {
-        let mut managers: Vec<_> = self.rules.templates()[template.0 as usize]
+        let entity = &self.rules.templates()[template.0 as usize];
+        let abilities: Vec<_> = entity
             .abilities
+            .iter()
+            .copied()
+            .chain(entity.weapon_slots.iter().filter_map(|id| {
+                self.rules
+                    .weapon_slots
+                    .get(id.0 as usize)
+                    .and_then(|slot| slot.ability)
+            }))
+            .collect();
+        let mut managers: Vec<_> = abilities
             .iter()
             .filter_map(|id| self.rules.abilities.get(id.0 as usize)?.queue_manager)
             .filter(|id| self.rules.queue_managers[id.0 as usize].scope == Some(Scope::House))
@@ -301,18 +271,21 @@ impl Sim {
         managers.sort_unstable();
         managers.dedup();
         for manager in managers {
-            let Some(index) = self.production.house_factories.lane(house, manager) else {
+            let Some(handle) = self
+                .production
+                .registry
+                .lookup(QueueKey::House(house, manager))
+            else {
                 continue;
             };
+            let index = handle.slot as usize;
             let Some(lane) = self.production.lanes.get_mut(index).and_then(Option::take) else {
                 continue;
             };
             if !lane.orders.iter().any(|order| {
                 changed_factory
-                    .is_none_or(|factory| factory == order.queue(&self.operation_store).factory)
-                    && self.rules.templates()[template.0 as usize]
-                        .abilities
-                        .contains(&self.operation_store.record(*order).ability)
+                    .is_none_or(|factory| factory == order.executor(&self.operation_store))
+                    && abilities.contains(&self.operation_store.record(*order).ability)
             }) {
                 self.production.lanes[index] = Some(lane);
                 continue;

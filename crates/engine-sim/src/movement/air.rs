@@ -89,9 +89,19 @@ impl Sim {
         };
         if !ground.is_empty() && self.issue_movement(house, &ground, points, append, patrol) {
             self.cancel_gather(&ground);
+            if !patrol {
+                for &entity in &ground {
+                    self.interrupt_weapon_operations(entity);
+                }
+            }
         }
         if !air.is_empty() && self.issue_air_movement(house, &air, points, append, patrol) {
             self.cancel_gather(&air);
+            if !patrol {
+                for &entity in &air {
+                    self.interrupt_weapon_operations(entity);
+                }
+            }
         }
     }
 
@@ -101,9 +111,14 @@ impl Sim {
         };
         if !ground.is_empty() {
             self.issue_stop(house, &ground);
+            for &entity in &ground {
+                self.interrupt_weapon_operations(entity);
+            }
         }
-        if !air.is_empty() {
-            self.issue_air_stop(house, &air);
+        if !air.is_empty() && self.issue_air_stop(house, &air) {
+            for &entity in &air {
+                self.interrupt_weapon_operations(entity);
+            }
         }
     }
 

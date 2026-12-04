@@ -18,7 +18,6 @@ impl Sim {
         let mut shots = std::mem::take(&mut self.weapons.shots);
         let mut observations = std::mem::take(&mut self.weapons.observations);
         let mut expired_orders = std::mem::take(&mut self.weapons.expired_orders);
-        let mut cancelled_bursts = Vec::new();
         let active = &self.weapons.active;
         for slot in active
             .iter_from(start)
@@ -29,6 +28,9 @@ impl Sim {
                 slot,
                 generation: self.entities.generations[slot as usize],
             };
+            if self.weapons.interrupted.get(slot) == Some(&shooter.generation) {
+                continue;
+            }
             if remaining == 0 {
                 self.weapons.diagnostics.push(WeaponDiagnostic {
                     entity: None,
@@ -39,69 +41,8 @@ impl Sim {
             let allowance = remaining.min(PER_SHOOTER);
             let mut work = allowance;
             let forced = self.entities.force_attack.get(shooter.slot).copied();
-            let burst = self.weapons.bursts.get(slot).copied();
-            let selected = match (burst, forced) {
-                (Some(burst), _)
-                    if !self.ordered_attack_target_valid(shooter, burst.target)
-                        || self.owner_slot(shooter) != Some(burst.source_owner)
-                        || match burst.target {
-                            ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
-                                self.owner_slot(target) != burst.target_owner
-                            }
-                            ForceTarget::Cell(_) => false,
-                        } =>
-                {
-                    cancelled_bursts.push(shooter);
-                    Ok(WeaponSelection {
-                        shot: None,
-                        threat: None,
-                    })
-                }
-                (Some(burst), _) if burst.next_due > self.frame => Ok(WeaponSelection {
-                    shot: None,
-                    threat: match burst.target {
-                        ForceTarget::Entity(target) | ForceTarget::HostileEntity(target) => {
-                            Some(target)
-                        }
-                        ForceTarget::Cell(_) => None,
-                    },
-                }),
-                (Some(burst), _) => {
-                    let previous_shots = shots.len();
-                    let result = self.select_forced_weapon::<TRACE>(
-                        shooter,
-                        burst.target,
-                        &mut work,
-                        &mut shots,
-                        Some((burst.weapon_index, burst.automatic)),
-                    );
-                    match result {
-                        Ok(ForcedSelection::Ready(None)) if shots.len() == previous_shots => {
-                            cancelled_bursts.push(shooter);
-                            if burst.automatic && forced.is_none() {
-                                self.select_weapon::<TRACE>(shooter, &mut work)
-                            } else {
-                                Ok(WeaponSelection {
-                                    shot: None,
-                                    threat: None,
-                                })
-                            }
-                        }
-                        Ok(selection) => Ok(WeaponSelection {
-                            shot: match selection {
-                                ForcedSelection::Ready(shot) => shot,
-                                ForcedSelection::Disabled => None,
-                            },
-                            threat: match burst.target {
-                                ForceTarget::Entity(target)
-                                | ForceTarget::HostileEntity(target) => Some(target),
-                                ForceTarget::Cell(_) => None,
-                            },
-                        }),
-                        Err(()) => Err(()),
-                    }
-                }
-                (None, Some(target)) if !self.ordered_attack_target_valid(shooter, target) => {
+            let selected = match forced {
+                Some(target) if !self.ordered_attack_target_valid(shooter, target) => {
                     expired_orders.push(shooter);
                     if TRACE {
                         self.trace_weapon(
@@ -116,8 +57,8 @@ impl Sim {
                         threat: None,
                     })
                 }
-                (None, Some(target)) => self
-                    .select_forced_weapon::<TRACE>(shooter, target, &mut work, &mut shots, None)
+                Some(target) => self
+                    .select_forced_weapon::<TRACE>(shooter, target, &mut work, &mut shots)
                     .map(|selection| WeaponSelection {
                         shot: match selection {
                             ForcedSelection::Ready(shot) => shot,
@@ -125,7 +66,7 @@ impl Sim {
                         },
                         threat: None,
                     }),
-                (None, None) => self.select_weapon::<TRACE>(shooter, &mut work),
+                None => self.select_weapon::<TRACE>(shooter, &mut work),
             };
             remaining -= allowance - work;
             self.weapons.cursor = Some(slot);
@@ -160,9 +101,6 @@ impl Sim {
             self.clear_force_attack(shooter);
         }
         self.weapons.expired_orders = expired_orders;
-        for shooter in cancelled_bursts {
-            self.weapons.bursts.remove(shooter.slot);
-        }
         // Arbitrate in stable entity order after all decisions use the same snapshot.
         shots.sort_unstable_by_key(|shot| (shot.source, shot.weapon_index));
         let mut finished_shooter = None;
@@ -246,6 +184,57 @@ impl Sim {
             }
             let allowance = recheck_frame.min(recheck_remaining);
             let mut work = allowance;
+            if !self.weapon_is_immediate(shot.source, shot.weapon_index, shot.ability) {
+                let template = self.entities.templates[shot.source.slot as usize];
+                let slot_id = self.rules.templates()[template.0 as usize].weapon_slots
+                    [shot.weapon_index as usize];
+                let trigger = crate::operation_store::WeaponTrigger {
+                    shooter: shot.source,
+                    weapon_index: shot.weapon_index,
+                    target: shot.target,
+                    target_owner: shot.target_owner,
+                    automatic: shot.automatic,
+                    burst_remaining: self.rules.weapon_slots[slot_id.0 as usize].burst,
+                    next_shot_due: None,
+                };
+                let valid = self
+                    .validate_weapon_trigger(trigger, shot.ability, shot.source_owner, &mut work)
+                    .and_then(|valid| {
+                        if valid {
+                            self.weapon_trigger_start_allowed(
+                                trigger,
+                                shot.ability,
+                                shot.source_owner,
+                                &mut work,
+                            )
+                        } else {
+                            Ok(false)
+                        }
+                    });
+                let spent = allowance - work;
+                recheck_frame -= spent;
+                recheck_remaining -= spent;
+                match valid {
+                    Ok(true) => {
+                        if self.start_weapon_operation(shot.ability, trigger).is_some() {
+                            finished_shooter = Some(shot.source);
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(()) => {
+                        self.weapons.diagnostics.push(WeaponDiagnostic {
+                            entity: self.registry.id(shot.source),
+                            kind: if recheck_frame == 0 {
+                                WeaponDiagnosticKind::FrameBudget
+                            } else {
+                                WeaponDiagnosticKind::ShooterBudget
+                            },
+                        });
+                        finished_shooter = Some(shot.source);
+                    }
+                }
+                continue;
+            }
             let allowed = self.check_operation_admission(
                 OperationAdmission {
                     ability: shot.ability,
@@ -331,10 +320,7 @@ impl Sim {
                     finished_shooter = Some(shot.source);
                     true
                 }
-                Ok(false) => {
-                    self.weapons.bursts.remove(shot.source.slot);
-                    false
-                }
+                Ok(false) => false,
                 Err(()) => {
                     finished_shooter = Some(shot.source);
                     false
@@ -359,41 +345,29 @@ impl Sim {
                 self.record_presentation(observation);
             }
             if accepted && self.is_alive_slot(shot.source) {
-                let slot = &self.rules.weapon_slots[self.rules.templates()
-                    [self.entities.templates[shot.source.slot as usize].0 as usize]
-                    .weapon_slots[shot.weapon_index as usize]
-                    .0 as usize];
-                let old_burst = self.weapons.bursts.get(shot.source.slot).copied();
-                let remaining = old_burst.map_or(slot.burst.saturating_sub(1), |burst| {
-                    burst.remaining.saturating_sub(1)
-                });
-                let delay = if remaining > 0 {
-                    u64::from(slot.burst_delay)
-                } else {
-                    shot.cooldown
-                };
-                if remaining > 0 {
-                    self.weapons.bursts.insert(
-                        shot.source.slot,
-                        Burst {
-                            target: shot.target,
-                            source_owner: shot.source_owner,
-                            target_owner: shot.target_owner,
-                            weapon_index: shot.weapon_index,
-                            remaining,
-                            next_due: self.frame.saturating_add(delay),
-                            automatic: shot.automatic,
-                        },
-                    );
-                } else {
-                    self.weapons.bursts.remove(shot.source.slot);
-                }
-                self.set_weapon_cooldown(
-                    shot.source,
-                    shot.weapon_index,
-                    self.frame.saturating_add(delay),
-                );
                 let template = self.entities.templates[shot.source.slot as usize];
+                let slot_id = self.rules.templates()[template.0 as usize].weapon_slots
+                    [shot.weapon_index as usize];
+                let slot = &self.rules.weapon_slots[slot_id.0 as usize];
+                let remaining = slot.burst.saturating_sub(1);
+                if remaining > 0 {
+                    let trigger = crate::operation_store::WeaponTrigger {
+                        shooter: shot.source,
+                        weapon_index: shot.weapon_index,
+                        target: shot.target,
+                        target_owner: shot.target_owner,
+                        automatic: shot.automatic,
+                        burst_remaining: remaining,
+                        next_shot_due: Some(self.frame.saturating_add(u64::from(slot.burst_delay))),
+                    };
+                    self.start_weapon_operation(shot.ability, trigger);
+                } else {
+                    self.set_weapon_cooldown(
+                        shot.source,
+                        shot.weapon_index,
+                        self.frame.saturating_add(shot.cooldown),
+                    );
+                }
                 if self.event_rules.accepts_fire(template) {
                     self.drain::<TRACE>(
                         Event {

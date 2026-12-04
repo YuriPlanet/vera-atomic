@@ -5,10 +5,12 @@
 use super::*;
 use engine_schema::{AbilityId, CastInput, CostMode, TriggerMode};
 mod advance;
+mod automatic;
 mod capture;
 pub(crate) mod charge;
 mod hash;
 mod hold;
+mod lifecycle;
 mod queued;
 use crate::operation_store::{OperationHandle, OperationRecord, OperationStore, PayerAccount};
 use crate::slot_deadline::SlotDeadlineHeap;
@@ -16,7 +18,10 @@ use crate::work_clock::WorkClock;
 mod validation;
 mod view;
 use capture::Watcher;
-pub(super) use validation::{validate_active_ability, validate_cast_fields};
+pub(super) use validation::{
+    validate_active_ability, validate_automatic_cast_fields, validate_cast_fields,
+    validate_weapon_cast_fields, weapon_cell_inputs_resolvable,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CastId(pub u64);
@@ -98,6 +103,8 @@ struct StepInfo {
     input: Option<CastInput>,
     target_filter: Option<engine_schema::FilterId>,
     capture_area: Option<engine_schema::SearchAreaId>,
+    auto_search_area: Option<engine_schema::SearchAreaId>,
+    auto_search_origin: Option<engine_schema::AutoSearchOrigin>,
 }
 pub(crate) struct Session {
     pub(crate) id: CastId,
@@ -106,6 +113,8 @@ pub(crate) struct Session {
     pub(crate) caster_index: usize,
     stage: u16,
     selection: Option<Selection>,
+    previous_cell: Option<CellCoord>,
+    weapon_effectful: bool,
     captured: CapturedGroup,
     watcher_indices: Vec<usize>,
     executing: bool,
@@ -124,6 +133,8 @@ impl Session {
             caster_index: self.caster_index,
             stage: self.stage,
             selection: self.selection,
+            previous_cell: self.previous_cell,
+            weapon_effectful: self.weapon_effectful,
             captured: Vec::new(),
             watcher_indices: Vec::new(),
             executing: self.executing,
@@ -152,6 +163,8 @@ pub(super) struct CastExecution<'a> {
     pub(super) caster: SlotHandle,
     pub(super) house: HouseId,
     pub(super) ability: AbilityId,
+    pub(super) trigger: crate::operation_store::TriggerContext,
+    pub(super) had_prior_weapon_effect: bool,
     pub(super) stage: u16,
     pub(super) target: Option<SlotHandle>,
     pub(super) target_cell: Option<CellCoord>,
@@ -162,8 +175,15 @@ pub(super) struct CastExecution<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CastStepResult {
     Completed,
+    CompletedEmpty,
     Blocked,
     Rejected,
+}
+
+impl CastStepResult {
+    fn completed(self) -> bool {
+        matches!(self, Self::Completed | Self::CompletedEmpty)
+    }
 }
 
 impl Abilities {
@@ -301,13 +321,13 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::Unsupported);
             return None;
         };
-        if def.trigger_mode != Some(TriggerMode::Active) {
+        if !def.trigger_mode.is_some_and(TriggerMode::allows_active) {
             self.abilities.reject(AbilityDiagnosticKind::Unsupported);
             return None;
         }
         if self.operation_store.casts.iter_caster(caster).any(|op| {
             let record = self.operation_store.record(op);
-            record.queue.is_none() && record.ability == ability
+            record.queue.is_none() && !record.trigger.is_automatic() && record.ability == ability
         }) {
             self.abilities.reject(AbilityDiagnosticKind::Busy);
             return None;
@@ -352,12 +372,6 @@ impl Sim {
                 return None;
             }
         }
-        let id = CastId(self.abilities.next_id);
-        if let Some(next) = self.abilities.next_id.checked_add(1) {
-            self.abilities.next_id = next;
-        } else {
-            self.abilities.exhausted = true;
-        }
         let rate = self.combined_modifier(caster, engine_schema::ModifierKind::RechargeSpeed);
         let operation = self.create_operation(
             ability,
@@ -365,23 +379,9 @@ impl Sim {
             payer,
             Some(WorkClock::new(duration, self.frame, rate)),
         );
-        self.operation_store.casts.insert(
-            operation,
-            Session {
-                id,
-                caster,
-                operation,
-                caster_index: 0,
-                stage: 0,
-                selection: None,
-                captured: Vec::new(),
-                watcher_indices: Vec::new(),
-                executing: false,
-                invalidated: false,
-                ready_due: None,
-                ready_after_funds: None,
-            },
-        );
+        let id = self
+            .mount_operation_cast(caster, operation, false)
+            .expect("cast id checked");
         if let Some(cost) = upfront_cost
             && cost.amount > 0
         {
@@ -417,6 +417,10 @@ impl Sim {
         let operation = self.operation_store.record(session.operation);
         if operation.initiator_house != house || self.owner_slot(caster) != Some(house) {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
+            return;
+        }
+        if operation.trigger.is_automatic() {
+            self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
             return;
         }
         if !operation.charge_complete || self.cast_is_held(session) {
@@ -509,6 +513,9 @@ impl Sim {
             .remove(operation)
             .expect("live cast");
         let record = *self.operation_store.record(operation);
+        if let Some(weapon) = record.trigger.weapon() {
+            self.unregister_weapon_operation(weapon.shooter, weapon.weapon_index, operation);
+        }
         self.remove_cast_watchers(operation, &session.captured, &session.watcher_indices);
         if record.queue.is_none() && refund {
             self.credit_operation_refund(record, retiring);

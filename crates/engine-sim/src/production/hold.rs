@@ -32,10 +32,12 @@ impl Sim {
                     });
                     return;
                 }
-                (Some(factory.slot as usize), Some(factory), order)
+                (self.actor_order_lane(factory, order), Some(factory), order)
             }
             OperationId::HouseProduction { manager, order } => (
-                self.production.house_factories.lane(house, manager),
+                self.production
+                    .registry
+                    .lookup(QueueKey::House(house, manager)),
                 None,
                 order,
             ),
@@ -47,8 +49,7 @@ impl Sim {
             }
         };
         let valid = index
-            .and_then(|i| self.production.lanes.get(i))
-            .and_then(Option::as_ref)
+            .and_then(|handle| self.lane(handle))
             .is_some_and(|lane| {
                 (match (operation, expected) {
                     (OperationId::EntityProduction { .. }, Some(factory)) => {
@@ -69,7 +70,7 @@ impl Sim {
             });
             return;
         }
-        let index = index.expect("validated lane");
+        let index = index.expect("validated lane").slot as usize;
         let lane = self.production.lanes[index].take().expect("validated lane");
         let position = lane
             .orders

@@ -320,21 +320,27 @@ fn setting_an_existing_tag_does_not_pay_or_start_cooldown() {
 }
 
 #[test]
-fn unsupported_weapon_costs_are_rejected_at_initialization() {
-    for input in [
-        RULES.replace("CostMode=PayOnCast", "CostMode=Prepay"),
-        RULES.replace(
-            "Scope=House\nMin=0\nMax=100\nInitial=3",
-            "Scope=Entity\nMin=0\nMax=100\nInitial=3",
-        ),
-    ] {
-        let compiled = compile_ini("weapon-cost.ini", &input).unwrap();
-        let houses = vec![HouseSetup {
-            side: 0,
-            alliance: 0,
-        }];
-        assert!(Sim::try_new_on_map(compiled.rules, houses, map()).is_err());
-    }
+fn unsupported_weapon_accounts_are_rejected_at_initialization() {
+    let input = RULES.replace(
+        "Scope=House\nMin=0\nMax=100\nInitial=3",
+        "Scope=Entity\nMin=0\nMax=100\nInitial=3",
+    );
+    let compiled = compile_ini("weapon-cost.ini", &input).unwrap();
+    let houses = vec![HouseSetup {
+        side: 0,
+        alliance: 0,
+    }];
+    assert!(Sim::try_new_on_map(compiled.rules, houses, map()).is_err());
+    assert!(
+        compile_ini(
+            "weapon-cost.ini",
+            &RULES.replace(
+                "Scope=House\nMin=0\nMax=100\nInitial=3",
+                "Scope=Global\nMin=0\nMax=100\nInitial=3"
+            ),
+        )
+        .is_err()
+    );
     assert!(
         compile_ini(
             "weapon-cost.ini",

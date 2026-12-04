@@ -5,9 +5,11 @@
 
 mod cast;
 mod queue;
+mod trigger;
 
 pub(crate) use cast::CastStore;
 pub(crate) use queue::QueueOperation;
+pub(crate) use trigger::{TriggerContext, WeaponTrigger};
 
 use crate::{
     HouseId, SlotHandle, SlotTarget, hash, payer_index::PayerIndex, work_clock::WorkClock,
@@ -41,6 +43,7 @@ pub(crate) struct OperationHandle {
 pub(crate) struct OperationRecord {
     pub ability: AbilityId,
     pub initiator_house: HouseId,
+    pub trigger: TriggerContext,
     pub payer: Option<PayerAccount>,
     pub queue: Option<QueueOperation>,
     pub cost: Option<AbilityCost>,
@@ -70,6 +73,7 @@ impl OperationRecord {
         Self {
             ability,
             initiator_house,
+            trigger: TriggerContext::Manual,
             payer,
             queue: None,
             cost,
@@ -251,6 +255,7 @@ impl OperationStore {
             h.u8(1);
             h.u32(record.ability.0);
             h.u32(record.initiator_house.0);
+            record.trigger.hash(h);
             match record.payer {
                 None => h.u8(0),
                 Some(PayerAccount::House(house)) => {
@@ -266,11 +271,17 @@ impl OperationStore {
             if let Some(queue) = record.queue {
                 h.u8(1);
                 h.u64(queue.id.0);
-                h.u32(queue.factory.slot);
-                h.u32(queue.factory.generation);
+                if let Some(factory) = queue.factory {
+                    h.u8(1);
+                    h.u32(factory.slot);
+                    h.u32(factory.generation);
+                } else {
+                    h.u8(0);
+                }
                 h.u8(queue.casting as u8);
                 h.u64(queue.retry_due.unwrap_or(u64::MAX));
-                h.u64(queue.lane as u64);
+                h.u32(queue.lane.slot);
+                h.u32(queue.lane.generation);
             } else {
                 h.u8(0);
             }

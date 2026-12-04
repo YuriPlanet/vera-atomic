@@ -91,10 +91,13 @@ pub(super) fn problem(
         damage_values: false,
         self_damage_source: true,
         launch: false,
+        target_entity: true,
+        bound_target: false,
+        weapon_ground: false,
     };
     let timer_ok =
         |a, signal, delay| ability_timer_supported(event_rules, child, actor(a), signal, delay);
-    validation.event_problem(rules, &def.eject_effect, &|effect, _| {
+    validation.event_problem(rules, &def.eject_effect, &|effect, _, _| {
         if let Effect::MoveTo(a, destination) = effect {
             return a == ActorSelector::Child
                 && destination == DestinationSelector::RallyPoint

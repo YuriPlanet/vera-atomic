@@ -319,7 +319,7 @@ impl<'a> Parser<'a> {
             .abilities
             .get(id.0 as usize)
             .ok_or_else(|| self.error(line, "ability outside rules"))?;
-        if def.trigger_mode != Some(TriggerMode::Active) {
+        if !def.trigger_mode.is_some_and(TriggerMode::allows_active) {
             return Err(self.error(line, "ability must be Active"));
         }
         if request {
