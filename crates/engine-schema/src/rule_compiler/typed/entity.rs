@@ -1,0 +1,52 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Entity templates and their route-cycle configuration.
+
+use super::*;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RouteCycleSource {
+    TileResources(Vec<TileResourceId>),
+    EntityFilter { filter: FilterId, signal: EventId },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RouteCycleDef {
+    pub source: RouteCycleSource,
+    pub counters: Vec<CounterId>,
+    pub depot_filter: Option<FilterId>,
+    pub signal: Option<EventId>,
+    pub period: u64,
+    pub auto_start: bool,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct EntityDef {
+    pub occupancy: CellOccupancy,
+    pub route_cycle: Option<RouteCycleDef>,
+    /// Vertical extent above the entity origin, Q32.32 cells.
+    pub collision_height: i64,
+    /// Hidden while this authored tag is present; detection uses the indexed tag.
+    pub visibility_hidden_tag: Option<TagId>,
+    pub visibility_detector_tag: Option<TagId>,
+    /// A detector's area, whose radius and shape govern exposure.
+    pub visibility_detector_area: Option<SearchAreaId>,
+    pub container_capacity: Option<u16>,
+    /// Offset from attachment host in Q32.32 cells.
+    pub attachment_offset: Option<(i64, i64, i64)>,
+    pub footprint: Vec<(i32, i32)>,
+    pub blueprint: Option<bool>,
+    pub components: Vec<Component>,
+    pub tags: Vec<TagId>,
+    pub max_hp: Option<i64>,
+    pub armor: Option<ArmorId>,
+    pub locomotor: Option<LocomotorId>,
+    pub weapon_slots: Vec<WeaponSlotId>,
+    pub events: Vec<EventId>,
+    pub statuses: Vec<StatusId>,
+    pub counters: Vec<CounterId>,
+    pub abilities: Vec<AbilityId>,
+    pub ui_bindings: Vec<UiBindingId>,
+    pub alpha: Option<i64>,
+}

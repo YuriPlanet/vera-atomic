@@ -102,7 +102,6 @@ fn leaf_possible(rules: &Rules, effect: Effect, target_bound: bool) -> bool {
         | Effect::ResetCounter(actor, ..)
         | Effect::EnqueueAbility(actor, ..)
         | Effect::Heal(actor, ..)
-        | Effect::ApplyTileEffect(actor, ..)
         | Effect::ApplyStatus(actor, ..)
         | Effect::RemoveStatus(actor, ..)
         | Effect::DestroyEntity(actor)
@@ -122,6 +121,12 @@ fn leaf_possible(rules: &Rules, effect: Effect, target_bound: bool) -> bool {
         | Effect::TransformEntity(actor, ..)
         | Effect::RecordOwner(actor)
         | Effect::RestoreOwner(actor) => bound(actor),
+        Effect::ApplyTileEffect(selector, ..)
+        | Effect::AddTileResource(selector, ..)
+        | Effect::SearchCells(selector, ..) => match selector {
+            engine_schema::CellSelector::Actor(actor) => bound(actor),
+            engine_schema::CellSelector::TargetCell => true,
+        },
         Effect::TransferCounterScaled(from, _, to, ..)
         | Effect::EnterContainer(from, to)
         | Effect::AttachEntity(from, to)

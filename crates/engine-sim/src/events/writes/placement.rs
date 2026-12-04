@@ -6,13 +6,6 @@
 use super::*;
 use engine_schema::{CellPlacementDef, CellPlacementOrder};
 
-fn gcd(mut a: usize, mut b: usize) -> usize {
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    a
-}
-
 fn available_births(
     storage: usize,
     registry: usize,
@@ -158,18 +151,8 @@ impl Sim {
             let (start, step) = match profile.order {
                 CellPlacementOrder::RowMajor => (0, 1),
                 CellPlacementOrder::DeterministicRandom => {
-                    let start = (entropy % len as u64) as usize;
-                    let mut step = ((entropy.rotate_left(29) % len as u64) as usize).max(1);
-                    for _ in 0..64 {
-                        if gcd(step, len) == 1 {
-                            break;
-                        }
-                        step = if step + 1 >= len { 1 } else { step + 1 };
-                    }
-                    if gcd(step, len) != 1 {
-                        step = 1;
-                    }
-                    (start, step)
+                    crate::cell_iteration::random_start_step(len, entropy, || Ok::<(), ()>(()))
+                        .expect("infallible placement traversal")
                 }
             };
             let mut selected = None;

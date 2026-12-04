@@ -83,7 +83,7 @@ impl Sim {
         let has_area = writes
             .leaves
             .iter()
-            .any(|(_, op, _)| matches!(op, Effect::SearchArea(..)));
+            .any(|(_, op, _)| matches!(op, Effect::SearchArea(..) | Effect::SearchCells(..)));
         if has_area {
             writes
                 .leaves
@@ -98,7 +98,18 @@ impl Sim {
                         };
                         (0, actor, area.0, child.0, event.caster_house, event.source)
                     }
-                    _ => (1, 0, 0, 0, event.caster_house, event.source),
+                    Effect::SearchCells(selector, query, child) => {
+                        let actor = match selector {
+                            engine_schema::CellSelector::Actor(ActorSelector::Self_) => 0,
+                            engine_schema::CellSelector::Actor(ActorSelector::Source) => 1,
+                            engine_schema::CellSelector::Actor(ActorSelector::Target) => 2,
+                            engine_schema::CellSelector::Actor(ActorSelector::Child) => 3,
+                            engine_schema::CellSelector::TargetCell => 4,
+                            _ => unreachable!("invalid cell selector rejected at initialization"),
+                        };
+                        (1, actor, query.0, child.0, event.caster_house, event.source)
+                    }
+                    _ => (2, 0, 0, 0, event.caster_house, event.source),
                 });
         }
         // Complete all area and Set expansion before charging leaf budgets.
@@ -142,6 +153,31 @@ impl Sim {
                                     Effect::Ref(child),
                                     depth + 1,
                                     true,
+                                ));
+                            }
+                        }
+                        Effect::SearchCells(selector, id, child) => {
+                            if depth >= effects::MAX_REFERENCE_NODES {
+                                return Err((rule, DiagnosticKind::EffectWorkLimit));
+                            }
+                            let Some(center) = self.resolve_cell_selector(event, selector, None)
+                            else {
+                                continue;
+                            };
+                            let query = self.rules.cell_queries[id.0 as usize];
+                            let cells = self
+                                .query_cells(center, event, query, &mut budget.effects)
+                                .map_err(|()| (rule, DiagnosticKind::EffectWorkLimit))?;
+                            spend_effect_work(&mut budget.effects, cells.len(), rule)?;
+                            for cell in cells.into_iter().rev() {
+                                stack.push((
+                                    Event {
+                                        target_cell: Some(cell),
+                                        ..event
+                                    },
+                                    Effect::Ref(child),
+                                    depth + 1,
+                                    rebound,
                                 ));
                             }
                         }

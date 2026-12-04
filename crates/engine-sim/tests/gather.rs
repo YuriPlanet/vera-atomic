@@ -429,7 +429,7 @@ fn nearby_spread_cell_is_preferred_to_far_authored_seed() {
             .unwrap()
             .id,
     );
-    assert_eq!(sim.tile_resource(CellCoord { x: 6, y: 6 }, ore), Some(0));
+    assert_eq!(sim.tile_resource(CellCoord { x: 6, y: 6 }, ore), None);
     assert_eq!(sim.tile_resource(CellCoord { x: 6, y: 5 }, ore), Some(1));
     assert!(
         sim.tile_resource(CellCoord { x: 127, y: 127 }, ore)

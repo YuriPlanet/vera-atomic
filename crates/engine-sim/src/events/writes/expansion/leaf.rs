@@ -15,6 +15,57 @@ impl Sim {
     ) -> BucketResult {
         let bound_target = binding.target;
         use crate::topology::TopologyOp;
+        if let Effect::ApplyTileEffect(selector, id) = effect {
+            let Some(cell) = self.resolve_cell_selector(event, selector, bound_target) else {
+                return Ok(());
+            };
+            let target = match selector {
+                engine_schema::CellSelector::TargetCell => SlotTarget::Global,
+                engine_schema::CellSelector::Actor(actor) => {
+                    let bound = (actor == ActorSelector::Target)
+                        .then_some(bound_target)
+                        .flatten();
+                    let Some(target) = bound
+                        .map(SlotTarget::Entity)
+                        .or_else(|| self.actor_target(event, actor))
+                    else {
+                        return Ok(());
+                    };
+                    target
+                }
+            };
+            if self.map.as_ref().and_then(|map| map.cell(cell)).is_none() {
+                return Ok(());
+            }
+            budget.tile_placements = budget
+                .tile_placements
+                .checked_sub(1)
+                .ok_or((rule, DiagnosticKind::TilePlacementLimit))?;
+            writes.push(PendingWrite {
+                target,
+                op: Write::TileEffect(id, cell),
+                rule,
+                event,
+                damage_origin: None,
+            });
+            return Ok(());
+        }
+        if let Effect::AddTileResource(selector, id, amount) = effect {
+            let Some(cell) = self.resolve_cell_selector(event, selector, bound_target) else {
+                return Ok(());
+            };
+            if self.map.as_ref().and_then(|map| map.cell(cell)).is_none() {
+                return Ok(());
+            }
+            writes.push(PendingWrite {
+                target: SlotTarget::Global,
+                op: Write::TileAdd(id, cell, i128::from(amount)),
+                rule,
+                event,
+                damage_origin: None,
+            });
+            return Ok(());
+        }
         if let Effect::PlaceEntity(id) = effect {
             writes.push(PendingWrite {
                 target: SlotTarget::Global,
@@ -387,7 +438,6 @@ impl Sim {
                 };
                 (ActorSelector::Target, Write::Launch(template, source))
             }
-            Effect::ApplyTileEffect(actor, id) => (actor, Write::TileEffect(id)),
             Effect::ApplyStatus(actor, id) => (actor, Write::Status(id, true)),
             Effect::RemoveStatus(actor, id) => (actor, Write::Status(id, false)),
             Effect::ApplyImpulse {
@@ -497,12 +547,6 @@ impl Sim {
                     }
                 }
                 return Ok(());
-            }
-            Write::TileEffect(_) => {
-                budget.tile_placements = budget
-                    .tile_placements
-                    .checked_sub(1)
-                    .ok_or((rule, DiagnosticKind::TilePlacementLimit))?;
             }
             Write::Signal(signal, _) => {
                 let template = match target {

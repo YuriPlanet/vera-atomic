@@ -82,6 +82,17 @@ impl EventValidation {
                     }
                     stack.push((child, false, true, false, false));
                 }
+                Effect::SearchCells(_, _, child) => {
+                    if !primitive(effect, false, false) {
+                        return Some(UnsupportedEffect {
+                            operation: effect,
+                            named: None,
+                        });
+                    }
+                    // Cell queries bind a cell, not an entity target. Like a Set,
+                    // their children must remain within this atomic stage.
+                    stack.push((child, false, false, true, false));
+                }
                 Effect::ChooseWeighted(id) => {
                     if !primitive(effect, false, false) {
                         return Some(UnsupportedEffect {
@@ -127,6 +138,16 @@ impl EventValidation {
                         return Some(EffectGraph(child));
                     };
                     longest = length + extra;
+                }
+                if let Some(Effect::SearchCells(_, _, child)) = def.op {
+                    let child_index = child.0 as usize * 8
+                        + usize::from(child_staged) * 4
+                        + usize::from(in_area) * 2
+                        + 1;
+                    let Some(&length) = lengths.get(child_index) else {
+                        return Some(EffectGraph(child));
+                    };
+                    longest = longest.max(length + 1);
                 }
                 if let Some(Effect::ChooseWeighted(choice)) = def.op {
                     for branch in &rules.weighted_choices[choice.0 as usize].choices {
@@ -197,6 +218,15 @@ impl EventValidation {
                         }
                         stack.push((child, child_staged, true, in_set, false));
                     }
+                    Effect::SearchCells(_, _, child) => {
+                        if !primitive(op, child_staged, in_area) {
+                            return Some(UnsupportedEffect {
+                                operation: op,
+                                named: Some(id),
+                            });
+                        }
+                        stack.push((child, child_staged, in_area, true, false));
+                    }
                     Effect::ChooseWeighted(choice) => {
                         if !primitive(op, child_staged, in_area) {
                             return Some(UnsupportedEffect {
@@ -231,6 +261,15 @@ impl EventValidation {
         for &effect in effects {
             if let Effect::SearchArea(_, _, child) = effect {
                 let index = child.0 as usize * 8 + 2;
+                if lengths
+                    .get(index)
+                    .is_none_or(|&length| length >= MAX_REFERENCE_NODES)
+                {
+                    return Some(EffectGraph(child));
+                }
+            }
+            if let Effect::SearchCells(_, _, child) = effect {
+                let index = child.0 as usize * 8 + 1;
                 if lengths
                     .get(index)
                     .is_none_or(|&length| length >= MAX_REFERENCE_NODES)

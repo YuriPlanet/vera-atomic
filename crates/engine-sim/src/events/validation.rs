@@ -510,7 +510,19 @@ fn reachable_statuses(rules: &Rules) -> (Vec<bool>, Vec<bool>) {
                 }
                 work.push(Work::Status(id));
             }
-            Work::Effect(Effect::SearchArea(_, _, id) | Effect::Ref(id)) => {
+            Work::Effect(Effect::ChooseWeighted(id)) => {
+                if let Some(choice) = rules.weighted_choices.get(id.0 as usize) {
+                    work.extend(
+                        choice
+                            .choices
+                            .iter()
+                            .map(|branch| Work::Effect(Effect::Ref(branch.effect))),
+                    );
+                }
+            }
+            Work::Effect(
+                Effect::SearchArea(_, _, id) | Effect::SearchCells(_, _, id) | Effect::Ref(id),
+            ) => {
                 let index = id.0 as usize;
                 let Some(seen) = seen_effect.get_mut(index) else {
                     continue;

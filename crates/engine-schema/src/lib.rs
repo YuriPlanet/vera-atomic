@@ -25,6 +25,10 @@ pub use rule_compiler::{
     WarheadId, WeaponSlotId,
 };
 pub use rule_compiler::{
+    CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryId, CellQueryShape,
+    CellResourceFilter, CellSelector,
+};
+pub use rule_compiler::{
     CellOccupancy, CellPlacementDef, CellPlacementId, CellPlacementOrder, WeightedChoice,
     WeightedChoiceDef, WeightedChoiceId,
 };
@@ -225,7 +229,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 29]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 30]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

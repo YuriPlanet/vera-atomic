@@ -7,6 +7,7 @@ use engine_schema::{AbilityId, EffectId, RuleDef};
 pub(super) use writes::BucketWrites;
 use writes::{DerivedBudget, PendingWrite};
 mod cast;
+mod cell_query;
 mod collect;
 mod dispatch;
 mod eject;

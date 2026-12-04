@@ -43,7 +43,10 @@ pub(super) fn check(
     for (id, e) in t.effects.iter().enumerate() {
         let mut targets = e.sequence.clone();
         targets.extend_from_slice(&e.set);
-        if let Some(EffectOp::Ref(x) | EffectOp::SearchArea(_, _, x)) = e.op {
+        if let Some(
+            EffectOp::Ref(x) | EffectOp::SearchArea(_, _, x) | EffectOp::SearchCells(_, _, x),
+        ) = e.op
+        {
             targets.push(x);
         }
         if let Some(EffectOp::ChooseWeighted(id)) = e.op {

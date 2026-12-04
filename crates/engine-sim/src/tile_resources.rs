@@ -4,21 +4,22 @@
 //! Sparse per-cell quantities with deterministic, bounded deadline processing.
 
 use super::{hash::Fnv, sparse_cell::SparseCellGrid, *};
+use crate::slot_deadline::{DirectSlot, SlotDeadline, SlotDeadlineHeap};
 use engine_schema::TileResourceId;
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
 
 pub const MAX_ACTIVE_TILE_RESOURCES: usize = 65_536;
 const RESOURCES_PER_FRAME: usize = 4096;
 const RESOURCE_SPATIAL_WORK_PER_FRAME: usize = 65_536;
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TileResourceDiagnostic {
     pub frame: u64,
 }
 
-/// Read-only resource presentation data. Amount may be zero while a cell
-/// remains scheduled for future growth.
+/// Read-only resource presentation data for a populated cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TileResourceView {
     pub cell: CellCoord,
@@ -32,6 +33,16 @@ struct Entry {
     id: TileResourceId,
     amount: i64,
     due: u64,
+    slot: ResourceSlot,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+struct ResourceSlot(u32);
+
+impl DirectSlot for ResourceSlot {
+    fn slot(self) -> usize {
+        self.0 as usize
+    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
@@ -39,11 +50,25 @@ struct Deadline {
     frame: u64,
     cell: usize,
     id: TileResourceId,
+    slot: ResourceSlot,
+}
+
+impl SlotDeadline for Deadline {
+    type Owner = ResourceSlot;
+    fn owner(self) -> ResourceSlot {
+        self.slot
+    }
+}
+
+fn deadline_key(node: Deadline) -> (u64, usize, TileResourceId) {
+    (node.frame, node.cell, node.id)
 }
 
 pub(super) struct TileResources {
     cells: SparseCellGrid<Entry>,
-    deadlines: BinaryHeap<Reverse<Deadline>>,
+    deadlines: SlotDeadlineHeap<Deadline>,
+    free_slots: Vec<ResourceSlot>,
+    next_slot: u32,
     candidates: Vec<SlotHandle>,
     diagnostic: Option<TileResourceDiagnostic>,
 }
@@ -84,10 +109,15 @@ impl TileResources {
         }
         let mut result = Self {
             cells: SparseCellGrid::new(map.and_then(StaticMap::bounds)),
-            deadlines: BinaryHeap::new(),
+            deadlines: SlotDeadlineHeap::default(),
+            free_slots: Vec::new(),
+            next_slot: 0,
             candidates: Vec::new(),
             diagnostic: None,
         };
+        // Track authored keys separately: zero amounts have no live entry, but
+        // must still participate in duplicate scene validation.
+        let mut authored = Vec::new();
         for (id, def) in rules.tile_resources.iter().enumerate() {
             let id = TileResourceId(id as u32);
             if map.is_none() {
@@ -98,14 +128,31 @@ impl TileResources {
             }
             for &(x, y, amount) in &def.cells {
                 let cell = CellCoord { x, y };
+                authored.push((id, cell, None));
                 if map.and_then(|map| map.cell(cell)).is_none()
-                    || !result.insert(cell, id, amount, def.interval)
+                    || (amount > 0 && !result.insert(cell, id, amount, def.interval))
                 {
                     return Err(TileResourceInitError::Rule(id));
                 }
             }
         }
         if let Some(scene) = scene {
+            authored.extend(
+                scene
+                    .resources
+                    .iter()
+                    .enumerate()
+                    .map(|(index, resource)| (resource.resource, resource.cell, Some(index))),
+            );
+            authored.sort_unstable();
+            let mut duplicates = vec![false; scene.resources.len()];
+            for pair in authored.windows(2) {
+                if (pair[0].0, pair[0].1) == (pair[1].0, pair[1].1)
+                    && let Some(index) = pair[1].2
+                {
+                    duplicates[index] = true;
+                }
+            }
             for (index, resource) in scene.resources.iter().enumerate() {
                 let reject = |problem| TileResourceInitError::Resource { index, problem };
                 let Some(def) = rules.tile_resources.get(resource.resource.0 as usize) else {
@@ -120,18 +167,20 @@ impl TileResources {
                         resource.amount,
                     )));
                 }
-                if result.amount(resource.cell, resource.resource).is_some() {
+                if duplicates[index] {
                     return Err(reject(SceneProblem::DuplicateResource(
                         resource.resource,
                         resource.cell,
                     )));
                 }
-                if !result.insert(
-                    resource.cell,
-                    resource.resource,
-                    resource.amount,
-                    def.interval,
-                ) {
+                if resource.amount > 0
+                    && !result.insert(
+                        resource.cell,
+                        resource.resource,
+                        resource.amount,
+                        def.interval,
+                    )
+                {
                     return Err(reject(SceneProblem::ResourceCapacity));
                 }
             }
@@ -140,26 +189,42 @@ impl TileResources {
     }
 
     fn insert(&mut self, cell: CellCoord, id: TileResourceId, amount: i64, due: u64) -> bool {
+        debug_assert!(amount > 0);
         let Some(index) = self.cells.index(cell) else {
             return false;
         };
         if self.cells.len() == MAX_ACTIVE_TILE_RESOURCES {
             return false;
         }
+        if self.cells.get(index, id, |entry| entry.id).is_some() {
+            return false;
+        }
+        let slot = self.free_slots.pop().unwrap_or_else(|| {
+            let slot = ResourceSlot(self.next_slot);
+            self.next_slot += 1;
+            slot
+        });
         let (_, inserted) = self.cells.get_or_insert_with(
             index,
             id,
             |entry| entry.id,
-            || Entry { id, amount, due },
+            || Entry {
+                id,
+                amount,
+                due,
+                slot,
+            },
         );
-        if !inserted {
-            return false;
-        }
-        self.deadlines.push(Reverse(Deadline {
-            frame: due,
-            cell: index,
-            id,
-        }));
+        debug_assert!(inserted);
+        self.deadlines.set_by(
+            Deadline {
+                frame: due,
+                cell: index,
+                id,
+                slot,
+            },
+            deadline_key,
+        );
         true
     }
 
@@ -169,12 +234,37 @@ impl TileResources {
             .map(|entry| entry.amount)
     }
 
-    pub(super) fn set_amount(&mut self, cell: CellCoord, id: TileResourceId, amount: i64) {
-        let index = self.cells.index(cell).expect("prepared resource cell");
+    pub(super) fn len(&self) -> usize {
+        self.cells.len()
+    }
+
+    pub(super) fn is_empty_cell(&self, cell: CellCoord) -> bool {
         self.cells
-            .get_mut(index, id, |entry| entry.id)
-            .expect("prepared resource entry")
-            .amount = amount;
+            .index(cell)
+            .is_none_or(|index| self.cells.entries(index).is_empty())
+    }
+
+    pub(super) fn set_amount(
+        &mut self,
+        cell: CellCoord,
+        id: TileResourceId,
+        amount: i64,
+        due: u64,
+    ) {
+        let index = self.cells.index(cell).expect("prepared resource cell");
+        if amount == 0 {
+            if let Some(entry) = self.cells.remove(index, id, |entry| entry.id) {
+                self.deadlines.remove_by(entry.slot, deadline_key);
+                self.free_slots.push(entry.slot);
+            }
+        } else if let Some(entry) = self.cells.get_mut(index, id, |entry| entry.id) {
+            entry.amount = amount;
+        } else {
+            assert!(
+                self.insert(cell, id, amount, due),
+                "preflighted resource insertion"
+            );
+        }
     }
 
     pub(super) fn hash(&self, hash: &mut Fnv) {
@@ -226,7 +316,7 @@ impl Sim {
         let mut spatial_work = RESOURCE_SPATIAL_WORK_PER_FRAME;
         self.tile_resources.diagnostic = None;
         for _ in 0..RESOURCES_PER_FRAME {
-            let Some(Reverse(node)) = self.tile_resources.deadlines.peek().copied() else {
+            let Some(node) = self.tile_resources.deadlines.head() else {
                 break;
             };
             if node.frame > self.frame {
@@ -245,7 +335,9 @@ impl Sim {
                 break;
             }
 
-            self.tile_resources.deadlines.pop();
+            self.tile_resources
+                .deadlines
+                .remove_by(node.slot, deadline_key);
             let capacity = def.capacity;
             let growth = def.growth;
             let spread = def.spread;
@@ -268,7 +360,7 @@ impl Sim {
             entry.due = due;
             self.tile_resources
                 .deadlines
-                .push(Reverse(Deadline { frame: due, ..node }));
+                .set_by(Deadline { frame: due, ..node }, deadline_key);
 
             if allowed && spread > 0 && self.tile_resources.cells.len() < MAX_ACTIVE_TILE_RESOURCES
             {
@@ -296,7 +388,8 @@ impl Sim {
                         .min(spread);
                     if amount > 0 && self.tile_resources.insert(adjacent, node.id, amount, due) {
                         let remaining = self.tile_resources.amount(cell, node.id).unwrap() - amount;
-                        self.tile_resources.set_amount(cell, node.id, remaining);
+                        self.tile_resources
+                            .set_amount(cell, node.id, remaining, due);
                     }
                     break;
                 }
@@ -326,8 +419,8 @@ impl Sim {
         if self
             .tile_resources
             .deadlines
-            .peek()
-            .is_some_and(|node| node.0.frame <= self.frame)
+            .head()
+            .is_some_and(|node| node.frame <= self.frame)
         {
             self.tile_resources.diagnostic = Some(TileResourceDiagnostic { frame: self.frame });
         }

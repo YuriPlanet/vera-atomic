@@ -3,6 +3,7 @@
 
 //! Layered loader and typed rule compilation.
 mod cell_placement;
+mod cell_query;
 mod compile;
 mod cycles;
 mod elevation;
@@ -16,6 +17,10 @@ mod tile_resource;
 mod typed;
 pub use cell_placement::{
     CellOccupancy, CellPlacementDef, CellPlacementOrder, WeightedChoice, WeightedChoiceDef,
+};
+pub use cell_query::{
+    CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
+    CellSelector,
 };
 pub use terrain::{LandType, LandTypeMask, SurfaceMask};
 mod value_expr;
@@ -74,6 +79,7 @@ pub enum Kind {
     ElevationModel,
     TileResource,
     CellPlacement,
+    CellQuery,
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)

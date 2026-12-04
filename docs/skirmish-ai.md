@@ -51,6 +51,8 @@ cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03
 
 在现有安装资源的一次无头导入验收中，Anytown 投影含 10,286 个地格、305 个金矿格、165 个宝石格，以及已实体化的 95 段围墙和 504 棵树；80 条原始建筑记录有 79 个锚点处于投影范围，当前场景未选择这些建筑。资源再生和不扩散按原始矿格验证；窗口手感、GPU 及规模性能不由这一验收证明。
 
+本批还把地图中的 `TIBTRE01`、`TIBTRE02` 映射到独立实体模板，二者各有四条可玩区记录。规则原稿在 [retail-mineral.ini](../crates/engine-client/scenarios/classic-ai/rules/retail-mineral.ini)：存活矿柱每 120 帧用通用地格查询选取至多一个合法空相邻格，并写入 5 单位金矿；这是可配置的 Atomic 数值，不是原版动画概率或出矿时间的兼容性声明。删除矿柱后停止后续播种，已生成的矿格继续由 `TileResource` 独立再生。原版数据的 `Immune=yes` 在这个场景以无生命组件表达，矿柱仍可由可信场景或通用销毁效果移除。`CellQuery` 参数限定候选数、地形、占格和已有矿资源。参考实现核对了 `src/sim/terrain_spawn.rs`、`src/sim/tiberium/mod.rs`、`src/rules/terrain_object_type.rs`、`src/app/presentation/instances/overlays.rs` 与 `src/render/overlay_atlas.rs`：原版选择相邻空格，产矿地形使用单位调色板、显示位置向上偏移，素材的身体与影子分别占半数帧。当前 INI 中的 11 帧循环仅为表现，独立于仿真计时。安装资源无头解码、场景行为与录像以本批运行记录为准，尚不代表窗口或规模性能实测。
+
 无头指挥官可录制并在另一个进程复验同一零售地图。回放读取已记录的出生和命令，使用与窗口相同的动态覆盖物投影和资源规则。
 
 ```powershell

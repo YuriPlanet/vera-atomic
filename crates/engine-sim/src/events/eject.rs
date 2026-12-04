@@ -5,6 +5,15 @@ use super::validation::primitives::{EffectContext, ability_timer_supported, effe
 use super::*;
 use engine_schema::DestinationSelector;
 
+fn cell_selector(selector: engine_schema::CellSelector) -> engine_schema::CellSelector {
+    match selector {
+        engine_schema::CellSelector::Actor(value) => {
+            engine_schema::CellSelector::Actor(actor(value))
+        }
+        other => other,
+    }
+}
+
 // Child is the stable subject of a production ejection, including in an area.
 fn actor(actor: ActorSelector) -> ActorSelector {
     if actor == ActorSelector::Child {
@@ -35,6 +44,7 @@ fn ordinary(effect: Effect) -> Effect {
             delta,
         },
         Effect::SearchArea(a, id, effect) => Effect::SearchArea(actor(a), id, effect),
+        Effect::SearchCells(a, id, effect) => Effect::SearchCells(cell_selector(a), id, effect),
         Effect::EnqueueAbility(a, id) => Effect::EnqueueAbility(actor(a), id),
         Effect::TransferTileCounter(resource, a, counter, factor, limit) => {
             Effect::TransferTileCounter(resource, actor(a), counter, factor, limit)
@@ -43,7 +53,10 @@ fn ordinary(effect: Effect) -> Effect {
         Effect::DealDamage(a, value, warhead, source) => {
             Effect::DealDamage(actor(a), value, warhead, source.map(actor))
         }
-        Effect::ApplyTileEffect(a, id) => Effect::ApplyTileEffect(actor(a), id),
+        Effect::ApplyTileEffect(a, id) => Effect::ApplyTileEffect(cell_selector(a), id),
+        Effect::AddTileResource(a, id, amount) => {
+            Effect::AddTileResource(cell_selector(a), id, amount)
+        }
         Effect::DestroyEntity(a) => Effect::DestroyEntity(actor(a)),
         Effect::SetModifier(a, b, kind, value) => {
             Effect::SetModifier(actor(a), actor(b), kind, value)

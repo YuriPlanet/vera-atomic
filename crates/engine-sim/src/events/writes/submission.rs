@@ -99,10 +99,20 @@ impl Sim {
             self.commit_topology(std::mem::take(&mut prepared.topology));
             queue.extend(notifications);
         }
+        // Apply resource deletions first so a full quota can be recycled by
+        // another insertion in the same successfully preflighted bucket.
+        for write in writes {
+            if let Write::TileSet(id, cell, 0) = write.op {
+                self.tile_resources.set_amount(cell, id, 0, 0);
+            }
+        }
         for (index, &write) in writes.iter().enumerate().filter(|(_, write)| {
             !matches!(
                 write.op,
-                Write::Destroy | Write::Topology(..) | Write::Transform(..)
+                Write::Destroy
+                    | Write::Topology(..)
+                    | Write::Transform(..)
+                    | Write::TileSet(_, _, 0)
             )
         }) {
             self.commit_write::<TRACE>(
@@ -324,31 +334,24 @@ impl Sim {
                     sequence_parent: event.sequence_parent,
                 });
             }
-            Write::TileEffect(id) => {
-                if let SlotTarget::Entity(target) = write.target
-                    && let Some(position) = self.position_slot(target)
-                {
-                    let source = if matches!(
-                        event.bucket,
-                        Some(Bucket::Damage(_) | Bucket::ReachTarget | Bucket::TilePulse(_))
-                    ) {
-                        event.source
-                    } else {
-                        event.source.or_else(|| event.entity())
-                    };
-                    let def = &self.rules.tile_effects[id.0 as usize];
-                    self.tile_effects.apply(
-                        position.cell_floor(),
-                        id,
-                        source,
-                        event.caster_house,
-                        self.frame,
-                        def,
-                    );
-                }
+            Write::TileEffect(id, cell) => {
+                let source = if matches!(
+                    event.bucket,
+                    Some(Bucket::Damage(_) | Bucket::ReachTarget | Bucket::TilePulse(_))
+                ) {
+                    event.source
+                } else {
+                    event.source.or_else(|| event.entity())
+                };
+                let def = &self.rules.tile_effects[id.0 as usize];
+                self.tile_effects
+                    .apply(cell, id, source, event.caster_house, self.frame, def);
             }
             Write::TileSet(resource, cell, amount) => {
-                self.tile_resources.set_amount(cell, resource, amount);
+                let due = self
+                    .frame
+                    .saturating_add(self.rules.tile_resources[resource.0 as usize].interval);
+                self.tile_resources.set_amount(cell, resource, amount, due);
             }
             Write::PreventDeath => self.damage.prevent_death = true,
             Write::Enqueue(ability, candidate) => {
@@ -383,7 +386,7 @@ impl Sim {
                 }
             }
             Write::SetDamage(_) => {}
-            Write::Transfer(..) | Write::TileTransfer(..) => {
+            Write::Transfer(..) | Write::TileTransfer(..) | Write::TileAdd(..) => {
                 unreachable!("transfers are resolved before commit")
             }
             Write::Topology(_) => unreachable!("topology committed as a batch"),

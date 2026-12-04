@@ -87,6 +87,10 @@ pub(in crate::events) fn effect_supported(
             && actor_ok(actor)
             && (actor != ActorSelector::Self_ || context.entity_subject)
     };
+    let cell_selector_ok = |selector| match selector {
+        engine_schema::CellSelector::Actor(actor) => bound_entity(actor),
+        engine_schema::CellSelector::TargetCell => true,
+    };
     let counter_ok =
         |actor, counter| actor_ok(actor) && values::counter_supported(rules, actor, counter);
     let value_ok = |value| {
@@ -233,6 +237,30 @@ pub(in crate::events) fn effect_supported(
                     .get(id.0 as usize)
                     .is_some_and(|&area| area_effects::supported(rules, area))
         }
+        Effect::SearchCells(selector, id, _) => {
+            context.has_map
+                && cell_selector_ok(selector)
+                && rules.cell_queries.get(id.0 as usize).is_some_and(|query| {
+                    query.radius <= 64
+                        && (1..=65_536).contains(&query.max_candidates)
+                        && (1..=256).contains(&query.max_targets)
+                        && query.land_types.0 != 0
+                        && query.land_types.0 & !engine_schema::LandTypeMask::ALL.0 == 0
+                        && match query.resource_filter {
+                            engine_schema::CellResourceFilter::Present(id)
+                            | engine_schema::CellResourceFilter::Absent(id) => {
+                                rules.tile_resources.get(id.0 as usize).is_some()
+                            }
+                            _ => true,
+                        }
+                })
+        }
+        Effect::AddTileResource(selector, id, amount) => {
+            context.has_map
+                && cell_selector_ok(selector)
+                && amount > 0
+                && rules.tile_resources.get(id.0 as usize).is_some()
+        }
         Effect::ApplyStatus(actor, id) | Effect::RemoveStatus(actor, id) => {
             bound_entity(actor) && rules.statuses.get(id.0 as usize).is_some()
         }
@@ -258,9 +286,9 @@ pub(in crate::events) fn effect_supported(
                     })
                 })
         }
-        Effect::ApplyTileEffect(actor, id) => {
+        Effect::ApplyTileEffect(selector, id) => {
             context.has_map
-                && bound_entity(actor)
+                && cell_selector_ok(selector)
                 && rules.tile_effects.get(id.0 as usize).is_some_and(|def| {
                     def.duration > 0
                         && def.interval > 0

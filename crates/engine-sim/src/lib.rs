@@ -288,6 +288,7 @@ pub use trace::{
 mod air_flight;
 mod airborne;
 mod area_effects;
+mod cell_iteration;
 mod auto_production;
 mod conditions;
 mod damage;

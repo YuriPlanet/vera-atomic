@@ -6,7 +6,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 ## 当前基线与阶段总览
 
-- **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；#64 为 **Rules V26 / State Hash V36 / Replay V34**；#66 为 **Rules V26 / State Hash V37 / Replay V35**；地面移动专题为 **Rules V27 / State Hash V38 / Replay V36**。当前代码为 **Rules V29 / State Hash V40 / Replay V39**，本批门禁及回放验收以实际运行记录为准。
+- **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；#64 为 **Rules V26 / State Hash V36 / Replay V34**；#66 为 **Rules V26 / State Hash V37 / Replay V35**；地面移动专题为 **Rules V27 / State Hash V38 / Replay V36**。当前代码为 **Rules V30 / State Hash V41 / Replay V40**，本批门禁及回放验收以实际运行记录为准。
 - **产品边界锁定**：外部启动器为 CnCNet 客户端，本仓库**只负责局内引擎**（不开发局外大厅、联机房间或主菜单壳 UI）。
 - **零售场景装配**：围墙和树木映射到实体，矿田使用结构化瓦片资源，录像 V38 保存初始血量与朝向；窗口、无头和性能验收范围以本批运行记录为准。
 - **泛对象化起步**：`AutoNameTag` 在规则编译期控制默认同名标签；标签 ID 与规则编码布局保持不变。[配置、静态与运行回归](rule-compiler.md)

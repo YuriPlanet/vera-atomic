@@ -6,7 +6,7 @@
 
 `RuleSources::read` 将入口规则文件与 `[#include]` 列出的相对文件按父文件在前、声明顺序深度优先展开，后出现的同名键覆盖先前值。每个规范文件只读取一次；共享文件按展开序列中最后一次出现的位置确定覆盖优先级。例如入口包含 A、B，二者均包含 Shared 时，层顺序为入口、A、B、Shared。包含路径以声明文件所在目录为基准且不能逃出入口目录，源文件和行号在覆盖及错误中保留。循环和文件、引用、字节预算限制见[规则文件入口](skirmish-foundation.md#规则文件和占地)。[静态编译回归](../crates/engine-schema/tests/rule_sources.rs)
 
-规则节涵盖 `Tag`、`Counter`、`Entity`、`Event`、`Condition`、`Effect`、`Ability`、`Filter`、`WeaponSlot`、`UiBinding`、`CastStep`、`DataLink`、`QueueManager`、`UiButton`、`UiSlot`、`UiPanel`、`Locomotor`、`Armor`、`Warhead`、`TileEffect`、`SearchArea`、`ValueExpr`、`CellPlacement` 和 `Status`。编译器拒绝未知字段、未知操作和错误引用。`Counter` 必须提供 `Scope`、`Min`、`Max`、`Initial`，`Event` 必须提供 `Event`，`DataLink` 必须提供 `OnSourceLost`，`ValueExpr` 必须提供 `Expr`。`UiSlot.Color` 统一校验槽颜色。[节与字段](../crates/engine-schema/src/rule_compiler/compile.rs) · [操作签名](../crates/engine-schema/src/rule_compiler/ops.rs) · [六个静态编译原稿](../crates/engine-schema/tests/fixtures/rule_compiler/)
+规则节涵盖 `Tag`、`Counter`、`Entity`、`Event`、`Condition`、`Effect`、`Ability`、`Filter`、`WeaponSlot`、`UiBinding`、`CastStep`、`DataLink`、`QueueManager`、`UiButton`、`UiSlot`、`UiPanel`、`Locomotor`、`Armor`、`Warhead`、`TileEffect`、`TileResource`、`SearchArea`、`ValueExpr`、`CellPlacement`、`CellQuery` 和 `Status`。编译器拒绝未知字段、未知操作和错误引用。`Counter` 必须提供 `Scope`、`Min`、`Max`、`Initial`，`Event` 必须提供 `Event`，`DataLink` 必须提供 `OnSourceLost`，`ValueExpr` 必须提供 `Expr`。`UiSlot.Color` 统一校验槽颜色。[节与字段](../crates/engine-schema/src/rule_compiler/compile.rs) · [操作签名](../crates/engine-schema/src/rule_compiler/ops.rs) · [六个静态编译原稿](../crates/engine-schema/tests/fixtures/rule_compiler/)
 
 标签条件使用 `Cond_HasTag(Actor,Harvester)`，第三个可选布尔参数可指定是否存在。计数器比较使用 `Cond_CounterGT(Actor,Cnt_OreLoad,0)`、`Cond_CounterGTE` 或 `Cond_CounterLT`，均显式指定选择器。标签和计数器效果分别使用 `Eff_SetTag(Child,Upgrade_A1,true)` 和 `Eff_AddCounter(Self,Cnt_OreLoad,1)`；选择器会保留在类型化规则中。
 
@@ -45,7 +45,53 @@ LandTypes=Clear,Rough
 
 `Surfaces` 决定允许使用的表面，可用 `Ground`、`Water`、`Air`，用 `|` 组合。地面模式缺省 `Ground`，`Flight` 和 `Ballistic` 缺省 `Air`；声明 `Air` 本身不会使地面单位自动离地。地图材料为 `Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving`。`SpeedByLand` 的各项是基础 `Speed` 的倍率，可填写 0 至 16；未列出的材料缺省为 1，倍率 0 禁止进入该材料。不同速度表项的声明顺序不影响结果。
 
-`TileResource.LandTypes` 限制自然生长和向邻格扩散，缺省允许除 `Water`、`Road`、`Paving` 以外的材料。例子只允许 `Clear` 和 `Rough`；需要水面、道路或铺装资源时可显式列出。已配置的初始存量仍会保留并可采集。[资源处理](../crates/engine-sim/src/tile_resources.rs)
+`TileResource.LandTypes` 限制自然生长和向邻格扩散，缺省允许除 `Water`、`Road`、`Paving` 以外的材料。例子只允许 `Clear` 和 `Rough`；需要水面、道路或铺装资源时可显式列出。已配置的正数初始存量仍会保留并可采集。[资源处理](../crates/engine-sim/src/tile_resources.rs)
+
+### 有界地格查询与资源写入
+
+以下为[静态编译测试](../crates/engine-schema/tests/cell_query.rs)直接编译的原稿；静态编译不表示窗口、规模或原版兼容性已经实测。
+
+```ini
+[TileResource:Ore]
+Capacity=100
+Interval=5
+[TileEffect:Flame]
+Duration=10
+Interval=2
+Signal=Pulse
+[Event:Pulse]
+Event=OnCustomSignal(Pulse)
+Global=yes
+[Entity:Plant]
+Events=Produce
+[Event:Produce]
+Event=OnPeriodicTick(15)
+Effect=Eff_SearchCells(Self,Nearby,Add)
+[Effect:Add]
+Op=Eff_AddTileResource(TargetCell,Ore,20)
+[Effect:Burn]
+Op=Eff_ApplyTileEffect(TargetCell,Flame)
+[Effect:BurnActor]
+Op=Eff_ApplyTileEffect(Self,Flame)
+[CellQuery:Nearby]
+Radius=1
+Shape=Square
+IncludeCenter=no
+LandTypes=Clear,Rough
+Blocked=No
+Occupancy=Empty
+ResourceFilter=Absent(Ore)
+MaxCandidates=9
+MaxTargets=1
+Order=DeterministicRandom
+Seed=123
+```
+
+`Eff_SearchCells(中心,查询名,效果名)` 按查询配置遍历中心附近的候选格，并对每个匹配格执行具名效果。中心可选择有位置的实体或当前 `TargetCell`；没有目标格时以 `TargetCell` 为中心的查询没有结果。子效果的 `TargetCell` 绑定为该命中格，原有实体选择器和来源上下文保留，嵌套查询结束后恢复外层地格。`Eff_ApplyTileEffect` 同时支持实体选择器与 `TargetCell`，后者要求事件或外层查询已提供地格。查询效果引用也参加静态循环检查。
+
+`CellQuery` 的字段均必填：`Radius` 为 0–64；`Shape` 为 `Square` 或 `Circle`，圆形包含满足 `dx²+dy²≤Radius²` 的格；`IncludeCenter` 控制中心格。`LandTypes` 限制地材；`Blocked=Any|Yes|No` 和 `Occupancy=Any|Empty|Occupied` 控制阻挡及实体占格筛选。占格筛选包括地面排他占格和索引中的非排他实体，不含离地的空中实体。`ResourceFilter=Any` 不筛资源，`Empty` 要求格上没有任何资源，`Absent(资源名)` 与 `Present(资源名)` 只检查指定资源。`MaxCandidates` 为 1–65536，限制正方形包围盒的探测次数，包括圆外、被排除的中心及地图外的格；`MaxTargets` 为 1–256，达到后停止。`Order=RowMajor|DeterministicRandom` 和 `Seed` 指定确定性顺序；`RowMajor` 先按 Y 升序，同一行按 X 升序。配置上限截断时返回已命中的格；全局效果工作预算不足时诊断 `EffectWorkLimit` 并拒绝整桶。具体运行验收以本批记录为准。
+
+`Eff_AddTileResource(地格,资源名,数量)` 的数量须为正整数。已有同类资源按 `Capacity` 限幅；首次在格上加入资源时，以当前帧加 `Interval` 作为首次再生到期帧，补充已有格不重设计时。地材和阻挡可通过查询筛选，直接写入要求目标格在地图内。零初始库存不创建活跃条目；采空或扩散耗尽后释放该格条目和配额，可再次创建。同桶采集使用事件前态的已有库存，随后合并新增量并限幅；需要先添后采时应使用显式串联阶段。配额或事件预算不足的具体处理和运行回归以本批验收为准。
 
 地面 `Speed` 以格/帧填写，须大于 0 且至多为 1。编译器检查 `Speed × SpeedByLand` 的每一项不能超过 1 格/帧；例如 `Speed=0.75` 和 `Road(1.5)` 会被拒绝。运行时再应用 `MoveSpeed` 修饰后，实际地面速度限制在 0 至 1 格/帧。极低速度在斜向格角若不足以同时量化两个轴，移动会暂缓，以保持占格一致。地面 `TurnRate` 是整数，每帧单位为一整圈的 1/65536，范围 0 至 32768；缺省 32768 可在一帧完成任意方向的转向，0 不转向。它与向量运动的 `TurnRate` 数值含义不同，见[向量运动参数](projectile-flight.md#向量运动参数)。
 
@@ -63,9 +109,9 @@ LandTypes=Clear,Rough
 
 `SearchArea.Shape=Cone` 以 `Radius` 和 `CosHalfAngle` 描述正向扇区；`Shape=Line` 以 `Radius` 和 `HalfWidth` 描述前方矩形。两者包含边界，显式瞄准使用实际方向，零方向使用实体朝向。显式瞄准时，直线上共线目标以精确方向和欧氏长度判定；正宽直线对非共线目标按 Q32.32 归一化方向计算，存在定点舍入。[方向查询运行回归](../crates/engine-sim/tests/directional_area.rs)
 
-## 数值序列版本 28
+## 数值序列版本 30
 
-`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。当前 V28 开头为 `56 41 00 1c`，接着是 `u32` 标签数及按固定顺序编码的规则表；本批门禁与回放验收以实际运行记录为准。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。V15 统一表达式输入、编码同步伤害顺序并简化弹头护甲表。V16 编码技能生产费用及队列容量和出口偏移。V17 增加启动条件、同主筛选和计数转移上限。V18 增加施法输入、捕获区域及重定位。V19 增加拓扑、归属与变形原语，并编码队列集结偏移。V20 一次编码队列作用域和并发上限、变形继承标志及多个数据链，并移除未接通的配置。V21 增加目标格蓝图落位、House 胜负写入和标签消失事件。V22 编码瓦片资源、高地倍率、连射、状态期限、概率、开火和跨格事件，并收口未接通的 UI 旧字段。V23 加入自治规则，V24 编码地表与向量运动，V25 增加实体路线、飞行碰撞与方向形状。V26 编码 M4c-1 新增规则字段；V27 增加地面转弯与跨格余量配置。V28 将技能触发编码为 Active 和 Auto 的标志集合，并编码阶段自动搜索区域与原点。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs) · [字段语法](abilities.md#自动触发与阶段选点)
+`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。当前 V30 开头为 `56 41 00 1e`，接着是 `u32` 标签数及按固定顺序编码的规则表；本批门禁与回放验收以实际运行记录为准。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。V15 统一表达式输入、编码同步伤害顺序并简化弹头护甲表。V16 编码技能生产费用及队列容量和出口偏移。V17 增加启动条件、同主筛选和计数转移上限。V18 增加施法输入、捕获区域及重定位。V19 增加拓扑、归属与变形原语，并编码队列集结偏移。V20 一次编码队列作用域和并发上限、变形继承标志及多个数据链，并移除未接通的配置。V21 增加目标格蓝图落位、House 胜负写入和标签消失事件。V22 编码瓦片资源、高地倍率、连射、状态期限、概率、开火和跨格事件，并收口未接通的 UI 旧字段。V23 加入自治规则，V24 编码地表与向量运动，V25 增加实体路线、飞行碰撞与方向形状。V26 编码 M4c-1 新增规则字段；V27 增加地面转弯与跨格余量配置。V28 将技能触发编码为 Active 和 Auto 的标志集合，并编码阶段自动搜索区域与原点。V29 增加非排他占格、同格接触、地格放置配置及加权效果；V30 增加地格查询和地格资源效果。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs) · [字段语法](abilities.md#自动触发与阶段选点)
 
 下面列出十原语在当前静态格式中的表达入口；它们是数据模型映射，不等于对应运行时能力已完成。
 

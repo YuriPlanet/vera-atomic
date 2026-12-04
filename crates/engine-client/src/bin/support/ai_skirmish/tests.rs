@@ -49,12 +49,52 @@ fn classic_retail_resources_and_cameo_assets_decode_headlessly() {
 
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").expect("retail asset directory"));
     let source = open_visual_sources(&root).unwrap();
-    let compiled =
-        compile_demo_rules(Some(&RuleLayerFile::read(&preset("rules.ini")).unwrap())).unwrap();
+    let compiled = compile_demo_rules(Some(
+        &RuleLayerFile::read(&preset("retail-rules.ini")).unwrap(),
+    ))
+    .unwrap();
     let ini = std::fs::read_to_string(preset("visuals.ini")).unwrap();
     let config =
         VisualConfig::compile("visuals.ini", &ini, &compiled.rules, &compiled.symbols).unwrap();
     let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let palette = Palette::from_bytes(
+        &source
+            .read("unittem.pal", 768)
+            .unwrap()
+            .expect("unit palette"),
+    )
+    .unwrap();
+    for (template, image) in [
+        ("RetailTIBTRE01", "tibtre01.tem"),
+        ("RetailTIBTRE02", "tibtre02.tem"),
+    ] {
+        let id = compiled.symbols.template(template).unwrap().0;
+        let visual = config
+            .definition(id)
+            .expect("configured mineral source visual");
+        assert_eq!((visual.idle.frames, visual.shadow), (11, true));
+        assert!(
+            assets.has_template(id),
+            "optional source art must resolve in the installation"
+        );
+        let bytes = source
+            .read(image, 4 * 1024 * 1024)
+            .unwrap()
+            .expect("mineral source SHP");
+        let shp = ShpFile::from_bytes_bounded(&bytes, 1024 * 1024).unwrap();
+        assert_eq!((shp.width, shp.height, shp.frames.len()), (84, 56, 22));
+        for frame in [0, 10, 11, 21] {
+            assert!(
+                shp.frame_to_rgba(frame, &palette)
+                    .unwrap()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] > 0)
+            );
+        }
+        println!("mineral source {template} {image} 84x56 body=11 shadow=11");
+    }
     for resource in ["OreField", "GemField"] {
         let id = compiled
             .symbols

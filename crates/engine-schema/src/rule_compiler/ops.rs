@@ -1,6 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+use super::CellSelector;
 use super::parse::{Fixed, Index, Parse, call};
 use super::typed::*;
 use crate::{CounterId, TagId, TemplateId};
@@ -144,6 +145,22 @@ impl Parse for EffectOp {
     fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
         let result = match (name, args.as_slice()) {
+            ("Eff_SearchCells", [center, query, child]) => Self::SearchCells(
+                CellSelector::parse(center, i)?,
+                CellQueryId::parse(query, i)?,
+                EffectId::parse(child, i)?,
+            ),
+            ("Eff_AddTileResource", [cell, resource, amount]) => {
+                let amount = i64::parse(amount, i)?;
+                if amount <= 0 {
+                    return Err("tile resource amount must be positive".into());
+                }
+                Self::AddTileResource(
+                    CellSelector::parse(cell, i)?,
+                    TileResourceId::parse(resource, i)?,
+                    amount,
+                )
+            }
             ("Eff_PlaceEntity", [profile]) => {
                 Self::PlaceEntity(CellPlacementId::parse(profile, i)?)
             }
@@ -292,7 +309,7 @@ impl Parse for EffectOp {
                 )
             }
             ("Eff_ApplyTileEffect", [a, tile]) => {
-                Self::ApplyTileEffect(ActorSelector::parse(a, i)?, TileEffectId::parse(tile, i)?)
+                Self::ApplyTileEffect(CellSelector::parse(a, i)?, TileEffectId::parse(tile, i)?)
             }
             ("Eff_PreventDeath", []) => Self::PreventDeath,
             ("Eff_DestroyEntity", [actor]) => Self::DestroyEntity(ActorSelector::parse(actor, i)?),

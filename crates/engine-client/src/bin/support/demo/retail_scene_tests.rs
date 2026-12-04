@@ -244,6 +244,7 @@ fn actual_anytown_preserves_mapped_deposits_and_scenery() {
     assert_eq!(plan.gems.len(), 165);
     let expected_ore = plan.ore.clone();
     let expected_scenery = plan.objects.len();
+    assert_eq!(expected_scenery, 607);
     let walls = imported
         .objects
         .overlays
@@ -267,9 +268,31 @@ fn actual_anytown_preserves_mapped_deposits_and_scenery() {
         .objects
         .terrain
         .iter()
-        .filter(|row| row.entity_selected)
+        .filter(|row| row.entity_selected && row.name.to_ascii_uppercase().starts_with("TREE"))
         .count();
     assert_eq!(trees, 504);
+    for name in ["TIBTRE01", "TIBTRE02"] {
+        assert_eq!(
+            imported
+                .objects
+                .terrain
+                .iter()
+                .filter(|row| row.entity_selected && row.name.eq_ignore_ascii_case(name))
+                .count(),
+            4,
+            "one entity selected for each {name} record"
+        );
+    }
+    for row in
+        imported.objects.terrain.iter().filter(|row| {
+            row.entity_selected && row.name.to_ascii_uppercase().starts_with("TIBTRE")
+        })
+    {
+        assert!(
+            !imported.map.cell(row.cell).unwrap().blocked,
+            "selected source must not retain a static blocker"
+        );
+    }
     let crates = imported
         .objects
         .overlays
@@ -277,7 +300,7 @@ fn actual_anytown_preserves_mapped_deposits_and_scenery() {
         .filter(|row| row.entity_selected == Some(OverlayEntityKind::Crate))
         .count();
     println!(
-        "map_cells={} ore={} gems={} walls={} trees={} crates={} structures={} mapped_entities={}",
+        "map_cells={} ore={} gems={} walls={} trees={} mineral_sources=8 crates={} structures={} mapped_entities={}",
         imported.map.cells().count(),
         plan.ore.len(),
         plan.gems.len(),
@@ -290,6 +313,18 @@ fn actual_anytown_preserves_mapped_deposits_and_scenery() {
     let mut session = DemoSession::from_retail_scene(imported, Some(&rules), &scene).unwrap();
     // Four authored units and the marker are handled separately; marker destroys itself.
     assert_eq!(session.host.sim().entities().count(), expected_scenery + 4);
+    for name in ["RetailTIBTRE01", "RetailTIBTRE02"] {
+        let template = session.host.symbols().template(name).unwrap();
+        assert_eq!(
+            session
+                .host
+                .sim()
+                .entities()
+                .filter(|&id| session.host.sim().template(id) == Some(template))
+                .count(),
+            4
+        );
+    }
     for _ in 0..4 {
         session.host.step(&[]).unwrap();
     }
@@ -411,4 +446,123 @@ fn configured_land_and_water_crates_preserve_independent_resource_layer() {
     )
     .unwrap();
     assert!(DemoSession::from_retail_scene(mixed, Some(&rules), &mixed_scene).is_err());
+}
+
+#[test]
+fn mapped_mineral_source_seeds_then_stops_after_removal() {
+    let text = format!("{SCENE}\n[RetailTerrain:TIBTRE01]\nTemplate=RetailTIBTRE01\n");
+    let scene = SceneFile::parse("scene.ini", &text).unwrap();
+    let rules_with_tree_tag = RULES.replace(
+        "[Entity:Tree01]\n",
+        "[Tag:RetailTree]\n[Entity:Tree01]\nTags=RetailTree\n",
+    );
+    let layer = RuleLayerFile::new(
+        "rules.ini".into(),
+        format!(
+            "{rules_with_tree_tag}\n{}",
+            include_str!("../../../../scenarios/classic-ai/rules/retail-mineral.ini")
+        ),
+    );
+    let mut imported = fixture();
+    let source_cell = CellCoord { x: 6, y: 2 };
+    imported.objects.terrain.push(TerrainRecord {
+        cell: source_cell,
+        name: "TIBTRE01".into(),
+        entity_selected: true,
+    });
+    let mut session = DemoSession::from_retail_scene(imported, Some(&layer), &scene).unwrap();
+    let template = session.host.symbols().template("RetailTIBTRE01").unwrap();
+    let source = session
+        .host
+        .sim()
+        .entities()
+        .find(|&id| session.host.sim().template(id) == Some(template))
+        .unwrap();
+    assert_eq!(
+        session.host.sim().position(source).unwrap().cell_floor(),
+        source_cell
+    );
+    let ore = engine_schema::TileResourceId(
+        session
+            .host
+            .symbols()
+            .iter()
+            .find(|symbol| symbol.kind == RuleKind::TileResource && symbol.name == "OreField")
+            .unwrap()
+            .id,
+    );
+    let ore_cells = |session: &DemoSession| {
+        let mut cells = Vec::new();
+        session.host.sim().visit_tile_resources(|view| {
+            if view.resource == ore {
+                cells.push((view.cell, view.amount));
+            }
+        });
+        cells.sort_unstable_by_key(|(cell, _)| (cell.y, cell.x));
+        cells
+    };
+    assert_eq!(ore_cells(&session), [(CellCoord { x: 1, y: 1 }, 40)]);
+    session.host.start_recording().unwrap();
+    while session.host.sim().frame() < 125 && ore_cells(&session).len() == 1 {
+        session.host.step(&[]).unwrap();
+    }
+    let seeded = ore_cells(&session);
+    assert_eq!(seeded.len(), 2);
+    let &(seeded_cell, seeded_amount) = seeded
+        .iter()
+        .find(|(cell, _)| *cell != CellCoord { x: 1, y: 1 })
+        .unwrap();
+    assert_eq!(seeded_amount, 5, "the source writes its configured amount");
+    assert!(
+        (seeded_cell.x - source_cell.x).abs() <= 1
+            && (seeded_cell.y - source_cell.y).abs() <= 1
+            && seeded_cell != source_cell
+    );
+    session
+        .host
+        .step(&[Command::Despawn { entity: source }])
+        .unwrap();
+    assert!(!session.host.sim().is_alive(source));
+    let scout = session.host.symbols().template("Scout").unwrap();
+    session
+        .host
+        .step(&[Command::Spawn {
+            template: scout,
+            house: HouseId(0),
+            position: Position {
+                x: center_coordinate(source_cell.x),
+                y: center_coordinate(source_cell.y),
+            },
+        }])
+        .unwrap();
+    assert!(session.host.sim().entities().any(|id| {
+        session.host.sim().template(id) == Some(scout)
+            && session
+                .host
+                .sim()
+                .position(id)
+                .is_some_and(|position| position.cell_floor() == source_cell)
+    }));
+    while session.host.sim().frame() < 370 {
+        session.host.step(&[]).unwrap();
+    }
+    let after = ore_cells(&session);
+    assert_eq!(
+        after.len(),
+        2,
+        "a removed source must not seed another cell"
+    );
+    assert!(
+        session
+            .host
+            .sim()
+            .tile_resource(seeded_cell, ore)
+            .is_some_and(|amount| amount > seeded_amount),
+        "already seeded ore keeps its independent growth timer"
+    );
+    let replay = session.host.finish_recording().unwrap();
+    assert_eq!(
+        session.host.verify(&replay).unwrap().last().copied(),
+        Some(session.host.sim().state_hash())
+    );
 }
