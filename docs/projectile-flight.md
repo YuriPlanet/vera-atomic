@@ -27,7 +27,7 @@ Height=3
 
 旧的 `Trajectory`、`Height` 是输入兼容语法，由编译器展开；其展开不承诺逐帧复刻历史轨迹。所有飞行先从同一帧前态计算，再提交位置并按槽位处理事件。[向量推进器](../crates/engine-sim/src/vector_motion.rs) · [飞行回归](../crates/engine-sim/src/projectile/tests.rs)
 
-当前仿真专题将实体的持久 XYZ 统一由 `EntityStore` 的世界位姿持有；空军、冲量和弹道积分时从该位姿与各自的速度、方向等运动状态构造临时提案。目标、航路和发射高度仍保留各自含义。状态编码对权威 XYZ 只写一次，不改变规则 INI；碰撞预算耗尽、落地占格与轨迹事件的行为需由本专题回归和录像复验确认。[位姿提交](../crates/engine-sim/src/entity_view.rs) · [运动核](../crates/engine-sim/src/vector_motion.rs)
+当前仿真专题将实体的持久 XYZ 统一由 `EntityStore` 的世界位姿持有；空军、冲量和弹道积分时从该位姿与各自的速度、方向等运动状态构造临时提案。目标、航路和发射高度仍保留各自含义。状态编码对权威 XYZ 只写一次，不改变规则 INI；本专题回归覆盖碰撞预算耗尽、落地占格与轨迹事件，并复验录像。[位姿提交](../crates/engine-sim/src/entity_view.rs) · [运动核](../crates/engine-sim/src/vector_motion.rs) · [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)
 
 ## 向量运动参数
 

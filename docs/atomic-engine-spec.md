@@ -282,7 +282,7 @@ flowchart LR
 ```
 
 - **M0–M4b 与 Locomotor V2（已完成）**：规则编译器、8-Crate 边界、ECA 总线、伤害管线、双模队列与数据链、wgpu 硬件深度渲染、F3/F5 创作者调试、15 TPS + 亚帧插值、`cpal` 音频、双 AI 无头与零售 Anytown 闭环，以及 `LandType` / 8 向寻路 / 3D 定点数向量核心 / 冲量抛射 / 空军 / 撞墙 / 碾压均已合入主干并持续回归（已验收历史基线 **Rules V25 / State Hash V34 / Replay V32**）；M4c-1 本机验收格式 **Rules V26 / State Hash V35 / Replay V33**；双平台规模回放已通过。
-- **M4c（当前阶段）：泛技能化大一统与局内体验打磨**：M4c-1 已通过主动与队列共用效果步进、武器条件及可选费用、`DataLink` 的 `Transfer` 与显式目标优先级权重的本机回归。#61、[纯 INI 通用 HUD 画布](ui-layout.md) #62 及[零升版修补 #63](https://github.com/YuriPlanet/vera-atomic/pull/63) 已合并，其基线为 Rules V26 / State Hash V35 / Replay V33。当前仿真专题将操作的付款与时钟归入单一账本，并以实体位姿作为飞行与弹道的唯一持久坐标；代码格式为 Rules V26 / State Hash V36 / Replay V34，首轮定向仿真 324/324、网络 5/5，完整门禁及远端结果尚待完成。用户指出手感与参考有差距；实机手感及 M4c-3 的 2 万实体混战剖析尚待实测（严格局内，绝不建设局外大厅/主菜单）。
+- **M4c（当前阶段）：泛技能化大一统与局内体验打磨**：M4c-1 已通过主动与队列共用效果步进、武器条件及可选费用、`DataLink` 的 `Transfer` 与显式目标优先级权重的本机回归。#61、[纯 INI 通用 HUD 画布](ui-layout.md) #62 及[零升版修补 #63](https://github.com/YuriPlanet/vera-atomic/pull/63) 已合并，其基线为 Rules V26 / State Hash V35 / Replay V33。当前仿真专题将操作的付款与时钟归入单一账本，并以实体位姿作为飞行与弹道的唯一持久坐标；代码格式为 Rules V26 / State Hash V36 / Replay V34，四项本地门禁和双平台规模回放已通过。[#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64) 用户指出手感与参考有差距；实机手感及 M4c-3 的 2 万实体混战剖析尚待实测（严格局内，绝不建设局外大厅/主菜单）。
 - **M5（规模、迷雾、桥梁与联机）**：32 玩家战争迷雾（残影留表现层）、`SurfaceId(u16)` 桥梁与 `Clearance` 净空图、实证只读阶段并行化、规范态确定性快照、CnCNet L2 锁步联机与 `< 15ms / < 4ms` 性能验收。
 - **M6（生态迁移与模组分发）**：RA2/YR/Ares/Phobos INI 迁移脚本与差异清单、去符号 `.vrules` 与署名 `.vpak`/`.fingerprints`、Schema 稳定后的 LSP 与可视化模板工程词典导出、轻量 Mod 混装管理器（自动重命名/引用补正，不承诺无冲突）。
 - **V2（地图底座演进）**：自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、原版战役触发器迁移与可选隔离极客扩展口（保持纯 INI 生态底线）。
