@@ -1,11 +1,17 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Opt-in mapping from named retail records to scenario-owned rules and spawns.
+//! Explicit native record mappings for a scenario.
 use super::{invalid, number, required};
 use engine_client::ini::Fields;
 use engine_map::retail::ProjectionOptions;
-use std::io;
+use std::{collections::BTreeMap, io};
+
+#[derive(Clone, Debug)]
+pub(crate) struct WallMapping {
+    pub template: String,
+    pub damage_levels: u32,
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct RetailConfig {
@@ -13,76 +19,48 @@ pub(crate) struct RetailConfig {
     pub neutral_template: String,
     pub ore_resource: String,
     pub gem_resource: String,
-    pub wall_template: String,
-    pub tree_template: String,
     pub ore_amount: i64,
-    pub ore_spread: Option<i64>,
-    pub ore_land_types: Option<String>,
     pub gem_amount: i64,
     pub ore_overlays: Vec<String>,
     pub gem_overlays: Vec<String>,
-    pub walls: Vec<String>,
-    pub trees: Vec<String>,
+    pub walls: BTreeMap<String, WallMapping>,
+    pub trees: BTreeMap<String, String>,
+    pub structures: BTreeMap<String, String>,
+    pub owners: BTreeMap<String, u32>,
+}
+
+fn identifier(value: String, source: &str, section: &str, line: usize) -> io::Result<String> {
+    if value.is_empty()
+        || !value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    {
+        return Err(invalid(
+            source,
+            section,
+            line,
+            "expected an ASCII rule or type name",
+        ));
+    }
+    Ok(value)
 }
 
 impl RetailConfig {
     pub(crate) fn parse(source: &str, line: usize, fields: &mut Fields) -> io::Result<Self> {
         let get = |fields: &mut Fields, key| required(fields, source, "Retail", line, key);
-        let ident = |value: String| -> io::Result<String> {
-            if value.is_empty()
-                || !value
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'_')
-            {
-                return Err(invalid(
-                    source,
-                    "Retail",
-                    line,
-                    "expected an ASCII rule or type name",
-                ));
-            }
-            Ok(value)
-        };
+        let ident = |value| identifier(value, source, "Retail", line);
         let list = |value: String| -> io::Result<Vec<String>> {
             value
                 .split(',')
                 .map(|item| ident(item.trim().to_ascii_lowercase()))
                 .collect()
         };
-        let amount = |value: String| -> io::Result<i64> {
-            value
-                .parse::<i64>()
-                .ok()
-                .filter(|&amount| amount > 0)
-                .ok_or_else(|| invalid(source, "Retail", line, "resource amount must be positive"))
-        };
-        let ore_spread = fields
-            .remove("OreSpread")
-            .map(|(at, value)| {
-                value
-                    .parse::<i64>()
-                    .ok()
-                    .filter(|&spread| spread >= 0)
-                    .ok_or_else(|| {
-                        invalid(
-                            source,
-                            "Retail",
-                            at,
-                            "OreSpread must be a nonnegative integer",
-                        )
-                    })
-            })
-            .transpose()?;
-        let ore_land_types = fields
-            .remove("OreLandTypes")
-            .map(|(_, value)| {
-                value
-                    .split(',')
-                    .map(|name| ident(name.trim().to_owned()))
-                    .collect::<io::Result<Vec<_>>>()
-                    .map(|names| names.join(","))
-            })
-            .transpose()?;
+        let amount =
+            |value: String| -> io::Result<i64> {
+                value.parse::<i64>().ok().filter(|&v| v > 0).ok_or_else(|| {
+                    invalid(source, "Retail", line, "resource amount must be positive")
+                })
+            };
         Ok(Self {
             neutral_house: number(
                 &get(fields, "NeutralHouse")?,
@@ -94,22 +72,98 @@ impl RetailConfig {
             neutral_template: ident(get(fields, "NeutralTemplate")?)?,
             ore_resource: ident(get(fields, "OreResource")?)?,
             gem_resource: ident(get(fields, "GemResource")?)?,
-            wall_template: ident(get(fields, "WallTemplate")?)?,
-            tree_template: ident(get(fields, "TreeTemplate")?)?,
             ore_amount: amount(get(fields, "OreAmount")?)?,
-            ore_spread,
-            ore_land_types,
             gem_amount: amount(get(fields, "GemAmount")?)?,
             ore_overlays: list(get(fields, "OreOverlays")?)?,
             gem_overlays: list(get(fields, "GemOverlays")?)?,
-            walls: list(get(fields, "WallOverlays")?)?,
-            trees: list(get(fields, "TreeTypes")?)?,
+            walls: BTreeMap::new(),
+            trees: BTreeMap::new(),
+            structures: BTreeMap::new(),
+            owners: BTreeMap::new(),
         })
+    }
+    pub(crate) fn mapping(
+        &mut self,
+        source: &str,
+        section: &str,
+        line: usize,
+        fields: &mut Fields,
+    ) -> io::Result<()> {
+        let (kind, name) = section
+            .split_once(':')
+            .ok_or_else(|| invalid(source, section, line, "invalid mapping"))?;
+        let key = identifier(name.to_ascii_lowercase(), source, section, line)?;
+        if kind == "RetailOwner" {
+            let house = number(
+                &required(fields, source, section, line, "House")?,
+                source,
+                section,
+                line,
+                "House",
+            )?;
+            if self.owners.insert(key, house).is_some() {
+                return Err(invalid(source, section, line, "duplicate owner mapping"));
+            }
+        } else {
+            let template = identifier(
+                required(fields, source, section, line, "Template")?,
+                source,
+                section,
+                line,
+            )?;
+            match kind {
+                "RetailWall" => {
+                    let levels = number(
+                        &required(fields, source, section, line, "DamageLevels")?,
+                        source,
+                        section,
+                        line,
+                        "DamageLevels",
+                    )?;
+                    if levels == 0
+                        || self
+                            .walls
+                            .insert(
+                                key,
+                                WallMapping {
+                                    template,
+                                    damage_levels: levels,
+                                },
+                            )
+                            .is_some()
+                    {
+                        return Err(invalid(
+                            source,
+                            section,
+                            line,
+                            "invalid or duplicate wall mapping",
+                        ));
+                    }
+                }
+                "RetailTerrain" => {
+                    if self.trees.insert(key, template).is_some() {
+                        return Err(invalid(source, section, line, "duplicate terrain mapping"));
+                    }
+                }
+                "RetailStructure" => {
+                    if self.structures.insert(key, template).is_some() {
+                        return Err(invalid(
+                            source,
+                            section,
+                            line,
+                            "duplicate structure mapping",
+                        ));
+                    }
+                }
+                _ => return Err(invalid(source, section, line, "unknown retail mapping")),
+            }
+        }
+        Ok(())
     }
     pub(crate) fn projection(&self) -> ProjectionOptions {
         ProjectionOptions {
-            dynamic_walls: self.walls.clone(),
-            dynamic_terrain: self.trees.clone(),
+            dynamic_walls: self.walls.keys().cloned().collect(),
+            dynamic_terrain: self.trees.keys().cloned().collect(),
         }
     }
 }

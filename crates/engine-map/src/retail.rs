@@ -171,7 +171,13 @@ pub struct ProjectionOptions {
 pub struct RetailObjects {
     pub overlays: Vec<OverlayRecord>,
     pub terrain: Vec<TerrainRecord>,
+    /// Unfiltered structure placements; the caller selects and validates them.
+    pub structures: Vec<native::StructureRecord>,
 }
+
+/// Damage stage stored in the upper four bits of a wall's overlay data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WallDamageStage(pub u8);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OverlayRecord {
@@ -181,12 +187,25 @@ pub struct OverlayRecord {
     pub data: Option<u8>,
     pub wall: bool,
     pub tiberium: bool,
+    /// The caller must materialize this record as an entity or reject the scene.
+    pub entity_selected: bool,
+}
+
+impl OverlayRecord {
+    pub fn wall_damage_stage(&self) -> Option<WallDamageStage> {
+        self.wall
+            .then_some(self.data)
+            .flatten()
+            .map(|data| WallDamageStage(data >> 4))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TerrainRecord {
     pub cell: CellCoord,
     pub name: String,
+    /// The caller must materialize this record as an entity or reject the scene.
+    pub entity_selected: bool,
 }
 
 /// Non-authoritative terrain data for the same playable cells as `map`.
@@ -327,7 +346,10 @@ fn project(
     for (cell, name) in &parsed.terrain {
         terrain.entry(*cell).or_default().push(name);
     }
-    let mut objects = RetailObjects::default();
+    let mut objects = RetailObjects {
+        structures: parsed.structures.clone(),
+        ..RetailObjects::default()
+    };
     for cell in &parsed.cells {
         if !playable(cell.coord, bounds) {
             continue;
@@ -367,11 +389,13 @@ fn project(
         };
         if let Some(entries) = terrain.get(&cell.coord) {
             for &name in entries {
+                let entity_selected = dynamic_terrain.contains(&name.to_ascii_lowercase());
                 objects.terrain.push(TerrainRecord {
                     cell: cell.coord,
                     name: name.to_owned(),
+                    entity_selected,
                 });
-                blocked |= !dynamic_terrain.contains(&name.to_ascii_lowercase());
+                blocked |= !entity_selected;
             }
         }
         if let Some(packed) = &parsed.overlay {
@@ -383,6 +407,7 @@ fn project(
                 let wall = typ.is_some_and(|typ| enabled(native::value(rules, typ, "wall"), false));
                 let tiberium =
                     typ.is_some_and(|typ| enabled(native::value(rules, typ, "tiberium"), false));
+                let entity_selected = wall && typ.is_some_and(|typ| dynamic_walls.contains(typ));
                 objects.overlays.push(OverlayRecord {
                     cell: cell.coord,
                     id: overlay,
@@ -390,9 +415,9 @@ fn project(
                     data: parsed.overlay_data.as_ref().map(|data| data[idx]),
                     wall,
                     tiberium,
+                    entity_selected,
                 });
-                let dynamic = wall && typ.is_some_and(|typ| dynamic_walls.contains(typ));
-                blocked |= overlay_blocked[usize::from(overlay)] && !dynamic;
+                blocked |= overlay_blocked[usize::from(overlay)] && !entity_selected;
                 if let Some(material) = overlay_materials[usize::from(overlay)] {
                     land_type = material;
                 }

@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use support::{
-    demo::{RetailPlan, RuleLayerFile, compile_demo_rules, compile_retail_rules},
+    demo::{RetailPlan, RuleLayerFile, compile_demo_rules},
     scene::SceneFile,
 };
 
@@ -78,7 +78,9 @@ impl IniFile {
             if let Some(name) = line.section() {
                 section = name.trim();
             } else if let Some((field, value)) = line.pair()
-                && (section.starts_with("Visual:") || section.starts_with("Layer:"))
+                && (section.starts_with("Visual:")
+                    || section.starts_with("OptionalVisual:")
+                    || section.starts_with("Layer:"))
                 && matches!(field.trim(), "Image" | "Palette" | "HVA" | "VPL")
                 && value.trim().eq_ignore_ascii_case(&error.source)
             {
@@ -296,11 +298,7 @@ impl SandboxReload {
         let mut symbols = None;
         let ai_changed = files.ai != self.accepted.ai;
         if files.rules != self.accepted.rules || ai_changed {
-            let compiled = if let Some(plan) = &self.retail_plan {
-                compile_retail_rules(files.rules.as_ref(), &plan.imported_rules)?
-            } else {
-                compile_demo_rules(files.rules.as_ref())?
-            };
+            let compiled = compile_demo_rules(files.rules.as_ref())?;
             let next_symbols = compiled.symbols.iter();
             let old_symbols = current.host.symbols().iter();
             if !ai_changed
@@ -379,6 +377,11 @@ impl SandboxReload {
         }
         let visuals = if reset || files.visuals != self.accepted.visuals {
             let config = files.visual_config(host.rules(), names)?;
+            if let (Some(config), Some(plan), Some(scene)) =
+                (&config, &self.retail_plan, &self.scene)
+            {
+                config.validate_damage_stages(&plan.damage_stages(scene, names)?)?;
+            }
             if reset || config.as_ref() != current.visuals.config() {
                 let bounds = host.map().bounds();
                 let mut next = match config {

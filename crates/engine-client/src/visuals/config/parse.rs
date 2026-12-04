@@ -128,7 +128,17 @@ impl VisualConfig {
                 result.houses[house] = Some(parsed.try_into().map_err(|_| {
                     error(source, section, line, "Colors requires 16 RGB hex colors")
                 })?);
-            } else if section.starts_with("Visual:") || section.starts_with("Layer:") {
+            } else if let Some(name) = section.strip_prefix("OptionalVisual:")
+                && !name.is_empty()
+                && !name.contains(':')
+                && symbols.template(name).is_none()
+            {
+                // This optional template is absent from the current ruleset.
+                continue;
+            } else if section.starts_with("Visual:")
+                || section.starts_with("OptionalVisual:")
+                || section.starts_with("Layer:")
+            {
                 definition::compile(&mut result, source, &mut entry, rules, symbols, &sequences)?;
             } else {
                 return Err(error(
@@ -145,6 +155,13 @@ impl VisualConfig {
                     at,
                     format!("unknown field {key}"),
                 ));
+            }
+        }
+        let mut groups = BTreeMap::<String, u32>::new();
+        for definition in result.defs.iter_mut().flatten() {
+            if let Some(connection) = &mut definition.connectivity {
+                let next = groups.len() as u32;
+                connection.group_id = *groups.entry(connection.group.clone()).or_insert(next);
             }
         }
         for definition in result.defs.iter().flatten() {

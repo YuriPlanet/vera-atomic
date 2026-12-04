@@ -6,7 +6,9 @@
 use std::sync::Arc;
 
 use engine_map::StaticMap;
-use engine_sim::{Command, HouseSetup, InitError, Rules, Sim, StepError};
+use engine_sim::{
+    Command, HouseSetup, InitError, InitialScene, Rules, SceneInitError, Sim, StepError,
+};
 
 pub use engine_sim::MAX_WAYPOINTS;
 mod recorder;
@@ -36,6 +38,7 @@ struct InputLog {
 struct ReplayWorld {
     map_fingerprint: u64,
     houses: Vec<HouseSetup>,
+    scene: InitialScene,
     expected: Vec<u64>,
 }
 
@@ -57,6 +60,7 @@ pub enum ReplayError {
         actual: u64,
     },
     Initialization(InitError),
+    SceneInitialization(SceneInitError),
     Setup(StepError),
     Frame {
         frame: usize,
@@ -125,15 +129,29 @@ impl Replay {
                 actual,
             });
         }
-        let sim = Sim::try_new_on_map(rules, world.houses.clone(), map)
-            .map_err(ReplayError::Initialization)?;
-        self.input.apply(sim, Some(&world.expected))
+        let sim = Sim::try_start_on_map(
+            rules,
+            world.houses.clone(),
+            map,
+            &world.scene,
+            &self.input.setup,
+        )
+        .map_err(ReplayError::SceneInitialization)?;
+        self.input.apply_frames(sim, Some(&world.expected))
     }
 }
 
 impl InputLog {
     fn apply(&self, mut sim: Sim, expected: Option<&[u64]>) -> Result<Vec<u64>, ReplayError> {
         sim.step(&self.setup).map_err(ReplayError::Setup)?;
+        self.apply_frames(sim, expected)
+    }
+
+    fn apply_frames(
+        &self,
+        mut sim: Sim,
+        expected: Option<&[u64]>,
+    ) -> Result<Vec<u64>, ReplayError> {
         self.frames
             .iter()
             .enumerate()

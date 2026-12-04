@@ -34,23 +34,6 @@ pub fn compile_demo_rules(layer: Option<&RuleLayerFile>) -> io::Result<Compilati
     .map_err(rule_errors)
 }
 
-pub(crate) fn compile_retail_rules(
-    layer: Option<&RuleLayerFile>,
-    imported: &str,
-) -> io::Result<Compilation> {
-    let mut layers = vec![IniLayer {
-        name: "demo.ini",
-        text: DEMO_RULES,
-    }];
-    if let Some(layer) = layer {
-        layers.extend(layer.0.layers());
-    }
-    layers.push(IniLayer {
-        name: "retail-map-resources",
-        text: imported,
-    });
-    compile_layers(&layers).map_err(rule_errors)
-}
 fn rule_errors(errors: Vec<Diagnostic>) -> io::Error {
     let messages = errors.iter().take(16).map(|error| {
         format!(

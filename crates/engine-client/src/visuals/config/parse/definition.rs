@@ -143,7 +143,10 @@ pub(super) fn compile(
         }
         name
     } else {
-        section.strip_prefix("Visual:").unwrap()
+        section
+            .strip_prefix("Visual:")
+            .or_else(|| section.strip_prefix("OptionalVisual:"))
+            .unwrap()
     };
     let template = symbols
         .template(name)
@@ -219,6 +222,15 @@ pub(super) fn compile(
         ));
     }
     let vxl = matches!(kind, VisualKind::Vxl { .. });
+    let (optional, connectivity) = super::super::connectivity::compile(
+        fields,
+        source,
+        section,
+        line,
+        layer_name.is_some(),
+        vxl,
+        &rules.templates()[index].footprint,
+    )?;
     let shadow = match fields
         .remove("Shadow")
         .as_ref()
@@ -488,6 +500,8 @@ pub(super) fn compile(
         kind,
         image,
         palette,
+        optional,
+        connectivity,
         vpl,
         anchor,
         depth_mode,

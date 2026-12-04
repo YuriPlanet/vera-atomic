@@ -17,7 +17,7 @@ use engine_sim::{Command, HouseId, HouseSetup, MAX_ENTITIES, MAX_PLAYERS, Positi
 const MAX_SCENE_BYTES: usize = 4 * 1024 * 1024;
 
 mod grid;
-mod retail;
+pub(crate) mod retail;
 
 #[derive(Clone, Debug)]
 struct Spawn {
@@ -63,6 +63,7 @@ impl SceneFile {
         let mut occupied = BTreeSet::new();
         let mut grid = None;
         let mut retail = None;
+        let mut retail_mappings = Vec::new();
         for Section {
             name: section,
             line,
@@ -71,6 +72,17 @@ impl SceneFile {
         {
             if section == "Retail" {
                 retail = Some(retail::RetailConfig::parse(source, line, &mut fields)?);
+            } else if [
+                "RetailWall:",
+                "RetailTerrain:",
+                "RetailStructure:",
+                "RetailOwner:",
+            ]
+            .iter()
+            .any(|prefix| section.starts_with(prefix))
+            {
+                retail_mappings.push((section, line, fields));
+                continue;
             } else if section == "Map" {
                 grid = Some(grid::Grid::parse(source, line, &mut fields)?);
             } else if let Some(name) = section.strip_prefix("House:") {
@@ -171,6 +183,22 @@ impl SceneFile {
                 "unknown House",
             ));
         }
+        if !retail_mappings.is_empty() {
+            let config = retail
+                .as_mut()
+                .ok_or_else(|| invalid(source, "Retail", 0, "retail mappings require [Retail]"))?;
+            for (section, line, mut fields) in retail_mappings {
+                config.mapping(source, &section, line, &mut fields)?;
+                if let Some((key, (at, _))) = fields.into_iter().next() {
+                    return Err(invalid(
+                        source,
+                        &section,
+                        at,
+                        &format!("unknown field {key}"),
+                    ));
+                }
+            }
+        }
         if let Some(config) = &retail
             && (grid.is_some() || config.neutral_house as usize >= houses.len())
         {
@@ -180,6 +208,14 @@ impl SceneFile {
                 0,
                 "retail requires an existing neutral House and no grid Map",
             ));
+        }
+        if let Some(config) = &retail
+            && config
+                .owners
+                .values()
+                .any(|house| *house as usize >= houses.len())
+        {
+            return Err(invalid(source, "RetailOwner", 0, "unknown House"));
         }
         Ok(Self {
             source: source.to_owned(),

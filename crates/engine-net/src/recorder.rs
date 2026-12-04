@@ -6,7 +6,7 @@
 use std::{io, sync::Arc};
 
 use engine_map::StaticMap;
-use engine_sim::{Command, HouseSetup, OperationId, Rules, Sim};
+use engine_sim::{Command, HouseSetup, InitialScene, OperationId, Rules, Sim};
 
 use crate::{InputLog, Replay, ReplayWorld, recording};
 
@@ -26,20 +26,33 @@ impl Recorder {
         houses: Vec<HouseSetup>,
         setup: Vec<Command>,
     ) -> io::Result<Self> {
+        Self::new_with_scene(rules, map, houses, InitialScene::default(), setup)
+    }
+
+    pub fn new_with_scene(
+        rules: &Rules,
+        map: Arc<StaticMap>,
+        houses: Vec<HouseSetup>,
+        scene: InitialScene,
+        setup: Vec<Command>,
+    ) -> io::Result<Self> {
         if houses.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "recording requires at least one house",
             ));
         }
-        let bytes = recording::setup_bytes(houses.len(), &setup)?;
+        let bytes = recording::setup_bytes(houses.len(), &scene, &setup)?;
         // Independently reconstruct setup so a caller cannot silently record a
         // different world or an already-advanced simulation.
-        let mut initial = Sim::try_new_on_map(rules.clone(), houses.clone(), Arc::clone(&map))
-            .map_err(|error| io::Error::other(format!("recording initialization: {error}")))?;
-        initial
-            .step(&setup)
-            .map_err(|error| io::Error::other(format!("recording setup: {error:?}")))?;
+        let initial = Sim::try_start_on_map(
+            rules.clone(),
+            houses.clone(),
+            Arc::clone(&map),
+            &scene,
+            &setup,
+        )
+        .map_err(|error| io::Error::other(format!("recording initialization: {error}")))?;
         Ok(Self {
             rules_fingerprint: rules.fingerprint(),
             input: InputLog {
@@ -49,6 +62,7 @@ impl Recorder {
             world: ReplayWorld {
                 map_fingerprint: map.fingerprint(),
                 houses,
+                scene,
                 expected: Vec::new(),
             },
             bytes,

@@ -7,7 +7,7 @@ use crate::frame_observer::{NoFrameObserver, transition};
 impl Sim {
     /// Advances one frame. The first successful step returns frame 1.
     pub fn step(&mut self, commands: &[Command]) -> Result<u64, StepError> {
-        self.step_with_receipt_inner::<false, false>(commands, &mut NoFrameObserver)
+        self.step_with_receipt_inner::<false, false>(commands, &mut NoFrameObserver, &[], &mut None)
             .map(|(frame, _)| frame)
     }
 
@@ -17,7 +17,7 @@ impl Sim {
         commands: &[Command],
         observer: &mut dyn FrameObserver,
     ) -> Result<u64, StepError> {
-        self.step_with_receipt_inner::<false, true>(commands, observer)
+        self.step_with_receipt_inner::<false, true>(commands, observer, &[], &mut None)
             .map(|(frame, _)| frame)
     }
 
@@ -27,13 +27,15 @@ impl Sim {
         &mut self,
         commands: &[Command],
     ) -> Result<(u64, Option<OperationId>), StepError> {
-        self.step_with_receipt_inner::<true, false>(commands, &mut NoFrameObserver)
+        self.step_with_receipt_inner::<true, false>(commands, &mut NoFrameObserver, &[], &mut None)
     }
 
-    fn step_with_receipt_inner<const RECEIPT: bool, const OBSERVE: bool>(
+    pub(super) fn step_with_receipt_inner<const RECEIPT: bool, const OBSERVE: bool>(
         &mut self,
         commands: &[Command],
         observer: &mut dyn FrameObserver,
+        initial: &[InitialEntitySpawn],
+        failed_spawn: &mut Option<(usize, StepError)>,
     ) -> Result<(u64, Option<OperationId>), StepError> {
         if self.halted {
             return Err(StepError::Halted);
@@ -42,11 +44,23 @@ impl Sim {
         transition::<OBSERVE>(observer, FramePhase::Commands, &stats);
         let result = if self.rule_trace.is_some() {
             self.begin_rule_trace();
-            let result = self.step_inner::<true, RECEIPT, OBSERVE>(commands, observer, &mut stats);
+            let result = self.step_inner::<true, RECEIPT, OBSERVE>(
+                commands,
+                observer,
+                &mut stats,
+                initial,
+                failed_spawn,
+            );
             self.publish_rule_trace();
             result
         } else {
-            self.step_inner::<false, RECEIPT, OBSERVE>(commands, observer, &mut stats)
+            self.step_inner::<false, RECEIPT, OBSERVE>(
+                commands,
+                observer,
+                &mut stats,
+                initial,
+                failed_spawn,
+            )
         };
         if result.is_err() {
             self.halted = true;
@@ -63,6 +77,8 @@ impl Sim {
         commands: &[Command],
         observer: &mut dyn FrameObserver,
         stats: &mut FrameStats,
+        initial: &[InitialEntitySpawn],
+        failed_spawn: &mut Option<(usize, StepError)>,
     ) -> Result<(u64, Option<OperationId>), StepError> {
         if let Some(capture) = &mut self.presentation {
             capture.begin_frame();
@@ -92,44 +108,7 @@ impl Sim {
                     template,
                     house,
                     position,
-                } => {
-                    if house.0 as usize >= self.houses.len() {
-                        return Err(StepError::InvalidHouse(house));
-                    }
-                    if self.rules.templates().get(template.0 as usize).is_none() {
-                        return Err(StepError::InvalidTemplate(template));
-                    }
-                    if self.rules.templates()[template.0 as usize]
-                        .locomotor
-                        .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-                        .is_some_and(|locomotor| {
-                            locomotor.mode == Some(engine_schema::LocomotorMode::Ballistic)
-                        })
-                    {
-                        return Err(StepError::InvalidProjectileTemplate(template));
-                    }
-                    if !self.can_spawn_topology(template, position) {
-                        return Err(StepError::InvalidPosition);
-                    }
-                    let pose = SpatialPose {
-                        position,
-                        z: self.terrain_z(position).unwrap_or(SimFixed::from_bits(0)),
-                        layer: Layer::Ground,
-                        surface_id: 0,
-                    };
-                    let entity = self.register_spawn(template, house, pose)?;
-                    self.spawn_topology(entity, template, position);
-                    Some(Event {
-                        bucket: Some(Bucket::Spawn),
-                        subject: SlotTarget::Entity(entity),
-                        source: None,
-                        caster_house: Some(house),
-                        target: None,
-                        target_cell: None,
-                        depth: 0,
-                        sequence_parent: None,
-                    })
-                }
+                } => Some(self.spawn_root(template, house, position, None)?),
                 Command::Despawn { entity } => {
                     let entity = self
                         .registry
@@ -353,6 +332,19 @@ impl Sim {
             if TRACE {
                 self.trace_command_diagnostics(command, &mut operation_diagnostics);
             }
+        }
+        for (index, spawn) in initial.iter().enumerate() {
+            let root = self
+                .spawn_root(
+                    spawn.template,
+                    spawn.house,
+                    Position::at_cell_center(spawn.cell),
+                    Some((spawn.facing, spawn.health_override)),
+                )
+                .inspect_err(|error| {
+                    *failed_spawn = Some((index, error.clone()));
+                })?;
+            self.roots.push(root);
         }
         transition::<OBSERVE>(observer, FramePhase::RootEvents, stats);
         self.begin_status_frame::<TRACE>();

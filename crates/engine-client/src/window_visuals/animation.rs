@@ -426,6 +426,9 @@ impl Animation {
     ) -> Result<(), VisualError> {
         for death in &self.deaths {
             let entity = &death.entity;
+            if !assets.has_template(entity.template_id) {
+                continue;
+            }
             let resolved = assets.resolve_frame(
                 config,
                 entity,

@@ -19,10 +19,11 @@ use engine_sim::{
 use super::{InputLog, Replay, ReplayWorld};
 
 mod command;
+mod scene;
 use command::commands_to;
 
 const MAGIC: &[u8; 7] = b"VAREPL\0";
-const VERSION: u8 = 37;
+const VERSION: u8 = 38;
 pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_FRAMES: usize = 1_000_000;
 const MAX_COMMANDS: usize = MAX_ENTITIES + MAX_PLAYERS as usize;
@@ -32,10 +33,15 @@ fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-pub(crate) fn setup_bytes(houses: usize, commands: &[Command]) -> io::Result<u64> {
+pub(crate) fn setup_bytes(
+    houses: usize,
+    scene: &engine_sim::InitialScene,
+    commands: &[Command],
+) -> io::Result<u64> {
     let mut encoded = Vec::new();
     count_to(&mut encoded, houses, MAX_PLAYERS as usize)?;
     commands_to(&mut encoded, commands)?;
+    scene::write(&mut encoded, scene)?;
     let total = (encoded.len() + MAGIC.len() + 1 + 16 + houses * 8 + 4) as u64;
     if total > MAX_BYTES {
         return Err(invalid("setup exceeds recording byte limit"));
@@ -72,6 +78,7 @@ impl Replay {
             u32_to(&mut bytes, house.side);
             u32_to(&mut bytes, house.alliance);
         }
+        scene::write(&mut bytes, &world.scene)?;
         write_input(&mut bytes, &self.input, &world.expected)?;
         publish(path.as_ref(), &bytes)
     }
@@ -106,6 +113,7 @@ impl Replay {
         if houses.is_empty() {
             return Err(invalid("recording has no player slots"));
         }
+        let scene = scene::read(&mut input)?;
         let (commands, expected) = input.log()?;
         if !input.0.is_empty() {
             return Err(invalid("trailing replay bytes"));
@@ -117,6 +125,7 @@ impl Replay {
             world: Some(ReplayWorld {
                 map_fingerprint,
                 houses,
+                scene,
                 expected,
             }),
         })
@@ -392,7 +401,7 @@ mod tests {
 
     #[test]
     fn ability_target_and_cancel_layout_and_validation() {
-        assert_eq!(VERSION, 37);
+        assert_eq!(VERSION, 38);
         let house = HouseId(MAX_PLAYERS - 1);
         let caster = EntityId::from_wire((4u64 << 32) | 1).unwrap();
         let entity = EntityId::from_wire((2u64 << 32) | 7).unwrap();

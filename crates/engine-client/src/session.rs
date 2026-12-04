@@ -10,7 +10,8 @@ use engine_net::{Recorder, Replay, ReplayError};
 use engine_render_proto::{Cell, TerrainPacket};
 use engine_schema::{Compilation, RuleKind, Rules, Symbols};
 use engine_sim::{
-    Command, FrameObserver, HouseSetup, InitError, OperationId, RuntimeUnsupported, Sim,
+    Command, FrameObserver, HouseSetup, InitError, InitialScene, OperationId, RuntimeUnsupported,
+    SceneInitError, Sim,
 };
 
 pub mod ai;
@@ -29,6 +30,7 @@ pub struct SessionHost {
     map: Arc<StaticMap>,
     houses: Vec<HouseSetup>,
     setup: Vec<Command>,
+    initial_scene: InitialScene,
     terrain: TerrainPacket,
     input_templates: Vec<input::TemplateCapabilities>,
     capture: Option<Recorder>,
@@ -51,11 +53,27 @@ impl SessionHost {
         houses: Vec<HouseSetup>,
         setup: Vec<Command>,
     ) -> io::Result<Self> {
-        let mut sim =
-            Sim::try_new_on_map(compilation.rules.clone(), houses.clone(), Arc::clone(&map))
-                .map_err(|error| describe_initialization(error, &compilation.symbols))?;
-        sim.step(&setup)
-            .map_err(|error| io::Error::other(format!("setup: {error:?}")))?;
+        Self::new_shared_with_scene(map, compilation, houses, InitialScene::default(), setup)
+    }
+
+    pub fn new_shared_with_scene(
+        map: Arc<StaticMap>,
+        compilation: Compilation,
+        houses: Vec<HouseSetup>,
+        initial_scene: InitialScene,
+        setup: Vec<Command>,
+    ) -> io::Result<Self> {
+        let sim = Sim::try_start_on_map(
+            compilation.rules.clone(),
+            houses.clone(),
+            Arc::clone(&map),
+            &initial_scene,
+            &setup,
+        )
+        .map_err(|error| match error {
+            SceneInitError::Rules(error) => describe_initialization(error, &compilation.symbols),
+            other => io::Error::other(format!("scene initialization: {other:?}")),
+        })?;
         let terrain = TerrainPacket {
             cells: map
                 .cells()
@@ -75,6 +93,7 @@ impl SessionHost {
             map,
             houses,
             setup,
+            initial_scene,
             terrain,
             input_templates,
             capture: None,
@@ -227,10 +246,11 @@ impl SessionHost {
                 "recording must start immediately after scenario setup",
             ));
         }
-        self.capture = Some(Recorder::new(
+        self.capture = Some(Recorder::new_with_scene(
             &self.rules,
             Arc::clone(&self.map),
             self.houses.clone(),
+            self.initial_scene.clone(),
             self.setup.clone(),
         )?);
         Ok(())

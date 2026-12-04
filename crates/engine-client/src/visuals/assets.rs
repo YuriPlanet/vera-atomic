@@ -104,6 +104,15 @@ pub struct VisualAssets {
     limits: AssetLimits,
 }
 
+impl VisualAssets {
+    /// Whether this template's optional or mandatory primary artwork loaded.
+    pub fn has_template(&self, template: u32) -> bool {
+        self.material_by_template
+            .get(template as usize)
+            .is_some_and(Option::is_some)
+    }
+}
+
 fn error(source: &str, message: impl Into<String>) -> VisualError {
     VisualError {
         source: source.into(),

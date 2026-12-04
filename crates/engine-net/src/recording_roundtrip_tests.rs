@@ -8,8 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
+use engine_schema::TileResourceId;
 use engine_schema::compile_ini;
-use engine_sim::{Command, HouseId, HouseSetup, Position, ScopeTarget, Sim};
+use engine_sim::{
+    Command, HouseId, HouseSetup, InitialEntitySpawn, InitialScene, InitialTileResource, Position,
+    ScopeTarget, Sim,
+};
 
 use super::{Replay, ReplayError, ReplayWorld};
 
@@ -41,6 +45,69 @@ fn recording_path() -> PathBuf {
         std::process::id(),
         NEXT_RECORDING.fetch_add(1, Ordering::Relaxed)
     ))
+}
+
+#[test]
+fn v38_scene_round_trip_and_changed_initial_health_diverges() {
+    let compiled = compile_ini("scene.ini", "[Entity:Wall]\nVitality.MaxHP=10\nBlueprint=yes\nFootprint=Rect(1,1)\n[TileResource:Ore]\nCapacity=10\nInterval=100\nCells=Cell(0,0,1)\n").unwrap();
+    let map = Arc::new(synthetic_map(false));
+    let houses = vec![HouseSetup {
+        side: 0,
+        alliance: 0,
+    }];
+    let scene = InitialScene {
+        replace_resource_cells: vec![TileResourceId(0)],
+        resources: vec![InitialTileResource {
+            cell: CellCoord { x: 1, y: 1 },
+            resource: TileResourceId(0),
+            amount: 3,
+        }],
+        spawns: vec![InitialEntitySpawn {
+            cell: CellCoord { x: 3, y: 3 },
+            template: compiled.symbols.template("Wall").unwrap(),
+            house: HouseId(0),
+            facing: 16384,
+            health_override: Some(4),
+        }],
+    };
+    let mut sim = Sim::try_start_on_map(
+        compiled.rules.clone(),
+        houses.clone(),
+        Arc::clone(&map),
+        &scene,
+        &[],
+    )
+    .unwrap();
+    let mut recorder = super::Recorder::new_with_scene(
+        &compiled.rules,
+        Arc::clone(&map),
+        houses,
+        scene.clone(),
+        vec![],
+    )
+    .unwrap();
+    recorder.step(&mut sim, &[]).unwrap();
+    recorder.step(&mut sim, &[]).unwrap();
+    let replay = recorder.finish().unwrap();
+    let path = recording_path();
+    replay.write_file(&path).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert_eq!(bytes[7], 38);
+    let mut saved = Replay::read_file(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    assert_eq!(saved.world.as_ref().unwrap().scene, scene);
+    assert_eq!(
+        saved
+            .verify_on_map(compiled.rules.clone(), Arc::clone(&map))
+            .unwrap()
+            .len(),
+        2
+    );
+    saved.world.as_mut().unwrap().scene.spawns[0].health_override = Some(5);
+    assert!(matches!(
+        saved.verify_on_map(compiled.rules, map),
+        Err(ReplayError::Diverged { frame: 1, .. })
+    ));
 }
 
 #[test]
@@ -116,6 +183,7 @@ Effect=Eff_SetTag(Self,Ready,true)
     replay.world = Some(ReplayWorld {
         map_fingerprint: map.fingerprint(),
         houses,
+        scene: InitialScene::default(),
         expected: expected.clone(),
     });
     let path = recording_path();
@@ -190,6 +258,7 @@ fn historical_input_reports_divergence_if_it_depends_on_unbounded_formation_fall
     replay.world = Some(ReplayWorld {
         map_fingerprint: map.fingerprint(),
         houses,
+        scene: InitialScene::default(),
         expected: vec![simulation.state_hash()],
     });
     assert!(matches!(

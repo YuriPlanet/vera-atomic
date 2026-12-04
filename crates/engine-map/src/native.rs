@@ -6,6 +6,9 @@ use crate::{CellCoord, MapError, base64, lcw, lzo};
 use engine_assets::ArchiveSource;
 use std::collections::BTreeMap;
 
+mod structures;
+pub use structures::StructureRecord;
+
 const MAX_MAP: usize = 16 * 1024 * 1024;
 const GRID: usize = 512;
 const MAX_ISO: usize = GRID * GRID * 11 + 4;
@@ -30,6 +33,7 @@ pub struct NativeMap {
     pub overlay: Option<Vec<u8>>,
     pub overlay_data: Option<Vec<u8>>,
     pub terrain: Vec<(CellCoord, String)>,
+    pub structures: Vec<StructureRecord>,
 }
 
 pub(crate) type Sections = BTreeMap<String, Vec<(String, String)>>;
@@ -204,12 +208,14 @@ pub(crate) fn parse_native_sections(
             ));
         }
     }
+    let structures = structures::parse(source, sections)?;
     Ok(NativeMap {
         header,
         cells,
         overlay,
         overlay_data,
         terrain,
+        structures,
     })
 }
 /// Read a named map from any archive source.

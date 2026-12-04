@@ -29,7 +29,6 @@ pub(crate) use retail_scene::RetailPlan;
 mod scenario;
 pub use commands::Order;
 use map::{center_coordinate, layout};
-pub(crate) use scenario::compile_retail_rules;
 pub use scenario::{RuleLayerFile, compile_demo_rules};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
