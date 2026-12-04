@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Layered loader and typed rule compilation.
+mod cell_placement;
 mod compile;
 mod cycles;
 mod elevation;
@@ -13,6 +14,9 @@ mod schema;
 mod terrain;
 mod tile_resource;
 mod typed;
+pub use cell_placement::{
+    CellOccupancy, CellPlacementDef, CellPlacementOrder, WeightedChoice, WeightedChoiceDef,
+};
 pub use terrain::{LandType, LandTypeMask, SurfaceMask};
 mod value_expr;
 use crate::{Compilation, Diagnostic, SourceLocation};
@@ -69,6 +73,7 @@ pub enum Kind {
     Status,
     ElevationModel,
     TileResource,
+    CellPlacement,
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)

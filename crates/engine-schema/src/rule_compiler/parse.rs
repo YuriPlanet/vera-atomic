@@ -11,6 +11,7 @@ pub struct Index {
     pub symbols: BTreeMap<Kind, BTreeMap<String, u32>>,
     pub named_values: u32,
     pub inline_values: Vec<ValueExprDef>,
+    pub inline_weighted_choices: Vec<super::WeightedChoiceDef>,
 }
 impl Index {
     pub fn resolve(&self, kind: Kind, name: &str) -> Option<u32> {
@@ -104,6 +105,7 @@ reference!(TagId => Tag, CounterId => Counter, TemplateId => Entity, EventId => 
 reference!(StatusId => Status);
 reference!(ValueExprId => ValueExpr, ArmorId => Armor, WarheadId => Warhead, TileEffectId => TileEffect, SearchAreaId => SearchArea);
 reference!(TileResourceId => TileResource);
+reference!(CellPlacementId => CellPlacement);
 
 impl Parse for AbilityCost {
     fn parse(s: &str, index: &mut Index) -> Result<Self, String> {

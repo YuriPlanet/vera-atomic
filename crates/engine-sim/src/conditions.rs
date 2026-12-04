@@ -14,6 +14,12 @@ pub(super) use ui::{UiButtonValidation, UiConditions};
 const MAX_VISITS: usize = 4096;
 
 pub(super) fn passes_chance(frame: u64, event: Event, pct: i64, salt: u64) -> bool {
+    let roll = (event_entropy(frame, event, salt) >> 32) as i64;
+    roll * 100 < pct
+}
+
+/// Stable context entropy shared by deterministic random primitives.
+pub(super) fn event_entropy(frame: u64, event: Event, salt: u64) -> u64 {
     use super::SlotTarget;
     let handle =
         |entity: super::SlotHandle| (u64::from(entity.generation) << 32) | u64::from(entity.slot);
@@ -35,8 +41,7 @@ pub(super) fn passes_chance(frame: u64, event: Event, pct: i64, salt: u64) -> bo
         let bits = (u64::from(cell.x as u32) << 32) | u64::from(cell.y as u32);
         key ^= mix_u64(bits ^ 0x743b364e33791c4d).rotate_left(53);
     }
-    let roll = (mix_u64(key) >> 32) as i64;
-    roll * 100 < pct
+    mix_u64(key)
 }
 
 enum Work {

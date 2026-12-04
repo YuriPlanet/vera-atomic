@@ -4,6 +4,15 @@
 use super::*;
 
 #[test]
+fn cell_contact_and_effects_have_explicit_codes() {
+    let mut bytes = Vec::new();
+    EventOp::CellContact.encode(&mut bytes);
+    EffectOp::PlaceEntity(CellPlacementId(258)).encode(&mut bytes);
+    EffectOp::ChooseWeighted(WeightedChoiceId(3)).encode(&mut bytes);
+    assert_eq!(bytes, [48, 63, 2, 1, 0, 0, 64, 3, 0, 0, 0]);
+}
+
+#[test]
 fn vector_operations_have_explicit_codes_and_signed_components() {
     let mut bytes = Vec::new();
     InitialAim::None.encode(&mut bytes);
@@ -240,7 +249,7 @@ fn topology_operations_have_explicit_encodings() {
         ..EntityDef::default()
     }
     .encode(&mut bytes);
-    let mut expected = vec![0; 37]; // Includes the absent route cycle.
+    let mut expected = vec![0; 38]; // Includes occupancy and the absent route cycle.
     expected.extend_from_slice(&[1, 0, 1, 1]); // capacity, offset presence
     expected.extend_from_slice(&1i64.to_le_bytes());
     expected.extend_from_slice(&(-2i64).to_le_bytes());

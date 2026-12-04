@@ -84,6 +84,8 @@ impl Sim {
             capture.begin_frame();
         }
         self.diagnostics.clear();
+        self.cell_contact_work_remaining = nonexclusive::CONTACT_WORK_PER_FRAME;
+        self.cell_contact_budget_exhausted = false;
         self.vector_collision_budget_exhausted = false;
         self.splash_work_remaining = MAX_FRAME_SPLASH_WORK;
         self.effect_work_remaining = MAX_FRAME_EFFECT_WORK;

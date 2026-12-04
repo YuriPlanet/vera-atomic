@@ -117,6 +117,17 @@ impl Sim {
                 sequence_parent: None,
             });
         }
+        self.note_cell_contact(entity, cell);
+    }
+
+    pub(super) fn note_cell_contact(&mut self, entity: SlotHandle, cell: CellCoord) {
+        let mut remaining = self.cell_contact_work_remaining;
+        let contacts = self.cell_contact_events(entity, cell, None, &mut remaining);
+        self.cell_contact_work_remaining = remaining;
+        match contacts {
+            Ok(contacts) => self.cell_entry_events.extend(contacts),
+            Err(()) => self.cell_contact_budget_exhausted = true,
+        }
     }
 
     pub(super) fn actor_target(&self, event: Event, actor: ActorSelector) -> Option<SlotTarget> {
@@ -275,23 +286,24 @@ impl Sim {
         chain: &mut ChainProgress,
         frame_derived: &mut usize,
     ) -> BucketResult<bool> {
-        self.commit_operation::<TRACE>(operation::OperationCommit::Bucket(
-            operation::OperationBucket {
-                context,
-                writes,
-                lanes,
-                queue,
-                chain,
-                frame_derived,
-                birth: None,
-            },
-        ))
+        self.commit_operation::<TRACE>(operation::OperationBucket {
+            context,
+            writes,
+            lanes,
+            queue,
+            chain,
+            frame_derived,
+            birth: None,
+            relocation_contacts: None,
+            relocation_cells: &[],
+        })
         .map(|result| result.expect("a bucket without a birth cannot block").0)
     }
 }
 
 mod validation;
 pub(crate) use validation::compute_unsupported;
+pub(crate) use validation::validate_placement_houses;
 
 #[cfg(test)]
 mod tests;

@@ -30,6 +30,7 @@ pub(crate) fn clipped_drag(
 pub(super) fn select_drag(
     camera: &Camera,
     entities: &[Entity],
+    sprites: &engine_client::sprite::SpriteScene,
     viewport: [f32; 4],
     start: [f32; 2],
     end: [f32; 2],
@@ -37,11 +38,16 @@ pub(super) fn select_drag(
     let Some((start, end)) = clipped_drag(viewport, start, end) else {
         return BTreeSet::new();
     };
+    let selectable =
+        (!sprites.instances.is_empty()).then(|| crate::window_visuals::selectable_sprites(sprites));
     entities
         .iter()
         .filter_map(|entity| {
             let point = camera.screen(project_entity(entity));
-            (contains(viewport, point)
+            (selectable
+                .as_ref()
+                .is_none_or(|allowed| allowed.contains(&entity.handle))
+                && contains(viewport, point)
                 && point[0] >= start[0].min(end[0])
                 && point[0] <= start[0].max(end[0])
                 && point[1] >= start[1].min(end[1])
@@ -92,7 +98,14 @@ mod tests {
         let clipped = clipped_drag(tactical, start, end).unwrap();
         assert_eq!(clipped.1, [tactical[2], tactical[3]]);
         assert_eq!(
-            select_drag(&camera, &entities, tactical, start, end),
+            select_drag(
+                &camera,
+                &entities,
+                &engine_client::sprite::SpriteScene::default(),
+                tactical,
+                start,
+                end
+            ),
             BTreeSet::from([Handle(1)])
         );
         assert!(!contains(tactical, [tactical[2], tactical[3]]));

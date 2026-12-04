@@ -10,6 +10,7 @@ mod expansion;
 #[cfg(test)]
 mod outcome_tests;
 mod ownership;
+mod placement;
 mod submission;
 mod transfer;
 use engine_schema::{ModifierKind, StatusId, TileEffectId, TileResourceId, WarheadId};
@@ -48,6 +49,7 @@ enum Field {
     Enqueue(AbilityId),
     Move(i32, i32),
     HouseOutcome,
+    PlaceEntity(Option<CellCoord>),
 }
 
 #[derive(Clone, Copy)]
@@ -78,6 +80,7 @@ enum Write {
     Enqueue(AbilityId, Option<crate::production::ProductionCandidate>),
     Move(CellCoord),
     HouseOutcome(crate::HouseOutcome),
+    PlaceEntity(engine_schema::CellPlacementId, Option<CellCoord>),
 }
 
 #[derive(Clone, Copy)]
@@ -147,6 +150,7 @@ impl Write {
             Self::Enqueue(ability, _) => Field::Enqueue(ability),
             Self::Move(cell) => Field::Move(cell.x, cell.y),
             Self::HouseOutcome(_) => Field::HouseOutcome,
+            Self::PlaceEntity(_, cell) => Field::PlaceEntity(cell),
         }
     }
 
@@ -204,12 +208,16 @@ pub(super) struct PreparedWrites {
     pub(super) topology: Vec<crate::topology::PreparedTopology>,
     pub(super) retired: Vec<SlotHandle>,
     pub(super) refund_operations: Vec<crate::operation_store::OperationHandle>,
+    pub(super) placement_diagnostics: Vec<(EffectOrigin, DiagnosticKind)>,
+    pub(super) cell_contacts: Vec<Event>,
 }
 
 /// Preflighted lifecycle writes whose operation refunds are committed.
 pub(super) struct AuthorizedWrites {
     pub(super) topology: Vec<crate::topology::PreparedTopology>,
     pub(super) retired: Vec<SlotHandle>,
+    pub(super) placement_diagnostics: Vec<(EffectOrigin, DiagnosticKind)>,
+    pub(super) cell_contacts: Vec<Event>,
 }
 
 #[derive(Clone, Copy)]
@@ -326,7 +334,7 @@ impl BucketWrites {
         let launches = self
             .pending
             .iter()
-            .filter(|w| matches!(w.op, Write::Launch(..)))
+            .filter(|w| matches!(w.op, Write::Launch(..) | Write::PlaceEntity(_, Some(_))))
             .count();
         if sim.registry.available().saturating_sub(retired_external) <= launches
             || sim.entities.available().saturating_sub(retired_storage) <= launches
@@ -341,7 +349,18 @@ impl BucketWrites {
                     budget.spend_topology(1, origin)?;
                     claims.push(to);
                 }
+                (_, Write::PlaceEntity(id, Some(cell))) => {
+                    let template = sim.rules.cell_placements[id.0 as usize].template;
+                    let cells = sim
+                        .template_cells(template, cell)
+                        .expect("preflighted placement");
+                    budget.spend_topology(cells.len(), origin)?;
+                    claims.extend(cells);
+                }
                 (SlotTarget::Entity(entity), Write::Transform(template, _)) => {
+                    if sim.nonexclusive_template(template) {
+                        continue;
+                    }
                     budget.spend_topology(
                         sim.rules.templates()[template.0 as usize]
                             .footprint
@@ -402,6 +421,7 @@ impl BucketWrites {
             sim.prepare_writes(&mut self.stage_pending, &mut all_budget, None)?;
             let other = self.stage_pending.iter().any(|write| {
                 match write.op {
+                    Write::PlaceEntity(_, None) => false,
                     Write::Counter(id, counter) => {
                         if let Some((target, fee_id, _, fee_only)) = fee
                             && write.target == target

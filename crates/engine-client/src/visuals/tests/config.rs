@@ -234,3 +234,37 @@ Smudge.Trigger=EntityDestroyed\nSmudge.Radius=80\nSmudge.Ticks=90\n\
         );
     }
 }
+
+#[test]
+fn primary_pick_policy_is_data_driven_and_defaults_to_selection() {
+    let compiled = rules();
+    let source = "[Visual:Tank]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nPickable=no\nPickThrough=yes\n";
+    let config =
+        VisualConfig::compile("visual.ini", source, &compiled.rules, &compiled.symbols).unwrap();
+    let def = config
+        .definition(compiled.symbols.template("Tank").unwrap().0)
+        .unwrap();
+    assert!(!def.pickable);
+    assert!(def.pick_through);
+    let default = VisualConfig::compile(
+        "visual.ini",
+        &source.replace("Pickable=no\nPickThrough=yes\n", ""),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    let def = default
+        .definition(compiled.symbols.template("Tank").unwrap().0)
+        .unwrap();
+    assert!(def.pickable);
+    assert!(!def.pick_through);
+    assert!(
+        VisualConfig::compile(
+            "visual.ini",
+            &source.replace("PickThrough=yes", "PickThrough=unknown"),
+            &compiled.rules,
+            &compiled.symbols
+        )
+        .is_err()
+    );
+}

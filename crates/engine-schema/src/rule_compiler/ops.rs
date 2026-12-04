@@ -53,6 +53,7 @@ impl Parse for EventOp {
             ("OnMotionTimeout", []) => Self::MotionTimeout,
             ("OnContact", []) => Self::Contact,
             ("OnCellEntered", []) => Self::CellEntered,
+            ("OnCellContact", []) => Self::CellContact,
             ("OnFire", []) => Self::Fire,
             ("OnStatusExpired", [status]) => Self::StatusExpired(StatusId::parse(status, i)?),
             ("OnEnterContainer", []) => Self::EnterContainer,
@@ -143,6 +144,12 @@ impl Parse for EffectOp {
     fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
         let result = match (name, args.as_slice()) {
+            ("Eff_PlaceEntity", [profile]) => {
+                Self::PlaceEntity(CellPlacementId::parse(profile, i)?)
+            }
+            ("Eff_ChooseWeighted", _) => {
+                Self::ChooseWeighted(super::cell_placement::weighted(&args, i)?)
+            }
             ("Eff_ApplyImpulse", [actor, origin, x, y, z, radial])
             | ("Eff_ApplyImpulse", [actor, origin, x, y, z, radial, _]) => Self::ApplyImpulse {
                 actor: ActorSelector::parse(actor, i)?,

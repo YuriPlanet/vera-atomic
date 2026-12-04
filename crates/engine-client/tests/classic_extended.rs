@@ -10,7 +10,7 @@ use std::sync::Arc;
 const BASE: &str = "\
 [Counter:Money]\nScope=House\nMin=0\nMax=10000\nInitial=1000\n\
 [Locomotor:Wheel]\nMode=GroundWheel\nSpeed=1\n\
-[Entity:Collector]\nVitality.MaxHP=100\nLocomotor=Wheel\nEvents=CrateSmallPickup,CrateLargePickup\n\
+[Entity:Collector]\nVitality.MaxHP=100\nLocomotor=Wheel\n\
 [Entity:Attacker]\nWeapons.Slots=Gun\n\
 [SearchArea:GunRange]\nRadius=8\n\
 [WeaponSlot:Gun]\nSearchArea=GunRange\nAbility=Fire\n\
@@ -63,7 +63,7 @@ fn spawn(symbols: &Symbols, name: &str, house: u32, x: i32, y: i32) -> Command {
 }
 
 #[test]
-fn adjacent_crate_grants_one_deterministic_random_house_reward() {
+fn same_cell_crate_grants_one_deterministic_random_house_reward() {
     let mut observed = [false; 2];
     for delay in 0..32 {
         let (mut sim, symbols) = setup();
@@ -79,7 +79,7 @@ fn adjacent_crate_grants_one_deterministic_random_house_reward() {
         sim.step(&[Command::Move {
             house: HouseId(0),
             entities: vec![collector],
-            target: CellCoord { x: 3, y: 2 },
+            target: CellCoord { x: 4, y: 2 },
             append: false,
         }])
         .unwrap();
@@ -186,6 +186,10 @@ fn stock_tree01_takes_damage_without_igniting() {
             HouseSetup {
                 side: 0,
                 alliance: 1,
+            },
+            HouseSetup {
+                side: 0,
+                alliance: 2,
             },
         ],
         Arc::new(StaticMap::from_cells(cells).unwrap()),

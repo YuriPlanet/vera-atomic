@@ -3,6 +3,7 @@
 
 //! Immutable, typed rule tables shared by the compiler and simulator.
 
+use super::cell_placement::{CellOccupancy, CellPlacementDef, WeightedChoiceDef};
 use super::terrain::{LandTypeMask, SurfaceMask};
 /// Bound per-candidate collision matching work for one vector controller.
 pub const MAX_COLLISION_TAGS: usize = 8;
@@ -33,7 +34,9 @@ ids!(
     LocomotorId,
     UiSlotId,
     UiPanelId,
-    TileResourceId
+    TileResourceId,
+    CellPlacementId,
+    WeightedChoiceId
 );
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -184,6 +187,7 @@ pub enum EventOp {
     MotionTimeout,
     Contact,
     CellEntered,
+    CellContact,
     Fire,
     StatusExpired(StatusId),
     EnterContainer,
@@ -301,6 +305,8 @@ pub enum EffectOp {
     MoveTo(ActorSelector, DestinationSelector),
     Relocate(ActorSelector, DestinationSelector),
     SpawnEntity(TemplateId),
+    PlaceEntity(CellPlacementId),
+    ChooseWeighted(WeightedChoiceId),
     SignalAfter(ActorSelector, EventId, i64),
     SignalAfterIf(ActorSelector, EventId, i64, ConditionId),
     ResetTimer(ActorSelector, EventId, i64),
@@ -381,6 +387,7 @@ pub struct RouteCycleDef {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct EntityDef {
+    pub occupancy: CellOccupancy,
     pub route_cycle: Option<RouteCycleDef>,
     /// Vertical extent above the entity origin, Q32.32 cells.
     pub collision_height: i64,
@@ -693,6 +700,8 @@ pub struct TileResourceDef {
 /// A single immutable compilation consumed directly by the simulation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TypedTables {
+    pub cell_placements: Vec<CellPlacementDef>,
+    pub weighted_choices: Vec<WeightedChoiceDef>,
     pub tag_count: usize,
     pub counters: Vec<CounterDef>,
     pub entities: Vec<EntityDef>,

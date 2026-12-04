@@ -19,7 +19,8 @@ fn relocation_checks_each_members_effective_surface_and_speed_atomically() {
 [Entity:Amphibian]\nLocomotor=A\n\
 [Entity:Stationary]\nComponents=Transform\n\
 [Entity:Overridden]\nLocomotor=A\nEvents=WaterOn\n\
-[Entity:Conflict]\nLocomotor=A\nEvents=ConflictOn\n";
+[Entity:Conflict]\nLocomotor=A\nEvents=ConflictOn\n\
+[Entity:Nonblocking]\nOccupiesCell=no\n";
     let compiled = compile_ini("relocation-surfaces.ini", ini).unwrap();
     let map = Arc::new(
         StaticMap::from_cells(
@@ -59,6 +60,7 @@ fn relocation_checks_each_members_effective_surface_and_speed_atomically() {
         "Stationary",
         "Overridden",
         "Conflict",
+        "Nonblocking",
     ]
     .iter()
     .enumerate()
@@ -76,7 +78,7 @@ fn relocation_checks_each_members_effective_surface_and_speed_atomically() {
         .entities()
         .map(|id| sim.registry.get(id).unwrap())
         .collect();
-    assert_eq!(entities.len(), 5);
+    assert_eq!(entities.len(), 6);
     let to = |x| CellCoord { x, y: 0 };
     let plan = |entity, x| sim.plan_relocation(&[(entity, 0, 0)], to(x));
     assert!(
@@ -97,6 +99,14 @@ fn relocation_checks_each_members_effective_surface_and_speed_atomically() {
         "stationary entities default to Ground"
     );
     assert!(plan(entities[2], 8).is_some());
+    assert!(
+        plan(entities[5], 6).is_some(),
+        "nonexclusive without locomotor accepts water"
+    );
+    assert!(
+        plan(entities[5], 1).is_some(),
+        "nonexclusive may share an occupied cell"
+    );
     assert!(
         plan(entities[3], 6).is_some(),
         "active ground override determines capability"

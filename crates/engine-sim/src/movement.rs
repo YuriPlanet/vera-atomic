@@ -123,6 +123,7 @@ enum OrderKind {
 struct Anchor {
     cell: Option<CellCoord>,
     facing: u16,
+    nonexclusive: bool,
 }
 #[derive(Clone, Copy)]
 struct ProjectedGoal {
@@ -239,7 +240,7 @@ struct YieldRequest {
     lookahead: [Option<CellCoord>; 9],
 }
 
-fn ground_spawn_cell_at_center(position: Position) -> Option<CellCoord> {
+pub(super) fn ground_spawn_cell_at_center(position: Position) -> Option<CellCoord> {
     let x = position.x.to_bits();
     let y = position.y.to_bits();
     if (x & 0xffff_ffff) != 0x8000_0000 || (y & 0xffff_ffff) != 0x8000_0000 {
@@ -319,6 +320,15 @@ impl Movement {
         self.occupancy.visit_footprints(first, last, budget, visit)
     }
     pub(super) fn spawn(&mut self, entity: SlotHandle, position: Position) {
+        self.spawn_with_occupancy(entity, position, true);
+    }
+
+    pub(super) fn spawn_with_occupancy(
+        &mut self,
+        entity: SlotHandle,
+        position: Position,
+        exclusive: bool,
+    ) {
         let i = entity.slot as usize;
         if self.anchors.len() <= i {
             self.anchors.resize_with(i + 1, || None);
@@ -326,23 +336,27 @@ impl Movement {
         let cell = ground_spawn_cell_at_center(position);
         self.anchors[i] = Some(Anchor {
             cell,
+            nonexclusive: !exclusive,
             ..Anchor::default()
         });
-        if let Some(cell) = cell {
+        if exclusive && let Some(cell) = cell {
             self.occupancy.insert(cell, entity);
         }
     }
     pub(super) fn despawn(&mut self, entity: SlotHandle) {
-        if let Some(anchor) = self
+        let anchor = self
             .anchors
             .get_mut(entity.slot as usize)
-            .and_then(Option::take)
+            .and_then(Option::take);
+        let exclusive = anchor.as_ref().is_none_or(|anchor| !anchor.nonexclusive);
+        if let Some(anchor) = anchor
+            && exclusive
             && let Some(cell) = anchor.cell
         {
             self.occupancy.remove(cell, entity);
         }
         if let Some(unit) = self.units.remove(entity.slot) {
-            if let Some(cell) = unit.reserved {
+            if exclusive && let Some(cell) = unit.reserved {
                 self.occupancy.remove(cell, entity);
             }
             if let Some(request) = unit.request {

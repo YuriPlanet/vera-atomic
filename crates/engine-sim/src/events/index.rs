@@ -17,6 +17,7 @@ pub(crate) enum Bucket {
     LandingBlocked,
     MotionTimeout,
     Contact,
+    CellContact,
     CellEntered,
     Fire,
     Counter(CounterId),
@@ -72,6 +73,7 @@ pub(crate) struct EventRules {
     pub(super) global: Buckets,
     pub(super) templates: Vec<Buckets>,
     pub(crate) tracks_cell_entries: bool,
+    pub(crate) tracks_cell_contacts: bool,
 }
 
 impl EventRules {
@@ -82,6 +84,7 @@ impl EventRules {
                 .map(|_| Buckets::default())
                 .collect(),
             tracks_cell_entries: false,
+            tracks_cell_contacts: false,
         };
         for (index, rule) in rules.rules().iter().enumerate() {
             let bucket = match rule.event {
@@ -94,6 +97,10 @@ impl EventRules {
                 EventKind::LandingBlocked => Bucket::LandingBlocked,
                 EventKind::MotionTimeout => Bucket::MotionTimeout,
                 EventKind::Contact => Bucket::Contact,
+                EventKind::CellContact => {
+                    result.tracks_cell_contacts |= rule.global || !rule.templates.is_empty();
+                    Bucket::CellContact
+                }
                 EventKind::CellEntered => {
                     result.tracks_cell_entries |= rule.global || !rule.templates.is_empty();
                     Bucket::CellEntered

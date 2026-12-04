@@ -341,6 +341,13 @@ impl Sim {
             {
                 continue;
             }
+            if event.bucket == Some(Bucket::CellContact)
+                && event
+                    .source
+                    .is_none_or(|source| !self.is_alive_slot(source))
+            {
+                continue;
+            }
             let context = if TRACE {
                 self.trace_open_bucket(
                     event,

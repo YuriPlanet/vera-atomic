@@ -82,6 +82,17 @@ impl EventValidation {
                     }
                     stack.push((child, false, true, false, false));
                 }
+                Effect::ChooseWeighted(id) => {
+                    if !primitive(effect, false, false) {
+                        return Some(UnsupportedEffect {
+                            operation: effect,
+                            named: None,
+                        });
+                    }
+                    for choice in rules.weighted_choices[id.0 as usize].choices.iter().rev() {
+                        stack.push((choice.effect, false, false, true, false));
+                    }
+                }
                 _ if !primitive(effect, false, false) => {
                     return Some(UnsupportedEffect {
                         operation: effect,
@@ -116,6 +127,18 @@ impl EventValidation {
                         return Some(EffectGraph(child));
                     };
                     longest = length + extra;
+                }
+                if let Some(Effect::ChooseWeighted(choice)) = def.op {
+                    for branch in &rules.weighted_choices[choice.0 as usize].choices {
+                        let child_index = branch.effect.0 as usize * 8
+                            + usize::from(child_staged) * 4
+                            + usize::from(in_area) * 2
+                            + 1;
+                        let Some(&length) = lengths.get(child_index) else {
+                            return Some(EffectGraph(branch.effect));
+                        };
+                        longest = longest.max(length);
+                    }
                 }
                 for child in &def.sequence {
                     let child_index = child.0 as usize * 8
@@ -173,6 +196,21 @@ impl EventValidation {
                             });
                         }
                         stack.push((child, child_staged, true, in_set, false));
+                    }
+                    Effect::ChooseWeighted(choice) => {
+                        if !primitive(op, child_staged, in_area) {
+                            return Some(UnsupportedEffect {
+                                operation: op,
+                                named: Some(id),
+                            });
+                        }
+                        for branch in rules.weighted_choices[choice.0 as usize]
+                            .choices
+                            .iter()
+                            .rev()
+                        {
+                            stack.push((branch.effect, child_staged, in_area, true, false));
+                        }
                     }
                     _ if !primitive(op, child_staged, in_area) => {
                         return Some(UnsupportedEffect {

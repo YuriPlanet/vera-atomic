@@ -155,7 +155,9 @@ impl Sim {
             if !self.can_spawn_topology_as(spawn.template, position, true) {
                 return Err(reject(SceneProblem::InvalidFootprint(spawn.cell)));
             }
-            if self.template_air_profile(spawn.template).is_some() {
+            if self.template_air_profile(spawn.template).is_some()
+                || self.nonexclusive_template(spawn.template)
+            {
                 continue;
             }
             let cells = self

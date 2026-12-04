@@ -12,7 +12,7 @@ use std::sync::Arc;
 const INI: &str = include_str!("../../tests/fixtures/presentation-m4b.visuals.ini");
 const CELL: i64 = 1 << 32;
 
-struct Practice;
+pub(super) struct Practice;
 
 impl ArchiveSource for Practice {
     fn read(&self, name: &str, _: usize) -> Result<Option<SharedBytes>, AssetError> {
@@ -148,7 +148,7 @@ fn fixture() -> Fixture {
     }
 }
 
-fn entity(handle: u64, template_id: u32, x: i64, y: i64) -> Entity {
+pub(super) fn entity(handle: u64, template_id: u32, x: i64, y: i64) -> Entity {
     Entity {
         handle: Handle(handle),
         template_id,
@@ -209,7 +209,7 @@ fn destroy(frame: u64, entity: Entity) -> Cue {
     }
 }
 
-fn packet(frame: u64, entities: &[Entity]) -> RenderFramePacket {
+pub(super) fn packet(frame: u64, entities: &[Entity]) -> RenderFramePacket {
     RenderFramePacket {
         frame,
         entities: entities.to_vec(),

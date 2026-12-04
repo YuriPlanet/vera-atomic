@@ -98,6 +98,48 @@ pub(in crate::events) fn effect_supported(
         )
     };
     match effect {
+        Effect::PlaceEntity(id) => {
+            context.has_map
+                && rules.cell_placements.get(id.0 as usize).is_some_and(|def| {
+                    def.max_candidates > 0
+                        && def.max_candidates <= 65_536
+                        && def.max_existing <= crate::MAX_ENTITIES as u32
+                        && def.land_types.0 != 0
+                        && def.land_types.0 & !engine_schema::LandTypeMask::ALL.0 == 0
+                        && (def.count_tag.0 as usize) < rules.tag_count()
+                        && rules
+                            .templates()
+                            .get(def.template.0 as usize)
+                            .is_some_and(|template| {
+                                template.tags.contains(&def.count_tag)
+                                    && template
+                                        .locomotor
+                                        .and_then(|id| rules.locomotors.get(id.0 as usize))
+                                        .is_none_or(|locomotor| {
+                                            locomotor.mode
+                                                != Some(engine_schema::LocomotorMode::Ballistic)
+                                        })
+                            })
+                })
+        }
+        Effect::ChooseWeighted(id) => {
+            rules
+                .weighted_choices
+                .get(id.0 as usize)
+                .is_some_and(|def| {
+                    !def.choices.is_empty()
+                        && def.choices.len() <= 256
+                        && def
+                            .choices
+                            .iter()
+                            .try_fold(0_u64, |sum, choice| sum.checked_add(choice.weight))
+                            .is_some_and(|total| total > 0)
+                        && def
+                            .choices
+                            .iter()
+                            .all(|choice| rules.effects.get(choice.effect.0 as usize).is_some())
+                })
+        }
         Effect::VictoryHouse(ActorSelector::Global) => true,
         Effect::DefeatHouse(actor) | Effect::VictoryHouse(actor) => {
             matches!(

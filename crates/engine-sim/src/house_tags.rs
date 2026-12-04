@@ -101,6 +101,21 @@ impl HouseTags {
             .is_some_and(|page| page[index % PAGE_SIZE] > 0)
     }
 
+    /// Count an effective tag across all houses, including scene entities.
+    pub(super) fn total(&self, tag: TagId) -> u32 {
+        let index = tag.0 as usize;
+        self.houses
+            .iter()
+            .filter_map(|pages| {
+                pages
+                    .0
+                    .get(index / PAGE_SIZE)
+                    .and_then(Option::as_ref)
+                    .map(|page| page[index % PAGE_SIZE])
+            })
+            .sum()
+    }
+
     fn key_parts(&self, key: usize) -> (HouseId, TagId) {
         (
             HouseId((key / self.watched.len()) as u32),

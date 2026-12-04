@@ -32,14 +32,15 @@ fn fixture() -> LoadedMap {
             .collect(),
     )
     .unwrap();
-    let overlay = |x, name: &str, wall, tiberium, data, entity_selected| OverlayRecord {
+    let overlay = |x, name: &str, wall, tiberium, data, entity_selected: bool| OverlayRecord {
         cell: CellCoord { x, y: 1 },
         id: 1,
         name: Some(name.into()),
         data: Some(data),
         wall,
         tiberium,
-        entity_selected,
+        crate_type: false,
+        entity_selected: entity_selected.then_some(OverlayEntityKind::Wall),
     };
     LoadedMap {
         map,
@@ -202,7 +203,7 @@ fn selected_wall_and_tree_require_ground_occupying_templates() {
         if template == "Tree01" {
             control.objects.terrain[selected_index].entity_selected = false;
         } else {
-            control.objects.overlays[selected_index].entity_selected = false;
+            control.objects.overlays[selected_index].entity_selected = None;
         }
         assert!(DemoSession::from_retail_scene(control, Some(&rules), &scene).is_ok());
         let error = DemoSession::from_retail_scene(fixture(), Some(&rules), &scene)
@@ -247,7 +248,7 @@ fn actual_anytown_preserves_mapped_deposits_and_scenery() {
         .objects
         .overlays
         .iter()
-        .filter(|row| row.entity_selected)
+        .filter(|row| row.entity_selected == Some(OverlayEntityKind::Wall))
         .count();
     assert_eq!(walls, 95);
     for (name, count) in [("cafncb", 45), ("cafncw", 23), ("cakrmw", 27)] {
@@ -256,7 +257,8 @@ fn actual_anytown_preserves_mapped_deposits_and_scenery() {
                 .objects
                 .overlays
                 .iter()
-                .filter(|row| row.entity_selected && row.name.as_deref() == Some(name))
+                .filter(|row| row.entity_selected == Some(OverlayEntityKind::Wall)
+                    && row.name.as_deref() == Some(name))
                 .count(),
             count
         );
@@ -268,13 +270,20 @@ fn actual_anytown_preserves_mapped_deposits_and_scenery() {
         .filter(|row| row.entity_selected)
         .count();
     assert_eq!(trees, 504);
+    let crates = imported
+        .objects
+        .overlays
+        .iter()
+        .filter(|row| row.entity_selected == Some(OverlayEntityKind::Crate))
+        .count();
     println!(
-        "map_cells={} ore={} gems={} walls={} trees={} structures={} mapped_entities={}",
+        "map_cells={} ore={} gems={} walls={} trees={} crates={} structures={} mapped_entities={}",
         imported.map.cells().count(),
         plan.ore.len(),
         plan.gems.len(),
         walls,
         trees,
+        crates,
         imported.objects.structures.len(),
         expected_scenery
     );
@@ -300,4 +309,106 @@ fn actual_anytown_preserves_mapped_deposits_and_scenery() {
     });
     actual.sort_unstable_by_key(|cell| (cell.y, cell.x));
     assert_eq!(actual, expected_ore);
+}
+
+#[test]
+fn configured_land_and_water_crates_preserve_independent_resource_layer() {
+    let text = format!(
+        "{SCENE}\n[RetailCrate:CRATE]\nTemplate=LandBox\nSurface=Land\n[RetailCrate:WCRATE]\nTemplate=WaterBox\nSurface=Water\n"
+    );
+    let scene = SceneFile::parse("scene.ini", &text).unwrap();
+    let rule_text =
+        format!("{RULES}\n[Entity:LandBox]\nOccupiesCell=no\n[Entity:WaterBox]\nOccupiesCell=no\n");
+    let rules = RuleLayerFile::new("rules.ini".into(), rule_text.clone());
+    let make = || {
+        let mut imported = fixture();
+        imported.map = StaticMap::from_cells(
+            imported
+                .map
+                .cells()
+                .map(|(cell, mut terrain)| {
+                    if cell == (CellCoord { x: 6, y: 1 }) {
+                        terrain.land_type = 3;
+                    }
+                    (cell, terrain)
+                })
+                .collect(),
+        )
+        .unwrap();
+        for (cell, name) in [
+            (CellCoord { x: 1, y: 1 }, "crate"),
+            (CellCoord { x: 6, y: 1 }, "wcrate"),
+        ] {
+            imported.objects.overlays.push(OverlayRecord {
+                cell,
+                id: 2,
+                name: Some(name.into()),
+                data: None,
+                wall: false,
+                tiberium: false,
+                crate_type: true,
+                entity_selected: Some(OverlayEntityKind::Crate),
+            });
+        }
+        imported
+    };
+    let session = DemoSession::from_retail_scene(make(), Some(&rules), &scene).unwrap();
+    for name in ["LandBox", "WaterBox"] {
+        let template = session.host.symbols().template(name).unwrap();
+        assert!(
+            session
+                .host
+                .sim()
+                .entities()
+                .any(|id| session.host.sim().template(id) == Some(template))
+        );
+    }
+    let mut ore = Vec::new();
+    session
+        .host
+        .sim()
+        .visit_tile_resources(|view| ore.push(view.cell));
+    assert!(ore.contains(&CellCoord { x: 1, y: 1 }));
+    let wrong =
+        SceneFile::parse("scene.ini", &text.replace("Surface=Water", "Surface=Land")).unwrap();
+    assert!(DemoSession::from_retail_scene(make(), Some(&rules), &wrong).is_err());
+    let wrong = RuleLayerFile::new(
+        "bad.ini".into(),
+        rule_text.replace(
+            "[Entity:LandBox]\nOccupiesCell=no",
+            "[Entity:LandBox]\nOccupiesCell=yes",
+        ),
+    );
+    assert!(DemoSession::from_retail_scene(make(), Some(&wrong), &scene).is_err());
+    let wrong = RuleLayerFile::new(
+        "bad.ini".into(),
+        rule_text.replace("[Entity:Wall]\n", "[Entity:Wall]\nOccupiesCell=no\n"),
+    );
+    assert!(DemoSession::from_retail_scene(make(), Some(&wrong), &scene).is_err());
+    let flying = RuleLayerFile::new(
+        "bad.ini".into(),
+        format!(
+            "{}\n[Locomotor:Air]\nMode=Flight\nSpeed=0.5\nGravity=0.5\n",
+            rule_text.replace(
+                "[Entity:LandBox]\nOccupiesCell=no",
+                "[Entity:LandBox]\nOccupiesCell=no\nLocomotor=Air"
+            )
+        ),
+    );
+    let mut control = make();
+    let index = control.objects.overlays.len() - 2;
+    control.objects.overlays[index].entity_selected = None;
+    assert!(DemoSession::from_retail_scene(control, Some(&flying), &scene).is_ok());
+    let error = DemoSession::from_retail_scene(make(), Some(&flying), &scene)
+        .err()
+        .expect("flying crate must be rejected");
+    assert!(error.to_string().contains("must occupy ground"));
+    let mut mixed = make();
+    mixed.objects.overlays.last_mut().unwrap().tiberium = true;
+    let mixed_scene = SceneFile::parse(
+        "scene.ini",
+        &text.replace("OreOverlays=TIB01", "OreOverlays=TIB01,WCRATE"),
+    )
+    .unwrap();
+    assert!(DemoSession::from_retail_scene(mixed, Some(&rules), &mixed_scene).is_err());
 }

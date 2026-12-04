@@ -106,6 +106,9 @@ impl Sim {
                 .unwrap()
                 .cell
                 .unwrap();
+            let nonexclusive = self.movement.anchors[entity.slot as usize]
+                .as_ref()
+                .is_some_and(|anchor| anchor.nonexclusive);
             let occupancy = &self.movement.occupancy;
             let locomotor = &self.rules.locomotors[locomotor.0 as usize];
             if !map.cell(start).is_some_and(|cell| {
@@ -170,6 +173,9 @@ impl Sim {
                             .copied()
                             .unwrap_or(false)
                             && self.movement.active.contains(*slot as usize)
+                            && self.movement.anchors[*slot as usize]
+                                .as_ref()
+                                .is_some_and(|anchor| !anchor.nonexclusive)
                     })
                     .filter_map(|(slot, unit)| {
                         let i = slot as usize;
@@ -187,10 +193,11 @@ impl Sim {
                 requested,
                 &profile,
                 |cell| {
-                    occupancy.owner(cell).is_some()
-                        || claims.as_ref().is_some_and(|claims| {
-                            claimed_by_other(claims, house, cell, entity.slot)
-                        })
+                    !nonexclusive
+                        && (occupancy.owner(cell).is_some()
+                            || claims.as_ref().is_some_and(|claims| {
+                                claimed_by_other(claims, house, cell, entity.slot)
+                            }))
                 },
                 &mut zone_work,
             );
@@ -220,7 +227,7 @@ impl Sim {
                             to,
                             profile.surfaces,
                             profile.speed_by_land,
-                            |cell| occupancy.owner(cell).is_some(),
+                            |cell| !nonexclusive && occupancy.owner(cell).is_some(),
                         )
                     },
                 );
@@ -237,7 +244,7 @@ impl Sim {
                     map,
                     (start, target),
                     &profile,
-                    |cell| occupancy.owner(cell).is_some(),
+                    |cell| !nonexclusive && occupancy.owner(cell).is_some(),
                     &mut remaining,
                     &mut unit.path,
                 );
@@ -264,7 +271,7 @@ impl Sim {
                             map,
                             start,
                             &profile,
-                            |cell| occupancy.owner(cell).is_some(),
+                            |cell| !nonexclusive && occupancy.owner(cell).is_some(),
                             &mut unit.path,
                         );
                         unit.straight = unit.path.front().is_some_and(|next| {
@@ -331,7 +338,8 @@ impl Sim {
                 {
                     claims.remove(index);
                 }
-                if self.movement.active.contains(entity.slot as usize)
+                if !nonexclusive
+                    && self.movement.active.contains(entity.slot as usize)
                     && let Some(cell) =
                         claimed_destination(unit, self.entities.positions[entity.slot as usize])
                 {

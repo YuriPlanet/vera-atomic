@@ -46,6 +46,14 @@ pub(super) fn check(
         if let Some(EffectOp::Ref(x) | EffectOp::SearchArea(_, _, x)) = e.op {
             targets.push(x);
         }
+        if let Some(EffectOp::ChooseWeighted(id)) = e.op {
+            targets.extend(
+                t.weighted_choices[id.0 as usize]
+                    .choices
+                    .iter()
+                    .map(|choice| choice.effect),
+            );
+        }
         edges.insert(
             (Kind::Effect, id as u32),
             targets.into_iter().map(|x| (Kind::Effect, x.0)).collect(),

@@ -290,7 +290,9 @@ impl Sim {
                     let (pose, cells) = self
                         .preflight_exit(entity, host, &reserved, &mut work)?
                         .ok_or(TopologyPreflightError::Invalid)?;
-                    reserved.reserve(&cells);
+                    if !self.nonexclusive_entity(entity) {
+                        reserved.reserve(&cells);
+                    }
                     (Some(pose), cells)
                 }
                 TopologyOp::Place { .. } => {
@@ -303,7 +305,9 @@ impl Sim {
                     let cells = self
                         .preflight_cells(entity, pose.position.cell_floor(), &reserved, &mut work)?
                         .ok_or(TopologyPreflightError::Invalid)?;
-                    reserved.reserve(&cells);
+                    if !self.nonexclusive_entity(entity) {
+                        reserved.reserve(&cells);
+                    }
                     (Some(pose), cells)
                 }
                 TopologyOp::PlaceAt { cell, .. } => {
@@ -324,7 +328,9 @@ impl Sim {
                         .terrain_z(position)
                         .ok_or(TopologyPreflightError::Invalid)?;
                     pose.position = position;
-                    reserved.reserve(&cells);
+                    if !self.nonexclusive_entity(entity) {
+                        reserved.reserve(&cells);
+                    }
                     (Some(pose), cells)
                 }
             };
@@ -350,16 +356,30 @@ impl Sim {
             .flatten()
             .and_then(|id| self.rules.locomotors.get(id.0 as usize));
         let surfaces = locomotor.map_or(1, |locomotor| locomotor.surfaces.0);
+        let nonexclusive = self.nonexclusive_entity(entity);
+        let surface_neutral = nonexclusive && locomotor.is_none();
         if cells.iter().all(|&cell| {
-            self.preflight_cell_available(cell, Some(reserved), surfaces)
-                && locomotor.is_none_or(|locomotor| {
-                    self.map
-                        .as_ref()
-                        .and_then(|map| map.cell(cell))
-                        .is_some_and(|terrain| {
-                            locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
-                        })
-                })
+            (if nonexclusive {
+                self.map
+                    .as_ref()
+                    .and_then(|map| map.cell(cell))
+                    .is_some_and(|terrain| {
+                        if surface_neutral {
+                            !terrain.blocked
+                        } else {
+                            terrain.allows_surface(surfaces)
+                        }
+                    })
+            } else {
+                self.preflight_cell_available(cell, Some(reserved), surfaces)
+            }) && locomotor.is_none_or(|locomotor| {
+                self.map
+                    .as_ref()
+                    .and_then(|map| map.cell(cell))
+                    .is_some_and(|terrain| {
+                        locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
+                    })
+            })
         }) {
             Ok(Some(cells))
         } else {

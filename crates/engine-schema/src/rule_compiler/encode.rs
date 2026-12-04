@@ -6,6 +6,9 @@
 //! Each table is encoded in the order below, each sequence is prefixed with a
 //! little-endian u32 length, and each optional value with a one-byte presence
 //! marker. Enum discriminants are explicit and must never be renumbered.
+use super::cell_placement::{
+    CellOccupancy, CellPlacementDef, CellPlacementOrder, WeightedChoice, WeightedChoiceDef,
+};
 use super::terrain::{LandTypeMask, SurfaceMask};
 use super::typed::*;
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
@@ -116,7 +119,9 @@ ids!(
     TileEffectId,
     WarheadId,
     ValueExprId,
-    TileResourceId
+    TileResourceId,
+    CellPlacementId,
+    WeightedChoiceId
 );
 macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => {
     impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { let n: u8 = match self { $($variant => $n,)* }; n.encode(out); } }
@@ -194,6 +199,7 @@ impl Encode for EventOp {
             Self::MotionTimeout => variant!(out, 46),
             Self::Contact => variant!(out, 47),
             Self::CellEntered => variant!(out, 43),
+            Self::CellContact => variant!(out, 48),
             Self::Fire => variant!(out, 41),
             Self::StatusExpired(status) => variant!(out, 42, status),
             Self::EnterContainer => variant!(out, 37),
@@ -273,6 +279,8 @@ impl Encode for EffectOp {
             Self::MoveTo(a, destination) => variant!(out, 18, a, destination),
             Self::Relocate(a, destination) => variant!(out, 48, a, destination),
             Self::SpawnEntity(e) => variant!(out, 21, e),
+            Self::PlaceEntity(profile) => variant!(out, 63, profile),
+            Self::ChooseWeighted(choice) => variant!(out, 64, choice),
             Self::SignalAfter(a, e, n) => variant!(out, 22, a, e, n),
             Self::SignalAfterIf(a, e, n, c) => variant!(out, 23, a, e, n, c),
             Self::ResetTimer(a, e, n) => variant!(out, 24, a, e, n),
@@ -352,6 +360,7 @@ record!(CounterDef {
 });
 impl Encode for EntityDef {
     fn encode(&self, out: &mut Vec<u8>) {
+        self.occupancy.encode(out);
         self.route_cycle.encode(out);
         self.components.encode(out);
         self.tags.encode(out);
@@ -616,8 +625,23 @@ record!(TileResourceDef {
     land_types
 });
 
+plain_enum!(CellOccupancy { CellOccupancy::Exclusive => 0, CellOccupancy::NonExclusive => 1 });
+plain_enum!(CellPlacementOrder { CellPlacementOrder::RowMajor => 0, CellPlacementOrder::DeterministicRandom => 1 });
+record!(CellPlacementDef {
+    template,
+    house,
+    land_types,
+    count_tag,
+    max_existing,
+    max_candidates,
+    seed,
+    order
+});
+record!(WeightedChoice { weight, effect });
+record!(WeightedChoiceDef { seed, choices });
+
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 28];
+    let mut out = vec![0x56, 0x41, 0, 29];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -646,6 +670,8 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.statuses.encode(&mut out);
     tables.elevation_model.encode(&mut out);
     tables.tile_resources.encode(&mut out);
+    tables.cell_placements.encode(&mut out);
+    tables.weighted_choices.encode(&mut out);
     out
 }
 

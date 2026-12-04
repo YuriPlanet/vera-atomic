@@ -79,6 +79,8 @@ pub(super) fn compile(
         image,
         palette,
         optional: false,
+        pickable: false,
+        pick_through: true,
         connectivity: None,
         vpl: None,
         anchor,

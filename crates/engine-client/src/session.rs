@@ -284,6 +284,7 @@ fn describe_initialization(error: InitError, symbols: &Symbols) -> io::Error {
                 RuntimeUnsupported::Entity(id) => (RuleKind::Entity, id.0),
                 RuntimeUnsupported::Status(id) => (RuleKind::Status, id.0),
                 RuntimeUnsupported::TileResource(id) => (RuleKind::TileResource, id.0),
+                RuntimeUnsupported::CellPlacement(id) => (RuleKind::CellPlacement, id.0),
             };
             if let Some(symbol) = symbols
                 .iter()

@@ -15,6 +15,16 @@ impl Sim {
     ) -> BucketResult {
         let bound_target = binding.target;
         use crate::topology::TopologyOp;
+        if let Effect::PlaceEntity(id) = effect {
+            writes.push(PendingWrite {
+                target: SlotTarget::Global,
+                op: Write::PlaceEntity(id, None),
+                rule,
+                event,
+                damage_origin: None,
+            });
+            return Ok(());
+        }
         if let Effect::MoveTo(
             ActorSelector::Child,
             engine_schema::DestinationSelector::RallyPoint,

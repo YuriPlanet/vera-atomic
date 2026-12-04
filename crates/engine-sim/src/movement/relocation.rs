@@ -7,6 +7,7 @@ impl Sim {
     /// A teleport uses the same validated occupancy transaction as group relocation,
     /// while preserving the already admitted movement order and its counters.
     pub(super) fn commit_teleport_order(&mut self, entity: SlotHandle, cell: CellCoord) -> bool {
+        let old = self.position_slot(entity).map(Position::cell_floor);
         let Some(plan) = self.plan_relocation(&[(entity, 0, 0)], cell) else {
             return false;
         };
@@ -15,6 +16,9 @@ impl Sim {
         };
         let combat = self.movement.combat.contains(entity.slot as usize);
         self.commit_relocation(&plan);
+        if old != Some(cell) {
+            self.note_cell_contact(entity, cell);
+        }
         unit.path.clear();
         unit.projected_goal = None;
         unit.straight = false;
@@ -64,10 +68,15 @@ impl Sim {
                 x: center.x.checked_add(dx)?,
                 y: center.y.checked_add(dy)?,
             };
-            if map
-                .cell(cell)
-                .is_none_or(|terrain| !super::terrain_allows(locomotor, terrain))
-                || self
+            let nonexclusive = self.nonexclusive_entity(entity);
+            if map.cell(cell).is_none_or(|terrain| {
+                if nonexclusive && locomotor.is_none() {
+                    terrain.blocked
+                } else {
+                    !super::terrain_allows(locomotor, terrain)
+                }
+            }) || !nonexclusive
+                && self
                     .movement
                     .occupancy
                     .owner(cell)
@@ -75,7 +84,9 @@ impl Sim {
             {
                 return None;
             }
-            cells.push(cell);
+            if !nonexclusive {
+                cells.push(cell);
+            }
             plan.push((entity, cell));
         }
         cells.sort_unstable();
@@ -108,7 +119,9 @@ impl Sim {
                 .terrain_z(position)
                 .expect("validated relocation terrain");
             self.commit_spatial_pose(entity, pose);
-            self.movement.spawn(entity, position);
+            let exclusive = !self.nonexclusive_entity(entity);
+            self.movement
+                .spawn_with_occupancy(entity, position, exclusive);
             self.movement.anchors[entity.slot as usize]
                 .as_mut()
                 .unwrap()

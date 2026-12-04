@@ -29,6 +29,7 @@ pub fn kind(s: &str) -> Option<Kind> {
         "Warhead" => Kind::Warhead,
         "TileEffect" => Kind::TileEffect,
         "TileResource" => Kind::TileResource,
+        "CellPlacement" => Kind::CellPlacement,
         _ => return None,
     })
 }

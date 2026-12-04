@@ -157,7 +157,9 @@ impl Sim {
                     let Some(cells) = self.template_cells(template, pos.cell_floor()) else {
                         return Err((write.rule, DiagnosticKind::InvalidTopology));
                     };
-                    transformed_cells.extend(cells);
+                    if !self.nonexclusive_template(template) {
+                        transformed_cells.extend(cells);
+                    }
                     refunds.push((entity, *write));
                     budget.reserve(write.rule)?;
                 }

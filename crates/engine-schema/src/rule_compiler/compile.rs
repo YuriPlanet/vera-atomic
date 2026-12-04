@@ -1,6 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+use super::CellOccupancy;
 use super::parse::{AttachmentOffset, Fixed, Footprint, Index, RallyOffset, Reader};
 use super::schema;
 use super::typed::*;
@@ -136,6 +137,11 @@ pub fn compile(
                     r.report(field, "Collider.Height must be between 0 and 1024 cells");
                 }
                 tables.entities.push(EntityDef {
+                    occupancy: if r.optional::<bool>("OccupiesCell").unwrap_or(true) {
+                        CellOccupancy::Exclusive
+                    } else {
+                        CellOccupancy::NonExclusive
+                    },
                     route_cycle,
                     collision_height,
                     visibility_hidden_tag: r.optional("Visibility.HiddenTag"),
@@ -394,6 +400,9 @@ pub fn compile(
                     .push(super::tile_resource::compile(&mut r));
             }
             Kind::Locomotor => tables.locomotors.push(locomotor::compile(&mut r)),
+            Kind::CellPlacement => tables
+                .cell_placements
+                .push(super::cell_placement::compile(&mut r)),
             Kind::UiSlot => tables.ui_slots.push(UiSlotDef {
                 color: r.optional("Color"),
             }),
@@ -597,6 +606,8 @@ pub fn compile(
                 .push(TemplateId(template as u32));
         }
     }
+    tables.weighted_choices = std::mem::take(&mut index.inline_weighted_choices);
+    super::cell_placement::check(&tables, &sections, &mut errors);
     super::cycles::check(&tables, &symbols, &sections, &mut errors);
     if !errors.is_empty() {
         return Err(errors);

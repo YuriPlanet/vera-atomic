@@ -140,6 +140,8 @@ impl Sim {
             let mut authorized = AuthorizedWrites {
                 topology: Vec::new(),
                 retired: std::mem::take(&mut writes.stage_retired),
+                placement_diagnostics: Vec::new(),
+                cell_contacts: Vec::new(),
             };
             self.commit_writes::<TRACE>(
                 &writes.stage_pending,

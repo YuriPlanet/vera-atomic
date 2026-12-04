@@ -171,6 +171,9 @@ pub struct VisualDef {
     pub palette: String,
     /// Missing optional art falls back to the standard entity marker.
     pub optional: bool,
+    /// Controls whether the primary sprite can be selected and whether it blocks clicks behind it.
+    pub pickable: bool,
+    pub pick_through: bool,
     /// A four-neighbor frame family, derived solely from the current frame.
     pub connectivity: Option<Connectivity>,
     /// Optional voxel lighting table, independent of the gameplay rules.

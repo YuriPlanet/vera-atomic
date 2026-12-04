@@ -202,7 +202,8 @@ impl Sim {
                                     .get(c.land_type as usize)
                                     .is_some_and(|speed| *speed > 0)
                             })
-                    }) && self.movement.cell_available(Some(map), cell)
+                    }) && (self.nonexclusive_entity(entity)
+                        || self.movement.cell_available(Some(map), cell))
                     {
                         return Some(cell);
                     }

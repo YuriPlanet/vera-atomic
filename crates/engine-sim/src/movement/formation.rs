@@ -200,8 +200,9 @@ impl Sim {
             return Ok(None);
         }
         let locomotor = &self.rules.locomotors[locomotor_id.unwrap().0 as usize];
+        let nonexclusive = self.nonexclusive_entity(entity);
         let available = |cell| {
-            claims.binary_search(&cell).is_err()
+            (nonexclusive || claims.binary_search(&cell).is_err())
                 && map.cell(cell).is_some_and(|c| {
                     c.allows_surface(locomotor.surfaces.0)
                         && locomotor
@@ -209,11 +210,12 @@ impl Sim {
                             .get(c.land_type as usize)
                             .is_some_and(|speed| *speed > 0)
                 })
-                && self
-                    .movement
-                    .occupancy
-                    .owner(cell)
-                    .is_none_or(|owner| owner == entity)
+                && (nonexclusive
+                    || self
+                        .movement
+                        .occupancy
+                        .owner(cell)
+                        .is_none_or(|owner| owner == entity))
         };
         let Some(bounds) = map.bounds() else {
             return Ok(None);
@@ -358,6 +360,10 @@ impl Sim {
             .bounds()
             .expect("orders have valid points on a nonempty map");
         let occupancy = &self.movement.occupancy;
+        let nonexclusive: Vec<_> = members
+            .iter()
+            .map(|&entity| self.nonexclusive_entity(entity))
+            .collect();
         let masks: Vec<u16> = source
             .iter()
             .map(|entity| {
@@ -374,7 +380,8 @@ impl Sim {
             })
             .collect();
         let available = |entity: SlotHandle, cell: CellCoord| {
-            let id = profiles[members.binary_search(&entity).expect("validated actor")];
+            let index = members.binary_search(&entity).expect("validated actor");
+            let id = profiles[index];
             let locomotor = &self.rules.locomotors[id.0 as usize];
             map.cell(cell).is_some_and(|c| {
                 c.allows_surface(locomotor.surfaces.0)
@@ -382,9 +389,10 @@ impl Sim {
                         .speed_by_land
                         .get(c.land_type as usize)
                         .is_some_and(|speed| *speed > 0)
-            }) && occupancy.owner(cell).is_none_or(|owner| {
-                members.binary_search(&owner).is_ok() || direct_contact == Some((cell, owner))
-            })
+            }) && (nonexclusive[index]
+                || occupancy.owner(cell).is_none_or(|owner| {
+                    members.binary_search(&owner).is_ok() || direct_contact == Some((cell, owner))
+                }))
         };
         self.movement.picked.resize(bounds.len(), 0);
         let mut assigned = vec![Vec::with_capacity(points.len()); source.len()];

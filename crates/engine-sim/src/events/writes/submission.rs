@@ -12,6 +12,8 @@ impl Sim {
         AuthorizedWrites {
             topology: prepared.topology,
             retired: prepared.retired,
+            placement_diagnostics: prepared.placement_diagnostics,
+            cell_contacts: prepared.cell_contacts,
         }
     }
 
@@ -23,6 +25,18 @@ impl Sim {
         queue: &mut Vec<Event>,
         chain: &mut ChainProgress,
     ) {
+        for (origin, kind) in prepared.placement_diagnostics.drain(..) {
+            match origin {
+                EffectOrigin::Event(rule) => self.diagnostics.push(Diagnostic {
+                    frame: self.frame,
+                    rule,
+                    kind,
+                }),
+                EffectOrigin::Ability(..) | EffectOrigin::Cast(..) => {
+                    self.reject_ability(AbilityDiagnosticKind::PlacementSkipped(kind));
+                }
+            }
+        }
         self.set_data_link_retirements(&prepared.retired);
         // Capture all damage multipliers before any topology or lifecycle write.
         let mut elevations = std::mem::take(&mut self.damage.elevation_factors);
@@ -133,6 +147,7 @@ impl Sim {
         self.finalize_data_link_transfers();
         self.clear_data_link_retirements();
         self.flush_pending_statuses::<TRACE>();
+        queue.append(&mut prepared.cell_contacts);
     }
 
     fn commit_write<const TRACE: bool>(
@@ -148,6 +163,22 @@ impl Sim {
             ..write.event
         };
         match write.op {
+            Write::PlaceEntity(id, cell) => {
+                if let Some(cell) = cell {
+                    let profile = self.rules.cell_placements[id.0 as usize];
+                    let mut born = self
+                        .spawn_root(
+                            profile.template,
+                            HouseId(u32::from(profile.house)),
+                            Position::at_cell_center(cell),
+                            None,
+                        )
+                        .expect("preflighted cell placement");
+                    born.depth = event.depth + 1;
+                    born.sequence_parent = event.sequence_parent;
+                    queue.push(born);
+                }
+            }
             Write::HouseOutcome(outcome) => {
                 let SlotTarget::House(house) = write.target else {
                     unreachable!("house outcome requires a house target");

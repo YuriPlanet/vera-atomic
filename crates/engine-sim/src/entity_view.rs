@@ -203,6 +203,23 @@ impl Sim {
         let old = self.spatial_pose_slot(entity).expect("live entity");
         let moved = old.position != pose.position;
         let reclassified = old.layer != pose.layer || old.surface_id != pose.surface_id;
+        if (moved || reclassified)
+            && self.contact_spatial(entity)
+            && self.nonexclusive_entity(entity)
+        {
+            let old_ground = old.layer == Layer::Ground && old.surface_id == 0;
+            let new_ground = pose.layer == Layer::Ground && pose.surface_id == 0;
+            if old_ground
+                && (!new_ground || old.position.cell_floor() != pose.position.cell_floor())
+            {
+                self.remove_nonexclusive_at(entity, old.position.cell_floor());
+            }
+            if new_ground
+                && (!old_ground || old.position.cell_floor() != pose.position.cell_floor())
+            {
+                self.add_nonexclusive_at(entity, pose.position.cell_floor());
+            }
+        }
         if moved || reclassified {
             let vitality = self.entities.health.get(entity.slot).is_some();
             let old_membership = spatial::Membership::for_pose(old, vitality);
