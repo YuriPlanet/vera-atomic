@@ -34,7 +34,7 @@ impl Sim {
         {
             return Err(UiObservationError::InvalidReference);
         }
-        let Some((payer, upfront)) = self.production_candidate(factory, ability) else {
+        let Some(candidate) = self.production_candidate(factory, ability) else {
             return Ok(0);
         };
         let (_, used, capacity) = self
@@ -43,16 +43,13 @@ impl Sim {
         let mut available = capacity
             .saturating_sub(used)
             .min(self.production_global_slots());
-        if let Some(cost) = upfront
+        if let Some(cost) = candidate.cost
             && cost.amount > 0
         {
-            let balance = self
-                .counter_slot(SlotTarget::House(payer), cost.counter)
+            let payer = candidate
+                .payer
                 .ok_or(UiObservationError::InvalidReference)?;
-            let minimum = self.rules.counters()[cost.counter.0 as usize].min;
-            let affordable =
-                (i128::from(balance) - i128::from(minimum)).max(0) / i128::from(cost.amount);
-            available = available.min(usize::try_from(affordable).unwrap_or(usize::MAX));
+            available = available.min(self.operation_affordable_count(payer, cost));
         }
         Ok(available)
     }
@@ -88,12 +85,13 @@ impl Sim {
         // IDs increase globally and orders are appended or removed without reordering.
         let position = lane
             .orders
-            .binary_search_by_key(&order_id, |order| order.id)
+            .binary_search_by_key(&order_id, |order| order.queue(&self.operation_store).id)
             .ok()?;
-        let order = lane.orders.get(position)?;
-        let record = self.operation_store.record(order.operation);
+        let handle = *lane.orders.get(position)?;
+        let order = handle.queue(&self.operation_store);
+        let record = self.operation_store.record(handle);
         let cast = if order.casting {
-            self.queued_cast_id(order.factory, index, order.id)
+            self.queued_cast_id(handle)
                 .and_then(|cast| self.registry.id(order.factory).map(|entity| (entity, cast)))
         } else {
             None
@@ -192,8 +190,9 @@ impl Sim {
             Some(QueueMode::MultiThreadParallel) => usize::from(def.concurrency.unwrap_or(1)),
             _ => 1,
         };
-        for (index, order) in lane.orders.iter().enumerate() {
-            let record = self.operation_store.record(order.operation);
+        for (index, &handle) in lane.orders.iter().enumerate() {
+            let record = self.operation_store.record(handle);
+            let order = handle.queue(&self.operation_store);
             let assigned = match key {
                 UiQueueRef::Entity { .. } => {
                     Some(index < concurrency && self.is_spatial(lane.factory))

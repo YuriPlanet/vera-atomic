@@ -30,20 +30,18 @@ impl Sim {
         {
             return Ok(false);
         }
-        let Some((payer, cost)) = self.production_candidate(factory, ability) else {
+        let Some(candidate) = self.production_candidate(factory, ability) else {
             return Ok(false);
         };
-        if !self.production_can_pay(payer, cost) {
+        if !self.production_can_pay(candidate.payer, candidate.cost) {
             return Ok(false);
         }
         self.production_start_conditions(observer, factory, ability, remaining)
             .map_err(|()| crate::UiObservationError::BudgetExceeded)
     }
 
-    fn production_can_pay(&self, payer: HouseId, cost: Option<AbilityCost>) -> bool {
-        cost.is_none_or(|AbilityCost { counter, amount }| {
-            self.operation_can_pay(payer, counter, amount)
-        })
+    fn production_can_pay(&self, payer: Option<PayerAccount>, cost: Option<AbilityCost>) -> bool {
+        cost.is_none_or(|cost| self.operation_payment_allowed(payer, cost))
     }
 
     fn production_start_conditions(
@@ -72,7 +70,7 @@ impl Sim {
         caster: SlotHandle,
         ability: AbilityId,
         target: Option<SlotHandle>,
-        cost: Option<AbilityCost>,
+        payment: Option<(Option<PayerAccount>, AbilityCost)>,
         order: AdmissionOrder,
     ) -> AdmissionResult {
         let mut budget = self.production.admission_work[house.0 as usize];
@@ -90,7 +88,7 @@ impl Sim {
             OperationAdmission {
                 ability,
                 event,
-                payment: cost.map(|cost| (Some(SlotTarget::House(house)), cost)),
+                payment,
                 payment_work: false,
                 order,
             },
@@ -190,7 +188,7 @@ impl Sim {
             self.production_reject(ProductionDiagnosticKind::WorldQueueFull);
             return (None, None);
         }
-        let Some((payer, cost)) = self.production_candidate(factory, ability) else {
+        let Some(candidate) = self.production_candidate(factory, ability) else {
             let full = self
                 .production_slots(factory, ability)
                 .is_some_and(|(_, used, capacity)| used >= capacity);
@@ -206,7 +204,7 @@ impl Sim {
             factory,
             ability,
             Some(factory),
-            cost,
+            candidate.cost.map(|cost| (candidate.payer, cost)),
             AdmissionOrder::PaymentFirst,
         );
         match allowed {
@@ -241,7 +239,7 @@ impl Sim {
             QueueKey::House(_, manager) => OperationId::HouseProduction { manager, order: id },
         });
         (
-            counter.map(|counter| Event::counter(SlotTarget::House(payer), counter, 0)),
+            counter.map(|(payer, counter)| Event::counter(payer.target(), counter, 0)),
             operation,
         )
     }

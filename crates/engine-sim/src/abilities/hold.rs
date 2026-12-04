@@ -15,34 +15,29 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCaster);
             return;
         };
-        let Some(session) = self.abilities.session(caster) else {
+        let Some(operation) = self.operation_store.casts.find(caster, id) else {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCast);
             return;
         };
-        if session.id != id {
-            self.abilities.reject(AbilityDiagnosticKind::InvalidCast);
-            return;
-        }
-        if self.operation_store.record(session.operation).payer != house
-            || self.owner_slot(caster) != Some(house)
-        {
+        let record = self.operation_store.record(operation);
+        if record.initiator_house != house || self.owner_slot(caster) != Some(house) {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
             return;
         }
-        if let Some(queued) = session.queued {
-            self.hold_queued_cast_order(house, queued.lane, queued.order, held);
+        if let Some(queued) = record.queue {
+            self.hold_queued_cast_order(house, queued.lane, queued.id, held);
             return;
         }
-        self.set_cast_held_slot(caster, held);
+        self.set_cast_held_slot(operation, held);
     }
 
-    pub(super) fn set_cast_held_slot(&mut self, caster: SlotHandle, held: bool) {
-        let Some(session) = self.abilities.session(caster) else {
+    pub(super) fn set_cast_held_slot(&mut self, operation: OperationHandle, held: bool) {
+        let Some(session) = self.operation_store.casts.get(operation) else {
             return;
         };
-        let operation = session.operation;
-        let queued = session.queued.is_some();
+        let caster = session.caster;
         let record = *self.operation_store.record(operation);
+        let queued = record.queue.is_some();
         if !queued && record.held == held {
             return;
         }
@@ -51,21 +46,22 @@ impl Sim {
         } else {
             self.combined_modifier(caster, engine_schema::ModifierKind::RechargeSpeed)
         };
+        if held {
+            self.remove_cast_ready(operation);
+            self.remove_charge(operation);
+        }
         if !queued {
             let record = self.operation_store.record_mut(operation);
             record.held = held;
             if let Some(clock) = record.clock.as_mut() {
                 clock.change_rate(self.frame, rate);
             }
-        }
-        if held {
-            self.abilities.ready.remove(caster);
-            self.abilities.charge_schedule.remove(caster);
-            if !queued {
-                self.operation_store.record_mut(operation).charge_due = None;
+            if held {
+                record.charge_due = None;
             }
-        } else {
-            self.resume_ability(caster);
+        }
+        if !held {
+            self.resume_cast(operation);
         }
     }
 }

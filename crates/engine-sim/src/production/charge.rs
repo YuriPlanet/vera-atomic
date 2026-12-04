@@ -2,34 +2,39 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use crate::abilities::Ready as ChargeReady;
 use crate::operation_charge::InstallmentResult;
 use engine_schema::ModifierKind;
 
-/// Queue indices occupy a separate scheduler from entity slots.
-pub(super) fn lane_owner(index: usize) -> SlotHandle {
-    SlotHandle {
-        slot: u32::try_from(index).expect("bounded production queue index"),
-        generation: 0,
-    }
-}
-
 impl Sim {
-    pub(crate) fn wake_production_funds(&mut self, house: HouseId, counter: CounterId) {
+    pub(crate) fn wake_production_operations(
+        &mut self,
+        operations: &[OperationHandle],
+    ) -> Vec<OperationHandle> {
         let resume_at = self
             .frame
             .saturating_sub(u64::from(!self.production.charge_started));
-        let owners = self.production.charge_schedule.take_funds((house, counter));
-        for owner in owners {
-            let index = owner.slot as usize;
-            let Some(mut lane) = self.production.lanes.get_mut(index).and_then(Option::take) else {
+        let mut owners: Vec<_> = operations
+            .iter()
+            .filter_map(|&operation| {
+                let queue = self.operation_store.get(operation)?.queue?;
+                if queue.casting {
+                    return None;
+                }
+                Some((queue.lane, operation))
+            })
+            .collect();
+        owners.sort_unstable();
+        owners.dedup();
+        let mut deferred = Vec::new();
+        for group in owners.chunk_by(|a, b| a.0 == b.0) {
+            let index = group[0].0;
+            let Some(lane) = self.production.lanes.get_mut(index).and_then(Option::take) else {
+                deferred.extend(group.iter().map(|entry| entry.1));
                 continue;
             };
-            let manager_id = self.rules.abilities[self
-                .operation_store
-                .record(lane.orders[0].operation)
-                .ability
-                .0 as usize]
+            self.unschedule_production_lane(&lane);
+            let manager_id = self.rules.abilities
+                [self.operation_store.record(lane.orders[0]).ability.0 as usize]
                 .queue_manager
                 .expect("validated queue");
             let manager = &self.rules.queue_managers[manager_id.0 as usize];
@@ -47,52 +52,26 @@ impl Sim {
                 QueueKey::Entity(..) => Vec::new(),
                 QueueKey::House(..) => self.house_assignments(&lane, concurrency),
             };
-            for (order_index, order) in lane.orders.iter_mut().enumerate() {
-                let record = *self.operation_store.record(order.operation);
-                if !record.waiting_for_funds
-                    || record.payer != house
-                    || record.cost.is_none_or(|cost| cost.counter != counter)
-                {
+            for &(_, order) in group {
+                let record = *self.operation_store.record(order);
+                if !record.waiting_for_funds {
                     continue;
                 }
                 let rate = assigned
                     .iter()
-                    .find(|(index, _)| *index == order_index)
+                    .find(|(index, _)| lane.orders[*index] == order)
                     .map_or(0, |(_, factory)| {
                         self.combined_modifier(*factory, ModifierKind::BuildSpeed)
                     });
-                let record = self.operation_store.record_mut(order.operation);
+                let record = self.operation_store.record_mut(order);
                 record.waiting_for_funds = false;
                 if let Some(clock) = &mut record.clock {
                     clock.change_rate(resume_at, if record.held { 0 } else { rate });
                 }
             }
-            self.production.unschedule(Ready {
-                due: lane.due,
-                factory: lane.factory,
-                index,
-            });
             self.reschedule_next(lane);
         }
-    }
-
-    pub(super) fn unregister_waiting_order(&mut self, lane: &Lane, removed: Order) {
-        let removed = self.operation_store.record(removed.operation);
-        let Some(cost) = removed.cost.filter(|_| removed.waiting_for_funds) else {
-            return;
-        };
-        if !lane.orders.iter().any(|order| {
-            let record = self.operation_store.record(order.operation);
-            record.waiting_for_funds
-                && record.payer == removed.payer
-                && record
-                    .cost
-                    .is_some_and(|other| other.counter == cost.counter)
-        }) {
-            self.production
-                .charge_schedule
-                .unblock((removed.payer, cost.counter), lane_owner(lane.index));
-        }
+        deferred
     }
 
     pub(super) fn advance_production_charges<const TRACE: bool>(
@@ -104,49 +83,55 @@ impl Sim {
         if *fused {
             return;
         }
-        let lanes = &self.production.lanes;
-        let mut batch = self
-            .production
-            .charge_schedule
-            .collect_due(self.frame, |slot| {
-                let lane = lanes.get(slot)?.as_ref()?;
-                Some(ChargeReady {
-                    due: lane.charge_due?,
-                    caster: lane_owner(slot),
-                })
-            });
+        let store = &self.operation_store;
+        let mut batch = self.production.charge_schedule.collect_due_by(
+            self.frame,
+            |slot| store.handle_at(slot),
+            |op| op.charge_due(store).unwrap_or(u64::MAX),
+            |op| production_charge_key(store, op),
+        );
         for ready in batch.drain(..) {
+            let Some(queue) = self
+                .operation_store
+                .get(ready)
+                .and_then(|record| record.queue)
+            else {
+                continue;
+            };
             if *fused {
                 // A due heap entry was removed while collecting; put it back.
                 if self
                     .production
                     .lanes
-                    .get(ready.caster.slot as usize)
+                    .get(queue.lane)
                     .and_then(Option::as_ref)
-                    .is_some_and(|lane| lane.charge_due == Some(ready.due))
+                    .is_some_and(|lane| lane.charge == Some(ready))
                 {
-                    self.production.charge_schedule.set_due(ready, self.frame);
+                    let store = &self.operation_store;
+                    let due = ready.charge_due(store).expect("scheduled charge");
+                    self.production
+                        .charge_schedule
+                        .set_due_by(ready, due, self.frame, |op| {
+                            production_charge_key(store, op)
+                        });
                 }
                 continue;
             }
-            let index = ready.caster.slot as usize;
+            let index = queue.lane;
             let Some(mut lane) = self.production.lanes.get_mut(index).and_then(Option::take) else {
                 continue;
             };
-            if lane.charge_due != Some(ready.due) {
+            if lane.charge != Some(ready)
+                || !ready
+                    .charge_due(&self.operation_store)
+                    .is_some_and(|due| due <= self.frame)
+            {
                 self.production.lanes[index] = Some(lane);
                 continue;
             }
-            self.production.unschedule(Ready {
-                due: lane.due,
-                factory: lane.factory,
-                index,
-            });
-            let manager_id = self.rules.abilities[self
-                .operation_store
-                .record(lane.orders[0].operation)
-                .ability
-                .0 as usize]
+            self.unschedule_production_lane(&lane);
+            let manager_id = self.rules.abilities
+                [self.operation_store.record(lane.orders[0]).ability.0 as usize]
                 .queue_manager
                 .expect("validated queue");
             let manager = &self.rules.queue_managers[manager_id.0 as usize];
@@ -177,19 +162,16 @@ impl Sim {
                 {
                     continue;
                 }
-                if let InstallmentResult::InsufficientFunds { house, counter } =
-                    self.settle_operation_installment(order.operation)
+                if let InstallmentResult::InsufficientFunds =
+                    self.settle_operation_installment(*order)
                 {
-                    self.production
-                        .charge_schedule
-                        .block((house, counter), lane_owner(index));
                     self.production.diagnostics.push(ProductionDiagnostic {
                         kind: ProductionDiagnosticKind::InsufficientFunds,
                     });
                     if TRACE {
-                        let ability = self.operation_store.record(order.operation).ability;
+                        let ability = self.operation_store.record(*order).ability;
                         self.trace_entity(
-                            self.registry.id(order.factory),
+                            self.registry.id(order.queue(&self.operation_store).factory),
                             RuleTraceEvent::ProductionDiagnostic {
                                 ability: Some(ability),
                                 kind: ProductionDiagnosticKind::InsufficientFunds,

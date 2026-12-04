@@ -41,6 +41,7 @@ fn progress(p: UiProgress) -> proto::Progress {
 fn ability(a: UiAbility, spatial: bool) -> proto::Ability {
     proto::Ability {
         ability: a.ability.0,
+        upfront_affordable: a.upfront_affordable,
         cast: a.cast.map(|c| c.0),
         phase: match a.phase {
             UiAbilityPhase::Idle => proto::AbilityPhase::Idle,

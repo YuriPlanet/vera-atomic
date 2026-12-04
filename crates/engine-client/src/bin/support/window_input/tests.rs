@@ -123,7 +123,7 @@ fn moves_batch_steps_once_and_recording_replays_each_frame() {
     let restored = Replay::read_file(&path);
     std::fs::remove_file(&path).unwrap();
     let encoded = encoded.unwrap();
-    assert_eq!(&encoded[..8], b"VAREPL\0\x24");
+    assert_eq!(&encoded[..8], b"VAREPL\0\x25");
     let mut restored = restored.unwrap();
     assert_eq!(restored.frame_count(), hashes.len());
     assert_eq!(

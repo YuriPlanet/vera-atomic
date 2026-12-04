@@ -19,7 +19,6 @@ pub(super) enum TimerTarget {
 pub(super) enum TimerKind {
     Periodic(u64),
     Signal(EventId),
-    AbilityCooldown(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -345,19 +344,16 @@ impl Timers {
     pub(super) fn take_due(&mut self, frame: u64, out: &mut Vec<TimerOccurrence>) {
         let start = out.len();
         while let Some(node) = self.heap.first().copied().filter(|node| node.due <= frame) {
-            // Cooldowns are queried by their owner, not dispatched as ECA events.
-            if !matches!(node.kind, TimerKind::AbilityCooldown(_)) {
-                out.push(TimerOccurrence {
-                    target: node.target,
-                    kind: node.kind,
-                    caster_house: self.entries(node.target)
-                        [self.find(node.target, node.kind).expect("active timer")]
-                    .caster_house,
-                    source: self.entries(node.target)
-                        [self.find(node.target, node.kind).expect("active timer")]
-                    .source,
-                });
-            }
+            out.push(TimerOccurrence {
+                target: node.target,
+                kind: node.kind,
+                caster_house: self.entries(node.target)
+                    [self.find(node.target, node.kind).expect("active timer")]
+                .caster_house,
+                source: self.entries(node.target)
+                    [self.find(node.target, node.kind).expect("active timer")]
+                .source,
+            });
             if let TimerKind::Periodic(interval) = node.kind
                 && interval > 0
                 && let Some(next) = node.due.checked_add(interval)
@@ -429,10 +425,6 @@ impl Timers {
                 h.u8(1);
                 h.u32(event.0);
             }
-            TimerKind::AbilityCooldown(slot) => {
-                h.u8(2);
-                h.u32(slot);
-            }
         }
         h.u64(self.heap[entry.heap_index].due);
         match entry.source {
@@ -476,37 +468,6 @@ mod tests {
         out.clear();
         timers.take_due(8, &mut out);
         assert_eq!(out[0].caster_house, Some(HouseId(0)));
-    }
-
-    #[test]
-    fn ability_cooldowns_are_reusable_and_do_not_dispatch_as_events() {
-        let mut timers = Timers::default();
-        let target = entity(5, 2);
-        let cooldown = TimerKind::AbilityCooldown(3);
-        let signal = TimerKind::Signal(EventId(1));
-        timers.set(target, cooldown, 4);
-        timers.set(target, cooldown, 7);
-        timers.set(target, signal, 7);
-        assert_eq!(timers.due(target, cooldown), Some(7));
-        let mut out = Vec::new();
-        timers.take_due(7, &mut out);
-        assert_eq!(
-            out,
-            vec![TimerOccurrence {
-                target,
-                kind: signal,
-                caster_house: None,
-                source: None,
-            }]
-        );
-        assert_eq!(timers.due(target, cooldown), None);
-        timers.set(target, cooldown, 9);
-        timers.remove_entity(SlotHandle {
-            slot: 5,
-            generation: 2,
-        });
-        assert_eq!(timers.due(entity(5, 3), cooldown), None);
-        assert!(timers.heap.is_empty());
     }
 
     #[test]

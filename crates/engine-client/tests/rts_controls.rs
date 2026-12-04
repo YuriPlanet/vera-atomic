@@ -166,7 +166,13 @@ fn rules_drive_deploy_repair_placement_and_sell_through_a_saved_recording() {
     }
     let annex = find(&host, "Annex");
     host.step(&[request(&host, annex, "PlaceAnnex")]).unwrap();
-    let cast = host.sim().cast_session(annex).unwrap().id;
+    let cast = host
+        .sim()
+        .cast_sessions(annex)
+        .into_iter()
+        .next()
+        .unwrap()
+        .id;
     for cell in [CellCoord { x: 2, y: 2 }, CellCoord { x: 6, y: 5 }] {
         let valid = cell.x == 6;
         let forecast = host.sim().preview_blueprint_at(HOUSE, annex, cell).unwrap();

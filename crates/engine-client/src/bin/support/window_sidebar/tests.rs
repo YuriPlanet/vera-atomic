@@ -150,8 +150,27 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
     sidebar
         .refresh(&host, &host.snapshot(), &selection, [800, 600])
         .unwrap();
+    assert!(sidebar.click(button(&sidebar, "Preview"), &host).is_none());
+    let funds = host.symbols().counter("Funds").unwrap();
+    host.step(&[Command::AddCounter {
+        target: engine_sim::ScopeTarget::House(LOCAL_HOUSE),
+        counter: funds,
+        delta: 10,
+    }])
+    .unwrap();
+    sidebar
+        .refresh(&host, &host.snapshot(), &selection, [800, 600])
+        .unwrap();
     let request = sidebar.click(button(&sidebar, "Preview"), &host).unwrap();
     assert_eq!(sidebar.preview, Some(entity));
+    // Funds can change between presentation and submission; the sim must
+    // still reject the stale request and release targeting state.
+    host.step(&[Command::AddCounter {
+        target: engine_sim::ScopeTarget::House(LOCAL_HOUSE),
+        counter: funds,
+        delta: -10,
+    }])
+    .unwrap();
     track(&mut cast, &host, &request);
     submit(&mut cast, &mut host, &request);
     assert!(!host.sim().ability_diagnostics().is_empty());
@@ -166,7 +185,6 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
         .refresh(&host, &host.snapshot(), &selection, [800, 600])
         .unwrap();
     assert!(shows(&sidebar, "ORDER REJECTED"));
-    let funds = host.symbols().counter("Funds").unwrap();
     host.step(&[Command::AddCounter {
         target: engine_sim::ScopeTarget::House(LOCAL_HOUSE),
         counter: funds,

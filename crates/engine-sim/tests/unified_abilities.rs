@@ -98,13 +98,15 @@ fn selected_house_order_stays_in_queue_and_does_not_replay_after_caster_loss() {
         None
     );
     for _ in 0..4 {
-        if sim.cast_session(labs[0]).is_some() {
+        if sim.cast_sessions(labs[0]).into_iter().next().is_some() {
             break;
         }
         sim.step(&[]).unwrap();
     }
     let cast = sim
-        .cast_session(labs[0])
+        .cast_sessions(labs[0])
+        .into_iter()
+        .next()
         .expect("first queued selection")
         .id;
     let select = |caster, cast| Command::SelectAbilityTarget {
@@ -174,13 +176,15 @@ fn selected_house_order_stays_in_queue_and_does_not_replay_after_caster_loss() {
     assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), money), Some(70));
     assert_eq!(sim.house_production_queue(HouseId(0), manager).len(), 1);
     for _ in 0..4 {
-        if sim.cast_session(labs[1]).is_some() {
+        if sim.cast_sessions(labs[1]).into_iter().next().is_some() {
             break;
         }
         sim.step(&[]).unwrap();
     }
     let cast = sim
-        .cast_session(labs[1])
+        .cast_sessions(labs[1])
+        .into_iter()
+        .next()
         .expect("remaining order reassigned")
         .id;
     assert_eq!(
@@ -426,7 +430,12 @@ fn active_and_queued_ballistic_birth_notify_once_and_reach_their_targets() {
         },
     ])
     .unwrap();
-    let cast = sim.cast_session(ids[0]).expect("direct selection").id;
+    let cast = sim
+        .cast_sessions(ids[0])
+        .into_iter()
+        .next()
+        .expect("direct selection")
+        .id;
     sim.step(&[Command::SelectAbilityTarget {
         house: HouseId(0),
         caster: ids[0],
@@ -631,7 +640,10 @@ fn parallel_house_orders_bind_independent_available_casters() {
     let orders = sim.house_production_queue(HouseId(0), manager);
     assert_eq!(orders.len(), 2);
     for _ in 0..4 {
-        if labs.iter().all(|&lab| sim.cast_session(lab).is_some()) {
+        if labs
+            .iter()
+            .all(|&lab| sim.cast_sessions(lab).into_iter().next().is_some())
+        {
             break;
         }
         sim.step(&[]).unwrap();
@@ -639,7 +651,9 @@ fn parallel_house_orders_bind_independent_available_casters() {
     let casts: Vec<_> = labs
         .iter()
         .map(|&lab| {
-            sim.cast_session(lab)
+            sim.cast_sessions(lab)
+                .into_iter()
+                .next()
                 .expect("each parallel order needs a caster")
                 .id
         })
@@ -722,7 +736,9 @@ fn ordinary_parallel_birth_does_not_complete_another_cast_on_the_factory() {
     assert_eq!(sim.production_work().produced, 1);
     assert_eq!(sim.production_queue(id).len(), 1);
     let cast = sim
-        .cast_session(id)
+        .cast_sessions(id)
+        .into_iter()
+        .next()
         .expect("research must still await selection")
         .id;
     assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), done), Some(0));

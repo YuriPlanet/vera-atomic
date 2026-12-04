@@ -241,7 +241,7 @@ fn selected_cell_sets_direction_and_zero_vector_uses_caster_facing() {
             ability: symbols.ability("Scan").unwrap(),
         }])
         .unwrap();
-        let cast = sim.cast_session(ids[0]).unwrap().id;
+        let cast = sim.cast_sessions(ids[0]).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
             house: HouseId(0),
             caster: ids[0],
@@ -280,7 +280,7 @@ fn non_integral_explicit_aim_keeps_exact_zero_width_and_zero_angle() {
             ability: symbols.ability("Scan").unwrap(),
         }])
         .unwrap();
-        let cast = sim.cast_session(ids[0]).unwrap().id;
+        let cast = sim.cast_sessions(ids[0]).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
             house: HouseId(0),
             caster: ids[0],
@@ -322,7 +322,7 @@ fn exact_five_twelve_thirteen_line_includes_its_length_boundary() {
             ability: symbols.ability("Scan").unwrap(),
         }])
         .unwrap();
-        let cast = sim.cast_session(ids[0]).unwrap().id;
+        let cast = sim.cast_sessions(ids[0]).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
             house: HouseId(0),
             caster: ids[0],

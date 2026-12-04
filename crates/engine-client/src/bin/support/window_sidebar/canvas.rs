@@ -245,6 +245,7 @@ impl WindowSidebar {
                                 .observe_ability(LOCAL_HOUSE, caster, requested)
                                 .is_ok_and(|view| {
                                     view.phase == UiAbilityPhase::Idle
+                                        && view.upfront_affordable
                                         && !view.busy
                                         && !view.suspended
                                 })
@@ -368,7 +369,10 @@ impl WindowSidebar {
                             .sim()
                             .observe_ability(LOCAL_HOUSE, entity, ability)
                             .is_ok_and(|view| {
-                                view.phase == UiAbilityPhase::Idle && !view.busy && !view.suspended
+                                view.phase == UiAbilityPhase::Idle
+                                    && view.upfront_affordable
+                                    && !view.busy
+                                    && !view.suspended
                             });
                     if !valid {
                         return Vec::new();

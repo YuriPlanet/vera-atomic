@@ -7,28 +7,25 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) struct Watcher {
     pub(super) member: SlotHandle,
-    pub(super) caster: SlotHandle,
-    pub(super) cast: CastId,
+    pub(super) operation: OperationHandle,
     capture_index: usize,
 }
 
-impl Abilities {
+impl Sim {
     /// Remove each reverse link in O(1), repairing the swapped link's owner.
-    pub(super) fn remove_watchers(
+    pub(super) fn remove_cast_watchers(
         &mut self,
-        caster: SlotHandle,
-        cast: CastId,
+        operation: OperationHandle,
         captured: &[(SlotHandle, i32, i32)],
         indices: &[usize],
     ) {
         debug_assert_eq!(captured.len(), indices.len());
         for (capture_index, (&(member, _, _), &index)) in captured.iter().zip(indices).enumerate() {
-            let watchers = &mut self.watchers[member.slot as usize];
+            let watchers = &mut self.abilities.watchers[member.slot as usize];
             let expected = watchers[index];
             assert!(
                 expected.member == member
-                    && expected.caster == caster
-                    && expected.cast == cast
+                    && expected.operation == operation
                     && expected.capture_index == capture_index,
                 "reverse link identity"
             );
@@ -36,12 +33,15 @@ impl Abilities {
             debug_assert_eq!(removed.member, member);
             debug_assert_eq!(removed.capture_index, capture_index);
             if let Some(moved) = watchers.get(index).copied() {
-                let session = self.session_mut(moved.caster).expect("reverse link owner");
-                assert_eq!(session.id, moved.cast, "reverse link generation");
+                let session = self
+                    .operation_store
+                    .casts
+                    .get_mut(moved.operation)
+                    .expect("reverse link owner");
                 session.watcher_indices[moved.capture_index] = index;
             }
         }
-        self.capture_count -= captured.len();
+        self.abilities.capture_count -= captured.len();
     }
 }
 
@@ -60,7 +60,11 @@ impl Sim {
             bucket: None,
             subject: SlotTarget::Entity(session.caster),
             source: Some(session.caster),
-            caster_house: Some(self.operation_store.record(session.operation).payer),
+            caster_house: Some(
+                self.operation_store
+                    .record(session.operation)
+                    .initiator_house,
+            ),
             target: selection.entity,
             target_cell: None,
             depth: 0,
@@ -142,21 +146,27 @@ impl Sim {
     /// Capacity is checked before changing either the group or reverse links.
     pub(super) fn set_cast_capture(
         &mut self,
-        caster: SlotHandle,
+        operation: OperationHandle,
         captured: Vec<(SlotHandle, i32, i32)>,
     ) -> Result<(), AbilityDiagnosticKind> {
-        let session = self.abilities.session(caster).expect("live cast");
-        let id = session.id;
+        let session = self
+            .operation_store
+            .casts
+            .get(operation)
+            .expect("live cast");
         let old_len = session.captured.len();
         if self.abilities.capture_count - old_len + captured.len() > MAX_CAPTURED_MEMBERSHIPS {
             return Err(AbilityDiagnosticKind::CaptureBudget);
         }
         debug_assert!(captured.windows(2).all(|pair| pair[0].0 < pair[1].0));
-        let session = self.abilities.session_mut(caster).expect("live cast");
+        let session = self
+            .operation_store
+            .casts
+            .get_mut(operation)
+            .expect("live cast");
         let old = std::mem::take(&mut session.captured);
         let old_indices = std::mem::take(&mut session.watcher_indices);
-        self.abilities
-            .remove_watchers(caster, id, &old, &old_indices);
+        self.remove_cast_watchers(operation, &old, &old_indices);
         let mut indices = Vec::with_capacity(captured.len());
         for (capture_index, &(member, _, _)) in captured.iter().enumerate() {
             let slot = member.slot as usize;
@@ -167,13 +177,16 @@ impl Sim {
             indices.push(watchers.len());
             watchers.push(Watcher {
                 member,
-                caster,
-                cast: id,
+                operation,
                 capture_index,
             });
         }
         self.abilities.capture_count += captured.len();
-        let session = self.abilities.session_mut(caster).expect("live cast");
+        let session = self
+            .operation_store
+            .casts
+            .get_mut(operation)
+            .expect("live cast");
         session.captured = captured;
         session.watcher_indices = indices;
         Ok(())
@@ -190,13 +203,15 @@ mod tests {
             id: CastId(u64::from(caster.slot)),
             caster,
             operation,
+            caster_index: 0,
             stage: 0,
-            queued: None,
             selection: None,
             captured: Vec::new(),
             watcher_indices: Vec::new(),
             executing: false,
             invalidated: false,
+            ready_due: None,
+            ready_after_funds: None,
         }
     }
     fn group(count: usize) -> Vec<(SlotHandle, i32, i32)> {
@@ -276,7 +291,7 @@ mod tests {
             ability,
         }])
         .unwrap();
-        let cast = sim.cast_session(caster).unwrap().id;
+        let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
             house: HouseId(0),
             caster,
@@ -285,8 +300,10 @@ mod tests {
         }])
         .unwrap();
         let handle = sim.registry.get(caster).unwrap();
-        sim.abilities
-            .session_mut(handle)
+        let operation = sim.operation_store.casts.find(handle, cast).unwrap();
+        sim.operation_store
+            .casts
+            .get_mut(operation)
             .unwrap()
             .selection
             .as_mut()
@@ -311,7 +328,7 @@ mod tests {
             .find(|&id| sim.position(id) == Some(pos(1)))
             .unwrap();
         assert_ne!(victim, replacement);
-        assert!(sim.cast_session(caster).unwrap().selected.is_none());
+        assert!(sim.cast_session(caster, cast).unwrap().selected.is_none());
         assert_eq!(
             sim.counter(ScopeTarget::House(HouseId(0)), credits),
             Some(10)
@@ -378,7 +395,7 @@ mod tests {
         let mut derived = 0;
         let mut fused = false;
         sim.advance_abilities::<false>(&mut derived, &mut fused);
-        assert!(sim.cast_session(caster).is_none());
+        assert!(sim.cast_sessions(caster).is_empty());
         assert_eq!(
             sim.counter(ScopeTarget::House(HouseId(0)), credits),
             Some(100)
@@ -393,7 +410,7 @@ mod tests {
             .unwrap()
             .rules;
         let mut sim = Sim::new(rules, 1);
-        sim.abilities.sessions.resize_with(256, || None);
+        let mut operations = Vec::new();
         for i in 0..256 {
             let caster = SlotHandle {
                 slot: i,
@@ -401,7 +418,9 @@ mod tests {
             };
             let operation = sim.operation_store.insert(OperationRecord {
                 ability: AbilityId(0),
-                payer: HouseId(0),
+                initiator_house: HouseId(0),
+                payer: None,
+                queue: None,
                 cost: None,
                 mode: CostMode::Prepay,
                 paid: 0,
@@ -412,34 +431,53 @@ mod tests {
                 charge_due: None,
                 refund_committed: false,
             });
-            sim.abilities.sessions[i as usize] = Some(session(caster, operation));
-            sim.set_cast_capture(caster, group(256)).unwrap();
+            sim.operation_store
+                .casts
+                .insert(operation, session(caster, operation));
+            sim.set_cast_capture(operation, group(256)).unwrap();
+            operations.push(operation);
         }
         assert_eq!(sim.abilities.capture_count, MAX_CAPTURED_MEMBERSHIPS);
         let first = SlotHandle {
             slot: 0,
             generation: 7,
         };
-        let before = sim.abilities.session(first).unwrap().captured.clone();
+        let first_operation = operations[0];
         assert_eq!(
-            sim.set_cast_capture(first, group(257)),
+            sim.operation_store
+                .casts
+                .get(first_operation)
+                .unwrap()
+                .caster,
+            first
+        );
+        let before = sim
+            .operation_store
+            .casts
+            .get(first_operation)
+            .unwrap()
+            .captured
+            .clone();
+        assert_eq!(
+            sim.set_cast_capture(first_operation, group(257)),
             Err(AbilityDiagnosticKind::CaptureBudget)
         );
         assert_eq!(sim.abilities.capture_count, MAX_CAPTURED_MEMBERSHIPS);
-        assert_eq!(sim.abilities.session(first).unwrap().captured, before);
+        assert_eq!(
+            sim.operation_store
+                .casts
+                .get(first_operation)
+                .unwrap()
+                .captured,
+            before
+        );
         sim.remove_ability_entity(SlotHandle {
             slot: 1000,
             generation: 2,
         });
         assert_eq!(sim.abilities.capture_count, MAX_CAPTURED_MEMBERSHIPS);
         for i in (1..256).step_by(2) {
-            sim.remove_cast(
-                SlotHandle {
-                    slot: i,
-                    generation: 7,
-                },
-                false,
-            );
+            sim.remove_cast(operations[i as usize], false);
         }
         assert_eq!(sim.abilities.capture_count, 128 * 256);
         for i in (0..256).step_by(2) {
@@ -447,7 +485,9 @@ mod tests {
                 slot: i,
                 generation: 7,
             };
-            let session = sim.abilities.session(caster).unwrap();
+            let operation = operations[i as usize];
+            let session = sim.operation_store.casts.get(operation).unwrap();
+            assert_eq!(session.caster, caster);
             for (capture_index, (&(member, _, _), &index)) in session
                 .captured
                 .iter()
@@ -455,15 +495,11 @@ mod tests {
                 .enumerate()
             {
                 let reverse = sim.abilities.watchers[member.slot as usize][index];
-                assert!(
-                    reverse.member == member
-                        && reverse.caster == caster
-                        && reverse.cast == session.id
-                );
+                assert!(reverse.member == member && reverse.operation == operation);
                 assert_eq!(reverse.capture_index, capture_index);
             }
         }
-        sim.set_cast_capture(first, group(257)).unwrap();
+        sim.set_cast_capture(first_operation, group(257)).unwrap();
         assert_eq!(sim.abilities.capture_count, 128 * 256 + 1);
     }
 }

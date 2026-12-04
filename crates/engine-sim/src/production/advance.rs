@@ -14,29 +14,49 @@ impl Sim {
             self.notify_produced::<TRACE>(notice, derived, fused);
         }
         while self.production.work.attempts < MAX_PRODUCTION_ATTEMPTS_PER_FRAME && !*fused {
-            let Some(mut ready) = self.production.ready.pop_due(self.frame) else {
+            let store = &self.operation_store;
+            let Some(ready) = self.production.ready.pop_due_by(
+                self.frame,
+                |op| op.due(store).unwrap_or(u64::MAX),
+                |op| production_ready_key(store, op),
+            ) else {
                 break;
             };
-            let index = ready.index;
+            let queue = ready.queue(&self.operation_store);
+            let index = queue.lane;
             let valid = self
                 .production
                 .lanes
                 .get(index)
                 .and_then(Option::as_ref)
-                .is_some_and(|lane| lane.factory == ready.factory && lane.due == ready.due)
-                && self.is_alive_slot(ready.factory);
+                .is_some_and(|lane| lane.ready == Some(ready))
+                && self.is_alive_slot(queue.factory);
             if !valid {
+                if let Some(lane) = self
+                    .production
+                    .lanes
+                    .get_mut(index)
+                    .and_then(Option::as_mut)
+                    && lane.ready == Some(ready)
+                {
+                    lane.ready = None;
+                }
                 continue;
             }
             // The normal enter hook removes this deadline; defensively leave an
             // unexpected off-map lane dormant until its exit hook restores it.
-            if !self.is_spatial(ready.factory) {
+            if !self.is_spatial(queue.factory) {
+                self.production.lanes[index]
+                    .as_mut()
+                    .expect("validated lane")
+                    .ready = None;
                 continue;
             }
             self.production.work.attempts += 1;
             let mut lane = self.production.lanes[index]
                 .take()
                 .expect("validated production lane");
+            self.unschedule_production_lane(&lane);
             let candidates: Vec<_> = match lane.key {
                 QueueKey::Entity(..) => (0..lane.orders.len())
                     .map(|index| (index, lane.factory))
@@ -61,15 +81,14 @@ impl Sim {
                         .filter(|&due| due <= self.frame)?;
                     Some((index, order, due, factory))
                 })
-                .min_by_key(|(_, order, due, _)| (*due, order.id))
+                .min_by_key(|(_, order, due, _)| (*due, order.queue(&self.operation_store).id))
                 .map(|(index, order, _, factory)| (index, order, factory))
             else {
                 self.reschedule_next(lane);
                 continue;
             };
             lane.factory = factory;
-            ready.factory = factory;
-            let record = *self.operation_store.record(order.operation);
+            let record = *self.operation_store.record(order);
             let def = &self.rules.abilities[record.ability.0 as usize];
             let use_cast = def.produce_entity.is_none()
                 || !def.cast_steps.is_empty()
@@ -85,22 +104,51 @@ impl Sim {
                     });
             if use_cast {
                 let factory = if let QueueKey::House(house, manager) = lane.key {
-                    self.production
-                        .house_factories
-                        .choose_cast(self, house, manager, record.ability, factory)
-                        .unwrap_or(factory)
+                    self.production.house_factories.choose_cast(
+                        self,
+                        house,
+                        manager,
+                        record.ability,
+                        factory,
+                        &lane,
+                    )
                 } else {
-                    factory
+                    Some(factory)
+                };
+                let Some(factory) = factory else {
+                    self.operation_store
+                        .record_mut(order)
+                        .queue
+                        .as_mut()
+                        .expect("queued operation")
+                        .retry_due = Some(self.frame.saturating_add(1));
+                    self.production.diagnostics.push(ProductionDiagnostic {
+                        kind: ProductionDiagnosticKind::CastUnavailable,
+                    });
+                    self.reschedule_next(lane);
+                    continue;
                 };
                 lane.factory = factory;
-                match self.start_queued_cast(factory, order.operation, index, order.id) {
+                let order_id = order.queue(&self.operation_store).id;
+                match self.start_queued_cast(factory, order, index, order_id) {
                     Ok(_) => {
-                        lane.orders[order_index].factory = factory;
-                        lane.orders[order_index].casting = true;
-                        lane.orders[order_index].retry_due = None;
+                        let queue = self
+                            .operation_store
+                            .record_mut(order)
+                            .queue
+                            .as_mut()
+                            .expect("queued operation");
+                        queue.factory = factory;
+                        queue.casting = true;
+                        queue.retry_due = None;
                     }
                     Err(_) => {
-                        lane.orders[order_index].retry_due = Some(self.frame.saturating_add(1));
+                        self.operation_store
+                            .record_mut(order)
+                            .queue
+                            .as_mut()
+                            .expect("queued operation")
+                            .retry_due = Some(self.frame.saturating_add(1));
                         self.production.diagnostics.push(ProductionDiagnostic {
                             kind: ProductionDiagnosticKind::CastUnavailable,
                         });
@@ -109,10 +157,10 @@ impl Sim {
                 self.reschedule_next(lane);
                 continue;
             }
-            let plan = self.plan_ability_birth(ready.factory, record.ability, None);
+            let plan = self.plan_ability_birth(factory, record.ability, None);
             if plan.is_err() {
+                self.schedule_production_lane(&lane);
                 self.production.lanes[index] = Some(lane);
-                self.production.schedule(ready);
                 break;
             }
             if let Some(plan) = plan
@@ -121,27 +169,32 @@ impl Sim {
                 .filter(|_| self.registry.can_allocate() && self.entities.available() > 0)
             {
                 let child = self.commit_operation_product(
-                    ready.factory,
-                    record.payer,
+                    factory,
+                    record.initiator_house,
                     record.ability,
                     &plan,
                     None,
                 );
                 lane.orders.remove(order_index);
-                self.release_production_capacity(record.payer, 1);
-                self.operation_store.release(order.operation);
+                self.release_production_capacity(record.initiator_house, 1);
+                self.release_operation(order);
                 self.production.work.produced += 1;
                 self.reschedule_next(lane);
                 self.notify_ability_birth::<TRACE>(
-                    ready.factory,
+                    factory,
                     child,
-                    record.payer,
+                    record.initiator_house,
                     record.ability,
                     derived,
                     fused,
                 );
             } else {
-                lane.orders[order_index].retry_due = Some(self.frame.saturating_add(1));
+                self.operation_store
+                    .record_mut(order)
+                    .queue
+                    .as_mut()
+                    .expect("queued operation")
+                    .retry_due = Some(self.frame.saturating_add(1));
                 self.reschedule_next(lane);
             }
         }

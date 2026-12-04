@@ -282,7 +282,7 @@ impl Tactics {
                     && context.may_start
                     && state.phase == UiAbilityPhase::Idle
                     && !state.busy
-                    && context.can_prepay(ability)
+                    && state.upfront_affordable
                 {
                     hostile_target(context, target_tag, None, work)?;
                     return Some(Command::RequestAbility {

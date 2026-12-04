@@ -422,7 +422,7 @@ mod tests {
         let [cancel]: [Command; 1] = cancel.try_into().expect("expected one command");
         assert_eq!(cancel, step.cancel());
         host.step(&[cancel]).unwrap();
-        assert!(host.sim().cast_session(own).is_none());
+        assert!(host.sim().cast_sessions(own).into_iter().next().is_none());
         let _ = start(&mut cast, &mut host, own, ability);
         let template = host.symbols().template("Caster").unwrap();
         host.step(&[Command::Despawn { entity: own }]).unwrap();
@@ -443,7 +443,13 @@ mod tests {
         assert_ne!(replacement, own);
         assert!(cast.refresh(&host).is_none());
         assert!(!cast.active());
-        assert!(host.sim().cast_session(replacement).is_none());
+        assert!(
+            host.sim()
+                .cast_sessions(replacement)
+                .into_iter()
+                .next()
+                .is_none()
+        );
     }
 
     #[test]

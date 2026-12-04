@@ -256,8 +256,8 @@ impl Sim {
         frame_derived: &mut usize,
         frame_fused: &mut bool,
     ) -> CastStepResult {
-        if let Some((counter, amount)) = request.pay_on_cast {
-            let target = SlotTarget::House(request.house);
+        if let Some((payer, counter, amount)) = request.pay_on_cast {
+            let target = payer.target();
             let Some(old) = self.counter_slot(target, counter) else {
                 return CastStepResult::Rejected;
             };
@@ -410,14 +410,9 @@ impl Sim {
         }
         let mut no_effect = false;
         let result = result.and_then(|firepower| {
-            if let Some((counter, amount)) = request.pay_on_cast {
-                let debit = PendingWrite::ability_debit(
-                    event,
-                    origin,
-                    SlotTarget::House(request.house),
-                    counter,
-                    amount,
-                );
+            if let Some((payer, counter, amount)) = request.pay_on_cast {
+                let debit =
+                    PendingWrite::ability_debit(event, origin, payer.target(), counter, amount);
                 if !self.attach_ability_debit(
                     event,
                     &mut writes,

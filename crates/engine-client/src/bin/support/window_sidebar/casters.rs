@@ -110,7 +110,11 @@ pub(super) fn house_casters_bounded(
                     };
                     if view.cast.is_some() {
                         0
-                    } else if view.phase == UiAbilityPhase::Idle && !view.busy && !view.suspended {
+                    } else if view.phase == UiAbilityPhase::Idle
+                        && view.upfront_affordable
+                        && !view.busy
+                        && !view.suspended
+                    {
                         1
                     } else {
                         2

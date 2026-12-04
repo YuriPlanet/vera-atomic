@@ -78,7 +78,12 @@ fn ini_relocation_rejects_illegal_members_and_allows_a_valid_retry() {
         ability: compiled.symbols.ability("Cast").unwrap(),
     }])
     .unwrap();
-    let cast = sim.cast_session(entities[0]).unwrap().id;
+    let cast = sim
+        .cast_sessions(entities[0])
+        .into_iter()
+        .next()
+        .unwrap()
+        .id;
     let select = |sim: &mut Sim, x| {
         sim.step(&[Command::SelectAbilityTarget {
             house: HouseId(0),
@@ -89,15 +94,30 @@ fn ini_relocation_rejects_illegal_members_and_allows_a_valid_retry() {
         .unwrap();
     };
     select(&mut sim, 1);
-    assert_eq!(sim.cast_session(entities[0]).unwrap().captured.len(), 2);
+    assert_eq!(
+        sim.cast_sessions(entities[0])
+            .into_iter()
+            .next()
+            .unwrap()
+            .captured
+            .len(),
+        2
+    );
     for x in [4, 6] {
         select(&mut sim, x);
         assert_eq!(sim.position(entities[1]), Some(position(1)));
         assert_eq!(sim.position(entities[2]), Some(position(2)));
-        assert_eq!(sim.cast_session(entities[0]).unwrap().stage, 1);
+        assert_eq!(
+            sim.cast_sessions(entities[0])
+                .into_iter()
+                .next()
+                .unwrap()
+                .stage,
+            1
+        );
     }
     select(&mut sim, 8);
     assert_eq!(sim.position(entities[1]), Some(position(8)));
     assert_eq!(sim.position(entities[2]), Some(position(9)));
-    assert!(sim.cast_session(entities[0]).is_none());
+    assert!(sim.cast_sessions(entities[0]).into_iter().next().is_none());
 }

@@ -233,6 +233,7 @@ impl Sidebar {
                                     && entity.abilities.iter().any(|view| {
                                         view.ability == ability.0
                                             && view.phase == AbilityPhase::Idle
+                                            && view.upfront_affordable
                                             && !view.busy
                                             && !view.suspended
                                     })
@@ -315,7 +316,10 @@ impl Sidebar {
                                         .find(|view| view.ability == ability.0)
                                 });
                             enabled &= ability_view.is_some_and(|view| {
-                                view.phase == AbilityPhase::Idle && !view.busy && !view.suspended
+                                view.phase == AbilityPhase::Idle
+                                    && view.upfront_affordable
+                                    && !view.busy
+                                    && !view.suspended
                             });
                             if let Some(view) = ability_view {
                                 waiting_for_funds = view.waiting_for_funds;

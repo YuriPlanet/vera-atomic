@@ -235,7 +235,13 @@ fn same_house_human_cast_keeps_its_own_target_selection() {
         host.step(&[]).unwrap();
     }
     assert_eq!(host.sim().health(target), Some((30, 30)));
-    let cast = host.sim().cast_session(caster).unwrap().id;
+    let cast = host
+        .sim()
+        .cast_sessions(caster)
+        .into_iter()
+        .next()
+        .unwrap()
+        .id;
     host.step(&[Command::SelectAbilityTarget {
         house,
         caster,

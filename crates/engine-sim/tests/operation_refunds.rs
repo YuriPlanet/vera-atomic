@@ -112,7 +112,9 @@ fn overlapping_invalidations_refund_each_operation_once_and_rollback_on_conflict
         }
         for _ in 0..8 {
             if ids[..3].iter().all(|&id| {
-                sim.cast_session(id)
+                sim.cast_sessions(id)
+                    .into_iter()
+                    .next()
                     .is_some_and(|cast| cast.phase == CastPhase::WaitingForTarget)
             }) {
                 break;
@@ -121,7 +123,7 @@ fn overlapping_invalidations_refund_each_operation_once_and_rollback_on_conflict
         }
         for &caster in &ids[..3] {
             assert_eq!(
-                sim.cast_session(caster).unwrap().phase,
+                sim.cast_sessions(caster).into_iter().next().unwrap().phase,
                 CastPhase::WaitingForTarget
             );
         }
@@ -133,11 +135,19 @@ fn overlapping_invalidations_refund_each_operation_once_and_rollback_on_conflict
         };
         let choices: Vec<_> = ids[..3]
             .iter()
-            .map(|&caster| select(caster, sim.cast_session(caster).unwrap().id))
+            .map(|&caster| {
+                select(
+                    caster,
+                    sim.cast_sessions(caster).into_iter().next().unwrap().id,
+                )
+            })
             .collect();
         sim.step(&choices).unwrap();
         for &caster in &ids[..3] {
-            assert_eq!(sim.cast_session(caster).unwrap().stage, 1);
+            assert_eq!(
+                sim.cast_sessions(caster).into_iter().next().unwrap().stage,
+                1
+            );
         }
         assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), marks), Some(3));
         assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), money), Some(40));
@@ -155,11 +165,15 @@ fn overlapping_invalidations_refund_each_operation_once_and_rollback_on_conflict
             ability: abilities[3],
         }])
         .unwrap();
-        let bomb = sim.cast_session(ids[4]).unwrap().id;
+        let bomb = sim.cast_sessions(ids[4]).into_iter().next().unwrap().id;
         sim.step(&[select(ids[4], bomb)]).unwrap();
         if conflict {
             assert!(sim.is_alive(ids[0]) && sim.is_alive(ids[3]));
-            assert!(ids[..3].iter().all(|&id| sim.cast_session(id).is_some()));
+            assert!(
+                ids[..3]
+                    .iter()
+                    .all(|&id| sim.cast_sessions(id).into_iter().next().is_some())
+            );
             assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), money), Some(40));
             let cancel: Vec<_> = operations
                 .iter()
@@ -175,7 +189,11 @@ fn overlapping_invalidations_refund_each_operation_once_and_rollback_on_conflict
             );
         } else {
             assert!(!sim.is_alive(ids[0]) && !sim.is_alive(ids[3]));
-            assert!(ids[..3].iter().all(|&id| sim.cast_session(id).is_none()));
+            assert!(
+                ids[..3]
+                    .iter()
+                    .all(|&id| sim.cast_sessions(id).into_iter().next().is_none())
+            );
             let after = (40 + deposit + 60).min(maximum);
             assert_eq!(
                 sim.counter(ScopeTarget::House(HouseId(0)), money),
@@ -204,7 +222,7 @@ fn overlapping_invalidations_refund_each_operation_once_and_rollback_on_conflict
                 })
                 .collect();
             sim.step(&stale).unwrap();
-            assert!(sim.cast_session(ids[2]).is_some());
+            assert!(sim.cast_sessions(ids[2]).into_iter().next().is_some());
             assert_eq!(
                 sim.counter(ScopeTarget::House(HouseId(0)), money),
                 Some(after - 20)

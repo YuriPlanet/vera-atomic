@@ -3,7 +3,7 @@
 
 //! Sparse, bounded route-cycle tasks. Cargo and settlement remain event effects.
 
-use crate::slot_deadline::{SlotDeadline, SlotDeadlineHeap};
+use crate::slot_deadline::{InlineDeadline, SlotDeadline, SlotDeadlineHeap};
 use crate::{CellCoord, HouseId, InitError, Rules, SlotHandle, TemplateId, conditions};
 use engine_schema::TileResourceId;
 
@@ -19,9 +19,13 @@ struct Deadline {
     owner: SlotHandle,
 }
 impl SlotDeadline for Deadline {
+    type Owner = SlotHandle;
+
     fn owner(self) -> SlotHandle {
         self.owner
     }
+}
+impl InlineDeadline for Deadline {
     fn frame(self) -> u64 {
         self.due
     }

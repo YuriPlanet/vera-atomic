@@ -193,7 +193,12 @@ Input=Entity
             ability,
         }])
         .unwrap();
-        let id = sim.cast_session(caster).expect("requested cast").id;
+        let id = sim
+            .cast_sessions(caster)
+            .into_iter()
+            .next()
+            .expect("requested cast")
+            .id;
         sim.step(&[Command::SelectAbilityTarget {
             house: HouseId(0),
             caster,
@@ -201,7 +206,7 @@ Input=Entity
             target: AbilityTarget::Entity(target),
         }])
         .unwrap();
-        if sim.cast_session(caster).is_some() {
+        if sim.cast_sessions(caster).into_iter().next().is_some() {
             sim.step(&[Command::CancelOperation {
                 house: HouseId(0),
                 operation: OperationId::EntityCast {

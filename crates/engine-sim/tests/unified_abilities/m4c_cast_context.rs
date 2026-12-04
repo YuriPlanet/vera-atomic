@@ -95,7 +95,7 @@ Effects=Eff_AddCounter(OwnerHouse,Result,1)
         ability,
     }])
     .unwrap();
-    let cast = sim.cast_session(ids[0]).unwrap().id;
+    let cast = sim.cast_sessions(ids[0]).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
         house: HouseId(0),
         caster: ids[0],
@@ -229,12 +229,17 @@ Effects=Eff_AddCounter(OwnerHouse,Result,1)
             .unwrap();
             assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), money), Some(70));
             for _ in 0..3 {
-                if sim.cast_session(ids[0]).is_some() {
+                if sim.cast_sessions(ids[0]).into_iter().next().is_some() {
                     break;
                 }
                 sim.step(&[]).unwrap();
             }
-            let cast = sim.cast_session(ids[0]).expect("queued session ready").id;
+            let cast = sim
+                .cast_sessions(ids[0])
+                .into_iter()
+                .next()
+                .expect("queued session ready")
+                .id;
             sim.step(&[Command::SelectAbilityTarget {
                 house: HouseId(0),
                 caster: ids[0],
@@ -242,7 +247,10 @@ Effects=Eff_AddCounter(OwnerHouse,Result,1)
                 target: AbilityTarget::Cell(CellCoord { x: 2, y: 0 }),
             }])
             .unwrap();
-            assert!(sim.cast_session(ids[0]).is_none(), "{scope} {effect}");
+            assert!(
+                sim.cast_sessions(ids[0]).into_iter().next().is_none(),
+                "{scope} {effect}"
+            );
             assert_eq!(
                 sim.counter(ScopeTarget::House(HouseId(0)), money),
                 Some(100),

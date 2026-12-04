@@ -3,10 +3,33 @@
 
 //! Flat operation records shared by queue entries and target-selection sessions.
 
-use crate::{HouseId, hash, work_clock::WorkClock};
+mod cast;
+mod queue;
+
+pub(crate) use cast::CastStore;
+pub(crate) use queue::QueueOperation;
+
+use crate::{
+    HouseId, SlotHandle, SlotTarget, hash, payer_index::PayerIndex, work_clock::WorkClock,
+};
 use engine_schema::{AbilityCost, AbilityId, CostMode, CounterId};
 
-pub(crate) type RefundCredit = ((HouseId, CounterId), i128);
+pub(crate) type RefundCredit = ((PayerAccount, CounterId), i128);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum PayerAccount {
+    House(HouseId),
+    Entity(SlotHandle),
+}
+
+impl PayerAccount {
+    pub(crate) fn target(self) -> SlotTarget {
+        match self {
+            Self::House(house) => SlotTarget::House(house),
+            Self::Entity(entity) => SlotTarget::Entity(entity),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct OperationHandle {
@@ -17,7 +40,9 @@ pub(crate) struct OperationHandle {
 #[derive(Clone, Copy)]
 pub(crate) struct OperationRecord {
     pub ability: AbilityId,
-    pub payer: HouseId,
+    pub initiator_house: HouseId,
+    pub payer: Option<PayerAccount>,
+    pub queue: Option<QueueOperation>,
     pub cost: Option<AbilityCost>,
     pub mode: CostMode,
     pub paid: i64,
@@ -36,14 +61,17 @@ impl OperationRecord {
 
     pub(crate) fn new(
         ability: AbilityId,
-        payer: HouseId,
+        initiator_house: HouseId,
+        payer: Option<PayerAccount>,
         cost: Option<AbilityCost>,
         mode: CostMode,
         clock: Option<WorkClock>,
     ) -> Self {
         Self {
             ability,
+            initiator_house,
             payer,
+            queue: None,
             cost,
             mode,
             paid: Self::upfront_cost(cost, mode).map_or(0, |cost| cost.amount),
@@ -61,7 +89,8 @@ impl OperationRecord {
             return None;
         }
         self.cost
-            .map(|cost| ((self.payer, cost.counter), i128::from(self.paid)))
+            .zip(self.payer)
+            .map(|(cost, payer)| ((payer, cost.counter), i128::from(self.paid)))
     }
 }
 
@@ -75,9 +104,17 @@ struct Slot {
 pub(crate) struct OperationStore {
     slots: Vec<Slot>,
     free: Vec<u32>,
+    pub(crate) casts: CastStore,
+    payers: PayerIndex,
 }
 
 impl OperationStore {
+    pub(crate) fn new(counter_count: usize) -> Self {
+        Self {
+            payers: PayerIndex::new(counter_count),
+            ..Self::default()
+        }
+    }
     pub fn record(&self, handle: OperationHandle) -> &OperationRecord {
         self.get(handle).expect("live operation")
     }
@@ -102,10 +139,12 @@ impl OperationStore {
         let slot = &mut self.slots[index as usize];
         slot.record = Some(record);
         slot.owners = 1;
-        OperationHandle {
+        let handle = OperationHandle {
             slot: index,
             generation: slot.generation,
-        }
+        };
+        self.payers.register(handle, record.payer);
+        handle
     }
 
     pub fn get(&self, handle: OperationHandle) -> Option<&OperationRecord> {
@@ -113,6 +152,15 @@ impl OperationStore {
         (slot.generation == handle.generation)
             .then_some(slot.record.as_ref())
             .flatten()
+    }
+
+    pub(crate) fn handle_at(&self, index: usize) -> Option<OperationHandle> {
+        let slot = self.slots.get(index)?;
+        slot.record.as_ref()?;
+        Some(OperationHandle {
+            slot: u32::try_from(index).ok()?,
+            generation: slot.generation,
+        })
     }
 
     pub fn get_mut(&mut self, handle: OperationHandle) -> Option<&mut OperationRecord> {
@@ -133,9 +181,16 @@ impl OperationStore {
     }
 
     pub fn release(&mut self, handle: OperationHandle) {
-        let slot = &mut self.slots[handle.slot as usize];
+        let slot = &self.slots[handle.slot as usize];
         assert_eq!(slot.generation, handle.generation);
         assert!(slot.record.is_some() && slot.owners > 0);
+        if slot.owners == 1 {
+            self.payers
+                .unregister(handle, slot.record.expect("live operation").payer);
+            let cast = self.casts.remove(handle);
+            debug_assert!(cast.is_none());
+        }
+        let slot = &mut self.slots[handle.slot as usize];
         slot.owners -= 1;
         if slot.owners == 0 {
             slot.record = None;
@@ -144,6 +199,44 @@ impl OperationStore {
                 self.free.push(handle.slot);
             }
         }
+    }
+
+    pub(crate) fn block_funds(&mut self, handle: OperationHandle) {
+        let record = self.record(handle);
+        let (payer, counter) = (
+            record.payer.expect("paid operation"),
+            record.cost.expect("paid operation").counter,
+        );
+        self.payers.block(handle, payer, counter);
+    }
+
+    pub(crate) fn take_funds(
+        &mut self,
+        payer: PayerAccount,
+        counter: CounterId,
+        pending: &mut Vec<OperationHandle>,
+    ) {
+        self.payers.take_funds(payer, counter, pending);
+    }
+
+    pub(crate) fn visit_payer_operations(
+        &self,
+        entity: SlotHandle,
+        visit: impl FnMut(OperationHandle),
+    ) {
+        self.payers.visit_entity(entity, visit);
+    }
+
+    pub(crate) fn detach_entity_payer(&mut self, entity: SlotHandle) {
+        let slots = &mut self.slots;
+        self.payers.detach_entity(entity, |handle| {
+            let slot = &mut slots[handle.slot as usize];
+            assert_eq!(slot.generation, handle.generation);
+            slot.record
+                .as_mut()
+                .expect("live payer operation")
+                .waiting_for_funds = false;
+        });
     }
 
     pub fn hash(&self, h: &mut hash::Fnv) {
@@ -157,7 +250,30 @@ impl OperationStore {
             };
             h.u8(1);
             h.u32(record.ability.0);
-            h.u32(record.payer.0);
+            h.u32(record.initiator_house.0);
+            match record.payer {
+                None => h.u8(0),
+                Some(PayerAccount::House(house)) => {
+                    h.u8(1);
+                    h.u32(house.0);
+                }
+                Some(PayerAccount::Entity(entity)) => {
+                    h.u8(2);
+                    h.u32(entity.slot);
+                    h.u32(entity.generation);
+                }
+            }
+            if let Some(queue) = record.queue {
+                h.u8(1);
+                h.u64(queue.id.0);
+                h.u32(queue.factory.slot);
+                h.u32(queue.factory.generation);
+                h.u8(queue.casting as u8);
+                h.u64(queue.retry_due.unwrap_or(u64::MAX));
+                h.u64(queue.lane as u64);
+            } else {
+                h.u8(0);
+            }
             if let Some(cost) = record.cost {
                 h.u8(1);
                 h.u32(cost.counter.0);
@@ -187,5 +303,6 @@ impl OperationStore {
         for &slot in &self.free {
             h.u32(slot);
         }
+        self.casts.hash(h);
     }
 }

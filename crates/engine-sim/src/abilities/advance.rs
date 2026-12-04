@@ -16,10 +16,14 @@ impl Sim {
             if *frame_fused {
                 break;
             }
-            let Some(ready) = self.abilities.ready.pop_due(self.frame) else {
+            let Some((handle, ready_due)) = self.pop_cast_ready() else {
                 break;
             };
-            let Some(mut session) = self.abilities.session(ready.caster).map(Session::metadata)
+            let Some(mut session) = self
+                .operation_store
+                .casts
+                .get(handle)
+                .map(Session::metadata)
             else {
                 continue;
             };
@@ -29,19 +33,20 @@ impl Sim {
             }
             work += 1;
             self.abilities.work.attempts += 1;
-            let lateness = self.frame.saturating_sub(ready.due);
+            let lateness = self.frame.saturating_sub(ready_due);
             self.abilities.work.delayed_attempts += usize::from(lateness > 0);
             self.abilities.work.max_lateness = self.abilities.work.max_lateness.max(lateness);
             if !self.is_alive_slot(session.caster)
                 || self
-                    .abilities
-                    .session(session.caster)
+                    .operation_store
+                    .casts
+                    .get(handle)
                     .unwrap()
                     .captured
                     .iter()
                     .any(|&(member, _, _)| !self.is_alive_slot(member))
             {
-                self.finish_session_cast(session.caster, false, true);
+                self.finish_session_cast(handle, false, true);
                 continue;
             }
             if !self.is_spatial(session.caster) {
@@ -59,7 +64,7 @@ impl Sim {
                     capture_area: step.capture_area,
                 });
             if steps > 0 && step.is_none() {
-                self.finish_session_cast(session.caster, false, true);
+                self.finish_session_cast(handle, false, true);
                 continue;
             }
             if step.as_ref().is_some_and(|step| step.input.is_some()) && session.selection.is_none()
@@ -80,8 +85,9 @@ impl Sim {
                         CastTraceOutcome::Rejected(AbilityDiagnosticKind::InvalidTarget),
                     );
                 }
-                self.abilities
-                    .session_mut(session.caster)
+                self.operation_store
+                    .casts
+                    .get_mut(handle)
                     .unwrap()
                     .selection = None;
                 continue;
@@ -107,10 +113,13 @@ impl Sim {
                         },
                     );
                 }
-                self.abilities.ready.set(Ready {
-                    due: self.frame.saturating_add(1),
-                    caster: session.caster,
-                });
+                self.operation_store
+                    .casts
+                    .get_mut(handle)
+                    .unwrap()
+                    .ready_after_funds = Some(self.frame.saturating_add(1));
+                self.operation_store.record_mut(handle).waiting_for_funds = true;
+                self.operation_store.block_funds(handle);
                 continue;
             }
             let mut previous_capture = None;
@@ -130,16 +139,18 @@ impl Sim {
                                 },
                             );
                         }
-                        self.abilities
-                            .session_mut(session.caster)
+                        self.operation_store
+                            .casts
+                            .get_mut(handle)
                             .unwrap()
                             .selection = None;
                         continue;
                     };
                     selection.cell = position.cell_floor();
                     session.selection = Some(selection);
-                    self.abilities
-                        .session_mut(session.caster)
+                    self.operation_store
+                        .casts
+                        .get_mut(handle)
                         .unwrap()
                         .selection = Some(selection);
                 }
@@ -155,8 +166,9 @@ impl Sim {
                                 CastTraceOutcome::Rejected(error),
                             );
                         }
-                        self.abilities
-                            .session_mut(session.caster)
+                        self.operation_store
+                            .casts
+                            .get_mut(handle)
                             .unwrap()
                             .selection = None;
                         continue;
@@ -164,12 +176,13 @@ impl Sim {
                 };
                 if let Some(captured) = captured {
                     let old = self
-                        .abilities
-                        .session(session.caster)
+                        .operation_store
+                        .casts
+                        .get(handle)
                         .unwrap()
                         .captured
                         .clone();
-                    if let Err(error) = self.set_cast_capture(session.caster, captured) {
+                    if let Err(error) = self.set_cast_capture(handle, captured) {
                         self.abilities.reject(error);
                         if TRACE {
                             self.trace_cast_outcome(
@@ -179,38 +192,42 @@ impl Sim {
                                 CastTraceOutcome::Rejected(error),
                             );
                         }
-                        self.abilities
-                            .session_mut(session.caster)
+                        self.operation_store
+                            .casts
+                            .get_mut(handle)
                             .unwrap()
                             .selection = None;
                         continue;
                     }
                     previous_capture = Some(old);
                 }
-                self.abilities
-                    .session_mut(session.caster)
+                self.operation_store
+                    .casts
+                    .get_mut(handle)
                     .unwrap()
                     .selection
                     .as_mut()
                     .unwrap()
                     .prepared = true;
             }
-            let actual = self.abilities.session_mut(session.caster).unwrap();
+            let actual = self.operation_store.casts.get_mut(handle).unwrap();
             actual.executing = true;
             let captured = std::mem::take(&mut actual.captured);
             let request = CastExecution {
                 id: session.id,
                 caster: session.caster,
-                house: operation.payer,
+                house: operation.initiator_house,
                 ability: operation.ability,
                 stage: session.stage,
                 target: session.selection.and_then(|s| s.entity),
                 target_cell: session.selection.map(|s| s.cell),
                 captured: &captured,
-                pay_on_cast: outstanding,
+                pay_on_cast: outstanding.map(|(counter, amount)| {
+                    (operation.payer.expect("cost has payer"), counter, amount)
+                }),
             };
             let result = self.execute_cast_step::<TRACE>(request, frame_derived, frame_fused);
-            let Some(actual) = self.abilities.session_mut(session.caster) else {
+            let Some(actual) = self.operation_store.casts.get_mut(handle) else {
                 continue;
             };
             actual.captured = captured;
@@ -229,31 +246,31 @@ impl Sim {
                     .iter()
                     .any(|&(member, _, _)| !self.is_alive_slot(member))
                 {
-                    self.finish_session_cast(session.caster, false, true);
+                    self.finish_session_cast(handle, false, true);
                     continue;
                 }
                 // Restoring the prior group cannot exceed the membership limit:
                 // no other cast runs while this stage executes.
-                self.set_cast_capture(session.caster, previous)
+                self.set_cast_capture(handle, previous)
                     .expect("prior capture fits");
             }
             if result == CastStepResult::Completed && final_step {
                 self.abilities.work.completed += 1;
                 self.start_cast_cooldown(&session);
-                self.finish_session_cast(session.caster, true, false);
+                self.finish_session_cast(handle, true, false);
                 continue;
             }
             if invalidated {
-                let refund = self
-                    .abilities
-                    .session(session.caster)
-                    .is_some_and(|s| !self.operation_store.record(s.operation).refund_committed);
-                self.finish_session_cast(session.caster, false, refund);
+                let refund =
+                    self.operation_store.casts.get(handle).is_some_and(|s| {
+                        !self.operation_store.record(s.operation).refund_committed
+                    });
+                self.finish_session_cast(handle, false, refund);
                 continue;
             }
             match result {
                 CastStepResult::Completed => {
-                    let actual = self.abilities.session_mut(session.caster).unwrap();
+                    let actual = self.operation_store.casts.get_mut(handle).unwrap();
                     actual.stage += 1;
                     actual.selection = None;
                     let next = &self.rules.cast_steps[self.rules.abilities
@@ -261,30 +278,26 @@ impl Sim {
                         .cast_steps[usize::from(actual.stage)]
                     .0 as usize];
                     if next.input.is_none() {
-                        self.abilities.ready.set(Ready {
-                            due: self.frame,
-                            caster: session.caster,
-                        });
+                        self.set_cast_ready(handle, self.frame);
                     }
                 }
                 CastStepResult::Blocked => {
-                    self.abilities
-                        .session_mut(session.caster)
+                    self.operation_store
+                        .casts
+                        .get_mut(handle)
                         .unwrap()
                         .selection = None;
                     if step.is_none_or(|step| step.input.is_none()) {
-                        self.abilities.ready.set(Ready {
-                            due: self.frame.saturating_add(1),
-                            caster: session.caster,
-                        });
+                        self.set_cast_ready(handle, self.frame.saturating_add(1));
                     }
                 }
                 CastStepResult::Rejected => {
                     if step.is_none_or(|step| step.input.is_none()) {
-                        self.finish_session_cast(session.caster, false, true);
+                        self.finish_session_cast(handle, false, true);
                     } else {
-                        self.abilities
-                            .session_mut(session.caster)
+                        self.operation_store
+                            .casts
+                            .get_mut(handle)
                             .unwrap()
                             .selection = None;
                     }

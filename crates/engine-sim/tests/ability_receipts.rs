@@ -100,7 +100,12 @@ fn receipt_is_exact_and_observation_follows_the_live_order() {
         observed.step(&[]).unwrap();
         plain.step(&[]).unwrap();
     }
-    let cast = observed.cast_session(caster).unwrap().id;
+    let cast = observed
+        .cast_sessions(caster)
+        .into_iter()
+        .next()
+        .unwrap()
+        .id;
     assert_eq!(
         observed
             .observe_production_operation(HouseId(0), operation)
@@ -188,5 +193,5 @@ fn direct_receipt_survives_cancellation_in_the_same_frame() {
         sim.step_with_ability_receipt(&commands).unwrap().1,
         Some(operation)
     );
-    assert!(sim.cast_session(caster).is_none());
+    assert!(sim.cast_sessions(caster).into_iter().next().is_none());
 }

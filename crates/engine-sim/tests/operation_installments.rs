@@ -135,7 +135,7 @@ fn queued_and_direct_installments_compete_and_retry_in_phase_order() {
         ),
         (Some(0), 1, false)
     );
-    let session = sim.cast_session(caster).unwrap();
+    let session = sim.cast_sessions(caster).into_iter().next().unwrap();
     assert_eq!((session.charged_frames, session.paid), (0, 0));
 
     // The command credits before both schedulers. Production runs first and
@@ -151,7 +151,7 @@ fn queued_and_direct_installments_compete_and_retry_in_phase_order() {
         (sim.counter(account, money), order.progress.unwrap().whole),
         (Some(0), 2)
     );
-    let session = sim.cast_session(caster).unwrap();
+    let session = sim.cast_sessions(caster).into_iter().next().unwrap();
     assert_eq!((session.charged_frames, session.paid), (0, 0));
 
     sim.step(&[Command::AddCounter {
@@ -160,7 +160,7 @@ fn queued_and_direct_installments_compete_and_retry_in_phase_order() {
         delta: 60,
     }])
     .unwrap();
-    let session = sim.cast_session(caster).unwrap();
+    let session = sim.cast_sessions(caster).into_iter().next().unwrap();
     assert_eq!((session.charged_frames, session.paid), (1, 10));
     for _ in 0..3 {
         sim.step(&[]).unwrap();

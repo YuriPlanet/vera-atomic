@@ -177,7 +177,7 @@ fn occupied_target_retries_same_cast_and_commits_placement_and_payment_together(
         ability: place,
     }])
     .unwrap();
-    let cast = sim.cast_session(blueprint).unwrap().id;
+    let cast = sim.cast_sessions(blueprint).into_iter().next().unwrap().id;
     sim.step(&[
         spawn(block, 5, 3),
         Command::SelectAbilityTarget {
@@ -192,7 +192,7 @@ fn occupied_target_retries_same_cast_and_commits_placement_and_payment_together(
         .entities()
         .find(|&id| sim.template(id) == Some(block))
         .unwrap();
-    let waiting = sim.cast_session(blueprint).unwrap();
+    let waiting = sim.cast_sessions(blueprint).into_iter().next().unwrap();
     assert_eq!(waiting.id, cast);
     assert_eq!(waiting.stage, 0);
     assert!(waiting.selected.is_none());
@@ -221,7 +221,7 @@ fn occupied_target_retries_same_cast_and_commits_placement_and_payment_together(
         },
     ])
     .unwrap();
-    assert!(sim.cast_session(blueprint).is_none());
+    assert!(sim.cast_sessions(blueprint).into_iter().next().is_none());
     assert_eq!(sim.is_blueprint_pending(blueprint), Some(false));
     assert_eq!(sim.position(blueprint), Some(position(4, 3)));
     assert_eq!(
@@ -270,7 +270,7 @@ fn stale_caster_cannot_place_a_reused_slot() {
         ability: place,
     }])
     .unwrap();
-    let cast = sim.cast_session(old).unwrap().id;
+    let cast = sim.cast_sessions(old).into_iter().next().unwrap().id;
     sim.step(&[Command::Despawn { entity: old }, spawn(plan, 2, 2)])
         .unwrap();
     let replacement = sim.entities().next().unwrap();

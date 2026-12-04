@@ -162,7 +162,7 @@ fn more_than_the_effect_budget_can_pay_their_installment_at_the_same_frame() {
     assert_eq!(work.charge_updates, 300);
     assert_eq!(work.attempts, 0);
     for caster in casters {
-        let session = sim.cast_session(caster).unwrap();
+        let session = sim.cast_sessions(caster).into_iter().next().unwrap();
         assert_eq!((session.charged_frames, session.paid), (1, 10));
     }
 }
@@ -188,13 +188,13 @@ fn timer_credit_after_the_charge_phase_funds_one_tick_of_progress() {
     ])
     .unwrap();
     sim.step(&[]).unwrap();
-    let held = sim.cast_session(caster).unwrap();
+    let held = sim.cast_sessions(caster).into_iter().next().unwrap();
     assert_eq!(
         (held.charged_frames, held.paid, sim.counter(account, money)),
         (0, 0, Some(15))
     );
     sim.step(&[]).unwrap();
-    let next = sim.cast_session(caster).unwrap();
+    let next = sim.cast_sessions(caster).into_iter().next().unwrap();
     assert_eq!(
         (next.charged_frames, next.paid, sim.counter(account, money)),
         (1, 10, Some(5))
@@ -213,13 +213,13 @@ fn off_map_and_zero_speed_freeze_charge_and_resume_preserves_escrow() {
     sim.step(&[cast(caster, ability)]).unwrap();
     sim.step(&[change(caster, ids.counter("Enter").unwrap())])
         .unwrap();
-    let paid = sim.cast_session(caster).unwrap().paid;
-    let off_map = sim.cast_session(caster).unwrap();
+    let paid = sim.cast_sessions(caster).into_iter().next().unwrap().paid;
+    let off_map = sim.cast_sessions(caster).into_iter().next().unwrap();
     assert!(sim.position(caster).is_none());
     for _ in 0..5 {
         sim.step(&[]).unwrap();
     }
-    let held = sim.cast_session(caster).unwrap();
+    let held = sim.cast_sessions(caster).into_iter().next().unwrap();
     assert_eq!(
         (held.id, held.charged_frames, held.paid),
         (off_map.id, off_map.charged_frames, paid)
@@ -233,12 +233,15 @@ fn off_map_and_zero_speed_freeze_charge_and_resume_preserves_escrow() {
     for _ in 0..5 {
         sim.step(&[]).unwrap();
     }
-    assert_eq!(sim.cast_session(caster).unwrap().paid, paid);
+    assert_eq!(
+        sim.cast_sessions(caster).into_iter().next().unwrap().paid,
+        paid
+    );
     sim.step(&[change(caster, ids.counter("Resume").unwrap())])
         .unwrap();
     sim.step(&[]).unwrap();
     sim.step(&[]).unwrap();
-    assert!(sim.cast_session(caster).is_none());
+    assert!(sim.cast_sessions(caster).into_iter().next().is_none());
     assert!(sim.has_tag(ScopeTarget::Entity(caster), ids.tag("Done").unwrap()));
     assert_eq!(
         sim.counter(

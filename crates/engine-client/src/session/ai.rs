@@ -6,7 +6,7 @@ use std::{cmp::Reverse, collections::BTreeMap};
 
 use engine_map::{CellCoord, StaticMap};
 use engine_math::mix_u64;
-use engine_schema::{AbilityId, CostMode, Rules, TagId, TemplateId};
+use engine_schema::{AbilityId, Rules, TagId, TemplateId};
 use engine_sim::{CastId, Command, EntityId, HouseId, HouseOutcome, ScopeTarget, Sim, UiAbility};
 
 mod config;
@@ -73,23 +73,6 @@ impl Context<'_> {
             return None;
         }
         self.sim.observe_ability(self.house, unit.id, ability).ok()
-    }
-
-    fn can_prepay(&self, ability: AbilityId) -> bool {
-        let Some(def) = self.rules.abilities.get(ability.0 as usize) else {
-            return false;
-        };
-        if def.cost_mode.unwrap_or(CostMode::Prepay) != CostMode::Prepay {
-            return true;
-        }
-        def.cost.is_none_or(|cost| {
-            self.sim
-                .counter(ScopeTarget::House(self.house), cost.counter)
-                .zip(self.rules.counters().get(cost.counter.0 as usize))
-                .is_some_and(|(value, counter)| {
-                    i128::from(value) - i128::from(cost.amount) >= i128::from(counter.min)
-                })
-        })
     }
 
     fn owns_cast(&self, caster: EntityId, cast: Option<CastId>) -> bool {

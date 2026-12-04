@@ -54,6 +54,8 @@ enum Field {
 enum Write {
     Tag(TagId, bool),
     Counter(CounterId, CounterWrite),
+    /// A validated operation fee, retained until lifecycle preflight completes.
+    OperationDebit(CounterId, CounterWrite),
     Signal(EventId, TimerWrite),
     Damage(Option<WarheadId>, i128),
     Heal(i128),
@@ -73,7 +75,7 @@ enum Write {
     TransferOwner(HouseId),
     RestoreOwner,
     Transform(TemplateId, engine_schema::TransformInherit),
-    Enqueue(AbilityId),
+    Enqueue(AbilityId, Option<crate::production::ProductionCandidate>),
     Move(CellCoord),
     HouseOutcome(crate::HouseOutcome),
 }
@@ -111,6 +113,7 @@ impl Write {
         match self {
             Self::Tag(id, _) => Field::Tag(id),
             Self::Counter(id, _) => Field::Counter(id),
+            Self::OperationDebit(..) => unreachable!("operation debit must be normalized"),
             Self::Signal(id, _) => Field::Signal(id),
             Self::Damage(id, damage) => Field::Damage(id, damage < 0),
             Self::Heal(_) => Field::Heal,
@@ -141,7 +144,7 @@ impl Write {
             Self::TransferOwner(house) => Field::Owner(1, Some(house)),
             Self::RestoreOwner => Field::Owner(2, None),
             Self::Transform(template, inherit) => Field::Transform(template, inherit),
-            Self::Enqueue(ability) => Field::Enqueue(ability),
+            Self::Enqueue(ability, _) => Field::Enqueue(ability),
             Self::Move(cell) => Field::Move(cell.x, cell.y),
             Self::HouseOutcome(_) => Field::HouseOutcome,
         }
@@ -292,7 +295,7 @@ impl PendingWrite {
     ) -> Self {
         Self {
             target,
-            op: Write::Counter(
+            op: Write::OperationDebit(
                 counter,
                 CounterWrite {
                     amount: -i128::from(amount),
@@ -371,7 +374,7 @@ impl BucketWrites {
         if self.pending.is_empty() {
             return Ok(false);
         }
-        let Write::Counter(counter, fee) = debit.op else {
+        let Write::OperationDebit(counter, fee) = debit.op else {
             unreachable!("cast debit is a counter write");
         };
         let current = sim

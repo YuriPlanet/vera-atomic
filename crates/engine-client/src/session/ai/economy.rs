@@ -105,7 +105,7 @@ fn request(
             };
             if operation.phase == UiAbilityPhase::Idle
                 && !operation.busy
-                && context.can_prepay(ability)
+                && operation.upfront_affordable
             {
                 return Some(Command::RequestAbility {
                     house: context.house,
@@ -258,7 +258,7 @@ fn place(
         };
         let eligible = match operation.phase {
             UiAbilityPhase::Idle => {
-                !operation.busy && context.may_start && context.can_prepay(ability)
+                !operation.busy && context.may_start && operation.upfront_affordable
             }
             UiAbilityPhase::WaitingTarget => context.owns_cast(unit.id, operation.cast),
             _ => false,

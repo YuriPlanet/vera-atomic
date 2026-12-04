@@ -322,6 +322,7 @@ impl CanvasState {
                         .observe_ability(LOCAL_HOUSE, caster, ability)
                         .is_ok_and(|view| {
                             view.phase == engine_sim::UiAbilityPhase::Idle
+                                && view.upfront_affordable
                                 && !view.busy
                                 && !view.suspended
                         });
@@ -514,6 +515,7 @@ impl CanvasState {
                                         .observe_ability(LOCAL_HOUSE, caster, id)
                                         .is_ok_and(|view| {
                                             view.phase == engine_sim::UiAbilityPhase::Idle
+                                                && view.upfront_affordable
                                                 && !view.busy
                                                 && !view.suspended
                                         })

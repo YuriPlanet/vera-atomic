@@ -184,7 +184,7 @@ fn owner_transfer_emits_only_for_the_house_losing_its_last_tag() {
         ability,
     }])
     .unwrap();
-    let cast = sim.cast_session(captor_id).unwrap().id;
+    let cast = sim.cast_sessions(captor_id).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
         house: HouseId(1),
         caster: captor_id,

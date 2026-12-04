@@ -83,7 +83,7 @@ impl Sim {
             }
             writes.push(PendingWrite {
                 target: SlotTarget::Entity(factory),
-                op: Write::Enqueue(ability),
+                op: Write::Enqueue(ability, None),
                 rule,
                 event,
                 damage_origin: None,

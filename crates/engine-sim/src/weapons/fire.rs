@@ -252,7 +252,7 @@ impl Sim {
                     event,
                     payment: ability
                         .cost
-                        .map(|cost| (self.weapon_payer(shot.source, shot.ability), cost)),
+                        .map(|cost| (self.resolve_ability_payer(shot.source, shot.ability), cost)),
                     payment_work: true,
                     order: AdmissionOrder::PaymentFirst,
                 },
