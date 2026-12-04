@@ -4,7 +4,7 @@
 //! Bounded fixed-point line traversal for direct ground movement.
 use super::{CellCoord, Position, SimFixed, StaticMap};
 
-pub(super) fn open_cross(
+pub(crate) fn open_cross(
     map: &StaticMap,
     from: CellCoord,
     to: CellCoord,
@@ -27,7 +27,7 @@ pub(super) fn open_cross(
                 && available(CellCoord { x: to.x, y: from.y })))
 }
 
-pub(super) fn center(cell: CellCoord) -> Position {
+pub(crate) fn center(cell: CellCoord) -> Position {
     Position {
         x: SimFixed::from_bits((i64::from(cell.x) << 32) + (1 << 31)),
         y: SimFixed::from_bits((i64::from(cell.y) << 32) + (1 << 31)),
@@ -87,7 +87,7 @@ pub(crate) fn facing(from: Position, to: Position) -> u16 {
 /// Trace each crossed face in order. Exact corner crossings are reported as a
 /// diagonal so the caller can enforce both side cells. Every transition costs
 /// one work unit and overflow conservatively fails closed.
-pub(super) fn trace(
+pub(crate) fn trace(
     from: Position,
     to: Position,
     remaining: &mut usize,

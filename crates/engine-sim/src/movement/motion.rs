@@ -49,6 +49,8 @@ impl Sim {
                 if unit.request.is_some() {
                     continue;
                 }
+                let mut residual_speed = 0;
+                let mut residual_prop_speed = 0_i128;
                 let action = if let Some(to) = unit.path.front().copied() {
                     let Some(locomotor) = self.effective_ground_locomotor(entity).ok().flatten()
                     else {
@@ -142,10 +144,8 @@ impl Sim {
                         .and_then(|cell| locomotor.speed_by_land.get(cell.land_type as usize))
                         .copied()
                         .unwrap_or(0);
-                    let speed = ((((i128::from(base_speed) * i128::from(factor)) >> 32)
-                        * i128::from(terrain_speed))
-                        >> 32)
-                        .clamp(0, 1i128 << 32) as i64;
+                    let prop_speed = (i128::from(base_speed) * i128::from(factor)) >> 32;
+                    let speed = kinematics::terrain_speed(prop_speed, terrain_speed);
                     let map = self.map.as_ref().expect("moving entity has map");
                     let allows = |cell| {
                         map.cell(cell).is_some_and(|terrain| {
@@ -199,24 +199,27 @@ impl Sim {
                         let target = straight::center(to);
                         let desired_facing = straight::facing(current, target);
                         let current_facing = self.movement.anchors[i].as_ref().unwrap().facing;
-                        let difference = desired_facing.wrapping_sub(current_facing) as i16 as i32;
-                        let turn = difference.clamp(
-                            -i32::from(locomotor.turn_rate),
-                            i32::from(locomotor.turn_rate),
+                        let (facing, moving, _) = kinematics::turn_and_speed(
+                            current_facing,
+                            desired_facing,
+                            locomotor.turn_rate,
+                            locomotor.move_while_turning_angle,
+                            speed,
+                            locomotor.corner_speed_factor,
                         );
-                        let facing = current_facing.wrapping_add(turn as u16);
-                        if facing != desired_facing {
+                        let Some(speed) = moving.filter(|speed| *speed > 0) else {
                             self.movement.deltas.push(MotionDelta {
                                 entity,
                                 action: MotionAction::Turn(facing),
                             });
                             continue;
-                        }
+                        };
                         let (position, arrived) = straight::step(current, target, speed);
                         let mut crossed = [None; 2];
                         let mut count = 0;
                         let mut contact_target = None;
                         let mut contact_deferred = false;
+                        let mut yield_request = None;
                         let map = self.map.as_ref().expect("moving entity has map");
                         let clear = straight::trace(current, position, &mut 2, |a, b| {
                             if count == crossed.len()
@@ -233,19 +236,8 @@ impl Sim {
                                     },
                                 )
                             {
-                                let sides_clear = a.x == b.x
-                                    || a.y == b.y
-                                    || [CellCoord { x: a.x, y: b.y }, CellCoord { x: b.x, y: a.y }]
-                                        .into_iter()
-                                        .all(|side| {
-                                            !self
-                                                .movement
-                                                .reservations
-                                                .occupied(&self.movement.occupancy, side)
-                                        });
                                 if count == 0
                                     && a == from
-                                    && sides_clear
                                     && straight::open_cross(
                                         map,
                                         a,
@@ -254,18 +246,50 @@ impl Sim {
                                         &locomotor.speed_by_land,
                                         |_| false,
                                     )
-                                    && self
-                                        .movement
-                                        .reservations
-                                        .occupied(&self.movement.occupancy, b)
                                 {
-                                    match self.contact_candidate(entity, b, &mut contact_budget) {
-                                        Ok(Some(target)) => contact_target = Some((target, b)),
-                                        Err(()) => {
-                                            contact_exhausted = true;
-                                            contact_deferred = true;
+                                    let side = (a.x != b.x && a.y != b.y)
+                                        .then_some([
+                                            CellCoord { x: a.x, y: b.y },
+                                            CellCoord { x: b.x, y: a.y },
+                                        ])
+                                        .into_iter()
+                                        .flatten()
+                                        .find(|&cell| {
+                                            self.movement
+                                                .reservations
+                                                .occupied(&self.movement.occupancy, cell)
+                                        });
+                                    let blocked = side.or_else(|| {
+                                        self.movement
+                                            .reservations
+                                            .occupied(&self.movement.occupancy, b)
+                                            .then_some(b)
+                                    });
+                                    if let Some(blocked) = blocked {
+                                        if blocked == b {
+                                            match self.contact_candidate(
+                                                entity,
+                                                b,
+                                                &mut contact_budget,
+                                            ) {
+                                                Ok(Some(target)) => {
+                                                    contact_target = Some((target, b))
+                                                }
+                                                Err(()) => {
+                                                    contact_exhausted = true;
+                                                    contact_deferred = true;
+                                                }
+                                                Ok(None) => {}
+                                            }
                                         }
-                                        _ => {}
+                                        if contact_target.is_none() && !contact_deferred {
+                                            yield_request = Some(YieldRequest {
+                                                from: a,
+                                                to: b,
+                                                blocked,
+                                                lookahead: kinematics::lookahead(unit, current, b),
+                                            });
+                                        }
                                     }
                                 }
                                 return false;
@@ -301,6 +325,8 @@ impl Sim {
                             MotionAction::ContactDeferred
                         } else if let Some((target, cell)) = contact_target {
                             MotionAction::Contact { target, cell }
+                        } else if let Some(request) = yield_request {
+                            MotionAction::Blocked(Some(request))
                         } else if !clear || !attachments_fit {
                             MotionAction::StraightBlocked
                         } else {
@@ -328,6 +354,7 @@ impl Sim {
                             }
                         };
                         self.movement.deltas.push(MotionDelta { entity, action });
+                        self.plan_residual(entity, action, current, speed, prop_speed);
                         continue;
                     }
                     if unit.retreat {
@@ -384,34 +411,38 @@ impl Sim {
                         _ => unreachable!("path moves to a neighboring cell"),
                     };
                     let facing = self.movement.anchors[i].as_ref().unwrap().facing;
-                    let difference = desired_facing.wrapping_sub(facing) as i16 as i32;
-                    let step = difference.clamp(
-                        -i32::from(locomotor.turn_rate),
-                        i32::from(locomotor.turn_rate),
+                    let (facing, moving, _) = kinematics::turn_and_speed(
+                        facing,
+                        desired_facing,
+                        locomotor.turn_rate,
+                        locomotor.move_while_turning_angle,
+                        speed,
+                        locomotor.corner_speed_factor,
                     );
-                    let facing = facing.wrapping_add(step as u16);
-                    if facing != desired_facing {
+                    let Some(speed) = moving.filter(|speed| *speed > 0) else {
                         self.movement.deltas.push(MotionDelta {
                             entity,
                             action: MotionAction::Turn(facing),
                         });
                         continue;
-                    }
+                    };
+                    residual_speed = speed;
+                    residual_prop_speed = prop_speed;
                     let reserve = unit.reserved.is_none();
-                    let side_blocked = to.x != from.x
-                        && to.y != from.y
-                        && [
+                    let side_blocked = (to.x != from.x && to.y != from.y)
+                        .then_some([
                             CellCoord { x: to.x, y: from.y },
                             CellCoord { x: from.x, y: to.y },
-                        ]
+                        ])
                         .into_iter()
-                        .any(|side| {
+                        .flatten()
+                        .find(|&side| {
                             self.movement
                                 .reservations
                                 .occupied(&self.movement.occupancy, side)
                         });
                     if reserve
-                        && !side_blocked
+                        && side_blocked.is_none()
                         && self
                             .movement
                             .reservations
@@ -426,14 +457,20 @@ impl Sim {
                             Ok(None) => MotionAction::Blocked(Some(YieldRequest {
                                 from,
                                 to,
-                                next: unit.path.get(1).copied(),
+                                blocked: to,
+                                lookahead: kinematics::lookahead(
+                                    unit,
+                                    self.entities.positions[i],
+                                    to,
+                                ),
                             })),
                         }
-                    } else if reserve && side_blocked {
+                    } else if reserve && side_blocked.is_some() {
                         MotionAction::Blocked(Some(YieldRequest {
                             from,
                             to,
-                            next: unit.path.get(1).copied(),
+                            blocked: side_blocked.expect("blocked side"),
+                            lookahead: kinematics::lookahead(unit, self.entities.positions[i], to),
                         }))
                     } else {
                         let movement = &mut self.movement;
@@ -449,7 +486,7 @@ impl Sim {
                             continue;
                         }
                         if !reserve
-                            && side_blocked
+                            && side_blocked.is_some()
                             && self.entities.positions[i].cell_floor() == from
                             && position.cell_floor() != from
                         {
@@ -511,6 +548,13 @@ impl Sim {
                     MotionAction::Ready
                 };
                 self.movement.deltas.push(MotionDelta { entity, action });
+                self.plan_residual(
+                    entity,
+                    action,
+                    self.entities.positions[i],
+                    residual_speed,
+                    residual_prop_speed,
+                );
             }
         }
         self.movement.contact_work_remaining = contact_budget;

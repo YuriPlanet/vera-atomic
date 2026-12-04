@@ -6,7 +6,9 @@
 
 生产是技能的真子集，队列和产物落位的特化建立在共享技能与操作账本之上；参见[技能](abilities.md)和[生产](production.md)。
 
-当前自由空间运动专题将冲量、受控飞行和弹体收敛到统一运动体存储与两阶段步进，共享碰撞预算。代码格式为 Rules V26 / State Hash V37 / Replay V35；专题验收及跨平台规模验证以本次检查结果为准。[飞行与碰撞](projectile-flight.md)
+[PR #66](https://github.com/YuriPlanet/vera-atomic/pull/66) 统一自由空间运动体，格式为 Rules V26 / State Hash V37 / Replay V35；Windows 与 Linux 六组 32 玩家、20,000 实体规模回放各 500 帧逐帧一致，并覆盖满世界变形。[规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904) · [飞行与碰撞](projectile-flight.md)
+
+当前地面移动专题的代码格式为 Rules V27 / State Hash V38 / Replay V36；纯 INI 手感用例、专题门禁、规模性能及用户窗口手感均以本专题验收结果为准。[移动规则](rule-compiler.md#地形材料与移动) · [验收原稿](../crates/engine-sim/tests/pathfinding_feel.rs)
 
 ---
 

@@ -115,7 +115,7 @@ pub(crate) fn compute_unsupported(
                             && if movement::is_ground_mode(l.mode) {
                                 has_map
                                     && valid_speed(l.speed)
-                                    && l.turn_rate <= 32768
+                                    && valid_ground_motion(l)
                                     && l.speed_by_land.iter().all(|speed| *speed >= 0)
                                     && valid_ground_surfaces(l.surfaces)
                             } else {
@@ -514,6 +514,11 @@ fn status_value_supported(rules: &Rules, input: ValueInput) -> bool {
         })
 }
 
+fn valid_ground_motion(locomotor: &engine_schema::LocomotorDef) -> bool {
+    locomotor.turn_rate <= 32768
+        && locomotor.move_while_turning_angle <= 32768
+        && (1..=(1_i64 << 32)).contains(&locomotor.corner_speed_factor)
+}
 fn valid_speed(speed: Option<i64>) -> bool {
     speed.is_some_and(|value| (1..=(1i64 << 32)).contains(&value))
 }
@@ -522,14 +527,7 @@ fn valid_contact(rules: &Rules, locomotor: &engine_schema::LocomotorDef) -> bool
     let has_tags = !locomotor.crush_tags.is_empty();
     (!has_tags && locomotor.crush_filter.is_none())
         || (has_tags
-            && matches!(
-                locomotor.mode,
-                Some(
-                    engine_schema::LocomotorMode::GroundTrack
-                        | engine_schema::LocomotorMode::GroundWheel
-                        | engine_schema::LocomotorMode::Infantry
-                )
-            )
+            && matches!(locomotor.mode, Some(engine_schema::LocomotorMode::Ground))
             && locomotor
                 .crush_tags
                 .iter()

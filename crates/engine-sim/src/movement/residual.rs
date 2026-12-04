@@ -1,0 +1,235 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Bounded continuation of a successfully reached path point within one frame.
+use super::*;
+
+impl Sim {
+    pub(super) fn plan_residual(
+        &mut self,
+        entity: SlotHandle,
+        first: MotionAction,
+        initial: Position,
+        speed: i64,
+        prop_speed: i128,
+    ) {
+        let (from, at, facing, arrived) = match first {
+            MotionAction::Travel {
+                to,
+                position,
+                facing,
+                arrived,
+                ..
+            }
+            | MotionAction::Straight {
+                to,
+                position,
+                facing,
+                arrived,
+                ..
+            } => (to, position, facing, arrived),
+            _ => return,
+        };
+        if !arrived || speed <= 0 {
+            return;
+        }
+        let Some(unit) = self.movement.units.get(entity.slot) else {
+            return;
+        };
+        if unit.combat_paused
+            || unit.retreat
+            || unit.request.is_some()
+            || unit.orders.front().is_some_and(|order| {
+                matches!(
+                    order.kind,
+                    OrderKind::YieldPending | OrderKind::Yielding | OrderKind::Stopping
+                )
+            })
+        {
+            return;
+        }
+        let Some(to) = unit.path.get(1).copied() else {
+            return;
+        };
+        let Some(id) = self.effective_ground_locomotor(entity).ok().flatten() else {
+            return;
+        };
+        let locomotor = &self.rules.locomotors[id.0 as usize];
+        if !locomotor.carry_over_residual
+            || locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
+        {
+            return;
+        }
+        let dx = i128::from(at.x.to_bits()) - i128::from(initial.x.to_bits());
+        let dy = i128::from(at.y.to_bits()) - i128::from(initial.y.to_bits());
+        let squared = (dx * dx + dy * dy) as u128;
+        let root = squared.isqrt();
+        let spent = root + u128::from(root * root != squared);
+        // Convert the first segment to used frame time before applying a new corner factor.
+        let one = 1_i128 << 32;
+        let used_time = ((spent as i128 * one) + i128::from(speed) - 1) / i128::from(speed);
+        let terrain_speed = self
+            .map
+            .as_ref()
+            .and_then(|map| map.cell(at.cell_floor()))
+            .and_then(|cell| locomotor.speed_by_land.get(cell.land_type as usize))
+            .copied()
+            .unwrap_or(0);
+        let next_base = i128::from(kinematics::terrain_speed(prop_speed, terrain_speed));
+        let left = ((next_base * (one - used_time).max(0)) >> 32) as i64;
+        if left <= 0 {
+            return;
+        }
+        let previous = self.movement.anchors[entity.slot as usize]
+            .as_ref()
+            .expect("ground anchor")
+            .facing;
+        let used = (facing.wrapping_sub(previous) as i16 as i32)
+            .unsigned_abs()
+            .min(u32::from(locomotor.turn_rate));
+        let budget = locomotor.turn_rate - used as u16;
+        let target = straight::center(to);
+        let desired = straight::facing(at, target);
+        let (next_facing, next_speed, _) = kinematics::turn_and_speed(
+            facing,
+            desired,
+            budget,
+            locomotor.move_while_turning_angle,
+            left,
+            locomotor.corner_speed_factor,
+        );
+        let Some(next_speed) = next_speed.filter(|speed| *speed > 0) else {
+            if next_facing != facing {
+                self.movement.deltas.push(MotionDelta {
+                    entity,
+                    action: MotionAction::Turn(next_facing),
+                });
+            }
+            return;
+        };
+        let map = self.map.as_ref().expect("moving entity has map");
+        let allows = |cell| {
+            map.cell(cell).is_some_and(|terrain| {
+                terrain.allows_surface(locomotor.surfaces.0)
+                    && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
+            })
+        };
+        if !allows(from) {
+            return;
+        }
+        let (position, reached) = straight::step(at, target, next_speed);
+        let destination = position.cell_floor();
+        if self.entities.attachment_children.get(entity.slot).is_some() {
+            let Some(terrain) = map.cell(destination) else {
+                return;
+            };
+            if !topology::attachment_positions_representable(
+                &self.rules,
+                &self.entities,
+                entity,
+                SpatialPose {
+                    position,
+                    z: engine_math::terrain_level_z(terrain.height),
+                    layer: self.entities.layers[entity.slot as usize],
+                    surface_id: self.entities.surfaces[entity.slot as usize],
+                },
+                next_facing,
+            ) {
+                return;
+            }
+        }
+        let straight_segment = kinematics::is_straight(from, to);
+        let action = if straight_segment {
+            let mut crossed = [None; 2];
+            let mut count = 0;
+            let clear = straight::trace(at, position, &mut 2, |a, b| {
+                if count == crossed.len()
+                    || !straight::open_cross(
+                        map,
+                        a,
+                        b,
+                        locomotor.surfaces.0,
+                        &locomotor.speed_by_land,
+                        |cell| {
+                            self.movement
+                                .reservations
+                                .occupied(&self.movement.occupancy, cell)
+                        },
+                    )
+                {
+                    return false;
+                }
+                crossed[count] = Some(b);
+                count += 1;
+                true
+            });
+            if !clear {
+                return;
+            }
+            if count > 0 {
+                self.movement
+                    .reservations
+                    .set(&self.movement.occupancy, from, false);
+                for cell in crossed.into_iter().flatten() {
+                    self.movement
+                        .reservations
+                        .set(&self.movement.occupancy, cell, true);
+                }
+            }
+            MotionAction::Straight {
+                from,
+                to: destination,
+                position,
+                facing: next_facing,
+                arrived: reached,
+                crossed,
+            }
+        } else {
+            if !map.can_cross_surfaces(from, to, locomotor.surfaces.0) || !allows(to) {
+                return;
+            }
+            if to.x != from.x && to.y != from.y {
+                for side in [
+                    CellCoord { x: from.x, y: to.y },
+                    CellCoord { x: to.x, y: from.y },
+                ] {
+                    if !allows(side)
+                        || self
+                            .movement
+                            .reservations
+                            .occupied(&self.movement.occupancy, side)
+                    {
+                        return;
+                    }
+                }
+            }
+            if self
+                .movement
+                .reservations
+                .occupied(&self.movement.occupancy, to)
+            {
+                return;
+            }
+            if destination != from && destination != to {
+                return;
+            }
+            self.movement
+                .reservations
+                .set(&self.movement.occupancy, to, true);
+            if reached {
+                self.movement
+                    .reservations
+                    .set(&self.movement.occupancy, from, false);
+            }
+            MotionAction::Travel {
+                from,
+                to,
+                position,
+                facing: next_facing,
+                reserve: true,
+                arrived: reached,
+            }
+        };
+        self.movement.deltas.push(MotionDelta { entity, action });
+    }
+}

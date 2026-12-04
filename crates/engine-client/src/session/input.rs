@@ -30,12 +30,7 @@ pub(super) fn template_capabilities(rules: &Rules) -> Vec<TemplateCapabilities> 
                     .is_some_and(|locomotor| {
                         matches!(
                             locomotor.mode,
-                            Some(
-                                LocomotorMode::GroundTrack
-                                    | LocomotorMode::GroundWheel
-                                    | LocomotorMode::Infantry
-                                    | LocomotorMode::Teleport
-                            )
+                            Some(LocomotorMode::Ground | LocomotorMode::Teleport)
                         )
                     }),
             air_movable: template

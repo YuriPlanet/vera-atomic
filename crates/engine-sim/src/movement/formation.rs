@@ -325,30 +325,35 @@ impl Sim {
                     .expect("validated actor")
             })
             .collect();
-        source.sort_by_key(|e| {
-            let c = self.movement.anchors[e.slot as usize]
+        let source_cell = |entity: SlotHandle| {
+            self.movement.anchors[entity.slot as usize]
                 .as_ref()
-                .unwrap()
+                .expect("validated anchor")
                 .cell
-                .unwrap();
-            (c.y, c.x, *e)
+                .expect("validated cell")
+        };
+        let (sum_x, sum_y) = source.iter().fold((0_i128, 0_i128), |(x, y), &entity| {
+            let cell = source_cell(entity);
+            (x + i128::from(cell.x), y + i128::from(cell.y))
         });
-        let cells: Vec<_> = source
+        let count = source.len() as i128;
+        let &anchor_entity = source
             .iter()
-            .map(|entity| {
-                self.movement.anchors[entity.slot as usize]
-                    .as_ref()
-                    .unwrap()
-                    .cell
-                    .unwrap()
+            .min_by_key(|&&entity| {
+                let cell = source_cell(entity);
+                let dx = i128::from(cell.x) * count - sum_x;
+                let dy = i128::from(cell.y) * count - sum_y;
+                (dx * dx + dy * dy, cell.y, cell.x, entity)
             })
-            .collect();
-        let min_x = cells.iter().map(|c| c.x).min().unwrap();
-        let max_x = cells.iter().map(|c| c.x).max().unwrap();
-        let min_y = cells.iter().map(|c| c.y).min().unwrap();
-        let max_y = cells.iter().map(|c| c.y).max().unwrap();
-        let center_x = (i64::from(min_x) + i64::from(max_x)).div_euclid(2);
-        let center_y = (i64::from(min_y) + i64::from(max_y)).div_euclid(2);
+            .expect("nonempty validated formation");
+        let anchor = source_cell(anchor_entity);
+        source.sort_unstable_by_key(|&entity| {
+            let cell = source_cell(entity);
+            let dx = i128::from(cell.x) - i128::from(anchor.x);
+            let dy = i128::from(cell.y) - i128::from(anchor.y);
+            (dx * dx + dy * dy, cell.y, cell.x, entity)
+        });
+        let cells: Vec<_> = source.iter().copied().map(source_cell).collect();
         let bounds = map
             .bounds()
             .expect("orders have valid points on a nonempty map");
@@ -395,21 +400,35 @@ impl Sim {
             let mut checked = contact_checks;
             let mut exhausted = false;
             for (i, cell) in cells.iter().enumerate() {
-                let x = i64::from(target.x) + i64::from(cell.x) - center_x;
-                let y = i64::from(target.y) + i64::from(cell.y) - center_y;
-                if let (Ok(x), Ok(y)) = (i32::try_from(x), i32::try_from(y))
-                    && let Some(index) = bounds.index(CellCoord { x, y })
-                {
+                let dx = i64::from(cell.x) - i64::from(anchor.x);
+                let dy = i64::from(cell.y) - i64::from(anchor.y);
+                // Preserve relative formation first, then try its radial direction.
+                // Unassigned members share the single bounded augmenting search below.
+                for (ox, oy) in [(dx, dy), (dx.signum(), dy.signum())] {
+                    let x = i64::from(target.x) + ox;
+                    let y = i64::from(target.y) + oy;
+                    let (Ok(x), Ok(y)) = (i32::try_from(x), i32::try_from(y)) else {
+                        continue;
+                    };
                     let destination = CellCoord { x, y };
-                    if checked >= FORMATION_LIMIT {
+                    let Some(index) = bounds.index(destination) else {
+                        continue;
+                    };
+                    if formation_spend(&mut checked).is_err() {
                         exhausted = true;
                         break;
                     }
-                    checked += 1;
                     if picked[index.as_usize()] != stamp && available(source[i], destination) {
                         picked[index.as_usize()] = stamp;
                         destinations[i] = Some(destination);
+                        break;
                     }
+                    if dx == dx.signum() && dy == dy.signum() {
+                        break;
+                    }
+                }
+                if exhausted {
+                    break;
                 }
             }
             if !exhausted && destinations.iter().any(Option::is_none) {

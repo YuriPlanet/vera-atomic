@@ -22,7 +22,7 @@ mod command;
 use command::commands_to;
 
 const MAGIC: &[u8; 7] = b"VAREPL\0";
-const VERSION: u8 = 35;
+const VERSION: u8 = 36;
 pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_FRAMES: usize = 1_000_000;
 const MAX_COMMANDS: usize = MAX_ENTITIES + MAX_PLAYERS as usize;
@@ -392,7 +392,7 @@ mod tests {
 
     #[test]
     fn ability_target_and_cancel_layout_and_validation() {
-        assert_eq!(VERSION, 35);
+        assert_eq!(VERSION, 36);
         let house = HouseId(MAX_PLAYERS - 1);
         let caster = EntityId::from_wire((4u64 << 32) | 1).unwrap();
         let entity = EntityId::from_wire((2u64 << 32) | 7).unwrap();

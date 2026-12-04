@@ -7,11 +7,13 @@ mod contact;
 mod formation;
 mod frame;
 mod hash;
+mod kinematics;
 mod motion;
 mod motion_commit;
 mod occupancy;
 mod orders;
 mod relocation;
+mod residual;
 pub(super) mod straight;
 mod yielding;
 
@@ -28,12 +30,7 @@ const RETRY_LIMIT: u8 = 8;
 pub(crate) fn is_ground_mode(mode: Option<engine_schema::LocomotorMode>) -> bool {
     matches!(
         mode,
-        Some(
-            engine_schema::LocomotorMode::GroundTrack
-                | engine_schema::LocomotorMode::GroundWheel
-                | engine_schema::LocomotorMode::Infantry
-                | engine_schema::LocomotorMode::Teleport
-        )
+        Some(engine_schema::LocomotorMode::Ground | engine_schema::LocomotorMode::Teleport)
     )
 }
 
@@ -56,6 +53,11 @@ pub struct MovementWork {
     pub search_pops: usize,
     pub pending: usize,
     pub candidate_checks: usize,
+    pub zone_rejects: usize,
+    pub zone_build_cells: usize,
+    pub zone_build_deferred: usize,
+    pub projection_checks: usize,
+    pub smooth_checks: usize,
     pub orders_accepted: usize,
     pub requests_out_of_order: bool,
     pub yield_requests: usize,
@@ -122,10 +124,16 @@ struct Anchor {
     cell: Option<CellCoord>,
     facing: u16,
 }
+#[derive(Clone, Copy)]
+struct ProjectedGoal {
+    requested: CellCoord,
+    effective: CellCoord,
+}
 #[derive(Clone, Default)]
 struct Unit {
     path: VecDeque<CellCoord>,
     straight: bool,
+    projected_goal: Option<ProjectedGoal>,
     orders: VecDeque<Order>,
     request: Option<(u64, SlotHandle)>,
     retries: u8,
@@ -143,6 +151,13 @@ struct Unit {
     force_movement: bool,
     guard_retry_at: Option<u64>,
     last_contact: Option<(SlotHandle, CellCoord)>,
+}
+impl Unit {
+    fn effective_path_goal(&self, requested: CellCoord) -> CellCoord {
+        self.projected_goal
+            .filter(|goal| goal.requested == requested)
+            .map_or(requested, |goal| goal.effective)
+    }
 }
 #[derive(Default)]
 pub(super) struct Movement {
@@ -220,7 +235,8 @@ enum MotionAction {
 struct YieldRequest {
     from: CellCoord,
     to: CellCoord,
-    next: Option<CellCoord>,
+    blocked: CellCoord,
+    lookahead: [Option<CellCoord>; 9],
 }
 
 fn ground_spawn_cell_at_center(position: Position) -> Option<CellCoord> {
@@ -367,9 +383,10 @@ impl Sim {
     }
     /// Suspend incompatible queued searches and wake them only on a profile edge.
     pub(super) fn ground_locomotor_changed(&mut self, entity: SlotHandle) {
-        let Some(unit) = self.movement.units.get(entity.slot) else {
+        let Some(unit) = self.movement.units.get_mut(entity.slot) else {
             return;
         };
+        let projected = unit.projected_goal.take().is_some();
         if unit.orders.is_empty() && unit.chase_destination.is_none() {
             return;
         }
@@ -387,7 +404,21 @@ impl Sim {
             .units
             .get_mut(entity.slot)
             .expect("checked unit");
+        if projected && unit.reserved.is_some() {
+            // Finish or release the already occupied transition before replanning.
+            unit.path.truncate(1);
+        }
         if compatible {
+            if projected && unit.reserved.is_none() {
+                unit.path.clear();
+                unit.straight = false;
+                if unit.request.is_none() {
+                    let request = (self.frame, entity);
+                    unit.request = Some(request);
+                    self.movement.requests.insert(request);
+                }
+                self.movement.active.set(entity.slot as usize, true);
+            }
             if unit.surface_paused {
                 self.movement.active.set(entity.slot as usize, true);
             }

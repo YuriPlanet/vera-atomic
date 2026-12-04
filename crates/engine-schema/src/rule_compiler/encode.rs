@@ -128,7 +128,7 @@ plain_enum!(TriggerMode { TriggerMode::Active => 0, TriggerMode::Auto => 1 });
 plain_enum!(CostMode { CostMode::Prepay => 0, CostMode::DuringCharge => 1, CostMode::PayOnCast => 2 });
 plain_enum!(QueueMode { QueueMode::SingleThread => 0, QueueMode::MultiThreadParallel => 1 });
 plain_enum!(SourceLost { SourceLost::Keep => 0, SourceLost::Detach => 1, SourceLost::Transfer => 2 });
-plain_enum!(LocomotorMode { LocomotorMode::GroundTrack => 0, LocomotorMode::GroundWheel => 1, LocomotorMode::Infantry => 2, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4, LocomotorMode::Teleport => 5 });
+plain_enum!(LocomotorMode { LocomotorMode::Ground => 0, LocomotorMode::Flight => 3, LocomotorMode::Ballistic => 4, LocomotorMode::Teleport => 5 });
 plain_enum!(InitialAim { InitialAim::None => 0, InitialAim::Full => 1, InitialAim::Horizontal => 2 });
 plain_enum!(SplashShape { SplashShape::Circle => 0, SplashShape::Square => 1, SplashShape::Sphere => 2 });
 plain_enum!(AreaSort { AreaSort::Nearest => 0, AreaSort::Farthest => 1, AreaSort::LowestHp => 2, AreaSort::DeterministicRandom => 3, AreaSort::HighestPriority => 4 });
@@ -542,6 +542,9 @@ record!(LocomotorDef {
     surfaces,
     speed_by_land,
     turn_rate,
+    move_while_turning_angle,
+    corner_speed_factor,
+    carry_over_residual,
     crush_tags,
     crush_filter,
     vector_motion
@@ -607,7 +610,7 @@ record!(TileResourceDef {
 });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 26];
+    let mut out = vec![0x56, 0x41, 0, 27];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);

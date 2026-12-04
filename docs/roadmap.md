@@ -6,9 +6,10 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 ## 当前基线与阶段总览
 
-- **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；M4c-1 双平台规模回放已通过。#64 合并基线为 **Rules V26 / State Hash V36 / Replay V34**；当前自由空间运动专题代码格式为 **Rules V26 / State Hash V37 / Replay V35**。
+- **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；#64 为 **Rules V26 / State Hash V36 / Replay V34**；#66 为 **Rules V26 / State Hash V37 / Replay V35**。当前地面移动专题代码格式为 **Rules V27 / State Hash V38 / Replay V36**。
 - **产品边界锁定**：外部启动器为 CnCNet 客户端，本仓库**只负责局内引擎**（不开发局外大厅、联机房间或主菜单壳 UI）。
-- **自由空间运动底座**以单一运动体存储和两阶段步进处理冲量、受控飞行和弹体，共享碰撞预算。专题验收和跨平台规模验证以本次检查结果为准。[飞行与碰撞](projectile-flight.md)
+- **自由空间运动底座**以单一运动体存储和两阶段步进处理冲量、受控飞行和弹体，共享碰撞预算；#66 六组 32 玩家、20,000 实体各 500 帧规模回放及满世界变形在 Windows/Linux 逐帧一致。[规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904) · [飞行与碰撞](projectile-flight.md)
+- **地面移动手感**正在验证可配置转弯、余量与绕障，以及友军让格、编队和静态连通域；运行回归、规模性能和窗口手感以本专题验收结果为准。[纯 INI 场景](../crates/engine-sim/tests/pathfinding_feel.rs)
 
 | 阶段 | 状态 | 核心定位与验证门禁 |
 | :--- | :--- | :--- |
@@ -95,7 +96,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] 交付单厂 FIFO 生产队列、成功入队扣费、堵塞等待、真实出厂事件与销毁退款。规则 V16、状态 V23、录像 V21。[运行契约与回归](production.md)
 - [x] 扩展 `QueueManager` 支持双模生产配置（`Scope=Entity` 每厂独立产线为默认，`Scope=House` 阵营共享队列配主厂失效回退，均支持 `SingleThread` / `MultiThread_Parallel` 与 `Concurrency`）与 `ModifierStack` 速率倍乘（`BuildSpeed` / `RechargeSpeed`，支持归零暂停与变更时惰性重算进度）。
 - [x] 验收陆地多格建筑蓝图确认、出厂集结与父子数据链失联的 `Keep` 和 `Detach`。海陆混合占地、`Bib`、最近边缘测距、碾压与 `Transfer` 列入后续切片；当时 `Transfer` 可解析但运行期未支持，M4c-1 已通过本机回归。[黄金 05](production.md#工厂数据链与集结)
-- [x] 友军局部主动让格。实际阻塞时，闲置的同联盟单格单位按固定四邻格顺序寻找空位，以现有移动速率让出一格。保留敌军卡位、移动预留和离散停格。单格产品的工厂出口复用相同逻辑。[纯 INI 回归](../crates/engine-sim/tests/local_yield.rs) · [规模场景](../crates/engine-client/src/bin/support/scale_yielding.rs)
+- [x] 友军局部主动让格。M3 当时按固定四邻格顺序寻找空位。当前地面移动专题扩展为八邻域：有行进方向时优先侧向，无方向入口保留原四邻优先顺序，再检查斜向；让格仍遵守地形、占位和斜角通行限制。保留敌军卡位、移动预留和离散停格；单格产品的工厂出口复用此逻辑。[纯 INI 回归](../crates/engine-sim/tests/local_yield.rs) · [规模场景](../crates/engine-client/src/bin/support/scale_yielding.rs)
 - [x] 黄金 06 按 House 累计实际出厂并完成奖励排产，覆盖余量、工厂等待、退款补发和阵营隔离。黄金 02 验收固定路线、原子采矿转移及本 House 卸货。规则 V17、状态 V24、录像 V22。[生产与经济回归](production.md)
 - [x] 黄金 02、04、05、06 原稿进入运行时回归。规则 V19、状态 V26、录像 V24。
 - [x] M3 审查整改统一调度与取消，支持区域目标组、事件入队、出厂效果链与动态数据链，修正变形锚点和蓝图显示。规则 V20、状态 V27、录像 V25。[技能](abilities.md) · [生产](production.md) · [拓扑](topology.md)

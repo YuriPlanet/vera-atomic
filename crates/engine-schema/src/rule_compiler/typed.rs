@@ -105,9 +105,7 @@ pub enum SourceLost {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LocomotorMode {
-    GroundTrack,
-    GroundWheel,
-    Infantry,
+    Ground,
     Flight,
     Ballistic,
     Teleport,
@@ -577,6 +575,11 @@ pub struct LocomotorDef {
     pub speed_by_land: [i64; 9],
     /// Ground turn limit in 1/65536 turns per frame; 32768 is immediate.
     pub turn_rate: u16,
+    /// Maximum angular error for moving while turning, in 1/65536 turns.
+    pub move_while_turning_angle: u16,
+    /// Speed factor during an incomplete turn, in Q32.32.
+    pub corner_speed_factor: i64,
+    pub carry_over_residual: bool,
     pub crush_tags: Vec<TagId>,
     pub crush_filter: Option<FilterId>,
     pub vector_motion: Option<VectorMotionDef>,
@@ -589,6 +592,9 @@ impl Default for LocomotorDef {
             surfaces: SurfaceMask::GROUND,
             speed_by_land: [1_i64 << 32; 9],
             turn_rate: 32768,
+            move_while_turning_angle: 0,
+            corner_speed_factor: 1_i64 << 32,
+            carry_over_residual: true,
             crush_tags: Vec::new(),
             crush_filter: None,
             vector_motion: None,

@@ -21,6 +21,13 @@ impl Movement {
             h.u8(1);
             hash_cell_option(h, unit.reserved);
             h.u8(unit.straight as u8);
+            if let Some(goal) = unit.projected_goal {
+                h.u8(1);
+                hash_cell(h, goal.requested);
+                hash_cell(h, goal.effective);
+            } else {
+                h.u8(0);
+            }
             h.u8(unit.retreat as u8);
             h.u8(unit.surface_paused as u8);
             if let Some((target, cell)) = unit.last_contact {
@@ -87,6 +94,7 @@ impl Movement {
                 }
             }
         }
+        self.search.hash_zones(h);
         match self.combat_cursor {
             Some(slot) => {
                 h.u8(1);

@@ -29,9 +29,9 @@ Height=3
 
 #64 将实体持久 XYZ 的所有权统一交给 `EntityStore` 的世界位姿；空军、冲量和弹道积分时从该位姿与各自的速度、方向等运动状态构造临时提案。目标、航路和发射高度仍保留各自含义。状态编码对权威 XYZ 只写一次，不改变规则 INI；#64 的回归覆盖碰撞预算耗尽、落地占格与轨迹事件，并复验录像。[位姿提交](../crates/engine-sim/src/entity_view.rs) · [运动核](../crates/engine-sim/src/vector_motion.rs) · [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)
 
-自由空间运动专题将冲量、受控飞行和弹体收敛为 `EntityStore` 中的一张 `VectorBody` 表。导引和触地策略与帧内实体、弹体阶段正交；两阶段使用同一碰撞预算，实体阶段先执行，剩余预算供弹体阶段使用。预算耗尽时丢弃尚未提交的提案；如果实体阶段持续耗尽预算，弹体可能持续延迟。专题代码格式为 Rules V26 / State Hash V37 / Replay V35。[运动体](../crates/engine-sim/src/vector_body.rs)
+[PR #66](https://github.com/YuriPlanet/vera-atomic/pull/66) 将冲量、受控飞行和弹体收敛为 `EntityStore` 中的一张 `VectorBody` 表。导引和触地策略与帧内实体、弹体阶段正交；两阶段使用同一碰撞预算，实体阶段先执行，剩余预算供弹体阶段使用。预算耗尽时丢弃尚未提交的提案；如果实体阶段持续耗尽预算，弹体可能持续延迟。该历史基线格式为 Rules V26 / State Hash V37 / Replay V35。[运动体](../crates/engine-sim/src/vector_body.rs)
 
-生命周期回归通过纯 INI 配置冲量、移动器状态覆盖、受控航点和落地事件，并检查实体身份、位姿、标签、空中筛选与安全占格。专题运行时验收和跨平台规模结果以本次检查为准。[生命周期测试](../crates/engine-sim/src/vector_body/lifecycle_tests.rs)
+生命周期回归通过纯 INI 配置冲量、移动器状态覆盖、受控航点和落地事件，并检查实体身份、位姿、标签、空中筛选与安全占格。#66 的六组 32 玩家、20,000 实体各 500 帧规模回放及满世界变形在 Windows/Linux 逐帧一致。[生命周期测试](../crates/engine-sim/src/vector_body/lifecycle_tests.rs) · [规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904)
 
 ## 向量运动参数
 
