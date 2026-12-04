@@ -33,6 +33,9 @@ pub fn advance_deadline(
 }
 
 pub fn alpha(now: std::time::Instant, next_tick: std::time::Instant, period: Duration) -> f32 {
+    if period.is_zero() {
+        return 1.0;
+    }
     (1.0 - next_tick.saturating_duration_since(now).as_secs_f64() / period.as_secs_f64())
         .clamp(0.0, 1.0) as f32
 }
@@ -53,7 +56,29 @@ pub fn edge_direction(pointer: [f32; 2], size: [f32; 2]) -> [f32; 2] {
     })
 }
 
+/// Nonfinite display fractions snap to the current observation.
+pub fn display_alpha(alpha: f32) -> f32 {
+    if alpha.is_finite() {
+        alpha.clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
+/// Interpolate the shortest unsigned-turn arc; half turns resolve consistently.
+pub fn short_arc(previous: u16, current: u16, alpha: f32) -> u16 {
+    let alpha = display_alpha(alpha);
+    let delta = i32::from(current.wrapping_sub(previous) as i16);
+    previous.wrapping_add((delta as f32 * alpha).round() as i32 as u16)
+}
+
 fn coordinate(old: i64, new: i64, alpha: f32) -> i64 {
+    if alpha == 0.0 {
+        return old;
+    }
+    if alpha == 1.0 {
+        return new;
+    }
     (old as f64 + (new as f64 - old as f64) * f64::from(alpha)).round() as i64
 }
 
@@ -69,8 +94,11 @@ pub fn interpolate(
     if previous.frame.checked_add(1) != Some(current.frame) {
         return (frame, sprites);
     }
+    let alpha = display_alpha(alpha);
+    if alpha == 1.0 {
+        return (frame, sprites);
+    }
     let old: HashMap<Handle, &Entity> = previous.entities.iter().map(|e| (e.handle, e)).collect();
-    let alpha = alpha.clamp(0.0, 1.0);
     let mut offsets = HashMap::with_capacity(frame.entities.len());
     for entity in &mut frame.entities {
         if let Some(prior) = old.get(&entity.handle).filter(|prior| {
@@ -80,6 +108,10 @@ pub fn interpolate(
             entity.x = coordinate(prior.x, entity.x, alpha);
             entity.y = coordinate(prior.y, entity.y, alpha);
             entity.z = coordinate(prior.z, entity.z, alpha);
+            entity.facing = short_arc(prior.facing, entity.facing, alpha);
+            if let (Some(old), Some(current)) = (prior.turret_facing, entity.turret_facing) {
+                entity.turret_facing = Some(short_arc(old, current, alpha));
+            }
             let offset = [entity.x, entity.y, entity.z].map(|v| v as f64 / 4_294_967_296.0);
             let original = original.map(|v| v as f64 / 4_294_967_296.0);
             offsets.insert(
@@ -250,6 +282,7 @@ mod tests {
         assert_eq!(alpha(base, base + period, period), 0.0);
         assert_eq!(alpha(base + period, base + period, period), 1.0);
         assert!(tick_interval(25).is_none());
+        assert_eq!(alpha(base, base, Duration::ZERO), 1.0);
     }
 
     #[test]
@@ -257,5 +290,90 @@ mod tests {
         assert_eq!(edge_direction([0.0, 50.0], [100.0, 100.0]), [-1.0, 0.0]);
         assert_eq!(edge_direction([50.0, 50.0], [100.0, 100.0]), [0.0, 0.0]);
         assert_eq!(edge_direction([-1.0, 50.0], [100.0, 100.0]), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn orientation_interpolates_short_arcs_only_for_continuous_identities() {
+        let mut prior = entity(1, 0, Some(7));
+        prior.facing = 65_000;
+        prior.turret_facing = Some(536);
+        let mut next = entity(1, 100, Some(7));
+        next.facing = 536;
+        next.turret_facing = Some(65_000);
+        let previous = RenderFramePacket {
+            frame: 10,
+            entities: vec![prior],
+            ..Default::default()
+        };
+        let current = RenderFramePacket {
+            frame: 11,
+            entities: vec![next],
+            ..Default::default()
+        };
+        let (shown, _) = interpolate(&previous, &current, &SpriteScene::default(), 0.5);
+        assert_eq!(shown.entities[0].facing, 0);
+        assert_eq!(shown.entities[0].turret_facing, Some(0));
+        assert_eq!(current.entities[0].facing, 536);
+        for rejected in [
+            Entity {
+                handle: Handle((1_u64 << 32) | 1),
+                ..next
+            },
+            Entity {
+                teleport_seq: Some(8),
+                ..next
+            },
+            Entity {
+                teleport_seq: None,
+                ..next
+            },
+            Entity {
+                template_id: 1,
+                ..next
+            },
+        ] {
+            let packet = RenderFramePacket {
+                frame: 11,
+                entities: vec![rejected],
+                ..Default::default()
+            };
+            let (shown, _) = interpolate(&previous, &packet, &SpriteScene::default(), 0.5);
+            assert_eq!(shown.entities[0].facing, rejected.facing);
+            assert_eq!(shown.entities[0].turret_facing, rejected.turret_facing);
+        }
+        let gap = RenderFramePacket {
+            frame: 12,
+            ..current
+        };
+        let (shown, _) = interpolate(&previous, &gap, &SpriteScene::default(), 0.5);
+        assert_eq!(shown.entities[0].facing, 536);
+    }
+
+    #[test]
+    fn endpoints_keep_all_fixed_bits_and_nonfinite_alpha_snaps_to_current() {
+        let mut prior = entity(1, 0, Some(0));
+        let mut next = prior;
+        prior.x = i64::MIN + 3;
+        next.x = i64::MAX - 3;
+        prior.facing = 100;
+        next.facing = 500;
+        let old = RenderFramePacket {
+            frame: 1,
+            entities: vec![prior],
+            ..Default::default()
+        };
+        let now = RenderFramePacket {
+            frame: 2,
+            entities: vec![next],
+            ..Default::default()
+        };
+        let (first, _) = interpolate(&old, &now, &SpriteScene::default(), 0.0);
+        assert_eq!(first.entities[0].x, prior.x);
+        for alpha in [1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let (shown, _) = interpolate(&old, &now, &SpriteScene::default(), alpha);
+            assert_eq!(shown.entities[0].x, next.x);
+            assert_eq!(shown.entities[0].facing, next.facing);
+        }
+        assert_eq!(short_arc(0, 32768, 0.5), 49152);
     }
 }

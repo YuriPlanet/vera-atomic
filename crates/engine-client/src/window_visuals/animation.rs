@@ -353,12 +353,15 @@ impl Animation {
                 },
             );
         }
+        // Animation state can advance across a gap, but subframe sampling may
+        // interpolate only the immediately preceding observation.
+        let adjacent = continuous.filter(|old| old.frame.checked_add(1) == Some(now));
         Animated {
             entity,
             previous_body_facing: body_turn
-                .then(|| continuous.map(|old| old.entity.facing))
+                .then(|| adjacent.map(|old| old.entity.facing))
                 .flatten(),
-            previous_turret_facing: continuous.and_then(|old| old.entity.turret_facing),
+            previous_turret_facing: adjacent.and_then(|old| old.entity.turret_facing),
             firing_since: shot.map(|shot| shot.frame),
             moving_since,
         }

@@ -66,6 +66,7 @@ fn project_point(point: engine_render_proto::fx::Point) -> [f32; 2] {
 impl App {
     pub(super) fn clear_pointer_capture(&mut self) {
         self.world_pressed = None;
+        self.formation_key = None;
         self.right_pressed = None;
         self.right_dragged = false;
         self.pan = None;

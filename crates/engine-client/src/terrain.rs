@@ -14,6 +14,7 @@ struct IndexedCell {
 }
 pub struct TerrainIndex {
     heights: HashMap<(i32, i32), IndexedCell>,
+    cell_bounds: Option<((i32, i32), (i32, i32))>,
     chunks: HashMap<(i32, i32), Vec<usize>>,
     cells: Vec<Cell>,
     artwork: Option<Artwork>,
@@ -87,8 +88,19 @@ impl TerrainIndex {
                 }
             }
         }
+        let cell_bounds: Option<((i32, i32), (i32, i32))> =
+            terrain.cells.iter().fold(None, |bounds, cell| {
+                Some(match bounds {
+                    None => ((cell.x, cell.y), (cell.x, cell.y)),
+                    Some(((min_x, min_y), (max_x, max_y))) => (
+                        (min_x.min(cell.x), min_y.min(cell.y)),
+                        (max_x.max(cell.x), max_y.max(cell.y)),
+                    ),
+                })
+            });
         Self {
             heights,
+            cell_bounds,
             chunks,
             cells: terrain.cells.clone(),
             artwork: art.map(|art| Artwork {
@@ -113,6 +125,14 @@ impl TerrainIndex {
             }),
         }
     }
+    pub fn cell_bounds(&self) -> Option<((i32, i32), (i32, i32))> {
+        self.cell_bounds
+    }
+
+    pub fn contains_cell(&self, x: i32, y: i32) -> bool {
+        self.heights.contains_key(&(x, y))
+    }
+
     pub fn height(&self, x: i32, y: i32) -> i16 {
         self.heights.get(&(x, y)).map_or(0, |cell| cell.height)
     }

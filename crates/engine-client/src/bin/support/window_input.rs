@@ -8,11 +8,16 @@ use engine_sim::{AbilityTarget, Command, OperationId, WeaponDiagnosticKind};
 
 use crate::{support::demo::Order, window_sidebar::WaitingTarget};
 
+#[cfg(test)]
+#[path = "window_input/tests.rs"]
+mod tests;
+
 type TargetSubmission = (WaitingTarget, AbilityTarget);
-type ResolvedInput = (Command, Option<TargetSubmission>);
+type ResolvedInput = (Vec<Command>, Option<TargetSubmission>);
 
 pub(super) enum PendingInput {
     Map(Order),
+    Moves(Vec<Command>),
     Ability(Command),
     CastTarget {
         step: WaitingTarget,
@@ -23,11 +28,12 @@ pub(super) enum PendingInput {
 impl PendingInput {
     pub(super) fn resolve(self, host: &SessionHost) -> io::Result<Option<ResolvedInput>> {
         Ok(match self {
-            Self::Map(order) => Some((order.command()?, None)),
-            Self::Ability(command) => Some((command, None)),
+            Self::Map(order) => Some((vec![order.command()?], None)),
+            Self::Moves(commands) => (!commands.is_empty()).then_some((commands, None)),
+            Self::Ability(command) => Some((vec![command], None)),
             Self::CastTarget { step, target } => step
                 .is_current(host)
-                .then(|| (step.choose(target), Some((step, target)))),
+                .then(|| (vec![step.choose(target)], Some((step, target)))),
         })
     }
 }
@@ -41,7 +47,7 @@ pub(super) fn queue_target(
     if !queue.iter().any(|input| match input {
         PendingInput::CastTarget { step: queued, .. } => *queued == step,
         PendingInput::Ability(queued) => *queued == cancel,
-        PendingInput::Map(_) => false,
+        PendingInput::Map(_) | PendingInput::Moves(_) => false,
     }) {
         queue.push_back(PendingInput::CastTarget { step, target });
     }

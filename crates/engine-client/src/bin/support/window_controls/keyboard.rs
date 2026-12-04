@@ -155,6 +155,7 @@ impl super::super::App {
             return;
         }
         match code {
+            WindowKey::Action(Action::FormationLock) => self.toggle_formation_lock(),
             WindowKey::Action(Action::SelectType) => {
                 if let (Some(camera), Some(reference)) =
                     (self.display_camera, self.selected.first().copied())

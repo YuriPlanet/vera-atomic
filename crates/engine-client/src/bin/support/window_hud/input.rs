@@ -162,6 +162,13 @@ impl App {
         if state == ElementState::Released {
             if blocked {
                 if button == MouseButton::Left && self.world_pressed.is_some() {
+                    if matches!(
+                        self.world_pressed.as_ref(),
+                        Some(crate::WorldPress::Formation { .. })
+                    ) {
+                        self.world_pressed = None;
+                        return true;
+                    }
                     let dragged = self
                         .world_pressed
                         .as_ref()

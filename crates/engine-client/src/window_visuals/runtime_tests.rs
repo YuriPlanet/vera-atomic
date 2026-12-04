@@ -279,6 +279,84 @@ fn image(visuals: &SceneVisuals, entity: Entity, index: usize) -> Arc<SpriteFram
 }
 
 #[test]
+fn fallback_marker_uses_display_facing_without_rotating_blueprints() {
+    let mut visuals = SceneVisuals::new(None);
+    let mut unit = entity(1, 0, 0, 0);
+    unit.facing = 16_384;
+    let mut blueprint = entity(2, 1, 0, 0);
+    blueprint.blueprint_pending = true;
+    update(&mut visuals, 2, &[unit, blueprint], &[]);
+    let mut sprites = visuals.sprites.clone();
+    let current = sprites.instances[0].frame.clone();
+    let blueprint_frame = sprites.instances[1].frame.clone();
+    let mut shown = RenderFramePacket {
+        frame: 2,
+        entities: vec![unit, blueprint],
+        ..Default::default()
+    };
+    shown.entities[0].facing = 8_192;
+    visuals.interpolate_markers(&mut sprites, &shown);
+    assert!(!Arc::ptr_eq(&current, &sprites.instances[0].frame));
+    assert!(Arc::ptr_eq(&blueprint_frame, &sprites.instances[1].frame));
+    assert_eq!(unit.facing, 16_384);
+}
+
+#[test]
+fn authored_subframe_facing_requires_adjacent_observations() {
+    let compiled = compile_ini("practice", "[Entity:Tank]\n").unwrap();
+    let text = "[Visual:Tank]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nBodyTurnPerTick=4096\n[Layer:Tank:Turret]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nFacing=Turret\n";
+    let config = VisualConfig::compile("visual", text, &compiled.rules, &compiled.symbols).unwrap();
+    let mut animation = super::animation::Animation::default();
+    let mut tank = entity(1, compiled.symbols.template("Tank").unwrap().0, 0, 0);
+    tank.turret_facing = Some(0);
+    animation.sample(&config, tank, 1);
+    tank.facing = 16_384;
+    tank.turret_facing = Some(16_384);
+    let gap = animation.sample(&config, tank, 3);
+    assert_eq!(gap.entity.facing, 8_192); // Authored rate still advances over both ticks.
+    assert_eq!(gap.previous_body_facing, None);
+    assert_eq!(gap.previous_turret_facing, None);
+    tank.facing = 24_576;
+    tank.turret_facing = Some(24_576);
+    let adjacent = animation.sample(&config, tank, 4);
+    assert_eq!(adjacent.previous_body_facing, Some(8_192));
+    assert_eq!(adjacent.previous_turret_facing, Some(16_384));
+}
+
+#[test]
+fn default_voxel_turns_per_tick_and_zero_override_is_immediate() {
+    let compiled = compile_ini("practice", "[Entity:Tank]\n").unwrap();
+    let base = "[Visual:Tank]\nKind=VXL\nImage=tank.vxl\nHVA=tank.hva\nPalette=unit.pal\n";
+    let config = VisualConfig::compile("visual", base, &compiled.rules, &compiled.symbols).unwrap();
+    let template = compiled.symbols.template("Tank").unwrap().0;
+    assert_eq!(
+        config.definition(template).unwrap().body_turn_per_tick,
+        4096
+    );
+    let mut tank = entity(1, template, 0, 0);
+    let mut animation = super::animation::Animation::default();
+    animation.sample(&config, tank, 1);
+    tank.facing = 16_384;
+    let turned = animation.sample(&config, tank, 2);
+    assert_eq!(turned.entity.facing, 4096);
+    assert_eq!(turned.previous_body_facing, Some(0));
+    let immediate = VisualConfig::compile(
+        "visual",
+        &format!("{base}BodyTurnPerTick=0\n"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    let mut animation = super::animation::Animation::default();
+    tank.facing = 0;
+    animation.sample(&immediate, tank, 1);
+    tank.facing = 16_384;
+    let turned = animation.sample(&immediate, tank, 2);
+    assert_eq!(turned.entity.facing, 16_384);
+    assert_eq!(turned.previous_body_facing, None);
+}
+
+#[test]
 fn subframe_body_turn_uses_cached_sprites_without_rotating_turret() {
     let compiled = compile_ini(
         "practice",
@@ -302,6 +380,14 @@ fn subframe_body_turn_uses_cached_sprites_without_rotating_turret() {
     visuals.interpolate_facing(&mut start, 0.0).unwrap();
     visuals.interpolate_facing(&mut middle, 0.5).unwrap();
     visuals.interpolate_facing(&mut end, 1.0).unwrap();
+    let mut nonfinite = visuals.sprites.clone();
+    visuals
+        .interpolate_facing(&mut nonfinite, f32::NAN)
+        .unwrap();
+    assert!(Arc::ptr_eq(
+        &nonfinite.instances[0].frame,
+        &end.instances[0].frame
+    ));
     assert!(!Arc::ptr_eq(
         &start.instances[0].frame,
         &middle.instances[0].frame
