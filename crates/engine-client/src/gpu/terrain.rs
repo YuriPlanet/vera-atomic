@@ -209,6 +209,7 @@ impl TexturedTerrain {
             cache: None,
         });
         let contents = bytemuck::cast_slice(terrain.texture_vertices());
+        super::buffer_limit::capacity(contents.len() as u64, 0, device.limits().max_buffer_size)?;
         let buffer = if contents.is_empty() {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("textured terrain"),

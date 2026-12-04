@@ -279,22 +279,22 @@ impl Sim {
         house: HouseId,
         caster: EntityId,
         ability: AbilityId,
-    ) {
+    ) -> Option<CastId> {
         if house.0 as usize >= self.houses.len() {
             self.abilities.reject(AbilityDiagnosticKind::InvalidHouse);
-            return;
+            return None;
         }
         let Some(caster) = self.registry.get(caster) else {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCaster);
-            return;
+            return None;
         };
         if self.owner_slot(caster) != Some(house) {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
-            return;
+            return None;
         }
         if !self.is_spatial(caster) {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCaster);
-            return;
+            return None;
         }
         let template = self.template_slot(caster).expect("live caster");
         if !self.rules.templates()[template.0 as usize]
@@ -302,19 +302,19 @@ impl Sim {
             .contains(&ability)
         {
             self.abilities.reject(AbilityDiagnosticKind::NotMounted);
-            return;
+            return None;
         }
         let Some(def) = self.rules.abilities.get(ability.0 as usize) else {
             self.abilities.reject(AbilityDiagnosticKind::Unsupported);
-            return;
+            return None;
         };
         if def.trigger_mode != Some(TriggerMode::Active) {
             self.abilities.reject(AbilityDiagnosticKind::Unsupported);
-            return;
+            return None;
         }
         if self.abilities.session(caster).is_some() {
             self.abilities.reject(AbilityDiagnosticKind::Busy);
-            return;
+            return None;
         }
         if self
             .abilities
@@ -329,11 +329,11 @@ impl Sim {
             })
         {
             self.abilities.reject(AbilityDiagnosticKind::Cooldown);
-            return;
+            return None;
         }
         if self.abilities.exhausted {
             self.abilities.reject(AbilityDiagnosticKind::IdExhausted);
-            return;
+            return None;
         }
         let duration = def.charge_time.unwrap_or(0) as u64;
         let cost = def.cost.map(|c| (c.counter, c.amount));
@@ -342,12 +342,12 @@ impl Sim {
             Ok(true) => {}
             Ok(false) => {
                 self.abilities.reject(AbilityDiagnosticKind::StartCondition);
-                return;
+                return None;
             }
             Err(()) => {
                 self.abilities
                     .reject(AbilityDiagnosticKind::AdmissionWorkLimit);
-                return;
+                return None;
             }
         }
         if mode == CostMode::Prepay
@@ -355,7 +355,7 @@ impl Sim {
         {
             self.abilities
                 .reject(AbilityDiagnosticKind::InsufficientFunds);
-            return;
+            return None;
         }
         let id = CastId(self.abilities.next_id);
         if let Some(next) = self.abilities.next_id.checked_add(1) {
@@ -401,6 +401,7 @@ impl Sim {
             self.ability_counter_delta(house, counter, -amount);
         }
         self.schedule_charge(caster);
+        Some(id)
     }
     pub(super) fn select_active_target(
         &mut self,

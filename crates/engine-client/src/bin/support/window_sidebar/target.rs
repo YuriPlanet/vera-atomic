@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use engine_render_proto::ui::{AbilityPhase, UiBindingPacket};
 use engine_schema::{CastInput, Rules};
 use engine_sim::OperationId;
 
@@ -20,7 +19,7 @@ const SELECT_TARGET: Hint = ("UI:SELECTTARGET", "SELECT TARGET");
 const BLUEPRINT_READY: Hint = ("UI:BLUEPRINTREADY", "BLUEPRINT READY");
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Feedback {
+pub(crate) enum Feedback {
     TargetAccepted(AbilityTarget),
     TargetSubmitted(AbilityTarget),
     TargetProcessing(AbilityTarget),
@@ -29,7 +28,7 @@ pub(super) enum Feedback {
     OrderRejected,
 }
 
-pub(super) fn target_outcome(
+pub(crate) fn target_outcome(
     step: WaitingTarget,
     target: AbilityTarget,
     view: Option<engine_sim::UiAbility>,
@@ -54,9 +53,9 @@ pub(super) fn target_outcome(
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WaitingTarget {
-    pub(super) caster: EntityId,
-    pub(super) cast: CastId,
-    pub(super) ability: AbilityId,
+    pub(crate) caster: EntityId,
+    pub(crate) cast: CastId,
+    pub(crate) ability: AbilityId,
     pub input: CastInput,
     pub stage: u16,
 }
@@ -95,20 +94,14 @@ impl WaitingTarget {
 
 impl WindowSidebar {
     pub(crate) fn has_active_tool(&self) -> bool {
-        self.preview.is_some() || self.has_active_target()
-    }
-
-    pub(crate) fn has_active_target(&self) -> bool {
-        self.tracked.is_some()
-            || self.target.is_some()
-            || self.request_pending
-            || self.pending_target.is_some()
+        self.preview.is_some()
     }
     pub(super) fn status(
         &self,
         frame: u64,
         blueprint_page: bool,
         blueprint_ready: bool,
+        target: Option<WaitingTarget>,
     ) -> &'static [Hint] {
         let feedback = self.feedback_at(frame);
         if self.preview.is_some() {
@@ -122,7 +115,7 @@ impl WindowSidebar {
                 ],
             };
         }
-        if let Some(target) = self.target {
+        if let Some(target) = target {
             return match (target.input, feedback) {
                 (CastInput::Cell, Some(Feedback::TargetRejected)) => {
                     &[TARGET_REJECTED, ANOTHER_CELL, CANCEL]
@@ -196,37 +189,23 @@ impl WindowSidebar {
 
     pub fn clear_feedback(&mut self) {
         self.feedback = None;
-        self.pending_target = None;
+    }
+
+    pub fn set_feedback(&mut self, feedback: Feedback, frame: u64) {
+        self.feedback = Some((frame.saturating_add(FEEDBACK_FRAMES), feedback));
     }
 
     pub fn command_submitted(
         &mut self,
         command: &Command,
         host: &SessionHost,
-        mut rejected: bool,
+        rejected: bool,
     ) -> bool {
-        if let Command::RequestAbility {
-            house,
-            caster,
-            ability,
-        } = *command
-            && house == LOCAL_HOUSE
-            && self.tracked == Some((caster, ability))
+        if rejected
+            && let Command::RequestAbility { caster, .. } = *command
+            && self.preview == Some(caster)
         {
-            self.request_pending = false;
-            self.tracked_cast = host
-                .sim()
-                .observe_ability(LOCAL_HOUSE, caster, ability)
-                .ok()
-                .and_then(|view| view.cast);
-            rejected = self.tracked_cast.is_none();
-            if rejected {
-                self.tracked = None;
-                self.target = None;
-                if self.preview == Some(caster) {
-                    self.preview = None;
-                }
-            }
+            self.preview = None;
         }
         let feedback = match command {
             _ if rejected => Feedback::OrderRejected,
@@ -234,59 +213,6 @@ impl WindowSidebar {
         };
         self.feedback = Some((host.sim().frame().saturating_add(FEEDBACK_FRAMES), feedback));
         rejected
-    }
-
-    /// Track exactly the target command that actually passed the queue's current-step check.
-    pub fn target_submitted(&mut self, step: WaitingTarget, target: AbilityTarget) {
-        self.pending_target = Some((step, target));
-    }
-
-    /// Recheck after every simulation step until the same stage rejects, advances or ends.
-    pub fn observe_target_submission(&mut self, host: &SessionHost) {
-        let Some((step, target)) = self.pending_target else {
-            return;
-        };
-        let view = host
-            .sim()
-            .observe_ability(LOCAL_HOUSE, step.caster, step.ability)
-            .ok();
-        let (feedback, pending) = target_outcome(step, target, view);
-        self.feedback = Some((host.sim().frame().saturating_add(FEEDBACK_FRAMES), feedback));
-        if !pending {
-            self.pending_target = None;
-        }
-    }
-
-    pub fn cast_active(&self) -> bool {
-        self.tracked.is_some()
-    }
-
-    /// Release an unsubmitted interactive request so the host can remove it from its FIFO.
-    pub fn cancel_pending_cast(&mut self) -> Option<Command> {
-        if !self.request_pending {
-            return None;
-        }
-        let (caster, ability) = self.tracked.take()?;
-        self.request_pending = false;
-        self.tracked_cast = None;
-        self.target = None;
-        Some(Command::RequestAbility {
-            house: LOCAL_HOUSE,
-            caster,
-            ability,
-        })
-    }
-
-    /// Cancel the tracked cast even while charging or suspended.
-    pub fn cancel_cast(&self) -> Option<Command> {
-        let (caster, _) = self.tracked?;
-        Some(Command::CancelOperation {
-            house: LOCAL_HOUSE,
-            operation: OperationId::EntityCast {
-                entity: caster,
-                cast: self.tracked_cast?,
-            },
-        })
     }
 }
 
@@ -326,36 +252,4 @@ pub(crate) fn waiting_target_live(
         input: step.input?,
         stage,
     })
-}
-
-pub(super) fn waiting_target(
-    rules: &Rules,
-    packet: &UiBindingPacket,
-    selected: Option<EntityId>,
-) -> Option<WaitingTarget> {
-    let selected = selected?;
-    packet
-        .selected
-        .iter()
-        .filter(|entity| entity.entity.0 == selected.to_wire())
-        .find_map(|entity| {
-            let caster = EntityId::from_wire(entity.entity.0)?;
-            entity.abilities.iter().find_map(|ability| {
-                if ability.phase != AbilityPhase::WaitingTarget || ability.suspended {
-                    return None;
-                }
-                let cast = CastId(ability.cast?);
-                let definition = rules.abilities.get(ability.ability as usize)?;
-                let stage = ability.stage?;
-                let step_id = definition.cast_steps.get(usize::from(stage))?;
-                let input = rules.cast_steps.get(step_id.0 as usize)?.input?;
-                Some(WaitingTarget {
-                    caster,
-                    cast,
-                    ability: AbilityId(ability.ability),
-                    input,
-                    stage,
-                })
-            })
-        })
 }

@@ -6,18 +6,33 @@ use super::*;
 impl Sim {
     /// Advances one frame. The first successful step returns frame 1.
     pub fn step(&mut self, commands: &[Command]) -> Result<u64, StepError> {
+        self.step_with_receipt_inner::<false>(commands)
+            .map(|(frame, _)| frame)
+    }
+
+    /// Return the operation actually admitted by the first command, if any.
+    /// Admission is reported even if a later command or frame phase ends it.
+    pub fn step_with_ability_receipt(
+        &mut self,
+        commands: &[Command],
+    ) -> Result<(u64, Option<OperationId>), StepError> {
+        self.step_with_receipt_inner::<true>(commands)
+    }
+
+    fn step_with_receipt_inner<const RECEIPT: bool>(
+        &mut self,
+        commands: &[Command],
+    ) -> Result<(u64, Option<OperationId>), StepError> {
         if self.halted {
             return Err(StepError::Halted);
         }
-        // Specialize once per frame so loops in the default path contain no
-        // dynamic trace checks or calls to the developer buffer.
         let result = if self.rule_trace.is_some() {
             self.begin_rule_trace();
-            let result = self.step_inner::<true>(commands);
+            let result = self.step_inner::<true, RECEIPT>(commands);
             self.publish_rule_trace();
             result
         } else {
-            self.step_inner::<false>(commands)
+            self.step_inner::<false, RECEIPT>(commands)
         };
         if result.is_err() {
             self.halted = true;
@@ -27,7 +42,11 @@ impl Sim {
         }
         result
     }
-    fn step_inner<const TRACE: bool>(&mut self, commands: &[Command]) -> Result<u64, StepError> {
+
+    fn step_inner<const TRACE: bool, const RECEIPT: bool>(
+        &mut self,
+        commands: &[Command],
+    ) -> Result<(u64, Option<OperationId>), StepError> {
         if let Some(capture) = &mut self.presentation {
             capture.begin_frame();
         }
@@ -48,7 +67,8 @@ impl Sim {
         self.begin_data_link_frame();
         self.remove_expired_statuses::<TRACE>();
         let mut operation_diagnostics = (0, 0);
-        for command in commands {
+        let mut receipt = None;
+        for (command_index, command) in commands.iter().enumerate() {
             let root = match *command {
                 Command::Spawn {
                     template,
@@ -161,9 +181,20 @@ impl Sim {
                         .get(ability.0 as usize)
                         .is_some_and(|def| def.queue_manager.is_some())
                     {
-                        self.request_production(house, caster, ability)
+                        let (root, admitted) =
+                            self.request_production::<RECEIPT>(house, caster, ability);
+                        if RECEIPT && command_index == 0 {
+                            receipt = admitted;
+                        }
+                        root
                     } else {
-                        self.request_active_ability(house, caster, ability);
+                        let admitted = self.request_active_ability(house, caster, ability);
+                        if RECEIPT && command_index == 0 {
+                            receipt = admitted.map(|cast| OperationId::EntityCast {
+                                entity: caster,
+                                cast,
+                            });
+                        }
                         None
                     }
                 }
@@ -373,6 +404,6 @@ impl Sim {
         if TRACE {
             self.trace_frame_diagnostics(frame_fused);
         }
-        Ok(self.frame)
+        Ok((self.frame, receipt))
     }
 }

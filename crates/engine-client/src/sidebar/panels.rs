@@ -16,6 +16,30 @@ pub struct PanelInfo {
 }
 
 impl Sidebar {
+    pub fn canvas_button_output(
+        &self,
+        panel: UiPanelId,
+        button: engine_schema::UiButtonId,
+    ) -> Option<u32> {
+        let panel = self.panel_index(panel)?;
+        self.config
+            .buttons
+            .iter()
+            .find(|entry| entry.panel == panel && entry.rule_button == button)?
+            .output
+    }
+    pub fn canvas_button_ability(
+        &self,
+        panel: UiPanelId,
+        button: engine_schema::UiButtonId,
+    ) -> Option<AbilityId> {
+        let panel = self.panel_index(panel)?;
+        self.config
+            .buttons
+            .iter()
+            .find(|entry| entry.panel == panel && entry.rule_button == button)?
+            .ability()
+    }
     pub(super) fn panel_index(&self, id: UiPanelId) -> Option<usize> {
         self.config.panels.iter().position(|panel| panel.rule == id)
     }

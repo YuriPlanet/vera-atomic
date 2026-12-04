@@ -48,6 +48,8 @@ const MAX_OBSERVED_SELECTION: usize = 256;
 const MAX_PRODUCTION_ADMISSION_WORK: usize = 16_384;
 const MAX_TACTICAL_CONDITION_WORK: usize = 16_384;
 
+#[path = "window_sidebar/actions.rs"]
+mod actions;
 #[path = "window_sidebar/canvas.rs"]
 mod canvas;
 #[path = "window_sidebar/casters.rs"]
@@ -56,9 +58,7 @@ mod casters;
 mod target;
 use casters::{entity_factory_focus, house_casters};
 pub use target::WaitingTarget;
-#[cfg(test)]
-use target::target_outcome;
-use target::{Feedback, waiting_target};
+pub(crate) use target::{Feedback, target_outcome};
 pub(super) use target::{has_target_input, waiting_target_live};
 
 pub struct WindowSidebar {
@@ -66,16 +66,11 @@ pub struct WindowSidebar {
     minimap_enabled: bool,
     pub layout: Option<SidebarLayout>,
     pub preview: Option<EntityId>,
-    pub target: Option<WaitingTarget>,
-    tracked: Option<(EntityId, AbilityId)>,
-    request_pending: bool,
-    tracked_cast: Option<CastId>,
     feedback: Option<(u64, Feedback)>,
-    pending_target: Option<(WaitingTarget, AbilityTarget)>,
     cache: Option<SidebarCache>,
     active_observation: Option<canvas::GridObservation>,
     canvas_grids: BTreeMap<engine_client::ui_canvas::NodeId, canvas::GridState>,
-    canvas_snapshot: Option<(u64, BTreeSet<Handle>)>,
+    canvas_snapshot: Option<canvas::CanvasSnapshot>,
 }
 
 struct SidebarCache {
@@ -83,12 +78,7 @@ struct SidebarCache {
     viewport: [u32; 2],
     selection: BTreeSet<Handle>,
     preview: Option<EntityId>,
-    target: Option<WaitingTarget>,
-    tracked: Option<(EntityId, AbilityId)>,
-    request_pending: bool,
-    tracked_cast: Option<CastId>,
     feedback: Option<(u64, Feedback)>,
-    pending_target: Option<(WaitingTarget, AbilityTarget)>,
 }
 
 impl WindowSidebar {
@@ -160,12 +150,7 @@ impl WindowSidebar {
             minimap_enabled: previous.is_some_and(|state| state.minimap_enabled),
             layout: None,
             preview: previous.and_then(|state| state.preview),
-            target: previous.and_then(|state| state.target),
-            tracked: previous.and_then(|state| state.tracked),
-            request_pending: previous.is_some_and(|state| state.request_pending),
-            tracked_cast: previous.and_then(|state| state.tracked_cast),
             feedback: previous.and_then(|state| state.feedback),
-            pending_target: previous.and_then(|state| state.pending_target),
             cache: None,
             active_observation: None,
             canvas_grids: BTreeMap::new(),
@@ -222,12 +207,7 @@ impl WindowSidebar {
                 && cache.viewport == viewport
                 && cache.selection == *selection
                 && cache.preview == self.preview
-                && cache.target == self.target
-                && cache.tracked == self.tracked
-                && cache.request_pending == self.request_pending
-                && cache.tracked_cast == self.tracked_cast
                 && cache.feedback == self.feedback
-                && cache.pending_target == self.pending_target
         }) {
             return Ok(());
         }
@@ -264,23 +244,6 @@ impl WindowSidebar {
             });
             suitable.or_else(|| entity_factory_focus(host, frame, &production_abilities))
         };
-        self.tracked = self.tracked.filter(|&(caster, ability)| {
-            host.sim().owner(caster) == Some(LOCAL_HOUSE)
-                && (self.request_pending
-                    || host
-                        .sim()
-                        .observe_ability(LOCAL_HOUSE, caster, ability)
-                        .is_ok_and(|view| view.busy && view.cast.is_some()))
-        });
-        if self.tracked.is_none() {
-            self.request_pending = false;
-        }
-        self.tracked_cast = self.tracked.and_then(|(caster, ability)| {
-            host.sim()
-                .observe_ability(LOCAL_HOUSE, caster, ability)
-                .ok()
-                .and_then(|view| view.cast)
-        });
         self.preview = self.preview.filter(|&id| {
             host.sim().is_blueprint_pending(id) == Some(true)
                 && host.sim().owner(id) == Some(LOCAL_HOUSE)
@@ -330,19 +293,10 @@ impl WindowSidebar {
             }
         }
         self.sidebar.set_ready_blueprints(ready);
-        let mut candidates = house_casters(host, frame, &self.sidebar.house_abilities());
-        if let Some((caster, ability)) = self.tracked
-            && candidates.iter().any(|(_, id)| *id == ability.0)
-            && host.sim().position(caster).is_some()
-        {
-            candidates.retain(|(_, id)| *id != ability.0);
-            candidates.push((Handle(caster.to_wire()), ability.0));
-        }
+        let candidates = house_casters(host, frame, &self.sidebar.house_abilities());
         let mut selected = Vec::new();
-        for id in focus.into_iter().chain(self.tracked.map(|(id, _)| id)) {
-            if !selected.contains(&id) {
-                selected.push(id);
-            }
+        if let Some(id) = focus {
+            selected.push(id);
         }
         for &(handle, _) in &candidates {
             if let Some(id) = EntityId::from_wire(handle.0)
@@ -360,13 +314,6 @@ impl WindowSidebar {
                     self.set_unavailable(host, viewport);
                 } else {
                     self.active_observation = None;
-                    self.target = self
-                        .target
-                        .filter(|target| target.is_current(host))
-                        .or_else(|| {
-                            let (caster, ability) = self.tracked?;
-                            waiting_target_live(host, caster, ability)
-                        });
                 }
                 self.cache_refresh(frame.frame, viewport, selection);
                 return Ok(());
@@ -375,16 +322,11 @@ impl WindowSidebar {
                 return Err(io::Error::other(format!("sidebar observation: {error:?}")).into());
             }
         };
-        self.target = waiting_target(
-            host.rules(),
-            &packet,
-            self.tracked.map(|(id, _)| id).or(focus),
-        );
         let pending = focus
             .filter(|&entity| host.sim().is_blueprint_pending(entity) == Some(true))
             .map(|entity| Handle(entity.to_wire()));
         if legacy_layout {
-            let status = self.status(frame.frame, blueprint_page, ready_blueprint.is_some());
+            let status = self.status(frame.frame, blueprint_page, ready_blueprint.is_some(), None);
             self.layout = Some(self.sidebar.layout_with_hints(
                 &packet,
                 viewport,
@@ -400,6 +342,7 @@ impl WindowSidebar {
             focus,
             candidates,
             pending: pending.as_slice().to_vec(),
+            blueprint_ready: ready_blueprint.is_some(),
         });
         self.cache_refresh(frame.frame, viewport, selection);
         Ok(())
@@ -411,12 +354,7 @@ impl WindowSidebar {
             viewport,
             selection: selection.clone(),
             preview: self.preview,
-            target: self.target,
-            tracked: self.tracked,
-            request_pending: self.request_pending,
-            tracked_cast: self.tracked_cast,
             feedback: self.feedback,
-            pending_target: self.pending_target,
         });
     }
 
@@ -436,13 +374,6 @@ impl WindowSidebar {
             self.sidebar
                 .unavailable_layout(viewport, host.sim().frame()),
         );
-        self.target = self
-            .target
-            .filter(|target| target.is_current(host))
-            .or_else(|| {
-                let (caster, ability) = self.tracked?;
-                waiting_target_live(host, caster, ability)
-            });
     }
 
     /// Whether any button declares this tactical action.
@@ -459,6 +390,7 @@ impl WindowSidebar {
         self.layout = None;
         self.preview = None;
         if self.sidebar.active_panel() != previous {
+            self.reset_active_grid_scrolls();
             self.cache = None;
             self.invalidate_canvas();
         }
@@ -484,9 +416,7 @@ impl WindowSidebar {
         role: TacticalAbility,
     ) -> bool {
         self.available_tactical_ability(host, entity, role)
-            .is_some_and(|ability| {
-                !has_target_input(host.rules(), ability) || self.tracked.is_none()
-            })
+            .is_some()
     }
 
     fn available_tactical_ability(
@@ -544,202 +474,6 @@ impl WindowSidebar {
             }
         }
         found
-    }
-
-    fn ability_request(
-        &mut self,
-        host: &SessionHost,
-        caster: EntityId,
-        ability: AbilityId,
-    ) -> Option<Command> {
-        if host.sim().owner(caster) != Some(LOCAL_HOUSE) {
-            return None;
-        }
-        let template = host.sim().template(caster)?;
-        if !host
-            .rules()
-            .templates()
-            .get(template.0 as usize)?
-            .abilities
-            .contains(&ability)
-        {
-            return None;
-        }
-        let interactive = has_target_input(host.rules(), ability);
-        if interactive && self.tracked.is_some() {
-            return None;
-        }
-        self.preview = None;
-        if interactive {
-            self.clear_feedback();
-            self.tracked = Some((caster, ability));
-            self.request_pending = true;
-        }
-        Some(Command::RequestAbility {
-            house: LOCAL_HOUSE,
-            caster,
-            ability,
-        })
-    }
-
-    #[cfg(test)]
-    pub fn click(&mut self, point: [f32; 2], host: &SessionHost) -> Option<Command> {
-        let command = self.sidebar.click(self.layout.as_ref()?, point);
-        self.execute_action(command, host)
-    }
-
-    fn execute_action(&mut self, command: SidebarAction, host: &SessionHost) -> Option<Command> {
-        match command {
-            SidebarAction::ProductionHold { key, order, held } => {
-                Some(Command::SetProductionHold {
-                    house: LOCAL_HOUSE,
-                    operation: production_operation(key, order)?,
-                    held,
-                })
-            }
-            SidebarAction::ProductionCancel { key, order } => Some(Command::CancelOperation {
-                house: LOCAL_HOUSE,
-                operation: production_operation(key, order)?,
-            }),
-            SidebarAction::CastHold { caster, cast, held } => Some(Command::SetProductionHold {
-                house: LOCAL_HOUSE,
-                operation: OperationId::EntityCast {
-                    entity: EntityId::from_wire(caster.0)?,
-                    cast: CastId(cast),
-                },
-                held,
-            }),
-            SidebarAction::CastCancel { caster, cast } => Some(Command::CancelOperation {
-                house: LOCAL_HOUSE,
-                operation: OperationId::EntityCast {
-                    entity: EntityId::from_wire(caster.0)?,
-                    cast: CastId(cast),
-                },
-            }),
-            SidebarAction::RequestAbility { caster, ability } => {
-                let caster = EntityId::from_wire(caster.0)?;
-                self.ability_request(host, caster, ability)
-            }
-            SidebarAction::PreviewBlueprint { entity, ability } => {
-                if self.target.is_some() || self.cast_active() {
-                    return None;
-                }
-                let entity = EntityId::from_wire(entity.0)?;
-                if host.sim().is_blueprint_pending(entity) == Some(true)
-                    && host.sim().owner(entity) == Some(LOCAL_HOUSE)
-                {
-                    if let Some(ability) = ability {
-                        let template = host.sim().template(entity)?;
-                        if !host.rules().templates()[template.0 as usize]
-                            .abilities
-                            .contains(&ability)
-                        {
-                            return None;
-                        }
-                        self.preview = Some(entity);
-                        self.tracked = Some((entity, ability));
-                        self.request_pending = true;
-                        return Some(Command::RequestAbility {
-                            house: LOCAL_HOUSE,
-                            caster: entity,
-                            ability,
-                        });
-                    } else {
-                        self.preview = (self.preview != Some(entity)).then_some(entity);
-                    }
-                }
-                None
-            }
-            SidebarAction::PanelChanged => {
-                self.layout = None;
-                self.preview = None;
-                self.cache = None;
-                self.invalidate_canvas();
-                None
-            }
-            SidebarAction::Consumed | SidebarAction::Ignored => None,
-        }
-    }
-
-    #[cfg(test)]
-    pub fn right_click(&self, point: [f32; 2]) -> Option<Command> {
-        match self.sidebar.right_click(self.layout.as_ref()?, point) {
-            SidebarAction::ProductionHold { key, order, held } => {
-                Some(Command::SetProductionHold {
-                    house: LOCAL_HOUSE,
-                    operation: production_operation(key, order)?,
-                    held,
-                })
-            }
-            SidebarAction::ProductionCancel { key, order } => Some(Command::CancelOperation {
-                house: LOCAL_HOUSE,
-                operation: production_operation(key, order)?,
-            }),
-            SidebarAction::CastHold { caster, cast, held } => Some(Command::SetProductionHold {
-                house: LOCAL_HOUSE,
-                operation: OperationId::EntityCast {
-                    entity: EntityId::from_wire(caster.0)?,
-                    cast: CastId(cast),
-                },
-                held,
-            }),
-            SidebarAction::CastCancel { caster, cast } => Some(Command::CancelOperation {
-                house: LOCAL_HOUSE,
-                operation: OperationId::EntityCast {
-                    entity: EntityId::from_wire(caster.0)?,
-                    cast: CastId(cast),
-                },
-            }),
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    pub fn click_batch(
-        &mut self,
-        point: [f32; 2],
-        host: &SessionHost,
-        shift: bool,
-    ) -> Vec<Command> {
-        let limit = self
-            .layout
-            .as_ref()
-            .map_or(1, |layout| layout.batch_limit_at(point))
-            .min(5);
-        let Some(command) = self.click(point, host) else {
-            return Vec::new();
-        };
-        Self::batch_command(host, command, shift, limit)
-    }
-
-    fn batch_command(
-        host: &SessionHost,
-        command: Command,
-        shift: bool,
-        limit: usize,
-    ) -> Vec<Command> {
-        let mut count = 1;
-        if shift && let Command::RequestAbility { ability, .. } = command {
-            let def = &host.rules().abilities[ability.0 as usize];
-            if def.queue_manager.is_some() {
-                count = limit;
-                if let Some(cost) = def.cost {
-                    let current = host
-                        .sim()
-                        .counter(engine_sim::ScopeTarget::House(LOCAL_HOUSE), cost.counter)
-                        .unwrap_or(0);
-                    let min = host.rules().counters()[cost.counter.0 as usize].min;
-                    if cost.amount > 0 {
-                        count = count.min(
-                            (i128::from(current).saturating_sub(i128::from(min)).max(0)
-                                / i128::from(cost.amount))
-                            .min(5) as usize,
-                        );
-                    }
-                }
-            }
-        }
-        vec![command; count]
     }
 
     pub fn footprint(

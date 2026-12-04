@@ -140,3 +140,89 @@ fn classic_art_declares_repeating_rails_and_translucent_clocks() {
         assert_eq!(tail.rect[3], tail.clip[3]);
     }
 }
+
+#[test]
+fn classic_arrows_and_small_viewport_controls_keep_draw_and_hit_geometry() {
+    let rules = engine_schema::compile_ini("demo.ini", include_str!("../src/bin/support/demo.ini"))
+        .unwrap();
+    let config = CanvasConfig::compile(
+        "yr",
+        include_str!("../src/bin/support/ui-yr-classic.ini"),
+        &rules.symbols,
+    )
+    .unwrap();
+    for (side, name, threshold, arrow_h) in [
+        (0, "Allied", 610, 25.0),
+        (1, "Soviet", 602, 27.0),
+        (2, "Yuri", 602, 27.0),
+    ] {
+        let id = |name: &str| {
+            config
+                .nodes
+                .iter()
+                .find(|node| node.name == name)
+                .unwrap()
+                .id
+        };
+        let grid = id(&format!("{name}Slots"));
+        let arrow = id(&format!("{name}ScrollDownBtn"));
+        for (height, expected) in [(threshold - 1, 6), (threshold, 7)] {
+            let layout = CanvasLayout::resolve(&config, [800, height], side).unwrap();
+            assert_eq!(
+                layout.node(grid).unwrap().grid.unwrap().full_rows,
+                expected,
+                "{name} {height}"
+            );
+        }
+        let layout = CanvasLayout::resolve(&config, [800, 650], side).unwrap();
+        let rect = layout.node(arrow).unwrap().rect;
+        assert_eq!(rect, [671.0, 584.0, 717.0, 584.0 + arrow_h]);
+        assert_eq!(layout.node(arrow).unwrap().clip, rect);
+        assert_eq!(
+            layout.hit([rect[0] + 1.0, rect[1] + 1.0], |node| node == arrow),
+            Some(arrow)
+        );
+        let layout = CanvasLayout::resolve(&config, [800, threshold], side).unwrap();
+        let rect = layout.node(arrow).unwrap().rect;
+        let clip = layout.node(arrow).unwrap().clip;
+        assert_eq!(clip[3], rect[3].min(threshold as f32));
+        assert_eq!(
+            layout.hit([rect[0] + 1.0, threshold as f32], |node| node == arrow),
+            None
+        );
+
+        let layout = CanvasLayout::resolve(&config, [640, 480], side).unwrap();
+        let guard = id(&format!("{name}GuardBtn"));
+        let stop = id(&format!("{name}StopBtn"));
+        let tabs = id("AllPanels");
+        let prev = id("PreviousPanel");
+        let next = id("NextPanel");
+        for button in [guard, stop, tabs, prev, next] {
+            let placed = layout.node(button).unwrap();
+            assert_eq!(placed.clip, placed.rect, "{name} {button:?}");
+            let center = [
+                (placed.rect[0] + placed.rect[2]) / 2.0,
+                (placed.rect[1] + placed.rect[3]) / 2.0,
+            ];
+            assert_eq!(
+                layout.hit(center, |node| [guard, stop, tabs, prev, next]
+                    .contains(&node)),
+                Some(button)
+            );
+        }
+        let narrow = CanvasLayout::resolve(&config, [560, 480], side).unwrap();
+        for button in [guard, stop] {
+            let placed = narrow.node(button).unwrap();
+            let center = [
+                (placed.rect[0] + placed.rect[2]) / 2.0,
+                (placed.rect[1] + placed.rect[3]) / 2.0,
+            ];
+            assert_eq!(
+                narrow.hit(center, |node| [guard, stop, tabs, prev, next]
+                    .contains(&node)),
+                Some(button)
+            );
+        }
+        assert!(narrow.node(tabs).unwrap().clip[0] >= 236.0);
+    }
+}

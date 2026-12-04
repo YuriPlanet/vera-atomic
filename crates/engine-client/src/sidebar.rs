@@ -11,7 +11,9 @@ mod power_meter;
 mod strings;
 
 pub use config::{PanelContext, SidebarConfig, SidebarError, TacticalAbility, TacticalTab};
-pub use layout::{GridView, GridVisual, SidebarAction, SidebarDraw, SidebarHit, SidebarLayout};
+pub use layout::{
+    GridView, GridVisual, PresentedGridHits, SidebarAction, SidebarDraw, SidebarHit, SidebarLayout,
+};
 pub use panels::PanelInfo;
 pub use strings::{MAX_STRING_INI_BYTES, StringTable};
 

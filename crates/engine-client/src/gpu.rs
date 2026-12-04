@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! wgpu presentation of cached terrain and ordered entity geometry.
+mod buffer_limit;
 mod offscreen;
 #[cfg(test)]
 mod scissor_tests;
@@ -49,9 +50,15 @@ pub struct Gpu {
     camera_bind_group: wgpu::BindGroup,
     depth_view: wgpu::TextureView,
     sprites: sprite::Sprites,
+    warned_dynamic_limit: bool,
 }
 
 impl Gpu {
+    /// Whether the most recently submitted frame omitted primitives due to device limits.
+    pub fn presentation_degraded(&self) -> bool {
+        self.warned_dynamic_limit || self.sprites.degraded()
+    }
+
     pub async fn new(
         display: OwnedDisplayHandle,
         window: Arc<Window>,
@@ -84,6 +91,11 @@ impl Gpu {
         } else {
             bytemuck::cast_slice(terrain.vertices())
         };
+        buffer_limit::capacity(
+            terrain_bytes.len() as u64,
+            0,
+            device.limits().max_buffer_size,
+        )?;
         let terrain_buffer = if terrain_bytes.is_empty() {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("terrain"),
@@ -149,6 +161,7 @@ impl Gpu {
             camera_bind_group,
             depth_view,
             sprites,
+            warned_dynamic_limit: false,
         })
     }
 
@@ -180,6 +193,23 @@ impl Gpu {
         camera: &Camera,
         geometry: &Geometry,
     ) -> Result<bool, Box<dyn Error>> {
+        let max_vertices =
+            (self.device.limits().max_buffer_size / std::mem::size_of::<Vertex>() as u64) as usize;
+        let limited;
+        let geometry = if geometry.vertices.len() > max_vertices {
+            let (bounded, truncated) = geometry.bounded_vertices(max_vertices);
+            if truncated && !self.warned_dynamic_limit {
+                eprintln!(
+                    "world geometry exceeded the GPU buffer limit; retained HUD and bounded world triangles"
+                );
+                self.warned_dynamic_limit = true;
+            }
+            limited = bounded;
+            &limited
+        } else {
+            self.warned_dynamic_limit = false;
+            geometry
+        };
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
@@ -217,7 +247,11 @@ impl Gpu {
             .write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&uniform));
         let bytes = bytemuck::cast_slice(&geometry.vertices);
         if bytes.len() as u64 > self.capacity {
-            self.capacity = (bytes.len() as u64).next_power_of_two();
+            self.capacity = buffer_limit::capacity(
+                bytes.len() as u64,
+                self.capacity,
+                self.device.limits().max_buffer_size,
+            )?;
             self.buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("geometry"),
                 size: self.capacity,

@@ -21,7 +21,7 @@ fn clipped_text_uses_shared_advance_and_never_draws_outside_parent() {
             origin: [0.0, 0.0],
             text: "MMMM".into(),
             color: [1.0; 4],
-            scale: 2,
+            scale: 2.0,
             clip: [5.0, 3.0, 17.0, 10.0],
         }],
         false,
@@ -31,6 +31,39 @@ fn clipped_text_uses_shared_advance_and_never_draws_outside_parent() {
     for vertex in &geometry.vertices {
         let [x, y] = camera.screen(vertex.position);
         assert!((5.0..=17.0).contains(&x) && (3.0..=10.0).contains(&y));
+    }
+}
+
+#[test]
+fn fractional_canvas_text_uses_matching_measurement_and_clipping() {
+    assert_eq!(measure_scaled_text("A中B", 0.5), 12.0);
+    assert_eq!(measure_scaled_text("A中B", 1.5), 36.0);
+    let scene = SpriteScene::default();
+    let camera = Camera {
+        center: [0.0, 0.0],
+        zoom: 1.0,
+        size: [100.0, 100.0],
+    };
+    for scale in [0.5, 1.5] {
+        let mut geometry = Geometry::empty(&scene);
+        append_sidebar_impl(
+            &mut geometry,
+            &camera,
+            &[SidebarDraw::ClippedText {
+                origin: [0.0, 0.0],
+                text: "MMMM".into(),
+                color: [1.0; 4],
+                scale,
+                clip: [0.0, 0.0, 5.0, 5.0],
+            }],
+            false,
+            None,
+        );
+        assert!(!geometry.vertices.is_empty());
+        for vertex in &geometry.vertices {
+            let [x, y] = camera.screen(vertex.position);
+            assert!((0.0..=5.0).contains(&x) && (0.0..=5.0).contains(&y));
+        }
     }
 }
 

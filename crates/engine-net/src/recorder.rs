@@ -6,7 +6,7 @@
 use std::{io, sync::Arc};
 
 use engine_map::StaticMap;
-use engine_sim::{Command, HouseSetup, Rules, Sim};
+use engine_sim::{Command, HouseSetup, OperationId, Rules, Sim};
 
 use crate::{InputLog, Replay, ReplayWorld, recording};
 
@@ -61,6 +61,23 @@ impl Recorder {
     /// A separately constructed simulation with identical logical state is accepted.
     /// Encoding and continuity are checked before advancing the simulation.
     pub fn step(&mut self, sim: &mut Sim, commands: &[Command]) -> io::Result<()> {
+        self.step_inner::<false>(sim, commands).map(|_| ())
+    }
+
+    /// Record a frame and return the first command's actual admission, if any.
+    pub fn step_with_ability_receipt(
+        &mut self,
+        sim: &mut Sim,
+        commands: &[Command],
+    ) -> io::Result<Option<OperationId>> {
+        self.step_inner::<true>(sim, commands)
+    }
+
+    fn step_inner<const RECEIPT: bool>(
+        &mut self,
+        sim: &mut Sim,
+        commands: &[Command],
+    ) -> io::Result<Option<OperationId>> {
         if sim.frame() != self.expected_frame || sim.state_hash() != self.expected_hash {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -74,14 +91,19 @@ impl Recorder {
         if bytes > recording::MAX_BYTES {
             return Err(io::Error::other("recording has reached its byte limit"));
         }
-        sim.step(commands)
-            .map_err(|error| io::Error::other(format!("frame {}: {error:?}", sim.frame())))?;
+        let receipt = if RECEIPT {
+            sim.step_with_ability_receipt(commands)
+                .map(|(_, receipt)| receipt)
+        } else {
+            sim.step(commands).map(|_| None)
+        }
+        .map_err(|error| io::Error::other(format!("frame {}: {error:?}", sim.frame())))?;
         self.bytes = bytes;
         self.input.frames.push(commands.to_vec());
         self.expected_frame = sim.frame();
         self.expected_hash = sim.state_hash();
         self.world.expected.push(self.expected_hash);
-        Ok(())
+        Ok(receipt)
     }
 
     pub fn finish(self) -> io::Result<Replay> {

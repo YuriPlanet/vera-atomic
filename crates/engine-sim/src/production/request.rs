@@ -141,23 +141,23 @@ impl Sim {
         }
     }
 
-    pub(crate) fn request_production(
+    pub(crate) fn request_production<const RECEIPT: bool>(
         &mut self,
         house: HouseId,
         caster: EntityId,
         ability: AbilityId,
-    ) -> Option<Event> {
+    ) -> (Option<Event>, Option<OperationId>) {
         if house.0 as usize >= self.houses.len() {
             self.production_reject(ProductionDiagnosticKind::InvalidHouse);
-            return None;
+            return (None, None);
         }
         let Some(factory) = self.registry.get(caster) else {
             self.production_reject(ProductionDiagnosticKind::InvalidFactory);
-            return None;
+            return (None, None);
         };
         if self.owner_slot(factory) != Some(house) {
             self.production_reject(ProductionDiagnosticKind::NotOwner);
-            return None;
+            return (None, None);
         }
         let template = self
             .template_slot(factory)
@@ -167,16 +167,16 @@ impl Sim {
             .contains(&ability)
         {
             self.production_reject(ProductionDiagnosticKind::AbilityNotMounted);
-            return None;
+            return (None, None);
         }
         let def = &self.rules.abilities[ability.0 as usize];
         if def.trigger_mode != Some(TriggerMode::Active) {
             self.production_reject(ProductionDiagnosticKind::Unsupported);
-            return None;
+            return (None, None);
         }
         if self.production.count >= MAX_ENTITIES {
             self.production_reject(ProductionDiagnosticKind::WorldQueueFull);
-            return None;
+            return (None, None);
         }
         let Some((payer, cost)) = self.production_candidate(factory, ability) else {
             let full = self
@@ -187,28 +187,44 @@ impl Sim {
             } else {
                 ProductionDiagnosticKind::Unsupported
             });
-            return None;
+            return (None, None);
         };
         if !self.production_can_pay(payer, cost) {
             self.production_reject(ProductionDiagnosticKind::InsufficientFunds);
-            return None;
+            return (None, None);
         }
         let allowed = self.check_ability_admission(house, factory, ability, Some(factory));
         match allowed {
             Ok(true) => {}
             Ok(false) => {
                 self.production_reject(ProductionDiagnosticKind::Unsupported);
-                return None;
+                return (None, None);
             }
             Err(()) => {
                 self.production_reject(ProductionDiagnosticKind::AdmissionWorkLimit);
-                return None;
+                return (None, None);
             }
         }
-        self.admit_production(factory, ability)
-            .and_then(|(_, counter)| {
-                counter.map(|counter| Event::counter(SlotTarget::House(payer), counter, 0))
-            })
+        let key = if RECEIPT {
+            self.production_slots(factory, ability)
+                .map(|(key, _, _)| key)
+        } else {
+            None
+        };
+        let Some((id, counter)) = self.admit_production(factory, ability) else {
+            return (None, None);
+        };
+        let operation = key.map(|key| match key {
+            QueueKey::Entity(_, _) => OperationId::EntityProduction {
+                entity: caster,
+                order: id,
+            },
+            QueueKey::House(_, manager) => OperationId::HouseProduction { manager, order: id },
+        });
+        (
+            counter.map(|counter| Event::counter(SlotTarget::House(payer), counter, 0)),
+            operation,
+        )
     }
     pub(crate) fn request_cancel_production(
         &mut self,

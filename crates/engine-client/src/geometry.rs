@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Cached world-space terrain and dynamically ordered colored geometry.
+#[cfg(feature = "window")]
+mod limit;
 use crate::terrain::TerrainIndex;
 use crate::{
     Camera, HALF_HEIGHT, HALF_WIDTH, entity_xy, facing_direction, project_cell, project_entity,
@@ -110,7 +112,7 @@ pub struct StaticGeometry {
     bounds: Vec<([f32; 2], [f32; 2])>,
     depth_range: [f32; 2],
 }
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Draw {
     Terrain(Range<u32>),
     SurfaceEffect(Range<u32>),
@@ -120,6 +122,7 @@ pub enum Draw {
 }
 
 /// Screen overlay quad in projected coordinates, with normalized texture coordinates.
+#[derive(Clone)]
 pub struct OverlayTexture {
     pub frame: std::sync::Arc<crate::sprite::SpriteFrame>,
     pub rect: [f32; 4],

@@ -78,6 +78,15 @@ pub(super) fn parse(
         _ => return Err(fail(source, section, at, "invalid Flow")),
     };
     let gap = integer(fields, source, section, "Gap", 0u32)?;
+    let after_grid_reserve = field(fields, "AfterGridReserve")
+        .map(|(line, value)| {
+            value
+                .parse::<u32>()
+                .ok()
+                .filter(|v| *v <= 65_535)
+                .ok_or_else(|| fail(source, section, line, "invalid AfterGridReserve"))
+        })
+        .transpose()?;
     let padding = if let Some((line, value)) = field(fields, "Padding") {
         tuple(&value, source, section, line, "Padding")?
     } else {
@@ -100,5 +109,6 @@ pub(super) fn parse(
         floating: boolean(fields, source, section, "Floating", false)?,
         z,
         after_grid: None,
+        after_grid_reserve,
     })
 }

@@ -10,6 +10,16 @@ pub(super) struct QueuedCast {
 }
 
 impl Sim {
+    pub(crate) fn queued_cast_id(
+        &self,
+        caster: SlotHandle,
+        lane: usize,
+        order: ProductionOrderId,
+    ) -> Option<CastId> {
+        let session = self.abilities.session(caster)?;
+        (session.queued == Some(QueuedCast { lane, order })).then_some(session.id)
+    }
+
     pub(crate) fn start_queued_cast(
         &mut self,
         caster: SlotHandle,

@@ -351,6 +351,39 @@ impl Minimap {
         }
         out
     }
+
+    /// Reserve before constructing terrain and entity marker vectors.
+    pub fn draws_budgeted(
+        &mut self,
+        outer: [f32; 4],
+        rect: [f32; 4],
+        tactical: [f32; 4],
+        camera: &Camera,
+        frame: &RenderFramePacket,
+        budget: &mut engine_client::ui_canvas::budget::HudBudget,
+    ) -> Vec<SidebarDraw> {
+        let terrain = if self.terrain_image.is_some() {
+            2
+        } else {
+            self.terrain.len().saturating_add(1)
+        };
+        let needed = terrain
+            .saturating_add(frame.entities.len())
+            .saturating_add(self.pulses.len().saturating_mul(4))
+            .saturating_add(5);
+        let granted = budget.take(needed);
+        if granted < needed {
+            return if granted > 0 {
+                vec![SidebarDraw::Rect {
+                    rect: outer,
+                    color: [0.04, 0.04, 0.04, 1.0],
+                }]
+            } else {
+                Vec::new()
+            };
+        }
+        self.draws(outer, rect, tactical, camera, frame)
+    }
 }
 
 fn project_point(point: Point) -> [f32; 2] {

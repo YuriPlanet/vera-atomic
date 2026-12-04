@@ -116,11 +116,22 @@ pub(super) struct Sprites {
     batches: Vec<Batch>,
     overlay_buffer: wgpu::Buffer,
     overlay_capacity: u64,
-    overlay_materials: Vec<usize>,
+    overlay_materials: Vec<Option<usize>>,
     overlay_vertices: Vec<SpriteVertex>,
+    warned_world_limit: bool,
+    warned_world_material: bool,
+    warned_overlay_limit: bool,
+    warned_overlay_material: bool,
 }
 
 impl Sprites {
+    pub(super) fn degraded(&self) -> bool {
+        self.warned_world_limit
+            || self.warned_world_material
+            || self.warned_overlay_limit
+            || self.warned_overlay_material
+    }
+
     /// Count the actual batches submitted by `draw`, without touching the hot path.
     pub(super) fn draw_counts(&self) -> (usize, usize) {
         let opaque = self
@@ -225,6 +236,10 @@ impl Sprites {
             overlay_capacity: capacity,
             overlay_materials: Vec::new(),
             overlay_vertices: Vec::new(),
+            warned_world_limit: false,
+            warned_world_material: false,
+            warned_overlay_limit: false,
+            warned_overlay_material: false,
         }
     }
 
@@ -234,6 +249,21 @@ impl Sprites {
         queue: &wgpu::Queue,
         textures: &[crate::geometry::OverlayTexture],
     ) -> Result<(), Box<dyn Error>> {
+        let max_textures = (device.limits().max_buffer_size
+            / (6 * std::mem::size_of::<SpriteVertex>()) as u64) as usize;
+        let visible = textures.len().min(max_textures);
+        if visible < textures.len() && !self.warned_overlay_limit {
+            eprintln!(
+                "HUD textures exceeded the GPU buffer limit; remaining textures were omitted"
+            );
+            self.warned_overlay_limit = true;
+        } else if visible == textures.len() {
+            self.warned_overlay_limit = false;
+        }
+        let count = visible
+            .checked_mul(6)
+            .ok_or("overlay vertex count overflow")?;
+        super::buffer_limit::bytes_for::<SpriteVertex>(count, device.limits().max_buffer_size)?;
         self.overlay_vertices.clear();
         self.overlay_materials.clear();
         // Keep cached textures while a caller still owns their frames.
@@ -246,7 +276,12 @@ impl Sprites {
             .values()
             .map(|material| material.frame.rgba.len() + material.frame.depth.len() * 4)
             .sum();
-        for texture in textures {
+        let mut material_failure = false;
+        for (index, texture) in textures.iter().enumerate() {
+            if index >= visible {
+                self.overlay_materials.push(None);
+                continue;
+            }
             if texture
                 .rect
                 .iter()
@@ -255,9 +290,26 @@ impl Sprites {
             {
                 return Err("invalid overlay texture coordinates".into());
             }
-            let key = self.overlay_cache.prepare_frame(&texture.frame, |frame| {
-                Self::material(device, queue, &self.layout, &self.sampler, frame)
-            })?;
+            let max_dimension = device.limits().max_texture_dimension_2d;
+            let key = if texture.frame.width > max_dimension || texture.frame.height > max_dimension
+            {
+                Err("HUD texture exceeds device dimension limit".into())
+            } else {
+                self.overlay_cache.prepare_frame(&texture.frame, |frame| {
+                    Self::material(device, queue, &self.layout, &self.sampler, frame)
+                })
+            };
+            let key = match key {
+                Ok(key) => Some(key),
+                Err(error) => {
+                    material_failure = true;
+                    if !self.warned_overlay_material {
+                        eprintln!("HUD texture unavailable: {error}");
+                        self.warned_overlay_material = true;
+                    }
+                    None
+                }
+            };
             self.overlay_materials.push(key);
             let [x0, y0, x1, y1] = texture.rect;
             let [u0, v0, u1, v1] = texture.uv;
@@ -278,9 +330,16 @@ impl Sprites {
                 corners[0], corners[1], corners[2], corners[0], corners[2], corners[3],
             ]);
         }
+        if !material_failure {
+            self.warned_overlay_material = false;
+        }
         let bytes = bytemuck::cast_slice(&self.overlay_vertices);
         if bytes.len() as u64 > self.overlay_capacity {
-            self.overlay_capacity = (bytes.len() as u64).next_power_of_two();
+            self.overlay_capacity = super::buffer_limit::capacity(
+                bytes.len() as u64,
+                self.overlay_capacity,
+                device.limits().max_buffer_size,
+            )?;
             self.overlay_buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("overlay texture vertices"),
                 size: self.overlay_capacity,
@@ -300,13 +359,12 @@ impl Sprites {
         camera: &wgpu::BindGroup,
         index: usize,
     ) {
+        let Some(Some(key)) = self.overlay_materials.get(index) else {
+            return;
+        };
         pass.set_pipeline(&self.overlay);
         pass.set_bind_group(0, camera, &[]);
-        pass.set_bind_group(
-            1,
-            &self.overlay_cache.entries[&self.overlay_materials[index]].bind_group,
-            &[],
-        );
+        pass.set_bind_group(1, &self.overlay_cache.entries[key].bind_group, &[]);
         pass.set_vertex_buffer(0, self.overlay_buffer.slice(..));
         let start = index as u32 * 6;
         pass.draw(start..start + 6, 0..1);
@@ -325,6 +383,10 @@ impl Sprites {
         let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let mut next = Materials::default();
         let loaded = scene.instances.iter().try_for_each(|item| {
+            let max = device.limits().max_texture_dimension_2d;
+            if item.frame.width > max || item.frame.height > max {
+                return Err("sprite texture exceeds device dimension limit".into());
+            }
             next.prepare(item, |frame| {
                 Self::material(device, queue, &self.layout, &self.sampler, frame)
             })
@@ -349,20 +411,54 @@ impl Sprites {
         scene: &SpriteScene,
         mode: DepthMode,
     ) -> Result<(), Box<dyn Error>> {
+        let max_instances = (device.limits().max_buffer_size
+            / (6 * std::mem::size_of::<SpriteVertex>()) as u64)
+            as usize;
+        let instance_count = scene.instances.len().min(max_instances);
+        if instance_count < scene.instances.len() && !self.warned_world_limit {
+            eprintln!(
+                "world sprites exceeded the GPU buffer limit; remaining sprites were omitted"
+            );
+            self.warned_world_limit = true;
+        } else if instance_count == scene.instances.len() {
+            self.warned_world_limit = false;
+        }
+        let count = instance_count
+            .checked_mul(6)
+            .ok_or("sprite vertex count overflow")?;
+        super::buffer_limit::bytes_for::<SpriteVertex>(count, device.limits().max_buffer_size)?;
         self.batches.clear();
-        let mut vertices = Vec::with_capacity(scene.instances.len() * 6);
-        let mut instances = Vec::with_capacity(scene.instances.len());
+        let mut vertices = Vec::with_capacity(count);
+        let mut instances = Vec::with_capacity(instance_count);
         let layout = &self.layout;
         let sampler = &self.sampler;
-        for (index, item) in scene.instances.iter().enumerate() {
-            let Some(key) = self.materials.prepare(item, |frame| {
-                Self::material(device, queue, layout, sampler, frame)
-            })?
-            else {
-                continue;
+        let mut material_failure = false;
+        for (index, item) in scene.instances.iter().take(instance_count).enumerate() {
+            let max = device.limits().max_texture_dimension_2d;
+            let prepared = if item.frame.width > max || item.frame.height > max {
+                Err("sprite texture exceeds device dimension limit".into())
+            } else {
+                self.materials.prepare(item, |frame| {
+                    Self::material(device, queue, layout, sampler, frame)
+                })
+            };
+            let key = match prepared {
+                Ok(Some(key)) => key,
+                Ok(None) => continue,
+                Err(error) => {
+                    material_failure = true;
+                    if !self.warned_world_material {
+                        eprintln!("world sprite unavailable: {error}");
+                        self.warned_world_material = true;
+                    }
+                    continue;
+                }
             };
             let transparent = item.transparent();
             instances.push((index, item, key, transparent));
+        }
+        if !material_failure {
+            self.warned_world_material = false;
         }
         instances.sort_by(|(ia, a, _, ta), (ib, b, _, tb)| {
             ta.cmp(tb)
@@ -416,7 +512,11 @@ impl Sprites {
         }
         let data = bytemuck::cast_slice(&vertices);
         if data.len() as u64 > self.capacity {
-            self.capacity = (data.len() as u64).next_power_of_two();
+            self.capacity = super::buffer_limit::capacity(
+                data.len() as u64,
+                self.capacity,
+                device.limits().max_buffer_size,
+            )?;
             self.buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("sprite vertices"),
                 size: self.capacity,

@@ -105,6 +105,8 @@ impl CanvasConfig {
         let mut layout_locations = BTreeMap::new();
         let mut nodes = Vec::with_capacity(count);
         let mut locations = Vec::with_capacity(count);
+        let mut node_locations = Vec::with_capacity(count);
+        let mut after_grid_lines = Vec::with_capacity(count);
         let mut selection = None;
         let mut edges = 0usize;
         for section in sections {
@@ -187,7 +189,9 @@ impl CanvasConfig {
                 let optional = boolean(&mut fields, source, &section.name, "Optional", false)?;
                 let mut geometry =
                     geometry::parse(&mut fields, source, &section.name, section.line)?;
-                geometry.after_grid = field(&mut fields, "AfterGrid")
+                let after_grid = field(&mut fields, "AfterGrid");
+                after_grid_lines.push(after_grid.as_ref().map_or(section.line, |(line, _)| *line));
+                geometry.after_grid = after_grid
                     .map(|(line, value)| lookup(&names, &value, source, &section.name, line))
                     .transpose()?;
                 let children = field(&mut fields, "Children")
@@ -279,6 +283,15 @@ impl CanvasConfig {
                     widget,
                 });
                 locations.push((section.name.clone(), section.line));
+                node_locations.push(NodeLocation {
+                    section: section.name.clone(),
+                    line: section.line,
+                    fields: section
+                        .fields
+                        .iter()
+                        .map(|(key, (line, _))| (key.clone(), *line))
+                        .collect(),
+                });
             } else if !section.name.starts_with("UiImage:") {
                 return Err(fail(
                     source,
@@ -306,6 +319,8 @@ impl CanvasConfig {
         let side_layouts = side_layouts.map(|item| item.map(|(_, name)| name));
         let default_layout = default_layout.map(|(_, name)| name);
         let result = CanvasConfig {
+            source: source.to_owned(),
+            node_locations,
             nodes,
             images: images_map,
             layouts,
@@ -314,7 +329,13 @@ impl CanvasConfig {
             scale_mode,
             fixed_scale_percent,
         };
-        validate::run(&result, source, &locations, &layout_locations)?;
+        validate::run(
+            &result,
+            source,
+            &locations,
+            &after_grid_lines,
+            &layout_locations,
+        )?;
         Ok(result)
     }
 }

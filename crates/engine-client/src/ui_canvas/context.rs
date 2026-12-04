@@ -1,0 +1,135 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Validate canvas references that require actual rules and sidebar membership.
+use super::{Action, BarValue, CanvasConfig, Node, PanelRef, TextValue, Widget};
+use crate::ini::{IniError, diagnostic};
+use engine_schema::{CounterId, Rules, Scope, UiPanelId};
+
+impl CanvasConfig {
+    pub fn validate_context(
+        &self,
+        rules: &Rules,
+        sidebar_panels: Option<&[UiPanelId]>,
+    ) -> Result<(), IniError> {
+        for node in &self.nodes {
+            let counter = |id: Option<CounterId>, key: &str| -> Result<(), IniError> {
+                if id.is_some_and(|id| {
+                    rules
+                        .counters()
+                        .get(id.0 as usize)
+                        .is_none_or(|counter| counter.scope != Scope::House)
+                }) {
+                    return Err(self.context_error(node, key, "counter must use House scope"));
+                }
+                Ok(())
+            };
+            let panel = |id: Option<UiPanelId>, key: &str| -> Result<(), IniError> {
+                if !node.optional
+                    && id.is_none_or(|id| sidebar_panels.is_none_or(|panels| !panels.contains(&id)))
+                {
+                    return Err(self.context_error(
+                        node,
+                        key,
+                        "panel is not available in the loaded sidebar",
+                    ));
+                }
+                Ok(())
+            };
+            match &node.widget {
+                Widget::CounterText(text) => {
+                    if let TextValue::Counter(id) = &text.value {
+                        counter(id.id, "Value")?;
+                    }
+                }
+                Widget::CounterBar(bar) => match &bar.value {
+                    BarValue::SupplyDemand { supply, demand } => {
+                        counter(supply.id, "Supply")?;
+                        counter(demand.id, "Demand")?;
+                    }
+                    BarValue::CounterMax { counter: id, .. } => counter(id.id, "Counter")?,
+                },
+                Widget::SidebarReadout(readout) if sidebar_panels.is_none() => {
+                    for (id, key) in [
+                        (&readout.money, "FallbackMoney"),
+                        (&readout.supply, "FallbackSupply"),
+                        (&readout.demand, "FallbackDemand"),
+                    ] {
+                        if let Some(id) = id {
+                            counter(id.id, key)?;
+                        }
+                    }
+                }
+                Widget::SlotGrid(grid) => {
+                    if let PanelRef::Named(id) = &grid.panel {
+                        panel(id.id, "Panel")?;
+                    }
+                }
+                Widget::Button(button) => {
+                    if let Action::SwitchPanel(id) = &button.action {
+                        panel(id.id, "Action")?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn context_error(&self, node: &Node, key: &str, message: &str) -> IniError {
+        let location = self.location(node.id);
+        diagnostic(
+            &self.source,
+            location.map_or("", |location| location.section.as_str()),
+            location.map_or(0, |location| {
+                location.fields.get(key).copied().unwrap_or(location.line)
+            }),
+            message,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_schema::compile_ini;
+
+    #[test]
+    fn fallback_counter_scope_only_matters_without_sidebar() {
+        let compiled = compile_ini(
+            "rules.ini",
+            "[Counter:Money]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n",
+        )
+        .unwrap();
+        let text = "[UiLayouts]\nDefault=Main\n[UiLayout:Main]\nRoots=Readout\n[UiWidget:Readout]\nType=SidebarReadout\nFallbackMoney=Money\nW=100\nH=50\n";
+        let config = CanvasConfig::compile("fallback.ini", text, &compiled.symbols).unwrap();
+        assert!(config.validate_context(&compiled.rules, Some(&[])).is_ok());
+        let error = config.validate_context(&compiled.rules, None).unwrap_err();
+        assert_eq!(error.source, "fallback.ini");
+        assert_eq!(error.section, "UiWidget:Readout");
+        assert_eq!(error.line, 7);
+    }
+
+    #[test]
+    fn named_panel_requires_loaded_membership_and_reports_field() {
+        let compiled = compile_ini("rules.ini", "[UiPanel:Known]\n").unwrap();
+        let text = "[UiLayouts]\nDefault=Main\n[UiLayout:Main]\nRoots=Grid\n[UiWidget:Grid]\nType=SlotGrid\nPanel=Known\nCellSize=20,20\nW=40\nH=40\n";
+        let config = CanvasConfig::compile("panel.ini", text, &compiled.symbols).unwrap();
+        let error = config
+            .validate_context(&compiled.rules, Some(&[]))
+            .unwrap_err();
+        assert_eq!(error.section, "UiWidget:Grid");
+        assert_eq!(error.line, 7);
+        let Widget::SlotGrid(grid) = &config.nodes[0].widget else {
+            panic!("expected grid")
+        };
+        let PanelRef::Named(panel) = &grid.panel else {
+            panic!("expected named panel")
+        };
+        assert!(
+            config
+                .validate_context(&compiled.rules, Some(&[panel.id.unwrap()]))
+                .is_ok()
+        );
+    }
+}

@@ -13,12 +13,15 @@ use engine_render_proto::{
 use engine_schema::{AbilityId, Scope};
 
 mod grid;
+mod hits;
 mod interaction;
 mod power_meter;
 mod primitives;
+mod resources;
 mod shell;
 
 pub use grid::GridView;
+pub use hits::PresentedGridHits;
 use primitives::{progress, rect, text, text_scaled};
 
 /// Rectangles are [left, top, right, bottom] in physical pixels, half-open.
@@ -39,7 +42,7 @@ pub enum SidebarDraw {
         origin: [f32; 2],
         text: String,
         color: [f32; 4],
-        scale: u32,
+        scale: f32,
         clip: [f32; 4],
     },
     Cameo {
@@ -97,6 +100,7 @@ pub enum SidebarHit {
 /// Observed operation state for one visible grid slot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GridVisual {
+    pub button: engine_schema::UiButtonId,
     pub index: u16,
     pub rect: [f32; 4],
     pub clip: [f32; 4],

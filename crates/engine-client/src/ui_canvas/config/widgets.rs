@@ -410,6 +410,18 @@ pub(super) fn parse(
                 step,
             })
         }
+        "SidebarReadout" => {
+            let mut optional_counter = |key| -> Result<Option<NamedId<CounterId>>, IniError> {
+                field(fields, key)
+                    .map(|(line, name)| counter(&name, optional, symbols, source, section, line))
+                    .transpose()
+            };
+            Widget::SidebarReadout(SidebarReadout {
+                money: optional_counter("FallbackMoney")?,
+                supply: optional_counter("FallbackSupply")?,
+                demand: optional_counter("FallbackDemand")?,
+            })
+        }
         "PanelTabs" => {
             let orientation = match value(fields, "Orientation", "Horizontal").as_str() {
                 "Horizontal" => Orientation::Horizontal,

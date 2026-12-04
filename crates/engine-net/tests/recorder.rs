@@ -57,7 +57,11 @@ fn rejects_dropped_frames_and_replaced_simulations_without_advancing() {
         }],
     );
     let before = wrong_setup.state_hash();
-    assert!(recorder.step(&mut wrong_setup, &[]).is_err());
+    assert!(
+        recorder
+            .step_with_ability_receipt(&mut wrong_setup, &[])
+            .is_err()
+    );
     assert_eq!(wrong_setup.state_hash(), before);
     let mut sim = start(&rules, &map, &houses, &[]);
     recorder.step(&mut sim, &[]).unwrap();
@@ -77,4 +81,62 @@ fn rejects_dropped_frames_and_replaced_simulations_without_advancing() {
     assert!(recorder.step(&mut sim, &[]).is_err());
     assert_eq!(sim.state_hash(), before);
     assert_eq!(recorder.finish().unwrap().frame_count(), 1);
+}
+
+#[test]
+fn recorded_receipt_matches_plain_step_and_replay() {
+    use engine_map::{CellCoord, TerrainCell};
+    use engine_math::SimFixed;
+    use engine_sim::Position;
+
+    let compiled = compile_ini(
+        "receipt.ini",
+        "[Entity:Caster]\nAbilities=Pulse\n[Ability:Pulse]\nTriggerMode=Active\nChargeTime=3\n",
+    )
+    .unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(vec![(
+            CellCoord { x: 0, y: 0 },
+            TerrainCell {
+                land_type: 0,
+                height: 0,
+                blocked: false,
+                edges: 15,
+            },
+        )])
+        .unwrap(),
+    );
+    let houses = vec![HouseSetup {
+        side: 0,
+        alliance: 0,
+    }];
+    let setup = vec![Command::Spawn {
+        template: compiled.symbols.template("Caster").unwrap(),
+        house: HouseId(0),
+        position: Position {
+            x: SimFixed::from_bits(1 << 31),
+            y: SimFixed::from_bits(1 << 31),
+        },
+    }];
+    let mut captured = start(&compiled.rules, &map, &houses, &setup);
+    let mut plain = start(&compiled.rules, &map, &houses, &setup);
+    let caster = captured.entities().next().unwrap();
+    let commands = [Command::RequestAbility {
+        house: HouseId(0),
+        caster,
+        ability: compiled.symbols.ability("Pulse").unwrap(),
+    }];
+    let mut recorder = Recorder::new(&compiled.rules, Arc::clone(&map), houses, setup).unwrap();
+    let recorded = recorder
+        .step_with_ability_receipt(&mut captured, &commands)
+        .unwrap();
+    let direct = plain.step_with_ability_receipt(&commands).unwrap().1;
+    assert_eq!(recorded, direct);
+    assert!(recorded.is_some());
+    assert_eq!(captured.state_hash(), plain.state_hash());
+    let replay = recorder.finish().unwrap();
+    assert_eq!(
+        replay.verify_on_map(compiled.rules, map).unwrap(),
+        vec![plain.state_hash()]
+    );
 }

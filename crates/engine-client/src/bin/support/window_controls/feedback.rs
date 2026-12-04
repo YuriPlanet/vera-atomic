@@ -87,11 +87,7 @@ impl super::super::App {
         {
             return CursorKind::Select;
         }
-        let target = self
-            .sidebar
-            .as_ref()
-            .and_then(|sidebar| sidebar.target)
-            .or_else(|| self.canvas_cast.current(&self.session.host));
+        let target = self.canvas_cast.current(&self.session.host);
         let target_valid = target.is_some_and(|target| {
             target.is_current(&self.session.host)
                 && match target.input {

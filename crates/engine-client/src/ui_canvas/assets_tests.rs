@@ -50,6 +50,55 @@ fn spec(mode: ImageMode) -> ImageSpec {
 }
 
 #[test]
+fn authored_multiple_tiled_nodes_share_one_frame_budget() {
+    use crate::ui_canvas::{CanvasConfig, Widget, budget::HudBudget, layout::CanvasLayout};
+    let mut ini = String::from(
+        "[UiLayouts]\nDefault=Test\n[UiLayout:Test]\nWidth=800\nHeight=600\nRoots=Root\n[UiContainer:Root]\nW=Fill\nH=Fill\nChildren=A,B,C\n[UiImage:Art]\nArchive=first.mix,second.mix\nImage=test.shp\nPalette=test.pal\nMode=TileY\n",
+    );
+    for name in ["A", "B", "C"] {
+        ini.push_str(&format!(
+            "[UiWidget:{name}]\nType=Image\nImageRef=Art\nW=20\nH=600\n"
+        ));
+    }
+    let symbols = engine_schema::compile_ini("rules.ini", "[Entity:Unit]\n")
+        .unwrap()
+        .symbols;
+    let config = CanvasConfig::compile("bounded.ini", &ini, &symbols).unwrap();
+    let layout = CanvasLayout::resolve(&config, [800, 600], 0).unwrap();
+    let mut assets = CanvasAssets::preload(
+        &config,
+        &Source {
+            reads: Cell::new(0),
+        },
+    );
+    let mut budget = HudBudget::new(450);
+    let mut emitted = 0;
+    for placed in &layout.nodes {
+        let node = config.node(placed.id).unwrap();
+        if let Widget::Image(image) = &node.widget {
+            budget.enter(node.id);
+            emitted += assets
+                .draw_budgeted(
+                    image,
+                    None,
+                    placed.rect,
+                    placed.clip,
+                    layout.scale,
+                    &mut budget,
+                )
+                .len();
+        }
+    }
+    assert_eq!(emitted, 450);
+    let node = config
+        .node(budget.exceeded().expect("aggregate budget diagnosed"))
+        .unwrap();
+    assert_eq!(node.name, "C");
+    assert_eq!(config.source, "bounded.ini");
+    assert_eq!(config.location(node.id).unwrap().section, "UiWidget:C");
+}
+
+#[test]
 fn source_frames_are_cached_and_missing_state_falls_back_to_normal() {
     let source = Source {
         reads: Cell::new(0),

@@ -10,7 +10,9 @@ use engine_sim::{AbilityTarget, CastId, Command, EntityId, OperationId};
 
 use super::{
     window_input::{PendingInput, queue_cancel, queue_target},
-    window_sidebar::{LOCAL_HOUSE, WaitingTarget, has_target_input, waiting_target_live},
+    window_sidebar::{
+        Feedback, LOCAL_HOUSE, WaitingTarget, has_target_input, target_outcome, waiting_target_live,
+    },
 };
 
 #[derive(Clone, Copy)]
@@ -18,20 +20,33 @@ struct Tracked {
     caster: EntityId,
     ability: AbilityId,
     pending: bool,
-    cast: Option<CastId>,
+    operation: Option<OperationId>,
+    cast: Option<(EntityId, CastId)>,
 }
 
 /// Owns only the local interactive session; simulation remains authoritative.
 #[derive(Default)]
 pub(super) struct CanvasCast {
     tracked: Option<Tracked>,
+    pending_target: Option<(WaitingTarget, AbilityTarget)>,
 }
 
 impl CanvasCast {
+    pub fn expects(&self, command: &Command) -> bool {
+        self.tracked.is_some_and(|tracked| tracked.pending && matches!(command,
+            Command::RequestAbility { house, caster, ability }
+                if *house == LOCAL_HOUSE && *caster == tracked.caster && *ability == tracked.ability))
+    }
+
     /// Update the tracked cast once after each successfully committed logic frame.
-    pub fn after_step(&mut self, host: &SessionHost, command: Option<&Command>) {
+    pub fn after_step(
+        &mut self,
+        host: &SessionHost,
+        command: Option<&Command>,
+        receipt: Option<OperationId>,
+    ) {
         if let Some(command) = command {
-            self.submitted(host, command);
+            self.submitted(command, receipt);
         }
         self.refresh(host);
     }
@@ -40,6 +55,7 @@ impl CanvasCast {
     pub fn after_reload(&mut self, world_replaced: bool) {
         if world_replaced {
             self.tracked = None;
+            self.pending_target = None;
         }
     }
 
@@ -66,6 +82,7 @@ impl CanvasCast {
                 caster,
                 ability,
                 pending: true,
+                operation: None,
                 cast: None,
             });
         }
@@ -77,7 +94,7 @@ impl CanvasCast {
     }
 
     /// Bind the exact cast created by the committed request, or drop a rejected request.
-    pub fn submitted(&mut self, host: &SessionHost, command: &Command) {
+    pub fn submitted(&mut self, command: &Command, receipt: Option<OperationId>) {
         let Some(tracked) = self.tracked.as_mut() else {
             return;
         };
@@ -88,12 +105,8 @@ impl CanvasCast {
             return;
         }
         tracked.pending = false;
-        tracked.cast = host
-            .sim()
-            .observe_ability(LOCAL_HOUSE, tracked.caster, tracked.ability)
-            .ok()
-            .and_then(|view| view.cast);
-        if tracked.cast.is_none() {
+        tracked.operation = receipt;
+        if receipt.is_none() {
             self.tracked = None;
         }
     }
@@ -101,46 +114,105 @@ impl CanvasCast {
     /// Read the current stage, clearing dead, foreign, completed or replaced casts.
     pub fn refresh(&mut self, host: &SessionHost) -> Option<WaitingTarget> {
         let tracked = self.tracked?;
-        if host.sim().owner(tracked.caster) != Some(LOCAL_HOUSE) {
-            self.tracked = None;
-            return None;
-        }
         if tracked.pending {
             return None;
         }
-        let current = host
-            .sim()
-            .observe_ability(LOCAL_HOUSE, tracked.caster, tracked.ability)
-            .ok();
-        if !current
-            .is_some_and(|view| view.busy && view.cast == tracked.cast && view.cast.is_some())
-        {
+        let Some(operation) = tracked.operation else {
             self.tracked = None;
             return None;
-        }
-        waiting_target_live(host, tracked.caster, tracked.ability)
-            .filter(|step| step.is_current(host))
+        };
+        let cast = match operation {
+            OperationId::EntityCast { entity, cast } => {
+                let valid = host
+                    .sim()
+                    .observe_ability(LOCAL_HOUSE, entity, tracked.ability)
+                    .is_ok_and(|view| view.busy && view.cast == Some(cast));
+                if !valid {
+                    self.tracked = None;
+                    return None;
+                }
+                Some((entity, cast))
+            }
+            _ => {
+                let Some(view) = host
+                    .sim()
+                    .observe_production_operation(LOCAL_HOUSE, operation)
+                else {
+                    self.tracked = None;
+                    return None;
+                };
+                if view.ability != tracked.ability {
+                    self.tracked = None;
+                    return None;
+                }
+                view.cast
+            }
+        };
+        self.tracked.as_mut().unwrap().cast = cast;
+        let (entity, cast) = cast?;
+        waiting_target_live(host, entity, tracked.ability).filter(|step| {
+            step.is_current(host)
+                && step.cancel()
+                    == (Command::CancelOperation {
+                        house: LOCAL_HOUSE,
+                        operation: OperationId::EntityCast { entity, cast },
+                    })
+        })
     }
 
     pub fn active(&self) -> bool {
         self.tracked.is_some()
     }
 
+    pub fn target_submitted(&mut self, step: WaitingTarget, target: AbilityTarget) {
+        self.pending_target = Some((step, target));
+    }
+
+    pub fn observe_target_submission(&mut self, host: &SessionHost) -> Option<Feedback> {
+        let (step, target) = self.pending_target?;
+        let view = host
+            .sim()
+            .observe_ability(LOCAL_HOUSE, step.caster, step.ability)
+            .ok();
+        let (feedback, pending) = target_outcome(step, target, view);
+        if !pending {
+            self.pending_target = None;
+        }
+        Some(feedback)
+    }
+
+    pub fn cancel_operation(
+        &mut self,
+        operation: OperationId,
+        queue: &mut VecDeque<PendingInput>,
+    ) -> bool {
+        if self.tracked.is_some_and(|tracked| {
+            tracked.operation == Some(operation)
+                || tracked.cast.is_some_and(|(entity, cast)| {
+                    operation == OperationId::EntityCast { entity, cast }
+                })
+        }) {
+            self.cancel(queue)
+        } else {
+            false
+        }
+    }
+
     /// Observe the same exact step as `refresh` without mutating presentation state.
     pub fn current(&self, host: &SessionHost) -> Option<WaitingTarget> {
         let tracked = self.tracked?;
-        if tracked.pending || host.sim().owner(tracked.caster) != Some(LOCAL_HOUSE) {
+        if tracked.pending {
             return None;
         }
-        let view = host
-            .sim()
-            .observe_ability(LOCAL_HOUSE, tracked.caster, tracked.ability)
-            .ok()?;
-        if !view.busy || view.cast != tracked.cast || view.cast.is_none() {
-            return None;
-        }
-        waiting_target_live(host, tracked.caster, tracked.ability)
-            .filter(|step| step.is_current(host))
+        let (entity, cast) = tracked.cast?;
+        waiting_target_live(host, entity, tracked.ability).filter(|step| {
+            step.is_current(host)
+                && step.cancel()
+                    == (Command::CancelOperation {
+                        house: LOCAL_HOUSE,
+                        operation: OperationId::EntityCast { entity, cast },
+                    })
+        })
     }
 
     /// Queue one target only when it matches the currently observed step.
@@ -169,6 +241,7 @@ impl CanvasCast {
         let Some(tracked) = self.tracked.take() else {
             return false;
         };
+        self.pending_target = None;
         if tracked.pending {
             let request = Command::RequestAbility {
                 house: LOCAL_HOUSE,
@@ -180,15 +253,19 @@ impl CanvasCast {
             ) {
                 queue.remove(index);
             }
-        } else if let Some(cast) = tracked.cast {
+        } else if let Some(operation) = tracked.operation {
+            if let Some((entity, cast)) = tracked.cast {
+                let cancel_cast = Command::CancelOperation {
+                    house: LOCAL_HOUSE,
+                    operation: OperationId::EntityCast { entity, cast },
+                };
+                queue.retain(|input| !matches!(input, PendingInput::CastTarget { step, .. } if step.cancel() == cancel_cast));
+            }
             queue_cancel(
                 queue,
                 Command::CancelOperation {
                     house: LOCAL_HOUSE,
-                    operation: OperationId::EntityCast {
-                        entity: tracked.caster,
-                        cast,
-                    },
+                    operation,
                 },
             );
         }
@@ -215,7 +292,11 @@ mod tests {
 [UiWidget:Cast]\nType=Button\nAction=RequestAbility(Secret)\nW=40\nH=30\n";
 
     fn setup() -> (SessionHost, EntityId, EntityId, AbilityId) {
-        let compiled = compile_ini("canvas-cast.ini", RULES).unwrap();
+        setup_rules(RULES)
+    }
+
+    fn setup_rules(rules: &str) -> (SessionHost, EntityId, EntityId, AbilityId) {
+        let compiled = compile_ini("canvas-cast.ini", rules).unwrap();
         let canvas =
             engine_client::ui_canvas::CanvasConfig::compile("canvas.ui.ini", UI, &compiled.symbols)
                 .unwrap();
@@ -278,8 +359,10 @@ mod tests {
         ability: AbilityId,
     ) -> WaitingTarget {
         let request = controller.request(host, caster, ability).unwrap();
-        host.step(std::slice::from_ref(&request)).unwrap();
-        controller.submitted(host, &request);
+        let receipt = host
+            .step_with_ability_receipt(std::slice::from_ref(&request))
+            .unwrap();
+        controller.after_step(host, Some(&request), receipt);
         for _ in 0..6 {
             if let Some(step) = controller.refresh(host) {
                 return step;
@@ -366,14 +449,16 @@ mod tests {
         let (mut host, own, _, ability) = setup();
         let mut cast = CanvasCast::default();
         let request = cast.request(&host, own, ability).unwrap();
-        host.step(std::slice::from_ref(&request)).unwrap();
-        cast.after_step(&host, Some(&request));
+        let receipt = host
+            .step_with_ability_receipt(std::slice::from_ref(&request))
+            .unwrap();
+        cast.after_step(&host, Some(&request), receipt);
         for _ in 0..6 {
             if cast.current(&host).is_some() {
                 break;
             }
             host.step(&[]).unwrap();
-            cast.after_step(&host, None);
+            cast.after_step(&host, None, None);
         }
         let mut queue = VecDeque::new();
         assert!(cast.choose(
@@ -383,7 +468,7 @@ mod tests {
         ));
         let (target, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
         host.step(std::slice::from_ref(&target)).unwrap();
-        cast.after_step(&host, Some(&target));
+        cast.after_step(&host, Some(&target), None);
         assert!(!cast.active());
         assert!(cast.request(&host, own, ability).is_some());
     }
@@ -404,5 +489,114 @@ mod tests {
         cast.after_reload(true);
         assert!(!cast.active());
         assert!(cast.request(&replacement, reused, new_ability).is_some());
+    }
+
+    #[test]
+    fn queued_interactive_cast_tracks_exact_order_through_charge_target_and_cancel() {
+        for scope in ["Entity", "House"] {
+            let rules = RULES.replace("Abilities=Secret", "Abilities=Secret,Normal").replace("[Ability:Secret]", &format!(
+                "[Entity:Product]\n[QueueManager:Q]\nScope={scope}\nMode=SingleThread\nCapacity=2\nExitOffsets=Offset(1,0)\n[Ability:Normal]\nTriggerMode=Active\nQueueManager=Q\nChargeTime=2\nProduceEntity=Product\n[Ability:Secret]\nQueueManager=Q"));
+            let (mut host, own, enemy, ability) = setup_rules(&rules);
+            let mut cast = CanvasCast::default();
+            assert!(cast.request(&host, enemy, ability).is_none());
+            let request = cast.request(&host, own, ability).unwrap();
+            let receipt = host
+                .step_with_ability_receipt(std::slice::from_ref(&request))
+                .unwrap();
+            let operation = receipt.expect("accepted order");
+            assert!(matches!(
+                (scope, operation),
+                ("Entity", OperationId::EntityProduction { .. })
+                    | ("House", OperationId::HouseProduction { .. })
+            ));
+            cast.after_step(&host, Some(&request), receipt);
+            assert!(cast.active());
+            let normal = host.symbols().ability("Normal").unwrap();
+            let ordinary = cast
+                .request(&host, own, normal)
+                .expect("ordinary production remains usable");
+            let ordinary_receipt = host
+                .step_with_ability_receipt(std::slice::from_ref(&ordinary))
+                .unwrap();
+            assert!(ordinary_receipt.is_some());
+            cast.after_step(&host, Some(&ordinary), ordinary_receipt);
+            assert!(cast.active());
+            let mut queue = VecDeque::new();
+            assert!(cast.cancel(&mut queue));
+            let (cancel, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+            assert_eq!(
+                cancel,
+                Command::CancelOperation {
+                    house: LOCAL_HOUSE,
+                    operation
+                }
+            );
+            host.step(&[cancel]).unwrap();
+            cast.after_step(&host, None, None);
+
+            let request = cast.request(&host, own, ability).unwrap();
+            let receipt = host
+                .step_with_ability_receipt(std::slice::from_ref(&request))
+                .unwrap();
+            cast.after_step(&host, Some(&request), receipt);
+            for _ in 0..10 {
+                if cast.current(&host).is_some() {
+                    break;
+                }
+                host.step(&[]).unwrap();
+                cast.after_step(&host, None, None);
+            }
+            let step = cast
+                .current(&host)
+                .expect("queued cast reached target stage");
+            assert_eq!(step.input, CastInput::Cell);
+            assert!(cast.choose(
+                &host,
+                AbilityTarget::Cell(CellCoord { x: 2, y: 0 }),
+                &mut queue
+            ));
+            assert!(cast.cancel(&mut queue));
+            assert_eq!(queue.len(), 1, "cancel removes the matching queued target");
+            let (cancel, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+            assert_eq!(
+                cancel,
+                Command::CancelOperation {
+                    house: LOCAL_HOUSE,
+                    operation: receipt.unwrap()
+                }
+            );
+            host.step(&[cancel]).unwrap();
+            cast.after_step(&host, None, None);
+            assert!(!cast.active());
+
+            let request = cast.request(&host, own, ability).unwrap();
+            let receipt = host
+                .step_with_ability_receipt(std::slice::from_ref(&request))
+                .unwrap();
+            cast.after_step(&host, Some(&request), receipt);
+            for _ in 0..10 {
+                if cast.current(&host).is_some() {
+                    break;
+                }
+                host.step(&[]).unwrap();
+                cast.after_step(&host, None, None);
+            }
+            assert!(cast.choose(
+                &host,
+                AbilityTarget::Cell(CellCoord { x: 2, y: 0 }),
+                &mut queue
+            ));
+            let (target, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+            host.step(std::slice::from_ref(&target)).unwrap();
+            cast.after_step(&host, Some(&target), None);
+            assert_eq!(
+                host.sim().counter(
+                    ScopeTarget::House(LOCAL_HOUSE),
+                    host.symbols().counter("Result").unwrap()
+                ),
+                Some(1)
+            );
+            assert!(!cast.active());
+        }
     }
 }
