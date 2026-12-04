@@ -338,6 +338,7 @@ mod tile_effects;
 mod tile_resources;
 mod timers;
 mod topology;
+mod vector_body;
 mod vector_collision;
 mod vector_motion;
 pub use topology::preview::{BlueprintPreview, BlueprintPreviewCell, BlueprintPreviewError};
@@ -390,9 +391,7 @@ pub struct Sim {
     tile_effects: tile_effects::TileEffects,
     tile_resources: tile_resources::TileResources,
     gather: gather::Gather,
-    projectile_updates: Vec<projectile::FlightUpdate>,
-    airborne_scratch: airborne::Scratch,
-    air_flight_scratch: air_flight::Scratch,
+    vector_scratch: vector_body::Scratch,
     vector_collision_budget_exhausted: bool,
     splash_work_remaining: usize,
     effect_work_remaining: usize,
@@ -558,9 +557,7 @@ impl Sim {
             tile_effects,
             tile_resources,
             gather,
-            projectile_updates: Vec::new(),
-            airborne_scratch: airborne::Scratch::default(),
-            air_flight_scratch: air_flight::Scratch::default(),
+            vector_scratch: vector_body::Scratch::default(),
             vector_collision_budget_exhausted: false,
             splash_work_remaining: MAX_FRAME_SPLASH_WORK,
             effect_work_remaining: MAX_FRAME_EFFECT_WORK,

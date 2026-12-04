@@ -66,9 +66,112 @@ fn controlled_flight_integrates_and_starts_orders_from_committed_pose() {
     }])
     .unwrap();
     assert_eq!(
-        sim.entities.air_flights.get(handle.slot).unwrap().holding,
+        sim.entities
+            .vector_bodies
+            .get(handle.slot)
+            .unwrap()
+            .waypoints()
+            .unwrap()
+            .holding,
         CellCoord { x: 4, y: 0 }
     );
     assert!(sim.position(id).unwrap().x > relocated.position.x);
     assert_eq!(sim.spatial_pose(id).unwrap().z, relocated.z);
+}
+
+#[test]
+fn reached_waypoint_advances_when_landing_is_blocked_without_reach_event() {
+    use crate::vector_body::{GroundContactPolicy, MotionPhase, VectorUpdate};
+
+    let ini = "\
+[Locomotor:Air]\nMode=Flight\nSpeed=0.5\nMinSpeed=0\nPreferredHeight=2\nLiftRate=0.5\n\
+[Counter:Reach]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
+[Counter:Blocked]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
+[Event:Reach]\nEvent=OnReachTarget\nEffect=Eff_AddCounter(Self,Reach,1)\n\
+[Event:Blocked]\nEvent=OnLandingBlocked\nEffect=Eff_AddCounter(Self,Blocked,1)\n\
+[Entity:Blocker]\n\
+[Entity:Plane]\nLocomotor=Air\nComponents=Transform,Counters,EcaHost,CommandQueue\nCounters=Reach,Blocked\nEvents=Reach,Blocked\n";
+    let compiled = compile_ini("air-reach-blocked.ini", ini).unwrap();
+    let plane = compiled.symbols.template("Plane").unwrap();
+    let blocker = compiled.symbols.template("Blocker").unwrap();
+    let reach = compiled.symbols.counter("Reach").unwrap();
+    let blocked = compiled.symbols.counter("Blocked").unwrap();
+    let cell = CellCoord { x: 0, y: 0 };
+    let map = StaticMap::from_cells(vec![(
+        cell,
+        TerrainCell {
+            land_type: 0,
+            height: 0,
+            blocked: false,
+            edges: 15,
+        },
+    )])
+    .unwrap();
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        Arc::new(map),
+    )
+    .unwrap();
+    let position = Position::at_cell_center(cell);
+    sim.step(&[
+        Command::Spawn {
+            template: blocker,
+            house: HouseId(0),
+            position,
+        },
+        Command::Spawn {
+            template: plane,
+            house: HouseId(0),
+            position,
+        },
+    ])
+    .unwrap();
+    let id = sim
+        .entities()
+        .find(|&id| sim.template(id) == Some(plane))
+        .unwrap();
+    let entity = sim.registry.get(id).unwrap();
+    let old = sim.spatial_pose(id).unwrap();
+    let mut body = *sim.entities.vector_bodies.get(entity.slot).unwrap();
+    body.waypoints_mut()
+        .unwrap()
+        .set_order(&[cell], false, false, false, position);
+    body.ground_contact = GroundContactPolicy::LandToGrid;
+    body.motion.velocity.z = -(1_i64 << 32);
+    let pose = SpatialPose {
+        z: SimFixed::from_bits(0),
+        ..old
+    };
+    // Exercise the frame's already-published proposal at the exact arrival/contact boundary.
+    *sim.entities.vector_bodies.get_mut(entity.slot).unwrap() = body;
+    sim.commit_spatial_pose(entity, pose);
+    sim.finish_ground_vector(VectorUpdate {
+        entity,
+        body,
+        old,
+        pose,
+        reached: true,
+        hit: None,
+        spawn: false,
+        deferred: false,
+        boundary: false,
+        boundary_hold: false,
+    });
+    sim.drain_vector_events::<false>(MotionPhase::Body, &mut 0, &mut false);
+    let status = sim.movement_status(id).unwrap();
+    assert!(status.ready);
+    assert_eq!(status.arrivals, 1);
+    assert_eq!(sim.counter(ScopeTarget::Entity(id), blocked), Some(1));
+    assert_eq!(sim.counter(ScopeTarget::Entity(id), reach), Some(0));
+    assert!(sim.entities.vector_bodies.get(entity.slot).unwrap().blocked);
+    sim.step(&[]).unwrap();
+    assert!(!sim.entities.vector_bodies.get(entity.slot).unwrap().blocked);
+    let resumed = sim.movement_status(id).unwrap();
+    assert!(resumed.ready);
+    assert_eq!(resumed.arrivals, 1);
+    assert_eq!(sim.counter(ScopeTarget::Entity(id), reach), Some(0));
 }

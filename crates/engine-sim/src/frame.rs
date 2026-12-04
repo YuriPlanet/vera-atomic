@@ -347,41 +347,7 @@ impl Sim {
             }
         }
         self.roots = roots;
-        // Reserve every phase even if its first entity is created later in
-        // this frame. This keeps event barriers stable and avoids starvation.
-        let mut collision_budgets = [VECTOR_COLLISION_BUDGET / 3; 3];
-        for offset in 0..(VECTOR_COLLISION_BUDGET % 3) {
-            collision_budgets[(self.frame as usize % 3 + offset) % 3] += 1;
-        }
-        let mut collision_exhausted = false;
-        self.advance_movement::<TRACE>(&mut frame_derived, &mut frame_fused);
-        self.advance_airborne_with_collision::<TRACE>(
-            &mut frame_derived,
-            &mut frame_fused,
-            &mut collision_budgets[0],
-            &mut collision_exhausted,
-        );
-        self.advance_air_flights::<TRACE>(
-            &mut frame_derived,
-            &mut frame_fused,
-            &mut collision_budgets[1],
-            &mut collision_exhausted,
-        );
-        self.refresh_attachments();
-        let mut cell_entries = std::mem::take(&mut self.cell_entry_events);
-        for event in cell_entries.drain(..) {
-            if !frame_fused {
-                self.drain::<TRACE>(event, &[], &mut frame_derived, &mut frame_fused);
-            }
-        }
-        self.cell_entry_events = cell_entries;
-        self.advance_projectiles_with_collision::<TRACE>(
-            &mut frame_derived,
-            &mut frame_fused,
-            &mut collision_budgets[2],
-            &mut collision_exhausted,
-        );
-        self.vector_collision_budget_exhausted = collision_exhausted;
+        self.advance_free_space::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_tile_effects::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_tile_resources::<TRACE>(&mut frame_derived, &mut frame_fused);
         self.advance_gather::<TRACE>(&mut frame_derived, &mut frame_fused);
@@ -405,5 +371,38 @@ impl Sim {
             self.trace_frame_diagnostics(frame_fused);
         }
         Ok((self.frame, receipt))
+    }
+
+    pub(super) fn advance_free_space<const TRACE: bool>(
+        &mut self,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+    ) {
+        let mut budget = VECTOR_COLLISION_BUDGET;
+        let mut exhausted = false;
+        self.advance_movement::<TRACE>(frame_derived, fused);
+        self.advance_vector_bodies::<TRACE>(
+            vector_body::MotionPhase::Body,
+            frame_derived,
+            fused,
+            &mut budget,
+            &mut exhausted,
+        );
+        self.refresh_attachments();
+        let mut entries = std::mem::take(&mut self.cell_entry_events);
+        for event in entries.drain(..) {
+            if !*fused {
+                self.drain::<TRACE>(event, &[], frame_derived, fused);
+            }
+        }
+        self.cell_entry_events = entries;
+        self.advance_vector_bodies::<TRACE>(
+            vector_body::MotionPhase::Projectile,
+            frame_derived,
+            fused,
+            &mut budget,
+            &mut exhausted,
+        );
+        self.vector_collision_budget_exhausted = exhausted;
     }
 }

@@ -25,9 +25,13 @@ Trajectory=Raise
 Height=3
 ```
 
-旧的 `Trajectory`、`Height` 是输入兼容语法，由编译器展开；其展开不承诺逐帧复刻历史轨迹。所有飞行先从同一帧前态计算，再提交位置并按槽位处理事件。[向量推进器](../crates/engine-sim/src/vector_motion.rs) · [飞行回归](../crates/engine-sim/src/projectile/tests.rs)
+旧的 `Trajectory`、`Height` 是输入兼容语法，由编译器展开；其展开不承诺逐帧复刻历史轨迹。各处理阶段按既有顺序生成并提交运动提案与事件。[向量推进器](../crates/engine-sim/src/vector_motion.rs) · [飞行回归](../crates/engine-sim/src/projectile/tests.rs)
 
-当前仿真专题将实体的持久 XYZ 统一由 `EntityStore` 的世界位姿持有；空军、冲量和弹道积分时从该位姿与各自的速度、方向等运动状态构造临时提案。目标、航路和发射高度仍保留各自含义。状态编码对权威 XYZ 只写一次，不改变规则 INI；本专题回归覆盖碰撞预算耗尽、落地占格与轨迹事件，并复验录像。[位姿提交](../crates/engine-sim/src/entity_view.rs) · [运动核](../crates/engine-sim/src/vector_motion.rs) · [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)
+#64 将实体持久 XYZ 的所有权统一交给 `EntityStore` 的世界位姿；空军、冲量和弹道积分时从该位姿与各自的速度、方向等运动状态构造临时提案。目标、航路和发射高度仍保留各自含义。状态编码对权威 XYZ 只写一次，不改变规则 INI；#64 的回归覆盖碰撞预算耗尽、落地占格与轨迹事件，并复验录像。[位姿提交](../crates/engine-sim/src/entity_view.rs) · [运动核](../crates/engine-sim/src/vector_motion.rs) · [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)
+
+自由空间运动专题将冲量、受控飞行和弹体收敛为 `EntityStore` 中的一张 `VectorBody` 表。导引和触地策略与帧内实体、弹体阶段正交；两阶段使用同一碰撞预算，实体阶段先执行，剩余预算供弹体阶段使用。预算耗尽时丢弃尚未提交的提案；如果实体阶段持续耗尽预算，弹体可能持续延迟。专题代码格式为 Rules V26 / State Hash V37 / Replay V35。[运动体](../crates/engine-sim/src/vector_body.rs)
+
+生命周期回归通过纯 INI 配置冲量、移动器状态覆盖、受控航点和落地事件，并检查实体身份、位姿、标签、空中筛选与安全占格。专题运行时验收和跨平台规模结果以本次检查为准。[生命周期测试](../crates/engine-sim/src/vector_body/lifecycle_tests.rs)
 
 ## 向量运动参数
 
@@ -50,13 +54,17 @@ Height=3
 
 `Status.OverrideLocomotor` 可引用移动器，`OverridePriority` 缺省为 0，数值较高的活动状态优先。最高优先级的多个状态指向同一移动器时兼容；指向不同移动器时发生冲突，地面移动暂停，非显式冲量记录冲突诊断，不按状态名称选择赢家。地面单位不会因为挂载向量移动器而自动离地。`Eff_ApplyImpulse(目标,原点,x,y,z,径向量[,移动器])` 将世界坐标三维偏移与从原点指向目标的径向量相加；正径向量推开，负值拉近。指定的移动器优先于状态覆盖和实体基础移动器，且须支持向量运动。[静态签名原稿](../crates/engine-schema/tests/vector_rules.rs) · [冲量与安全落地运行测试](../crates/engine-sim/src/airborne/tests.rs)
 
+地面出身的实体受到**未显式指定移动器**的冲量后，如果其运动尚未超时或停止，活动状态覆盖切换为有效的可控 `Flight`，同一运动体会在后续实体阶段切换到航点导引，沿用当时位姿、速度和实体身份。覆盖撤销或切换到地面移动器后，它回到惯性运动；安全落格使用当时有效地面移动器的 `Surfaces` 和 `SpeedByLand`。显式指定的冲量移动器仍优先，不被状态覆盖接管。[纯 INI 生命周期与落格回归](../crates/engine-sim/src/vector_body/lifecycle_tests.rs)
+
+可控 `Flight` 同时满足 `MinSpeed=0`、`LiftRate>0` 和 `PreferredHeight>0` 时使用贴地悬停：接触脚下地形时高度不低于地表，实体仍处于空中，也不取得地面占格；其他受控飞行配置按安全落地策略处理。启用 `BlockedByTerrain`、升力小于重力时的连续贴地行为也由纯 INI 回归检查。[悬停回归](../crates/engine-sim/src/vector_body/lifecycle_tests.rs)
+
 到达触发 `OnReachTarget`，寿命耗尽触发 `OnMotionTimeout`；运动器本身不销毁实体。需要回收的弹道必须订阅两个事件并各自执行 `Eff_DestroyEntity(Self)`。到达和超时互斥，终止状态不会再次触发事件。带 `Sequence` 的到达效果应把销毁放在序列的最后一步，以免中间步骤失去事件主体。事件桶熔断仍遵循仿真的预算规则。
 
 实体 `z` 是 Q32.32 绝对世界高度，每一级地形高度对应 13/32 世界格；这是 VERA 的标尺选择，不代表原版兼容性。客户端按 60×30 像素的地格和每级 15 像素的高程投影，地形、实体、裁剪及拾取共享同一坐标变换。飞行从发射者高度起步。散布后的瞄准点仍在目标格时使用目标高度，落到其他格时使用该格地面高度，落点缺格时沿用目标高度。沿途地形阶跃不改变空中轨迹。只读 `projectile_altitude()` 返回绝对高度与脚下格高的有符号差，缺格或无地图时以零为基准。
 
 `BlockedByTerrain=yes` 检查沿途地形；`BlockedByTags` 检查具有真实地表占格且匹配标签的实体柱体，`Collider.Height` 从被占格的当地地表向上计量，多格足迹的每格使用各自高度。扫掠使用实际命中点与命中格。弹体停在命中点；可控 `Flight` 碰撞时停留在该步原合法位置，并在事件中绑定实际碰撞格和对象，以便后续反向移动。几何阻挡提前结束运动时派发 `OnReachTarget`；活体安全降落通过 `OnLanded`，两者不是同一个事件。当前碰撞不包括飞行实体之间互撞；`SplashShape=Sphere` 配合 `SplashLayer=Air` 仍可按三维距离伤害空中实体。[扫掠回归](../crates/engine-sim/src/vector_collision/tests.rs) · [空爆回归](../crates/engine-sim/src/splash/sphere_tests.rs)
 
-碰撞扫掠每帧共设 65,536 单位工作预算，按冲量、持续 Flight 和弹体三个固定阶段分配，余数按帧轮换，未用份额不跨阶段借用。同一阶段内按规范槽位轮转；预算不足时整步延期，`vector_collision_budget_exhausted()` 提供当帧诊断。这是确定性工作上限，不是实测帧耗时。
+碰撞扫掠每帧共用 65,536 单位工作预算。执行顺序为实体运动体（`Body`）阶段、挂点刷新和进格事件、弹体（`Projectile`）阶段；前一阶段未用完的预算供后一阶段使用。每个阶段内部按槽位排序并按帧轮转起点；预算不足时尚未提交的运动提案延期，已提交的其他运动保留，`vector_collision_budget_exhausted()` 提供当帧诊断。实体阶段持续耗尽预算可能使弹体持续延期；该上限是确定性工作预算，不是实测帧耗时。[共享预算回归](../crates/engine-sim/src/vector_body/lifecycle_tests.rs)
 
 ## 弹头范围伤害
 

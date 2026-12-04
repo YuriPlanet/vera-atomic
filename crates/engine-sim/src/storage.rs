@@ -21,10 +21,8 @@ pub(super) struct EntityStore {
     pub(super) entity_counters: Vec<Option<DenseSparseSet<i64>>>,
     pub(super) entity_components: Vec<Components>,
     pub(super) health: DenseSparseSet<i64>,
-    pub(super) projectiles: DenseSparseSet<super::projectile::Flight>,
-    pub(super) airborne: DenseSparseSet<super::airborne::AirborneState>,
-    pub(super) air_flights: DenseSparseSet<super::air_flight::AirFlight>,
-    pub(super) airborne_events: DenseSparseSet<super::airborne::PendingEvents>,
+    pub(super) vector_bodies: DenseSparseSet<super::vector_body::VectorBody>,
+    pub(super) vector_events: DenseSparseSet<super::vector_body::notifications::PendingEvents>,
     pub(super) force_attack: DenseSparseSet<super::weapons::ForceTarget>,
     pub(super) rally_points: DenseSparseSet<CellCoord>,
     pub(super) topology: DenseSparseSet<super::topology::TopologyState>,
@@ -54,10 +52,8 @@ impl EntityStore {
             entity_counters: (0..counters).map(|_| None).collect(),
             entity_components: Vec::new(),
             health: DenseSparseSet::default(),
-            projectiles: DenseSparseSet::default(),
-            airborne: DenseSparseSet::default(),
-            air_flights: DenseSparseSet::default(),
-            airborne_events: DenseSparseSet::default(),
+            vector_bodies: DenseSparseSet::default(),
+            vector_events: DenseSparseSet::default(),
             force_attack: DenseSparseSet::default(),
             rally_points: DenseSparseSet::default(),
             topology: DenseSparseSet::default(),
@@ -138,10 +134,8 @@ impl EntityStore {
         let i = entity.slot as usize;
         self.live[i] = false;
         self.health.remove(entity.slot);
-        self.projectiles.remove(entity.slot);
-        self.airborne.remove(entity.slot);
-        self.air_flights.remove(entity.slot);
-        self.airborne_events.remove(entity.slot);
+        self.vector_bodies.remove(entity.slot);
+        self.vector_events.remove(entity.slot);
         self.force_attack.remove(entity.slot);
         self.rally_points.remove(entity.slot);
         self.topology.remove(entity.slot);

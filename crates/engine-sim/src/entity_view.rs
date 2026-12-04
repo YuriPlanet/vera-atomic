@@ -238,16 +238,10 @@ impl Sim {
     }
     pub(super) fn facing_slot(&self, entity: SlotHandle) -> Option<u16> {
         self.is_alive_slot(entity).then(|| {
-            if let Some(flight) = self.entities.air_flights.get(entity.slot) {
-                return flight.facing;
-            }
-            if let Some(projectile) = self.entities.projectiles.get(entity.slot) {
-                return projectile.facing();
-            }
-            self.entities.airborne.get(entity.slot).map_or_else(
-                || self.topology_facing(entity),
-                |flight| flight.ground_facing,
-            )
+            self.entities
+                .vector_bodies
+                .get(entity.slot)
+                .map_or_else(|| self.topology_facing(entity), |body| body.facing())
         })
     }
     pub(super) fn has_tag_slot(&self, target: SlotTarget, tag: TagId) -> bool {
