@@ -7,13 +7,13 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 生产是技能的真子集：队列分配和产物放置、出厂是生产特化，共享技能的可用性与操作账本；队列也可执行无产物的研发效果。[技能](docs/abilities.md) · [生产](docs/production.md)
 
 > [!NOTE]
-> **当前阶段**：已交付 **M0–M4b 与 Locomotor V2**（`PR #56–#58`，历史基线 **Rules V25 / State Hash V34 / Replay V32**；M4c-1 双平台规模回放通过）。#61、纯 INI HUD 画布 #62 及[零升版修补 #63](https://github.com/YuriPlanet/vera-atomic/pull/63) 已合并，其基线为 **Rules V26 / State Hash V35 / Replay V33**。#64 合并操作账本与实体位姿来源，代码格式为 **Rules V26 / State Hash V36 / Replay V34**；四项本地门禁和双平台规模回放已通过，详见 [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)。用户指出手感与参考有差距，实机手感及 M4c-3 的 2 万实体混战性能待测。[画布配置](docs/ui-layout.md) · [文档总索引](docs/README.md) · [路线图](docs/roadmap.md)
+> **当前阶段**：已交付 **M0–M4b 与 Locomotor V2**（`PR #56–#58`，历史基线 **Rules V25 / State Hash V34 / Replay V32**；M4c-1 双平台规模回放通过）。#61、纯 INI HUD 画布 #62 及[零升版修补 #63](https://github.com/YuriPlanet/vera-atomic/pull/63) 已合并，其基线为 **Rules V26 / State Hash V35 / Replay V33**。#64 合并操作账本与实体位姿来源，代码格式为 **Rules V26 / State Hash V36 / Replay V34**；四项本地门禁和双平台规模回放已通过，详见 [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)。用户指出手感与参考有差距，窗口手感仍待复验；本批已进行[无头混战测量](docs/roadmap.md#技能生命周期混战测量)。[画布配置](docs/ui-layout.md) · [文档总索引](docs/README.md) · [路线图](docs/roadmap.md)
 
 [PR #66](https://github.com/YuriPlanet/vera-atomic/pull/66) 将冲量、受控飞行和弹体统一到同一运动体及共享预算，格式为 Rules V26 / State Hash V37 / Replay V35。Windows 与 Linux 在六组 32 玩家、20,000 实体的 500 帧规模回放及满世界变形场景逐帧一致。[规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904)
 
 [PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 将地面移动升至 Rules V27 / State Hash V38 / Replay V36，覆盖纯 INI 转弯与余量、绕障平滑、局部让格、编队及静态连通域预检。[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 已通过；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 覆盖 32 玩家、20,000 存活实体的各配置 500 帧，并比较两平台哈希；该回放不等同于实际混战渲染性能或窗口手感实测。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。格式保持 V27 / V38 / V36；实机窗口和 GPU 性能待测。[移动规则](docs/rule-compiler.md#地形材料与移动) · [纯 INI 场景](crates/engine-sim/tests/pathfinding_feel.rs)
 
-当前代码格式为 **Rules V28 / State Hash V39 / Replay V37**；V28 编码支持组合触发和施法阶段自动选点。[PR #71](https://github.com/YuriPlanet/vera-atomic/pull/71) 已合并，基线提交为 `a4288d29229a762b2f676702a5e79381097b6623`。本批收口的门禁与回放结果以实际运行记录为准，历史录像应使用对应源码校验。[规则语法](docs/abilities.md#自动触发与阶段选点) · [混战测量口径](docs/roadmap.md#技能生命周期混战测量)
+当前代码格式为 **Rules V28 / State Hash V39 / Replay V37**；V28 编码支持组合触发和施法阶段自动选点。[PR #71](https://github.com/YuriPlanet/vera-atomic/pull/71) 已合并，基线提交为 `a4288d29229a762b2f676702a5e79381097b6623`。本批历史规模与混战对照结果见[测量记录](docs/roadmap.md#技能生命周期混战测量)，最终 PR 门禁以实际运行记录为准；历史录像应使用对应源码校验。[规则语法](docs/abilities.md#自动触发与阶段选点)
 
 ---
 
