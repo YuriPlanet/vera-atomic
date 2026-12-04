@@ -168,11 +168,10 @@ impl Sim {
         counter: CounterId,
         amount: i64,
     ) -> bool {
-        let Some(old) = self.counter_slot(SlotTarget::House(house), counter) else {
-            return false;
-        };
-        i128::from(old) - i128::from(amount)
-            >= i128::from(self.rules.counters()[counter.0 as usize].min)
+        self.operation_payment_allowed(
+            Some(SlotTarget::House(house)),
+            engine_schema::AbilityCost { counter, amount },
+        )
     }
 
     pub(crate) fn operation_write_counter(

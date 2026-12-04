@@ -120,7 +120,7 @@ impl Sim {
                 .flatten()
                 .filter(|_| self.registry.can_allocate() && self.entities.available() > 0)
             {
-                let child = self.materialize_ability_birth(
+                let child = self.commit_operation_product(
                     ready.factory,
                     record.payer,
                     record.ability,

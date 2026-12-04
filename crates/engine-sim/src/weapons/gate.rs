@@ -28,14 +28,7 @@ impl Sim {
             return Ok(true);
         };
         spend(budget)?;
-        let Some(target) = self.weapon_payer(shooter, ability) else {
-            return Ok(false);
-        };
-        let Some(current) = self.counter_slot(target, cost.counter) else {
-            return Ok(false);
-        };
-        let minimum = self.rules.counters()[cost.counter.0 as usize].min;
-        Ok(i128::from(current) - i128::from(cost.amount) >= i128::from(minimum))
+        Ok(self.operation_payment_allowed(self.weapon_payer(shooter, ability), cost))
     }
 
     pub(super) fn weapon_start_allowed(

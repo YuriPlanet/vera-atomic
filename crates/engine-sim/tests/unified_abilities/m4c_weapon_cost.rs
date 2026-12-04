@@ -105,6 +105,45 @@ fn shared_house_ammo_is_rechecked_after_each_shot() {
 }
 
 #[test]
+fn paid_burst_charges_and_notifies_each_shot_then_cools_down_from_last_shot() {
+    let input = RULES
+        .replace("Initial=3", "Initial=12")
+        .replace("Weapons.Slots=Gun", "Weapons.Slots=Gun\nEvents=Fired")
+        .replace(
+            "Ability=Shot\nSearchArea=Aim",
+            "Ability=Shot\nSearchArea=Aim\nBurst=3\nBurstDelay=2",
+        )
+        .replace("Cooldown=10", "Cooldown=5")
+        + "\n[Counter:Shots]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
+[Event:Fired]\nEvent=OnFire\nEffect=Eff_AddCounter(OwnerHouse,Shots,1)\n";
+    let compiled = compile_ini("paid-burst.ini", &input).unwrap();
+    let ammo = compiled.symbols.counter("Ammo").unwrap();
+    let shots = compiled.symbols.counter("Shots").unwrap();
+    let (mut sim, ids) = setup(&input, &[("Shooter", 0, 1, 1), ("Far", 1, 3, 1)]);
+    let house = ScopeTarget::House(HouseId(0));
+    let expected = [
+        (90, 9, 1),
+        (90, 9, 1),
+        (80, 6, 2),
+        (80, 6, 2),
+        (70, 3, 3),
+        (70, 3, 3),
+        (70, 3, 3),
+        (70, 3, 3),
+        (70, 3, 3),
+        (60, 0, 4),
+    ];
+    for (frame, (health, balance, fired)) in expected.into_iter().enumerate() {
+        if frame > 0 {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(sim.health(ids[1]), Some((health, 100)), "frame {frame}");
+        assert_eq!(sim.counter(house, ammo), Some(balance), "frame {frame}");
+        assert_eq!(sim.counter(house, shots), Some(fired), "frame {frame}");
+    }
+}
+
+#[test]
 fn selection_frame_saturation_does_not_starve_earlier_paid_shot() {
     use engine_sim::WeaponDiagnosticKind;
 

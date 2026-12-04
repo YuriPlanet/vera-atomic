@@ -273,6 +273,7 @@ pub struct Diagnostic {
 }
 
 mod abilities;
+mod cooldowns;
 pub use abilities::{
     AbilityDiagnostic, AbilityDiagnosticKind, AbilityTarget, AbilityWork, CastId, CastPhase,
     CastSnapshot, MAX_ABILITY_ATTEMPTS_PER_FRAME,

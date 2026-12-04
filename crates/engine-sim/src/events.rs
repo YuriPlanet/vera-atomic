@@ -10,6 +10,7 @@ mod cast;
 mod collect;
 mod dispatch;
 mod eject;
+mod operation;
 mod sequence;
 mod writes;
 pub(super) use sequence::Sequences;
@@ -274,37 +275,18 @@ impl Sim {
         chain: &mut ChainProgress,
         frame_derived: &mut usize,
     ) -> BucketResult<bool> {
-        let mut budget =
-            DerivedBudget::new(context.event.depth, chain.status.derived, *frame_derived);
-        budget.topology_remaining = self.topology_work_remaining;
-        if let Some(lane) = lanes.first() {
-            budget.reserve(lane.rule)?;
-        }
-        let prepared = self.prepare_writes(&mut writes.pending, &mut budget, context.firepower);
-        self.topology_work_remaining = budget.topology_remaining;
-        let prepared = prepared?;
-        let committed = lanes.is_empty() || !writes.pending.is_empty();
-        chain.status.derived += budget.reserved;
-        *frame_derived += budget.reserved;
-        self.damage.remaining = prepared.remaining;
-        let mut commit_context = context;
-        if !lanes.is_empty() {
-            let token = chain.token(&mut self.damage);
-            let parent = context.event.sequence_parent;
-            let id = self
-                .sequences
-                .push(sequence::Group::new(context, lanes, token), parent);
-            commit_context.event.sequence_parent = Some(id);
-        }
-        let mut authorized = self.authorize_prepared_writes(prepared);
-        self.commit_writes::<TRACE>(
-            &writes.pending,
-            &mut authorized,
-            commit_context,
-            queue,
-            chain,
-        );
-        Ok(committed)
+        self.commit_operation::<TRACE>(operation::OperationCommit::Bucket(
+            operation::OperationBucket {
+                context,
+                writes,
+                lanes,
+                queue,
+                chain,
+                frame_derived,
+                birth: None,
+            },
+        ))
+        .map(|result| result.expect("a bucket without a birth cannot block").0)
     }
 }
 

@@ -57,20 +57,7 @@ impl Abilities {
                 h.u32(dy as u32);
             }
         }
-        h.u64(self.cooldowns.len() as u64);
-        for cooldown in &self.cooldowns {
-            if let Some(c) = cooldown {
-                h.u8(1);
-                h.u32(c.generation);
-                h.u64(c.entries.len() as u64);
-                for &(id, due) in &c.entries {
-                    h.u32(id.0);
-                    h.u64(due);
-                }
-            } else {
-                h.u8(0);
-            }
-        }
+        self.cooldowns.hash(h);
         // Heap layout is derived; encode deadlines by stable caster slot.
         h.u64(self.ready.len() as u64);
         for item in self.ready.by_slot() {
