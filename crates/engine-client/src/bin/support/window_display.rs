@@ -73,7 +73,9 @@ impl App {
         self.canvas.clear_capture();
     }
     pub(super) fn hud_layout(&self) -> Option<&engine_client::ui_canvas::layout::CanvasLayout> {
-        self.canvas.layout.as_ref()
+        self.canvas
+            .presented_layout()
+            .or(self.canvas.layout.as_deref())
     }
     pub(super) fn refresh_canvas(&mut self) -> Result<(), String> {
         let screen = self
@@ -157,21 +159,19 @@ impl App {
     }
 
     fn sidebar_hint(&self) -> Option<(&'static str, &'static str)> {
-        if let Some(sidebar) = &self.sidebar {
-            if let Some(target) = sidebar.target {
-                return Some(match target.input {
-                    CastInput::Cell => ("UI:TARGETCELLHINT", "Select a target cell, Esc cancels"),
-                    CastInput::Entity => {
-                        ("UI:TARGETENTITYHINT", "Select a target entity, Esc cancels")
-                    }
-                });
-            }
-            if sidebar.preview.is_some() {
-                return Some(("UI:FOOTPRINTHINT", "Footprint preview, Esc closes"));
-            }
-            if sidebar.cast_active() {
-                return Some(("UI:SKILLHINT", "Skill in progress"));
-            }
+        if let Some(target) = self.canvas_cast.current(&self.session.host) {
+            return Some(match target.input {
+                CastInput::Cell => ("UI:TARGETCELLHINT", "Select a target cell, Esc cancels"),
+                CastInput::Entity => ("UI:TARGETENTITYHINT", "Select a target entity, Esc cancels"),
+            });
+        }
+        if let Some(sidebar) = &self.sidebar
+            && sidebar.preview.is_some()
+        {
+            return Some(("UI:FOOTPRINTHINT", "Footprint preview, Esc closes"));
+        }
+        if self.canvas_cast.active() {
+            return Some(("UI:SKILLHINT", "Skill in progress"));
         }
         if let Some(mode) = self.tactical_mode {
             return match mode {
@@ -240,7 +240,11 @@ impl App {
                     .observe_house_condition(LOCAL_HOUSE, id, &mut budget)
                     .unwrap_or(true)
             });
-        if !radar_drag_allowed(self.canvas.disabled.contains(&capture.node), unavailable) {
+        if !radar_drag_allowed(self.canvas.presented_disabled(capture.node), unavailable)
+            || !self
+                .canvas
+                .eligible_now(&self.session.host, &self.selected, capture.node)
+        {
             // Keep button ownership until release, but do not continue panning.
             self.dragging_minimap = false;
             return;
@@ -248,8 +252,8 @@ impl App {
         if let (Some(minimap), Some(rect)) = (
             &self.minimap,
             self.canvas
-                .capture
-                .and_then(|capture| self.hud_layout()?.node(capture.node).map(|node| node.rect)),
+                .presented_layout()
+                .and_then(|layout| layout.node(capture.node).map(|node| node.rect)),
         ) {
             self.center_tactical(minimap.world_at(rect, cursor));
         }
@@ -334,6 +338,8 @@ mod tests {
             scale: 1.0,
             tactical: [0.0, 0.0, 560.0, 568.0],
             nodes: Vec::new(),
+            layout_budget_exceeded: None,
+            slot_work: 0,
         };
         assert_eq!(
             tactical_edge(&layout, [300.0, layout.tactical[3] - 1.0], false),
@@ -354,6 +360,8 @@ mod tests {
             scale: 1.0,
             tactical: [0.0, 0.0, 560.0, 568.0],
             nodes: Vec::new(),
+            layout_budget_exceeded: None,
+            slot_work: 0,
         };
         let mut camera = Camera {
             center: [0.0, 0.0],

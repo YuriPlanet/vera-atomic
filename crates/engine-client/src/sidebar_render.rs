@@ -115,10 +115,15 @@ fn clipped_rect(
 
 /// Width of the same cell advances used by both bitmap and optional CJK glyphs.
 pub fn measure_text(text: &str, scale: u32) -> f32 {
+    measure_scaled_text(text, scale as f32)
+}
+
+/// Width using the same fractional scale as canvas text rendering.
+pub fn measure_scaled_text(text: &str, scale: f32) -> f32 {
     text.chars()
         .map(|ch| if ch.is_ascii() { 6.0 } else { 12.0 })
         .sum::<f32>()
-        * scale as f32
+        * scale
 }
 
 /// Draw the ordered sidebar DTO as one final overlay. Glyphs use a 6×8 cell;
@@ -192,34 +197,41 @@ fn append_sidebar_impl(
                 rect: bounds,
                 color,
             } => rect(&mut vertices, camera, *bounds, *color),
-            SidebarDraw::Text {
-                origin,
-                text,
-                color,
-                scale,
-            }
-            | SidebarDraw::ClippedText {
-                origin,
-                text,
-                color,
-                scale,
-                ..
-            } => {
-                let clip = match draw {
-                    SidebarDraw::ClippedText { clip, .. } => *clip,
-                    _ => [0.0, 0.0, camera.size[0], camera.size[1]],
+            SidebarDraw::Text { .. } | SidebarDraw::ClippedText { .. } => {
+                let (origin, text, color, scale, clip) = match draw {
+                    SidebarDraw::Text {
+                        origin,
+                        text,
+                        color,
+                        scale,
+                    } => (
+                        origin,
+                        text,
+                        color,
+                        *scale as f32,
+                        [0.0, 0.0, camera.size[0], camera.size[1]],
+                    ),
+                    SidebarDraw::ClippedText {
+                        origin,
+                        text,
+                        color,
+                        scale,
+                        clip,
+                    } => (origin, text, color, *scale, *clip),
+                    _ => unreachable!(),
                 };
-                if *scale == 0 {
+                if !scale.is_finite() || scale <= 0.0 {
                     continue;
                 }
-                let scale_value = *scale;
-                let scale = *scale as f32;
+                let scale_value = if scale == 2.0 { 2 } else { 1 };
+                let glyph_scale = scale / scale_value as f32;
                 let mut x = origin[0];
                 for ch in text.chars() {
                     if x >= camera.size[0] {
                         break;
                     }
-                    if let Some(pixels) = use_font
+                    if let Some(pixels) = (use_font
+                        && (matches!(draw, SidebarDraw::ClippedText { .. }) || scale <= 2.0))
                         .then(|| font::pixels(ch, scale_value, font_path))
                         .flatten()
                     {
@@ -230,10 +242,10 @@ fn append_sidebar_impl(
                                 &mut vertices,
                                 camera,
                                 [
-                                    x + dx as f32,
-                                    origin[1] + dy as f32,
-                                    x + dx as f32 + 1.0,
-                                    origin[1] + dy as f32 + 1.0,
+                                    x + dx as f32 * glyph_scale,
+                                    origin[1] + dy as f32 * glyph_scale,
+                                    x + (dx as f32 + 1.0) * glyph_scale,
+                                    origin[1] + (dy as f32 + 1.0) * glyph_scale,
                                 ],
                                 clip,
                                 color,

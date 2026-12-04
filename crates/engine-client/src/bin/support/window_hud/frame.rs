@@ -8,7 +8,7 @@ use engine_client::{
     Camera,
     session::SessionHost,
     sidebar::SidebarDraw,
-    ui_canvas::{Widget, layout::contains},
+    ui_canvas::{Widget, budget::HudBudget, layout::contains},
 };
 use engine_render_proto::{Handle, RenderFramePacket};
 use std::{
@@ -27,6 +27,7 @@ pub(crate) struct FrameContext<'a> {
     pub fx: u8,
     pub eva: u8,
     pub side: u32,
+    pub target: Option<crate::window_sidebar::WaitingTarget>,
 }
 
 pub(crate) fn draw_for_frame(
@@ -39,19 +40,29 @@ pub(crate) fn draw_for_frame(
         .ok_or("canvas layout unavailable")?;
     let layout = state.layout.as_ref().ok_or("canvas layout unavailable")?;
     let mut extras = BTreeMap::new();
+    let mut budget = HudBudget::default();
+    budget.take(layout.slot_work);
     let mut active = BTreeSet::new();
     let hover = state.hit(ctx.cursor);
     let mut tooltip = Vec::new();
     if let Some(sidebar) = ctx.sidebar.as_deref_mut() {
         sidebar.refresh_canvas(ctx.host, ctx.frame, ctx.selection, viewport)?;
         sidebar
-            .refresh_canvas_grids(ctx.host, ctx.frame, ctx.selection, &state.config, layout)
+            .refresh_canvas_grids(
+                ctx.host,
+                ctx.frame,
+                ctx.selection,
+                &state.config,
+                layout,
+                &mut budget,
+            )
             .map_err(|error| format!("canvas grid observation failed: {error:?}"))?;
         let panels = sidebar.panel_info();
         for placed in &layout.nodes {
             let Some(node) = state.config.node(placed.id) else {
                 continue;
             };
+            budget.enter(node.id);
             match &node.widget {
                 Widget::SlotGrid(grid) => {
                     let mut draws = Vec::new();
@@ -60,12 +71,13 @@ pub(crate) fn draw_for_frame(
                     {
                         for row in geometry.first_row..geometry.first_row + geometry.full_rows {
                             let rect = row_rect(placed.rect, row, grid.pitch[1], layout.scale);
-                            draws.extend(state.assets.draw(
+                            draws.extend(state.assets.draw_budgeted(
                                 chrome,
                                 None,
                                 rect,
                                 placed.clip,
                                 layout.scale,
+                                &mut budget,
                             ));
                         }
                     }
@@ -84,29 +96,32 @@ pub(crate) fn draw_for_frame(
                                     let frame = (progress.clamp(0.0, 1.0) * (count - 1) as f32)
                                         .round()
                                         as u32;
-                                    draws.extend(state.assets.draw(
+                                    draws.extend(state.assets.draw_budgeted(
                                         spec,
                                         Some(frame),
                                         visual.rect,
                                         visual.clip,
                                         layout.scale,
+                                        &mut budget,
                                     ));
                                 }
                             }
                             if (visual.held || visual.waiting_for_funds)
                                 && let Some(spec) = &grid.hold_badge
                             {
-                                draws.extend(state.assets.draw(
+                                draws.extend(state.assets.draw_budgeted(
                                     spec,
                                     None,
                                     visual.rect,
                                     visual.clip,
                                     layout.scale,
+                                    &mut budget,
                                 ));
                             }
                         }
                     }
-                    if hover == Some(node.id)
+                    if budget.remaining() > 0
+                        && hover == Some(node.id)
                         && contains(placed.rect, ctx.cursor)
                         && contains(placed.clip, ctx.cursor)
                     {
@@ -121,12 +136,16 @@ pub(crate) fn draw_for_frame(
                 }
                 Widget::PanelTabs(tabs) => {
                     let mut draws = Vec::new();
+                    let tab_count = budget.take(panels.len());
                     for (panel, rect) in tab_rects(
                         placed.rect,
                         tabs.orientation,
                         tabs.gap as f32 * layout.scale,
-                        &panels,
+                        &panels[..tab_count],
                     ) {
+                        if budget.take(1) == 0 {
+                            break;
+                        }
                         let selected = panel.id == sidebar.active_panel();
                         draws.push(SidebarDraw::Rect {
                             rect,
@@ -136,14 +155,26 @@ pub(crate) fn draw_for_frame(
                                 [0.12, 0.17, 0.14, 1.0]
                             },
                         });
+                        let text = budget.text(&panel.label);
                         draws.push(SidebarDraw::ClippedText {
                             origin: [rect[0] + 2.0, rect[1] + 2.0],
-                            text: panel.label.clone(),
+                            text,
                             color: [1.0, 1.0, 0.9, 1.0],
-                            scale: 1,
+                            scale: layout.scale,
                             clip: rect,
                         });
                     }
+                    extras.insert(node.id, draws);
+                }
+                Widget::SidebarReadout(_) => {
+                    let draws = sidebar.canvas_readout_draws(
+                        ctx.frame,
+                        placed.rect,
+                        placed.clip,
+                        layout.scale,
+                        &mut budget,
+                        ctx.target,
+                    );
                     extras.insert(node.id, draws);
                 }
                 Widget::Button(button) => {
@@ -189,8 +220,69 @@ pub(crate) fn draw_for_frame(
             extras: &extras,
         },
         &mut state.assets,
+        &mut budget,
     );
-    draws.extend(tooltip);
+    if let Some(id) = hover {
+        budget.enter(id);
+    }
+    for draw in tooltip {
+        match draw {
+            SidebarDraw::Text {
+                origin,
+                text,
+                color,
+                scale,
+            } => {
+                let text = budget.text(&text);
+                if !text.is_empty() {
+                    draws.push(SidebarDraw::Text {
+                        origin,
+                        text,
+                        color,
+                        scale,
+                    });
+                }
+            }
+            SidebarDraw::ClippedText {
+                origin,
+                text,
+                color,
+                scale,
+                clip,
+            } => {
+                let text = budget.text(&text);
+                if !text.is_empty() {
+                    draws.push(SidebarDraw::ClippedText {
+                        origin,
+                        text,
+                        color,
+                        scale,
+                        clip,
+                    });
+                }
+            }
+            other => {
+                if budget.take(1) == 1 {
+                    draws.push(other);
+                }
+            }
+        }
+    }
+    let exceeded = layout.layout_budget_exceeded.or(budget.exceeded());
+    if exceeded != state.budget_exceeded
+        && let Some(id) = exceeded
+        && let Some(node) = state.config.node(id)
+    {
+        if let Some(location) = state.config.location(id) {
+            eprintln!(
+                "{}:{} [{}] HUD primitive budget exceeded at {}",
+                state.config.source, location.line, location.section, node.name
+            );
+        } else {
+            eprintln!("HUD primitive budget exceeded at {}", node.name);
+        }
+    }
+    state.budget_exceeded = exceeded;
     Ok(draws)
 }
 

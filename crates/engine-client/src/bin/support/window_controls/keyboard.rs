@@ -3,7 +3,6 @@
 
 use super::groups::{GroupAction, group_action, group_matches_selection};
 use super::*;
-use crate::window_input::queue_cancel;
 use std::time::{Duration, Instant};
 
 impl super::super::App {
@@ -81,11 +80,13 @@ impl super::super::App {
 
     fn tactical_selected(&mut self, role: engine_client::sidebar::TacticalAbility) {
         let entities = self.owned_selected(false);
-        if let Some(sidebar) = &mut self.sidebar {
-            for entity in entities {
-                if let Some(command) = sidebar.tactical_ability(&self.session.host, entity, role) {
-                    self.orders.push_back(PendingInput::Ability(command));
-                }
+        for entity in entities {
+            let command = self
+                .sidebar
+                .as_mut()
+                .and_then(|sidebar| sidebar.tactical_ability(&self.session.host, entity, role));
+            if let Some(command) = command {
+                self.queue_interactive_command(command);
             }
         }
     }
@@ -239,7 +240,7 @@ impl super::super::App {
                     engine_client::sidebar::TacticalAbility::Sell
                 };
                 if self.sidebar.as_ref().is_some_and(|sidebar| {
-                    !sidebar.cast_active()
+                    !self.canvas_cast.active()
                         && sidebar.preview.is_none()
                         && sidebar.has_tactical_ability(role)
                 }) {
@@ -258,7 +259,6 @@ impl super::super::App {
                     _ => TacticalTab::Unit,
                 };
                 if let Some(sidebar) = &mut self.sidebar
-                    && !sidebar.cast_active()
                     && sidebar.preview.is_none()
                 {
                     sidebar.select_tactical_tab(tab);
@@ -290,17 +290,8 @@ impl super::super::App {
                 self.tactical_mode = None;
                 self.world_pressed = None;
                 if let Some(sidebar) = &mut self.sidebar {
-                    let target_active = sidebar.has_active_target();
                     sidebar.preview = None;
                     sidebar.clear_feedback();
-                    if let Some(request) = sidebar.cancel_pending_cast() {
-                        self.orders.retain(|input| {
-                            !matches!(input, PendingInput::Ability(command) if *command == request)
-                        });
-                    }
-                    if target_active && let Some(cancel) = sidebar.cancel_cast() {
-                        queue_cancel(&mut self.orders, cancel);
-                    }
                 }
             }
             WindowKey::Enter => {

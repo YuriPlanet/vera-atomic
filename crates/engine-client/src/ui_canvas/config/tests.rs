@@ -52,6 +52,16 @@ fn compiles_shared_layout_tree_and_explicit_widget_fields() {
         Some("first.mix,second.mix")
     );
     let footer = config.nodes.iter().find(|n| n.name == "Footer").unwrap();
+    let location = config.location(footer.id).unwrap();
+    assert_eq!(config.source, "ui.ini");
+    assert_eq!(location.section, "UiWidget:Footer");
+    assert_eq!(
+        location.fields["AfterGrid"],
+        UI.lines()
+            .position(|line| line == "AfterGrid=Grid")
+            .unwrap()
+            + 1
+    );
     assert_eq!(
         config
             .node(footer.geometry.after_grid.unwrap())
@@ -63,6 +73,26 @@ fn compiles_shared_layout_tree_and_explicit_widget_fields() {
     assert!(
         matches!(&power.widget, Widget::CounterBar(bar) if bar.tile_height == 3 && bar.segments == 8)
     );
+}
+
+#[test]
+fn after_grid_reserve_is_explicit_and_requires_a_target() {
+    let symbols = rules().symbols;
+    let custom = UI.replace("AfterGrid=Grid\n", "AfterGrid=Grid\nAfterGridReserve=25\n");
+    let config = CanvasConfig::compile("ui.ini", &custom, &symbols).unwrap();
+    let footer = config
+        .nodes
+        .iter()
+        .find(|node| node.name == "Footer")
+        .unwrap();
+    assert_eq!(footer.geometry.after_grid_reserve, Some(25));
+    for invalid in [
+        custom.replace("AfterGrid=Grid\n", ""),
+        custom.replace("AfterGridReserve=25", "AfterGridReserve=-1"),
+        custom.replace("AfterGridReserve=25", "AfterGridReserve=65536"),
+    ] {
+        assert!(CanvasConfig::compile("ui.ini", &invalid, &symbols).is_err());
+    }
 }
 
 #[test]
@@ -93,4 +123,74 @@ fn rejects_bad_references_cycles_limits_and_keeps_lines() {
         matches!(&node.widget, Widget::Button(Button { action: Action::RequestAbility(reference), .. }) if reference.id.is_none())
     );
     assert!(node.timer_status.as_ref().unwrap().id.is_none());
+}
+
+#[test]
+fn image_and_palette_are_a_pair_even_with_a_fallback() {
+    let compiled = rules();
+    for invalid in [
+        UI.replace("Palette=side.pal\n", ""),
+        UI.replace("Image=picture.shp\n", ""),
+    ] {
+        let error = CanvasConfig::compile("ui.ini", &invalid, &compiled.symbols).unwrap_err();
+        assert_eq!(error.section, "UiImage:Art");
+        assert!(error.message.contains("Image and Palette"));
+    }
+    let fallback = UI.replace("Image=picture.shp\nPalette=side.pal\n", "");
+    CanvasConfig::compile("ui.ini", &fallback, &compiled.symbols).unwrap();
+    CanvasConfig::compile("ui.ini", UI, &compiled.symbols).unwrap();
+}
+
+#[test]
+fn after_grid_uses_placement_dependencies_per_layout() {
+    let symbols = rules().symbols;
+    let shared = "[UiLayouts]\nDefault=A\nSide1=B\n\
+[UiLayout:A]\nRoots=Root\n[UiLayout:B]\nRoots=Root\n\
+[UiContainer:Root]\nChildren=Grid,Footer\n\
+[UiWidget:Grid]\nType=SlotGrid\nPanel=Build\nCellSize=60,48\n\
+[UiWidget:Footer]\nType=Image\nFallbackColor=0,0,0,255\nAfterGrid=Grid\nH=10\n";
+    CanvasConfig::compile("ui.ini", shared, &symbols).unwrap();
+
+    // Grid is inside a delayed ancestor: the ancestor requires its own descendant.
+    let descendant = shared
+        .replace("Children=Grid,Footer", "Children=Footer")
+        .replace(
+            "[UiWidget:Footer]\nType=Image\nFallbackColor=0,0,0,255\n",
+            "[UiContainer:Footer]\n",
+        )
+        .replace("AfterGrid=Grid\n", "AfterGrid=Grid\nChildren=Grid\n");
+    let error = CanvasConfig::compile("ui.ini", &descendant, &symbols).unwrap_err();
+    assert_eq!(error.section, "UiContainer:Footer");
+    assert_eq!(
+        error.line,
+        descendant
+            .lines()
+            .position(|line| line == "AfterGrid=Grid")
+            .unwrap()
+            + 1
+    );
+    assert!(error.message.contains("placement dependency cycle"));
+
+    // Each subtree waits on a grid inside the other subtree.
+    let cross = "[UiLayouts]\nDefault=A\n[UiLayout:A]\nRoots=L,R\n\
+[UiContainer:L]\nAfterGrid=RightGrid\nChildren=LeftGrid\n\
+[UiContainer:R]\nAfterGrid=LeftGrid\nChildren=RightGrid\n\
+[UiWidget:LeftGrid]\nType=SlotGrid\nPanel=Build\nCellSize=60,48\n\
+[UiWidget:RightGrid]\nType=SlotGrid\nPanel=Build\nCellSize=60,48\n";
+    let error = CanvasConfig::compile("ui.ini", cross, &symbols).unwrap_err();
+    assert!(error.message.contains("placement dependency cycle"));
+    assert!(
+        error.line
+            == cross
+                .lines()
+                .position(|line| line == "AfterGrid=RightGrid")
+                .unwrap()
+                + 1
+            || error.line
+                == cross
+                    .lines()
+                    .position(|line| line == "AfterGrid=LeftGrid")
+                    .unwrap()
+                    + 1
+    );
 }

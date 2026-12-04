@@ -30,6 +30,26 @@ fn click_distance(start: [f32; 2], end: [f32; 2]) -> bool {
     !crate::window_controls::is_drag(start, end)
 }
 
+fn slider_value(min: u8, max: u8, step: u8, ratio: f32) -> u8 {
+    let span = u16::from(max - min);
+    let value = f32::from(span) * ratio.clamp(0.0, 1.0);
+    let lower = ((value / f32::from(step)).floor() as u16 * u16::from(step)).min(span);
+    let upper = (lower + u16::from(step)).min(span);
+    let offset = if value - f32::from(lower) < f32::from(upper) - value {
+        lower
+    } else {
+        upper
+    };
+    min + offset as u8
+}
+
+pub(super) fn help_overlay_to_open(
+    canvas: &super::CanvasState,
+) -> Option<engine_client::ui_canvas::NodeId> {
+    let id = canvas.default_overlay()?;
+    (!canvas.modal() && !canvas.open.contains(&id)).then_some(id)
+}
+
 fn same_grid_press(
     capture: Capture,
     current: Option<engine_client::sidebar::SidebarHit>,
@@ -38,18 +58,79 @@ fn same_grid_press(
     capture.hit.is_some() && capture.hit == current && capture.slot == slot
 }
 
+fn conflicts_with_cast(
+    active: bool,
+    hit: engine_client::sidebar::SidebarHit,
+    rules: &engine_schema::Rules,
+) -> bool {
+    use engine_client::sidebar::{SidebarAction, SidebarHit};
+    active
+        && match hit {
+            SidebarHit::Button(SidebarAction::RequestAbility { ability, .. }) => {
+                crate::window_sidebar::has_target_input(rules, ability)
+            }
+            SidebarHit::Button(SidebarAction::PreviewBlueprint { .. }) => true,
+            _ => false,
+        }
+}
+
 impl App {
+    pub(crate) fn queue_interactive_command(&mut self, command: engine_sim::Command) -> bool {
+        use engine_sim::Command;
+        let command = match command {
+            Command::RequestAbility {
+                house,
+                caster,
+                ability,
+            } if house == crate::window_sidebar::LOCAL_HOUSE => {
+                let Some(command) = self
+                    .canvas_cast
+                    .request(&self.session.host, caster, ability)
+                else {
+                    return false;
+                };
+                command
+            }
+            Command::CancelOperation { house, operation }
+                if house == crate::window_sidebar::LOCAL_HOUSE =>
+            {
+                if !self
+                    .canvas_cast
+                    .cancel_operation(operation, &mut self.orders)
+                {
+                    queue_cancel(
+                        &mut self.orders,
+                        Command::CancelOperation { house, operation },
+                    );
+                }
+                return true;
+            }
+            command => command,
+        };
+        self.orders.push_back(PendingInput::Ability(command));
+        true
+    }
+
     pub(crate) fn canvas_pointer(
         &mut self,
         button: MouseButton,
         state: ElementState,
         event_loop: &ActiveEventLoop,
     ) -> bool {
-        let hit = self.canvas.hit(self.cursor);
+        if self.canvas.presented_budget_exceeded() {
+            if state == ElementState::Released {
+                self.clear_pointer_capture();
+                self.world_pressed = None;
+                self.right_pressed = None;
+                self.pan = None;
+                self.dragging_minimap = false;
+            }
+            return true;
+        }
+        let hit = self.canvas.presented_hit(self.cursor);
         let blocked = self
             .canvas
-            .layout
-            .as_ref()
+            .presented_layout()
             .is_none_or(|layout| blocked_world(layout.tactical, self.cursor, hit.is_some()));
         if let Some(capture) = self.canvas.capture {
             if captured_release(Some(capture.button), button, state) == Some(true) {
@@ -64,7 +145,10 @@ impl App {
                     .node(capture.node)
                     .is_some_and(|node| matches!(node.widget, Widget::Slider(_)));
                 if hit == Some(capture.node)
-                    && !self.canvas.disabled.contains(&capture.node)
+                    && !self.canvas.presented_disabled(capture.node)
+                    && self
+                        .canvas
+                        .eligible_now(&self.session.host, &self.selected, capture.node)
                     && (slider || click_distance(capture.start, self.cursor))
                 {
                     self.canvas_activate(capture, event_loop);
@@ -97,13 +181,13 @@ impl App {
                 }
                 return true;
             }
-            return self.canvas.modal();
+            return self.canvas.presented_modal();
         }
         if self.world_pressed.is_some() || self.right_pressed.is_some() || self.pan.is_some() {
-            return blocked || self.canvas.modal();
+            return blocked || self.canvas.presented_modal();
         }
         let Some(id) = hit else {
-            return blocked || self.canvas.modal();
+            return blocked || self.canvas.presented_modal();
         };
         if !matches!(button, MouseButton::Left | MouseButton::Right) {
             return true;
@@ -111,7 +195,7 @@ impl App {
         let Some(node) = self.canvas.config.node(id) else {
             return true;
         };
-        if self.canvas.disabled.contains(&id) {
+        if self.canvas.presented_disabled(id) {
             return true;
         }
         if matches!(node.widget, Widget::Minimap(_))
@@ -121,8 +205,7 @@ impl App {
                 .as_ref()
                 .zip(
                     self.canvas
-                        .layout
-                        .as_ref()
+                        .presented_layout()
                         .and_then(|layout| layout.node(id)),
                 )
                 .is_some_and(|(minimap, placed)| minimap.contains_map(placed.rect, self.cursor))
@@ -130,28 +213,22 @@ impl App {
             return true;
         }
         let right = button == MouseButton::Right;
-        let identity = self.sidebar.as_ref().and_then(|sidebar| {
-            sidebar.canvas_grid_hit(
-                id,
-                self.cursor,
-                right,
-                self.session.host.sim().frame(),
-                &self.selected,
-            )
-        });
+        let identity = self
+            .sidebar
+            .as_ref()
+            .and_then(|sidebar| sidebar.presented_grid_hit(id, self.cursor, right, &self.selected));
         let panel = if let (Widget::PanelTabs(tabs), Some(sidebar), Some(placed)) = (
             &node.widget,
             &self.sidebar,
             self.canvas
-                .layout
-                .as_ref()
+                .presented_layout()
                 .and_then(|layout| layout.node(id)),
         ) {
             let panels = sidebar.panel_info();
             super::frame::tab_rects(
                 placed.rect,
                 tabs.orientation,
-                tabs.gap as f32 * self.canvas.layout.as_ref().unwrap().scale,
+                tabs.gap as f32 * self.canvas.presented_layout().unwrap().scale,
                 &panels,
             )
             .into_iter()
@@ -171,8 +248,7 @@ impl App {
         };
         let slot = self
             .canvas
-            .layout
-            .as_ref()
+            .presented_layout()
             .and_then(|layout| layout.hit_slot(id, self.cursor));
         self.canvas.capture = Some(Capture {
             node: id,
@@ -224,54 +300,62 @@ impl App {
                     if let (Some(caster), Some(id)) = (capture.caster, ability.id)
                         && selected_caster(&self.session.host, &self.selected, Some(id))
                             == Some(caster)
+                        && self.queue_interactive_command(engine_sim::Command::RequestAbility {
+                            house: crate::window_sidebar::LOCAL_HOUSE,
+                            caster,
+                            ability: id,
+                        })
                     {
-                        let command = if let Some(sidebar) = &mut self.sidebar {
-                            sidebar.request_canvas_ability(&self.session.host, caster, id)
-                        } else {
-                            self.canvas_cast.request(&self.session.host, caster, id)
-                        };
-                        if let Some(command) = command {
-                            self.orders.push_back(PendingInput::Ability(command));
-                        }
+                        self.target_mode = None;
+                        self.tactical_mode = None;
                     }
                 }
             },
             Widget::SlotGrid(_) => {
-                if let Some(sidebar) = &mut self.sidebar {
+                let previous_preview = self.sidebar.as_ref().and_then(|sidebar| sidebar.preview);
+                let commands = if let Some(sidebar) = &mut self.sidebar {
                     let right = capture.button == MouseButton::Right;
-                    let current = sidebar.canvas_grid_hit(
+                    let current = sidebar.presented_grid_hit(
                         capture.node,
                         self.cursor,
                         right,
-                        self.session.host.sim().frame(),
                         &self.selected,
                     );
                     let slot = self
                         .canvas
-                        .layout
-                        .as_ref()
+                        .presented_layout()
                         .and_then(|layout| layout.hit_slot(capture.node, self.cursor));
-                    if same_grid_press(capture, current, slot) {
-                        for command in sidebar.canvas_grid_click(
+                    if same_grid_press(capture, current, slot)
+                        && let Some(expected) = capture.hit
+                        && !conflicts_with_cast(
+                            self.canvas_cast.active(),
+                            expected,
+                            self.session.host.rules(),
+                        )
+                    {
+                        sidebar.fresh_grid_click(
                             capture.node,
                             self.cursor,
                             right,
                             &self.session.host,
                             &self.selected,
+                            expected,
                             self.shift,
-                        ) {
-                            if matches!(
-                                command,
-                                engine_sim::Command::CancelOperation {
-                                    operation: engine_sim::OperationId::EntityCast { .. },
-                                    ..
-                                }
-                            ) {
-                                queue_cancel(&mut self.orders, command);
-                            } else {
-                                self.orders.push_back(PendingInput::Ability(command));
-                            }
-                        }
+                        )
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    Vec::new()
+                };
+                if self.sidebar.as_ref().and_then(|sidebar| sidebar.preview) != previous_preview {
+                    self.target_mode = None;
+                    self.tactical_mode = None;
+                }
+                for command in commands {
+                    if self.queue_interactive_command(command) {
+                        self.target_mode = None;
+                        self.tactical_mode = None;
                     }
                 }
             }
@@ -279,8 +363,7 @@ impl App {
                 if let (Some(sidebar), Some(placed), Some(panel)) = (
                     &mut self.sidebar,
                     self.canvas
-                        .layout
-                        .as_ref()
+                        .presented_layout()
                         .and_then(|layout| layout.node(capture.node)),
                     capture.panel,
                 ) {
@@ -288,7 +371,7 @@ impl App {
                     if super::frame::tab_rects(
                         placed.rect,
                         tabs.orientation,
-                        tabs.gap as f32 * self.canvas.layout.as_ref().unwrap().scale,
+                        tabs.gap as f32 * self.canvas.presented_layout().unwrap().scale,
                         &panels,
                     )
                     .iter()
@@ -341,6 +424,14 @@ impl App {
                         self.canvas_toggle(id);
                     }
                 }
+                LocalAction::Help => {
+                    if let Some(id) = help_overlay_to_open(&self.canvas) {
+                        self.canvas_toggle(id);
+                        self.overlay.help = true;
+                    } else {
+                        self.overlay_action(OverlayAction::Help, event_loop);
+                    }
+                }
                 other => {
                     if matches!(other, LocalAction::Inspector | LocalAction::Reload)
                         && self.reload.is_some()
@@ -373,14 +464,20 @@ impl App {
         id: engine_client::ui_canvas::NodeId,
         _event_loop: &ActiveEventLoop,
     ) {
+        if self.canvas.presented_disabled(id)
+            || !self
+                .canvas
+                .eligible_now(&self.session.host, &self.selected, id)
+        {
+            return;
+        }
         let Some(Widget::Slider(slider)) = self.canvas.config.node(id).map(|node| &node.widget)
         else {
             return;
         };
         let Some(placed) = self
             .canvas
-            .layout
-            .as_ref()
+            .presented_layout()
             .and_then(|layout| layout.node(id))
         else {
             return;
@@ -388,10 +485,7 @@ impl App {
         let ratio = ((self.cursor[0] - placed.rect[0])
             / (placed.rect[2] - placed.rect[0]).max(1.0))
         .clamp(0.0, 1.0);
-        let value = slider.min
-            + (((slider.max - slider.min) as f32 * ratio / f32::from(slider.step)).round() as u8
-                * slider.step)
-                .min(slider.max - slider.min);
+        let value = slider_value(slider.min, slider.max, slider.step, ratio);
         match slider.target {
             SliderTarget::FxVolume => self.overlay.fx = value,
             SliderTarget::EvaVolume => self.overlay.eva = value,
@@ -402,7 +496,9 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{blocked_world, captured_release, click_distance};
+    use super::{
+        blocked_world, captured_release, click_distance, conflicts_with_cast, slider_value,
+    };
     use winit::event::{
         ElementState::{Pressed, Released},
         MouseButton::{Left, Right},
@@ -433,5 +529,40 @@ mod tests {
         assert!(click_distance([2.0, 3.0], [5.0, 6.0]));
         assert!(!click_distance([2.0, 3.0], [5.0, 7.0]));
         assert!(!click_distance([2.0, 3.0], [22.0, 3.0]));
+    }
+
+    #[test]
+    fn slider_snaps_to_nearest_step_or_endpoint_with_upward_ties() {
+        assert_eq!(slider_value(0, 100, 70, 0.0), 0);
+        assert_eq!(slider_value(0, 100, 70, 0.35), 70);
+        assert_eq!(slider_value(0, 100, 70, 0.84), 70);
+        assert_eq!(slider_value(0, 100, 70, 0.85), 100);
+        assert_eq!(slider_value(0, 100, 70, 1.0), 100);
+        assert_eq!(slider_value(10, 20, 4, 1.0), 20);
+    }
+
+    #[test]
+    fn pending_targeted_cast_does_not_block_ordinary_production() {
+        use engine_client::sidebar::{SidebarAction, SidebarHit};
+        use engine_render_proto::Handle;
+        let rules = engine_schema::compile_ini(
+            "cast-controls.ini",
+            "\
+[Entity:Factory]\nAbilities=Target,Normal\n[Entity:Product]\n\
+[QueueManager:Q]\nMode=SingleThread\nCapacity=2\nExitOffsets=Offset(1,0)\n\
+[Ability:Target]\nTriggerMode=Active\nQueueManager=Q\nCastSteps=Pick\n\
+[CastStep:Pick]\nInput=Cell\nEffects=Eff_SetTag(Self,Factory,true)\n\
+[Ability:Normal]\nTriggerMode=Active\nQueueManager=Q\nProduceEntity=Product\n",
+        )
+        .unwrap();
+        let hit = |name| {
+            SidebarHit::Button(SidebarAction::RequestAbility {
+                caster: Handle(1),
+                ability: rules.symbols.ability(name).unwrap(),
+            })
+        };
+        assert!(conflicts_with_cast(true, hit("Target"), &rules.rules));
+        assert!(!conflicts_with_cast(true, hit("Normal"), &rules.rules));
+        assert!(!conflicts_with_cast(false, hit("Target"), &rules.rules));
     }
 }

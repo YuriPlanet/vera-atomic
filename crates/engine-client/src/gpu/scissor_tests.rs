@@ -79,6 +79,82 @@ fn world_is_clipped_but_later_hud_is_not() {
 }
 
 #[test]
+#[cfg(feature = "app")]
+#[ignore = "requires a graphics adapter"]
+fn fractional_fit_world_and_sidebar_share_the_same_pixel() {
+    let (layout, side) = crate::ui_canvas::layout::tests::default_fit_fixture();
+    let side = layout.node(side).unwrap().rect;
+    assert_eq!(layout.tactical[2], 561.0);
+    assert_eq!(side[0], 561.0);
+    let camera = Camera {
+        center: [0.0, 0.0],
+        zoom: 1.0,
+        size: [800.0, 598.0],
+    };
+    let terrain = StaticGeometry::new(&TerrainPacket::default(), &CacheStats::default());
+    let scene = SpriteScene::default();
+    let mut geometry = Geometry::empty(&scene);
+    append_sidebar(
+        &mut geometry,
+        &camera,
+        &[SidebarDraw::Rect {
+            rect: [0.0, 0.0, 800.0, 598.0],
+            color: [1.0, 0.0, 0.0, 1.0],
+        }],
+    );
+    geometry.set_world_clip(layout.tactical);
+    append_sidebar(
+        &mut geometry,
+        &camera,
+        &[SidebarDraw::Rect {
+            rect: side,
+            color: [0.0, 1.0, 0.0, 1.0],
+        }],
+    );
+    let rgba = pollster::block_on(render_offscreen(&camera, &terrain, &geometry)).unwrap();
+    let pixel = |x: usize| &rgba[(100 * 800 + x) * 4..(100 * 800 + x + 1) * 4];
+    assert_eq!(pixel(560), [255, 0, 0, 255]);
+    assert_eq!(pixel(561), [0, 255, 0, 255]);
+}
+
+#[test]
+#[cfg(feature = "app")]
+#[ignore = "requires a graphics adapter"]
+fn bounded_world_geometry_keeps_the_hud_visible() {
+    let camera = Camera {
+        center: [0.0, 0.0],
+        zoom: 1.0,
+        size: [32.0, 32.0],
+    };
+    let terrain = StaticGeometry::new(&TerrainPacket::default(), &CacheStats::default());
+    let scene = SpriteScene::default();
+    let mut geometry = Geometry::empty(&scene);
+    append_sidebar(
+        &mut geometry,
+        &camera,
+        &[SidebarDraw::Rect {
+            rect: [0.0, 0.0, 32.0, 32.0],
+            color: [1.0, 0.0, 0.0, 1.0],
+        }],
+    );
+    geometry.set_world_clip([0.0, 0.0, 16.0, 32.0]);
+    append_sidebar(
+        &mut geometry,
+        &camera,
+        &[SidebarDraw::Rect {
+            rect: [16.0, 0.0, 32.0, 32.0],
+            color: [0.0, 1.0, 0.0, 1.0],
+        }],
+    );
+    let (bounded, truncated) = geometry.bounded_vertices(6);
+    assert!(truncated);
+    let rgba = pollster::block_on(render_offscreen(&camera, &terrain, &bounded)).unwrap();
+    let pixel = |x: usize| &rgba[(8 * 32 + x) * 4..(8 * 32 + x + 1) * 4];
+    assert_eq!(pixel(24), [0, 255, 0, 255]);
+    assert_ne!(pixel(4), [255, 0, 0, 255]);
+}
+
+#[test]
 #[ignore = "requires a graphics adapter"]
 fn world_sprites_are_clipped_with_the_same_boundary() {
     let camera = Camera {

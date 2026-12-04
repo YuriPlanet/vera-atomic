@@ -24,6 +24,7 @@ fn node(id: u32, dock: Dock, width: Length, height: Length) -> Node {
             floating: false,
             z: 0,
             after_grid: None,
+            after_grid_reserve: None,
         },
         children: Vec::new(),
         visible_when: None,
@@ -35,6 +36,8 @@ fn node(id: u32, dock: Dock, width: Length, height: Length) -> Node {
 
 fn config(nodes: Vec<Node>, roots: Vec<NodeId>) -> CanvasConfig {
     CanvasConfig {
+        source: String::new(),
+        node_locations: Vec::new(),
         nodes,
         images: BTreeMap::new(),
         layouts: BTreeMap::from([(
@@ -76,6 +79,35 @@ fn sidebar_precedes_bar_and_tactical_even_if_field_is_listed_first() {
         layout.node(NodeId(1)).unwrap().clip,
         [632.0, 100.0]
     ));
+}
+
+#[test]
+fn default_fit_has_one_shared_pixel_boundary_for_drawing_and_input() {
+    let (layout, side) = default_fit_fixture();
+    assert_eq!(layout.tactical[2], 561.0);
+    assert_eq!(layout.node(side).unwrap().rect[0], 561.0);
+    assert!(contains(layout.tactical, [560.5, 100.0]));
+    assert!(!contains(layout.tactical, [561.0, 100.0]));
+    assert_eq!(layout.hit([561.0, 100.0], |id| id == side), Some(side));
+}
+
+pub(crate) fn default_fit_fixture() -> (CanvasLayout, NodeId) {
+    let rules =
+        engine_schema::compile_ini("demo.ini", include_str!("../../bin/support/demo.ini")).unwrap();
+    let config = CanvasConfig::compile(
+        "modern.ini",
+        include_str!("../../bin/support/ui-modern-default.ini"),
+        &rules.symbols,
+    )
+    .unwrap();
+    let layout = CanvasLayout::resolve(&config, [800, 598], 0).unwrap();
+    let side = config
+        .nodes
+        .iter()
+        .find(|node| node.name == "Side")
+        .unwrap()
+        .id;
+    (layout, side)
 }
 
 #[test]
@@ -309,7 +341,7 @@ fn native_slot_grid_and_scaled_hits_share_geometry() {
         assert_eq!(placed.slots.len(), 4);
         assert_eq!(placed.grid.unwrap().full_rows, 2);
         let (a, b) = (&placed.slots[0], &placed.slots[1]);
-        assert_eq!(b.rect[0] - a.rect[0], pitch as f32 * 1.5);
+        assert_eq!(b.rect[0] - a.rect[0], (pitch as f32 * 1.5).round());
         let point = [(a.rect[0] + a.rect[2]) / 2.0, (a.rect[1] + a.rect[3]) / 2.0];
         assert_eq!(layout.hit_slot(NodeId(0), point), Some(0));
         let logical = layout.screen_to_logical(point);

@@ -10,6 +10,7 @@ use engine_client::{
     ui_canvas::{
         BarValue, CanvasConfig, NodeId, Orientation, SliderTarget, TextAlign, TextValue, Widget,
         assets::CanvasAssets,
+        budget::HudBudget,
         layout::{CanvasLayout, intersect},
     },
 };
@@ -43,11 +44,19 @@ fn visible_rect(rect: [f32; 4], clip: [f32; 4]) -> Option<[f32; 4]> {
     (area[0] < area[2] && area[1] < area[3]).then_some(area)
 }
 
-fn add_clipped(out: &mut Vec<SidebarDraw>, items: Vec<SidebarDraw>, clip: [f32; 4]) {
+fn add_clipped(
+    out: &mut Vec<SidebarDraw>,
+    items: Vec<SidebarDraw>,
+    clip: [f32; 4],
+    budget: &mut HudBudget,
+    charge: bool,
+) {
     for item in items {
         match item {
             SidebarDraw::Rect { rect, color } => {
-                if let Some(rect) = visible_rect(rect, clip) {
+                if let Some(rect) = visible_rect(rect, clip)
+                    && (!charge || budget.take(1) == 1)
+                {
                     out.push(SidebarDraw::Rect { rect, color });
                 }
             }
@@ -56,31 +65,41 @@ fn add_clipped(out: &mut Vec<SidebarDraw>, items: Vec<SidebarDraw>, clip: [f32; 
                 text,
                 color,
                 scale,
-            } => out.push(SidebarDraw::ClippedText {
-                origin,
-                text,
-                color,
-                scale,
-                clip,
-            }),
+            } => {
+                let text = if charge { budget.text(&text) } else { text };
+                if !text.is_empty() {
+                    out.push(SidebarDraw::ClippedText {
+                        origin,
+                        text,
+                        color,
+                        scale: scale as f32,
+                        clip,
+                    });
+                }
+            }
             SidebarDraw::ClippedText {
                 origin,
                 text,
                 color,
                 scale,
                 clip: own,
-            } => out.push(SidebarDraw::ClippedText {
-                origin,
-                text,
-                color,
-                scale,
-                clip: intersect(own, clip),
-            }),
+            } => {
+                let text = if charge { budget.text(&text) } else { text };
+                if !text.is_empty() {
+                    out.push(SidebarDraw::ClippedText {
+                        origin,
+                        text,
+                        color,
+                        scale,
+                        clip: intersect(own, clip),
+                    });
+                }
+            }
             SidebarDraw::Cameo {
                 rect,
                 clip: own,
                 image,
-            } => out.push(SidebarDraw::Cameo {
+            } if !charge || budget.take(1) == 1 => out.push(SidebarDraw::Cameo {
                 rect,
                 clip: intersect(own, clip),
                 image,
@@ -89,11 +108,12 @@ fn add_clipped(out: &mut Vec<SidebarDraw>, items: Vec<SidebarDraw>, clip: [f32; 
                 rect,
                 clip: own,
                 image,
-            } => out.push(SidebarDraw::Texture {
+            } if !charge || budget.take(1) == 1 => out.push(SidebarDraw::Texture {
                 rect,
                 clip: intersect(own, clip),
                 image,
             }),
+            _ => {}
         }
     }
 }
@@ -104,9 +124,14 @@ fn text(
     clip: [f32; 4],
     value: String,
     align: TextAlign,
-    scale: u32,
+    scale: f32,
+    budget: &mut HudBudget,
 ) {
-    let width = engine_client::sidebar_render::measure_text(&value, scale);
+    let value = budget.text(&value);
+    if value.is_empty() {
+        return;
+    }
+    let width = engine_client::sidebar_render::measure_scaled_text(&value, scale);
     let x = match align {
         TextAlign::Left => rect[0],
         TextAlign::Center => (rect[0] + rect[2] - width) / 2.0,
@@ -131,6 +156,7 @@ fn show_button_label(mode: engine_client::ui_canvas::LabelMode, draws: &[Sidebar
 pub(super) fn canvas_draws(
     mut context: DrawContext<'_>,
     assets: &mut CanvasAssets,
+    budget: &mut HudBudget,
 ) -> Vec<SidebarDraw> {
     let mut out = Vec::new();
     let scale = context.layout.scale;
@@ -138,13 +164,19 @@ pub(super) fn canvas_draws(
         let Some(node) = context.config.node(placed.id) else {
             continue;
         };
+        budget.enter(node.id);
         let Some(area) = visible_rect(placed.rect, placed.clip) else {
             continue;
         };
         match &node.widget {
-            Widget::Image(spec) => {
-                out.extend(assets.draw(spec, None, placed.rect, placed.clip, scale))
-            }
+            Widget::Image(spec) => out.extend(assets.draw_budgeted(
+                spec,
+                None,
+                placed.rect,
+                placed.clip,
+                scale,
+                budget,
+            )),
             Widget::Button(button) => {
                 let disabled = context.disabled.contains(&node.id);
                 let frame = if disabled {
@@ -159,10 +191,12 @@ pub(super) fn canvas_draws(
                 let image = button
                     .image
                     .as_ref()
-                    .map(|spec| assets.draw(spec, frame, placed.rect, placed.clip, scale))
+                    .map(|spec| {
+                        assets.draw_budgeted(spec, frame, placed.rect, placed.clip, scale, budget)
+                    })
                     .unwrap_or_default();
                 let show_label = show_button_label(button.label_mode, &image);
-                if image.is_empty() {
+                if image.is_empty() && budget.take(1) == 1 {
                     out.push(SidebarDraw::Rect {
                         rect: area,
                         color: if disabled {
@@ -181,7 +215,8 @@ pub(super) fn canvas_draws(
                         placed.clip,
                         button.label.clone(),
                         TextAlign::Center,
-                        1,
+                        scale,
+                        budget,
                     );
                 }
             }
@@ -200,7 +235,8 @@ pub(super) fn canvas_draws(
                     placed.clip,
                     value.format.replace("{value}", &value_text),
                     value.align,
-                    1,
+                    scale,
+                    budget,
                 );
             }
             Widget::CounterBar(bar) => {
@@ -220,10 +256,12 @@ pub(super) fn canvas_draws(
                 }
                 .unwrap_or(0.0)
                 .clamp(0.0, 1.0);
-                out.push(SidebarDraw::Rect {
-                    rect: area,
-                    color: [0.08, 0.10, 0.09, 1.0],
-                });
+                if budget.take(1) == 1 {
+                    out.push(SidebarDraw::Rect {
+                        rect: area,
+                        color: [0.08, 0.10, 0.09, 1.0],
+                    });
+                }
                 let segments = usize::from(bar.segments.max(1));
                 let filled = if segments == 1 {
                     usize::from(ratio > 0.0)
@@ -231,6 +269,10 @@ pub(super) fn canvas_draws(
                     (ratio * segments as f32).ceil() as usize
                 };
                 for index in 0..filled.min(segments) {
+                    if budget.remaining() == 0 {
+                        budget.take(1);
+                        break;
+                    }
                     let mut fill = placed.rect;
                     match bar.orientation {
                         Orientation::Horizontal => {
@@ -250,9 +292,12 @@ pub(super) fn canvas_draws(
                         }
                     }
                     if let Some(spec) = &bar.image {
-                        let image = assets.draw(spec, None, fill, placed.clip, scale);
+                        let image =
+                            assets.draw_budgeted(spec, None, fill, placed.clip, scale, budget);
                         if image.is_empty() {
-                            if let Some(fill) = visible_rect(fill, placed.clip) {
+                            if let Some(fill) = visible_rect(fill, placed.clip)
+                                && budget.take(1) == 1
+                            {
                                 out.push(SidebarDraw::Rect {
                                     rect: fill,
                                     color: [0.25, 0.8, 0.35, 1.0],
@@ -261,7 +306,9 @@ pub(super) fn canvas_draws(
                         } else {
                             out.extend(image);
                         }
-                    } else if let Some(fill) = visible_rect(fill, placed.clip) {
+                    } else if let Some(fill) = visible_rect(fill, placed.clip)
+                        && budget.take(1) == 1
+                    {
                         out.push(SidebarDraw::Rect {
                             rect: fill,
                             color: [0.25, 0.8, 0.35, 1.0],
@@ -271,25 +318,35 @@ pub(super) fn canvas_draws(
             }
             Widget::Minimap(map) => {
                 if context.disabled.contains(&node.id) {
-                    out.push(SidebarDraw::Rect {
-                        rect: area,
-                        color: [0.04, 0.04, 0.04, 1.0],
-                    });
+                    if budget.take(1) == 1 {
+                        out.push(SidebarDraw::Rect {
+                            rect: area,
+                            color: [0.04, 0.04, 0.04, 1.0],
+                        });
+                    }
                     if let Some(mask) = &map.mask {
-                        out.extend(assets.draw(mask, None, placed.rect, placed.clip, scale));
+                        out.extend(assets.draw_budgeted(
+                            mask,
+                            None,
+                            placed.rect,
+                            placed.clip,
+                            scale,
+                            budget,
+                        ));
                     }
                 } else if let Some(minimap) = context.minimap.as_deref_mut() {
-                    let items = minimap.draws(
+                    let items = minimap.draws_budgeted(
                         placed.rect,
                         placed.rect,
                         context.layout.tactical,
                         context.camera,
                         context.frame,
+                        budget,
                     );
-                    add_clipped(&mut out, items, placed.clip);
+                    add_clipped(&mut out, items, placed.clip, budget, false);
                 }
             }
-            Widget::Overlay(_) => out.push(SidebarDraw::Rect {
+            Widget::Overlay(_) if budget.take(1) == 1 => out.push(SidebarDraw::Rect {
                 rect: area,
                 color: [0.05, 0.07, 0.07, 0.98],
             }),
@@ -300,27 +357,76 @@ pub(super) fn canvas_draws(
                 };
                 let ratio = f32::from(value.saturating_sub(slider.min))
                     / f32::from(slider.max - slider.min);
-                out.push(SidebarDraw::Rect {
-                    rect: area,
-                    color: [0.12, 0.14, 0.13, 1.0],
-                });
+                if budget.take(1) == 1 {
+                    out.push(SidebarDraw::Rect {
+                        rect: area,
+                        color: [0.12, 0.14, 0.13, 1.0],
+                    });
+                }
                 let fill = [
                     placed.rect[0],
                     placed.rect[1],
                     placed.rect[0] + (placed.rect[2] - placed.rect[0]) * ratio.clamp(0.0, 1.0),
                     placed.rect[3],
                 ];
-                if let Some(fill) = visible_rect(fill, placed.clip) {
+                if let Some(fill) = visible_rect(fill, placed.clip)
+                    && budget.take(1) == 1
+                {
                     out.push(SidebarDraw::Rect {
                         rect: fill,
                         color: [0.4, 0.7, 0.45, 1.0],
                     });
                 }
             }
-            Widget::Container | Widget::SlotGrid(_) | Widget::PanelTabs(_) => {}
+            Widget::SidebarReadout(readout) if !context.extras.contains_key(&node.id) => {
+                if let Some(money) = &readout.money {
+                    let value = counter(context.host, money.id)
+                        .map_or_else(|| "?".to_owned(), |v| v.to_string());
+                    text(
+                        &mut out,
+                        placed.rect,
+                        placed.clip,
+                        format!("$ {value}"),
+                        TextAlign::Left,
+                        scale,
+                        budget,
+                    );
+                }
+                if let (Some(supply), Some(demand)) = (&readout.supply, &readout.demand) {
+                    let supply = counter(context.host, supply.id);
+                    let demand = counter(context.host, demand.id);
+                    let line = match (supply, demand) {
+                        (Some(s), Some(d)) if s < d => format!("{s}/{d} LOW POWER"),
+                        (Some(s), Some(d)) => format!("{s}/{d}"),
+                        _ => "?/?".to_owned(),
+                    };
+                    let mut rect = placed.rect;
+                    rect[1] += 12.0 * scale;
+                    text(
+                        &mut out,
+                        rect,
+                        placed.clip,
+                        line,
+                        TextAlign::Left,
+                        scale,
+                        budget,
+                    );
+                }
+            }
+            Widget::Container
+            | Widget::SlotGrid(_)
+            | Widget::PanelTabs(_)
+            | Widget::Overlay(_)
+            | Widget::SidebarReadout(_) => {}
         }
         if let Some(extra) = context.extras.get(&node.id) {
-            add_clipped(&mut out, extra.clone(), placed.clip);
+            add_clipped(
+                &mut out,
+                extra.clone(),
+                placed.clip,
+                budget,
+                matches!(node.widget, Widget::SlotGrid(_)),
+            );
         }
         if let Some(&(remaining, total)) = context.timers.get(&node.id)
             && total > 0
@@ -333,7 +439,9 @@ pub(super) fn canvas_draws(
                 placed.rect[0] + width,
                 placed.rect[3],
             ];
-            if let Some(rect) = visible_rect(bar, placed.clip) {
+            if let Some(rect) = visible_rect(bar, placed.clip)
+                && budget.take(1) == 1
+            {
                 out.push(SidebarDraw::Rect {
                     rect,
                     color: [0.85, 0.75, 0.25, 1.0],

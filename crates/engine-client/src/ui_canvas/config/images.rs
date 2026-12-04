@@ -13,14 +13,26 @@ pub(super) fn parse(
     at: usize,
 ) -> Result<ImageSpec, IniError> {
     let archive = field(fields, "Archive").map(|(_, value)| value);
-    let image = field(fields, "Image").map(|(_, value)| value);
-    let palette = field(fields, "Palette").map(|(_, value)| value);
+    let image_field = field(fields, "Image");
+    let palette_field = field(fields, "Palette");
+    let image_line = image_field.as_ref().map(|(line, _)| *line);
+    let palette_line = palette_field.as_ref().map(|(line, _)| *line);
+    let image = image_field.map(|(_, value)| value);
+    let palette = palette_field.map(|(_, value)| value);
     if [&archive, &image, &palette]
         .into_iter()
         .flatten()
         .any(|s| s.is_empty() || s.len() > 512)
     {
         return Err(fail(source, section, at, "invalid image source"));
+    }
+    if image.is_some() != palette.is_some() {
+        return Err(fail(
+            source,
+            section,
+            image_line.or(palette_line).unwrap_or(at),
+            "Image and Palette must be provided together",
+        ));
     }
     if archive
         .as_ref()

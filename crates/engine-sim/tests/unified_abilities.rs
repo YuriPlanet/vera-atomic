@@ -87,6 +87,16 @@ fn selected_house_order_stays_in_queue_and_does_not_replay_after_caster_loss() {
     sim.step(&[request.clone(), request]).unwrap();
     let orders = sim.house_production_queue(HouseId(0), manager);
     assert_eq!(orders.len(), 2);
+    let second_operation = OperationId::HouseProduction {
+        manager,
+        order: orders[1].id,
+    };
+    assert_eq!(
+        sim.observe_production_operation(HouseId(0), second_operation)
+            .unwrap()
+            .cast,
+        None
+    );
     for _ in 0..4 {
         if sim.cast_session(labs[0]).is_some() {
             break;
@@ -173,6 +183,12 @@ fn selected_house_order_stays_in_queue_and_does_not_replay_after_caster_loss() {
         .cast_session(labs[1])
         .expect("remaining order reassigned")
         .id;
+    assert_eq!(
+        sim.observe_production_operation(HouseId(0), second_operation)
+            .unwrap()
+            .cast,
+        Some((labs[1], cast))
+    );
     sim.step(&[select(labs[1], cast)]).unwrap();
     sim.step(&[select(labs[1], cast)]).unwrap();
     assert_eq!(

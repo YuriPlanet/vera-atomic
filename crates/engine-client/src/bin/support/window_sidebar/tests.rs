@@ -3,11 +3,45 @@
 
 use super::*;
 use crate::support::demo::{DemoSession, RuleLayerFile};
+use crate::window_canvas_cast::CanvasCast;
 use engine_client::sidebar::SidebarDraw;
 use engine_map::{StaticMap, TerrainCell};
 use engine_math::SimFixed;
 use engine_schema::{IniLayer, compile_layers};
 use engine_sim::{HouseSetup, Position};
+
+fn track(cast: &mut CanvasCast, host: &SessionHost, command: &Command) {
+    let Command::RequestAbility {
+        caster, ability, ..
+    } = *command
+    else {
+        panic!("ability request")
+    };
+    assert_eq!(cast.request(host, caster, ability).as_ref(), Some(command));
+}
+
+fn submit(cast: &mut CanvasCast, host: &mut SessionHost, command: &Command) {
+    let receipt = host
+        .step_with_ability_receipt(std::slice::from_ref(command))
+        .unwrap();
+    cast.after_step(host, Some(command), receipt);
+}
+
+fn submit_target(
+    cast: &mut CanvasCast,
+    sidebar: &mut WindowSidebar,
+    host: &mut SessionHost,
+    step: WaitingTarget,
+    target: AbilityTarget,
+) {
+    let command = step.choose(target);
+    host.step(std::slice::from_ref(&command)).unwrap();
+    cast.after_step(host, Some(&command), None);
+    cast.target_submitted(step, target);
+    if let Some(feedback) = cast.observe_target_submission(host) {
+        sidebar.set_feedback(feedback, host.sim().frame());
+    }
+}
 
 #[path = "tests/canvas.rs"]
 mod canvas;
@@ -31,6 +65,7 @@ fn minimap_leaves_room_for_small_window_controls() {
 
 #[test]
 fn configured_blueprint_preview_confirms_the_selected_cell() {
+    let mut cast = CanvasCast::default();
     let rules = include_str!("../../../../tests/fixtures/sidebar-house.ini").replace("\r\n", "\n").replace("Initial=100", "Initial=0").replace(
         "[Ability:PlacePlan]\nTriggerMode=Active\nEffects=Eff_PlaceBlueprint(Self)",
         "[Ability:PlacePlan]\nTriggerMode=Active\nCostMode=Prepay\nCost=Funds(10)\nCastSteps=PlaceCell\n[CastStep:PlaceCell]\nInput=Cell\nEffects=Eff_PlaceBlueprintAt(Self,TargetCell)");
@@ -95,12 +130,7 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
         minimap_enabled: false,
         layout: None,
         preview: None,
-        target: None,
-        tracked: None,
-        request_pending: false,
-        tracked_cast: None,
         feedback: None,
-        pending_target: None,
         cache: None,
         active_observation: None,
         canvas_grids: BTreeMap::new(),
@@ -121,7 +151,8 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
         .unwrap();
     let request = sidebar.click(button(&sidebar, "Preview"), &host).unwrap();
     assert_eq!(sidebar.preview, Some(entity));
-    host.step(std::slice::from_ref(&request)).unwrap();
+    track(&mut cast, &host, &request);
+    submit(&mut cast, &mut host, &request);
     assert!(!host.sim().ability_diagnostics().is_empty());
     assert!(sidebar.command_submitted(
         &request,
@@ -129,7 +160,7 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
         !host.sim().ability_diagnostics().is_empty(),
     ));
     assert_eq!(sidebar.preview, None);
-    assert!(!sidebar.cast_active());
+    assert!(!cast.active());
     sidebar
         .refresh(&host, &host.snapshot(), &selection, [800, 600])
         .unwrap();
@@ -156,19 +187,23 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
         caster: scout_entity,
         ability,
     };
-    host.step(&[unrelated, request.clone()]).unwrap();
+    track(&mut cast, &host, &request);
+    let receipt = host
+        .step_with_ability_receipt(&[request.clone(), unrelated])
+        .unwrap();
+    cast.after_step(&host, Some(&request), receipt);
     assert!(!host.sim().ability_diagnostics().is_empty());
-    assert!(!sidebar.command_submitted(&request, &host, true));
+    assert!(!sidebar.command_submitted(&request, &host, receipt.is_none()));
     assert_eq!(sidebar.preview, Some(entity));
-    assert!(sidebar.cast_active());
-    let cancel = sidebar
-        .cancel_cast()
-        .expect("successful cast is cancellable");
+    assert!(cast.active());
+    let mut queue = std::collections::VecDeque::new();
+    assert!(cast.cancel(&mut queue));
+    let (cancel, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
     host.step(&[cancel]).unwrap();
     sidebar
         .refresh(&host, &host.snapshot(), &selection, [800, 600])
         .unwrap();
-    assert!(!sidebar.cast_active());
+    assert!(!cast.active());
     host.step(&[Command::AddCounter {
         target: engine_sim::ScopeTarget::House(LOCAL_HOUSE),
         counter: funds,
@@ -179,27 +214,31 @@ fn configured_blueprint_preview_confirms_the_selected_cell() {
         .refresh(&host, &host.snapshot(), &selection, [800, 600])
         .unwrap();
     let request = sidebar.click(button(&sidebar, "Preview"), &host).unwrap();
-    host.step(std::slice::from_ref(&request)).unwrap();
+    track(&mut cast, &host, &request);
+    submit(&mut cast, &mut host, &request);
     assert!(host.sim().ability_diagnostics().is_empty());
     sidebar.command_submitted(&request, &host, false);
     sidebar
         .refresh(&host, &host.snapshot(), &selection, [800, 600])
         .unwrap();
-    let target = sidebar.target.unwrap();
+    let target = cast.current(&host).unwrap();
     assert_eq!(target.input, CastInput::Cell);
     let blocked = AbilityTarget::Cell(CellCoord { x: 1, y: 1 });
-    host.step(&[target.choose(blocked)]).unwrap();
-    sidebar.target_submitted(target, blocked);
-    sidebar.observe_target_submission(&host);
+    submit_target(&mut cast, &mut sidebar, &mut host, target, blocked);
     sidebar
         .refresh(&host, &host.snapshot(), &selection, [800, 600])
         .unwrap();
     assert_eq!(sidebar.preview, Some(entity));
     assert!(shows(&sidebar, "TARGET REJECTED"));
-    assert!(sidebar.target.unwrap().is_current(&host));
+    assert!(cast.current(&host).unwrap().is_current(&host));
     let cell = CellCoord { x: 6, y: 4 };
-    host.step(&[target.choose(AbilityTarget::Cell(cell))])
-        .unwrap();
+    submit_target(
+        &mut cast,
+        &mut sidebar,
+        &mut host,
+        target,
+        AbilityTarget::Cell(cell),
+    );
     assert_eq!(host.sim().position(entity).unwrap().cell_floor(), cell);
     assert_eq!(host.sim().is_blueprint_pending(entity), Some(false));
 }
@@ -366,25 +405,35 @@ fn configured_hits_submit_trusted_production_and_targeting_then_preview_read_onl
     assert!(
         matches!(hit, Some(engine_client::sidebar::SidebarHit::Button(SidebarAction::PreviewBlueprint { entity, .. })) if entity == plan)
     );
+    let mut controller = CanvasCast::default();
     let cast = sidebar
         .click(button(&sidebar, "Mark Entity"), host)
         .unwrap();
-    host.step(std::slice::from_ref(&cast)).unwrap();
+    track(&mut controller, host, &cast);
+    submit(&mut controller, host, &cast);
     sidebar.command_submitted(&cast, host, false);
     sidebar
         .refresh(host, &host.snapshot(), &no_selection, viewport)
         .unwrap();
-    let next = sidebar.target.unwrap();
+    let next = controller.current(host).unwrap();
     assert_eq!(next.input, CastInput::Entity);
     sidebar.note_target_miss(host.sim().frame());
     sidebar
         .refresh(host, &host.snapshot(), &no_selection, viewport)
         .unwrap();
-    assert!(shows(&sidebar, "NO TARGET AT CURSOR"));
-    let selected = next.choose(AbilityTarget::Entity(unit));
-    host.step(std::slice::from_ref(&selected)).unwrap();
-    sidebar.target_submitted(next, AbilityTarget::Entity(unit));
-    sidebar.observe_target_submission(host);
+    assert!(
+        sidebar
+            .status(host.sim().frame(), false, false, Some(next))
+            .iter()
+            .any(|(_, text)| *text == "NO TARGET AT CURSOR")
+    );
+    submit_target(
+        &mut controller,
+        &mut sidebar,
+        host,
+        next,
+        AbilityTarget::Entity(unit),
+    );
     sidebar
         .refresh(host, &host.snapshot(), &no_selection, viewport)
         .unwrap();
@@ -400,7 +449,8 @@ fn configured_hits_submit_trusted_production_and_targeting_then_preview_read_onl
     );
 
     let cast = sidebar.click(button(&sidebar, "Mark Area"), host).unwrap();
-    host.step(std::slice::from_ref(&cast)).unwrap();
+    track(&mut controller, host, &cast);
+    submit(&mut controller, host, &cast);
     sidebar.command_submitted(&cast, host, false);
     sidebar
         .refresh(host, &host.snapshot(), &no_selection, viewport)
@@ -410,23 +460,29 @@ fn configured_hits_submit_trusted_production_and_targeting_then_preview_read_onl
         x: if unit_cell.x < 12 { 23 } else { 0 },
         y: if unit_cell.y < 12 { 23 } else { 0 },
     };
-    let step = sidebar.target.unwrap();
+    let step = controller.current(host).unwrap();
     let rejected = step.choose(AbilityTarget::Cell(far));
     host.step(std::slice::from_ref(&rejected)).unwrap();
+    controller.after_step(host, Some(&rejected), None);
     assert!(
         host.sim()
             .ability_diagnostics()
             .iter()
             .any(|diagnostic| diagnostic.kind == engine_sim::AbilityDiagnosticKind::InvalidTarget)
     );
-    sidebar.target_submitted(step, AbilityTarget::Cell(far));
-    sidebar.observe_target_submission(host);
+    controller.target_submitted(step, AbilityTarget::Cell(far));
+    if let Some(feedback) = controller.observe_target_submission(host) {
+        sidebar.set_feedback(feedback, host.sim().frame());
+    }
     sidebar
         .refresh(host, &host.snapshot(), &no_selection, viewport)
         .unwrap();
     assert!(shows(&sidebar, "TARGET REJECTED"));
     assert!(sidebar.target_marker(host.sim().frame()).is_none());
-    host.step(&[sidebar.cancel_cast().unwrap()]).unwrap();
+    let mut queue = std::collections::VecDeque::new();
+    assert!(controller.cancel(&mut queue));
+    let (cancel, _) = queue.pop_front().unwrap().resolve(host).unwrap().unwrap();
+    host.step(&[cancel]).unwrap();
     sidebar.clear_feedback();
     sidebar
         .refresh(host, &host.snapshot(), &no_selection, viewport)

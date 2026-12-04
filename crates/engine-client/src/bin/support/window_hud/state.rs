@@ -11,7 +11,10 @@ use engine_client::{
 };
 use engine_render_proto::Handle;
 use engine_sim::EntityId;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum LocalAction {
@@ -64,14 +67,24 @@ pub(crate) struct Capture {
 pub(crate) struct CanvasState {
     pub config: CanvasConfig,
     pub assets: CanvasAssets,
-    pub layout: Option<CanvasLayout>,
+    pub layout: Option<Arc<CanvasLayout>>,
+    presented: Option<PresentedCanvas>,
     pub open: BTreeSet<NodeId>,
     pub capture: Option<Capture>,
     pub disabled: BTreeSet<NodeId>,
+    pub budget_exceeded: Option<NodeId>,
     pub timers: BTreeMap<NodeId, (u64, u64)>,
     key: Option<(u64, [u32; 2], u32, u64)>,
     selection: BTreeSet<Handle>,
     generation: u64,
+}
+
+struct PresentedCanvas {
+    layout: Arc<CanvasLayout>,
+    open: BTreeSet<NodeId>,
+    disabled: BTreeSet<NodeId>,
+    budget_exceeded: Option<NodeId>,
+    degraded: bool,
 }
 
 impl CanvasState {
@@ -111,9 +124,11 @@ impl CanvasState {
             config,
             assets,
             layout: None,
+            presented: None,
             open,
             capture: None,
             disabled: BTreeSet::new(),
+            budget_exceeded: None,
             timers: BTreeMap::new(),
             key: None,
             selection: BTreeSet::new(),
@@ -172,7 +187,148 @@ impl CanvasState {
 
     pub fn hit(&self, point: [f32; 2]) -> Option<NodeId> {
         let layout = self.layout.as_ref()?;
-        let modal = self.modal_node();
+        self.hit_layout(layout, &self.open, point)
+    }
+
+    pub fn commit_presented(&mut self, degraded: bool) {
+        self.presented = self.layout.as_ref().map(|layout| PresentedCanvas {
+            layout: Arc::clone(layout),
+            open: self.open.clone(),
+            disabled: self.disabled.clone(),
+            budget_exceeded: self.budget_exceeded,
+            degraded,
+        });
+    }
+
+    pub fn invalidate_presented(&mut self) {
+        self.presented = None;
+    }
+
+    pub fn presented_layout(&self) -> Option<&CanvasLayout> {
+        self.presented
+            .as_ref()
+            .map(|snapshot| snapshot.layout.as_ref())
+    }
+
+    pub fn presented_disabled(&self, id: NodeId) -> bool {
+        self.presented
+            .as_ref()
+            .is_none_or(|snapshot| snapshot.disabled.contains(&id))
+    }
+
+    pub fn presented_budget_exceeded(&self) -> bool {
+        self.presented
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.budget_exceeded.is_some() || snapshot.degraded)
+    }
+
+    pub fn presented_hit(&self, point: [f32; 2]) -> Option<NodeId> {
+        let snapshot = self.presented.as_ref()?;
+        self.hit_layout(&snapshot.layout, &snapshot.open, point)
+    }
+
+    pub fn presented_modal(&self) -> bool {
+        self.presented.as_ref().is_some_and(|snapshot| {
+            self.modal_node_for(&snapshot.layout, &snapshot.open)
+                .is_some()
+        })
+    }
+
+    /// Recheck only the requested node and its authored ancestors against the current world.
+    pub fn eligible_now(
+        &self,
+        host: &SessionHost,
+        selection: &BTreeSet<Handle>,
+        target: NodeId,
+    ) -> bool {
+        let Some(side) = host
+            .houses()
+            .get(LOCAL_HOUSE.0 as usize)
+            .map(|house| house.side)
+        else {
+            return false;
+        };
+        let Some(layout) = self.config.layout_for_side(side) else {
+            return false;
+        };
+        let mut pending: Vec<(NodeId, Vec<NodeId>)> =
+            layout.roots.iter().map(|&id| (id, Vec::new())).collect();
+        let mut path = None;
+        while let Some((id, mut parents)) = pending.pop() {
+            parents.push(id);
+            if id == target {
+                path = Some(parents);
+                break;
+            }
+            let Some(node) = self.config.node(id) else {
+                continue;
+            };
+            pending.extend(node.children.iter().map(|&child| (child, parents.clone())));
+        }
+        let Some(path) = path else { return false };
+        let mut budget = 16_384usize;
+        for id in path {
+            let Some(node) = self.config.node(id) else {
+                return false;
+            };
+            if matches!(&node.widget, Widget::Overlay(_)) && !self.open.contains(&id) {
+                return false;
+            }
+            if node.visible_when.as_ref().is_some_and(|entry| {
+                entry.id.is_some_and(|condition| {
+                    !host
+                        .sim()
+                        .observe_house_condition(LOCAL_HOUSE, condition, &mut budget)
+                        .unwrap_or(false)
+                })
+            }) {
+                return false;
+            }
+        }
+        let Some(node) = self.config.node(target) else {
+            return false;
+        };
+        if let Widget::Button(button) = &node.widget {
+            match &button.action {
+                Action::RequestAbility(ability) => {
+                    let Some(ability) = ability.id else {
+                        return false;
+                    };
+                    let Some(caster) = selected_caster(host, selection, Some(ability)) else {
+                        return false;
+                    };
+                    let Some(def) = host.rules().abilities.get(ability.0 as usize) else {
+                        return false;
+                    };
+                    if def.queue_manager.is_some() {
+                        return host
+                            .sim()
+                            .observe_production_admission(LOCAL_HOUSE, caster, ability, &mut budget)
+                            .unwrap_or(false);
+                    }
+                    return host
+                        .sim()
+                        .observe_ability(LOCAL_HOUSE, caster, ability)
+                        .is_ok_and(|view| {
+                            view.phase == engine_sim::UiAbilityPhase::Idle
+                                && !view.busy
+                                && !view.suspended
+                        });
+                }
+                Action::SwitchPanel(panel) => return panel.id.is_some(),
+                _ => {}
+            }
+        }
+        true
+    }
+
+    fn hit_layout(
+        &self,
+        layout: &CanvasLayout,
+        open: &BTreeSet<NodeId>,
+        point: [f32; 2],
+    ) -> Option<NodeId> {
+        let modal = self.modal_node_for(layout, open);
         let allowed = modal.map(|root| self.descendants(root));
         layout
             .hit(point, |id| {
@@ -196,9 +352,13 @@ impl CanvasState {
     }
 
     fn modal_node(&self) -> Option<NodeId> {
-        self.layout.as_ref()?.nodes.iter().rev().find_map(|placed| {
+        self.modal_node_for(self.layout.as_ref()?, &self.open)
+    }
+
+    fn modal_node_for(&self, layout: &CanvasLayout, open: &BTreeSet<NodeId>) -> Option<NodeId> {
+        layout.nodes.iter().rev().find_map(|placed| {
             (visible_area(placed)
-                && self.open.contains(&placed.id)
+                && open.contains(&placed.id)
                 && self.config.node(placed.id).is_some_and(
                     |node| matches!(&node.widget, Widget::Overlay(overlay) if overlay.modal),
                 ))
@@ -358,13 +518,14 @@ impl CanvasState {
             }
             self.layout = CanvasLayout::resolve_filtered(&self.config, viewport, side, |id| {
                 visible.contains(&id)
-            });
+            })
+            .map(Arc::new);
             self.disabled = disabled;
             self.timers = timers;
             self.key = Some(key);
             self.selection.clone_from(selection);
         }
-        self.layout.as_ref()
+        self.layout.as_deref()
     }
 }
 

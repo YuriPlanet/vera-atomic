@@ -52,7 +52,7 @@ use std::{
 use support::demo::DemoSession;
 use support::scene::SceneFile;
 use window_controls::{ControlFeedback, ControlGroups, Hotkeys, TargetMode};
-use window_input::{PendingInput, queue_target};
+use window_input::PendingInput;
 use window_inspector::Inspector;
 use window_reload::{ReloadNotice, SandboxReload};
 use window_sidebar::{LOCAL_HOUSE, WaitingTarget, WindowSidebar};
@@ -258,12 +258,8 @@ impl App {
             .map(AbilityTarget::Entity),
         };
         if let Some(picked) = picked {
-            if self.sidebar.is_some() {
-                queue_target(&mut self.orders, target, picked);
-            } else {
-                self.canvas_cast
-                    .choose(&self.session.host, picked, &mut self.orders);
-            }
+            self.canvas_cast
+                .choose(&self.session.host, picked, &mut self.orders);
         } else if let Some(sidebar) = &mut self.sidebar {
             sidebar.note_target_miss(self.frame.frame);
         }

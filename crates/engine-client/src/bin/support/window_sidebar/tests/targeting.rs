@@ -82,12 +82,7 @@ fn tactical_actions_require_owned_mounted_and_enabled_bindings() {
         minimap_enabled: false,
         layout: None,
         preview: None,
-        target: None,
-        tracked: None,
-        request_pending: false,
-        tracked_cast: None,
         feedback: None,
-        pending_target: None,
         cache: None,
         active_observation: None,
         canvas_grids: BTreeMap::new(),
@@ -280,12 +275,7 @@ Tags=FactoryEligible
         minimap_enabled: false,
         layout: None,
         preview: None,
-        target: None,
-        tracked: None,
-        request_pending: false,
-        tracked_cast: None,
         feedback: None,
-        pending_target: None,
         cache: None,
         active_observation: None,
         canvas_grids: BTreeMap::new(),
@@ -308,43 +298,53 @@ Tags=FactoryEligible
     let first = sidebar
         .click(button(&sidebar, "Mark Entity"), &host)
         .unwrap();
-    assert!(sidebar.cast_active());
-    assert_eq!(sidebar.cancel_pending_cast(), Some(first.clone()));
-    assert!(!sidebar.cast_active());
+    let mut cast = CanvasCast::default();
+    track(&mut cast, &host, &first);
+    assert!(cast.active());
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back(crate::window_input::PendingInput::Ability(first));
+    assert!(cast.cancel(&mut queue));
+    assert!(queue.is_empty());
+    assert!(!cast.active());
     let first = sidebar
         .click(button(&sidebar, "Mark Entity"), &host)
         .unwrap();
-    assert!(
-        sidebar
-            .click(button(&sidebar, "Mark Area"), &host)
-            .is_none()
-    );
-    host.step(std::slice::from_ref(&first)).unwrap();
+    track(&mut cast, &host, &first);
+    let other = sidebar.click(button(&sidebar, "Mark Area"), &host).unwrap();
+    let Command::RequestAbility {
+        caster, ability, ..
+    } = other
+    else {
+        panic!("ability")
+    };
+    assert!(cast.request(&host, caster, ability).is_none());
+    submit(&mut cast, &mut host, &first);
     sidebar.command_submitted(&first, &host, false);
     sidebar
         .refresh(&host, &host.snapshot(), &empty, [800, 600])
         .unwrap();
-    let target = sidebar.target.unwrap();
+    let target = cast.current(&host).unwrap();
     assert!(target.is_current(&host));
-    assert!(sidebar.cancel_cast().is_some());
-    sidebar.target = None;
+    assert!(matches!(target.cancel(), Command::CancelOperation { .. }));
     sidebar.set_unavailable(&host, [800, 600]);
-    assert_eq!(sidebar.target, Some(target));
+    assert_eq!(cast.current(&host), Some(target));
     assert!(sidebar.contains([800, 600], [799.0, 95.0]));
     assert!(sidebar.click([799.0, 95.0], &host).is_none());
     sidebar
         .refresh(&host, &host.snapshot(), &empty, [800, 600])
         .unwrap();
     let selected = AbilityTarget::Entity(EntityId::from_wire(handles[0].0).unwrap());
-    let mut queue = std::collections::VecDeque::new();
     crate::window_input::queue_target(&mut queue, target, selected);
     crate::window_input::queue_target(&mut queue, target, selected);
     assert_eq!(queue.len(), 1);
     let (command, token) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
     assert_eq!(token, Some((target, selected)));
-    host.step(&[command]).unwrap();
-    sidebar.target_submitted(target, selected);
-    sidebar.observe_target_submission(&host);
+    host.step(std::slice::from_ref(&command)).unwrap();
+    cast.after_step(&host, Some(&command), None);
+    cast.target_submitted(target, selected);
+    if let Some(feedback) = cast.observe_target_submission(&host) {
+        sidebar.set_feedback(feedback, host.sim().frame());
+    }
     assert!(
         matches!(sidebar.feedback_at(host.sim().frame()), Some(Feedback::TargetAccepted(actual)) if actual == selected)
     );
@@ -352,7 +352,7 @@ Tags=FactoryEligible
     sidebar
         .refresh(&host, &host.snapshot(), &empty, [800, 600])
         .unwrap();
-    let next = sidebar.target.unwrap();
+    let next = cast.current(&host).unwrap();
     assert_eq!(target.cast, next.cast);
     assert_ne!(target.stage, next.stage);
     assert!(next.is_current(&host));
@@ -369,13 +369,16 @@ Tags=FactoryEligible
     crate::window_input::queue_target(&mut queue, next, selected);
     let (command, token) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
     assert_eq!(token, Some((next, selected)));
-    host.step(&[command]).unwrap();
-    sidebar.target_submitted(next, selected);
-    sidebar.observe_target_submission(&host);
+    host.step(std::slice::from_ref(&command)).unwrap();
+    cast.after_step(&host, Some(&command), None);
+    cast.target_submitted(next, selected);
+    if let Some(feedback) = cast.observe_target_submission(&host) {
+        sidebar.set_feedback(feedback, host.sim().frame());
+    }
     sidebar
         .refresh(&host, &host.snapshot(), &empty, [800, 600])
         .unwrap();
-    assert!(!sidebar.cast_active());
+    assert!(!cast.active());
     let candidates = house_casters(&host, &host.snapshot(), &[mark, build]);
     assert!(candidates.contains(&(handles[1], mark.0)));
     assert!(candidates.contains(&(handles[1], build.0)));

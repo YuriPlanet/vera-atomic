@@ -379,11 +379,7 @@ impl super::App {
         let Some(camera) = self.display_camera else {
             return;
         };
-        let target = self
-            .sidebar
-            .as_ref()
-            .and_then(|sidebar| sidebar.target)
-            .or_else(|| self.canvas_cast.refresh(&self.session.host));
+        let target = self.canvas_cast.refresh(&self.session.host);
         let preview = self
             .sidebar
             .as_ref()
@@ -423,7 +419,9 @@ impl super::App {
                             && let Some(command) =
                                 sidebar.tactical_ability(&self.session.host, entity, role)
                         {
-                            self.orders.push_back(PendingInput::Ability(command));
+                            if !self.queue_interactive_command(command) {
+                                return;
+                            }
                             let kind = match role {
                                 engine_client::sidebar::TacticalAbility::Deploy => {
                                     CursorKind::Deploy
@@ -490,7 +488,9 @@ impl super::App {
                                     engine_client::sidebar::TacticalAbility::Deploy,
                                 )
                             {
-                                self.orders.push_back(PendingInput::Ability(command));
+                                if !self.queue_interactive_command(command) {
+                                    return;
+                                }
                                 self.controls
                                     .flash(camera.world(self.cursor), CursorKind::Deploy);
                                 return;

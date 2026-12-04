@@ -317,7 +317,7 @@ pub use presentation::{MAX_PRESENTATION_EVENTS_PER_FRAME, PresentationEvent};
 mod production;
 pub use production::{
     MAX_PRODUCTION_ATTEMPTS_PER_FRAME, ProductionDiagnostic, ProductionDiagnosticKind,
-    ProductionOrderId, ProductionOrderSnapshot, ProductionWork,
+    ProductionOperationView, ProductionOrderId, ProductionOrderSnapshot, ProductionWork,
 };
 mod projectile;
 mod projectile_math;

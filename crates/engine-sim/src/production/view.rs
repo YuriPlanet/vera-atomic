@@ -7,7 +7,62 @@ use crate::ui_view::{
     UiQueueRef,
 };
 
+/// The live order and, once it has entered casting, its exact cast session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProductionOperationView {
+    pub ability: AbilityId,
+    pub held: bool,
+    pub cast: Option<(EntityId, CastId)>,
+}
+
 impl Sim {
+    /// Observe an exact live order belonging to the trusted observer's House.
+    pub fn observe_production_operation(
+        &self,
+        observer: HouseId,
+        operation: OperationId,
+    ) -> Option<ProductionOperationView> {
+        self.ui_house(observer).ok()?;
+        let (index, order_id) = match operation {
+            OperationId::EntityProduction { entity, order } => {
+                let slot = self.ui_owned(observer, entity).ok()?;
+                let index = slot.slot as usize;
+                let lane = self.production.lanes.get(index)?.as_ref()?;
+                if !matches!(lane.key, QueueKey::Entity(owner, _) if owner == slot) {
+                    return None;
+                }
+                (index, order)
+            }
+            OperationId::HouseProduction { manager, order } => {
+                let index = self.production.house_factories.lane(observer, manager)?;
+                let lane = self.production.lanes.get(index)?.as_ref()?;
+                if lane.key != QueueKey::House(observer, manager) {
+                    return None;
+                }
+                (index, order)
+            }
+            OperationId::EntityCast { .. } => return None,
+        };
+        let lane = self.production.lanes.get(index)?.as_ref()?;
+        // IDs increase globally and orders are appended or removed without reordering.
+        let position = lane
+            .orders
+            .binary_search_by_key(&order_id, |order| order.id)
+            .ok()?;
+        let order = lane.orders.get(position)?;
+        let cast = if order.casting {
+            self.queued_cast_id(order.factory, index, order.id)
+                .and_then(|cast| self.registry.id(order.factory).map(|entity| (entity, cast)))
+        } else {
+            None
+        };
+        Some(ProductionOperationView {
+            ability: order.ability,
+            held: order.held,
+            cast,
+        })
+    }
+
     /// Observe one queue belonging to the trusted observer's House.
     pub fn observe_production(
         &self,

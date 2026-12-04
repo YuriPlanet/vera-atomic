@@ -492,6 +492,20 @@ impl App {
         let canvas_config = next
             .files
             .canvas(next.symbols.as_ref().unwrap_or_else(|| next_host.symbols()))?;
+        let candidate_sidebar = next.sidebar.as_ref().or_else(|| {
+            next.world
+                .is_none()
+                .then_some(self.sidebar.as_ref())
+                .flatten()
+        });
+        let panel_ids = candidate_sidebar.map(|sidebar| {
+            sidebar
+                .panel_info()
+                .into_iter()
+                .map(|panel| panel.id)
+                .collect::<Vec<_>>()
+        });
+        canvas_config.validate_context(next_host.rules(), panel_ids.as_deref())?;
         let canvas_assets =
             if engine_client::ui_canvas::assets::CanvasAssets::needs_assets(&canvas_config) {
                 let source = (!reload.asset_dir.as_os_str().is_empty())
@@ -549,6 +563,9 @@ impl App {
             gpu.replace_sprite_materials(&visuals.sprites)?;
         }
         self.clear_pointer_capture();
+        if let Some(sidebar) = &mut self.sidebar {
+            sidebar.reset_canvas_configuration();
+        }
         self.canvas = canvas;
         let reset = next.world.is_some();
         self.canvas_cast.after_reload(reset);

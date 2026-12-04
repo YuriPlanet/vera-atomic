@@ -15,6 +15,7 @@ mod validation;
 mod view;
 pub(crate) use birth::AbilityBirthPlan;
 pub(super) use validation::{ability_supported, validate_ability, validate_ability_birth};
+pub use view::ProductionOperationView;
 
 use super::*;
 use crate::slot_deadline::{SlotDeadline, SlotDeadlineHeap};
@@ -303,6 +304,19 @@ impl Sim {
             return Vec::new();
         };
         lane.orders.iter().map(Order::snapshot).collect()
+    }
+
+    /// Read queue occupancy without allocating an order snapshot.
+    pub fn production_queue_is_empty(&self, factory: EntityId) -> bool {
+        let Some(factory) = self.registry.get(factory) else {
+            return true;
+        };
+        let Some(index) = self.factory_lane_index(factory) else {
+            return true;
+        };
+        self.production.lanes.get(index).and_then(Option::as_ref)
+            .filter(|lane| lane.factory == factory || matches!(lane.key, QueueKey::House(house, _) if self.owner_slot(factory) == Some(house)))
+            .is_none_or(|lane| lane.orders.is_empty())
     }
 
     /// Snapshot of a house queue, including when no eligible factory remains.

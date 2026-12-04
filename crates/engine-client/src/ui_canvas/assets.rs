@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Presentation-only named images, bounded decoding and reusable screen quads.
-use super::model::{CanvasConfig, ImageMode, ImageSpec, Widget};
+use super::{
+    budget::HudBudget,
+    model::{CanvasConfig, ImageMode, ImageSpec, Widget},
+};
 use crate::{sidebar::SidebarDraw, sprite::SpriteFrame};
 use engine_assets::{AssetError, SharedBytes, pal_file::Palette, shp_file::ShpFile};
 use std::{collections::BTreeMap, sync::Arc};
@@ -49,6 +52,13 @@ struct TilePlacement {
     clip: [f32; 4],
     scale: f32,
     repeat: [bool; 2],
+}
+
+struct NinePlacement {
+    insets: [u32; 4],
+    dst: [f32; 4],
+    clip: [f32; 4],
+    scale: f32,
 }
 
 /// One cache per loaded canvas/source generation. Recreate after a source change.
@@ -277,6 +287,26 @@ impl CanvasAssets {
         clip: [f32; 4],
         pixel_scale: f32,
     ) -> Vec<SidebarDraw> {
+        self.draw_budgeted(
+            spec,
+            frame,
+            rect,
+            clip,
+            pixel_scale,
+            &mut HudBudget::new(MAX_QUADS),
+        )
+    }
+
+    /// Expand an image against the caller's shared per-frame allowance.
+    pub fn draw_budgeted(
+        &mut self,
+        spec: &ImageSpec,
+        frame: Option<u32>,
+        rect: [f32; 4],
+        clip: [f32; 4],
+        pixel_scale: f32,
+        budget: &mut HudBudget,
+    ) -> Vec<SidebarDraw> {
         if rect.iter().chain(&clip).any(|v| !v.is_finite())
             || !pixel_scale.is_finite()
             || pixel_scale <= 0.0
@@ -285,13 +315,21 @@ impl CanvasAssets {
         {
             return Vec::new();
         }
+        if budget.remaining() == 0 {
+            budget.take(1);
+            return Vec::new();
+        }
         let selected = frame.unwrap_or(spec.frame);
         let Some((key, image)) = self.frame(spec, selected).or_else(|| {
             (selected != spec.frame)
                 .then(|| self.frame(spec, spec.frame))
                 .flatten()
         }) else {
-            return fallback(rect, clip, spec.fallback_color);
+            return if budget.take(1) == 1 {
+                fallback(rect, clip, spec.fallback_color)
+            } else {
+                Vec::new()
+            };
         };
         match spec.mode {
             ImageMode::Image => {
@@ -301,6 +339,9 @@ impl CanvasAssets {
                 let height = image.height as f32 * scale;
                 let x = rect[0] + (rect[2] - rect[0] - width) * 0.5;
                 let y = rect[1] + (rect[3] - rect[1] - height) * 0.5;
+                if budget.take(1) == 0 {
+                    return Vec::new();
+                }
                 vec![SidebarDraw::Texture {
                     rect: [x, y, x + width, y + height],
                     clip: intersect(clip, rect),
@@ -318,11 +359,34 @@ impl CanvasAssets {
                         scale: pixel_scale,
                         repeat: [spec.mode == ImageMode::TileX, spec.mode == ImageMode::TileY],
                     },
+                    budget,
                 )
-                .unwrap_or_else(|| fallback(rect, clip, spec.fallback_color)),
+                .unwrap_or_else(|| {
+                    if budget.take(1) == 1 {
+                        fallback(rect, clip, spec.fallback_color)
+                    } else {
+                        Vec::new()
+                    }
+                }),
             ImageMode::NineSlice => self
-                .nine(&key, &image, spec.insets, rect, clip, pixel_scale)
-                .unwrap_or_else(|| fallback(rect, clip, spec.fallback_color)),
+                .nine(
+                    &key,
+                    &image,
+                    NinePlacement {
+                        insets: spec.insets,
+                        dst: rect,
+                        clip,
+                        scale: pixel_scale,
+                    },
+                    budget,
+                )
+                .unwrap_or_else(|| {
+                    if budget.take(1) == 1 {
+                        fallback(rect, clip, spec.fallback_color)
+                    } else {
+                        Vec::new()
+                    }
+                }),
         }
     }
 
@@ -331,6 +395,7 @@ impl CanvasAssets {
         key: &FrameKey,
         image: &Arc<SpriteFrame>,
         placement: TilePlacement,
+        budget: &mut HudBudget,
     ) -> Option<Vec<SidebarDraw>> {
         let TilePlacement {
             src,
@@ -355,29 +420,27 @@ impl CanvasAssets {
         } else {
             1
         };
-        if columns.saturating_mul(rows) > MAX_QUADS {
-            return None;
-        }
+        let count = budget.take(columns.saturating_mul(rows));
         let clip = intersect(clip, dst);
-        let mut out = Vec::with_capacity(columns * rows);
-        for row in 0..rows {
-            for col in 0..columns {
-                let x = if repeat_x {
-                    dst[0] + col as f32 * tile_w
-                } else {
-                    dst[0] + (dst[2] - dst[0] - tile_w) * 0.5
-                };
-                let y = if repeat_y {
-                    dst[1] + row as f32 * tile_h
-                } else {
-                    dst[1] + (dst[3] - dst[1] - tile_h) * 0.5
-                };
-                out.push(SidebarDraw::Texture {
-                    rect: [x, y, x + tile_w, y + tile_h],
-                    clip,
-                    image: Arc::clone(&slice),
-                });
-            }
+        let mut out = Vec::with_capacity(count);
+        for index in 0..count {
+            let row = index / columns;
+            let col = index % columns;
+            let x = if repeat_x {
+                dst[0] + col as f32 * tile_w
+            } else {
+                dst[0] + (dst[2] - dst[0] - tile_w) * 0.5
+            };
+            let y = if repeat_y {
+                dst[1] + row as f32 * tile_h
+            } else {
+                dst[1] + (dst[3] - dst[1] - tile_h) * 0.5
+            };
+            out.push(SidebarDraw::Texture {
+                rect: [x, y, x + tile_w, y + tile_h],
+                clip,
+                image: Arc::clone(&slice),
+            });
         }
         Some(out)
     }
@@ -386,11 +449,15 @@ impl CanvasAssets {
         &mut self,
         key: &FrameKey,
         image: &Arc<SpriteFrame>,
-        insets: [u32; 4],
-        dst: [f32; 4],
-        clip: [f32; 4],
-        scale: f32,
+        placement: NinePlacement,
+        budget: &mut HudBudget,
     ) -> Option<Vec<SidebarDraw>> {
+        let NinePlacement {
+            insets,
+            dst,
+            clip,
+            scale,
+        } = placement;
         let [left, top, right, bottom] = insets;
         if left.checked_add(right)? >= image.width || top.checked_add(bottom)? >= image.height {
             return None;
@@ -434,10 +501,8 @@ impl CanvasAssets {
                         scale,
                         repeat: [x == 1, y == 1],
                     },
+                    budget,
                 )?);
-                if out.len() > MAX_QUADS {
-                    return None;
-                }
             }
         }
         Some(out)

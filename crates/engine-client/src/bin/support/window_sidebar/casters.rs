@@ -25,7 +25,7 @@ pub(super) fn entity_factory_focus(
             if !mounted.iter().any(|ability| abilities.contains(ability)) {
                 return None;
             }
-            let queued = !host.sim().production_queue(id).is_empty();
+            let queued = !host.sim().production_queue_is_empty(id);
             let ready = mounted
                 .iter()
                 .filter(|ability| abilities.contains(ability))

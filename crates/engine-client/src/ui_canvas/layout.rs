@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 #[cfg(test)]
 #[path = "layout/tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 /// A half-open rectangle in screen pixels: left, top, right, bottom.
 pub type Rect = [f32; 4];
@@ -49,6 +49,10 @@ pub struct CanvasLayout {
     pub tactical: Rect,
     /// Stable paint order. Reverse this order for hit testing.
     pub nodes: Vec<PlacedNode>,
+    /// First node whose slot geometry exceeded the bounded layout allowance.
+    pub layout_budget_exceeded: Option<NodeId>,
+    /// Slots considered while resolving this layout, charged to each HUD frame.
+    pub slot_work: usize,
 }
 
 impl CanvasLayout {
@@ -90,10 +94,19 @@ impl CanvasLayout {
             if !order.contains_key(&node.id) || !visible(node.id) {
                 continue;
             }
-            if let (Some(grid), Length::Px(height)) =
-                (node.geometry.after_grid, node.geometry.height)
-            {
-                let need = (node.geometry.y as f32 + height as f32).max(0.0);
+            if let Some(grid) = node.geometry.after_grid {
+                let need = node
+                    .geometry
+                    .after_grid_reserve
+                    .map(|value| value as f32)
+                    .or_else(|| {
+                        if let Length::Px(height) = node.geometry.height {
+                            Some((node.geometry.y as f32 + height as f32).max(0.0))
+                        } else {
+                            None
+                        }
+                    });
+                let Some(need) = need else { continue };
                 reserved
                     .entry(grid)
                     .and_modify(|current| *current = current.max(need))
@@ -111,6 +124,8 @@ impl CanvasLayout {
             grid_bottom: BTreeMap::new(),
             pending: Vec::new(),
             reserved,
+            slot_budget: super::budget::MAX_HUD_QUADS,
+            layout_budget_exceeded: None,
         };
         engine.children(
             &layout.roots,
@@ -134,6 +149,8 @@ impl CanvasLayout {
             scale,
             tactical: scale_rect(engine.tactical, scale),
             nodes: engine.nodes,
+            layout_budget_exceeded: engine.layout_budget_exceeded,
+            slot_work: super::budget::MAX_HUD_QUADS - engine.slot_budget,
         })
     }
 
@@ -178,7 +195,7 @@ pub fn intersect(a: Rect, b: Rect) -> Rect {
 }
 
 fn scale_rect(rect: Rect, scale: f32) -> Rect {
-    rect.map(|value| value * scale)
+    rect.map(|value| (value * scale).round())
 }
 
 fn collect_order(
@@ -306,6 +323,8 @@ struct Builder<'a, F> {
     grid_bottom: BTreeMap<NodeId, f32>,
     pending: Vec<Pending>,
     reserved: BTreeMap<NodeId, f32>,
+    slot_budget: usize,
+    layout_budget_exceeded: Option<NodeId>,
 }
 
 struct Pending {
@@ -463,7 +482,19 @@ impl<F: Fn(NodeId) -> bool> Builder<'_, F> {
         let (slots, grid) = match &node.widget {
             Widget::SlotGrid(grid) => {
                 let reserve = self.reserved.get(&id).copied().unwrap_or(0.0);
-                let (slots, grid) = slots(grid, rect, content_clip, self.scale, reserve);
+                let mut exceeded = false;
+                let (slots, grid) = slots(
+                    grid,
+                    rect,
+                    content_clip,
+                    self.scale,
+                    reserve,
+                    &mut self.slot_budget,
+                    &mut exceeded,
+                );
+                if exceeded && self.layout_budget_exceeded.is_none() {
+                    self.layout_budget_exceeded = Some(id);
+                }
                 self.grid_bottom
                     .insert(id, grid.last_row_bottom / self.scale);
                 (slots, Some(grid))
@@ -528,6 +559,8 @@ fn slots(
     clip: Rect,
     scale: f32,
     reserve: f32,
+    slot_budget: &mut usize,
+    exceeded: &mut bool,
 ) -> (Vec<PlacedSlot>, PlacedGrid) {
     let empty = PlacedGrid {
         first_row: 0,
@@ -571,6 +604,11 @@ fn slots(
         if index / grid.columns >= full_rows {
             break;
         }
+        if *slot_budget == 0 {
+            *exceeded = true;
+            break;
+        }
+        *slot_budget -= 1;
         let x = rect[0]
             + grid.origin[0] as f32
             + f32::from(index % grid.columns) * grid.pitch[0] as f32;

@@ -9,7 +9,7 @@ use engine_map::StaticMap;
 use engine_net::{Recorder, Replay, ReplayError};
 use engine_render_proto::{Cell, TerrainPacket};
 use engine_schema::{Compilation, RuleKind, Rules, Symbols};
-use engine_sim::{Command, HouseSetup, InitError, RuntimeUnsupported, Sim};
+use engine_sim::{Command, HouseSetup, InitError, OperationId, RuntimeUnsupported, Sim};
 
 pub mod ai;
 #[cfg(feature = "window")]
@@ -145,21 +145,50 @@ impl SessionHost {
     }
 
     pub fn step(&mut self, commands: &[Command]) -> Result<(), Box<dyn Error>> {
+        self.step_inner::<false>(commands).map(|_| ())
+    }
+
+    /// Advance normally and return the first human command's admission, if any.
+    pub fn step_with_ability_receipt(
+        &mut self,
+        commands: &[Command],
+    ) -> Result<Option<OperationId>, Box<dyn Error>> {
+        self.step_inner::<true>(commands)
+    }
+
+    fn step_inner<const RECEIPT: bool>(
+        &mut self,
+        commands: &[Command],
+    ) -> Result<Option<OperationId>, Box<dyn Error>> {
+        let has_human_command = !commands.is_empty();
         let commands = match &mut self.controller {
             Some(ai) => ai.commands(commands, &self.sim, &self.rules, &self.map),
             None => commands,
         };
-        if let Some(capture) = &mut self.capture {
-            capture.step(&mut self.sim, commands)?;
+        let receipt = if let Some(capture) = &mut self.capture {
+            if RECEIPT && has_human_command {
+                capture.step_with_ability_receipt(&mut self.sim, commands)?
+            } else {
+                capture.step(&mut self.sim, commands)?;
+                None
+            }
+        } else if RECEIPT && has_human_command {
+            self.sim
+                .step_with_ability_receipt(commands)
+                .map_err(|error| {
+                    io::Error::other(format!("frame {}: {error:?}", self.sim.frame()))
+                })?
+                .1
         } else {
             self.sim.step(commands).map_err(|error| {
                 io::Error::other(format!("frame {}: {error:?}", self.sim.frame()))
             })?;
-        }
+            None
+        };
         if let Some(ai) = &mut self.controller {
             ai.observe_committed_commands(&self.sim);
         }
-        Ok(())
+        Ok(receipt)
     }
 
     pub fn scenario_fingerprints(&self) -> (u64, u64) {

@@ -70,6 +70,8 @@ pub struct Geometry {
     pub floating: bool,
     pub z: i32,
     pub after_grid: Option<NodeId>,
+    /// Optional logical-pixel reserve below a grid for following content.
+    pub after_grid_reserve: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -207,6 +209,14 @@ pub struct PanelTabs {
     pub gap: u32,
 }
 
+/// Displays the active sidebar's configured resources and local status.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SidebarReadout {
+    pub money: Option<NamedId<CounterId>>,
+    pub supply: Option<NamedId<CounterId>>,
+    pub demand: Option<NamedId<CounterId>>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Widget {
     Container,
@@ -219,6 +229,7 @@ pub enum Widget {
     Overlay(Overlay),
     Slider(Slider),
     PanelTabs(PanelTabs),
+    SidebarReadout(SidebarReadout),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -250,7 +261,16 @@ pub struct Layout {
     pub base_size: [u32; 2],
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NodeLocation {
+    pub section: String,
+    pub line: usize,
+    pub fields: BTreeMap<String, usize>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CanvasConfig {
+    pub source: String,
+    pub node_locations: Vec<NodeLocation>,
     pub nodes: Vec<Node>,
     pub images: BTreeMap<String, ImageSpec>,
     pub layouts: BTreeMap<String, Layout>,
@@ -272,5 +292,8 @@ impl CanvasConfig {
     }
     pub fn node(&self, id: NodeId) -> Option<&Node> {
         self.nodes.get(id.0 as usize)
+    }
+    pub fn location(&self, id: NodeId) -> Option<&NodeLocation> {
+        self.node_locations.get(id.0 as usize)
     }
 }

@@ -119,6 +119,11 @@ async fn render_profile(
     } else {
         bytemuck::cast_slice(terrain.vertices())
     };
+    super::buffer_limit::capacity(static_data.len() as u64, 0, device.limits().max_buffer_size)?;
+    super::buffer_limit::bytes_for::<Vertex>(
+        geometry.vertices.len(),
+        device.limits().max_buffer_size,
+    )?;
     let static_buffer = vertex_buffer(&device, static_data, "offscreen terrain");
     let dynamic_buffer = vertex_buffer(
         &device,
@@ -154,6 +159,11 @@ async fn render_profile(
     let row_bytes = width * 4;
     let padded_row_bytes =
         row_bytes.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    super::buffer_limit::capacity(
+        u64::from(padded_row_bytes) * u64::from(height),
+        0,
+        device.limits().max_buffer_size,
+    )?;
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("offscreen readback"),
         size: u64::from(padded_row_bytes) * u64::from(height),

@@ -30,6 +30,16 @@ use winit::{
     window::{Window, WindowId},
 };
 
+fn cursor_has_immediate_work(
+    world_pressed: bool,
+    right_pressed: bool,
+    panning: bool,
+    captured: bool,
+    minimap_drag: bool,
+) -> bool {
+    world_pressed || right_pressed || panning || captured || minimap_drag
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.gpu.is_some() {
@@ -109,21 +119,36 @@ impl ApplicationHandler for App {
                 }
                 self.display_camera = None;
                 self.clear_pointer_capture();
+                self.canvas.invalidate_presented();
+                if let Some(sidebar) = &mut self.sidebar {
+                    sidebar.invalidate_canvas_presented();
+                }
             }
             WindowEvent::ScaleFactorChanged { .. } => {
                 self.display_camera = None;
                 self.clear_pointer_capture();
+                self.canvas.invalidate_presented();
+                if let Some(sidebar) = &mut self.sidebar {
+                    sidebar.invalidate_canvas_presented();
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let next = [position.x as f32, position.y as f32];
                 if next == self.cursor {
                     return;
                 }
-                if self.canvas.modal() && self.canvas.capture.is_none() {
+                if self.canvas.presented_budget_exceeded() {
                     self.cursor = next;
-                    if let Some(gpu) = &self.gpu {
-                        gpu.window.request_redraw();
-                    }
+                    return;
+                }
+                if !cursor_has_immediate_work(
+                    self.world_pressed.is_some(),
+                    self.right_pressed.is_some(),
+                    self.pan.is_some(),
+                    self.canvas.capture.is_some(),
+                    self.dragging_minimap,
+                ) {
+                    self.cursor = next;
                     return;
                 }
                 if let Some(start) = self.right_pressed
@@ -150,26 +175,6 @@ impl ApplicationHandler for App {
                 if let Some(gpu) = &self.gpu {
                     gpu.window.request_redraw();
                 }
-                if (self
-                    .world_pressed
-                    .as_ref()
-                    .and_then(WorldPress::selection_origin)
-                    .is_some()
-                    || self.pan.is_some()
-                    || self.target_mode.is_some()
-                    || self.tactical_mode.is_some()
-                    || self
-                        .sidebar
-                        .as_ref()
-                        .is_some_and(|sidebar| sidebar.target.is_some())
-                    || self
-                        .sidebar
-                        .as_ref()
-                        .is_some_and(|sidebar| sidebar.preview.is_some()))
-                    && let Some(gpu) = &self.gpu
-                {
-                    gpu.window.request_redraw();
-                }
                 return;
             }
             WindowEvent::MouseInput { button, state, .. } => {
@@ -185,6 +190,9 @@ impl ApplicationHandler for App {
                 self.click(button, state);
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.canvas.presented_budget_exceeded() {
+                    return;
+                }
                 if self.display_camera.is_none() {
                     return;
                 }
@@ -192,12 +200,17 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(position) => position.y as f32 / 60.0,
                 };
-                if let Some(id) = self.canvas.hit(self.cursor) {
-                    if let Some(sidebar) = &mut self.sidebar {
+                if let Some(id) = self.canvas.presented_hit(self.cursor) {
+                    if !self.canvas.presented_disabled(id)
+                        && self
+                            .canvas
+                            .eligible_now(&self.session.host, &self.selected, id)
+                        && let Some(sidebar) = &mut self.sidebar
+                    {
                         sidebar.canvas_grid_scroll(id, (-amount).round() as i32);
                     }
-                } else if !self.canvas.modal()
-                    && self.hud_layout().is_some_and(|layout| {
+                } else if !self.canvas.presented_modal()
+                    && self.canvas.presented_layout().is_some_and(|layout| {
                         engine_client::ui_canvas::layout::contains(layout.tactical, self.cursor)
                     })
                     && let Some(camera) = &mut self.camera
@@ -260,12 +273,7 @@ impl ApplicationHandler for App {
                             }
                             EscapeRoute::Close => unreachable!(),
                         },
-                        KeyCode::F1 => {
-                            if let Some(id) = self.canvas.default_overlay() {
-                                self.canvas_toggle(id);
-                            }
-                            self.overlay.help = true;
-                        }
+                        KeyCode::F1 => self.canvas_command("Help", event_loop),
                         KeyCode::PageUp | KeyCode::PageDown if self.inspector.is_some() => {
                             if let Some(inspector) = &mut self.inspector {
                                 inspector.page(code == KeyCode::PageUp);
@@ -315,7 +323,8 @@ impl ApplicationHandler for App {
                 }
                 self.visuals
                     .apply_cloak(&mut display_sprites, self.frame.frame, alpha);
-                let Some(tactical) = self.hud_layout().map(|layout| layout.tactical) else {
+                let Some(tactical) = self.canvas.layout.as_deref().map(|layout| layout.tactical)
+                else {
                     return;
                 };
                 let over_world = self.cursor_inside
@@ -350,6 +359,7 @@ impl ApplicationHandler for App {
                             fx: self.overlay.fx,
                             eva: self.overlay.eva,
                             side,
+                            target: self.canvas_cast.current(&self.session.host),
                         },
                     ) {
                         Ok(draws) => draws,
@@ -458,6 +468,10 @@ impl ApplicationHandler for App {
                     }
                     match gpu.render_presented(camera, &draws) {
                         Ok(true) => {
+                            self.canvas.commit_presented(gpu.presentation_degraded());
+                            if let Some(sidebar) = &mut self.sidebar {
+                                sidebar.commit_canvas_presented(&self.selected);
+                            }
                             self.display_camera = Some(*camera);
                             self.display_frame = display_frame;
                             self.display_sprites = display_sprites;
@@ -532,15 +546,23 @@ impl ApplicationHandler for App {
                 .map_err(Box::<dyn Error>::from)
                 .and_then(|input| {
                     let command = input.as_ref().map(|(command, _)| command);
-                    if let Some(command) = command {
-                        self.session.host.step(std::slice::from_ref(command))?;
+                    let receipt = if let Some(command) = command {
+                        if self.canvas_cast.expects(command) {
+                            self.session
+                                .host
+                                .step_with_ability_receipt(std::slice::from_ref(command))?
+                        } else {
+                            self.session.host.step(std::slice::from_ref(command))?;
+                            None
+                        }
                     } else {
                         self.session.host.step(&[])?;
-                    }
-                    Ok(input)
+                        None
+                    };
+                    Ok((input, receipt))
                 });
-            let input = match result {
-                Ok(input) => input,
+            let (input, receipt) = match result {
+                Ok(result) => result,
                 Err(e) => {
                     self.fail(event_loop, e);
                     return;
@@ -549,32 +571,44 @@ impl ApplicationHandler for App {
             if let Some(inspector) = &mut self.inspector {
                 inspector.observe(&self.session.host);
             }
+            let tracked_request = input
+                .as_ref()
+                .is_some_and(|(command, _)| self.canvas_cast.expects(command));
             self.canvas_cast.after_step(
                 &self.session.host,
                 input.as_ref().map(|(command, _)| command),
+                receipt,
             );
             if let Some((command, target)) = input {
-                let skill_rejected = skill_rejected(&self.session.host, &command);
+                let skill_rejected = if tracked_request {
+                    receipt.is_none()
+                } else {
+                    skill_rejected(&self.session.host, &command)
+                };
                 let mut rejected = skill_rejected;
                 if let Some(sidebar) = &mut self.sidebar {
                     rejected = sidebar.command_submitted(&command, &self.session.host, rejected);
-                    if let Some((step, target)) = target {
-                        sidebar.target_submitted(step, target);
-                    }
                 }
-                self.order_rejected =
-                    target.is_none() && (self.session.order_rejected() || rejected);
+                if let Some((step, target)) = target {
+                    self.canvas_cast.target_submitted(step, target);
+                }
+                let failed = rejected || (!tracked_request && self.session.order_rejected());
+                self.order_rejected = target.is_none() && failed;
                 if self.audio.is_some() {
                     self.audio_feedback.submitted(
                         &self.session.host,
                         &self.frame,
                         &command,
-                        rejected || self.session.order_rejected(),
+                        failed,
                     );
                 }
             }
-            if let Some(sidebar) = &mut self.sidebar {
-                sidebar.observe_target_submission(&self.session.host);
+            if let Some(feedback) = self
+                .canvas_cast
+                .observe_target_submission(&self.session.host)
+                && let Some(sidebar) = &mut self.sidebar
+            {
+                sidebar.set_feedback(feedback, self.session.host.sim().frame());
             }
             let current = self
                 .session
@@ -636,5 +670,22 @@ impl ApplicationHandler for App {
                 timing::advance_deadline(self.next_redraw, now, timing::REDRAW_INTERVAL);
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_tick.min(self.next_redraw)));
+    }
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::cursor_has_immediate_work;
+
+    #[test]
+    fn idle_motion_waits_for_regular_redraw_but_drags_update_immediately() {
+        assert!(!cursor_has_immediate_work(
+            false, false, false, false, false
+        ));
+        assert!(cursor_has_immediate_work(true, false, false, false, false));
+        assert!(cursor_has_immediate_work(false, true, false, false, false));
+        assert!(cursor_has_immediate_work(false, false, true, false, false));
+        assert!(cursor_has_immediate_work(false, false, false, true, false));
+        assert!(cursor_has_immediate_work(false, false, false, false, true));
     }
 }

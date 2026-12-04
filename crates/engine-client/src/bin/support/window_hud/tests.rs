@@ -108,6 +108,145 @@ fn visible(state: &CanvasState, id: NodeId) -> bool {
 }
 
 #[test]
+fn default_frame_uses_sidebar_resources_and_localized_low_power() {
+    use crate::window_hud::{FrameContext, draw_for_frame};
+    use crate::window_sidebar::WindowSidebar;
+    use engine_client::{
+        Camera,
+        sidebar::{SidebarDraw, StringTable},
+    };
+    let rules = "[Counter:Gold]\nScope=House\nMin=0\nMax=100\nInitial=70\n\
+[Counter:Ore]\nScope=House\nMin=0\nMax=100\nInitial=35\n\
+[Counter:Supply]\nScope=House\nMin=0\nMax=100\nInitial=5\n\
+[Counter:Demand]\nScope=House\nMin=0\nMax=100\nInitial=20\n\
+[Counter:Money]\nScope=Entity\nMin=0\nMax=100\nInitial=0\n\
+[Entity:Caster]\nAbilities=Act\n\
+[Ability:Act]\nTriggerMode=Active\nCastSteps=Choose\n\
+[CastStep:Choose]\nInput=Cell\nEffects=Eff_AddCounter(OwnerHouse,Gold,1)\n\
+[UiPanel:Main]\n";
+    let compiled = compile_ini("resources-rules.ini", rules).unwrap();
+    let caster_template = compiled.symbols.template("Caster").unwrap();
+    let map = StaticMap::from_cells(vec![(
+        CellCoord { x: 0, y: 0 },
+        TerrainCell {
+            land_type: 0,
+            height: 0,
+            blocked: false,
+            edges: 15,
+        },
+    )])
+    .unwrap();
+    let mut host = SessionHost::new(
+        map,
+        compiled,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        vec![Command::Spawn {
+            template: caster_template,
+            house: HouseId(0),
+            position: Position {
+                x: SimFixed::from_bits(1 << 31),
+                y: SimFixed::from_bits(1 << 31),
+            },
+        }],
+    )
+    .unwrap();
+    let caster = host.sim().entities().next().unwrap();
+    let ability = host.symbols().ability("Act").unwrap();
+    let mut cast = crate::window_canvas_cast::CanvasCast::default();
+    let request = cast.request(&host, caster, ability).unwrap();
+    let receipt = host
+        .step_with_ability_receipt(std::slice::from_ref(&request))
+        .unwrap();
+    cast.submitted(&request, receipt);
+    let target = (0..6)
+        .find_map(|_| {
+            if let Some(target) = cast.refresh(&host) {
+                return Some(target);
+            }
+            host.step(&[]).unwrap();
+            None
+        })
+        .expect("active target must be visible");
+    let layout = "[Sidebar]\nWidth=240\n[Panel:Main]\nRulePanel=Main\nContext=House\nLabel=Main\n\
+[Resource:Gold]\nCounter=Gold\nLabel=Gold\n[Resource:Ore]\nCounter=Ore\nLabel=Ore\n\
+[PowerMeter]\nSupplyCounter=Supply\nDemandCounter=Demand\n";
+    let strings = StringTable::compile(
+        None,
+        Some(("strings.ini", "[Strings]\nUI:LOWPOWER=LOW ENERGY\n")),
+    )
+    .unwrap();
+    let mut sidebar = WindowSidebar::compile_with_strings(
+        "sidebar.ini",
+        layout,
+        host.rules(),
+        host.symbols(),
+        None,
+        &strings,
+    )
+    .unwrap();
+    let config = CanvasConfig::compile(
+        "ui-modern-default.ini",
+        include_str!("../ui-modern-default.ini"),
+        host.symbols(),
+    )
+    .unwrap();
+    let panels = sidebar
+        .panel_info()
+        .into_iter()
+        .map(|panel| panel.id)
+        .collect::<Vec<_>>();
+    config
+        .validate_context(host.rules(), Some(&panels))
+        .unwrap();
+    let mut state = CanvasState::new(config, CanvasAssets::default()).unwrap();
+    let frame = host.snapshot();
+    for size in [[800.0, 600.0], [800.0, 598.0]] {
+        let camera = Camera {
+            center: [0.0, 0.0],
+            size,
+            zoom: 1.0,
+        };
+        let draws = draw_for_frame(
+            &mut state,
+            FrameContext {
+                host: &host,
+                frame: &frame,
+                selection: &BTreeSet::new(),
+                camera: &camera,
+                sidebar: Some(&mut sidebar),
+                minimap: None,
+                cursor: [-1.0, -1.0],
+                fx: 100,
+                eva: 100,
+                side: 0,
+                target: Some(target),
+            },
+        )
+        .unwrap();
+        for expected in [
+            "Gold: 70",
+            "Ore: 35",
+            "LOW ENERGY",
+            "SELECT TARGET",
+            "CLICK A MAP CELL",
+            "ESC TO CANCEL",
+        ] {
+            assert!(
+                draws.iter().any(
+                    |draw| matches!(draw, SidebarDraw::ClippedText { origin, text, clip, scale, .. }
+                if text.contains(expected) && origin[0] >= clip[0] && origin[1] >= clip[1]
+                    && origin[1] + 11.0 * *scale <= clip[3] + 0.001)
+                ),
+                "missing or clipped {expected} at {size:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn active_side_visibility_modal_escape_and_grid_hit() {
     let (mut host, mut state, _) = setup();
     let selection = BTreeSet::new();
@@ -166,6 +305,26 @@ fn active_side_visibility_modal_escape_and_grid_hit() {
 }
 
 #[test]
+fn help_button_and_f1_share_overlay_opening_rule() {
+    let (host, mut state, _) = setup();
+    let selection = BTreeSet::new();
+    let dialog = id(&state, "OtherDialog");
+    state
+        .resolve_for_side(&host, &selection, [800, 600], 1)
+        .unwrap();
+    assert_eq!(super::input::help_overlay_to_open(&state), None);
+    state.toggle(dialog);
+    state
+        .resolve_for_side(&host, &selection, [800, 600], 1)
+        .unwrap();
+    assert_eq!(super::input::help_overlay_to_open(&state), Some(dialog));
+    assert_eq!(
+        super::LocalAction::parse("Help"),
+        Some(super::LocalAction::Help)
+    );
+}
+
+#[test]
 fn timed_button_uses_owned_mounted_caster_and_survives_expiry() {
     let (mut host, mut state, ids) = setup();
     let ability = host.symbols().ability("Act").unwrap();
@@ -196,4 +355,132 @@ fn timed_button_uses_owned_mounted_caster_and_survives_expiry() {
         "timer expiry alone must not hide the button"
     );
     assert!(!state.timers.contains_key(&timed));
+}
+
+#[test]
+fn dropped_candidate_keeps_last_presented_hit_until_commit_or_invalidation() {
+    let (host, mut state, _) = setup();
+    let selection = BTreeSet::new();
+    let upper = id(&state, "Upper");
+    let lower = id(&state, "Lower");
+    let grid = id(&state, "Grid");
+    state
+        .resolve_for_side(&host, &selection, [800, 600], 0)
+        .unwrap();
+    state.commit_presented(false);
+    assert_eq!(state.presented_hit([10.0, 10.0]), Some(upper));
+    state.toggle(upper);
+    state.toggle(lower);
+    state
+        .resolve_for_side(&host, &selection, [800, 600], 0)
+        .unwrap();
+    assert_eq!(state.hit([10.0, 10.0]), Some(grid));
+    assert_eq!(state.presented_hit([10.0, 10.0]), Some(upper));
+    state.commit_presented(false);
+    assert_eq!(state.presented_hit([10.0, 10.0]), Some(grid));
+    state.budget_exceeded = Some(grid);
+    assert!(!state.presented_budget_exceeded());
+    state.commit_presented(false);
+    assert!(state.presented_budget_exceeded());
+    state.budget_exceeded = None;
+    assert!(
+        state.presented_budget_exceeded(),
+        "a dropped recovery frame cannot unblock input"
+    );
+    state.commit_presented(false);
+    assert!(!state.presented_budget_exceeded());
+    state.commit_presented(true);
+    assert!(
+        state.presented_budget_exceeded(),
+        "GPU truncation blocks invisible controls"
+    );
+    state.invalidate_presented();
+    assert_eq!(state.presented_hit([10.0, 10.0]), None);
+}
+
+#[test]
+fn authored_tiled_canvas_exhaustion_blocks_only_after_present() {
+    use engine_assets::{AssetError, SharedBytes};
+    use engine_client::{
+        Camera,
+        ui_canvas::assets::{CanvasAssetSource, CanvasAssets},
+    };
+    use std::sync::Arc;
+    struct Source;
+    impl CanvasAssetSource for Source {
+        fn read(
+            &self,
+            _: Option<&str>,
+            name: &str,
+            _: usize,
+        ) -> Result<Option<SharedBytes>, AssetError> {
+            let bytes = if name == "test.pal" {
+                vec![20; 768]
+            } else if name == "test.shp" {
+                let mut bytes = Vec::new();
+                for value in [0u16, 1, 1, 1, 0, 0, 1, 1] {
+                    bytes.extend(value.to_le_bytes());
+                }
+                bytes.extend([0u8; 12]);
+                bytes.extend(32u32.to_le_bytes());
+                bytes.push(1);
+                bytes
+            } else {
+                return Ok(None);
+            };
+            Ok(Some(SharedBytes::from(Arc::<[u8]>::from(bytes))))
+        }
+    }
+    let (host, _, _) = setup();
+    let names = (0..120).map(|n| format!("I{n}")).collect::<Vec<_>>();
+    let mut ini = format!(
+        "[UiLayouts]\nDefault=Main\nScaleMode=Fixed\n[UiLayout:Main]\nWidth=800\nHeight=600\nRoots=Root\n[UiContainer:Root]\nW=Fill\nH=Fill\nChildren={}\n[UiImage:Art]\nImage=test.shp\nPalette=test.pal\nMode=TileY\n",
+        names.join(",")
+    );
+    for name in names {
+        ini.push_str(&format!(
+            "[UiWidget:{name}]\nType=Image\nImageRef=Art\nW=20\nH=600\n"
+        ));
+    }
+    let config = CanvasConfig::compile("budget.ini", &ini, host.symbols()).unwrap();
+    let assets = CanvasAssets::preload(&config, &Source);
+    let mut state = CanvasState::new(config, assets).unwrap();
+    let selection = BTreeSet::new();
+    let camera = Camera {
+        center: [0.0, 0.0],
+        zoom: 1.0,
+        size: [800.0, 600.0],
+    };
+    let frame = host.snapshot();
+    super::draw_for_frame(
+        &mut state,
+        super::FrameContext {
+            host: &host,
+            frame: &frame,
+            selection: &selection,
+            camera: &camera,
+            sidebar: None,
+            minimap: None,
+            cursor: [0.0, 0.0],
+            fx: 100,
+            eva: 100,
+            side: 0,
+            target: None,
+        },
+    )
+    .unwrap();
+    let exceeded = state
+        .budget_exceeded
+        .expect("a source node reports the exhausted budget");
+    assert!(state.config.node(exceeded).unwrap().name.starts_with('I'));
+    assert!(!state.presented_budget_exceeded());
+    state.commit_presented(false);
+    assert!(state.presented_budget_exceeded());
+    state.budget_exceeded = None;
+    assert!(
+        state.presented_budget_exceeded(),
+        "unpresented recovery cannot unblock input"
+    );
+    state.commit_presented(false);
+    assert!(!state.presented_budget_exceeded());
 }

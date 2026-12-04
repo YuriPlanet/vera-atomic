@@ -5,11 +5,12 @@
 use super::*;
 use engine_client::{
     session::ui::UiRequest,
-    sidebar::{GridView, GridVisual, PanelInfo, SidebarDraw, SidebarHit},
+    sidebar::{GridView, GridVisual, PanelInfo, PresentedGridHits, SidebarDraw, SidebarHit},
     ui_canvas::{CanvasConfig, NodeId, PanelRef, Widget, layout::CanvasLayout},
 };
 use engine_render_proto::ui::UiBindingPacket;
 use engine_schema::UiPanelId;
+use std::sync::Arc;
 
 pub(super) struct GridObservation {
     pub panel: UiPanelId,
@@ -18,15 +19,364 @@ pub(super) struct GridObservation {
     pub focus: Option<EntityId>,
     pub candidates: Vec<(Handle, u32)>,
     pub pending: Vec<Handle>,
+    pub blueprint_ready: bool,
+}
+
+pub(super) struct CanvasSnapshot {
+    frame: u64,
+    selection: BTreeSet<Handle>,
+    preview: Option<EntityId>,
+    pub(super) observations: BTreeMap<UiPanelId, GridObservation>,
 }
 
 #[derive(Default)]
 pub(super) struct GridState {
-    scroll_rows: usize,
+    pub(super) scroll_rows: usize,
+    active_panel: Option<UiPanelId>,
+    follows_active: bool,
     layout: Option<SidebarLayout>,
+    context: Option<(UiPanelId, UiButtonContext)>,
+    presented: Option<PresentedGrid>,
+}
+
+struct PresentedGrid {
+    selection: Arc<BTreeSet<Handle>>,
+    hits: PresentedGridHits,
+    context: UiButtonContext,
+    panel: UiPanelId,
+    follows_active: bool,
 }
 
 impl WindowSidebar {
+    pub fn canvas_readout_draws(
+        &self,
+        frame: &RenderFramePacket,
+        rect: [f32; 4],
+        clip: [f32; 4],
+        scale: f32,
+        budget: &mut engine_client::ui_canvas::budget::HudBudget,
+        target: Option<WaitingTarget>,
+    ) -> Vec<SidebarDraw> {
+        let blueprint_ready = self
+            .active_observation
+            .as_ref()
+            .is_some_and(|view| view.blueprint_ready);
+        let hints = self.status(
+            frame.frame,
+            self.sidebar.uses_blueprint_as_default_focus(),
+            blueprint_ready,
+            target,
+        );
+        self.sidebar.canvas_readout(
+            self.active_observation.as_ref().map(|view| &view.packet),
+            rect,
+            clip,
+            scale,
+            hints,
+            budget,
+        )
+    }
+    /// Commit only after the corresponding frame was actually presented.
+    pub fn commit_canvas_presented(&mut self, selection: &BTreeSet<Handle>) {
+        let selection = Arc::new(selection.clone());
+        for state in self.canvas_grids.values_mut() {
+            state.presented =
+                state
+                    .layout
+                    .as_ref()
+                    .zip(state.context)
+                    .map(|(layout, (panel, context))| PresentedGrid {
+                        selection: Arc::clone(&selection),
+                        hits: layout.presented_grid_hits(),
+                        context,
+                        panel,
+                        follows_active: state.follows_active,
+                    });
+        }
+    }
+
+    pub fn invalidate_canvas_presented(&mut self) {
+        for state in self.canvas_grids.values_mut() {
+            state.presented = None;
+        }
+    }
+
+    /// A new canvas configuration may reuse node IDs for different panels.
+    pub fn reset_canvas_configuration(&mut self) {
+        self.active_observation = None;
+        self.canvas_snapshot = None;
+        self.canvas_grids.clear();
+    }
+
+    pub fn presented_grid_hit(
+        &self,
+        id: NodeId,
+        point: [f32; 2],
+        right: bool,
+        selection: &BTreeSet<Handle>,
+    ) -> Option<SidebarHit> {
+        let presented = self.canvas_grids.get(&id)?.presented.as_ref()?;
+        (presented.selection.as_ref() == selection)
+            .then(|| presented.hits.hit(point, right))
+            .flatten()
+    }
+
+    /// Re-evaluate only the presented button and its exact operation before submission.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fresh_grid_click(
+        &mut self,
+        id: NodeId,
+        point: [f32; 2],
+        right: bool,
+        host: &SessionHost,
+        selection: &BTreeSet<Handle>,
+        expected: SidebarHit,
+        shift: bool,
+    ) -> Vec<Command> {
+        let Some(presented) = self
+            .canvas_grids
+            .get(&id)
+            .and_then(|state| state.presented.as_ref())
+        else {
+            return Vec::new();
+        };
+        if presented.selection.as_ref() != selection
+            || presented.hits.hit(point, right) != Some(expected)
+        {
+            return Vec::new();
+        }
+        if presented.follows_active && self.sidebar.active_panel() != presented.panel {
+            return Vec::new();
+        }
+        let Some(button) = presented.hits.button_at(point) else {
+            return Vec::new();
+        };
+        let Some(action) = (match expected {
+            SidebarHit::Button(action) => Some(action),
+            _ => None,
+        }) else {
+            return Vec::new();
+        };
+        let mut budget = MAX_TACTICAL_CONDITION_WORK;
+        let Ok(view) =
+            host.sim()
+                .observe_ui_button(LOCAL_HOUSE, presented.context, button, &mut budget)
+        else {
+            return Vec::new();
+        };
+        if view.panel != Some(presented.panel) || !view.visible {
+            return Vec::new();
+        }
+        let ability = self.sidebar.canvas_button_ability(presented.panel, button);
+        let mut limit = presented.hits.batch_limit_at(point).min(5);
+        let command = match action {
+            SidebarAction::RequestAbility {
+                caster,
+                ability: requested,
+            } if view.enabled && ability == Some(requested) => {
+                let Some(caster) = EntityId::from_wire(caster.0) else {
+                    return Vec::new();
+                };
+                let mounted = host.sim().owner(caster) == Some(LOCAL_HOUSE)
+                    && host.sim().position(caster).is_some()
+                    && host
+                        .sim()
+                        .template(caster)
+                        .and_then(|id| host.rules().templates().get(id.0 as usize))
+                        .is_some_and(|def| def.abilities.contains(&requested));
+                let valid = host
+                    .rules()
+                    .abilities
+                    .get(requested.0 as usize)
+                    .is_some_and(|def| {
+                        if let Some(manager) = def.queue_manager {
+                            if shift {
+                                let key = match host
+                                    .rules()
+                                    .queue_managers
+                                    .get(manager.0 as usize)
+                                    .and_then(|manager| manager.scope)
+                                {
+                                    Some(engine_schema::Scope::House) => {
+                                        Some(engine_sim::UiQueueRef::House { manager })
+                                    }
+                                    Some(engine_schema::Scope::Entity) => {
+                                        Some(engine_sim::UiQueueRef::Entity {
+                                            entity: caster,
+                                            manager,
+                                        })
+                                    }
+                                    _ => None,
+                                };
+                                let Some(queue) = key.and_then(|key| {
+                                    host.sim()
+                                        .observe_production_bounded(LOCAL_HOUSE, key, &mut budget)
+                                        .ok()
+                                }) else {
+                                    return false;
+                                };
+                                limit = limit.min(
+                                    usize::from(queue.capacity).saturating_sub(queue.orders.len()),
+                                );
+                            }
+                            host.sim()
+                                .observe_production_admission(
+                                    LOCAL_HOUSE,
+                                    caster,
+                                    requested,
+                                    &mut budget,
+                                )
+                                .unwrap_or(false)
+                        } else {
+                            host.sim()
+                                .observe_ability(LOCAL_HOUSE, caster, requested)
+                                .is_ok_and(|view| {
+                                    view.phase == UiAbilityPhase::Idle
+                                        && !view.busy
+                                        && !view.suspended
+                                })
+                        }
+                    });
+                if mounted && valid {
+                    self.ability_request(host, caster, requested)
+                } else {
+                    None
+                }
+            }
+            SidebarAction::ProductionHold { key, order, held } => production_operation(key, order)
+                .filter(|&operation| {
+                    host.sim()
+                        .observe_production_operation(LOCAL_HOUSE, operation)
+                        .is_some_and(|view| Some(view.ability) == ability && view.held != held)
+                })
+                .map(|operation| Command::SetProductionHold {
+                    house: LOCAL_HOUSE,
+                    operation,
+                    held,
+                }),
+            SidebarAction::ProductionCancel { key, order } => production_operation(key, order)
+                .filter(|&operation| {
+                    host.sim()
+                        .observe_production_operation(LOCAL_HOUSE, operation)
+                        .is_some_and(|view| Some(view.ability) == ability && view.held)
+                })
+                .map(|operation| Command::CancelOperation {
+                    house: LOCAL_HOUSE,
+                    operation,
+                }),
+            SidebarAction::CastHold { caster, cast, held } => EntityId::from_wire(caster.0)
+                .filter(|&caster| {
+                    ability
+                        .and_then(|ability| {
+                            host.sim()
+                                .observe_ability(LOCAL_HOUSE, caster, ability)
+                                .ok()
+                        })
+                        .is_some_and(|view| {
+                            host.sim().position(caster).is_some()
+                                && view.cast == Some(CastId(cast))
+                                && view.suspended != held
+                        })
+                })
+                .map(|entity| Command::SetProductionHold {
+                    house: LOCAL_HOUSE,
+                    operation: OperationId::EntityCast {
+                        entity,
+                        cast: CastId(cast),
+                    },
+                    held,
+                }),
+            SidebarAction::CastCancel { caster, cast } => EntityId::from_wire(caster.0)
+                .filter(|&caster| {
+                    ability
+                        .and_then(|ability| {
+                            host.sim()
+                                .observe_ability(LOCAL_HOUSE, caster, ability)
+                                .ok()
+                        })
+                        .is_some_and(|view| {
+                            host.sim().position(caster).is_some()
+                                && view.cast == Some(CastId(cast))
+                                && view.suspended
+                        })
+                })
+                .map(|entity| Command::CancelOperation {
+                    house: LOCAL_HOUSE,
+                    operation: OperationId::EntityCast {
+                        entity,
+                        cast: CastId(cast),
+                    },
+                }),
+            SidebarAction::PreviewBlueprint { entity, ability } => {
+                let Some(entity) = EntityId::from_wire(entity.0) else {
+                    return Vec::new();
+                };
+                if host.sim().owner(entity) != Some(LOCAL_HOUSE)
+                    || host.sim().is_blueprint_pending(entity) != Some(true)
+                {
+                    return Vec::new();
+                }
+                if let Some(output) = self.sidebar.canvas_button_output(presented.panel, button) {
+                    if host
+                        .sim()
+                        .template(entity)
+                        .is_none_or(|template| template.0 != output)
+                    {
+                        return Vec::new();
+                    }
+                    let Some((placement_button, placement)) =
+                        self.sidebar.placement_for(output as usize)
+                    else {
+                        return Vec::new();
+                    };
+                    if placement != ability
+                        || !host
+                            .sim()
+                            .observe_ui_button(
+                                LOCAL_HOUSE,
+                                UiButtonContext::Entity(entity),
+                                placement_button,
+                                &mut budget,
+                            )
+                            .is_ok_and(|view| view.visible && view.enabled)
+                    {
+                        return Vec::new();
+                    }
+                } else if !view.enabled {
+                    return Vec::new();
+                }
+                if let Some(ability) = ability {
+                    let valid = host
+                        .sim()
+                        .template(entity)
+                        .and_then(|id| host.rules().templates().get(id.0 as usize))
+                        .is_some_and(|def| def.abilities.contains(&ability))
+                        && host
+                            .sim()
+                            .observe_ability(LOCAL_HOUSE, entity, ability)
+                            .is_ok_and(|view| {
+                                view.phase == UiAbilityPhase::Idle && !view.busy && !view.suspended
+                            });
+                    if !valid {
+                        return Vec::new();
+                    }
+                    self.preview = Some(entity);
+                    Some(Command::RequestAbility {
+                        house: LOCAL_HOUSE,
+                        caster: entity,
+                        ability,
+                    })
+                } else {
+                    self.preview = (self.preview != Some(entity)).then_some(entity);
+                    None
+                }
+            }
+            _ => None,
+        };
+        command.map_or_else(Vec::new, |command| {
+            Self::batch_command(host, command, shift && !right, limit)
+        })
+    }
     pub(super) fn invalidate_canvas(&mut self) {
         self.active_observation = None;
         self.canvas_snapshot = None;
@@ -34,13 +384,13 @@ impl WindowSidebar {
             state.layout = None;
         }
     }
-    pub fn request_canvas_ability(
-        &mut self,
-        host: &SessionHost,
-        caster: EntityId,
-        ability: AbilityId,
-    ) -> Option<Command> {
-        self.ability_request(host, caster, ability)
+    pub(super) fn reset_active_grid_scrolls(&mut self) {
+        for state in self.canvas_grids.values_mut() {
+            if state.follows_active {
+                state.scroll_rows = 0;
+                state.active_panel = None;
+            }
+        }
     }
     pub fn panel_info(&self) -> Vec<PanelInfo> {
         self.sidebar.panel_info()
@@ -54,6 +404,7 @@ impl WindowSidebar {
             return false;
         }
         if previous != id {
+            self.reset_active_grid_scrolls();
             self.layout = None;
             self.preview = None;
             self.cache = None;
@@ -99,19 +450,10 @@ impl WindowSidebar {
             });
             selected.or_else(|| entity_factory_focus(host, frame, &production))
         };
-        let mut candidates = house_casters(host, frame, &self.sidebar.house_abilities_for(panel));
-        if let Some((caster, ability)) = self.tracked
-            && candidates.iter().any(|(_, id)| *id == ability.0)
-            && host.sim().position(caster).is_some()
-        {
-            candidates.retain(|(_, id)| *id != ability.0);
-            candidates.push((Handle(caster.to_wire()), ability.0));
-        }
+        let candidates = house_casters(host, frame, &self.sidebar.house_abilities_for(panel));
         let mut selected = Vec::new();
-        for id in focus.into_iter().chain(self.tracked.map(|(id, _)| id)) {
-            if !selected.contains(&id) {
-                selected.push(id);
-            }
+        if let Some(id) = focus {
+            selected.push(id);
         }
         for &(handle, _) in &candidates {
             if let Some(id) = EntityId::from_wire(handle.0)
@@ -141,6 +483,10 @@ impl WindowSidebar {
             focus,
             candidates,
             pending,
+            blueprint_ready: frame
+                .entities
+                .iter()
+                .any(|entity| entity.house == LOCAL_HOUSE.0 && entity.blueprint_pending),
         }))
     }
 
@@ -152,8 +498,13 @@ impl WindowSidebar {
         selection: &BTreeSet<Handle>,
         config: &CanvasConfig,
         canvas: &CanvasLayout,
+        budget: &mut engine_client::ui_canvas::budget::HudBudget,
     ) -> Result<(), UiObservationError> {
-        self.canvas_snapshot = None;
+        let cached = self.canvas_snapshot.take().filter(|cached| {
+            cached.frame == frame.frame
+                && cached.selection == *selection
+                && cached.preview == self.preview
+        });
         self.canvas_grids.retain(|id, _| {
             config
                 .node(*id)
@@ -169,7 +520,7 @@ impl WindowSidebar {
             .into_iter()
             .map(|info| info.id)
             .collect();
-        let mut observations = BTreeMap::<UiPanelId, GridObservation>::new();
+        let mut observations = cached.map_or_else(BTreeMap::new, |cached| cached.observations);
         if let Some(observation) = self.active_observation.take()
             && observation.packet.frame == frame.frame
         {
@@ -182,6 +533,11 @@ impl WindowSidebar {
             let Widget::SlotGrid(grid) = &node.widget else {
                 continue;
             };
+            budget.enter(node.id);
+            let slots_allowed = budget.take(placed.slots.len());
+            if slots_allowed == 0 {
+                continue;
+            }
             let panel = match &grid.panel {
                 PanelRef::Active => active,
                 PanelRef::Named(panel) => match panel.id {
@@ -201,6 +557,14 @@ impl WindowSidebar {
             }
             let observation = &observations[&panel];
             let state = self.canvas_grids.entry(placed.id).or_default();
+            state.context = Some((panel, observation.request.button_context));
+            state.follows_active = matches!(grid.panel, PanelRef::Active);
+            if matches!(grid.panel, PanelRef::Active) {
+                if state.active_panel.is_some_and(|previous| previous != panel) {
+                    state.scroll_rows = 0;
+                }
+                state.active_panel = Some(panel);
+            }
             let mut view = GridView {
                 panel,
                 observer: LOCAL_HOUSE,
@@ -208,7 +572,7 @@ impl WindowSidebar {
                 button_context: observation.request.button_context,
                 bounds: placed.clip,
                 viewport: canvas.viewport,
-                slots: &placed.slots,
+                slots: &placed.slots[..slots_allowed],
                 columns: grid.columns,
                 visible_rows: placed.grid.map_or(0, |grid| usize::from(grid.full_rows)),
                 scroll_rows: &mut state.scroll_rows,
@@ -219,14 +583,19 @@ impl WindowSidebar {
             state.layout = self.sidebar.layout_grid(&observation.packet, &mut view);
         }
         self.active_observation = observations.remove(&active);
-        self.canvas_snapshot = Some((frame.frame, selection.clone()));
+        self.canvas_snapshot = Some(CanvasSnapshot {
+            frame: frame.frame,
+            selection: selection.clone(),
+            preview: self.preview,
+            observations,
+        });
         Ok(())
     }
 
     fn canvas_current(&self, frame: u64, selection: &BTreeSet<Handle>) -> bool {
         self.canvas_snapshot
             .as_ref()
-            .is_some_and(|(actual, selected)| *actual == frame && selected == selection)
+            .is_some_and(|snapshot| snapshot.frame == frame && snapshot.selection == *selection)
     }
 
     pub fn canvas_grid_draws(&self, id: NodeId) -> Option<&[SidebarDraw]> {
@@ -243,6 +612,7 @@ impl WindowSidebar {
         }
         Some(&self.canvas_grids.get(&id)?.layout.as_ref()?.grid_visuals)
     }
+    #[cfg(test)]
     pub fn canvas_grid_hit(
         &self,
         id: NodeId,
@@ -276,6 +646,7 @@ impl WindowSidebar {
             .and_then(|state| state.layout.as_ref())
             .map_or_else(Vec::new, |layout| layout.tooltip(point))
     }
+    #[cfg(test)]
     pub fn canvas_grid_click(
         &mut self,
         id: NodeId,

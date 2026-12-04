@@ -68,62 +68,11 @@ impl SidebarLayout {
 
     /// Returns the topmost actionable hit, independent of sidebar revision.
     pub fn identity_at(&self, point: [f32; 2]) -> Option<SidebarHit> {
-        if !self.contains(point) {
-            return None;
-        }
-        self.hits
-            .iter()
-            .rev()
-            .find_map(|(bounds, hit)| {
-                if !contains(*bounds, point) {
-                    return None;
-                }
-                Some(match *hit {
-                    Hit::Panel(panel) if panel != self.panel => Some(SidebarHit::Panel(panel)),
-                    Hit::Button(
-                        action @ (SidebarAction::RequestAbility { .. }
-                        | SidebarAction::ProductionHold { .. }
-                        | SidebarAction::CastHold { .. }
-                        | SidebarAction::PreviewBlueprint { .. }),
-                    ) => Some(SidebarHit::Button(action)),
-                    _ => None,
-                })
-            })
-            .flatten()
+        super::hits::identity(self.bounds, self.panel, &self.hits, point)
     }
 
     pub fn production_action_at(&self, point: [f32; 2]) -> Option<SidebarAction> {
-        if let Some(&(_, caster, cast, held)) = self
-            .cast_hits
-            .iter()
-            .rev()
-            .find(|(bounds, ..)| contains(*bounds, point))
-        {
-            return Some(if held {
-                SidebarAction::CastCancel { caster, cast }
-            } else {
-                SidebarAction::CastHold {
-                    caster,
-                    cast,
-                    held: true,
-                }
-            });
-        }
-        self.production_hits
-            .iter()
-            .rev()
-            .find(|(bounds, ..)| contains(*bounds, point))
-            .map(|&(_, key, order, held)| {
-                if held {
-                    SidebarAction::ProductionCancel { key, order }
-                } else {
-                    SidebarAction::ProductionHold {
-                        key,
-                        order,
-                        held: true,
-                    }
-                }
-            })
+        super::hits::production_action(&self.cast_hits, &self.production_hits, point)
     }
 }
 fn contains(rect: [f32; 4], p: [f32; 2]) -> bool {

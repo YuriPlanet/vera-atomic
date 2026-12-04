@@ -61,6 +61,7 @@ pub(super) fn capture(
                 fx: 100,
                 eva: 100,
                 side,
+                target: None,
             },
         )
         .unwrap();

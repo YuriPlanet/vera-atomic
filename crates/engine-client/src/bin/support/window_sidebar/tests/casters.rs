@@ -60,12 +60,11 @@ fn house_button_keeps_the_actual_active_caster_when_another_is_idle() {
     .unwrap();
     let mut units: Vec<_> = host.sim().entities().collect();
     units.sort_unstable();
-    host.step(&[Command::RequestAbility {
-        house: LOCAL_HOUSE,
-        caster: units[1],
-        ability: mark,
-    }])
-    .unwrap();
+    let mut controller = CanvasCast::default();
+    assert!(!controller.active());
+    let request = controller.request(&host, units[1], mark).unwrap();
+    assert!(controller.active());
+    submit(&mut controller, &mut host, &request);
     assert!(
         host.sim()
             .observe_ability(LOCAL_HOUSE, units[1], mark)
@@ -73,6 +72,9 @@ fn house_button_keeps_the_actual_active_caster_when_another_is_idle() {
             .cast
             .is_some()
     );
+    let background = CanvasCast::default();
+    assert!(!background.active());
+    assert!(background.current(&host).is_none());
     let found = house_casters(&host, &host.snapshot(), &[mark]);
     assert_eq!(found, vec![(Handle(units[1].to_wire()), mark.0)]);
     let config = SidebarConfig::compile(
@@ -88,30 +90,19 @@ fn house_button_keeps_the_actual_active_caster_when_another_is_idle() {
         .unwrap()
         .cast
         .unwrap();
-    let mut sidebar = WindowSidebar {
+    let sidebar = WindowSidebar {
         sidebar: Sidebar::new(config),
         minimap_enabled: false,
         layout: None,
         preview: None,
-        target: None,
-        tracked: None,
-        request_pending: false,
-        tracked_cast: None,
         feedback: None,
-        pending_target: None,
         cache: None,
         active_observation: None,
         canvas_grids: BTreeMap::new(),
         canvas_snapshot: None,
     };
-    // A background cast is not an active interactive tool until the client tracks it.
-    assert!(!sidebar.has_active_target());
-    sidebar.request_pending = true;
-    assert!(sidebar.has_active_target());
-    sidebar.request_pending = false;
-    sidebar.tracked = Some((units[1], mark));
-    sidebar.tracked_cast = Some(cast);
-    assert!(sidebar.has_active_target());
+    assert!(!sidebar.has_active_tool());
+    assert!(controller.active());
     let expected = Command::CancelOperation {
         house: LOCAL_HOUSE,
         operation: OperationId::EntityCast {
@@ -119,7 +110,6 @@ fn house_button_keeps_the_actual_active_caster_when_another_is_idle() {
             cast,
         },
     };
-    assert_eq!(sidebar.cancel_cast(), Some(expected.clone()));
     host.step(&[Command::SetProductionHold {
         house: LOCAL_HOUSE,
         operation: OperationId::EntityCast {
@@ -135,8 +125,12 @@ fn house_button_keeps_the_actual_active_caster_when_another_is_idle() {
             .unwrap()
             .suspended
     );
-    assert!(sidebar.has_active_target());
-    assert_eq!(sidebar.cancel_cast(), Some(expected));
+    controller.after_step(&host, None, None);
+    assert!(controller.active());
+    let mut queue = std::collections::VecDeque::new();
+    assert!(controller.cancel(&mut queue));
+    let (command, _) = queue.pop_front().unwrap().resolve(&host).unwrap().unwrap();
+    assert_eq!(command, expected);
 }
 
 #[test]

@@ -398,6 +398,7 @@ impl Sidebar {
             } {
                 out.grid_visuals.push(GridVisual {
                     index: slot.index,
+                    button: def.rule_button,
                     rect: button_rect,
                     clip: visible,
                     progress: ratio,

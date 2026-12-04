@@ -21,6 +21,7 @@ use crate::{
         demo::{DemoSession, RuleLayerFile},
         scene::SceneFile,
     },
+    window_canvas_cast::CanvasCast,
     window_sidebar::WindowSidebar,
 };
 
@@ -266,9 +267,22 @@ fn build_all(host: &mut SessionHost, sidebar: &mut WindowSidebar, yard: EntityId
         let tab = label(sidebar, "Place");
         assert_eq!(sidebar.click(tab, host), None);
         refresh(sidebar, host, &[yard]);
-        step_button(host, sidebar, building.place);
+        let mut cast = CanvasCast::default();
+        let command = sidebar.click(label(sidebar, building.place), host).unwrap();
+        let Command::RequestAbility {
+            caster, ability, ..
+        } = command
+        else {
+            panic!("placement ability")
+        };
+        let request = cast.request(host, caster, ability).unwrap();
+        let receipt = host
+            .step_with_ability_receipt(std::slice::from_ref(&request))
+            .unwrap();
+        cast.after_step(host, Some(&request), receipt);
+        assert!(!sidebar.command_submitted(&request, host, receipt.is_none()));
         refresh(sidebar, host, &[yard]);
-        let target = sidebar.target.expect("blueprint waits for a cell");
+        let target = cast.current(host).expect("blueprint waits for a cell");
         let overlap =
             sidebar.footprint(host, &terrain, Some((PARTIAL_OVERLAP.x, PARTIAL_OVERLAP.y)));
         assert!(overlap.iter().any(|cell| {
@@ -295,13 +309,25 @@ fn build_all(host: &mut SessionHost, sidebar: &mut WindowSidebar, yard: EntityId
             ));
         }
         let held = host.sim().position(blueprint).unwrap();
-        host.step(&[target.choose(AbilityTarget::Cell(PARTIAL_OVERLAP))])
-            .unwrap();
+        let rejected = AbilityTarget::Cell(PARTIAL_OVERLAP);
+        let command = target.choose(rejected);
+        host.step(std::slice::from_ref(&command)).unwrap();
+        cast.after_step(host, Some(&command), None);
+        cast.target_submitted(target, rejected);
+        if let Some(feedback) = cast.observe_target_submission(host) {
+            sidebar.set_feedback(feedback, host.sim().frame());
+        }
         assert!(target.is_current(host));
         assert_eq!(host.sim().is_blueprint_pending(blueprint), Some(true));
         assert_eq!(host.sim().position(blueprint), Some(held));
-        host.step(&[target.choose(AbilityTarget::Cell(goal))])
-            .unwrap();
+        let selected = AbilityTarget::Cell(goal);
+        let command = target.choose(selected);
+        host.step(std::slice::from_ref(&command)).unwrap();
+        cast.after_step(host, Some(&command), None);
+        cast.target_submitted(target, selected);
+        if let Some(feedback) = cast.observe_target_submission(host) {
+            sidebar.set_feedback(feedback, host.sim().frame());
+        }
         assert_eq!(host.sim().is_blueprint_pending(blueprint), Some(false));
         assert_cell_center(host, blueprint, goal);
         occupied.extend(expected);
