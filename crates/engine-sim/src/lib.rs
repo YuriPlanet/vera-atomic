@@ -310,6 +310,7 @@ mod operation_charge;
 mod operation_store;
 mod operations;
 mod owner;
+mod payer_index;
 pub use movement::{
     MovementDiagnostic, MovementDiagnosticKind, MovementStatus, MovementWork, PATHS_PER_FRAME,
 };
@@ -381,12 +382,16 @@ pub struct Sim {
     roots: Vec<Event>,
     cell_entry_events: Vec<Event>,
     operation_counter_events: Vec<Event>,
+    pending_operation_funds: Vec<operation_store::OperationHandle>,
+    flushing_operation_funds: bool,
+    retiring_accounts: Vec<SlotHandle>,
     chain: Vec<Event>,
     diagnostics: Vec<Diagnostic>,
     event_rules: events::EventRules,
     event_writes: events::BucketWrites,
     sequences: events::Sequences,
     timers: timers::Timers,
+    cooldowns: cooldowns::Cooldowns,
     elapsed_timers: Vec<timers::TimerOccurrence>,
     damage: damage::Damage,
     tile_effects: tile_effects::TileEffects,
@@ -548,12 +553,16 @@ impl Sim {
             roots: Vec::new(),
             cell_entry_events: Vec::new(),
             operation_counter_events: Vec::new(),
+            pending_operation_funds: Vec::new(),
+            flushing_operation_funds: false,
+            retiring_accounts: Vec::new(),
             chain: Vec::new(),
             diagnostics: Vec::new(),
             event_rules,
             event_writes: events::BucketWrites::default(),
             sequences: events::Sequences::default(),
             timers,
+            cooldowns: cooldowns::Cooldowns::default(),
             elapsed_timers: Vec::new(),
             damage: damage::Damage::default(),
             tile_effects,
@@ -572,7 +581,7 @@ impl Sim {
             visibility_detector_radius,
             production: production::Production::default(),
             abilities: abilities::Abilities::default(),
-            operation_store: operation_store::OperationStore::default(),
+            operation_store: operation_store::OperationStore::new(counter_count),
             ui_button_validation,
             rule_trace: None,
             presentation: None,
@@ -602,6 +611,21 @@ impl Sim {
         refund: bool,
         destroyed: bool,
     ) {
+        let owns_retirement = self.retiring_accounts.is_empty();
+        if owns_retirement {
+            // Topology has a single, acyclic parent; each descendant occurs once.
+            let mut pending = std::mem::take(&mut self.retiring_accounts);
+            pending.push(entity);
+            let mut index = 0;
+            while index < pending.len() {
+                let current = pending[index];
+                pending.extend_from_slice(self.container_children(current));
+                pending.extend_from_slice(self.attachment_children(current));
+                index += 1;
+            }
+            pending.sort_unstable();
+            self.retiring_accounts = pending;
+        }
         let owns_link_batch = !self.data_link_batch_active();
         if owns_link_batch {
             self.set_data_link_retirements(&[]);
@@ -612,6 +636,7 @@ impl Sim {
             None
         };
         self.retire_entity_operations(entity, refund);
+        self.operation_store.detach_entity_payer(entity);
         self.despawn_topology_children::<TRACE>(entity, refund, destroyed);
         self.remove_data_links(entity);
         let slot = entity.slot;
@@ -629,6 +654,7 @@ impl Sim {
         self.spatial.clear_tags(entity);
         self.weapons.despawn(entity);
         self.timers.remove_entity(entity);
+        self.cooldowns.retire_all(entity);
         self.release_topology_occupancy(entity);
         if let Some(observation) = observation {
             self.record_presentation(observation);
@@ -656,6 +682,9 @@ impl Sim {
         if owns_link_batch {
             self.finalize_data_link_transfers();
             self.clear_data_link_retirements();
+        }
+        if owns_retirement {
+            self.retiring_accounts.clear();
         }
     }
     fn add_counter(&mut self, target: SlotTarget, id: CounterId, delta: i64) -> bool {
@@ -685,8 +714,12 @@ impl Sim {
         let nondefault = value != self.rules.counters()[id.0 as usize].initial;
         match target {
             SlotTarget::Entity(e) => {
+                let increased = self.counter_slot(target, id).is_some_and(|old| value > old);
                 self.entities.set_counter(e.slot, id.0, value, nondefault);
-                self.auto_production.wake_entity_counter(e, id);
+                self.auto_production.wake_entity_counter(e, id, increased);
+                if increased {
+                    self.queue_operation_funds(operation_store::PayerAccount::Entity(e), id);
+                }
             }
             SlotTarget::House(h) => {
                 let house = &mut self.houses[h.0 as usize];
@@ -696,8 +729,7 @@ impl Sim {
                 *old = value;
                 track(&mut house.changed_counters, id.0, nondefault);
                 if increased {
-                    self.wake_ability_funds(h, id);
-                    self.wake_production_funds(h, id);
+                    self.queue_operation_funds(operation_store::PayerAccount::House(h), id);
                 }
             }
             target => {

@@ -105,7 +105,7 @@ fn request(sim: &mut Sim, caster: EntityId, ability: AbilityId) {
 }
 
 fn select(sim: &mut Sim, caster: EntityId, x: i32) {
-    let cast = sim.cast_session(caster).unwrap().id;
+    let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
         house: HouseId(0),
         caster,
@@ -132,12 +132,15 @@ Effects=Eff_RemoveStatus(TargetGroup,Slow),Eff_DealDamage(TargetGroup,20)
     let (mut sim, caster, victims, ability) = setup(extra);
     request(&mut sim, caster, ability);
     select(&mut sim, caster, 2);
-    assert_eq!(sim.cast_session(caster).unwrap().stage, 1);
+    assert_eq!(
+        sim.cast_sessions(caster).into_iter().next().unwrap().stage,
+        1
+    );
     assert_eq!(sim.status_count(victims[0]), Some(1));
     assert_eq!(sim.status_count(victims[1]), Some(1));
     assert_eq!(sim.status_count(victims[2]), Some(0));
     select(&mut sim, caster, 6);
-    assert!(sim.cast_session(caster).is_none());
+    assert!(sim.cast_sessions(caster).into_iter().next().is_none());
     for &victim in &victims[..2] {
         assert_eq!(sim.status_count(victim), Some(0));
         assert_eq!(sim.health(victim), Some((80, 100)));
@@ -159,7 +162,7 @@ Effects=Eff_DestroyEntity(TargetGroup)
     let (mut sim, caster, victims, ability) = setup(extra);
     request(&mut sim, caster, ability);
     select(&mut sim, caster, 2);
-    assert!(sim.cast_session(caster).is_none());
+    assert!(sim.cast_sessions(caster).into_iter().next().is_none());
     assert!(
         !sim.entities()
             .any(|id| id == victims[0] || id == victims[1])
@@ -187,9 +190,14 @@ Effects=Eff_Heal(TargetGroup,1)
     let (mut sim, caster, victims, ability) = setup(extra);
     request(&mut sim, caster, ability);
     select(&mut sim, caster, 2);
-    let previous = sim.cast_session(caster).unwrap().captured;
+    let previous = sim
+        .cast_sessions(caster)
+        .into_iter()
+        .next()
+        .unwrap()
+        .captured;
     select(&mut sim, caster, 6);
-    let session = sim.cast_session(caster).unwrap();
+    let session = sim.cast_sessions(caster).into_iter().next().unwrap();
     assert_eq!(session.stage, 1);
     assert_eq!(session.captured, previous);
     assert_eq!(sim.health(victims[2]), Some((100, 100)));
@@ -236,7 +244,7 @@ Op=Eff_SetTag(TargetGroup,Marked,true)
     let (mut sim, caster, victims, ability) = setup(extra);
     request(&mut sim, caster, ability);
     select(&mut sim, caster, 2);
-    assert!(sim.cast_session(caster).is_none());
+    assert!(sim.cast_sessions(caster).into_iter().next().is_none());
     for &victim in &victims[..2] {
         assert_eq!(sim.status_count(victim), Some(0));
         assert_eq!(sim.health(victim), Some((80, 100)));
@@ -277,7 +285,7 @@ Effects=Eff_AddCounter(TargetGroup,Score,Counter(Target,Score)),Eff_DealDamage(T
         .unwrap();
         request(&mut sim, caster, ability);
         select(&mut sim, caster, 2);
-        let cast = sim.cast_session(caster).unwrap().id;
+        let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
             house: HouseId(0),
             caster,
@@ -285,7 +293,7 @@ Effects=Eff_AddCounter(TargetGroup,Score,Counter(Target,Score)),Eff_DealDamage(T
             target: AbilityTarget::Entity(victims[2]),
         }])
         .unwrap();
-        assert!(sim.cast_session(caster).is_none());
+        assert!(sim.cast_sessions(caster).into_iter().next().is_none());
         for &victim in &victims[..2] {
             assert_eq!(sim.counter(ScopeTarget::Entity(victim), score), Some(7));
             assert_eq!(sim.counter(ScopeTarget::Entity(victim), hits), Some(0));

@@ -176,7 +176,9 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
                     house,
                     caster,
                     cast: sim
-                        .cast_session(caster)
+                        .cast_sessions(caster)
+                        .into_iter()
+                        .next()
                         .expect("accepted binding request")
                         .id,
                     target: AbilityTarget::Cell(CellCoord { x: 8, y: 0 }),
@@ -184,7 +186,11 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
                 .collect(),
             INVALIDATE_FRAME => {
                 for &(caster, _) in &bind_inputs {
-                    let session = sim.cast_session(caster).expect("prepared binding");
+                    let session = sim
+                        .cast_sessions(caster)
+                        .into_iter()
+                        .next()
+                        .expect("prepared binding");
                     assert_eq!(session.stage, 1);
                     assert_eq!(session.captured.len(), GROUP_SIZE);
                     assert_eq!(session.captured[0].0, casters[0]);
@@ -197,7 +203,9 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
                     );
                 }
                 let overflowed = sim
-                    .cast_session(overflow.0)
+                    .cast_sessions(overflow.0)
+                    .into_iter()
+                    .next()
                     .expect("overflow remains at selection");
                 assert_eq!(overflowed.stage, 0);
                 assert!(overflowed.captured.is_empty());
@@ -245,12 +253,14 @@ pub(super) fn run(output: &Path) -> Result<(), Box<dyn Error>> {
         } else if frame == INVALIDATE_FRAME {
             cleanup_ns = elapsed;
             assert!(
-                bind_inputs
-                    .iter()
-                    .all(|&(caster, _)| sim.cast_session(caster).is_none())
+                bind_inputs.iter().all(|&(caster, _)| sim
+                    .cast_sessions(caster)
+                    .into_iter()
+                    .next()
+                    .is_none())
             );
             assert!(!sim.is_alive(casters[0]));
-            assert!(sim.cast_session(overflow.0).is_none());
+            assert!(sim.cast_sessions(overflow.0).into_iter().next().is_none());
             for house in 0..MAX_PLAYERS {
                 assert_eq!(
                     sim.counter(ScopeTarget::House(HouseId(house)), focus),

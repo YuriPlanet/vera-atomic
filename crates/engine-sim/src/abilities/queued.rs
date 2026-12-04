@@ -3,21 +3,9 @@
 
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct QueuedCast {
-    pub(super) lane: usize,
-    pub(super) order: ProductionOrderId,
-}
-
 impl Sim {
-    pub(crate) fn queued_cast_id(
-        &self,
-        caster: SlotHandle,
-        lane: usize,
-        order: ProductionOrderId,
-    ) -> Option<CastId> {
-        let session = self.abilities.session(caster)?;
-        (session.queued == Some(QueuedCast { lane, order })).then_some(session.id)
+    pub(crate) fn queued_cast_id(&self, operation: OperationHandle) -> Option<CastId> {
+        self.operation_store.casts.get(operation).map(|s| s.id)
     }
 
     pub(crate) fn start_queued_cast(
@@ -28,12 +16,12 @@ impl Sim {
         order: ProductionOrderId,
     ) -> Result<CastId, AbilityDiagnosticKind> {
         let record = *self.operation_store.record(operation);
-        let house = record.payer;
+        let house = record.initiator_house;
         let ability = record.ability;
         if !self.is_spatial(caster) || self.owner_slot(caster) != Some(house) {
             return Err(AbilityDiagnosticKind::InvalidCaster);
         }
-        if self.abilities.session(caster).is_some() {
+        if self.operation_store.casts.get(operation).is_some() {
             return Err(AbilityDiagnosticKind::Busy);
         }
         if self.ability_cooldown_due(caster, ability).is_some() {
@@ -42,123 +30,104 @@ impl Sim {
         if self.abilities.exhausted {
             return Err(AbilityDiagnosticKind::IdExhausted);
         }
+        debug_assert!(
+            record
+                .queue
+                .is_some_and(|q| q.lane == lane && q.id == order)
+        );
         let id = CastId(self.abilities.next_id);
         if let Some(next) = self.abilities.next_id.checked_add(1) {
             self.abilities.next_id = next;
         } else {
             self.abilities.exhausted = true;
         }
-        let index = caster.slot as usize;
-        if self.abilities.sessions.len() <= index {
-            self.abilities.sessions.resize_with(index + 1, || None);
-        }
         self.operation_store.retain(operation);
         self.operation_store.record_mut(operation).charge_complete = true;
-        self.abilities.sessions[index] = Some(Session {
-            id,
-            caster,
+        self.operation_store.casts.insert(
             operation,
-            stage: 0,
-            queued: Some(QueuedCast { lane, order }),
-            selection: None,
-            captured: Vec::new(),
-            watcher_indices: Vec::new(),
-            executing: false,
-            invalidated: false,
-        });
-        self.abilities.ready.set(Ready {
-            due: self.frame,
-            caster,
-        });
+            Session {
+                id,
+                caster,
+                operation,
+                caster_index: 0,
+                stage: 0,
+                selection: None,
+                captured: Vec::new(),
+                watcher_indices: Vec::new(),
+                executing: false,
+                invalidated: false,
+                ready_due: None,
+                ready_after_funds: None,
+            },
+        );
+        self.set_cast_ready(operation, self.frame);
         Ok(id)
     }
 
-    pub(crate) fn cancel_queued_cast(
-        &mut self,
-        caster: SlotHandle,
-        lane: usize,
-        order: ProductionOrderId,
-    ) {
-        if self
-            .abilities
-            .session(caster)
-            .is_some_and(|s| s.queued == Some(QueuedCast { lane, order }))
-        {
-            if self.abilities.session(caster).is_some_and(|s| s.executing) {
-                self.abilities.session_mut(caster).unwrap().invalidated = true;
-            } else {
-                self.remove_cast(caster, false);
-            }
+    pub(crate) fn cancel_queued_cast(&mut self, operation: OperationHandle) {
+        let Some(session) = self.operation_store.casts.get_mut(operation) else {
+            return;
+        };
+        if session.executing {
+            session.invalidated = true;
+        } else {
+            self.remove_cast(operation, false);
         }
     }
 
-    pub(crate) fn hold_queued_cast(
-        &mut self,
-        caster: SlotHandle,
-        lane: usize,
-        order: ProductionOrderId,
-        held: bool,
-    ) {
-        if self
-            .abilities
-            .session(caster)
-            .is_some_and(|s| s.queued == Some(QueuedCast { lane, order }))
-        {
-            self.set_cast_held_slot(caster, held);
+    pub(crate) fn hold_queued_cast(&mut self, operation: OperationHandle, held: bool) {
+        if self.operation_store.casts.get(operation).is_some() {
+            self.set_cast_held_slot(operation, held);
         }
     }
 
-    pub(super) fn finish_session_cast(&mut self, caster: SlotHandle, success: bool, refund: bool) {
-        let queued = self.abilities.session(caster).and_then(|s| s.queued);
-        self.remove_cast(caster, refund && !success);
+    pub(super) fn finish_session_cast(
+        &mut self,
+        operation: OperationHandle,
+        success: bool,
+        refund: bool,
+    ) {
+        let Some(session) = self.operation_store.casts.get(operation) else {
+            return;
+        };
+        let caster = session.caster;
+        let queued = self.operation_store.record(operation).queue;
+        self.remove_cast(operation, refund && !success);
         if let Some(queued) = queued {
-            self.finish_queued_cast(queued.lane, queued.order, caster, success, refund);
+            self.finish_queued_cast(queued.lane, queued.id, caster, success, refund);
         }
     }
 
-    pub(crate) fn queued_cast_committing(
-        &self,
-        caster: SlotHandle,
-        lane: usize,
-        order: ProductionOrderId,
-    ) -> bool {
-        self.abilities.session(caster).is_some_and(|s| {
-            s.queued == Some(QueuedCast { lane, order })
-                && s.executing
+    pub(crate) fn operation_committing(&self, operation: OperationHandle) -> bool {
+        self.operation_store.casts.get(operation).is_some_and(|s| {
+            let record = self.operation_store.record(operation);
+            s.executing
                 && usize::from(s.stage) + 1
-                    >= self.rules.abilities
-                        [self.operation_store.record(s.operation).ability.0 as usize]
+                    >= self.rules.abilities[record.ability.0 as usize]
                         .cast_steps
                         .len()
         })
     }
 
-    pub(crate) fn queued_cast_executing(
-        &self,
-        caster: SlotHandle,
-        lane: usize,
-        order: ProductionOrderId,
-    ) -> bool {
-        self.abilities
-            .session(caster)
-            .is_some_and(|s| s.queued == Some(QueuedCast { lane, order }) && s.executing)
+    pub(crate) fn queued_cast_executing(&self, operation: OperationHandle) -> bool {
+        self.operation_store
+            .casts
+            .get(operation)
+            .is_some_and(|s| s.executing)
     }
 
     pub(crate) fn queued_cast_available(&self, caster: SlotHandle, ability: AbilityId) -> bool {
-        self.is_spatial(caster)
-            && self.abilities.session(caster).is_none()
-            && self.ability_cooldown_due(caster, ability).is_none()
+        self.is_spatial(caster) && self.ability_cooldown_due(caster, ability).is_none()
     }
 
     pub(crate) fn complete_queued_birth_before_notify(&mut self, caster: SlotHandle, cast: CastId) {
-        let queued = self
-            .abilities
-            .session(caster)
-            .filter(|s| s.id == cast)
-            .and_then(|s| s.queued);
-        if let Some(queued) = queued
-            && self.finish_queued_cast(queued.lane, queued.order, caster, true, false)
-        {
+        let Some(operation) = self.operation_store.casts.find(caster, cast) else {
+            return;
+        };
+        let Some(queued) = self.operation_store.record(operation).queue else {
+            return;
+        };
+        if self.finish_queued_cast(queued.lane, queued.id, caster, true, false) {
             self.note_queued_product_completed();
         }
     }

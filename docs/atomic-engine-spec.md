@@ -27,6 +27,8 @@
 
 [PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 使用 Rules V27 / State Hash V38 / Replay V36，配置角度门控、转弯倍率和跨格余量，调整绕障平滑、让格、编队和静态连通域预检。[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 已通过；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 覆盖 32 玩家、20,000 存活实体各配置 500 帧并比较双平台哈希。回放不测窗口手感或实际混战渲染性能。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。客户端改动保持 V27 / V38 / V36；实机窗口手感和 GPU 性能待测。[纯 INI 用例](../crates/engine-sim/tests/pathfinding_feel.rs)
 
+当前技能生命周期迁移代码使用 **Rules V27 / State Hash V39 / Replay V37**。冷却按实体代际与能力或武器槽键统一保存，账户和跨帧操作状态同时迁移；本批门禁与回放结果以实际运行记录为准，历史录像保留原源码版本用于校验。
+
 > [!NOTE]
 > **三项不走极端的务实权衡（架构推荐）**：
 > 1. **保留轻量 `[Armor]`/`[Warhead]` 数值倍率表作为 `Eff_DealDamage` 参数**：仅用纯数据表表达护甲继承倍率与溅射几何（兼顾 `Verses=0%` 自动跳选性能优化），其余全部附加效应（状态、截击、按弹头区分死亡动画）统一交由效果器与事件钩子表达。

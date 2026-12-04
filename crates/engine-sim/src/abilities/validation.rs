@@ -68,9 +68,9 @@ pub(crate) fn validate_cast_fields(
             || rules
                 .counters()
                 .get(cost.counter.0 as usize)
-                .is_none_or(|counter| counter.scope != Scope::House)
+                .is_none_or(|counter| !matches!(counter.scope, Scope::House | Scope::Entity))
     }) {
-        return Err("Cost (an active cast requires a positive House counter debit)");
+        return Err("Cost (requires a positive House or Entity counter debit)");
     }
     if ability
         .target_filter

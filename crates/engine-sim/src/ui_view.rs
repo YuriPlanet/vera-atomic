@@ -140,6 +140,8 @@ pub enum UiAbilityPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UiAbility {
     pub ability: AbilityId,
+    /// Whether a new operation can pay its immediate prepaid cost.
+    pub upfront_affordable: bool,
     pub cast: Option<CastId>,
     pub phase: UiAbilityPhase,
     pub progress: Option<UiProgress>,

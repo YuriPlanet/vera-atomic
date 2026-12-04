@@ -5,19 +5,6 @@
 use super::*;
 
 impl Sim {
-    pub(crate) fn weapon_payer(
-        &self,
-        shooter: SlotHandle,
-        ability: AbilityId,
-    ) -> Option<SlotTarget> {
-        let cost = self.rules.abilities[ability.0 as usize].cost?;
-        match self.rules.counters()[cost.counter.0 as usize].scope {
-            Scope::House => self.owner_slot(shooter).map(SlotTarget::House),
-            Scope::Entity => Some(SlotTarget::Entity(shooter)),
-            _ => None,
-        }
-    }
-
     pub(super) fn weapon_can_pay(
         &self,
         shooter: SlotHandle,
@@ -28,7 +15,7 @@ impl Sim {
             return Ok(true);
         };
         spend(budget)?;
-        Ok(self.operation_payment_allowed(self.weapon_payer(shooter, ability), cost))
+        Ok(self.operation_payment_allowed(self.resolve_ability_payer(shooter, ability), cost))
     }
 
     pub(super) fn weapon_start_allowed(

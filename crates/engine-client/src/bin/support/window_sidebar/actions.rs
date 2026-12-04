@@ -24,6 +24,16 @@ impl WindowSidebar {
         {
             return None;
         }
+        let def = host.rules().abilities.get(ability.0 as usize)?;
+        if def.queue_manager.is_none()
+            && !host
+                .sim()
+                .observe_ability(LOCAL_HOUSE, caster, ability)
+                .ok()?
+                .upfront_affordable
+        {
+            return None;
+        }
         self.preview = None;
         Some(Command::RequestAbility {
             house: LOCAL_HOUSE,
@@ -85,6 +95,14 @@ impl WindowSidebar {
                         if !host.rules().templates()[template.0 as usize]
                             .abilities
                             .contains(&ability)
+                        {
+                            return None;
+                        }
+                        if !host
+                            .sim()
+                            .observe_ability(LOCAL_HOUSE, entity, ability)
+                            .ok()?
+                            .upfront_affordable
                         {
                             return None;
                         }

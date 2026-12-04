@@ -130,10 +130,12 @@ impl Sim {
                         return Err((write.rule, DiagnosticKind::InvalidTopology));
                     };
                     budget.spend_topology(3 * def.footprint.len().max(1) + 1, write.rule)?;
-                    if local
-                        .iter()
-                        .any(|entry| !matches!(writes[entry.1].op, Write::Transform(..)))
-                        || !self.can_transform_topology(entity, template)
+                    if local.iter().any(|entry| {
+                        !matches!(
+                            writes[entry.1].op,
+                            Write::Transform(..) | Write::OperationDebit(..)
+                        )
+                    }) || !self.can_transform_topology(entity, template)
                     {
                         return Err((write.rule, DiagnosticKind::InvalidTopology));
                     }

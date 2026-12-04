@@ -169,7 +169,7 @@ fn sequential_relocation_then_impulse_does_not_leave_an_occupied_air_cell() {
     }])
     .unwrap();
     for x in [2, 4] {
-        let cast = sim.cast_session(caster).unwrap().id;
+        let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
             house: HouseId(0),
             caster,

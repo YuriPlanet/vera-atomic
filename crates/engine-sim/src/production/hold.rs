@@ -58,7 +58,10 @@ impl Sim {
                         lane.key == QueueKey::House(house, manager)
                     }
                     _ => false,
-                }) && lane.orders.iter().any(|order| order.id == id)
+                }) && lane
+                    .orders
+                    .iter()
+                    .any(|order| order.queue(&self.operation_store).id == id)
             });
         if !valid {
             self.production.diagnostics.push(ProductionDiagnostic {
@@ -67,31 +70,19 @@ impl Sim {
             return;
         }
         let index = index.expect("validated lane");
-        let mut lane = self.production.lanes[index].take().expect("validated lane");
+        let lane = self.production.lanes[index].take().expect("validated lane");
         let position = lane
             .orders
             .iter()
-            .position(|order| order.id == id)
+            .position(|order| order.queue(&self.operation_store).id == id)
             .expect("validated order");
-        if self
-            .operation_store
-            .record(lane.orders[position].operation)
-            .held
-            == held
-        {
+        if self.operation_store.record(lane.orders[position]).held == held {
             self.production.lanes[index] = Some(lane);
             return;
         }
-        self.production.unschedule(Ready {
-            due: lane.due,
-            factory: lane.factory,
-            index,
-        });
-        let manager = self.rules.abilities[self
-            .operation_store
-            .record(lane.orders[position].operation)
-            .ability
-            .0 as usize]
+        self.unschedule_production_lane(&lane);
+        let manager = self.rules.abilities
+            [self.operation_store.record(lane.orders[position]).ability.0 as usize]
             .queue_manager
             .expect("validated queue");
         let def = &self.rules.queue_managers[manager.0 as usize];
@@ -113,8 +104,8 @@ impl Sim {
         let rate = factory.map_or(0, |factory| {
             self.combined_modifier(factory, engine_schema::ModifierKind::BuildSpeed)
         });
-        let order = &mut lane.orders[position];
-        let record = self.operation_store.record_mut(order.operation);
+        let order = lane.orders[position];
+        let record = self.operation_store.record_mut(order);
         record.held = held;
         if let Some(clock) = &mut record.clock {
             clock.change_rate(
@@ -126,11 +117,10 @@ impl Sim {
                 },
             );
         }
-        let casting = order.casting;
-        let caster = order.factory;
+        let queue = record.queue.expect("queued operation");
         self.reschedule_next(lane);
-        if casting {
-            self.hold_queued_cast(caster, index, id, held);
+        if queue.casting {
+            self.hold_queued_cast(order, held);
         }
     }
 }

@@ -44,7 +44,7 @@ impl Sim {
         &self,
         factory: SlotHandle,
         ability: AbilityId,
-    ) -> Option<(HouseId, Option<AbilityCost>)> {
+    ) -> Option<ProductionCandidate> {
         if self.map.is_none()
             || !self.is_alive_slot(factory)
             || self.production.exhausted
@@ -52,7 +52,7 @@ impl Sim {
         {
             return None;
         }
-        let payer = self.owner_slot(factory)?;
+        let initiator_house = self.owner_slot(factory)?;
         if self.spatial_pose_slot(factory)?.layer != Layer::Ground {
             return None;
         }
@@ -84,7 +84,13 @@ impl Sim {
             def.cost,
             def.cost_mode.unwrap_or(CostMode::Prepay),
         );
-        (used < capacity).then_some((payer, admission_cost))
+        let payer = self.resolve_operation_payer(factory, initiator_house, def.cost)?;
+        (used < capacity).then_some(ProductionCandidate {
+            initiator_house,
+            payer,
+            cost: admission_cost,
+            key,
+        })
     }
 
     /// Commit an already arbitrated order. The caller owns the counter write.
@@ -92,15 +98,15 @@ impl Sim {
         &mut self,
         factory: SlotHandle,
         ability: AbilityId,
+        candidate: ProductionCandidate,
     ) -> Option<ProductionOrderId> {
-        let (payer, _) = self.production_candidate(factory, ability)?;
         let id = ProductionOrderId(self.production.next_id);
         if let Some(next) = self.production.next_id.checked_add(1) {
             self.production.next_id = next;
         } else {
             self.production.exhausted = true;
         }
-        let (key, _, _) = self.production_slots(factory, ability)?;
+        let key = candidate.key;
         let index = match key {
             QueueKey::Entity(factory, _) => factory.slot as usize,
             QueueKey::House(house, manager) => self
@@ -108,14 +114,15 @@ impl Sim {
                 .house_factories
                 .ensure_lane(house, manager)?,
         };
-        let operation = self.create_operation(ability, payer, None);
-        let order = Order {
+        let operation =
+            self.create_operation(ability, candidate.initiator_house, candidate.payer, None);
+        self.operation_store.record_mut(operation).queue = Some(QueueOperation {
             id,
-            operation,
             factory,
             casting: false,
             retry_due: None,
-        };
+            lane: index,
+        });
         if self.production.lanes.len() <= index {
             self.production.lanes.resize_with(index + 1, || None);
         }
@@ -123,16 +130,12 @@ impl Sim {
             key,
             index,
             factory,
-            due: u64::MAX,
-            charge_due: None,
+            ready: None,
+            charge: None,
             orders: VecDeque::new(),
         });
-        self.production.unschedule(Ready {
-            due: lane.due,
-            factory: lane.factory,
-            index: lane.index,
-        });
-        lane.orders.push_back(order);
+        self.unschedule_production_lane(&lane);
+        lane.orders.push_back(operation);
         self.reschedule_next(lane);
         self.production.count += 1;
         Some(id)
@@ -143,17 +146,18 @@ impl Sim {
         &mut self,
         factory: SlotHandle,
         ability: AbilityId,
-    ) -> Option<(ProductionOrderId, Option<CounterId>)> {
-        let (payer, cost) = self.production_candidate(factory, ability)?;
-        if let Some(cost) = cost
-            && !self.operation_payment_allowed(Some(SlotTarget::House(payer)), cost)
+    ) -> Option<(ProductionOrderId, Option<(PayerAccount, CounterId)>)> {
+        let candidate = self.production_candidate(factory, ability)?;
+        if let Some(cost) = candidate.cost
+            && !self.operation_payment_allowed(candidate.payer, cost)
         {
             return None;
         }
-        let id = self.enqueue_prepaid(factory, ability)?;
-        let changed = cost.and_then(|AbilityCost { counter, amount }| {
+        let id = self.enqueue_prepaid(factory, ability, candidate)?;
+        let changed = candidate.cost.and_then(|AbilityCost { counter, amount }| {
+            let payer = candidate.payer?;
             self.operation_write_counter(payer, counter, -amount)
-                .then_some(counter)
+                .then_some((payer, counter))
         });
         Some((id, changed))
     }

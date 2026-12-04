@@ -129,7 +129,7 @@ fn request(f: &mut Fixture) {
         .unwrap();
 }
 fn select(f: &mut Fixture, x: i32, y: i32) {
-    let cast = f.sim.cast_session(f.caster).unwrap().id;
+    let cast = f.sim.cast_sessions(f.caster).into_iter().next().unwrap().id;
     f.sim
         .step(&[Command::SelectAbilityTarget {
             house: HouseId(0),
@@ -145,7 +145,7 @@ fn original_chronosphere_captures_filters_and_retries_blocked_destination_on_sel
     let mut f = fixture("");
     request(&mut f);
     select(&mut f, 4, 4);
-    let cast = f.sim.cast_session(f.caster).unwrap();
+    let cast = f.sim.cast_sessions(f.caster).into_iter().next().unwrap();
     assert_eq!(cast.stage, 1);
     assert_eq!(
         cast.captured
@@ -155,7 +155,7 @@ fn original_chronosphere_captures_filters_and_retries_blocked_destination_on_sel
         vec![f.ally, f.enemy]
     );
     select(&mut f, 9, 9);
-    let blocked = f.sim.cast_session(f.caster).unwrap();
+    let blocked = f.sim.cast_sessions(f.caster).into_iter().next().unwrap();
     assert_eq!(blocked.phase, CastPhase::WaitingForTarget);
     assert!(blocked.selected.is_none());
     assert_eq!(f.sim.position(f.ally), Some(pos(4, 4)));
@@ -163,10 +163,10 @@ fn original_chronosphere_captures_filters_and_retries_blocked_destination_on_sel
     f.sim
         .step(&[Command::Despawn { entity: f.blocker }])
         .unwrap();
-    assert!(f.sim.cast_session(f.caster).is_some());
+    assert!(f.sim.cast_sessions(f.caster).into_iter().next().is_some());
     assert_eq!(f.sim.position(f.ally), Some(pos(4, 4)));
     select(&mut f, 9, 9);
-    assert!(f.sim.cast_session(f.caster).is_none());
+    assert!(f.sim.cast_sessions(f.caster).into_iter().next().is_none());
     assert_eq!(f.sim.position(f.ally), Some(pos(9, 9)));
     assert_eq!(f.sim.position(f.enemy), Some(pos(10, 9)));
     assert_eq!(f.sim.position(f.immune), Some(pos(4, 5)));
@@ -183,7 +183,7 @@ fn destroyed_captured_member_cancels_and_reused_slot_does_not_restore_session() 
     select(&mut f, 4, 4);
     let before = f.sim.state_hash();
     f.sim.step(&[Command::Despawn { entity: f.enemy }]).unwrap();
-    assert!(f.sim.cast_session(f.caster).is_none());
+    assert!(f.sim.cast_sessions(f.caster).into_iter().next().is_none());
     assert_ne!(f.sim.state_hash(), before);
     let old = f.enemy;
     f.sim
@@ -200,7 +200,7 @@ fn destroyed_captured_member_cancels_and_reused_slot_does_not_restore_session() 
         .unwrap();
     assert_ne!(replacement, old);
     assert!(!f.sim.is_alive(old));
-    assert!(f.sim.cast_session(f.caster).is_none());
+    assert!(f.sim.cast_sessions(f.caster).into_iter().next().is_none());
 }
 
 #[test]
@@ -221,7 +221,7 @@ fn prepay_and_installments_refund_on_cancel() {
             f.sim.counter(ScopeTarget::House(HouseId(0)), counter),
             Some(expected_after_one)
         );
-        let cast = f.sim.cast_session(f.caster).unwrap().id;
+        let cast = f.sim.cast_sessions(f.caster).into_iter().next().unwrap().id;
         f.sim
             .step(&[Command::CancelOperation {
                 house: HouseId(0),
@@ -262,7 +262,7 @@ fn pay_on_cast_is_atomic_and_cooldown_blocks_new_request() {
     );
     assert!(f.sim.ability_cooldown_until(f.caster, f.ability).is_some());
     request(&mut f);
-    assert!(f.sim.cast_session(f.caster).is_none());
+    assert!(f.sim.cast_sessions(f.caster).into_iter().next().is_none());
     assert!(
         f.sim
             .ability_diagnostics()
@@ -283,7 +283,15 @@ fn installment_waits_when_house_funds_are_short_then_continues() {
         .unwrap();
     request(&mut f);
     f.sim.step(&[]).unwrap();
-    assert_eq!(f.sim.cast_session(f.caster).unwrap().charged_frames, 0);
+    assert_eq!(
+        f.sim
+            .cast_sessions(f.caster)
+            .into_iter()
+            .next()
+            .unwrap()
+            .charged_frames,
+        0
+    );
     let hash = f.sim.state_hash();
     let view = f
         .sim
@@ -308,7 +316,15 @@ fn installment_waits_when_house_funds_are_short_then_continues() {
             delta: 40,
         }])
         .unwrap();
-    assert_eq!(f.sim.cast_session(f.caster).unwrap().charged_frames, 1);
+    assert_eq!(
+        f.sim
+            .cast_sessions(f.caster)
+            .into_iter()
+            .next()
+            .unwrap()
+            .charged_frames,
+        1
+    );
     assert!(
         !f.sim
             .observe_ability(HouseId(0), f.caster, f.ability)
@@ -319,7 +335,7 @@ fn installment_waits_when_house_funds_are_short_then_continues() {
         f.sim.counter(ScopeTarget::House(HouseId(0)), f.money),
         Some(20)
     );
-    let cast = f.sim.cast_session(f.caster).unwrap().id;
+    let cast = f.sim.cast_sessions(f.caster).into_iter().next().unwrap().id;
     f.sim
         .step(&[Command::CancelOperation {
             house: HouseId(0),
@@ -339,7 +355,7 @@ fn installment_waits_when_house_funds_are_short_then_continues() {
 fn stale_and_unauthorized_inputs_are_diagnostic_and_do_not_halt() {
     let mut f = fixture("");
     request(&mut f);
-    let id = f.sim.cast_session(f.caster).unwrap().id;
+    let id = f.sim.cast_sessions(f.caster).into_iter().next().unwrap().id;
     f.sim
         .step(&[
             Command::SelectAbilityTarget {
@@ -357,7 +373,7 @@ fn stale_and_unauthorized_inputs_are_diagnostic_and_do_not_halt() {
             },
         ])
         .unwrap();
-    let state = f.sim.cast_session(f.caster).unwrap();
+    let state = f.sim.cast_sessions(f.caster).into_iter().next().unwrap();
     assert_eq!(state.id, id);
     assert_eq!(state.stage, 0);
     assert!(
@@ -373,7 +389,15 @@ fn stale_and_unauthorized_inputs_are_diagnostic_and_do_not_halt() {
             .any(|d| d.kind == engine_sim::AbilityDiagnosticKind::InvalidCast)
     );
     select(&mut f, 4, 4);
-    assert_eq!(f.sim.cast_session(f.caster).unwrap().stage, 1);
+    assert_eq!(
+        f.sim
+            .cast_sessions(f.caster)
+            .into_iter()
+            .next()
+            .unwrap()
+            .stage,
+        1
+    );
 }
 
 #[test]
@@ -388,7 +412,7 @@ fn empty_capture_requires_another_first_selection() {
     let mut f = fixture("CostMode=PayOnCast\nCost=Money(30)\n");
     request(&mut f);
     select(&mut f, 15, 15);
-    let cast = f.sim.cast_session(f.caster).unwrap();
+    let cast = f.sim.cast_sessions(f.caster).into_iter().next().unwrap();
     assert_eq!(cast.stage, 0);
     assert!(cast.captured.is_empty());
     assert_eq!(
@@ -396,5 +420,13 @@ fn empty_capture_requires_another_first_selection() {
         Some(200)
     );
     select(&mut f, 4, 4);
-    assert_eq!(f.sim.cast_session(f.caster).unwrap().stage, 1);
+    assert_eq!(
+        f.sim
+            .cast_sessions(f.caster)
+            .into_iter()
+            .next()
+            .unwrap()
+            .stage,
+        1
+    );
 }

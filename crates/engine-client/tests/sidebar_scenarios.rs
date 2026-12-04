@@ -220,7 +220,15 @@ fn scenario(layer: &str, house_scope: bool) {
     }])
     .unwrap();
     assert!(!host.sim().has_tag(ScopeTarget::Entity(caster), area_marked));
-    assert_eq!(host.sim().cast_session(caster).unwrap().id, area_cast);
+    assert_eq!(
+        host.sim()
+            .cast_sessions(caster)
+            .into_iter()
+            .next()
+            .unwrap()
+            .id,
+        area_cast
+    );
     host.step(&[Command::SelectAbilityTarget {
         house: HouseId(0),
         caster,

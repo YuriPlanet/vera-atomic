@@ -284,7 +284,7 @@ fn queued_targeting_preserves_public_projection_and_paid_order() {
             (4, 0, 4)
         );
 
-        let snapshot = c.sim.cast_session(caster).unwrap();
+        let snapshot = c.sim.cast_sessions(caster).into_iter().next().unwrap();
         assert_eq!(
             (snapshot.id, snapshot.ability, snapshot.phase),
             (cast, c.queued, CastPhase::WaitingForTarget)
@@ -295,7 +295,7 @@ fn queued_targeting_preserves_public_projection_and_paid_order() {
                 snapshot.charge_frames,
                 snapshot.paid
             ),
-            (0, 0, 0)
+            (4, 4, 30)
         );
         let ability = c.sim.observe_ability(HouseId(0), caster, c.queued).unwrap();
         assert_eq!(
@@ -305,14 +305,19 @@ fn queued_targeting_preserves_public_projection_and_paid_order() {
         let progress = ability.progress.expect("queued cast projection");
         assert_eq!(
             (progress.whole, progress.fraction_q32, progress.total),
-            (0, 0, 0)
+            (4, 0, 4)
         );
     }
 
     let mut direct = case("Entity", "Prepay", 100, 30);
     let command = request(direct.entities[0], direct.direct);
     submit(&mut direct, command);
-    let snapshot = direct.sim.cast_session(direct.entities[0]).unwrap();
+    let snapshot = direct
+        .sim
+        .cast_sessions(direct.entities[0])
+        .into_iter()
+        .next()
+        .unwrap();
     let ability = direct
         .sim
         .observe_ability(HouseId(0), direct.entities[0], direct.direct)
@@ -350,7 +355,7 @@ fn cast_alias_and_queue_identity_cancel_only_once_across_cost_modes() {
                     .observe_production_operation(HouseId(0), operation)
                     .is_none()
             );
-            assert!(c.sim.cast_session(caster).is_none());
+            assert!(c.sim.cast_sessions(caster).into_iter().next().is_none());
             c.sim.step(&[]).unwrap();
             assert_eq!(balance(&c), 100);
         }
@@ -376,7 +381,14 @@ fn same_frame_requests_compete_for_shared_funds_in_command_order() {
                 matches!(admitted, OperationId::EntityCast { .. }),
                 direct_first
             );
-            assert_eq!(c.sim.cast_session(c.entities[0]).is_some(), direct_first);
+            assert_eq!(
+                c.sim
+                    .cast_sessions(c.entities[0])
+                    .into_iter()
+                    .next()
+                    .is_some(),
+                direct_first
+            );
             let queued_len = if scope == "House" {
                 c.sim.house_production_queue(HouseId(0), c.manager).len()
             } else {

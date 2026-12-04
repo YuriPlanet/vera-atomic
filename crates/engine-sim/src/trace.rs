@@ -263,7 +263,7 @@ impl Sim {
             Bucket::TilePulse(id) | Bucket::Timer(TimerKind::Signal(id)) => {
                 EventKind::CustomSignal(id)
             }
-            Bucket::StatusPulse | Bucket::Timer(TimerKind::AbilityCooldown(_)) => return None,
+            Bucket::StatusPulse => return None,
             Bucket::Damage(phase) => match phase {
                 Phase::PreArmor => EventKind::PreArmorDamage,
                 Phase::PreTake => EventKind::PreTakeDamage,

@@ -88,7 +88,7 @@ Effect=Eff_DestroyEntity(Self)";
         ability,
     }])
     .unwrap();
-    let cast = sim.cast_session(caster).unwrap().id;
+    let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
         house,
         caster,

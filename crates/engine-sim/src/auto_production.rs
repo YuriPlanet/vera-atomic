@@ -3,6 +3,8 @@
 
 //! Sparse, event-woken automatic production using the normal production escrow.
 
+mod local;
+
 use super::*;
 use crate::operations::{AdmissionOrder, AdmissionResult, OperationAdmission};
 use engine_schema::{AbilityId, TriggerMode, ValueInput, ValueOp};
@@ -33,6 +35,9 @@ pub(super) struct AutoProduction {
     mounts: Vec<storage::BitSet>,
     mount_counts: Vec<usize>,
     profiles: Vec<Vec<AbilityId>>,
+    local_costs: Vec<Vec<CounterId>>,
+    local: local::LocalWake,
+    local_first: bool,
     // Inclusive lower bound encoded as (slot << 32) | ability.
     cursors: Vec<u64>,
     dirty: u32,
@@ -117,7 +122,7 @@ fn watched_value_supported(rules: &Rules, input: ValueInput) -> bool {
 
 impl AutoProduction {
     pub(super) fn new(rules: &Rules, houses: usize) -> Self {
-        let profiles = rules
+        let profiles: Vec<Vec<AbilityId>> = rules
             .templates()
             .iter()
             .map(|entity| {
@@ -135,11 +140,30 @@ impl AutoProduction {
                 abilities
             })
             .collect();
+        let local_costs = profiles
+            .iter()
+            .map(|abilities| {
+                let mut counters: Vec<_> = abilities
+                    .iter()
+                    .filter_map(|ability| {
+                        let cost = rules.abilities[ability.0 as usize].cost?;
+                        (rules.counters()[cost.counter.0 as usize].scope == Scope::Entity)
+                            .then_some(cost.counter)
+                    })
+                    .collect();
+                counters.sort_unstable();
+                counters.dedup();
+                counters
+            })
+            .collect();
         let mut result = Self {
             slots: Vec::new(),
             mounts: vec![storage::BitSet::default(); houses],
             mount_counts: vec![0; houses],
             profiles,
+            local_costs,
+            local: local::LocalWake::default(),
+            local_first: true,
             cursors: vec![0; houses],
             dirty: 0,
             next_house: 0,
@@ -242,7 +266,12 @@ impl AutoProduction {
         }
     }
 
-    pub(super) fn wake_entity_counter(&mut self, entity: SlotHandle, counter: CounterId) {
+    pub(super) fn wake_entity_counter(
+        &mut self,
+        entity: SlotHandle,
+        counter: CounterId,
+        increased: bool,
+    ) {
         if self
             .condition_counters
             .get(counter.0 as usize)
@@ -250,6 +279,15 @@ impl AutoProduction {
             .unwrap_or(false)
         {
             self.wake_factory(entity);
+        }
+        if increased
+            && let Some(entry) = self.slots.get(entity.slot as usize).copied().flatten()
+            && entry.factory == entity
+            && self.local_costs[entry.template.0 as usize]
+                .binary_search(&counter)
+                .is_ok()
+        {
+            self.local.wake(entity);
         }
     }
 
@@ -292,6 +330,7 @@ impl AutoProduction {
         if entry.house != house || entry.factory != factory {
             return;
         }
+        self.local.remove(factory);
         self.slots[slot] = None;
         let i = house.0 as usize;
         self.mounts[i].set(slot, false);
@@ -329,6 +368,8 @@ impl AutoProduction {
         for &cursor in &self.cursors {
             h.u64(cursor);
         }
+        h.u8(self.local_first as u8);
+        self.local.hash(h);
         // Mounts and the dependency index are derived from live entities and rules.
     }
 }
@@ -348,15 +389,136 @@ impl Sim {
         derived: &mut usize,
         fused: &mut bool,
     ) {
-        if self.auto_production.dirty == 0 {
+        let has_local = self.auto_production.local.head().is_some();
+        let has_house = self.auto_production.dirty != 0;
+        if !has_local && !has_house {
+            return;
+        }
+        let local_first = if has_local && has_house {
+            let first = self.auto_production.local_first;
+            self.auto_production.local_first = !first;
+            first
+        } else {
+            has_local
+        };
+        let mut budget = AUTO_WORK_PER_FRAME;
+        if local_first {
+            self.advance_auto_local::<TRACE>(&mut budget, derived, fused);
+            self.advance_auto_houses::<TRACE>(&mut budget, derived, fused);
+        } else {
+            self.advance_auto_houses::<TRACE>(&mut budget, derived, fused);
+            self.advance_auto_local::<TRACE>(&mut budget, derived, fused);
+        }
+    }
+
+    /// Both wake sources use the same condition and payment path.
+    fn auto_mount_allowed(
+        &self,
+        mount: Mount,
+        house: HouseId,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        if !self.production_idle(mount.factory) {
+            return Ok(false);
+        }
+        let event = Event {
+            bucket: None,
+            subject: SlotTarget::Entity(mount.factory),
+            source: Some(mount.factory),
+            caster_house: Some(house),
+            target: Some(mount.factory),
+            target_cell: None,
+            depth: 0,
+            sequence_parent: None,
+        };
+        match self.check_operation_admission(
+            OperationAdmission {
+                ability: mount.ability,
+                event,
+                payment: None,
+                payment_work: false,
+                order: AdmissionOrder::ConditionFirst,
+            },
+            budget,
+        ) {
+            AdmissionResult::Allowed => Ok(true),
+            AdmissionResult::ConditionDenied | AdmissionResult::InsufficientFunds => Ok(false),
+            AdmissionResult::WorkLimit => Err(()),
+        }
+    }
+
+    fn commit_auto_mount<const TRACE: bool>(
+        &mut self,
+        mount: Mount,
+        eligible: bool,
+        derived: &mut usize,
+        fused: &mut bool,
+    ) {
+        if eligible
+            && let Some((_, changed)) = self.admit_production(mount.factory, mount.ability)
+            && let Some((payer, counter)) = changed
+        {
+            self.drain_immediate::<TRACE>(
+                Event::counter(payer.target(), counter, 0),
+                derived,
+                fused,
+            );
+        }
+    }
+
+    fn advance_auto_local<const TRACE: bool>(
+        &mut self,
+        budget: &mut usize,
+        derived: &mut usize,
+        fused: &mut bool,
+    ) {
+        while *budget > 0 && !*fused {
+            let Some((factory, cursor)) = self.auto_production.local.head() else {
+                break;
+            };
+            let Some(entry) = self
+                .auto_production
+                .slots
+                .get(factory.slot as usize)
+                .copied()
+                .flatten()
+                .filter(|entry| entry.factory == factory)
+            else {
+                self.auto_production.local.remove(factory);
+                continue;
+            };
+            let abilities = &self.auto_production.profiles[entry.template.0 as usize];
+            let Some(&ability) = abilities.get(cursor) else {
+                self.auto_production.local.remove(factory);
+                continue;
+            };
+            let count = abilities.len();
+            let mount = Mount { factory, ability };
+            *budget -= 1;
+            let Ok(eligible) = self.auto_mount_allowed(mount, entry.house, budget) else {
+                self.auto_production.local.defer(factory);
+                break;
+            };
+            // Advance before dispatch: income may enqueue a fresh pass.
+            self.auto_production.local.advance(factory, count);
+            self.commit_auto_mount::<TRACE>(mount, eligible, derived, fused);
+        }
+    }
+
+    fn advance_auto_houses<const TRACE: bool>(
+        &mut self,
+        budget: &mut usize,
+        derived: &mut usize,
+        fused: &mut bool,
+    ) {
+        if self.auto_production.dirty == 0 || *budget == 0 || *fused {
             return;
         }
         let houses = self.auto_production.mounts.len();
         let first_house = self.auto_production.next_house;
         self.auto_production.next_house = (first_house + 1) % houses;
-        let mut budget = AUTO_WORK_PER_FRAME;
         let mut visited = 0;
-        while visited < houses && budget > 0 && !*fused {
+        while visited < houses && *budget > 0 && !*fused {
             let house_index = (first_house + visited) % houses;
             visited += 1;
             let bit = 1u32 << house_index;
@@ -366,7 +528,7 @@ impl Sim {
             self.auto_production.dirty &= !bit;
             let house = HouseId(house_index as u32);
             loop {
-                if budget == 0 || *fused {
+                if *budget == 0 || *fused {
                     self.auto_production.dirty |= bit;
                     break;
                 }
@@ -376,49 +538,13 @@ impl Sim {
                     self.auto_production.dirty &= !bit;
                     break;
                 };
-                budget -= 1;
-                if !self.production_idle(mount.factory) {
-                    self.auto_production.cursors[house_index] = mount.next_cursor();
-                    continue;
-                }
-                let event = Event {
-                    bucket: None,
-                    subject: SlotTarget::Entity(mount.factory),
-                    source: Some(mount.factory),
-                    caster_house: Some(house),
-                    target: Some(mount.factory),
-                    target_cell: None,
-                    depth: 0,
-                    sequence_parent: None,
-                };
-                let eligible = match self.check_operation_admission(
-                    OperationAdmission {
-                        ability: mount.ability,
-                        event,
-                        payment: None,
-                        payment_work: false,
-                        order: AdmissionOrder::ConditionFirst,
-                    },
-                    &mut budget,
-                ) {
-                    AdmissionResult::Allowed => true,
-                    AdmissionResult::ConditionDenied | AdmissionResult::InsufficientFunds => false,
-                    AdmissionResult::WorkLimit => {
-                        self.auto_production.dirty |= bit;
-                        return;
-                    }
+                *budget -= 1;
+                let Ok(eligible) = self.auto_mount_allowed(mount, house, budget) else {
+                    self.auto_production.dirty |= bit;
+                    return;
                 };
                 self.auto_production.cursors[house_index] = mount.next_cursor();
-                if eligible
-                    && let Some((_, changed)) = self.admit_production(mount.factory, mount.ability)
-                    && let Some(counter) = changed
-                {
-                    self.drain_immediate::<TRACE>(
-                        Event::counter(SlotTarget::House(house), counter, 0),
-                        derived,
-                        fused,
-                    );
-                }
+                self.commit_auto_mount::<TRACE>(mount, eligible, derived, fused);
             }
         }
     }
@@ -427,7 +553,113 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine_map::{StaticMap, TerrainCell};
     use engine_schema::compile_ini;
+    use std::sync::Arc;
+
+    #[test]
+    fn entity_fee_credit_wakes_only_the_factory_without_restarting_house_scan() {
+        let ini = "[Counter:Money]\nScope=Entity\nMin=0\nMax=100\nInitial=0\n\
+            [Entity:Factory]\nAbilities=Build\nCounters=Money\n[Entity:Child]\n\
+            [QueueManager:Q]\nScope=Entity\nMode=SingleThread\nCapacity=1\nExitOffsets=Offset(1,0)\n\
+            [Ability:Build]\nTriggerMode=Auto\nQueueManager=Q\nChargeTime=100\n\
+            CostMode=Prepay\nCost=Money(30)\nProduceEntity=Child\n";
+        let compiled = compile_ini("local-fee-wake.ini", ini).unwrap();
+        let template = compiled.symbols.template("Factory").unwrap();
+        let money = compiled.symbols.counter("Money").unwrap();
+        let map = Arc::new(
+            StaticMap::from_cells(
+                (0..8)
+                    .map(|x| {
+                        (
+                            CellCoord { x, y: 0 },
+                            TerrainCell {
+                                land_type: 0,
+                                height: 0,
+                                blocked: false,
+                                edges: 15,
+                            },
+                        )
+                    })
+                    .collect(),
+            )
+            .unwrap(),
+        );
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map,
+        )
+        .unwrap();
+        let pos = |x: i64| Position {
+            x: SimFixed::from_bits((x << 32) + (1 << 31)),
+            y: SimFixed::from_bits(1 << 31),
+        };
+        sim.step(&[
+            Command::Spawn {
+                template,
+                house: HouseId(0),
+                position: pos(1),
+            },
+            Command::Spawn {
+                template,
+                house: HouseId(0),
+                position: pos(4),
+            },
+        ])
+        .unwrap();
+        let factories: Vec<_> = sim.entities().collect();
+        sim.auto_production.dirty = 0;
+        sim.auto_production.cursors[0] = 42;
+        sim.step(&[Command::AddCounter {
+            target: ScopeTarget::Entity(factories[1]),
+            counter: money,
+            delta: 30,
+        }])
+        .unwrap();
+        assert_eq!(sim.auto_production.cursors[0], 42);
+        assert!(sim.production_queue(factories[0]).is_empty());
+        assert_eq!(sim.production_queue(factories[1]).len(), 1);
+        assert_eq!(
+            sim.counter(ScopeTarget::Entity(factories[1]), money),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn local_queue_restarts_without_starving_others_and_discards_old_generation() {
+        let mut local = local::LocalWake::default();
+        let first = SlotHandle {
+            slot: 2,
+            generation: 1,
+        };
+        let second = SlotHandle {
+            slot: 3,
+            generation: 1,
+        };
+        local.wake(first);
+        local.wake(second);
+        local.defer(first);
+        assert_eq!(local.head(), Some((second, 0)));
+        local.defer(second);
+        local.advance(first, 2);
+        local.wake(first);
+        assert_eq!(local.head(), Some((second, 0)));
+        local.advance(second, 1);
+        assert_eq!(local.head(), Some((first, 1)));
+        local.advance(first, 2);
+        assert_eq!(local.head(), Some((first, 0)));
+        let replacement = SlotHandle {
+            slot: 2,
+            generation: 2,
+        };
+        local.wake(replacement);
+        local.remove(first);
+        assert_eq!(local.head(), Some((replacement, 0)));
+    }
 
     #[test]
     fn sparse_mounts_keep_slot_and_ability_order_across_generation_reuse() {

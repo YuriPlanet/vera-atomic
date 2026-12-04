@@ -261,7 +261,9 @@ fn record_combat(
             }],
             165 => {
                 let cast = sim
-                    .cast_session(unit)
+                    .cast_sessions(unit)
+                    .into_iter()
+                    .next()
                     .ok_or_else(|| io::Error::other("missing rally cast"))?
                     .id;
                 vec![Command::SelectAbilityTarget {
@@ -303,7 +305,7 @@ fn record_combat(
             166 => {
                 observed.rallied = sim.has_tag(target, rally_tag)
                     && !sim.has_tag(target, rally_selected)
-                    && sim.cast_session(unit).is_none()
+                    && sim.cast_sessions(unit).into_iter().next().is_none()
             }
             180 => observed.recovered_shield = charge(&sim)?,
             195 => observed.pre_impact_shield = charge(&sim)?,

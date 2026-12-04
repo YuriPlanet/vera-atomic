@@ -14,7 +14,8 @@ impl Sim {
         let mut candidates = Vec::new();
         let mut conflict = None;
         writes.retain(|write| {
-            let (SlotTarget::Entity(factory), Write::Enqueue(ability)) = (write.target, write.op)
+            let (SlotTarget::Entity(factory), Write::Enqueue(ability, _)) =
+                (write.target, write.op)
             else {
                 return true;
             };
@@ -22,11 +23,11 @@ impl Sim {
                 conflict = Some(conflict.map_or(write.rule, |previous: EffectOrigin| {
                     previous.min(write.rule)
                 }));
-            } else if let (Some((payer, cost)), Some((key, used, capacity))) = (
+            } else if let (Some(candidate), Some((key, used, capacity))) = (
                 self.production_candidate(factory, ability),
                 self.production_slots(factory, ability),
             ) {
-                candidates.push((key, factory, ability, payer, cost, used, capacity, *write));
+                candidates.push((key, factory, ability, candidate, used, capacity, *write));
             }
             false
         });
@@ -38,14 +39,15 @@ impl Sim {
         }
         // IDs of event rules never decide which request wins.
         candidates.sort_unstable_by_key(|entry| {
-            (entry.0, entry.1, entry.2, preferred_event(entry.7.event))
+            (entry.0, entry.1, entry.2, preferred_event(entry.6.event))
         });
         let mut keys: Vec<_> = candidates
             .iter()
             .filter_map(|entry| {
                 entry
-                    .4
-                    .map(|cost| (SlotTarget::House(entry.3), cost.counter))
+                    .3
+                    .cost
+                    .and_then(|cost| entry.3.payer.map(|payer| (payer.target(), cost.counter)))
             })
             .collect();
         keys.sort_unstable();
@@ -82,7 +84,7 @@ impl Sim {
         let mut global = self.production_global_slots();
         let mut lane = None;
         let mut reserved = 0usize;
-        for (key, factory, ability, payer, cost, used, capacity, write) in candidates {
+        for (key, factory, ability, candidate, used, capacity, write) in candidates {
             if lane != Some(key) {
                 lane = Some(key);
                 reserved = 0;
@@ -90,13 +92,12 @@ impl Sim {
             if global == 0 || used.saturating_add(reserved) >= capacity {
                 continue;
             }
-            if let Some(cost) = cost {
-                let target = SlotTarget::House(payer);
+            if let Some(cost) = candidate.cost {
+                let target = candidate.payer.expect("validated paid operation").target();
                 let i = keys
                     .binary_search(&(target, cost.counter))
                     .expect("cost key exists");
-                let minimum = i128::from(self.rules.counters()[cost.counter.0 as usize].min);
-                if balances[i].1 - i128::from(cost.amount) < minimum {
+                if !self.operation_balance_allows(cost.counter, balances[i].1, cost.amount) {
                     continue;
                 }
                 balances[i].1 -= i128::from(cost.amount);
@@ -114,7 +115,7 @@ impl Sim {
             }
             writes.push(PendingWrite {
                 target: SlotTarget::Entity(factory),
-                op: Write::Enqueue(ability),
+                op: Write::Enqueue(ability, Some(candidate)),
                 ..write
             });
             reserved += 1;

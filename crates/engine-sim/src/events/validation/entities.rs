@@ -109,6 +109,27 @@ pub(super) fn problem(
             Some(_) => return Some(Field("Locomotor.Mode is not executable")),
         }
     }
+    for ability in entity.weapon_slots.iter().filter_map(|id| {
+        rules
+            .weapon_slots
+            .get(id.0 as usize)
+            .and_then(|slot| slot.ability)
+    }) {
+        if rules
+            .abilities
+            .get(ability.0 as usize)
+            .and_then(|def| def.cost)
+            .is_some_and(|cost| {
+                rules
+                    .counters()
+                    .get(cost.counter.0 as usize)
+                    .is_some_and(|counter| counter.scope == Scope::Entity)
+                    && !entity.counters.contains(&cost.counter)
+            })
+        {
+            return Some(Ability(ability, "Cost Entity counter is not mounted"));
+        }
+    }
     if !super::super::weapons::supported(rules, event_rules, template, entity, has_map, effects) {
         return Some(Field(
             "Weapons.Slots or the mounted weapon's SearchArea, filters or Ability",
@@ -119,6 +140,15 @@ pub(super) fn problem(
         let Some(def) = rules.abilities.get(ability.0 as usize) else {
             return Some(Ability(ability, "Abilities reference"));
         };
+        if def.cost.is_some_and(|cost| {
+            rules
+                .counters()
+                .get(cost.counter.0 as usize)
+                .is_some_and(|counter| counter.scope == Scope::Entity)
+                && !entity.counters.contains(&cost.counter)
+        }) {
+            return Some(Ability(ability, "Cost Entity counter is not mounted"));
+        }
         if def.queue_manager.is_some() {
             if let Err(field) = production::validate_ability(rules, ability, has_map) {
                 return Some(Ability(ability, field));

@@ -145,6 +145,7 @@ fn target_feedback_uses_its_cast_and_stage_without_global_diagnostics() {
     };
     let target = AbilityTarget::Cell(CellCoord { x: 2, y: 3 });
     let mut view = engine_sim::UiAbility {
+        upfront_affordable: true,
         ability: step.ability,
         cast: Some(step.cast),
         phase: UiAbilityPhase::Resolving,

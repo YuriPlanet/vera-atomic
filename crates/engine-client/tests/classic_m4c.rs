@@ -107,7 +107,7 @@ fn classic_research_queue_and_timed_grant_use_authored_rules() {
             ability: place,
         }])
         .unwrap();
-        let cast = sim.cast_session(caster).unwrap().id;
+        let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
             house,
             caster,
@@ -263,7 +263,7 @@ fn classic_superweapon_admission_uses_each_houses_power() {
             ability: place,
         }])
         .unwrap();
-        let cast = sim.cast_session(caster).unwrap().id;
+        let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
             house,
             caster,
@@ -290,7 +290,10 @@ fn classic_superweapon_admission_uses_each_houses_power() {
         ability: launch,
     };
     sim.step(&[request(0, ids[0]), request(1, ids[1])]).unwrap();
-    assert!(ids.iter().all(|&id| sim.cast_session(id).is_none()));
+    assert!(
+        ids.iter()
+            .all(|&id| sim.cast_sessions(id).into_iter().next().is_none())
+    );
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::House(HouseId(0)),
         counter: supply,
@@ -307,6 +310,6 @@ fn classic_superweapon_admission_uses_each_houses_power() {
         .unwrap();
     assert!(powered.visible && powered.enabled);
     sim.step(&[request(0, ids[0]), request(1, ids[1])]).unwrap();
-    assert!(sim.cast_session(ids[0]).is_some());
-    assert!(sim.cast_session(ids[1]).is_none());
+    assert!(sim.cast_sessions(ids[0]).into_iter().next().is_some());
+    assert!(sim.cast_sessions(ids[1]).into_iter().next().is_none());
 }

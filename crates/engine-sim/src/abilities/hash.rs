@@ -7,26 +7,19 @@ impl Abilities {
     pub(crate) fn hash(&self, h: &mut crate::hash::Fnv) {
         h.u64(self.next_id);
         h.u8(self.exhausted as u8);
-        h.u64(self.sessions.len() as u64);
-        for session in &self.sessions {
-            let Some(s) = session else {
-                h.u8(0);
-                continue;
-            };
-            h.u8(1);
+    }
+}
+
+impl crate::operation_store::CastStore {
+    pub(crate) fn hash(&self, h: &mut crate::hash::Fnv) {
+        h.u64(self.len() as u64);
+        for s in self.by_slot() {
+            h.u32(s.operation.slot);
+            h.u32(s.operation.generation);
             h.u64(s.id.0);
             h.u32(s.caster.slot);
             h.u32(s.caster.generation);
-            h.u32(s.operation.slot);
-            h.u32(s.operation.generation);
             h.u32(u32::from(s.stage));
-            if let Some(queued) = s.queued {
-                h.u8(1);
-                h.u64(queued.lane as u64);
-                h.u64(queued.order.0);
-            } else {
-                h.u8(0);
-            }
             if let Some(selection) = s.selection {
                 h.u8(1);
                 if let Some(entity) = selection.entity {
@@ -56,14 +49,10 @@ impl Abilities {
                 h.u32(dx as u32);
                 h.u32(dy as u32);
             }
-        }
-        self.cooldowns.hash(h);
-        // Heap layout is derived; encode deadlines by stable caster slot.
-        h.u64(self.ready.len() as u64);
-        for item in self.ready.by_slot() {
-            h.u32(item.caster.slot);
-            h.u32(item.caster.generation);
-            h.u64(item.due);
+            h.u8(s.executing as u8);
+            h.u8(s.invalidated as u8);
+            h.u64(s.ready_due.unwrap_or(u64::MAX));
+            h.u64(s.ready_after_funds.unwrap_or(u64::MAX));
         }
     }
 }

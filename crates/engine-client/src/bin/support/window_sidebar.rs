@@ -283,7 +283,10 @@ impl WindowSidebar {
                     host.sim()
                         .observe_ability(LOCAL_HOUSE, id, placement)
                         .is_ok_and(|view| {
-                            view.phase == UiAbilityPhase::Idle && !view.busy && !view.suspended
+                            view.phase == UiAbilityPhase::Idle
+                                && view.upfront_affordable
+                                && !view.busy
+                                && !view.suspended
                         })
                 });
                 if allowed && idle {
@@ -472,7 +475,10 @@ impl WindowSidebar {
                     .sim()
                     .observe_ability(LOCAL_HOUSE, entity, ability)
                     .ok()?;
-                state.phase == UiAbilityPhase::Idle && !state.busy && !state.suspended
+                state.phase == UiAbilityPhase::Idle
+                    && state.upfront_affordable
+                    && !state.busy
+                    && !state.suspended
             };
             if ready {
                 if found.is_some_and(|existing| existing != ability) {

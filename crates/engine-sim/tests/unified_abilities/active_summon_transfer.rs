@@ -94,7 +94,7 @@ fn active_cell_summon_waits_for_space_then_transfers_and_detaches() {
         ability,
     }])
     .unwrap();
-    let cast = sim.cast_session(source).unwrap().id;
+    let cast = sim.cast_sessions(source).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
         house: HouseId(0),
         caster: source,
@@ -108,7 +108,9 @@ fn active_cell_summon_waits_for_space_then_transfers_and_detaches() {
     assert_eq!(sim.counter(house, completed), Some(0));
     assert!(sim.entities().all(|id| sim.template(id) != Some(child)));
     let session = sim
-        .cast_session(source)
+        .cast_sessions(source)
+        .into_iter()
+        .next()
         .expect("blocked cast waits for another target");
     assert_eq!(session.id, cast);
     assert!(session.selected.is_none());
@@ -201,7 +203,7 @@ fn newborn_rebinds_when_its_caster_destroys_itself_in_the_birth_bucket() {
         ability,
     }])
     .unwrap();
-    let cast = sim.cast_session(ids[0]).unwrap().id;
+    let cast = sim.cast_sessions(ids[0]).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
         house: HouseId(0),
         caster: ids[0],
@@ -262,7 +264,7 @@ fn simultaneous_losses_filter_candidates_after_all_detach_contributions() {
             ability,
         }])
         .unwrap();
-        let cast = sim.cast_session(source).unwrap().id;
+        let cast = sim.cast_sessions(source).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
             house: HouseId(0),
             caster: source,
@@ -291,7 +293,7 @@ fn simultaneous_losses_filter_candidates_after_all_detach_contributions() {
         ability: burn,
     }])
     .unwrap();
-    let cast = sim.cast_session(sources[0]).unwrap().id;
+    let cast = sim.cast_sessions(sources[0]).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
         house: HouseId(0),
         caster: sources[0],
@@ -347,7 +349,7 @@ fn simultaneous_transfers_skip_a_planned_cycle_and_choose_the_third_candidate() 
             ability,
         }])
         .unwrap();
-        let cast = sim.cast_session(source).unwrap().id;
+        let cast = sim.cast_sessions(source).into_iter().next().unwrap().id;
         sim.step(&[Command::SelectAbilityTarget {
             house: HouseId(0),
             caster: source,
@@ -375,7 +377,7 @@ fn simultaneous_transfers_skip_a_planned_cycle_and_choose_the_third_candidate() 
         ability: burn,
     }])
     .unwrap();
-    let cast = sim.cast_session(sources[0]).unwrap().id;
+    let cast = sim.cast_sessions(sources[0]).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
         house: HouseId(0),
         caster: sources[0],

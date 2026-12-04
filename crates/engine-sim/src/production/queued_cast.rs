@@ -52,9 +52,10 @@ impl Sim {
             .get(lane)
             .and_then(Option::as_ref)
             .is_some_and(|lane| {
-                lane.orders
-                    .iter()
-                    .any(|order| order.id == id && order.casting && order.factory == caster)
+                lane.orders.iter().any(|order| {
+                    let queue = order.queue(&self.operation_store);
+                    queue.id == id && queue.casting && queue.factory == caster
+                })
             });
         matches && self.remove_production_order(lane, id, !success && refund, false)
     }

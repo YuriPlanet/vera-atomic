@@ -201,12 +201,17 @@ impl Sim {
         let mut no_effect = false;
         let accepted = result.and_then(|()| {
             if !eject && let Some(cost) = self.rules.abilities[ability.0 as usize].cost {
-                let Some(target) = self.weapon_payer(source, ability) else {
+                let Some(payer) = self.resolve_ability_payer(source, ability) else {
                     no_effect = true;
                     return Ok(false);
                 };
-                let debit =
-                    PendingWrite::ability_debit(event, origin, target, cost.counter, cost.amount);
+                let debit = PendingWrite::ability_debit(
+                    event,
+                    origin,
+                    payer.target(),
+                    cost.counter,
+                    cost.amount,
+                );
                 if !self.attach_ability_debit(
                     event,
                     &mut writes,
@@ -420,6 +425,7 @@ impl Sim {
         frame_fused: &mut bool,
     ) {
         let mut elapsed = std::mem::take(&mut self.elapsed_timers);
+        self.cooldowns.expire(self.frame);
         self.timers.take_due(self.frame, &mut elapsed);
         for occurrences in elapsed.chunk_by(|first, next| first.target == next.target) {
             if *frame_fused {

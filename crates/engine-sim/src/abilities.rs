@@ -10,13 +10,12 @@ pub(crate) mod charge;
 mod hash;
 mod hold;
 mod queued;
-use crate::operation_store::{OperationHandle, OperationRecord};
-use crate::slot_deadline::{SlotDeadline, SlotDeadlineHeap};
+use crate::operation_store::{OperationHandle, OperationRecord, OperationStore, PayerAccount};
+use crate::slot_deadline::SlotDeadlineHeap;
 use crate::work_clock::WorkClock;
 mod validation;
 mod view;
 use capture::Watcher;
-use queued::QueuedCast;
 pub(super) use validation::{validate_active_ability, validate_cast_fields};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -100,17 +99,19 @@ struct StepInfo {
     target_filter: Option<engine_schema::FilterId>,
     capture_area: Option<engine_schema::SearchAreaId>,
 }
-struct Session {
-    id: CastId,
-    caster: SlotHandle,
-    operation: OperationHandle,
+pub(crate) struct Session {
+    pub(crate) id: CastId,
+    pub(crate) caster: SlotHandle,
+    pub(crate) operation: OperationHandle,
+    pub(crate) caster_index: usize,
     stage: u16,
-    queued: Option<QueuedCast>,
     selection: Option<Selection>,
     captured: CapturedGroup,
     watcher_indices: Vec<usize>,
     executing: bool,
     invalidated: bool,
+    ready_due: Option<u64>,
+    ready_after_funds: Option<u64>,
 }
 type CapturedGroup = Vec<(SlotHandle, i32, i32)>;
 impl Session {
@@ -120,37 +121,24 @@ impl Session {
             id: self.id,
             caster: self.caster,
             operation: self.operation,
+            caster_index: self.caster_index,
             stage: self.stage,
-            queued: self.queued,
             selection: self.selection,
             captured: Vec::new(),
             watcher_indices: Vec::new(),
             executing: self.executing,
             invalidated: self.invalidated,
+            ready_due: self.ready_due,
+            ready_after_funds: self.ready_after_funds,
         }
-    }
-}
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Ready {
-    pub(crate) due: u64,
-    pub(crate) caster: SlotHandle,
-}
-impl SlotDeadline for Ready {
-    fn owner(self) -> SlotHandle {
-        self.caster
-    }
-    fn frame(self) -> u64 {
-        self.due
     }
 }
 #[derive(Default)]
 pub(super) struct Abilities {
-    sessions: Vec<Option<Session>>,
     watchers: Vec<Vec<Watcher>>,
     capture_count: usize,
-    pub(super) cooldowns: crate::cooldowns::Cooldowns,
-    ready: SlotDeadlineHeap<Ready>,
-    charge_schedule: charge::ChargeSchedule,
+    ready: SlotDeadlineHeap<OperationHandle>,
+    charge_schedule: charge::ChargeSchedule<OperationHandle>,
     charge_started: bool,
     next_id: u64,
     exhausted: bool,
@@ -169,7 +157,7 @@ pub(super) struct CastExecution<'a> {
     pub(super) target_cell: Option<CellCoord>,
     pub(super) captured: &'a [(SlotHandle, i32, i32)],
     /// On the final stage this must be arbitrated in the same transaction as effects.
-    pub(super) pay_on_cast: Option<(CounterId, i64)>,
+    pub(super) pay_on_cast: Option<(PayerAccount, CounterId, i64)>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CastStepResult {
@@ -179,24 +167,63 @@ pub(super) enum CastStepResult {
 }
 
 impl Abilities {
-    fn session(&self, caster: SlotHandle) -> Option<&Session> {
-        self.sessions
-            .get(caster.slot as usize)
-            .and_then(Option::as_ref)
-            .filter(|s| s.caster == caster)
-    }
-    fn session_mut(&mut self, caster: SlotHandle) -> Option<&mut Session> {
-        self.sessions
-            .get_mut(caster.slot as usize)
-            .and_then(Option::as_mut)
-            .filter(|s| s.caster == caster)
-    }
     fn reject(&mut self, kind: AbilityDiagnosticKind) {
         self.diagnostics.push(AbilityDiagnostic { kind });
     }
 }
 
 impl Sim {
+    fn cast_ready_key(
+        store: &OperationStore,
+        operation: OperationHandle,
+    ) -> (u64, SlotHandle, CastId) {
+        let session = store.casts.get(operation).expect("scheduled cast");
+        (
+            session.ready_due.expect("scheduled deadline"),
+            session.caster,
+            session.id,
+        )
+    }
+
+    fn remove_cast_ready(&mut self, operation: OperationHandle) {
+        let store = &self.operation_store;
+        self.abilities
+            .ready
+            .remove_by(operation, |op| Self::cast_ready_key(store, op));
+        if let Some(session) = self.operation_store.casts.get_mut(operation) {
+            session.ready_due = None;
+        }
+    }
+
+    fn set_cast_ready(&mut self, operation: OperationHandle, due: u64) {
+        self.remove_cast_ready(operation);
+        self.operation_store
+            .casts
+            .get_mut(operation)
+            .expect("live cast")
+            .ready_due = Some(due);
+        let store = &self.operation_store;
+        self.abilities
+            .ready
+            .set_by(operation, |op| Self::cast_ready_key(store, op));
+    }
+
+    fn pop_cast_ready(&mut self) -> Option<(OperationHandle, u64)> {
+        let store = &self.operation_store;
+        let operation = self.abilities.ready.pop_due_by(
+            self.frame,
+            |op| Self::cast_ready_key(store, op).0,
+            |op| Self::cast_ready_key(store, op),
+        )?;
+        let due = self
+            .operation_store
+            .casts
+            .get_mut(operation)?
+            .ready_due
+            .take()?;
+        Some((operation, due))
+    }
+
     fn cast_is_held(&self, session: &Session) -> bool {
         self.operation_store.record(session.operation).held
     }
@@ -207,11 +234,9 @@ impl Sim {
     pub fn ability_work(&self) -> AbilityWork {
         AbilityWork {
             ready_pending: self.abilities.ready.len() + self.abilities.charge_schedule.len(),
-            due_deferred: self
-                .abilities
-                .ready
-                .head()
-                .is_some_and(|node| node.due <= self.frame),
+            due_deferred: self.abilities.ready.head().is_some_and(|node| {
+                Self::cast_ready_key(&self.operation_store, node).0 <= self.frame
+            }),
             ..self.abilities.work
         }
     }
@@ -222,15 +247,20 @@ impl Sim {
         let caster = self.registry.get(caster)?;
         self.ability_cooldown_due(caster, ability)
     }
-    fn ability_counter_delta(&mut self, house: HouseId, counter: CounterId, delta: i64) {
-        let target = SlotTarget::House(house);
-        if self.operation_write_counter(house, counter, delta) {
+    fn ability_counter_delta(&mut self, payer: PayerAccount, counter: CounterId, delta: i64) {
+        let target = payer.target();
+        if self.operation_write_counter(payer, counter, delta) {
             self.operation_counter_events
                 .push(Event::counter(target, counter, 0));
         }
     }
-    fn can_pay_ability(&self, house: HouseId, counter: CounterId, amount: i64) -> bool {
-        self.operation_can_pay(house, counter, amount)
+    fn can_pay_ability(
+        &self,
+        payer: Option<PayerAccount>,
+        counter: CounterId,
+        amount: i64,
+    ) -> bool {
+        self.operation_payment_allowed(payer, engine_schema::AbilityCost { counter, amount })
     }
     pub(super) fn reset_ability_diagnostics(&mut self) {
         self.abilities.diagnostics.clear();
@@ -275,7 +305,10 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::Unsupported);
             return None;
         }
-        if self.abilities.session(caster).is_some() {
+        if self.operation_store.casts.iter_caster(caster).any(|op| {
+            let record = self.operation_store.record(op);
+            record.queue.is_none() && record.ability == ability
+        }) {
             self.abilities.reject(AbilityDiagnosticKind::Busy);
             return None;
         }
@@ -290,13 +323,17 @@ impl Sim {
         let duration = def.charge_time.unwrap_or(0) as u64;
         let cost = def.cost;
         let mode = def.cost_mode.unwrap_or(CostMode::Prepay);
+        let Some(payer) = self.resolve_operation_payer(caster, house, cost) else {
+            self.abilities.reject(AbilityDiagnosticKind::Unsupported);
+            return None;
+        };
         let upfront_cost = OperationRecord::upfront_cost(cost, mode);
         match self.check_request_admission(
             house,
             caster,
             ability,
             None,
-            upfront_cost,
+            upfront_cost.map(|cost| (payer, cost)),
             crate::operations::AdmissionOrder::ConditionFirst,
         ) {
             crate::operations::AdmissionResult::Allowed => {}
@@ -322,33 +359,35 @@ impl Sim {
             self.abilities.exhausted = true;
         }
         let rate = self.combined_modifier(caster, engine_schema::ModifierKind::RechargeSpeed);
-        let index = caster.slot as usize;
-        if self.abilities.sessions.len() <= index {
-            self.abilities.sessions.resize_with(index + 1, || None);
-        }
         let operation = self.create_operation(
             ability,
             house,
+            payer,
             Some(WorkClock::new(duration, self.frame, rate)),
         );
-        self.abilities.sessions[index] = Some(Session {
-            id,
-            caster,
+        self.operation_store.casts.insert(
             operation,
-            stage: 0,
-            queued: None,
-            selection: None,
-            captured: Vec::new(),
-            watcher_indices: Vec::new(),
-            executing: false,
-            invalidated: false,
-        });
+            Session {
+                id,
+                caster,
+                operation,
+                caster_index: 0,
+                stage: 0,
+                selection: None,
+                captured: Vec::new(),
+                watcher_indices: Vec::new(),
+                executing: false,
+                invalidated: false,
+                ready_due: None,
+                ready_after_funds: None,
+            },
+        );
         if let Some(cost) = upfront_cost
             && cost.amount > 0
         {
-            self.ability_counter_delta(house, cost.counter, -cost.amount);
+            self.ability_counter_delta(payer.expect("cost has payer"), cost.counter, -cost.amount);
         }
-        self.schedule_charge(caster);
+        self.schedule_charge(operation);
         Some(id)
     }
     pub(super) fn select_active_target(
@@ -366,16 +405,17 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCaster);
             return;
         }
-        let Some(session) = self.abilities.session(caster) else {
+        let Some(handle) = self.operation_store.casts.find(caster, cast) else {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCast);
             return;
         };
-        if session.id != cast {
-            self.abilities.reject(AbilityDiagnosticKind::InvalidCast);
-            return;
-        }
+        let session = self
+            .operation_store
+            .casts
+            .get(handle)
+            .expect("indexed cast");
         let operation = self.operation_store.record(session.operation);
-        if operation.payer != house || self.owner_slot(caster) != Some(house) {
+        if operation.initiator_house != house || self.owner_slot(caster) != Some(house) {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
             return;
         }
@@ -414,16 +454,17 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
             return;
         }
-        self.abilities.session_mut(caster).unwrap().selection = Some(Selection {
+        self.operation_store
+            .casts
+            .get_mut(handle)
+            .unwrap()
+            .selection = Some(Selection {
             public: target,
             entity,
             cell,
             prepared: false,
         });
-        self.abilities.ready.set(Ready {
-            due: self.frame,
-            caster,
-        });
+        self.set_cast_ready(handle, self.frame);
     }
     pub(super) fn cancel_active_ability(
         &mut self,
@@ -435,145 +476,171 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCaster);
             return;
         };
-        let Some(s) = self.abilities.session(caster) else {
+        let Some(handle) = self.operation_store.casts.find(caster, id) else {
             self.abilities.reject(AbilityDiagnosticKind::InvalidCast);
             return;
         };
-        if s.id != id {
-            self.abilities.reject(AbilityDiagnosticKind::InvalidCast);
-            return;
-        }
-        if self.operation_store.record(s.operation).payer != house
+        if self.operation_store.record(handle).initiator_house != house
             || self.owner_slot(caster) != Some(house)
         {
             self.abilities.reject(AbilityDiagnosticKind::NotOwner);
             return;
         }
-        self.finish_session_cast(caster, false, true);
+        self.finish_session_cast(handle, false, true);
     }
-    fn remove_cast(&mut self, caster: SlotHandle, refund: bool) {
-        let Some(s) = self
-            .abilities
-            .sessions
-            .get_mut(caster.slot as usize)
-            .and_then(Option::take)
-        else {
-            return;
-        };
-        if s.caster != caster {
-            self.abilities.sessions[caster.slot as usize] = Some(s);
-            return;
-        }
-        self.abilities.ready.remove(caster);
-        self.abilities.charge_schedule.remove(caster);
-        let record = *self.operation_store.record(s.operation);
-        if s.queued.is_none()
-            && record.waiting_for_funds
-            && let Some(cost) = record.cost
-        {
-            self.abilities
-                .charge_schedule
-                .unblock((record.payer, cost.counter), caster);
-        }
-        self.abilities
-            .remove_watchers(s.caster, s.id, &s.captured, &s.watcher_indices);
-        if s.queued.is_none() && refund {
-            self.credit_operation_refund(record);
-        }
-        self.operation_store.release(s.operation);
+    fn remove_cast(&mut self, operation: OperationHandle, refund: bool) {
+        self.remove_cast_retiring(operation, refund, &[]);
     }
-    /// Resolve captured and caster invalidations once against the event pre-state.
-    pub(super) fn invalidated_cast_operations(
-        &self,
-        entities: &[SlotHandle],
-    ) -> Vec<(OperationHandle, bool)> {
+
+    fn remove_cast_retiring(
+        &mut self,
+        operation: OperationHandle,
+        refund: bool,
+        retiring: &[SlotHandle],
+    ) {
+        if self.operation_store.casts.get(operation).is_none() {
+            return;
+        }
+        self.remove_cast_ready(operation);
+        self.remove_charge(operation);
+        let session = self
+            .operation_store
+            .casts
+            .remove(operation)
+            .expect("live cast");
+        let record = *self.operation_store.record(operation);
+        self.remove_cast_watchers(operation, &session.captured, &session.watcher_indices);
+        if record.queue.is_none() && refund {
+            self.credit_operation_refund(record, retiring);
+        }
+        self.release_operation(operation);
+    }
+
+    fn affected_casts(&self, entities: &[SlotHandle]) -> Vec<OperationHandle> {
         let mut affected = Vec::new();
         for &entity in entities {
             if let Some(watchers) = self.abilities.watchers.get(entity.slot as usize) {
                 affected.extend(
                     watchers
                         .iter()
-                        .filter(|watcher| watcher.member == entity)
-                        .map(|watcher| (watcher.caster, watcher.cast)),
+                        .filter(|w| w.member == entity)
+                        .map(|w| w.operation),
                 );
             }
-            if let Some(session) = self.abilities.session(entity) {
-                affected.push((entity, session.id));
-            }
+            affected.extend(self.operation_store.casts.for_caster(entity));
         }
-        affected.sort_unstable();
+        affected.sort_unstable_by_key(|&op| {
+            self.operation_store.casts.get(op).map(|s| (s.caster, s.id))
+        });
         affected.dedup();
         affected
+    }
+
+    /// Resolve captured and caster invalidations against one event pre-state.
+    pub(super) fn invalidated_cast_operations(
+        &self,
+        entities: &[SlotHandle],
+    ) -> Vec<(OperationHandle, bool)> {
+        self.affected_casts(entities)
             .into_iter()
-            .filter_map(|(caster, id)| {
-                let session = self
-                    .abilities
-                    .session(caster)
-                    .filter(|session| session.id == id)?;
-                let record = self.operation_store.record(session.operation);
+            .filter_map(|operation| {
+                let session = self.operation_store.casts.get(operation)?;
+                let record = self.operation_store.record(operation);
                 let steps = self.rules.abilities[record.ability.0 as usize]
                     .cast_steps
                     .len();
                 if session.executing && usize::from(session.stage) + 1 >= steps {
                     return None;
                 }
-                if session.queued.is_some() {
-                    Some((session.operation, true))
+                if record.queue.is_some() {
+                    Some((operation, true))
                 } else {
                     (record.paid > 0 && record.cost.is_some() && !record.refund_committed)
-                        .then_some((session.operation, false))
+                        .then_some((operation, false))
                 }
             })
             .collect()
     }
+
     pub(super) fn remove_ability_entity(&mut self, entity: SlotHandle) {
-        let mut affected: Vec<_> = self
-            .abilities
-            .watchers
-            .get(entity.slot as usize)
-            .into_iter()
-            .flatten()
-            .filter(|watcher| watcher.member == entity)
-            .map(|watcher| (watcher.caster, watcher.cast))
-            .collect();
-        if let Some(s) = self.abilities.session(entity) {
-            affected.push((entity, s.id));
-        }
-        affected.sort_unstable();
-        affected.dedup();
+        let affected = self.affected_casts(&[entity]);
         let mut refunds = Vec::new();
-        for (caster, id) in affected {
-            let Some(s) = self
-                .abilities
-                .session(caster)
-                .filter(|s| s.id == id)
+        for operation in affected {
+            let Some(session) = self
+                .operation_store
+                .casts
+                .get(operation)
                 .map(Session::metadata)
             else {
                 continue;
             };
-            if s.executing {
-                self.abilities.session_mut(caster).unwrap().invalidated = true;
+            if session.executing {
+                self.operation_store
+                    .casts
+                    .get_mut(operation)
+                    .unwrap()
+                    .invalidated = true;
                 continue;
             }
-            let record = *self.operation_store.record(s.operation);
-            if s.queued.is_none() {
-                refunds.extend(record.refund_credit());
+            let record = *self.operation_store.record(operation);
+            if record.queue.is_none() {
+                refunds.extend(self.operation_refund_credit(record, &[]));
             }
-            if let Some(queued) = s.queued {
-                self.remove_cast(caster, false);
+            if let Some(queued) = record.queue {
+                self.remove_cast(operation, false);
                 self.finish_queued_cast(
                     queued.lane,
-                    queued.order,
-                    caster,
+                    queued.id,
+                    session.caster,
                     false,
                     !record.refund_committed,
                 );
             } else {
-                self.remove_cast(caster, false);
+                self.remove_cast(operation, false);
             }
         }
         self.credit_operation_refunds(&mut refunds);
         self.retire_ability_cooldowns(entity);
+    }
+
+    pub(crate) fn cancel_payer_cast_operations(
+        &mut self,
+        entity: SlotHandle,
+        refund: bool,
+        retiring: &[SlotHandle],
+    ) {
+        let mut operations = Vec::new();
+        self.operation_store
+            .visit_payer_operations(entity, |operation| operations.push(operation));
+        operations.sort_unstable();
+        for operation in operations {
+            let Some(session) = self
+                .operation_store
+                .casts
+                .get(operation)
+                .map(Session::metadata)
+            else {
+                continue;
+            };
+            let record = *self.operation_store.record(operation);
+            if record.queue.is_some() {
+                continue;
+            }
+            if session.executing {
+                let steps = self.rules.abilities[record.ability.0 as usize]
+                    .cast_steps
+                    .len();
+                if usize::from(session.stage) + 1 < steps {
+                    self.operation_store
+                        .casts
+                        .get_mut(operation)
+                        .unwrap()
+                        .invalidated = true;
+                }
+                continue;
+            }
+            self.remove_cast_retiring(operation, refund, retiring);
+        }
     }
     fn start_cast_cooldown(&mut self, session: &Session) {
         let ability = self.operation_store.record(session.operation).ability;

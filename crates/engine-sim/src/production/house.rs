@@ -137,6 +137,29 @@ impl HouseFactories {
             .map(|member| member.handle)
     }
 
+    fn eligible(
+        &self,
+        sim: &Sim,
+        house: HouseId,
+        manager: QueueManagerId,
+        ability: AbilityId,
+        handle: SlotHandle,
+    ) -> bool {
+        self.members
+            .get(handle.slot as usize)
+            .copied()
+            .flatten()
+            .is_some_and(|member| member.handle == handle && member.house == house)
+            && sim.is_alive_slot(handle)
+            && sim.owner_slot(handle) == Some(house)
+            && sim
+                .spatial_pose_slot(handle)
+                .is_some_and(|pose| pose.layer == Layer::Ground)
+            && sim
+                .template_slot(handle)
+                .is_some_and(|id| rules_ability(&sim.rules, id, ability, manager))
+    }
+
     /// Prefer the lane's last factory, then choose the lowest eligible slot.
     pub(super) fn choose(
         &self,
@@ -146,26 +169,11 @@ impl HouseFactories {
         ability: AbilityId,
         preferred: SlotHandle,
     ) -> Option<SlotHandle> {
-        let valid = |handle: SlotHandle| {
-            self.members
-                .get(handle.slot as usize)
-                .copied()
-                .flatten()
-                .is_some_and(|member| member.handle == handle && member.house == house)
-                && sim.is_alive_slot(handle)
-                && sim.owner_slot(handle) == Some(house)
-                && sim
-                    .spatial_pose_slot(handle)
-                    .is_some_and(|pose| pose.layer == Layer::Ground)
-                && sim
-                    .template_slot(handle)
-                    .is_some_and(|id| rules_ability(&sim.rules, id, ability, manager))
-        };
-        if valid(preferred) {
+        if self.eligible(sim, house, manager, ability, preferred) {
             return Some(preferred);
         }
         self.candidates(house, ability)
-            .find(|&handle| valid(handle))
+            .find(|&handle| self.eligible(sim, house, manager, ability, handle))
     }
 
     /// Prefer the current producer; otherwise use the first available slot.
@@ -176,9 +184,21 @@ impl HouseFactories {
         manager: QueueManagerId,
         ability: AbilityId,
         preferred: SlotHandle,
+        lane: &Lane,
     ) -> Option<SlotHandle> {
+        let mut occupied: Vec<_> = lane
+            .orders
+            .iter()
+            .filter_map(|operation| {
+                let queue = operation.queue(&sim.operation_store);
+                queue.casting.then_some(queue.factory)
+            })
+            .collect();
+        occupied.sort_unstable();
+        occupied.dedup();
         let available = |candidate| {
-            self.choose(sim, house, manager, ability, candidate) == Some(candidate)
+            self.eligible(sim, house, manager, ability, candidate)
+                && occupied.binary_search(&candidate).is_err()
                 && sim.queued_cast_available(candidate, ability)
         };
         if available(preferred) {
@@ -210,10 +230,13 @@ impl Sim {
                         self,
                         house,
                         manager,
-                        self.operation_store.record(order.operation).ability,
-                        order.factory,
+                        self.operation_store.record(*order).ability,
+                        order.queue(&self.operation_store).factory,
                     )
-                    .filter(|&factory| !order.casting || factory == order.factory)
+                    .filter(|&factory| {
+                        let queue = order.queue(&self.operation_store);
+                        !queue.casting || factory == queue.factory
+                    })
                     .map(|factory| (index, factory))
             })
             .take(concurrency)
@@ -285,19 +308,16 @@ impl Sim {
                 continue;
             };
             if !lane.orders.iter().any(|order| {
-                changed_factory.is_none_or(|factory| factory == order.factory)
+                changed_factory
+                    .is_none_or(|factory| factory == order.queue(&self.operation_store).factory)
                     && self.rules.templates()[template.0 as usize]
                         .abilities
-                        .contains(&self.operation_store.record(order.operation).ability)
+                        .contains(&self.operation_store.record(*order).ability)
             }) {
                 self.production.lanes[index] = Some(lane);
                 continue;
             }
-            self.production.unschedule(Ready {
-                due: lane.due,
-                factory: lane.factory,
-                index,
-            });
+            self.unschedule_production_lane(&lane);
             self.reschedule_next(lane);
         }
     }

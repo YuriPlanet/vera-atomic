@@ -25,9 +25,15 @@ impl Sim {
             .collect();
         destroyed.sort_unstable_by_key(|(entity, write)| (*entity, write.rule));
         destroyed.dedup_by_key(|(entity, _)| *entity);
-        let explicit = destroyed.len();
-        for index in 0..explicit {
+        let mut expanded = crate::storage::BitSet::default();
+        let mut index = 0;
+        while index < destroyed.len() {
             let (entity, write) = destroyed[index];
+            index += 1;
+            if expanded.contains(entity.slot as usize) {
+                continue;
+            }
+            expanded.set(entity.slot as usize, true);
             let contained = self.container_children(entity);
             let attached = self.attachment_children(entity);
             budget.spend_topology(contained.len() + attached.len(), write.rule)?;
@@ -55,6 +61,13 @@ impl Sim {
         retired.dedup();
         let mut invalidated =
             self.prepare_ownership_and_transforms(writes, budget, &destroyed_entities)?;
+        // Once lifecycle conflicts are checked, fees follow ordinary counter
+        // arbitration and are committed before transform retirement.
+        for write in writes.iter_mut() {
+            if let Write::OperationDebit(counter, amount) = write.op {
+                write.op = Write::Counter(counter, amount);
+            }
+        }
         let topology: Vec<_> = writes
             .iter()
             .filter_map(|write| {
@@ -234,42 +247,36 @@ impl Sim {
         refundable.append(&mut invalidated);
         refundable.sort_unstable_by_key(|(entity, write)| (*entity, write.rule));
         refundable.dedup_by_key(|(entity, _)| *entity);
-        let mut refund_operations = Vec::new();
+        let mut affected_operations = Vec::new();
         for &(factory, write) in &refundable {
             if self.is_alive_slot(factory) {
                 self.visit_production_refund_operations(factory, |operation| {
-                    refund_operations.push(operation);
-                    self.append_operation_refund(writes, operation, write);
+                    affected_operations.push((operation, write));
                 });
+                self.operation_store
+                    .visit_payer_operations(factory, |operation| {
+                        if !self.operation_committing(operation) {
+                            affected_operations.push((operation, write));
+                        }
+                    });
             }
         }
-        // Queue entries have distinct owners; this sorted prefix identifies
-        // operations already credited through their retiring factory.
-        refund_operations.sort_unstable();
-        let factory_count = refund_operations.len();
         if let Some(&(_, origin)) = refundable
             .iter()
             .min_by_key(|(_, write)| (write.target, write.rule))
         {
             let invalidated: Vec<_> = refundable.iter().map(|(entity, _)| *entity).collect();
-            for (operation, queued) in self.invalidated_cast_operations(&invalidated) {
-                if refund_operations[..factory_count]
-                    .binary_search(&operation)
-                    .is_ok()
-                {
-                    continue;
-                }
-                let record = self.operation_store.record(operation);
-                let credit = record.refund_credit().is_some();
-                // A queued session is marked even if it has no credit, matching
-                // invalidation cleanup of a still-executing selection session.
-                if queued || credit {
-                    refund_operations.push(operation);
-                    if credit {
-                        self.append_operation_refund(writes, operation, origin);
-                    }
-                }
+            for (operation, _) in self.invalidated_cast_operations(&invalidated) {
+                affected_operations.push((operation, origin));
             }
+        }
+        affected_operations.sort_unstable_by_key(|(operation, write)| (*operation, write.rule));
+        affected_operations.dedup_by_key(|(operation, _)| *operation);
+        let mut refund_operations = Vec::with_capacity(affected_operations.len());
+        for (operation, origin) in affected_operations {
+            budget.spend_topology(1, origin.rule)?;
+            refund_operations.push(operation);
+            self.append_operation_refund(writes, operation, origin, &retired);
         }
         self.prepare_enqueues(writes, &enqueue_blocked)?;
         let has_transfers = writes
@@ -459,18 +466,15 @@ impl Sim {
         writes: &mut Vec<PendingWrite>,
         operation: crate::operation_store::OperationHandle,
         origin: PendingWrite,
+        retired: &[SlotHandle],
     ) {
-        let record = self.operation_store.record(operation);
-        let cost = record.cost.expect("refundable operation cost");
+        let record = *self.operation_store.record(operation);
+        let Some(((payer, counter), amount)) = self.operation_refund_credit(record, retired) else {
+            return;
+        };
         writes.push(PendingWrite {
-            target: SlotTarget::House(record.payer),
-            op: Write::Counter(
-                cost.counter,
-                CounterWrite {
-                    amount: i128::from(record.paid),
-                    set: None,
-                },
-            ),
+            target: payer.target(),
+            op: Write::Counter(counter, CounterWrite { amount, set: None }),
             rule: origin.rule,
             event: origin.event,
             damage_origin: None,

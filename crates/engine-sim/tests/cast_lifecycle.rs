@@ -76,7 +76,7 @@ fn stale_selected_entity_is_cleared_before_delayed_payment() {
         ability,
     }])
     .unwrap();
-    let cast = sim.cast_session(caster).unwrap().id;
+    let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
     sim.step(&[Command::SelectAbilityTarget {
         house: HouseId(0),
         caster,
@@ -84,7 +84,14 @@ fn stale_selected_entity_is_cleared_before_delayed_payment() {
         target: AbilityTarget::Entity(victim),
     }])
     .unwrap();
-    assert!(sim.cast_session(caster).unwrap().selected.is_some());
+    assert!(
+        sim.cast_sessions(caster)
+            .into_iter()
+            .next()
+            .unwrap()
+            .selected
+            .is_some()
+    );
     sim.step(&[
         Command::Despawn { entity: victim },
         Command::Spawn {
@@ -104,7 +111,7 @@ fn stale_selected_entity_is_cleared_before_delayed_payment() {
         .find(|&id| sim.position(id) == Some(position(1)))
         .unwrap();
     assert_ne!(victim, replacement);
-    let session = sim.cast_session(caster).unwrap();
+    let session = sim.cast_sessions(caster).into_iter().next().unwrap();
     assert_eq!(session.phase, CastPhase::WaitingForTarget);
     assert!(session.selected.is_none());
     assert_eq!(

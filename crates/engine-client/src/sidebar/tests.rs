@@ -39,6 +39,7 @@ fn id(bits: u64) -> EntityId {
 }
 fn ability(id: u32) -> Ability {
     Ability {
+        upfront_affordable: true,
         ability: id,
         cast: None,
         phase: AbilityPhase::Idle,

@@ -64,6 +64,7 @@ pub enum AbilityTarget {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ability {
     pub ability: u32,
+    pub upfront_affordable: bool,
     pub cast: Option<u64>,
     pub phase: AbilityPhase,
     pub progress: Option<Progress>,

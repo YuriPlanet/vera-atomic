@@ -93,7 +93,7 @@ fn active_start_condition_and_hold_preserve_house_isolation() {
         ability,
     };
     sim.step(&[request(0, entities[0])]).unwrap();
-    assert!(sim.cast_session(entities[0]).is_none());
+    assert!(sim.cast_sessions(entities[0]).into_iter().next().is_none());
     assert!(
         sim.ability_diagnostics()
             .iter()
@@ -107,8 +107,13 @@ fn active_start_condition_and_hold_preserve_house_isolation() {
     .unwrap();
     sim.step(&[request(0, entities[0]), request(1, entities[1])])
         .unwrap();
-    assert!(sim.cast_session(entities[1]).is_none());
-    let cast = sim.cast_session(entities[0]).unwrap().id;
+    assert!(sim.cast_sessions(entities[1]).into_iter().next().is_none());
+    let cast = sim
+        .cast_sessions(entities[0])
+        .into_iter()
+        .next()
+        .unwrap()
+        .id;
     let operation = OperationId::EntityCast {
         entity: entities[0],
         cast,
@@ -122,7 +127,7 @@ fn active_start_condition_and_hold_preserve_house_isolation() {
     for _ in 0..5 {
         sim.step(&[]).unwrap();
     }
-    assert!(sim.cast_session(entities[0]).is_some());
+    assert!(sim.cast_sessions(entities[0]).into_iter().next().is_some());
     assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), result), Some(0));
     sim.step(&[Command::SetProductionHold {
         house: HouseId(0),

@@ -66,7 +66,11 @@ fn placement_budget_exhaustion_is_an_error_and_does_not_charge() {
                 target: None,
                 target_cell: Some(CellCoord { x: 1, y: 0 }),
                 captured: &[],
-                pay_on_cast: Some((money, 5)),
+                pay_on_cast: Some((
+                    crate::operation_store::PayerAccount::House(HouseId(0)),
+                    money,
+                    5
+                )),
             },
             &mut derived,
             &mut fused
@@ -166,7 +170,11 @@ Op={op}
                         target: None,
                         target_cell: None,
                         captured: &[],
-                        pay_on_cast: Some((money, 5)),
+                        pay_on_cast: Some((
+                            crate::operation_store::PayerAccount::House(HouseId(0)),
+                            money,
+                            5
+                        )),
                     },
                     &mut derived,
                     &mut fused
@@ -202,7 +210,11 @@ Op={op}
                             target: None,
                             target_cell: None,
                             captured: &[],
-                            pay_on_cast: Some((money, 5)),
+                            pay_on_cast: Some((
+                                crate::operation_store::PayerAccount::House(HouseId(0)),
+                                money,
+                                5
+                            )),
                         },
                         &mut derived,
                         &mut fused
@@ -392,7 +404,11 @@ Effects=Eff_Heal(Self,1)";
         target: None,
         target_cell: None,
         captured: &[],
-        pay_on_cast: Some((money, 5)),
+        pay_on_cast: Some((
+            crate::operation_store::PayerAccount::House(HouseId(0)),
+            money,
+            5,
+        )),
     };
     sim.set_rule_trace_enabled(true);
     sim.begin_rule_trace();

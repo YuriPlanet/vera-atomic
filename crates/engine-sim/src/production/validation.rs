@@ -48,7 +48,7 @@ pub(crate) fn validate_ability(
             "QueueManager.Scope",
         ),
         (
-            manager.capacity.is_none_or(|n| n > 0),
+            manager.capacity.is_none_or(|n| (1..=256).contains(&n)),
             "QueueManager.Capacity",
         ),
         (
@@ -78,10 +78,10 @@ pub(crate) fn validate_ability(
                 || rules
                     .counters()
                     .get(cost.counter.0 as usize)
-                    .is_none_or(|counter| counter.scope != Scope::House)
+                    .is_none_or(|counter| !matches!(counter.scope, Scope::House | Scope::Entity))
         })
     {
-        return Err("Cost (paid production requires a positive House counter debit)");
+        return Err("Cost (paid production requires a positive House or Entity counter debit)");
     }
     let conditions_ok = if def.trigger_mode == Some(TriggerMode::Auto) {
         auto_production::start_conditions_supported(rules, ability)

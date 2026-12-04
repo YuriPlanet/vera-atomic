@@ -1,9 +1,8 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::abilities::Ready;
 use crate::operation_store::{OperationHandle, OperationRecord};
-use crate::slot_deadline::SlotDeadlineHeap;
+use crate::slot_deadline::{DirectSlot, SlotDeadline, SlotDeadlineHeap};
 use crate::storage::BitSet;
 use crate::work_clock::WORK_PER_FRAME;
 use crate::*;
@@ -11,7 +10,7 @@ use engine_schema::CostMode;
 
 pub(crate) enum InstallmentResult {
     Settled,
-    InsufficientFunds { house: HouseId, counter: CounterId },
+    InsufficientFunds,
 }
 
 impl OperationRecord {
@@ -27,95 +26,88 @@ impl OperationRecord {
     }
 }
 
-type ChargeFunds = ((HouseId, CounterId), Vec<SlotHandle>);
-
-#[derive(Default)]
-pub(crate) struct ChargeSchedule {
+pub(crate) struct ChargeSchedule<T: SlotDeadline> {
     frequent: BitSet,
     frequent_count: usize,
-    deadlines: SlotDeadlineHeap<Ready>,
-    funds: Vec<ChargeFunds>,
-    batch: Vec<Ready>,
+    frequent_owners: Vec<Option<T::Owner>>,
+    deadlines: SlotDeadlineHeap<T>,
+    batch: Vec<T>,
 }
 
-impl ChargeSchedule {
+impl<T: SlotDeadline> Default for ChargeSchedule<T> {
+    fn default() -> Self {
+        Self {
+            frequent: BitSet::default(),
+            frequent_count: 0,
+            frequent_owners: Vec::new(),
+            deadlines: SlotDeadlineHeap::default(),
+            batch: Vec::new(),
+        }
+    }
+}
+
+impl<T: SlotDeadline> ChargeSchedule<T> {
     pub(super) fn len(&self) -> usize {
         self.frequent_count + self.deadlines.len()
     }
 
-    pub(crate) fn remove(&mut self, caster: SlotHandle) {
-        let slot = caster.slot as usize;
-        if self.frequent.contains(slot) {
+    pub(crate) fn remove_by<K: Ord>(&mut self, owner: T::Owner, key: impl Fn(T) -> K) {
+        let slot = owner.slot();
+        if self.frequent_owners.get(slot).copied().flatten() == Some(owner) {
+            self.frequent_owners[slot] = None;
             self.frequent.set(slot, false);
             self.frequent_count -= 1;
         }
-        self.deadlines.remove(caster);
+        self.deadlines.remove_by(owner, key);
     }
 
-    pub(crate) fn block(&mut self, key: (HouseId, CounterId), caster: SlotHandle) {
-        let row = match self.funds.binary_search_by_key(&key, |entry| entry.0) {
-            Ok(row) => &mut self.funds[row].1,
-            Err(index) => {
-                self.funds.insert(index, (key, Vec::new()));
-                &mut self.funds[index].1
+    pub(crate) fn set_due_by<K: Ord>(
+        &mut self,
+        ready: T,
+        due: u64,
+        frame: u64,
+        key: impl Fn(T) -> K,
+    ) {
+        let owner = ready.owner();
+        self.remove_by(owner, &key);
+        if due <= frame.saturating_add(1) {
+            let slot = owner.slot();
+            if self.frequent_owners.len() <= slot {
+                self.frequent_owners.resize(slot + 1, None);
             }
-        };
-        if let Err(index) = row.binary_search(&caster) {
-            row.insert(index, caster);
-        }
-    }
-
-    pub(crate) fn unblock(&mut self, key: (HouseId, CounterId), caster: SlotHandle) {
-        let Ok(index) = self.funds.binary_search_by_key(&key, |entry| entry.0) else {
-            return;
-        };
-        let row = &mut self.funds[index].1;
-        if let Ok(index) = row.binary_search(&caster) {
-            row.remove(index);
-        }
-        if row.is_empty() {
-            self.funds.remove(index);
-        }
-    }
-
-    pub(crate) fn set_due(&mut self, ready: Ready, frame: u64) {
-        self.remove(ready.caster);
-        if ready.due <= frame.saturating_add(1) {
-            self.frequent.set(ready.caster.slot as usize, true);
+            assert!(self.frequent_owners[slot].is_none());
+            self.frequent_owners[slot] = Some(owner);
+            self.frequent.set(slot, true);
             self.frequent_count += 1;
         } else {
-            self.deadlines.set(ready);
+            self.deadlines.set_by(ready, key);
         }
     }
 
-    pub(crate) fn take_funds(&mut self, key: (HouseId, CounterId)) -> Vec<SlotHandle> {
-        match self.funds.binary_search_by_key(&key, |entry| entry.0) {
-            Ok(index) => self.funds.remove(index).1,
-            Err(_) => Vec::new(),
-        }
-    }
-
-    pub(crate) fn collect_due(
+    pub(crate) fn collect_due_by<K: Ord>(
         &mut self,
         frame: u64,
-        due_for_slot: impl Fn(usize) -> Option<Ready>,
-    ) -> Vec<Ready> {
+        due_for_slot: impl Fn(usize) -> Option<T>,
+        due: impl Fn(T) -> u64,
+        key: impl Fn(T) -> K,
+    ) -> Vec<T> {
         let mut batch = std::mem::take(&mut self.batch);
-        while let Some(ready) = self.deadlines.pop_due(frame) {
+        while let Some(ready) = self.deadlines.pop_due_by(frame, &due, &key) {
             batch.push(ready);
         }
         for slot in self.frequent.iter_from(0) {
             if let Some(ready) = due_for_slot(slot)
-                && ready.due <= frame
+                && self.frequent_owners[slot] == Some(ready.owner())
+                && due(ready) <= frame
             {
                 batch.push(ready);
             }
         }
-        batch.sort_unstable();
+        batch.sort_unstable_by_key(|&item| key(item));
         batch
     }
 
-    pub(crate) fn reuse_batch(&mut self, batch: Vec<Ready>) {
+    pub(crate) fn reuse_batch(&mut self, batch: Vec<T>) {
         self.batch = batch;
     }
 }
@@ -137,7 +129,14 @@ impl Sim {
         if installment <= 0 {
             return InstallmentResult::Settled;
         }
-        if !self.operation_can_pay(record.payer, cost.counter, installment) {
+        let payer = record.payer.expect("paid operation payer");
+        if !self.operation_payment_allowed(
+            Some(payer),
+            engine_schema::AbilityCost {
+                counter: cost.counter,
+                amount: installment,
+            },
+        ) {
             let payable = record.next_charge_work().saturating_sub(WORK_PER_FRAME);
             let current = self.operation_store.record_mut(operation);
             current
@@ -146,40 +145,14 @@ impl Sim {
                 .expect("operation clock")
                 .pause_at(self.frame, payable);
             current.waiting_for_funds = true;
-            return InstallmentResult::InsufficientFunds {
-                house: record.payer,
-                counter: cost.counter,
-            };
+            self.operation_store.block_funds(operation);
+            return InstallmentResult::InsufficientFunds;
         }
-        if self.operation_write_counter(record.payer, cost.counter, -installment) {
-            self.operation_counter_events.push(Event::counter(
-                SlotTarget::House(record.payer),
-                cost.counter,
-                0,
-            ));
+        if self.operation_write_counter(payer, cost.counter, -installment) {
+            self.operation_counter_events
+                .push(Event::counter(payer.target(), cost.counter, 0));
         }
         self.operation_store.record_mut(operation).paid += installment;
         InstallmentResult::Settled
-    }
-
-    pub(crate) fn operation_can_pay(
-        &self,
-        house: HouseId,
-        counter: CounterId,
-        amount: i64,
-    ) -> bool {
-        self.operation_payment_allowed(
-            Some(SlotTarget::House(house)),
-            engine_schema::AbilityCost { counter, amount },
-        )
-    }
-
-    pub(crate) fn operation_write_counter(
-        &mut self,
-        house: HouseId,
-        counter: CounterId,
-        delta: i64,
-    ) -> bool {
-        self.add_counter(SlotTarget::House(house), counter, delta)
     }
 }

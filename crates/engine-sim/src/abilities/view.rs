@@ -31,10 +31,32 @@ impl Sim {
         ability: AbilityId,
     ) -> crate::ui_view::UiAbility {
         use crate::ui_view::{UiAbility, UiAbilityPhase, UiProgress};
-        let cooldown_until = self.observed_ability_cooldown_due(caster, ability);
-        let session = self.abilities.session(caster);
-        let active =
-            session.filter(|s| self.operation_store.record(s.operation).ability == ability);
+        let cooldown_until = self.ability_cooldown_due(caster, ability);
+        let def = &self.rules.abilities[ability.0 as usize];
+        let upfront = crate::operation_store::OperationRecord::upfront_cost(
+            def.cost,
+            def.cost_mode.unwrap_or(CostMode::Prepay),
+        );
+        let upfront_affordable = upfront.is_none_or(|cost| {
+            self.operation_payment_allowed(self.resolve_ability_payer(caster, ability), cost)
+        });
+        let direct = self
+            .operation_store
+            .casts
+            .iter_caster(caster)
+            .filter_map(|op| self.operation_store.casts.get(op))
+            .find(|s| {
+                let record = self.operation_store.record(s.operation);
+                record.ability == ability && record.queue.is_none()
+            });
+        let active = direct.or_else(|| {
+            self.operation_store
+                .casts
+                .iter_caster(caster)
+                .filter_map(|op| self.operation_store.casts.get(op))
+                .filter(|s| self.operation_store.record(s.operation).ability == ability)
+                .min_by_key(|s| s.id)
+        });
         let phase = if let Some(s) = active {
             if !self.operation_store.record(s.operation).charge_complete {
                 UiAbilityPhase::Charging
@@ -59,27 +81,23 @@ impl Sim {
         };
         UiAbility {
             ability,
+            upfront_affordable,
             cast: active.map(|s| s.id),
             phase,
             progress: active.map(|s| {
                 UiProgress::from_clock(
-                    if s.queued.is_some() {
-                        WorkClock::new(0, self.frame, 0)
-                    } else {
-                        self.operation_store
-                            .record(s.operation)
-                            .clock
-                            .expect("direct operation clock")
-                    },
+                    self.operation_store
+                        .record(s.operation)
+                        .clock
+                        .expect("started operation clock"),
                     self.frame,
                 )
             }),
             stage: active.map(|s| s.stage),
             selected: active.and_then(|s| s.selection.map(|v| v.public)),
             cooldown_until,
-            waiting_for_funds: active.is_some_and(|s| {
-                s.queued.is_none() && self.operation_store.record(s.operation).waiting_for_funds
-            }),
+            waiting_for_funds: active
+                .is_some_and(|s| self.operation_store.record(s.operation).waiting_for_funds),
             suspended: active.is_some_and(|s| self.cast_is_held(s) || !self.is_spatial(caster)),
             zero_speed: active.is_some_and(|s| {
                 let record = self.operation_store.record(s.operation);
@@ -89,19 +107,32 @@ impl Sim {
                     && !record.held
                     && self.is_spatial(caster)
             }),
-            busy: session.is_some(),
+            busy: direct.is_some(),
         }
     }
 
-    pub fn cast_session(&self, caster: EntityId) -> Option<CastSnapshot> {
+    pub fn cast_session(&self, caster: EntityId, cast: CastId) -> Option<CastSnapshot> {
         let handle = self.registry.get(caster)?;
-        let s = self.abilities.session(handle)?;
-        let record = self.operation_store.record(s.operation);
-        let clock = if s.queued.is_some() {
-            WorkClock::new(0, self.frame, 0)
-        } else {
-            record.clock.expect("direct operation clock")
+        let operation = self.operation_store.casts.find(handle, cast)?;
+        self.cast_snapshot(caster, operation)
+    }
+
+    pub fn cast_sessions(&self, caster: EntityId) -> Vec<CastSnapshot> {
+        let Some(handle) = self.registry.get(caster) else {
+            return Vec::new();
         };
+        self.operation_store
+            .casts
+            .for_caster(handle)
+            .into_iter()
+            .filter_map(|operation| self.cast_snapshot(caster, operation))
+            .collect()
+    }
+
+    fn cast_snapshot(&self, caster: EntityId, operation: OperationHandle) -> Option<CastSnapshot> {
+        let s = self.operation_store.casts.get(operation)?;
+        let record = self.operation_store.record(s.operation);
+        let clock = record.clock.expect("started operation clock");
         let captured = s
             .captured
             .iter()
@@ -110,7 +141,7 @@ impl Sim {
         Some(CastSnapshot {
             id: s.id,
             caster,
-            house: record.payer,
+            house: record.initiator_house,
             ability: record.ability,
             stage: s.stage,
             phase: if !record.charge_complete {
@@ -123,7 +154,7 @@ impl Sim {
             charged_frames: (clock.progress_at(self.frame) / crate::work_clock::WORK_PER_FRAME)
                 as u64,
             charge_frames: clock.duration(),
-            paid: if s.queued.is_some() { 0 } else { record.paid },
+            paid: record.paid,
             captured,
             selected: s.selection.map(|s| s.public),
         })

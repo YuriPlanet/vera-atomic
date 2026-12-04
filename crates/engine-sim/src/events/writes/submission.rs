@@ -181,6 +181,7 @@ impl Sim {
                     ..Event::counter(write.target, id, event.depth + 1)
                 });
             }
+            Write::OperationDebit(..) => unreachable!("operation debit must be normalized"),
             Write::Signal(id, timer) => {
                 let target = TimerTarget::from_subject(write.target).expect("valid timer target");
                 let kind = TimerKind::Signal(id);
@@ -319,12 +320,16 @@ impl Sim {
                 self.tile_resources.set_amount(cell, resource, amount);
             }
             Write::PreventDeath => self.damage.prevent_death = true,
-            Write::Enqueue(ability) => {
+            Write::Enqueue(ability, candidate) => {
                 let SlotTarget::Entity(factory) = write.target else {
                     unreachable!()
                 };
-                self.enqueue_prepaid(factory, ability)
-                    .expect("preflighted production admission");
+                self.enqueue_prepaid(
+                    factory,
+                    ability,
+                    candidate.expect("preflighted production admission"),
+                )
+                .expect("preflighted production admission");
             }
             Write::Move(cell) => {
                 let SlotTarget::Entity(entity) = write.target else {
