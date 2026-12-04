@@ -101,3 +101,104 @@ fn pursuit_candidates_and_retry_cache_use_effective_terrain_capability() {
         "retry delay must not return illegal cached destination"
     );
 }
+
+#[test]
+fn unreachable_chase_destination_retries_after_reaching_its_projected_cell() {
+    let compiled = compile_ini(
+        "chase-projection.ini",
+        "[Locomotor:Walk]\nMode=GroundTrack\nSpeed=0.5\n[Entity:Unit]\nLocomotor=Walk\n",
+    )
+    .unwrap();
+    let template = compiled.symbols.template("Unit").unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..3)
+                .flat_map(|y| {
+                    (0..7).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                land_type: 0,
+                                height: 0,
+                                blocked: x == 3,
+                                edges: 15,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map,
+    )
+    .unwrap();
+    let current = CellCoord { x: 2, y: 1 };
+    sim.step(&[Command::Spawn {
+        template,
+        house: HouseId(0),
+        position: Position::at_cell_center(current),
+    }])
+    .unwrap();
+    let id = sim.entities().next().unwrap();
+    let entity = sim.registry.get(id).unwrap();
+    sim.movement.units.insert(entity.slot, Unit::default());
+    let target = CellCoord { x: 5, y: 1 };
+    let first = sim.chase_cell(entity, target, false).unwrap();
+    assert_eq!(first, CellCoord { x: 4, y: 1 });
+    sim.set_temporary_destination(entity, Some(first));
+    sim.step(&[]).unwrap();
+    let unit = sim.movement.units.get(entity.slot).unwrap();
+    let projection = unit.projected_goal.expect("actual zone projection");
+    assert_eq!(projection.requested, first);
+    assert_eq!(projection.effective, current);
+    assert!(unit.path.is_empty());
+    assert!(!sim.movement.active.contains(entity.slot as usize));
+
+    // Arrival at the effective cell starts the existing bounded retry delay.
+    assert_eq!(sim.chase_cell(entity, target, false), Some(first));
+    let unit = sim.movement.units.get(entity.slot).unwrap();
+    assert_eq!(unit.chase_attempt, 1);
+    assert_eq!(
+        unit.guard_retry_at,
+        Some(sim.frame + u64::from(RETRY_LIMIT))
+    );
+    sim.frame += u64::from(RETRY_LIMIT);
+    let next = sim.chase_cell(entity, target, false).unwrap();
+    assert_ne!(next, first);
+    sim.set_temporary_destination(entity, Some(next));
+    let unit = sim.movement.units.get(entity.slot).unwrap();
+    assert_eq!(unit.chase_destination, Some(next));
+    assert!(unit.projected_goal.is_none());
+    assert!(unit.request.is_some());
+
+    // A stale projection for a different requested cell must not fake arrival.
+    let request = sim
+        .movement
+        .units
+        .get_mut(entity.slot)
+        .unwrap()
+        .request
+        .take()
+        .unwrap();
+    sim.movement.requests.remove(&request);
+    let unit = sim.movement.units.get_mut(entity.slot).unwrap();
+    unit.guard_retry_at = None;
+    unit.chase_attempt = 0;
+    unit.chase_candidate_target = Some((target, false));
+    unit.projected_goal = Some(ProjectedGoal {
+        requested: first,
+        effective: current,
+    });
+    sim.movement.active.set(entity.slot as usize, false);
+    assert_eq!(sim.chase_cell(entity, target, false), Some(next));
+    let unit = sim.movement.units.get(entity.slot).unwrap();
+    assert_eq!(unit.chase_attempt, 0);
+    assert!(unit.guard_retry_at.is_none());
+}

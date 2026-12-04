@@ -26,6 +26,65 @@ impl Sim {
             return;
         }
         let i = entity.slot as usize;
+        if let MotionAction::Turn(facing) = action
+            && self.entities.attachment_children.get(entity.slot).is_some()
+            && let Some(pose) = self.spatial_pose_slot(entity)
+            && !topology::attachment_positions_representable(
+                &self.rules,
+                &self.entities,
+                entity,
+                pose,
+                facing,
+            )
+        {
+            let from = self.movement.anchors[i]
+                .as_ref()
+                .and_then(|anchor| anchor.cell);
+            let reserved = self
+                .movement
+                .units
+                .get(entity.slot)
+                .and_then(|unit| unit.reserved);
+            let actual = pose.position.cell_floor();
+            let fallback = match (from, reserved) {
+                (Some(from), Some(reserved)) if actual == from || actual == reserved => {
+                    MotionAction::ReleaseInvalidReservation {
+                        from,
+                        reserved,
+                        actual,
+                    }
+                }
+                _ => MotionAction::Blocked(None),
+            };
+            self.commit_motion(MotionDelta {
+                entity,
+                action: fallback,
+            });
+            return;
+        }
+        if matches!(action, MotionAction::Blocked(Some(_))) && self.should_settle_near_goal(entity)
+        {
+            let cell = self.movement.anchors[i]
+                .as_ref()
+                .and_then(|anchor| anchor.cell)
+                .expect("ground anchor");
+            let unit = self
+                .movement
+                .units
+                .get_mut(entity.slot)
+                .expect("active unit");
+            let order = unit.orders.front_mut().expect("eligible move");
+            order.points[order.index] = cell;
+            unit.path.clear();
+            unit.retries = 0;
+            unit.replans = 0;
+            unit.projected_goal = None;
+            self.commit_motion(MotionDelta {
+                entity,
+                action: MotionAction::Ready,
+            });
+            return;
+        }
         if let MotionAction::Travel { position, .. }
         | MotionAction::Retreat { position, .. }
         | MotionAction::Straight { position, .. } = &action
@@ -153,10 +212,11 @@ impl Sim {
                 }
                 anchor.facing = facing;
                 if arrived {
-                    unit.path.clear();
-                    unit.straight = false;
-                    unit.retries = 0;
-                    unit.replans = 0;
+                    unit.path.pop_front();
+                    unit.straight = unit
+                        .path
+                        .front()
+                        .is_some_and(|next| kinematics::is_straight(to, *next));
                 }
             }
             MotionAction::Turn(facing) => {
@@ -215,6 +275,7 @@ impl Sim {
                             return;
                         }
                         unit.orders.pop_front();
+                        unit.projected_goal = None;
                         unit.combat_target = None;
                         unit.combat_paused = false;
                         unit.chase_destination = None;
@@ -271,6 +332,10 @@ impl Sim {
                     unit.reserved = None;
                     anchor.cell = Some(to);
                     unit.path.pop_front();
+                    unit.straight = unit
+                        .path
+                        .front()
+                        .is_some_and(|next| kinematics::is_straight(to, *next));
                     unit.retries = 0;
                     unit.replans = 0;
                 }
@@ -282,6 +347,7 @@ impl Sim {
         let current_target = unit
             .chase_destination
             .or_else(|| unit.orders.front().map(|order| order.points[order.index]));
+        let current_target = current_target.map(|target| unit.effective_path_goal(target));
         if current_target.is_none() {
             movement.active.set(i, false);
             return;
@@ -292,6 +358,8 @@ impl Sim {
             movement.requests.insert(request);
             return;
         }
+        unit.retries = 0;
+        unit.replans = 0;
         if unit.chase_destination.is_some()
             || unit
                 .orders
@@ -301,6 +369,7 @@ impl Sim {
             movement.active.set(i, false);
             return;
         }
+        unit.projected_goal = None;
         let order = unit.orders.front_mut().expect("active unit has an order");
         if matches!(
             order.kind,

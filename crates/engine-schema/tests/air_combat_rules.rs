@@ -61,7 +61,7 @@ fn flight_teleport_contact_and_collision_fields_are_typed() {
     let tank = rules
         .locomotors
         .iter()
-        .find(|l| l.mode == Some(LocomotorMode::GroundTrack))
+        .find(|l| l.mode == Some(LocomotorMode::Ground))
         .unwrap();
     assert_eq!(tank.crush_tags.len(), 1);
     assert!(tank.crush_filter.is_some());

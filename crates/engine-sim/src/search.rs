@@ -5,6 +5,12 @@ use engine_map::{CellBounds, CellCoord, StaticMap};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
+mod smooth;
+mod zones;
+
+pub(super) use smooth::smooth_path;
+pub(super) use zones::{ZoneCache, ZoneWork};
+
 pub(super) const SEARCH_LIMIT: usize = 100_000;
 pub(super) const FORMATION_LIMIT: usize = 65_536;
 
@@ -48,9 +54,14 @@ pub(super) struct SearchWorkspace {
     open: BinaryHeap<Reverse<(u64, u64, CellCoord)>>,
     visits: Vec<Visit>,
     stamp: u32,
+    pub(super) zones: ZoneCache,
 }
 
 impl SearchWorkspace {
+    pub(super) fn hash_zones(&self, h: &mut crate::hash::Fnv) {
+        self.zones.hash(h);
+    }
+
     fn begin(&mut self, bounds: CellBounds) {
         self.open.clear();
         self.visits.resize(bounds.len(), Visit::default());

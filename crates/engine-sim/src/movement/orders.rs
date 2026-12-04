@@ -151,6 +151,7 @@ impl Sim {
         let unit = self.movement.units.get_mut(entity.slot).unwrap();
         if !append {
             unit.straight = false;
+            unit.projected_goal = None;
             unit.last_contact = None;
             if let Some(request) = unit.request.take() {
                 self.movement.requests.remove(&request);
@@ -179,6 +180,7 @@ impl Sim {
                 .is_some_and(|order| order.kind == OrderKind::ForceHold)
         {
             unit.orders.pop_front();
+            unit.projected_goal = None;
         }
         unit.orders.push_back(Order {
             points,

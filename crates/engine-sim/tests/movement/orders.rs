@@ -283,21 +283,40 @@ fn unreachable_order_does_not_discard_later_order() {
         Command::Move {
             house: HouseId(0),
             entities: vec![entity],
-            target: coord(1, 0),
+            target: coord(0, 0),
             append: true,
         },
     ])
     .unwrap();
-    assert!(
-        sim.movement_diagnostics()
-            .iter()
-            .any(|d| d.kind == MovementDiagnosticKind::NoPath)
-    );
-    for _ in 0..4 {
+    let mut saw_zone_reject = sim.movement_work().zone_rejects > 0;
+    let mut saw_projected_arrival = false;
+    for _ in 0..20 {
+        let status = sim.movement_status(entity).unwrap();
+        assert!(
+            !sim.movement_diagnostics()
+                .iter()
+                .any(|d| d.kind == MovementDiagnosticKind::NoPath)
+        );
+        if status.arrivals == 1 && !saw_projected_arrival {
+            assert_eq!(sim.position(entity), Some(position(1, 0)));
+            assert!(!status.ready, "the appended order must still be pending");
+            saw_projected_arrival = true;
+        }
+        if status.arrivals == 2 {
+            break;
+        }
         sim.step(&[]).unwrap();
+        saw_zone_reject |= sim.movement_work().zone_rejects > 0;
     }
-    assert_eq!(sim.position(entity), Some(position(1, 0)));
-    assert_eq!(sim.movement_status(entity).unwrap().arrivals, 1);
+    assert!(saw_zone_reject, "the unreachable target must be projected");
+    assert!(
+        saw_projected_arrival,
+        "the projected first order must finish"
+    );
+    assert_eq!(sim.position(entity), Some(position(0, 0)));
+    let status = sim.movement_status(entity).unwrap();
+    assert_eq!(status.arrivals, 2);
+    assert!(status.ready);
 }
 
 #[test]

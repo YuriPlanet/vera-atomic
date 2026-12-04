@@ -76,7 +76,7 @@ fn on_disk_round_trip_and_truncated_recording() {
     let path = recording_path();
     replay.write_file(&path).unwrap();
     let original = fs::read(&path).unwrap();
-    assert_eq!(&original[..8], b"VAREPL\0\x23");
+    assert_eq!(&original[..8], b"VAREPL\0\x24");
     assert_eq!(
         replay.write_file(&path).unwrap_err().kind(),
         std::io::ErrorKind::AlreadyExists

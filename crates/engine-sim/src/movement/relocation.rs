@@ -16,6 +16,7 @@ impl Sim {
         let combat = self.movement.combat.contains(entity.slot as usize);
         self.commit_relocation(&plan);
         unit.path.clear();
+        unit.projected_goal = None;
         unit.straight = false;
         unit.reserved = None;
         unit.request = None;

@@ -9,7 +9,9 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 > [!NOTE]
 > **当前阶段**：已交付 **M0–M4b 与 Locomotor V2**（`PR #56–#58`，历史基线 **Rules V25 / State Hash V34 / Replay V32**；M4c-1 双平台规模回放通过）。#61、纯 INI HUD 画布 #62 及[零升版修补 #63](https://github.com/YuriPlanet/vera-atomic/pull/63) 已合并，其基线为 **Rules V26 / State Hash V35 / Replay V33**。#64 合并操作账本与实体位姿来源，代码格式为 **Rules V26 / State Hash V36 / Replay V34**；四项本地门禁和双平台规模回放已通过，详见 [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)。用户指出手感与参考有差距，实机手感及 M4c-3 的 2 万实体混战性能待测。[画布配置](docs/ui-layout.md) · [文档总索引](docs/README.md) · [路线图](docs/roadmap.md)
 
-当前自由空间运动专题将冲量、受控飞行和弹体收敛到统一运动体存储与两阶段步进，共享碰撞预算。代码格式为 Rules V26 / State Hash V37 / Replay V35；专题验收及跨平台规模验证以本次检查结果为准。[飞行与碰撞](docs/projectile-flight.md)
+[PR #66](https://github.com/YuriPlanet/vera-atomic/pull/66) 将冲量、受控飞行和弹体统一到同一运动体及共享预算，格式为 Rules V26 / State Hash V37 / Replay V35。Windows 与 Linux 在六组 32 玩家、20,000 实体的 500 帧规模回放及满世界变形场景逐帧一致。[规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904)
+
+当前地面移动专题采用 Rules V27 / State Hash V38 / Replay V36，覆盖纯 INI 转弯与余量、绕障平滑、局部让格、编队及静态连通域预检；专题门禁、规模性能和窗口手感尚待验收。[移动规则](docs/rule-compiler.md#地形材料与移动) · [纯 INI 场景](crates/engine-sim/tests/pathfinding_feel.rs)
 
 ---
 
@@ -17,8 +19,8 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
-| **规则与编译** | 分层 INI、`[#include]`、数据驱动 `@Preset` 宏与旧键兼容展开、循环组全量报错、V26 数值编码与符号表分离、6 套黄金场景静态编译与运行 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移脚本 |
-| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`（含 `Cone`/`Line`）、自动武器与连射、分期停表生产、全玩家共享采集与稀疏瓦片资源、多段选点技能、容器与挂点、陆地蓝图占地、统一 3D 向量运动与三维冲量（含活体抛射），以及空军、地表扫掠碰撞与标签碾压、隐形/反隐与还击、RTS 操控与数据化胜负、V34 回放、M4c-1 主动/队列能力与武器条件及费用的本机回归 | M5 32 玩家迷雾与桥梁表面、多格移动与飞行实体间连续碰撞 |
+| **规则与编译** | 分层 INI、`[#include]`、数据驱动 `@Preset` 宏与旧键兼容展开、循环组全量报错、V27 数值编码与符号表分离、6 套黄金场景静态编译与运行 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移脚本 |
+| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`（含 `Cone`/`Line`）、自动武器与连射、分期停表生产、全玩家共享采集与稀疏瓦片资源、多段选点技能、容器与挂点、陆地蓝图占地、统一 3D 向量运动与三维冲量（含活体抛射），以及空军、地表扫掠碰撞与标签碾压、隐形/反隐与还击、RTS 操控与数据化胜负、V36 回放、M4c-1 主动/队列能力与武器条件及费用的本机回归 | M5 32 玩家迷雾与桥梁表面、多格移动与飞行实体间连续碰撞 |
 | **地图与资产** | 原版 `.map` 地形高度、`LandType` 地形材料与八向/直行拉直寻路、局部编队与友军让格、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 及 `.wav`/`audio.bag`/`audio.idx` 只读解码 | 通用 `SurfaceId` 单层桥梁、`Clearance` 净空图、`.vpak` 容器（署名清单与离线内容指纹） |
 | **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，15 TPS 基准+调速与亚帧插值，原生 `cpal` 音频/EVA，TMP/SHP/VXL 深度渲染与 SHP 阴影、Cameo 与中文侧栏、小地图、局内矢量 HUD、Esc 覆层及[纯 INI 声明式画布](docs/ui-layout.md)、[Anytown 完整对局](docs/anytown-skirmish.md)、[应用层遭遇战 AI](docs/skirmish-ai.md)、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 用户窗口手感；M5 实证只读并行/规范态快照与 CnCNet L2 锁步联机（外部 CnCNet 客户端承担局外大厅） |
 

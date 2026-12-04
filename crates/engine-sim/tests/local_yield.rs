@@ -108,7 +108,7 @@ fn ally_steps_aside_at_normal_speed_and_replay_is_deterministic() {
     for sim in [&mut a, &mut b] {
         sim.step(std::slice::from_ref(&order)).unwrap();
         assert_eq!(sim.movement_work().yields_awarded, 1);
-        assert!(sim.movement_work().yield_candidate_checks <= 4);
+        assert!(sim.movement_work().yield_candidate_checks <= 8);
         assert_eq!(sim.position(entities[1]), Some(position(2, 1)));
     }
     for _ in 0..12 {

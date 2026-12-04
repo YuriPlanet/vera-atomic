@@ -488,7 +488,8 @@ impl Sim {
         let mut house_tags = house_tags::HouseTags::new(house_count as usize);
         house_tags.watch_rules(&rules);
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
-        let movement = movement::Movement::new(map.as_deref());
+        let mut movement = movement::Movement::new(map.as_deref());
+        movement.prewarm_zones(map.as_deref(), &rules);
         let tile_effects = tile_effects::TileEffects::new(map.as_deref());
         let tile_resources =
             tile_resources::TileResources::new(map.as_deref(), &rules).map_err(|id| {

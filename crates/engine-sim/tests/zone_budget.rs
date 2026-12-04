@@ -1,0 +1,235 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Static-zone work limits and deterministic deferred path requests.
+
+use engine_map::{CellCoord, StaticMap, TerrainCell};
+use engine_math::SimFixed;
+use engine_schema::compile_ini;
+use engine_sim::{Command, HouseId, HouseSetup, Position, Sim};
+use std::sync::Arc;
+
+fn cell(x: i32, y: i32) -> CellCoord {
+    CellCoord { x, y }
+}
+
+fn position(cell: CellCoord) -> Position {
+    Position {
+        x: SimFixed::from_bits((i64::from(cell.x) << 32) + (1 << 31)),
+        y: SimFixed::from_bits((i64::from(cell.y) << 32) + (1 << 31)),
+    }
+}
+
+fn ground() -> TerrainCell {
+    TerrainCell {
+        height: 0,
+        blocked: false,
+        edges: 15,
+        land_type: 0,
+    }
+}
+
+const COLD_PROFILE_INI: &str = r#"[Locomotor:L00]
+Mode=GroundTrack
+Speed=0.5
+[Entity:U00]
+Locomotor=L00
+Components=Transform,CommandQueue
+[Locomotor:L01]
+Mode=GroundTrack
+Speed=0.5
+SpeedByLand=Road(0)
+[Entity:U01]
+Locomotor=L01
+Components=Transform,CommandQueue
+[Locomotor:L02]
+Mode=GroundTrack
+Speed=0.5
+SpeedByLand=Rough(0)
+[Entity:U02]
+Locomotor=L02
+Components=Transform,CommandQueue
+[Locomotor:L03]
+Mode=GroundTrack
+Speed=0.5
+SpeedByLand=Water(0)
+[Entity:U03]
+Locomotor=L03
+Components=Transform,CommandQueue
+[Locomotor:L04]
+Mode=GroundTrack
+Speed=0.5
+SpeedByLand=Beach(0)
+[Entity:U04]
+Locomotor=L04
+Components=Transform,CommandQueue
+[Locomotor:L05]
+Mode=GroundTrack
+Speed=0.5
+SpeedByLand=Rock(0)
+[Entity:U05]
+Locomotor=L05
+Components=Transform,CommandQueue
+[Locomotor:L06]
+Mode=GroundTrack
+Speed=0.5
+SpeedByLand=Cliff(0)
+[Entity:U06]
+Locomotor=L06
+Components=Transform,CommandQueue
+[Locomotor:L07]
+Mode=GroundTrack
+Speed=0.5
+SpeedByLand=Ice(0)
+[Entity:U07]
+Locomotor=L07
+Components=Transform,CommandQueue
+[Locomotor:L08]
+Mode=GroundTrack
+Speed=0.5
+SpeedByLand=Paving(0)
+[Entity:U08]
+Locomotor=L08
+Components=Transform,CommandQueue
+[Locomotor:L09]
+Mode=GroundTrack
+Speed=0.5
+SpeedByLand=Road(0),Rough(0)
+[Entity:U09]
+Locomotor=L09
+Components=Transform,CommandQueue
+"#;
+
+#[test]
+fn cold_profiles_are_deferred_in_order_without_losing_requests() {
+    let compiled = compile_ini("zone-budget.ini", COLD_PROFILE_INI).unwrap();
+    let cells = (0..2)
+        .flat_map(|y| (0..10).map(move |x| (cell(x, y), ground())))
+        .chain(std::iter::once((cell(511, 511), ground())))
+        .collect();
+    let map = Arc::new(StaticMap::from_cells(cells).unwrap());
+    let mut sims = [
+        Sim::try_new_on_map(
+            compiled.rules.clone(),
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map.clone(),
+        )
+        .unwrap(),
+        Sim::try_new_on_map(
+            compiled.rules.clone(),
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map,
+        )
+        .unwrap(),
+    ];
+    let spawn: Vec<_> = (0..10)
+        .map(|index| Command::Spawn {
+            template: compiled.symbols.template(&format!("U{index:02}")).unwrap(),
+            house: HouseId(0),
+            position: position(cell(index, 0)),
+        })
+        .collect();
+    for sim in &mut sims {
+        sim.step(&spawn).unwrap();
+    }
+    let units: Vec<_> = sims[0].entities().collect();
+    let orders: Vec<_> = units
+        .iter()
+        .enumerate()
+        .map(|(index, &entity)| Command::Move {
+            house: HouseId(0),
+            entities: vec![entity],
+            target: cell(index as i32, 1),
+            append: false,
+        })
+        .collect();
+    for sim in &mut sims {
+        sim.step(&orders).unwrap();
+        let work = sim.movement_work();
+        assert_eq!(work.zone_build_cells, 512 * 512);
+        assert_eq!(work.zone_build_deferred, 1);
+        assert_eq!(work.pending, 1);
+        assert_eq!(sim.position(units[9]), Some(position(cell(9, 0))));
+    }
+    assert_eq!(sims[0].state_hash(), sims[1].state_hash());
+    for _ in 0..8 {
+        for sim in &mut sims {
+            sim.step(&[]).unwrap();
+            assert!(sim.movement_work().zone_build_cells <= 512 * 512);
+        }
+        assert_eq!(sims[0].state_hash(), sims[1].state_hash());
+    }
+    for sim in &sims {
+        assert_eq!(sim.movement_work().pending, 0);
+        for (index, &entity) in units.iter().enumerate() {
+            assert_eq!(sim.position(entity), Some(position(cell(index as i32, 1))));
+            assert!(sim.movement_status(entity).unwrap().ready);
+        }
+    }
+}
+
+#[test]
+fn different_unreachable_orders_do_not_share_a_projected_destination() {
+    let ini = "[Locomotor:L]\nMode=GroundTrack\nSpeed=0.5\nTurnRate=32768\n\
+               [Entity:U]\nLocomotor=L\nComponents=Transform,CommandQueue\n";
+    let compiled = compile_ini("zone-claims.ini", ini).unwrap();
+    let cells = (0..7)
+        .flat_map(|y| {
+            (0..11).map(move |x| {
+                let mut terrain = ground();
+                terrain.blocked = x == 5;
+                (cell(x, y), terrain)
+            })
+        })
+        .collect();
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        Arc::new(StaticMap::from_cells(cells).unwrap()),
+    )
+    .unwrap();
+    let template = compiled.symbols.template("U").unwrap();
+    let spawn = [2, 4].map(|y| Command::Spawn {
+        template,
+        house: HouseId(0),
+        position: position(cell(1, y)),
+    });
+    sim.step(&spawn).unwrap();
+    let units: Vec<_> = sim.entities().collect();
+    let orders =
+        [(units[0], cell(9, 3)), (units[1], cell(10, 3))].map(|(entity, target)| Command::Move {
+            house: HouseId(0),
+            entities: vec![entity],
+            target,
+            append: false,
+        });
+    sim.step(&orders).unwrap();
+    assert_eq!(sim.movement_work().zone_rejects, 2);
+    assert_ne!(sim.position(units[0]), Some(position(cell(4, 3))));
+    assert_ne!(sim.position(units[1]), Some(position(cell(4, 2))));
+    for _ in 0..120 {
+        if units
+            .iter()
+            .all(|&id| sim.movement_status(id).unwrap().ready)
+        {
+            break;
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.position(units[0]), Some(position(cell(4, 3))));
+    assert_eq!(sim.position(units[1]), Some(position(cell(4, 2))));
+    assert!(
+        units
+            .iter()
+            .all(|&id| sim.movement_status(id).unwrap().ready)
+    );
+}

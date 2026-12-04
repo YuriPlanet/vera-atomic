@@ -4,7 +4,66 @@
 //! Per-frame ground movement planning and commit.
 
 use super::*;
-use crate::search::{SEARCH_LIMIT, SearchFailure, SearchProfile};
+use crate::search::{SEARCH_LIMIT, SearchFailure, SearchProfile, ZoneWork, smooth_path};
+
+// One maximum-sized map per frame; smaller maps can build multiple profiles.
+const ZONE_BUILD_CELLS_PER_FRAME: usize = 512 * 512;
+
+fn claimed_destination(unit: &Unit, position: Position) -> Option<CellCoord> {
+    let requested = unit
+        .chase_destination
+        .or_else(|| unit.orders.front().map(|order| order.points[order.index]))?;
+    let effective = unit
+        .projected_goal
+        .filter(|goal| goal.requested == requested)
+        .map(|goal| goal.effective)
+        .or_else(|| {
+            (unit.chase_destination.is_none()
+                && unit
+                    .orders
+                    .front()
+                    .is_some_and(|order| order.kind == OrderKind::Move))
+            .then_some(requested)
+        })?;
+    (position != straight::center(effective)).then_some(effective)
+}
+
+fn claimed_by_other(
+    claims: &[(HouseId, CellCoord, u32)],
+    house: HouseId,
+    cell: CellCoord,
+    slot: u32,
+) -> bool {
+    let start = claims.partition_point(|&(owner, claimed, _)| (owner, claimed) < (house, cell));
+    claims[start..]
+        .iter()
+        .take_while(|&&(owner, claimed, _)| (owner, claimed) == (house, cell))
+        .any(|&(_, _, owner)| owner != slot)
+}
+
+impl Movement {
+    pub(crate) fn prewarm_zones(&mut self, map: Option<&StaticMap>, rules: &engine_schema::Rules) {
+        let Some(map) = map else { return };
+        for template in rules.templates() {
+            let Some(locomotor) = template
+                .locomotor
+                .and_then(|id| rules.locomotors.get(id.0 as usize))
+            else {
+                continue;
+            };
+            if locomotor.mode != Some(engine_schema::LocomotorMode::Ground) {
+                continue;
+            }
+            let profile = SearchProfile {
+                surfaces: locomotor.surfaces.0,
+                speed_by_land: &locomotor.speed_by_land,
+            };
+            if !self.search.zones.prewarm(map, &profile) {
+                break;
+            }
+        }
+    }
+}
 
 impl Sim {
     pub(crate) fn advance_movement<const TRACE: bool>(
@@ -17,6 +76,10 @@ impl Sim {
             return;
         };
         let mut previous = None;
+        let mut zone_cells_left = ZONE_BUILD_CELLS_PER_FRAME;
+        let mut deferred = [None; PATHS_PER_FRAME];
+        let mut deferred_count = 0;
+        let mut claims: Option<Vec<(HouseId, CellCoord, u32)>> = None;
         for _ in 0..PATHS_PER_FRAME {
             let Some(request) = self.movement.requests.pop_first() else {
                 break;
@@ -25,6 +88,7 @@ impl Sim {
             previous = Some(request);
             self.movement.work.requests += 1;
             let entity = request.1;
+            let house = self.entities.owners[entity.slot as usize];
             let Some(locomotor) = self.effective_ground_locomotor(entity).ok().flatten() else {
                 let unit = self.movement.units.get_mut(entity.slot).unwrap();
                 unit.request = None;
@@ -34,7 +98,7 @@ impl Sim {
             };
             let unit = self.movement.units.get_mut(entity.slot).unwrap();
             unit.request = None;
-            let target = unit.chase_destination.unwrap_or_else(|| {
+            let requested = unit.chase_destination.unwrap_or_else(|| {
                 unit.orders.front().unwrap().points[unit.orders.front().unwrap().index]
             });
             let start = self.movement.anchors[entity.slot as usize]
@@ -56,7 +120,7 @@ impl Sim {
                 && unit.reserved.is_none()
             {
                 unit.path.clear();
-                unit.path.push_back(target);
+                unit.path.push_back(requested);
                 unit.straight = false;
                 continue;
             }
@@ -72,9 +136,72 @@ impl Sim {
                 surfaces: locomotor.surfaces.0,
                 speed_by_land: &locomotor.speed_by_land,
             };
+            let cold_cells = self.movement.search.zones.cold_build_cells(map, &profile);
+            if cold_cells > zone_cells_left {
+                unit.request = Some(request);
+                deferred[deferred_count] = Some(request);
+                deferred_count += 1;
+                self.movement.work.zone_build_deferred += 1;
+                continue;
+            }
+            zone_cells_left -= cold_cells;
+            let mut zone_work = ZoneWork::default();
+            let old_claim =
+                claimed_destination(unit, self.entities.positions[entity.slot as usize]);
+            let needs_projection = self.movement.search.zones.needs_projection(
+                map,
+                start,
+                requested,
+                &profile,
+                &mut zone_work,
+            );
+            if needs_projection && claims.is_none() {
+                let mut current: Vec<_> = self
+                    .movement
+                    .units
+                    .slots
+                    .iter()
+                    .copied()
+                    .zip(&self.movement.units.values)
+                    .filter(|(slot, _)| {
+                        self.entities
+                            .live
+                            .get(*slot as usize)
+                            .copied()
+                            .unwrap_or(false)
+                            && self.movement.active.contains(*slot as usize)
+                    })
+                    .filter_map(|(slot, unit)| {
+                        let i = slot as usize;
+                        claimed_destination(unit, self.entities.positions[i])
+                            .map(|cell| (self.entities.owners[i], cell, slot))
+                    })
+                    .collect();
+                current.sort_unstable();
+                claims = Some(current);
+            }
+            let unit = self.movement.units.get_mut(entity.slot).unwrap();
+            let projected = self.movement.search.zones.target(
+                map,
+                start,
+                requested,
+                &profile,
+                |cell| {
+                    occupancy.owner(cell).is_some()
+                        || claims.as_ref().is_some_and(|claims| {
+                            claimed_by_other(claims, house, cell, entity.slot)
+                        })
+                },
+                &mut zone_work,
+            );
+            self.movement.work.zone_rejects += zone_work.rejected;
+            self.movement.work.zone_build_cells += zone_work.built_cells;
+            self.movement.work.projection_checks += zone_work.projection_checks;
+            let target = projected.unwrap_or(requested);
             let mut remaining = SEARCH_LIMIT;
-            let mut path = Err(SearchFailure::NoPath);
-            let direct = unit.replans == 0
+            let mut path = projected.map(|_| ()).and(Err(SearchFailure::NoPath));
+            let direct = projected.is_ok()
+                && unit.replans == 0
                 && unit.reserved.is_none()
                 && start != target
                 && unit
@@ -105,7 +232,7 @@ impl Sim {
             } else {
                 unit.straight = false;
             }
-            if !direct && unit.replans > 0 {
+            if projected.is_ok() && !direct && unit.replans > 0 {
                 path = self.movement.search.find_path(
                     map,
                     (start, target),
@@ -115,7 +242,7 @@ impl Sim {
                     &mut unit.path,
                 );
             }
-            if path == Err(SearchFailure::NoPath) {
+            if projected.is_ok() && path == Err(SearchFailure::NoPath) {
                 path = self.movement.search.find_path(
                     map,
                     (start, target),
@@ -127,7 +254,25 @@ impl Sim {
             }
             self.movement.work.search_pops += SEARCH_LIMIT - remaining;
             match path {
-                Ok(()) => {}
+                Ok(()) => {
+                    unit.projected_goal = (target != requested).then_some(ProjectedGoal {
+                        requested,
+                        effective: target,
+                    });
+                    if !direct {
+                        self.movement.work.smooth_checks += smooth_path(
+                            map,
+                            start,
+                            &profile,
+                            |cell| occupancy.owner(cell).is_some(),
+                            &mut unit.path,
+                        );
+                        unit.straight = unit.path.front().is_some_and(|next| {
+                            (i64::from(next.x) - i64::from(start.x)).abs() > 1
+                                || (i64::from(next.y) - i64::from(start.y)).abs() > 1
+                        });
+                    }
+                }
                 Err(error) => {
                     let persistent = unit.force_movement
                         || unit
@@ -142,6 +287,7 @@ impl Sim {
                         }
                     } else {
                         unit.orders.pop_front();
+                        unit.projected_goal = None;
                         unit.combat_target = None;
                         unit.combat_paused = false;
                         unit.chase_destination = None;
@@ -179,6 +325,24 @@ impl Sim {
                     );
                 }
             }
+            if let Some(claims) = &mut claims {
+                if let Some(cell) = old_claim
+                    && let Ok(index) = claims.binary_search(&(house, cell, entity.slot))
+                {
+                    claims.remove(index);
+                }
+                if self.movement.active.contains(entity.slot as usize)
+                    && let Some(cell) =
+                        claimed_destination(unit, self.entities.positions[entity.slot as usize])
+                {
+                    let claim = (house, cell, entity.slot);
+                    let index = claims.binary_search(&claim).unwrap_or_else(|index| index);
+                    claims.insert(index, claim);
+                }
+            }
+        }
+        for request in deferred.into_iter().flatten() {
+            self.movement.requests.insert(request);
         }
         self.plan_motion();
         let mut contact_budget = self.movement.contact_work_remaining;
@@ -197,21 +361,231 @@ impl Sim {
                     frame_fused,
                 );
             }
-            if let MotionAction::Blocked(Some(YieldRequest { from, to, next })) = action
+            if let MotionAction::Blocked(Some(YieldRequest {
+                from,
+                to,
+                blocked,
+                lookahead,
+            })) = action
                 && self.movement.active.contains(entity.slot as usize)
-                && self
-                    .movement
-                    .units
-                    .get(entity.slot)
-                    .is_some_and(|unit| unit.path.front() == Some(&to))
+                && self.movement.units.get(entity.slot).is_some_and(|unit| {
+                    let Some(&waypoint) = unit.path.front() else {
+                        return false;
+                    };
+                    let mut next = None;
+                    let position = self.entities.positions[entity.slot as usize];
+                    straight::trace(position, straight::center(waypoint), &mut 1, |a, b| {
+                        if a == from {
+                            next = Some(b);
+                        }
+                        false
+                    });
+                    next == Some(to)
+                })
             {
-                // Keep the requester's occupied cell and immediate route clear.
-                let mut forbidden = [from, next.unwrap_or(from)];
-                forbidden.sort_unstable();
-                self.request_local_yield(entity, to, &forbidden);
+                // Protect the actual crossed cells and both sides of each diagonal.
+                let mut forbidden = [from; 13];
+                forbidden[1] = to;
+                let mut count = 2;
+                if from.x != to.x && from.y != to.y {
+                    forbidden[count] = CellCoord { x: from.x, y: to.y };
+                    forbidden[count + 1] = CellCoord { x: to.x, y: from.y };
+                    count += 2;
+                }
+                for cell in lookahead.into_iter().flatten() {
+                    forbidden[count] = cell;
+                    count += 1;
+                }
+                forbidden[..count].sort_unstable();
+                self.request_directional_yield(entity, from, to, blocked, &forbidden[..count]);
             }
         }
         self.movement.deltas = deltas;
         self.movement.work.contact_checks = contact::CONTACT_WORK_PER_FRAME - contact_budget;
+    }
+}
+
+#[cfg(test)]
+mod zone_claim_tests {
+    use super::*;
+    use engine_map::TerrainCell;
+    use std::sync::Arc;
+
+    #[test]
+    fn projected_destinations_are_distinct_before_either_unit_arrives() {
+        let rules = engine_schema::compile_ini(
+            "zone-claims.ini",
+            "\
+[Locomotor:L]\nMode=GroundTrack\nSpeed=0.5\nTurnRate=32768\n\
+[Entity:U]\nLocomotor=L\nComponents=Transform,CommandQueue\n",
+        )
+        .unwrap();
+        let map = StaticMap::from_cells(
+            (0..7)
+                .flat_map(|y| {
+                    (0..11).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                height: 0,
+                                blocked: x == 5,
+                                edges: 15,
+                                land_type: 0,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut sim = Sim::try_new_on_map(
+            rules.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            Arc::new(map),
+        )
+        .unwrap();
+        let template = rules.symbols.template("U").unwrap();
+        let spawn = [2, 4].map(|y| Command::Spawn {
+            template,
+            house: HouseId(0),
+            position: straight::center(CellCoord { x: 1, y }),
+        });
+        sim.step(&spawn).unwrap();
+        let units: Vec<_> = sim.entities().collect();
+        let orders = [
+            (units[0], CellCoord { x: 9, y: 3 }),
+            (units[1], CellCoord { x: 10, y: 3 }),
+        ]
+        .map(|(entity, target)| Command::Move {
+            house: HouseId(0),
+            entities: vec![entity],
+            target,
+            append: false,
+        });
+        sim.step(&orders).unwrap();
+        for (index, expected) in [(4, 3), (4, 2)].into_iter().enumerate() {
+            let slot = sim.registry.get(units[index]).unwrap().slot;
+            let goal = sim
+                .movement
+                .units
+                .get(slot)
+                .unwrap()
+                .projected_goal
+                .unwrap();
+            assert_eq!(
+                goal.effective,
+                CellCoord {
+                    x: expected.0,
+                    y: expected.1
+                }
+            );
+            assert_ne!(
+                sim.position(units[index]),
+                Some(straight::center(goal.effective))
+            );
+        }
+    }
+
+    #[test]
+    fn projection_respects_same_house_move_target_without_leaking_other_houses() {
+        for other_house in [HouseId(0), HouseId(1)] {
+            let rules = engine_schema::compile_ini(
+                "zone-move-claim.ini",
+                "\
+[Locomotor:L]\nMode=GroundTrack\nSpeed=0.5\nTurnRate=32768\n\
+[Entity:U]\nLocomotor=L\nComponents=Transform,CommandQueue\n",
+            )
+            .unwrap();
+            let map = StaticMap::from_cells(
+                (0..3)
+                    .flat_map(|y| {
+                        (0..5).map(move |x| {
+                            (
+                                CellCoord { x, y },
+                                TerrainCell {
+                                    height: 0,
+                                    blocked: x == 3,
+                                    edges: 15,
+                                    land_type: 0,
+                                },
+                            )
+                        })
+                    })
+                    .collect(),
+            )
+            .unwrap();
+            let houses = vec![
+                HouseSetup {
+                    side: 0,
+                    alliance: 0,
+                },
+                HouseSetup {
+                    side: 0,
+                    alliance: 1,
+                },
+            ];
+            let mut sim = Sim::try_new_on_map(rules.rules, houses, Arc::new(map)).unwrap();
+            let template = rules.symbols.template("U").unwrap();
+            let spawn = [(HouseId(0), 0), (other_house, 1)].map(|(house, x)| Command::Spawn {
+                template,
+                house,
+                position: straight::center(CellCoord { x, y: 1 }),
+            });
+            sim.step(&spawn).unwrap();
+            let units: Vec<_> = sim.entities().collect();
+            let orders = [
+                Command::Move {
+                    house: HouseId(0),
+                    entities: vec![units[0]],
+                    target: CellCoord { x: 2, y: 1 },
+                    append: false,
+                },
+                Command::Move {
+                    house: other_house,
+                    entities: vec![units[1]],
+                    target: CellCoord { x: 4, y: 1 },
+                    append: false,
+                },
+            ];
+            sim.step(&orders).unwrap();
+            let slot = sim.registry.get(units[1]).unwrap().slot;
+            let goal = sim
+                .movement
+                .units
+                .get(slot)
+                .unwrap()
+                .projected_goal
+                .unwrap();
+            let expected = if other_house == HouseId(0) {
+                CellCoord { x: 2, y: 0 }
+            } else {
+                CellCoord { x: 2, y: 1 }
+            };
+            assert_eq!(goal.effective, expected);
+            if other_house == HouseId(0) {
+                for _ in 0..120 {
+                    if units
+                        .iter()
+                        .all(|&id| sim.movement_status(id).unwrap().ready)
+                    {
+                        break;
+                    }
+                    sim.step(&[]).unwrap();
+                }
+                assert_eq!(
+                    sim.position(units[0]),
+                    Some(straight::center(CellCoord { x: 2, y: 1 }))
+                );
+                assert_eq!(sim.position(units[1]), Some(straight::center(expected)));
+                assert!(
+                    units
+                        .iter()
+                        .all(|&id| sim.movement_status(id).unwrap().ready)
+                );
+            }
+        }
     }
 }

@@ -326,14 +326,7 @@ fn recruit(
                 .locomotor
                 .and_then(|id| context.rules.locomotors.get(id.0 as usize))
                 .and_then(|def| def.mode);
-            if !matches!(
-                mode,
-                Some(
-                    LocomotorMode::GroundTrack
-                        | LocomotorMode::GroundWheel
-                        | LocomotorMode::Infantry
-                )
-            ) {
+            if !matches!(mode, Some(LocomotorMode::Ground)) {
                 continue;
             }
             selected.insert(unit.id);

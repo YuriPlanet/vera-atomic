@@ -23,7 +23,9 @@
 - **泛技能化（M4c 彻底合流）**：生产是技能的真子集。超武、武器、工厂生产、部署、维修、变卖与科技研发统一向单条正交 `[Ability:*]` 管线合流；生产特化队列分配和产物放置、出厂，共享技能可用性、费用、充能、暂停、取消、退款和提交，不设独立业务规则或账本。队列可处理仅有 `Effects` 的研发，UI 与技能逻辑解耦。[技能](abilities.md) · [生产](production.md)
 - **通用向量运动器（已随 Locomotor V2 交付）**：统一驱动 8 邻域/直行格网单位、悬停、固定翼、弹道与 `Eff_ApplyImpulse` 三维冲量（支持活体抛射、受控下降与 `Status.OverrideLocomotor`）；具名降落伞能力仍待纯 INI 验证；逻辑规则标称时钟对齐 **15 TPS（1 秒 = 15 帧）**，客户端通过多档调速与高刷亚帧插值分离视觉流畅度与逻辑帧率。
 
-当前自由空间运动专题将冲量、受控飞行与弹体统一存储，按实体与弹体两阶段执行，共享碰撞预算。代码格式为 Rules V26 / State Hash V37 / Replay V35；专题验收和跨平台规模验证以本次检查结果为准。[飞行与碰撞](projectile-flight.md)
+[PR #66](https://github.com/YuriPlanet/vera-atomic/pull/66) 将冲量、受控飞行与弹体统一存储并共享碰撞预算，格式为 Rules V26 / State Hash V37 / Replay V35；六组 32 玩家、20,000 实体的 500 帧回放在 Windows 与 Linux 逐帧一致，另覆盖满世界变形。[规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904) · [飞行与碰撞](projectile-flight.md)
+
+当前地面移动专题使用 Rules V27 / State Hash V38 / Replay V36，配置角度门控、转弯倍率和跨格余量，调整绕障平滑、让格、编队和静态连通域预检。专题回归、规模性能与用户窗口手感尚待验收。[纯 INI 用例](../crates/engine-sim/tests/pathfinding_feel.rs)
 
 > [!NOTE]
 > **三项不走极端的务实权衡（架构推荐）**：

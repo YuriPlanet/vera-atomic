@@ -123,3 +123,75 @@ fn flexible_unit_releases_only_water_cell_for_water_only_unit() {
             .all(|&entity| sim.movement_status(entity).unwrap().arrivals == 1)
     );
 }
+
+#[test]
+fn group_anchor_and_relative_destinations_ignore_selection_order() {
+    let compiled = compile_ini(
+        "formation-centroid.ini",
+        "[Locomotor:Walk]\nMode=Infantry\nSpeed=1\n[Entity:Unit]\nLocomotor=Walk\nComponents=Transform,CommandQueue\n",
+    ).unwrap();
+    let template = compiled.symbols.template("Unit").unwrap();
+    let world = Arc::new(
+        StaticMap::from_cells(
+            (0..12)
+                .flat_map(|y| (0..12).map(move |x| (coord(x, y), terrain(0))))
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let mut first = Sim::try_new_on_map(
+        compiled.rules.clone(),
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        world.clone(),
+    )
+    .unwrap();
+    let mut second = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        world,
+    )
+    .unwrap();
+    let spawns: Vec<_> = [(1, 1), (4, 1), (1, 4)]
+        .into_iter()
+        .map(|(x, y)| Command::Spawn {
+            template,
+            house: HouseId(0),
+            position: position(x, y),
+        })
+        .collect();
+    first.step(&spawns).unwrap();
+    second.step(&spawns).unwrap();
+    let units: Vec<_> = first.entities().collect();
+    let mut reverse = units.clone();
+    reverse.reverse();
+    first
+        .step(&[Command::Move {
+            house: HouseId(0),
+            entities: units.clone(),
+            target: coord(7, 7),
+            append: false,
+        }])
+        .unwrap();
+    second
+        .step(&[Command::Move {
+            house: HouseId(0),
+            entities: reverse,
+            target: coord(7, 7),
+            append: false,
+        }])
+        .unwrap();
+    for _ in 0..80 {
+        first.step(&[]).unwrap();
+        second.step(&[]).unwrap();
+        assert_eq!(first.state_hash(), second.state_hash());
+    }
+    assert_eq!(first.position(units[0]), Some(position(7, 7)));
+    assert_eq!(first.position(units[1]), Some(position(10, 7)));
+    assert_eq!(first.position(units[2]), Some(position(7, 10)));
+}

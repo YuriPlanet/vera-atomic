@@ -77,6 +77,13 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         } else {
             (reader.optional::<u16>("TurnRate").unwrap_or(32768), 0)
         };
+    let angle = reader
+        .optional::<Fixed>("MoveWhileTurningAngle")
+        .map_or(0, |v| v.0);
+    let corner_speed_factor = reader
+        .optional::<Fixed>("CornerSpeedFactor")
+        .map_or(1_i64 << 32, |v| v.0);
+    let carry_over_residual = reader.optional::<bool>("CarryOverResidual").unwrap_or(true);
     let surfaces = reader.optional("Surfaces").unwrap_or({
         if matches!(mode, Some(LocomotorMode::Flight | LocomotorMode::Ballistic)) {
             SurfaceMask::AIR
@@ -121,10 +128,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         }
     }
     let vector_mode = matches!(mode, Some(LocomotorMode::Ballistic | LocomotorMode::Flight));
-    let ground_mode = matches!(
-        mode,
-        Some(LocomotorMode::GroundTrack | LocomotorMode::GroundWheel | LocomotorMode::Infantry)
-    );
+    let ground_mode = matches!(mode, Some(LocomotorMode::Ground));
     let mut invalid = Vec::new();
     if blocked_by_tags.len() > MAX_COLLISION_TAGS {
         invalid.push("BlockedByTags must contain at most 8 tags");
@@ -138,12 +142,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     if crush_filter.is_some() && crush_tags.is_empty() {
         invalid.push("CrushFilter requires nonempty CrushTags");
     }
-    if !crush_tags.is_empty()
-        && !matches!(
-            mode,
-            Some(LocomotorMode::GroundTrack | LocomotorMode::GroundWheel | LocomotorMode::Infantry)
-        )
-    {
+    if !crush_tags.is_empty() && !matches!(mode, Some(LocomotorMode::Ground)) {
         invalid.push("CrushTags require a ground locomotor");
     }
     if (ground_mode || mode == Some(LocomotorMode::Teleport))
@@ -157,13 +156,29 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     if speed.is_some_and(|v| !(1..=(1_i64 << 32)).contains(&v)) {
         invalid.push("Speed must be greater than 0 and at most 1");
     }
-    if matches!(
-        mode,
-        Some(LocomotorMode::GroundTrack | LocomotorMode::GroundWheel | LocomotorMode::Infantry)
-    ) && speed_by_land.iter().any(|factor| {
-        i128::from(speed.unwrap_or(1_i64 << 32)) * i128::from(*factor) > (1_i128 << 64)
-    }) {
+    if matches!(mode, Some(LocomotorMode::Ground))
+        && speed_by_land.iter().any(|factor| {
+            i128::from(speed.unwrap_or(1_i64 << 32)) * i128::from(*factor) > (1_i128 << 64)
+        })
+    {
         invalid.push("Speed multiplied by SpeedByLand must not exceed 1 cell per frame");
+    }
+    if !(0..=(180_i64 << 32)).contains(&angle) {
+        invalid.push("MoveWhileTurningAngle must be between 0 and 180 degrees");
+    }
+    if !(1..=(1_i64 << 32)).contains(&corner_speed_factor) {
+        invalid.push("CornerSpeedFactor must be greater than 0 and at most 1");
+    }
+    if !ground_mode
+        && [
+            "MoveWhileTurningAngle",
+            "CornerSpeedFactor",
+            "CarryOverResidual",
+        ]
+        .iter()
+        .any(|key| section.fields.contains_key(*key))
+    {
+        invalid.push("ground turning fields require a ground locomotor");
     }
     if ground_turn > 32768 {
         invalid.push("ground TurnRate must be at most 32768");
@@ -314,20 +329,17 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     LocomotorDef {
         mode,
         speed: speed.or_else(|| {
-            matches!(
-                mode,
-                Some(
-                    LocomotorMode::GroundTrack
-                        | LocomotorMode::GroundWheel
-                        | LocomotorMode::Infantry
-                        | LocomotorMode::Teleport
-                )
-            )
-            .then_some(1_i64 << 32)
+            matches!(mode, Some(LocomotorMode::Ground | LocomotorMode::Teleport))
+                .then_some(1_i64 << 32)
         }),
         surfaces,
         speed_by_land,
         turn_rate: ground_turn,
+        move_while_turning_angle: ((i128::from(angle.clamp(0, 180_i64 << 32)) * 65536
+            + (180_i128 << 32))
+            / (360_i128 << 32)) as u16,
+        corner_speed_factor,
+        carry_over_residual,
         crush_tags,
         crush_filter,
         vector_motion,

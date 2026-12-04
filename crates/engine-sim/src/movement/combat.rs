@@ -157,13 +157,28 @@ impl Sim {
     pub(crate) fn cancel_combat_movement(&mut self, entity: SlotHandle) {
         self.movement.cancel_pending_yield(entity);
         self.movement.combat.set(entity.slot as usize, false);
+        let anchor = self
+            .movement
+            .anchors
+            .get(entity.slot as usize)
+            .and_then(Option::as_ref)
+            .and_then(|anchor| anchor.cell);
+        let Some(&position) = self.entities.positions.get(entity.slot as usize) else {
+            return;
+        };
         let Some(unit) = self.movement.units.get_mut(entity.slot) else {
             return;
         };
+        let recenter =
+            (unit.straight && unit.chase_destination.is_some() && unit.reserved.is_none())
+                .then_some(anchor)
+                .flatten()
+                .filter(|&cell| position != straight::center(cell));
         if let Some(request) = unit.request.take() {
             self.movement.requests.remove(&request);
         }
         unit.orders.clear();
+        unit.projected_goal = None;
         unit.combat_target = None;
         unit.combat_paused = false;
         unit.force_movement = false;
@@ -174,8 +189,14 @@ impl Sim {
         unit.retries = 0;
         unit.replans = 0;
         unit.straight = false;
-        if let Some(cell) = unit.reserved {
-            unit.path.truncate(1);
+        if let Some(cell) = unit.reserved.or(recenter) {
+            if unit.reserved.is_some() {
+                unit.path.truncate(1);
+            } else {
+                unit.path.clear();
+                unit.path.push_back(cell);
+                unit.straight = true;
+            }
             unit.orders.push_back(Order {
                 points: vec![cell],
                 kind: OrderKind::Stopping,
@@ -516,7 +537,7 @@ impl Sim {
         if same_target
             && unit.guard_retry_at.is_none()
             && let Some(destination) = unit.chase_destination
-            && destination != current
+            && unit.effective_path_goal(destination) != current
             && map
                 .cell(destination)
                 .is_some_and(|cell| super::terrain_allows(locomotor, cell))
@@ -535,7 +556,9 @@ impl Sim {
                 unit.guard_retry_at = Some(self.frame);
             }
         }
-        if unit.chase_destination == Some(current)
+        if unit
+            .chase_destination
+            .is_some_and(|destination| unit.effective_path_goal(destination) == current)
             && !self.movement.active.contains(entity.slot as usize)
             && unit.guard_retry_at.is_none()
         {
@@ -664,6 +687,7 @@ impl Sim {
             return;
         }
         unit.chase_destination = destination;
+        unit.projected_goal = None;
         unit.guard_retry_at = None;
         if let Some(request) = unit.request.take() {
             self.movement.requests.remove(&request);
