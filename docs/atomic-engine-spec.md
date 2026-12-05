@@ -27,7 +27,7 @@
 
 [PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 使用 Rules V27 / State Hash V38 / Replay V36，配置角度门控、转弯倍率和跨格余量，调整绕障平滑、让格、编队和静态连通域预检。[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 已通过；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 覆盖 32 玩家、20,000 存活实体各配置 500 帧并比较双平台哈希。回放不测窗口手感或实际混战渲染性能。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。客户端改动保持 V27 / V38 / V36；实机窗口手感和 GPU 性能待测。[纯 INI 用例](../crates/engine-sim/tests/pathfinding_feel.rs)
 
-当前子格批次使用 **Rules V32 / State Hash V44 / Replay V43**。实体或其静态移动器以纯 INI 选择 1、3、5 个槽；实体显式配置优先，缺省为 1，同一格仅同 House 同布局共享，显式 1×1 footprint 可共享，多格和蓝图占整格，不同 House（含盟友）互斥。普通实体的布局在临时移动器覆盖期间保持稳定，位置与占格索引由事务维护，表现层读取真实位置，不叠加第二次偏移。本机纯 INI 回归覆盖出生、预留、死亡、变形和拓扑事务，非中心直线及途中遇占用后的回退，客户端无头快照核对 XY；窗口与本批规模仍待验收。[参数与验收范围](rule-compiler.md#地形材料与移动) · [参考对照](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)
+当前子格批次使用 **Rules V32 / State Hash V44 / Replay V43**。实体或其静态移动器以纯 INI 选择 1、3、5 个槽；实体显式配置优先，缺省为 1，同一格仅同 House 同布局共享，显式 1×1 footprint 可共享，多格和蓝图占整格，不同 House（含盟友）互斥。普通实体的布局在临时移动器覆盖期间保持稳定，位置与占格索引由事务维护，表现层读取真实位置，不叠加第二次偏移。本机纯 INI 回归覆盖出生、预留、死亡、变形和拓扑事务，非中心直线及途中遇占用后的回退，客户端无头快照核对 XY；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)已完成，窗口手感待实测。[参数与验收范围](rule-compiler.md#地形材料与移动) · [参考对照](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)
 
 上一批寻路已合并：8×8 局部组件按结构占格事务更新，地形断连可投影，动态封门不报告到达；独立路径任务按稳定顺序提交，粗走廊失败可在剩余预算内回退。[双平台无头对照](roadmap.md#寻路专题无头规模对照)不代表用户窗口体验或 GPU 性能。历史录像保留原源码版本用于校验。
 

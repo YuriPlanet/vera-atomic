@@ -13,7 +13,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 [PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 将地面移动升至 Rules V27 / State Hash V38 / Replay V36，覆盖纯 INI 转弯与余量、绕障平滑、局部让格、编队及静态连通域预检。[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 已通过；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 覆盖 32 玩家、20,000 存活实体的各配置 500 帧，并比较两平台哈希；该回放不等同于实际混战渲染性能或窗口手感实测。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。格式保持 V27 / V38 / V36；实机窗口和 GPU 性能待测。[移动规则](docs/rule-compiler.md#地形材料与移动) · [纯 INI 场景](crates/engine-sim/tests/pathfinding_feel.rs)
 
-当前子格批次采用 **Rules V32 / State Hash V44 / Replay V43**。地面实体可通过纯 INI 选择 1、3 或 5 个位置；仅同一 House 且布局相同的实体共享格，实体配置优先于其静态移动器，缺省为 1。临时移动器覆盖不改变普通实体的槽位布局，显式单格 footprint 可共享，多格和蓝图占整格。本机无头回归已验证占格事务、非中心直线和遇占用后回退寻路；窗口手感及本批规模结果待验收。[移动配置](docs/rule-compiler.md#地形材料与移动) · [逐案对照](crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)
+当前子格批次采用 **Rules V32 / State Hash V44 / Replay V43**。地面实体可通过纯 INI 选择 1、3 或 5 个位置；仅同一 House 且布局相同的实体共享格，实体配置优先于其静态移动器，缺省为 1。临时移动器覆盖不改变普通实体的槽位布局，显式单格 footprint 可共享，多格和蓝图占整格。本机无头回归已验证占格事务、非中心直线和遇占用后回退寻路；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)已完成，常规 CI 结果见 [PR #83 检查记录](https://github.com/YuriPlanet/vera-atomic/pull/83/checks)。本批验收为无头，窗口手感待实测。[移动配置](docs/rule-compiler.md#地形材料与移动) · [逐案对照](crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)
 
 上一批寻路工作已合并：8×8 局部组件跟踪动态结构，静态地形断连可投影，动态封门不会虚报到达。路径请求冻结后按稳定顺序提交，长途粗走廊可在同一预算内回退完整搜索。[双平台无头规模对照](docs/roadmap.md#寻路专题无头规模对照)使用同一混战夹具，不能替代窗口或 GPU 验收。
 
@@ -176,7 +176,7 @@ cargo build --release --locked -p engine-client --no-default-features --features
 ./.github/scripts/run-m2-scale.ps1 -Binary ./target/release/vera-headless.exe -OutputDirectory ./target/m2-objects-local -Suite objects
 ```
 
-Linux 下二进制无 `.exe` 后缀。远端 `M2 scale replay` 在原有八组各 500 帧场景之外新增 `subcell` 档，设计为 32 House、20,000 活体、4,000 个五槽满格，并断言 64 个实际移动和 32 次精确回填；本批该档尚待远端验收。日志记录步进延迟、峰值工作集和各场景的候选或调度工作量。混合战斗与同屏渲染的性能门槛见 M5。[对象验收记录](docs/roadmap.md#泛对象与资源验收) · [规模工作流](.github/workflows/m2-scale.yml) · [路线图](docs/roadmap.md)
+Linux 下二进制无 `.exe` 后缀。[双平台规模运行](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)使用源码 `7a72d31`，九组各 500 帧在 Windows 和 Linux 逐帧一致。新增 `subcell` 档为 32 House、20,000 活体、4,000 个初始五槽满格，验证 64 个实际移动和 32 次精确回填，末帧 `905073c2b7739e05`。日志记录步进延迟、峰值工作集和各场景的候选或调度工作量；窗口与 GPU 表现不在该运行范围内。[对象验收记录](docs/roadmap.md#泛对象与资源验收) · [规模工作流](.github/workflows/m2-scale.yml) · [路线图](docs/roadmap.md)
 
 混战剖析另用 `vera-headless bench m2-scale mixed-combat-off HASH_OUTPUT` 与 `mixed-combat-on HASH_OUTPUT`；场景和采样边界见[技能生命周期混战测量](docs/roadmap.md#技能生命周期混战测量)。
 

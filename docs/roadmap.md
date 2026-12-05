@@ -6,10 +6,10 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 ## 当前基线与阶段总览
 
-- **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；#64 为 **Rules V26 / State Hash V36 / Replay V34**；#66 为 **Rules V26 / State Hash V37 / Replay V35**；地面移动专题为 **Rules V27 / State Hash V38 / Replay V36**。上一批 **Rules V30 / State Hash V41 / Replay V40** 的范围见[对象验收记录](#泛对象与资源验收)。已合并寻路批次为 **Rules V31 / State Hash V43 / Replay V42**；当前子格批次为 **Rules V32 / State Hash V44 / Replay V43**，本机定向与回放结果如下，双平台 CI 和本批规模结果待验收。
+- **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；#64 为 **Rules V26 / State Hash V36 / Replay V34**；#66 为 **Rules V26 / State Hash V37 / Replay V35**；地面移动专题为 **Rules V27 / State Hash V38 / Replay V36**。上一批 **Rules V30 / State Hash V41 / Replay V40** 的范围见[对象验收记录](#泛对象与资源验收)。已合并寻路批次为 **Rules V31 / State Hash V43 / Replay V42**；当前子格批次为 **Rules V32 / State Hash V44 / Replay V43**，本机定向及双平台规模结果如下，常规 CI 结果见 [PR #83 检查记录](https://github.com/YuriPlanet/vera-atomic/pull/83/checks)。本批验收为无头，窗口手感待实测。
 - **寻路与子格**：已合并的寻路支持纯 INI 拥堵代价和地面坡速、静态地形投影、动态结构封门、8×8 局部组件及有界粗走廊回退。当前子格批次按实体或静态移动器声明 1、3、5 个位置，只允许同 House 同布局共享；显式 1×1 footprint 可共享，多格和蓝图占整格。本机无头回归包括非中心开阔直线、途经占槽回退 A*、对角真实落格、同形及交叠多格变形，窗口手感待验。[参数与限制](rule-compiler.md#地形材料与移动)
-- **本批无头验收**：子格集成 20/20、路径对照 27/27、移动 54/54、让格 9/9、仿真库 258/258；双 House 实际回填与沙盒快照 XY 各一项通过，未开窗口。两份 500 帧黄金 `movement-lifecycle` / `combat` 末帧为 `7ef2e9e5df819264` / `3bf6907b5cef8b53`；移除更新变量后重验，并分别检查第 200 帧输入差分。600 帧两栖综合摘要 `c4ec62f0462e42c5`；双 AI 末帧 `843a349213472d8d`，House 1 在帧 1748 获胜。这些结果不代表本批跨平台或窗口验收。
-- **待验规模**：新增第九档 `subcell` 设计为 32 House、20,000 活体、4,000 个五槽满格，断言 64 个实际移动和 32 次精确回填；远端运行及其结果留待本批 PR 准入，不作为已完成的性能实测。
+- **本批无头验收**：子格集成 20/20、路径对照 27/27、移动 54/54、让格 9/9、仿真库 258/258；双 House 实际回填与沙盒快照 XY 各一项通过，未开窗口。两份 500 帧黄金 `movement-lifecycle` / `combat` 末帧为 `7ef2e9e5df819264` / `3bf6907b5cef8b53`；移除更新变量后重验，并分别检查第 200 帧输入差分。600 帧两栖综合摘要 `c4ec62f0462e42c5`；双 AI 末帧 `843a349213472d8d`，House 1 在帧 1748 获胜。这些本机结果不代表窗口验收。
+- **双平台规模**：[运行 47499597769](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)使用源码 `7a72d31`，九组各 500 帧在 Windows 与 Linux 逐帧一致。第九档 `subcell` 为 32 House、20,000 活体、4,000 个初始五槽满格，验证 64 个实际移动和 32 次精确回填，末帧 `905073c2b7739e05`。该无头运行不覆盖窗口和 GPU。
 - **本机寻路对照**：以 `vera-mod-base` 的共同可观察行为作为设计手感参考。窄走廊中的慢友军实际前移一格，后车经参考同侧外道到达；角点、中途共格和其他轨迹差异没有被归为完全一致，详见[逐案记录](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)。此前 Rules V31 / State Hash V42 / Replay V41 的移动与生命周期、综合战斗录像独立回读各 500 帧，末帧分别为 `d4181c4455463ca3`、`6dd67028a8ffc01b`；这些历史结果不代表本批双平台 CI 或规模性能已验证。
 - **产品边界锁定**：外部启动器为 CnCNet 客户端，本仓库**只负责局内引擎**（不开发局外大厅、联机房间或主菜单壳 UI）。
 - **零售场景装配**：围墙、树木和矿柱映射到实体，矿田使用可回收的结构化瓦片资源；选定原生油井经通用归属变更事件和纯 INI 周期状态配置收益。录像保存结构化初始场景；对象无头规模和零售素材抽样已验证，用户窗口体验待测。[对象验收记录](#泛对象与资源验收)
@@ -46,7 +46,9 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 [PR2 最终双平台规模运行](https://github.com/YuriPlanet/vera-atomic/actions/runs/47493814834)的同夹具 Ground 每帧均值 / P95：Linux 为 **8.949 / 22.036 ms**，Windows 为 **10.711 / 24.911 ms**；上表保留早期候选数据。PR1 同夹具基线分别为 Linux **31.150 / 72.281 ms** 和 Windows **31.510 / 72.613 ms**。
 
-这是同一规模夹具各平台的无头对照，不包含客户端画面或 GPU，也不能代表窗口操作体验或其他地图的收益。此前[封闭通道的诊断运行](https://github.com/YuriPlanet/vera-atomic/actions/runs/47490157660)在两端均未满足穿门检查；它用于发现夹具封路，不能作为优化前后性能数据。PR3 子格变更的规模性能尚未测量。[规模场景和观测口径](../crates/engine-client/src/bin/support/scale_mixed.rs) · [运行脚本](../.github/scripts/run-m2-scale.ps1)
+[PR3 双平台规模运行](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)测量源码 `7a72d31` 的同夹具混战：地面移动 3,696 个、空中移动 3,200 个，各 House 穿门 24–38 个，末帧 `2728569be3fbb27c`。Ground 每帧均值 / P95：Linux **14.242 / 34.480 ms**，Windows **9.508 / 22.504 ms**；数值属于该次运行及源码，并非对其他提交或环境的测量。
+
+这是同一规模夹具各平台的无头对照，不包含客户端画面或 GPU，也不能代表窗口操作体验或其他地图的收益。此前[封闭通道的诊断运行](https://github.com/YuriPlanet/vera-atomic/actions/runs/47490157660)在两端均未满足穿门检查；它用于发现夹具封路，不能作为优化前后性能数据。[规模场景和观测口径](../crates/engine-client/src/bin/support/scale_mixed.rs) · [运行脚本](../.github/scripts/run-m2-scale.ps1)
 
 ### 泛对象与资源验收
 

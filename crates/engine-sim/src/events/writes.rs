@@ -348,12 +348,8 @@ impl BucketWrites {
             .iter()
             .filter(|w| matches!(w.op, Write::Launch(..) | Write::PlaceEntity(_, Some(_))))
             .count();
-        if sim.registry.available().saturating_sub(retired_external) <= launches
-            || sim.entities.available().saturating_sub(retired_storage) <= launches
-        {
-            return false;
-        }
-        true
+        sim.registry.available().saturating_sub(retired_external) > launches
+            && sim.entities.available().saturating_sub(retired_storage) > launches
     }
 
     /// A proposed cast fee must not turn an otherwise empty stage into a cast.
