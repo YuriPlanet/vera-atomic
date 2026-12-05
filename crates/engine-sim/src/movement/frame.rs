@@ -31,17 +31,42 @@ pub(super) fn claimed_destination(unit: &Unit, position: Position) -> Option<Cel
     (position != straight::center(effective)).then_some(effective)
 }
 
-fn claimed_by_other(
+fn projection_blocked(
+    sim: &Sim,
     claims: &[(HouseId, CellCoord, u32)],
-    house: HouseId,
     cell: CellCoord,
-    slot: u32,
+    entity: SlotHandle,
 ) -> bool {
+    let house = sim.entities.owners[entity.slot as usize];
+    let mut snapshot = sim.movement.cell_snapshot(cell);
+    let occupants = sim.movement.occupants(cell);
+    snapshot.exclude(entity);
     let start = claims.partition_point(|&(owner, claimed, _)| (owner, claimed) < (house, cell));
-    claims[start..]
+    for &(_, _, slot) in claims[start..]
         .iter()
         .take_while(|&&(owner, claimed, _)| (owner, claimed) == (house, cell))
-        .any(|&(_, _, owner)| owner != slot)
+    {
+        if slot == entity.slot {
+            continue;
+        }
+        let claimant = SlotHandle {
+            slot,
+            generation: sim.entities.generations[slot as usize],
+        };
+        // A claimant already in this cell (including a reservation) has
+        // already consumed its capacity in the snapshot.
+        if occupants.contains(&Some(claimant)) {
+            continue;
+        }
+        let access = sim.ground_access(claimant);
+        let Some(subslot) = snapshot.select(access, None) else {
+            return true;
+        };
+        if !snapshot.claim(access, subslot) {
+            return true;
+        }
+    }
+    snapshot.select(sim.ground_access(entity), None).is_none()
 }
 
 fn initial_claims(sim: &Sim) -> Vec<(HouseId, CellCoord, u32)> {
@@ -144,6 +169,7 @@ impl Sim {
                 self.movement.active.set(entity.slot as usize, false);
                 continue;
             };
+            let access = self.ground_access(entity);
             let unit = self.movement.units.get_mut(entity.slot).unwrap();
             let requested = unit.chase_destination.unwrap_or_else(|| {
                 unit.orders.front().unwrap().points[unit.orders.front().unwrap().index]
@@ -151,8 +177,13 @@ impl Sim {
             let start = self.movement.anchors[entity.slot as usize]
                 .as_ref()
                 .unwrap()
-                .cell
+                .cell()
                 .unwrap();
+            let home_position = self.movement.anchors[entity.slot as usize]
+                .as_ref()
+                .and_then(|anchor| anchor.placement)
+                .and_then(|lease| subcell::slot_center(lease, access.slots))
+                .unwrap_or_else(|| straight::center(start));
             let nonexclusive = self.movement.anchors[entity.slot as usize]
                 .as_ref()
                 .is_some_and(|anchor| anchor.nonexclusive);
@@ -181,7 +212,7 @@ impl Sim {
                 continue;
             }
             if unit.reserved.is_none()
-                && self.entities.positions[entity.slot as usize] != straight::center(start)
+                && self.entities.positions[entity.slot as usize] != home_position
             {
                 self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
                 let unit = self.movement.units.get_mut(entity.slot).unwrap();
@@ -251,7 +282,7 @@ impl Sim {
                     .orders
                     .front()
                     .is_some_and(|order| order.kind == OrderKind::Move)
-                && self.entities.positions[entity.slot as usize] == straight::center(start);
+                && self.entities.positions[entity.slot as usize] == home_position;
             let probe = direct_candidate.then(|| {
                 path_search::probe_direct(
                     self,
@@ -307,19 +338,14 @@ impl Sim {
                         if !conditional {
                             return Ok(true);
                         }
-                        let Some(target) = self.actual_ground_occupant(cell) else {
-                            return Ok(true);
-                        };
-                        if self
-                            .movement
-                            .units
-                            .get(entity.slot)
-                            .is_some_and(|unit| unit.last_contact == Some((target, cell)))
-                        {
-                            return Ok(true);
-                        }
-                        self.contact_candidate_fresh(entity, cell, budget)
-                            .map(|candidate| candidate != Some(target))
+                        self.contact_candidates_fresh(entity, cell, budget)
+                            .map(|candidates| {
+                                candidates.is_none_or(|candidates| {
+                                    candidates.iter().any(|target| {
+                                        self.has_attempted_contact(entity, cell, *target)
+                                    })
+                                })
+                            })
                             .map_err(|_| SearchFailure::Budget)
                     },
                     &mut coarse_remaining,
@@ -345,10 +371,12 @@ impl Sim {
                                 requested,
                                 |cell| {
                                     !nonexclusive
-                                        && (self.movement.occupancy.owner(cell).is_some()
-                                            || claims.as_ref().is_some_and(|claims| {
-                                                claimed_by_other(claims, house, cell, entity.slot)
-                                            }))
+                                        && projection_blocked(
+                                            self,
+                                            claims.as_deref().unwrap_or_default(),
+                                            cell,
+                                            entity,
+                                        )
                                 },
                                 &mut zone_work,
                             );
@@ -385,20 +413,24 @@ impl Sim {
                     surfaces: locomotor.surfaces.0,
                     speed_by_land: &locomotor.speed_by_land,
                 };
-                projected = self.movement.zones.target(
+                let mut zones = std::mem::take(&mut self.movement.zones);
+                projected = zones.target(
                     &map,
                     start,
                     requested,
                     &profile,
                     |cell| {
                         !nonexclusive
-                            && (self.movement.occupancy.owner(cell).is_some()
-                                || claims.as_ref().is_some_and(|claims| {
-                                    claimed_by_other(claims, house, cell, entity.slot)
-                                }))
+                            && projection_blocked(
+                                self,
+                                claims.as_deref().unwrap_or_default(),
+                                cell,
+                                entity,
+                            )
                     },
                     &mut zone_work,
                 );
+                self.movement.zones = zones;
             }
             self.movement.work.zone_rejects += zone_work.rejected;
             self.movement.work.zone_build_cells += zone_work.built_cells;
@@ -415,7 +447,7 @@ impl Sim {
                     .orders
                     .front()
                     .is_some_and(|order| order.kind == OrderKind::Move)
-                && self.entities.positions[entity.slot as usize] == straight::center(start);
+                && self.entities.positions[entity.slot as usize] == home_position;
             jobs.push(path_search::PathTask {
                 job: path_search::PathJob {
                     entity,
@@ -451,10 +483,10 @@ impl Sim {
             self.commit_motion(delta);
         }
         for MotionDelta { entity, action } in deltas.drain(..) {
-            if let MotionAction::Contact { target, cell } = action {
+            if let MotionAction::Contact { targets, cell } = action {
                 self.dispatch_contact::<TRACE>(
                     entity,
-                    target,
+                    targets,
                     cell,
                     &mut contact_budget,
                     frame_derived,

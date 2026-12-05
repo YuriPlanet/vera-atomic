@@ -4,6 +4,7 @@
 //! Sparse, generation-checked relationships and atomic spatial placement.
 use super::*;
 
+pub(crate) mod lease;
 pub(super) mod preflight;
 pub(super) mod preview;
 mod validation;
@@ -68,6 +69,7 @@ pub(super) struct PreparedTopology {
     op: TopologyOp,
     pose: Option<SpatialPose>,
     cells: Vec<CellCoord>,
+    lease: Option<movement::CellLease>,
 }
 
 impl Sim {
@@ -77,6 +79,30 @@ impl Sim {
             .filter(|entry| !self.nonexclusive_entity(entry.op.entity()))
             .flat_map(|entry| entry.cells.iter().copied())
             .collect()
+    }
+
+    pub(super) fn prepared_topology_claims(
+        &self,
+        prepared: &[PreparedTopology],
+    ) -> Vec<(movement::CellLease, movement::GroundAccess)> {
+        let mut claims = Vec::new();
+        for entry in prepared {
+            let Some(lease) = entry.lease else { continue };
+            let access = self.ground_access(entry.op.entity());
+            claims.push((lease, access));
+            for &cell in &entry.cells {
+                if cell != lease.cell {
+                    claims.push((
+                        movement::CellLease {
+                            cell,
+                            slot: movement::SubSlot::Whole,
+                        },
+                        access,
+                    ));
+                }
+            }
+        }
+        claims
     }
 
     pub(super) fn topology_ground_destinations(
@@ -312,29 +338,18 @@ impl Sim {
         position: Position,
         placed: bool,
     ) -> bool {
-        if self.template_air_profile(template).is_some() {
-            return self.air_spawn_pose(template, position).is_some();
-        }
-        if self.map.is_none() {
-            return true;
+        if !self.spawn_geometry_valid(template, position, placed) {
+            return false;
         }
         let def = &self.rules.templates()[template.0 as usize];
-        if def.blueprint.unwrap_or(false) && !placed {
-            // Blueprints retain a legal anchor without claiming ground.
-            return position.x.to_bits() & 0xffff_ffff == 0x8000_0000
-                && position.y.to_bits() & 0xffff_ffff == 0x8000_0000
-                && self.map.as_ref().is_some_and(|map| {
-                    map.cell(position.cell_floor())
-                        .is_some_and(|c| c.allows_surface(1))
-                });
-        }
-        if self.nonexclusive_template(template) {
-            return movement::ground_spawn_cell_at_center(position).is_some()
-                && self.template_terrain_allows(template, position.cell_floor());
-        }
-        if !self.template_terrain_allows(template, position.cell_floor())
-            || !self.movement.can_spawn(self.map.as_deref(), position)
+        if self.map.is_none()
+            || self.template_air_profile(template).is_some()
+            || def.blueprint.unwrap_or(false) && !placed
+            || self.nonexclusive_template(template)
         {
+            return true;
+        }
+        if !self.movement.can_spawn(self.map.as_deref(), position) {
             return false;
         }
         let center = position.cell_floor();
@@ -354,6 +369,30 @@ impl Sim {
     }
     /// A replacement claims a centered anchor in the current cell, even in transit.
     pub(super) fn transform_pose(
+        &self,
+        entity: SlotHandle,
+        template: TemplateId,
+    ) -> Option<SpatialPose> {
+        let pose = self.transform_geometry_pose(entity, template)?;
+        let mut leases = lease::LeaseTransaction::new(self, &[entity]);
+        let house = self.owner_slot(entity)?;
+        let placed = self.rules.templates()[template.0 as usize]
+            .blueprint
+            .unwrap_or(false);
+        let preferred = self.movement.entity_leases(entity)[0].map(|lease| lease.slot);
+        self.plan_spawn_lease(
+            &mut leases,
+            template,
+            house,
+            pose.position,
+            placed,
+            preferred,
+        )
+        .ok()?;
+        Some(pose)
+    }
+
+    fn transform_geometry_pose(
         &self,
         entity: SlotHandle,
         template: TemplateId,
@@ -384,34 +423,19 @@ impl Sim {
         if !self.template_terrain_allows(template, cell) {
             return None;
         }
-        if self.nonexclusive_template(template) {
-            return Some(pose);
-        }
-        self.template_cells(template, cell)?
-            .iter()
-            .all(|&cell| {
-                self.movement
-                    .cell_available_to(self.map.as_deref(), cell, entity)
-            })
-            .then_some(pose)
+        self.template_cells(template, cell)?;
+        Some(pose)
     }
     pub(super) fn can_transform_topology(&self, entity: SlotHandle, template: TemplateId) -> bool {
         self.transform_pose(entity, template).is_some()
     }
-    pub(super) fn spawn_topology(
-        &mut self,
-        entity: SlotHandle,
-        template: TemplateId,
-        position: Position,
-    ) {
-        self.spawn_topology_as(entity, template, position, false);
-    }
-    pub(super) fn spawn_topology_as(
+    pub(super) fn spawn_topology_as_with_lease(
         &mut self,
         entity: SlotHandle,
         template: TemplateId,
         position: Position,
         placed: bool,
+        lease: Option<movement::CellLease>,
     ) {
         if self.template_air_profile(template).is_some() {
             return;
@@ -435,23 +459,45 @@ impl Sim {
                 return;
             }
             if self.rules.templates()[template.0 as usize].footprint.len() <= 1 {
-                self.movement.spawn(entity, position);
+                if let Some(lease) = lease {
+                    let access = self.ground_access(entity);
+                    assert!(
+                        self.movement.spawn_with_lease(entity, access, lease),
+                        "preflighted spawn lease"
+                    );
+                } else {
+                    self.movement.spawn(entity, position);
+                }
                 self.refresh_zone_structure(entity);
                 return;
             }
             let cells = self
                 .template_cells(template, position.cell_floor())
                 .expect("validated footprint");
-            self.occupy_cells(entity, position, &cells);
+            self.occupy_cells(entity, position, &cells, lease);
         }
     }
-    fn occupy_cells(&mut self, entity: SlotHandle, position: Position, cells: &[CellCoord]) {
+    fn occupy_cells(
+        &mut self,
+        entity: SlotHandle,
+        position: Position,
+        cells: &[CellCoord],
+        lease: Option<movement::CellLease>,
+    ) {
         if self.nonexclusive_entity(entity) {
             self.movement.spawn_with_occupancy(entity, position, false);
             self.add_nonexclusive_at(entity, position.cell_floor());
             return;
         }
-        self.movement.spawn(entity, position);
+        if let Some(lease) = lease {
+            let access = self.ground_access(entity);
+            assert!(
+                self.movement.spawn_with_lease(entity, access, lease),
+                "preflighted topology lease"
+            );
+        } else {
+            self.movement.spawn(entity, position);
+        }
         let center = position.cell_floor();
         if cells.len() > 1 {
             self.movement.mark_footprint_anchor(entity, center);
@@ -561,7 +607,13 @@ impl Sim {
     }
 
     pub(super) fn commit_topology(&mut self, prepared: Vec<PreparedTopology>) {
-        for PreparedTopology { op, pose, cells } in prepared {
+        for PreparedTopology {
+            op,
+            pose,
+            cells,
+            lease,
+        } in prepared
+        {
             let entity = op.entity();
             match op {
                 TopologyOp::Enter { host, .. } => {
@@ -597,7 +649,7 @@ impl Sim {
                     self.entities.layers[i] = pose.layer;
                     self.entities.surfaces[i] = pose.surface_id;
                     self.insert_spatial_membership(entity);
-                    self.occupy_cells(entity, pose.position, &cells);
+                    self.occupy_cells(entity, pose.position, &cells, lease);
                     self.resume_entity_operations(entity);
                     self.presentation_teleport(entity);
                 }
@@ -605,13 +657,13 @@ impl Sim {
                     self.set_topology_state(entity, TopologyState::default());
                     let pose = pose.expect("prepared pose");
                     self.commit_spatial_pose(entity, pose);
-                    self.occupy_cells(entity, pose.position, &cells);
+                    self.occupy_cells(entity, pose.position, &cells, lease);
                     self.presentation_teleport(entity);
                 }
                 TopologyOp::Place { .. } => {
                     self.set_topology_state(entity, TopologyState::default());
                     let pose = pose.expect("prepared pose");
-                    self.occupy_cells(entity, pose.position, &cells);
+                    self.occupy_cells(entity, pose.position, &cells, lease);
                     if self.presentation.is_some() {
                         self.record_presentation(crate::PresentationEvent::BlueprintPlaced {
                             entity: self.registry.id(entity).expect("placed entity"),
@@ -625,7 +677,7 @@ impl Sim {
                     let moved = self.position_slot(entity) != Some(pose.position);
                     self.set_topology_state(entity, TopologyState::default());
                     self.commit_spatial_pose(entity, pose);
-                    self.occupy_cells(entity, pose.position, &cells);
+                    self.occupy_cells(entity, pose.position, &cells, lease);
                     if moved {
                         self.presentation_teleport(entity);
                     }

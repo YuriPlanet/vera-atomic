@@ -175,7 +175,13 @@ impl Sim {
                 self.reschedule_next(lane);
                 continue;
             }
-            let plan = self.plan_ability_birth(factory, record.ability, None, record.trigger);
+            let plan = self.plan_ability_birth(
+                factory,
+                record.initiator_house,
+                record.ability,
+                None,
+                record.trigger,
+            );
             if plan.is_err() {
                 self.schedule_production_lane(&lane);
                 self.production.lanes[index] = Some(lane);

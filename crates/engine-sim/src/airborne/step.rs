@@ -281,11 +281,23 @@ impl Sim {
             } else {
                 self.landing_cell(entity, center)
             };
-            if let Some(cell) = landing {
-                let pose = self.ground_pose_at_cell(cell).expect("valid landing cell");
-                let exclusive = !self.nonexclusive_entity(entity);
-                self.movement
-                    .spawn_with_occupancy(entity, pose.position, exclusive);
+            if let Some((cell, lease)) = landing {
+                let mut pose = self.ground_pose_at_cell(cell).expect("valid landing cell");
+                if let Some(lease) = lease {
+                    let access = self.ground_access(entity);
+                    pose.position =
+                        movement::slot_center(lease, access.slots).expect("valid landing lease");
+                    pose.z = self
+                        .terrain_z(pose.position)
+                        .expect("valid landing terrain");
+                    assert!(
+                        self.movement.spawn_with_lease(entity, access, lease),
+                        "preflighted landing lease"
+                    );
+                } else {
+                    self.movement
+                        .spawn_with_occupancy(entity, pose.position, false);
+                }
                 self.movement.set_facing(entity, update.body.ground_facing);
                 self.commit_spatial_pose(entity, pose);
                 self.note_cell_contact(entity, cell);

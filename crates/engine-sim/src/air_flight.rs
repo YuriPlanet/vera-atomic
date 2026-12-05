@@ -197,7 +197,7 @@ impl Sim {
         &self,
         entity: SlotHandle,
         center: CellCoord,
-    ) -> Option<CellCoord> {
+    ) -> Option<(CellCoord, Option<movement::CellLease>)> {
         let map = self.map.as_deref()?;
         for radius in 0_i32..=4 {
             for dy in -radius..=radius {
@@ -213,10 +213,16 @@ impl Sim {
                     if map
                         .cell(cell)
                         .is_some_and(|c| movement::terrain_allows(None, c))
-                        && (self.nonexclusive_entity(entity)
-                            || self.movement.cell_available(Some(map), cell))
                     {
-                        return Some(cell);
+                        if self.nonexclusive_entity(entity) {
+                            return Some((cell, None));
+                        }
+                        if let Some(lease) =
+                            self.movement
+                                .select_lease(cell, self.ground_access(entity), None, None)
+                        {
+                            return Some((cell, Some(lease)));
+                        }
                     }
                 }
             }

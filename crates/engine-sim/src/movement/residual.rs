@@ -12,22 +12,36 @@ impl Sim {
         initial: Position,
         speed: i64,
         prop_speed: i128,
+        spent_override: Option<u128>,
     ) {
-        let (from, at, facing, arrived) = match first {
+        let (from, at, facing, arrived, first_lease) = match first {
             MotionAction::Travel {
                 to,
+                lease,
                 position,
                 facing,
                 arrived,
                 ..
-            }
-            | MotionAction::Straight {
+            } => (to, position, facing, arrived, lease),
+            MotionAction::Straight {
                 to,
                 position,
                 facing,
                 arrived,
                 ..
-            } => (to, position, facing, arrived),
+            } => (
+                to,
+                position,
+                facing,
+                arrived,
+                CellLease {
+                    cell: to,
+                    slot: self.movement.anchors[entity.slot as usize]
+                        .as_ref()
+                        .and_then(|anchor| anchor.placement)
+                        .map_or(SubSlot::Whole, |lease| lease.slot),
+                },
+            ),
             _ => return,
         };
         if !arrived || speed <= 0 {
@@ -64,7 +78,7 @@ impl Sim {
         let dy = i128::from(at.y.to_bits()) - i128::from(initial.y.to_bits());
         let squared = (dx * dx + dy * dy) as u128;
         let root = squared.isqrt();
-        let spent = root + u128::from(root * root != squared);
+        let spent = spent_override.unwrap_or(root + u128::from(root * root != squared));
         // Convert the first segment to used frame time before applying a new corner factor.
         let one = 1_i128 << 32;
         let used_time = ((spent as i128 * one) + i128::from(speed) - 1) / i128::from(speed);
@@ -94,7 +108,34 @@ impl Sim {
             .unsigned_abs()
             .min(u32::from(locomotor.turn_rate));
         let budget = locomotor.turn_rate - used as u16;
-        let target = straight::center(to);
+        let shared = matches!(first_lease.slot, SubSlot::Shared(_));
+        let access = self.ground_access(entity);
+        let next_lease = if shared {
+            let Some(lease) = self.movement.reservations.select_lease(
+                &self.movement.occupancy,
+                to,
+                access,
+                entity,
+                Some(first_lease.slot),
+            ) else {
+                return;
+            };
+            lease
+        } else {
+            CellLease {
+                cell: to,
+                slot: SubSlot::Whole,
+            }
+        };
+        let target = slot_center(
+            next_lease,
+            if shared {
+                access.slots
+            } else {
+                engine_schema::SubCellSlots::One
+            },
+        )
+        .expect("valid slot");
         let desired = straight::facing(at, target);
         let (next_facing, next_speed, _) = kinematics::turn_and_speed(
             facing,
@@ -123,7 +164,12 @@ impl Sim {
         if !allows(from) {
             return;
         }
-        let (position, reached) = straight::step(at, target, next_speed);
+        let (position, reached) = if shared && from.x != to.x && from.y != to.y {
+            let (position, reached, _) = subcell_motion::step(at, from, to, target, next_speed);
+            (position, reached)
+        } else {
+            straight::step(at, target, next_speed)
+        };
         let destination = position.cell_floor();
         if self.entities.attachment_children.get(entity.slot).is_some() {
             let Some(terrain) = map.cell(destination) else {
@@ -144,7 +190,7 @@ impl Sim {
                 return;
             }
         }
-        let straight_segment = kinematics::is_straight(from, to);
+        let straight_segment = !shared && kinematics::is_straight(from, to);
         let action = if straight_segment {
             let mut crossed = [None; 2];
             let mut count = 0;
@@ -209,27 +255,44 @@ impl Sim {
                     }
                 }
             }
-            if self
-                .movement
-                .reservations
-                .occupied(&self.movement.occupancy, to)
+            if !shared
+                && self
+                    .movement
+                    .reservations
+                    .occupied(&self.movement.occupancy, to)
             {
                 return;
             }
             if destination != from && destination != to {
                 return;
             }
-            self.movement
-                .reservations
-                .set(&self.movement.occupancy, to, true);
-            if reached {
+            if shared {
+                self.movement.reservations.reserve_lease(
+                    &self.movement.occupancy,
+                    next_lease,
+                    access,
+                    entity,
+                );
+                if reached {
+                    self.movement.reservations.release_lease(
+                        &self.movement.occupancy,
+                        first_lease,
+                        entity,
+                    );
+                }
+            } else {
                 self.movement
                     .reservations
-                    .set(&self.movement.occupancy, from, false);
+                    .set(&self.movement.occupancy, to, true);
+                if reached {
+                    self.movement
+                        .reservations
+                        .set(&self.movement.occupancy, from, false);
+                }
             }
             MotionAction::Travel {
-                from,
                 to,
+                lease: next_lease,
                 position,
                 facing: next_facing,
                 reserve: true,

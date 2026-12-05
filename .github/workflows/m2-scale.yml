@@ -51,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$SCALE_SUITE" in
-            default) profiles='mixed burst status production abilities yielding mixed-combat-off mixed-combat-on' ;;
+            default) profiles='mixed burst status production abilities yielding mixed-combat-off mixed-combat-on subcell' ;;
             objects) profiles='objects' ;;
             *) echo "Unknown scale suite: $SCALE_SUITE" >&2; exit 1 ;;
           esac

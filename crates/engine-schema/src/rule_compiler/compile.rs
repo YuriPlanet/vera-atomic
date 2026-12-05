@@ -158,6 +158,7 @@ pub fn compile(
                     max_hp: r.optional("Vitality.MaxHP"),
                     armor: r.optional("Vitality.Armor"),
                     locomotor: r.optional("Locomotor"),
+                    sub_cell_slots: r.optional("SubCellSlots"),
                     weapon_slots: r.optional("Weapons.Slots").unwrap_or_default(),
                     events: r.optional("Events").unwrap_or_default(),
                     statuses: r.optional("Statuses").unwrap_or_default(),

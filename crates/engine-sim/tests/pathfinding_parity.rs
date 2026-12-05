@@ -476,6 +476,39 @@ fn later_stage_reference_data_is_preserved_without_claiming_support() {
 }
 
 #[test]
+fn infantry_five_slot_policy_is_separate_from_the_recorded_reference_result() {
+    let case = fixture("infantry-five");
+    let target = cell(17, 12);
+    assert_eq!(
+        case.actors
+            .iter()
+            .filter(|actor| actor.reference.end_cell == target)
+            .count(),
+        3
+    );
+    assert_eq!(
+        case.actors
+            .iter()
+            .filter(|actor| actor.reference.end_cell == cell(16, 12))
+            .count(),
+        2
+    );
+    let rules = RULES.replace("[Locomotor:Foot]", "[Locomotor:Foot]\nSubCellSlots=5");
+    assert_ne!(rules, RULES);
+    let actual = execute(&case, &rules);
+    assert!(actual.rejections.is_empty(), "{:?}", actual.rejections);
+    let mut positions = Vec::new();
+    for actor in &actual.actors {
+        assert_eq!(actor.cells.last(), Some(&target));
+        assert!(actor.first_target.is_some());
+        let position = actor.positions.last().copied().flatten().unwrap();
+        assert!(!positions.contains(&position));
+        positions.push(position);
+    }
+    println!("atomic_five_slot_positions\t{:?}", positions);
+}
+
+#[test]
 fn removed_gates_allow_the_same_actor_to_reissue_the_same_order() {
     for name in ["building-seal", "wall-seal"] {
         let mut case = fixture(name);

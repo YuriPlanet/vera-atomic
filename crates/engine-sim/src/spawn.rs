@@ -31,9 +31,25 @@ impl Sim {
         {
             return Err(StepError::InvalidProjectileTemplate(template));
         }
-        if !self.can_spawn_topology_as(template, position, initial.is_some()) {
-            return Err(StepError::InvalidPosition);
-        }
+        let mut leases = crate::topology::lease::LeaseTransaction::new(self, &[]);
+        let lease = self
+            .plan_spawn_lease(
+                &mut leases,
+                template,
+                house,
+                position,
+                initial.is_some(),
+                None,
+            )
+            .map_err(|()| StepError::InvalidPosition)?;
+        let position = lease
+            .and_then(|lease| {
+                crate::movement::slot_center(
+                    lease,
+                    self.ground_access_for_template(template, house).slots,
+                )
+            })
+            .unwrap_or(position);
         let pose = SpatialPose {
             position,
             z: self.terrain_z(position).unwrap_or(SimFixed::from_bits(0)),
@@ -41,7 +57,7 @@ impl Sim {
             surface_id: 0,
         };
         let entity = self.register_spawn(template, house, pose)?;
-        self.spawn_topology_as(entity, template, position, initial.is_some());
+        self.spawn_topology_as_with_lease(entity, template, position, initial.is_some(), lease);
         if let Some((facing, health)) = initial {
             self.movement.set_facing(entity, facing);
             if let Some(body) = self.entities.vector_bodies.get_mut(entity.slot) {

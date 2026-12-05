@@ -11,7 +11,7 @@ impl Sim {
         budget: &mut DerivedBudget,
         firepower: Option<i64>,
     ) -> BucketResult<PreparedWrites> {
-        self.prepare_writes_with_claims(writes, budget, firepower, &[], 0)
+        self.prepare_writes_with_claims(writes, budget, firepower, &[], &[], 0)
     }
 
     pub(in crate::events) fn prepare_writes_with_claims(
@@ -20,6 +20,7 @@ impl Sim {
         budget: &mut DerivedBudget,
         firepower: Option<i64>,
         external_cells: &[CellCoord],
+        external_leases: &[(crate::movement::CellLease, crate::movement::GroundAccess)],
         external_births: usize,
     ) -> BucketResult<PreparedWrites> {
         // A weapon stage that commits this bucket owns its fee until this
@@ -79,6 +80,7 @@ impl Sim {
         let ownership::PreparedOwnership {
             mut invalidated,
             owner_changes,
+            transforms,
         } = self.prepare_ownership_and_transforms(writes, budget, &destroyed_entities)?;
         // Once lifecycle conflicts are checked, fees follow ordinary counter
         // arbitration and are committed before transform retirement.
@@ -142,13 +144,52 @@ impl Sim {
                 return Err((rule, DiagnosticKind::InvalidTopology));
             }
         }
+        let mut all_claims = external_leases.to_vec();
+        let mut held = external_leases.to_vec();
+        for &(entity, template, pose, lease) in &transforms {
+            let Some(lease) = lease else { continue };
+            let access = self
+                .ground_access_for_template(template, self.owner_slot(entity).expect("live owner"));
+            for cell in self
+                .template_cells(template, pose.position.cell_floor())
+                .expect("preflighted footprint")
+            {
+                let claim = if cell == lease.cell {
+                    lease
+                } else {
+                    crate::movement::CellLease {
+                        cell,
+                        slot: crate::movement::SubSlot::Whole,
+                    }
+                };
+                all_claims.push((claim, access));
+                // The old exact lease already prevents a topology arrival from
+                // selecting that slot until the transform is committed.
+                let already_occupied = self
+                    .movement
+                    .occupants(cell)
+                    .into_iter()
+                    .flatten()
+                    .any(|owner| owner == entity)
+                    && (claim.slot == crate::movement::SubSlot::Whole
+                        || self
+                            .movement
+                            .entity_leases(entity)
+                            .into_iter()
+                            .flatten()
+                            .any(|old| old == claim));
+                if !already_occupied {
+                    held.push((claim, access));
+                }
+            }
+        }
         let prepared_topology = if topology.is_empty() {
             Vec::new()
         } else {
             let ops: Vec<_> = topology.iter().map(|(op, _)| *op).collect();
             let origin = topology.iter().map(|(_, rule)| *rule).min().unwrap();
             let prepared = self
-                .prepare_topology_bounded(&ops, &mut budget.topology_remaining)
+                .prepare_topology_bounded_with_claims(&ops, &mut budget.topology_remaining, &held)
                 .map_err(|error| {
                     (
                         origin,
@@ -159,22 +200,7 @@ impl Sim {
                     )
                 })?;
             let participants = self.topology_participants(&ops);
-            let mut claims = self.prepared_topology_cells(&prepared);
-            for write in writes.iter() {
-                if let (SlotTarget::Entity(entity), Write::Transform(template, _)) =
-                    (write.target, write.op)
-                    && !self.nonexclusive_template(template)
-                {
-                    let position = self.position_slot(entity).expect("preflighted transform");
-                    claims.extend(
-                        self.template_cells(template, position.cell_floor())
-                            .expect("preflighted footprint"),
-                    );
-                }
-            }
-            claims.sort_unstable();
-            if claims.windows(2).any(|pair| pair[0] == pair[1])
-                || participants.iter().any(|entity| destroyed_entities.binary_search(entity).is_ok())
+            if participants.iter().any(|entity| destroyed_entities.binary_search(entity).is_ok())
                 || writes.iter().any(|write| match write.op {
                     Write::Launch(_, source) => {
                         participants.binary_search(&source).is_ok()
@@ -199,25 +225,17 @@ impl Sim {
             }
             prepared
         };
+        all_claims.extend(self.prepared_topology_claims(&prepared_topology));
         if !moves.is_empty() {
-            let mut claims = self.prepared_topology_cells(&prepared_topology);
-            for write in writes.iter() {
-                if let (SlotTarget::Entity(entity), Write::Transform(template, _)) =
-                    (write.target, write.op)
-                    && !self.nonexclusive_template(template)
-                {
-                    let origin = self
-                        .position_slot(entity)
-                        .expect("preflighted transform")
-                        .cell_floor();
-                    claims.extend(
-                        self.template_cells(template, origin)
-                            .expect("preflighted footprint"),
-                    );
+            moves.dedup_by_key(|movement| movement.0);
+            let mut excluded: Vec<_> = moves.iter().map(|movement| movement.0).collect();
+            excluded.extend(transforms.iter().map(|entry| entry.0));
+            let mut lease_claims = crate::topology::lease::LeaseTransaction::new(self, &excluded);
+            for &(lease, access) in &all_claims {
+                if !lease_claims.claim_exact(lease, access) {
+                    lease_claims.block_whole(lease.cell);
                 }
             }
-            claims.sort_unstable();
-            moves.dedup_by_key(|movement| movement.0);
             let mut destinations = Vec::with_capacity(moves.len());
             for (entity, x, y, rule) in moves {
                 if self
@@ -237,20 +255,17 @@ impl Sim {
                     destinations.push((entity, destination));
                     continue;
                 }
-                let destination = self
+                let (destination, lease) = self
                     .preflight_single_movement(
                         entity,
                         CellCoord { x, y },
-                        &claims,
+                        &mut lease_claims,
                         &mut budget.topology_remaining,
                     )
                     .map_err(|()| (rule, DiagnosticKind::TopologyWorkLimit))?
                     .ok_or((rule, DiagnosticKind::InvalidTopology))?;
-                if !self.nonexclusive_entity(entity) {
-                    let claim = claims
-                        .binary_search(&destination)
-                        .expect_err("movement skips claimed cells");
-                    claims.insert(claim, destination);
+                if let Some(lease) = lease {
+                    all_claims.push((lease, self.ground_access(entity)));
                 }
                 destinations.push((entity, destination));
             }
@@ -262,6 +277,17 @@ impl Sim {
                     write.op = Write::Move(destinations[index].1);
                 }
             }
+        }
+        if !all_claims.is_empty()
+            && let Some(origin) = writes.first().map(|write| write.rule)
+        {
+            self.validate_final_ground_claims(
+                writes,
+                &mut all_claims,
+                &destroyed_entities,
+                budget,
+                origin,
+            )?;
         }
         // Resolve refund identities against the shared pre-state. Factory
         // attribution wins when the same queued operation is also invalidated
@@ -521,6 +547,7 @@ impl Sim {
             placement_diagnostics,
             cell_contacts,
             owner_changes,
+            transforms,
         })
     }
 

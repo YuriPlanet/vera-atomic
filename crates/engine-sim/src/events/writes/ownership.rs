@@ -7,6 +7,12 @@ use super::*;
 pub(in crate::events) struct PreparedOwnership {
     pub(in crate::events) invalidated: Vec<(SlotHandle, PendingWrite)>,
     pub(in crate::events) owner_changes: Vec<Event>,
+    pub(in crate::events) transforms: Vec<(
+        SlotHandle,
+        TemplateId,
+        SpatialPose,
+        Option<crate::movement::CellLease>,
+    )>,
 }
 
 fn retired_generations(storage: u32, external_id: u64) -> (usize, usize) {
@@ -77,7 +83,8 @@ impl Sim {
             .map(|(i, write)| (write.target, i))
             .collect();
         targets.sort_unstable();
-        let mut transformed_cells = Vec::new();
+        let mut transforms = Vec::new();
+        let mut leases = crate::topology::lease::LeaseTransaction::new(self, &[]);
         let mut refunds = Vec::new();
         let mut notifications = Vec::new();
         for write in &actions {
@@ -148,6 +155,11 @@ impl Sim {
                         return Err((write.rule, DiagnosticKind::InvalidTopology));
                     };
                     budget.spend_topology(3 * def.footprint.len().max(1) + 1, write.rule)?;
+                    let old = self.entities.templates[entity.slot as usize];
+                    let old_footprint = self.rules.templates()[old.0 as usize].footprint.len();
+                    if old_footprint > 1 && self.movement.entity_leases(entity)[0].is_some() {
+                        budget.spend_topology(old_footprint, write.rule)?;
+                    }
                     if local.iter().any(|entry| {
                         !matches!(
                             writes[entry.1].op,
@@ -168,26 +180,33 @@ impl Sim {
                             return Err((write.rule, DiagnosticKind::InvalidTopology));
                         }
                     }
-                    let pos = self
+                    let pose = self
                         .transform_pose(entity, template)
-                        .expect("preflighted transform")
-                        .position;
-                    let Some(cells) = self.template_cells(template, pos.cell_floor()) else {
-                        return Err((write.rule, DiagnosticKind::InvalidTopology));
-                    };
-                    if !self.nonexclusive_template(template) {
-                        transformed_cells.extend(cells);
-                    }
+                        .expect("preflighted transform");
+                    let preferred = self.movement.entity_leases(entity)[0].map(|lease| lease.slot);
+                    leases.release_entity(entity);
+                    let house = self.owner_slot(entity).expect("live transform owner");
+                    let placed = def.blueprint.unwrap_or(false);
+                    let lease = self
+                        .plan_spawn_lease(
+                            &mut leases,
+                            template,
+                            house,
+                            pose.position,
+                            placed,
+                            preferred,
+                        )
+                        .map_err(|()| (write.rule, DiagnosticKind::InvalidTopology))?;
+                    transforms.push((entity, template, pose, lease));
                     refunds.push((entity, *write));
                     budget.reserve(write.rule)?;
                 }
                 _ => {}
             }
         }
-        transformed_cells.sort_unstable();
+        self.validate_slot_ownership_changes(&actions, destroyed, budget)?;
         let (retired_storage, retired_external) = self.transform_retired_slots(writes);
-        if transformed_cells.windows(2).any(|pair| pair[0] == pair[1])
-            || retired_storage > self.entities.available()
+        if retired_storage > self.entities.available()
             || retired_external > self.registry.available()
         {
             return Err((actions[0].rule, DiagnosticKind::InvalidTopology));
@@ -195,6 +214,7 @@ impl Sim {
         Ok(PreparedOwnership {
             invalidated: refunds,
             owner_changes: notifications,
+            transforms,
         })
     }
 }

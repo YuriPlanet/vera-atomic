@@ -26,6 +26,19 @@ impl Sim {
                 let nonexclusive = self.movement.anchors[i]
                     .as_ref()
                     .is_some_and(|anchor| anchor.nonexclusive);
+                let placement = self.movement.anchors[i]
+                    .as_ref()
+                    .and_then(|anchor| anchor.placement)
+                    .expect("active ground anchor");
+                let shared = !nonexclusive && matches!(placement.slot, SubSlot::Shared(_));
+                let access = if shared {
+                    self.ground_access(entity)
+                } else {
+                    GroundAccess {
+                        house: self.entities.owners[i],
+                        slots: engine_schema::SubCellSlots::One,
+                    }
+                };
                 self.movement.reservations.set_nonexclusive(nonexclusive);
                 let unit = self.movement.units.get(i as u32).expect("active unit");
                 // Finish an already reserved cell before pausing between cells.
@@ -58,29 +71,42 @@ impl Sim {
                     continue;
                 }
                 let mut residual_speed = 0;
+                let mut residual_spent = None;
                 let mut residual_prop_speed = 0_i128;
                 let action = if let Some(to) = unit.path.front().copied() {
                     let Some(locomotor) = self.effective_ground_locomotor(entity).ok().flatten()
                     else {
-                        if let Some(reserved) = unit.reserved {
+                        if let Some(reserved) = unit.reserved_cell() {
                             let from = self.movement.anchors[i]
                                 .as_ref()
                                 .unwrap()
-                                .cell
+                                .cell()
                                 .expect("active anchor");
                             let actual = self.entities.positions[i].cell_floor();
                             if actual == from || actual == reserved {
                                 let released = if actual == from { reserved } else { from };
-                                self.movement.reservations.set(
-                                    &self.movement.occupancy,
-                                    released,
-                                    false,
-                                );
+                                if shared {
+                                    let lease = if actual == from {
+                                        unit.reserved.unwrap()
+                                    } else {
+                                        placement
+                                    };
+                                    self.movement.reservations.release_lease(
+                                        &self.movement.occupancy,
+                                        lease,
+                                        entity,
+                                    );
+                                } else {
+                                    self.movement.reservations.set(
+                                        &self.movement.occupancy,
+                                        released,
+                                        false,
+                                    );
+                                }
                                 self.movement.deltas.push(MotionDelta {
                                     entity,
                                     action: MotionAction::ReleaseInvalidReservation {
                                         from,
-                                        reserved,
                                         actual,
                                     },
                                 });
@@ -101,7 +127,7 @@ impl Sim {
                         }
                         let from = self.movement.anchors[i]
                             .as_ref()
-                            .and_then(|anchor| anchor.cell)
+                            .and_then(|anchor| anchor.cell())
                             .expect("active ground anchor");
                         let map = self.map.as_ref().expect("moving entity has map");
                         let valid = self.can_relocate_topology(entity)
@@ -111,27 +137,61 @@ impl Sim {
                                     && pose.position.cell_floor() == from
                             })
                             && (nonexclusive
-                                || self.movement.occupancy.owner(from) == Some(entity))
+                                || self.movement.occupancy.lease_for(from, entity)
+                                    == Some(placement))
                             && map
                                 .cell(to)
-                                .is_some_and(|terrain| terrain_allows(Some(locomotor), terrain))
-                            && (from == to
-                                || !self
-                                    .movement
-                                    .reservations
-                                    .occupied(&self.movement.occupancy, to));
-                        let action = if valid {
+                                .is_some_and(|terrain| terrain_allows(Some(locomotor), terrain));
+                        let lease = if from == to {
+                            Some(placement)
+                        } else if shared {
+                            self.movement.reservations.select_lease(
+                                &self.movement.occupancy,
+                                to,
+                                access,
+                                entity,
+                                Some(placement.slot),
+                            )
+                        } else if !self
+                            .movement
+                            .reservations
+                            .occupied(&self.movement.occupancy, to)
+                        {
+                            Some(CellLease {
+                                cell: to,
+                                slot: SubSlot::Whole,
+                            })
+                        } else {
+                            None
+                        };
+                        let action = if let (true, Some(lease)) = (valid, lease) {
                             if from != to {
-                                self.movement.reservations.set(
-                                    &self.movement.occupancy,
-                                    from,
-                                    false,
-                                );
-                                self.movement
-                                    .reservations
-                                    .set(&self.movement.occupancy, to, true);
+                                if shared {
+                                    self.movement.reservations.reserve_lease(
+                                        &self.movement.occupancy,
+                                        lease,
+                                        access,
+                                        entity,
+                                    );
+                                    self.movement.reservations.release_lease(
+                                        &self.movement.occupancy,
+                                        placement,
+                                        entity,
+                                    );
+                                } else {
+                                    self.movement.reservations.set(
+                                        &self.movement.occupancy,
+                                        from,
+                                        false,
+                                    );
+                                    self.movement.reservations.set(
+                                        &self.movement.occupancy,
+                                        to,
+                                        true,
+                                    );
+                                }
                             }
-                            MotionAction::Teleport { cell: to }
+                            MotionAction::Teleport { lease }
                         } else {
                             MotionAction::Blocked(None)
                         };
@@ -144,7 +204,7 @@ impl Sim {
                     let from = self.movement.anchors[i]
                         .as_ref()
                         .unwrap()
-                        .cell
+                        .cell()
                         .expect("unit has a ground anchor");
                     let terrain_speed = self
                         .map
@@ -189,24 +249,33 @@ impl Sim {
                                     || !allows(CellCoord { x: to.x, y: from.y })))
                             || !allows(to));
                     if !allows(from) || invalid_transition {
-                        if let Some(reserved) = unit.reserved {
+                        if let Some(reserved) = unit.reserved_cell() {
                             let actual = self.entities.positions[i].cell_floor();
                             if actual != from && actual != reserved {
                                 continue;
                             }
                             let released = if actual == from { reserved } else { from };
-                            self.movement.reservations.set(
-                                &self.movement.occupancy,
-                                released,
-                                false,
-                            );
+                            if shared {
+                                let lease = if actual == from {
+                                    unit.reserved.unwrap()
+                                } else {
+                                    placement
+                                };
+                                self.movement.reservations.release_lease(
+                                    &self.movement.occupancy,
+                                    lease,
+                                    entity,
+                                );
+                            } else {
+                                self.movement.reservations.set(
+                                    &self.movement.occupancy,
+                                    released,
+                                    false,
+                                );
+                            }
                             self.movement.deltas.push(MotionDelta {
                                 entity,
-                                action: MotionAction::ReleaseInvalidReservation {
-                                    from,
-                                    reserved,
-                                    actual,
-                                },
+                                action: MotionAction::ReleaseInvalidReservation { from, actual },
                             });
                             continue;
                         }
@@ -224,7 +293,18 @@ impl Sim {
                             continue;
                         }
                         let current = self.entities.positions[i];
-                        let target = straight::center(to);
+                        let target = if shared {
+                            slot_center(
+                                CellLease {
+                                    cell: to,
+                                    slot: placement.slot,
+                                },
+                                access.slots,
+                            )
+                            .expect("valid current slot")
+                        } else {
+                            straight::center(to)
+                        };
                         let desired_facing = straight::facing(current, target);
                         let current_facing = self.movement.anchors[i].as_ref().unwrap().facing;
                         let (facing, moving, _) = kinematics::turn_and_speed(
@@ -251,6 +331,16 @@ impl Sim {
                         let mut yield_request = None;
                         let map = self.map.as_ref().expect("moving entity has map");
                         let clear = straight::trace(current, position, &mut 2, |a, b| {
+                            let same_slot_available = !shared
+                                || subcell_motion::straight_open(
+                                    &self.movement.reservations,
+                                    &self.movement.occupancy,
+                                    b,
+                                    to,
+                                    entity,
+                                    access,
+                                    placement.slot,
+                                );
                             if count == crossed.len()
                                 || !straight::open_cross(
                                     map,
@@ -259,13 +349,18 @@ impl Sim {
                                     locomotor.surfaces.0,
                                     &locomotor.speed_by_land,
                                     |cell| {
-                                        self.movement
-                                            .reservations
-                                            .occupied(&self.movement.occupancy, cell)
+                                        if shared && cell == b {
+                                            !same_slot_available
+                                        } else {
+                                            self.movement
+                                                .reservations
+                                                .occupied(&self.movement.occupancy, cell)
+                                        }
                                     },
                                 )
                             {
-                                if count == 0
+                                if !shared
+                                    && count == 0
                                     && a == from
                                     && straight::open_cross(
                                         map,
@@ -297,7 +392,7 @@ impl Sim {
                                     if let Some(blocked) = blocked {
                                         if blocked == b {
                                             let before = contact_budget;
-                                            match self.contact_candidate(
+                                            match self.contact_candidates(
                                                 entity,
                                                 b,
                                                 &mut contact_budget,
@@ -359,25 +454,47 @@ impl Sim {
                             MotionAction::Blocked(None)
                         } else if contact_deferred {
                             MotionAction::ContactDeferred
-                        } else if let Some((target, cell)) = contact_target {
-                            MotionAction::Contact { target, cell }
+                        } else if let Some((targets, cell)) = contact_target {
+                            MotionAction::Contact { targets, cell }
                         } else if let Some(request) = yield_request {
                             MotionAction::Blocked(Some(request))
                         } else if !clear || !attachments_fit {
                             MotionAction::StraightBlocked
                         } else {
                             if count > 0 {
-                                self.movement.reservations.set(
-                                    &self.movement.occupancy,
-                                    from,
-                                    false,
-                                );
-                                for cell in crossed.into_iter().flatten() {
+                                if shared {
+                                    let mut previous = placement;
+                                    for cell in crossed.into_iter().flatten() {
+                                        let lease = CellLease {
+                                            cell,
+                                            slot: placement.slot,
+                                        };
+                                        assert!(self.movement.reservations.reserve_lease(
+                                            &self.movement.occupancy,
+                                            lease,
+                                            access,
+                                            entity
+                                        ));
+                                        assert!(self.movement.reservations.release_lease(
+                                            &self.movement.occupancy,
+                                            previous,
+                                            entity
+                                        ));
+                                        previous = lease;
+                                    }
+                                } else {
                                     self.movement.reservations.set(
                                         &self.movement.occupancy,
-                                        cell,
-                                        true,
+                                        from,
+                                        false,
                                     );
+                                    for cell in crossed.into_iter().flatten() {
+                                        self.movement.reservations.set(
+                                            &self.movement.occupancy,
+                                            cell,
+                                            true,
+                                        );
+                                    }
                                 }
                             }
                             MotionAction::Straight {
@@ -390,26 +507,42 @@ impl Sim {
                             }
                         };
                         self.movement.deltas.push(MotionDelta { entity, action });
-                        self.plan_residual(entity, action, current, speed, prop_speed);
+                        self.plan_residual(entity, action, current, speed, prop_speed, None);
                         continue;
                     }
                     if unit.retreat {
                         if speed == 0 {
                             continue;
                         }
-                        let target = Position {
-                            x: SimFixed::from_bits((i64::from(from.x) << 32) + (1 << 31)),
-                            y: SimFixed::from_bits((i64::from(from.y) << 32) + (1 << 31)),
+                        let target =
+                            slot_center(placement, access.slots).expect("valid current slot");
+                        let (position, arrived) = if shared && from.x != to.x && from.y != to.y {
+                            let (position, arrived, _) = subcell_motion::step(
+                                self.entities.positions[i],
+                                to,
+                                from,
+                                target,
+                                speed,
+                            );
+                            (position, arrived)
+                        } else {
+                            straight::step(self.entities.positions[i], target, speed)
                         };
-                        let (position, arrived) =
-                            straight::step(self.entities.positions[i], target, speed);
                         if position.cell_floor() != from && position.cell_floor() != to {
                             continue;
                         }
                         if arrived {
-                            self.movement
-                                .reservations
-                                .set(&self.movement.occupancy, to, false);
+                            if shared {
+                                self.movement.reservations.release_lease(
+                                    &self.movement.occupancy,
+                                    unit.reserved.unwrap(),
+                                    entity,
+                                );
+                            } else {
+                                self.movement
+                                    .reservations
+                                    .set(&self.movement.occupancy, to, false);
+                            }
                         }
                         self.movement.deltas.push(MotionDelta {
                             entity,
@@ -423,9 +556,17 @@ impl Sim {
                         .is_some_and(|order| order.kind == OrderKind::YieldPending);
                     // A pending yield must not keep its early reservation if immobilized.
                     if pending_yield && (speed == 0 || !self.can_relocate_topology(entity)) {
-                        self.movement
-                            .reservations
-                            .set(&self.movement.occupancy, to, false);
+                        if shared {
+                            self.movement.reservations.release_lease(
+                                &self.movement.occupancy,
+                                unit.reserved.expect("yield reservation"),
+                                entity,
+                            );
+                        } else {
+                            self.movement
+                                .reservations
+                                .set(&self.movement.occupancy, to, false);
+                        }
                         self.movement.deltas.push(MotionDelta {
                             entity,
                             action: MotionAction::CancelPendingYield,
@@ -477,16 +618,32 @@ impl Sim {
                                 .reservations
                                 .occupied(&self.movement.occupancy, side)
                         });
-                    if reserve
-                        && side_blocked.is_none()
-                        && self
-                            .movement
-                            .reservations
-                            .occupied(&self.movement.occupancy, to)
+                    let lease = if !reserve {
+                        unit.reserved
+                    } else if shared {
+                        self.movement.reservations.select_lease(
+                            &self.movement.occupancy,
+                            to,
+                            access,
+                            entity,
+                            Some(placement.slot),
+                        )
+                    } else if !self
+                        .movement
+                        .reservations
+                        .occupied(&self.movement.occupancy, to)
                     {
+                        Some(CellLease {
+                            cell: to,
+                            slot: SubSlot::Whole,
+                        })
+                    } else {
+                        None
+                    };
+                    if reserve && side_blocked.is_none() && lease.is_none() {
                         let before = contact_budget;
-                        match self.contact_candidate(entity, to, &mut contact_budget) {
-                            Ok(Some(target)) => MotionAction::Contact { target, cell: to },
+                        match self.contact_candidates(entity, to, &mut contact_budget) {
+                            Ok(Some(targets)) => MotionAction::Contact { targets, cell: to },
                             Err(()) => {
                                 contact_exhausted = true;
                                 if before == contact_limit {
@@ -514,15 +671,23 @@ impl Sim {
                             lookahead: kinematics::lookahead(unit, self.entities.positions[i], to),
                         }))
                     } else {
+                        let lease = lease.expect("available destination lease");
                         let movement = &mut self.movement;
-                        let tx = (i64::from(to.x) << 32) + (1 << 31);
-                        let ty = (i64::from(to.y) << 32) + (1 << 31);
-                        let target = Position {
-                            x: SimFixed::from_bits(tx),
-                            y: SimFixed::from_bits(ty),
+                        let target =
+                            slot_center(lease, access.slots).expect("valid destination slot");
+                        let (position, arrived) = if shared && from.x != to.x && from.y != to.y {
+                            let (position, arrived, spent) = subcell_motion::step(
+                                self.entities.positions[i],
+                                from,
+                                to,
+                                target,
+                                speed,
+                            );
+                            residual_spent = Some(spent);
+                            (position, arrived)
+                        } else {
+                            straight::step(self.entities.positions[i], target, speed)
                         };
-                        let (position, arrived) =
-                            straight::step(self.entities.positions[i], target, speed);
                         if position.cell_floor() != from && position.cell_floor() != to {
                             continue;
                         }
@@ -570,14 +735,31 @@ impl Sim {
                             MotionAction::Blocked(None)
                         } else {
                             if reserve {
-                                movement.reservations.set(&movement.occupancy, to, true);
+                                if shared {
+                                    movement.reservations.reserve_lease(
+                                        &movement.occupancy,
+                                        lease,
+                                        access,
+                                        entity,
+                                    );
+                                } else {
+                                    movement.reservations.set(&movement.occupancy, to, true);
+                                }
                             }
                             if arrived {
-                                movement.reservations.set(&movement.occupancy, from, false);
+                                if shared {
+                                    movement.reservations.release_lease(
+                                        &movement.occupancy,
+                                        placement,
+                                        entity,
+                                    );
+                                } else {
+                                    movement.reservations.set(&movement.occupancy, from, false);
+                                }
                             }
                             MotionAction::Travel {
-                                from,
                                 to,
+                                lease,
                                 position,
                                 facing,
                                 reserve,
@@ -595,6 +777,7 @@ impl Sim {
                     self.entities.positions[i],
                     residual_speed,
                     residual_prop_speed,
+                    residual_spent,
                 );
             }
         }

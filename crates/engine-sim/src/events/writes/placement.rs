@@ -177,7 +177,10 @@ impl Sim {
                     map.cell(*cell).is_none_or(|terrain| {
                         terrain.blocked || !profile.land_types.contains_code(terrain.land_type)
                     }) || claims.binary_search(cell).is_ok()
-                        || self.actual_ground_occupant(*cell).is_some()
+                        || self
+                            .actual_ground_occupants(*cell)
+                            .iter()
+                            .any(Option::is_some)
                         || !self.nonexclusive_cell_empty(*cell)
                 }) || !self.can_spawn_topology(profile.template, Position::at_cell_center(cell))
                 {

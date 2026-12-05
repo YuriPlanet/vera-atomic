@@ -29,6 +29,8 @@ mod mixed_combat;
 mod objects;
 #[path = "scale_production.rs"]
 mod production;
+#[path = "scale_subcell.rs"]
+mod subcell;
 #[path = "scale_yielding.rs"]
 mod yielding;
 
@@ -64,11 +66,12 @@ pub fn run(profile: &str, output: &Path) -> Result<(), Box<dyn Error>> {
         "production" => return production::run(output),
         "yielding" => return yielding::run(output),
         "objects" => return objects::run(output),
+        "subcell" => return subcell::run(output),
         "mixed-combat-off" => return mixed_combat::run(output, false),
         "mixed-combat-on" => return mixed_combat::run(output, true),
         _ => {
             return Err(io::Error::other(
-                "expected scale profile mixed, burst, status, production, abilities, yielding, objects, mixed-combat-off or mixed-combat-on",
+                "expected scale profile mixed, burst, status, production, abilities, yielding, objects, subcell, mixed-combat-off or mixed-combat-on",
             )
             .into());
         }

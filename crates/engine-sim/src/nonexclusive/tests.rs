@@ -92,3 +92,81 @@ fn batch_contacts_use_all_new_cells_and_charge_before_publishing() {
     );
     assert_eq!(sim.state_hash(), before);
 }
+
+#[test]
+fn nonexclusive_arrival_contacts_every_actual_subcell_in_slot_order() {
+    let ini = "[Counter:Score]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
+[Locomotor:Foot]\nMode=Infantry\nSpeed=1\nSubCellSlots=5\n\
+[Entity:Receiver]\nOccupiesCell=no\nEvents=Touch\n\
+[Entity:Unit]\nLocomotor=Foot\n\
+[Event:Touch]\nEvent=OnCellContact\nEffect=Eff_AddCounter(CasterHouse,Score,1)\n";
+    let compiled = compile_ini("subcell-contact.ini", ini).unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..2)
+                .map(|x| {
+                    (
+                        CellCoord { x, y: 0 },
+                        TerrainCell {
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                            land_type: 0,
+                        },
+                    )
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map,
+    )
+    .unwrap();
+    let cell = CellCoord { x: 1, y: 0 };
+    let mut commands: Vec<_> = (0..5)
+        .map(|_| Command::Spawn {
+            template: compiled.symbols.template("Unit").unwrap(),
+            house: HouseId(0),
+            position: Position::at_cell_center(cell),
+        })
+        .collect();
+    commands.push(Command::Spawn {
+        template: compiled.symbols.template("Receiver").unwrap(),
+        house: HouseId(0),
+        position: Position::at_cell_center(CellCoord { x: 0, y: 0 }),
+    });
+    sim.step(&commands).unwrap();
+    let handles: Vec<_> = sim
+        .entities()
+        .map(|id| sim.registry.get(id).unwrap())
+        .collect();
+    assert_eq!(handles.len(), 6);
+    let actor = handles[5];
+    let events = sim
+        .cell_contact_events(actor, cell, None, &mut 100)
+        .unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.source.unwrap())
+            .collect::<Vec<_>>(),
+        handles[..5]
+    );
+    let batch = sim
+        .cell_contact_batch(&[actor], &[(actor, cell)], None, &mut 100)
+        .unwrap();
+    assert_eq!(
+        batch
+            .iter()
+            .map(|event| event.source.unwrap())
+            .collect::<Vec<_>>(),
+        handles[..5]
+    );
+    assert!(sim.cell_contact_events(actor, cell, None, &mut 4).is_err());
+}

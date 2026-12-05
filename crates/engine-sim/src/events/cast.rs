@@ -328,6 +328,7 @@ impl Sim {
         let birth = if creates_product {
             match self.plan_ability_birth(
                 request.caster,
+                request.house,
                 request.ability,
                 request.target_cell,
                 request.trigger,
@@ -399,21 +400,37 @@ impl Sim {
                             blocked = true;
                             continue;
                         };
-                        plan = self.plan_relocation(request.captured, cell);
+                        let mut birth_leases = Vec::new();
+                        if let Some(birth) = &birth
+                            && let Some(lease) = birth.lease
+                        {
+                            let access =
+                                self.ground_access_for_template(birth.template, request.house);
+                            birth_leases.push((lease, access));
+                            if let Some(cells) = self.template_cells(birth.template, lease.cell) {
+                                birth_leases.extend(
+                                    cells.into_iter().filter(|cell| *cell != lease.cell).map(
+                                        |cell| {
+                                            (
+                                                crate::movement::CellLease {
+                                                    cell,
+                                                    slot: crate::movement::SubSlot::Whole,
+                                                },
+                                                access,
+                                            )
+                                        },
+                                    ),
+                                );
+                            }
+                        }
+                        plan =
+                            self.plan_relocation_with_birth(request.captured, cell, &birth_leases);
                         blocked |= plan.as_ref().is_none_or(Vec::is_empty);
                     } else {
                         writes.leaves.push((rule, effect, context));
                     }
                 }
                 if blocked {
-                    return Ok(firepower);
-                }
-                if let (Some(relocation), Some(birth)) = (&plan, &birth)
-                    && relocation
-                        .iter()
-                        .any(|(_, cell)| birth.claims.contains(cell))
-                {
-                    blocked = true;
                     return Ok(firepower);
                 }
                 self.collect_leaves_with_group(
@@ -529,10 +546,11 @@ impl Sim {
                 let arrivals: Vec<_> = relocation
                     .iter()
                     .copied()
-                    .filter(|&(entity, cell)| {
+                    .filter(|&(entity, cell, _)| {
                         self.position_slot(entity)
                             .is_some_and(|position| position.cell_floor() != cell)
                     })
+                    .map(|(entity, cell, _)| (entity, cell))
                     .collect();
                 let departures: Vec<_> = arrivals.iter().map(|&(entity, _)| entity).collect();
                 let mut remaining = self.topology_work_remaining;
@@ -557,7 +575,6 @@ impl Sim {
                     ability: request.ability,
                     target: request.target,
                     plan,
-                    origin,
                 }),
             })
         });

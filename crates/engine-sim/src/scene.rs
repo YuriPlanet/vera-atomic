@@ -129,8 +129,7 @@ impl Sim {
                 problem: SceneProblem::EntityCapacity,
             });
         }
-        let map = self.map.as_deref().expect("scene has map");
-        let mut occupied = vec![false; map.bounds().map_or(0, |bounds| bounds.len())];
+        let mut leases = crate::topology::lease::LeaseTransaction::new(self, &[]);
         for (index, spawn) in spawns.iter().enumerate() {
             let reject = |problem| SceneInitError::Spawn { index, problem };
             if spawn.house.0 as usize >= self.houses.len() {
@@ -152,31 +151,18 @@ impl Sim {
                 return Err(reject(SceneProblem::InvalidHealth(spawn.template, hp)));
             }
             let position = Position::at_cell_center(spawn.cell);
-            if !self.can_spawn_topology_as(spawn.template, position, true) {
-                return Err(reject(SceneProblem::InvalidFootprint(spawn.cell)));
-            }
-            if self.template_air_profile(spawn.template).is_some()
-                || self.nonexclusive_template(spawn.template)
+            if self
+                .plan_spawn_lease(
+                    &mut leases,
+                    spawn.template,
+                    spawn.house,
+                    position,
+                    true,
+                    None,
+                )
+                .is_err()
             {
-                continue;
-            }
-            let cells = self
-                .template_cells(spawn.template, spawn.cell)
-                .ok_or_else(|| reject(SceneProblem::InvalidFootprint(spawn.cell)))?;
-            for cell in &cells {
-                let Some(at) = map.bounds().and_then(|bounds| bounds.index(*cell)) else {
-                    return Err(reject(SceneProblem::InvalidFootprint(*cell)));
-                };
-                if occupied[at.as_usize()] {
-                    return Err(reject(SceneProblem::InvalidFootprint(*cell)));
-                }
-            }
-            for cell in cells {
-                let at = map
-                    .bounds()
-                    .and_then(|bounds| bounds.index(cell))
-                    .expect("validated cell");
-                occupied[at.as_usize()] = true;
+                return Err(reject(SceneProblem::InvalidFootprint(spawn.cell)));
             }
         }
         Ok(())

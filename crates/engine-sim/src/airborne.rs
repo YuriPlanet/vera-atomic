@@ -177,7 +177,11 @@ impl Sim {
         self.commit_spatial_pose(entity, pose);
     }
 
-    fn landing_cell(&self, entity: SlotHandle, center: CellCoord) -> Option<CellCoord> {
+    fn landing_cell(
+        &self,
+        entity: SlotHandle,
+        center: CellCoord,
+    ) -> Option<(CellCoord, Option<crate::movement::CellLease>)> {
         let map = self.map.as_deref()?;
         let locomotor = self.effective_ground_locomotor(entity).ok()??;
         let locomotor = self.rules.locomotors.get(locomotor.0 as usize);
@@ -202,10 +206,16 @@ impl Sim {
                                     .get(c.land_type as usize)
                                     .is_some_and(|speed| *speed > 0)
                             })
-                    }) && (self.nonexclusive_entity(entity)
-                        || self.movement.cell_available(Some(map), cell))
-                    {
-                        return Some(cell);
+                    }) {
+                        if self.nonexclusive_entity(entity) {
+                            return Some((cell, None));
+                        }
+                        if let Some(lease) =
+                            self.movement
+                                .select_lease(cell, self.ground_access(entity), None, None)
+                        {
+                            return Some((cell, Some(lease)));
+                        }
                     }
                 }
             }

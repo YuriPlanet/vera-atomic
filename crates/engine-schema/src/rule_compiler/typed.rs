@@ -571,6 +571,15 @@ pub struct UiButtonDef {
     pub visible_conditions: Vec<ConditionOp>,
     pub enabled_conditions: Vec<ConditionOp>,
 }
+/// Number of deterministic, symmetric positions available to a ground entity.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SubCellSlots {
+    #[default]
+    One,
+    Three,
+    Five,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LocomotorDef {
     pub mode: Option<LocomotorMode>,
@@ -592,6 +601,7 @@ pub struct LocomotorDef {
     pub crush_tags: Vec<TagId>,
     pub crush_filter: Option<FilterId>,
     pub vector_motion: Option<VectorMotionDef>,
+    pub sub_cell_slots: SubCellSlots,
 }
 
 /// Whether a non-default slope factor retains positive fixed-point speed on
@@ -641,6 +651,7 @@ impl Default for LocomotorDef {
             crush_tags: Vec::new(),
             crush_filter: None,
             vector_motion: None,
+            sub_cell_slots: SubCellSlots::One,
         }
     }
 }

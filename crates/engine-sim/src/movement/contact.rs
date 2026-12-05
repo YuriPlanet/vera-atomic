@@ -6,7 +6,115 @@ use super::*;
 
 pub(super) const CONTACT_WORK_PER_FRAME: usize = 65_536;
 
+/// The complete, slot-ordered set of actual occupants qualified for contact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ContactTargets([Option<SlotHandle>; 5]);
+
+impl ContactTargets {
+    pub(super) fn iter(&self) -> impl Iterator<Item = &SlotHandle> {
+        self.0.iter().flatten()
+    }
+}
+
+#[derive(Clone)]
+struct Attempt {
+    mover: SlotHandle,
+    cell: CellCoord,
+    targets: ContactTargets,
+}
+
+/// Only movers which attempted a contact retain state. Handles include generations.
+#[derive(Default)]
+pub(super) struct ContactTrack(DenseSparseSet<Attempt>);
+
+impl ContactTrack {
+    pub(super) fn forget(&mut self, mover: SlotHandle) {
+        if self
+            .0
+            .get(mover.slot)
+            .is_some_and(|entry| entry.mover == mover)
+        {
+            self.0.remove(mover.slot);
+        }
+    }
+
+    fn has(&self, mover: SlotHandle, cell: CellCoord, target: SlotHandle) -> bool {
+        self.0.get(mover.slot).is_some_and(|entry| {
+            entry.mover == mover && entry.cell == cell && entry.targets.iter().any(|&v| v == target)
+        })
+    }
+
+    fn record(
+        &mut self,
+        mover: SlotHandle,
+        cell: CellCoord,
+        target: SlotHandle,
+        current: ContactTargets,
+    ) {
+        let mut targets = self
+            .0
+            .get(mover.slot)
+            .filter(|entry| entry.mover == mover && entry.cell == cell)
+            .map_or(ContactTargets([None; 5]), |entry| entry.targets);
+        for value in &mut targets.0 {
+            if value.is_some_and(|v| !current.iter().any(|&live| live == v)) {
+                *value = None;
+            }
+        }
+        if !targets.iter().any(|&v| v == target) {
+            *targets
+                .0
+                .iter_mut()
+                .find(|v| v.is_none())
+                .expect("at most five occupants") = Some(target);
+        }
+        targets.0.sort_unstable();
+        let empty = targets.0.iter().take_while(|v| v.is_none()).count();
+        targets.0.rotate_left(empty);
+        self.0.insert(
+            mover.slot,
+            Attempt {
+                mover,
+                cell,
+                targets,
+            },
+        );
+    }
+
+    pub(super) fn hash_slot(&self, slot: u32, h: &mut crate::hash::Fnv) {
+        let Some(entry) = self.0.get(slot) else {
+            h.u8(0);
+            return;
+        };
+        h.u8(1);
+        h.u32(entry.mover.slot);
+        h.u32(entry.mover.generation);
+        h.i64(i64::from(entry.cell.x));
+        h.i64(i64::from(entry.cell.y));
+        h.u64(entry.targets.iter().count() as u64);
+        for target in entry.targets.iter() {
+            h.u32(target.slot);
+            h.u32(target.generation);
+        }
+    }
+}
+
+impl Movement {
+    pub(super) fn forget_contact(&mut self, mover: SlotHandle) {
+        self.contact_track.forget(mover);
+    }
+}
+
 impl Sim {
+    pub(super) fn has_attempted_contact(
+        &self,
+        mover: SlotHandle,
+        cell: CellCoord,
+        target: SlotHandle,
+    ) -> bool {
+        self.movement.contact_track.has(mover, cell, target)
+    }
+
     fn contact_attachment_fits(
         &self,
         mover: SlotHandle,
@@ -51,61 +159,50 @@ impl Sim {
         }
     }
 
-    pub(super) fn contact_candidate(
+    pub(super) fn contact_candidates(
         &self,
         mover: SlotHandle,
         cell: CellCoord,
         budget: &mut usize,
-    ) -> Result<Option<SlotHandle>, ()> {
-        self.contact_candidate_inner(mover, cell, budget, true)
+    ) -> Result<Option<ContactTargets>, ()> {
+        self.contact_candidates_inner(mover, cell, budget, true)
     }
 
-    pub(super) fn contact_candidate_fresh(
+    pub(super) fn contact_candidates_fresh(
         &self,
         mover: SlotHandle,
         cell: CellCoord,
         budget: &mut usize,
-    ) -> Result<Option<SlotHandle>, ()> {
-        self.contact_candidate_inner(mover, cell, budget, false)
+    ) -> Result<Option<ContactTargets>, ()> {
+        self.contact_candidates_inner(mover, cell, budget, false)
     }
 
-    fn contact_candidate_inner(
+    fn contact_target_eligible(
         &self,
         mover: SlotHandle,
+        target: SlotHandle,
         cell: CellCoord,
         budget: &mut usize,
         honor_previous: bool,
-    ) -> Result<Option<SlotHandle>, ()> {
+    ) -> Result<bool, ()> {
         let Some(id) = self.effective_ground_locomotor(mover).ok().flatten() else {
-            return Ok(None);
+            return Ok(false);
         };
         let locomotor = &self.rules.locomotors[id.0 as usize];
-        if locomotor.crush_tags.is_empty() {
-            return Ok(None);
-        }
-        let Some(target) = self.actual_ground_occupant(cell) else {
-            return Ok(None);
-        };
-        if target == mover
+        if locomotor.crush_tags.is_empty()
+            || target == mover
+            || !self.is_alive_slot(target)
             || self.house_setup[self.entities.owners[mover.slot as usize].0 as usize].alliance
                 == self.house_setup[self.entities.owners[target.slot as usize].0 as usize].alliance
+            || !self.event_rules.listens(
+                Bucket::Contact,
+                self.entities.templates[mover.slot as usize],
+            )
         {
-            return Ok(None);
+            return Ok(false);
         }
-        let template = self.entities.templates[mover.slot as usize];
-        if !self.event_rules.listens(Bucket::Contact, template) {
-            return Ok(None);
-        }
-        if honor_previous
-            && self
-                .movement
-                .units
-                .get(mover.slot)
-                .is_some_and(|unit| unit.last_contact == Some((target, cell)))
-        {
-            return Ok(self
-                .contact_attachment_fits(mover, cell, budget)?
-                .then_some(target));
+        if honor_previous && self.has_attempted_contact(mover, cell, target) {
+            return Ok(true);
         }
         let mut matched = false;
         for &tag in &locomotor.crush_tags {
@@ -116,55 +213,78 @@ impl Sim {
             }
         }
         if !matched {
-            return Ok(None);
+            return Ok(false);
         }
         let filter = locomotor
             .crush_filter
             .and_then(|id| self.rules.filters.get(id.0 as usize));
-        let event = self.contact_event(mover, target, cell);
-        if self.target_filter(
+        self.target_filter(
             filter,
-            event,
+            self.contact_event(mover, target, cell),
             mover,
             target,
             Some(engine_schema::Relation::Enemy),
             budget,
-        )? && self.contact_attachment_fits(mover, cell, budget)?
-        {
-            Ok(Some(target))
-        } else {
-            Ok(None)
+        )
+    }
+
+    fn contact_candidates_inner(
+        &self,
+        mover: SlotHandle,
+        cell: CellCoord,
+        budget: &mut usize,
+        honor_previous: bool,
+    ) -> Result<Option<ContactTargets>, ()> {
+        if !self.is_alive_slot(mover) {
+            return Ok(None);
         }
+        let targets = ContactTargets(self.actual_ground_occupants(cell));
+        if targets.iter().next().is_none() {
+            return Ok(None);
+        }
+        for &target in targets.iter() {
+            if !self.contact_target_eligible(mover, target, cell, budget, honor_previous)? {
+                return Ok(None);
+            }
+        }
+        Ok(self
+            .contact_attachment_fits(mover, cell, budget)?
+            .then_some(targets))
     }
 
     pub(super) fn dispatch_contact<const TRACE: bool>(
         &mut self,
         mover: SlotHandle,
-        target: SlotHandle,
+        targets: ContactTargets,
         cell: CellCoord,
         budget: &mut usize,
         frame_derived: &mut usize,
         fused: &mut bool,
     ) {
-        if *fused || !self.is_alive_slot(mover) || self.actual_ground_occupant(cell) != Some(target)
-        {
+        if *fused || !self.is_alive_slot(mover) {
             return;
         }
-        let Some(unit) = self.movement.units.get(mover.slot) else {
-            return;
-        };
-        if unit.last_contact == Some((target, cell)) {
-            return;
-        }
-        let Some(from) = self
+        let Some(anchor) = self
             .movement
             .anchors
             .get(mover.slot as usize)
             .and_then(Option::as_ref)
-            .and_then(|anchor| anchor.cell)
         else {
             return;
         };
+        let Some(placement) = anchor.placement else {
+            return;
+        };
+        let nonexclusive = anchor.nonexclusive;
+        let from = placement.cell;
+        let Some(pose) = self
+            .spatial_pose_slot(mover)
+            .filter(|pose| pose.layer == Layer::Ground)
+        else {
+            return;
+        };
+        let original_cell = pose.position.cell_floor();
+        let original_surface = pose.surface_id;
         let Some(map) = self.map.as_ref() else {
             return;
         };
@@ -195,7 +315,7 @@ impl Sim {
                     y: from.y,
                 },
             ] {
-                if self.movement.occupancy.owner(side).is_some()
+                if self.movement.occupancy.any(side)
                     || map
                         .cell(side)
                         .is_none_or(|terrain| !terrain_allows(Some(profile), terrain))
@@ -205,58 +325,99 @@ impl Sim {
             }
         }
         let before = *budget;
-        match self.contact_candidate(mover, cell, budget) {
-            Ok(Some(current)) if current == target => {}
+        match self.contact_candidates(mover, cell, budget) {
+            Ok(Some(current)) if current == targets => {}
             Ok(_) => return,
             Err(()) => {
-                if !self
-                    .movement
-                    .diagnostics
-                    .iter()
-                    .any(|d| d.kind == MovementDiagnosticKind::ContactBudget)
-                {
-                    self.movement.diagnostics.push(MovementDiagnostic {
-                        frame: self.frame,
-                        entity: None,
-                        kind: MovementDiagnosticKind::ContactBudget,
-                    });
-                }
-                if before == CONTACT_WORK_PER_FRAME {
-                    self.commit_motion(MotionDelta {
-                        entity: mover,
-                        action: MotionAction::Blocked(None),
-                    });
-                }
+                self.contact_budget_exhausted(mover, before);
                 return;
             }
         }
-        if self
-            .movement
-            .contact_seen
-            .get(target.slot as usize)
-            .copied()
-            .flatten()
-            == Some((self.frame, target.generation))
-        {
+        // The first root uses the complete preflight. Once a root has run,
+        // subsequent roots recheck eligibility using the remaining allowance.
+        let mut changed = false;
+        for &target in targets.iter() {
+            if *fused
+                || !self.is_alive_slot(mover)
+                || self
+                    .movement
+                    .anchors
+                    .get(mover.slot as usize)
+                    .and_then(Option::as_ref)
+                    .is_none_or(|anchor| {
+                        anchor.placement != Some(placement) || anchor.nonexclusive != nonexclusive
+                    })
+                || self.spatial_pose_slot(mover).is_none_or(|pose| {
+                    pose.layer != Layer::Ground
+                        || pose.position.cell_floor() != original_cell
+                        || pose.surface_id != original_surface
+                })
+                || self
+                    .effective_ground_locomotor(mover)
+                    .ok()
+                    .flatten()
+                    .is_none()
+            {
+                break;
+            }
+            let current = ContactTargets(self.actual_ground_occupants(cell));
+            if !current.iter().any(|&v| v == target)
+                || self.has_attempted_contact(mover, cell, target)
+            {
+                continue;
+            }
+            if changed {
+                match self.contact_target_eligible(mover, target, cell, budget, false) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(()) => {
+                        self.contact_budget_exhausted(mover, before);
+                        break;
+                    }
+                }
+            }
             self.movement
-                .units
-                .get_mut(mover.slot)
-                .expect("checked contact mover")
-                .last_contact = Some((target, cell));
-            return;
+                .contact_track
+                .record(mover, cell, target, current);
+            let slot = target.slot as usize;
+            if self.movement.contact_seen.get(slot).copied().flatten()
+                == Some((self.frame, target.generation))
+            {
+                continue;
+            }
+            if self.movement.contact_seen.len() <= slot {
+                self.movement.contact_seen.resize(slot + 1, None);
+            }
+            self.movement.contact_seen[slot] = Some((self.frame, target.generation));
+            self.drain::<TRACE>(
+                self.contact_event(mover, target, cell),
+                &[],
+                frame_derived,
+                fused,
+            );
+            changed = true;
         }
-        self.movement
-            .units
-            .get_mut(mover.slot)
-            .expect("checked contact mover")
-            .last_contact = Some((target, cell));
-        let slot = target.slot as usize;
-        if self.movement.contact_seen.len() <= slot {
-            self.movement.contact_seen.resize(slot + 1, None);
+    }
+
+    fn contact_budget_exhausted(&mut self, mover: SlotHandle, before: usize) {
+        if !self
+            .movement
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == MovementDiagnosticKind::ContactBudget)
+        {
+            self.movement.diagnostics.push(MovementDiagnostic {
+                frame: self.frame,
+                entity: None,
+                kind: MovementDiagnosticKind::ContactBudget,
+            });
         }
-        self.movement.contact_seen[slot] = Some((self.frame, target.generation));
-        let event = self.contact_event(mover, target, cell);
-        self.drain::<TRACE>(event, &[], frame_derived, fused);
+        if before == CONTACT_WORK_PER_FRAME {
+            self.commit_motion(MotionDelta {
+                entity: mover,
+                action: MotionAction::Blocked(None),
+            });
+        }
     }
 }
 

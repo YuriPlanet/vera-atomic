@@ -8,7 +8,7 @@ use engine_schema::LocomotorMode;
 pub(crate) struct AbilityBirthPlan {
     pub(crate) template: TemplateId,
     pub(crate) position: Position,
-    pub(crate) claims: Vec<CellCoord>,
+    pub(crate) lease: Option<crate::movement::CellLease>,
     pub(crate) ballistic: bool,
     pub(crate) target_cell: Option<CellCoord>,
     pub(crate) factory_notice: bool,
@@ -20,6 +20,7 @@ impl Sim {
     pub(crate) fn plan_ability_birth(
         &mut self,
         caster: SlotHandle,
+        house: HouseId,
         ability: AbilityId,
         target_cell: Option<CellCoord>,
         trigger: TriggerContext,
@@ -57,7 +58,7 @@ impl Sim {
             return Ok(Some(AbilityBirthPlan {
                 template,
                 position: origin,
-                claims: Vec::new(),
+                lease: None,
                 ballistic,
                 target_cell: Some(cell),
                 factory_notice: trigger.weapon().is_none(),
@@ -92,9 +93,6 @@ impl Sim {
             target_cell.into_iter().map(Some).collect()
         };
         let cell_work = child.footprint.len().max(1);
-        let unoccupied = child.blueprint.unwrap_or(false)
-            || self.template_air_profile(template).is_some()
-            || self.nonexclusive_template(template);
         for cell in &candidates {
             if cell_work
                 > MAX_PRODUCTION_EXIT_CELL_WORK - self.production.work.exit_cell_budget_used
@@ -109,16 +107,14 @@ impl Sim {
                 x: SimFixed::from_bits((i64::from(cell.x) << 32) + (1 << 31)),
                 y: SimFixed::from_bits((i64::from(cell.y) << 32) + (1 << 31)),
             };
-            if self.can_spawn_topology(template, position) {
-                let claims = if unoccupied {
-                    Vec::new()
-                } else {
-                    self.template_cells(template, cell).ok_or(())?
-                };
+            let mut leases = crate::topology::lease::LeaseTransaction::new(self, &[]);
+            if let Ok(lease) =
+                self.plan_spawn_lease(&mut leases, template, house, position, false, None)
+            {
                 return Ok(Some(AbilityBirthPlan {
                     template,
                     position,
-                    claims,
+                    lease,
                     ballistic,
                     target_cell,
                     factory_notice: trigger.weapon().is_none(),
@@ -173,18 +169,25 @@ impl Sim {
             }
             .expect("preflighted ballistic launch")
         } else {
+            let position = plan
+                .lease
+                .and_then(|lease| {
+                    crate::movement::slot_center(
+                        lease,
+                        self.ground_access_for_template(plan.template, house).slots,
+                    )
+                })
+                .unwrap_or(plan.position);
             let pose = SpatialPose {
-                position: plan.position,
-                z: self
-                    .terrain_z(plan.position)
-                    .unwrap_or(SimFixed::from_bits(0)),
+                position,
+                z: self.terrain_z(position).unwrap_or(SimFixed::from_bits(0)),
                 layer: Layer::Ground,
                 surface_id: 0,
             };
             let child = self
                 .register_spawn(plan.template, house, pose)
                 .expect("preflighted product allocation");
-            self.spawn_topology(child, plan.template, plan.position);
+            self.spawn_topology_as_with_lease(child, plan.template, position, false, plan.lease);
             child
         };
         let links = self.rules.abilities[ability.0 as usize].data_links.clone();

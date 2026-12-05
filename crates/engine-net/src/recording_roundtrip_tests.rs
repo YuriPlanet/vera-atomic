@@ -92,7 +92,7 @@ fn v38_scene_round_trip_and_changed_initial_health_diverges() {
     let path = recording_path();
     replay.write_file(&path).unwrap();
     let bytes = fs::read(&path).unwrap();
-    assert_eq!(bytes[7], 42);
+    assert_eq!(bytes[7], 43);
     let mut saved = Replay::read_file(&path).unwrap();
     fs::remove_file(path).unwrap();
     assert_eq!(saved.world.as_ref().unwrap().scene, scene);

@@ -55,6 +55,84 @@ pub(super) struct PathResult {
     pub astar_pops: usize,
 }
 
+/// A shared straight segment preserves its current slot offset at every cell.
+/// Whole-cell and nonexclusive movement retain their existing center geometry.
+fn direct_geometry(
+    sim: &Sim,
+    job: PathJob,
+    access: GroundAccess,
+) -> Option<(Position, Position, Option<SubSlot>)> {
+    if job.nonexclusive || access.slots == engine_schema::SubCellSlots::One {
+        return Some((
+            straight::center(job.start),
+            straight::center(job.target),
+            None,
+        ));
+    }
+    let placement = sim.movement.anchors[job.entity.slot as usize]
+        .as_ref()?
+        .placement?;
+    if placement.cell != job.start {
+        return None;
+    }
+    let destination = subcell::slot_center(
+        CellLease {
+            cell: job.target,
+            slot: placement.slot,
+        },
+        access.slots,
+    )?;
+    Some((
+        sim.entities.positions[job.entity.slot as usize],
+        destination,
+        Some(placement.slot),
+    ))
+}
+
+struct DirectBudget<'a> {
+    remaining: &'a std::cell::Cell<usize>,
+    checks: &'a std::cell::Cell<usize>,
+}
+
+fn direct_blocked(
+    sim: &Sim,
+    job: PathJob,
+    access: GroundAccess,
+    preferred: Option<SubSlot>,
+    to: CellCoord,
+    cell: CellCoord,
+    budget: &DirectBudget<'_>,
+) -> bool {
+    if job.nonexclusive {
+        return false;
+    }
+    if cell != to {
+        return sim.movement.cell_occupied(cell);
+    }
+    // Another occupant in a transit cell can lie on the continuous ray even
+    // when the mover's own sub-slot is free. Let ordinary step arbitration
+    // handle that case. A compatible final target may still be shared.
+    if preferred.is_some() && cell != job.target && sim.movement.cell_occupied(cell) {
+        let Some(left) = budget.remaining.get().checked_sub(1) else {
+            return true;
+        };
+        budget.remaining.set(left);
+        budget.checks.set(budget.checks.get() + 1);
+        if sim
+            .movement
+            .occupants(cell)
+            .into_iter()
+            .flatten()
+            .any(|occupant| occupant != job.entity)
+        {
+            return true;
+        }
+    }
+    sim.movement
+        .select_lease(cell, access, Some(job.entity), preferred)
+        .is_none_or(|lease| preferred.is_some_and(|slot| lease.slot != slot))
+}
+
 fn cached_cost(
     sim: &Sim,
     context: &path_cost::PathCostContext<'_>,
@@ -97,39 +175,57 @@ pub(super) fn probe_direct(sim: &Sim, job: PathJob) -> DirectProbe {
         profile: &profile,
         nonexclusive: job.nonexclusive,
         urgency: job.urgency,
+        access: sim.ground_access(job.entity),
+    };
+    let Some((start, target, preferred)) = direct_geometry(sim, job, context.access) else {
+        return DirectProbe {
+            clear: false,
+            remaining: job.remaining,
+            trace_work: 0,
+            cost_checks: 0,
+        };
     };
     let budget = std::cell::Cell::new(job.remaining);
     let checks = std::cell::Cell::new(0);
+    let direct_budget = DirectBudget {
+        remaining: &budget,
+        checks: &checks,
+    };
     let mut trace_remaining = job.remaining;
-    let clear = straight::trace(
-        straight::center(job.start),
-        straight::center(job.target),
-        &mut trace_remaining,
-        |from, to| {
-            let Some(left) = budget.get().checked_sub(1) else {
-                return false;
-            };
-            budget.set(left);
-            if kinematics::slope_factor(map, locomotor, from, to) != 1_i64 << 32
-                || !straight::open_cross(
-                    map,
-                    from,
-                    to,
-                    locomotor.surfaces.0,
-                    &locomotor.speed_by_land,
-                    |cell| !job.nonexclusive && sim.movement.occupancy.owner(cell).is_some(),
-                )
-            {
-                return false;
-            }
-            let mut left = budget.get();
-            let mut count = checks.get();
-            let cost = sim.path_cell_cost(&context, to, &mut left, &mut count);
-            budget.set(left);
-            checks.set(count);
-            matches!(cost, Ok(Some((0, 0))))
-        },
-    );
+    let clear = straight::trace(start, target, &mut trace_remaining, |from, to| {
+        let Some(left) = budget.get().checked_sub(1) else {
+            return false;
+        };
+        budget.set(left);
+        if kinematics::slope_factor(map, locomotor, from, to) != 1_i64 << 32
+            || !straight::open_cross(
+                map,
+                from,
+                to,
+                locomotor.surfaces.0,
+                &locomotor.speed_by_land,
+                |cell| {
+                    direct_blocked(
+                        sim,
+                        job,
+                        context.access,
+                        preferred,
+                        to,
+                        cell,
+                        &direct_budget,
+                    )
+                },
+            )
+        {
+            return false;
+        }
+        let mut left = budget.get();
+        let mut count = checks.get();
+        let cost = sim.path_cell_cost(&context, to, &mut left, &mut count);
+        budget.set(left);
+        checks.set(count);
+        matches!(cost, Ok(Some((0, 0))))
+    });
     DirectProbe {
         clear,
         remaining: budget.get(),
@@ -163,12 +259,12 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
         surfaces: locomotor.surfaces.0,
         speed_by_land: &locomotor.speed_by_land,
     };
-    let occupancy = &sim.movement.occupancy;
     let context = path_cost::PathCostContext {
         mover: job.entity,
         profile: &profile,
         nonexclusive: job.nonexclusive,
         urgency: job.urgency,
+        access: sim.ground_access(job.entity),
     };
     let mut route = VecDeque::new();
     let mut remaining = job.remaining;
@@ -179,13 +275,15 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
     let dynamic_blocked = std::cell::Cell::new(job.dynamic_unreachable);
     let budget = std::cell::Cell::new(remaining);
     let checks = std::cell::Cell::new(0);
+    let direct_budget = DirectBudget {
+        remaining: &budget,
+        checks: &checks,
+    };
     let mut trace_remaining = remaining;
+    let geometry = direct_geometry(sim, job, context.access);
     let direct = job.direct
-        && straight::trace(
-            straight::center(job.start),
-            straight::center(job.target),
-            &mut trace_remaining,
-            |from, to| {
+        && geometry.is_some_and(|(start, target, preferred)| {
+            straight::trace(start, target, &mut trace_remaining, |from, to| {
                 let Some(left) = budget.get().checked_sub(1) else {
                     return false;
                 };
@@ -197,7 +295,17 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
                         to,
                         profile.surfaces,
                         profile.speed_by_land,
-                        |cell| !job.nonexclusive && occupancy.owner(cell).is_some(),
+                        |cell| {
+                            direct_blocked(
+                                sim,
+                                job,
+                                context.access,
+                                preferred,
+                                to,
+                                cell,
+                                &direct_budget,
+                            )
+                        },
                     )
                 {
                     return false;
@@ -208,8 +316,8 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
                 budget.set(left);
                 checks.set(count);
                 matches!(cost, Ok(Some((0, 0))))
-            },
-        );
+            })
+        });
     let trace_work = remaining - trace_remaining + job.probe.map_or(0, |probe| probe.trace_work);
     cost_checks += checks.get();
     remaining = budget.get();
@@ -227,7 +335,7 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
             if side {
                 *budget = budget.checked_sub(1).ok_or(SearchFailure::Budget)?;
                 checks.set(checks.get() + 1);
-                let blocked = !job.nonexclusive && occupancy.owner(cell).is_some();
+                let blocked = !job.nonexclusive && sim.movement.cell_occupied(cell);
                 if blocked {
                     dynamic_blocked.set(true);
                 }
@@ -291,7 +399,10 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
     }
     let astar_pops = (astar_budget - remaining).saturating_sub(cost_checks - astar_cost_checks);
     let mut smooth_checks = 0;
-    if result.is_ok() && !direct {
+    if result.is_ok()
+        && !direct
+        && (job.nonexclusive || context.access.slots == engine_schema::SubCellSlots::One)
+    {
         let budget = std::cell::Cell::new(remaining);
         let checks = std::cell::Cell::new(cost_checks);
         smooth_checks = smooth_path(
@@ -299,7 +410,7 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
             job.start,
             &profile,
             |cell| {
-                if !job.nonexclusive && occupancy.owner(cell).is_some() {
+                if !job.nonexclusive && sim.movement.cell_occupied(cell) {
                     return true;
                 }
                 let mut left = budget.get();

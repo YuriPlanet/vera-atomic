@@ -90,7 +90,10 @@ impl Sim {
                 continue;
             }
             if query.occupancy != CellOccupancyFilter::Any {
-                let occupied = self.actual_ground_occupant(cell).is_some()
+                let occupied = self
+                    .actual_ground_occupants(cell)
+                    .into_iter()
+                    .any(|v| v.is_some())
                     || !self.nonexclusive_cell_empty(cell);
                 if occupied != (query.occupancy == CellOccupancyFilter::Occupied) {
                     continue;

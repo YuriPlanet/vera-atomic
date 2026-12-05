@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{CellCoord, Movement};
+use super::{CellCoord, CellLease, Movement, SubSlot};
 
 impl Movement {
     pub(crate) fn hash(&self, h: &mut crate::hash::Fnv) {
@@ -12,14 +12,15 @@ impl Movement {
                 continue;
             };
             h.u8(1);
-            hash_cell_option(h, anchor.cell);
+            hash_lease_option(h, anchor.placement);
             h.u32(u32::from(anchor.facing));
+            self.contact_track.hash_slot(slot as u32, h);
             let Some(unit) = self.units.get(slot as u32) else {
                 h.u8(0);
                 continue;
             };
             h.u8(1);
-            hash_cell_option(h, unit.reserved);
+            hash_lease_option(h, unit.reserved);
             h.u8(unit.straight as u8);
             if let Some(goal) = unit.projected_goal {
                 h.u8(1);
@@ -30,14 +31,6 @@ impl Movement {
             }
             h.u8(unit.retreat as u8);
             h.u8(unit.surface_paused as u8);
-            if let Some((target, cell)) = unit.last_contact {
-                h.u8(1);
-                h.u32(target.slot);
-                h.u32(target.generation);
-                hash_cell(h, cell);
-            } else {
-                h.u8(0);
-            }
             h.u8(unit.retries);
             h.u8(unit.replans);
             h.u64(unit.arrivals);
@@ -103,6 +96,22 @@ impl Movement {
             }
             None => h.u8(0),
         }
+    }
+}
+fn hash_lease_option(h: &mut crate::hash::Fnv, lease: Option<CellLease>) {
+    match lease {
+        Some(lease) => {
+            h.u8(1);
+            hash_cell(h, lease.cell);
+            match lease.slot {
+                SubSlot::Whole => h.u8(0),
+                SubSlot::Shared(index) => {
+                    h.u8(1);
+                    h.u8(index);
+                }
+            }
+        }
+        None => h.u8(0),
     }
 }
 fn hash_cell(h: &mut crate::hash::Fnv, cell: CellCoord) {

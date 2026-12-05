@@ -7,9 +7,9 @@ use engine_schema::compile_ini;
 use std::sync::Arc;
 
 #[test]
-fn longest_clipped_sweep_fits_the_shared_budget() {
+fn longest_clipped_single_occupant_sweep_fits_the_shared_budget() {
     // At most 512 boundaries per axis, two side cells per corner, and one
-    // starting cell. Each costs a cell, one footprint occupant and eight tags.
+    // starting cell. This bound covers one occupant per cell and eight tags.
     let max_cells = 1 + 2 * (512 + 512);
     let worst = max_cells * (2 + engine_schema::MAX_COLLISION_TAGS);
     assert!(worst < crate::VECTOR_COLLISION_BUDGET);
@@ -386,4 +386,63 @@ fn equal_time_corner_contacts_choose_the_lowest_cell() {
     assert_eq!(cell, CellCoord { x: 0, y: 1 });
     assert_eq!(pose.position.x.to_bits(), 1_i64 << 32);
     assert_eq!(pose.position.y.to_bits(), 1_i64 << 32);
+}
+
+#[test]
+fn sweep_checks_later_subcell_occupants_and_discards_exhausted_step() {
+    let ini = "[Tag:Solid]\n[Locomotor:Foot]\nMode=Infantry\nSpeed=1\nSubCellSlots=5\n\
+[Entity:Plain]\nLocomotor=Foot\nComponents=Collider\nCollider.Height=2\n\
+[Entity:Target]\nLocomotor=Foot\nComponents=Collider\nCollider.Height=2\nTags=Solid\n";
+    let compiled = compile_ini("subcell-collision.ini", ini).unwrap();
+    let tag = compiled.symbols.tag("Solid").unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..4)
+                .map(|x| {
+                    (
+                        CellCoord { x, y: 0 },
+                        TerrainCell {
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                            land_type: 0,
+                        },
+                    )
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map,
+    )
+    .unwrap();
+    let mut spawns = Vec::new();
+    for name in ["Plain", "Target", "Target", "Target", "Target"] {
+        spawns.push(Command::Spawn {
+            template: compiled.symbols.template(name).unwrap(),
+            house: HouseId(0),
+            position: Position::at_cell_center(CellCoord { x: 2, y: 0 }),
+        });
+    }
+    sim.step(&spawns).unwrap();
+    let ids: Vec<_> = sim.entities().collect();
+    assert_eq!(ids.len(), 5);
+    let expected = sim.registry.get(ids[1]).unwrap();
+    let from = pose(1_i64 << 31, 1_i64 << 32);
+    let to = pose((3_i64 << 32) + (1_i64 << 31), 1_i64 << 32);
+    let SweepResult::Hit { target, .. } = sweep(&sim, from, to, &[tag], false, &[], &mut 100)
+    else {
+        panic!("missing later subcell collision");
+    };
+    assert_eq!(target, Some(expected));
+    assert_eq!(
+        sweep(&sim, from, to, &[tag], false, &[], &mut 4),
+        SweepResult::Exhausted
+    );
 }
