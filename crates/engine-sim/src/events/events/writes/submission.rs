@@ -1,0 +1,513 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+
+impl Sim {
+    pub(in crate::events_domain::events) fn authorize_prepared_writes(
+        &mut self,
+        prepared: PreparedWrites,
+    ) -> AuthorizedWrites {
+        self.mark_operation_refunds(&prepared.refund_operations);
+        AuthorizedWrites {
+            topology: prepared.topology,
+            retired: prepared.retired,
+            placement_diagnostics: prepared.placement_diagnostics,
+            cell_contacts: prepared.cell_contacts,
+            owner_changes: prepared.owner_changes,
+            transforms: prepared.transforms,
+        }
+    }
+
+    pub(in crate::events_domain::events) fn commit_writes<const TRACE: bool>(
+        &mut self,
+        writes: &[PendingWrite],
+        prepared: &mut AuthorizedWrites,
+        context: EventContext,
+        queue: &mut Vec<Event>,
+        chain: &mut ChainProgress,
+    ) {
+        for (origin, kind) in prepared.placement_diagnostics.drain(..) {
+            match origin {
+                EffectOrigin::Event(rule) => self.diagnostics.push(Diagnostic {
+                    frame: self.frame,
+                    rule,
+                    kind,
+                }),
+                EffectOrigin::Ability(..) | EffectOrigin::Cast(..) => {
+                    self.reject_ability(AbilityDiagnosticKind::PlacementSkipped(kind));
+                }
+            }
+        }
+        self.set_data_link_retirements(&prepared.retired);
+        // Capture all damage multipliers before any topology or lifecycle write.
+        let mut elevations = std::mem::take(&mut self.damage.elevation_factors);
+        if !self.rules.elevation_model.damage_by_delta.is_empty() {
+            elevations.extend(writes.iter().map(|write| {
+                let (Write::Damage(..), SlotTarget::Entity(target)) = (write.op, write.target)
+                else {
+                    return 1_i64 << 32;
+                };
+                let (_, source, _) = damage_group(write, context.firepower);
+                let event = write.event;
+                let origin_z =
+                    if event.bucket == Some(Bucket::ReachTarget) && source == event.source {
+                        event
+                            .entity()
+                            .and_then(|entity| self.impact_origin_z(entity))
+                    } else {
+                        source.and_then(|source| self.spatial_pose_slot(source).map(|pose| pose.z))
+                    };
+                origin_z.zip(self.spatial_pose_slot(target)).map_or(
+                    1_i64 << 32,
+                    |(origin, pose)| {
+                        crate::weapons::elevation_factor(
+                            &self.rules.elevation_model.damage_by_delta,
+                            origin,
+                            pose.z,
+                        )
+                    },
+                )
+            }));
+        }
+        if !prepared.topology.is_empty() {
+            let notifications: Vec<_> = writes
+                .iter()
+                .filter_map(|write| {
+                    let Write::Topology(op) = write.op else {
+                        return None;
+                    };
+                    let (bucket, entity, host) = match op {
+                        crate::topology::TopologyOp::Enter { entity, host } => {
+                            (Bucket::EnterContainer, entity, host)
+                        }
+                        crate::topology::TopologyOp::Exit { entity } => {
+                            (Bucket::ExitContainer, entity, self.topology_host(entity)?)
+                        }
+                        _ => return None,
+                    };
+                    Some(Event {
+                        bucket: Some(bucket),
+                        subject: SlotTarget::Entity(entity),
+                        source: Some(host),
+                        target: Some(entity),
+                        caster_house: write.event.caster_house,
+                        target_cell: None,
+                        depth: write.event.depth + 1,
+                        sequence_parent: context.event.sequence_parent,
+                    })
+                })
+                .collect();
+            self.commit_topology(std::mem::take(&mut prepared.topology));
+            queue.extend(notifications);
+        }
+        // Apply resource deletions first so a full quota can be recycled by
+        // another insertion in the same successfully preflighted bucket.
+        for write in writes {
+            if let Write::TileSet(id, cell, 0) = write.op {
+                self.tile_resources.set_amount(cell, id, 0, 0);
+            }
+        }
+        for (index, &write) in writes.iter().enumerate().filter(|(_, write)| {
+            !matches!(
+                write.op,
+                Write::Destroy
+                    | Write::Topology(..)
+                    | Write::Transform(..)
+                    | Write::TileSet(_, _, 0)
+            )
+        }) {
+            self.commit_write::<TRACE>(
+                write,
+                context,
+                queue,
+                chain,
+                elevations.get(index).copied().unwrap_or(1_i64 << 32),
+                &prepared.transforms,
+            );
+        }
+        // Lifecycle changes follow ordinary writes so cleanup sees links and
+        // modifiers created by other targets in this same bucket.
+        for (index, &write) in writes
+            .iter()
+            .enumerate()
+            .filter(|(_, write)| matches!(write.op, Write::Transform(..)))
+        {
+            self.commit_write::<TRACE>(
+                write,
+                context,
+                queue,
+                chain,
+                elevations.get(index).copied().unwrap_or(1_i64 << 32),
+                &prepared.transforms,
+            );
+        }
+        // Despawn after all writes so lifecycle cleanup removes any newly set links.
+        for (index, &write) in writes
+            .iter()
+            .enumerate()
+            .filter(|(_, write)| matches!(write.op, Write::Destroy))
+        {
+            self.commit_write::<TRACE>(
+                write,
+                context,
+                queue,
+                chain,
+                elevations.get(index).copied().unwrap_or(1_i64 << 32),
+                &prepared.transforms,
+            );
+        }
+        elevations.clear();
+        self.damage.elevation_factors = elevations;
+        self.finalize_data_link_transfers();
+        self.clear_data_link_retirements();
+        self.flush_pending_statuses::<TRACE>();
+        queue.append(&mut prepared.cell_contacts);
+        for mut event in prepared.owner_changes.drain(..) {
+            event.sequence_parent = context.event.sequence_parent;
+            queue.push(event);
+        }
+    }
+
+    fn commit_write<const TRACE: bool>(
+        &mut self,
+        write: PendingWrite,
+        context: EventContext,
+        queue: &mut Vec<Event>,
+        chain: &mut ChainProgress,
+        elevation: i64,
+        transforms: &[(
+            SlotHandle,
+            TemplateId,
+            SpatialPose,
+            Option<crate::movement::CellLease>,
+        )],
+    ) {
+        let event = Event {
+            sequence_parent: context.event.sequence_parent,
+            ..write.event
+        };
+        match write.op {
+            Write::PlaceEntity(id, cell) => {
+                if let Some(cell) = cell {
+                    let profile = self.rules.cell_placements[id.0 as usize];
+                    let mut born = self
+                        .spawn_root(
+                            profile.template,
+                            HouseId(u32::from(profile.house)),
+                            Position::at_cell_center(cell),
+                            None,
+                        )
+                        .expect("preflighted cell placement");
+                    born.depth = event.depth + 1;
+                    born.sequence_parent = event.sequence_parent;
+                    queue.push(born);
+                }
+            }
+            Write::HouseOutcome(outcome) => {
+                let SlotTarget::House(house) = write.target else {
+                    unreachable!("house outcome requires a house target");
+                };
+                self.house_outcomes[house.0 as usize] = outcome;
+                if outcome == crate::HouseOutcome::Defeated {
+                    queue.push(Event {
+                        bucket: Some(Bucket::HouseDefeated),
+                        subject: SlotTarget::House(house),
+                        source: None,
+                        caster_house: event.caster_house,
+                        target: None,
+                        target_cell: None,
+                        depth: event.depth + 1,
+                        sequence_parent: event.sequence_parent,
+                    });
+                }
+            }
+            Write::Tag(tag, present) => match write.target {
+                SlotTarget::Entity(entity) => self.set_entity_tag(entity.slot, tag, present),
+                SlotTarget::House(id) => {
+                    self.houses[id.0 as usize].tags.set(tag.0 as usize, present)
+                }
+                target => self.set_group_tag(target, tag, present),
+            },
+            Write::Counter(id, counter) => {
+                self.set_counter(write.target, id, counter.amount as i64);
+                queue.push(Event {
+                    sequence_parent: event.sequence_parent,
+                    caster_house: event.caster_house,
+                    ..Event::counter(write.target, id, event.depth + 1)
+                });
+            }
+            Write::OperationDebit(..) => unreachable!("operation debit must be normalized"),
+            Write::Signal(id, timer) => {
+                let target = TimerTarget::from_subject(write.target).expect("valid timer target");
+                let kind = TimerKind::Signal(id);
+                if timer.cancel {
+                    self.timers.cancel(target, kind);
+                } else {
+                    let base = timer
+                        .reset
+                        .map(|delay| self.frame.saturating_add(delay))
+                        .or_else(|| self.timers.due(target, kind));
+                    if let Some(base) = base {
+                        let due = base.saturating_add(timer.extend);
+                        if timer.reset.is_some() {
+                            let source = if matches!(
+                                event.bucket,
+                                Some(
+                                    Bucket::Damage(_) | Bucket::ReachTarget | Bucket::TilePulse(_)
+                                )
+                            ) {
+                                event.source
+                            } else {
+                                event.source.or_else(|| event.entity())
+                            };
+                            self.timers.set_with_caster(
+                                target,
+                                kind,
+                                due,
+                                event.caster_house,
+                                source,
+                            );
+                        } else {
+                            self.timers.set(target, kind, due);
+                        }
+                    }
+                }
+            }
+            Write::Modifier(kind, source, modifier) => {
+                if let SlotTarget::Entity(target) = write.target {
+                    let factor = match modifier {
+                        ModifierWrite::Remove => None,
+                        ModifierWrite::Set(factor) => Some(factor),
+                    };
+                    if self.entities.modifiers.set(target, source, kind, factor) {
+                        self.invalidate_effective_modifiers(target);
+                    }
+                    if modifiers::is_operation_speed(kind) {
+                        self.operation_speed_changed(target);
+                    }
+                }
+            }
+            Write::Status(id, present) => {
+                if let SlotTarget::Entity(target) = write.target {
+                    if TRACE && !present && self.entities.statuses.contains(target, id) {
+                        self.trace_entity(
+                            self.registry.id(target),
+                            RuleTraceEvent::Status {
+                                status: id,
+                                change: TraceStatusChange::Removed,
+                                validator: None,
+                                pulse: None,
+                            },
+                        );
+                    }
+                    let updates_speed = !present && self.status_updates_operation_speed(id);
+                    self.set_status_presence(target, id, present);
+                    if updates_speed {
+                        self.operation_speed_changed(target);
+                    }
+                }
+            }
+            Write::Impulse(x, y, z, profile, explicit) => {
+                if let SlotTarget::Entity(target) = write.target {
+                    self.apply_impulse(target, (x, y, z), profile, explicit);
+                }
+            }
+            Write::Heal(amount) => {
+                let SlotTarget::Entity(target) = write.target else {
+                    unreachable!("heal target must be an entity");
+                };
+                self.commit_heal(target, amount);
+            }
+            Write::Damage(warhead, damage) => {
+                let SlotTarget::Entity(target) = write.target else {
+                    unreachable!("damage target must be an entity");
+                };
+                let token = chain.token(&mut self.damage);
+                let (caster_house, source, firepower) = damage_group(&write, context.firepower);
+                let depth = if event.depth == 0
+                    && matches!(
+                        write.rule,
+                        EffectOrigin::Ability(..) | EffectOrigin::Cast(..)
+                    ) {
+                    // A shot starts its own damage chain. Later sequence stages
+                    // and rule-derived damage still advance their inherited depth.
+                    0
+                } else {
+                    event.depth + 1
+                };
+                self.damage.pending.push(Hit {
+                    source,
+                    target,
+                    caster_house,
+                    firepower,
+                    elevation,
+                    damage: damage.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
+                    warhead,
+                    depth,
+                    chain: Some(token),
+                    sequence_parent: event.sequence_parent,
+                });
+            }
+            Write::TileEffect(id, cell) => {
+                let source = if matches!(
+                    event.bucket,
+                    Some(Bucket::Damage(_) | Bucket::ReachTarget | Bucket::TilePulse(_))
+                ) {
+                    event.source
+                } else {
+                    event.source.or_else(|| event.entity())
+                };
+                let def = &self.rules.tile_effects[id.0 as usize];
+                self.tile_effects
+                    .apply(cell, id, source, event.caster_house, self.frame, def);
+            }
+            Write::TileSet(resource, cell, amount) => {
+                let due = self
+                    .frame
+                    .saturating_add(self.rules.tile_resources[resource.0 as usize].interval);
+                self.tile_resources.set_amount(cell, resource, amount, due);
+            }
+            Write::PreventDeath => self.damage.prevent_death = true,
+            Write::Enqueue(ability, candidate) => {
+                let SlotTarget::Entity(factory) = write.target else {
+                    unreachable!()
+                };
+                self.enqueue_prepaid(
+                    factory,
+                    ability,
+                    candidate.expect("preflighted production admission"),
+                )
+                .expect("preflighted production admission");
+            }
+            Write::Move(cell) => {
+                let SlotTarget::Entity(entity) = write.target else {
+                    unreachable!()
+                };
+                if self
+                    .entities
+                    .vector_bodies
+                    .get(entity.slot)
+                    .is_some_and(|body| {
+                        matches!(
+                            body.guidance,
+                            crate::vector_body::VectorGuidance::Waypoints(_)
+                        )
+                    })
+                {
+                    self.commit_prepared_air_movement(entity, cell);
+                } else {
+                    self.commit_prepared_movement(entity, cell);
+                }
+            }
+            Write::SetDamage(_) => {}
+            Write::Transfer(..) | Write::TileTransfer(..) | Write::TileAdd(..) => {
+                unreachable!("transfers are resolved before commit")
+            }
+            Write::Topology(_) => unreachable!("topology committed as a batch"),
+            Write::RecordOwner => {
+                let SlotTarget::Entity(entity) = write.target else {
+                    unreachable!()
+                };
+                self.record_owner(entity);
+            }
+            Write::TransferOwner(house) => {
+                let SlotTarget::Entity(entity) = write.target else {
+                    unreachable!()
+                };
+                self.commit_owner_change(entity, house);
+            }
+            Write::RestoreOwner => {
+                let SlotTarget::Entity(entity) = write.target else {
+                    unreachable!()
+                };
+                let house = self
+                    .saved_owner(entity)
+                    .expect("preflighted owner snapshot");
+                self.commit_owner_change(entity, house);
+                self.clear_saved_owner(entity);
+            }
+            Write::Transform(template, inherit) => {
+                let SlotTarget::Entity(entity) = write.target else {
+                    unreachable!()
+                };
+                let index = transforms
+                    .binary_search_by_key(&entity, |entry| entry.0)
+                    .expect("preflighted transform");
+                let (_, _, mut pose, lease) = transforms[index];
+                let house = self.owner_slot(entity).expect("live transform owner");
+                if let Some(lease) = lease {
+                    pose.position = crate::movement::slot_center(
+                        lease,
+                        self.ground_access_for_template(template, house).slots,
+                    )
+                    .expect("validated transform slot");
+                    pose.z = self
+                        .terrain_z(pose.position)
+                        .expect("validated transform terrain");
+                }
+                let hp = if inherit.contains(engine_schema::TransformInherit::LIFE_RATIO) {
+                    let old_template = self.entities.templates[entity.slot as usize];
+                    let old_max = self.rules.templates()[old_template.0 as usize]
+                        .max_hp
+                        .unwrap();
+                    let new_max = self.rules.templates()[template.0 as usize].max_hp.unwrap();
+                    let old_hp = *self.entities.health.get(entity.slot).unwrap();
+                    Some(
+                        ((i128::from(old_hp) * i128::from(new_max)) / i128::from(old_max))
+                            .clamp(1, i128::from(new_max)) as i64,
+                    )
+                } else {
+                    None
+                };
+                self.despawn_entity_with_refund::<TRACE>(entity, false);
+                let child = self
+                    .register_spawn(template, house, pose)
+                    .expect("preflighted birth capacity");
+                self.spawn_topology_as_with_lease(child, template, pose.position, false, lease);
+                if let Some(hp) = hp {
+                    self.entities.health.insert(child.slot, hp);
+                }
+                queue.push(Event {
+                    bucket: Some(Bucket::Spawn),
+                    subject: SlotTarget::Entity(child),
+                    source: None,
+                    caster_house: event.caster_house,
+                    target: None,
+                    target_cell: None,
+                    depth: event.depth + 1,
+                    sequence_parent: event.sequence_parent,
+                });
+            }
+            Write::Launch(template, source) => {
+                let firepower = context
+                    .firepower
+                    .expect("selected ability has a firepower factor");
+                let owner = event
+                    .caster_house
+                    .expect("firing house captured in the event");
+                match write.target {
+                    SlotTarget::Entity(target) => {
+                        self.launch_projectile_for_house(source, target, template, firepower, owner)
+                    }
+                    SlotTarget::Global => self.launch_projectile_at_cell(
+                        source,
+                        event.target_cell.expect("validated ground target"),
+                        template,
+                        firepower,
+                        owner,
+                    ),
+                    _ => unreachable!("validated projectile target"),
+                }
+                .expect("validated projectile and reserved birth capacity");
+            }
+            Write::Destroy => {
+                if let SlotTarget::Entity(entity) = write.target
+                    && self.is_alive_slot(entity)
+                {
+                    self.destroy_entity_with_refund::<TRACE>(entity, false);
+                }
+            }
+        }
+    }
+}
