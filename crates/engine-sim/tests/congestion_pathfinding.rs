@@ -89,7 +89,7 @@ fn changing_crush_cost_changes_the_route_and_only_real_contact_removes_the_targe
 }
 
 #[test]
-fn blocked_corridor_replans_all_levels_and_resumes_after_wall_removal() {
+fn structural_seal_waits_without_fine_search_and_resumes_after_removal() {
     let ini = "[Pathfinding]\nBlockedNeighborPenalty=0\nReplanUrgencySteps=0,1,2\n\
 [Locomotor:Track]\nMode=GroundTrack\nSpeed=1\n[Entity:Mover]\nLocomotor=Track\nComponents=Transform,CommandQueue\n[Entity:Wall]\nComponents=Transform\n";
     let (mut sim, symbols) = fixture(ini, 1);
@@ -100,17 +100,17 @@ fn blocked_corridor_replans_all_levels_and_resumes_after_wall_removal() {
     .unwrap();
     let ids: Vec<_> = sim.entities().collect();
     move_to(&mut sim, ids[0], cell(6, 0));
-    let mut searches = sim.movement_work().searches_by_urgency;
+    let mut zone_rejections = sim.movement_work().zone_rejects;
+    let mut fine_pops = sim.movement_work().search_pops;
     for _ in 0..24 {
         sim.step(&[]).unwrap();
-        for (total, value) in searches
-            .iter_mut()
-            .zip(sim.movement_work().searches_by_urgency)
-        {
-            *total += value;
-        }
+        zone_rejections += sim.movement_work().zone_rejects;
+        fine_pops += sim.movement_work().search_pops;
+        assert_eq!(sim.position(ids[0]).unwrap().cell_floor(), cell(0, 0));
+        assert_eq!(sim.movement_status(ids[0]).unwrap().arrivals, 0);
     }
-    assert!(searches.into_iter().all(|count| count > 0), "{searches:?}");
+    assert!(zone_rejections > 0, "structural seal was not observed");
+    assert_eq!(fine_pops, 0, "a known seal must not start fine A*");
     sim.step(&[Command::Despawn { entity: ids[1] }]).unwrap();
     for _ in 0..30 {
         sim.step(&[]).unwrap();
@@ -133,13 +133,16 @@ fn contact_without_removal_is_not_repeated_and_does_not_wedge_replanning() {
     .unwrap();
     let ids: Vec<_> = sim.entities().collect();
     move_to(&mut sim, ids[0], cell(6, 0));
-    let mut escalated = false;
+    let mut blocked = false;
     for _ in 0..40 {
         sim.step(&[]).unwrap();
-        escalated |= sim.movement_work().searches_by_urgency[1] > 0
-            || sim.movement_work().searches_by_urgency[2] > 0;
+        blocked |= sim.movement_work().zone_rejects > 0
+            || sim
+                .movement_diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.kind == engine_sim::MovementDiagnosticKind::Congested);
     }
-    assert!(escalated);
+    assert!(blocked, "surviving contact did not enter a blocked retry");
     assert_eq!(
         sim.counter(
             ScopeTarget::Entity(ids[0]),

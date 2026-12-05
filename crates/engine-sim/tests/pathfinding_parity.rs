@@ -7,6 +7,10 @@
 mod fixture;
 #[path = "pathfinding_parity/run.rs"]
 mod run;
+#[path = "pathfinding_parity/workers.rs"]
+mod workers;
+#[path = "pathfinding_parity/zone.rs"]
+mod zone;
 
 use engine_map::CellCoord;
 use fixture::Fixture;
@@ -472,7 +476,6 @@ fn later_stage_reference_data_is_preserved_without_claiming_support() {
 }
 
 #[test]
-#[ignore = "PR2: dynamic gate connectivity and same-actor reissue"]
 fn removed_gates_allow_the_same_actor_to_reissue_the_same_order() {
     for name in ["building-seal", "wall-seal"] {
         let mut case = fixture(name);

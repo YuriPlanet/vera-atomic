@@ -117,6 +117,11 @@ impl Sim {
         }
         let config = &self.rules.pathfinding;
         if self.allied(context.mover, target) {
+            let Some(locomotor) = self.effective_ground_locomotor(target).ok().flatten() else {
+                return Ok(None);
+            };
+            let locomotor = &self.rules.locomotors[locomotor.0 as usize];
+            let speed = locomotor.speed.unwrap_or(0);
             let unit = self.movement.units.get(target.slot);
             let moving = self.movement.active.contains(target.slot as usize)
                 && unit.is_some_and(|unit| {
@@ -125,6 +130,25 @@ impl Sim {
                             || !unit.path.is_empty()
                             || unit.request.is_some())
                 });
+            let before = *remaining;
+            let factor = self.combined_modifier_bounded(
+                target,
+                engine_schema::ModifierKind::MoveSpeed,
+                remaining,
+            );
+            *checks += before - *remaining;
+            let factor = factor.map_err(|_| SearchFailure::Budget)?;
+            let discrete_teleport = moving
+                && locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
+                && unit.is_some_and(|unit| unit.reserved.is_none());
+            let can_move = if discrete_teleport {
+                factor > 0
+            } else {
+                (i128::from(speed) * i128::from(factor)) >> 32 > 0
+            };
+            if !can_move {
+                return Ok(None);
+            }
             if moving {
                 if neighbor_only {
                     return Ok(Some(0));
@@ -145,11 +169,6 @@ impl Sim {
                 config.idle_ally_cost
             };
             return Ok((!self.movement.occupancy.is_footprint(cell)
-                && self
-                    .effective_ground_locomotor(target)
-                    .ok()
-                    .flatten()
-                    .is_some()
                 && self.can_relocate_topology(target))
             .then_some(u64::from(cost)));
         }
@@ -190,6 +209,9 @@ impl Sim {
                 };
                 let neighbor = CellCoord { x, y };
                 spend(remaining, checks)?;
+                let Some(other) = self.actual_ground_occupant(neighbor) else {
+                    continue;
+                };
                 let Some(terrain) = map.cell(neighbor) else {
                     continue;
                 };
@@ -198,9 +220,6 @@ impl Sim {
                 if !terrain_open {
                     continue;
                 }
-                let Some(other) = self.actual_ground_occupant(neighbor) else {
-                    continue;
-                };
                 if self
                     .effective_ground_locomotor(other)
                     .ok()

@@ -10,7 +10,7 @@
 
 [PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 的代码格式为 Rules V27 / State Hash V38 / Replay V36；[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 与 [双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 已通过，规模回放覆盖 32 玩家、20,000 存活实体各配置 500 帧及双平台哈希比较。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。格式保持 V27 / V38 / V36；实机窗口手感和 GPU 性能待测。[移动规则](rule-compiler.md#地形材料与移动) · [验收原稿](../crates/engine-sim/tests/pathfinding_feel.rs)
 
-当前开发代码格式为 **Rules V31 / State Hash V42 / Replay V41**，新增寻路代价与地面坡度配置。本机参考语料测试 11 项通过、1 项 PR2 测试忽略；两份各 500 帧的黄金录像已独立回读，输入在第 200 帧改变的差分测试通过。本批完整门禁、双平台 CI 和规模验收仍待完成；参考中间轨迹及占格差异见[对照记录](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)。[规则语法](rule-compiler.md#地形材料与移动) · [路线图](roadmap.md)。上一批 **Rules V30 / State Hash V41 / Replay V40** 的对象规模场景已通过 32 House、20,000 活实体的双平台 500 帧无头回放；静态编译、运行、零售素材及拾取、对象规模测试各自的覆盖范围见[对象验收记录](roadmap.md#泛对象与资源验收)。用户已反馈沙盒零售模型窗口体验良好；完整窗口体验和 GPU 性能仍待验收。
+当前开发代码格式为 **Rules V31 / State Hash V43 / Replay V42**。8×8 局部组件跟踪动态建筑和围墙占位；静态地形隔断支持有界投影，动态封门不报告到达。每帧冻结到期路径请求，以独立批次计算并按稳定顺序提交；长距离粗走廊受预算约束，必要时回退完整搜索。参考轨迹及占格差异见[对照记录](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)。[规则语法](rule-compiler.md#地形材料与移动) · [双平台无头对照](roadmap.md#寻路专题无头规模对照)。指定候选对照已完成，最终提交与 CI 仍待验证；用户窗口体验与 GPU 性能另待验收。
 
 实体同名标签可在编译期按全局和实体配置控制，规则、哈希与回放格式保持不变。[配置及回归范围](rule-compiler.md)
 

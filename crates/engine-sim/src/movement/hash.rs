@@ -95,7 +95,7 @@ impl Movement {
                 }
             }
         }
-        self.search.hash_zones(h);
+        self.zones.hash(h);
         match self.combat_cursor {
             Some(slot) => {
                 h.u8(1);
