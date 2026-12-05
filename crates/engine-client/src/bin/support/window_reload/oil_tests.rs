@@ -64,7 +64,10 @@ fn retail_reload_reuses_native_defaults_and_honors_authored_override() {
     let text = format!(
         "[Counter:Money]\nScope=House\nMin=0\nMax=10000\nInitial=0\n[Armor:ClassicStructure]\n[Tag:RetailCaptureTarget]\n[Entity:NeutralMarker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=ExcludeSceneryHouse\n[TileResource:OreField]\nCapacity=10\nInterval=10\n[TileResource:GemField]\nCapacity=10\nInterval=10\n{}",
         include_str!("../../../../scenarios/classic-ai/rules/retail-oil.ini")
-    );
+    )
+    .replace("\r\n", "\n")
+    .replace('\n', "\r\n");
+    assert!(!text.replace("\r\n", "").contains('\n'));
     let mut active =
         DemoSession::from_retail_scene(imported, rule(&text).as_ref(), &scene).unwrap();
     active.host.start_recording().unwrap();
@@ -90,9 +93,12 @@ fn retail_reload_reuses_native_defaults_and_honors_authored_override() {
     )
     .unwrap();
     assert!(equivalent.world.is_none());
-    let changed_text = text.replace(
-        "[Entity:RetailCAOILD]\n",
-        "[Entity:RetailCAOILD]\nProduceCashAmount=35\n",
+    let section = "[Entity:RetailCAOILD]";
+    assert_eq!(text.matches(section).count(), 1);
+    let changed_text = text.replace(section, "[Entity:RetailCAOILD]\r\nProduceCashAmount=35");
+    assert_ne!(
+        changed_text, text,
+        "the reload fixture must change the rule"
     );
     let changed = prepare(
         &reload,

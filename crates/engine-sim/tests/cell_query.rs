@@ -169,7 +169,15 @@ fn empty_resource_filter_differs_from_absent_specific_resource() {
 
 #[test]
 fn empty_occupancy_includes_indexed_nonexclusive_entities() {
-    let input = INI.replace("[Entity:Blocker]\n", "[Entity:Blocker]\nOccupiesCell=no\n");
+    let fixture = INI.replace("\r\n", "\n");
+    assert_eq!(fixture.matches("[Entity:Blocker]\n").count(), 1);
+    let input = fixture.replace("[Entity:Blocker]\n", "[Entity:Blocker]\nOccupiesCell=no\n");
+    let compiled = compile_ini("nonexclusive-probe.ini", &input).unwrap();
+    let blocker = compiled.symbols.template("Blocker").unwrap();
+    assert_eq!(
+        compiled.rules.templates()[blocker.0 as usize].occupancy,
+        engine_schema::CellOccupancy::NonExclusive
+    );
     let (mut sim, symbols) = setup(&input);
     sim.step(&[
         spawn(&symbols, "Emitter", 1, 1),
@@ -194,11 +202,21 @@ fn local_candidate_limit_truncates_but_global_budget_rejects_the_whole_bucket() 
     assert_eq!(sim.active_tile_effects(), 0);
     assert!(sim.diagnostics().is_empty());
 
-    let huge = INI.replace("Radius=1", "Radius=64")
+    let fixture = INI.replace("\r\n", "\n");
+    assert_eq!(fixture.matches("LandTypes=Clear\nBlocked=No").count(), 1);
+    let huge = fixture.replace("Radius=1", "Radius=64")
         .replace("LandTypes=Clear\nBlocked=No", "LandTypes=Water\nBlocked=Yes")
         .replace("MaxCandidates=9", "MaxCandidates=16641")
         .replace("Effect=Eff_SearchCells(Self,Near,Mark),Eff_AddTileResource(TargetCell,Ore,3)",
             "Effect=Eff_SearchCells(Self,Near,Mark),Eff_SearchCells(Self,Near,Mark),Eff_SearchCells(Self,Near,Mark),Eff_SearchCells(Self,Near,Mark),Eff_AddCounter(Global,Pulses,1)");
+    let compiled = compile_ini("large-query-probe.ini", &huge).unwrap();
+    let query = compiled.rules.cell_queries[0];
+    assert_eq!(query.radius, 64);
+    assert_eq!(query.max_candidates, 16641);
+    assert_eq!(query.blocked, engine_schema::CellBlockFilter::Yes);
+    assert!(query.land_types.contains(engine_schema::LandType::Water));
+    assert!(!query.land_types.contains(engine_schema::LandType::Clear));
+    assert_eq!(huge.matches("Eff_SearchCells(Self,Near,Mark)").count(), 4);
     let (mut sim, symbols) = setup(&huge);
     sim.step(&[spawn(&symbols, "Emitter", 1, 1)]).unwrap();
     assert!(
