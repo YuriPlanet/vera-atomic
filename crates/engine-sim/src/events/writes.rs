@@ -10,6 +10,7 @@ mod expansion;
 #[cfg(test)]
 mod outcome_tests;
 mod ownership;
+mod ownership_slots;
 mod placement;
 mod submission;
 mod transfer;
@@ -216,6 +217,12 @@ pub(super) struct PreparedWrites {
     pub(super) placement_diagnostics: Vec<(EffectOrigin, DiagnosticKind)>,
     pub(super) cell_contacts: Vec<Event>,
     pub(super) owner_changes: Vec<Event>,
+    pub(super) transforms: Vec<(
+        SlotHandle,
+        TemplateId,
+        SpatialPose,
+        Option<crate::movement::CellLease>,
+    )>,
 }
 
 /// Preflighted lifecycle writes whose operation refunds are committed.
@@ -225,6 +232,12 @@ pub(super) struct AuthorizedWrites {
     pub(super) placement_diagnostics: Vec<(EffectOrigin, DiagnosticKind)>,
     pub(super) cell_contacts: Vec<Event>,
     pub(super) owner_changes: Vec<Event>,
+    pub(super) transforms: Vec<(
+        SlotHandle,
+        TemplateId,
+        SpatialPose,
+        Option<crate::movement::CellLease>,
+    )>,
 }
 
 #[derive(Clone, Copy)]
@@ -327,69 +340,16 @@ impl PendingWrite {
 }
 
 impl BucketWrites {
-    /// Reserve the product alongside allocations and cell claims already
-    /// accepted by the prepared write set.
-    pub(super) fn birth_fits(
-        &self,
-        sim: &Sim,
-        birth: &crate::production::AbilityBirthPlan,
-        topology: &[crate::topology::PreparedTopology],
-        budget: &mut DerivedBudget,
-        origin: EffectOrigin,
-    ) -> BucketResult<bool> {
+    /// Check allocator capacity after all of the bucket's other births.
+    pub(super) fn birth_fits(&self, sim: &Sim) -> bool {
         let (retired_storage, retired_external) = sim.transform_retired_slots(&self.pending);
         let launches = self
             .pending
             .iter()
             .filter(|w| matches!(w.op, Write::Launch(..) | Write::PlaceEntity(_, Some(_))))
             .count();
-        if sim.registry.available().saturating_sub(retired_external) <= launches
-            || sim.entities.available().saturating_sub(retired_storage) <= launches
-        {
-            return Ok(false);
-        }
-        let mut claims = sim.prepared_topology_cells(topology);
-        budget.spend_topology(claims.len().saturating_add(birth.claims.len()), origin)?;
-        for write in &self.pending {
-            match (write.target, write.op) {
-                (_, Write::Move(to)) => {
-                    budget.spend_topology(1, origin)?;
-                    claims.push(to);
-                }
-                (_, Write::PlaceEntity(id, Some(cell))) => {
-                    let template = sim.rules.cell_placements[id.0 as usize].template;
-                    let cells = sim
-                        .template_cells(template, cell)
-                        .expect("preflighted placement");
-                    budget.spend_topology(cells.len(), origin)?;
-                    claims.extend(cells);
-                }
-                (SlotTarget::Entity(entity), Write::Transform(template, _)) => {
-                    if sim.nonexclusive_template(template) {
-                        continue;
-                    }
-                    budget.spend_topology(
-                        sim.rules.templates()[template.0 as usize]
-                            .footprint
-                            .len()
-                            .max(1),
-                        origin,
-                    )?;
-                    if let Some(cells) = sim
-                        .transform_pose(entity, template)
-                        .and_then(|pose| sim.template_cells(template, pose.position.cell_floor()))
-                    {
-                        claims.extend(cells);
-                    }
-                }
-                _ => {}
-            }
-        }
-        claims.sort_unstable();
-        Ok(!birth
-            .claims
-            .iter()
-            .any(|cell| claims.binary_search(cell).is_ok()))
+        sim.registry.available().saturating_sub(retired_external) > launches
+            && sim.entities.available().saturating_sub(retired_storage) > launches
     }
 
     /// A proposed cast fee must not turn an otherwise empty stage into a cast.

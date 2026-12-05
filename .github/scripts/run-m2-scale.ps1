@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $executable = (Resolve-Path -LiteralPath $Binary).Path
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-$profiles = if ($Suite -eq 'objects') { @('objects') } else { @('mixed', 'burst', 'status', 'production', 'abilities', 'yielding', 'mixed-combat-off', 'mixed-combat-on') }
+$profiles = if ($Suite -eq 'objects') { @('objects') } else { @('mixed', 'burst', 'status', 'production', 'abilities', 'yielding', 'mixed-combat-off', 'mixed-combat-on', 'subcell') }
 $artifactNames = @('environment.txt') + @($profiles | ForEach-Object { "$_.hashes"; "$_.log" })
 if ($Suite -eq 'objects') { $artifactNames += 'objects.vareplay' }
 foreach ($name in $artifactNames) {

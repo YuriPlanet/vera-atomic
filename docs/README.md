@@ -10,7 +10,9 @@
 
 [PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 的代码格式为 Rules V27 / State Hash V38 / Replay V36；[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 与 [双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 已通过，规模回放覆盖 32 玩家、20,000 存活实体各配置 500 帧及双平台哈希比较。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。格式保持 V27 / V38 / V36；实机窗口手感和 GPU 性能待测。[移动规则](rule-compiler.md#地形材料与移动) · [验收原稿](../crates/engine-sim/tests/pathfinding_feel.rs)
 
-当前开发代码格式为 **Rules V31 / State Hash V43 / Replay V42**。8×8 局部组件跟踪动态建筑和围墙占位；静态地形隔断支持有界投影，动态封门不报告到达。每帧冻结到期路径请求，以独立批次计算并按稳定顺序提交；长距离粗走廊受预算约束，必要时回退完整搜索。参考轨迹及占格差异见[对照记录](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)。[规则语法](rule-compiler.md#地形材料与移动) · [双平台无头对照](roadmap.md#寻路专题无头规模对照)。指定候选对照已完成，最终提交与 CI 仍待验证；用户窗口体验与 GPU 性能另待验收。
+当前子格批次格式为 **Rules V32 / State Hash V44 / Replay V43**。`SubCellSlots` 可在实体或静态移动器上声明 1、3、5 个位置；实体显式配置优先，默认 1。仅同 House、同布局的实体可共享一格，显式单格 footprint 可共享，多格与蓝图占整格；普通实体的布局不随临时移动器覆盖变化。本机无头行为和录像回归已运行，[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)已完成，窗口体验待实测。[规则语法](rule-compiler.md#地形材料与移动) · [验收记录](roadmap.md#当前基线与阶段总览) · [参考轨迹及差异](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)
+
+上一批寻路工作已合并：8×8 局部组件跟踪动态结构，静态地形断连可投影，动态封门不报告到达；路径任务稳定提交并在预算内回退完整搜索。[双平台无头对照](roadmap.md#寻路专题无头规模对照)不代表窗口体验或 GPU 性能。
 
 实体同名标签可在编译期按全局和实体配置控制，规则、哈希与回放格式保持不变。[配置及回归范围](rule-compiler.md)
 

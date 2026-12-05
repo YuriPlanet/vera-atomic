@@ -50,7 +50,7 @@ impl Sim {
             .or_else(|| {
                 self.movement.anchors[victim.slot as usize]
                     .as_ref()
-                    .and_then(|anchor| anchor.cell)
+                    .and_then(|anchor| anchor.cell())
             })
         else {
             return;
@@ -117,13 +117,13 @@ impl Sim {
         for entity in sorted {
             let anchor = self.movement.anchors[entity.slot as usize]
                 .as_ref()
-                .and_then(|anchor| anchor.cell)
+                .and_then(|anchor| anchor.cell())
                 .expect("validated ground anchor");
             let post = self
                 .movement
                 .units
                 .get(entity.slot)
-                .and_then(|unit| unit.reserved)
+                .and_then(|unit| unit.reserved_cell())
                 .unwrap_or(anchor);
             self.install_movement_order(entity, vec![post], false, OrderKind::Guard);
         }
@@ -162,7 +162,7 @@ impl Sim {
             .anchors
             .get(entity.slot as usize)
             .and_then(Option::as_ref)
-            .and_then(|anchor| anchor.cell);
+            .and_then(|anchor| anchor.cell());
         let Some(&position) = self.entities.positions.get(entity.slot as usize) else {
             return;
         };
@@ -189,7 +189,7 @@ impl Sim {
         unit.retries = 0;
         unit.replans = 0;
         unit.straight = false;
-        if let Some(cell) = unit.reserved.or(recenter) {
+        if let Some(cell) = unit.reserved_cell().or(recenter) {
             if unit.reserved.is_some() {
                 unit.path.truncate(1);
             } else {
@@ -231,7 +231,7 @@ impl Sim {
             .anchors
             .get(entity.slot as usize)
             .and_then(Option::as_ref)
-            .and_then(|anchor| anchor.cell)
+            .and_then(|anchor| anchor.cell())
         else {
             return;
         };
@@ -533,7 +533,20 @@ impl Sim {
             .anchors
             .get(entity.slot as usize)?
             .as_ref()?
-            .cell?;
+            .cell()?;
+        let access = self.ground_access(entity);
+        let nonexclusive = self.movement.anchors[entity.slot as usize]
+            .as_ref()
+            .is_some_and(|anchor| anchor.nonexclusive);
+        let occupancy = &self.movement.occupancy;
+        let available = |cell| {
+            if nonexclusive {
+                return true;
+            }
+            let mut snapshot = occupancy.snapshot(cell);
+            snapshot.exclude(entity);
+            snapshot.select(access, None).is_some()
+        };
         let unit = self.movement.units.get_mut(entity.slot)?;
         let same_target = unit.chase_candidate_target == Some((target, include_center));
         if same_target
@@ -543,11 +556,7 @@ impl Sim {
             && map
                 .cell(destination)
                 .is_some_and(|cell| super::terrain_allows(locomotor, cell))
-            && self
-                .movement
-                .occupancy
-                .owner(destination)
-                .is_none_or(|owner| owner == entity)
+            && available(destination)
         {
             return Some(destination);
         }
@@ -571,11 +580,7 @@ impl Sim {
             return unit.chase_destination.filter(|&destination| {
                 map.cell(destination)
                     .is_some_and(|cell| super::terrain_allows(locomotor, cell))
-                    && self
-                        .movement
-                        .occupancy
-                        .owner(destination)
-                        .is_none_or(|owner| owner == entity)
+                    && available(destination)
             });
         }
         let mut candidates = [(0_u8, 0_u64, 0_i32, 0_i32, target); 5];
@@ -589,11 +594,7 @@ impl Sim {
                 if map
                     .cell(cell)
                     .is_some_and(|c| super::terrain_allows(locomotor, c))
-                    && self
-                        .movement
-                        .occupancy
-                        .owner(cell)
-                        .is_none_or(|owner| owner == entity)
+                    && available(cell)
                 {
                     candidates[count] = (
                         priority,
@@ -664,7 +665,7 @@ impl Sim {
             .anchors
             .get(entity.slot as usize)
             .and_then(Option::as_ref)
-            .and_then(|anchor| anchor.cell);
+            .and_then(|anchor| anchor.cell());
         let Some(unit) = self.movement.units.get_mut(entity.slot) else {
             return;
         };

@@ -6,8 +6,8 @@ use super::*;
 impl Sim {
     pub(super) fn commit_motion(&mut self, delta: MotionDelta) {
         let MotionDelta { entity, action } = delta;
-        if let MotionAction::Teleport { cell } = action {
-            if !self.commit_teleport_order(entity, cell) {
+        if let MotionAction::Teleport { lease } = action {
+            if !self.commit_teleport_order(entity, lease) {
                 self.commit_motion(MotionDelta {
                     entity,
                     action: MotionAction::Blocked(None),
@@ -15,12 +15,10 @@ impl Sim {
             }
             return;
         }
-        if let MotionAction::Contact { target, cell } = action {
-            if self
-                .movement
-                .units
-                .get(entity.slot)
-                .is_some_and(|unit| unit.last_contact == Some((target, cell)))
+        if let MotionAction::Contact { targets, cell } = action {
+            if targets
+                .iter()
+                .all(|&target| self.has_attempted_contact(entity, cell, target))
             {
                 self.commit_motion(MotionDelta {
                     entity,
@@ -54,20 +52,16 @@ impl Sim {
         {
             let from = self.movement.anchors[i]
                 .as_ref()
-                .and_then(|anchor| anchor.cell);
+                .and_then(|anchor| anchor.cell());
             let reserved = self
                 .movement
                 .units
                 .get(entity.slot)
-                .and_then(|unit| unit.reserved);
+                .and_then(|unit| unit.reserved_cell());
             let actual = pose.position.cell_floor();
             let fallback = match (from, reserved) {
                 (Some(from), Some(reserved)) if actual == from || actual == reserved => {
-                    MotionAction::ReleaseInvalidReservation {
-                        from,
-                        reserved,
-                        actual,
-                    }
+                    MotionAction::ReleaseInvalidReservation { from, actual }
                 }
                 _ => MotionAction::Blocked(None),
             };
@@ -81,7 +75,7 @@ impl Sim {
         {
             let cell = self.movement.anchors[i]
                 .as_ref()
-                .and_then(|anchor| anchor.cell)
+                .and_then(|anchor| anchor.cell())
                 .expect("ground anchor");
             let unit = self
                 .movement
@@ -104,9 +98,7 @@ impl Sim {
         | MotionAction::Retreat { position, .. }
         | MotionAction::Straight { position, .. } = &action
         {
-            if let Some(unit) = self.movement.units.get_mut(i as u32) {
-                unit.last_contact = None;
-            }
+            self.movement.forget_contact(entity);
             self.movement.moved_this_frame.set(i, true);
             let mut pose = self.spatial_pose_slot(entity).expect("active unit");
             let destination_cell = position.cell_floor();
@@ -145,6 +137,13 @@ impl Sim {
         } else {
             false
         };
+        let mut access = self.ground_access(entity);
+        if self.movement.anchors[i]
+            .as_ref()
+            .is_some_and(|anchor| anchor.nonexclusive)
+        {
+            access.slots = engine_schema::SubCellSlots::One;
+        }
         let movement = &mut self.movement;
         let unit = movement.units.get_mut(i as u32).expect("active unit");
         let anchor = movement.anchors[i].as_mut().expect("active anchor");
@@ -154,16 +153,18 @@ impl Sim {
             | MotionAction::ContactDeferred
             | MotionAction::Teleport { .. } => unreachable!(),
             MotionAction::CancelPendingYield => unreachable!(),
-            MotionAction::ReleaseInvalidReservation {
-                from,
-                reserved,
-                actual,
-            } => {
-                let released = if actual == from { reserved } else { from };
+            MotionAction::ReleaseInvalidReservation { from, actual } => {
+                let current = anchor.placement.expect("active ground lease");
+                let next = unit.reserved.expect("reserved ground lease");
+                let (retained, released) = if actual == from {
+                    (current, next)
+                } else {
+                    (next, current)
+                };
                 if exclusive {
-                    movement.occupancy.remove(released, entity);
+                    movement.occupancy.release_lease(entity, released);
                 }
-                anchor.cell = Some(actual);
+                anchor.placement = Some(retained);
                 unit.reserved = None;
                 unit.retreat = false;
                 unit.straight = false;
@@ -186,8 +187,10 @@ impl Sim {
                     movement.active.set(i, false);
                     return;
                 }
-                let cell = anchor.cell.expect("active ground anchor");
-                if self.entities.positions[i] != straight::center(cell) {
+                let cell = anchor.cell().expect("active ground anchor");
+                if self.entities.positions[i]
+                    != slot_center(anchor.placement.unwrap(), access.slots).unwrap()
+                {
                     unit.path.clear();
                     unit.path.push_back(cell);
                     unit.straight = true;
@@ -205,8 +208,10 @@ impl Sim {
                 // Octile waypoints assume a cell-center departure. A direct
                 // segment can stop elsewhere in its owned cell; recenter there
                 // before asking the ordinary path follower to reserve a step.
-                let cell = anchor.cell.expect("active ground anchor");
-                if self.entities.positions[i] != straight::center(cell) {
+                let cell = anchor.cell().expect("active ground anchor");
+                if self.entities.positions[i]
+                    != slot_center(anchor.placement.unwrap(), access.slots).unwrap()
+                {
                     unit.path.push_back(cell);
                     unit.straight = true;
                     return;
@@ -224,11 +229,16 @@ impl Sim {
                 ..
             } => {
                 if from != to {
+                    let old = anchor.placement.expect("ground lease");
+                    let next = CellLease {
+                        cell: to,
+                        slot: old.slot,
+                    };
                     if exclusive {
-                        movement.occupancy.remove(from, entity);
-                        movement.occupancy.insert(to, entity);
+                        movement.occupancy.release_lease(entity, old);
+                        assert!(movement.occupancy.occupy_lease(entity, access, next));
                     }
-                    anchor.cell = Some(to);
+                    anchor.placement = Some(next);
                     unit.retries = 0;
                     unit.replans = 0;
                 }
@@ -256,7 +266,7 @@ impl Sim {
                         .take()
                         .expect("retreat retains destination reservation");
                     if exclusive {
-                        movement.occupancy.remove(to, entity);
+                        movement.occupancy.release_lease(entity, to);
                     }
                     unit.retreat = false;
                     unit.path.clear();
@@ -335,8 +345,8 @@ impl Sim {
             }
             MotionAction::Ready => {}
             MotionAction::Travel {
-                from,
                 to,
+                lease,
                 position: _,
                 facing,
                 reserve,
@@ -349,17 +359,19 @@ impl Sim {
                 }
                 if reserve {
                     if exclusive {
-                        movement.occupancy.insert(to, entity);
+                        assert!(movement.occupancy.occupy_lease(entity, access, lease));
                     }
-                    unit.reserved = Some(to);
+                    unit.reserved = Some(lease);
                 }
                 anchor.facing = facing;
                 if arrived {
                     if exclusive {
-                        movement.occupancy.remove(from, entity);
+                        movement
+                            .occupancy
+                            .release_lease(entity, anchor.placement.expect("ground lease"));
                     }
                     unit.reserved = None;
-                    anchor.cell = Some(to);
+                    anchor.placement = Some(lease);
                     unit.path.pop_front();
                     unit.straight = unit
                         .path
@@ -381,7 +393,7 @@ impl Sim {
             movement.active.set(i, false);
             return;
         }
-        if current_target != anchor.cell {
+        if current_target != anchor.cell() {
             let request = (self.frame, entity);
             unit.request = Some(request);
             movement.requests.insert(request);
@@ -421,7 +433,7 @@ impl Sim {
         }
         if unit.orders.is_empty() && unit.force_movement {
             unit.orders.push_back(Order {
-                points: vec![anchor.cell.expect("active anchor")],
+                points: vec![anchor.cell().expect("active anchor")],
                 kind: OrderKind::ForceHold,
                 index: 0,
                 forward_yield_used: false,

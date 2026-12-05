@@ -97,15 +97,17 @@ impl Sim {
                 self.consider_contact(actor, receiver, cell, &mut actor_pairs, work)?;
             }
         }
-        if actor_nonexclusive && let Some(other) = self.actual_ground_occupant(cell) {
-            let old_len = actor_pairs.len();
-            self.consider_contact(actor, other, cell, &mut actor_pairs, work)?;
-            if actor_pairs.len() != old_len {
-                let pair = actor_pairs.pop().expect("just inserted");
-                let index = actor_pairs
-                    .binary_search(&pair)
-                    .unwrap_or_else(|index| index);
-                actor_pairs.insert(index, pair);
+        if actor_nonexclusive {
+            for other in self.actual_ground_occupants(cell).into_iter().flatten() {
+                let old_len = actor_pairs.len();
+                self.consider_contact(actor, other, cell, &mut actor_pairs, work)?;
+                if actor_pairs.len() != old_len {
+                    let pair = actor_pairs.pop().expect("just inserted");
+                    let index = actor_pairs
+                        .binary_search(&pair)
+                        .unwrap_or_else(|index| index);
+                    actor_pairs.insert(index, pair);
+                }
             }
         }
         let index = pairs.partition_point(|pair| pair.0 < actor);
@@ -152,11 +154,13 @@ impl Sim {
                     self.consider_contact(actor, receiver, cell, &mut pairs, work)?;
                 }
             }
-            if self.nonexclusive_entity(actor)
-                && let Some(other) = self.actual_ground_occupant(cell)
-                && departing.binary_search(&other).is_err()
-            {
-                self.consider_contact(actor, other, cell, &mut pairs, work)?;
+            if self.nonexclusive_entity(actor) {
+                for other in self.actual_ground_occupants(cell).into_iter().flatten() {
+                    *work = work.checked_sub(1).ok_or(())?;
+                    if departing.binary_search(&other).is_err() {
+                        self.consider_contact(actor, other, cell, &mut pairs, work)?;
+                    }
+                }
             }
             let first = placed.partition_point(|entry| entry.0 < cell);
             let last = placed.partition_point(|entry| entry.0 <= cell);

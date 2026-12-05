@@ -1,0 +1,208 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Per-transaction views of only the ground cells touched by a write set.
+//!
+//! The movement index remains authoritative. These snapshots remove only the
+//! captured generations that the transaction will release and record pending
+//! claims until all participants have been validated.
+
+use super::*;
+use crate::movement::{CellLease, CellSnapshot, GroundAccess, SubSlot};
+use crate::storage::DenseSparseSet;
+use engine_map::CellBounds;
+
+pub(crate) struct LeaseTransaction<'a> {
+    sim: &'a Sim,
+    bounds: Option<CellBounds>,
+    first: Option<(u32, CellSnapshot)>,
+    cells: DenseSparseSet<CellSnapshot>,
+    excluded: Vec<SlotHandle>,
+}
+
+impl<'a> LeaseTransaction<'a> {
+    pub(crate) fn new(sim: &'a Sim, excluded: &[SlotHandle]) -> Self {
+        let bounds = sim.map.as_deref().and_then(StaticMap::bounds);
+        let mut excluded = excluded.to_vec();
+        excluded.sort_unstable();
+        excluded.dedup();
+        Self {
+            sim,
+            bounds,
+            first: None,
+            cells: DenseSparseSet::default(),
+            excluded,
+        }
+    }
+
+    fn snapshot(&mut self, cell: CellCoord) -> Option<&mut CellSnapshot> {
+        let index = u32::try_from(self.bounds?.index(cell)?.as_usize()).ok()?;
+        if self.first.as_ref().is_some_and(|entry| entry.0 == index) {
+            return self.first.as_mut().map(|entry| &mut entry.1);
+        }
+        if self.first.is_none() || self.cells.get(index).is_none() {
+            let mut snapshot = self.sim.movement.cell_snapshot(cell);
+            for entity in self.sim.movement.occupants(cell).into_iter().flatten() {
+                if self.excluded.binary_search(&entity).is_ok() {
+                    snapshot.exclude(entity);
+                }
+            }
+            if self.first.is_none() {
+                self.first = Some((index, snapshot));
+                return self.first.as_mut().map(|entry| &mut entry.1);
+            }
+            self.cells.insert(index, snapshot);
+        }
+        self.cells.get_mut(index)
+    }
+
+    /// Select and hold an exact slot; no authoritative occupancy is changed.
+    pub(crate) fn claim(
+        &mut self,
+        cell: CellCoord,
+        access: GroundAccess,
+        preferred: Option<SubSlot>,
+    ) -> Option<CellLease> {
+        let snapshot = self.snapshot(cell)?;
+        let slot = snapshot.select(access, preferred)?;
+        snapshot
+            .claim(access, slot)
+            .then_some(CellLease { cell, slot })
+    }
+
+    fn select(
+        &mut self,
+        cell: CellCoord,
+        access: GroundAccess,
+        preferred: Option<SubSlot>,
+    ) -> Option<CellLease> {
+        self.snapshot(cell)?
+            .select(access, preferred)
+            .map(|slot| CellLease { cell, slot })
+    }
+
+    /// Hold a slot already selected by another participant in the same plan.
+    pub(crate) fn claim_exact(&mut self, lease: CellLease, access: GroundAccess) -> bool {
+        self.snapshot(lease.cell)
+            .is_some_and(|snapshot| snapshot.claim(access, lease.slot))
+    }
+
+    pub(crate) fn block_whole(&mut self, cell: CellCoord) {
+        if let Some(snapshot) = self.snapshot(cell) {
+            snapshot.block_whole();
+        }
+    }
+
+    pub(crate) fn release_entity(&mut self, entity: SlotHandle) {
+        let leases = self.sim.movement.entity_leases(entity);
+        for lease in leases.into_iter().flatten() {
+            if let Some(snapshot) = self.snapshot(lease.cell) {
+                snapshot.exclude(entity);
+            }
+        }
+        let template = self.sim.entities.templates[entity.slot as usize];
+        if self.sim.rules.templates()[template.0 as usize]
+            .footprint
+            .len()
+            > 1
+            && let Some(anchor) = leases[0]
+            && let Some(cells) = self.sim.template_cells(template, anchor.cell)
+        {
+            for cell in cells {
+                if let Some(snapshot) = self.snapshot(cell) {
+                    snapshot.exclude(entity);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn claim_cells(
+        &mut self,
+        cells: &[CellCoord],
+        center: CellCoord,
+        access: GroundAccess,
+        preferred: Option<SubSlot>,
+    ) -> Option<CellLease> {
+        if cells == [center] {
+            return self.claim(center, access, preferred);
+        }
+        let mut claims = Vec::with_capacity(cells.len());
+        for &cell in cells {
+            let wanted = if cell == center { preferred } else { None };
+            let lease = self.select(cell, access, wanted)?;
+            claims.push(lease);
+        }
+        let anchor = claims.iter().copied().find(|lease| lease.cell == center)?;
+        for lease in claims {
+            assert!(
+                self.claim_exact(lease, access),
+                "selected lease remains free"
+            );
+        }
+        Some(anchor)
+    }
+}
+
+impl Sim {
+    /// Validate spawn geometry independently of temporary or actual claims.
+    pub(super) fn spawn_geometry_valid(
+        &self,
+        template: TemplateId,
+        position: Position,
+        placed: bool,
+    ) -> bool {
+        if self.template_air_profile(template).is_some() {
+            return self.air_spawn_pose(template, position).is_some();
+        }
+        if self.map.is_none() {
+            return true;
+        }
+        let def = &self.rules.templates()[template.0 as usize];
+        if def.blueprint.unwrap_or(false) && !placed {
+            return movement::ground_spawn_cell_at_center(position).is_some()
+                && self.map.as_ref().is_some_and(|map| {
+                    map.cell(position.cell_floor())
+                        .is_some_and(|cell| cell.allows_surface(1))
+                });
+        }
+        movement::ground_spawn_cell_at_center(position).is_some()
+            && self.template_terrain_allows(template, position.cell_floor())
+    }
+
+    /// Check geometry and hold all resulting claims in the transaction view.
+    /// Air, unplaced blueprints, and nonexclusive entities claim no ground.
+    pub(crate) fn plan_spawn_lease(
+        &self,
+        transaction: &mut LeaseTransaction<'_>,
+        template: TemplateId,
+        house: HouseId,
+        position: Position,
+        placed: bool,
+        preferred: Option<SubSlot>,
+    ) -> Result<Option<CellLease>, ()> {
+        if !self.spawn_geometry_valid(template, position, placed) {
+            return Err(());
+        }
+        let def = &self.rules.templates()[template.0 as usize];
+        if self.map.is_none()
+            || self.template_air_profile(template).is_some()
+            || def.blueprint.unwrap_or(false) && !placed
+            || self.nonexclusive_template(template)
+        {
+            return Ok(None);
+        }
+        let center = position.cell_floor();
+        let access = self.ground_access_for_template(template, house);
+        if def.footprint.is_empty() || def.footprint.as_slice() == [(0, 0)] {
+            return transaction
+                .claim(center, access, preferred)
+                .map(Some)
+                .ok_or(());
+        }
+        let cells = self.template_cells(template, center).ok_or(())?;
+        transaction
+            .claim_cells(&cells, center, access, preferred)
+            .map(Some)
+            .ok_or(())
+    }
+}

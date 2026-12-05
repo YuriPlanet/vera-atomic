@@ -361,6 +361,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         lifetime,
     });
     LocomotorDef {
+        sub_cell_slots: reader.optional("SubCellSlots").unwrap_or_default(),
         mode,
         speed: speed.or_else(|| {
             matches!(mode, Some(LocomotorMode::Ground | LocomotorMode::Teleport))

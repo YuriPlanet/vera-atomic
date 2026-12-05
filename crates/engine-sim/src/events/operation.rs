@@ -10,7 +10,6 @@ pub(super) struct OperationBirth<'a> {
     pub(super) ability: AbilityId,
     pub(super) target: Option<SlotHandle>,
     pub(super) plan: &'a AbilityBirthPlan,
-    pub(super) origin: EffectOrigin,
 }
 
 pub(super) struct OperationBucket<'a> {
@@ -22,7 +21,8 @@ pub(super) struct OperationBucket<'a> {
     pub(super) frame_derived: &'a mut usize,
     pub(super) birth: Option<OperationBirth<'a>>,
     pub(super) relocation_contacts: Option<(usize, EffectOrigin)>,
-    pub(super) relocation_cells: &'a [(SlotHandle, CellCoord)],
+    pub(super) relocation_cells:
+        &'a [(SlotHandle, CellCoord, Option<crate::movement::CellLease>)],
 }
 
 impl Sim {
@@ -51,7 +51,6 @@ impl Sim {
             ability,
             target,
             plan,
-            origin: EffectOrigin::Ability(ability, caster),
         };
         self.materialize_operation_product(&birth)
     }
@@ -82,12 +81,32 @@ impl Sim {
                 budget.reserve(origin)?;
             }
         }
-        let mut external_cells: Vec<_> = relocation_cells.iter().map(|&(_, cell)| cell).collect();
+        let mut external_cells: Vec<_> =
+            relocation_cells.iter().map(|&(_, cell, _)| cell).collect();
+        let mut external_leases: Vec<_> = relocation_cells
+            .iter()
+            .filter_map(|&(entity, _, lease)| {
+                lease.map(|lease| (lease, self.ground_access(entity)))
+            })
+            .collect();
         if let Some(birth) = &birth
-            && !birth.plan.ballistic
+            && let Some(lease) = birth.plan.lease
             && let Some(cells) =
                 self.template_cells(birth.plan.template, birth.plan.position.cell_floor())
         {
+            let access = self.ground_access_for_template(birth.plan.template, birth.house);
+            external_leases.push((lease, access));
+            for &cell in &cells {
+                if cell != lease.cell {
+                    external_leases.push((
+                        crate::movement::CellLease {
+                            cell,
+                            slot: crate::movement::SubSlot::Whole,
+                        },
+                        access,
+                    ));
+                }
+            }
             external_cells.extend(cells);
         }
         let prepared = self.prepare_writes_with_claims(
@@ -95,22 +114,13 @@ impl Sim {
             &mut budget,
             context.firepower,
             &external_cells,
+            &external_leases,
             usize::from(birth.is_some()),
         );
         self.topology_work_remaining = budget.topology_remaining;
         let prepared = prepared?;
-        if let Some(ref birth) = birth {
-            let fits = writes.birth_fits(
-                self,
-                birth.plan,
-                &prepared.topology,
-                &mut budget,
-                birth.origin,
-            );
-            self.topology_work_remaining = budget.topology_remaining;
-            if !fits? {
-                return Ok(None);
-            }
+        if birth.is_some() && !writes.birth_fits(self) {
+            return Ok(None);
         }
         let committed = lanes.is_empty() || !writes.pending.is_empty();
         chain.status.derived += budget.reserved;

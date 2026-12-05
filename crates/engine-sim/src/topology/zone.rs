@@ -15,8 +15,9 @@ impl Sim {
         // Multi-cell footprints cannot move even with an overridden locomotor.
         // For a single cell, an indeterminate or active locomotor remains
         // optimistic; the per-request search still checks occupancy.
-        let stationary =
-            footprint_len > 1 || matches!(self.effective_ground_locomotor(entity), Ok(None));
+        let stationary = footprint_len > 1
+            || (self.ground_access(entity).slots == engine_schema::SubCellSlots::One
+                && matches!(self.effective_ground_locomotor(entity), Ok(None)));
         if footprint_len <= 1 {
             if self.movement.occupant(cell) == Some(entity) {
                 self.movement.set_zone_structure(cell, stationary);

@@ -41,11 +41,11 @@ impl Sim {
                 .movement
                 .units
                 .get(actor.slot)
-                .and_then(|unit| unit.reserved)
+                .and_then(Unit::reserved_cell)
                 .or_else(|| {
                     self.movement.anchors[actor.slot as usize]
                         .as_ref()
-                        .and_then(|a| a.cell)
+                        .and_then(Anchor::cell)
                 })
                 .expect("validated anchor");
             let directions = [(1_i32, 0_i32), (0, 1), (-1, 0), (0, -1)];
@@ -67,7 +67,11 @@ impl Sim {
                             .get(terrain.land_type as usize)
                             .is_some_and(|speed| *speed > 0)
                     })
-                    && self.movement.occupancy.owner(cell).is_none()
+                    && (self.nonexclusive_entity(actor)
+                        || self
+                            .movement
+                            .select_lease(cell, self.ground_access(actor), Some(actor), None)
+                            .is_some())
                     && self.movement.picked[grid_index.as_usize()] != stamp
                 {
                     self.movement.picked[grid_index.as_usize()] = stamp;
@@ -118,7 +122,7 @@ impl Sim {
                 .anchors
                 .get(entity.slot as usize)
                 .and_then(Option::as_ref)
-                .and_then(|anchor| anchor.cell)
+                .and_then(Anchor::cell)
                 .is_none()
         {
             return false;
@@ -143,6 +147,7 @@ impl Sim {
     ) {
         if !append {
             self.clear_force_attack(entity);
+            self.movement.forget_contact(entity);
         }
         self.movement.cancel_pending_yield(entity);
         if self.movement.units.get(entity.slot).is_none() {
@@ -152,7 +157,6 @@ impl Sim {
         if !append {
             unit.straight = false;
             unit.projected_goal = None;
-            unit.last_contact = None;
             if let Some(request) = unit.request.take() {
                 self.movement.requests.remove(&request);
             }

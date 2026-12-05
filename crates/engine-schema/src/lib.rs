@@ -21,9 +21,9 @@ pub use rule_compiler::{
     ConditionId, ConditionOp, CostMode, CounterComparison, DataLinkId, DestinationSelector,
     EffectId, EffectOp, EventId, EventOp, FilterId, InitialAim, LandType, LandTypeMask,
     LocomotorId, LocomotorMode, ModifierKind, QueueManagerId, QueueMode, Relation, SearchAreaId,
-    SourceLost, SourceOp, StatusId, SurfaceMask, TileEffectId, TileResourceId, TransformInherit,
-    TriggerMode, UiBindingId, UiButtonId, UiPanelId, UiSlotId, ValueExprId, ValueInput, ValueOp,
-    WarheadId, WeaponSlotId,
+    SourceLost, SourceOp, StatusId, SubCellSlots, SurfaceMask, TileEffectId, TileResourceId,
+    TransformInherit, TriggerMode, UiBindingId, UiButtonId, UiPanelId, UiSlotId, ValueExprId,
+    ValueInput, ValueOp, WarheadId, WeaponSlotId,
 };
 pub use rule_compiler::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryId, CellQueryShape,
@@ -233,7 +233,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 31]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 32]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

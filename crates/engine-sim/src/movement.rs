@@ -17,6 +17,10 @@ mod path_search;
 mod relocation;
 mod residual;
 pub(super) mod straight;
+mod subcell;
+mod subcell_motion;
+#[cfg(test)]
+mod subcell_tests;
 mod yielding;
 
 use super::path_queue::PathQueue;
@@ -25,6 +29,7 @@ use super::storage::{BitSet, DenseSparseSet};
 use super::*;
 use occupancy::{MotionReservations, Occupancy};
 use std::collections::VecDeque;
+pub(crate) use subcell::{CellLease, CellSnapshot, GroundAccess, SubSlot, slot_center};
 
 pub const PATHS_PER_FRAME: usize = 32;
 const RETRY_LIMIT: u8 = 8;
@@ -136,9 +141,14 @@ enum OrderKind {
 }
 #[derive(Default)]
 struct Anchor {
-    cell: Option<CellCoord>,
+    placement: Option<CellLease>,
     facing: u16,
     nonexclusive: bool,
+}
+impl Anchor {
+    fn cell(&self) -> Option<CellCoord> {
+        self.placement.map(|lease| lease.cell)
+    }
 }
 #[derive(Clone, Copy)]
 struct ProjectedGoal {
@@ -154,7 +164,7 @@ struct Unit {
     request: Option<(u64, SlotHandle)>,
     retries: u8,
     replans: u8,
-    reserved: Option<CellCoord>,
+    reserved: Option<CellLease>,
     retreat: bool,
     surface_paused: bool,
     arrivals: u64,
@@ -166,9 +176,11 @@ struct Unit {
     combat_paused: bool,
     force_movement: bool,
     guard_retry_at: Option<u64>,
-    last_contact: Option<(SlotHandle, CellCoord)>,
 }
 impl Unit {
+    fn reserved_cell(&self) -> Option<CellCoord> {
+        self.reserved.map(|lease| lease.cell)
+    }
     fn effective_path_goal(&self, requested: CellCoord) -> CellCoord {
         self.projected_goal
             .filter(|goal| goal.requested == requested)
@@ -197,6 +209,7 @@ pub(super) struct Movement {
     reservations: MotionReservations,
     deltas: Vec<MotionDelta>,
     contact_seen: Vec<Option<(u64, u32)>>,
+    contact_track: contact::ContactTrack,
 }
 
 #[derive(Clone, Copy)]
@@ -218,16 +231,15 @@ enum MotionAction {
     Blocked(Option<YieldRequest>),
     StraightBlocked,
     Contact {
-        target: SlotHandle,
+        targets: contact::ContactTargets,
         cell: CellCoord,
     },
     ContactDeferred,
     Teleport {
-        cell: CellCoord,
+        lease: CellLease,
     },
     ReleaseInvalidReservation {
         from: CellCoord,
-        reserved: CellCoord,
         actual: CellCoord,
     },
     ResumeSurface,
@@ -240,8 +252,8 @@ enum MotionAction {
         crossed: [Option<CellCoord>; 2],
     },
     Travel {
-        from: CellCoord,
         to: CellCoord,
+        lease: CellLease,
         position: Position,
         facing: u16,
         reserve: bool,
@@ -293,10 +305,7 @@ impl Movement {
         entity: SlotHandle,
     ) -> bool {
         map.is_some_and(|map| map.cell(cell).is_some_and(|c| !c.blocked))
-            && self
-                .occupancy
-                .owner(cell)
-                .is_none_or(|owner| owner == entity)
+            && self.occupancy.whole_available(cell, Some(entity))
     }
     pub(super) fn occupy_extra(&mut self, entity: SlotHandle, cell: CellCoord) {
         self.occupancy.insert(cell, entity);
@@ -325,7 +334,7 @@ impl Movement {
             .is_some_and(|unit| unit.reserved.is_some())
     }
     fn occupied(&self, cell: CellCoord) -> bool {
-        self.occupancy.owner(cell).is_some()
+        self.occupancy.any(cell)
     }
     pub(super) fn occupant(&self, cell: CellCoord) -> Option<SlotHandle> {
         self.occupancy.owner(cell)
@@ -358,7 +367,10 @@ impl Movement {
         }
         let cell = ground_spawn_cell_at_center(position);
         self.anchors[i] = Some(Anchor {
-            cell,
+            placement: cell.map(|cell| CellLease {
+                cell,
+                slot: SubSlot::Whole,
+            }),
             nonexclusive: !exclusive,
             ..Anchor::default()
         });
@@ -367,6 +379,7 @@ impl Movement {
         }
     }
     pub(super) fn despawn(&mut self, entity: SlotHandle) {
+        self.forget_contact(entity);
         let anchor = self
             .anchors
             .get_mut(entity.slot as usize)
@@ -374,14 +387,13 @@ impl Movement {
         let exclusive = anchor.as_ref().is_none_or(|anchor| !anchor.nonexclusive);
         if let Some(anchor) = anchor
             && exclusive
-            && let Some(cell) = anchor.cell
+            && let Some(lease) = anchor.placement
         {
-            self.set_zone_structure(cell, false);
-            self.occupancy.remove(cell, entity);
+            self.release_lease(entity, lease);
         }
         if let Some(unit) = self.units.remove(entity.slot) {
-            if exclusive && let Some(cell) = unit.reserved {
-                self.occupancy.remove(cell, entity);
+            if exclusive && let Some(lease) = unit.reserved {
+                self.release_lease(entity, lease);
             }
             if let Some(request) = unit.request {
                 self.requests.remove(&request);
@@ -417,15 +429,6 @@ impl Sim {
         }
         self.movement.search_worker_count = workers;
         true
-    }
-    pub(super) fn actual_ground_occupant(&self, cell: CellCoord) -> Option<SlotHandle> {
-        let entity = self.movement.occupancy.owner(cell)?;
-        (self.is_alive_slot(entity)
-            && (self.movement.occupancy.is_footprint(cell)
-                || self.spatial_pose_slot(entity).is_some_and(|pose| {
-                    pose.layer == Layer::Ground && pose.position.cell_floor() == cell
-                })))
-        .then_some(entity)
     }
     /// Suspend incompatible queued searches and wake them only on a profile edge.
     pub(super) fn ground_locomotor_changed(&mut self, entity: SlotHandle) {

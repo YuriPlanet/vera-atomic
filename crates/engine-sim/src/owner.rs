@@ -49,6 +49,7 @@ impl Sim {
             self.auto_production.wake_tag(house, tag);
         }
         self.entities.owners[slot] = house;
+        self.movement.set_lease_house(entity, house);
         self.mount_auto_production(entity, self.entities.templates[slot], house);
         self.mount_house_factory(entity, self.entities.templates[slot], house);
         self.mount_route_cycle(entity, self.entities.templates[slot]);

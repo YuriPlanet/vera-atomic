@@ -292,6 +292,7 @@ fn topology_operations_have_explicit_encodings() {
     expected.extend_from_slice(&[1, 1]); // blueprint presence and value
     expected.extend_from_slice(&[0, 0, 0]); // visibility fields absent
     expected.extend_from_slice(&0i64.to_le_bytes()); // collision height
+    expected.push(0); // no entity subcell override
     assert_eq!(bytes, expected);
     bytes.clear();
     QueueManagerDef {

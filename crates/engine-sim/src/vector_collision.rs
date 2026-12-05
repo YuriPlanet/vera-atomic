@@ -156,39 +156,39 @@ impl Sweep<'_> {
                 }
             }
         }
-        if !self.tags.is_empty()
-            && let Some(entity) = self.sim.actual_ground_occupant(cell)
-        {
-            self.charge()?;
-            if self.ignored.contains(&entity) {
-                return Ok(());
-            }
-            let mut matches = false;
-            for index in 0..self.tags.len() {
+        if !self.tags.is_empty() {
+            for entity in self.sim.actual_ground_occupants(cell).into_iter().flatten() {
                 self.charge()?;
-                if self
-                    .sim
-                    .has_tag_slot(SlotTarget::Entity(entity), self.tags[index])
-                {
-                    matches = true;
-                    break;
+                if self.ignored.contains(&entity) {
+                    continue;
                 }
-            }
-            if matches && self.sim.spatial_pose_slot(entity).is_some() {
-                let def = &self.sim.rules.templates()
-                    [self.sim.entities.templates[entity.slot as usize].0 as usize];
-                // Each occupied footprint cell has its own terrain height.
-                let bottom = engine_math::terrain_level_z(ground.height).to_bits();
-                let top = bottom.saturating_add(def.collision_height);
-                if let Some(at) =
-                    vertical_interval(self.from.z.to_bits(), dz, bottom, top, start, end)
-                {
-                    let hit = Hit {
-                        at,
-                        cell,
-                        target: Some(entity),
-                    };
-                    self.best = Some(self.best.map_or(hit, |old| earlier(old, hit)));
+                let mut matches = false;
+                for index in 0..self.tags.len() {
+                    self.charge()?;
+                    if self
+                        .sim
+                        .has_tag_slot(SlotTarget::Entity(entity), self.tags[index])
+                    {
+                        matches = true;
+                        break;
+                    }
+                }
+                if matches && self.sim.spatial_pose_slot(entity).is_some() {
+                    let def = &self.sim.rules.templates()
+                        [self.sim.entities.templates[entity.slot as usize].0 as usize];
+                    // Each occupied footprint cell has its own terrain height.
+                    let bottom = engine_math::terrain_level_z(ground.height).to_bits();
+                    let top = bottom.saturating_add(def.collision_height);
+                    if let Some(at) =
+                        vertical_interval(self.from.z.to_bits(), dz, bottom, top, start, end)
+                    {
+                        let hit = Hit {
+                            at,
+                            cell,
+                            target: Some(entity),
+                        };
+                        self.best = Some(self.best.map_or(hit, |old| earlier(old, hit)));
+                    }
                 }
             }
         }

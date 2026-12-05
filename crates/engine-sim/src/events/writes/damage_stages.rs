@@ -143,6 +143,7 @@ impl Sim {
                 placement_diagnostics: Vec::new(),
                 cell_contacts: Vec::new(),
                 owner_changes: Vec::new(),
+                transforms: Vec::new(),
             };
             self.commit_writes::<TRACE>(
                 &writes.stage_pending,

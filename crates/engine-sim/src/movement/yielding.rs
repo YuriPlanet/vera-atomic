@@ -45,14 +45,29 @@ impl Sim {
             .anchors
             .get(entity.slot as usize)
             .and_then(Option::as_ref)
-            .and_then(|anchor| anchor.cell)
+            .and_then(Anchor::cell)
         else {
             return false;
         };
-        if self.entities.positions[entity.slot as usize] != straight::center(current) {
+        let Some(placement) = self.movement.anchors[entity.slot as usize]
+            .as_ref()
+            .and_then(|anchor| anchor.placement)
+        else {
+            return false;
+        };
+        if Some(self.entities.positions[entity.slot as usize])
+            != subcell::slot_center(placement, self.ground_access(entity).slots)
+        {
             return false;
         }
         let target = order.points[order.index];
+        if self
+            .movement
+            .select_lease(target, self.ground_access(entity), Some(entity), None)
+            .is_some()
+        {
+            return false;
+        }
         let dx = (i64::from(current.x) - i64::from(target.x)).abs();
         let dy = (i64::from(current.y) - i64::from(target.y)).abs();
         if dx.max(dy) != 1 {
@@ -78,17 +93,14 @@ impl Sim {
             target,
             locomotor.surfaces.0,
             &locomotor.speed_by_land,
-            |candidate| candidate != target && self.movement.occupancy.owner(candidate).is_some(),
+            |candidate| candidate != target && self.movement.cell_occupied(candidate),
         ) {
             return false;
         }
-        let stationary_ally = |cell| {
-            if self.movement.occupancy.is_footprint(cell) {
-                return false;
-            }
-            let Some(owner) = self.actual_ground_occupant(cell) else {
-                return false;
-            };
+        if self.movement.occupancy.is_footprint(target) {
+            return false;
+        }
+        let stationary_ally = |owner: SlotHandle| {
             let index = owner.slot as usize;
             owner != entity
                 && self.house_setup[house.0 as usize].alliance
@@ -98,52 +110,68 @@ impl Sim {
                 && self.movement.units.get(owner.slot).is_none_or(can_yield)
                 && self.can_relocate_topology(owner)
         };
-        if !stationary_ally(target) {
-            return false;
-        }
-        let Some(blocker) = self.actual_ground_occupant(target) else {
-            return false;
-        };
-        let Some(blocker_locomotor) = self
-            .effective_ground_locomotor(blocker)
-            .ok()
+        let mut eligible = false;
+        for blocker in self
+            .actual_ground_occupants(target)
+            .into_iter()
             .flatten()
-            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-            .filter(|profile| is_ground_mode(profile.mode) && profile.speed.unwrap_or(0) > 0)
-        else {
-            return false;
-        };
-        let heading_x = i64::from(target.x) - i64::from(current.x);
-        let heading_y = i64::from(target.y) - i64::from(current.y);
-        for (dx, dy) in [
-            (1_i32, 0_i32),
-            (0, 1),
-            (-1, 0),
-            (0, -1),
-            (1, 1),
-            (-1, 1),
-            (-1, -1),
-            (1, -1),
-        ] {
-            if i64::from(dx) * heading_y == i64::from(dy) * heading_x {
-                continue;
-            }
-            let Some((x, y)) = target.x.checked_add(dx).zip(target.y.checked_add(dy)) else {
+            .filter(|&owner| stationary_ally(owner))
+        {
+            let Some(blocker_locomotor) = self
+                .effective_ground_locomotor(blocker)
+                .ok()
+                .flatten()
+                .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+                .filter(|profile| is_ground_mode(profile.mode) && profile.speed.unwrap_or(0) > 0)
+            else {
                 continue;
             };
-            let cell = CellCoord { x, y };
-            if straight::open_cross(
-                map,
-                target,
-                cell,
-                blocker_locomotor.surfaces.0,
-                &blocker_locomotor.speed_by_land,
-                |candidate| self.movement.occupancy.owner(candidate).is_some(),
-            ) {
-                return false;
+            eligible = true;
+            let heading_x = i64::from(target.x) - i64::from(current.x);
+            let heading_y = i64::from(target.y) - i64::from(current.y);
+            for (dx, dy) in [
+                (1_i32, 0_i32),
+                (0, 1),
+                (-1, 0),
+                (0, -1),
+                (1, 1),
+                (-1, 1),
+                (-1, -1),
+                (1, -1),
+            ] {
+                if i64::from(dx) * heading_y == i64::from(dy) * heading_x {
+                    continue;
+                }
+                let Some((x, y)) = target.x.checked_add(dx).zip(target.y.checked_add(dy)) else {
+                    continue;
+                };
+                let cell = CellCoord { x, y };
+                if straight::open_cross(
+                    map,
+                    target,
+                    cell,
+                    blocker_locomotor.surfaces.0,
+                    &blocker_locomotor.speed_by_land,
+                    |candidate| {
+                        if candidate == cell {
+                            self.movement
+                                .select_lease(
+                                    candidate,
+                                    self.ground_access(blocker),
+                                    Some(blocker),
+                                    None,
+                                )
+                                .is_none()
+                        } else {
+                            self.movement.cell_occupied(candidate)
+                        }
+                    },
+                ) {
+                    return false;
+                }
             }
         }
-        true
+        eligible
     }
     /// Schedule an idle ally's one-cell sidestep after the current movement
     /// awards. The source remains occupied until travel completes, while the
@@ -201,9 +229,23 @@ impl Sim {
         forward: Option<(CellCoord, bool)>,
     ) -> bool {
         self.movement.work.yield_requests += 1;
-        let Some(entity) = self.movement.occupancy.owner(blocked) else {
-            return false;
-        };
+        for entity in self.actual_ground_occupants(blocked).into_iter().flatten() {
+            if self.try_yield_actor(requester, entity, blocked, forbidden, direction, forward) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn try_yield_actor(
+        &mut self,
+        requester: SlotHandle,
+        entity: SlotHandle,
+        blocked: CellCoord,
+        forbidden: &[CellCoord],
+        direction: Option<(i64, i64)>,
+        forward: Option<(CellCoord, bool)>,
+    ) -> bool {
         let Some(house) = self.owner_slot(requester) else {
             return false;
         };
@@ -225,7 +267,7 @@ impl Sim {
                 .anchors
                 .get(i)
                 .and_then(Option::as_ref)
-                .and_then(|a| a.cell)
+                .and_then(Anchor::cell)
                 != Some(blocked)
             || self
                 .spatial_pose_slot(entity)
@@ -284,7 +326,20 @@ impl Sim {
                     cell,
                     locomotor.surfaces.0,
                     &locomotor.speed_by_land,
-                    |candidate| self.movement.occupancy.owner(candidate).is_some(),
+                    |candidate| {
+                        if candidate == cell {
+                            self.movement
+                                .select_lease(
+                                    candidate,
+                                    self.ground_access(entity),
+                                    Some(entity),
+                                    None,
+                                )
+                                .is_none()
+                        } else {
+                            self.movement.cell_occupied(candidate)
+                        }
+                    },
                 )
             {
                 destination = Some(cell);
@@ -300,7 +355,15 @@ impl Sim {
                 cell,
                 locomotor.surfaces.0,
                 &locomotor.speed_by_land,
-                |candidate| self.movement.occupancy.owner(candidate).is_some(),
+                |candidate| {
+                    if candidate == cell {
+                        self.movement
+                            .select_lease(candidate, self.ground_access(entity), Some(entity), None)
+                            .is_none()
+                    } else {
+                        self.movement.cell_occupied(candidate)
+                    }
+                },
             )
         {
             destination = Some(cell);
@@ -324,6 +387,16 @@ impl Sim {
         if (i128::from(speed) * i128::from(factor)) >> 32 <= 0 {
             return false;
         }
+        let access = self.ground_access(entity);
+        let Some(lease) = self
+            .movement
+            .select_lease(destination, access, Some(entity), None)
+        else {
+            return false;
+        };
+        if !self.movement.occupy_lease(entity, access, lease) {
+            return false;
+        }
         if self.movement.units.get(entity.slot).is_none() {
             self.movement.units.insert(entity.slot, Unit::default());
         }
@@ -336,8 +409,7 @@ impl Sim {
             index: 0,
             forward_yield_used: false,
         });
-        unit.reserved = Some(destination);
-        self.movement.occupancy.insert(destination, entity);
+        unit.reserved = Some(lease);
         self.movement.active.set(i, true);
         self.movement.work.yields_awarded += 1;
         if used_forward {
@@ -372,12 +444,12 @@ impl Movement {
             .reserved
             .take()
             .expect("pending yield has a reservation");
-        self.occupancy.remove(destination, entity);
         unit.path.clear();
         unit.straight = false;
         unit.projected_goal = None;
         unit.orders.pop_front();
         debug_assert!(unit.orders.is_empty() && unit.request.is_none());
+        assert!(self.release_lease(entity, destination));
         self.active.set(entity.slot as usize, false);
         true
     }

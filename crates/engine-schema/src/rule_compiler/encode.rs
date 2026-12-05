@@ -132,6 +132,7 @@ macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => 
     impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { let n: u8 = match self { $($variant => $n,)* }; n.encode(out); } }
 }; }
 plain_enum!(Scope { Scope::Entity => 0, Scope::House => 1, Scope::Ally => 2, Scope::Global => 3 });
+plain_enum!(SubCellSlots { SubCellSlots::One => 1, SubCellSlots::Three => 3, SubCellSlots::Five => 5 });
 plain_enum!(Component { Component::Transform => 0, Component::Vitality => 1, Component::Weapons => 4, Component::Appearance => 5, Component::Collider => 6, Component::EcaHost => 7, Component::Counters => 8, Component::Abilities => 9, Component::CommandQueue => 10, Component::UiBindings => 11 });
 plain_enum!(Relation { Relation::Self_ => 0, Relation::Ally => 1, Relation::Enemy => 2, Relation::Neutral => 3 });
 impl Encode for TriggerMode {
@@ -408,6 +409,7 @@ impl Encode for EntityDef {
         self.visibility_detector_tag.encode(out);
         self.visibility_detector_area.encode(out);
         self.collision_height.encode(out);
+        self.sub_cell_slots.encode(out);
     }
 }
 record!(RouteCycleDef {
@@ -577,7 +579,8 @@ record!(LocomotorDef {
     carry_over_residual,
     crush_tags,
     crush_filter,
-    vector_motion
+    vector_motion,
+    sub_cell_slots
 });
 record!(UiSlotDef { color });
 record!(ArmorDef { parent });
@@ -699,7 +702,7 @@ record!(CellQueryDef {
 });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 31];
+    let mut out = vec![0x56, 0x41, 0, 32];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);

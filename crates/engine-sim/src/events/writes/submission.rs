@@ -15,6 +15,7 @@ impl Sim {
             placement_diagnostics: prepared.placement_diagnostics,
             cell_contacts: prepared.cell_contacts,
             owner_changes: prepared.owner_changes,
+            transforms: prepared.transforms,
         }
     }
 
@@ -122,6 +123,7 @@ impl Sim {
                 queue,
                 chain,
                 elevations.get(index).copied().unwrap_or(1_i64 << 32),
+                &prepared.transforms,
             );
         }
         // Lifecycle changes follow ordinary writes so cleanup sees links and
@@ -137,6 +139,7 @@ impl Sim {
                 queue,
                 chain,
                 elevations.get(index).copied().unwrap_or(1_i64 << 32),
+                &prepared.transforms,
             );
         }
         // Despawn after all writes so lifecycle cleanup removes any newly set links.
@@ -151,6 +154,7 @@ impl Sim {
                 queue,
                 chain,
                 elevations.get(index).copied().unwrap_or(1_i64 << 32),
+                &prepared.transforms,
             );
         }
         elevations.clear();
@@ -172,6 +176,12 @@ impl Sim {
         queue: &mut Vec<Event>,
         chain: &mut ChainProgress,
         elevation: i64,
+        transforms: &[(
+            SlotHandle,
+            TemplateId,
+            SpatialPose,
+            Option<crate::movement::CellLease>,
+        )],
     ) {
         let event = Event {
             sequence_parent: context.event.sequence_parent,
@@ -421,10 +431,21 @@ impl Sim {
                 let SlotTarget::Entity(entity) = write.target else {
                     unreachable!()
                 };
-                let pose = self
-                    .transform_pose(entity, template)
+                let index = transforms
+                    .binary_search_by_key(&entity, |entry| entry.0)
                     .expect("preflighted transform");
+                let (_, _, mut pose, lease) = transforms[index];
                 let house = self.owner_slot(entity).expect("live transform owner");
+                if let Some(lease) = lease {
+                    pose.position = crate::movement::slot_center(
+                        lease,
+                        self.ground_access_for_template(template, house).slots,
+                    )
+                    .expect("validated transform slot");
+                    pose.z = self
+                        .terrain_z(pose.position)
+                        .expect("validated transform terrain");
+                }
                 let hp = if inherit.contains(engine_schema::TransformInherit::LIFE_RATIO) {
                     let old_template = self.entities.templates[entity.slot as usize];
                     let old_max = self.rules.templates()[old_template.0 as usize]
@@ -443,7 +464,7 @@ impl Sim {
                 let child = self
                     .register_spawn(template, house, pose)
                     .expect("preflighted birth capacity");
-                self.spawn_topology(child, template, pose.position);
+                self.spawn_topology_as_with_lease(child, template, pose.position, false, lease);
                 if let Some(hp) = hp {
                     self.entities.health.insert(child.slot, hp);
                 }

@@ -24,6 +24,8 @@ const PLAYER: HouseId = HouseId(0);
 
 #[path = "yr_sandbox_retail_tests.rs"]
 mod retail_tests;
+#[path = "yr_sandbox_subcell_tests.rs"]
+mod subcell_tests;
 
 fn scenario_file(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

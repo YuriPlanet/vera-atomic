@@ -6,20 +6,22 @@
 use super::*;
 use crate::search::{FORMATION_LIMIT, formation_candidates};
 
-// Assign by the nine terrain classes, not by a map-cell bipartite graph.
-// An augmenting path contains at most nine terrain classes.
+// Match terrain and slot layout classes, without constructing a map-wide graph.
+const FORMATION_CLASSES: usize = 27;
 struct FormationGroup {
-    mask: u16,
+    mask: u32,
+    layout: usize,
     waiting: Vec<usize>,
-    assigned: [Vec<usize>; 9],
+    assigned: [Vec<usize>; FORMATION_CLASSES],
 }
 
 struct FormationMatcher {
     groups: Vec<FormationGroup>,
-    free: [Vec<CellCoord>; 9],
-    blocked: [bool; 9],
+    free: [Vec<CellCoord>; FORMATION_CLASSES],
+    blocked: [bool; FORMATION_CLASSES],
     destinations: Vec<Option<CellCoord>>,
     remaining: usize,
+    remaining_by_layout: [usize; 3],
 }
 
 fn formation_spend(checked: &mut usize) -> Result<(), ()> {
@@ -30,32 +32,82 @@ fn formation_spend(checked: &mut usize) -> Result<(), ()> {
     Ok(())
 }
 
+fn formation_snapshot<'a>(
+    sim: &Sim,
+    snapshots: &'a mut DenseSparseSet<CellSnapshot>,
+    members: &[SlotHandle],
+    cell: CellCoord,
+) -> &'a mut CellSnapshot {
+    let index = sim
+        .map
+        .as_ref()
+        .and_then(|map| map.bounds())
+        .and_then(|bounds| bounds.index(cell))
+        .expect("formation cell is in bounds")
+        .as_usize() as u32;
+    if snapshots.get(index).is_none() {
+        let mut snapshot = sim.movement.cell_snapshot(cell);
+        for owner in sim.movement.occupants(cell).into_iter().flatten() {
+            if members.binary_search(&owner).is_ok() {
+                snapshot.exclude(owner);
+            }
+        }
+        snapshots.insert(index, snapshot);
+    }
+    snapshots.get_mut(index).expect("snapshot inserted")
+}
+
+fn layout_class(access: GroundAccess) -> usize {
+    match access.slots {
+        engine_schema::SubCellSlots::One => 0,
+        engine_schema::SubCellSlots::Three => 1,
+        engine_schema::SubCellSlots::Five => 2,
+    }
+}
+
+fn claim_formation_slot(snapshot: &mut CellSnapshot, access: GroundAccess) -> bool {
+    snapshot
+        .select(access, None)
+        .is_some_and(|slot| snapshot.claim(access, slot))
+}
+
 impl FormationMatcher {
-    fn new(masks: &[u16], destinations: Vec<Option<CellCoord>>, map: &StaticMap) -> Self {
-        let mut distinct = masks.to_vec();
-        distinct.sort_unstable_by_key(|mask| (mask.count_ones(), *mask));
+    fn new(
+        masks: &[u32],
+        layouts: &[usize],
+        destinations: Vec<Option<CellCoord>>,
+        map: &StaticMap,
+    ) -> Self {
+        let mut distinct: Vec<_> = masks.iter().copied().zip(layouts.iter().copied()).collect();
+        distinct.sort_unstable_by_key(|(mask, layout)| (mask.count_ones(), *mask, *layout));
         distinct.dedup();
         let mut groups: Vec<_> = distinct
             .iter()
-            .map(|&mask| FormationGroup {
+            .map(|&(mask, layout)| FormationGroup {
                 mask,
+                layout,
                 waiting: Vec::new(),
                 assigned: std::array::from_fn(|_| Vec::new()),
             })
             .collect();
         let mut remaining = 0;
-        for (actor, (&mask, destination)) in masks.iter().zip(&destinations).enumerate() {
+        let mut remaining_by_layout = [0; 3];
+        for (actor, ((&mask, &layout), destination)) in
+            masks.iter().zip(layouts).zip(&destinations).enumerate()
+        {
             let group = distinct
-                .binary_search_by_key(&(mask.count_ones(), mask), |mask| {
-                    (mask.count_ones(), *mask)
+                .binary_search_by_key(&(mask.count_ones(), mask, layout), |(mask, layout)| {
+                    (mask.count_ones(), *mask, *layout)
                 })
                 .expect("known mask");
             if let Some(cell) = destination {
-                let land = usize::from(map.cell(*cell).expect("assigned cell").land_type);
+                let land =
+                    usize::from(map.cell(*cell).expect("assigned cell").land_type) + layout * 9;
                 groups[group].assigned[land].push(actor);
             } else {
                 groups[group].waiting.push(actor);
                 remaining += 1;
+                remaining_by_layout[layout] += 1;
             }
         }
         for group in &mut groups {
@@ -64,16 +116,17 @@ impl FormationMatcher {
         Self {
             groups,
             free: std::array::from_fn(|_| Vec::new()),
-            blocked: [false; 9],
+            blocked: [false; FORMATION_CLASSES],
             destinations,
             remaining,
+            remaining_by_layout,
         }
     }
 
     fn augment(&mut self, root: usize, checked: &mut usize) -> Result<bool, ()> {
-        let mut queue = [0_usize; 9];
-        let mut parent = [None; 9];
-        let mut seen = [false; 9];
+        let mut queue = [0_usize; FORMATION_CLASSES];
+        let mut parent = [None; FORMATION_CLASSES];
+        let mut seen = [false; FORMATION_CLASSES];
         queue[0] = root;
         seen[root] = true;
         let (mut head, mut tail) = (0, 1);
@@ -96,7 +149,9 @@ impl FormationMatcher {
                 if group.mask & (1 << current) == 0 {
                     continue;
                 }
-                for old in 0..9 {
+                // Assignments never migrate between layouts, so only the
+                // nine terrain classes of this group can be predecessors.
+                for old in group.layout * 9..(group.layout + 1) * 9 {
                     formation_spend(checked)?;
                     if !seen[old] && !group.assigned[old].is_empty() {
                         seen[old] = true;
@@ -110,7 +165,7 @@ impl FormationMatcher {
         let Some((end, waiting_group)) = found else {
             return Ok(false);
         };
-        let mut path = [(0_usize, 0_usize, 0_usize); 9];
+        let mut path = [(0_usize, 0_usize, 0_usize); FORMATION_CLASSES];
         let mut length = 0;
         let mut cursor = end;
         while cursor != root {
@@ -136,6 +191,7 @@ impl FormationMatcher {
         self.destinations[actor] = Some(free_cell);
         self.groups[waiting_group].assigned[end].push(actor);
         self.remaining -= 1;
+        self.remaining_by_layout[self.groups[waiting_group].layout] -= 1;
         Ok(true)
     }
 
@@ -143,12 +199,12 @@ impl FormationMatcher {
         self.free[land].push(cell);
         loop {
             let mut progress = false;
-            for kind in 0..9 {
+            for kind in 0..FORMATION_CLASSES {
                 if self.blocked[kind] || self.free[kind].is_empty() {
                     continue;
                 }
                 if self.augment(kind, checked)? {
-                    self.blocked = [false; 9];
+                    self.blocked = [false; FORMATION_CLASSES];
                     progress = true;
                     break;
                 }
@@ -168,9 +224,9 @@ impl Sim {
         &self,
         entity: SlotHandle,
         target: CellCoord,
-        claims: &[CellCoord],
+        claims: &mut crate::topology::lease::LeaseTransaction<'_>,
         remaining: &mut usize,
-    ) -> Result<Option<CellCoord>, ()> {
+    ) -> Result<Option<(CellCoord, Option<CellLease>)>, ()> {
         let Some(map) = self.map.as_ref() else {
             return Ok(None);
         };
@@ -194,28 +250,30 @@ impl Sim {
                 .anchors
                 .get(entity.slot as usize)
                 .and_then(Option::as_ref)
-                .and_then(|anchor| anchor.cell)
+                .and_then(Anchor::cell)
                 .is_none()
         {
             return Ok(None);
         }
         let locomotor = &self.rules.locomotors[locomotor_id.unwrap().0 as usize];
         let nonexclusive = self.nonexclusive_entity(entity);
-        let available = |cell| {
-            (nonexclusive || claims.binary_search(&cell).is_err())
-                && map.cell(cell).is_some_and(|c| {
-                    c.allows_surface(locomotor.surfaces.0)
-                        && locomotor
-                            .speed_by_land
-                            .get(c.land_type as usize)
-                            .is_some_and(|speed| *speed > 0)
-                })
-                && (nonexclusive
-                    || self
-                        .movement
-                        .occupancy
-                        .owner(cell)
-                        .is_none_or(|owner| owner == entity))
+        let mut available = |cell| {
+            if !map.cell(cell).is_some_and(|c| {
+                c.allows_surface(locomotor.surfaces.0)
+                    && locomotor
+                        .speed_by_land
+                        .get(c.land_type as usize)
+                        .is_some_and(|speed| *speed > 0)
+            }) {
+                return None;
+            }
+            if nonexclusive {
+                Some((cell, None))
+            } else {
+                claims
+                    .claim(cell, self.ground_access(entity), None)
+                    .map(|lease| (cell, Some(lease)))
+            }
         };
         let Some(bounds) = map.bounds() else {
             return Ok(None);
@@ -230,9 +288,7 @@ impl Sim {
             }
             *remaining -= 1;
             checked += 1;
-            if available(cell) {
-                found = Some(cell);
-            }
+            found = available(cell);
             found.is_none()
         };
         if visit(target) {
@@ -298,13 +354,16 @@ impl Sim {
         let direct_contact = if source.len() == 1
             && points.len() == 1
             && kind == OrderKind::Move
-            && self.actual_ground_occupant(points[0]).is_some()
+            && self
+                .actual_ground_occupants(points[0])
+                .iter()
+                .any(Option::is_some)
         {
             let mut remaining = FORMATION_LIMIT;
-            let candidate = self.contact_candidate_fresh(source[0], points[0], &mut remaining);
+            let candidate = self.contact_candidates_fresh(source[0], points[0], &mut remaining);
             contact_checks = FORMATION_LIMIT - remaining;
             match candidate {
-                Ok(target) => target.map(|target| (points[0], target)),
+                Ok(targets) => targets.map(|_| points[0]),
                 Err(()) => {
                     self.movement.work.candidate_checks += contact_checks;
                     self.movement.diagnostics.push(MovementDiagnostic {
@@ -331,7 +390,7 @@ impl Sim {
             self.movement.anchors[entity.slot as usize]
                 .as_ref()
                 .expect("validated anchor")
-                .cell
+                .cell()
                 .expect("validated cell")
         };
         let (sum_x, sum_y) = source.iter().fold((0_i128, 0_i128), |(x, y), &entity| {
@@ -359,26 +418,43 @@ impl Sim {
         let bounds = map
             .bounds()
             .expect("orders have valid points on a nonempty map");
-        let occupancy = &self.movement.occupancy;
-        let nonexclusive: Vec<_> = members
+        let accesses: Vec<_> = source
+            .iter()
+            .map(|&entity| self.ground_access(entity))
+            .collect();
+        let nonexclusive: Vec<_> = source
             .iter()
             .map(|&entity| self.nonexclusive_entity(entity))
             .collect();
-        let masks: Vec<u16> = source
+        let layouts: Vec<_> = accesses.iter().copied().map(layout_class).collect();
+        let masks: Vec<u32> = source
             .iter()
-            .map(|entity| {
+            .enumerate()
+            .map(|(actor, entity)| {
                 let id = profiles[members.binary_search(entity).expect("validated actor")];
                 let locomotor = &self.rules.locomotors[id.0 as usize];
-                (0..9).fold(0_u16, |mask, land| {
+                let shift = 9 * layout_class(accesses[actor]);
+                (0..9).fold(0_u32, |mask, land| {
                     let surface = if land == 3 { 2 } else { 1 };
                     if locomotor.surfaces.0 & surface != 0 && locomotor.speed_by_land[land] > 0 {
-                        mask | (1 << land)
+                        mask | (1 << (land + shift))
                     } else {
                         mask
                     }
                 })
             })
             .collect();
+        let mut layout_access = [None; 3];
+        let mut layout_land = [0_u32; 3];
+        let mut layout_order = Vec::new();
+        for (i, &access) in accesses.iter().enumerate() {
+            let layout = layouts[i];
+            if layout_access[layout].is_none() {
+                layout_access[layout] = Some(access);
+                layout_order.push(layout);
+            }
+            layout_land[layout] |= masks[i];
+        }
         let available = |entity: SlotHandle, cell: CellCoord| {
             let index = members.binary_search(&entity).expect("validated actor");
             let id = profiles[index];
@@ -389,25 +465,43 @@ impl Sim {
                         .speed_by_land
                         .get(c.land_type as usize)
                         .is_some_and(|speed| *speed > 0)
-            }) && (nonexclusive[index]
-                || occupancy.owner(cell).is_none_or(|owner| {
-                    members.binary_search(&owner).is_ok() || direct_contact == Some((cell, owner))
-                }))
+            })
         };
-        self.movement.picked.resize(bounds.len(), 0);
         let mut assigned = vec![Vec::with_capacity(points.len()); source.len()];
         for &target in points {
-            if self.movement.pick_stamp == u32::MAX {
-                self.movement.picked.fill(0);
-                self.movement.pick_stamp = 0;
-            }
-            self.movement.pick_stamp += 1;
-            let stamp = self.movement.pick_stamp;
-            let picked = &mut self.movement.picked;
+            let mut snapshots = DenseSparseSet::default();
+            let mut any_assigned = DenseSparseSet::<()>::default();
+            let mut nonexclusive_assigned = DenseSparseSet::<()>::default();
             let mut destinations = vec![None; source.len()];
             let mut checked = contact_checks;
             let mut exhausted = false;
+            // A shared-layout move explicitly aimed at one cell first fills
+            // that cell's compatible slots. Whole-cell formations retain the
+            // original relative-position preference below.
+            for (i, &entity) in source.iter().enumerate() {
+                if nonexclusive[i]
+                    || accesses[i].slots == engine_schema::SubCellSlots::One
+                    || !available(entity, target)
+                {
+                    continue;
+                }
+                if formation_spend(&mut checked).is_err() {
+                    exhausted = true;
+                    break;
+                }
+                let snapshot = formation_snapshot(self, &mut snapshots, &members, target);
+                if claim_formation_slot(snapshot, accesses[i]) {
+                    destinations[i] = Some(target);
+                    any_assigned.insert(
+                        bounds.index(target).expect("valid target").as_usize() as u32,
+                        (),
+                    );
+                }
+            }
             for (i, cell) in cells.iter().enumerate() {
+                if exhausted || destinations[i].is_some() {
+                    continue;
+                }
                 let dx = i64::from(cell.x) - i64::from(anchor.x);
                 let dy = i64::from(cell.y) - i64::from(anchor.y);
                 // Preserve relative formation first, then try its radial direction.
@@ -422,12 +516,32 @@ impl Sim {
                     let Some(index) = bounds.index(destination) else {
                         continue;
                     };
+                    let index = index.as_usize() as u32;
                     if formation_spend(&mut checked).is_err() {
                         exhausted = true;
                         break;
                     }
-                    if picked[index.as_usize()] != stamp && available(source[i], destination) {
-                        picked[index.as_usize()] = stamp;
+                    if !available(source[i], destination) {
+                        continue;
+                    }
+                    let can_claim = if nonexclusive[i] {
+                        if any_assigned.get(index).is_none() {
+                            nonexclusive_assigned.insert(index, ());
+                            true
+                        } else {
+                            false
+                        }
+                    } else if nonexclusive_assigned.get(index).is_some() {
+                        false
+                    } else if direct_contact == Some(destination) {
+                        true
+                    } else {
+                        let snapshot =
+                            formation_snapshot(self, &mut snapshots, &members, destination);
+                        claim_formation_slot(snapshot, accesses[i])
+                    };
+                    if can_claim {
+                        any_assigned.insert(index, ());
                         destinations[i] = Some(destination);
                         break;
                     }
@@ -440,32 +554,50 @@ impl Sim {
                 }
             }
             if !exhausted && destinations.iter().any(Option::is_none) {
-                let mut matcher = FormationMatcher::new(&masks, destinations, map);
+                let mut matcher = FormationMatcher::new(&masks, &layouts, destinations, map);
                 formation_candidates(bounds, target, |cell| {
                     if formation_spend(&mut checked).is_err() {
                         exhausted = true;
                         return false;
                     }
-                    let index = bounds.index(cell).expect("local candidate is inside grid");
-                    if picked[index.as_usize()] == stamp {
-                        return true;
-                    }
                     let Some(terrain) = map.cell(cell) else {
                         return true;
                     };
                     let land = usize::from(terrain.land_type);
-                    if terrain.blocked
-                        || land >= 9
-                        || occupancy
-                            .owner(cell)
-                            .is_some_and(|owner| members.binary_search(&owner).is_err())
-                    {
+                    if terrain.blocked || land >= 9 {
                         return true;
                     }
-                    picked[index.as_usize()] = stamp;
-                    if matcher.offer(cell, land, &mut checked).is_err() {
-                        exhausted = true;
-                        return false;
+                    let index = bounds.index(cell).expect("candidate in bounds").as_usize() as u32;
+                    if nonexclusive_assigned.get(index).is_some() {
+                        return true;
+                    }
+                    let snapshot = formation_snapshot(self, &mut snapshots, &members, cell);
+                    let mut access = None;
+                    for &layout in &layout_order {
+                        if formation_spend(&mut checked).is_err() {
+                            exhausted = true;
+                            return false;
+                        }
+                        let candidate = layout_access[layout].expect("known layout");
+                        if matcher.remaining_by_layout[layout] != 0
+                            && layout_land[layout] & (1 << (land + 9 * layout)) != 0
+                            && snapshot.select(candidate, None).is_some()
+                        {
+                            access = Some(candidate);
+                            break;
+                        }
+                    }
+                    if let Some(access) = access {
+                        let class = land + 9 * layout_class(access);
+                        while claim_formation_slot(snapshot, access) {
+                            if matcher.offer(cell, class, &mut checked).is_err() {
+                                exhausted = true;
+                                return false;
+                            }
+                            if matcher.remaining == 0 {
+                                break;
+                            }
+                        }
                     }
                     matcher.remaining != 0
                 });
@@ -527,6 +659,7 @@ mod formation_tests {
         let cell = |x| CellCoord { x, y: 0 };
         let mut matcher = FormationMatcher::new(
             &[0b011, 0b110, 0b100],
+            &[0, 0, 0],
             vec![Some(cell(1)), Some(cell(2)), None],
             &map,
         );

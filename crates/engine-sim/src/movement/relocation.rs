@@ -6,11 +6,19 @@ use super::*;
 impl Sim {
     /// A teleport uses the same validated occupancy transaction as group relocation,
     /// while preserving the already admitted movement order and its counters.
-    pub(super) fn commit_teleport_order(&mut self, entity: SlotHandle, cell: CellCoord) -> bool {
+    pub(super) fn commit_teleport_order(&mut self, entity: SlotHandle, lease: CellLease) -> bool {
+        let cell = lease.cell;
         let old = self.position_slot(entity).map(Position::cell_floor);
-        let Some(plan) = self.plan_relocation(&[(entity, 0, 0)], cell) else {
+        let Some(mut plan) = self.plan_relocation(&[(entity, 0, 0)], cell) else {
             return false;
         };
+        if !self.nonexclusive_entity(entity) {
+            let mut claims = crate::topology::lease::LeaseTransaction::new(self, &[entity]);
+            if !claims.claim_exact(lease, self.ground_access(entity)) {
+                return false;
+            }
+            plan[0].2 = Some(lease);
+        }
         let Some(mut unit) = self.movement.units.get(entity.slot).cloned() else {
             return false;
         };
@@ -24,7 +32,7 @@ impl Sim {
         unit.straight = false;
         unit.reserved = None;
         unit.request = None;
-        unit.last_contact = None;
+        self.movement.forget_contact(entity);
         self.movement.units.insert(entity.slot, unit);
         self.movement.active.set(entity.slot as usize, true);
         self.movement.combat.set(entity.slot as usize, combat);
@@ -41,7 +49,16 @@ impl Sim {
         &self,
         captured: &[(SlotHandle, i32, i32)],
         center: CellCoord,
-    ) -> Option<Vec<(SlotHandle, CellCoord)>> {
+    ) -> Option<Vec<(SlotHandle, CellCoord, Option<CellLease>)>> {
+        self.plan_relocation_with_birth(captured, center, &[])
+    }
+
+    pub(crate) fn plan_relocation_with_birth(
+        &self,
+        captured: &[(SlotHandle, i32, i32)],
+        center: CellCoord,
+        birth: &[(CellLease, GroundAccess)],
+    ) -> Option<Vec<(SlotHandle, CellCoord, Option<CellLease>)>> {
         let map = self.map.as_ref()?;
         let mut members: Vec<_> = captured.iter().map(|&(entity, _, _)| entity).collect();
         members.sort_unstable();
@@ -49,7 +66,12 @@ impl Sim {
         if members.len() != captured.len() {
             return None;
         }
-        let mut cells = Vec::with_capacity(captured.len());
+        let mut leases = crate::topology::lease::LeaseTransaction::new(self, &members);
+        for &(lease, access) in birth {
+            if !leases.claim_exact(lease, access) {
+                return None;
+            }
+        }
         let mut plan = Vec::with_capacity(captured.len());
         for &(entity, dx, dy) in captured {
             if !self.can_relocate_topology(entity) {
@@ -75,42 +97,39 @@ impl Sim {
                 } else {
                     !super::terrain_allows(locomotor, terrain)
                 }
-            }) || !nonexclusive
-                && self
-                    .movement
-                    .occupancy
-                    .owner(cell)
-                    .is_some_and(|owner| members.binary_search(&owner).is_err())
-            {
+            }) {
                 return None;
             }
-            if !nonexclusive {
-                cells.push(cell);
-            }
-            plan.push((entity, cell));
-        }
-        cells.sort_unstable();
-        if cells.windows(2).any(|pair| pair[0] == pair[1]) {
-            return None;
+            let lease = if nonexclusive {
+                None
+            } else {
+                Some(leases.claim(cell, self.ground_access(entity), None)?)
+            };
+            plan.push((entity, cell, lease));
         }
         Some(plan)
     }
 
     /// The validated batch releases all old anchors and reservations before
     /// claiming any destination, allowing swaps without transient conflicts.
-    pub(crate) fn commit_relocation(&mut self, plan: &[(SlotHandle, CellCoord)]) {
+    pub(crate) fn commit_relocation(
+        &mut self,
+        plan: &[(SlotHandle, CellCoord, Option<CellLease>)],
+    ) {
         let facings: Vec<_> = plan
             .iter()
-            .map(|&(entity, _)| self.movement.facing(entity))
+            .map(|&(entity, _, _)| self.movement.facing(entity))
             .collect();
-        for &(entity, _) in plan {
+        for &(entity, _, _) in plan {
             self.movement.despawn(entity);
         }
-        for (&(entity, cell), facing) in plan.iter().zip(facings) {
-            let position = Position {
-                x: SimFixed::from_bits((i64::from(cell.x) << 32) + (1 << 31)),
-                y: SimFixed::from_bits((i64::from(cell.y) << 32) + (1 << 31)),
-            };
+        for (&(entity, cell, lease), facing) in plan.iter().zip(facings) {
+            let position = lease
+                .and_then(|lease| slot_center(lease, self.ground_access(entity).slots))
+                .unwrap_or(Position {
+                    x: SimFixed::from_bits((i64::from(cell.x) << 32) + (1 << 31)),
+                    y: SimFixed::from_bits((i64::from(cell.y) << 32) + (1 << 31)),
+                });
             let mut pose = self
                 .spatial_pose_slot(entity)
                 .expect("validated relocation member");
@@ -119,9 +138,15 @@ impl Sim {
                 .terrain_z(position)
                 .expect("validated relocation terrain");
             self.commit_spatial_pose(entity, pose);
-            let exclusive = !self.nonexclusive_entity(entity);
-            self.movement
-                .spawn_with_occupancy(entity, position, exclusive);
+            if let Some(lease) = lease {
+                let access = self.ground_access(entity);
+                assert!(
+                    self.movement.spawn_with_lease(entity, access, lease),
+                    "preflighted relocation lease"
+                );
+            } else {
+                self.movement.spawn_with_occupancy(entity, position, false);
+            }
             self.movement.anchors[entity.slot as usize]
                 .as_mut()
                 .unwrap()

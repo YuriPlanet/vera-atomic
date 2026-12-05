@@ -140,7 +140,7 @@ fn layers_and_structured_defaults_share_one_singleton() {
 #[test]
 fn every_pathfinding_field_is_in_v31_encoding() {
     let base = compile_ini("base", "").unwrap().rules;
-    assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 31]);
+    assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 32]);
     for field in [
         "MovingAllyCost=2",
         "JammedAllyCost=5",

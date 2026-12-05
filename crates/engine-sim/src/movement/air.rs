@@ -257,8 +257,9 @@ impl Sim {
             return true;
         }
         let mut budget = crate::search::FORMATION_LIMIT;
-        let Ok(Some(destination)) =
-            self.preflight_single_movement(entity, target, &[], &mut budget)
+        let mut leases = crate::topology::lease::LeaseTransaction::new(self, &[entity]);
+        let Ok(Some((destination, _lease))) =
+            self.preflight_single_movement(entity, target, &mut leases, &mut budget)
         else {
             return false;
         };
