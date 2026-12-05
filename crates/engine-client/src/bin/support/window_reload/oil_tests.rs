@@ -81,6 +81,7 @@ fn retail_reload_reuses_native_defaults_and_honors_authored_override() {
         scene: Some(scene),
         count: 0,
         asset_dir: PathBuf::new(),
+        grid_assets: None,
         retail_plan: active.retail_plan(),
     };
     let equivalent = prepare(

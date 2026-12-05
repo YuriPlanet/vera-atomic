@@ -95,8 +95,9 @@ pub struct VisualAssets {
     building_shape: Option<DepthShape>,
     materials: Vec<MaterialKey>,
     material_by_template: Vec<Option<u32>>,
-    material_by_layer: Vec<Vec<u32>>,
+    material_by_layer: Vec<Vec<Option<u32>>>,
     material_by_resource: Vec<Option<u32>>,
+    allow_missing: bool,
     frames: BTreeMap<FrameKey, Arc<SpriteFrame>>,
     shadows: BTreeMap<(u32, u32), Arc<SpriteFrame>>,
     blank: Option<Arc<SpriteFrame>>,
@@ -109,6 +110,14 @@ impl VisualAssets {
     pub fn has_template(&self, template: u32) -> bool {
         self.material_by_template
             .get(template as usize)
+            .is_some_and(Option::is_some)
+    }
+
+    /// Whether an attached layer has a loaded material.
+    pub fn has_layer(&self, template: u32, layer: usize) -> bool {
+        self.material_by_layer
+            .get(template as usize)
+            .and_then(|layers| layers.get(layer))
             .is_some_and(Option::is_some)
     }
 }

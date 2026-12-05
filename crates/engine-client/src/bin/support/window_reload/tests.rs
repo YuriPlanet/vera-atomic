@@ -129,7 +129,7 @@ fn unavailable_observer_layout_is_rejected_before_replacing_canvas() {
     assert_eq!(host.sim().state_hash(), previous_hash);
 }
 
-fn sandbox() -> (SandboxReload, DemoSession) {
+pub(super) fn sandbox() -> (SandboxReload, DemoSession) {
     let scene = SceneFile::parse(
         "sandbox-scene.ini",
         "[House:0]\nSide=0\nAlliance=0\n[Spawn:Start]\nHouse=0\nTemplate=Scout\nCell=0,0\n",
@@ -160,6 +160,7 @@ fn sandbox() -> (SandboxReload, DemoSession) {
         scene: Some(scene),
         count: 0,
         asset_dir: PathBuf::new(),
+        grid_assets: None,
         retail_plan: None,
     };
     (reload, session)
@@ -632,6 +633,7 @@ fn retail_reload_reuses_initial_map_and_keeps_world_for_equivalent_rules() {
         scene: Some(scene),
         count: 0,
         asset_dir: PathBuf::from("definitely-missing-assets"),
+        grid_assets: None,
         retail_plan: active.retail_plan(),
     };
     let equivalent = prepare(

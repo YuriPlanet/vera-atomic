@@ -21,7 +21,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let is_grid = args.first().is_some_and(|arg| arg == "--grid");
     if !is_spawn && !is_grid && args.len() < 3 {
         return Err(
-            "Usage: vera-client <game-directory> <archive> <map-entry> [count] or vera-client --grid --scene INI\nOptions: [--ai INI] [--scene INI] [--frames N] [--tps 15|20|30|60] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--ui-layout INI] [--hotkeys INI] [--csf PATH] [--strings INI] [--audio INI] [--mute] [--right-click-orders]".into(),
+            "Usage: vera-client <game-directory> <archive> <map-entry> [count] or vera-client --grid --scene INI\nOptions: [--assets DIR (grid only)] [--ai INI] [--scene INI] [--frames N] [--tps 15|20|30|60] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--ui-layout INI] [--hotkeys INI] [--csf PATH] [--strings INI] [--audio INI] [--mute] [--right-click-orders]".into(),
         );
     }
     let mut count = 1000;
@@ -30,6 +30,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let mut tps = None;
     let mut record = None;
     let mut scene_file = None;
+    let mut asset_dir = None;
     let mut config_paths = ConfigPaths::default();
     let mut right_click_orders = false;
     let mut audio_muted = false;
@@ -55,6 +56,19 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             *path = Some(PathBuf::from(
                 args.get(i)
                     .ok_or_else(|| format!("{flag} requires a path"))?,
+            ));
+        } else if args[i] == "--assets" {
+            if !is_grid {
+                return Err("--assets requires --grid".into());
+            }
+            i += 1;
+            if asset_dir.is_some() {
+                return Err("--assets may only be specified once".into());
+            }
+            asset_dir = Some(PathBuf::from(
+                args.get(i)
+                    .filter(|value| !value.starts_with('-'))
+                    .ok_or("--assets requires a directory")?,
             ));
         } else if args[i] == "--right-click-orders" {
             right_click_orders = true;
@@ -113,7 +127,16 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     if scene_file.is_some() && count_set {
         return Err("--scene cannot be combined with an entity count".into());
     }
-    let files = config_paths.read()?;
+    let grid_assets = if is_grid {
+        Some(support::retail::open_grid_sources(asset_dir.as_deref())?)
+    } else {
+        None
+    };
+    let files = if let Some(assets) = &grid_assets {
+        config_paths.read_for_grid(assets)?
+    } else {
+        config_paths.read()?
+    };
     let hotkeys = files.hotkeys()?;
     let scene = scene_file.map(SceneFile::read).transpose()?;
     if record.is_some() {
@@ -184,6 +207,12 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
                         Some(art.source()),
                     )
                 }
+            } else if let Some(source) = &grid_assets {
+                window_hud::assets::preload(
+                    &canvas_config,
+                    config_paths.ui_layout.as_deref(),
+                    Some(source),
+                )
             } else {
                 window_hud::assets::preload(&canvas_config, config_paths.ui_layout.as_deref(), None)
             }
@@ -219,6 +248,11 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             sidebar.load_cameos(art.source());
         }
     }
+    if let (Some(sidebar), Some(source)) = (&mut sidebar, &grid_assets)
+        && sidebar.has_cameos()
+    {
+        sidebar.load_cameos(source);
+    }
     let mut minimap = Some({
         let mut minimap = window_minimap::Minimap::new(session.host.terrain());
         minimap.set_rules(session.host.rules());
@@ -231,11 +265,19 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         .audio(session.host.rules(), session.host.symbols())?
         .map(engine_client::presentation::audio::AudioScheduler::new);
     let mut audio_player = audio.as_ref().map(|schedule| {
-        window_audio::player(
-            config_paths.audio.as_deref(),
-            art.as_ref().map(|art| art.source()),
-            schedule.config(),
-        )
+        if let Some(source) = &grid_assets {
+            window_audio::player(
+                config_paths.audio.as_deref(),
+                Some(source),
+                schedule.config(),
+            )
+        } else {
+            window_audio::player(
+                config_paths.audio.as_deref(),
+                art.as_ref().map(|art| art.source()),
+                schedule.config(),
+            )
+        }
     });
     if let Some(player) = &mut audio_player {
         let level = if audio_muted { 0 } else { 100 };
@@ -257,7 +299,10 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             }
             SceneVisuals::load(config, art.source(), bounds)?
         }
-        (Some(_), None) => return Err("authored grids use built-in graphics".into()),
+        (Some(config), None) => {
+            let source = grid_assets.as_ref().ok_or("visual assets unavailable")?;
+            SceneVisuals::load_allow_missing(config, source, bounds)?
+        }
         (None, _) => SceneVisuals::new(bounds),
     };
     if let Some(minimap) = &mut minimap {
@@ -274,6 +319,27 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             TerrainIndex::with_art(terrain, &art.terrain)?,
             StaticGeometry::with_art(terrain, &art.terrain, &cache_stats)?,
         )
+    } else if grid_assets.is_some() {
+        (
+            TerrainIndex::new(terrain),
+            StaticGeometry::with_grid_materials(terrain, &cache_stats, |x, y| {
+                use engine_client::geometry::GridMaterial;
+                match session
+                    .host
+                    .map()
+                    .cell(CellCoord { x, y })
+                    .map(|cell| cell.land_type)
+                {
+                    Some(value) if value == engine_schema::LandType::Water as u8 => {
+                        GridMaterial::Water
+                    }
+                    Some(value) if value == engine_schema::LandType::Beach as u8 => {
+                        GridMaterial::Beach
+                    }
+                    _ => GridMaterial::Default,
+                }
+            }),
+        )
     } else {
         (
             TerrainIndex::new(terrain),
@@ -287,6 +353,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         } else {
             PathBuf::from(&args[0])
         },
+        grid_assets,
         retail_plan: session.retail_plan(),
         paths: config_paths,
         accepted: files,

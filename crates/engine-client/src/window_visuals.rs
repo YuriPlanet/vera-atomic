@@ -112,6 +112,18 @@ impl SceneVisuals {
         })
     }
 
+    pub fn load_allow_missing(
+        config: VisualConfig,
+        source: &impl ArchiveSource,
+        bounds: Option<CellBounds>,
+    ) -> Result<Self, VisualError> {
+        let assets = VisualAssets::load_allow_missing(&config, source, AssetLimits::default())?;
+        Ok(Self {
+            assets: Some((config, assets)),
+            ..Self::new(bounds)
+        })
+    }
+
     #[cfg(test)]
     fn effects(&self) -> &[Effect] {
         &self.effects
@@ -233,6 +245,9 @@ impl SceneVisuals {
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
                 }) {
+                    if !assets.has_layer(entity.template_id, index) {
+                        continue;
+                    }
                     let layer_pose = layer.pose_with_motion(now, started, moving);
                     let resolved = assets.resolve_layer(config, entity, index, layer_pose)?;
                     let shadow_index = shadow::append(
@@ -326,6 +341,9 @@ impl SceneVisuals {
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     !layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
                 }) {
+                    if !assets.has_layer(entity.template_id, index) {
+                        continue;
+                    }
                     let layer_pose = layer.pose_with_motion(now, started, moving);
                     let resolved = assets.resolve_layer(config, entity, index, layer_pose)?;
                     let shadow_index = shadow::append(

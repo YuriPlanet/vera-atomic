@@ -5,6 +5,39 @@ use super::*;
 use engine_render_proto::{Cell, Entity, Layer, terrain_art::TileImage};
 
 #[test]
+fn grid_materials_color_water_and_beach_without_changing_terrain_geometry() {
+    let terrain = TerrainPacket {
+        cells: (0..5)
+            .map(|x| Cell {
+                x,
+                y: 0,
+                height: if x == 3 { 2 } else { 0 },
+                blocked: x == 4,
+            })
+            .collect(),
+    };
+    let normal = StaticGeometry::new(&terrain, &CacheStats::default());
+    let stats = CacheStats::default();
+    let colored = StaticGeometry::with_grid_materials(&terrain, &stats, |x, _| match x {
+        1 | 4 => GridMaterial::Water,
+        2 | 3 => GridMaterial::Beach,
+        _ => GridMaterial::Default,
+    });
+    let old = normal.vertices();
+    let new = colored.vertices();
+    assert_eq!(stats.builds(), 1);
+    assert_eq!(new.len(), old.len());
+    for (a, b) in old.iter().zip(new) {
+        assert_eq!((a.position, a.depth), (b.position, b.depth));
+    }
+    assert_eq!(new[0].color, old[0].color);
+    assert_eq!(new[6].color, [0.16, 0.32, 0.48, 1.0]);
+    assert_eq!(new[12].color, [0.55, 0.48, 0.30, 1.0]);
+    assert_eq!(new[18].color, [0.55 + 0.05, 0.48 + 0.05, 0.30 + 0.05, 1.0]);
+    assert_eq!(new[24].color, old[24].color);
+}
+
+#[test]
 fn artwork_atlas_has_guard_and_uses_decoded_offsets_at_cell_height() {
     let terrain = TerrainPacket {
         cells: vec![Cell {

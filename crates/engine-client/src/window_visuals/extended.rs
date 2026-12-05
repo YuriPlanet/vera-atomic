@@ -122,6 +122,9 @@ impl Debris {
         frame: u64,
     ) -> Result<(), VisualError> {
         for entry in &self.0 {
+            if !assets.has_template(entry.template) {
+                continue;
+            }
             if config.definition(entry.template).is_none_or(|def| {
                 !matches!(&def.kind, engine_client::visuals::VisualKind::Vxl { .. })
             }) {

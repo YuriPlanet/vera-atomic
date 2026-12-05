@@ -76,6 +76,7 @@ impl VisualAssets {
             .get(entity.template_id as usize)
             .and_then(|layers| layers.get(index))
             .copied()
+            .flatten()
             .ok_or_else(|| error(&layer.visual.image, "visual layer was not loaded"))?;
         self.resolve_def(config, Some(entity), pose, &layer.visual, facing, material)
     }
@@ -98,8 +99,14 @@ impl VisualAssets {
             .material_by_resource
             .get(resource as usize)
             .copied()
-            .flatten()
-            .ok_or_else(|| error(&def.image, "resource visual was not loaded"))?;
+            .flatten();
+        let Some(material) = material else {
+            return if self.allow_missing {
+                Ok(None)
+            } else {
+                Err(error(&def.image, "resource visual was not loaded"))
+            };
+        };
         let frames = def.idle.frames;
         let stage = if capacity == 1 {
             frames - 1

@@ -112,6 +112,15 @@ pub struct StaticGeometry {
     bounds: Vec<([f32; 2], [f32; 2])>,
     depth_range: [f32; 2],
 }
+
+/// Procedural grid colors, independent of gameplay rule types.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GridMaterial {
+    #[default]
+    Default,
+    Water,
+    Beach,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Draw {
     Terrain(Range<u32>),
@@ -346,6 +355,16 @@ impl StaticGeometry {
     }
 
     pub fn new(terrain: &TerrainPacket, stats: &CacheStats) -> Self {
+        Self::with_grid_materials(terrain, stats, |_, _| GridMaterial::Default)
+    }
+
+    /// Build grid placeholder colors from immutable map materials at scene load.
+    /// Missing materials use the ordinary placeholder color.
+    pub fn with_grid_materials(
+        terrain: &TerrainPacket,
+        stats: &CacheStats,
+        material: impl Fn(i32, i32) -> GridMaterial,
+    ) -> Self {
         stats.0.builds.fetch_add(1, Ordering::Relaxed);
         let keys = terrain_keys(terrain);
         let mut vertices = Vec::with_capacity(keys.len() * 6);
@@ -353,11 +372,16 @@ impl StaticGeometry {
             let c = &terrain.cells[i];
             let p = project_cell(c.x, c.y, c.height);
             let shade = (f32::from(c.height) * 0.025).clamp(-0.15, 0.2);
-            let color = if c.blocked {
-                [0.35 + shade, 0.27 + shade, 0.22 + shade, 1.0]
+            let base = if c.blocked {
+                [0.35, 0.27, 0.22]
             } else {
-                [0.24 + shade, 0.41 + shade, 0.28 + shade, 1.0]
+                match material(c.x, c.y) {
+                    GridMaterial::Water => [0.16, 0.32, 0.48],
+                    GridMaterial::Beach => [0.55, 0.48, 0.30],
+                    GridMaterial::Default => [0.24, 0.41, 0.28],
+                }
             };
+            let color = [base[0] + shade, base[1] + shade, base[2] + shade, 1.0];
             let start = vertices.len();
             polygon(
                 &mut vertices,

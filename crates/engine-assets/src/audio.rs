@@ -1,7 +1,10 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Bounded decoding of uncompressed PCM and Microsoft IMA ADPCM WAVE data.
+//! Bounded decoding of WAVE, indexed audio and Westwood AUD data.
+
+mod aud;
+pub use aud::decode_aud;
 
 const MAX_SAMPLES: usize = 4 * 1024 * 1024;
 
@@ -180,21 +183,46 @@ pub fn decode_bag(idx: &[u8], bag: &[u8], name: &str) -> Result<Option<AudioClip
     Ok(None)
 }
 
+const STEP: [i32; 89] = [
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
+    73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449,
+    494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272,
+    2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493,
+    10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
+];
+const INDEX: [i32; 8] = [-1, -1, -1, -1, 2, 4, 6, 8];
+
+#[derive(Clone, Copy, Default)]
+struct ImaState {
+    value: i32,
+    index: i32,
+}
+
+impl ImaState {
+    fn decode(&mut self, code: u8) -> i16 {
+        let step = STEP[self.index as usize];
+        let mut delta = step >> 3;
+        if code & 1 != 0 {
+            delta += step >> 2;
+        }
+        if code & 2 != 0 {
+            delta += step >> 1;
+        }
+        if code & 4 != 0 {
+            delta += step;
+        }
+        self.value = (self.value + if code & 8 != 0 { -delta } else { delta }).clamp(-32768, 32767);
+        self.index = (self.index + INDEX[(code & 7) as usize]).clamp(0, 88);
+        self.value as i16
+    }
+}
+
 fn decode_ima(
     data: &[u8],
     channels: u16,
     block: u16,
     out: &mut Vec<i16>,
 ) -> Result<(), &'static str> {
-    const STEP: [i32; 89] = [
-        7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60,
-        66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371,
-        408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878,
-        2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845,
-        8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086,
-        29794, 32767,
-    ];
-    const INDEX: [i32; 8] = [-1, -1, -1, -1, 2, 4, 6, 8];
     let ch = usize::from(channels);
     let block = usize::from(block);
     if block < 4 * ch || data.is_empty() || (block - 4 * ch) % (4 * ch) != 0 {
@@ -207,15 +235,14 @@ fn decode_ima(
         if bytes.len() < 4 * ch {
             return Err("truncated IMA header");
         }
-        let mut value = [0i32; 2];
-        let mut index = [0i32; 2];
-        for c in 0..ch {
-            value[c] = i32::from(i16::from_le_bytes([bytes[c * 4], bytes[c * 4 + 1]]));
-            index[c] = i32::from(bytes[c * 4 + 2]);
-            if index[c] > 88 || bytes[c * 4 + 3] != 0 {
+        let mut states = [ImaState::default(); 2];
+        for (c, state) in states.iter_mut().enumerate().take(ch) {
+            state.value = i32::from(i16::from_le_bytes([bytes[c * 4], bytes[c * 4 + 1]]));
+            state.index = i32::from(bytes[c * 4 + 2]);
+            if state.index > 88 || bytes[c * 4 + 3] != 0 {
                 return Err("invalid IMA header");
             }
-            out.push(value[c] as i16);
+            out.push(state.value as i16);
         }
         for group in bytes[4 * ch..].chunks(4 * ch) {
             if group.len() % ch != 0 {
@@ -230,21 +257,7 @@ fn decode_ima(
                 {
                     for n in 0..2 {
                         let code = if n == 0 { byte & 15 } else { byte >> 4 };
-                        let step = STEP[index[c] as usize];
-                        let mut delta = step >> 3;
-                        if code & 1 != 0 {
-                            delta += step >> 2;
-                        }
-                        if code & 2 != 0 {
-                            delta += step >> 1;
-                        }
-                        if code & 4 != 0 {
-                            delta += step;
-                        }
-                        value[c] = (value[c] + if code & 8 != 0 { -delta } else { delta })
-                            .clamp(-32768, 32767);
-                        index[c] = (index[c] + INDEX[(code & 7) as usize]).clamp(0, 88);
-                        decoded[c][i * 2 + n] = value[c] as i16;
+                        decoded[c][i * 2 + n] = states[c].decode(code);
                     }
                 }
             }

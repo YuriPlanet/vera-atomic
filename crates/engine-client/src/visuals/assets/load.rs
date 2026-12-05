@@ -25,46 +25,53 @@ use std::collections::BTreeMap;
 fn read_asset(
     source: &impl ArchiveSource,
     name: &str,
-    raw: &mut BTreeMap<String, SharedBytes>,
+    raw: &mut BTreeMap<String, Option<SharedBytes>>,
     remaining: &mut usize,
     maximum: usize,
 ) -> Result<SharedBytes, VisualError> {
-    let key = name.to_ascii_lowercase();
-    if let Some(bytes) = raw.get(&key) {
-        return Ok(bytes.clone());
+    if !read_optional_asset(source, name, raw, remaining, maximum)? {
+        return Err(error(name, "asset not found"));
     }
-    let bytes = source
-        .read(name, maximum)
-        .map_err(|e| error(name, e.to_string()))?
-        .ok_or_else(|| error(name, "asset not found"))?;
-    *remaining = remaining
-        .checked_sub(bytes.len())
-        .ok_or_else(|| error(name, "source byte budget exhausted"))?;
-    raw.insert(key, bytes.clone());
-    Ok(bytes)
+    Ok(raw[&name.to_ascii_lowercase()]
+        .as_ref()
+        .expect("asset was cached")
+        .clone())
 }
 
 fn read_optional_asset(
     source: &impl ArchiveSource,
     name: &str,
-    raw: &mut BTreeMap<String, SharedBytes>,
+    raw: &mut BTreeMap<String, Option<SharedBytes>>,
     remaining: &mut usize,
     maximum: usize,
 ) -> Result<bool, VisualError> {
     let key = name.to_ascii_lowercase();
-    if raw.contains_key(&key) {
-        return Ok(true);
+    if let Some(bytes) = raw.get(&key) {
+        if let Some(bytes) = bytes
+            && bytes.len() > maximum
+        {
+            return Err(error(
+                name,
+                engine_assets::AssetError::ReadLimitExceeded {
+                    maximum,
+                    actual: bytes.len() as u64,
+                }
+                .to_string(),
+            ));
+        }
+        return Ok(bytes.is_some());
     }
     let Some(bytes) = source
         .read(name, maximum)
         .map_err(|e| error(name, e.to_string()))?
     else {
+        raw.insert(key, None);
         return Ok(false);
     };
     *remaining = remaining
         .checked_sub(bytes.len())
         .ok_or_else(|| error(name, "source byte budget exhausted"))?;
-    raw.insert(key, bytes);
+    raw.insert(key, Some(bytes));
     Ok(true)
 }
 
@@ -125,6 +132,24 @@ impl VisualAssets {
         source: &impl ArchiveSource,
         limits: AssetLimits,
     ) -> Result<Self, VisualError> {
+        Self::load_inner(config, source, limits, false)
+    }
+
+    /// Load available materials and leave missing grid art to generated markers.
+    pub fn load_allow_missing(
+        config: &VisualConfig,
+        source: &impl ArchiveSource,
+        limits: AssetLimits,
+    ) -> Result<Self, VisualError> {
+        Self::load_inner(config, source, limits, true)
+    }
+
+    fn load_inner(
+        config: &VisualConfig,
+        source: &impl ArchiveSource,
+        limits: AssetLimits,
+        allow_missing: bool,
+    ) -> Result<Self, VisualError> {
         let mut out = Self {
             shps: BTreeMap::new(),
             vxls: BTreeMap::new(),
@@ -137,9 +162,10 @@ impl VisualAssets {
             material_by_layer: config
                 .layers
                 .iter()
-                .map(|layers| vec![0; layers.len()])
+                .map(|layers| vec![None; layers.len()])
                 .collect(),
             material_by_resource: vec![None; config.resources.len()],
+            allow_missing,
             frames: BTreeMap::new(),
             shadows: BTreeMap::new(),
             blank: None,
@@ -198,6 +224,31 @@ impl VisualAssets {
                 )?)
             {
                 continue;
+            }
+            if allow_missing {
+                let mut dependencies = vec![
+                    (def.image.as_str(), limits.max_asset_bytes),
+                    (def.palette.as_str(), limits.max_asset_bytes.min(768)),
+                ];
+                if let VisualKind::Vxl { hva } = &def.kind {
+                    dependencies.push((hva, limits.max_asset_bytes));
+                }
+                if let Some(vpl) = &def.vpl {
+                    dependencies.push((vpl, limits.max_asset_bytes.min(MAX_VPL_BYTES)));
+                }
+                if layer.is_none() && matches!(def.depth_mode, ShpDepthMode::Building(_)) {
+                    dependencies.push((building_depth::FILE, limits.max_asset_bytes));
+                }
+                let mut complete = true;
+                for (name, maximum) in dependencies {
+                    if !read_optional_asset(source, name, &mut raw, &mut source_left, maximum)? {
+                        complete = false;
+                        break;
+                    }
+                }
+                if !complete {
+                    continue;
+                }
             }
             let palette = def.palette.to_ascii_lowercase();
             if let std::collections::btree_map::Entry::Vacant(entry) = out.palettes.entry(palette) {
@@ -444,7 +495,7 @@ impl VisualAssets {
             if layer == Some(usize::MAX) {
                 out.material_by_resource[template] = Some(id);
             } else if let Some(layer) = layer {
-                out.material_by_layer[template][layer] = id;
+                out.material_by_layer[template][layer] = Some(id);
             } else {
                 out.material_by_template[template] = Some(id);
             }
