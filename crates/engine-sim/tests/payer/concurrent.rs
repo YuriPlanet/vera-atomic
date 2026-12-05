@@ -1,52 +1,10 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Account scope and fee modes exercised through authored INI and public commands.
-use engine_map::{CellCoord, StaticMap, TerrainCell};
-use engine_math::SimFixed;
+use super::{position, try_sim};
+use engine_map::CellCoord;
 use engine_schema::compile_ini;
-use engine_sim::{Command, HouseId, HouseSetup, Position, ScopeTarget, Sim};
-use std::sync::Arc;
-
-fn position(x: i64, y: i64) -> Position {
-    let axis = |value| SimFixed::from_bits((value << 32) + (1_i64 << 31));
-    Position {
-        x: axis(x),
-        y: axis(y),
-    }
-}
-
-fn map() -> Arc<StaticMap> {
-    Arc::new(
-        StaticMap::from_cells(
-            (0..8)
-                .flat_map(|y| {
-                    (0..8).map(move |x| {
-                        (
-                            CellCoord { x, y },
-                            TerrainCell {
-                                land_type: 0,
-                                height: 0,
-                                blocked: false,
-                                edges: 15,
-                            },
-                        )
-                    })
-                })
-                .collect(),
-        )
-        .unwrap(),
-    )
-}
-
-fn houses() -> Vec<HouseSetup> {
-    (0..2)
-        .map(|side| HouseSetup {
-            side,
-            alliance: side,
-        })
-        .collect()
-}
+use engine_sim::{Command, HouseId, ScopeTarget};
 
 #[test]
 fn independent_pay_on_cast_sessions_wake_without_clearing_hold() {
@@ -71,7 +29,7 @@ fn independent_pay_on_cast_sessions_wake_without_clearing_hold() {
         let money = compiled.symbols.counter("Money").unwrap();
         let first = compiled.symbols.counter("First").unwrap();
         let second = compiled.symbols.counter("Second").unwrap();
-        let mut sim = Sim::try_new_on_map(compiled.rules, houses(), map()).unwrap();
+        let mut sim = try_sim(compiled.rules).unwrap();
         sim.step(&[Command::Spawn {
             template: actor_type,
             house: HouseId(0),
@@ -170,7 +128,7 @@ fn queued_cast_snapshot_reports_the_authoritative_paid_amount() {
             let ability = compiled.symbols.ability("Act").unwrap();
             let money = compiled.symbols.counter("Money").unwrap();
             let done = compiled.symbols.counter("Done").unwrap();
-            let mut sim = Sim::try_new_on_map(compiled.rules, houses(), map()).unwrap();
+            let mut sim = try_sim(compiled.rules).unwrap();
             sim.step(&[Command::Spawn {
                 template: actor_type,
                 house: HouseId(0),

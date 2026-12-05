@@ -1,52 +1,9 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Account scope and fee modes exercised through authored INI and public commands.
-use engine_map::{CellCoord, StaticMap, TerrainCell};
-use engine_math::SimFixed;
+use super::{position, try_sim};
 use engine_schema::compile_ini;
-use engine_sim::{Command, HouseId, HouseSetup, Position, ScopeTarget, Sim};
-use std::sync::Arc;
-
-fn position(x: i64, y: i64) -> Position {
-    let axis = |value| SimFixed::from_bits((value << 32) + (1_i64 << 31));
-    Position {
-        x: axis(x),
-        y: axis(y),
-    }
-}
-
-fn map() -> Arc<StaticMap> {
-    Arc::new(
-        StaticMap::from_cells(
-            (0..8)
-                .flat_map(|y| {
-                    (0..8).map(move |x| {
-                        (
-                            CellCoord { x, y },
-                            TerrainCell {
-                                land_type: 0,
-                                height: 0,
-                                blocked: false,
-                                edges: 15,
-                            },
-                        )
-                    })
-                })
-                .collect(),
-        )
-        .unwrap(),
-    )
-}
-
-fn houses() -> Vec<HouseSetup> {
-    (0..2)
-        .map(|side| HouseSetup {
-            side,
-            alliance: side,
-        })
-        .collect()
-}
+use engine_sim::{Command, HouseId, ScopeTarget};
 
 #[test]
 fn self_transform_newborn_can_spend_its_own_wallet_from_on_spawn() {
@@ -74,7 +31,7 @@ fn self_transform_newborn_can_spend_its_own_wallet_from_on_spawn() {
             .queue_manager
             .unwrap();
         let wallet = compiled.symbols.counter("Wallet").unwrap();
-        let mut sim = Sim::try_new_on_map(compiled.rules, houses(), map()).unwrap();
+        let mut sim = try_sim(compiled.rules).unwrap();
         sim.step(&[Command::Spawn {
             template: old_type,
             house: HouseId(0),
@@ -134,7 +91,7 @@ Effects=Eff_AddCounter(Self,Wallet,-1),Eff_TransformEntity(Self,New)\n";
     let new_type = compiled.symbols.template("New").unwrap();
     let ability = compiled.symbols.ability("Morph").unwrap();
     let wallet = compiled.symbols.counter("Wallet").unwrap();
-    let mut sim = Sim::try_new_on_map(compiled.rules, houses(), map()).unwrap();
+    let mut sim = try_sim(compiled.rules).unwrap();
     sim.step(&[Command::Spawn {
         template: old_type,
         house: HouseId(0),
@@ -178,7 +135,7 @@ Effects=Eff_TransformEntity(Self,New),{effects}\n{counters}"
     let ability = compiled.symbols.ability("Morph").unwrap();
     let wallet = compiled.symbols.counter("Wallet").unwrap();
     let first = compiled.symbols.counter("C0").unwrap();
-    let mut sim = Sim::try_new_on_map(compiled.rules, houses(), map()).unwrap();
+    let mut sim = try_sim(compiled.rules).unwrap();
     sim.step(&[Command::Spawn {
         template: old_type,
         house: HouseId(0),
