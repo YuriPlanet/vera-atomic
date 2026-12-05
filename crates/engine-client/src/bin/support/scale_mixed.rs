@@ -7,8 +7,8 @@ use engine_client::session::SessionHost;
 use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_schema::{AbilityId, CounterId, TemplateId, compile_ini};
 use engine_sim::{
-    Command, EntityId, FrameObserver, FramePhase, FrameStats, HouseId, HouseSetup, OperationId,
-    ProductionOrderId, ScopeTarget,
+    Command, EntityId, FrameObserver, FramePhase, FrameStats, HouseId, HouseSetup, MovementWork,
+    OperationId, ProductionOrderId, ScopeTarget,
 };
 use std::{error::Error, io, path::Path, time::Instant};
 
@@ -177,7 +177,11 @@ fn counter(symbols: &engine_schema::Symbols, name: &str) -> io::Result<CounterId
         .ok_or_else(|| io::Error::other(format!("missing counter {name}")))
 }
 
-fn battlefield(layout: Layout, observed: bool) -> Result<Outcome, Box<dyn Error>> {
+fn battlefield(
+    layout: Layout,
+    observed: bool,
+    failure_hash_output: Option<&Path>,
+) -> Result<Outcome, Box<dyn Error>> {
     let compiled = compile_ini("scale-mixed.ini", RULES)
         .map_err(|errors| io::Error::other(format!("mixed combat rules: {errors:?}")))?;
     let symbols = &compiled.symbols;
@@ -327,6 +331,11 @@ fn battlefield(layout: Layout, observed: bool) -> Result<Outcome, Box<dyn Error>
     let mut move_pending_peak = 0;
     let mut max_lateness = 0;
     let mut middle_fire = vec![(0, 0); layout.houses];
+    let mut first_work = MovementWork::default();
+    let mut movement_totals = (0_usize, 0_usize, 0_usize, 0_usize);
+    let mut first_positions = Vec::new();
+    let mut diagnostic_count = 0;
+    let mut diagnostic_samples = Vec::new();
     for frame in 1..=layout.frames {
         let mut commands = Vec::new();
         if frame == 1 {
@@ -432,6 +441,30 @@ fn battlefield(layout: Layout, observed: bool) -> Result<Outcome, Box<dyn Error>
             }
         }
         let movement = sim.movement_work();
+        if frame == 1 {
+            first_work = movement;
+            first_positions = rows
+                .iter()
+                .map(|row| {
+                    (
+                        row.ground.first().and_then(|&id| sim.position(id)),
+                        row.air.first().and_then(|&id| sim.position(id)),
+                    )
+                })
+                .collect();
+        }
+        movement_totals.0 += movement.orders_accepted;
+        movement_totals.1 += movement.requests;
+        movement_totals.2 += movement.search_pops;
+        movement_totals.3 += movement.path_cost_checks;
+        diagnostic_count += sim.movement_diagnostics().len();
+        let diagnostic_slots = 8_usize.saturating_sub(diagnostic_samples.len());
+        diagnostic_samples.extend(
+            sim.movement_diagnostics()
+                .iter()
+                .take(diagnostic_slots)
+                .copied(),
+        );
         let work = sim.ability_work();
         candidates += movement.candidate_checks;
         move_pending_peak = move_pending_peak.max(movement.pending);
@@ -488,6 +521,35 @@ fn battlefield(layout: Layout, observed: bool) -> Result<Outcome, Box<dyn Error>
             .filter(|(id, initial)| sim.position(**id) != **initial)
             .count();
         if ground_count == 0 || air_count == 0 {
+            if let Some(path) = failure_hash_output {
+                write_hashes(path, &hashes)?;
+            }
+            let ground_sample = row.ground.first().and_then(|&id| sim.position(id));
+            let air_sample = row.air.first().and_then(|&id| sim.position(id));
+            println!(
+                "movement_failure house={house} ground_moved={ground_count}/{} air_moved={air_count}/{} target={:?} ground_initial={:?} ground_frame1={:?} ground_final={ground_sample:?} air_initial={:?} air_frame1={:?} air_final={air_sample:?}",
+                row.ground.len(),
+                row.air.len(),
+                offset(house, 15, 60),
+                initial_ground[house].first(),
+                first_positions[house].0,
+                initial_air[house].first(),
+                first_positions[house].1,
+            );
+            println!(
+                "movement_failure first_work={first_work:?} accepted_total={} requests_total={} search_pops_total={} path_cost_checks_total={} pending_peak={move_pending_peak} diagnostics_total={diagnostic_count} diagnostics_sample={diagnostic_samples:?} frames={} final_hash={:016x}",
+                movement_totals.0,
+                movement_totals.1,
+                movement_totals.2,
+                movement_totals.3,
+                hashes.len(),
+                hashes.last().copied().unwrap_or(0),
+            );
+            report_time("step", &mut step_ns);
+            report_time("snapshot", &mut snapshot_ns);
+            for (phase, values) in &mut phases.samples {
+                report_time(&format!("{phase:?}"), values);
+            }
             return Err(io::Error::other(format!(
                 "house {house} missing ground or air displacement"
             ))
@@ -579,7 +641,7 @@ pub(super) fn run(output: &Path, observed: bool) -> Result<(), Box<dyn Error>> {
         reserve: 33,
         frames: FRAMES,
     };
-    let mut result = battlefield(layout, observed)?;
+    let mut result = battlefield(layout, observed, Some(output))?;
     write_hashes(output, &result.hashes)?;
     println!(
         "profile=mixed-combat-{} frames={} houses={} per_house={} live={} map={:016x} rules={:016x} final_hash={:016x} snapshot_observer=0",
@@ -655,8 +717,8 @@ mod tests {
             reserve: 2,
             frames: 120,
         };
-        let plain = battlefield(layout, false).unwrap();
-        let observed = battlefield(layout, true).unwrap();
+        let plain = battlefield(layout, false, None).unwrap();
+        let observed = battlefield(layout, true, None).unwrap();
         assert_eq!(plain.hashes, observed.hashes);
         assert!(plain.phases.samples.is_empty());
         assert!(!observed.phases.samples.is_empty());
@@ -666,5 +728,20 @@ mod tests {
         assert!(observed.phases.production_charge_due > 0);
         assert!(observed.phases.ability_due > 0);
         assert!(observed.phases.ability_charge_due > 0);
+    }
+
+    #[test]
+    fn dense_movers_advance_in_the_same_ini_battlefield() {
+        let layout = Layout {
+            houses: 2,
+            fighters: 3,
+            ground: 130,
+            air: 100,
+            reserve: 33,
+            frames: 500,
+        };
+        let result = battlefield(layout, false, None).unwrap();
+        assert!(result.ground_moved >= layout.houses);
+        assert!(result.air_moved >= layout.houses);
     }
 }

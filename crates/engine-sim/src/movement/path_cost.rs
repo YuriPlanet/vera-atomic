@@ -190,6 +190,9 @@ impl Sim {
                 };
                 let neighbor = CellCoord { x, y };
                 spend(remaining, checks)?;
+                let Some(other) = self.actual_ground_occupant(neighbor) else {
+                    continue;
+                };
                 let Some(terrain) = map.cell(neighbor) else {
                     continue;
                 };
@@ -198,9 +201,6 @@ impl Sim {
                 if !terrain_open {
                     continue;
                 }
-                let Some(other) = self.actual_ground_occupant(neighbor) else {
-                    continue;
-                };
                 if self
                     .effective_ground_locomotor(other)
                     .ok()

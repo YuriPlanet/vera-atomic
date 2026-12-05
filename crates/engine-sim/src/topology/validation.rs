@@ -1,0 +1,46 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+pub(crate) fn template_unsupported_field(
+    def: &engine_schema::EntityDef,
+    has_map: bool,
+    ballistic: bool,
+) -> Option<&'static str> {
+    let footprint = &def.footprint;
+    if def
+        .container_capacity
+        .is_some_and(|capacity| !has_map || ballistic || !(1..=256).contains(&capacity))
+    {
+        return Some("Container.Capacity (requires a mapped ground template)");
+    }
+    if def.attachment_offset.is_some_and(|(x, y, z)| {
+        !has_map
+            || ballistic
+            || [x, y, z]
+                .iter()
+                .any(|v| !(-(64_i64 << 32)..=(64_i64 << 32)).contains(v))
+    }) {
+        return Some("Attachment.Offset (requires a mapped ground template and a bounded offset)");
+    }
+    if def.blueprint == Some(true) && (!has_map || ballistic || footprint.is_empty()) {
+        return Some("Blueprint (requires a mapped ground template with Footprint)");
+    }
+    if footprint.is_empty() {
+        return None;
+    }
+    if !has_map
+        || ballistic
+        || footprint.len() > 256
+        || (footprint.len() > 1 && def.locomotor.is_some())
+    {
+        return Some("Footprint (multi-cell footprints require a stationary ground template)");
+    }
+    let mut sorted = footprint.clone();
+    sorted.sort_unstable();
+    (!sorted.contains(&(0, 0))
+        || sorted
+            .iter()
+            .any(|&(x, y)| !(-64..=64).contains(&x) || !(-64..=64).contains(&y))
+        || sorted.windows(2).any(|pair| pair[0] == pair[1]))
+    .then_some("Footprint offsets (expected unique offsets within 64 cells including the anchor)")
+}
