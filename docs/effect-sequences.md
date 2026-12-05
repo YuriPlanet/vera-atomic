@@ -21,5 +21,5 @@
 
 ## 验收证据
 
-- **运行时验收**直接编译 [Sequence INI 回归](../crates/engine-sim/tests/sequences.rs)与[事件根隔离回归](../crates/engine-sim/tests/sequence_root_isolation.rs)，覆盖桶前态、事件改名与竞争预算、伤害派生顺序、双命令根和同帧三弹丸、同帧计时伤害、阶段熔断及代际失效。静态能力测试覆盖共享引用图、路径上限及同步伤害调整。
+- **运行时验收**直接编译 [Sequence INI 回归](../crates/engine-sim/tests/status_and_events/sequences.rs)与[事件根隔离回归](../crates/engine-sim/tests/status_and_events/sequence_root_isolation.rs)，覆盖桶前态、事件改名与竞争预算、伤害派生顺序、双命令根和同帧三弹丸、同帧计时伤害、阶段熔断及代际失效。静态能力测试覆盖共享引用图、路径上限及同步伤害调整。
 - **逐帧回放**复用 [500 帧战斗场景](tile-effects.md#500-帧战斗录像)。场景的纯 INI 声明投射物命中、释放及发射者确认三个阶段，断言实际生命、实体存活和确认标签。录像还覆盖同一场景第 200 帧的命令突变及首次分歧。

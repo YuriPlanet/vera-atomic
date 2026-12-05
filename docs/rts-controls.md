@@ -22,7 +22,7 @@
 | 巡逻草稿 | `Z` 打开，用当前下令键点地打点，再按 `Z` 或 `Enter` 提交，`Shift+Enter` 追加，`Esc` 取消 |
 | 游戏速度 | `F6` 降一档、`F7` 升一档，启动时用 `--tps 15\|20\|30\|60` 任选一档。默认 15，每 15 个逻辑帧对应一秒标准速度 |
 
-攻移与警戒复用武器的索敌条件和预算。攻移交战后继续原路线，警戒追击受警戒点附近的武器搜索范围约束，失去目标后返回。停止会让单位走完已预留的一格并清空移动订单。强攻实体保留显式实体筛选，允许覆盖缺省敌对关系。强攻地格校验地层、表面、射程和选择条件，`TargetFilter` 与交互标签索引用于实体候选。地格可发射弹体或触发正半径溅射，受害者按弹头命中规则处理。只具备直接命中能力的空槽会让出选择，实际提交的射击才开始冷却。[移动回归](../crates/engine-sim/tests/combat_movement.rs) · [强攻回归](../crates/engine-sim/tests/force_attack.rs)
+攻移与警戒复用武器的索敌条件和预算。攻移交战后继续原路线，警戒追击受警戒点附近的武器搜索范围约束，失去目标后返回。停止会让单位走完已预留的一格并清空移动订单。强攻实体保留显式实体筛选，允许覆盖缺省敌对关系。强攻地格校验地层、表面、射程和选择条件，`TargetFilter` 与交互标签索引用于实体候选。地格可发射弹体或触发正半径溅射，受害者按弹头命中规则处理。只具备直接命中能力的空槽会让出选择，实际提交的射击才开始冷却。[移动回归](../crates/engine-sim/tests/movement/combat_movement.rs) · [强攻回归](../crates/engine-sim/tests/combat/force_attack.rs)
 
 窗口可用 `--hotkeys INI` 读取局部键位覆盖。`[Hotkeys]` 支持 `Stop`、`Guard`、`Scatter`、`Deploy`、`Repair`、`Sell`、`Route`、`Structure`、`Defense`、`Infantry`、`Unit`、`SelectType`、`Home` 和 `Event`。每个值为一枚 ASCII 字母或 `Space`，最终绑定需各自唯一。`FormationLine` 与 `FormationLock` 可覆盖编队热键；已有显式绑定与新默认冲突时，新默认保持未绑定。`EdgeScroll=yes` 开启贴边滚屏。编组数字、鼠标组合与 `Esc`、`Enter` 使用表中的固定行为。[键位配置与回归](../crates/engine-client/src/window/controls/hotkeys.rs)
 
@@ -32,10 +32,10 @@
 
 渲染在连续逻辑快照间插值实体和弹体的 XY、高度和最短方向弧；传送、快照缺帧和句柄更换当帧直接显示新姿态。VXL 车体缺省每逻辑帧最多转 `4096` 个十六位转角单位，其相邻帧素材按最短弧采样；SHP（包括默认步兵素材）缺省即时朝向。在主 `[Visual:模板名]` 将 `BodyTurnPerTick=0` 也可显式让 VXL 即时朝向，0 不触发素材亚帧转向采样。在重型弹体的主视觉声明中设置 `ImpactShake=1` 到 `4` 可开启短促视口微震，数值是最大像素位移。侧栏继续使用固定像素位置。摄像机节奏独立于录制步数。[插值回归](../crates/engine-client/src/presentation/timing.rs)
 
-`SetRallyPoint` 为有生产能力且在图的自有工厂保存绝对格坐标，同时适用于 `Scope=Entity` 和 `Scope=House`。生产能力配置 `EjectEffect=Eff_MoveTo(Child,RallyPoint)` 时，实际负责出厂的工厂提供集结点。未设置命令集结点时使用 `RallyOffset`。易主或销毁会清除该工厂的集结点。[生产和集结回归](../crates/engine-sim/tests/eject_effects.rs)
+`SetRallyPoint` 为有生产能力且在图的自有工厂保存绝对格坐标，同时适用于 `Scope=Entity` 和 `Scope=House`。生产能力配置 `EjectEffect=Eff_MoveTo(Child,RallyPoint)` 时，实际负责出厂的工厂提供集结点。未设置命令集结点时使用 `RallyOffset`。易主或销毁会清除该工厂的集结点。[生产和集结回归](../crates/engine-sim/tests/topology_and_objects/eject_effects.rs)
 
-带 `Input=Cell` 的能力可执行 `Eff_PlaceBlueprintAt(Self,TargetCell)`。侧栏的 `Action=PreviewBlueprint` 可选绑定该能力。客户端用同一套占位判定绘制红绿格，仿真按实际提交时的地形和占位再次校验。目标被占时，原选点会话等待重试。成功提交时，落格、占位和蓝图状态一次生效。[目标格运行回归](../crates/engine-sim/tests/blueprint_place_at.rs)
+带 `Input=Cell` 的能力可执行 `Eff_PlaceBlueprintAt(Self,TargetCell)`。侧栏的 `Action=PreviewBlueprint` 可选绑定该能力。客户端用同一套占位判定绘制红绿格，仿真按实际提交时的地形和占位再次校验。目标被占时，原选点会话等待重试。成功提交时，落格、占位和蓝图状态一次生效。[目标格运行回归](../crates/engine-sim/tests/topology_and_objects/blueprint_place_at.rs)
 
 部署、维修和变卖使用现有主动能力。侧栏可用 `TacticalAction=Deploy|Repair|Sell` 绑定按键语义，用 `TacticalTab=Structure|Defense|Infantry|Unit` 绑定生产页签。示例在 INI 中定义基地车变形、按有效恢复扣费及变卖返款与销毁，并从落位、生命与余额验证结果。[可运行的规则原稿](../crates/engine-client/tests/fixtures/rts-controls.ini) · [侧栏原稿](../crates/engine-client/tests/fixtures/rts-controls.ui.ini) · [录像回归](../crates/engine-client/tests/rts_controls.rs)
 
-`Eff_DefeatHouse(OwnerHouse)` 和 `Eff_VictoryHouse(OwnerHouse)` 写入 House 的终态。`Eff_VictoryHouse(Global)` 将同一写入应用到结算时仍处于 Active 的 House。同一事件桶同时提出胜败时，整桶返回 `ConflictingHouseOutcomeWrites`。首次败局提交会派发 `OnHouseDefeated`，可在配置里继续执行规则。同一 House 的 `OnHouseTagLost(标签)` 在帧结算时检测该标签的实体从存在变为不存在，帧内补回时取消通知。预算用完时按原入队顺序保留待发通知。Anytown 在 `OnHouseDefeated` 扣减参战数并安排一次下帧结算，只有剩余一个参战方时才授予胜利。这次结算沿用自定义信号的熔断规则，到期帧熔断可丢弃该信号。[通用胜负回归](../crates/engine-sim/tests/house_tag_loss.rs) · [Anytown 规则](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/anytown/rules.ini)
+`Eff_DefeatHouse(OwnerHouse)` 和 `Eff_VictoryHouse(OwnerHouse)` 写入 House 的终态。`Eff_VictoryHouse(Global)` 将同一写入应用到结算时仍处于 Active 的 House。同一事件桶同时提出胜败时，整桶返回 `ConflictingHouseOutcomeWrites`。首次败局提交会派发 `OnHouseDefeated`，可在配置里继续执行规则。同一 House 的 `OnHouseTagLost(标签)` 在帧结算时检测该标签的实体从存在变为不存在，帧内补回时取消通知。预算用完时按原入队顺序保留待发通知。Anytown 在 `OnHouseDefeated` 扣减参战数并安排一次下帧结算，只有剩余一个参战方时才授予胜利。这次结算沿用自定义信号的熔断规则，到期帧熔断可丢弃该信号。[通用胜负回归](../crates/engine-sim/tests/autonomy_and_ui/house_tag_loss.rs) · [Anytown 规则](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/anytown/rules.ini)

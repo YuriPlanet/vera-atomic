@@ -36,7 +36,7 @@ INI 的 `Entity.Components` 编译为 `Vec<Component>`，其他实体字段按 `
 
 **已实现**的实体标签使用分页位集，非默认实体计数值与 `Status` 按需挂载，销毁时清理对应条目。初始化支持 `Transform`、`Counters`、`EcaHost`、带生命上限的 `Vitality`、声明式状态及自动 `Weapons`。实体通过 `Locomotor` 引用移动器。投射物使用 `Ballistic`，`GroundTrack`、`GroundWheel` 和 `Infantry` 共用地面移动核心。`CommandQueue` 支持地图移动命令，UI 绑定和外观声明的执行由各自运行器接入。[状态契约](status.md) · [规则编译](rule-compiler.md)
 
-`Cond_HasStatus(Self,Timed)` 仅在所选实体的状态已激活且尚未过期时为真；等待验证、被禁用、过期或不存在时为假。有限状态的只读观察返回剩余帧数与配置总帧数，实体无效、状态未激活、已过期或永久时返回无值。House 条件只读观察使用调用方工作预算，验证和求值分别扣费，并区分预算耗尽与不支持的上下文。[状态和观察回归](../crates/engine-sim/tests/unified_abilities/priority_status_observation.rs)
+`Cond_HasStatus(Self,Timed)` 仅在所选实体的状态已激活且尚未过期时为真；等待验证、被禁用、过期或不存在时为假。有限状态的只读观察返回剩余帧数与配置总帧数，实体无效、状态未激活、已过期或永久时返回无值。House 条件只读观察使用调用方工作预算，验证和求值分别扣费，并区分预算耗尽与不支持的上下文。[状态和观察回归](../crates/engine-sim/tests/abilities/unified_abilities/priority_status_observation.rs)
 
 ### 3. 作用域标签
 
@@ -54,7 +54,7 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 `[Condition:名称]` 恰选 `Op`、`All`、`Any` 或 `Not`，编译为 `ConditionDef`、`ConditionOp` 和类型化引用。条件操作携带选择器、标签或计数器 ID、布尔值及 `i64` 比较值。相同操作也可直接写在事件、筛选器等字段中，选择器是操作参数的一部分。
 
-**运行时验收**覆盖 `Cond_Always`、`Cond_EntityAlive`、标签查询、计数器和 `ValueExpr` 比较，以及具名条件的 `Op`、`All`、`Any`、`Not`。单个条件的展开和表达式指令共用 4,096 步上限，超限在仿真初始化时报告不支持。武器与区域筛选还受各自的查询预算约束。事件的条件基于该桶前态求值，验证器各阶段的可读角色见对应契约。[条件回归](../crates/engine-sim/tests/events.rs) · [条件限额](../crates/engine-sim/tests/value_condition_limits.rs)
+**运行时验收**覆盖 `Cond_Always`、`Cond_EntityAlive`、标签查询、计数器和 `ValueExpr` 比较，以及具名条件的 `Op`、`All`、`Any`、`Not`。单个条件的展开和表达式指令共用 4,096 步上限，超限在仿真初始化时报告不支持。武器与区域筛选还受各自的查询预算约束。事件的条件基于该桶前态求值，验证器各阶段的可读角色见对应契约。[条件回归](../crates/engine-sim/tests/status_and_events/events.rs) · [条件限额](../crates/engine-sim/tests/status_and_events/value_condition_limits.rs)
 
 ### 6. 目标筛选
 
@@ -62,7 +62,7 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 **运行时验收**覆盖自动武器槽和事件 `SearchArea` 的候选筛选。筛选器按关系、必需标签、禁止标签、条件的顺序读取实体快照。支持 `Self`、`Ally` 和 `Enemy`，`Neutral` 由运行器报告尚不可执行。区域形状、排序与预算由[区域查询契约](adr-search-filter-cooldown.md)定义。
 
-`SortMode=HighestPriority` 可用 `PriorityTemplates=Tank(10),Worker(-3)` 和 `PriorityTags=Important(5),Exposed(-1)` 设置有符号整数权重。候选分数是匹配模板权重与所有当前匹配标签权重之和，未配置者贡献零；先按分数降序、同分按距离升序、再按句柄排序，之后截取 `MaxTargets`。模板和标签每个候选逐项扣既有区域查询预算，耗尽时整次查询失败且不提交部分结果；其他排序模式不扫描权重。非法引用、重复权重和其他排序模式配置权重均报编译错误。该排序可组合到维修、自动攻击和通用效果器目标选择，筛选依旧由 `Filter` 配置。[规则编译回归](../crates/engine-schema/tests/priority_status.rs) · [运行回归](../crates/engine-sim/tests/unified_abilities/priority_status_observation.rs)
+`SortMode=HighestPriority` 可用 `PriorityTemplates=Tank(10),Worker(-3)` 和 `PriorityTags=Important(5),Exposed(-1)` 设置有符号整数权重。候选分数是匹配模板权重与所有当前匹配标签权重之和，未配置者贡献零；先按分数降序、同分按距离升序、再按句柄排序，之后截取 `MaxTargets`。模板和标签每个候选逐项扣既有区域查询预算，耗尽时整次查询失败且不提交部分结果；其他排序模式不扫描权重。非法引用、重复权重和其他排序模式配置权重均报编译错误。该排序可组合到维修、自动攻击和通用效果器目标选择，筛选依旧由 `Filter` 配置。[规则编译回归](../crates/engine-schema/tests/priority_status.rs) · [运行回归](../crates/engine-sim/tests/abilities/unified_abilities/priority_status_observation.rs)
 
 ### 7. 事件、条件与效果
 
@@ -70,11 +70,11 @@ INI 以 `[Tag:名称]` 声明标签，`Entity.Tags` 挂载初始标签，条件�
 
 事件与自动武器共用效果执行器，具名引用保留原事件角色与桶前态。具名节点受路径和每帧工作预算约束。同桶启动的多个序列按阶段合并。每个阶段产生的事件和伤害结算后才进入下一阶段。序列按代际校验其原始实体角色。跨帧续体单独验收。[串联效果契约](effect-sequences.md)
 
-**运行时验收**涵盖 `OnSpawn`、`OnCounterChanged`、`OnPeriodicTick`、`OnCustomSignal`、同步伤害钩子和投射物到达。生成和计数变化匹配全局规则及实体模板规则。计数变化使用实际被修改的作用域。延迟自定义信号保留排程时的 `Source` 句柄和 `CasterHouse`，到期主体是接收者。通用续体所需的原始 `Target` 保留仍待实现。所有实体角色在使用时校验存活和代际。[延迟信号归属回归](../crates/engine-sim/tests/caster_attribution.rs)
+**运行时验收**涵盖 `OnSpawn`、`OnCounterChanged`、`OnPeriodicTick`、`OnCustomSignal`、同步伤害钩子和投射物到达。生成和计数变化匹配全局规则及实体模板规则。计数变化使用实际被修改的作用域。延迟自定义信号保留排程时的 `Source` 句柄和 `CasterHouse`，到期主体是接收者。通用续体所需的原始 `Target` 保留仍待实现。所有实体角色在使用时校验存活和代际。[延迟信号归属回归](../crates/engine-sim/tests/abilities/caster_attribution.rs)
 
-计时器时长使用正整数帧。全局周期从第 0 帧起算，实体周期从生成帧起算，按全局、实体槽位顺序处理同帧到期。`Eff_ResetTimer(actor,signal,delay)`、`Eff_CancelTimer(actor,signal)` 和 `Eff_AddTimerDuration(actor,signal,delta)` 针对有订阅的实体或全局信号。同桶取消优先，多次重置取最早到期，延长量合并后应用到当前或本桶新建的期限。单独延长需要已有期限。`Cond_TriggeredTimesGTE(actor,signal,count)` 比较该目标实际派发的累计次数。取消或熔断跳过的信号保持计数，实体销毁清除排程和计数。命令根先处理，因此可以在到期帧重置旧信号。[调度回归](../crates/engine-sim/tests/events.rs)
+计时器时长使用正整数帧。全局周期从第 0 帧起算，实体周期从生成帧起算，按全局、实体槽位顺序处理同帧到期。`Eff_ResetTimer(actor,signal,delay)`、`Eff_CancelTimer(actor,signal)` 和 `Eff_AddTimerDuration(actor,signal,delta)` 针对有订阅的实体或全局信号。同桶取消优先，多次重置取最早到期，延长量合并后应用到当前或本桶新建的期限。单独延长需要已有期限。`Cond_TriggeredTimesGTE(actor,signal,count)` 比较该目标实际派发的累计次数。取消或熔断跳过的信号保持计数，实体销毁清除排程和计数。命令根先处理，因此可以在到期帧重置旧信号。[调度回归](../crates/engine-sim/tests/status_and_events/events.rs)
 
-`Eff_SetModifier(target,source,kind,factor)` 和 `Eff_RemoveModifier(target,source,kind)` 对实体按来源保存 Q32.32 非负倍率。同桶同键设值取较小值，移除优先。不同来源按稳定句柄顺序相乘，来源或目标销毁时移除相关记录。战斗和移动已使用 `WeaponDamage`、`DamageTaken`、`MoveSpeed`、`AttackSpeed`、`Range`。活跃状态按稳定顺序在来源修饰器之后贡献倍率，并可挂载周期以及同步伤害响应。[修饰器回归](../crates/engine-sim/tests/events.rs) · [状态契约](status.md)
+`Eff_SetModifier(target,source,kind,factor)` 和 `Eff_RemoveModifier(target,source,kind)` 对实体按来源保存 Q32.32 非负倍率。同桶同键设值取较小值，移除优先。不同来源按稳定句柄顺序相乘，来源或目标销毁时移除相关记录。战斗和移动已使用 `WeaponDamage`、`DamageTaken`、`MoveSpeed`、`AttackSpeed`、`Range`。活跃状态按稳定顺序在来源修饰器之后贡献倍率，并可挂载周期以及同步伤害响应。[修饰器回归](../crates/engine-sim/tests/status_and_events/events.rs) · [状态契约](status.md)
 
 #### 生命与伤害阶段
 

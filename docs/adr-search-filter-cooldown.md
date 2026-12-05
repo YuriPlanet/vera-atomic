@@ -6,7 +6,7 @@
 
 ## 2. 参数别名
 
-`[WeaponSlot:X]` 使用 `SearchArea=名称`。缺省形状为圆柱，按近到远选取目标。区域 `TargetFilter` 与武器槽和能力自己的检查取交集。`Interceptor.Range` 经 `PointDefense` 预设映射到 `SearchArea.Radius`，已验收规则等价与实际拦截。`SurfaceId` 支持精确筛选，当前生成使用表面 0，桥面和高度碰撞各有独立验收。[点防御运行回归](../crates/engine-sim/tests/status_presets.rs)
+`[WeaponSlot:X]` 使用 `SearchArea=名称`。缺省形状为圆柱，按近到远选取目标。区域 `TargetFilter` 与武器槽和能力自己的检查取交集。`Interceptor.Range` 经 `PointDefense` 预设映射到 `SearchArea.Radius`，已验收规则等价与实际拦截。`SurfaceId` 支持精确筛选，当前生成使用表面 0，桥面和高度碰撞各有独立验收。[点防御运行回归](../crates/engine-sim/tests/status_and_events/status_presets.rs)
 
 ### SearchArea 运行契约
 
@@ -17,11 +17,11 @@
 
 ## 3. 跨玩法组合能力
 
-相同区域查询可用于防空与投射物拦截、查找需修复的友军、周期侦测并标记实体，或将范围内的资源候选交给采集逻辑。运行原稿使用带 `Interceptable` 标签的无生命弹体和普通诱饵，拦截叶通过通用 `Eff_DestroyEntity(Target)` 清掉命中弹体。[拦截 INI 原稿](../crates/engine-sim/tests/fixtures/search-area-intercept.ini) [武器与拦截运行回归](../crates/engine-sim/tests/area_weapons.rs)
+相同区域查询可用于防空与投射物拦截、查找需修复的友军、周期侦测并标记实体，或将范围内的资源候选交给采集逻辑。运行原稿使用带 `Interceptable` 标签的无生命弹体和普通诱饵，拦截叶通过通用 `Eff_DestroyEntity(Target)` 清掉命中弹体。[拦截 INI 原稿](../crates/engine-sim/tests/fixtures/search-area-intercept.ini) [武器与拦截运行回归](../crates/engine-sim/tests/combat/area_weapons.rs)
 
 ## 4. 底层缺口与证据
 
-分块索引、有界候选遍历及共享的条件求值是底层能力。不同玩法复用现有计时器、写集和伤害管线。测试覆盖空块实际探查次数、球体高度边界、排序、同桶前态、预算熔断与句柄复用。规模回放验证移动和实体生命周期的确定性。混战热点及渲染性能各有独立验收。[区域事件回归](../crates/engine-sim/tests/search_area_events.rs) [武器录像差分](../crates/engine-net/tests/weapons_replay.rs)
+分块索引、有界候选遍历及共享的条件求值是底层能力。不同玩法复用现有计时器、写集和伤害管线。测试覆盖空块实际探查次数、球体高度边界、排序、同桶前态、预算熔断与句柄复用。规模回放验证移动和实体生命周期的确定性。混战热点及渲染性能各有独立验收。[区域事件回归](../crates/engine-sim/tests/status_and_events/search_area_events.rs) [武器录像差分](../crates/engine-net/tests/weapons_replay.rs)
 
 ## 世界姿态接入
 

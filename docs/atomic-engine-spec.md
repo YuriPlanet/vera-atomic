@@ -4,6 +4,8 @@
 
 当前局内测试使用 [yr-sandbox 手测入口](manual-testing.md)；历史场景验收记录只说明对应旧版本，不能证明当前窗口或性能结果。
 
+当前格式基线为 **Rules V32 / State Hash V44 / Replay V43**。仿真集成测试按八个领域收拢，基线逐名核对及本机测试范围见[路线图](roadmap.md#当前基线与阶段总览)。工作区 CI、录像和规模验收须分别以对应运行记录确认。
+
 > **定位**：一份可直接用于立项评审、模块划分与 AI/团队协同开发的创始级技术规格书与执行蓝图。
 >
 > **项目初心**：**服务于喜欢红色警戒的 Mod 创作者**——保留红警干脆的格网微操手感、直接复用现有 `MIX / SHP / VXL / HVA / TMP / PAL / .map` 素材生态与外部 CnCNet 启动链、坚持终端 INI 零编程门槛；同时以纯数据驱动的原子化组合取代“改 C++/汇编补丁”，只做纯粹、高性能、面向 32 玩家与 2 万实体的**局内引擎**，不追求 1:1 复刻 `gamemd.exe` 或非通用历史冷门特例。
@@ -29,7 +31,7 @@
 
 [PR #66](https://github.com/YuriPlanet/vera-atomic/pull/66) 将冲量、受控飞行与弹体统一存储并共享碰撞预算，格式为 Rules V26 / State Hash V37 / Replay V35；六组 32 玩家、20,000 实体的 500 帧回放在 Windows 与 Linux 逐帧一致，另覆盖满世界变形。[规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904) · [飞行与碰撞](projectile-flight.md)
 
-[PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 使用 Rules V27 / State Hash V38 / Replay V36，配置角度门控、转弯倍率和跨格余量，调整绕障平滑、让格、编队和静态连通域预检。[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 已通过；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 覆盖 32 玩家、20,000 存活实体各配置 500 帧并比较双平台哈希。回放不测窗口手感或实际混战渲染性能。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。客户端改动保持 V27 / V38 / V36；实机窗口手感和 GPU 性能待测。[纯 INI 用例](../crates/engine-sim/tests/pathfinding_feel.rs)
+[PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 使用 Rules V27 / State Hash V38 / Replay V36，配置角度门控、转弯倍率和跨格余量，调整绕障平滑、让格、编队和静态连通域预检。[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 已通过；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 覆盖 32 玩家、20,000 存活实体各配置 500 帧并比较双平台哈希。回放不测窗口手感或实际混战渲染性能。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。客户端改动保持 V27 / V38 / V36；实机窗口手感和 GPU 性能待测。[纯 INI 用例](../crates/engine-sim/tests/movement/pathfinding_feel.rs)
 
 当前子格批次使用 **Rules V32 / State Hash V44 / Replay V43**。实体或其静态移动器以纯 INI 选择 1、3、5 个槽；实体显式配置优先，缺省为 1，同一格仅同 House 同布局共享，显式 1×1 footprint 可共享，多格和蓝图占整格，不同 House（含盟友）互斥。普通实体的布局在临时移动器覆盖期间保持稳定，位置与占格索引由事务维护，表现层读取真实位置，不叠加第二次偏移。本机纯 INI 回归覆盖出生、预留、死亡、变形和拓扑事务，非中心直线及途中遇占用后的回退，客户端无头快照核对 XY；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)已完成，窗口手感待实测。[参数与验收范围](rule-compiler.md#地形材料与移动) · [参考对照](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)
 
@@ -198,7 +200,7 @@ flowchart TD
    - **计时器与声明式 `Status`**。计时器提供 `Reset`、`Cancel`、`AddDuration` 和 `TriggeredTimes`。每实体每种状态保留一个挂载，支持数值修饰、周期脉冲、同步伤害响应、禁用和移除条件。同一实体同时到期的脉冲从同一前态求值。视觉层和多层叠加是后续设计。[状态契约](status.md)
    - **效果组合与死后归属**。事件可用 `Set` 合并写入、用 `Sequence` 编排同帧阶段、用 `SearchArea` 重新绑定 `Target`。投射物、地格与一次性信号保存 `CasterHouse` 和来源句柄。来源失效后仍可向原 House 归账。独立导引者、`CasterTemplate` 和跨帧角色续体另行验收。[串联效果](effect-sequences.md) · [阵营归属](damage-primitives.md)
    - **细粒度微调开关与双层预设等价法则**：各类细节行为微调 flag（边界条件、免疫/穿透/继承/索敌限制等）保留为原语与管线上的正交一等参数，不退化为孤立特化业务模块；护盾、导弹拦截等高层能力均由底层原语组合而成，同时可通过纯 INI `Preset` 与 `PresetCompat` 暴露简洁语法（例如 `Interceptor.Range` 直接映射为底层 `SearchArea.Radius`），`Preset` 参数类型覆盖 `Name` / `Int` / `Fixed` / `Bool` / `List`。
-   - **按交互标签查询抛射体**。默认索敌遍历生命值分桶，显式 `IndexTag` 查询相应的独立标签分桶。点防御已通过 `Interceptable` 标签、`SearchArea` 和敌方筛选完成纯 INI 运行验收。混战候选开销列入 M5。[空间查询 ADR](adr-search-filter-cooldown.md) · [点防御回归](../crates/engine-sim/tests/status_presets.rs)
+   - **按交互标签查询抛射体**。默认索敌遍历生命值分桶，显式 `IndexTag` 查询相应的独立标签分桶。点防御已通过 `Interceptable` 标签、`SearchArea` 和敌方筛选完成纯 INI 运行验收。混战候选开销列入 M5。[空间查询 ADR](adr-search-filter-cooldown.md) · [点防御回归](../crates/engine-sim/tests/status_and_events/status_presets.rs)
    - **`TransformEntity(Inherit=...)` 与 6 个必备控制原语**：原生提供变形替换效果器（可选继承血量比例、经验、计数器、标签、归属、挂载态），并将社区高频痛点控制操作直接纳入标准 `EffectOp`：`ForceMission`、`ClearTarget`、`TransferOwner` / `RecordOwner` / `RestoreOwner`、`SetLocomotorOverride`（磁电磁力波强改移动方式）、`SetControlFlags`（混乱毒气友军寻敌与忽略玩家指令）、`PreventDeath`。
 4. **遭遇战 AI 归位原子骨架**
    - 原版遭遇战 AI 不另起孤立大系统：`AIBasePlanningSide` 归入基地布局策略，AI 造兵统计与 `AITrigger` 归入 House 级条件/计数器与事件评估，`TaskForce`/`TeamType` 组队执行原语 9 的指令链（承接 `AIScript`）。
@@ -214,7 +216,7 @@ flowchart TD
 8. **多格建筑占地、YR 格网寻路手感与大尺度挂点单位（M3 / M5）**
    - **保留原版 YR 格网寻路与占位手感 + 友军局部让格**：所有移动单位继续使用既有格网 A* 与离散格占位（保留红警干脆停格、敌我卡位与 2 万单位确定性预算，不引入连续物理碰撞体或软排斥推挤）；在此之上增加一条确定性**友军局部主动让格**轻规则（闲置且未锁定的友军在阻塞友军通道、工厂出口或狭窄路口时，优先向相邻空可行格让出 1 格）。
    - **静态多格建筑（M3）**：支持多格占地（如 `2x2`、`3x2`、`4x4`、船厂海陆混合占地与出厂净空位 `Bib`）及“点到最近占地格边缘”的射程/交互测距；移动单位保持轻量格网占用，并以局部邻格轻规则处理碾压（`Crusher` / `Crushable`）与工厂出厂让路。
-   - **动态连通和独立寻路批次（本批）**：8×8 局部连通组件与跨块出口按占格事务有界更新；可碾目标按移动器、阵营和接触条件判断，未知或预算耗尽不会当作墙。静态地形断连可投影，结构封闭不虚报到达。按到期顺序冻结请求，同一只读世界上计算独立路径，再按稳定槽位顺序仲裁提交。长途粗走廊和邻块是优先搜索范围，精细 A* 失败后在同一预算内回退全图，不承诺走廊结果是全图最优。[纯 INI 运行回归](../crates/engine-sim/tests/pathfinding_parity/zone.rs)
+   - **动态连通和独立寻路批次（本批）**：8×8 局部连通组件与跨块出口按占格事务有界更新；可碾目标按移动器、阵营和接触条件判断，未知或预算耗尽不会当作墙。静态地形断连可投影，结构封闭不虚报到达。按到期顺序冻结请求，同一只读世界上计算独立路径，再按稳定槽位顺序仲裁提交。长途粗走廊和邻块是优先搜索范围，精细 A* 失败后在同一预算内回退全图，不承诺走廊结果是全图最优。[纯 INI 运行回归](../crates/engine-sim/tests/movement/pathfinding_parity/zone.rs)
    - **大尺度移动单位（M3 挂点 / M5 净空图）**：写实航空母舰等大型单位不搞离散多格涂色，也不写连续碰撞物理，直接组合两项轻量能力：
      - **`Attachment`** 支持随 `heading` 旋转的局部三维挂点偏移 `(local_x, local_y, local_z)`（M3）：船首/船中/船尾受击与近距测距部位、独立近防炮/舰炮、可击毁局部模块与甲板起降点直接用标准子实体 + `DataLink` 表达；
      - `engine-map` 按地形层预计算 `1 B/格` 静态 **`Clearance` 净空距离图**（M5）。有净空约束的单位沿用 YR 格网 A*，通过 `O(1)` 判定 `clearance >= unit.nav_clearance` 选择足够宽的航道。寻路状态仍按格记录。
@@ -245,9 +247,9 @@ flowchart TD
 
 > 六份仓库夹具均已通过静态编译、引用校验和各自范围的运行时回归；主武器、护盾和生产奖励预设另有与手写规则的等价校验（详情见[路线图](roadmap.md)与各专题契约文档）。
 
-1. [条件武器槽与抛射体](../crates/engine-schema/tests/fixtures/rule_compiler/01_weapons.ini)：已验收条件选炮、发射、飞行与命中。[武器运行回归](../crates/engine-sim/tests/golden_weapons.rs)
+1. [条件武器槽与抛射体](../crates/engine-schema/tests/fixtures/rule_compiler/01_weapons.ini)：已验收条件选炮、发射、飞行与命中。[武器运行回归](../crates/engine-sim/tests/combat/golden_weapons.rs)
 2. [矿车与精炼厂](../crates/engine-schema/tests/fixtures/rule_compiler/02_harvesting.ini)：已验收固定路线、原子计数器转移及本 House 卸货；完整采矿自治已升级为通用采集循环。[生产与经济回归](production.md) · [战术自治](tactical-autonomy.md)
-3. [黄金护盾原稿](../crates/engine-schema/tests/fixtures/rule_compiler/03_shield.ini)：原稿配合测试驱动已验收基础拦截、溢出与同帧受击先于周期恢复；其他护盾用例另验收护甲前改写、盾甲倍率、穿透与单次上限。[基础回归](../crates/engine-sim/tests/damage.rs) · [护甲前回归](../crates/engine-sim/tests/damage_values.rs) · [高级预设回归](../crates/engine-sim/tests/status_presets.rs)
+3. [黄金护盾原稿](../crates/engine-schema/tests/fixtures/rule_compiler/03_shield.ini)：原稿配合测试驱动已验收基础拦截、溢出与同帧受击先于周期恢复；其他护盾用例另验收护甲前改写、盾甲倍率、穿透与单次上限。[基础回归](../crates/engine-sim/tests/combat/damage.rs) · [护甲前回归](../crates/engine-sim/tests/combat/damage_values.rs) · [高级预设回归](../crates/engine-sim/tests/status_and_events/status_presets.rs)
 4. [超时空技能](../crates/engine-schema/tests/fixtures/rule_compiler/04_chronosphere.ini)：已验收有地图跨帧多段选点、捕获组、重定位与取消退款（黄金例聚焦通用多段技能，不承诺逐字复刻原版超时空全部特例）。[主动技能](abilities.md)
 5. [工厂与数据链](../crates/engine-schema/tests/fixtures/rule_compiler/05_factory.ini)：已验收出厂、`Keep`/`Detach` 数据链与集结行为（MTNK 为该示例中的盟军灰熊）。[工厂数据链与集结](production.md#工厂数据链与集结)
 6. [生产奖励与条件触发](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini)：已通过 M3 里程碑运行时验收——雷达在场累计每 10 个动员兵免费向有空位重工排产 1 辆犀牛，覆盖余量保留、雷达离场暂停与恢复补发、队列等待及阵营隔离。[生产与经济回归](production.md) · [规则编译器说明](rule-compiler.md)

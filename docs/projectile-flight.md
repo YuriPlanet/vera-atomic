@@ -35,7 +35,7 @@ Height=3
 
 ## 向量运动参数
 
-`Mode=Ballistic` 和 `Mode=Flight` 均可声明以下向量参数。`Flight` 接入悬停和最低速度飞行、移动与巡逻命令，并使用实体来源的通用 `RouteCycle`；其参数和逻辑测试不代表原版空军手感的兼容性结论。INI 中填写十进制数，规则与仿真内部采用 Q32.32 定点数。[飞行测试](../crates/engine-sim/tests/air_flight.rs) · [实体路线原稿](../crates/engine-sim/tests/fixtures/route-entity.ini)
+`Mode=Ballistic` 和 `Mode=Flight` 均可声明以下向量参数。`Flight` 接入悬停和最低速度飞行、移动与巡逻命令，并使用实体来源的通用 `RouteCycle`；其参数和逻辑测试不代表原版空军手感的兼容性结论。INI 中填写十进制数，规则与仿真内部采用 Q32.32 定点数。[飞行测试](../crates/engine-sim/tests/vector_flight/air_flight.rs) · [实体路线原稿](../crates/engine-sim/tests/fixtures/route-entity.ini)
 
 | 参数 | 含义和缺省值 |
 | --- | --- |
@@ -50,7 +50,7 @@ Height=3
 | `InitialAim`、`LaunchVelocity` | `InitialAim=Full`（缺省，兼容 `yes`）使用三维目标方向，`None`（兼容 `no`）不添加目标初速度，`Horizontal` 只按水平面指向目标；`LaunchVelocity=Vector3(x,y,z)` 是以格/帧填写的独立偏移，始终叠加到求得的初速度上。`BallisticAim=yes` 时优先采用弹道解算，再叠加偏移。 |
 | `Scatter`、`Lifetime` | 发射时确定的最大水平散布距离（格）及寿命（帧），缺省 0 和 3600。持续可控的 `Flight` 不按寿命自动退场；其运行能力要求 `Scatter=0` 和缺省寿命，需定时退场时使用独立 INI 计时器。 |
 
-持续可控 `Flight` 的出生必须有地图；它使用玩家航点或通用路线目标转向，不接受 `BallisticAim`、非零 `FlightTime`、`HomingDelay` 或 `HomingAltitude`。`CirclingRadius` 给出无航点时的盘旋目标半径，速度和转向率仍决定实际可达轨迹。活动飞行实体不支持蓝图、多格占地、容器或挂接；现有 `Eff_ApplyImpulse` 不叠加到常态 `Flight`。若落地没有合法格，实体保持空中阻塞态，由 INI 效果决定移除或恢复升力；成功落地后不会自动再次起飞。[运行验收](../crates/engine-sim/tests/air_flight.rs)
+持续可控 `Flight` 的出生必须有地图；它使用玩家航点或通用路线目标转向，不接受 `BallisticAim`、非零 `FlightTime`、`HomingDelay` 或 `HomingAltitude`。`CirclingRadius` 给出无航点时的盘旋目标半径，速度和转向率仍决定实际可达轨迹。活动飞行实体不支持蓝图、多格占地、容器或挂接；现有 `Eff_ApplyImpulse` 不叠加到常态 `Flight`。若落地没有合法格，实体保持空中阻塞态，由 INI 效果决定移除或恢复升力；成功落地后不会自动再次起飞。[运行验收](../crates/engine-sim/tests/vector_flight/air_flight.rs)
 
 `Status.OverrideLocomotor` 可引用移动器，`OverridePriority` 缺省为 0，数值较高的活动状态优先。最高优先级的多个状态指向同一移动器时兼容；指向不同移动器时发生冲突，地面移动暂停，非显式冲量记录冲突诊断，不按状态名称选择赢家。地面单位不会因为挂载向量移动器而自动离地。`Eff_ApplyImpulse(目标,原点,x,y,z,径向量[,移动器])` 将世界坐标三维偏移与从原点指向目标的径向量相加；正径向量推开，负值拉近。指定的移动器优先于状态覆盖和实体基础移动器，且须支持向量运动。[静态签名原稿](../crates/engine-schema/tests/vector_rules.rs) · [冲量与安全落地运行测试](../crates/engine-sim/src/airborne/tests.rs)
 
@@ -96,17 +96,17 @@ Effect=Eff_DestroyEntity(Self)
 
 `CellSpread` 缺省为 0，只伤害选择器对应的实体，正范围最多 16 格。从规则 V14 起，正范围的 `SplashShape` 缺省为 `Circle`，按 XY 欧氏距离包含半径边界并计算衰减。依赖旧方形范围的 INI 应显式填写 `SplashShape=Square`，按切比雪夫距离计算衰减。两种形状均从中心的 1 线性插值到边界的 `PercentAtMax`（缺省 1），再应用护甲倍率。
 
-范围伤害以伤害选择器为中心，`SplashLayer` 和 `SplashSurfaceId` 缺省为 `Ground` 与 0。`SplashLayer=Air` 可选中有生命值的空中实体；`Sphere` 按 XYZ 绝对高度计算距离和衰减。圆、方、球共用索引及每帧 65,536 次块和候选访问预算。耗尽时放弃整个事件桶或自动开火意图，命中另计派生事件预算。[防空溅射测试](../crates/engine-sim/tests/area_weapons.rs) · [溅射回归](../crates/engine-sim/src/splash.rs)
+范围伤害以伤害选择器为中心，`SplashLayer` 和 `SplashSurfaceId` 缺省为 `Ground` 与 0。`SplashLayer=Air` 可选中有生命值的空中实体；`Sphere` 按 XYZ 绝对高度计算距离和衰减。圆、方、球共用索引及每帧 65,536 次块和候选访问预算。耗尽时放弃整个事件桶或自动开火意图，命中另计派生事件预算。[防空溅射测试](../crates/engine-sim/tests/combat/area_weapons.rs) · [溅射回归](../crates/engine-sim/src/splash.rs)
 
 地面与非地面生命实体共享分块索引链接存储。空中溅射只遍历非地面分链。同块放入 2,048 个地面实体与一个空中实体时，空中查询仍只进行一次块访问及一次候选访问。[索引回归](../crates/engine-sim/src/spatial/tests.rs)
 
 范围查询按既定提交顺序先到先使用预算，耗尽后本帧后续查询退避，持续高负载下后续查询可能反复无法执行。普通自动索敌另有轮转起点与独立工作预算，该轮转不保证范围查询公平。
 
-自动武器通过共享效果执行器提交直击或实体发射，开火筛选由 `SearchArea` 和 `TargetFilter` 提供。弹丸从下一帧起处理出生并移动。到达事件沿用发射火力快照，可通过具名 `Source=` 选择其他来源并使用其火力。[火力归属回归](../crates/engine-sim/tests/projectile_firepower.rs) · [当前录像版本](../README.md#工作区与验证)
+自动武器通过共享效果执行器提交直击或实体发射，开火筛选由 `SearchArea` 和 `TargetFilter` 提供。弹丸从下一帧起处理出生并移动。到达事件沿用发射火力快照，可通过具名 `Source=` 选择其他来源并使用其火力。[火力归属回归](../crates/engine-sim/tests/vector_flight/projectile_firepower.rs) · [当前录像版本](../README.md#工作区与验证)
 
 ## 四步原语评审
 
 1. **拆解。** 发射实体产生有生命周期的飞行状态；自动武器以阵营、标签、条件、与范围筛选目标；到达时使用现有事件节点和效果列表。飞行按活动状态推进，不新增逐帧 ECA 或玩法专用循环。
 2. **检查专属键。** `Trajectory`、`Height`、`FlightTime`、`Scatter`、`TurnRate` 和 `Lifetime` 描述轨迹与约束；`CellSpread`、`PercentAtMax` 描述距离衰减。它们不命名某种武器或玩法。特定游戏里的对应别名与预设映射尚未实现，不能把这些字段当成原版兼容性结论。
-3. **替换筛选和叶子。** 现有纯 INI 回归覆盖到达后增加计数器、到达后设置标签，以及自动选敌后用伤害拦截有生命值的飞行实体。默认索敌枚举生命值候选，显式 `IndexTag` 可枚举带标签的无生命值实体。点防御使用区域查询和销毁效果拦截 `Interceptable` 飞行实体。[弹道组合回归](../crates/engine-sim/tests/projectile_combinations.rs) · [黄金武器回归](../crates/engine-sim/tests/golden_weapons.rs) · [点防御回归](../crates/engine-sim/tests/status_presets.rs)
+3. **替换筛选和叶子。** 现有纯 INI 回归覆盖到达后增加计数器、到达后设置标签，以及自动选敌后用伤害拦截有生命值的飞行实体。默认索敌枚举生命值候选，显式 `IndexTag` 可枚举带标签的无生命值实体。点防御使用区域查询和销毁效果拦截 `Interceptable` 飞行实体。[弹道组合回归](../crates/engine-sim/tests/vector_flight/projectile_combinations.rs) · [黄金武器回归](../crates/engine-sim/tests/combat/golden_weapons.rs) · [点防御回归](../crates/engine-sim/tests/status_and_events/status_presets.rs)
 4. **最小增量与验证。** 热路径负责活动飞行状态、轨迹和有界空间接触；筛选、标签、计数、伤害和销毁沿用现有具名原语。正交参数的合法范围、目标复用、路径高度、散布复现、阻挡、三维范围伤害和事件链预算均有测试；空中实体之间的连续碰撞不在本切片内。

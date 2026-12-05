@@ -1,22 +1,12 @@
 # VERA Atomic 文档总索引
 
-应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译。`vera-headless` 提供 `run`、`record`、`verify`、`bench`、`spawn` 五个动词，可仅启用 `app` 运行。当前格式保持 **Rules V32 / State Hash V44 / Replay V43**；两份黄金录像各 500 帧本机逐帧核验通过。窗口短帧与真实素材 GPU 定向检查不等同于实机手感或规模性能验收，双平台结果以最终 CI 为准。
+应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层。`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译。`vera-headless` 提供 `run`、`record`、`verify`、`bench`、`spawn` 五个动词，可仅启用 `app` 运行。PR2 的两份黄金录像各 500 帧本机逐帧核验通过。窗口短帧与真实素材 GPU 定向检查不等同于实机手感或规模性能验收，双平台结果以最终 CI 为准。
 
-> **基线与状态**：已验收历史基线为 **Rules V25 / State Hash V34 / Replay V32**，对应 M0–M4b 与 Locomotor V2。M4c-1 双平台规模回放已通过；#61、纯 INI 画布 #62 和[零升版修补 #63](https://github.com/YuriPlanet/vera-atomic/pull/63) 已合并，其基线为 **Rules V26 / State Hash V35 / Replay V33**。#64 的操作账本与实体位姿代码为 **Rules V26 / State Hash V36 / Replay V34**；四项本地门禁与双平台规模回放已通过，见 [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)。实机手感仍待复验；本批已进行[无头混战测量](roadmap.md#技能生命周期混战测量)。
->
-> **总入口**：[工程约束合同](../AGENTS.md) · [项目概览与验证命令](../README.md)
+> 当前格式为 **Rules V32 / State Hash V44 / Replay V43**。[路线图](roadmap.md)记录历史基线、回放及各项验收边界。
 
-生产是技能的真子集，队列和产物落位的特化建立在共享技能与操作账本之上；参见[技能](abilities.md)和[生产](production.md)。
+> [项目概览](../README.md) · [工程约束](../AGENTS.md) · [手测与四档测试](manual-testing.md)
 
-[PR #66](https://github.com/YuriPlanet/vera-atomic/pull/66) 统一自由空间运动体，格式为 Rules V26 / State Hash V37 / Replay V35；Windows 与 Linux 六组 32 玩家、20,000 实体规模回放各 500 帧逐帧一致，并覆盖满世界变形。[规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904) · [飞行与碰撞](projectile-flight.md)
-
-[PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 的代码格式为 Rules V27 / State Hash V38 / Replay V36；[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 与 [双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 已通过，规模回放覆盖 32 玩家、20,000 存活实体各配置 500 帧及双平台哈希比较。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。格式保持 V27 / V38 / V36；实机窗口手感和 GPU 性能待测。[移动规则](rule-compiler.md#地形材料与移动) · [验收原稿](../crates/engine-sim/tests/pathfinding_feel.rs)
-
-当前子格批次格式为 **Rules V32 / State Hash V44 / Replay V43**。`SubCellSlots` 可在实体或静态移动器上声明 1、3、5 个位置；实体显式配置优先，默认 1。仅同 House、同布局的实体可共享一格，显式单格 footprint 可共享，多格与蓝图占整格；普通实体的布局不随临时移动器覆盖变化。本机无头行为和录像回归已运行，[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)已完成，窗口体验待实测。[规则语法](rule-compiler.md#地形材料与移动) · [验收记录](roadmap.md#当前基线与阶段总览) · [参考轨迹及差异](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)
-
-上一批寻路工作已合并：8×8 局部组件跟踪动态结构，静态地形断连可投影，动态封门不报告到达；路径任务稳定提交并在预算内回退完整搜索。[双平台无头对照](roadmap.md#寻路专题无头规模对照)不代表窗口体验或 GPU 性能。
-
-实体同名标签可在编译期按全局和实体配置控制，规则、哈希与回放格式保持不变。[配置及回归范围](rule-compiler.md)
+测试入口分为 `ci`、`gpu`、`retail`、`scale`。窗口客户端通过 `scripts/play.ps1` 启动，前置条件和各档参数见手测说明。
 
 ---
 

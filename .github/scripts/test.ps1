@@ -142,7 +142,7 @@ try {
             }
             & "$PSScriptRoot/run-m2-scale.ps1" -Binary $Binary -OutputDirectory $OutputDirectory -Suite $Suite
             if ($Suite -eq 'default') {
-                & cargo test --release --locked -p engine-sim --test topology_write_conflicts full_world_transform_reuses_storage_and_external_id_slots -- --ignored --exact --nocapture | Tee-Object -FilePath (Join-Path $OutputDirectory 'transform.log')
+                & cargo test --release --locked -p engine-sim --test topology_and_objects suite::topology_write_conflicts::full_world_transform_reuses_storage_and_external_id_slots -- --ignored --exact --nocapture | Tee-Object -FilePath (Join-Path $OutputDirectory 'transform.log')
                 if ($LASTEXITCODE -ne 0) { throw "Scale transformation test failed with exit code $LASTEXITCODE" }
             }
         }

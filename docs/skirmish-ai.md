@@ -13,7 +13,7 @@ cargo run --locked -p engine-client --no-default-features --features app --bin v
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-ai-skirmish "$scene/scene.ini" "$scene/rules.ini" $replay
 ```
 
-这个 48×28 格的合成场景为双方配备基地车、矿车与一支小队。矿石每单位折算 25，宝石折算 50，共用 `Money`。两种矿物的独立账户由采集专项回归覆盖。电厂产出随生命值变化，低电使在建工时按半速累计，同类工厂每档叠加 1.25 倍。已落位基地设施拥有 `BaseCore` 标签，失去最后一项后结算败北。围墙作为占格实体参与战斗。[场景原稿](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/classic-ai/scene.ini) · [规则入口](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/classic-ai/rules.ini) · [采集专项](../crates/engine-sim/tests/gather.rs)
+这个 48×28 格的合成场景为双方配备基地车、矿车与一支小队。矿石每单位折算 25，宝石折算 50，共用 `Money`。两种矿物的独立账户由采集专项回归覆盖。电厂产出随生命值变化，低电使在建工时按半速累计，同类工厂每档叠加 1.25 倍。已落位基地设施拥有 `BaseCore` 标签，失去最后一项后结算败北。围墙作为占格实体参与战斗。[场景原稿](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/classic-ai/scene.ini) · [规则入口](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/classic-ai/rules.ini) · [采集专项](../crates/engine-sim/tests/production/gather.rs)
 
 以下是旧版 V32 场景的历史观测，并非当前修改后的验收结果。
 

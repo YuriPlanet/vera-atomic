@@ -1,6 +1,6 @@
 # 通用地格效果基线
 
-运行时验收直接编译 [tile-effects.ini](../crates/engine-sim/tests/fixtures/tile-effects.ini) 和护盾叠层 [tile-shield-overlay.ini](../crates/engine-sim/tests/fixtures/tile-shield-overlay.ini)，行为见 [地格测试](../crates/engine-sim/tests/tile_effects.rs) 与 [录像测试](../crates/engine-net/tests/tile_effects_replay.rs)。它们验证通用持续地格伤害，不宣称原版辐射兼容。
+运行时验收直接编译 [tile-effects.ini](../crates/engine-sim/tests/fixtures/tile-effects.ini) 和护盾叠层 [tile-shield-overlay.ini](../crates/engine-sim/tests/fixtures/tile-shield-overlay.ini)，行为见 [地格测试](../crates/engine-sim/tests/status_and_events/tile_effects.rs) 与 [录像测试](../crates/engine-net/tests/tile_effects_replay.rs)。它们验证通用持续地格伤害，不宣称原版辐射兼容。
 
 `[TileEffect:X]` 声明正整数帧 `Duration`、`Interval` 和具名 `Signal`。到期向当前占用实体派发 `OnCustomSignal`，由 INI 配置条件、弹头和效果。`Eff_ApplyTileEffect(Self|Source|Target,X)` 向所选实体当前格提交调度。仿真初始化检查地图、选择器和信号订阅。
 
