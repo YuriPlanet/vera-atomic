@@ -15,10 +15,25 @@ impl Sim {
             }
             return;
         }
-        if matches!(
-            action,
-            MotionAction::Contact { .. } | MotionAction::ContactDeferred
-        ) {
+        if let MotionAction::Contact { target, cell } = action {
+            if self
+                .movement
+                .units
+                .get(entity.slot)
+                .is_some_and(|unit| unit.last_contact == Some((target, cell)))
+            {
+                self.commit_motion(MotionDelta {
+                    entity,
+                    action: MotionAction::Blocked(None),
+                });
+            }
+            return;
+        }
+        if matches!(action, MotionAction::ContactDeferred) {
+            self.commit_motion(MotionDelta {
+                entity,
+                action: MotionAction::Blocked(None),
+            });
             return;
         }
         if matches!(action, MotionAction::CancelPendingYield) {
@@ -214,6 +229,8 @@ impl Sim {
                         movement.occupancy.insert(to, entity);
                     }
                     anchor.cell = Some(to);
+                    unit.retries = 0;
+                    unit.replans = 0;
                 }
                 anchor.facing = facing;
                 if arrived {
@@ -259,8 +276,10 @@ impl Sim {
                 if unit.retries >= RETRY_LIMIT {
                     unit.retries = 0;
                     unit.path.clear();
-                    unit.replans += 1;
-                    if unit.replans >= RETRY_LIMIT {
+                    let exhausted = unit.replans
+                        >= self.rules.pathfinding.replan_urgency_steps[2].max(RETRY_LIMIT);
+                    unit.replans = unit.replans.saturating_add(1);
+                    if exhausted {
                         if unit.force_movement
                             || unit
                                 .orders
@@ -272,7 +291,6 @@ impl Sim {
                             if unit.chase_destination.is_some() {
                                 unit.chase_attempt = unit.chase_attempt.wrapping_add(1);
                             }
-                            unit.replans = 0;
                             movement.active.set(i, false);
                             movement.diagnostics.push(MovementDiagnostic {
                                 frame: self.frame,
@@ -300,7 +318,7 @@ impl Sim {
                             }),
                         );
                     }
-                    if unit.orders.is_empty() {
+                    if unit.orders.is_empty() && unit.chase_destination.is_none() {
                         movement.active.set(i, false);
                     } else {
                         let request = (self.frame, entity);
@@ -406,6 +424,7 @@ impl Sim {
                 points: vec![anchor.cell.expect("active anchor")],
                 kind: OrderKind::ForceHold,
                 index: 0,
+                forward_yield_used: false,
             });
             movement.active.set(i, false);
         } else if unit.orders.is_empty() {

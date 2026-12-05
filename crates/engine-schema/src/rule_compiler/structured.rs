@@ -30,8 +30,10 @@ pub(super) fn merge(
                 field.kind,
                 "Preset" | "PresetSection" | "PresetBinding" | "PresetCompat" | "EntityDefaults"
             );
-        let singleton_ok =
-            !matches!(field.kind, "EntityDefaults" | "ElevationModel") || field.name == "Global";
+        let singleton_ok = !matches!(
+            field.kind,
+            "EntityDefaults" | "ElevationModel" | "Pathfinding"
+        ) || field.name == "Global";
         let valid_field = !field.key.trim().is_empty()
             && !field.key.contains(['=', ';', '\r', '\n'])
             && !field.value.contains([';', '\r', '\n'])

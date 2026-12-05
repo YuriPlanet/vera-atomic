@@ -421,9 +421,23 @@ fn classic_low_power_retimes_an_order_already_under_construction() {
 fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
     let rules = preset("rules.ini");
     let ai = preset("ai.ini");
-    let scene = preset("scene.ini");
-    let mut first = open(&scene, &rules, None).unwrap();
-    let mut second = open(&scene, &rules, None).unwrap();
+    let scene_path = preset("scene.ini");
+    let scene_text = std::fs::read_to_string(&scene_path).unwrap();
+    // A pair of idle scouts exchange ordinary delayed tank shells after
+    // initialization, while both commanders continue the authored match.
+    let scene = SceneFile::parse(
+        &scene_path.to_string_lossy(),
+        &format!(
+            "{scene_text}\n[Spawn:WestScout]\nTemplate=Tank\nHouse=0\nCell=20,25\n\
+             [Spawn:EastScout]\nTemplate=Tank\nHouse=1\nCell=24,25\n"
+        ),
+    )
+    .unwrap();
+    let layer = RuleLayerFile::read(&rules).unwrap();
+    let mut first =
+        DemoSession::from_map_with_scene(scene.grid_map().unwrap(), Some(&layer), &scene).unwrap();
+    let mut second =
+        DemoSession::from_map_with_scene(scene.grid_map().unwrap(), Some(&layer), &scene).unwrap();
     let sidebar = preset("sidebar.ini");
     let text = engine_client::ini::read(&sidebar, 256 * 1024).unwrap();
     engine_client::sidebar::SidebarConfig::compile(
@@ -595,8 +609,8 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         "no previously idle unit switched to retaliation"
     );
     assert!(
-        evidence.plant_damage.is_some(),
-        "damaged plants did not lose output"
+        evidence.plant_power_loss.is_some(),
+        "a damaged or destroyed plant did not reduce its house's output"
     );
     assert!(
         evidence.low_power.is_some(),
@@ -677,8 +691,8 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         replayed.len(),
         replayed.last().unwrap()
     );
-    // V40 includes the shared capture rule table in the rules encoding.
-    assert_eq!(digest, 0x4b68_355f_4606_187f);
+    // Includes the opposing scouts in the initialized match scene.
+    assert_eq!(digest, 0xa55b_9e2c_70c8_2a96);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(

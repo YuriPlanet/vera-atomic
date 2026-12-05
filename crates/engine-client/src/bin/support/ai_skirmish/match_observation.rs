@@ -39,7 +39,7 @@ pub(super) struct Evidence {
     pub(super) elevation_shot: Option<u64>,
     pub(super) veteran: Option<u64>,
     pub(super) elite: Option<u64>,
-    pub(super) plant_damage: Option<u64>,
+    pub(super) plant_power_loss: Option<u64>,
     pub(super) low_power: Option<u64>,
     pub(super) faster_factory: Option<u64>,
     pub(super) crate_pickup: Option<u64>,
@@ -176,11 +176,23 @@ impl MatchObservation {
         self.observe_combat(host, frame);
         self.observe_income(host, frame);
         for &(entity, house, hp) in &self.before_plants {
-            if sim.health(entity).is_some_and(|(now, _)| now < hp)
+            let damaged = sim.health(entity).is_some_and(|(now, _)| now < hp);
+            let destroyed = sim.health(entity).is_none()
+                && sim.rule_trace().iter().any(|record| {
+                    record.context.subject == Some(ScopeTarget::Entity(entity))
+                        && matches!(
+                            record.event,
+                            RuleTraceEvent::Bucket {
+                                trigger: Some(EventKind::Death),
+                                ..
+                            }
+                        )
+                });
+            if (damaged || destroyed)
                 && sim.counter(ScopeTarget::House(house), self.supply).unwrap()
                     < self.before_supply[house.0 as usize]
             {
-                self.evidence.plant_damage.get_or_insert(frame);
+                self.evidence.plant_power_loss.get_or_insert(frame);
             }
         }
         for entity in sim.entities() {

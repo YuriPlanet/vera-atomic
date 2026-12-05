@@ -12,6 +12,7 @@ mod motion;
 mod motion_commit;
 mod occupancy;
 mod orders;
+mod path_cost;
 mod relocation;
 mod residual;
 pub(super) mod straight;
@@ -51,6 +52,9 @@ pub(super) fn terrain_allows(
 pub struct MovementWork {
     pub requests: usize,
     pub search_pops: usize,
+    pub searches_by_urgency: [usize; 3],
+    pub path_cost_checks: usize,
+    pub straight_checks: usize,
     pub pending: usize,
     pub candidate_checks: usize,
     pub zone_rejects: usize,
@@ -66,6 +70,8 @@ pub struct MovementWork {
     pub yield_modifier_budget_exhausted: bool,
     pub yields_awarded: usize,
     pub contact_checks: usize,
+    pub contact_discovery_checks: usize,
+    pub contact_dispatch_checks: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +112,7 @@ struct Order {
     points: Vec<CellCoord>,
     kind: OrderKind,
     index: usize,
+    forward_yield_used: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -178,7 +185,6 @@ pub(super) struct Movement {
     diagnostics: Vec<MovementDiagnostic>,
     reservations: MotionReservations,
     deltas: Vec<MotionDelta>,
-    contact_work_remaining: usize,
     contact_seen: Vec<Option<(u64, u32)>>,
 }
 

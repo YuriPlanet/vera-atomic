@@ -1,0 +1,241 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use engine_schema::{
+    IniLayer, PathfindingDef, RuleField, RuleKind, compile_ini, compile_layers,
+    compile_layers_with_defaults,
+};
+
+#[test]
+fn defaults_and_boundaries_are_typed_without_an_extra_cost_ceiling() {
+    let default = compile_ini("default.ini", "").unwrap().rules;
+    assert_eq!(default.pathfinding, PathfindingDef::default());
+    let expected = PathfindingDef {
+        moving_ally_cost: 1,
+        jammed_ally_cost: 4,
+        route_around_ally_cost: 1000,
+        crushable_cost: 8,
+        idle_ally_cost: 20,
+        blocked_neighbor_penalty: 4,
+        jam_lookahead_hops: 10,
+        replan_urgency_steps: [0, 1, 2],
+    };
+    assert_eq!(default.pathfinding, expected);
+    let text = "[Pathfinding]\nMovingAllyCost=4294967295\nJammedAllyCost=4294967295\nRouteAroundAllyCost=4294967295\nCrushableCost=4294967295\nIdleAllyCost=4294967295\nBlockedNeighborPenalty=0\nJamLookaheadHops=65535\nReplanUrgencySteps=0,127,255\n";
+    let rules = compile_ini("bounds.ini", text).unwrap().rules;
+    assert_eq!(rules.pathfinding.moving_ally_cost, u32::MAX);
+    assert_eq!(rules.pathfinding.idle_ally_cost, u32::MAX);
+    assert_eq!(rules.pathfinding.blocked_neighbor_penalty, 0);
+    assert_eq!(rules.pathfinding.jam_lookahead_hops, u16::MAX);
+    assert_eq!(rules.pathfinding.replan_urgency_steps, [0, 127, 255]);
+    let zero_hops = compile_ini("zero.ini", "[Pathfinding]\nJamLookaheadHops=0\n").unwrap();
+    assert_eq!(zero_hops.rules.pathfinding.jam_lookahead_hops, 0);
+}
+
+#[test]
+fn malformed_and_out_of_range_values_report_the_authored_line() {
+    for key in [
+        "MovingAllyCost",
+        "JammedAllyCost",
+        "RouteAroundAllyCost",
+        "CrushableCost",
+        "IdleAllyCost",
+    ] {
+        for value in ["0", "-1", "4294967296", "no"] {
+            let text = format!("[Pathfinding]\n{key}={value}\n");
+            let errors = compile_ini("invalid.ini", &text).unwrap_err();
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.source == "invalid.ini" && e.line == 2),
+                "{key}={value}: {errors:?}"
+            );
+        }
+    }
+    for field in [
+        "BlockedNeighborPenalty=-1",
+        "BlockedNeighborPenalty=4294967296",
+        "JamLookaheadHops=65536",
+        "JamLookaheadHops=-1",
+        "ReplanUrgencySteps=",
+        "ReplanUrgencySteps=0,1",
+        "ReplanUrgencySteps=0,1,2,3",
+        "ReplanUrgencySteps=1,2,3",
+        "ReplanUrgencySteps=0,1,1",
+        "ReplanUrgencySteps=0,2,1",
+        "ReplanUrgencySteps=0,1,256",
+        "Unknown=1",
+    ] {
+        let errors = compile_ini("invalid.ini", &format!("[Pathfinding]\n{field}\n")).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.source == "invalid.ini" && e.line == 2),
+            "{field}: {errors:?}"
+        );
+    }
+    for text in [
+        "[Pathfinding:Named]\n",
+        "[Pathfinding]\n[Pathfinding]\n",
+        "[Pathfinding]\nMovingAllyCost=1\nMovingAllyCost=2\n",
+    ] {
+        assert!(compile_ini("invalid.ini", text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn layers_and_structured_defaults_share_one_singleton() {
+    let defaults = [RuleField {
+        kind: "Pathfinding",
+        name: "Global",
+        key: "MovingAllyCost",
+        value: "17",
+        source: "defaults",
+        line: 7,
+    }];
+    let layers = [
+        IniLayer {
+            name: "base",
+            text: "[Pathfinding]\nJammedAllyCost=11\nMovingAllyCost=3\n",
+        },
+        IniLayer {
+            name: "mod",
+            text: "[Pathfinding]\nMovingAllyCost=9\n",
+        },
+    ];
+    let c = compile_layers_with_defaults(&defaults, &layers).unwrap();
+    assert_eq!(c.rules.pathfinding.moving_ally_cost, 9);
+    assert_eq!(c.rules.pathfinding.jammed_ally_cost, 11);
+    let equivalent = compile_ini(
+        "one",
+        "[Pathfinding]\nMovingAllyCost=9\nJammedAllyCost=11\n",
+    )
+    .unwrap();
+    assert_eq!(c.rules.to_bytes(), equivalent.rules.to_bytes());
+    let no_layers = compile_layers_with_defaults(&defaults, &[]).unwrap();
+    assert_eq!(no_layers.rules.pathfinding.moving_ally_cost, 17);
+    let bad = [RuleField {
+        name: "Other",
+        ..defaults[0]
+    }];
+    assert!(compile_layers_with_defaults(&bad, &[]).is_err());
+    let base = compile_ini("base", "[Entity:Tank]\n[Tag:Mobile]\n").unwrap();
+    let with = compile_ini(
+        "with",
+        "[Pathfinding]\nMovingAllyCost=2\n[Entity:Tank]\n[Tag:Mobile]\n",
+    )
+    .unwrap();
+    for kind in [RuleKind::Entity, RuleKind::Tag] {
+        let ids = |c: &engine_schema::Compilation| {
+            c.symbols
+                .iter()
+                .filter(|entry| entry.kind == kind)
+                .map(|entry| (entry.name.clone(), entry.id))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&base), ids(&with));
+    }
+}
+
+#[test]
+fn every_pathfinding_field_is_in_v31_encoding() {
+    let base = compile_ini("base", "").unwrap().rules;
+    assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 31]);
+    for field in [
+        "MovingAllyCost=2",
+        "JammedAllyCost=5",
+        "RouteAroundAllyCost=999",
+        "CrushableCost=9",
+        "IdleAllyCost=21",
+        "BlockedNeighborPenalty=5",
+        "JamLookaheadHops=11",
+        "ReplanUrgencySteps=0,2,4",
+    ] {
+        let changed = compile_ini("changed", &format!("[Pathfinding]\n{field}\n"))
+            .unwrap()
+            .rules;
+        assert_ne!(base.fingerprint(), changed.fingerprint(), "{field}");
+    }
+    let layers = [
+        IniLayer {
+            name: "base",
+            text: "[Pathfinding]\nMovingAllyCost=7\n",
+        },
+        IniLayer {
+            name: "over",
+            text: "[Pathfinding]\nJammedAllyCost=8\n",
+        },
+    ];
+    assert_eq!(
+        compile_layers(&layers).unwrap().rules.to_bytes(),
+        compile_ini("one", "[Pathfinding]\nJammedAllyCost=8\nMovingAllyCost=7\n")
+            .unwrap()
+            .rules
+            .to_bytes()
+    );
+}
+
+#[test]
+fn slopes_use_positive_q32_and_require_ground_mode() {
+    let defaults = compile_ini("default", "[Locomotor:L]\nMode=Ground\n")
+        .unwrap()
+        .rules;
+    assert_eq!(defaults.locomotors[0].uphill_speed_factor, 1_i64 << 32);
+    assert_eq!(defaults.locomotors[0].downhill_speed_factor, 1_i64 << 32);
+    let rules = compile_ini("slopes", "[Locomotor:L]\nMode=GroundTrack\nSpeed=1\nUphillSpeedFactor=0.75\nDownhillSpeedFactor=1.2\n").unwrap().rules;
+    assert_eq!(rules.locomotors[0].uphill_speed_factor, 3_i64 << 30);
+    assert_eq!(rules.locomotors[0].downhill_speed_factor, 5_153_960_755);
+    assert_ne!(defaults.fingerprint(), rules.fingerprint());
+    for key in ["UphillSpeedFactor", "DownhillSpeedFactor"] {
+        for value in ["0", "-1", "oops", "2147483648"] {
+            let text = format!("[Locomotor:L]\nMode=Ground\n{key}={value}\n");
+            let errors = compile_ini("bad", &text).unwrap_err();
+            assert!(
+                errors.iter().any(|e| e.source == "bad" && e.line == 3),
+                "{text}"
+            );
+        }
+        for mode in ["Flight", "Ballistic", "Teleport"] {
+            assert!(
+                compile_ini("bad", &format!("[Locomotor:L]\nMode={mode}\n{key}=1.2\n")).is_err()
+            );
+        }
+        let tiny = format!("[Locomotor:L]\nMode=Ground\n{key}=0.000000000232830645\n");
+        assert!(compile_ini("tiny", &tiny).is_ok());
+    }
+}
+
+#[test]
+fn nondefault_slope_rejects_fixed_point_underflow_on_usable_terrain() {
+    for key in ["UphillSpeedFactor", "DownhillSpeedFactor"] {
+        let input = format!("[Locomotor:L]\nMode=Ground\nSpeed=0.5\n{key}=0.0000000003\n");
+        let errors = compile_ini("slope.ini", &input).unwrap_err();
+        assert!(
+            errors.iter().any(|error| error.line == 4
+                && error.source == "slope.ini"
+                && error.message.contains("zero speed")),
+            "{errors:?}"
+        );
+        let road = format!(
+            "[Locomotor:L]\nMode=Ground\nSpeed=1\nSpeedByLand=Road(0.5)\n{key}=0.0000000003\n"
+        );
+        assert!(compile_ini("road.ini", &road).is_err());
+        let water = format!(
+            "[Locomotor:L]\nMode=Ground\nSpeed=0.5\nSpeedByLand=Water(0.0000000003)\n{key}=0.75\n"
+        );
+        assert!(compile_ini("ground.ini", &water).is_ok());
+        assert!(
+            compile_ini(
+                "amphibious.ini",
+                &water.replace("Mode=Ground", "Mode=Ground\nSurfaces=Ground|Water")
+            )
+            .is_err()
+        );
+        let blocked = format!(
+            "[Locomotor:L]\nMode=Ground\nSpeed=1\nSpeedByLand=Road(0)\n{key}=0.0000000003\n"
+        );
+        assert!(compile_ini("blocked.ini", &blocked).is_ok());
+    }
+    let prior = "[Locomotor:L]\nMode=Ground\nSpeed=0.5\nSpeedByLand=Road(0.0000000003)\n";
+    assert!(compile_ini("prior.ini", prior).is_ok());
+}

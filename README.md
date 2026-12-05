@@ -13,7 +13,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 [PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 将地面移动升至 Rules V27 / State Hash V38 / Replay V36，覆盖纯 INI 转弯与余量、绕障平滑、局部让格、编队及静态连通域预检。[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 已通过；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 覆盖 32 玩家、20,000 存活实体的各配置 500 帧，并比较两平台哈希；该回放不等同于实际混战渲染性能或窗口手感实测。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。格式保持 V27 / V38 / V36；实机窗口和 GPU 性能待测。[移动规则](docs/rule-compiler.md#地形材料与移动) · [纯 INI 场景](crates/engine-sim/tests/pathfinding_feel.rs)
 
-当前代码格式为 **Rules V30 / State Hash V41 / Replay V40**。规则支持非排他实体同格接触、地格查询与资源写入和回收、有预算的地格生成、具名加权效果及通用归属变更事件；油井通过纯 INI 组合这些能力。录像保存结构化初始场景，并以对应规则与地图复验。对象场景已通过 32 House、20,000 活实体的双平台 500 帧无头规模回放；静态编译、运行行为、零售拾取及规模测量分别见[对象验收记录](docs/roadmap.md#泛对象与资源验收)。用户窗口手感与 GPU 性能仍待实测。[规则语法](docs/rule-compiler.md)
+当前开发代码格式为 **Rules V31 / State Hash V42 / Replay V41**。本批加入纯 INI 寻路代价、拥堵等级和地面坡度速度配置。本机参考语料测试 11 项通过、1 项 PR2 测试忽略；移动与综合战斗两份黄金录像各独立回读 500 帧，第 200 帧输入差分通过。中间轨迹与占格仍有[已记录的差异](crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)；本批完整门禁正在复跑，双平台 CI 与规模验收待完成。[移动配置](docs/rule-compiler.md#地形材料与移动)。上一批 **Rules V30 / State Hash V41 / Replay V40** 的对象场景已通过 32 House、20,000 活实体的双平台 500 帧无头规模回放；静态编译、运行行为、零售拾取及规模测量分别见[对象验收记录](docs/roadmap.md#泛对象与资源验收)。
 
 ---
 
@@ -21,8 +21,8 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
-| **规则与编译** | 分层 INI、`[#include]`、数据驱动 `@Preset` 宏与旧键兼容展开、可配置实体同名标签、循环组全量报错、V30 数值编码与符号表分离、6 套黄金场景静态编译与运行 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移脚本 |
-| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`（含 `Cone`/`Line`）、自动武器与连射、分期停表生产、全玩家共享采集与稀疏瓦片资源、多段选点技能、容器与挂点、陆地蓝图占地、统一 3D 向量运动与三维冲量（含活体抛射），以及空军、地表扫掠碰撞与标签碾压、隐形/反隐与还击、RTS 操控与数据化胜负、V40 回放格式、M4c-1 主动/队列能力与武器条件及费用的本机回归 | M5 32 玩家迷雾与桥梁表面、多格移动与飞行实体间连续碰撞 |
+| **规则与编译** | 分层 INI、`[#include]`、数据驱动 `@Preset` 宏与旧键兼容展开、可配置实体同名标签、循环组全量报错、V31 寻路配置及数值编码与符号表分离、6 套黄金场景静态编译与运行 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移脚本 |
+| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`（含 `Cone`/`Line`）、自动武器与连射、分期停表生产、全玩家共享采集与稀疏瓦片资源、多段选点技能、容器与挂点、陆地蓝图占地、统一 3D 向量运动与三维冲量（含活体抛射），以及空军、地表扫掠碰撞与标签碾压、隐形/反隐与还击、RTS 操控与数据化胜负、Replay V41 两份本机 500 帧独立回读、M4c-1 主动/队列能力与武器条件及费用的本机回归 | M5 32 玩家迷雾与桥梁表面、多格移动与飞行实体间连续碰撞 |
 | **地图与资产** | 原版 `.map` 地形高度、`LandType` 地形材料与八向/直行拉直寻路、局部编队与友军让格、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 及 `.wav`/`audio.bag`/`audio.idx` 只读解码 | 通用 `SurfaceId` 单层桥梁、`Clearance` 净空图、`.vpak` 容器（署名清单与离线内容指纹） |
 | **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，15 TPS 基准+调速与亚帧插值，原生 `cpal` 音频/EVA，TMP/SHP/VXL 深度渲染与 SHP 阴影、Cameo 与中文侧栏、小地图、局内矢量 HUD、Esc 覆层及[纯 INI 声明式画布](docs/ui-layout.md)、[Anytown 完整对局](docs/anytown-skirmish.md)、[应用层遭遇战 AI](docs/skirmish-ai.md)、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 用户窗口手感；M5 实证只读并行/规范态快照与 CnCNet L2 锁步联机（外部 CnCNet 客户端承担局外大厅） |
 
@@ -110,6 +110,8 @@ cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03
 
 从仓库根目录启动 100×100 网格沙盒；素材文件由使用者自行提供，也可以不指定素材目录，使用同一组 INI 与矢量标记：
 
+初始镜头附近有原版样本：AMCV 位于 (4,2)，选中后再次点击它可部署，或选择载具标签点击 DEPLOY；HTNK 位于 (7,7)。两者与沙盒原有样本及电厂测试并存。坦克炮弹使用固定时间的弧线近似，尚未复刻原版弹速或地形碰撞；基地暂不提供建造功能。
+
 ```powershell
 $sandbox = 'crates/engine-client/scenarios/yr-sandbox'
 $layout = 'crates/engine-client/src/bin/support/ui-yr-classic.ini'
@@ -120,7 +122,7 @@ cargo run --locked -p engine-client --bin vera-client -- --grid --scene "$sandbo
 cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- grid "$sandbox/scene.ini" "$sandbox/rules.ini" 100
 ```
 
-Sandbox 页无需选择单位；Lab 页需先选中科技中心，研究完成后限时按钮才会显示。沙盒队列的出口受占格和容量约束，清靶每次最多处理 256 个敌方步兵。`F5` 在当前帧重载表现配置；规则或 AI 的有效内容发生变化时从初始场景重启，录制也从头开始。修改场景本身后重新启动客户端。这里提供的是配置入口，尚不代表图形或音频实机对照验收。
+Sandbox 页无需选择单位；`HIT PWR` 和 `FIX PWR` 可反复观察电厂受损与供电恢复。Lab 页需先选中科技中心，研究完成后限时按钮才会显示。沙盒队列的出口受占格和容量约束，清靶每次最多处理 256 个敌方步兵。`F5` 在当前帧重载表现配置；规则或 AI 的有效内容发生变化时从初始场景重启，录制也从头开始。修改场景本身后重新启动客户端。用户已在窗口中加载零售模型并反馈体验良好；起始格部署及窄道敌军碾压、友军不受伤由无头回归验证，部署尚未完成实机验证。图形与音频的完整对照及 GPU 性能仍待验收。
 #### 声明式侧栏示例
 
 从仓库根目录运行 House 共享队列示例。将两个文件名中的 `sidebar-house` 换成 `sidebar-entity` 可运行按工厂独立排队的示例。

@@ -3,9 +3,32 @@
 
 use super::*;
 
-/// Apply the current cell terrain to the cached authored speed and modifier.
-pub(super) fn terrain_speed(prop_speed: i128, terrain_factor: i64) -> i64 {
-    ((prop_speed * i128::from(terrain_factor)) >> 32).clamp(0, 1_i128 << 32) as i64
+/// Apply terrain and the current grid transition before enforcing the frame cap.
+pub(super) fn terrain_speed(prop_speed: i128, terrain_factor: i64, slope_factor: i64) -> i64 {
+    let terrain = (prop_speed * i128::from(terrain_factor)) >> 32;
+    let speed = if slope_factor == 1_i64 << 32 {
+        terrain
+    } else {
+        terrain.saturating_mul(i128::from(slope_factor)) >> 32
+    };
+    speed.clamp(0, 1_i128 << 32) as i64
+}
+
+/// Select a transition's multiplier from the heights of its adjacent cells.
+pub(super) fn slope_factor(
+    map: &StaticMap,
+    locomotor: &engine_schema::LocomotorDef,
+    from: CellCoord,
+    to: CellCoord,
+) -> i64 {
+    let (Some(from), Some(to)) = (map.cell(from), map.cell(to)) else {
+        return 1_i64 << 32;
+    };
+    match to.height.cmp(&from.height) {
+        std::cmp::Ordering::Greater => locomotor.uphill_speed_factor,
+        std::cmp::Ordering::Less => locomotor.downhill_speed_factor,
+        std::cmp::Ordering::Equal => 1_i64 << 32,
+    }
 }
 
 /// One turn budget per frame. Returning None means the unit turns in place.
@@ -74,4 +97,17 @@ pub(super) fn is_straight(from: CellCoord, to: CellCoord) -> bool {
     let dx = i64::from(to.x) - i64::from(from.x);
     let dy = i64::from(to.y) - i64::from(from.y);
     (dx == 0 && dy == 0) || dx.abs() > 1 || dy.abs() > 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::terrain_speed;
+
+    #[test]
+    fn slope_is_applied_before_the_frame_cap_and_saturates_large_products() {
+        let one = 1_i64 << 32;
+        assert_eq!(terrain_speed(i128::from(2 * one), one, one / 2), one);
+        assert_eq!(terrain_speed(i128::from(i64::MAX), i64::MAX, i64::MAX), one);
+        assert_eq!(terrain_speed(i128::from(one / 2), one, one), one / 2);
+    }
 }

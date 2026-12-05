@@ -3,6 +3,10 @@
 
 use super::*;
 
+#[cfg(test)]
+#[path = "yielding_tests.rs"]
+mod tests;
+
 const MAX_YIELD_MODIFIER_WORK: usize = 65_536;
 
 fn can_yield(unit: &Unit) -> bool {
@@ -13,7 +17,7 @@ fn can_yield(unit: &Unit) -> bool {
 }
 
 impl Sim {
-    /// Stop a final Move only when its adjacent goal area is filled by idle allies.
+    /// Stop adjacent to an idle ally at the goal if it has no legal side exit.
     pub(super) fn should_settle_near_goal(&self, entity: SlotHandle) -> bool {
         if !self.is_alive_slot(entity) {
             return false;
@@ -74,7 +78,7 @@ impl Sim {
             target,
             locomotor.surfaces.0,
             &locomotor.speed_by_land,
-            |_| false,
+            |candidate| candidate != target && self.movement.occupancy.owner(candidate).is_some(),
         ) {
             return false;
         }
@@ -97,6 +101,20 @@ impl Sim {
         if !stationary_ally(target) {
             return false;
         }
+        let Some(blocker) = self.actual_ground_occupant(target) else {
+            return false;
+        };
+        let Some(blocker_locomotor) = self
+            .effective_ground_locomotor(blocker)
+            .ok()
+            .flatten()
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+            .filter(|profile| is_ground_mode(profile.mode) && profile.speed.unwrap_or(0) > 0)
+        else {
+            return false;
+        };
+        let heading_x = i64::from(target.x) - i64::from(current.x);
+        let heading_y = i64::from(target.y) - i64::from(current.y);
         for (dx, dy) in [
             (1_i32, 0_i32),
             (0, 1),
@@ -107,24 +125,21 @@ impl Sim {
             (-1, -1),
             (1, -1),
         ] {
+            if i64::from(dx) * heading_y == i64::from(dy) * heading_x {
+                continue;
+            }
             let Some((x, y)) = target.x.checked_add(dx).zip(target.y.checked_add(dy)) else {
                 continue;
             };
             let cell = CellCoord { x, y };
-            let terrain_open = |cell| {
-                map.cell(cell)
-                    .is_some_and(|terrain| terrain_allows(Some(locomotor), terrain))
-            };
-            if !map.can_cross_surfaces(target, cell, locomotor.surfaces.0)
-                || !terrain_open(cell)
-                || (dx != 0
-                    && dy != 0
-                    && (!terrain_open(CellCoord { x, y: target.y })
-                        || !terrain_open(CellCoord { x: target.x, y })))
-            {
-                continue;
-            }
-            if cell != current && !stationary_ally(cell) {
+            if straight::open_cross(
+                map,
+                target,
+                cell,
+                blocker_locomotor.surfaces.0,
+                &blocker_locomotor.speed_by_land,
+                |candidate| self.movement.occupancy.owner(candidate).is_some(),
+            ) {
                 return false;
             }
         }
@@ -139,7 +154,7 @@ impl Sim {
         blocked: CellCoord,
         forbidden: &[CellCoord],
     ) -> bool {
-        self.request_yield(requester, blocked, forbidden, None)
+        self.request_yield(requester, blocked, forbidden, None, None)
     }
 
     pub(super) fn request_directional_yield(
@@ -154,7 +169,27 @@ impl Sim {
             i64::from(to.x) - i64::from(from.x),
             i64::from(to.y) - i64::from(from.y),
         );
-        self.request_yield(requester, blocked, forbidden, Some(direction))
+        let forward = self.movement.units.get(requester.slot).and_then(|unit| {
+            let order = unit.orders.front()?;
+            if order.kind != OrderKind::Move || unit.force_movement || blocked != to {
+                return None;
+            }
+            let (dx, dy) = (
+                i32::try_from(direction.0).ok()?,
+                i32::try_from(direction.1).ok()?,
+            );
+            if dx.abs() > 1 || dy.abs() > 1 || (dx == 0 && dy == 0) {
+                return None;
+            }
+            let cell = CellCoord {
+                x: blocked.x.checked_add(dx)?,
+                y: blocked.y.checked_add(dy)?,
+            };
+            let goal = unit.effective_path_goal(order.points[order.index]);
+            let permitted = !order.forward_yield_used && blocked != goal && cell != goal;
+            Some((cell, permitted))
+        });
+        self.request_yield(requester, blocked, forbidden, Some(direction), forward)
     }
 
     fn request_yield(
@@ -163,6 +198,7 @@ impl Sim {
         blocked: CellCoord,
         forbidden: &[CellCoord],
         direction: Option<(i64, i64)>,
+        forward: Option<(CellCoord, bool)>,
     ) -> bool {
         self.movement.work.yield_requests += 1;
         let Some(entity) = self.movement.occupancy.owner(blocked) else {
@@ -238,6 +274,9 @@ impl Sim {
                 continue;
             };
             let cell = CellCoord { x, y };
+            if forward.is_some_and(|(forward, _)| cell == forward) {
+                continue;
+            }
             if forbidden.binary_search(&cell).is_err()
                 && straight::open_cross(
                     map,
@@ -251,6 +290,21 @@ impl Sim {
                 destination = Some(cell);
                 break;
             }
+        }
+        let mut used_forward = false;
+        if destination.is_none()
+            && let Some((cell, true)) = forward
+            && straight::open_cross(
+                map,
+                blocked,
+                cell,
+                locomotor.surfaces.0,
+                &locomotor.speed_by_land,
+                |candidate| self.movement.occupancy.owner(candidate).is_some(),
+            )
+        {
+            destination = Some(cell);
+            used_forward = true;
         }
         let Some(destination) = destination else {
             return false;
@@ -280,11 +334,22 @@ impl Sim {
             points: vec![destination],
             kind: OrderKind::YieldPending,
             index: 0,
+            forward_yield_used: false,
         });
         unit.reserved = Some(destination);
         self.movement.occupancy.insert(destination, entity);
         self.movement.active.set(i, true);
         self.movement.work.yields_awarded += 1;
+        if used_forward {
+            self.movement
+                .units
+                .get_mut(requester.slot)
+                .expect("requester has a move")
+                .orders
+                .front_mut()
+                .expect("requester has an order")
+                .forward_yield_used = true;
+        }
         true
     }
 }

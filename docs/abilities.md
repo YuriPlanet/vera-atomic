@@ -1,6 +1,6 @@
 # 主动技能与多段选点
 
-> 当前技能生命周期迁移代码使用 Rules V28 / State Hash V39 / Replay V37。本批验收以实际运行记录为准。历史基线与验证范围见[文档索引](README.md)。
+> 技能生命周期迁移批次使用 Rules V28 / State Hash V39 / Replay V37。该批验收以实际运行记录为准；当前格式与历史基线见[文档索引](README.md)。
 
 `RequestAbility` 带玩家 House、施法实体和能力 ID。成功请求后，可从只读快照取得 `CastId`，用 `SelectAbilityTarget` 提交实体或格子，用 `CancelOperation` 的 `EntityCast` 目标取消指定会话。命令入口校验施法者及其 House，过期 ID 无法操作新会话。同一实体可以同时持有不同能力的直接施法会话，同一能力已有直接会话时再次直接请求会返回 `Busy`。队列操作由各自订单和队列容量约束，瞬时武器开火不占用直接施法会话。
 

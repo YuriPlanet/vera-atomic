@@ -8,7 +8,7 @@
 
 调用方也可向 `compile_layers_with_defaults` 提供有来源和行号的结构化字段作为最低优先层，仍经过同一预设展开与规则编译；普通 INI 层按键覆盖这些字段。对于同一预设，较高优先的显式调用覆盖较低优先的兼容字段，较高优先的兼容字段也可覆盖较低优先的显式调用；同优先级同时使用二者仍报错。普通 INI 各层之间沿用既有冲突规则。[字段合并和来源回归](../crates/engine-schema/tests/structured_fields.rs)
 
-规则节涵盖 `Tag`、`Counter`、`Entity`、`Event`、`Condition`、`Effect`、`Ability`、`Filter`、`WeaponSlot`、`UiBinding`、`CastStep`、`DataLink`、`QueueManager`、`UiButton`、`UiSlot`、`UiPanel`、`Locomotor`、`Armor`、`Warhead`、`TileEffect`、`TileResource`、`SearchArea`、`ValueExpr`、`CellPlacement`、`CellQuery` 和 `Status`。编译器拒绝未知字段、未知操作和错误引用。`Counter` 必须提供 `Scope`、`Min`、`Max`、`Initial`，`Event` 必须提供 `Event`，`DataLink` 必须提供 `OnSourceLost`，`ValueExpr` 必须提供 `Expr`。`UiSlot.Color` 统一校验槽颜色。[节与字段](../crates/engine-schema/src/rule_compiler/compile.rs) · [操作签名](../crates/engine-schema/src/rule_compiler/ops.rs) · [六个静态编译原稿](../crates/engine-schema/tests/fixtures/rule_compiler/)
+规则节涵盖 `Tag`、`Counter`、`Entity`、`Event`、`Condition`、`Effect`、`Ability`、`Filter`、`WeaponSlot`、`UiBinding`、`CastStep`、`DataLink`、`QueueManager`、`UiButton`、`UiSlot`、`UiPanel`、`Locomotor`、`Armor`、`Warhead`、`TileEffect`、`TileResource`、`SearchArea`、`ValueExpr`、`CellPlacement`、`CellQuery` 和 `Status`，另有单例节 `[Pathfinding]`、`[ElevationModel]` 与 `[EntityDefaults]`。编译器拒绝未知字段、未知操作和错误引用。`Counter` 必须提供 `Scope`、`Min`、`Max`、`Initial`，`Event` 必须提供 `Event`，`DataLink` 必须提供 `OnSourceLost`，`ValueExpr` 必须提供 `Expr`。`UiSlot.Color` 统一校验槽颜色。[节与字段](../crates/engine-schema/src/rule_compiler/compile.rs) · [操作签名](../crates/engine-schema/src/rule_compiler/ops.rs) · [六个静态编译原稿](../crates/engine-schema/tests/fixtures/rule_compiler/)
 
 标签条件使用 `Cond_HasTag(Actor,Harvester)`，第三个可选布尔参数可指定是否存在。计数器比较使用 `Cond_CounterGT(Actor,Cnt_OreLoad,0)`、`Cond_CounterGTE` 或 `Cond_CounterLT`，均显式指定选择器。标签和计数器效果分别使用 `Eff_SetTag(Child,Upgrade_A1,true)` 和 `Eff_AddCounter(Self,Cnt_OreLoad,1)`；选择器会保留在类型化规则中。
 
@@ -46,6 +46,23 @@ LandTypes=Clear,Rough
 ```
 
 `Surfaces` 决定允许使用的表面，可用 `Ground`、`Water`、`Air`，用 `|` 组合。地面模式缺省 `Ground`，`Flight` 和 `Ballistic` 缺省 `Air`；声明 `Air` 本身不会使地面单位自动离地。地图材料为 `Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving`。`SpeedByLand` 的各项是基础 `Speed` 的倍率，可填写 0 至 16；未列出的材料缺省为 1，倍率 0 禁止进入该材料。不同速度表项的声明顺序不影响结果。
+
+单例 `[Pathfinding]` 的键可以逐项配置，同层重复节或键报错，不同层按键覆盖；未填字段使用下表缺省值。前五项为正整数，作为附加费用加到横向 10 或斜向 14 的基础边长上；`BlockedNeighborPenalty` 在存在符合条件的硬阻挡邻格时为该步额外增加一次非负费用。
+
+| 键 | 缺省值 | 含义 |
+| :--- | ---: | :--- |
+| `MovingAllyCost` | 1 | 前瞻未发现堵链的移动友军 |
+| `JammedAllyCost` | 4 | 堵链或较高重规划等级下的移动友军 |
+| `RouteAroundAllyCost` | 1000 | 最高重规划等级下的移动友军，以及途中无法及时让开的可让格友军 |
+| `CrushableCost` | 8 | 符合碾压条件的非友军占格者 |
+| `IdleAllyCost` | 20 | 可让格的静止友军 |
+| `BlockedNeighborPenalty` | 4 | 有符合条件的硬阻地面单位邻格时每步追加一次的费用 |
+| `JamLookaheadHops` | 10 | 堵链前瞻最大跳数；0 不做前瞻并保守按堵链处理 |
+| `ReplanUrgencySteps` | `0,1,2` | 三档重规划次数阈值，首项为 0 且严格递增，例如 `0,2,5` |
+
+前五个费用及邻格罚使用 `u32`，前瞻跳数使用 `u16`，阈值各使用 `u8`；前瞻和搜索受共享工作预算限制。邻格罚只检查边本身可通过、实际有占格且占格者使用地面移动器的硬阻候选，存在一个即增加一次；地图外、不可通行地形及建筑自身不收此邻格罚。建筑占格、不可碾压敌人等硬阻条件仍不放行。终点仍需满足通行条件，但不计占用附加费用和邻格罚，避免共同终点费用影响路线选择。斜向跨角仍须检查两侧是否可通过。普通 Move 在侧向不可让且前格合法时，可让闲置友军向前让一格；同一条 Move 最多成功一次，且不能把该友军让入此 Move 的终点。地面实体仍保持整格独占。[运行回归](../crates/engine-sim/tests/congestion_pathfinding.rs)
+
+当前静态连通域仅由地形、地表与地材构建；目标不属于起点连通域时，在预算内按距离顺序寻找该域可用格，候选避开占格与同阵营目标认领。它尚不将动态建筑和围墙纳入连通域，也不代表隔海投影或子格行为已与参考系统对齐。字段静态编译原稿见[规则测试](../crates/engine-schema/tests/pathfinding_rules.rs)。限定参考语料本机 11 项通过、1 项 PR2 测试忽略；两份黄金录像各回读 500 帧，第 200 帧输入差分测试通过。轨迹及角点差异和参考坡度未对齐的证据见[逐案记录](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)；本批完整门禁与规模验收仍待完成。
 
 `TileResource.LandTypes` 限制自然生长和向邻格扩散，缺省允许除 `Water`、`Road`、`Paving` 以外的材料。例子只允许 `Clear` 和 `Rough`；需要水面、道路或铺装资源时可显式列出。已配置的正数初始存量仍会保留并可采集。[资源处理](../crates/engine-sim/src/tile_resources.rs)
 
@@ -95,7 +112,7 @@ Seed=123
 
 `Eff_AddTileResource(地格,资源名,数量)` 的数量须为正整数。已有同类资源按 `Capacity` 限幅；首次在格上加入资源时，以当前帧加 `Interval` 作为首次再生到期帧，补充已有格不重设计时。地材和阻挡可通过查询筛选，直接写入要求目标格在地图内。零初始库存不创建活跃条目；采空或扩散耗尽后释放该格条目和配额，可再次创建。同桶采集使用事件前态的已有库存，随后合并新增量并限幅；需要先添后采时应使用显式串联阶段。配额或事件预算不足的具体处理和运行回归以本批验收为准。
 
-地面 `Speed` 以格/帧填写，须大于 0 且至多为 1。编译器检查 `Speed × SpeedByLand` 的每一项不能超过 1 格/帧；例如 `Speed=0.75` 和 `Road(1.5)` 会被拒绝。运行时再应用 `MoveSpeed` 修饰后，实际地面速度限制在 0 至 1 格/帧。极低速度在斜向格角若不足以同时量化两个轴，移动会暂缓，以保持占格一致。地面 `TurnRate` 是整数，每帧单位为一整圈的 1/65536，范围 0 至 32768；缺省 32768 可在一帧完成任意方向的转向，0 不转向。它与向量运动的 `TurnRate` 数值含义不同，见[向量运动参数](projectile-flight.md#向量运动参数)。
+地面 `Speed` 以格/帧填写，须大于 0 且至多为 1。编译器检查 `Speed × SpeedByLand` 的每一项不能超过 1 格/帧；例如 `Speed=0.75` 和 `Road(1.5)` 会被拒绝。地面移动器可选 `UphillSpeedFactor`、`DownhillSpeedFactor`，均为严格正数 Q32.32 倍率，缺省 1；依相邻格高度比较选择，不改变地形通行性。非默认坡度倍率须使基础速度与所有可用地材倍率按实际定点次序相乘后仍大于零，否则编译报错；地材倍率为 0 或地表不允许的地材不参与这一检查。运行时合成 `MoveSpeed`、地材和坡度倍率后限制在 0 至 1 格/帧，因而 `DownhillSpeedFactor=1.2` 合法。经典遭遇战和沙盒使用地面上下坡倍率 1 / 1.2；其选定车辆通过 `Status` 和血量条件在生命值不超过一半时应用 `MoveSpeed(0.75)`，不是内核按兵种硬编码。[经典规则](../crates/engine-client/scenarios/classic-ai/rules/base.ini) · [沙盒规则](../crates/engine-client/scenarios/yr-sandbox/rules/common.ini)。本机纯 INI 坡度运行测试覆盖上下坡、平地、折返、余量和半血；参考坡度倍率的逐帧行为尚未证明一致。极低速度在斜向格角若不足以同时量化两个轴，移动会暂缓，以保持占格一致。地面 `TurnRate` 是整数，每帧单位为一整圈的 1/65536，范围 0 至 32768；缺省 32768 可在一帧完成任意方向的转向，0 不转向。它与向量运动的 `TurnRate` 数值含义不同，见[向量运动参数](projectile-flight.md#向量运动参数)。
 
 地面移动器可配置 `MoveWhileTurningAngle`（角度，0 至 180，缺省 0）、`CornerSpeedFactor`（转弯移动速度倍率，范围大于 0 且不超过 1，缺省 1）和 `CarryOverResidual`（跨格余量结转，缺省 `true`）。偏角不超过阈值时可同时转向和推进；偏角较大时先转向。结转只在后续格可通行且满足转向门控时执行。经典遭遇战中坦克使用 `60 / 0.75 / true`，步兵使用 `180 / 1 / true`；MCV 与轮式采矿车沿用各自配置。纯 INI 运行场景和本专题验证结果见[地面移动验收](../crates/engine-sim/tests/pathfinding_feel.rs)。
 
@@ -111,9 +128,9 @@ Seed=123
 
 `SearchArea.Shape=Cone` 以 `Radius` 和 `CosHalfAngle` 描述正向扇区；`Shape=Line` 以 `Radius` 和 `HalfWidth` 描述前方矩形。两者包含边界，显式瞄准使用实际方向，零方向使用实体朝向。显式瞄准时，直线上共线目标以精确方向和欧氏长度判定；正宽直线对非共线目标按 Q32.32 归一化方向计算，存在定点舍入。[方向查询运行回归](../crates/engine-sim/tests/directional_area.rs)
 
-## 数值序列版本 30
+## 数值序列版本 31
 
-`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。当前 V30 开头为 `56 41 00 1e`，接着是 `u32` 标签数及按固定顺序编码的规则表；本批门禁与回放验收以实际运行记录为准。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。V15 统一表达式输入、编码同步伤害顺序并简化弹头护甲表。V16 编码技能生产费用及队列容量和出口偏移。V17 增加启动条件、同主筛选和计数转移上限。V18 增加施法输入、捕获区域及重定位。V19 增加拓扑、归属与变形原语，并编码队列集结偏移。V20 一次编码队列作用域和并发上限、变形继承标志及多个数据链，并移除未接通的配置。V21 增加目标格蓝图落位、House 胜负写入和标签消失事件。V22 编码瓦片资源、高地倍率、连射、状态期限、概率、开火和跨格事件，并收口未接通的 UI 旧字段。V23 加入自治规则，V24 编码地表与向量运动，V25 增加实体路线、飞行碰撞与方向形状。V26 编码 M4c-1 新增规则字段；V27 增加地面转弯与跨格余量配置。V28 将技能触发编码为 Active 和 Auto 的标志集合，并编码阶段自动搜索区域与原点。V29 增加非排他占格、同格接触、地格放置配置及加权效果；V30 增加地格查询、地格资源效果和归属变更事件。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs) · [字段语法](abilities.md#自动触发与阶段选点)
+`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。当前 V31 开头为 `56 41 00 1f`，接着是 `u32` 标签数及按固定顺序编码的规则表；本批门禁与回放验收以实际运行记录为准。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。V15 统一表达式输入、编码同步伤害顺序并简化弹头护甲表。V16 编码技能生产费用及队列容量和出口偏移。V17 增加启动条件、同主筛选和计数转移上限。V18 增加施法输入、捕获区域及重定位。V19 增加拓扑、归属与变形原语，并编码队列集结偏移。V20 一次编码队列作用域和并发上限、变形继承标志及多个数据链，并移除未接通的配置。V21 增加目标格蓝图落位、House 胜负写入和标签消失事件。V22 编码瓦片资源、高地倍率、连射、状态期限、概率、开火和跨格事件，并收口未接通的 UI 旧字段。V23 加入自治规则，V24 编码地表与向量运动，V25 增加实体路线、飞行碰撞与方向形状。V26 编码 M4c-1 新增规则字段；V27 增加地面转弯与跨格余量配置。V28 将技能触发编码为 Active 和 Auto 的标志集合，并编码阶段自动搜索区域与原点。V29 增加非排他占格、同格接触、地格放置配置及加权效果；V30 增加地格查询、地格资源效果和归属变更事件；V31 增加寻路配置和上下坡倍率。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs) · [字段语法](abilities.md#自动触发与阶段选点)
 
 下面列出十原语在当前静态格式中的表达入口；它们是数据模型映射，不等于对应运行时能力已完成。
 

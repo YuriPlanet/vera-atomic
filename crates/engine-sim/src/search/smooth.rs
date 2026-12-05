@@ -16,6 +16,7 @@ pub(crate) fn smooth_path(
     start: CellCoord,
     profile: &SearchProfile<'_>,
     occupied: impl Fn(CellCoord) -> bool,
+    edge_ok: impl Fn(CellCoord, CellCoord) -> bool,
     path: &mut VecDeque<CellCoord>,
 ) -> usize {
     let mut remaining = SMOOTH_LIMIT;
@@ -35,14 +36,15 @@ pub(crate) fn smooth_path(
                 straight::center(candidate),
                 &mut remaining,
                 |from, to| {
-                    straight::open_cross(
-                        map,
-                        from,
-                        to,
-                        profile.surfaces,
-                        profile.speed_by_land,
-                        &occupied,
-                    )
+                    edge_ok(from, to)
+                        && straight::open_cross(
+                            map,
+                            from,
+                            to,
+                            profile.surfaces,
+                            profile.speed_by_land,
+                            &occupied,
+                        )
                 },
             );
             if clear {
@@ -111,7 +113,7 @@ mod tests {
             speed_by_land: &[1; 9],
         };
         let occupied = |point| point == cell(2, 1);
-        let work = smooth_path(&map, cell(0, 0), &profile, occupied, &mut path);
+        let work = smooth_path(&map, cell(0, 0), &profile, occupied, |_, _| true, &mut path);
         assert!(work > 0);
         assert!(path.len() < 8);
         assert_eq!(path.back(), Some(&cell(4, 0)));
@@ -137,7 +139,14 @@ mod tests {
             speed_by_land: &[1; 9],
         };
         assert_eq!(
-            smooth_path(&map, cell(0, 0), &profile, |_| false, &mut path),
+            smooth_path(
+                &map,
+                cell(0, 0),
+                &profile,
+                |_| false,
+                |_, _| true,
+                &mut path
+            ),
             SMOOTH_LIMIT
         );
         assert_eq!(path.back(), Some(&cell(511, 0)));

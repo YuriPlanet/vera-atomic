@@ -7,6 +7,37 @@ use super::*;
 pub(super) const CONTACT_WORK_PER_FRAME: usize = 65_536;
 
 impl Sim {
+    fn contact_attachment_fits(
+        &self,
+        mover: SlotHandle,
+        cell: CellCoord,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        let children = self.attachment_children(mover);
+        if children.is_empty() {
+            return Ok(true);
+        }
+        *budget = budget
+            .checked_sub(children.len().saturating_add(1))
+            .ok_or(())?;
+        let Some(z) = self.terrain_z(straight::center(cell)) else {
+            return Ok(false);
+        };
+        let pose = SpatialPose {
+            position: straight::center(cell),
+            z,
+            layer: Layer::Ground,
+            surface_id: 0,
+        };
+        Ok(topology::attachment_positions_representable(
+            &self.rules,
+            &self.entities,
+            mover,
+            pose,
+            self.movement.facing(mover),
+        ))
+    }
+
     fn contact_event(&self, mover: SlotHandle, target: SlotHandle, cell: CellCoord) -> Event {
         Event {
             bucket: Some(Bucket::Contact),
@@ -55,26 +86,6 @@ impl Sim {
         let Some(target) = self.actual_ground_occupant(cell) else {
             return Ok(None);
         };
-        if self.entities.attachment_children.get(mover.slot).is_some() {
-            let Some(z) = self.terrain_z(straight::center(cell)) else {
-                return Ok(None);
-            };
-            let pose = SpatialPose {
-                position: straight::center(cell),
-                z,
-                layer: Layer::Ground,
-                surface_id: 0,
-            };
-            if !topology::attachment_positions_representable(
-                &self.rules,
-                &self.entities,
-                mover,
-                pose,
-                self.movement.facing(mover),
-            ) {
-                return Ok(None);
-            }
-        }
         if target == mover
             || self.house_setup[self.entities.owners[mover.slot as usize].0 as usize].alliance
                 == self.house_setup[self.entities.owners[target.slot as usize].0 as usize].alliance
@@ -92,7 +103,9 @@ impl Sim {
                 .get(mover.slot)
                 .is_some_and(|unit| unit.last_contact == Some((target, cell)))
         {
-            return Ok(Some(target));
+            return Ok(self
+                .contact_attachment_fits(mover, cell, budget)?
+                .then_some(target));
         }
         let mut matched = false;
         for &tag in &locomotor.crush_tags {
@@ -116,7 +129,8 @@ impl Sim {
             target,
             Some(engine_schema::Relation::Enemy),
             budget,
-        )? {
+        )? && self.contact_attachment_fits(mover, cell, budget)?
+        {
             Ok(Some(target))
         } else {
             Ok(None)
@@ -190,6 +204,7 @@ impl Sim {
                 }
             }
         }
+        let before = *budget;
         match self.contact_candidate(mover, cell, budget) {
             Ok(Some(current)) if current == target => {}
             Ok(_) => return,
@@ -204,6 +219,12 @@ impl Sim {
                         frame: self.frame,
                         entity: None,
                         kind: MovementDiagnosticKind::ContactBudget,
+                    });
+                }
+                if before == CONTACT_WORK_PER_FRAME {
+                    self.commit_motion(MotionDelta {
+                        entity: mover,
+                        action: MotionAction::Blocked(None),
                     });
                 }
                 return;

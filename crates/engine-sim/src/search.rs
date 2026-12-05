@@ -25,6 +25,29 @@ pub(super) const NEIGHBORS: [(i32, i32); 8] = [
     (1, -1),
 ];
 
+// Clockwise in map coordinates. Equal-cost successors keep discovery order:
+// straight ahead, then equal turns to the left and right.
+const HEADING_RING: [(i32, i32); 8] = [
+    (1, 0),
+    (1, 1),
+    (0, 1),
+    (-1, 1),
+    (-1, 0),
+    (-1, -1),
+    (0, -1),
+    (1, -1),
+];
+const HEADING_TURNS: [usize; 8] = [0, 7, 1, 6, 2, 5, 3, 4];
+
+fn heading(from: CellCoord, to: CellCoord) -> usize {
+    let dx = (i64::from(to.x) - i64::from(from.x)).signum() as i32;
+    let dy = (i64::from(to.y) - i64::from(from.y)).signum() as i32;
+    HEADING_RING
+        .iter()
+        .position(|&direction| direction == (dx, dy))
+        .unwrap_or(0)
+}
+
 fn distance(a: CellCoord, b: CellCoord) -> u64 {
     let x = (i64::from(a.x) - i64::from(b.x)).unsigned_abs();
     let y = (i64::from(a.y) - i64::from(b.y)).unsigned_abs();
@@ -51,7 +74,7 @@ struct Visit {
 
 #[derive(Default)]
 pub(super) struct SearchWorkspace {
-    open: BinaryHeap<Reverse<(u64, u64, CellCoord)>>,
+    open: BinaryHeap<Reverse<(u64, u64, u64, CellCoord)>>,
     visits: Vec<Visit>,
     stamp: u32,
     pub(super) zones: ZoneCache,
@@ -72,6 +95,7 @@ impl SearchWorkspace {
         self.stamp += 1;
     }
 
+    #[cfg(test)]
     pub(super) fn find_path(
         &mut self,
         map: &StaticMap,
@@ -81,13 +105,32 @@ impl SearchWorkspace {
         remaining_pops: &mut usize,
         path: &mut VecDeque<CellCoord>,
     ) -> Result<(), SearchFailure> {
+        self.find_weighted_path(
+            map,
+            (start, target),
+            profile,
+            |cell, _, _| Ok((!occupied(cell)).then_some((0, 0))),
+            remaining_pops,
+            path,
+        )
+    }
+
+    pub(super) fn find_weighted_path(
+        &mut self,
+        map: &StaticMap,
+        (start, target): (CellCoord, CellCoord),
+        profile: &SearchProfile<'_>,
+        mut weight: impl FnMut(CellCoord, bool, &mut usize) -> Result<Option<(u64, u64)>, SearchFailure>,
+        remaining_pops: &mut usize,
+        path: &mut VecDeque<CellCoord>,
+    ) -> Result<(), SearchFailure> {
         path.clear();
         let bounds = map.bounds().ok_or(SearchFailure::NoPath)?;
-        if start != target && occupied(target) {
-            return Err(SearchFailure::NoPath);
-        }
         let start_index = bounds.index(start).ok_or(SearchFailure::NoPath)?;
         if bounds.index(target).is_none() {
+            return Err(SearchFailure::NoPath);
+        }
+        if start != target && weight(target, false, remaining_pops)?.is_none() {
             return Err(SearchFailure::NoPath);
         }
         self.begin(bounds);
@@ -97,13 +140,14 @@ impl SearchWorkspace {
             parent: None,
         };
         let initial = distance(start, target);
-        self.open.push(Reverse((initial, initial, start)));
+        let mut sequence = 0_u64;
+        self.open.push(Reverse((initial, initial, sequence, start)));
         while !self.open.is_empty() {
             if *remaining_pops == 0 {
                 return Err(SearchFailure::Budget);
             }
             *remaining_pops -= 1;
-            let Reverse((total, remaining, cell)) = self.open.pop().expect("nonempty heap");
+            let Reverse((total, remaining, _, cell)) = self.open.pop().expect("nonempty heap");
             let cost = total - remaining;
             let index = bounds.index(cell).expect("queued cell is in bounds");
             if self.visits[index.as_usize()].cost != cost {
@@ -120,7 +164,14 @@ impl SearchWorkspace {
                 }
                 return Ok(());
             }
-            for (dx, dy) in NEIGHBORS {
+            let origin = self.visits[index.as_usize()].parent.unwrap_or(start);
+            let direction = if cell == start {
+                heading(start, target)
+            } else {
+                heading(origin, cell)
+            };
+            for turn in HEADING_TURNS {
+                let (dx, dy) = HEADING_RING[(direction + turn) % HEADING_RING.len()];
                 let (Some(x), Some(y)) = (cell.x.checked_add(dx), cell.y.checked_add(dy)) else {
                     continue;
                 };
@@ -131,20 +182,31 @@ impl SearchWorkspace {
                             .speed_by_land
                             .get(terrain.land_type as usize)
                             .is_some_and(|speed| *speed > 0)
-                    }) && !occupied(point)
+                    })
                 };
-                if !map.can_cross_surfaces(cell, next, profile.surfaces)
-                    || !passable(next)
-                    || (dx != 0
-                        && dy != 0
-                        && (!passable(CellCoord { x, y: cell.y })
-                            || !passable(CellCoord { x: cell.x, y })))
-                {
+                if !map.can_cross_surfaces(cell, next, profile.surfaces) || !passable(next) {
                     continue;
                 }
+                if dx != 0 && dy != 0 {
+                    let first = CellCoord { x, y: cell.y };
+                    let second = CellCoord { x: cell.x, y };
+                    if !passable(first)
+                        || !passable(second)
+                        || weight(first, true, remaining_pops)?.is_none()
+                        || weight(second, true, remaining_pops)?.is_none()
+                    {
+                        continue;
+                    }
+                }
+                let Some((extra, penalty)) = weight(next, false, remaining_pops)? else {
+                    continue;
+                };
                 let index = bounds.index(next).expect("crossable neighbor is in bounds");
                 let visit = &mut self.visits[index.as_usize()];
-                let cost = cost + if dx != 0 && dy != 0 { 14 } else { 10 };
+                let cost = cost
+                    .saturating_add(if dx != 0 && dy != 0 { 14 } else { 10 })
+                    .saturating_add(if next == target { 0 } else { extra })
+                    .saturating_add(if next == target { 0 } else { penalty });
                 if visit.stamp != self.stamp || cost < visit.cost {
                     *visit = Visit {
                         stamp: self.stamp,
@@ -152,7 +214,13 @@ impl SearchWorkspace {
                         parent: Some(cell),
                     };
                     let remaining = distance(next, target);
-                    self.open.push(Reverse((cost + remaining, remaining, next)));
+                    sequence += 1;
+                    self.open.push(Reverse((
+                        cost.saturating_add(remaining),
+                        remaining,
+                        sequence,
+                        next,
+                    )));
                 }
             }
         }

@@ -252,9 +252,11 @@ fn smoothed_detour_replans_after_dynamic_blocker() {
 }
 #[test]
 fn side_yield_is_allied_and_near_full_target_completes() {
-    let ini = BASE
-        .replace("TurnRate=4096", "TurnRate=32768")
-        .replace("MoveWhileTurningAngle=45", "MoveWhileTurningAngle=180");
+    let ini = format!(
+        "[Pathfinding]\nIdleAllyCost=1\nBlockedNeighborPenalty=0\n{}",
+        BASE.replace("TurnRate=4096", "TurnRate=32768")
+            .replace("MoveWhileTurningAngle=45", "MoveWhileTurningAngle=180")
+    );
     for (blocker_house, should_yield) in [(1, true), (2, false)] {
         let (mut sim, symbols) = fixture(&ini, map(7, 5, &[], &[]));
         let template = symbols.template("Unit").unwrap();

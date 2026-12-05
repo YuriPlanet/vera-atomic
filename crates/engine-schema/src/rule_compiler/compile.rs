@@ -394,6 +394,9 @@ pub fn compile(
             Kind::ElevationModel => {
                 tables.elevation_model = super::elevation::compile(&mut r);
             }
+            Kind::Pathfinding => {
+                tables.pathfinding = super::pathfinding::compile(&mut r);
+            }
             Kind::TileResource => {
                 tables
                     .tile_resources

@@ -148,25 +148,24 @@ fn congestion_replans_around_stationary_occupant() {
         map(),
     )
     .unwrap();
-    sim.step(&[
-        Command::Spawn {
-            template: tank,
-            house: HouseId(0),
-            position: position(0, 1),
-        },
-        Command::Spawn {
-            template: wall,
-            house: HouseId(0),
-            position: position(1, 1),
-        },
-    ])
+    sim.step(&[Command::Spawn {
+        template: tank,
+        house: HouseId(0),
+        position: position(0, 1),
+    }])
     .unwrap();
     let entity = sim.entities().next().unwrap();
     sim.step(&[Command::Move {
         house: HouseId(0),
         entities: vec![entity],
-        target: coord(2, 1),
+        target: coord(4, 1),
         append: false,
+    }])
+    .unwrap();
+    sim.step(&[Command::Spawn {
+        template: wall,
+        house: HouseId(0),
+        position: position(2, 1),
     }])
     .unwrap();
     let mut saw_congestion = false;
@@ -181,7 +180,7 @@ fn congestion_replans_around_stationary_occupant() {
         }
     }
     assert!(saw_congestion);
-    assert_eq!(sim.position(entity), Some(position(2, 1)));
+    assert_eq!(sim.position(entity), Some(position(4, 1)));
 }
 
 #[test]
