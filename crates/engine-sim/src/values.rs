@@ -34,7 +34,10 @@ pub(super) fn counter_supported(rules: &Rules, actor: ActorSelector, counter: Co
                     ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
                     Scope::Entity
                 ) | (
-                    ActorSelector::OwnerHouse | ActorSelector::CasterHouse,
+                    ActorSelector::OwnerHouse
+                        | ActorSelector::CasterHouse
+                        | ActorSelector::PreviousOwner
+                        | ActorSelector::NewOwner,
                     Scope::House
                 ) | (ActorSelector::OwnerAlliance, Scope::Ally)
                     | (ActorSelector::Global, Scope::Global)

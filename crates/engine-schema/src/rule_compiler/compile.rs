@@ -403,6 +403,7 @@ pub fn compile(
             Kind::CellPlacement => tables
                 .cell_placements
                 .push(super::cell_placement::compile(&mut r)),
+            Kind::CellQuery => tables.cell_queries.push(super::cell_query::compile(&mut r)),
             Kind::UiSlot => tables.ui_slots.push(UiSlotDef {
                 color: r.optional("Color"),
             }),

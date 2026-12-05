@@ -4,37 +4,44 @@
 use super::{events::Event, spatial::spend, *};
 use engine_schema::{FilterDef, Relation};
 pub(super) fn condition_supported(rules: &Rules, c: Condition) -> bool {
-    conditions::supported(rules, c, &|op| match op {
-        Condition::Always
-        | Condition::Chance { .. }
-        | Condition::EntityAlive(
-            ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
-        )
-        | Condition::HasTag {
-            actor: ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
-            ..
-        } => true,
-        Condition::CompareValue { left, right, .. } => {
-            values::value_supported(rules, left, false)
-                && values::value_supported(rules, right, false)
-        }
-        Condition::SameOwner(a, b) => {
-            let entity = |actor| {
+    conditions::supported(rules, c, &|op| {
+        conditions::actor_inputs_available(rules, op, &|actor| {
+            !matches!(
+                actor,
+                ActorSelector::PreviousOwner | ActorSelector::NewOwner
+            )
+        }) && match op {
+            Condition::Always
+            | Condition::Chance { .. }
+            | Condition::EntityAlive(
+                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+            )
+            | Condition::HasTag {
+                actor: ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target,
+                ..
+            } => true,
+            Condition::CompareValue { left, right, .. } => {
+                values::value_supported(rules, left, false)
+                    && values::value_supported(rules, right, false)
+            }
+            Condition::SameOwner(a, b) => {
+                let entity = |actor| {
+                    matches!(
+                        actor,
+                        ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
+                    )
+                };
+                entity(a) && entity(b)
+            }
+            Condition::OwnerHasEntityWithTag(_) => true,
+            Condition::HasStatus(actor, status) => {
                 matches!(
                     actor,
                     ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
-                )
-            };
-            entity(a) && entity(b)
+                ) && rules.statuses.get(status.0 as usize).is_some()
+            }
+            _ => false,
         }
-        Condition::OwnerHasEntityWithTag(_) => true,
-        Condition::HasStatus(actor, status) => {
-            matches!(
-                actor,
-                ActorSelector::Self_ | ActorSelector::Source | ActorSelector::Target
-            ) && rules.statuses.get(status.0 as usize).is_some()
-        }
-        _ => false,
     })
 }
 pub(super) fn supported(rules: &Rules, id: engine_schema::FilterId) -> bool {

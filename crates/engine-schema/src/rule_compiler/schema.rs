@@ -30,6 +30,7 @@ pub fn kind(s: &str) -> Option<Kind> {
         "TileEffect" => Kind::TileEffect,
         "TileResource" => Kind::TileResource,
         "CellPlacement" => Kind::CellPlacement,
+        "CellQuery" => Kind::CellQuery,
         _ => return None,
     })
 }

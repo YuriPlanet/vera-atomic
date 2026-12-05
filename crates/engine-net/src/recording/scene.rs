@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Trusted scene layout introduced in V38 and retained in V39.
+//! Trusted scene layout introduced in V38 and retained in V40.
 
 use super::*;
 use engine_sim::{

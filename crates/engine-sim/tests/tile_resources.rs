@@ -137,7 +137,7 @@ fn growth_spread_and_transfer_obey_per_cell_capacity() {
 }
 
 #[test]
-fn resource_view_reports_empty_and_regrown_entries_for_each_type() {
+fn zero_initial_stock_does_not_create_or_regrow_entries() {
     let input = "[TileResource:First]\nCapacity=4\nInterval=1\nGrowth=1\nCells=Cell(2,2,0)\n\
                  [TileResource:Second]\nCapacity=8\nInterval=1\nGrowth=2\nCells=Cell(2,2,0)\n";
     let (mut sim, _) = setup(input);
@@ -146,15 +146,9 @@ fn resource_view_reports_empty_and_regrown_entries_for_each_type() {
         sim.visit_tile_resources(|view| values.push((view.resource, view.amount, view.capacity)));
         values
     };
-    assert_eq!(
-        read(&sim),
-        vec![(TileResourceId(0), 0, 4), (TileResourceId(1), 0, 8)]
-    );
+    assert!(read(&sim).is_empty());
     sim.step(&[]).unwrap();
-    assert_eq!(
-        read(&sim),
-        vec![(TileResourceId(0), 1, 4), (TileResourceId(1), 2, 8)]
-    );
+    assert!(read(&sim).is_empty());
 }
 
 #[test]
@@ -325,13 +319,13 @@ fn simultaneous_transfers_share_one_ledger_and_conserve_the_cell() {
         ),
         Some(1)
     );
-    assert_eq!(sim.tile_resource(cell(2, 2), TileResourceId(0)), Some(0));
+    assert_eq!(sim.tile_resource(cell(2, 2), TileResourceId(0)), None);
 }
 
 #[test]
 fn resource_deadline_budget_retries_in_original_order() {
     let cells: Vec<_> = (0..4097)
-        .map(|index| format!("Cell({},{},0)", index % 64, index / 64))
+        .map(|index| format!("Cell({},{},1)", index % 64, index / 64))
         .collect();
     let input = format!(
         "[TileResource:Ore]\nCapacity=10\nInterval=1\nGrowth=1\nCells={}\n",
@@ -368,12 +362,12 @@ fn resource_deadline_budget_retries_in_original_order() {
     )
     .unwrap();
     sim.step(&[]).unwrap();
-    assert_eq!(sim.tile_resource(cell(63, 63), TileResourceId(0)), Some(1));
-    assert_eq!(sim.tile_resource(cell(0, 64), TileResourceId(0)), Some(0));
+    assert_eq!(sim.tile_resource(cell(63, 63), TileResourceId(0)), Some(2));
+    assert_eq!(sim.tile_resource(cell(0, 64), TileResourceId(0)), Some(1));
     assert_eq!(sim.tile_resource_diagnostic().unwrap().frame, 1);
     sim.step(&[]).unwrap();
-    assert_eq!(sim.tile_resource(cell(0, 64), TileResourceId(0)), Some(1));
-    assert_eq!(sim.tile_resource(cell(63, 63), TileResourceId(0)), Some(1));
+    assert_eq!(sim.tile_resource(cell(0, 64), TileResourceId(0)), Some(2));
+    assert_eq!(sim.tile_resource(cell(63, 63), TileResourceId(0)), Some(2));
     assert_eq!(sim.tile_resource_diagnostic().unwrap().frame, 2);
 }
 
@@ -445,7 +439,7 @@ fn docked_worker_retries_after_house_storage_space_returns() {
     let cargo = symbols.counter("Cargo").unwrap();
     let money = symbols.counter("Money").unwrap();
     assert_eq!(sim.counter(ScopeTarget::Entity(worker), cargo), Some(1));
-    assert_eq!(sim.tile_resource(cell(2, 2), TileResourceId(0)), Some(0));
+    assert_eq!(sim.tile_resource(cell(2, 2), TileResourceId(0)), None);
     assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), money), Some(10));
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::House(HouseId(0)),

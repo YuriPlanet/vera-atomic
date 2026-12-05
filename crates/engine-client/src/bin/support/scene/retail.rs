@@ -39,6 +39,7 @@ pub(crate) struct RetailConfig {
     pub crates: BTreeMap<String, CrateMapping>,
     pub trees: BTreeMap<String, String>,
     pub structures: BTreeMap<String, String>,
+    pub structure_metadata: Vec<String>,
     pub owners: BTreeMap<String, u32>,
 }
 
@@ -93,6 +94,7 @@ impl RetailConfig {
             crates: BTreeMap::new(),
             trees: BTreeMap::new(),
             structures: BTreeMap::new(),
+            structure_metadata: Vec::new(),
             owners: BTreeMap::new(),
         })
     }
@@ -182,6 +184,25 @@ impl RetailConfig {
                     }
                 }
                 "RetailStructure" => {
+                    let native_fields = match fields
+                        .remove("NativeFields")
+                        .map(|(_, value)| value)
+                        .as_deref()
+                    {
+                        None | Some("no") => false,
+                        Some("yes") => true,
+                        _ => {
+                            return Err(invalid(
+                                source,
+                                section,
+                                line,
+                                "NativeFields must be yes or no",
+                            ));
+                        }
+                    };
+                    if native_fields {
+                        self.structure_metadata.push(key.clone());
+                    }
                     if self.structures.insert(key, template).is_some() {
                         return Err(invalid(
                             source,
@@ -201,6 +222,7 @@ impl RetailConfig {
             dynamic_walls: self.walls.keys().cloned().collect(),
             dynamic_crates: self.crates.keys().cloned().collect(),
             dynamic_terrain: self.trees.keys().cloned().collect(),
+            structure_metadata: self.structure_metadata.clone(),
         }
     }
 }

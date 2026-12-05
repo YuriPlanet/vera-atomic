@@ -4,10 +4,13 @@
 //! Immutable, typed rule tables shared by the compiler and simulator.
 
 use super::cell_placement::{CellOccupancy, CellPlacementDef, WeightedChoiceDef};
+use super::cell_query::{CellQueryDef, CellSelector};
 use super::terrain::{LandTypeMask, SurfaceMask};
 /// Bound per-candidate collision matching work for one vector controller.
 pub const MAX_COLLISION_TAGS: usize = 8;
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
+mod entity;
+pub use entity::{EntityDef, RouteCycleDef, RouteCycleSource};
 
 macro_rules! ids { ($($name:ident),* $(,)?) => {$ (
     #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -36,7 +39,8 @@ ids!(
     UiPanelId,
     TileResourceId,
     CellPlacementId,
-    WeightedChoiceId
+    WeightedChoiceId,
+    CellQueryId
 );
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,6 +56,8 @@ pub enum ActorSelector {
     OwnerAlliance,
     OwnerSide,
     Global,
+    PreviousOwner,
+    NewOwner,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DestinationSelector {
@@ -188,6 +194,7 @@ pub enum EventOp {
     Contact,
     CellEntered,
     CellContact,
+    OwnerChanged,
     Fire,
     StatusExpired(StatusId),
     EnterContainer,
@@ -279,6 +286,7 @@ pub enum EffectOp {
     },
     Ref(EffectId),
     SearchArea(ActorSelector, SearchAreaId, EffectId),
+    SearchCells(CellSelector, CellQueryId, EffectId),
     SetCounter(ActorSelector, CounterId, ValueInput),
     ResetCounter(ActorSelector, CounterId),
     TransferCounterScaled(
@@ -299,7 +307,8 @@ pub enum EffectOp {
         Option<WarheadId>,
         Option<ActorSelector>,
     ),
-    ApplyTileEffect(ActorSelector, TileEffectId),
+    ApplyTileEffect(CellSelector, TileEffectId),
+    AddTileResource(CellSelector, TileResourceId, i64),
     DestroyEntity(ActorSelector),
     PreventDeath,
     MoveTo(ActorSelector, DestinationSelector),
@@ -370,50 +379,6 @@ pub enum SourceOp {
     EntityCounter(CounterId),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum RouteCycleSource {
-    TileResources(Vec<TileResourceId>),
-    EntityFilter { filter: FilterId, signal: EventId },
-}
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RouteCycleDef {
-    pub source: RouteCycleSource,
-    pub counters: Vec<CounterId>,
-    pub depot_filter: Option<FilterId>,
-    pub signal: Option<EventId>,
-    pub period: u64,
-    pub auto_start: bool,
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct EntityDef {
-    pub occupancy: CellOccupancy,
-    pub route_cycle: Option<RouteCycleDef>,
-    /// Vertical extent above the entity origin, Q32.32 cells.
-    pub collision_height: i64,
-    /// Hidden while this authored tag is present; detection uses the indexed tag.
-    pub visibility_hidden_tag: Option<TagId>,
-    pub visibility_detector_tag: Option<TagId>,
-    /// A detector's area, whose radius and shape govern exposure.
-    pub visibility_detector_area: Option<SearchAreaId>,
-    pub container_capacity: Option<u16>,
-    /// Offset from attachment host in Q32.32 cells.
-    pub attachment_offset: Option<(i64, i64, i64)>,
-    pub footprint: Vec<(i32, i32)>,
-    pub blueprint: Option<bool>,
-    pub components: Vec<Component>,
-    pub tags: Vec<TagId>,
-    pub max_hp: Option<i64>,
-    pub armor: Option<ArmorId>,
-    pub locomotor: Option<LocomotorId>,
-    pub weapon_slots: Vec<WeaponSlotId>,
-    pub events: Vec<EventId>,
-    pub statuses: Vec<StatusId>,
-    pub counters: Vec<CounterId>,
-    pub abilities: Vec<AbilityId>,
-    pub ui_bindings: Vec<UiBindingId>,
-    pub alpha: Option<i64>,
-}
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct StatusDef {
     pub override_locomotor: Option<LocomotorId>,
@@ -700,6 +665,7 @@ pub struct TileResourceDef {
 /// A single immutable compilation consumed directly by the simulation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TypedTables {
+    pub cell_queries: Vec<CellQueryDef>,
     pub cell_placements: Vec<CellPlacementDef>,
     pub weighted_choices: Vec<WeightedChoiceDef>,
     pub tag_count: usize,

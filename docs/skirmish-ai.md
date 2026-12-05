@@ -1,6 +1,6 @@
 # 数据驱动遭遇战 AI
 
-指挥官按 House 授权，通过玩家使用的同一命令入口提交建造、选点、采集、集结、攻移和攻击。仿真负责权限、费用、能力、冷却及占位校验。录像保存这些普通命令与逐帧哈希，读回时直接执行录像输入。AI 的决策状态由应用层维护。当前代码格式为 Rules V29、State Hash V40、Replay V39；Classic 指挥官可使用具名 House 条件。[配置原稿](../crates/engine-client/scenarios/classic-ai/ai.ini) · [命令入口](../crates/engine-client/src/session.rs)
+指挥官按 House 授权，通过玩家使用的同一命令入口提交建造、选点、采集、集结、攻移和攻击。仿真负责权限、费用、能力、冷却及占位校验。录像保存这些普通命令与逐帧哈希，读回时直接执行录像输入。AI 的决策状态由应用层维护。当前代码格式为 Rules V30、State Hash V41、Replay V40；Classic 指挥官可使用具名 House 条件。[配置原稿](../crates/engine-client/scenarios/classic-ai/ai.ini) · [命令入口](../crates/engine-client/src/session.rs)
 
 ## 无头验收
 
@@ -50,6 +50,12 @@ cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03
 场景的 `[Retail]` 将列出的矿物覆盖物装配为瓦片库存，`OreAmount` 与 `GemAmount` 是每格初始值。零售专用规则入口设置金矿的 `Spread=0` 与可再生地形材料，合成场景仍使用原有规则。`[RetailCrate:原名]` 选择陆箱或水箱实体与表面，`[RetailWall:原名]` 声明实体模板与损坏段数，`[RetailTerrain:原名]` 映射树木，`[RetailStructure:原名]` 与 `[RetailOwner:原名]` 可显式映射地图建筑和所有者；未选择的墙、箱子和地形对象保留原地图投影；未映射的 `[Structures]` 记录仅保留为读取结果，不生成仿真建筑或画面。安装地图原始记录含 80 个建筑（其中 79 个锚点位于当前投影范围），本场景没有映射它们。原始墙段和建筑初始生命值、朝向在出生事件之前装配，所选对象与足迹冲突会拒绝启动。场景导入实体视为已落位；普通 `[Spawn]` 保持原有蓝图出生行为。墙体的生命值采用场景配置，不模拟原版覆盖物 Strength 的概率算法。原版树的直瞄由通用筛选器排除，溅射等效果仍能造成伤害；独立的可燃树 INI 用例验证状态与余烬。中立景物使用专用 House；F5 与录像复验保留启动时的结构化装配。[零售场景](../crates/engine-client/scenarios/classic-ai/retail-scene.ini) · [CnCNet L1](cncnet-l1.md)
 
 在现有安装资源的一次无头导入验收中，Anytown 投影含 10,286 个地格、305 个金矿格、165 个宝石格，以及已实体化的 95 段围墙和 504 棵树；80 条原始建筑记录有 79 个锚点处于投影范围，当前场景未选择这些建筑。资源再生和不扩散按原始矿格验证；窗口手感、GPU 及规模性能不由这一验收证明。
+
+本批还把地图中的 `TIBTRE01`、`TIBTRE02` 映射到独立实体模板，二者各有四条可玩区记录。规则原稿在 [retail-mineral.ini](../crates/engine-client/scenarios/classic-ai/rules/retail-mineral.ini)：存活矿柱每 120 帧用通用地格查询选取至多一个合法空相邻格，并写入 5 单位金矿；这是可配置的 Atomic 数值，不是原版动画概率或出矿时间的兼容性声明。删除矿柱后停止后续播种，已生成的矿格继续由 `TileResource` 独立再生。原版数据的 `Immune=yes` 在这个场景以无生命组件表达，矿柱仍可由可信场景或通用销毁效果移除。`CellQuery` 参数限定候选数、地形、占格和已有矿资源。参考实现核对了 `src/sim/terrain_spawn.rs`、`src/sim/tiberium/mod.rs`、`src/rules/terrain_object_type.rs`、`src/app/presentation/instances/overlays.rs` 与 `src/render/overlay_atlas.rs`：原版选择相邻空格，产矿地形使用单位调色板、显示位置向上偏移，素材的身体与影子分别占半数帧。当前 INI 中的 11 帧循环仅为表现，独立于仿真计时。安装资源无头解码、场景行为与录像以本批运行记录为准，尚不代表窗口或规模性能实测。
+
+零售场景显式映射 `[Structures]` 中的 `CAOILD`。`NativeFields=yes` 读取选中类型的规则、地图覆盖及 art `Image` 对应的 `Foundation`，并以低优先结构化字段送入规则编译器。Mod 的显式 INI 可覆盖这些值。安装数据的足迹为 2×2，`ProduceCashStartup/Amount/Delay` 为 1000/20/100。被动方首次转为主动方时支付启动金并挂周期状态，主动方出生只挂状态。转手保留周期，脉冲支付给当前主动持有者。零售步兵通过 Orders 按钮捕获带目标标签的实体，演示配置的距离限制为小于 3 格。实体生命 1000 和通用建筑护甲是此配置的 L3 选择。合成原生地图测试覆盖结构导入、占格、非法目标、付款、转手与录像。Anytown 自身没有 CAOILD。参考核对 `src/sim/credit_income.rs`、`src/sim/world/sim_house_ownership.rs`、`src/sim/world/techno_ai.rs`、`src/map/entities.rs` 和 `src/app/input/context_order/entry.rs`。[油井规则](../crates/engine-client/scenarios/classic-ai/rules/retail-oil.ini) · [捕获规则](../crates/engine-client/scenarios/classic-ai/rules/capture.ini)
+
+温带油井的可选视觉使用 `CTOILD.SHP` 和 `unittem.pal`，显示主体第 0 帧及其嵌入阴影。166×122 画布的锚点包含参考实现的 15 像素上移。核对路径为 `src/render/locomotor_visual.rs`、`src/render/sprite_atlas.rs` 与 `src/app/presentation/instances/shp.rs`。窗口与规模渲染待实测。
 
 无头指挥官可录制并在另一个进程复验同一零售地图。回放读取已记录的出生和命令，使用与窗口相同的动态覆盖物投影和资源规则。
 

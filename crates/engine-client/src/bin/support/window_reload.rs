@@ -19,8 +19,10 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
 };
+#[cfg(test)]
+use support::demo::compile_demo_rules;
 use support::{
-    demo::{RetailPlan, RuleLayerFile, compile_demo_rules},
+    demo::{RetailPlan, RuleLayerFile, compile_demo_rules_with_plan},
     scene::SceneFile,
 };
 
@@ -298,7 +300,8 @@ impl SandboxReload {
         let mut symbols = None;
         let ai_changed = files.ai != self.accepted.ai;
         if files.rules != self.accepted.rules || ai_changed {
-            let compiled = compile_demo_rules(files.rules.as_ref())?;
+            let compiled =
+                compile_demo_rules_with_plan(files.rules.as_ref(), self.retail_plan.as_deref())?;
             let next_symbols = compiled.symbols.iter();
             let old_symbols = current.host.symbols().iter();
             if !ai_changed
@@ -648,6 +651,9 @@ impl App {
     }
 }
 
+#[cfg(test)]
+#[path = "window_reload/oil_tests.rs"]
+mod oil_tests;
 #[cfg(test)]
 #[path = "window_reload/tests.rs"]
 mod tests;

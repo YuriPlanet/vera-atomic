@@ -106,6 +106,7 @@ reference!(StatusId => Status);
 reference!(ValueExprId => ValueExpr, ArmorId => Armor, WarheadId => Warhead, TileEffectId => TileEffect, SearchAreaId => SearchArea);
 reference!(TileResourceId => TileResource);
 reference!(CellPlacementId => CellPlacement);
+reference!(CellQueryId => CellQuery);
 
 impl Parse for AbilityCost {
     fn parse(s: &str, index: &mut Index) -> Result<Self, String> {

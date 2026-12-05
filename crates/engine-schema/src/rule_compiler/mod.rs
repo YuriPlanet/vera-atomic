@@ -3,6 +3,7 @@
 
 //! Layered loader and typed rule compilation.
 mod cell_placement;
+mod cell_query;
 mod compile;
 mod cycles;
 mod elevation;
@@ -11,12 +12,18 @@ mod ops;
 mod parse;
 mod preset;
 mod schema;
+mod structured;
 mod terrain;
 mod tile_resource;
 mod typed;
 pub use cell_placement::{
     CellOccupancy, CellPlacementDef, CellPlacementOrder, WeightedChoice, WeightedChoiceDef,
 };
+pub use cell_query::{
+    CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
+    CellSelector,
+};
+pub use structured::RuleField;
 pub use terrain::{LandType, LandTypeMask, SurfaceMask};
 mod value_expr;
 use crate::{Compilation, Diagnostic, SourceLocation};
@@ -31,6 +38,7 @@ pub struct IniLayer<'a> {
 pub(super) struct Field {
     pub value: String,
     pub location: SourceLocation,
+    pub is_default: bool,
 }
 #[derive(Clone, Debug)]
 pub(super) struct Section {
@@ -74,6 +82,7 @@ pub enum Kind {
     ElevationModel,
     TileResource,
     CellPlacement,
+    CellQuery,
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)
@@ -186,6 +195,7 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                             section: label,
                             line,
                         },
+                        is_default: false,
                     },
                 );
             }
@@ -194,6 +204,12 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
     (sections, errors)
 }
 pub fn compile_layers(layers: &[IniLayer<'_>]) -> Result<Compilation, Vec<Diagnostic>> {
+    compile_layers_with_defaults(&[], layers)
+}
+pub fn compile_layers_with_defaults(
+    defaults: &[RuleField<'_>],
+    layers: &[IniLayer<'_>],
+) -> Result<Compilation, Vec<Diagnostic>> {
     let layers: Vec<_> = std::iter::once(IniLayer {
         name: "<built-in presets>",
         text: include_str!("presets.ini"),
@@ -201,6 +217,7 @@ pub fn compile_layers(layers: &[IniLayer<'_>]) -> Result<Compilation, Vec<Diagno
     .chain(layers.iter().copied())
     .collect();
     let (mut sections, mut errors) = load_sections(&layers);
+    structured::merge(defaults, &mut sections, &mut errors);
     preset::expand(&mut sections, &mut errors);
     let mut index = parse::Index::default();
     let default_auto_tag = sections
@@ -250,6 +267,7 @@ pub fn compile_layers(layers: &[IniLayer<'_>]) -> Result<Compilation, Vec<Diagno
             let tags = entity.fields.entry("Tags".into()).or_insert_with(|| Field {
                 value: String::new(),
                 location,
+                is_default: false,
             });
             if !parse::list(&tags.value).is_ok_and(|xs| xs.contains(&name.as_str())) {
                 if !tags.value.is_empty() {

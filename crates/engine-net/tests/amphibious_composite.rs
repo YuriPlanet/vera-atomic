@@ -189,5 +189,5 @@ fn composite_ini_replays_every_frame_with_observable_results() {
         (acc ^ hash).wrapping_mul(0x100000001b3)
     });
     println!("600-frame composite digest {digest:016x}");
-    assert_eq!(digest, 0xafa4_2a61_0c3b_1165);
+    assert_eq!(digest, 0x8fb0_e003_ceec_b1dd);
 }

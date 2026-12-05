@@ -107,6 +107,7 @@ fn imported() -> LoadedMap {
             overlays,
             terrain: vec![],
             structures: vec![],
+            structure_types: vec![],
         },
     }
 }

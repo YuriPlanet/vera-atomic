@@ -76,8 +76,10 @@ impl Sim {
         );
         retired.sort_unstable();
         retired.dedup();
-        let mut invalidated =
-            self.prepare_ownership_and_transforms(writes, budget, &destroyed_entities)?;
+        let ownership::PreparedOwnership {
+            mut invalidated,
+            owner_changes,
+        } = self.prepare_ownership_and_transforms(writes, budget, &destroyed_entities)?;
         // Once lifecycle conflicts are checked, fees follow ordinary counter
         // arbitration and are committed before transform retirement.
         for write in writes.iter_mut() {
@@ -178,7 +180,7 @@ impl Sim {
                         participants.binary_search(&source).is_ok()
                             || matches!(write.target, SlotTarget::Entity(target) if participants.binary_search(&target).is_ok())
                     }
-                    Write::TileEffect(_) => matches!(write.target, SlotTarget::Entity(target) if participants.binary_search(&target).is_ok()),
+                    Write::TileEffect(..) => matches!(write.target, SlotTarget::Entity(target) if participants.binary_search(&target).is_ok()),
                     _ => false,
                 })
                 || writes.iter().any(|write| matches!(write.op, Write::Destroy | Write::Transform(..) | Write::RecordOwner | Write::TransferOwner(_) | Write::RestoreOwner)
@@ -334,9 +336,12 @@ impl Sim {
             }
             contacts
         };
-        let has_transfers = writes
-            .iter()
-            .any(|write| matches!(write.op, Write::Transfer(..) | Write::TileTransfer(..)));
+        let has_transfers = writes.iter().any(|write| {
+            matches!(
+                write.op,
+                Write::Transfer(..) | Write::TileTransfer(..) | Write::TileAdd(..)
+            )
+        });
         let mut rewrite = None;
         for write in writes.iter() {
             if let Write::SetDamage(value) = write.op {
@@ -498,13 +503,6 @@ impl Sim {
                         .checked_sub(1)
                         .ok_or((merged.rule, DiagnosticKind::EntityCapacity))?;
                 }
-                Write::TileEffect(_) => {
-                    if let SlotTarget::Entity(entity) = merged.target
-                        && self.position_slot(entity).is_none()
-                    {
-                        continue;
-                    }
-                }
                 _ => {}
             }
             writes[kept] = merged;
@@ -522,6 +520,7 @@ impl Sim {
             refund_operations,
             placement_diagnostics,
             cell_contacts,
+            owner_changes,
         })
     }
 
@@ -572,9 +571,8 @@ impl Sim {
         let mut pending = Vec::new();
         let mut rule = None;
         for write in writes {
-            if let (Write::TileEffect(id), SlotTarget::Entity(target)) = (write.op, write.target)
-                && let Some(position) = self.position_slot(target)
-                && let Some(pair) = self.tile_effects.new_pair(position.cell_floor(), id)
+            if let Write::TileEffect(id, cell) = write.op
+                && let Some(pair) = self.tile_effects.new_pair(cell, id)
             {
                 pending.push(pair);
                 rule = Some(rule.map_or(write.rule, |previous: EffectOrigin| {

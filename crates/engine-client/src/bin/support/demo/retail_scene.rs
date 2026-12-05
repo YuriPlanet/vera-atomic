@@ -29,6 +29,14 @@ pub(crate) struct RetailPlan {
     ore: Vec<CellCoord>,
     gems: Vec<CellCoord>,
     objects: Vec<Object>,
+    pub(crate) defaults: Vec<RetailRuleDefault>,
+}
+
+pub(crate) struct RetailRuleDefault {
+    pub name: String,
+    pub key: &'static str,
+    pub value: String,
+    pub source: String,
 }
 
 impl RetailPlan {
@@ -45,6 +53,60 @@ impl RetailPlan {
         let mut ore = Vec::new();
         let mut gems = Vec::new();
         let mut objects = Vec::new();
+        let mut defaults = Vec::new();
+        let mut by_field = BTreeMap::new();
+        for native in &config.structure_metadata {
+            let metadata = imported
+                .objects
+                .structure_types
+                .iter()
+                .find(|item| item.type_id.eq_ignore_ascii_case(native))
+                .ok_or_else(|| io::Error::other(format!("missing native metadata for {native}")))?;
+            let template = config
+                .structures
+                .get(native)
+                .ok_or_else(|| io::Error::other("missing native structure mapping"))?;
+            let fields = [
+                (
+                    "Footprint",
+                    format!("Rect({},{})", metadata.foundation.0, metadata.foundation.1),
+                    "artmd.ini".to_owned(),
+                ),
+                (
+                    "ProduceCashStartup",
+                    metadata.produce_cash_startup.to_string(),
+                    metadata.cash_sources[0].clone(),
+                ),
+                (
+                    "ProduceCashAmount",
+                    metadata.produce_cash_amount.to_string(),
+                    metadata.cash_sources[1].clone(),
+                ),
+                (
+                    "ProduceCashDelay",
+                    metadata.produce_cash_delay.to_string(),
+                    metadata.cash_sources[2].clone(),
+                ),
+            ];
+            for (key, value, source) in fields {
+                let identity = (template.clone(), key);
+                if let Some(previous) = by_field.insert(identity, value.clone()) {
+                    if previous != value {
+                        return Err(io::Error::other(format!(
+                            "conflicting native {key} defaults for {template}"
+                        ))
+                        .into());
+                    }
+                    continue;
+                }
+                defaults.push(RetailRuleDefault {
+                    name: template.clone(),
+                    key,
+                    value,
+                    source,
+                });
+            }
+        }
         for overlay in &imported.objects.overlays {
             let Some(name) = &overlay.name else {
                 if overlay.entity_selected.is_some() {
@@ -166,7 +228,12 @@ impl RetailPlan {
         ore.sort_unstable_by_key(|c| (c.y, c.x));
         gems.sort_unstable_by_key(|c| (c.y, c.x));
         objects.sort_by_key(|o| (o.cell.y, o.cell.x));
-        Ok(Self { ore, gems, objects })
+        Ok(Self {
+            ore,
+            gems,
+            objects,
+            defaults,
+        })
     }
 
     pub(crate) fn damage_stages(
@@ -315,12 +382,8 @@ impl DemoSession {
         scene: &super::super::scene::SceneFile,
     ) -> Result<Self, Box<dyn Error>> {
         let plan = Arc::new(RetailPlan::new(&imported, scene)?);
-        Self::from_retail_plan(
-            Arc::new(imported.map),
-            plan,
-            compile_demo_rules(layer)?,
-            scene,
-        )
+        let compiled = compile_demo_rules_with_plan(layer, Some(&plan))?;
+        Self::from_retail_plan(Arc::new(imported.map), plan, compiled, scene)
     }
     pub(crate) fn from_retail_plan(
         map: Arc<StaticMap>,
@@ -365,6 +428,9 @@ impl DemoSession {
     }
 }
 
+#[cfg(test)]
+#[path = "retail_oil_tests.rs"]
+mod oil_tests;
 #[cfg(test)]
 #[path = "retail_scene_tests.rs"]
 mod tests;

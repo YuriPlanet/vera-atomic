@@ -28,6 +28,7 @@ pub(crate) enum Bucket {
     StatusPulse,
     StatusExpired(engine_schema::StatusId),
     Damage(Phase),
+    OwnerChanged(Option<(HouseId, HouseId)>),
 }
 
 #[derive(Default)]
@@ -49,6 +50,10 @@ impl Buckets {
     }
 
     pub(super) fn get(&self, bucket: Bucket) -> &[usize] {
+        let bucket = match bucket {
+            Bucket::OwnerChanged(_) => Bucket::OwnerChanged(None),
+            other => other,
+        };
         self.0
             .binary_search_by_key(&bucket, |entry| entry.0)
             .map_or(&[], |index| &self.0[index].1)
@@ -101,6 +106,7 @@ impl EventRules {
                     result.tracks_cell_contacts |= rule.global || !rule.templates.is_empty();
                     Bucket::CellContact
                 }
+                EventKind::OwnerChanged => Bucket::OwnerChanged(None),
                 EventKind::CellEntered => {
                     result.tracks_cell_entries |= rule.global || !rule.templates.is_empty();
                     Bucket::CellEntered

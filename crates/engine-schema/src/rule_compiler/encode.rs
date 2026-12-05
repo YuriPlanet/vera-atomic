@@ -9,6 +9,10 @@
 use super::cell_placement::{
     CellOccupancy, CellPlacementDef, CellPlacementOrder, WeightedChoice, WeightedChoiceDef,
 };
+use super::cell_query::{
+    CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
+    CellSelector,
+};
 use super::terrain::{LandTypeMask, SurfaceMask};
 use super::typed::*;
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
@@ -121,7 +125,8 @@ ids!(
     ValueExprId,
     TileResourceId,
     CellPlacementId,
-    WeightedChoiceId
+    WeightedChoiceId,
+    CellQueryId
 );
 macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => {
     impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { let n: u8 = match self { $($variant => $n,)* }; n.encode(out); } }
@@ -185,6 +190,8 @@ impl Encode for ActorSelector {
             Self::OwnerSide => variant!(out, 9),
             Self::Global => variant!(out, 10),
             Self::CasterHouse => variant!(out, 11),
+            Self::PreviousOwner => variant!(out, 12),
+            Self::NewOwner => variant!(out, 13),
         }
     }
 }
@@ -200,6 +207,7 @@ impl Encode for EventOp {
             Self::Contact => variant!(out, 47),
             Self::CellEntered => variant!(out, 43),
             Self::CellContact => variant!(out, 48),
+            Self::OwnerChanged => variant!(out, 49),
             Self::Fire => variant!(out, 41),
             Self::StatusExpired(status) => variant!(out, 42, status),
             Self::EnterContainer => variant!(out, 37),
@@ -264,6 +272,7 @@ impl Encode for EffectOp {
             } => variant!(out, 1, actor, counter, delta),
             Self::Ref(x) => variant!(out, 2, x),
             Self::SearchArea(a, area, child) => variant!(out, 30, a, area, child),
+            Self::SearchCells(center, query, child) => variant!(out, 65, center, query, child),
             Self::SetCounter(a, c, n) => variant!(out, 4, a, c, n),
             Self::ResetCounter(a, c) => variant!(out, 5, a, c),
             Self::TransferCounterScaled(a, b, c, d, n, limit) => {
@@ -291,6 +300,9 @@ impl Encode for EffectOp {
             }
             Self::RemoveModifier(a, source, kind) => variant!(out, 28, a, source, kind),
             Self::ApplyTileEffect(a, id) => variant!(out, 29, a, id),
+            Self::AddTileResource(cell, resource, amount) => {
+                variant!(out, 66, cell, resource, amount)
+            }
             Self::PreventDeath => variant!(out, 40),
             Self::ApplyStatus(a, status) => variant!(out, 41, a, status),
             Self::RemoveStatus(a, status) => variant!(out, 42, a, status),
@@ -639,9 +651,43 @@ record!(CellPlacementDef {
 });
 record!(WeightedChoice { weight, effect });
 record!(WeightedChoiceDef { seed, choices });
+plain_enum!(CellQueryShape { CellQueryShape::Square => 0, CellQueryShape::Circle => 1 });
+plain_enum!(CellBlockFilter { CellBlockFilter::Any => 0, CellBlockFilter::Yes => 1, CellBlockFilter::No => 2 });
+plain_enum!(CellOccupancyFilter { CellOccupancyFilter::Any => 0, CellOccupancyFilter::Empty => 1, CellOccupancyFilter::Occupied => 2 });
+impl Encode for CellSelector {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Actor(actor) => actor.encode(out),
+            Self::TargetCell => 255u8.encode(out),
+        }
+    }
+}
+impl Encode for CellResourceFilter {
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Any => variant!(out, 0),
+            Self::Empty => variant!(out, 1),
+            Self::Absent(id) => variant!(out, 2, id),
+            Self::Present(id) => variant!(out, 3, id),
+        }
+    }
+}
+record!(CellQueryDef {
+    radius,
+    shape,
+    include_center,
+    land_types,
+    blocked,
+    occupancy,
+    resource_filter,
+    max_candidates,
+    max_targets,
+    order,
+    seed
+});
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 29];
+    let mut out = vec![0x56, 0x41, 0, 30];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -672,6 +718,7 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.tile_resources.encode(&mut out);
     tables.cell_placements.encode(&mut out);
     tables.weighted_choices.encode(&mut out);
+    tables.cell_queries.encode(&mut out);
     out
 }
 

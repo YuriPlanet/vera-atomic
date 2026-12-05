@@ -32,7 +32,7 @@ enum Field {
     Signal(EventId),
     Damage(Option<WarheadId>, bool),
     Heal,
-    TileEffect(TileEffectId),
+    TileEffect(TileEffectId, CellCoord),
     PreventDeath,
     SetDamage,
     Destroy,
@@ -42,6 +42,7 @@ enum Field {
     Launch(TemplateId, SlotHandle),
     Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
     TileTransfer(TileResourceId, CellCoord, CounterId, i64, Option<i64>),
+    TileAdd(TileResourceId, CellCoord),
     TileSet(TileResourceId, CellCoord),
     Topology(u8, Option<SlotHandle>),
     Owner(u8, Option<HouseId>),
@@ -61,7 +62,7 @@ enum Write {
     Signal(EventId, TimerWrite),
     Damage(Option<WarheadId>, i128),
     Heal(i128),
-    TileEffect(TileEffectId),
+    TileEffect(TileEffectId, CellCoord),
     PreventDeath,
     SetDamage(i64),
     Destroy,
@@ -71,6 +72,7 @@ enum Write {
     Launch(TemplateId, SlotHandle),
     Transfer(CounterId, SlotTarget, CounterId, i64, Option<i64>),
     TileTransfer(TileResourceId, CellCoord, CounterId, i64, Option<i64>),
+    TileAdd(TileResourceId, CellCoord, i128),
     TileSet(TileResourceId, CellCoord, i64),
     Topology(crate::topology::TopologyOp),
     RecordOwner,
@@ -120,7 +122,7 @@ impl Write {
             Self::Signal(id, _) => Field::Signal(id),
             Self::Damage(id, damage) => Field::Damage(id, damage < 0),
             Self::Heal(_) => Field::Heal,
-            Self::TileEffect(id) => Field::TileEffect(id),
+            Self::TileEffect(id, cell) => Field::TileEffect(id, cell),
             Self::PreventDeath => Field::PreventDeath,
             Self::SetDamage(_) => Field::SetDamage,
             Self::Destroy => Field::Destroy,
@@ -134,6 +136,7 @@ impl Write {
             Self::TileTransfer(id, cell, counter, factor, limit) => {
                 Field::TileTransfer(id, cell, counter, factor, limit)
             }
+            Self::TileAdd(id, cell, _) => Field::TileAdd(id, cell),
             Self::TileSet(id, cell, _) => Field::TileSet(id, cell),
             Self::Topology(op) => match op {
                 crate::topology::TopologyOp::Enter { host, .. } => Field::Topology(0, Some(host)),
@@ -187,7 +190,9 @@ impl Write {
                 }
             }
             (Self::Modifier(_, _, a), Self::Modifier(_, _, b)) => *a = (*a).min(b),
-            (Self::TileEffect(_) | Self::PreventDeath | Self::SetDamage(_) | Self::Destroy, _) => {}
+            (Self::TileAdd(_, _, a), Self::TileAdd(_, _, b)) => *a = a.saturating_add(b),
+            (Self::TileEffect(..) | Self::PreventDeath | Self::SetDamage(_) | Self::Destroy, _) => {
+            }
             (Self::HouseOutcome(a), Self::HouseOutcome(b)) => debug_assert_eq!(*a, b),
             _ => unreachable!("writes are grouped by field"),
         }
@@ -210,6 +215,7 @@ pub(super) struct PreparedWrites {
     pub(super) refund_operations: Vec<crate::operation_store::OperationHandle>,
     pub(super) placement_diagnostics: Vec<(EffectOrigin, DiagnosticKind)>,
     pub(super) cell_contacts: Vec<Event>,
+    pub(super) owner_changes: Vec<Event>,
 }
 
 /// Preflighted lifecycle writes whose operation refunds are committed.
@@ -218,6 +224,7 @@ pub(super) struct AuthorizedWrites {
     pub(super) retired: Vec<SlotHandle>,
     pub(super) placement_diagnostics: Vec<(EffectOrigin, DiagnosticKind)>,
     pub(super) cell_contacts: Vec<Event>,
+    pub(super) owner_changes: Vec<Event>,
 }
 
 #[derive(Clone, Copy)]

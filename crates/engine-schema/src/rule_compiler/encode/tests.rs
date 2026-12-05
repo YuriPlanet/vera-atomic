@@ -4,6 +4,39 @@
 use super::*;
 
 #[test]
+fn owner_change_event_and_house_selectors_have_explicit_codes() {
+    let mut bytes = Vec::new();
+    EventOp::OwnerChanged.encode(&mut bytes);
+    ActorSelector::PreviousOwner.encode(&mut bytes);
+    ActorSelector::NewOwner.encode(&mut bytes);
+    assert_eq!(bytes, [49, 12, 13]);
+}
+
+#[test]
+fn cell_query_and_cell_effects_have_explicit_codes() {
+    let mut bytes = Vec::new();
+    EffectOp::SearchCells(
+        CellSelector::Actor(ActorSelector::Self_),
+        CellQueryId(258),
+        EffectId(3),
+    )
+    .encode(&mut bytes);
+    assert_eq!(bytes, [65, 0, 2, 1, 0, 0, 3, 0, 0, 0]);
+    bytes.clear();
+    EffectOp::AddTileResource(CellSelector::TargetCell, TileResourceId(2), 17).encode(&mut bytes);
+    let mut expected = vec![66, 255, 2, 0, 0, 0];
+    expected.extend_from_slice(&17_i64.to_le_bytes());
+    assert_eq!(bytes, expected);
+    bytes.clear();
+    EffectOp::ApplyTileEffect(CellSelector::Actor(ActorSelector::Target), TileEffectId(3))
+        .encode(&mut bytes);
+    assert_eq!(bytes, [29, 1, 3, 0, 0, 0]);
+    bytes.clear();
+    EffectOp::ApplyTileEffect(CellSelector::TargetCell, TileEffectId(3)).encode(&mut bytes);
+    assert_eq!(bytes, [29, 255, 3, 0, 0, 0]);
+}
+
+#[test]
 fn cell_contact_and_effects_have_explicit_codes() {
     let mut bytes = Vec::new();
     EventOp::CellContact.encode(&mut bytes);

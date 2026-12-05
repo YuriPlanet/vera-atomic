@@ -13,6 +13,57 @@ pub(in crate::events) struct EffectContext {
     pub(in crate::events) target_entity: bool,
     pub(in crate::events) bound_target: bool,
     pub(in crate::events) weapon_ground: bool,
+    pub(in crate::events) owner_change: bool,
+}
+
+fn snapshot_actor(actor: ActorSelector) -> bool {
+    matches!(
+        actor,
+        ActorSelector::PreviousOwner | ActorSelector::NewOwner
+    )
+}
+
+fn snapshot_value(rules: &Rules, input: engine_schema::ValueInput) -> bool {
+    use engine_schema::{ValueInput, ValueOp};
+    match input {
+        ValueInput::Integer(_) => false,
+        ValueInput::Counter(actor, _) => snapshot_actor(actor),
+        ValueInput::Expr(id) => rules.value_exprs.get(id.0 as usize).is_some_and(|def| {
+            def.ops.iter().any(|op| match *op {
+                ValueOp::Hp(a) | ValueOp::MaxHp(a) | ValueOp::Counter(a, _) => snapshot_actor(a),
+                ValueOp::Distance(a, b) => snapshot_actor(a) || snapshot_actor(b),
+                _ => false,
+            })
+        }),
+    }
+}
+
+pub(super) fn snapshot_condition(rules: &Rules, condition: Condition) -> bool {
+    !conditions::supported(rules, condition, &|op| {
+        conditions::actor_inputs_available(rules, op, &|actor| !snapshot_actor(actor))
+    })
+}
+
+pub(super) fn snapshot_effect(rules: &Rules, effect: Effect) -> bool {
+    match effect {
+        Effect::SetTag { actor, .. }
+        | Effect::ResetCounter(actor, _)
+        | Effect::DefeatHouse(actor)
+        | Effect::VictoryHouse(actor) => snapshot_actor(actor),
+        Effect::AddCounter { actor, delta, .. }
+        | Effect::SetCounter(actor, _, delta)
+        | Effect::Heal(actor, delta)
+        | Effect::DealDamage(actor, delta, _, _) => {
+            snapshot_actor(actor) || snapshot_value(rules, delta)
+        }
+        Effect::TransferCounterScaled(a, _, b, _, _, _) | Effect::TransferOwner(a, b) => {
+            snapshot_actor(a) || snapshot_actor(b)
+        }
+        Effect::TransferTileCounter(_, actor, _, _, _) => snapshot_actor(actor),
+        Effect::SetDamage(value) => snapshot_value(rules, value),
+        Effect::SignalAfterIf(_, _, _, id) => snapshot_condition(rules, Condition::Ref(id)),
+        _ => false,
+    }
 }
 
 fn entity_actor(actor: ActorSelector) -> bool {
@@ -28,6 +79,8 @@ pub(super) fn tag_actor(actor: ActorSelector) -> bool {
         ActorSelector::Self_
             | ActorSelector::OwnerHouse
             | ActorSelector::CasterHouse
+            | ActorSelector::PreviousOwner
+            | ActorSelector::NewOwner
             | ActorSelector::OwnerAlliance
             | ActorSelector::OwnerSide
             | ActorSelector::Global
@@ -80,12 +133,19 @@ pub(in crate::events) fn effect_supported(
     effect: Effect,
     timer_ok: impl Fn(ActorSelector, EventId, i64) -> bool,
 ) -> bool {
+    if !context.owner_change && snapshot_effect(rules, effect) {
+        return false;
+    }
     let actor_ok =
         |actor| actor != ActorSelector::Target || context.target_entity || context.bound_target;
     let bound_entity = |actor| {
         entity_actor(actor)
             && actor_ok(actor)
             && (actor != ActorSelector::Self_ || context.entity_subject)
+    };
+    let cell_selector_ok = |selector| match selector {
+        engine_schema::CellSelector::Actor(actor) => bound_entity(actor),
+        engine_schema::CellSelector::TargetCell => true,
     };
     let counter_ok =
         |actor, counter| actor_ok(actor) && values::counter_supported(rules, actor, counter);
@@ -144,7 +204,10 @@ pub(in crate::events) fn effect_supported(
         Effect::DefeatHouse(actor) | Effect::VictoryHouse(actor) => {
             matches!(
                 actor,
-                ActorSelector::OwnerHouse | ActorSelector::CasterHouse
+                ActorSelector::OwnerHouse
+                    | ActorSelector::CasterHouse
+                    | ActorSelector::PreviousOwner
+                    | ActorSelector::NewOwner
             )
         }
         Effect::EnterContainer(entity, host) | Effect::AttachEntity(entity, host) => {
@@ -158,7 +221,10 @@ pub(in crate::events) fn effect_supported(
             bound_entity(entity)
                 && matches!(
                     house,
-                    ActorSelector::OwnerHouse | ActorSelector::CasterHouse
+                    ActorSelector::OwnerHouse
+                        | ActorSelector::CasterHouse
+                        | ActorSelector::PreviousOwner
+                        | ActorSelector::NewOwner
                 )
         }
         Effect::TransformEntity(entity, template, inherit) => {
@@ -233,6 +299,30 @@ pub(in crate::events) fn effect_supported(
                     .get(id.0 as usize)
                     .is_some_and(|&area| area_effects::supported(rules, area))
         }
+        Effect::SearchCells(selector, id, _) => {
+            context.has_map
+                && cell_selector_ok(selector)
+                && rules.cell_queries.get(id.0 as usize).is_some_and(|query| {
+                    query.radius <= 64
+                        && (1..=65_536).contains(&query.max_candidates)
+                        && (1..=256).contains(&query.max_targets)
+                        && query.land_types.0 != 0
+                        && query.land_types.0 & !engine_schema::LandTypeMask::ALL.0 == 0
+                        && match query.resource_filter {
+                            engine_schema::CellResourceFilter::Present(id)
+                            | engine_schema::CellResourceFilter::Absent(id) => {
+                                rules.tile_resources.get(id.0 as usize).is_some()
+                            }
+                            _ => true,
+                        }
+                })
+        }
+        Effect::AddTileResource(selector, id, amount) => {
+            context.has_map
+                && cell_selector_ok(selector)
+                && amount > 0
+                && rules.tile_resources.get(id.0 as usize).is_some()
+        }
         Effect::ApplyStatus(actor, id) | Effect::RemoveStatus(actor, id) => {
             bound_entity(actor) && rules.statuses.get(id.0 as usize).is_some()
         }
@@ -258,9 +348,9 @@ pub(in crate::events) fn effect_supported(
                     })
                 })
         }
-        Effect::ApplyTileEffect(actor, id) => {
+        Effect::ApplyTileEffect(selector, id) => {
             context.has_map
-                && bound_entity(actor)
+                && cell_selector_ok(selector)
                 && rules.tile_effects.get(id.0 as usize).is_some_and(|def| {
                     def.duration > 0
                         && def.interval > 0

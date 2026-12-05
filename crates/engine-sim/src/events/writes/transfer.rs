@@ -32,6 +32,7 @@ impl Sim {
         let mut transfers = Vec::new();
         let mut counters = Vec::new();
         let mut tiles = Vec::new();
+        let mut tile_adds = Vec::new();
         writes.retain(|write| match write.op {
             Write::Counter(id, _) => {
                 candidates.push(((write.target, id), *write));
@@ -48,6 +49,11 @@ impl Sim {
                 candidates.push(((write.target, destination), *write));
                 tiles.push(((cell, resource), *write));
                 transfers.push(*write);
+                false
+            }
+            Write::TileAdd(resource, cell, _) => {
+                tiles.push(((cell, resource), *write));
+                tile_adds.push(*write);
                 false
             }
             _ => true,
@@ -75,10 +81,7 @@ impl Sim {
         let mut tile_ledger: Vec<_> = tiles
             .into_iter()
             .map(|(key, origin)| {
-                let before = self
-                    .tile_resources
-                    .amount(key.0, key.1)
-                    .expect("validated resource cell");
+                let before = self.tile_resources.amount(key.0, key.1).unwrap_or(0);
                 ProjectedTile {
                     key,
                     before,
@@ -139,6 +142,48 @@ impl Sim {
                         (i128::from(ledger[to].value) + amount * i128::from(factor)) as i64;
                 }
                 _ => unreachable!("only transfer writes are retained"),
+            }
+        }
+        // Transfers use the shared pre-state; additions cannot be harvested
+        // until a later event. Additions to a key are merged before clamping.
+        for write in tile_adds {
+            let Write::TileAdd(resource, cell, amount) = write.op else {
+                unreachable!()
+            };
+            let at = tile_ledger
+                .binary_search_by_key(&(cell, resource), |entry| entry.key)
+                .expect("ledger resource exists");
+            let capacity = self.rules.tile_resources[resource.0 as usize].capacity;
+            tile_ledger[at].value = i128::from(tile_ledger[at].value)
+                .saturating_add(amount)
+                .min(i128::from(capacity)) as i64;
+        }
+        let removed = tile_ledger
+            .iter()
+            .filter(|entry| entry.before > 0 && entry.value == 0)
+            .count();
+        let added = tile_ledger
+            .iter()
+            .filter(|entry| entry.before == 0 && entry.value > 0)
+            .count();
+        if self.tile_resources.len() - removed + added > crate::MAX_ACTIVE_TILE_RESOURCES {
+            let origin = tile_ledger
+                .iter()
+                .filter(|entry| entry.before == 0 && entry.value > 0)
+                .map(|entry| entry.origin.rule)
+                .min()
+                .expect("new resource exceeds quota");
+            return Err((origin, DiagnosticKind::TileCapacityLimit));
+        }
+        for entry in &tile_ledger {
+            if entry.before == 0
+                && entry.value > 0
+                && self
+                    .frame
+                    .checked_add(self.rules.tile_resources[entry.key.1.0 as usize].interval)
+                    .is_none()
+            {
+                return Err((entry.origin.rule, DiagnosticKind::InvalidTopology));
             }
         }
         for entry in ledger {

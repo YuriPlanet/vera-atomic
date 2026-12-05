@@ -11,6 +11,9 @@ use crate::{
 use engine_assets::{ArchiveSource, SharedBytes};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod structure_metadata;
+pub use structure_metadata::StructureTypeMetadata;
+
 fn err(source: &str, section: &str, msg: impl Into<String>) -> MapError {
     MapError::new(source, section, None, msg)
 }
@@ -166,6 +169,8 @@ pub struct ProjectionOptions {
     pub dynamic_walls: Vec<String>,
     pub dynamic_crates: Vec<String>,
     pub dynamic_terrain: Vec<String>,
+    /// Native structure types whose authored fields are requested by the caller.
+    pub structure_metadata: Vec<String>,
 }
 
 #[derive(Default)]
@@ -174,6 +179,7 @@ pub struct RetailObjects {
     pub terrain: Vec<TerrainRecord>,
     /// Unfiltered structure placements; the caller selects and validates them.
     pub structures: Vec<native::StructureRecord>,
+    pub structure_types: Vec<StructureTypeMetadata>,
 }
 
 /// Damage stage stored in the upper four bits of a wall's overlay data.
@@ -281,10 +287,19 @@ pub fn project_map_with_options(
         .map_err(|_| err(&ini_name, "General", "invalid ClearTile"))?;
     let rules_bytes = need(sources, "rulesmd.ini", 16 * 1024 * 1024)?;
     let mut rules = native::ini(&rules_bytes, "rulesmd.ini")?;
+    let structure_types = structure_metadata::load(
+        sources,
+        &rules,
+        &map_ini,
+        entry_name,
+        &options.structure_metadata,
+    )?;
     for (section, entries) in map_ini {
         rules.entry(section).or_default().extend(entries);
     }
-    project(parsed, theater, sources, &rules, clear, entry_name, options)
+    let mut loaded = project(parsed, theater, sources, &rules, clear, entry_name, options)?;
+    loaded.objects.structure_types = structure_types;
+    Ok(loaded)
 }
 fn project(
     parsed: NativeMap,

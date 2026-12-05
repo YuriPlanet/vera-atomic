@@ -106,20 +106,28 @@ pub(crate) fn compute_unsupported(
             })
         };
         let condition_ok = |id| {
-            conditions::supported(rules, Condition::Ref(id), &|op| match op {
-                Condition::Always | Condition::Chance { .. } => true,
-                Condition::EntityAlive(actor) => actor == ActorSelector::Self_,
-                Condition::HasStatus(actor, status) => {
-                    actor == ActorSelector::Self_ && rules.statuses.get(status.0 as usize).is_some()
+            conditions::supported(rules, Condition::Ref(id), &|op| {
+                conditions::actor_inputs_available(rules, op, &|actor| {
+                    !matches!(
+                        actor,
+                        ActorSelector::PreviousOwner | ActorSelector::NewOwner
+                    )
+                }) && match op {
+                    Condition::Always | Condition::Chance { .. } => true,
+                    Condition::EntityAlive(actor) => actor == ActorSelector::Self_,
+                    Condition::HasStatus(actor, status) => {
+                        actor == ActorSelector::Self_
+                            && rules.statuses.get(status.0 as usize).is_some()
+                    }
+                    Condition::HasTag { actor, .. } => {
+                        primitives::tag_actor(actor)
+                            && !matches!(actor, ActorSelector::Source | ActorSelector::Target)
+                    }
+                    Condition::CompareValue { left, right, .. } => {
+                        status_value_supported(rules, left) && status_value_supported(rules, right)
+                    }
+                    _ => false,
                 }
-                Condition::HasTag { actor, .. } => {
-                    primitives::tag_actor(actor)
-                        && !matches!(actor, ActorSelector::Source | ActorSelector::Target)
-                }
-                Condition::CompareValue { left, right, .. } => {
-                    status_value_supported(rules, left) && status_value_supported(rules, right)
-                }
-                _ => false,
             })
         };
         let checks = [
@@ -210,6 +218,7 @@ pub(crate) fn compute_unsupported(
         let trigger_ok = matches!(
             e.event,
             EventKind::Spawn
+                | EventKind::OwnerChanged
                 | EventKind::ProducedFromFactory
                 | EventKind::EnterContainer
                 | EventKind::ExitContainer
@@ -232,12 +241,14 @@ pub(crate) fn compute_unsupported(
             || matches!(e.event, EventKind::PeriodicTick(interval) if interval > 0)
             || damage_event
             || e.event == EventKind::ReachTarget;
-        let condition =
-            e.conditions.iter().copied().find(|&condition| {
-                !primitives::condition_supported(rules, condition, damage_event)
-            });
+        let condition = e.conditions.iter().copied().find(|&condition| {
+            !primitives::condition_supported(rules, condition, damage_event)
+                || (e.event != EventKind::OwnerChanged
+                    && primitives::snapshot_condition(rules, condition))
+        });
         let entity_subject = match e.event {
             EventKind::Spawn
+            | EventKind::OwnerChanged
             | EventKind::ProducedFromFactory
             | EventKind::EnterContainer
             | EventKind::ExitContainer
@@ -301,6 +312,9 @@ pub(crate) fn compute_unsupported(
                 }
         };
         let supported_effect = |effect, deferred, _in_area| {
+            if e.event != EventKind::OwnerChanged && primitives::snapshot_effect(rules, effect) {
+                return false;
+            }
             if e.order.is_some()
                 && (deferred
                     || !matches!(
@@ -339,6 +353,7 @@ pub(crate) fn compute_unsupported(
                         target_entity: true,
                         bound_target: false,
                         weapon_ground: false,
+                        owner_change: e.event == EventKind::OwnerChanged,
                     },
                     effect,
                     timer_ok,
@@ -510,7 +525,19 @@ fn reachable_statuses(rules: &Rules) -> (Vec<bool>, Vec<bool>) {
                 }
                 work.push(Work::Status(id));
             }
-            Work::Effect(Effect::SearchArea(_, _, id) | Effect::Ref(id)) => {
+            Work::Effect(Effect::ChooseWeighted(id)) => {
+                if let Some(choice) = rules.weighted_choices.get(id.0 as usize) {
+                    work.extend(
+                        choice
+                            .choices
+                            .iter()
+                            .map(|branch| Work::Effect(Effect::Ref(branch.effect))),
+                    );
+                }
+            }
+            Work::Effect(
+                Effect::SearchArea(_, _, id) | Effect::SearchCells(_, _, id) | Effect::Ref(id),
+            ) => {
                 let index = id.0 as usize;
                 let Some(seen) = seen_effect.get_mut(index) else {
                     continue;

@@ -289,6 +289,7 @@ mod air_flight;
 mod airborne;
 mod area_effects;
 mod auto_production;
+mod cell_iteration;
 mod conditions;
 mod damage;
 mod data_link;

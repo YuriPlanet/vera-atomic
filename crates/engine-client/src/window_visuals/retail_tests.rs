@@ -99,6 +99,118 @@ fn center(cell: CellCoord) -> Position {
     }
 }
 
+#[test]
+#[ignore = "reads the installed retail archives from VERA_ASSET_ROOT"]
+fn anytown_mineral_sources_have_one_body_and_one_shadow() {
+    use crate::support::{
+        demo::{DemoSession, RuleLayerFile},
+        scene::SceneFile,
+    };
+
+    let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
+    let classic = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/classic-ai");
+    let scene = SceneFile::read(&classic.join("retail-scene.ini")).unwrap();
+    let rules = RuleLayerFile::read(&classic.join("retail-rules.ini")).unwrap();
+    let imported = retail::load_retail_scene_map(
+        &root,
+        "multimd.mix",
+        "XMP03T4.MAP",
+        &scene.retail().unwrap().projection(),
+    )
+    .unwrap();
+    let session = DemoSession::from_retail_scene(imported, Some(&rules), &scene).unwrap();
+    let config = VisualConfig::compile(
+        "visuals.ini",
+        &std::fs::read_to_string(classic.join("visuals.ini")).unwrap(),
+        session.host.rules(),
+        session.host.symbols(),
+    )
+    .unwrap();
+    let source = retail::open_visual_sources(&root).unwrap();
+    let mut visuals = SceneVisuals::load(config, &source, session.host.map().bounds()).unwrap();
+    let packet = session.host.snapshot();
+    visuals
+        .update(&packet, &[], &session.host.visual_alpha())
+        .unwrap();
+    let terrain = TerrainIndex::new(session.host.terrain());
+    let mut adjacent_pick_checked = false;
+    for name in ["RetailTIBTRE01", "RetailTIBTRE02"] {
+        let template = session.host.symbols().template(name).unwrap().0;
+        let entities: Vec<_> = packet
+            .entities
+            .iter()
+            .filter(|entity| entity.template_id == template)
+            .collect();
+        assert_eq!(entities.len(), 4);
+        for entity in entities {
+            let sprites: Vec<_> = visuals
+                .sprites
+                .instances
+                .iter()
+                .filter(|sprite| sprite.entity == entity.handle)
+                .collect();
+            assert_eq!(sprites.len(), 2, "one body and one shadow for each source");
+            assert_eq!(sprites.iter().filter(|sprite| sprite.primary).count(), 1);
+            assert!(
+                sprites
+                    .iter()
+                    .all(|sprite| !sprite.pickable && sprite.pick_through)
+            );
+            if adjacent_pick_checked {
+                continue;
+            }
+            let body = sprites.iter().find(|sprite| sprite.primary).unwrap();
+            let origin = (
+                body.position[0].floor() as i32,
+                body.position[1].floor() as i32,
+            );
+            let projected = project(body.position[0], body.position[1], body.position[2]);
+            let camera = Camera {
+                center: projected,
+                zoom: 1.0,
+                size: [400.0, 400.0],
+            };
+            let mut control = (*body).clone();
+            control.pickable = true;
+            control.pick_through = false;
+            let control_scene = sprite::SpriteScene {
+                instances: vec![control],
+            };
+            let actual_scene = sprite::SpriteScene {
+                instances: vec![(*body).clone()],
+            };
+            for (index, pixel) in body.frame.rgba().as_chunks::<4>().0.iter().enumerate() {
+                if pixel[3] == 0 {
+                    continue;
+                }
+                let x = index % body.frame.width as usize;
+                let y = index / body.frame.width as usize;
+                let screen = camera.screen([
+                    projected[0] + body.frame.offset_x as f32 + x as f32 + 0.5,
+                    projected[1] + body.frame.offset_y as f32 + y as f32 + 0.5,
+                ]);
+                let Some(cell) = terrain.pick_cell(&camera, screen) else {
+                    continue;
+                };
+                if cell == origin || cell.0.abs_diff(origin.0) > 1 || cell.1.abs_diff(origin.1) > 1
+                {
+                    continue;
+                }
+                if sprite::pick(&camera, &terrain, &control_scene, screen) != Some(entity.handle) {
+                    continue;
+                }
+                assert_eq!(sprite::pick(&camera, &terrain, &actual_scene, screen), None);
+                adjacent_pick_checked = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        adjacent_pick_checked,
+        "an opaque mineral-source pixel overlapping an adjacent cell must be pick-through"
+    );
+}
+
 fn assert_flat_terrain_has_no_seam_holes(
     camera: &Camera,
     index: &TerrainIndex,

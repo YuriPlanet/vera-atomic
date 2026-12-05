@@ -13,7 +13,9 @@ use engine_map::{CellCoord, StaticMap};
 use engine_math::SimFixed;
 use engine_net::{MAX_RECORDING_FRAMES, Replay};
 use engine_render_proto::Handle;
-use engine_schema::{IniLayer, compile_ini, compile_layers};
+#[cfg(test)]
+use engine_schema::compile_ini;
+use engine_schema::{IniLayer, compile_layers};
 use engine_sim::{Command, HouseId, HouseSetup, MAX_ENTITIES, Position};
 
 use super::retail;
@@ -29,6 +31,7 @@ pub(crate) use retail_scene::RetailPlan;
 mod scenario;
 pub use commands::Order;
 use map::{center_coordinate, layout};
+pub(crate) use scenario::compile_demo_rules_with_plan;
 pub use scenario::{RuleLayerFile, compile_demo_rules};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
