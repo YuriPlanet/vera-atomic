@@ -3,6 +3,12 @@
 
 use super::*;
 
+#[derive(Default)]
+pub(in crate::events) struct PreparedOwnership {
+    pub(in crate::events) invalidated: Vec<(SlotHandle, PendingWrite)>,
+    pub(in crate::events) owner_changes: Vec<Event>,
+}
+
 fn retired_generations(storage: u32, external_id: u64) -> (usize, usize) {
     (
         usize::from(storage == u32::MAX),
@@ -41,7 +47,7 @@ impl Sim {
         writes: &[PendingWrite],
         budget: &mut DerivedBudget,
         destroyed: &[SlotHandle],
-    ) -> BucketResult<Vec<(SlotHandle, PendingWrite)>> {
+    ) -> BucketResult<PreparedOwnership> {
         let mut actions: Vec<_> = writes
             .iter()
             .copied()
@@ -56,7 +62,7 @@ impl Sim {
             })
             .collect();
         if actions.is_empty() {
-            return Ok(Vec::new());
+            return Ok(PreparedOwnership::default());
         }
         actions.sort_unstable_by_key(|write| write.target);
         if actions
@@ -73,6 +79,7 @@ impl Sim {
         targets.sort_unstable();
         let mut transformed_cells = Vec::new();
         let mut refunds = Vec::new();
+        let mut notifications = Vec::new();
         for write in &actions {
             budget.spend_topology(1, write.rule)?;
             let SlotTarget::Entity(entity) = write.target else {
@@ -94,21 +101,32 @@ impl Sim {
                 return Err((write.rule, DiagnosticKind::InvalidTopology));
             }
             match write.op {
-                Write::TransferOwner(house) => {
-                    if self.owner_slot(entity) != Some(house) {
-                        let tags = self.entities.entity_components[entity.slot as usize]
-                            .tags
-                            .len()
-                            + self.entities.data_links.tags(entity).len();
-                        budget.spend_topology(3 * tags, write.rule)?;
-                        refunds.push((entity, *write));
-                    }
-                }
-                Write::RestoreOwner => {
-                    let Some(house) = self.saved_owner(entity) else {
-                        return Err((write.rule, DiagnosticKind::InvalidTopology));
+                Write::TransferOwner(_) | Write::RestoreOwner => {
+                    let house = match write.op {
+                        Write::TransferOwner(house) => house,
+                        Write::RestoreOwner => self
+                            .saved_owner(entity)
+                            .ok_or((write.rule, DiagnosticKind::InvalidTopology))?,
+                        _ => unreachable!(),
                     };
-                    if self.owner_slot(entity) != Some(house) {
+                    let previous = self.owner_slot(entity).expect("live owner");
+                    if previous != house {
+                        if self.event_rules.listens(
+                            Bucket::OwnerChanged(None),
+                            self.entities.templates[entity.slot as usize],
+                        ) {
+                            budget.reserve(write.rule)?;
+                            notifications.push(Event {
+                                bucket: Some(Bucket::OwnerChanged(Some((previous, house)))),
+                                subject: SlotTarget::Entity(entity),
+                                source: write.event.source,
+                                caster_house: write.event.caster_house,
+                                target: write.event.target,
+                                target_cell: write.event.target_cell,
+                                depth: write.event.depth + 1,
+                                sequence_parent: write.event.sequence_parent,
+                            });
+                        }
                         let tags = self.entities.entity_components[entity.slot as usize]
                             .tags
                             .len()
@@ -174,7 +192,10 @@ impl Sim {
         {
             return Err((actions[0].rule, DiagnosticKind::InvalidTopology));
         }
-        Ok(refunds)
+        Ok(PreparedOwnership {
+            invalidated: refunds,
+            owner_changes: notifications,
+        })
     }
 }
 

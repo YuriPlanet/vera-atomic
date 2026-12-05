@@ -81,15 +81,20 @@ fn append(
         .get_mut(&(String::from("Entity"), entity.to_owned()))
         .expect("selected entity exists");
     if key == "AutoNameTag" {
-        section.fields.entry(key.into()).or_insert_with(|| Field {
-            value: value.into(),
-            location: location.clone(),
-        });
+        set_auto_name_tag(
+            section,
+            Field {
+                value: value.into(),
+                location: location.clone(),
+                is_default: false,
+            },
+        );
         return;
     }
     let field = section.fields.entry(key.into()).or_insert_with(|| Field {
         value: String::new(),
         location: location.clone(),
+        is_default: false,
     });
     if !field.value.split(',').any(|s| s.trim() == value) {
         if !field.value.trim().is_empty() {
@@ -98,13 +103,23 @@ fn append(
         field.value.push_str(value);
     }
 }
+
+fn set_auto_name_tag(section: &mut Section, value: Field) {
+    let field = section
+        .fields
+        .entry("AutoNameTag".into())
+        .or_insert_with(|| value.clone());
+    if field.is_default {
+        *field = value;
+    }
+}
 fn apply(
     sections: &mut Sections,
     defs: &Sections,
     errors: &mut Vec<Diagnostic>,
     host: &str,
     preset: &str,
-    supplied: Vec<(String, Option<String>)>,
+    supplied: Vec<(String, Option<String>, SourceLocation)>,
     loc: &SourceLocation,
 ) {
     let Some(def) = defs.get(&("Preset".into(), preset.into())) else {
@@ -139,10 +154,11 @@ fn apply(
         return;
     }
     let mut vars = BTreeMap::new();
+    let mut var_locations = BTreeMap::new();
     vars.insert("Entity".into(), host.into());
     let mut next_pos = 0;
     let mut named = false;
-    for (value, key) in supplied {
+    for (value, key, argument_location) in supplied {
         let key = if let Some(key) = key {
             named = true;
             key
@@ -150,7 +166,7 @@ fn apply(
             if named || next_pos >= positionals.len() {
                 fail(
                     errors,
-                    loc,
+                    &argument_location,
                     format!("invalid positional argument for preset {preset}"),
                 );
                 return;
@@ -162,11 +178,12 @@ fn apply(
         if !allowed.contains(key.as_str()) || vars.insert(key.clone(), value).is_some() {
             fail(
                 errors,
-                loc,
+                &argument_location,
                 format!("unknown or duplicate argument {key} for preset {preset}"),
             );
             return;
         }
+        var_locations.insert(key, argument_location);
     }
     for arg in &arguments {
         if !vars.contains_key(*arg)
@@ -204,11 +221,12 @@ fn apply(
         let Some(value) = vars.get(*arg) else {
             continue;
         };
+        let arg_location = var_locations.get(*arg).unwrap_or(loc);
         match get(def, &format!("Type.{arg}")).unwrap_or("Name") {
             "Name" if !crate::named(value) => {
                 fail(
                     errors,
-                    loc,
+                    arg_location,
                     format!("invalid argument {arg} for preset {preset}"),
                 );
                 return;
@@ -230,7 +248,7 @@ fn apply(
                 {
                     fail(
                         errors,
-                        loc,
+                        arg_location,
                         format!("invalid integer argument {arg} for preset {preset}"),
                     );
                     return;
@@ -255,7 +273,7 @@ fn apply(
                 {
                     fail(
                         errors,
-                        loc,
+                        arg_location,
                         format!("invalid fixed argument {arg} for preset {preset}"),
                     );
                     return;
@@ -265,7 +283,7 @@ fn apply(
                 if bool::parse(value, &mut Index::default()).is_err() {
                     fail(
                         errors,
-                        loc,
+                        arg_location,
                         format!("invalid boolean argument {arg} for preset {preset}"),
                     );
                     return;
@@ -275,7 +293,7 @@ fn apply(
                 if super::parse::list(value).is_err() {
                     fail(
                         errors,
-                        loc,
+                        arg_location,
                         format!("invalid list argument {arg} for preset {preset}"),
                     );
                     return;
@@ -312,7 +330,11 @@ fn apply(
                     key.clone(),
                     Field {
                         value: render(&field.value, &vars)?,
-                        location: loc.clone(),
+                        location: var_locations
+                            .iter()
+                            .find(|(name, _)| field.value.contains(&format!("${{{name}}}")))
+                            .map_or_else(|| loc.clone(), |(_, location)| location.clone()),
+                        is_default: false,
                     },
                 );
             }
@@ -344,10 +366,7 @@ fn apply(
                     if kind == "Entity"
                         && let Some(auto_name_tag) = fields.get("AutoNameTag")
                     {
-                        existing
-                            .fields
-                            .entry("AutoNameTag".into())
-                            .or_insert_with(|| auto_name_tag.clone());
+                        set_auto_name_tag(existing, auto_name_tag.clone());
                     }
                 } else {
                     sections.insert(
@@ -441,7 +460,7 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
     for host in hosts {
         let key = ("Entity".into(), host.clone());
         let explicit = sections.get_mut(&key).unwrap().fields.remove("@Preset");
-        let calls = explicit.as_ref().map(|field| {
+        let mut calls = explicit.as_ref().map(|field| {
             let parsed = super::parse::list(&field.value).and_then(|items| {
                 if items.is_empty() {
                     return Err("empty preset list".to_owned());
@@ -477,6 +496,7 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
                 .collect();
             let mut args = Vec::new();
             let mut loc = None;
+            let mut authored = false;
             for (arg, field) in maps {
                 if field == "AutoNameTag" {
                     if let Some(value) = sections.get(&key).unwrap().fields.get(field) {
@@ -489,25 +509,36 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
                     continue;
                 }
                 if let Some(value) = sections.get_mut(&key).unwrap().fields.remove(field) {
-                    if loc.is_none() {
+                    if loc.is_none() || (!value.is_default && !authored) {
                         loc = Some(value.location.clone());
                     }
-                    args.push((value.value, Some(arg.to_owned())));
+                    authored |= !value.is_default;
+                    args.push((value.value, Some(arg.to_owned()), value.location));
                 }
             }
             if let Some(loc) = loc {
-                if calls
+                let matching_call = calls
                     .as_ref()
-                    .is_some_and(|calls| calls.iter().any(|(name, _)| *name == preset))
-                {
+                    .is_some_and(|calls| calls.iter().any(|(name, _)| *name == preset));
+                let explicit_default = explicit.as_ref().is_some_and(|field| field.is_default);
+                if matching_call && !explicit_default && !authored {
+                    // An authored invocation wins over imported compatibility defaults.
+                    continue;
+                }
+                if matching_call && explicit_default && authored {
+                    // Authored compatibility fields win over an imported invocation.
+                    if let Some(calls) = calls.as_mut() {
+                        calls.retain(|(name, _)| *name != preset);
+                    }
+                } else if matching_call {
                     fail(
                         errors,
                         &loc,
                         format!("cannot combine preset {preset} with compatibility fields"),
                     );
-                } else {
-                    apply(sections, &defs, errors, &host, preset, args, &loc);
+                    continue;
                 }
+                apply(sections, &defs, errors, &host, preset, args, &loc);
             }
         }
         if let (Some(field), Some(calls)) = (explicit.as_ref(), calls) {
@@ -519,7 +550,7 @@ pub(super) fn expand(sections: &mut Sections, errors: &mut Vec<Diagnostic>) {
                     &host,
                     name,
                     args.into_iter()
-                        .map(|(v, k)| (v.into(), k.map(str::to_owned)))
+                        .map(|(v, k)| (v.into(), k.map(str::to_owned), field.location.clone()))
                         .collect(),
                     &field.location,
                 );

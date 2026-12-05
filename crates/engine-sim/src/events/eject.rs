@@ -107,6 +107,7 @@ pub(super) fn problem(
         target_entity: true,
         bound_target: false,
         weapon_ground: false,
+        owner_change: false,
     };
     let timer_ok =
         |a, signal, delay| ability_timer_supported(event_rules, child, actor(a), signal, delay);

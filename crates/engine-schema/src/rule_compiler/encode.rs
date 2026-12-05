@@ -190,6 +190,8 @@ impl Encode for ActorSelector {
             Self::OwnerSide => variant!(out, 9),
             Self::Global => variant!(out, 10),
             Self::CasterHouse => variant!(out, 11),
+            Self::PreviousOwner => variant!(out, 12),
+            Self::NewOwner => variant!(out, 13),
         }
     }
 }
@@ -205,6 +207,7 @@ impl Encode for EventOp {
             Self::Contact => variant!(out, 47),
             Self::CellEntered => variant!(out, 43),
             Self::CellContact => variant!(out, 48),
+            Self::OwnerChanged => variant!(out, 49),
             Self::Fire => variant!(out, 41),
             Self::StatusExpired(status) => variant!(out, 42, status),
             Self::EnterContainer => variant!(out, 37),

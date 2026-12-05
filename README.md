@@ -13,7 +13,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 [PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 将地面移动升至 Rules V27 / State Hash V38 / Replay V36，覆盖纯 INI 转弯与余量、绕障平滑、局部让格、编队及静态连通域预检。[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 已通过；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 覆盖 32 玩家、20,000 存活实体的各配置 500 帧，并比较两平台哈希；该回放不等同于实际混战渲染性能或窗口手感实测。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。格式保持 V27 / V38 / V36；实机窗口和 GPU 性能待测。[移动规则](docs/rule-compiler.md#地形材料与移动) · [纯 INI 场景](crates/engine-sim/tests/pathfinding_feel.rs)
 
-当前代码格式为 **Rules V30 / State Hash V41 / Replay V40**。规则支持非排他实体同格接触、地格查询与资源写入、有预算的地格生成和具名加权效果；录像保存结构化初始场景，并以对应规则与地图复验。静态编译、无头行为、窗口和规模测试分别以本批记录为准；历史对照见[路线图](docs/roadmap.md)。[规则语法](docs/rule-compiler.md)
+当前代码格式为 **Rules V30 / State Hash V41 / Replay V40**。规则支持非排他实体同格接触、地格查询与资源写入和回收、有预算的地格生成、具名加权效果及通用归属变更事件；油井通过纯 INI 组合这些能力。录像保存结构化初始场景，并以对应规则与地图复验。零售窗口和本批规模测试仍待验；静态编译与无头行为以本批记录为准，历史对照见[路线图](docs/roadmap.md)。[规则语法](docs/rule-compiler.md)
 
 ---
 

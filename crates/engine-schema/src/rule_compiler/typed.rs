@@ -56,6 +56,8 @@ pub enum ActorSelector {
     OwnerAlliance,
     OwnerSide,
     Global,
+    PreviousOwner,
+    NewOwner,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DestinationSelector {
@@ -192,6 +194,7 @@ pub enum EventOp {
     Contact,
     CellEntered,
     CellContact,
+    OwnerChanged,
     Fire,
     StatusExpired(StatusId),
     EnterContainer,

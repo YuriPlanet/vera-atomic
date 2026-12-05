@@ -4,6 +4,15 @@
 use super::*;
 
 #[test]
+fn owner_change_event_and_house_selectors_have_explicit_codes() {
+    let mut bytes = Vec::new();
+    EventOp::OwnerChanged.encode(&mut bytes);
+    ActorSelector::PreviousOwner.encode(&mut bytes);
+    ActorSelector::NewOwner.encode(&mut bytes);
+    assert_eq!(bytes, [49, 12, 13]);
+}
+
+#[test]
 fn cell_query_and_cell_effects_have_explicit_codes() {
     let mut bytes = Vec::new();
     EffectOp::SearchCells(

@@ -32,7 +32,10 @@ pub use rule_compiler::{
     CellOccupancy, CellPlacementDef, CellPlacementId, CellPlacementOrder, WeightedChoice,
     WeightedChoiceDef, WeightedChoiceId,
 };
-pub use rule_compiler::{IniLayer, Kind as RuleKind, Symbol as RuleSymbol, compile_layers};
+pub use rule_compiler::{
+    IniLayer, Kind as RuleKind, RuleField, Symbol as RuleSymbol, compile_layers,
+    compile_layers_with_defaults,
+};
 pub use rule_sources::RuleSources;
 pub type EventKind = EventOp;
 pub type Condition = ConditionOp;

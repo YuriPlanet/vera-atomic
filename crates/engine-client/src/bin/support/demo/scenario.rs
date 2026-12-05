@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use engine_schema::{Compilation, Diagnostic, RuleSources};
+use engine_schema::{
+    Compilation, Diagnostic, RuleField, RuleSources, compile_layers_with_defaults,
+};
 
 #[derive(PartialEq, Eq)]
 pub struct RuleLayerFile(RuleSources);
@@ -19,19 +21,33 @@ impl RuleLayerFile {
 }
 
 pub fn compile_demo_rules(layer: Option<&RuleLayerFile>) -> io::Result<Compilation> {
+    compile_demo_rules_with_plan(layer, None)
+}
+
+pub(crate) fn compile_demo_rules_with_plan(
+    layer: Option<&RuleLayerFile>,
+    plan: Option<&RetailPlan>,
+) -> io::Result<Compilation> {
     let base = IniLayer {
         name: "demo.ini",
         text: DEMO_RULES,
     };
-    if let Some(layer) = layer {
-        let layers = std::iter::once(base)
-            .chain(layer.0.layers())
-            .collect::<Vec<_>>();
-        compile_layers(&layers)
-    } else {
-        compile_ini(base.name, base.text)
-    }
-    .map_err(rule_errors)
+    let layers = std::iter::once(base)
+        .chain(layer.into_iter().flat_map(|layer| layer.0.layers()))
+        .collect::<Vec<_>>();
+    let defaults = plan
+        .into_iter()
+        .flat_map(|plan| &plan.defaults)
+        .map(|field| RuleField {
+            kind: "Entity",
+            name: &field.name,
+            key: field.key,
+            value: &field.value,
+            source: &field.source,
+            line: 1,
+        })
+        .collect::<Vec<_>>();
+    compile_layers_with_defaults(&defaults, &layers).map_err(rule_errors)
 }
 
 fn rule_errors(errors: Vec<Diagnostic>) -> io::Error {

@@ -14,6 +14,7 @@ impl Sim {
             retired: prepared.retired,
             placement_diagnostics: prepared.placement_diagnostics,
             cell_contacts: prepared.cell_contacts,
+            owner_changes: prepared.owner_changes,
         }
     }
 
@@ -158,6 +159,10 @@ impl Sim {
         self.clear_data_link_retirements();
         self.flush_pending_statuses::<TRACE>();
         queue.append(&mut prepared.cell_contacts);
+        for mut event in prepared.owner_changes.drain(..) {
+            event.sequence_parent = context.event.sequence_parent;
+            queue.push(event);
+        }
     }
 
     fn commit_write<const TRACE: bool>(

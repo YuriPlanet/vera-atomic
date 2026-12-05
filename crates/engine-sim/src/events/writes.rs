@@ -215,6 +215,7 @@ pub(super) struct PreparedWrites {
     pub(super) refund_operations: Vec<crate::operation_store::OperationHandle>,
     pub(super) placement_diagnostics: Vec<(EffectOrigin, DiagnosticKind)>,
     pub(super) cell_contacts: Vec<Event>,
+    pub(super) owner_changes: Vec<Event>,
 }
 
 /// Preflighted lifecycle writes whose operation refunds are committed.
@@ -223,6 +224,7 @@ pub(super) struct AuthorizedWrites {
     pub(super) retired: Vec<SlotHandle>,
     pub(super) placement_diagnostics: Vec<(EffectOrigin, DiagnosticKind)>,
     pub(super) cell_contacts: Vec<Event>,
+    pub(super) owner_changes: Vec<Event>,
 }
 
 #[derive(Clone, Copy)]

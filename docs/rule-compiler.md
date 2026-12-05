@@ -6,6 +6,8 @@
 
 `RuleSources::read` 将入口规则文件与 `[#include]` 列出的相对文件按父文件在前、声明顺序深度优先展开，后出现的同名键覆盖先前值。每个规范文件只读取一次；共享文件按展开序列中最后一次出现的位置确定覆盖优先级。例如入口包含 A、B，二者均包含 Shared 时，层顺序为入口、A、B、Shared。包含路径以声明文件所在目录为基准且不能逃出入口目录，源文件和行号在覆盖及错误中保留。循环和文件、引用、字节预算限制见[规则文件入口](skirmish-foundation.md#规则文件和占地)。[静态编译回归](../crates/engine-schema/tests/rule_sources.rs)
 
+调用方也可向 `compile_layers_with_defaults` 提供有来源和行号的结构化字段作为最低优先层，仍经过同一预设展开与规则编译；普通 INI 层按键覆盖这些字段。对于同一预设，较高优先的显式调用覆盖较低优先的兼容字段，较高优先的兼容字段也可覆盖较低优先的显式调用；同优先级同时使用二者仍报错。普通 INI 各层之间沿用既有冲突规则。[字段合并和来源回归](../crates/engine-schema/tests/structured_fields.rs)
+
 规则节涵盖 `Tag`、`Counter`、`Entity`、`Event`、`Condition`、`Effect`、`Ability`、`Filter`、`WeaponSlot`、`UiBinding`、`CastStep`、`DataLink`、`QueueManager`、`UiButton`、`UiSlot`、`UiPanel`、`Locomotor`、`Armor`、`Warhead`、`TileEffect`、`TileResource`、`SearchArea`、`ValueExpr`、`CellPlacement`、`CellQuery` 和 `Status`。编译器拒绝未知字段、未知操作和错误引用。`Counter` 必须提供 `Scope`、`Min`、`Max`、`Initial`，`Event` 必须提供 `Event`，`DataLink` 必须提供 `OnSourceLost`，`ValueExpr` 必须提供 `Expr`。`UiSlot.Color` 统一校验槽颜色。[节与字段](../crates/engine-schema/src/rule_compiler/compile.rs) · [操作签名](../crates/engine-schema/src/rule_compiler/ops.rs) · [六个静态编译原稿](../crates/engine-schema/tests/fixtures/rule_compiler/)
 
 标签条件使用 `Cond_HasTag(Actor,Harvester)`，第三个可选布尔参数可指定是否存在。计数器比较使用 `Cond_CounterGT(Actor,Cnt_OreLoad,0)`、`Cond_CounterGTE` 或 `Cond_CounterLT`，均显式指定选择器。标签和计数器效果分别使用 `Eff_SetTag(Child,Upgrade_A1,true)` 和 `Eff_AddCounter(Self,Cnt_OreLoad,1)`；选择器会保留在类型化规则中。
@@ -20,7 +22,7 @@
 
 `Preset.Arguments` 列出允许的参数，`Required` 列出必填参数，`Positional` 按顺序指定可用的位置参数，位置参数须放在具名参数之前。`Type.参数` 支持 `Name`（缺省）、`Int`、`Fixed`、`Bool`、`List`。`Int` 和 `Fixed` 可用 `Min.参数`、`Max.参数` 约束闭区间。多项列表参数用一对括号包住，展开时去掉该括号。`Default.参数` 按 `Arguments` 顺序求值，只能引用较早声明的参数。`${Entity}` 和 `${参数}` 可用于默认值、节名、字段值及绑定。[参数静态回归](../crates/engine-schema/tests/status.rs)
 
-`Templates` 列出按顺序展开的 `PresetSection`，后者通过 `Kind` 和 `Name` 指定生成节。`Ensure=yes` 允许复用已有节，并校验生成字段一致；已有实体节的 `AutoNameTag` 按上述标量优先级填补缺省值，不参与一致性比较。`Bindings` 列出 `PresetBinding`。`Select=Self` 或 `Select=Tag:标签` 选择宿主或已有该标签的实体模板，`Field` 与 `Value` 将值追加到实体列表字段；`AutoNameTag` 是遵循上述优先级的标量。标签选择在编译展开时完成，未匹配报错；同名模板匹配不受 `AutoNameTag` 影响，因为该开关只控制实体出生标签。`PresetCompat` 通过 `Preset` 和 `Map.参数=旧字段` 映射旧配置，同一实体不得同时调用该预设及其兼容字段。`AutoNameTag` 为保留字段，兼容映射不得消费它；映射指向该字段且实体提供了它时报告编译错误。
+`Templates` 列出按顺序展开的 `PresetSection`，后者通过 `Kind` 和 `Name` 指定生成节。`Ensure=yes` 允许复用已有节，并校验生成字段一致；已有实体节的 `AutoNameTag` 按上述标量优先级填补缺省值，不参与一致性比较。`Bindings` 列出 `PresetBinding`。`Select=Self` 或 `Select=Tag:标签` 选择宿主或已有该标签的实体模板，`Field` 与 `Value` 将值追加到实体列表字段；`AutoNameTag` 是遵循上述优先级的标量。标签选择在编译展开时完成，未匹配报错；同名模板匹配不受 `AutoNameTag` 影响，因为该开关只控制实体出生标签。`PresetCompat` 通过 `Preset` 和 `Map.参数=旧字段` 映射旧配置，普通 INI 层中同一实体不得同时调用该预设及其兼容字段；结构化默认字段按上述来源优先级处理。`AutoNameTag` 为保留字段，兼容映射不得消费它；映射指向该字段且实体提供了它时报告编译错误。
 
 `Primary` 展开为武器槽。`Shield.Strength` 等旧字段可等价展开为 `StandardShield`，恢复信号的间隔和延迟使用帧。`Interceptor.Range` 作为 `PointDefense` 的 `Range` 参数展开到 `SearchArea.Radius`。`PointDefense`、`ArmoredShield`、`LifeSteal` 和 `ReflectDamage` 的运行与等价展开已有纯 INI 回归。[基础护盾回归](../crates/engine-sim/tests/damage.rs) · [战斗预设](status.md)
 
@@ -111,7 +113,7 @@ Seed=123
 
 ## 数值序列版本 30
 
-`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。当前 V30 开头为 `56 41 00 1e`，接着是 `u32` 标签数及按固定顺序编码的规则表；本批门禁与回放验收以实际运行记录为准。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。V15 统一表达式输入、编码同步伤害顺序并简化弹头护甲表。V16 编码技能生产费用及队列容量和出口偏移。V17 增加启动条件、同主筛选和计数转移上限。V18 增加施法输入、捕获区域及重定位。V19 增加拓扑、归属与变形原语，并编码队列集结偏移。V20 一次编码队列作用域和并发上限、变形继承标志及多个数据链，并移除未接通的配置。V21 增加目标格蓝图落位、House 胜负写入和标签消失事件。V22 编码瓦片资源、高地倍率、连射、状态期限、概率、开火和跨格事件，并收口未接通的 UI 旧字段。V23 加入自治规则，V24 编码地表与向量运动，V25 增加实体路线、飞行碰撞与方向形状。V26 编码 M4c-1 新增规则字段；V27 增加地面转弯与跨格余量配置。V28 将技能触发编码为 Active 和 Auto 的标志集合，并编码阶段自动搜索区域与原点。V29 增加非排他占格、同格接触、地格放置配置及加权效果；V30 增加地格查询和地格资源效果。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs) · [字段语法](abilities.md#自动触发与阶段选点)
+`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。当前 V30 开头为 `56 41 00 1e`，接着是 `u32` 标签数及按固定顺序编码的规则表；本批门禁与回放验收以实际运行记录为准。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。V15 统一表达式输入、编码同步伤害顺序并简化弹头护甲表。V16 编码技能生产费用及队列容量和出口偏移。V17 增加启动条件、同主筛选和计数转移上限。V18 增加施法输入、捕获区域及重定位。V19 增加拓扑、归属与变形原语，并编码队列集结偏移。V20 一次编码队列作用域和并发上限、变形继承标志及多个数据链，并移除未接通的配置。V21 增加目标格蓝图落位、House 胜负写入和标签消失事件。V22 编码瓦片资源、高地倍率、连射、状态期限、概率、开火和跨格事件，并收口未接通的 UI 旧字段。V23 加入自治规则，V24 编码地表与向量运动，V25 增加实体路线、飞行碰撞与方向形状。V26 编码 M4c-1 新增规则字段；V27 增加地面转弯与跨格余量配置。V28 将技能触发编码为 Active 和 Auto 的标志集合，并编码阶段自动搜索区域与原点。V29 增加非排他占格、同格接触、地格放置配置及加权效果；V30 增加地格查询、地格资源效果和归属变更事件。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs) · [字段语法](abilities.md#自动触发与阶段选点)
 
 下面列出十原语在当前静态格式中的表达入口；它们是数据模型映射，不等于对应运行时能力已完成。
 
@@ -136,3 +138,20 @@ Seed=123
 
 
 同格接触由实体的 `OccupiesCell=no` 与 `Event=OnCellContact` 配置。`Self` 为非排他实体，`Target` 为进入者，`CasterHouse` 为进入者所属方；`Eff_ChooseWeighted` 的 `Choice(权重,效果名)` 引用具名效果。`CellPlacement` 通过周期事件和 `Eff_PlaceEntity` 指定地形、数量上限、候选预算与种子，原稿见[经典规则](../crates/engine-client/scenarios/classic-ai/rules/extended.ini)。静态编译、运行及规模验收分别以对应测试结果为准。
+
+以下是[静态编译测试](../crates/engine-schema/tests/structured_fields.rs)直接编译的归属变更语法。`OnOwnerChanged` 的 `Self` 为归属发生变化的实体，`PreviousOwner` 和 `NewOwner` 选择该次变化时捕获的旧、新 House；`OwnerHouse` 继续选择事件执行时的当前所属方。其他上下文没有旧、新 House 绑定。运行行为与时序以本批验收记录为准。
+
+```ini
+[Tag:Passive]
+[Counter:Money]
+Scope=House
+Min=0
+Max=100
+Initial=0
+[Entity:E]
+Events=Changed
+[Event:Changed]
+Event=OnOwnerChanged
+Condition=Cond_HasTag(PreviousOwner,Passive,true)
+Effect=Eff_AddCounter(NewOwner,Money,1)
+```

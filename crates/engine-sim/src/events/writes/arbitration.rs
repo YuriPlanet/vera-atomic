@@ -76,8 +76,10 @@ impl Sim {
         );
         retired.sort_unstable();
         retired.dedup();
-        let mut invalidated =
-            self.prepare_ownership_and_transforms(writes, budget, &destroyed_entities)?;
+        let ownership::PreparedOwnership {
+            mut invalidated,
+            owner_changes,
+        } = self.prepare_ownership_and_transforms(writes, budget, &destroyed_entities)?;
         // Once lifecycle conflicts are checked, fees follow ordinary counter
         // arbitration and are committed before transform retirement.
         for write in writes.iter_mut() {
@@ -518,6 +520,7 @@ impl Sim {
             refund_operations,
             placement_diagnostics,
             cell_contacts,
+            owner_changes,
         })
     }
 

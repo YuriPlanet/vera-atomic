@@ -125,6 +125,7 @@ fn cast_effect_problem_for(
                 || (input.is_none() && (weapon || def.cast_steps.is_empty())),
             bound_target: false,
             weapon_ground: weapon && input == Some(CastInput::Cell),
+            owner_change: false,
         };
         let timer_ok =
             |actor, id, delay| ability_timer_supported(event_rules, template, actor, id, delay);

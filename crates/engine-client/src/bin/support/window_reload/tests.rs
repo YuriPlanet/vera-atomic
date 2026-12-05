@@ -27,7 +27,7 @@ impl ArchiveSource for NoAssets {
     }
 }
 
-fn rule(text: &str) -> Option<RuleLayerFile> {
+pub(super) fn rule(text: &str) -> Option<RuleLayerFile> {
     Some(RuleLayerFile::new("sandbox-rules.ini".into(), text.into()))
 }
 
@@ -165,7 +165,7 @@ fn sandbox() -> (SandboxReload, DemoSession) {
     (reload, session)
 }
 
-fn prepare(
+pub(super) fn prepare(
     reload: &SandboxReload,
     active: &DemoSession,
     files: ConfigFiles,
@@ -617,6 +617,7 @@ fn retail_reload_reuses_initial_map_and_keeps_world_for_equivalent_rules() {
             }],
             terrain: vec![],
             structures: vec![],
+            structure_types: vec![],
         },
     };
     let mut active = DemoSession::from_retail_scene(imported, rule(text).as_ref(), &scene).unwrap();

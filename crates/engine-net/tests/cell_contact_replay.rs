@@ -18,7 +18,7 @@ use std::{
 static NEXT_PATH: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
-fn seeded_weighted_cell_contact_round_trips_v39() {
+fn seeded_weighted_cell_contact_round_trips() {
     let ini = "\
 [Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
 [Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n\
@@ -137,7 +137,7 @@ fn seeded_weighted_cell_contact_round_trips_v39() {
         NEXT_PATH.fetch_add(1, Ordering::Relaxed)
     ));
     recorder.finish().unwrap().write_file(&path).unwrap();
-    assert_eq!(fs::read(&path).unwrap()[7], 39);
+    assert_eq!(fs::read(&path).unwrap()[7], 40);
     let replay = Replay::read_file(&path).unwrap();
     fs::remove_file(path).unwrap();
     assert_eq!(

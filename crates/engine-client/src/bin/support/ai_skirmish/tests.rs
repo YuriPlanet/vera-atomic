@@ -49,10 +49,18 @@ fn classic_retail_resources_and_cameo_assets_decode_headlessly() {
 
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").expect("retail asset directory"));
     let source = open_visual_sources(&root).unwrap();
-    let compiled = compile_demo_rules(Some(
-        &RuleLayerFile::read(&preset("retail-rules.ini")).unwrap(),
-    ))
+    let scene = SceneFile::read(&preset("retail-scene.ini")).unwrap();
+    let imported = crate::support::retail::load_retail_scene_map(
+        &root,
+        "multimd.mix",
+        "XMP03T4.MAP",
+        &scene.retail().unwrap().projection(),
+    )
     .unwrap();
+    let plan = crate::support::demo::RetailPlan::new(&imported, &scene).unwrap();
+    let layer = RuleLayerFile::read(&preset("retail-rules.ini")).unwrap();
+    let compiled =
+        crate::support::demo::compile_demo_rules_with_plan(Some(&layer), Some(&plan)).unwrap();
     let ini = std::fs::read_to_string(preset("visuals.ini")).unwrap();
     let config =
         VisualConfig::compile("visuals.ini", &ini, &compiled.rules, &compiled.symbols).unwrap();
@@ -94,6 +102,27 @@ fn classic_retail_resources_and_cameo_assets_decode_headlessly() {
             );
         }
         println!("mineral source {template} {image} 84x56 body=11 shadow=11");
+    }
+    let oil = compiled.symbols.template("RetailCAOILD").unwrap().0;
+    assert!(
+        assets.has_template(oil),
+        "retail oil art must resolve from the scene asset stack"
+    );
+    let bytes = source
+        .read("ctoild.shp", 4 * 1024 * 1024)
+        .unwrap()
+        .expect("retail oil SHP");
+    let shp = ShpFile::from_bytes_bounded(&bytes, 1024 * 1024).unwrap();
+    assert_eq!((shp.width, shp.height, shp.frames.len()), (166, 122, 8));
+    for frame in [0, 4] {
+        assert!(
+            shp.frame_to_rgba(frame, &palette)
+                .unwrap()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] > 0)
+        );
     }
     for resource in ["OreField", "GemField"] {
         let id = compiled
@@ -648,9 +677,8 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         replayed.len(),
         replayed.last().unwrap()
     );
-    // V39 replaces the adjacent-cell crate search with same-cell contact,
-    // changing the award timing and the ensuing deterministic match.
-    assert_eq!(digest, 0xe155_90d0_27bc_aefb);
+    // V40 includes the shared capture rule table in the rules encoding.
+    assert_eq!(digest, 0x4b68_355f_4606_187f);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(

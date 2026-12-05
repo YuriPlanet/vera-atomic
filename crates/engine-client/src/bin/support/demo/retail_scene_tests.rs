@@ -64,6 +64,7 @@ fn fixture() -> LoadedMap {
                 name: "TREE01".into(),
                 entity_selected: true,
             }],
+            structure_types: vec![],
             structures: vec![StructureRecord {
                 key: "0".into(),
                 owner: "Neutral".into(),
@@ -230,6 +231,21 @@ fn actual_anytown_preserves_mapped_deposits_and_scenery() {
     .unwrap();
     assert_eq!(imported.map.cells().count(), 10_286);
     assert_eq!(imported.objects.structures.len(), 80);
+    let oil_type = imported
+        .objects
+        .structure_types
+        .iter()
+        .find(|info| info.type_id.eq_ignore_ascii_case("CAOILD"))
+        .unwrap();
+    assert_eq!(oil_type.foundation, (2, 2));
+    assert_eq!(
+        (
+            oil_type.produce_cash_startup,
+            oil_type.produce_cash_amount,
+            oil_type.produce_cash_delay
+        ),
+        (1000, 20, 100)
+    );
     assert_eq!(
         imported
             .objects
@@ -344,6 +360,22 @@ fn actual_anytown_preserves_mapped_deposits_and_scenery() {
     });
     actual.sort_unstable_by_key(|cell| (cell.y, cell.x));
     assert_eq!(actual, expected_ore);
+    let mut replay_session =
+        DemoSession::load_scene(&root, "multimd.mix", "XMP03T4.MAP", Some(&rules), &scene).unwrap();
+    let replay = replay_session.record_empty(3).unwrap();
+    let verified = DemoSession::verify_retail(
+        &root,
+        "multimd.mix",
+        "XMP03T4.MAP",
+        &replay,
+        Some(&rules),
+        Some(&scene),
+    )
+    .unwrap();
+    assert_eq!(
+        verified.last().copied(),
+        Some(replay_session.host.sim().state_hash())
+    );
 }
 
 #[test]
