@@ -131,7 +131,7 @@ impl Synthetic {
             let mut data = vec![0; 16 + 4 * count + 52 * count];
             data[0..4].copy_from_slice(&(count as u32).to_le_bytes());
             data[4..8].copy_from_slice(&1u32.to_le_bytes());
-            for (i, chunk) in fields.as_bytes().chunks_exact(4).enumerate() {
+            for (i, chunk) in fields.as_bytes().as_chunks::<4>().0.iter().enumerate() {
                 if chunk == b"----" {
                     continue;
                 }
