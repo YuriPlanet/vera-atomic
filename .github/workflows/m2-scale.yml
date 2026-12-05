@@ -2,6 +2,12 @@ name: M2 scale replay
 
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Scale scenario suite
+        type: choice
+        options: [default, objects]
+        default: default
 
 jobs:
   scale:
@@ -15,10 +21,13 @@ jobs:
       - run: cargo build --release --locked -p engine-client --no-default-features --features app --bin vera-headless
       - name: Check 32 players and 20,000 live entities for 500 frames per profile
         shell: pwsh
+        env:
+          SCALE_SUITE: ${{ inputs.suite }}
         run: |
           $binary = './target/release/vera-headless' + $(if ($IsWindows) { '.exe' })
-          ./.github/scripts/run-m2-scale.ps1 -Binary $binary -OutputDirectory scale-results
+          ./.github/scripts/run-m2-scale.ps1 -Binary $binary -OutputDirectory scale-results -Suite $env:SCALE_SUITE
       - name: Verify in-place transformation at the live entity limit
+        if: inputs.suite == 'default'
         shell: pwsh
         run: |
           cargo test --release --locked -p engine-sim --test topology_write_conflicts full_world_transform_reuses_storage_and_external_id_slots -- --ignored --exact --nocapture | Tee-Object -FilePath scale-results/transform.log
@@ -36,8 +45,16 @@ jobs:
         with:
           path: scale-results
       - name: Compare 500 hashes in each profile
+        env:
+          SCALE_SUITE: ${{ inputs.suite }}
         run: |
-          for profile in mixed burst status production abilities yielding mixed-combat-off mixed-combat-on; do
+          set -euo pipefail
+          case "$SCALE_SUITE" in
+            default) profiles='mixed burst status production abilities yielding mixed-combat-off mixed-combat-on' ;;
+            objects) profiles='objects' ;;
+            *) echo "Unknown scale suite: $SCALE_SUITE" >&2; exit 1 ;;
+          esac
+          for profile in $profiles; do
             linux="scale-results/m2-scale-ubuntu-latest/$profile.hashes"
             windows="scale-results/m2-scale-windows-latest/$profile.hashes"
             test "$(wc -l < "$linux")" -eq 500
@@ -47,12 +64,21 @@ jobs:
             diff -u "$linux" "$windows"
             sha256sum "$linux"
           done
-          for os in ubuntu-latest windows-latest; do
-            diff -u "scale-results/m2-scale-$os/mixed-combat-off.hashes" "scale-results/m2-scale-$os/mixed-combat-on.hashes"
-          done
-          linux="scale-results/m2-scale-ubuntu-latest/transform.log"
-          windows="scale-results/m2-scale-windows-latest/transform.log"
-          linux_transform="$(grep -Eo 'full_world_transform=[0-9a-f]{16}' "$linux")"
-          windows_transform="$(grep -Eo 'full_world_transform=[0-9a-f]{16}' "$windows")"
-          test "$linux_transform" = "$windows_transform"
-          echo "$linux_transform"
+          if [ "$SCALE_SUITE" = default ]; then
+            for os in ubuntu-latest windows-latest; do
+              diff -u "scale-results/m2-scale-$os/mixed-combat-off.hashes" "scale-results/m2-scale-$os/mixed-combat-on.hashes"
+            done
+            linux="scale-results/m2-scale-ubuntu-latest/transform.log"
+            windows="scale-results/m2-scale-windows-latest/transform.log"
+            linux_transform="$(grep -Eo 'full_world_transform=[0-9a-f]{16}' "$linux")"
+            windows_transform="$(grep -Eo 'full_world_transform=[0-9a-f]{16}' "$windows")"
+            test "$linux_transform" = "$windows_transform"
+            echo "$linux_transform"
+          else
+            linux="scale-results/m2-scale-ubuntu-latest/objects.vareplay"
+            windows="scale-results/m2-scale-windows-latest/objects.vareplay"
+            test -s "$linux"
+            test -s "$windows"
+            cmp -- "$linux" "$windows"
+            sha256sum "$linux"
+          fi

@@ -13,7 +13,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 [PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 将地面移动升至 Rules V27 / State Hash V38 / Replay V36，覆盖纯 INI 转弯与余量、绕障平滑、局部让格、编队及静态连通域预检。[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 已通过；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 覆盖 32 玩家、20,000 存活实体的各配置 500 帧，并比较两平台哈希；该回放不等同于实际混战渲染性能或窗口手感实测。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。格式保持 V27 / V38 / V36；实机窗口和 GPU 性能待测。[移动规则](docs/rule-compiler.md#地形材料与移动) · [纯 INI 场景](crates/engine-sim/tests/pathfinding_feel.rs)
 
-当前代码格式为 **Rules V30 / State Hash V41 / Replay V40**。规则支持非排他实体同格接触、地格查询与资源写入和回收、有预算的地格生成、具名加权效果及通用归属变更事件；油井通过纯 INI 组合这些能力。录像保存结构化初始场景，并以对应规则与地图复验。零售窗口和本批规模测试仍待验；静态编译与无头行为以本批记录为准，历史对照见[路线图](docs/roadmap.md)。[规则语法](docs/rule-compiler.md)
+当前代码格式为 **Rules V30 / State Hash V41 / Replay V40**。规则支持非排他实体同格接触、地格查询与资源写入和回收、有预算的地格生成、具名加权效果及通用归属变更事件；油井通过纯 INI 组合这些能力。录像保存结构化初始场景，并以对应规则与地图复验。对象场景已通过 32 House、20,000 活实体的双平台 500 帧无头规模回放；静态编译、运行行为、零售拾取及规模测量分别见[对象验收记录](docs/roadmap.md#泛对象与资源验收)。用户窗口手感与 GPU 性能仍待实测。[规则语法](docs/rule-compiler.md)
 
 ---
 
@@ -21,8 +21,8 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
-| **规则与编译** | 分层 INI、`[#include]`、数据驱动 `@Preset` 宏与旧键兼容展开、可配置实体同名标签、循环组全量报错、V29 数值编码与符号表分离、6 套黄金场景静态编译与运行 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移脚本 |
-| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`（含 `Cone`/`Line`）、自动武器与连射、分期停表生产、全玩家共享采集与稀疏瓦片资源、多段选点技能、容器与挂点、陆地蓝图占地、统一 3D 向量运动与三维冲量（含活体抛射），以及空军、地表扫掠碰撞与标签碾压、隐形/反隐与还击、RTS 操控与数据化胜负、V39 回放格式、M4c-1 主动/队列能力与武器条件及费用的本机回归 | M5 32 玩家迷雾与桥梁表面、多格移动与飞行实体间连续碰撞 |
+| **规则与编译** | 分层 INI、`[#include]`、数据驱动 `@Preset` 宏与旧键兼容展开、可配置实体同名标签、循环组全量报错、V30 数值编码与符号表分离、6 套黄金场景静态编译与运行 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移脚本 |
+| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`（含 `Cone`/`Line`）、自动武器与连射、分期停表生产、全玩家共享采集与稀疏瓦片资源、多段选点技能、容器与挂点、陆地蓝图占地、统一 3D 向量运动与三维冲量（含活体抛射），以及空军、地表扫掠碰撞与标签碾压、隐形/反隐与还击、RTS 操控与数据化胜负、V40 回放格式、M4c-1 主动/队列能力与武器条件及费用的本机回归 | M5 32 玩家迷雾与桥梁表面、多格移动与飞行实体间连续碰撞 |
 | **地图与资产** | 原版 `.map` 地形高度、`LandType` 地形材料与八向/直行拉直寻路、局部编队与友军让格、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 及 `.wav`/`audio.bag`/`audio.idx` 只读解码 | 通用 `SurfaceId` 单层桥梁、`Clearance` 净空图、`.vpak` 容器（署名清单与离线内容指纹） |
 | **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，15 TPS 基准+调速与亚帧插值，原生 `cpal` 音频/EVA，TMP/SHP/VXL 深度渲染与 SHP 阴影、Cameo 与中文侧栏、小地图、局内矢量 HUD、Esc 覆层及[纯 INI 声明式画布](docs/ui-layout.md)、[Anytown 完整对局](docs/anytown-skirmish.md)、[应用层遭遇战 AI](docs/skirmish-ai.md)、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 用户窗口手感；M5 实证只读并行/规范态快照与 CnCNet L2 锁步联机（外部 CnCNet 客户端承担局外大厅） |
 
@@ -64,7 +64,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 本次切片（#61）实现局内矢量 HUD、状态驱动的限时按钮、AI 具名条件及客户端计时和暂停。动态按钮以 `TimerStatus` 与 `Cond_HasStatus` 绑定状态与倒计时，暂停中的操作显示 `ON HOLD`；Esc 提供局内暂停与热键覆层。侧栏和游戏规则仍由 INI 配置。[侧栏配置](crates/engine-client/scenarios/classic-ai/sidebar.ini) · [状态与技能规则](crates/engine-client/scenarios/classic-ai/rules/extra.ini)
 
-真实 Anytown 同机位 GPU 离屏读回确认 470/470 个资源格来自原始地图；离屏结果不能代替用户窗口操作和设备音量实测。#62 的[纯 INI 画布](docs/ui-layout.md)与零升版修补 #63 已合并；用户指出的实际手感差距仍需实机确认。M4c-3 的规模剖析尚待运行。
+真实 Anytown 同机位 GPU 离屏读回确认 470/470 个资源格来自原始地图；离屏结果不能代替用户窗口操作和设备音量实测。#62 的[纯 INI 画布](docs/ui-layout.md)与零升版修补 #63 已合并；用户指出的实际手感差距仍需实机确认。M4c-3 的[无头混战测量](docs/roadmap.md#技能生命周期混战测量)已记录；这与[对象规模验收](docs/roadmap.md#泛对象与资源验收)是不同场景。
 
 ## 工作区与验证
 
@@ -151,7 +151,13 @@ cargo build --release --locked -p engine-client --no-default-features --features
 ./.github/scripts/run-m2-scale.ps1 -Binary ./target/release/vera-headless.exe -OutputDirectory ./target/m2-scale-local
 ```
 
-Linux 下二进制无 `.exe` 后缀。远端 `M2 scale replay` 运行常态移动、突发寻路、超额状态验证、生产积压、技能到期和友军让格，各 500 帧，并逐帧比较 Windows 和 Linux 的哈希。日志记录步进延迟、峰值工作集和各场景的候选或调度工作量。混合战斗与同屏渲染的性能门槛见 M5。[规模工作流](.github/workflows/m2-scale.yml) · [路线图](docs/roadmap.md)
+对象场景使用同一入口，并指定独立输出目录。
+
+```powershell
+./.github/scripts/run-m2-scale.ps1 -Binary ./target/release/vera-headless.exe -OutputDirectory ./target/m2-objects-local -Suite objects
+```
+
+Linux 下二进制无 `.exe` 后缀。远端 `M2 scale replay` 的默认套件运行常态移动、突发寻路、超额状态验证、生产积压、技能到期、友军让格，以及混战观测开关两组，共八组各 500 帧，并逐帧比较 Windows 和 Linux 的哈希。日志记录步进延迟、峰值工作集和各场景的候选或调度工作量。混合战斗与同屏渲染的性能门槛见 M5。[对象验收记录](docs/roadmap.md#泛对象与资源验收) · [规模工作流](.github/workflows/m2-scale.yml) · [路线图](docs/roadmap.md)
 
 混战剖析另用 `vera-headless bench m2-scale mixed-combat-off HASH_OUTPUT` 与 `mixed-combat-on HASH_OUTPUT`；场景和采样边界见[技能生命周期混战测量](docs/roadmap.md#技能生命周期混战测量)。
 

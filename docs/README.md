@@ -10,7 +10,7 @@
 
 [PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 的代码格式为 Rules V27 / State Hash V38 / Replay V36；[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 与 [双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 已通过，规模回放覆盖 32 玩家、20,000 存活实体各配置 500 帧及双平台哈希比较。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。格式保持 V27 / V38 / V36；实机窗口手感和 GPU 性能待测。[移动规则](rule-compiler.md#地形材料与移动) · [验收原稿](../crates/engine-sim/tests/pathfinding_feel.rs)
 
-当前代码格式为 **Rules V30 / State Hash V41 / Replay V40**：规则支持同格接触、地格资源写入与回收、有预算的放置、具名加权效果及通用归属变更事件；油井预设组合后者与周期状态。录像保留结构化初始场景。零售窗口和本批规模验收待测，静态编译与无头行为以本批记录为准。[规则语法](rule-compiler.md) · [历史基线](roadmap.md)
+当前代码格式为 **Rules V30 / State Hash V41 / Replay V40**：规则支持同格接触、地格资源写入与回收、有预算的放置、具名加权效果及通用归属变更事件；油井预设组合后者与周期状态。录像保留结构化初始场景。对象规模场景已通过 32 House、20,000 活实体的双平台 500 帧无头回放。静态编译、运行、零售素材及拾取、对象规模测试各自的覆盖范围见[对象验收记录](roadmap.md#泛对象与资源验收)；用户窗口体验和 GPU 性能待测。[规则语法](rule-compiler.md) · [历史基线](roadmap.md)
 
 实体同名标签可在编译期按全局和实体配置控制，规则、哈希与回放格式保持不变。[配置及回归范围](rule-compiler.md)
 
