@@ -78,11 +78,10 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 在仓库根目录执行：
 
 ```powershell
-./.github/scripts/check-workspace.ps1
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+pwsh -File ./.github/scripts/check.ps1
 ```
+
+迭代时可按受影响范围运行定向验证，最终对同一份源码执行一次完整门禁。常规 PR 的 Windows 和 Linux CI 还会分别以独立进程录制并校验两种 500 帧无头回放。规模工作流继续手动独立运行。[CI 工作流](.github/workflows/ci.yml) · [规模工作流](.github/workflows/m2-scale.yml)
 
 专项快速回归：
 - 规则与离线回放回归：`cargo test -p engine-net --locked`
@@ -201,7 +200,7 @@ M3 的生产玩法门禁要求在无界面场景中完全通过 INI 跑通**生�
    // Copyright (c) 2026 VERA Atomic Contributors
    // SPDX-License-Identifier: GPL-3.0-only
    ```
-4. **本地通过完整检查**：合并前须跑通 `check-workspace.ps1`、`fmt`、`clippy -D warnings` 与 `--locked` 全量测试；
+4. **本地通过完整检查**：合并前须通过 `pwsh -File ./.github/scripts/check.ps1`。
 5. **严禁提交商业素材与本机私人路径**：不要将游戏 `.mix`/`.map` 或本机绝对路径提交至 Git 历史。
 
 ---

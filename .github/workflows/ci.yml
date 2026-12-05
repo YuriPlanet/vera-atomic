@@ -2,7 +2,12 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   check:
@@ -15,31 +20,30 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Check workspace boundaries
+      - name: Install Linux desktop audio headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libasound2-dev
+      - name: Run workspace checks
         shell: pwsh
-        run: ./.github/scripts/check-workspace.ps1
+        run: ./.github/scripts/check.ps1
       - name: Build the headless entry point
         shell: pwsh
         run: |
           $dependencies = cargo tree --locked -p engine-client --no-default-features --features app --edges normal --prefix none
           if ($LASTEXITCODE -ne 0) { throw 'cargo tree failed' }
           if ($dependencies -match '^(wgpu(?:-[^ ]+)?|winit|cpal|alsa(?:-sys)?) ') { throw 'Headless build includes interactive dependencies' }
-          cargo check --locked -p engine-client --no-default-features --features app --bin vera-headless
-      - name: Install Linux desktop audio headers
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libasound2-dev
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+          cargo build --locked -p engine-client --no-default-features --features app --bin vera-headless
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Record and verify the 500-frame golden scenarios in separate processes
         shell: pwsh
         run: |
+          $binary = if ($IsWindows) { './target/debug/vera-headless.exe' } else { './target/debug/vera-headless' }
           foreach ($scenario in 'movement-lifecycle', 'combat') {
             $replay = Join-Path $env:RUNNER_TEMP "$scenario.vareplay"
-            cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record-synthetic $scenario $replay
+            & $binary record-synthetic $scenario $replay
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify-synthetic $scenario $replay
+            & $binary verify-synthetic $scenario $replay
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
