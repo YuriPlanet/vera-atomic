@@ -43,6 +43,9 @@ mod window_reload;
 #[path = "bin/support/window_sidebar.rs"]
 mod window_sidebar;
 mod window_visuals;
+#[cfg(test)]
+#[path = "bin/support/yr_sandbox_behavior.rs"]
+mod yr_sandbox_behavior;
 use engine_map::CellCoord;
 use engine_render_proto::{Handle, RenderFramePacket};
 use engine_schema::CastInput;

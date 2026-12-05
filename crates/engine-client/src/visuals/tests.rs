@@ -10,6 +10,7 @@ use std::{collections::BTreeMap, sync::Arc};
 mod building_depth;
 mod config;
 mod connectivity;
+mod missing;
 mod resource;
 mod shp;
 mod voxel;

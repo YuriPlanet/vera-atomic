@@ -8,7 +8,7 @@ use crate::presentation::audio::{AudioBatch, AudioChannel, AudioConfig, AudioCon
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use engine_assets::{
     ArchiveSource, DirectorySource,
-    audio::{AudioClip, decode_bag, decode_wav},
+    audio::{AudioClip, decode_aud, decode_bag, decode_wav},
     mix_archive::MixArchive,
 };
 use std::{
@@ -244,6 +244,31 @@ impl AudioPlayer {
                                         archive.read(&wave, WAVE_BYTES).ok().flatten()
                                     })
                                     .and_then(|data| decode_wav(&data).ok())
+                            })
+                            .or_else(|| {
+                                let aud = if key.ends_with(".aud") {
+                                    name.to_owned()
+                                } else if key.ends_with(".wav") {
+                                    format!("{}.aud", &name[..name.len() - 4])
+                                } else {
+                                    format!("{name}.aud")
+                                };
+                                let decode = |source: &dyn ArchiveSource| {
+                                    source
+                                        .read(&aud, WAVE_BYTES)
+                                        .ok()
+                                        .flatten()
+                                        .and_then(|data| decode_aud(&data).ok())
+                                };
+                                local
+                                    .as_ref()
+                                    .and_then(|dir| decode(dir))
+                                    .or_else(|| decode(source))
+                                    .or_else(|| {
+                                        mix.iter()
+                                            .chain(language_archives())
+                                            .find_map(|m| decode(m))
+                                    })
                             });
                         let value = decoded.and_then(|clip| {
                             let size = clip.samples.len().checked_mul(2)?;
@@ -432,6 +457,73 @@ fn write_output<T: cpal::Sample + cpal::FromSample<f32>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct AudioSource;
+
+    impl ArchiveSource for AudioSource {
+        fn read(
+            &self,
+            name: &str,
+            _max_bytes: usize,
+        ) -> Result<Option<engine_assets::SharedBytes>, engine_assets::AssetError> {
+            let bytes = match name {
+                "tone.aud" | "named.aud" | "priority.aud" => {
+                    let mut aud = Vec::new();
+                    aud.extend(22050_u16.to_le_bytes());
+                    aud.extend(9_u32.to_le_bytes());
+                    aud.extend(4_u32.to_le_bytes());
+                    aud.extend([2, 99]);
+                    aud.extend(1_u16.to_le_bytes());
+                    aud.extend(4_u16.to_le_bytes());
+                    aud.extend(0x0000_deaf_u32.to_le_bytes());
+                    aud.push(0x11);
+                    aud
+                }
+                "priority" => {
+                    let mut wav = Vec::new();
+                    wav.extend(b"RIFF");
+                    wav.extend(38_u32.to_le_bytes());
+                    wav.extend(b"WAVEfmt ");
+                    wav.extend(16_u32.to_le_bytes());
+                    wav.extend(1_u16.to_le_bytes());
+                    wav.extend(1_u16.to_le_bytes());
+                    wav.extend(22050_u32.to_le_bytes());
+                    wav.extend(44100_u32.to_le_bytes());
+                    wav.extend(2_u16.to_le_bytes());
+                    wav.extend(16_u16.to_le_bytes());
+                    wav.extend(b"data");
+                    wav.extend(2_u32.to_le_bytes());
+                    wav.extend(123_i16.to_le_bytes());
+                    wav
+                }
+                _ => return Ok(None),
+            };
+            Ok(Some(engine_assets::SharedBytes::from(Arc::<[u8]>::from(
+                bytes,
+            ))))
+        }
+    }
+
+    #[test]
+    fn aud_assets_are_preloaded_without_a_device_and_wav_keeps_precedence() {
+        let symbols = engine_schema::compile_ini("rules.ini", "").unwrap().symbols;
+        let ini = "[Sound:Tone]\nAsset=tone\nDuration=1\n\
+                   [Sound:Named]\nAsset=named.aud\nDuration=1\n\
+                   [Sound:Priority]\nAsset=priority\nDuration=1\n";
+        let config = AudioConfig::compile("audio.ini", ini, &symbols).unwrap();
+        let player = AudioPlayer::new(Path::new(""), &AudioSource, &config);
+        assert_eq!(player.decoded_count(), 3);
+        assert!(!player.attempted);
+        for (index, sound) in config.sounds.iter().enumerate() {
+            let sample = player.clips[index][0].as_ref().unwrap().samples[0];
+            if sound.asset == "priority" {
+                assert_eq!(sample, 123);
+            } else {
+                assert_eq!(sample, 1);
+            }
+        }
+    }
+
     fn clip(rate: u32, channels: u16, samples: &[i16]) -> Arc<AudioClip> {
         Arc::new(AudioClip {
             sample_rate: rate,

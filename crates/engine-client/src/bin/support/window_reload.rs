@@ -128,6 +128,22 @@ impl ConfigPaths {
             )?,
         })
     }
+
+    pub fn read_for_grid(
+        &self,
+        assets: &support::retail::GridSources,
+    ) -> Result<ConfigFiles, Box<dyn Error>> {
+        let mut files = self.read()?;
+        if self.csf.is_none() {
+            for name in ["ra2md.csf", "ra2.csf"] {
+                if let Some(bytes) = assets.read(name, MAX_CSF_BYTES)? {
+                    files.csf = Some(Arc::new(CsfFile::from_bytes(&bytes)?));
+                    break;
+                }
+            }
+        }
+        Ok(files)
+    }
 }
 
 impl ConfigFiles {
@@ -250,6 +266,7 @@ pub(super) struct SandboxReload {
     pub scene: Option<SceneFile>,
     pub count: usize,
     pub asset_dir: PathBuf,
+    pub grid_assets: Option<support::retail::GridSources>,
     pub retail_plan: Option<std::sync::Arc<RetailPlan>>,
 }
 
@@ -286,6 +303,18 @@ struct PreparedReload {
     hotkeys: Option<Hotkeys>,
     audio: Option<AudioScheduler>,
     message: &'static str,
+}
+
+struct BoxSource(Box<dyn ArchiveSource>);
+
+impl ArchiveSource for BoxSource {
+    fn read(
+        &self,
+        name: &str,
+        max: usize,
+    ) -> Result<Option<engine_assets::SharedBytes>, engine_assets::AssetError> {
+        self.0.read(name, max)
+    }
 }
 
 impl SandboxReload {
@@ -388,8 +417,15 @@ impl SandboxReload {
             if reset || config.as_ref() != current.visuals.config() {
                 let bounds = host.map().bounds();
                 let mut next = match config {
-                    Some(config) => SceneVisuals::load(config, &load_assets()?, bounds)
-                        .map_err(|error| files.locate_asset_error(error))?,
+                    Some(config) => {
+                        let source = load_assets()?;
+                        let loaded = if self.grid_assets.is_some() {
+                            SceneVisuals::load_allow_missing(config, &source, bounds)
+                        } else {
+                            SceneVisuals::load(config, &source, bounds)
+                        };
+                        loaded.map_err(|error| files.locate_asset_error(error))?
+                    }
                     None => SceneVisuals::new(bounds),
                 };
                 if !reset {
@@ -471,7 +507,11 @@ impl App {
 
     fn try_reload(&mut self) -> Result<&'static str, Box<dyn Error>> {
         let reload = self.reload.as_ref().ok_or("no sandbox configuration")?;
-        let files = reload.paths.read()?;
+        let files = if let Some(assets) = &reload.grid_assets {
+            reload.paths.read_for_grid(assets)?
+        } else {
+            reload.paths.read()?
+        };
         let next = reload.prepare(
             files,
             CurrentSandbox {
@@ -488,8 +528,24 @@ impl App {
                     .map(|camera| camera.size.map(|value| value as u32)),
                 recording: self.recording,
             },
-            || Ok(support::retail::open_visual_sources(&reload.asset_dir)?),
-            || Ok(support::retail::open_cameo_sources(&reload.asset_dir)?),
+            || -> Result<BoxSource, Box<dyn Error>> {
+                if let Some(source) = &reload.grid_assets {
+                    Ok(BoxSource(Box::new(source.clone())))
+                } else {
+                    Ok(BoxSource(Box::new(support::retail::open_visual_sources(
+                        &reload.asset_dir,
+                    )?)))
+                }
+            },
+            || -> Result<BoxSource, Box<dyn Error>> {
+                if let Some(source) = &reload.grid_assets {
+                    Ok(BoxSource(Box::new(source.clone())))
+                } else {
+                    Ok(BoxSource(Box::new(support::retail::open_cameo_sources(
+                        &reload.asset_dir,
+                    )?)))
+                }
+            },
         )?;
         let next_host = next
             .world
@@ -514,13 +570,18 @@ impl App {
         canvas_config.validate_context(next_host.rules(), panel_ids.as_deref())?;
         let canvas_assets =
             if engine_client::ui_canvas::assets::CanvasAssets::needs_assets(&canvas_config) {
-                let source = (!reload.asset_dir.as_os_str().is_empty())
-                    .then(|| support::retail::open_cameo_sources(&reload.asset_dir).ok())
-                    .flatten();
+                let source = (!reload.asset_dir.as_os_str().is_empty()
+                    && reload.grid_assets.is_none())
+                .then(|| support::retail::open_cameo_sources(&reload.asset_dir).ok())
+                .flatten();
                 window_hud::assets::preload(
                     &canvas_config,
                     reload.paths.ui_layout.as_deref(),
-                    source.as_ref().map(|source| source as &dyn ArchiveSource),
+                    reload
+                        .grid_assets
+                        .as_ref()
+                        .map(|source| source as &dyn ArchiveSource)
+                        .or_else(|| source.as_ref().map(|source| source as &dyn ArchiveSource)),
                 )
             } else {
                 engine_client::ui_canvas::assets::CanvasAssets::default()
@@ -537,14 +598,18 @@ impl App {
             candidate_sidebar,
         )?;
         let mut audio_player = next.audio.as_ref().map(|audio| {
-            let assets = (!reload.asset_dir.as_os_str().is_empty())
+            let assets = (!reload.asset_dir.as_os_str().is_empty() && reload.grid_assets.is_none())
                 .then(|| support::retail::open_audio_sources(&reload.asset_dir).ok())
                 .flatten();
-            window_audio::player(
-                reload.paths.audio.as_deref(),
-                assets.as_ref(),
-                audio.config(),
-            )
+            if let Some(grid) = &reload.grid_assets {
+                window_audio::player(reload.paths.audio.as_deref(), Some(grid), audio.config())
+            } else {
+                window_audio::player(
+                    reload.paths.audio.as_deref(),
+                    assets.as_ref(),
+                    audio.config(),
+                )
+            }
         });
         if let Some(player) = &mut audio_player {
             use engine_client::presentation::audio::AudioChannel;
@@ -651,6 +716,9 @@ impl App {
     }
 }
 
+#[cfg(test)]
+#[path = "window_reload/grid_tests.rs"]
+mod grid_tests;
 #[cfg(test)]
 #[path = "window_reload/oil_tests.rs"]
 mod oil_tests;

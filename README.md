@@ -106,6 +106,21 @@ cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03
 
 真实 TMP 的局部深度参与绘制和地格拾取。不透明实体写入硬件深度，蓝图、计量条及瞬态光束通过透明层绘制。VXL/HVA 朝向帧使用有界体素光栅和 PAL 基色。[深度读回测试](crates/engine-client/src/gpu/offscreen.rs) · [零售同屏回归](crates/engine-client/src/window_visuals/retail_tests.rs)
 
+#### YR 单位沙盒
+
+从仓库根目录启动 100×100 网格沙盒；素材文件由使用者自行提供，也可以不指定素材目录，使用同一组 INI 与矢量标记：
+
+```powershell
+$sandbox = 'crates/engine-client/scenarios/yr-sandbox'
+$layout = 'crates/engine-client/src/bin/support/ui-yr-classic.ini'
+cargo run --locked -p engine-client --bin vera-client -- --grid --scene "$sandbox/scene.ini" --rules "$sandbox/rules.ini" --sidebar "$sandbox/sidebar.ini" --visuals "$sandbox/visuals.ini" --audio "$sandbox/audio.ini" --strings "$sandbox/strings.ini" --ui-layout $layout
+# 如有本机游戏素材，在同一命令末尾追加：--assets $game
+
+# 不加载素材或窗口，运行 100 帧
+cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- grid "$sandbox/scene.ini" "$sandbox/rules.ini" 100
+```
+
+Sandbox 页无需选择单位；Lab 页需先选中科技中心，研究完成后限时按钮才会显示。沙盒队列的出口受占格和容量约束，清靶每次最多处理 256 个敌方步兵。`F5` 在当前帧重载表现配置；规则或 AI 的有效内容发生变化时从初始场景重启，录制也从头开始。修改场景本身后重新启动客户端。这里提供的是配置入口，尚不代表图形或音频实机对照验收。
 #### 声明式侧栏示例
 
 从仓库根目录运行 House 共享队列示例。将两个文件名中的 `sidebar-house` 换成 `sidebar-entity` 可运行按工厂独立排队的示例。

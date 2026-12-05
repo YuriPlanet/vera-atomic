@@ -48,6 +48,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     if operation == "--help" || operation == "-h" {
         println!("vera-headless inspect-spawn DIRECTORY");
         println!("vera-headless check-spawn DIRECTORY");
+        println!("vera-headless grid SCENE RULES [FRAMES]");
         println!(
             "vera-headless run ASSET_ROOT ARCHIVE ENTRY [ENTITY_COUNT] [FRAMES] [--rules INI] | [FRAMES] --scene INI"
         );
@@ -76,6 +77,48 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     if operation == "verify-ai-skirmish" {
         return ai_skirmish::verify(args);
+    }
+    if operation == "grid" {
+        let scene = PathBuf::from(
+            args.next()
+                .ok_or_else(|| io::Error::other("missing SCENE"))?,
+        );
+        let rules = PathBuf::from(
+            args.next()
+                .ok_or_else(|| io::Error::other("missing RULES"))?,
+        );
+        let frames = args
+            .next()
+            .map(|value| value.to_string_lossy().parse::<u32>())
+            .transpose()?
+            .unwrap_or(100);
+        if frames > 10_000 {
+            return Err(io::Error::other("FRAMES must be in 0..=10000").into());
+        }
+        if args.next().is_some() {
+            return Err(io::Error::other("unexpected trailing argument").into());
+        }
+        let scene = support::scene::SceneFile::read(&scene)?;
+        let layer = RuleLayerFile::read(&rules)?;
+        let mut session =
+            DemoSession::from_map_with_scene(scene.grid_map()?, Some(&layer), &scene)?;
+        let bounds = session
+            .host
+            .map()
+            .bounds()
+            .ok_or_else(|| io::Error::other("grid map is empty"))?;
+        for _ in 0..frames {
+            session.host.step(&[])?;
+        }
+        println!(
+            "map_width={} map_height={} frames={} live={} hash={:016x}",
+            bounds.width(),
+            bounds.height(),
+            frames,
+            session.progress().live,
+            session.host.sim().state_hash()
+        );
+        return Ok(());
     }
     if operation == "inspect-spawn" {
         let root = PathBuf::from(

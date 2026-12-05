@@ -6,6 +6,7 @@ use engine_assets::{ArchiveSource, DirectorySource, SharedBytes, mix_archive::Mi
 use engine_map::{MapError, retail::LoadedMap};
 use engine_render_proto::terrain_art::TerrainArt;
 use std::path::Path;
+use std::sync::Arc;
 
 #[path = "retail_art.rs"]
 mod art;
@@ -17,6 +18,41 @@ struct Sources {
     loose: DirectorySource,
     archives: Vec<MixArchive>,
     art_archives: Vec<MixArchive>,
+    outer_count: usize,
+}
+
+/// An optional, already-open grid asset stack. Clones share the same archives.
+#[derive(Clone)]
+pub struct GridSources(Arc<Option<Sources>>);
+
+impl ArchiveSource for GridSources {
+    fn read(
+        &self,
+        name: &str,
+        max: usize,
+    ) -> Result<Option<SharedBytes>, engine_assets::AssetError> {
+        self.0
+            .as_ref()
+            .as_ref()
+            .map_or(Ok(None), |source| source.read(name, max))
+    }
+}
+
+pub fn open_grid_sources(root: Option<&Path>) -> Result<GridSources, MapError> {
+    let Some(root) = root else {
+        return Ok(GridSources(Arc::new(None)));
+    };
+    if !root
+        .try_exists()
+        .map_err(|e| err("asset directory", "source", e.to_string()))?
+    {
+        return Ok(GridSources(Arc::new(None)));
+    }
+    let mut sources = source_stack_inner(root, false)?;
+    sources.extend_for_art()?;
+    let cameo = sources.cameo_archives()?;
+    sources.art_archives.extend(cameo);
+    Ok(GridSources(Arc::new(Some(sources))))
 }
 
 pub fn open_audio_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapError> {
@@ -107,7 +143,7 @@ impl Sources {
     }
 
     fn extend_for_art(&mut self) -> Result<(), MapError> {
-        let outer = &self.archives[self.archives.len() - OUTER_ARCHIVES.len()..];
+        let outer = &self.archives[self.archives.len() - self.outer_count..];
         let mut extra = Vec::new();
         for &name in ART_ARCHIVES {
             if let Some(archive) = child_archive(&self.loose, outer, name)? {
@@ -158,12 +194,25 @@ fn child_archive(
     Ok(None)
 }
 fn source_stack(root: impl AsRef<Path>) -> Result<Sources, MapError> {
+    source_stack_inner(root, true)
+}
+
+fn source_stack_inner(root: impl AsRef<Path>, require_outer: bool) -> Result<Sources, MapError> {
     let loose =
         DirectorySource::open(root).map_err(|e| err("asset directory", "source", e.to_string()))?;
     let mut outer = Vec::new();
     for &name in OUTER_ARCHIVES {
-        let b = need(&loose, name, 1024 * 1024 * 1024)?;
-        outer.push(MixArchive::from_shared(b).map_err(|e| err(name, "MIX", e.to_string()))?);
+        let bytes = if require_outer {
+            Some(need(&loose, name, 1024 * 1024 * 1024)?)
+        } else {
+            loose
+                .read(name, 1024 * 1024 * 1024)
+                .map_err(|e| err(name, "source", e.to_string()))?
+        };
+        if let Some(bytes) = bytes {
+            outer
+                .push(MixArchive::from_shared(bytes).map_err(|e| err(name, "MIX", e.to_string()))?);
+        }
     }
     let mut archives = Vec::new();
     // The shipped YR patch overrides entries from the base archives; loose
@@ -182,11 +231,13 @@ fn source_stack(root: impl AsRef<Path>) -> Result<Sources, MapError> {
             archives.push(child);
         }
     }
+    let outer_count = outer.len();
     archives.extend(outer);
     Ok(Sources {
         loose,
         archives,
         art_archives: Vec::new(),
+        outer_count,
     })
 }
 /// Open a named retail MIX entry and construct its conservative GroundTrack map.
@@ -231,7 +282,7 @@ pub fn load_retail_scene_map_with_art(
     attach_art(imported, sources)
 }
 /// Open the normal mod/loose asset stack followed by verified retail cameo packs.
-pub fn open_cameo_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapError> {
+pub fn open_cameo_sources(asset_dir: &Path) -> Result<impl ArchiveSource + use<>, MapError> {
     let mut sources = source_stack(asset_dir)?;
     sources.extend_for_art()?;
     let cameo = sources.cameo_archives()?;
@@ -239,7 +290,7 @@ pub fn open_cameo_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapErr
     Ok(sources)
 }
 /// Reopen read-only sprite sources without decoding a second map or terrain atlas.
-pub fn open_visual_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapError> {
+pub fn open_visual_sources(asset_dir: &Path) -> Result<impl ArchiveSource + use<>, MapError> {
     let mut sources = source_stack(asset_dir)?;
     sources.extend_for_art()?;
     Ok(sources)
