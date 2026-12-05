@@ -1,14 +1,14 @@
 # VERA Atomic 路线图
 
-更新于 2026 年 12 月 4 日，记录至已合入的 `Locomotor V2`、已通过本机与双平台规模回放的 M4c-1、已实现的 M4c-2 及后续 **M4c-3 → M5 → M6 → V2** 规划。阶段编号沿用《原子化 INI 驱动 RTS 引擎》规格书，打勾表示已通过条目所列范围的验证。[文档总索引](README.md) · [总规格](atomic-engine-spec.md)
+更新于 2026 年 12 月 5 日，记录至已合入的 `Locomotor V2`、M4c 阶段与泛对象和资源的独立验收，以及后续 **M4c-3 → M5 → M6 → V2** 规划。阶段编号沿用《原子化 INI 驱动 RTS 引擎》规格书，打勾表示已通过条目所列范围的验证。[文档总索引](README.md) · [总规格](atomic-engine-spec.md)
 
 M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已通过真实地图导入、地面移动、最小客户端、满 1,000 个实体的窗口追加巡逻及逐帧回放验收。M2 前置底座已通过仿真数据布局、表现缓存、模块职责及双平台规模验收。[架构图纸](architecture.md) · [工作区验证](../README.md#工作区与验证)
 
 ## 当前基线与阶段总览
 
-- **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；#64 为 **Rules V26 / State Hash V36 / Replay V34**；#66 为 **Rules V26 / State Hash V37 / Replay V35**；地面移动专题为 **Rules V27 / State Hash V38 / Replay V36**。当前代码为 **Rules V30 / State Hash V41 / Replay V40**，本批门禁及回放验收以实际运行记录为准。
+- **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；#64 为 **Rules V26 / State Hash V36 / Replay V34**；#66 为 **Rules V26 / State Hash V37 / Replay V35**；地面移动专题为 **Rules V27 / State Hash V38 / Replay V36**。当前代码为 **Rules V30 / State Hash V41 / Replay V40**；[对象验收记录](#泛对象与资源验收)列出门禁、回放和规模测量范围。
 - **产品边界锁定**：外部启动器为 CnCNet 客户端，本仓库**只负责局内引擎**（不开发局外大厅、联机房间或主菜单壳 UI）。
-- **零售场景装配**：围墙、树木和矿柱映射到实体，矿田使用可回收的结构化瓦片资源；选定原生油井经通用归属变更事件和纯 INI 周期状态配置收益。录像保存结构化初始场景；零售窗口与本批规模验收待测，无头范围以实际运行记录为准。
+- **零售场景装配**：围墙、树木和矿柱映射到实体，矿田使用可回收的结构化瓦片资源；选定原生油井经通用归属变更事件和纯 INI 周期状态配置收益。录像保存结构化初始场景；对象无头规模和零售素材抽样已验证，用户窗口体验待测。[对象验收记录](#泛对象与资源验收)
 - **泛对象化起步**：`AutoNameTag` 在规则编译期控制默认同名标签；标签 ID 与规则编码布局保持不变。[配置、静态与运行回归](rule-compiler.md)
 - **自由空间运动底座**以单一运动体存储和两阶段步进处理冲量、受控飞行和弹体，共享碰撞预算；#66 六组 32 玩家、20,000 实体各 500 帧规模回放及满世界变形在 Windows/Linux 逐帧一致。[规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904) · [飞行与碰撞](projectile-flight.md)
 - **地面移动手感**：#67 的可配置转弯、余量、绕障、友军让格、编队和静态连通域已通过[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085)；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 验证 32 玩家、20,000 存活实体各配置 500 帧并比较双平台哈希。实际混战渲染性能及窗口手感待测。[纯 INI 场景](../crates/engine-sim/tests/pathfinding_feel.rs)
@@ -23,6 +23,23 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 | **M5** | 📋 已规划 | 32 玩家迷雾、`SurfaceId` 桥梁与 `Clearance` 净空图、实证并行、快照重连与 CnCNet L2 联机 |
 | **M6** | 📋 已规划 | RA2/Ares/Phobos 迁移脚本、去符号 `.vrules`、`.vpak`/`.fingerprints`、Schema 稳定后 LSP/构筑器导出、轻量混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
+
+### 泛对象与资源验收
+
+[PR #73](https://github.com/YuriPlanet/vera-atomic/pull/73) 的 `AutoNameTag` 静态与运行回归覆盖分层默认、预设及显式配置；七份既有 V28 规则编码逐字节不变，两份 500 帧黄金末帧分别为 `c0917607a60d722a`、`5f91c2a5d4679157`。[PR #74](https://github.com/YuriPlanet/vera-atomic/pull/74) 接入可信初始场景和墙树；[PR #75](https://github.com/YuriPlanet/vera-atomic/pull/75) 的纯 INI 运行回归覆盖非排他工具箱接触、单次销毁领奖及冲突；[PR #76](https://github.com/YuriPlanet/vera-atomic/pull/76) 覆盖矿柱、矿格及油井；[PR #77](https://github.com/YuriPlanet/vera-atomic/pull/77) 简化工作区与常规 PR 门禁。这些静态编译及无头行为测试与下述规模场景各有范围。
+
+本机门禁包括依赖、格式、严格 Clippy 和锁定依赖的测试，共 1,596 项通过、33 项忽略。本批重跑两项黄金单测及第 200 帧输入差分，均通过。以下独立进程回放及零售 Anytown 实测继承自 #76，源码为 [`bdd2f63e2174d62483d8fc5d8644a35539713027`](https://github.com/YuriPlanet/vera-atomic/commit/bdd2f63e2174d62483d8fc5d8644a35539713027)：V40 移动与生命周期、综合战斗黄金场景各独立回读 500 帧，末帧分别为 `dfcf81edbb470b68`、`b46ad205b6bb1e2e`。实际安装的零售 Anytown 地图和素材经无头装配与拾取抽样：映射 607 个场景实体（95 段墙、504 棵树、8 个矿柱），500 帧结束存活 611 个，地图哈希 `60e0d5689e68b355`，独立进程回读末帧 `1baa069cd5087e8b`。该地图没有自然油井；原生油井导入、捕获与收益由合成地图和无头回归验证。用户窗口操作及 GPU 性能仍待实测。
+
+对象规模使用合成 512×512 地图、16 片 64×64 矿斑，初始 65,536 个矿格；每帧资源预算 4,096，首批到期工作延迟 15 帧清空。场景检查矿格满额拒绝、采空释放配额、改格播种，以及新矿格从创建帧加周期后再生。每个平台均运行 500 帧，每帧有 32 个 House，总计 20,000 个活实体：初始含 8,192 段墙、6,144 棵树、2,048 个箱子、1,024 个矿柱、512 座油井和 2,080 个移动单位。场景检查 1,920 次接触记分、1,920 次箱子同格可信换代、320 次墙体换代及油井移交后到期结算；工具箱单次销毁领奖由 #75 的纯 INI 回归单独覆盖。
+
+[双平台对象规模运行及日志](https://github.com/YuriPlanet/vera-atomic/actions/runs/47469571865) 使用源码 `98d912cc66d58bf9eb89e724474a9dd82ea59fa0`、Release、Rust 1.100.1、x64 和 4 逻辑核；Windows 版本为 10.0.26100，Linux 为 Ubuntu 26.04.1 LTS。两平台 500 条状态哈希逐帧一致，首帧 `e930a4ac7c48e5a3`、末帧 `a0b3682557b27a43`，序列 SHA-256 为 `299bea4649ed95a3bdc7ce2bc28388bd63521f08b819112310b83f1db3a86915`。V40 录像独立回读通过，双平台文件逐字节相同，SHA-256 为 `808780cdb86d5fdf6f17a85e15b523d97293af496ae6d889831d681dc5c82c25`。
+
+| 平台 | 含录像步进 P50 | 含录像步进 P95 | 独立回读 | 进程峰值工作集 |
+| :--- | ---: | ---: | ---: | ---: |
+| Linux | 9.333 ms | 9.938 ms | 2.398 s | 78,458,880 B |
+| Windows | 11.366 ms | 13.934 ms | 2.855 s | 78,954,496 B |
+
+步进计时包含 `SessionHost` 录像步骤和逻辑哈希，不含探针、录像回读和渲染；峰值工作集是整个 CLI 的采样值。这是各平台一次无头运行，不能推断窗口体验、GPU 性能或 M5 验收。运行方式使用[现有规模脚本](../.github/scripts/run-m2-scale.ps1)的 `-Suite objects`；场景原稿见[纯 INI](../crates/engine-client/src/bin/support/scale_objects.ini)。
 
 ### 技能生命周期混战测量
 
