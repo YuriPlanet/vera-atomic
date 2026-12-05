@@ -56,8 +56,9 @@
 | :--- | :--- |
 | [RTS 操控、落位与胜负](rts-controls.md) | 默认键表与 `--hotkeys` 覆盖、上下文指令、小地图、编组、巡逻与数据化胜负规则 |
 | [局内 HUD 画布配置](ui-layout.md) | 纯 INI 画布节点、资源与官方预设、可编译示例及验收范围 |
-| [Classic 局内侧栏配置](../crates/engine-client/scenarios/classic-ai/sidebar.ini) | 矢量侧栏、电力显示和状态驱动的按钮示例 |
-| [Anytown 零售完整对局](anytown-skirmish.md) | Anytown 零售地图与素材渲染、SHP/VXL 合成、F3 因果检查与 F5 沙盒热重载说明 |
+| [沙盒局内侧栏配置](../crates/engine-client/scenarios/yr-sandbox/sidebar.ini) | 沙盒当前使用的 INI 侧栏 |
+| [沙盒手测入口](manual-testing.md) | 启动、录像校验、场景与调试按键 |
+| [Anytown 历史验收](anytown-skirmish.md) | 已退役场景的历史证据 |
 | [数据驱动遭遇战 AI](skirmish-ai.md) | 指挥官 INI 语法、旧 `AIBasePlanningSide`/`TeamType`/`AIScript`/`AITrigger` 映射、双 AI 无头及零售整局验收 |
 | [声明式音频与 EVA 调度](presentation-audio.md) | `.wav`/`audio.bag`/`audio.idx` 解码、并发上限、冷却优先级、EVA 队列及本地设备输出 |
 | [扩展表现与地图实体](extended-effects.md) | 状态染色 `Paintball`、渐淡点光斑、有界 `VoxelAnim` 碎片、工具箱与可燃树木纯 INI 回归 |

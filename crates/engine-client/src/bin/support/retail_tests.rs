@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-/// Run with VERA_RETAIL_ASSET_DIR set to a local installation.
+/// Run with VERA_ASSET_ROOT set to a local installation.
 #[test]
 #[ignore = "requires local original game assets"]
 fn retail_anytown_raw_records() {
@@ -12,7 +12,7 @@ fn retail_anytown_raw_records() {
         CellCoord { x, y }
     }
     use std::collections::{BTreeSet, VecDeque};
-    let root = std::env::var("VERA_RETAIL_ASSET_DIR").expect("set VERA_RETAIL_ASSET_DIR");
+    let root = std::env::var("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
     let root = std::path::Path::new(&root);
     let dir = DirectorySource::open(root).unwrap();
     let mix = MixArchive::from_shared(
@@ -91,7 +91,7 @@ fn retail_anytown_art_and_anchors() {
     };
     use engine_map::CellCoord;
 
-    let root = std::env::var_os("VERA_RETAIL_ASSET_DIR").expect("set VERA_RETAIL_ASSET_DIR");
+    let root = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
     let mut sources = super::source_stack(std::path::Path::new(&root)).unwrap();
     let imported = super::project_retail_entry(&sources, "multimd.mix", "XMP03T4.MAP").unwrap();
     sources.extend_for_art().unwrap();
@@ -256,7 +256,9 @@ fn retail_anytown_art_and_anchors() {
     );
 
     #[cfg(feature = "window")]
-    if let Some(path) = std::env::var_os("VERA_RETAIL_TERRAIN_PPM") {
+    if let Some(directory) = std::env::var_os("VERA_TEST_ARTIFACT_DIR") {
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = std::path::Path::new(&directory).join("retail-terrain.ppm");
         use std::io::{BufWriter, Write};
         let shown = engine_render_proto::RenderFramePacket::default();
         let draws = engine_client::geometry::build(
@@ -386,7 +388,7 @@ fn retail_anytown_ramp_overlap_matches_picking() {
         terrain::TerrainIndex,
     };
 
-    let root = std::env::var_os("VERA_RETAIL_ASSET_DIR").expect("set VERA_RETAIL_ASSET_DIR");
+    let root = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
     let mut sources = super::source_stack(std::path::Path::new(&root)).unwrap();
     let imported = super::project_retail_entry(&sources, "multimd.mix", "XMP03T4.MAP").unwrap();
     sources.extend_for_art().unwrap();
@@ -464,7 +466,9 @@ fn retail_anytown_ramp_overlap_matches_picking() {
         "zoom={zoom} crop={width}x{height} former_blue_pixels={} matches_cpu_tile_colors=true",
         samples.len()
     );
-    if let Some(path) = std::env::var_os("VERA_RAMP_OVERLAP_PPM") {
+    if let Some(directory) = std::env::var_os("VERA_TEST_ARTIFACT_DIR") {
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = std::path::Path::new(&directory).join("ramp-overlap.ppm");
         use std::io::{BufWriter, Write};
 
         let mut file = BufWriter::new(std::fs::File::create_new(path).unwrap());

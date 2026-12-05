@@ -35,9 +35,8 @@ fn candidate(visuals: &str) -> ConfigFiles {
 }
 
 #[test]
-fn grid_reload_uses_source_and_preserves_world_on_missing_or_invalid_art() {
-    let (mut reload, active) = sandbox();
-    reload.grid_assets = Some(support::retail::open_grid_sources(None).unwrap());
+fn reload_preserves_world_on_missing_or_invalid_art() {
+    let (reload, active) = sandbox();
     let host = &active.host;
     let frame = host.snapshot();
     let alpha = host.visual_alpha();
@@ -55,43 +54,18 @@ fn grid_reload_uses_source_and_preserves_world_on_missing_or_invalid_art() {
         recording: true,
     };
     let ini = "[Visual:Scout]\nKind=SHP\nImage=dot.shp\nPalette=dot.pal\nPickable=no\nPickThrough=yes\nParticle.Trigger=DamageApplied\nParticle.Count=7\nParticle.Ticks=9\nParticle.Speed=18\nParticle.Color=888888\n";
-    let missing = reload
-        .prepare(
-            candidate(ini),
-            current(),
-            || Ok(MemorySource(BTreeMap::new())),
-            || Ok(MemorySource(BTreeMap::new())),
-        )
-        .unwrap();
-    assert!(missing.world.is_none());
-    let visual = missing.visuals.unwrap();
-    assert!(
-        visual
-            .config()
-            .unwrap()
-            .definition(host.symbols().template("Scout").unwrap().0)
-            .is_some()
-    );
-    let marker = visual
-        .sprites
-        .instances
-        .iter()
-        .find(|sprite| sprite.primary)
-        .unwrap();
-    assert!(!marker.pickable && marker.pick_through);
-    let template = host.symbols().template("Scout").unwrap().0;
-    assert!(
-        visual
-            .config()
-            .unwrap()
-            .particles(&engine_render_proto::fx::CueKind::DamageApplied {
-                template,
-                entity: marker.entity,
-                pose: None,
-            })
-            .is_some()
-    );
     let before = host.sim().state_hash();
+    assert!(
+        reload
+            .prepare(
+                candidate(ini),
+                current(),
+                || Ok(MemorySource(BTreeMap::new())),
+                || Ok(MemorySource(BTreeMap::new())),
+            )
+            .is_err()
+    );
+    assert_eq!(host.sim().state_hash(), before);
     let bad = || {
         MemorySource(BTreeMap::from([
             ("dot.pal".into(), vec![0; 768]),
@@ -167,6 +141,12 @@ fn mix(entries: &[(&str, &[u8])]) -> Vec<u8> {
     out
 }
 
+fn retail_sources(dir: &Path) -> support::retail::RetailSources {
+    fs::write(dir.join("ra2md.mix"), mix(&[])).unwrap();
+    fs::write(dir.join("ra2.mix"), mix(&[])).unwrap();
+    support::retail::open_visual_sources(dir).unwrap()
+}
+
 #[test]
 fn opened_mix_is_reused_by_real_reload_preparation() {
     let dir = TempDir::new();
@@ -180,10 +160,9 @@ fn opened_mix_is_reused_by_real_reload_preparation() {
     let pal = vec![0; 768];
     let path = dir.0.join("conqmd.mix");
     fs::write(&path, mix(&[("dot.shp", &shp), ("dot.pal", &pal)])).unwrap();
-    let assets = support::retail::open_grid_sources(Some(&dir.0)).unwrap();
+    let assets = retail_sources(&dir.0);
     fs::remove_file(path).unwrap();
-    let (mut reload, active) = sandbox();
-    reload.grid_assets = Some(assets.clone());
+    let (reload, active) = sandbox();
     let host = &active.host;
     let frame = host.snapshot();
     let alpha = host.visual_alpha();
@@ -220,27 +199,24 @@ fn opened_mix_is_reused_by_real_reload_preparation() {
 }
 
 #[test]
-fn grid_csf_prefers_explicit_file_then_ini_overlay() {
+fn csf_prefers_explicit_file_then_ini_overlay() {
     let dir = TempDir::new();
     fs::write(dir.0.join("ra2md.csf"), csf("Game")).unwrap();
     fs::write(dir.0.join("custom.csf"), csf("Explicit")).unwrap();
     fs::write(dir.0.join("strings.ini"), "[Strings]\nUI:Lab=Overlay\n").unwrap();
-    let assets = support::retail::open_grid_sources(Some(&dir.0)).unwrap();
+    let assets = retail_sources(&dir.0);
     let mut paths = ConfigPaths::default();
-    assert_eq!(
-        paths
-            .read_for_grid(&assets)
-            .unwrap()
-            .csf
-            .unwrap()
-            .get("UI:Lab"),
-        Some("Game")
-    );
+    let read = |paths: &ConfigPaths| {
+        let mut files = paths.read().unwrap();
+        paths.apply_asset_csf(&mut files, &assets).unwrap();
+        files
+    };
+    assert_eq!(read(&paths).csf.unwrap().get("UI:Lab"), Some("Game"));
     paths.csf = Some(dir.0.join("custom.csf"));
-    let files = paths.read_for_grid(&assets).unwrap();
+    let files = read(&paths);
     assert_eq!(files.csf.unwrap().get("UI:Lab"), Some("Explicit"));
     paths.strings = Some(dir.0.join("strings.ini"));
-    let files = paths.read_for_grid(&assets).unwrap();
+    let files = read(&paths);
     let table = StringTable::compile(
         files.csf,
         files
@@ -250,4 +226,23 @@ fn grid_csf_prefers_explicit_file_then_ini_overlay() {
     )
     .unwrap();
     assert_eq!(table.text("UI:Lab", "fallback"), "Overlay");
+}
+
+#[test]
+fn adding_default_csf_keeps_the_already_read_rules_snapshot() {
+    let dir = TempDir::new();
+    let rules = dir.0.join("rules.ini");
+    fs::write(&rules, "[Entity:Before]\n").unwrap();
+    fs::write(dir.0.join("ra2md.csf"), csf("Game")).unwrap();
+    let assets = retail_sources(&dir.0);
+    let paths = ConfigPaths {
+        rules: Some(rules.clone()),
+        ..Default::default()
+    };
+    let expected = RuleLayerFile::read(&rules).unwrap();
+    let mut files = paths.read().unwrap();
+    fs::write(&rules, "[Entity:After]\n").unwrap();
+    paths.apply_asset_csf(&mut files, &assets).unwrap();
+    assert!(files.rules == Some(expected));
+    assert_eq!(files.csf.unwrap().get("UI:Lab"), Some("Game"));
 }

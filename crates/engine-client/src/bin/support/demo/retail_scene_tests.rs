@@ -219,7 +219,8 @@ fn selected_wall_and_tree_require_ground_occupying_templates() {
 fn actual_anytown_preserves_mapped_deposits_and_scenery() {
     let root =
         std::path::PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").expect("retail assets"));
-    let classic = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/classic-ai");
+    let classic =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/classic-rules");
     let scene = SceneFile::read(&classic.join("retail-scene.ini")).unwrap();
     let rules = RuleLayerFile::read(&classic.join("retail-rules.ini")).unwrap();
     let imported = crate::support::retail::load_retail_scene_map(
@@ -492,7 +493,7 @@ fn mapped_mineral_source_seeds_then_stops_after_removal() {
         "rules.ini".into(),
         format!(
             "{rules_with_tree_tag}\n{}",
-            include_str!("../../../../scenarios/classic-ai/rules/retail-mineral.ini")
+            include_str!("../../../../tests/fixtures/classic-rules/retail-mineral.ini")
         ),
     );
     let mut imported = fixture();

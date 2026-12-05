@@ -12,7 +12,7 @@ use engine_sim::{AbilityTarget, Command, PresentationEvent, ScopeTarget, UiQueue
 
 fn preset(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("scenarios/classic-ai")
+        .join("tests/fixtures/classic-rules")
         .join(file)
 }
 
@@ -326,7 +326,9 @@ fn budget_clear(host: &SessionHost) -> bool {
 
 #[test]
 fn classic_low_power_retimes_an_order_already_under_construction() {
-    let mut session = open(&preset("scene.ini"), &preset("rules.ini"), None).unwrap();
+    let scene = SceneFile::read(&preset("spawns.ini")).unwrap();
+    let rules = RuleLayerFile::read(&preset("rules.ini")).unwrap();
+    let mut session = DemoSession::from_map_with_scene(test_map(), Some(&rules), &scene).unwrap();
     let host = &mut session.host;
     let house = HouseId(0);
     let owner = ScopeTarget::House(house);
@@ -421,7 +423,7 @@ fn classic_low_power_retimes_an_order_already_under_construction() {
 fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
     let rules = preset("rules.ini");
     let ai = preset("ai.ini");
-    let scene_path = preset("scene.ini");
+    let scene_path = preset("spawns.ini");
     let scene_text = std::fs::read_to_string(&scene_path).unwrap();
     // A pair of idle scouts exchange ordinary delayed tank shells after
     // initialization, while both commanders continue the authored match.
@@ -434,10 +436,8 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
     )
     .unwrap();
     let layer = RuleLayerFile::read(&rules).unwrap();
-    let mut first =
-        DemoSession::from_map_with_scene(scene.grid_map().unwrap(), Some(&layer), &scene).unwrap();
-    let mut second =
-        DemoSession::from_map_with_scene(scene.grid_map().unwrap(), Some(&layer), &scene).unwrap();
+    let mut first = DemoSession::from_map_with_scene(test_map(), Some(&layer), &scene).unwrap();
+    let mut second = DemoSession::from_map_with_scene(test_map(), Some(&layer), &scene).unwrap();
     let sidebar = preset("sidebar.ini");
     let text = engine_client::ini::read(&sidebar, 256 * 1024).unwrap();
     engine_client::sidebar::SidebarConfig::compile(

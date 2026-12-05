@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[cfg(test)]
 #[path = "support/ai_skirmish.rs"]
 mod ai_skirmish;
 #[path = "support/combat.rs"]
@@ -21,6 +22,9 @@ use support::demo::{DemoSession, RuleLayerFile};
 #[cfg(test)]
 #[path = "support/demo_recording_tests.rs"]
 mod demo_recording_tests;
+#[cfg(test)]
+#[path = "support/yr_sandbox_behavior.rs"]
+mod yr_sandbox_behavior;
 
 fn main() -> ExitCode {
     match run() {
@@ -48,7 +52,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     if operation == "--help" || operation == "-h" {
         println!("vera-headless inspect-spawn DIRECTORY");
         println!("vera-headless check-spawn DIRECTORY");
-        println!("vera-headless grid SCENE RULES [FRAMES]");
+        println!(
+            "vera-headless run --scenario NAME|DIR [FRAMES] [--assets DIR] [--map PATH] [--scene PATH] [--rules PATH]"
+        );
+        println!(
+            "vera-headless record|verify --scenario NAME|DIR RECORDING [FRAMES] [--assets DIR]"
+        );
         println!(
             "vera-headless run ASSET_ROOT ARCHIVE ENTRY [ENTITY_COUNT] [FRAMES] [--rules INI] | [FRAMES] --scene INI"
         );
@@ -62,61 +71,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("vera-headless verify-synthetic combat INPUT");
         println!("vera-headless trace-synthetic combat OUTPUT");
         println!(
-            "vera-headless record-ai-skirmish SCENE RULES AI OUTPUT [FRAMES] [--retail ASSET_ROOT ARCHIVE ENTRY]"
-        );
-        println!(
-            "vera-headless verify-ai-skirmish SCENE RULES INPUT [--retail ASSET_ROOT ARCHIVE ENTRY]"
-        );
-        println!(
             "vera-headless bench m2-scale mixed|burst|status|production|abilities|yielding|objects|mixed-combat-off|mixed-combat-on|subcell HASH_OUTPUT"
-        );
-        return Ok(());
-    }
-    if operation == "record-ai-skirmish" {
-        return ai_skirmish::record(args);
-    }
-    if operation == "verify-ai-skirmish" {
-        return ai_skirmish::verify(args);
-    }
-    if operation == "grid" {
-        let scene = PathBuf::from(
-            args.next()
-                .ok_or_else(|| io::Error::other("missing SCENE"))?,
-        );
-        let rules = PathBuf::from(
-            args.next()
-                .ok_or_else(|| io::Error::other("missing RULES"))?,
-        );
-        let frames = args
-            .next()
-            .map(|value| value.to_string_lossy().parse::<u32>())
-            .transpose()?
-            .unwrap_or(100);
-        if frames > 10_000 {
-            return Err(io::Error::other("FRAMES must be in 0..=10000").into());
-        }
-        if args.next().is_some() {
-            return Err(io::Error::other("unexpected trailing argument").into());
-        }
-        let scene = support::scene::SceneFile::read(&scene)?;
-        let layer = RuleLayerFile::read(&rules)?;
-        let mut session =
-            DemoSession::from_map_with_scene(scene.grid_map()?, Some(&layer), &scene)?;
-        let bounds = session
-            .host
-            .map()
-            .bounds()
-            .ok_or_else(|| io::Error::other("grid map is empty"))?;
-        for _ in 0..frames {
-            session.host.step(&[])?;
-        }
-        println!(
-            "map_width={} map_height={} frames={} live={} hash={:016x}",
-            bounds.width(),
-            bounds.height(),
-            frames,
-            session.progress().live,
-            session.host.sim().state_hash()
         );
         return Ok(());
     }
@@ -270,6 +225,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     if operation != "run" && operation != "record" && operation != "verify" {
         return Err(io::Error::other("expected run, record, verify or --help").into());
     }
+    let args = args.collect::<Vec<_>>();
+    if args.iter().any(|arg| arg == "--scenario") {
+        return support::scenario_cli::run(&operation.to_string_lossy(), args);
+    }
+    let mut args = args.into_iter();
     let root = PathBuf::from(
         args.next()
             .ok_or_else(|| io::Error::other("missing ASSET_ROOT"))?,

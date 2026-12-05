@@ -182,7 +182,9 @@ fn composite_ini_replays_every_frame_with_observable_results() {
     let loaded = Replay::read_file(&path).unwrap();
     std::fs::remove_file(path).unwrap();
     assert_eq!(loaded.verify_on_map(compiled.rules, map).unwrap(), hashes);
-    if let Some(path) = std::env::var_os("VERA_COMPOSITE_REPLAY") {
+    if let Some(directory) = std::env::var_os("VERA_TEST_ARTIFACT_DIR") {
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = std::path::Path::new(&directory).join("amphibious-composite.vareplay");
         replay.write_file(path).unwrap();
     }
     let digest = hashes.iter().fold(0xcbf29ce484222325u64, |acc, hash| {

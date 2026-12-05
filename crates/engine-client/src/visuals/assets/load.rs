@@ -132,24 +132,6 @@ impl VisualAssets {
         source: &impl ArchiveSource,
         limits: AssetLimits,
     ) -> Result<Self, VisualError> {
-        Self::load_inner(config, source, limits, false)
-    }
-
-    /// Load available materials and leave missing grid art to generated markers.
-    pub fn load_allow_missing(
-        config: &VisualConfig,
-        source: &impl ArchiveSource,
-        limits: AssetLimits,
-    ) -> Result<Self, VisualError> {
-        Self::load_inner(config, source, limits, true)
-    }
-
-    fn load_inner(
-        config: &VisualConfig,
-        source: &impl ArchiveSource,
-        limits: AssetLimits,
-        allow_missing: bool,
-    ) -> Result<Self, VisualError> {
         let mut out = Self {
             shps: BTreeMap::new(),
             vxls: BTreeMap::new(),
@@ -165,7 +147,6 @@ impl VisualAssets {
                 .map(|layers| vec![None; layers.len()])
                 .collect(),
             material_by_resource: vec![None; config.resources.len()],
-            allow_missing,
             frames: BTreeMap::new(),
             shadows: BTreeMap::new(),
             blank: None,
@@ -224,31 +205,6 @@ impl VisualAssets {
                 )?)
             {
                 continue;
-            }
-            if allow_missing {
-                let mut dependencies = vec![
-                    (def.image.as_str(), limits.max_asset_bytes),
-                    (def.palette.as_str(), limits.max_asset_bytes.min(768)),
-                ];
-                if let VisualKind::Vxl { hva } = &def.kind {
-                    dependencies.push((hva, limits.max_asset_bytes));
-                }
-                if let Some(vpl) = &def.vpl {
-                    dependencies.push((vpl, limits.max_asset_bytes.min(MAX_VPL_BYTES)));
-                }
-                if layer.is_none() && matches!(def.depth_mode, ShpDepthMode::Building(_)) {
-                    dependencies.push((building_depth::FILE, limits.max_asset_bytes));
-                }
-                let mut complete = true;
-                for (name, maximum) in dependencies {
-                    if !read_optional_asset(source, name, &mut raw, &mut source_left, maximum)? {
-                        complete = false;
-                        break;
-                    }
-                }
-                if !complete {
-                    continue;
-                }
             }
             let palette = def.palette.to_ascii_lowercase();
             if let std::collections::btree_map::Entry::Vacant(entry) = out.palettes.entry(palette) {

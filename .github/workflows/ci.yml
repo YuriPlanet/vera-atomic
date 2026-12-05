@@ -25,25 +25,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libasound2-dev
-      - name: Run workspace checks
+      - name: Run CI test tier
         shell: pwsh
-        run: ./.github/scripts/check.ps1
-      - name: Build the headless entry point
-        shell: pwsh
-        run: |
-          $dependencies = cargo tree --locked -p engine-client --no-default-features --features app --edges normal --prefix none
-          if ($LASTEXITCODE -ne 0) { throw 'cargo tree failed' }
-          if ($dependencies -match '^(wgpu(?:-[^ ]+)?|winit|cpal|alsa(?:-sys)?) ') { throw 'Headless build includes interactive dependencies' }
-          cargo build --locked -p engine-client --no-default-features --features app --bin vera-headless
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Record and verify the 500-frame golden scenarios in separate processes
-        shell: pwsh
-        run: |
-          $binary = if ($IsWindows) { './target/debug/vera-headless.exe' } else { './target/debug/vera-headless' }
-          foreach ($scenario in 'movement-lifecycle', 'combat') {
-            $replay = Join-Path $env:RUNNER_TEMP "$scenario.vareplay"
-            & $binary record-synthetic $scenario $replay
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & $binary verify-synthetic $scenario $replay
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+        run: ./.github/scripts/test.ps1 -Tier ci

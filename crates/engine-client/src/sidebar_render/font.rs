@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Optional local font; missing fonts and missing glyphs retain the bitmap fallback.
-//! On Linux, provide a font through the sidebar Font setting or VERA_UI_FONT.
+//! On Linux, provide a font through the sidebar Font setting.
 use ab_glyph::{Font, FontArc, PxScale, point};
 use std::{
     collections::BTreeMap,
@@ -28,9 +28,6 @@ fn load(path: &Path) -> Option<FontArc> {
 
 fn font() -> Option<FontArc> {
     let mut paths = Vec::<PathBuf>::new();
-    if let Some(path) = std::env::var_os("VERA_UI_FONT") {
-        paths.push(path.into());
-    }
     if let Some(root) = std::env::var_os("WINDIR") {
         let dir = PathBuf::from(root).join("Fonts");
         for name in ["msyh.ttc", "simsun.ttc"] {
@@ -99,7 +96,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "requires VERA_UI_FONT or an installed Windows CJK font"]
+    #[ignore = "requires an installed Windows CJK font"]
     fn cjk_font_rasterizes_distinct_characters() {
         let first = pixels('中', 2, None).expect("CJK font and 中 glyph");
         let second = pixels('文', 2, None).expect("CJK font and 文 glyph");

@@ -6,13 +6,13 @@
 use std::{path::PathBuf, process::Command};
 
 #[test]
-fn headless_grid_loads_the_authored_scene_deterministically() {
+fn headless_loads_the_authored_map_and_scene_deterministically() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox");
     let run = || {
         Command::new(env!("CARGO_BIN_EXE_vera-headless"))
-            .arg("grid")
-            .arg(root.join("scene.ini"))
-            .arg(root.join("rules.ini"))
+            .arg("run")
+            .arg("--scenario")
+            .arg(&root)
             .arg("40")
             .output()
             .unwrap()
@@ -31,7 +31,6 @@ fn headless_grid_loads_the_authored_scene_deterministically() {
     );
     assert_eq!(first.stdout, second.stdout);
     let output = String::from_utf8(first.stdout).unwrap();
-    assert!(output.contains("map_width=100 map_height=100"), "{output}");
     assert!(output.contains("frames=40"), "{output}");
     assert!(output.contains("hash="), "{output}");
 }

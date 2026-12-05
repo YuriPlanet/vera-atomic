@@ -67,12 +67,12 @@ fn native_structure_metadata_capture_income_and_replay_share_one_plan() {
     .unwrap();
     assert_eq!(imported.objects.structures.len(), 1);
     assert_eq!(imported.objects.structure_types[0].foundation, (2, 2));
-    let oil_rules = include_str!("../../../../scenarios/classic-ai/rules/retail-oil.ini");
+    let oil_rules = include_str!("../../../../tests/fixtures/classic-rules/retail-oil.ini");
     let layer = RuleLayerFile::new(
         "rules.ini".into(),
         format!(
             "{RULES}\n[UiPanel:Orders]\n{}\n{oil_rules}",
-            include_str!("../../../../scenarios/classic-ai/rules/capture.ini")
+            include_str!("../../../../tests/fixtures/classic-rules/capture.ini")
         ),
     );
     let blocked_import = engine_map::retail::project_map_with_options(

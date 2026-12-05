@@ -5,11 +5,8 @@
 窗口使用 `--ui-layout <INI路径>` 选择画布；省略时使用内嵌的 Atomic 默认布局。F5 重新加载配置和资源，候选配置失败时保留当前界面。例如，在拥有原版素材的现有零售场景使用经典资源预设：
 
 ```powershell
-$classic = './crates/engine-client/scenarios/classic-ai'
-$anytown = './crates/engine-client/scenarios/anytown'
 $layout = './crates/engine-client/src/bin/support/ui-yr-classic.ini'
-$game = $env:VERA_ASSET_ROOT
-cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP --scene "$classic/retail-scene.ini" --rules "$classic/retail-rules.ini" --ai "$classic/ai.ini" --sidebar "$classic/sidebar.ini" --visuals "$classic/visuals.ini" --strings "$classic/strings.ini" --audio "$anytown/audio.ini" --ui-layout "$layout"
+cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox --assets $env:VERA_ASSET_ROOT --ui-layout $layout
 ```
 
 `[UiLayouts]` 的 `Default` 指定默认布局，`Side0`、`Side1`、`Side2` 可选择阵营布局；`ScaleMode=Fit|Integer|Fixed` 控制逻辑像素到屏幕的比例，`FixedScale` 用百分比。`[UiLayout:名字]` 的 `Roots` 列出根节点，`Width` 和 `Height` 给出基准尺寸。节点使用 `[UiRegion:名字]`、`[UiContainer:名字]`、`[UiWidget:名字]`，通过 `Children` 组合。`Type=Tactical` 的区域是战术地图。

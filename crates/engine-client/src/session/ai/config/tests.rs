@@ -3,7 +3,7 @@
 
 use super::*;
 
-const RULES: &str = include_str!("../../../../scenarios/anytown/rules.ini");
+const RULES: &str = include_str!("../../../../tests/fixtures/skirmish-regression/rules.ini");
 const VALID: &str = "[Commander:1]\nPeriod=15\nWork=100\nOrders=Build,Place,Harvest,Attack,Cast,Rally\n\
 [Order:Build]\nKind=Request\nCaster=Yard\nAbility=BuildPowerPlant\nPriority=5\nWeight=2\nWhen=CounterAtLeast(Money,75),CounterBelow(Money,1000),OwnAtLeast(Yard,1),OwnBelow(PowerReady,1),PowerAtLeast(Money,Money,0)\n\
 [Order:Place]\nKind=Place\nSubject=PowerPlant\nAbility=PlacePowerPlant\nAnchor=Yard\nRadius=10\nToward=OreField\n\

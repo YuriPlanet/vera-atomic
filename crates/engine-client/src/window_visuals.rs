@@ -112,18 +112,6 @@ impl SceneVisuals {
         })
     }
 
-    pub fn load_allow_missing(
-        config: VisualConfig,
-        source: &impl ArchiveSource,
-        bounds: Option<CellBounds>,
-    ) -> Result<Self, VisualError> {
-        let assets = VisualAssets::load_allow_missing(&config, source, AssetLimits::default())?;
-        Ok(Self {
-            assets: Some((config, assets)),
-            ..Self::new(bounds)
-        })
-    }
-
     #[cfg(test)]
     fn effects(&self) -> &[Effect] {
         &self.effects

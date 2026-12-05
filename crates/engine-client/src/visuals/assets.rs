@@ -97,7 +97,6 @@ pub struct VisualAssets {
     material_by_template: Vec<Option<u32>>,
     material_by_layer: Vec<Vec<Option<u32>>>,
     material_by_resource: Vec<Option<u32>>,
-    allow_missing: bool,
     frames: BTreeMap<FrameKey, Arc<SpriteFrame>>,
     shadows: BTreeMap<(u32, u32), Arc<SpriteFrame>>,
     blank: Option<Arc<SpriteFrame>>,

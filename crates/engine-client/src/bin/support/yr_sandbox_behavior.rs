@@ -7,7 +7,6 @@ use crate::support::{
     demo::{DemoSession, RuleLayerFile},
     scene::SceneFile,
 };
-use engine_assets::ArchiveSource;
 use engine_client::{
     presentation::audio::AudioConfig,
     session::SessionHost,
@@ -22,6 +21,8 @@ use engine_sim::{AbilityTarget, Command, EntityId, HouseId, Layer, Position, Sco
 
 const PLAYER: HouseId = HouseId(0);
 
+#[path = "yr_sandbox_ai_tests.rs"]
+mod ai_tests;
 #[path = "yr_sandbox_retail_tests.rs"]
 mod retail_tests;
 #[path = "yr_sandbox_subcell_tests.rs"]
@@ -40,7 +41,20 @@ fn read(name: &str) -> String {
 fn session() -> DemoSession {
     let scene = SceneFile::read(&scenario_file("scene.ini")).unwrap();
     let rules = RuleLayerFile::read(&scenario_file("rules.ini")).unwrap();
-    DemoSession::from_map_with_scene(scene.grid_map().unwrap(), Some(&rules), &scene).unwrap()
+    let map = crate::support::scenario_map::load_scenario_map(
+        &scenario_file("yrsandbox.map"),
+        None,
+        &scene,
+    )
+    .unwrap();
+    DemoSession::from_map_with_scene(map.map, Some(&rules), &scene).unwrap()
+}
+
+fn sandbox_cell(x: i32, y: i32) -> CellCoord {
+    CellCoord {
+        x: x + 80,
+        y: y + 50,
+    }
 }
 
 fn named(host: &SessionHost, kind: RuleKind, name: &str) -> u32 {
@@ -77,29 +91,22 @@ fn request(host: &SessionHost, caster: EntityId, name: &str) -> Command {
 }
 
 #[test]
-fn authored_grid_and_all_presentation_configs_load_without_assets() {
+fn authored_map_and_all_presentation_configs_load_without_assets() {
     let session = session();
     let host = &session.host;
-    assert_eq!(host.terrain().cells.len(), 100 * 100);
-    for y in 0..100 {
-        for x in 0..100 {
-            assert!(host.map().cell(CellCoord { x, y }).is_some());
-        }
-    }
-    assert!(host.map().cell(CellCoord { x: 100, y: 99 }).is_none());
-    let elevated = host.map().cell(CellCoord { x: 13, y: 4 }).unwrap();
-    let beach = host.map().cell(CellCoord { x: 13, y: 20 }).unwrap();
-    let water = host.map().cell(CellCoord { x: 14, y: 20 }).unwrap();
-    assert_eq!(elevated.height, 1);
-    assert_eq!(beach.land_type, engine_schema::LandType::Beach as u8);
+    assert_eq!(host.terrain().cells.len(), 24_970);
+    assert!(host.map().cell(CellCoord { x: 0, y: 0 }).is_none());
+    let water = host.map().cell(CellCoord { x: 63, y: 68 }).unwrap();
+    let beach = host.map().cell(CellCoord { x: 59, y: 72 }).unwrap();
     assert_eq!(water.land_type, engine_schema::LandType::Water as u8);
+    assert_eq!(beach.land_type, engine_schema::LandType::Beach as u8);
     for (name, cell, owner) in [
-        ("LightVehicle", CellCoord { x: 3, y: 5 }, PLAYER),
-        ("ImpulseSample", CellCoord { x: 44, y: 10 }, PLAYER),
-        ("TargetVehicle", CellCoord { x: 59, y: 16 }, HouseId(1)),
-        ("SandboxYard", CellCoord { x: 74, y: 6 }, PLAYER),
-        ("Harvester", CellCoord { x: 47, y: 64 }, PLAYER),
-        ("VisualTank", CellCoord { x: 12, y: 68 }, PLAYER),
+        ("LightVehicle", sandbox_cell(3, 5), PLAYER),
+        ("ImpulseSample", sandbox_cell(44, 10), PLAYER),
+        ("TargetVehicle", sandbox_cell(59, 16), HouseId(1)),
+        ("SandboxYard", sandbox_cell(74, 6), PLAYER),
+        ("Harvester", sandbox_cell(47, 64), PLAYER),
+        ("VisualTank", sandbox_cell(12, 68), PLAYER),
     ] {
         let id = entity(host, name);
         assert_eq!(
@@ -202,11 +209,6 @@ fn authored_grid_and_all_presentation_configs_load_without_assets() {
     )
     .unwrap();
     AudioConfig::compile("audio.ini", &read("audio.ini"), host.symbols()).unwrap();
-
-    for root in [None, Some(scenario_file("missing-optional-assets"))] {
-        let source = crate::support::retail::open_grid_sources(root.as_deref()).unwrap();
-        assert!(source.read("missing.shp", 1024).unwrap().is_none());
-    }
 }
 
 #[test]
@@ -232,8 +234,8 @@ fn sandbox_power_damage_and_repair_update_supply_without_cross_house_effects() {
         template,
         house: HouseId(1),
         position: Position {
-            x: center(32),
-            y: center(42),
+            x: center(112),
+            y: center(92),
         },
     }])
     .unwrap();
@@ -557,13 +559,13 @@ fn charged_beam_and_air_defense_hit_after_entering_range() {
         Command::Move {
             house: PLAYER,
             entities: vec![beam],
-            target: CellCoord { x: 55, y: 16 },
+            target: sandbox_cell(55, 16),
             append: false,
         },
         Command::Move {
             house: PLAYER,
             entities: vec![missile],
-            target: CellCoord { x: 52, y: 25 },
+            target: sandbox_cell(52, 25),
             append: false,
         },
     ])
@@ -616,7 +618,7 @@ fn superweapon_requires_both_selections_before_impact() {
         house: PLAYER,
         caster: tech,
         cast,
-        target: AbilityTarget::Cell(CellCoord { x: 20, y: 20 }),
+        target: AbilityTarget::Cell(sandbox_cell(20, 20)),
     }])
     .unwrap();
     assert_eq!(house_counter(host, "StrikeMarks"), 1);
@@ -629,7 +631,7 @@ fn superweapon_requires_both_selections_before_impact() {
         house: PLAYER,
         caster: tech,
         cast,
-        target: AbilityTarget::Cell(CellCoord { x: 59, y: 16 }),
+        target: AbilityTarget::Cell(sandbox_cell(59, 16)),
     }])
     .unwrap();
     assert!(host.sim().health(victim).unwrap().0 < original_health.0);
@@ -643,7 +645,7 @@ fn ore_harvester_collects_and_returns_value_to_its_owner() {
     let cargo = host.symbols().counter("OreCargo").unwrap();
     let ore = TileResourceId(named(host, RuleKind::TileResource, "OreField"));
     let cells: Vec<_> = (64..=65)
-        .flat_map(|y| (49..=51).map(move |x| CellCoord { x, y }))
+        .flat_map(|y| (49..=51).map(move |x| sandbox_cell(x, y)))
         .collect();
     let other_money = host
         .sim()
@@ -708,8 +710,8 @@ fn trees_receive_player_fire_but_only_flammable_tree_keeps_burning() {
             template,
             house: PLAYER,
             position: Position {
-                x: center(spawn_x),
-                y: center(66),
+                x: center(spawn_x + 80),
+                y: center(66 + 50),
             },
         }])
         .unwrap();

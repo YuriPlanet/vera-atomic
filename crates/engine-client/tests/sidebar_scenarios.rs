@@ -539,8 +539,10 @@ fn synthetic_sidebar_offscreen() {
     append_sidebar(&mut geometry, &camera, &layout.draws);
     let rgba = pollster::block_on(render_offscreen(&camera, &cached, &geometry)).unwrap();
     assert_eq!(rgba.len(), 960 * 600 * 4);
-    if let Some(path) = std::env::var_os("VERA_SIDEBAR_PPM") {
-        let mut output = std::io::BufWriter::new(std::fs::File::create_new(path).unwrap());
+    if let Some(directory) = std::env::var_os("VERA_TEST_ARTIFACT_DIR") {
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = std::path::Path::new(&directory).join("sidebar-scenarios.ppm");
+        let mut output = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
         writeln!(output, "P6\n960 600\n255").unwrap();
         for pixel in rgba.as_chunks::<4>().0 {
             output.write_all(&pixel[..3]).unwrap();

@@ -26,7 +26,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 | **规则与编译** | 分层 INI、`[#include]`、数据驱动 `@Preset` 宏与旧键兼容展开、可配置实体同名标签、循环组全量报错、V32 子格与寻路配置及数值编码与符号表分离 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移脚本 |
 | **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`（含 `Cone`/`Line`）、自动武器与连射、分期停表生产、全玩家共享采集与稀疏瓦片资源、多段选点技能、容器与挂点、陆地蓝图占地、统一 3D 向量运动与三维冲量（含活体抛射），以及空军、地表扫掠碰撞与标签碾压、隐形/反隐与还击、RTS 操控与数据化胜负、Replay V43 和独立路径批次 | M5 32 玩家迷雾与桥梁表面、多格移动与飞行实体间连续碰撞 |
 | **地图与资产** | 原版 `.map` 地形高度、`LandType` 地形材料与八向/直行拉直寻路、局部编队与友军让格、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 及 `.wav`/`audio.bag`/`audio.idx` 只读解码 | 通用 `SurfaceId` 单层桥梁、`Clearance` 净空图、`.vpak` 容器（署名清单与离线内容指纹） |
-| **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，15 TPS 基准+调速与亚帧插值，原生 `cpal` 音频/EVA，TMP/SHP/VXL 深度渲染与 SHP 阴影、Cameo 与中文侧栏、小地图、局内矢量 HUD、Esc 覆层及[纯 INI 声明式画布](docs/ui-layout.md)、[Anytown 完整对局](docs/anytown-skirmish.md)、[应用层遭遇战 AI](docs/skirmish-ai.md)、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 用户窗口手感；M5 其他只读阶段并行、规范态快照与 CnCNet L2 锁步联机（外部 CnCNet 客户端承担局外大厅） |
+| **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，15 TPS 基准+调速与亚帧插值，原生 `cpal` 音频/EVA，TMP/SHP/VXL 深度渲染与 SHP 阴影、Cameo 与中文侧栏、小地图、局内矢量 HUD、Esc 覆层及[纯 INI 声明式画布](docs/ui-layout.md)、[沙盒手测](docs/manual-testing.md)、[应用层遭遇战 AI](docs/skirmish-ai.md)、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 用户窗口手感；M5 其他只读阶段并行、规范态快照与 CnCNet L2 锁步联机（外部 CnCNet 客户端承担局外大厅） |
 
 ---
 
@@ -42,7 +42,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 | [规则静态编译器说明](docs/rule-compiler.md) | INI 层叠语法、数据驱动预设展开、数值编码格式与当前仿真可执行范围 |
 | [主动技能](docs/abilities.md) | 有地图的多段选点、费用、捕获组和因果追踪 |
 | [生产与经济](docs/production.md) · [容器、挂点与建筑](docs/topology.md) | 出厂和退款、工厂数据链、占地、变形与归属 |
-| [数据驱动遭遇战 AI](docs/skirmish-ai.md) | 指挥官语法、旧脚本映射、双 AI 无头录像与窗口入口 |
+| [数据驱动遭遇战 AI](docs/skirmish-ai.md) · [窗口入口](docs/manual-testing.md) | 指挥官语法、旧脚本映射、历史无头录像与当前手测入口 |
 | [区域与筛选](docs/adr-search-filter-cooldown.md) · [伤害与数值](docs/damage-primitives.md) · [状态与战斗预设](docs/status.md) | 战斗原语的配置、运行时序与纯 INI 回归入口 |
 
 ---
@@ -64,7 +64,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 ## M4c-2 局内体验
 
-本次切片（#61）实现局内矢量 HUD、状态驱动的限时按钮、AI 具名条件及客户端计时和暂停。动态按钮以 `TimerStatus` 与 `Cond_HasStatus` 绑定状态与倒计时，暂停中的操作显示 `ON HOLD`；Esc 提供局内暂停与热键覆层。侧栏和游戏规则仍由 INI 配置。[侧栏配置](crates/engine-client/scenarios/classic-ai/sidebar.ini) · [状态与技能规则](crates/engine-client/scenarios/classic-ai/rules/extra.ini)
+本次切片（#61）实现局内矢量 HUD、状态驱动的限时按钮、AI 具名条件及客户端计时和暂停。动态按钮以 `TimerStatus` 与 `Cond_HasStatus` 绑定状态与倒计时，暂停中的操作显示 `ON HOLD`；Esc 提供局内暂停与热键覆层。侧栏和游戏规则仍由 INI 配置。[沙盒侧栏](crates/engine-client/scenarios/yr-sandbox/sidebar.ini)
 
 真实 Anytown 同机位 GPU 离屏读回确认 470/470 个资源格来自原始地图；离屏结果不能代替用户窗口操作和设备音量实测。#62 的[纯 INI 画布](docs/ui-layout.md)与零升版修补 #63 已合并；用户指出的实际手感差距仍需实机确认。M4c-3 的[无头混战测量](docs/roadmap.md#技能生命周期混战测量)已记录；这与[对象规模验收](docs/roadmap.md#泛对象与资源验收)是不同场景。
 
@@ -73,14 +73,14 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 ### 环境要求
 - Rust 工具链（含 `rustfmt`、`clippy`，Workspace 使用 `Edition 2024`）
 - PowerShell Core（`pwsh`，Windows 与 Linux CI 共用依赖门禁和规模测试脚本）
-- 可选：本机正版 RA2 / Yuri's Revenge 游戏目录（仅用于本地实图场景与资产抽样运行）
+- 窗口手测需要本机正版 RA2 / Yuri's Revenge 游戏素材；纯无头测试无需商业素材。
 
 ### 标准 CI 检查
 
 在仓库根目录执行：
 
 ```powershell
-pwsh -File ./.github/scripts/check.ps1
+pwsh -File ./.github/scripts/test.ps1 -Tier ci
 ```
 
 迭代时可按受影响范围运行定向验证，最终对同一份源码执行一次完整门禁。常规 PR 的 Windows 和 Linux CI 还会分别以独立进程录制并校验两种 500 帧无头回放。规模工作流继续手动独立运行。[CI 工作流](.github/workflows/ci.yml) · [规模工作流](.github/workflows/m2-scale.yml)
@@ -90,68 +90,18 @@ pwsh -File ./.github/scripts/check.ps1
 - 无界面场景回放回归：`cargo test -p engine-client --no-default-features --features app --bin vera-headless --locked`
 - 合成资产源回归：`cargo test -p engine-assets --test archive_source --locked`（详情见 [资产来源与说明](crates/engine-assets/NOTICE.md)）
 
-### 运行本地 RA2/YR 地图与窗口客户端
+### 局内沙盒手测
 
-将 `$game` 设为本机 RA2/YR 游戏资源目录（本仓库不提供游戏素材）：
-
-```powershell
-# 无界面跑通 1,000 个实体在 Anytown 上模拟 1,000 帧
-cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- run $game multimd.mix XMP03T4.MAP 1000 1000
-
-# 启动 wgpu 窗口客户端
-cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP 1000
-```
-
-窗口从本机 MIX 读取真实 TMP 地形与剧场调色板。图集在打开场景时构建并上传，窗口内的平移、缩放和地格拾取共用投影与地形像素。Anytown 零售回归覆盖一处真实坡面接缝和 GI 样本锚点。[地形回归](crates/engine-client/src/bin/support/retail_tests.rs)
-
-窗口入口接受 `--visuals INI`。可将 [Scout 零售外观示例](crates/engine-client/tests/fixtures/retail-scout-visuals.ini) 传给示例场景，使用本机 MIX 的 GI 素材。`[Visual:模板名]` 绑定图像、调色板、锚点和朝向帧。VXL 另指定 HVA，`FireFLH.武器槽` 使用前、左、上三个 lepton 偏移，`FireBeam.武器槽=yes` 绘制即时光束。视觉文件由客户端加载，修改它不会改变已编译规则或录像。[视觉配置](crates/engine-client/src/visuals/config.rs)
-
-真实 TMP 的局部深度参与绘制和地格拾取。不透明实体写入硬件深度，蓝图、计量条及瞬态光束通过透明层绘制。VXL/HVA 朝向帧使用有界体素光栅和 PAL 基色。[深度读回测试](crates/engine-client/src/gpu/offscreen.rs) · [零售同屏回归](crates/engine-client/src/window_visuals/retail_tests.rs)
-
-#### YR 单位沙盒
-
-从仓库根目录启动 100×100 网格沙盒；素材文件由使用者自行提供，也可以不指定素材目录，使用同一组 INI 与矢量标记：
-
-初始镜头附近有原版样本：AMCV 位于 (4,2)，选中后再次点击它可部署，或选择载具标签点击 DEPLOY；HTNK 位于 (7,7)。两者与沙盒原有样本及电厂测试并存。坦克炮弹使用固定时间的弧线近似，尚未复刻原版弹速或地形碰撞；基地暂不提供建造功能。
+设置本机《尤里的复仇》素材目录后，在仓库根目录运行：
 
 ```powershell
-$sandbox = 'crates/engine-client/scenarios/yr-sandbox'
-$layout = 'crates/engine-client/src/bin/support/ui-yr-classic.ini'
-cargo run --locked -p engine-client --bin vera-client -- --grid --scene "$sandbox/scene.ini" --rules "$sandbox/rules.ini" --sidebar "$sandbox/sidebar.ini" --visuals "$sandbox/visuals.ini" --audio "$sandbox/audio.ini" --strings "$sandbox/strings.ini" --ui-layout $layout
-# 如有本机游戏素材，在同一命令末尾追加：--assets $game
-
-# 不加载素材或窗口，运行 100 帧
-cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- grid "$sandbox/scene.ini" "$sandbox/rules.ini" 100
+$env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
+./scripts/play.ps1
+# 录制并在退出后逐帧校验
+./scripts/play.ps1 -Record
 ```
 
-Sandbox 页无需选择单位；`HIT PWR` 和 `FIX PWR` 可反复观察电厂受损与供电恢复。`5 INF` 将五名步兵加入队列，出厂后可选中小队并向同一格移动，观察其不同位置；此操作的仿真和快照 XY 已作无头验证，窗口操作待实测。Lab 页需先选中科技中心，研究完成后限时按钮才会显示。沙盒队列的出口受占格和容量约束，清靶每次最多处理 256 个敌方步兵。`F5` 在当前帧重载表现配置；规则或 AI 的有效内容发生变化时从初始场景重启，录制也从头开始。修改场景本身后重新启动客户端。用户已在窗口中加载零售模型并反馈体验良好；起始格部署及窄道敌军碾压、友军不受伤由无头回归验证，部署尚未完成实机验证。图形与音频的完整对照及 GPU 性能仍待验收。
-#### 声明式侧栏示例
-
-从仓库根目录运行 House 共享队列示例。将两个文件名中的 `sidebar-house` 换成 `sidebar-entity` 可运行按工厂独立排队的示例。
-
-```powershell
-$fixtures = 'crates/engine-client/tests/fixtures'
-cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP 1 --rules "$fixtures/sidebar-house.ini" --sidebar "$fixtures/sidebar-house.ui.ini"
-```
-
-点击 `Build` 入队，侧栏显示生产进度并在出厂后提示 `BLUEPRINT READY`。打开 `Preview` 页并点击 `Preview`，移动鼠标预览占地。预览页使用选中的待放置蓝图或自动选择一张可用蓝图。绿格可用，红格被占用或地基不符。
-
-点击 `Mark Entity` 后点地图上可见的实体，提交目标时会短暂高亮。`Mark Area` 请选择步兵附近的格子。按 `Esc` 退出预览或取消技能选点。重放带额外规则层的窗口录像时，给 `vera-headless verify` 传入同一份 `--rules`。[House 原稿](crates/engine-client/tests/fixtures/sidebar-house.ini) · [侧栏布局原稿](crates/engine-client/tests/fixtures/sidebar-house.ui.ini)
-
-默认左键选择或下令，右键取消，右拖平移。用 `--right-click-orders` 切换右键下令。`T` 或双击可选同类，`H` 回基地，`Space` 跳到最近战况。点建造页内的就绪建筑即可预览占地，原放置页也可使用。窗口默认 15 TPS，可用 `--tps` 或 `F6` / `F7` 切换档位。`--audio` 加载声音映射，`--mute` 静音。[键表与侧栏](docs/rts-controls.md) · [音频配置](docs/presentation-audio.md)
-
-**窗口录制与无界面逐帧核验**（从首次下达指令开始计帧，默认录 1,000 帧）：
-
-```powershell
-New-Item -ItemType Directory -Force 'target/m1-review-logs' | Out-Null
-$recording = 'target/m1-review-logs/anytown-manual-{0}.vareplay' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
-cargo run --locked -p engine-client --bin vera-client -- $game multimd.mix XMP03T4.MAP 1000 --record $recording
-cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify $game multimd.mix XMP03T4.MAP $recording
-```
-
-也可直接录制无界面脚本场景：`vera-headless record ASSET_ROOT ARCHIVE ENTRY OUTPUT [ENTITY_COUNT] [FRAMES]`。
-
-Anytown 窗口缓存验收可加 `--frames 500`：缩放平移并框选 1,000 个实体后分别提交移动与追加巡逻，确认退出输出 `recorded_frames=500 terrain_builds=1 terrain_uploads=1`，且无界面校验输出 `verified_frames=500`。
+脚本默认使用仓库内的 `yr-sandbox/yrsandbox.map`；录制从首条玩家指令开始，关闭窗口后自动校验。场景覆盖、按键和测试范围见[手测说明](docs/manual-testing.md)。历史 Anytown 验收不能替代当前沙盒的窗口、音频和 GPU 验收。
 
 ### 合成回放、规模压测与基线维护
 
@@ -191,10 +141,9 @@ V32 本机独立进程复验中，`movement-lifecycle` 与 `combat` 各 500 帧�
 `CellSpread` 正范围的默认形状为圆。需要旧方形溅射的 INI 应声明 `SplashShape=Square`。[溅射迁移](docs/projectile-flight.md#弹头范围伤害)
 
 ```powershell
-$env:UPDATE_MOVEMENT_REPLAY_FIXTURE = '1'
-$env:UPDATE_COMBAT_REPLAY_FIXTURE = '1'
+$env:VERA_UPDATE_GOLDEN = '1'
 cargo test --locked -p engine-client --no-default-features --features app --bin vera-headless
-Remove-Item Env:UPDATE_MOVEMENT_REPLAY_FIXTURE, Env:UPDATE_COMBAT_REPLAY_FIXTURE
+Remove-Item Env:VERA_UPDATE_GOLDEN
 cargo test --locked -p engine-client --no-default-features --features app --bin vera-headless
 ```
 

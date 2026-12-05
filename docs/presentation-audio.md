@@ -1,6 +1,6 @@
 # 音效与 EVA 调度
 
-窗口用 `--audio AUDIO.ini` 加载按表现事件触发的音效。在沙盒用 F5 重新校验配置。调度使用仿真帧号，输出启动帧和逻辑资源名，供表现宿主消费。相同事件按帧交付或合并交付时，启动顺序和帧号一致。[Anytown 音频配置原稿](../crates/engine-client/scenarios/anytown/audio.ini)
+窗口用 `--audio AUDIO.ini` 加载按表现事件触发的音效。在沙盒用 F5 重新校验配置。调度使用仿真帧号，输出启动帧和逻辑资源名，供表现宿主消费。相同事件按帧交付或合并交付时，启动顺序和帧号一致。[沙盒音频配置](../crates/engine-client/scenarios/yr-sandbox/audio.ini)
 
 窗口收取表现事件和本地输入反馈后，将调度准入的声音交给软件混音器，再由 CPAL 向系统默认设备输出。Windows 使用 WASAPI，Linux 使用 ALSA。设备不可用或资源缺失时保持静默，`--mute` 可主动关闭输出。无窗口目标无需链接音频设备库。Debian/Ubuntu 编译窗口目标需装 `libasound2-dev`。实际设备播放仍需在目标机器上验收。[CPAL 平台说明](https://docs.rs/crate/cpal/0.17.3/source/README.md)
 
