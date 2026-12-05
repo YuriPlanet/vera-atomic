@@ -75,7 +75,13 @@ impl Sim {
             .and_then(|cell| locomotor.speed_by_land.get(cell.land_type as usize))
             .copied()
             .unwrap_or(0);
-        let next_base = i128::from(kinematics::terrain_speed(prop_speed, terrain_speed));
+        let map = self.map.as_ref().expect("moving entity has map");
+        let slope_factor = kinematics::slope_factor(map, locomotor, from, to);
+        let next_base = i128::from(kinematics::terrain_speed(
+            prop_speed,
+            terrain_speed,
+            slope_factor,
+        ));
         let left = ((next_base * (one - used_time).max(0)) >> 32) as i64;
         if left <= 0 {
             return;

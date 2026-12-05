@@ -11,9 +11,10 @@ pub use rule_compiler::MAX_COLLISION_TAGS;
 pub use rule_compiler::{
     AbilityCost, AbilityDef, AreaLayer, AreaPriorityDef, AreaShape, AreaSort, ArmorDef,
     CastStepDef, ConditionDef, DataLinkDef, EffectDef, ElevationModelDef, EntityDef, EventDef,
-    FilterDef, LocomotorDef, QueueManagerDef, RouteCycleDef, RouteCycleSource, SearchAreaDef,
-    SplashShape, StatusDef, TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef,
-    UiPanelDef, UiSlotDef, ValueExprDef, VectorMotionDef, WarheadDef, WeaponSlotDef,
+    FilterDef, LocomotorDef, PathfindingDef, QueueManagerDef, RouteCycleDef, RouteCycleSource,
+    SearchAreaDef, SplashShape, StatusDef, TileEffectDef, TileResourceDef, TypedTables,
+    UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef, ValueExprDef, VectorMotionDef, WarheadDef,
+    WeaponSlotDef, slope_speed_resolves,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, Color, Component,
@@ -232,7 +233,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 30]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 31]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

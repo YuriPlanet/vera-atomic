@@ -6,9 +6,7 @@ use engine_map::{CellCoord, StaticMap, TerrainCell};
 use engine_math::SimFixed;
 use engine_net::{Recorder, Replay, ReplayError};
 use engine_schema::compile_ini;
-use engine_sim::{
-    Command, HouseId, HouseSetup, MovementDiagnosticKind, Position, ScopeTarget, Sim,
-};
+use engine_sim::{Command, HouseId, HouseSetup, Position, ScopeTarget, Sim};
 use std::{io, sync::Arc};
 
 const RULES: &str = "\
@@ -110,7 +108,10 @@ fn house() -> Vec<HouseSetup> {
 }
 
 pub struct Observations {
-    pub congested: bool,
+    pub detoured: bool,
+    pub wall_avoided: bool,
+    pub initial_arrived: bool,
+    pub patrolled: bool,
     pub replaced: bool,
     pub paid_while_exit_blocked: bool,
     pub produced: bool,
@@ -191,7 +192,10 @@ pub fn record() -> io::Result<(Replay, Observations)> {
         .unwrap();
     let mut recorder = Recorder::new(&compiled.rules, Arc::clone(&map), house(), setup)?;
     let mut observations = Observations {
-        congested: false,
+        detoured: false,
+        wall_avoided: true,
+        initial_arrived: false,
+        patrolled: false,
         replaced: false,
         paid_while_exit_blocked: false,
         produced: false,
@@ -245,10 +249,17 @@ pub fn record() -> io::Result<(Replay, Observations)> {
             _ => vec![],
         };
         recorder.step(&mut sim, &commands)?;
-        observations.congested |= sim
-            .movement_diagnostics()
-            .iter()
-            .any(|d| d.kind == MovementDiagnosticKind::Congested);
+        if let (Some(position), Some(status)) = (sim.position(tank), sim.movement_status(tank)) {
+            let cell = position.cell_floor();
+            if sim.is_alive(wall_handle) {
+                observations.wall_avoided &= cell != (CellCoord { x: 1, y: 1 });
+                observations.detoured |= status.arrivals == 0 && cell.y != 1;
+            }
+            observations.initial_arrived |= sim.is_alive(wall_handle)
+                && status.arrivals == 1
+                && cell == (CellCoord { x: 2, y: 1 });
+            observations.patrolled |= status.cycles > 0;
+        }
         let scope = ScopeTarget::House(HouseId(0));
         match frame {
             17 => {
@@ -328,7 +339,19 @@ mod tests {
     #[test]
     fn movement_lifecycle_replay_has_golden_and_first_changed_frame_200() {
         let (replay, observed) = record().unwrap();
-        assert!(observed.congested, "expected congestion");
+        assert!(
+            observed.detoured,
+            "expected a detour before the first arrival"
+        );
+        assert!(
+            observed.wall_avoided,
+            "the living wall must remain occupied"
+        );
+        assert!(
+            observed.initial_arrived,
+            "expected the first Move to arrive"
+        );
+        assert!(observed.patrolled, "expected the queued Patrol to cycle");
         assert!(
             observed.replaced,
             "expected a replacement and a stale old ID"

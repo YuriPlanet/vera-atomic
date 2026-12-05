@@ -569,6 +569,8 @@ record!(LocomotorDef {
     speed,
     surfaces,
     speed_by_land,
+    uphill_speed_factor,
+    downhill_speed_factor,
     turn_rate,
     move_while_turning_angle,
     corner_speed_factor,
@@ -626,6 +628,16 @@ impl Encode for (i64, i64, i64) {
 record!(ElevationModelDef {
     damage_by_delta,
     range_by_delta
+});
+record!(super::PathfindingDef {
+    moving_ally_cost,
+    jammed_ally_cost,
+    route_around_ally_cost,
+    crushable_cost,
+    idle_ally_cost,
+    blocked_neighbor_penalty,
+    jam_lookahead_hops,
+    replan_urgency_steps
 });
 record!(TileResourceDef {
     capacity,
@@ -687,7 +699,7 @@ record!(CellQueryDef {
 });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 30];
+    let mut out = vec![0x56, 0x41, 0, 31];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -719,6 +731,7 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.cell_placements.encode(&mut out);
     tables.weighted_choices.encode(&mut out);
     tables.cell_queries.encode(&mut out);
+    tables.pathfinding.encode(&mut out);
     out
 }
 

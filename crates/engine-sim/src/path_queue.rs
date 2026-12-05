@@ -19,6 +19,10 @@ impl PathQueue {
         self.heap.len()
     }
 
+    pub(super) fn peek_first(&self) -> Option<Request> {
+        self.heap.first().copied()
+    }
+
     pub(super) fn insert(&mut self, request: Request) {
         let slot = request.1.slot as usize;
         if self.positions.len() <= slot {

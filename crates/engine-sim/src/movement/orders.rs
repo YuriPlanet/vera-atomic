@@ -186,6 +186,7 @@ impl Sim {
             points,
             kind,
             index: 0,
+            forward_yield_used: false,
         });
         let armed = !self.rules.templates()
             [self.entities.templates[entity.slot as usize].0 as usize]

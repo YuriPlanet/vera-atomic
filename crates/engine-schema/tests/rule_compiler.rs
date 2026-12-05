@@ -69,9 +69,14 @@ fn six_independent_fixtures_produce_deterministic_programs() {
 #[test]
 fn numeric_binary_version_and_little_endian_layout_are_stable() {
     let bytes = compile("empty.ini", "").rules.to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 30];
+    let mut expected = vec![0x56, 0x41, 0, 31];
     // Zero tags, followed by the empty tables and elevation model.
     expected.extend_from_slice(&[0; 30 * 4]);
+    for value in [1_u32, 4, 1000, 8, 20, 4] {
+        expected.extend_from_slice(&value.to_le_bytes());
+    }
+    expected.extend_from_slice(&10_u16.to_le_bytes());
+    expected.extend_from_slice(&[0, 1, 2]);
     assert_eq!(bytes, expected);
 
     let bytes = compile(
@@ -80,7 +85,7 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     )
     .rules
     .to_bytes();
-    let mut expected = vec![0x56, 0x41, 0, 30];
+    let mut expected = vec![0x56, 0x41, 0, 31];
     expected.extend_from_slice(&0u32.to_le_bytes()); // tags
     expected.extend_from_slice(&1u32.to_le_bytes()); // counters
     expected.push(1); // House
@@ -88,6 +93,11 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     expected.extend_from_slice(&258i64.to_le_bytes());
     expected.extend_from_slice(&1i64.to_le_bytes());
     expected.extend_from_slice(&[0; 28 * 4]);
+    for value in [1_u32, 4, 1000, 8, 20, 4] {
+        expected.extend_from_slice(&value.to_le_bytes());
+    }
+    expected.extend_from_slice(&10_u16.to_le_bytes());
+    expected.extend_from_slice(&[0, 1, 2]);
     assert_eq!(bytes, expected);
 }
 #[test]

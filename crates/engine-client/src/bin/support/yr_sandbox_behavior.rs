@@ -22,6 +22,9 @@ use engine_sim::{AbilityTarget, Command, EntityId, HouseId, Layer, Position, Sco
 
 const PLAYER: HouseId = HouseId(0);
 
+#[path = "yr_sandbox_retail_tests.rs"]
+mod retail_tests;
+
 fn scenario_file(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("scenarios/yr-sandbox")
@@ -158,6 +161,8 @@ fn authored_grid_and_all_presentation_configs_load_without_assets() {
     for ability_name in [
         "ConsoleCash",
         "ConsolePower",
+        "ConsoleHitPower",
+        "ConsoleRepairPower",
         "ConsoleHeavy",
         "ConsoleInfantry",
         "ConsoleEnemies",
@@ -199,6 +204,81 @@ fn authored_grid_and_all_presentation_configs_load_without_assets() {
     for root in [None, Some(scenario_file("missing-optional-assets"))] {
         let source = crate::support::retail::open_grid_sources(root.as_deref()).unwrap();
         assert!(source.read("missing.shp", 1024).unwrap().is_none());
+    }
+}
+
+#[test]
+fn sandbox_power_damage_and_repair_update_supply_without_cross_house_effects() {
+    let mut session = session();
+    let host = &mut session.host;
+    let console = entity(host, "SandboxConsole");
+    let plant = entity(host, "SandboxPower");
+    let supply = host.symbols().counter("PowerSupply").unwrap();
+    let contribution = host.symbols().counter("SandboxPowerContribution").unwrap();
+    let demand = house_counter(host, "PowerDemand");
+    assert_eq!(house_counter(host, "PowerSupply"), 200);
+    assert!(demand > 75 && demand <= 200);
+    assert_eq!(host.sim().health(plant), Some((400, 400)));
+    assert_eq!(
+        host.sim().counter(ScopeTarget::Entity(plant), contribution),
+        Some(200)
+    );
+
+    let template = host.symbols().template("SandboxPower").unwrap();
+    let center = |n: i32| SimFixed::from_bits((i64::from(n) << 32) + (1_i64 << 31));
+    host.step(&[Command::Spawn {
+        template,
+        house: HouseId(1),
+        position: Position {
+            x: center(32),
+            y: center(42),
+        },
+    }])
+    .unwrap();
+    let enemy = host
+        .sim()
+        .entities()
+        .find(|&id| {
+            host.sim().template(id) == Some(template) && host.sim().owner(id) == Some(HouseId(1))
+        })
+        .unwrap();
+    let enemy_supply = host.sim().counter(ScopeTarget::House(HouseId(1)), supply);
+    assert_eq!(enemy_supply, Some(200));
+
+    for _ in 0..2 {
+        host.step(&[request(host, console, "ConsoleHitPower")])
+            .unwrap();
+        assert_eq!(host.sim().health(plant), Some((150, 400)));
+        assert_eq!(house_counter(host, "PowerSupply"), 75);
+        assert_eq!(house_counter(host, "PowerDemand"), demand);
+        assert_eq!(
+            host.sim().counter(ScopeTarget::Entity(plant), contribution),
+            Some(75)
+        );
+        host.step(&[request(host, console, "ConsoleHitPower")])
+            .unwrap();
+        assert_eq!(
+            host.sim().health(plant),
+            Some((150, 400)),
+            "repeat hit must not destroy the plant"
+        );
+        host.step(&[request(host, console, "ConsoleRepairPower")])
+            .unwrap();
+        for _ in 0..2 {
+            host.step(&[]).unwrap();
+        }
+        assert_eq!(host.sim().health(plant), Some((400, 400)));
+        assert_eq!(house_counter(host, "PowerSupply"), 200);
+        assert_eq!(house_counter(host, "PowerDemand"), demand);
+        assert_eq!(
+            host.sim().counter(ScopeTarget::Entity(plant), contribution),
+            Some(200)
+        );
+        assert_eq!(host.sim().health(enemy), Some((400, 400)));
+        assert_eq!(
+            host.sim().counter(ScopeTarget::House(HouseId(1)), supply),
+            enemy_supply
+        );
     }
 }
 

@@ -590,6 +590,22 @@ fn valid_ground_motion(locomotor: &engine_schema::LocomotorDef) -> bool {
     locomotor.turn_rate <= 32768
         && locomotor.move_while_turning_angle <= 32768
         && (1..=(1_i64 << 32)).contains(&locomotor.corner_speed_factor)
+        && locomotor.uphill_speed_factor > 0
+        && locomotor.downhill_speed_factor > 0
+        // Invalid or missing Speed is diagnosed separately by the caller.
+        && locomotor.speed.is_none_or(|speed| {
+            !valid_speed(Some(speed))
+                || [locomotor.uphill_speed_factor, locomotor.downhill_speed_factor]
+                    .into_iter()
+                    .all(|factor| {
+                        engine_schema::slope_speed_resolves(
+                            speed,
+                            &locomotor.speed_by_land,
+                            locomotor.surfaces,
+                            factor,
+                        )
+                    })
+        })
 }
 fn valid_speed(speed: Option<i64>) -> bool {
     speed.is_some_and(|value| (1..=(1i64 << 32)).contains(&value))
@@ -611,7 +627,7 @@ fn valid_contact(rules: &Rules, locomotor: &engine_schema::LocomotorDef) -> bool
 
 #[cfg(test)]
 mod tests {
-    use super::{valid_ground_surfaces, valid_speed};
+    use super::{valid_ground_motion, valid_ground_surfaces, valid_speed};
 
     #[test]
     fn ground_and_teleport_surfaces_require_ground_or_water() {
@@ -637,5 +653,25 @@ mod tests {
         }
         assert!(valid_speed(Some(1)));
         assert!(valid_speed(Some(1i64 << 32)));
+    }
+
+    #[test]
+    fn typed_ground_slope_rejects_unrepresentable_speed_and_keeps_unit_default() {
+        let mut locomotor = engine_schema::LocomotorDef {
+            speed: Some(1_i64 << 31),
+            uphill_speed_factor: 1,
+            ..Default::default()
+        };
+        assert!(!valid_ground_motion(&locomotor));
+        locomotor.uphill_speed_factor = 1_i64 << 32;
+        locomotor.downhill_speed_factor = 1;
+        assert!(!valid_ground_motion(&locomotor));
+        locomotor.downhill_speed_factor = 1_i64 << 32;
+        locomotor.speed = Some(1);
+        locomotor.speed_by_land.fill(1);
+        assert!(valid_ground_motion(&locomotor));
+        locomotor.speed = None;
+        assert!(valid_ground_motion(&locomotor));
+        assert!(!valid_speed(locomotor.speed));
     }
 }

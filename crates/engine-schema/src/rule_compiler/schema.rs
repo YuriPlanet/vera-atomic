@@ -7,6 +7,7 @@ pub fn kind(s: &str) -> Option<Kind> {
         "ValueExpr" => Kind::ValueExpr,
         "Status" => Kind::Status,
         "ElevationModel" => Kind::ElevationModel,
+        "Pathfinding" => Kind::Pathfinding,
         "Tag" => Kind::Tag,
         "Counter" => Kind::Counter,
         "Entity" => Kind::Entity,

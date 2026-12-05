@@ -8,6 +8,7 @@ use super::super::parse::{Fixed, Index, Parse, Reader, call};
 use super::super::terrain::{LandSpeeds, SurfaceMask};
 use super::super::typed::{
     InitialAim, LocomotorDef, LocomotorMode, MAX_COLLISION_TAGS, VectorMotionDef,
+    slope_speed_resolves,
 };
 use crate::TagId;
 
@@ -94,6 +95,39 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
     let speed_by_land = reader
         .optional::<LandSpeeds>("SpeedByLand")
         .map_or([1_i64 << 32; 9], |v| v.0);
+    let uphill_speed_factor = reader
+        .optional::<Fixed>("UphillSpeedFactor")
+        .map_or(1_i64 << 32, |v| v.0);
+    let downhill_speed_factor = reader
+        .optional::<Fixed>("DownhillSpeedFactor")
+        .map_or(1_i64 << 32, |v| v.0);
+    for (key, factor) in [
+        ("UphillSpeedFactor", uphill_speed_factor),
+        ("DownhillSpeedFactor", downhill_speed_factor),
+    ] {
+        if let Some(field) = section.fields.get(key) {
+            if factor <= 0 {
+                reader.report(field, format!("{key} must be positive"));
+            }
+            if mode != Some(LocomotorMode::Ground) {
+                reader.report(field, format!("{key} requires a ground locomotor"));
+            }
+            if mode == Some(LocomotorMode::Ground)
+                && factor > 0
+                && !slope_speed_resolves(
+                    speed.unwrap_or(1_i64 << 32),
+                    &speed_by_land,
+                    surfaces,
+                    factor,
+                )
+            {
+                reader.report(
+                    field,
+                    format!("{key} produces zero speed on a passable terrain"),
+                );
+            }
+        }
+    }
     let min_speed = reader.optional::<Fixed>("MinSpeed").map_or(0, |v| v.0);
     let acceleration = reader.optional::<Fixed>("Acceleration").map_or(0, |v| v.0);
     let drag = reader.optional::<Fixed>("Drag").map_or(0, |v| v.0);
@@ -334,6 +368,8 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
         }),
         surfaces,
         speed_by_land,
+        uphill_speed_factor,
+        downhill_speed_factor,
         turn_rate: ground_turn,
         move_while_turning_angle: ((i128::from(angle.clamp(0, 180_i64 << 32)) * 65536
             + (180_i128 << 32))

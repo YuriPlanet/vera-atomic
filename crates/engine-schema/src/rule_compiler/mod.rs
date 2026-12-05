@@ -10,6 +10,7 @@ mod elevation;
 mod encode;
 mod ops;
 mod parse;
+mod pathfinding;
 mod preset;
 mod schema;
 mod structured;
@@ -23,6 +24,7 @@ pub use cell_query::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
     CellSelector,
 };
+pub use pathfinding::PathfindingDef;
 pub use structured::RuleField;
 pub use terrain::{LandType, LandTypeMask, SurfaceMask};
 mod value_expr;
@@ -83,6 +85,7 @@ pub enum Kind {
     TileResource,
     CellPlacement,
     CellQuery,
+    Pathfinding,
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)
@@ -109,7 +112,7 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                     continue;
                 };
                 let Some((kind, name)) = inner.split_once(':').or_else(|| {
-                    matches!(inner, "ElevationModel" | "EntityDefaults")
+                    matches!(inner, "ElevationModel" | "EntityDefaults" | "Pathfinding")
                         .then_some((inner, "Global"))
                 }) else {
                     errors.push(error(layer.name, inner, line, "expected Kind:Name"));
@@ -122,6 +125,10 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                 }
                 if kind == "EntityDefaults" && inner != "EntityDefaults" {
                     errors.push(error(layer.name, inner, line, "expected [EntityDefaults]"));
+                    continue;
+                }
+                if kind == "Pathfinding" && inner != "Pathfinding" {
+                    errors.push(error(layer.name, inner, line, "expected [Pathfinding]"));
                     continue;
                 }
                 if (schema::kind(kind).is_none()

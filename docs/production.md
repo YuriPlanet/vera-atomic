@@ -1,6 +1,6 @@
 # 生产入队与出厂
 
-> 当前技能生命周期迁移代码使用 Rules V28 / State Hash V39 / Replay V37。本批验收以实际运行记录为准。历史基线与验证范围见[文档索引](README.md)。
+> 技能生命周期迁移批次使用 Rules V28 / State Hash V39 / Replay V37。该批验收以实际运行记录为准；当前格式与历史基线见[文档索引](README.md)。
 
 实体通过 `Entity.Abilities` 挂载队列能力，能力通过 `QueueManager` 指定队列。队列可组合 `ChargeTime`、`ProduceEntity`、`Effects` 和 `CastSteps`；仅执行效果的研发无需声明产物。主动请求使用 `TriggerMode=Active`，自动排队使用 `Auto`，两种入口可配置为 `Active,Auto`。仅由事件入队的能力可省略 `TriggerMode`，`WeaponSlot` 引用的能力也由武器槽触发。生产费用使用 `Cost=计数器(正整数)`，按计数器的 `Scope` 确定付款账户。`CostMode=Prepay` 入队扣费，`DuringCharge` 随工时分期扣费；普通队列的 `PayOnCast` 在最终有效提交时扣费，武器队列按每发首次有效提交结算。费用可省略。缺资订单等待对应账户入账后重试。
 

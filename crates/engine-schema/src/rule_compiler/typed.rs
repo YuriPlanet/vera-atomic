@@ -5,7 +5,8 @@
 
 use super::cell_placement::{CellOccupancy, CellPlacementDef, WeightedChoiceDef};
 use super::cell_query::{CellQueryDef, CellSelector};
-use super::terrain::{LandTypeMask, SurfaceMask};
+use super::pathfinding::PathfindingDef;
+use super::terrain::{LandType, LandTypeMask, SurfaceMask};
 /// Bound per-candidate collision matching work for one vector controller.
 pub const MAX_COLLISION_TAGS: usize = 8;
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
@@ -578,6 +579,9 @@ pub struct LocomotorDef {
     pub surfaces: SurfaceMask,
     /// Per-material speed multipliers in stable LandType order (Q32.32).
     pub speed_by_land: [i64; 9],
+    /// Positive ground speed factors for ascending and descending transitions (Q32.32).
+    pub uphill_speed_factor: i64,
+    pub downhill_speed_factor: i64,
     /// Ground turn limit in 1/65536 turns per frame; 32768 is immediate.
     pub turn_rate: u16,
     /// Maximum angular error for moving while turning, in 1/65536 turns.
@@ -589,6 +593,38 @@ pub struct LocomotorDef {
     pub crush_filter: Option<FilterId>,
     pub vector_motion: Option<VectorMotionDef>,
 }
+
+/// Whether a non-default slope factor retains positive fixed-point speed on
+/// every usable nonzero terrain multiplier. Unity preserves existing ground behavior.
+pub fn slope_speed_resolves(
+    speed: i64,
+    speed_by_land: &[i64; 9],
+    surfaces: SurfaceMask,
+    slope_factor: i64,
+) -> bool {
+    if speed <= 0 || slope_factor <= 0 {
+        return false;
+    }
+    if slope_factor == 1_i64 << 32 {
+        return true;
+    }
+    speed_by_land
+        .iter()
+        .enumerate()
+        .filter(|(land, factor)| {
+            let surface = if *land == LandType::Water as usize {
+                SurfaceMask::WATER
+            } else {
+                SurfaceMask::GROUND
+            };
+            **factor > 0 && surfaces.contains(surface)
+        })
+        .all(|(_, factor)| {
+            let terrain = (i128::from(speed) * i128::from(*factor)) >> 32;
+            (terrain.saturating_mul(i128::from(slope_factor)) >> 32) > 0
+        })
+}
+
 impl Default for LocomotorDef {
     fn default() -> Self {
         Self {
@@ -596,6 +632,8 @@ impl Default for LocomotorDef {
             speed: None,
             surfaces: SurfaceMask::GROUND,
             speed_by_land: [1_i64 << 32; 9],
+            uphill_speed_factor: 1_i64 << 32,
+            downhill_speed_factor: 1_i64 << 32,
             turn_rate: 32768,
             move_while_turning_angle: 0,
             corner_speed_factor: 1_i64 << 32,
@@ -693,5 +731,6 @@ pub struct TypedTables {
     pub tile_effects: Vec<TileEffectDef>,
     pub value_exprs: Vec<ValueExprDef>,
     pub elevation_model: ElevationModelDef,
+    pub pathfinding: PathfindingDef,
     pub tile_resources: Vec<TileResourceDef>,
 }

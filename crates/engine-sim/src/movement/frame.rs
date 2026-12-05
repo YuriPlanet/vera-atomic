@@ -81,6 +81,14 @@ impl Sim {
         let mut deferred_count = 0;
         let mut claims: Option<Vec<(HouseId, CellCoord, u32)>> = None;
         for _ in 0..PATHS_PER_FRAME {
+            if self
+                .movement
+                .requests
+                .peek_first()
+                .is_some_and(|request| request.0 > self.frame)
+            {
+                break;
+            }
             let Some(request) = self.movement.requests.pop_first() else {
                 break;
             };
@@ -206,8 +214,14 @@ impl Sim {
             self.movement.work.projection_checks += zone_work.projection_checks;
             let target = projected.unwrap_or(requested);
             let mut remaining = SEARCH_LIMIT;
-            let mut path = projected.map(|_| ()).and(Err(SearchFailure::NoPath));
-            let direct = projected.is_ok()
+            let urgency = self
+                .rules
+                .pathfinding
+                .replan_urgency_steps
+                .partition_point(|step| *step <= unit.replans)
+                .saturating_sub(1)
+                .min(2);
+            let can_try_direct = projected.is_ok()
                 && unit.replans == 0
                 && unit.reserved.is_none()
                 && start != target
@@ -215,70 +229,162 @@ impl Sim {
                     .orders
                     .front()
                     .is_some_and(|order| order.kind == OrderKind::Move)
-                && self.entities.positions[entity.slot as usize] == straight::center(start)
+                && self.entities.positions[entity.slot as usize] == straight::center(start);
+            let mut route = std::mem::take(&mut unit.path);
+            let mut search = std::mem::take(&mut self.movement.search);
+            let cost_context = path_cost::PathCostContext {
+                mover: entity,
+                profile: &profile,
+                nonexclusive,
+                urgency,
+            };
+            let mut cost_checks = 0;
+            let dynamic_blocked = std::cell::Cell::new(false);
+            let budget = std::cell::Cell::new(remaining);
+            let checks = std::cell::Cell::new(0);
+            let mut trace_remaining = remaining;
+            let direct = can_try_direct
                 && straight::trace(
                     straight::center(start),
                     straight::center(target),
-                    &mut remaining,
+                    &mut trace_remaining,
                     |from, to| {
-                        straight::open_cross(
-                            map,
-                            from,
-                            to,
-                            profile.surfaces,
-                            profile.speed_by_land,
-                            |cell| !nonexclusive && occupancy.owner(cell).is_some(),
-                        )
+                        let Some(left) = budget.get().checked_sub(1) else {
+                            return false;
+                        };
+                        budget.set(left);
+                        if kinematics::slope_factor(map, locomotor, from, to) != 1_i64 << 32
+                            || !straight::open_cross(
+                                map,
+                                from,
+                                to,
+                                profile.surfaces,
+                                profile.speed_by_land,
+                                |cell| !nonexclusive && occupancy.owner(cell).is_some(),
+                            )
+                        {
+                            return false;
+                        }
+                        let mut left = budget.get();
+                        let mut count = checks.get();
+                        let cost = self.path_cell_cost(&cost_context, to, &mut left, &mut count);
+                        budget.set(left);
+                        checks.set(count);
+                        matches!(cost, Ok(Some((0, 0))))
                     },
                 );
-            if direct {
-                unit.path.clear();
-                unit.path.push_back(target);
-                unit.straight = true;
-                path = Ok(());
+            let trace_work = remaining - trace_remaining;
+            cost_checks += checks.get();
+            remaining = budget.get();
+            let ran_astar = projected.is_ok() && !direct;
+            let astar_budget = remaining;
+            let astar_cost_checks = cost_checks;
+            let path = if direct {
+                route.clear();
+                route.push_back(target);
+                Ok(())
+            } else if projected.is_ok() {
+                search.find_weighted_path(
+                    map,
+                    (start, target),
+                    &profile,
+                    |cell, side, budget| {
+                        if side {
+                            *budget = budget.checked_sub(1).ok_or(SearchFailure::Budget)?;
+                            cost_checks += 1;
+                            let blocked = !nonexclusive && occupancy.owner(cell).is_some();
+                            if blocked {
+                                dynamic_blocked.set(true);
+                            }
+                            return Ok((!blocked).then_some((0, 0)));
+                        }
+                        let cost =
+                            self.path_cell_cost(&cost_context, cell, budget, &mut cost_checks);
+                        if matches!(cost, Ok(None)) {
+                            dynamic_blocked.set(true);
+                        }
+                        cost
+                    },
+                    &mut remaining,
+                    &mut route,
+                )
             } else {
-                unit.straight = false;
-            }
-            if projected.is_ok() && !direct && unit.replans > 0 {
-                path = self.movement.search.find_path(
+                projected.map(|_| ())
+            };
+            let astar_pops =
+                (astar_budget - remaining).saturating_sub(cost_checks - astar_cost_checks);
+            let mut smooth_checks = 0;
+            if path.is_ok() && !direct {
+                let budget = std::cell::Cell::new(remaining);
+                let checks = std::cell::Cell::new(cost_checks);
+                smooth_checks = smooth_path(
                     map,
-                    (start, target),
+                    start,
                     &profile,
-                    |cell| !nonexclusive && occupancy.owner(cell).is_some(),
-                    &mut remaining,
-                    &mut unit.path,
+                    |cell| {
+                        if !nonexclusive && occupancy.owner(cell).is_some() {
+                            return true;
+                        }
+                        let mut left = budget.get();
+                        let mut count = checks.get();
+                        let cost = self.path_cell_cost(&cost_context, cell, &mut left, &mut count);
+                        budget.set(left);
+                        checks.set(count);
+                        !matches!(cost, Ok(Some((0, 0))))
+                    },
+                    |from, to| kinematics::slope_factor(map, locomotor, from, to) == 1_i64 << 32,
+                    &mut route,
                 );
+                cost_checks = checks.get();
             }
-            if projected.is_ok() && path == Err(SearchFailure::NoPath) {
-                path = self.movement.search.find_path(
-                    map,
-                    (start, target),
-                    &profile,
-                    |_| false,
-                    &mut remaining,
-                    &mut unit.path,
-                );
-            }
-            self.movement.work.search_pops += SEARCH_LIMIT - remaining;
+            self.movement.search = search;
+            self.movement.work.searches_by_urgency[urgency] += usize::from(ran_astar);
+            self.movement.work.path_cost_checks += cost_checks;
+            self.movement.work.straight_checks += trace_work;
+            self.movement.work.smooth_checks += smooth_checks;
+            self.movement.work.search_pops += astar_pops;
+            let unit = self.movement.units.get_mut(entity.slot).unwrap();
+            unit.path = route;
+            unit.straight = direct
+                || unit.path.front().is_some_and(|next| {
+                    (i64::from(next.x) - i64::from(start.x)).abs() > 1
+                        || (i64::from(next.y) - i64::from(start.y)).abs() > 1
+                });
             match path {
                 Ok(()) => {
                     unit.projected_goal = (target != requested).then_some(ProjectedGoal {
                         requested,
                         effective: target,
                     });
-                    if !direct {
-                        self.movement.work.smooth_checks += smooth_path(
-                            map,
-                            start,
-                            &profile,
-                            |cell| !nonexclusive && occupancy.owner(cell).is_some(),
-                            &mut unit.path,
-                        );
-                        unit.straight = unit.path.front().is_some_and(|next| {
-                            (i64::from(next.x) - i64::from(start.x)).abs() > 1
-                                || (i64::from(next.y) - i64::from(start.y)).abs() > 1
-                        });
-                    }
+                }
+                Err(SearchFailure::Budget) if unit.retries < RETRY_LIMIT - 1 => {
+                    unit.retries = unit.retries.saturating_add(1).min(RETRY_LIMIT);
+                    let delay = 1_u64 << unit.retries.min(3);
+                    let request = (self.frame.saturating_add(delay), entity);
+                    unit.request = Some(request);
+                    deferred[deferred_count] = Some(request);
+                    deferred_count += 1;
+                    self.movement.diagnostics.push(MovementDiagnostic {
+                        frame: self.frame,
+                        entity: self.registry.id(entity),
+                        kind: MovementDiagnosticKind::SearchBudget,
+                    });
+                }
+                Err(SearchFailure::NoPath)
+                    if dynamic_blocked.get()
+                        && unit.replans
+                            < self.rules.pathfinding.replan_urgency_steps[2].max(RETRY_LIMIT) =>
+                {
+                    unit.replans = unit.replans.saturating_add(1);
+                    let request = (self.frame.saturating_add(u64::from(RETRY_LIMIT)), entity);
+                    unit.request = Some(request);
+                    deferred[deferred_count] = Some(request);
+                    deferred_count += 1;
+                    self.movement.diagnostics.push(MovementDiagnostic {
+                        frame: self.frame,
+                        entity: self.registry.id(entity),
+                        kind: MovementDiagnosticKind::Congested,
+                    });
                 }
                 Err(error) => {
                     let persistent = unit.force_movement
@@ -352,8 +458,8 @@ impl Sim {
         for request in deferred.into_iter().flatten() {
             self.movement.requests.insert(request);
         }
-        self.plan_motion();
-        let mut contact_budget = self.movement.contact_work_remaining;
+        let discovery_work = self.plan_motion();
+        let mut contact_budget = contact::CONTACT_WORK_PER_FRAME;
         let mut deltas = std::mem::take(&mut self.movement.deltas);
         for &delta in &deltas {
             self.commit_motion(delta);
@@ -409,7 +515,11 @@ impl Sim {
             }
         }
         self.movement.deltas = deltas;
-        self.movement.work.contact_checks = contact::CONTACT_WORK_PER_FRAME - contact_budget;
+        self.movement.work.contact_discovery_checks = discovery_work;
+        self.movement.work.contact_dispatch_checks =
+            contact::CONTACT_WORK_PER_FRAME - contact_budget;
+        self.movement.work.contact_checks = self.movement.work.contact_discovery_checks
+            + self.movement.work.contact_dispatch_checks;
     }
 }
 

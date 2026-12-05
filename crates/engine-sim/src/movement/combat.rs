@@ -201,6 +201,7 @@ impl Sim {
                 points: vec![cell],
                 kind: OrderKind::Stopping,
                 index: 0,
+                forward_yield_used: false,
             });
             self.movement.active.set(entity.slot as usize, true);
         } else {
@@ -251,6 +252,7 @@ impl Sim {
                 points: vec![anchor],
                 kind: OrderKind::ForceHold,
                 index: 0,
+                forward_yield_used: false,
             });
         }
         unit.force_movement = true;
@@ -674,6 +676,7 @@ impl Sim {
                 points: vec![anchor],
                 kind: OrderKind::ForceHold,
                 index: 0,
+                forward_yield_used: false,
             });
         }
         if unit.orders.is_empty() && destination.is_none() {

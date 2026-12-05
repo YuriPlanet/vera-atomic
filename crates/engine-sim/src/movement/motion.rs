@@ -4,9 +4,13 @@
 use super::*;
 
 impl Sim {
-    pub(super) fn plan_motion(&mut self) {
+    pub(super) fn plan_motion(&mut self) -> usize {
+        self.plan_motion_with_contact_limit(contact::CONTACT_WORK_PER_FRAME)
+    }
+
+    pub(super) fn plan_motion_with_contact_limit(&mut self, contact_limit: usize) -> usize {
         self.movement.reservations.start(&self.movement.occupancy);
-        let mut contact_budget = contact::CONTACT_WORK_PER_FRAME;
+        let mut contact_budget = contact_limit;
         let mut contact_exhausted = false;
         // Reservations are resolved sequentially in ascending slot order. Parallel intent
         // calculation requires a separate deterministic arbitration before commit.
@@ -150,8 +154,27 @@ impl Sim {
                         .copied()
                         .unwrap_or(0);
                     let prop_speed = (i128::from(base_speed) * i128::from(factor)) >> 32;
-                    let speed = kinematics::terrain_speed(prop_speed, terrain_speed);
                     let map = self.map.as_ref().expect("moving entity has map");
+                    let slope = if locomotor.uphill_speed_factor == 1_i64 << 32
+                        && locomotor.downhill_speed_factor == 1_i64 << 32
+                    {
+                        1_i64 << 32
+                    } else if unit.straight {
+                        let mut factor = 1_i64 << 32;
+                        straight::trace(
+                            self.entities.positions[i],
+                            straight::center(to),
+                            &mut 1,
+                            |a, b| {
+                                factor = kinematics::slope_factor(map, locomotor, a, b);
+                                false
+                            },
+                        );
+                        factor
+                    } else {
+                        kinematics::slope_factor(map, locomotor, from, to)
+                    };
+                    let speed = kinematics::terrain_speed(prop_speed, terrain_speed, slope);
                     let allows = |cell| {
                         map.cell(cell).is_some_and(|terrain| {
                             terrain.allows_surface(locomotor.surfaces.0)
@@ -224,6 +247,7 @@ impl Sim {
                         let mut count = 0;
                         let mut contact_target = None;
                         let mut contact_deferred = false;
+                        let mut contact_unserviceable = false;
                         let mut yield_request = None;
                         let map = self.map.as_ref().expect("moving entity has map");
                         let clear = straight::trace(current, position, &mut 2, |a, b| {
@@ -272,6 +296,7 @@ impl Sim {
                                     });
                                     if let Some(blocked) = blocked {
                                         if blocked == b {
+                                            let before = contact_budget;
                                             match self.contact_candidate(
                                                 entity,
                                                 b,
@@ -282,12 +307,16 @@ impl Sim {
                                                 }
                                                 Err(()) => {
                                                     contact_exhausted = true;
-                                                    contact_deferred = true;
+                                                    contact_unserviceable = before == contact_limit;
+                                                    contact_deferred = !contact_unserviceable;
                                                 }
                                                 Ok(None) => {}
                                             }
                                         }
-                                        if contact_target.is_none() && !contact_deferred {
+                                        if contact_target.is_none()
+                                            && !contact_deferred
+                                            && !contact_unserviceable
+                                        {
                                             yield_request = Some(YieldRequest {
                                                 from: a,
                                                 to: b,
@@ -326,7 +355,9 @@ impl Sim {
                                 facing,
                             )
                         };
-                        let action = if contact_deferred {
+                        let action = if contact_unserviceable {
+                            MotionAction::Blocked(None)
+                        } else if contact_deferred {
                             MotionAction::ContactDeferred
                         } else if let Some((target, cell)) = contact_target {
                             MotionAction::Contact { target, cell }
@@ -453,11 +484,16 @@ impl Sim {
                             .reservations
                             .occupied(&self.movement.occupancy, to)
                     {
+                        let before = contact_budget;
                         match self.contact_candidate(entity, to, &mut contact_budget) {
                             Ok(Some(target)) => MotionAction::Contact { target, cell: to },
                             Err(()) => {
                                 contact_exhausted = true;
-                                MotionAction::ContactDeferred
+                                if before == contact_limit {
+                                    MotionAction::Blocked(None)
+                                } else {
+                                    MotionAction::ContactDeferred
+                                }
                             }
                             Ok(None) => MotionAction::Blocked(Some(YieldRequest {
                                 from,
@@ -562,7 +598,6 @@ impl Sim {
                 );
             }
         }
-        self.movement.contact_work_remaining = contact_budget;
         if contact_exhausted {
             self.movement.diagnostics.push(MovementDiagnostic {
                 frame: self.frame,
@@ -570,5 +605,6 @@ impl Sim {
                 kind: MovementDiagnosticKind::ContactBudget,
             });
         }
+        contact_limit - contact_budget
     }
 }
