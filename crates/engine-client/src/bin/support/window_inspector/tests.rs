@@ -136,7 +136,9 @@ fn inspector_resolves_live_values_and_a_real_shield_order() {
     let before = geometry.vertices.len();
     inspector.append(&mut geometry, &camera, &host, Some(entity));
     assert!(geometry.vertices.len() > before);
-    if let Some(path) = std::env::var_os("VERA_INSPECTOR_CAPTURE") {
+    if let Some(directory) = std::env::var_os("VERA_TEST_ARTIFACT_DIR") {
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = std::path::Path::new(&directory).join("inspector.ppm");
         let pixels = pollster::block_on(engine_client::gpu::render_offscreen(
             &camera, &terrain, &geometry,
         ))

@@ -19,7 +19,7 @@ const BASE: &str = "\
 fn setup() -> (Sim, Symbols) {
     let input = format!(
         "{BASE}\n{}",
-        include_str!("../scenarios/classic-ai/rules/extended.ini")
+        include_str!("fixtures/classic-rules/extended.ini")
     );
     let compiled = compile_ini("classic-extended.ini", &input).unwrap();
     let cells = (0..8)
@@ -157,8 +157,8 @@ fn stock_tree01_takes_damage_without_igniting() {
     );
     let compiled = engine_schema::compile_layers(&[
         engine_schema::IniLayer { name: "base.ini", text: &base },
-        engine_schema::IniLayer { name: "extended.ini", text: include_str!("../scenarios/classic-ai/rules/extended.ini") },
-        engine_schema::IniLayer { name: "retail.ini", text: include_str!("../scenarios/classic-ai/rules/retail.ini") },
+        engine_schema::IniLayer { name: "extended.ini", text: include_str!("fixtures/classic-rules/extended.ini") },
+        engine_schema::IniLayer { name: "retail.ini", text: include_str!("fixtures/classic-rules/retail.ini") },
         engine_schema::IniLayer { name: "test.ini", text: "[TileResource:OreField]\nCapacity=200\nInterval=4\n[WeaponSlot:Gun]\nTargetFilter=RetailCombatTarget\n[Warhead:Blast]\nCellSpread=2\nPercentAtMax=1\n" },
     ]).unwrap();
     let cells = (0..4)

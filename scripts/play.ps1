@@ -1,0 +1,59 @@
+# Copyright (c) 2026 VERA Atomic Contributors
+# SPDX-License-Identifier: GPL-3.0-only
+
+[CmdletBinding()]
+param(
+    [string]$Scenario = 'yr-sandbox',
+    [string]$Assets = $env:VERA_ASSET_ROOT,
+    [string]$Scene,
+    [switch]$Record,
+    [string]$RecordingPath,
+    [int]$Frames = 1000
+)
+
+$ErrorActionPreference = 'Stop'
+$workspaceRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+if ([string]::IsNullOrWhiteSpace($Assets)) {
+    throw 'Set VERA_ASSET_ROOT or supply -Assets with your YR asset directory.'
+}
+if (-not (Test-Path -LiteralPath $Assets -PathType Container)) {
+    throw "Asset directory does not exist: $Assets"
+}
+$assetsPath = (Resolve-Path -LiteralPath $Assets).Path
+if ($RecordingPath -and -not $Record) {
+    throw '-RecordingPath requires -Record.'
+}
+
+Push-Location -LiteralPath $workspaceRoot
+try {
+    $scenarioArgs = @('--scenario', $Scenario, '--assets', $assetsPath)
+    if ($Scene) { $scenarioArgs += @('--scene', $Scene) }
+
+    $clientArgs = @('run', '--locked', '-p', 'engine-client', '--bin', 'vera-client', '--') + $scenarioArgs
+    if ($Record) {
+        if ($Frames -lt 1) { throw '-Frames must be positive.' }
+        if (-not $RecordingPath) {
+            $outputDir = Join-Path $workspaceRoot 'target/manual-recordings'
+            New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
+            $RecordingPath = Join-Path $outputDir (('yr-sandbox-{0}-{1}.vareplay' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'), [guid]::NewGuid().ToString('N')))
+        }
+        if (Test-Path -LiteralPath $RecordingPath) {
+            throw "Recording path already exists: $RecordingPath"
+        }
+        $clientArgs += @('--record', $RecordingPath, '--frames', "$Frames")
+    }
+    & cargo @clientArgs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    if ($Record) {
+        if (-not (Test-Path -LiteralPath $RecordingPath -PathType Leaf)) {
+            throw "No recording was created: $RecordingPath"
+        }
+        $verifyArgs = @('run', '--locked', '-p', 'engine-client', '--no-default-features', '--features', 'app', '--bin', 'vera-headless', '--', 'verify') + $scenarioArgs + @($RecordingPath)
+        & cargo @verifyArgs
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        Write-Host "Recording verified: $RecordingPath"
+    }
+} finally {
+    Pop-Location
+}

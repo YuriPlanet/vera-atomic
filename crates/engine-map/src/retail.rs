@@ -256,8 +256,40 @@ pub fn project_map_with_options(
     sources: &impl ArchiveSource,
     options: &ProjectionOptions,
 ) -> Result<LoadedMap, MapError> {
+    project_map_inner(entry_name, bytes, sources, options, false)
+}
+
+/// Project a scenario whose sparse authored cells overlay clear playable ground.
+/// Existing retail importers retain their historical explicit-cell projection.
+pub fn project_scenario_map(
+    entry_name: &str,
+    bytes: &[u8],
+    sources: &impl ArchiveSource,
+    options: &ProjectionOptions,
+) -> Result<LoadedMap, MapError> {
+    project_map_inner(entry_name, bytes, sources, options, true)
+}
+
+fn project_map_inner(
+    entry_name: &str,
+    bytes: &[u8],
+    sources: &impl ArchiveSource,
+    options: &ProjectionOptions,
+    fill: bool,
+) -> Result<LoadedMap, MapError> {
     let map_ini = native::ini(bytes, entry_name)?;
-    let parsed = native::parse_native_sections(entry_name, &map_ini)?;
+    let mut parsed = native::parse_native_sections(entry_name, &map_ini)?;
+    if fill
+        && (native::value(&map_ini, "map", "fill")
+            .is_some_and(|v| !v.eq_ignore_ascii_case("clear"))
+            || native::value(&map_ini, "map", "level").is_some_and(|v| v.trim() != "0"))
+    {
+        return Err(err(
+            entry_name,
+            "Map",
+            "scenario fill supports only clear ground at level 0",
+        ));
+    }
     let (control, ext) = match parsed.header.theater.to_ascii_uppercase().as_str() {
         "TEMPERATE" => ("temperat", "tem"),
         "SNOW" => ("snow", "sno"),
@@ -285,6 +317,25 @@ pub fn project_map_with_options(
         .unwrap_or("0")
         .parse()
         .map_err(|_| err(&ini_name, "General", "invalid ClearTile"))?;
+    if fill {
+        let bounds = playfield(&parsed.header, entry_name)?;
+        let existing: BTreeSet<_> = parsed.cells.iter().map(|cell| cell.coord).collect();
+        let extent = parsed.header.size[2] + parsed.header.size[3];
+        for x in 0..=extent {
+            for y in 0..=extent {
+                let coord = CellCoord { x, y };
+                if playable(coord, bounds) && !existing.contains(&coord) {
+                    parsed.cells.push(native::IsoCell {
+                        coord,
+                        // The sentinel selects the theater's already translated ClearTile.
+                        tile: 65535,
+                        subtile: 0,
+                        height: 0,
+                    });
+                }
+            }
+        }
+    }
     let rules_bytes = need(sources, "rulesmd.ini", 16 * 1024 * 1024)?;
     let mut rules = native::ini(&rules_bytes, "rulesmd.ini")?;
     let structure_types = structure_metadata::load(

@@ -4,7 +4,7 @@ M4b 将采集、散开和生产暂停接到标准玩家命令。Rules V23、Stat
 
 ## 共享采集路线
 
-`RouteCycle.Resources` 与 `RouteCycle.Counters` 按位置配对。`DepotFilter` 选择同 House 的有效停靠实体，`Signal` 引用到站结算事件。`AutoStart=yes` 的采集单位出生后搜索附近资源。指定目标格的 `Gather` 优先去该格，传入资源种类且省略目标格时由相同调度器寻矿。右键可直接点矿格，AI 的 `Kind=Gather` 使用相同命令。[纯 INI 采集回归](../crates/engine-sim/tests/gather.rs) · [经典预设原稿](../crates/engine-client/scenarios/classic-ai/rules/base.ini)
+`RouteCycle.Resources` 与 `RouteCycle.Counters` 按位置配对。`DepotFilter` 选择同 House 的有效停靠实体，`Signal` 引用到站结算事件。`AutoStart=yes` 的采集单位出生后搜索附近资源。指定目标格的 `Gather` 优先去该格，传入资源种类且省略目标格时由相同调度器寻矿。右键可直接点矿格，AI 的 `Kind=Gather` 使用相同命令。[纯 INI 采集回归](../crates/engine-sim/tests/gather.rs) · [经典预设原稿](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/classic-ai/rules/base.ini)
 
 采集单位在有库存的格驻留，满载或矿格枯竭后寻找最近的卸货格。寻路停滞时按稳定顺序尝试其他候选。到达后每次派发结算信号前再次校验停靠实体的生存、阵营、模板和占地。已有 `TileResource.Pulse` 负责采集转移，`Eff_TransferCounterScaled` 负责卸货和折价。库存与账户限幅沿用事件写入仲裁。队伍在等待释放容量时保留货物，卸完后返回原矿或切到可用矿格。
 

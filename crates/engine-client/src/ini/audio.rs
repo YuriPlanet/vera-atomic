@@ -298,8 +298,8 @@ mod tests {
     };
     use engine_schema::compile_ini;
 
-    const AUDIO: &str = include_str!("../../scenarios/anytown/audio.ini");
-    const RULES: &str = include_str!("../../scenarios/anytown/rules.ini");
+    const AUDIO: &str = include_str!("../../tests/fixtures/skirmish-regression/audio.ini");
+    const RULES: &str = include_str!("../../tests/fixtures/skirmish-regression/rules.ini");
 
     #[test]
     fn authored_tag_edges_drive_audio_without_replaying_unseen_history() {

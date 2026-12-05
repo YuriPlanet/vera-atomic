@@ -374,7 +374,7 @@ mod tests {
         assert_eq!(observed, expected());
         let hashes = verify(&replay).unwrap();
         assert_eq!(hashes.len(), FRAMES);
-        if std::env::var_os("UPDATE_COMBAT_REPLAY_FIXTURE").is_some() {
+        if std::env::var("VERA_UPDATE_GOLDEN").as_deref() == Ok("1") {
             let actual: String = hashes.iter().map(|h| format!("{h:016x}\n")).collect();
             std::fs::write(
                 concat!(

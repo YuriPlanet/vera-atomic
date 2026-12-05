@@ -16,7 +16,6 @@ use engine_sim::{Command, HouseId, HouseSetup, MAX_ENTITIES, MAX_PLAYERS, Positi
 
 const MAX_SCENE_BYTES: usize = 4 * 1024 * 1024;
 
-mod grid;
 pub(crate) mod retail;
 
 #[derive(Clone, Debug)]
@@ -34,7 +33,6 @@ pub struct SceneFile {
     source: String,
     houses: Vec<HouseSetup>,
     spawns: Vec<Spawn>,
-    grid: Option<grid::Grid>,
     retail: Option<retail::RetailConfig>,
 }
 
@@ -60,7 +58,6 @@ impl SceneFile {
         let sections = ini::sections(source, text, MAX_ENTITIES + MAX_PLAYERS as usize + 1)?;
         let mut houses = BTreeMap::new();
         let mut spawns = Vec::new();
-        let mut grid = None;
         let mut retail = None;
         let mut retail_mappings = Vec::new();
         for Section {
@@ -83,8 +80,6 @@ impl SceneFile {
             {
                 retail_mappings.push((section, line, fields));
                 continue;
-            } else if section == "Map" {
-                grid = Some(grid::Grid::parse(source, line, &mut fields)?);
             } else if let Some(name) = section.strip_prefix("House:") {
                 let id = number(name, source, &section, line, "House ID")?;
                 if id >= MAX_PLAYERS || name != id.to_string() {
@@ -149,7 +144,7 @@ impl SceneFile {
                     source,
                     &section,
                     line,
-                    "expected Map, House or Spawn section",
+                    "expected Retail, House or Spawn section",
                 ));
             }
             if let Some((key, (at, _))) = fields.into_iter().next() {
@@ -197,13 +192,13 @@ impl SceneFile {
             }
         }
         if let Some(config) = &retail
-            && (grid.is_some() || config.neutral_house as usize >= houses.len())
+            && config.neutral_house as usize >= houses.len()
         {
             return Err(invalid(
                 source,
                 "Retail",
                 0,
-                "retail requires an existing neutral House and no grid Map",
+                "retail requires an existing neutral House",
             ));
         }
         if let Some(config) = &retail
@@ -218,27 +213,12 @@ impl SceneFile {
             source: source.to_owned(),
             houses: houses.into_values().collect(),
             spawns,
-            grid,
             retail,
         })
     }
 
     pub(crate) fn retail(&self) -> Option<&retail::RetailConfig> {
         self.retail.as_ref()
-    }
-
-    pub fn grid_map(&self) -> io::Result<StaticMap> {
-        self.grid
-            .as_ref()
-            .ok_or_else(|| {
-                invalid(
-                    &self.source,
-                    "Map",
-                    0,
-                    "this command requires a Map section",
-                )
-            })?
-            .build()
     }
 
     pub fn assemble(
@@ -396,19 +376,8 @@ mod tests {
     }
 
     #[test]
-    fn synthetic_grid_materials_compose_with_height_and_blocking() {
-        let scene = "[House:0]\nSide=0\nAlliance=0\n[Map]\nSize=3,1\nHeights=1:0:2\nBlocked=2:0\nLandTypes=1:0:Water,2:0:Road\n";
-        let map = SceneFile::parse("terrain", scene)
-            .unwrap()
-            .grid_map()
-            .unwrap();
-        let water = map.cell(CellCoord { x: 1, y: 0 }).unwrap();
-        assert_eq!((water.height, water.land_type), (2, 3));
-        assert!(map.cell(CellCoord { x: 2, y: 0 }).unwrap().blocked);
-        for invalid in ["1:0:Water,1:0:Road", "9:0:Clear", "1:0:Unknown"] {
-            let bad =
-                format!("[House:0]\nSide=0\nAlliance=0\n[Map]\nSize=3,1\nLandTypes={invalid}\n");
-            assert!(SceneFile::parse("invalid", &bad).is_err());
-        }
+    fn text_grid_is_not_a_scene_section() {
+        let scene = "[House:0]\nSide=0\nAlliance=0\n[Map]\nSize=3,1\n";
+        assert!(SceneFile::parse("terrain", scene).is_err());
     }
 }

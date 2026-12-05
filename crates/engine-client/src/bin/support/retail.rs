@@ -6,7 +6,7 @@ use engine_assets::{ArchiveSource, DirectorySource, SharedBytes, mix_archive::Mi
 use engine_map::{MapError, retail::LoadedMap};
 use engine_render_proto::terrain_art::TerrainArt;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[path = "retail_art.rs"]
 mod art;
@@ -21,38 +21,44 @@ struct Sources {
     outer_count: usize,
 }
 
-/// An optional, already-open grid asset stack. Clones share the same archives.
+/// A shared source stack; loose files are still read afresh on each lookup.
 #[derive(Clone)]
-pub struct GridSources(Arc<Option<Sources>>);
+pub struct RetailSources {
+    base: Arc<Sources>,
+    cameos: Arc<OnceLock<Arc<Vec<MixArchive>>>>,
+}
 
-impl ArchiveSource for GridSources {
+impl RetailSources {
+    fn new(base: Sources) -> Self {
+        Self {
+            base: Arc::new(base),
+            cameos: Arc::new(OnceLock::new()),
+        }
+    }
+
+    pub fn cameo_source(&self) -> Result<CameoSources, MapError> {
+        let archives = if let Some(archives) = self.cameos.get() {
+            archives.clone()
+        } else {
+            let archives = Arc::new(self.base.cameo_archives()?);
+            let _ = self.cameos.set(archives.clone());
+            self.cameos.get().cloned().unwrap_or(archives)
+        };
+        Ok(CameoSources {
+            base: self.clone(),
+            archives,
+        })
+    }
+}
+
+impl ArchiveSource for RetailSources {
     fn read(
         &self,
         name: &str,
         max: usize,
     ) -> Result<Option<SharedBytes>, engine_assets::AssetError> {
-        self.0
-            .as_ref()
-            .as_ref()
-            .map_or(Ok(None), |source| source.read(name, max))
+        self.base.read(name, max)
     }
-}
-
-pub fn open_grid_sources(root: Option<&Path>) -> Result<GridSources, MapError> {
-    let Some(root) = root else {
-        return Ok(GridSources(Arc::new(None)));
-    };
-    if !root
-        .try_exists()
-        .map_err(|e| err("asset directory", "source", e.to_string()))?
-    {
-        return Ok(GridSources(Arc::new(None)));
-    }
-    let mut sources = source_stack_inner(root, false)?;
-    sources.extend_for_art()?;
-    let cameo = sources.cameo_archives()?;
-    sources.art_archives.extend(cameo);
-    Ok(GridSources(Arc::new(Some(sources))))
 }
 
 pub fn open_audio_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapError> {
@@ -62,7 +68,7 @@ pub fn open_audio_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapErr
 pub struct RetailArt {
     pub terrain: TerrainArt,
     pub radar: Vec<[[u8; 3]; 2]>,
-    sources: Sources,
+    sources: RetailSources,
 }
 
 impl RetailArt {
@@ -70,12 +76,13 @@ impl RetailArt {
         &self.sources
     }
 
+    pub fn shared_source(&self) -> RetailSources {
+        self.sources.clone()
+    }
+
     /// Reuse this world's already-open asset stack and append optional language cameos.
-    pub fn cameo_source(&self) -> Result<impl ArchiveSource + '_, MapError> {
-        Ok(BorrowedCameos {
-            base: &self.sources,
-            archives: self.sources.cameo_archives()?,
-        })
+    pub fn cameo_source(&self) -> Result<CameoSources, MapError> {
+        self.sources.cameo_source()
     }
 }
 impl ArchiveSource for Sources {
@@ -96,11 +103,11 @@ impl ArchiveSource for Sources {
     }
 }
 
-struct BorrowedCameos<'a> {
-    base: &'a Sources,
-    archives: Vec<MixArchive>,
+pub struct CameoSources {
+    base: RetailSources,
+    archives: Arc<Vec<MixArchive>>,
 }
-impl ArchiveSource for BorrowedCameos<'_> {
+impl ArchiveSource for CameoSources {
     fn read(
         &self,
         name: &str,
@@ -109,7 +116,7 @@ impl ArchiveSource for BorrowedCameos<'_> {
         if let Some(value) = self.base.read(name, max)? {
             return Ok(Some(value));
         }
-        for archive in &self.archives {
+        for archive in self.archives.iter() {
             if let Some(value) = archive.read(name, max)? {
                 return Ok(Some(value));
             }
@@ -194,25 +201,12 @@ fn child_archive(
     Ok(None)
 }
 fn source_stack(root: impl AsRef<Path>) -> Result<Sources, MapError> {
-    source_stack_inner(root, true)
-}
-
-fn source_stack_inner(root: impl AsRef<Path>, require_outer: bool) -> Result<Sources, MapError> {
     let loose =
         DirectorySource::open(root).map_err(|e| err("asset directory", "source", e.to_string()))?;
     let mut outer = Vec::new();
     for &name in OUTER_ARCHIVES {
-        let bytes = if require_outer {
-            Some(need(&loose, name, 1024 * 1024 * 1024)?)
-        } else {
-            loose
-                .read(name, 1024 * 1024 * 1024)
-                .map_err(|e| err(name, "source", e.to_string()))?
-        };
-        if let Some(bytes) = bytes {
-            outer
-                .push(MixArchive::from_shared(bytes).map_err(|e| err(name, "MIX", e.to_string()))?);
-        }
+        let bytes = need(&loose, name, 1024 * 1024 * 1024)?;
+        outer.push(MixArchive::from_shared(bytes).map_err(|e| err(name, "MIX", e.to_string()))?);
     }
     let mut archives = Vec::new();
     // The shipped YR patch overrides entries from the base archives; loose
@@ -282,18 +276,14 @@ pub fn load_retail_scene_map_with_art(
     attach_art(imported, sources)
 }
 /// Open the normal mod/loose asset stack followed by verified retail cameo packs.
-pub fn open_cameo_sources(asset_dir: &Path) -> Result<impl ArchiveSource + use<>, MapError> {
-    let mut sources = source_stack(asset_dir)?;
-    sources.extend_for_art()?;
-    let cameo = sources.cameo_archives()?;
-    sources.art_archives.extend(cameo);
-    Ok(sources)
+pub fn open_cameo_sources(asset_dir: &Path) -> Result<CameoSources, MapError> {
+    open_visual_sources(asset_dir)?.cameo_source()
 }
 /// Reopen read-only sprite sources without decoding a second map or terrain atlas.
-pub fn open_visual_sources(asset_dir: &Path) -> Result<impl ArchiveSource + use<>, MapError> {
+pub fn open_visual_sources(asset_dir: &Path) -> Result<RetailSources, MapError> {
     let mut sources = source_stack(asset_dir)?;
     sources.extend_for_art()?;
-    Ok(sources)
+    Ok(RetailSources::new(sources))
 }
 
 fn attach_art(
@@ -307,7 +297,7 @@ fn attach_art(
         RetailArt {
             terrain,
             radar,
-            sources,
+            sources: RetailSources::new(sources),
         },
     ))
 }
@@ -371,4 +361,73 @@ pub fn load_map_bytes_with_art(
     let sources = source_stack(asset_dir)?;
     let imported = engine_map::retail::project_map(name, bytes, &sources)?;
     attach_art(imported, sources)
+}
+
+/// Load a loose scenario with its sparse playable ground materialized.
+pub fn load_scenario_bytes(
+    asset_dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    options: &engine_map::retail::ProjectionOptions,
+) -> Result<LoadedMap, MapError> {
+    let sources = source_stack(asset_dir)?;
+    engine_map::retail::project_scenario_map(name, bytes, &ScenarioSources(&sources), options)
+}
+
+pub fn load_scenario_bytes_with_art(
+    asset_dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    options: &engine_map::retail::ProjectionOptions,
+) -> Result<(LoadedMap, RetailArt), MapError> {
+    let sources = source_stack(asset_dir)?;
+    let imported =
+        engine_map::retail::project_scenario_map(name, bytes, &ScenarioSources(&sources), options)?;
+    attach_art(imported, sources)
+}
+
+// The shipped NEWURBAN registry contains `TilesInSet=o` in set 105. The
+// reference registry reader treats that invalid integer as the -1 terminator.
+// Limit this repair to this exact field and scenario load; other errors stay errors.
+struct ScenarioSources<'a>(&'a Sources);
+impl ArchiveSource for ScenarioSources<'_> {
+    fn read(
+        &self,
+        name: &str,
+        max: usize,
+    ) -> Result<Option<SharedBytes>, engine_assets::AssetError> {
+        let Some(bytes) = self.0.read(name, max)? else {
+            return Ok(None);
+        };
+        if !name.eq_ignore_ascii_case("urbannmd.ini") {
+            return Ok(Some(bytes));
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        let mut in_set = false;
+        let mut changed = false;
+        let mut fixed = String::with_capacity(text.len());
+        for line in text.split_inclusive('\n') {
+            let code = line.split(';').next().unwrap_or("").trim();
+            if code.starts_with('[') && code.ends_with(']') {
+                in_set = code.eq_ignore_ascii_case("[TileSet0105]");
+            }
+            let repair = in_set
+                && code.split_once('=').is_some_and(|(key, value)| {
+                    key.trim().eq_ignore_ascii_case("TilesInSet") && value.trim() == "o"
+                });
+            if repair {
+                fixed.push_str("TilesInSet=-1\n");
+                changed = true;
+            } else {
+                fixed.push_str(line);
+            }
+        }
+        if changed {
+            Ok(Some(SharedBytes::from(Arc::<[u8]>::from(
+                fixed.into_bytes(),
+            ))))
+        } else {
+            Ok(Some(bytes))
+        }
+    }
 }

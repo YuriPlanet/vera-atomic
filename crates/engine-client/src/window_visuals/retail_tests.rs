@@ -108,7 +108,8 @@ fn anytown_mineral_sources_have_one_body_and_one_shadow() {
     };
 
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
-    let classic = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/classic-ai");
+    let classic =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/classic-rules");
     let scene = SceneFile::read(&classic.join("retail-scene.ini")).unwrap();
     let rules = RuleLayerFile::read(&classic.join("retail-rules.ini")).unwrap();
     let imported = retail::load_retail_scene_map(
@@ -452,8 +453,10 @@ fn retail_units_render_in_anytown() {
         changed > 500,
         "only {changed} pixels affected by actual entity/effect draws"
     );
-    if let Some(path) = std::env::var_os("VERA_RETAIL_ENTITY_PPM") {
-        let mut file = BufWriter::new(std::fs::File::create_new(path).unwrap());
+    if let Some(directory) = std::env::var_os("VERA_TEST_ARTIFACT_DIR") {
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = std::path::Path::new(&directory).join("retail-entity.ppm");
+        let mut file = BufWriter::new(std::fs::File::create(path).unwrap());
         writeln!(file, "P6\n900 560\n255").unwrap();
         for pixel in rgba.as_chunks::<4>().0 {
             file.write_all(&pixel[..3]).unwrap();
@@ -465,5 +468,122 @@ fn retail_units_render_in_anytown() {
         host.scenario_fingerprints().1,
         visuals.sprites.instances.len(),
         visuals.effects().len()
+    );
+}
+
+#[test]
+#[ignore = "requires existing retail YR assets and a GPU adapter"]
+fn sandbox_map_gpu_depth_agrees_with_sprite_picking() {
+    use crate::support::{
+        demo::{DemoSession, RuleLayerFile},
+        scenario_map::load_scenario_map_with_art,
+        scene::SceneFile,
+    };
+
+    let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").unwrap());
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox");
+    let scene = SceneFile::read(&dir.join("scene.ini")).unwrap();
+    let rules = RuleLayerFile::read(&dir.join("rules.ini")).unwrap();
+    let (loaded, art) =
+        load_scenario_map_with_art(&dir.join("yrsandbox.map"), &root, &scene).unwrap();
+    let session = DemoSession::from_map_with_scene(loaded.map, Some(&rules), &scene).unwrap();
+    let host = &session.host;
+    let frame = host.snapshot();
+    let config = VisualConfig::compile(
+        "visuals.ini",
+        &std::fs::read_to_string(dir.join("visuals.ini")).unwrap(),
+        host.rules(),
+        host.symbols(),
+    )
+    .unwrap();
+    let mut visuals = SceneVisuals::load(config, art.source(), host.map().bounds()).unwrap();
+    visuals.update(&frame, &[], &host.visual_alpha()).unwrap();
+    let tank = host.symbols().template("HTNK").unwrap().0;
+    let handle = frame
+        .entities
+        .iter()
+        .find(|item| item.template_id == tank)
+        .unwrap()
+        .handle;
+    let item = visuals
+        .sprites
+        .instances
+        .iter()
+        .find(|item| item.entity == handle && item.primary && item.pickable)
+        .unwrap()
+        .clone();
+    let sprites = sprite::SpriteScene {
+        instances: vec![item.clone()],
+    };
+    let index = TerrainIndex::with_art(host.terrain(), &art.terrain).unwrap();
+    let cached =
+        StaticGeometry::with_art(host.terrain(), &art.terrain, &CacheStats::default()).unwrap();
+    let camera = Camera {
+        center: project(item.position[0], item.position[1], item.position[2]),
+        zoom: 1.0,
+        size: [400.0, 300.0],
+    };
+    let draw = geometry::build_with_sprites(
+        &camera,
+        &index,
+        &cached,
+        (&frame, &[], &sprites),
+        &BTreeSet::new(),
+        None,
+        &[],
+    );
+    let terrain = geometry::build(
+        &camera,
+        &index,
+        &cached,
+        (&RenderFramePacket::default(), &[]),
+        &BTreeSet::new(),
+        None,
+        &[],
+    );
+    let rendered = pollster::block_on(render_offscreen(&camera, &cached, &draw)).unwrap();
+    let ground = pollster::block_on(render_offscreen(&camera, &cached, &terrain)).unwrap();
+    let origin = camera.screen(project(
+        item.position[0],
+        item.position[1],
+        item.position[2],
+    ));
+    let width = item.frame.width as usize;
+    let mut picked_and_drawn = 0;
+    let mut pickable = 0;
+    for (i, color) in item.frame.rgba().as_chunks::<4>().0.iter().enumerate() {
+        if color[3] != 255 {
+            continue;
+        }
+        let x = (origin[0] + (item.frame.offset_x + (i % width) as i32) as f32).round() as i32;
+        let y = (origin[1] + (item.frame.offset_y + (i / width) as i32) as f32).round() as i32;
+        if !(0..400).contains(&x) || !(0..300).contains(&y) {
+            continue;
+        }
+        let screen = [x as f32 + 0.5, y as f32 + 0.5];
+        let pixel = (y as usize * 400 + x as usize) * 4;
+        let gpu = &rendered[pixel..pixel + 3];
+        let background = &ground[pixel..pixel + 3];
+        if sprite::pick(&camera, &index, &sprites, screen) != Some(handle) {
+            continue;
+        }
+        pickable += 1;
+        if gpu
+            .iter()
+            .zip(&color[..3])
+            .all(|(a, b)| a.abs_diff(*b) <= 1)
+            && gpu != background
+        {
+            picked_and_drawn += 1;
+        }
+    }
+    println!("sandbox depth: visible={pickable} matching={picked_and_drawn}");
+    assert!(
+        pickable >= 50,
+        "not enough opaque pickable tank pixels: {pickable}"
+    );
+    assert!(
+        picked_and_drawn * 10 >= pickable * 9,
+        "GPU/CPU disagreement on sandbox terrain: {picked_and_drawn}/{pickable}"
     );
 }

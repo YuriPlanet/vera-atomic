@@ -275,23 +275,43 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires an owned RA2/YR installation in VERA_RETAIL_ASSETS"]
+    #[ignore = "requires an owned RA2/YR installation in VERA_ASSET_ROOT"]
     fn owned_retail_audio_decodes_without_opening_a_device() {
-        let dir = std::env::var_os("VERA_RETAIL_ASSETS").expect("set VERA_RETAIL_ASSETS");
+        let dir = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
         let source = crate::support::retail::open_audio_sources(Path::new(&dir)).unwrap();
         let symbols = engine_schema::compile_ini(
             "rules.ini",
-            include_str!("../../../scenarios/anytown/rules.ini"),
+            include_str!("../../../tests/fixtures/skirmish-regression/rules.ini"),
         )
         .unwrap()
         .symbols;
         let config = AudioConfig::compile(
             "audio.ini",
-            include_str!("../../../scenarios/anytown/audio.ini"),
+            include_str!("../../../tests/fixtures/skirmish-regression/audio.ini"),
             &symbols,
         )
         .unwrap();
         let player = AudioPlayer::new(Path::new("."), &source, &config);
         assert_eq!(player.decoded_count(), 29);
+    }
+
+    #[test]
+    #[ignore = "requires an owned RA2/YR installation in VERA_ASSET_ROOT"]
+    fn sandbox_declared_audio_decodes_without_opening_a_device() {
+        let dir = std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT");
+        let source = crate::support::retail::open_audio_sources(Path::new(&dir)).unwrap();
+        let scenario = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox");
+        let rules = crate::support::demo::RuleLayerFile::read(&scenario.join("rules.ini")).unwrap();
+        let compiled = crate::support::demo::compile_demo_rules(Some(&rules)).unwrap();
+        let text = std::fs::read_to_string(scenario.join("audio.ini")).unwrap();
+        let config = AudioConfig::compile("audio.ini", &text, &compiled.symbols).unwrap();
+        let expected: usize = engine_schema::ini_text::lines(&text)
+            .filter_map(|line| line.pair())
+            .filter(|(key, _)| key.trim() == "Sounds")
+            .map(|(_, value)| value.split_whitespace().count())
+            .sum();
+        assert!(expected > 0);
+        let player = AudioPlayer::new(&scenario, &source, &config);
+        assert_eq!(player.decoded_count(), expected);
     }
 }

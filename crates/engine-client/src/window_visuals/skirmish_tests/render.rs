@@ -26,12 +26,18 @@ mod canvas_capture;
 
 fn write_ppm(path: &Path, rgba: &[u8]) {
     let [width, height] = SCREEN;
-    let mut file = BufWriter::new(std::fs::File::create_new(path).unwrap());
+    let mut file = BufWriter::new(std::fs::File::create(path).unwrap());
     writeln!(file, "P6\n{width} {height}\n255").unwrap();
     for color in rgba.as_chunks::<4>().0 {
         file.write_all(&color[..3]).unwrap();
     }
     file.flush().unwrap();
+}
+
+fn artifact_dir(name: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(std::env::var_os("VERA_TEST_ARTIFACT_DIR")?).join(name);
+    std::fs::create_dir_all(&path).unwrap();
+    Some(path)
 }
 
 fn assert_building_front(
@@ -341,7 +347,7 @@ fn draw(
 #[ignore = "requires the local, existing retail YR assets and a GPU adapter"]
 fn retail_anytown_complete_match_with_gpu_profile() {
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT"));
-    let log_dir = std::env::var_os("VERA_SKIRMISH_ARTIFACT_DIR").map(PathBuf::from);
+    let log_dir = artifact_dir("retail-anytown-skirmish");
     let (loaded, art) =
         retail::load_retail_map_with_art(&root, "multimd.mix", "XMP03T4.MAP").unwrap();
     assert_eq!(loaded.map.fingerprint(), 0x742af7f722e21092);
@@ -398,10 +404,8 @@ fn retail_classic_skirmish_effect_image() {
     use engine_client::sidebar::StringTable;
 
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").expect("set VERA_ASSET_ROOT"));
-    let output = PathBuf::from(
-        std::env::var_os("VERA_SKIRMISH_ARTIFACT_DIR").expect("set output directory"),
-    );
-    let classic = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/classic-ai");
+    let output = artifact_dir("retail-classic-skirmish");
+    let classic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/classic-rules");
     let scene = SceneFile::read(&classic.join("retail-scene.ini")).unwrap();
     let rules = RuleLayerFile::read(&classic.join("retail-rules.ini")).unwrap();
     let (loaded, art) = retail::load_retail_scene_map_with_art(
@@ -527,9 +531,11 @@ fn retail_classic_skirmish_effect_image() {
     minimap.set_rules(host.rules());
     minimap.set_house_colors(visuals.config());
     minimap.set_terrain_art(host.terrain(), &art.terrain, &art.radar);
-    if let Some(directory) = std::env::var_os("VERA_CANVAS_CAPTURE_DIR") {
+    if let Some(directory) = output.as_ref() {
+        let canvas_dir = directory.join("canvas");
+        std::fs::create_dir_all(&canvas_dir).unwrap();
         canvas_capture::capture(
-            &PathBuf::from(directory),
+            &canvas_dir,
             &host,
             &frame,
             &camera,
@@ -541,7 +547,6 @@ fn retail_classic_skirmish_effect_image() {
             &mut minimap,
             art.source(),
         );
-        return;
     }
     let hud = sidebar.hud_layout(SCREEN);
     let mut geometry = geometry::build_with_sprites(
@@ -618,7 +623,9 @@ fn retail_classic_skirmish_effect_image() {
         "classic preview frame={} adapter={} draws={:?}",
         frame.frame, capture.adapter_name, capture.draw_calls
     );
-    write_ppm(&output.join("classic-skirmish.ppm"), &capture.rgba);
+    if let Some(output) = output {
+        write_ppm(&output.join("classic-skirmish.ppm"), &capture.rgba);
+    }
 }
 
 #[test]
@@ -627,7 +634,7 @@ fn anytown_synthetic_effect_image() {
     let Match {
         host, placement, ..
     } = play(flat_map());
-    let log_dir = std::env::var_os("VERA_SKIRMISH_SYNTHETIC_DIR").map(PathBuf::from);
+    let log_dir = artifact_dir("synthetic-skirmish");
     let terrain = StaticGeometry::new(host.terrain(), &CacheStats::default());
     let index = TerrainIndex::new(host.terrain());
     let mut visuals = SceneVisuals::new(host.map().bounds());

@@ -40,7 +40,7 @@ const fn cell(x: i32, y: i32) -> CellCoord {
 
 fn fixture(file: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("scenarios/anytown")
+        .join("tests/fixtures/skirmish-regression")
         .join(file)
 }
 

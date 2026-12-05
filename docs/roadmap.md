@@ -1,5 +1,7 @@
 # VERA Atomic 路线图
 
+当前局内测试使用 [yr-sandbox 手测入口](manual-testing.md)；历史场景验收记录只说明对应旧版本，不能证明当前窗口或性能结果。
+
 更新于 2026 年 12 月 5 日，记录至已合入的 `Locomotor V2`、M4c 阶段与泛对象和资源的独立验收，以及后续 **M4c-3 → M5 → M6 → V2** 规划。阶段编号沿用《原子化 INI 驱动 RTS 引擎》规格书，打勾表示已通过条目所列范围的验证。[文档总索引](README.md) · [总规格](atomic-engine-spec.md)
 
 M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已通过真实地图导入、地面移动、最小客户端、满 1,000 个实体的窗口追加巡逻及逐帧回放验收。M2 前置底座已通过仿真数据布局、表现缓存、模块职责及双平台规模验收。[架构图纸](architecture.md) · [工作区验证](../README.md#工作区与验证)
@@ -200,11 +202,11 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] 完成目标格的原子建造确认、核心 RTS 操控和数据化胜负。规则 V21、状态 V29、录像 V27。[操控与纯 INI 原稿](rts-controls.md)
 - [x] 用 Anytown 零售地图、两个阵营和纯 INI 验收部署、蓝图前置、采矿、生产、战斗及胜负。状态 V30、录像 V28 覆盖地格强攻语义修正，规则编码保持 V21。[启动、回放与性能采样](anytown-skirmish.md)
 - [x] Anytown 用零售建筑格数验证局部相交拒绝与格中心落位。地基、门和常驻动画读取独立 SHP，真实载具验证车体、炮塔及炮管合成，以及平面朝向的 VPL 法线色阶。[视觉配置和验收](anytown-skirmish.md)
-- [ ] 由仓库作者以 Modder 身份试写自定义单位或超武，收集实际配置与调试卡点，确定 M4b 因果检查面板和热重载的首批需求。[试写入口](anytown-skirmish.md#创作者试写)
+- [ ] 由仓库作者以 Modder 身份试写自定义单位或超武，收集实际配置与调试卡点，确定 M4b 因果检查面板和热重载的首批需求。[当前手测入口](manual-testing.md)
 
 ## M4b 完整遭遇战、生态工具与扩展表现
 
-- [x] 接入 F3 因果检查和 F5 沙盒热重载。事件桶、伤害改写、状态与诊断通过只读追踪显示，格式基线保持 Rules V21、State Hash V30、Replay V28。[沙盒使用说明](anytown-skirmish.md#创作者试写)
+- [x] 接入 F3 因果检查和 F5 沙盒热重载。事件桶、伤害改写、状态与诊断通过只读追踪显示，格式基线保持 Rules V21、State Hash V30、Replay V28。[沙盒使用说明](manual-testing.md)
 - [ ] IDE 补全、LSP 与外部可视化工具词典及模块导出留待 Schema 稳定后跟进。
 - [x] 步兵 `Sequence`/`InfDeath`、炮塔跟踪、炮管后坐、粒子和地面残痕接入既有表现提示。客户端按逻辑帧调度音效及 EVA，支持 `.csf` 与 UTF-8 INI 覆盖。沙盒热重载保留当前帧及录制。此批保持 Rules V21、State Hash V30、Replay V28。[零售场景与视觉配置](anytown-skirmish.md) · [音频调度](presentation-audio.md)
 - [x] 遭遇战底座交付分期生产、按期瓦片资源、可破坏占格实体、高地修正、连射、状态自然过期与确定性概率。规则支持相对文件包含和矩形占地。规则 V22、状态 V31、录像 V29，刷新两份 500 帧基准。[配置契约与纯 INI 验收](skirmish-foundation.md)
@@ -237,7 +239,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 泛技能化合同明确生产是技能的真子集：生产特化队列分配和产物放置、出厂，共享技能的可用性和操作账本；队列也可执行仅含效果的研发。[技能](abilities.md) · [生产](production.md)
 
-本切片（#61）已合并，实现局内矢量 HUD、效果器和状态驱动的限时按钮及 `ON HOLD` 状态、Classic AI 的具名 House 条件，以及客户端计时、暂停和 Esc 热键覆层。沿用 Rules V26 / State Hash V35 / Replay V33 基线及两份 500 帧黄金原稿。[侧栏 INI](../crates/engine-client/scenarios/classic-ai/sidebar.ini) · [状态规则](../crates/engine-client/scenarios/classic-ai/rules/extra.ini) · [Classic 用例](../crates/engine-client/tests/classic_m4c.rs)
+本切片（#61）已合并，实现局内矢量 HUD、效果器和状态驱动的限时按钮及 `ON HOLD` 状态、Classic AI 的具名 House 条件，以及客户端计时、暂停和 Esc 热键覆层。沿用 Rules V26 / State Hash V35 / Replay V33 基线及两份 500 帧黄金原稿。[侧栏 INI](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/classic-ai/sidebar.ini) · [状态规则](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/classic-ai/rules/extra.ini) · [Classic 用例](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/tests/classic_m4c.rs)
 
 真实 Anytown 同机位 GPU 离屏读回确认 470/470 个存活资源格属于原始矿格。离屏检查不能代替用户窗口操作和设备音量实测；录像与锁步的暂停和调速限制须按各入口分别验证，不能由局部逻辑用例推断联机窗口行为。
 

@@ -14,11 +14,11 @@ fn retail_samples_deploy_and_fire_in_the_existing_sandbox() {
     assert_eq!(host.sim().health(tank), Some((400, 400)));
     assert_eq!(
         host.sim().position(mcv).unwrap().cell_floor(),
-        CellCoord { x: 4, y: 2 }
+        sandbox_cell(4, 2)
     );
     assert_eq!(
         host.sim().position(tank).unwrap().cell_floor(),
-        CellCoord { x: 7, y: 7 }
+        sandbox_cell(7, 7)
     );
     let config = SidebarConfig::compile(
         "sidebar.ini",
@@ -39,7 +39,7 @@ fn retail_samples_deploy_and_fire_in_the_existing_sandbox() {
     assert_eq!(host.sim().owner(yard), Some(PLAYER));
     assert_eq!(
         host.sim().position(yard).unwrap().cell_floor(),
-        CellCoord { x: 4, y: 2 }
+        sandbox_cell(4, 2)
     );
     assert_eq!(house_counter(host, "PowerSupply"), supply);
     assert_eq!(house_counter(host, "PowerDemand"), demand);
@@ -49,8 +49,8 @@ fn retail_samples_deploy_and_fire_in_the_existing_sandbox() {
         house: HouseId(1),
         template,
         position: Position {
-            x: SimFixed::from_bits((7_i64 << 32) + (1_i64 << 31)),
-            y: SimFixed::from_bits((11_i64 << 32) + (1_i64 << 31)),
+            x: SimFixed::from_bits((87_i64 << 32) + (1_i64 << 31)),
+            y: SimFixed::from_bits((61_i64 << 32) + (1_i64 << 31)),
         },
     }])
     .unwrap();
@@ -93,8 +93,7 @@ fn tracked_sandbox_units_crush_hostile_infantry_but_not_allies() {
                 .sim()
                 .entities()
                 .find(|&id| {
-                    host.sim().position(id).map(|p| p.cell_floor())
-                        == Some(CellCoord { x: 9, y: 8 })
+                    host.sim().position(id).map(|p| p.cell_floor()) == Some(sandbox_cell(9, 8))
                 })
                 .unwrap();
             let before: Vec<_> = host.sim().entities().collect();
@@ -103,8 +102,8 @@ fn tracked_sandbox_units_crush_hostile_infantry_but_not_allies() {
                 house,
                 template: host.symbols().template(name).unwrap(),
                 position: Position {
-                    x: center(x),
-                    y: center(y),
+                    x: center(x + 80),
+                    y: center(y + 50),
                 },
             };
             let mover_spawn = spawn(template_name, PLAYER, 8, 8);
@@ -133,7 +132,7 @@ fn tracked_sandbox_units_crush_hostile_infantry_but_not_allies() {
             host.step(&[Command::Move {
                 house: PLAYER,
                 entities: vec![mover],
-                target: CellCoord { x: 12, y: 8 },
+                target: sandbox_cell(12, 8),
                 append: false,
             }])
             .unwrap();
@@ -141,7 +140,7 @@ fn tracked_sandbox_units_crush_hostile_infantry_but_not_allies() {
             for _ in 0..600 {
                 let mover_cell = host.sim().position(mover).unwrap().cell_floor();
                 let victim_cell = host.sim().position(victim).map(|p| p.cell_floor());
-                entered_gate |= mover_cell == CellCoord { x: 10, y: 8 };
+                entered_gate |= mover_cell == sandbox_cell(10, 8);
                 if victim_house == PLAYER {
                     assert!(victim_cell.is_some(), "{template_name} removed an ally");
                     assert_ne!(victim_cell, Some(mover_cell), "allies share a cell");
@@ -170,10 +169,21 @@ fn tracked_sandbox_units_crush_hostile_infantry_but_not_allies() {
 
 #[test]
 #[ignore = "reads installed retail archives from VERA_ASSET_ROOT"]
-fn retail_samples_decode_from_the_grid_asset_stack() {
+fn retail_samples_decode_from_the_retail_asset_stack() {
+    use engine_assets::{
+        ArchiveSource,
+        csf_file::{CsfFile, MAX_CSF_BYTES},
+    };
     use engine_client::visuals::{AssetLimits, VisualAssets};
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").expect("retail asset directory"));
-    let source = crate::support::retail::open_grid_sources(Some(&root)).unwrap();
+    let source = crate::support::retail::open_visual_sources(&root).unwrap();
+    let language = source.cameo_source().unwrap();
+    let csf = ["ra2md.csf", "ra2.csf"]
+        .into_iter()
+        .find_map(|name| language.read(name, MAX_CSF_BYTES).unwrap())
+        .expect("default language archive must contain a CSF");
+    let csf = CsfFile::from_bytes(&csf).unwrap();
+    assert!(csf.get("Name:HTNK").is_some());
     let session = session();
     let host = &session.host;
     let config = VisualConfig::compile(
