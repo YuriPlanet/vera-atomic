@@ -86,6 +86,6 @@ wire Move 的 `(23,12)` 结果，也不要把落点不同归为舍入。两份�
 均逐格比较，不把它们当成 31 个独立角色，也不将与参考存在差异的轨迹写成一致。
 上表的 PR1 阶段标签和数值保留当时观测；后续 PR2 实测的同车重发和唯一近岸点击控制不改写原 wire 输入。
 
-维护时运行 `cargo test -p engine-sim --test pathfinding_parity --locked -- --nocapture`。
+维护时运行 `cargo test -p engine-sim --test movement --locked -- suite::pathfinding_parity --nocapture`。
 输出包含逐角色采样轨迹、全案工作计数和诊断。上表保留 PR1 实测数字，
 不把后来 PR2 的变化回填为当时的轨迹。
