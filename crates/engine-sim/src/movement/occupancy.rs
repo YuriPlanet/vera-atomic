@@ -46,6 +46,9 @@ pub(super) struct Occupancy {
     owners: Vec<Option<SlotHandle>>,
     footprint_words: Vec<u64>,
     footprint_count: usize,
+    /// Stationary ground occupants used by the rebuildable zone index.
+    structural_words: Vec<u64>,
+    structural_count: usize,
 }
 impl Occupancy {
     pub(super) fn new(bounds: Option<engine_map::CellBounds>) -> Self {
@@ -54,6 +57,8 @@ impl Occupancy {
             owners: vec![None; bounds.map_or(0, |b| b.len())],
             footprint_words: vec![0; bounds.map_or(0, |b| b.len().div_ceil(64))],
             footprint_count: 0,
+            structural_words: vec![0; bounds.map_or(0, |b| b.len().div_ceil(64))],
+            structural_count: 0,
         }
     }
     pub(super) fn owner(&self, cell: CellCoord) -> Option<SlotHandle> {
@@ -68,6 +73,41 @@ impl Occupancy {
                 let index = index.as_usize();
                 self.footprint_words[index / 64] & (1_u64 << (index % 64)) != 0
             })
+    }
+    pub(super) fn is_structural(&self, cell: CellCoord) -> bool {
+        self.bounds
+            .and_then(|bounds| bounds.index(cell))
+            .is_some_and(|index| {
+                let index = index.as_usize();
+                self.structural_words[index / 64] & (1_u64 << (index % 64)) != 0
+            })
+    }
+    pub(super) fn has_structural(&self) -> bool {
+        self.structural_count != 0
+    }
+
+    pub(super) fn set_structural(&mut self, cell: CellCoord, value: bool) -> bool {
+        let index = self.index(cell);
+        let bit = 1_u64 << (index % 64);
+        let word = &mut self.structural_words[index / 64];
+        let previous = *word & bit != 0;
+        if value {
+            assert!(
+                self.owners[index].is_some(),
+                "structural cell has no occupant"
+            );
+            *word |= bit;
+        } else {
+            *word &= !bit;
+        }
+        if previous != value {
+            if value {
+                self.structural_count += 1;
+            } else {
+                self.structural_count -= 1;
+            }
+        }
+        previous != value
     }
     fn index(&self, cell: CellCoord) -> usize {
         self.bounds
@@ -97,6 +137,10 @@ impl Occupancy {
         assert_eq!(self.owners[index], Some(entity), "occupancy owner mismatch");
         self.owners[index] = None;
         let bit = 1_u64 << (index % 64);
+        if self.structural_words[index / 64] & bit != 0 {
+            self.structural_words[index / 64] &= !bit;
+            self.structural_count -= 1;
+        }
         if self.footprint_words[index / 64] & bit != 0 {
             self.footprint_words[index / 64] &= !bit;
             self.footprint_count -= 1;

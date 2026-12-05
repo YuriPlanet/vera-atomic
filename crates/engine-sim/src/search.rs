@@ -9,7 +9,9 @@ mod smooth;
 mod zones;
 
 pub(super) use smooth::smooth_path;
-pub(super) use zones::{ZoneCache, ZoneWork};
+pub(super) use zones::{
+    ChunkCorridor, ComponentResult, ZoneCache, ZoneQueryError, ZoneRequest, ZoneWork,
+};
 
 pub(super) const SEARCH_LIMIT: usize = 100_000;
 pub(super) const FORMATION_LIMIT: usize = 65_536;
@@ -72,11 +74,48 @@ struct Visit {
     parent: Option<CellCoord>,
 }
 
+#[derive(Clone, Copy, Default)]
+struct CostVisit {
+    stamp: u32,
+    value: Option<(u64, u64)>,
+}
+
+/// Per-request cache; stamps keep subsequent searches independent.
+#[derive(Default)]
+pub(super) struct PathCostCache {
+    entries: Vec<CostVisit>,
+    stamp: u32,
+}
+
+impl PathCostCache {
+    pub(super) fn begin(&mut self, len: usize) {
+        self.entries.resize(len, CostVisit::default());
+        if self.stamp == u32::MAX {
+            self.entries.fill(CostVisit::default());
+            self.stamp = 0;
+        }
+        self.stamp += 1;
+    }
+
+    pub(super) fn get(&self, index: usize) -> Option<Option<(u64, u64)>> {
+        let entry = self.entries.get(index)?;
+        (entry.stamp == self.stamp).then_some(entry.value)
+    }
+
+    pub(super) fn insert(&mut self, index: usize, value: Option<(u64, u64)>) {
+        self.entries[index] = CostVisit {
+            stamp: self.stamp,
+            value,
+        };
+    }
+}
+
 #[derive(Default)]
 pub(super) struct SearchWorkspace {
     open: BinaryHeap<Reverse<(u64, u64, u64, CellCoord)>>,
     visits: Vec<Visit>,
     stamp: u32,
+    pub(super) cost_cache: PathCostCache,
     pub(super) zones: ZoneCache,
 }
 
@@ -115,10 +154,30 @@ impl SearchWorkspace {
         )
     }
 
+    #[cfg(test)]
     pub(super) fn find_weighted_path(
         &mut self,
         map: &StaticMap,
         (start, target): (CellCoord, CellCoord),
+        profile: &SearchProfile<'_>,
+        weight: impl FnMut(CellCoord, bool, &mut usize) -> Result<Option<(u64, u64)>, SearchFailure>,
+        remaining_pops: &mut usize,
+        path: &mut VecDeque<CellCoord>,
+    ) -> Result<(), SearchFailure> {
+        self.find_weighted_path_in(
+            map,
+            (start, target, None),
+            profile,
+            weight,
+            remaining_pops,
+            path,
+        )
+    }
+
+    pub(super) fn find_weighted_path_in(
+        &mut self,
+        map: &StaticMap,
+        (start, target, corridor): (CellCoord, CellCoord, Option<&ChunkCorridor>),
         profile: &SearchProfile<'_>,
         mut weight: impl FnMut(CellCoord, bool, &mut usize) -> Result<Option<(u64, u64)>, SearchFailure>,
         remaining_pops: &mut usize,
@@ -127,7 +186,9 @@ impl SearchWorkspace {
         path.clear();
         let bounds = map.bounds().ok_or(SearchFailure::NoPath)?;
         let start_index = bounds.index(start).ok_or(SearchFailure::NoPath)?;
-        if bounds.index(target).is_none() {
+        if bounds.index(target).is_none()
+            || corridor.is_some_and(|area| !area.contains(start) || !area.contains(target))
+        {
             return Err(SearchFailure::NoPath);
         }
         if start != target && weight(target, false, remaining_pops)?.is_none() {
@@ -176,6 +237,9 @@ impl SearchWorkspace {
                     continue;
                 };
                 let next = CellCoord { x, y };
+                if corridor.is_some_and(|area| !area.contains(next)) {
+                    continue;
+                }
                 let passable = |point| {
                     map.cell(point).is_some_and(|terrain| {
                         profile

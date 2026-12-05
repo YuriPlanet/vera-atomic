@@ -126,6 +126,7 @@ impl Sim {
                 .as_mut()
                 .unwrap()
                 .facing = facing;
+            self.refresh_zone_structure(entity);
             self.presentation_teleport(entity);
         }
     }
