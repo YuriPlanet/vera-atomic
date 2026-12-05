@@ -1,13 +1,15 @@
 param(
     [Parameter(Mandatory)] [string] $Binary,
-    [Parameter(Mandatory)] [string] $OutputDirectory
+    [Parameter(Mandatory)] [string] $OutputDirectory,
+    [ValidateSet('default', 'objects')] [string] $Suite = 'default'
 )
 
 $ErrorActionPreference = 'Stop'
 $executable = (Resolve-Path -LiteralPath $Binary).Path
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-$profiles = @('mixed', 'burst', 'status', 'production', 'abilities', 'yielding', 'mixed-combat-off', 'mixed-combat-on')
+$profiles = if ($Suite -eq 'objects') { @('objects') } else { @('mixed', 'burst', 'status', 'production', 'abilities', 'yielding', 'mixed-combat-off', 'mixed-combat-on') }
 $artifactNames = @('environment.txt') + @($profiles | ForEach-Object { "$_.hashes"; "$_.log" })
+if ($Suite -eq 'objects') { $artifactNames += 'objects.vareplay' }
 foreach ($name in $artifactNames) {
     if (Test-Path -LiteralPath (Join-Path $destination $name)) {
         throw "Scale artifact already exists: $name in $destination"
@@ -56,6 +58,9 @@ foreach ($profile in $profiles) {
         if ($process.ExitCode -ne 0) { throw "Scale scenario failed: $profile" }
         if ($peakBytes -le 0) { throw "No working set sample for $profile" }
         if (@(Get-Content -LiteralPath $hashes).Count -ne 500) { throw "Expected 500 hashes for $profile" }
+        if ($Suite -eq 'objects' -and !(Test-Path -LiteralPath (Join-Path $destination 'objects.vareplay') -PathType Leaf)) {
+            throw 'Missing objects replay'
+        }
     } finally {
         $process.Dispose()
     }
