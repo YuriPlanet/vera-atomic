@@ -5,6 +5,8 @@
 
 use super::{NEIGHBORS, SearchFailure, SearchProfile};
 use engine_map::{CellBounds, CellCoord, StaticMap};
+mod chunks;
+pub(crate) use chunks::{ChunkCorridor, ComponentResult, ZoneQueryError, ZoneRequest};
 
 const CACHE_CAPACITY: usize = 8;
 const PROJECTION_LIMIT: usize = 65_536;
@@ -27,6 +29,7 @@ pub(crate) struct ZoneCache {
     entries: Vec<Zones>,
     next: usize,
     queue: Vec<u32>,
+    chunks: chunks::ChunkCache,
 }
 
 fn coord(bounds: CellBounds, index: usize) -> CellCoord {
@@ -105,6 +108,28 @@ fn build(
 }
 
 impl ZoneCache {
+    pub(crate) fn mark_structural_change(&mut self, cell: CellCoord) {
+        self.chunks.mark_dirty(cell);
+    }
+    pub(crate) fn expire_structural_query(&mut self, frame: u64) {
+        self.chunks.expire(frame);
+    }
+
+    /// Return a complete structural component. Contact-capable obstacles are
+    /// tested per request by the supplied closure; budget failure is unknown.
+    pub(crate) fn structural_component(
+        &mut self,
+        map: &StaticMap,
+        request: ZoneRequest,
+        profile: &SearchProfile<'_>,
+        structural: impl Fn(CellCoord) -> bool,
+        blocked: impl FnMut(CellCoord, &mut usize) -> Result<bool, SearchFailure>,
+        budget: &mut usize,
+    ) -> Result<ComponentResult<'_>, ZoneQueryError> {
+        self.chunks
+            .component(map, request, profile, structural, blocked, budget)
+    }
+
     pub(crate) fn cold_build_cells(&self, map: &StaticMap, profile: &SearchProfile<'_>) -> usize {
         let key = mask(profile);
         if self
@@ -118,13 +143,14 @@ impl ZoneCache {
         }
     }
 
-    pub(super) fn hash(&self, h: &mut crate::hash::Fnv) {
+    pub(crate) fn hash(&self, h: &mut crate::hash::Fnv) {
         h.u64(self.entries.len() as u64);
         for entry in &self.entries {
             h.u8(entry.surfaces);
             h.u32(u32::from(entry.mask));
         }
         h.u64(self.next as u64);
+        self.chunks.hash(h);
     }
 
     fn ensure(
@@ -207,51 +233,69 @@ impl ZoneCache {
             return Ok(requested);
         }
         work.rejected += 1;
-        let min = bounds.min();
-        let (x0, y0) = (i64::from(min.x), i64::from(min.y));
-        let (x1, y1) = (
-            x0 + bounds.width() as i64 - 1,
-            y0 + bounds.height() as i64 - 1,
-        );
-        let (tx, ty) = (i64::from(requested.x), i64::from(requested.y));
-        let min_dx = (tx - tx.clamp(x0, x1)).abs();
-        let first = min_dx + (ty - ty.clamp(y0, y1)).abs();
-        let max_dx = (tx - x0).abs().max((tx - x1).abs());
-        let last = max_dx + (ty - y0).abs().max((ty - y1).abs());
-        for radius in first..=last {
-            let low = y0.max(ty - (radius - min_dx));
-            let high = y1.min(ty + (radius - min_dx));
-            let gap = radius - max_dx;
-            let (first_rows, second_rows) = if gap <= 0 {
-                (low..=high, None)
-            } else {
-                (low..=high.min(ty - gap), Some(low.max(ty + gap)..=high))
-            };
-            for y in first_rows.chain(second_rows.into_iter().flatten()) {
-                let dx = radius - (y - ty).abs();
-                for x in [tx - dx, tx + dx] {
-                    if x < x0 || x > x1 {
-                        continue;
-                    }
-                    if work.projection_checks >= PROJECTION_LIMIT {
-                        return Err(SearchFailure::Budget);
-                    }
-                    work.projection_checks += 1;
-                    let cell = CellCoord {
-                        x: x as i32,
-                        y: y as i32,
-                    };
-                    if zone_at(cell) == source_zone && (cell == start || !occupied(cell)) {
-                        return Ok(cell);
-                    }
-                    if dx == 0 {
-                        break;
-                    }
+        project(
+            bounds,
+            start,
+            requested,
+            |cell| zone_at(cell) == source_zone,
+            occupied,
+            work,
+        )
+    }
+}
+
+fn project(
+    bounds: CellBounds,
+    start: CellCoord,
+    requested: CellCoord,
+    reachable: impl Fn(CellCoord) -> bool,
+    occupied: impl Fn(CellCoord) -> bool,
+    work: &mut ZoneWork,
+) -> Result<CellCoord, SearchFailure> {
+    let min = bounds.min();
+    let (x0, y0) = (i64::from(min.x), i64::from(min.y));
+    let (x1, y1) = (
+        x0 + bounds.width() as i64 - 1,
+        y0 + bounds.height() as i64 - 1,
+    );
+    let (tx, ty) = (i64::from(requested.x), i64::from(requested.y));
+    let min_dx = (tx - tx.clamp(x0, x1)).abs();
+    let first = min_dx + (ty - ty.clamp(y0, y1)).abs();
+    let max_dx = (tx - x0).abs().max((tx - x1).abs());
+    let last = max_dx + (ty - y0).abs().max((ty - y1).abs());
+    for radius in first..=last {
+        let low = y0.max(ty - (radius - min_dx));
+        let high = y1.min(ty + (radius - min_dx));
+        let gap = radius - max_dx;
+        let (first_rows, second_rows) = if gap <= 0 {
+            (low..=high, None)
+        } else {
+            (low..=high.min(ty - gap), Some(low.max(ty + gap)..=high))
+        };
+        for y in first_rows.chain(second_rows.into_iter().flatten()) {
+            let dx = radius - (y - ty).abs();
+            for x in [tx - dx, tx + dx] {
+                if x < x0 || x > x1 {
+                    continue;
+                }
+                if work.projection_checks >= PROJECTION_LIMIT {
+                    return Err(SearchFailure::Budget);
+                }
+                work.projection_checks += 1;
+                let cell = CellCoord {
+                    x: x as i32,
+                    y: y as i32,
+                };
+                if reachable(cell) && (cell == start || !occupied(cell)) {
+                    return Ok(cell);
+                }
+                if dx == 0 {
+                    break;
                 }
             }
         }
-        Err(SearchFailure::NoPath)
     }
+    Err(SearchFailure::NoPath)
 }
 
 #[cfg(test)]

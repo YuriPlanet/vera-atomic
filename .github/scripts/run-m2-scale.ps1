@@ -27,6 +27,7 @@ if ($IsWindows) {
     lscpu | Add-Content -LiteralPath $environment
 }
 
+$failures = [System.Collections.Generic.List[string]]::new()
 foreach ($profile in $profiles) {
     $hashes = Join-Path $destination "$profile.hashes"
     $report = Join-Path $destination "$profile.log"
@@ -38,8 +39,9 @@ foreach ($profile in $profiles) {
     foreach ($argument in @('bench', 'm2-scale', $profile, $hashes)) {
         $start.ArgumentList.Add($argument)
     }
-    $process = [Diagnostics.Process]::Start($start)
+    $process = $null
     try {
+        $process = [Diagnostics.Process]::Start($start)
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
         $peakBytes = 0L
@@ -61,7 +63,14 @@ foreach ($profile in $profiles) {
         if ($Suite -eq 'objects' -and !(Test-Path -LiteralPath (Join-Path $destination 'objects.vareplay') -PathType Leaf)) {
             throw 'Missing objects replay'
         }
+    } catch {
+        $message = "Scale scenario ${profile}: $($_.Exception.Message)"
+        $failures.Add($message)
+        $message | Tee-Object -FilePath $report -Append
     } finally {
-        $process.Dispose()
+        if ($null -ne $process) { $process.Dispose() }
     }
+}
+if ($failures.Count -gt 0) {
+    throw "Scale scenarios failed: $($failures -join '; ')"
 }

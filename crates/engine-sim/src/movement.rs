@@ -13,13 +13,14 @@ mod motion_commit;
 mod occupancy;
 mod orders;
 mod path_cost;
+mod path_search;
 mod relocation;
 mod residual;
 pub(super) mod straight;
 mod yielding;
 
 use super::path_queue::PathQueue;
-use super::search::SearchWorkspace;
+use super::search::{SearchWorkspace, ZoneCache};
 use super::storage::{BitSet, DenseSparseSet};
 use super::*;
 use occupancy::{MotionReservations, Occupancy};
@@ -53,7 +54,14 @@ pub struct MovementWork {
     pub requests: usize,
     pub search_pops: usize,
     pub searches_by_urgency: [usize; 3],
+    pub search_batch_peak: usize,
+    pub search_parallel_batches: usize,
+    pub corridor_searches: usize,
+    pub corridor_fallbacks: usize,
+    pub corridor_checks: usize,
+    pub corridor_deferred: usize,
     pub path_cost_checks: usize,
+    pub path_cost_cache_hits: usize,
     pub straight_checks: usize,
     pub pending: usize,
     pub candidate_checks: usize,
@@ -178,7 +186,10 @@ pub(super) struct Movement {
     combat_slots: Vec<u32>,
     moved_this_frame: BitSet,
     requests: PathQueue,
-    search: SearchWorkspace,
+    zones: ZoneCache,
+    search_workers: Vec<SearchWorkspace>,
+    search_jobs: Vec<path_search::PathTask>,
+    search_worker_count: usize,
     picked: Vec<u32>,
     pick_stamp: u32,
     work: MovementWork,
@@ -295,7 +306,13 @@ impl Movement {
         self.occupancy.mark_footprint(cell, entity);
     }
     pub(super) fn release_extra(&mut self, entity: SlotHandle, cell: CellCoord) {
+        self.set_zone_structure(cell, false);
         self.occupancy.remove(cell, entity);
+    }
+    pub(super) fn set_zone_structure(&mut self, cell: CellCoord, value: bool) {
+        if self.occupancy.set_structural(cell, value) {
+            self.zones.mark_structural_change(cell);
+        }
     }
     pub(super) fn has_anchor(&self, entity: SlotHandle) -> bool {
         self.anchors
@@ -359,6 +376,7 @@ impl Movement {
             && exclusive
             && let Some(cell) = anchor.cell
         {
+            self.set_zone_structure(cell, false);
             self.occupancy.remove(cell, entity);
         }
         if let Some(unit) = self.units.remove(entity.slot) {
@@ -392,6 +410,14 @@ impl Movement {
 }
 
 impl Sim {
+    /// Configure parallel path-search workers without changing logical state.
+    pub fn set_pathfinding_workers(&mut self, workers: usize) -> bool {
+        if !(1..=8).contains(&workers) {
+            return false;
+        }
+        self.movement.search_worker_count = workers;
+        true
+    }
     pub(super) fn actual_ground_occupant(&self, cell: CellCoord) -> Option<SlotHandle> {
         let entity = self.movement.occupancy.owner(cell)?;
         (self.is_alive_slot(entity)
@@ -403,6 +429,7 @@ impl Sim {
     }
     /// Suspend incompatible queued searches and wake them only on a profile edge.
     pub(super) fn ground_locomotor_changed(&mut self, entity: SlotHandle) {
+        self.refresh_zone_structure(entity);
         let Some(unit) = self.movement.units.get_mut(entity.slot) else {
             return;
         };

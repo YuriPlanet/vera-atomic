@@ -15,7 +15,7 @@ pub(crate) fn smooth_path(
     map: &StaticMap,
     start: CellCoord,
     profile: &SearchProfile<'_>,
-    occupied: impl Fn(CellCoord) -> bool,
+    mut occupied: impl FnMut(CellCoord) -> bool,
     edge_ok: impl Fn(CellCoord, CellCoord) -> bool,
     path: &mut VecDeque<CellCoord>,
 ) -> usize {
@@ -43,7 +43,7 @@ pub(crate) fn smooth_path(
                             to,
                             profile.surfaces,
                             profile.speed_by_land,
-                            &occupied,
+                            &mut occupied,
                         )
                 },
             );

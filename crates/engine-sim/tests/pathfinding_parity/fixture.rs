@@ -84,7 +84,7 @@ pub struct Resend {
     pub final_cell: CellCoord,
 }
 
-fn sections(text: &str) -> BTreeMap<&str, Fields<'_>> {
+pub(super) fn sections(text: &str) -> BTreeMap<&str, Fields<'_>> {
     let mut sections = BTreeMap::<&str, Fields<'_>>::new();
     let mut current = None;
     for line in engine_schema::ini_text::lines(text) {
@@ -118,7 +118,7 @@ fn integer<T: std::str::FromStr>(text: &str) -> T {
     text.parse()
         .unwrap_or_else(|_| panic!("invalid integer {text}"))
 }
-fn coord(text: &str) -> CellCoord {
+pub(super) fn coord(text: &str) -> CellCoord {
     let (x, y) = text.split_once(',').expect("fixture x,y");
     CellCoord {
         x: integer(x),
