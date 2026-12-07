@@ -62,7 +62,7 @@ fn turn_rate_updates_facing_before_motion() {
 
 #[test]
 fn occupied_corner_after_reservation_returns_to_anchor_and_replans() {
-    let rules = compile_ini("corner.ini", "[Locomotor:T]\nMode=GroundTrack\nSpeed=0.25\n[Entity:Tank]\nLocomotor=T\nComponents=Transform,CommandQueue\n").unwrap().rules;
+    let rules = compile_ini("corner.ini", "[Pathfinding]\nCornerMode=Strict\n[Locomotor:T]\nMode=GroundTrack\nSpeed=0.25\n[Entity:Tank]\nLocomotor=T\nComponents=Transform,CommandQueue\n").unwrap().rules;
     let mut sim = Sim::try_new_on_map(
         rules,
         vec![HouseSetup {
@@ -312,11 +312,13 @@ fn authored_surfaces_control_spawn_and_crossing() {
         })
         .collect();
     let world = std::sync::Arc::new(engine_map::StaticMap::from_cells(cells).unwrap());
+    // A blocked target uses Adjacent; choose the first foreign-surface cell so
+    // its reachable neighbor is the boundary being tested.
     for (name, origin, target, valid_spawn, expected_x) in [
         ("Ground", 2, 3, false, 2),
         ("Water", 0, 1, false, 0),
-        ("Ground", 0, 3, true, 1),
-        ("Water", 3, 0, true, 2),
+        ("Ground", 0, 2, true, 1),
+        ("Water", 3, 1, true, 2),
         ("Both", 0, 3, true, 3),
         ("Both", 3, 0, true, 0),
     ] {

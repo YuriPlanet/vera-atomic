@@ -113,6 +113,7 @@ impl Movement {
             }
             let profile = SearchProfile {
                 surfaces: locomotor.surfaces.0,
+                corner_mode: rules.pathfinding.corner_mode,
                 speed_by_land: &locomotor.speed_by_land,
                 nav_clearance: locomotor.nav_clearance,
             };
@@ -227,51 +228,13 @@ impl Sim {
             }
             let profile = SearchProfile {
                 surfaces: locomotor.surfaces.0,
+                corner_mode: self.rules.pathfinding.corner_mode,
                 speed_by_land: &locomotor.speed_by_land,
                 nav_clearance: locomotor.nav_clearance,
             };
-            let cold_cells = self.movement.zones.cold_build_cells(&map, &profile);
-            if cold_cells > zone_cells_left {
-                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
-                let unit = self.movement.units.get_mut(entity.slot).unwrap();
-                unit.request = Some(request);
-                deferred.push(request);
-                self.movement.work.zone_build_deferred += 1;
-                continue;
-            }
-            zone_cells_left -= cold_cells;
             let mut zone_work = ZoneWork::default();
             let old_claim =
                 claimed_destination(unit, self.entities.positions[entity.slot as usize]);
-            let mut needs_projection = self.movement.zones.needs_projection(
-                &map,
-                start,
-                requested,
-                &profile,
-                &mut zone_work,
-            );
-            if needs_projection {
-                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
-            }
-            if needs_projection && claims.is_none() {
-                claims = Some(initial_claims(self));
-            }
-            let locomotor = &self.rules.locomotors[locomotor_index];
-            let profile = SearchProfile {
-                surfaces: locomotor.surfaces.0,
-                speed_by_land: &locomotor.speed_by_land,
-                nav_clearance: locomotor.nav_clearance,
-            };
-            // Select projection candidates only after the structural query:
-            // either the exact component or the static fallback owns the
-            // single bounded candidate scan.
-            let mut projected = if needs_projection {
-                Err(SearchFailure::NoPath)
-            } else {
-                Ok(requested)
-            };
-            let mut component_projected = false;
-            let unit = self.movement.units.get(entity.slot).unwrap();
             let urgency = self
                 .rules
                 .pathfinding
@@ -279,6 +242,104 @@ impl Sim {
                 .partition_point(|step| *step <= unit.replans)
                 .saturating_sub(1)
                 .min(2);
+            let mut goal_budget = SEARCH_LIMIT;
+            let mut goal_checks = 0;
+            let context = path_cost::PathCostContext {
+                mover: entity,
+                excluded: &[],
+                profile: &profile,
+                nonexclusive,
+                urgency,
+                access,
+            };
+            let goal_blocked = match self.path_goal_blocked(
+                &context,
+                requested,
+                &mut goal_budget,
+                &mut goal_checks,
+            ) {
+                Ok(blocked) => blocked,
+                Err(SearchFailure::Budget) => {
+                    self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                    self.movement.units.get_mut(entity.slot).unwrap().request = Some(request);
+                    deferred.push(request);
+                    self.movement.diagnostics.push(MovementDiagnostic {
+                        frame: self.frame,
+                        entity: self.registry.id(entity),
+                        kind: MovementDiagnosticKind::SearchBudget,
+                    });
+                    continue;
+                }
+                Err(SearchFailure::NoPath) => true,
+            };
+            self.movement.work.path_cost_checks += goal_checks;
+            let adjacent_only = goal_blocked
+                && self.rules.pathfinding.blocked_goal == engine_schema::BlockedGoal::Adjacent;
+            let may_project = if goal_blocked {
+                adjacent_only
+            } else {
+                self.rules.pathfinding.unreachable_goal == engine_schema::UnreachableGoal::Project
+            };
+            if !goal_blocked || may_project {
+                let cold_cells = self.movement.zones.cold_build_cells(&map, &profile);
+                if cold_cells > zone_cells_left {
+                    self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                    let unit = self.movement.units.get_mut(entity.slot).unwrap();
+                    unit.request = Some(request);
+                    deferred.push(request);
+                    self.movement.work.zone_build_deferred += 1;
+                    continue;
+                }
+                zone_cells_left -= cold_cells;
+            }
+            let mut needs_projection = goal_blocked
+                || self.movement.zones.needs_projection(
+                    &map,
+                    start,
+                    requested,
+                    &profile,
+                    &mut zone_work,
+                );
+            if needs_projection && may_project {
+                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+            }
+            if needs_projection && may_project && claims.is_none() {
+                claims = Some(initial_claims(self));
+            }
+            let locomotor = &self.rules.locomotors[locomotor_index];
+            let profile = SearchProfile {
+                surfaces: locomotor.surfaces.0,
+                corner_mode: self.rules.pathfinding.corner_mode,
+                speed_by_land: &locomotor.speed_by_land,
+                nav_clearance: locomotor.nav_clearance,
+            };
+            // Choose a static candidate before querying structural reachability.
+            let mut projected = if needs_projection {
+                Err(SearchFailure::NoPath)
+            } else {
+                Ok(requested)
+            };
+            if needs_projection && may_project {
+                let mut zones = std::mem::take(&mut self.movement.zones);
+                projected = zones.target_with_policy(
+                    &map,
+                    (start, requested),
+                    &profile,
+                    |cell| {
+                        !nonexclusive
+                            && projection_blocked(
+                                self,
+                                claims.as_deref().unwrap_or_default(),
+                                cell,
+                                entity,
+                            )
+                    },
+                    &mut zone_work,
+                    adjacent_only,
+                );
+                self.movement.zones = zones;
+            }
+            let unit = self.movement.units.get(entity.slot).unwrap();
             let direct_candidate = !needs_projection
                 && unit.replans == 0
                 && unit.reserved.is_none()
@@ -304,7 +365,7 @@ impl Sim {
                         direct: true,
                         dynamic_unreachable: false,
                         projected: Ok(requested),
-                        remaining: SEARCH_LIMIT,
+                        remaining: goal_budget,
                         probe: None,
                     },
                 )
@@ -316,10 +377,11 @@ impl Sim {
             let has_structural = !nonexclusive && self.movement.occupancy.has_structural();
             let mut corridor = None;
             let mut dynamic_unreachable = false;
-            let mut remaining = probe.map_or(SEARCH_LIMIT, |probe| probe.remaining);
+            let mut remaining = probe.map_or(goal_budget, |probe| probe.remaining);
             if !nonexclusive
                 && !probe.is_some_and(|probe| probe.clear)
                 && start != requested
+                && (!needs_projection || (may_project && projected.is_ok()))
                 && (has_structural || long_route)
             {
                 let conditional = has_structural && !locomotor.crush_tags.is_empty();
@@ -334,7 +396,7 @@ impl Sim {
                     &map,
                     ZoneRequest {
                         start,
-                        requested,
+                        requested: projected.unwrap_or(requested),
                         resume,
                     },
                     &profile,
@@ -367,11 +429,15 @@ impl Sim {
                     }
                     Ok(ComponentResult::Disconnected(component)) => {
                         self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
-                        if needs_projection {
+                        if needs_projection && may_project
+                            || !goal_blocked
+                                && self.rules.pathfinding.unreachable_goal
+                                    == engine_schema::UnreachableGoal::Project
+                        {
                             if claims.is_none() {
                                 claims = Some(initial_claims(self));
                             }
-                            projected = component.target(
+                            projected = component.target_with_policy(
                                 start,
                                 requested,
                                 |cell| {
@@ -384,20 +450,25 @@ impl Sim {
                                         )
                                 },
                                 &mut zone_work,
+                                adjacent_only,
                             );
-                            component_projected = true;
                             corridor = long_route.then(|| component.chunk_corridor());
                         } else {
                             // A dynamic seal is not a reason to walk toward
                             // it or report a projected arrival.
                             projected = Err(SearchFailure::NoPath);
-                            dynamic_unreachable = true;
+                            dynamic_unreachable = !needs_projection;
                             zone_work.rejected += 1;
                         }
                         needs_projection = true;
                     }
                     Err(ZoneQueryError::Budget) if resume.is_some() => {
                         defer_query = true;
+                    }
+                    Err(ZoneQueryError::Budget | ZoneQueryError::Busy)
+                        if needs_projection && has_structural =>
+                    {
+                        projected = Err(SearchFailure::Budget);
                     }
                     // Conditional blockers may change; unknown falls back to
                     // a full fine search rather than becoming a zone rejection.
@@ -411,32 +482,6 @@ impl Sim {
                     self.movement.work.corridor_deferred += 1;
                     continue;
                 }
-            }
-            if needs_projection && !component_projected && !dynamic_unreachable {
-                let locomotor = &self.rules.locomotors[locomotor_index];
-                let profile = SearchProfile {
-                    surfaces: locomotor.surfaces.0,
-                    speed_by_land: &locomotor.speed_by_land,
-                    nav_clearance: locomotor.nav_clearance,
-                };
-                let mut zones = std::mem::take(&mut self.movement.zones);
-                projected = zones.target(
-                    &map,
-                    start,
-                    requested,
-                    &profile,
-                    |cell| {
-                        !nonexclusive
-                            && projection_blocked(
-                                self,
-                                claims.as_deref().unwrap_or_default(),
-                                cell,
-                                entity,
-                            )
-                    },
-                    &mut zone_work,
-                );
-                self.movement.zones = zones;
             }
             self.movement.work.zone_rejects += zone_work.rejected;
             self.movement.work.zone_build_cells += zone_work.built_cells;
@@ -473,7 +518,7 @@ impl Sim {
                 },
                 corridor,
             });
-            if needs_projection {
+            if needs_projection && may_project {
                 self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
             }
         }

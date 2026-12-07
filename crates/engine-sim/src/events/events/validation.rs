@@ -27,6 +27,16 @@ fn valid_ground_surfaces(surfaces: engine_schema::SurfaceMask) -> bool {
     surfaces.0 & 3 != 0 && surfaces.0 & !7 == 0
 }
 
+fn validate_pathfinding(profile: &engine_schema::PathfindingDef, unsupported: &mut InitError) {
+    if let Some(field) = profile.invalid_runtime_field() {
+        unsupported.reject(
+            RuntimeUnsupported::Pathfinding,
+            None,
+            RuntimeUnsupportedReason::Field(field),
+        );
+    }
+}
+
 /// Capability checks belong to the executor, not the static compiler.
 pub(crate) fn compute_unsupported(
     rules: &Rules,
@@ -34,6 +44,7 @@ pub(crate) fn compute_unsupported(
     has_map: bool,
 ) -> InitError {
     let mut unsupported = InitError::default();
+    validate_pathfinding(&rules.pathfinding, &mut unsupported);
     let mut effect_validation = effects::EventValidation::default();
     for (id, entity) in rules.templates().iter().enumerate() {
         let template = TemplateId(id as u32);
@@ -419,3 +430,31 @@ use support::*;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod pathfinding_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_runtime_pathfinding_is_rejected_before_scene_construction() {
+        for (orthogonal, diagonal, urgency) in [
+            (0, 1, [0, 1, 2]),
+            (10, 9, [0, 1, 2]),
+            (10, 21, [0, 1, 2]),
+            (10, 10, [0, 0, 2]),
+        ] {
+            let pathfinding = engine_schema::PathfindingDef {
+                orthogonal_step_cost: orthogonal,
+                diagonal_step_cost: diagonal,
+                replan_urgency_steps: urgency,
+                ..engine_schema::PathfindingDef::default()
+            };
+            let mut errors = InitError::default();
+            validate_pathfinding(&pathfinding, &mut errors);
+            assert_eq!(
+                errors.unsupported_operations,
+                [RuntimeUnsupported::Pathfinding]
+            );
+        }
+    }
+}

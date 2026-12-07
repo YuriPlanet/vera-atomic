@@ -1,12 +1,12 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 
 #[test]
-fn squad_button_spawns_five_and_snapshot_preserves_their_actual_subcell_positions() {
+fn squad_button_spawns_five_with_three_slots_per_cell_and_preserves_positions() {
     let mut session = session();
     let host = &mut session.host;
     let console = entity(host, "SandboxConsole");
@@ -60,12 +60,19 @@ fn squad_button_spawns_five_and_snapshot_preserves_their_actual_subcell_position
         host.step(&[]).unwrap();
     }
     let snapshot = host.snapshot();
-    let mut slots = BTreeSet::new();
+    let mut cells: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
     let mut positions = BTreeSet::new();
     for id in group {
-        let (at, slot, _) = host.sim().ground_subcell(id).unwrap();
-        assert_eq!(at, goal);
-        assert!(slots.insert(slot));
+        assert!(
+            host.sim()
+                .movement_status(id)
+                .is_some_and(|status| status.arrivals > 0)
+        );
+        let (at, slot, capacity) = host.sim().ground_subcell(id).unwrap();
+        assert_eq!(capacity, engine_schema::SubCellSlots::Three);
+        assert!(slot < 3);
+        assert!((at.x - goal.x).abs() <= 1 && (at.y - goal.y).abs() <= 1);
+        assert!(cells.entry((at.x, at.y)).or_default().insert(slot));
         let position = host.sim().position(id).unwrap();
         let xy = (position.x.to_bits(), position.y.to_bits());
         assert!(positions.insert(xy));
@@ -76,5 +83,6 @@ fn squad_button_spawns_five_and_snapshot_preserves_their_actual_subcell_position
             .unwrap();
         assert_eq!((rendered.x, rendered.y), xy);
     }
-    assert_eq!(slots.into_iter().collect::<Vec<_>>(), vec![0, 1, 2, 3, 4]);
+    assert!(cells.len() >= 2);
+    assert!(cells.values().all(|slots| slots.len() <= 3));
 }

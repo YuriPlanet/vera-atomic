@@ -4,15 +4,24 @@
 //! Bounded fixed-point line traversal for direct ground movement.
 use super::{CellCoord, Position, SimFixed, StaticMap};
 
-pub(crate) fn open_cross(
+pub(crate) fn open_cross_configured(
     map: &StaticMap,
     from: CellCoord,
     to: CellCoord,
     surfaces: u8,
     speed_by_land: &[i64; 9],
-    nav_clearance: u8,
+    navigation: (u8, engine_schema::CornerMode),
     mut occupied: impl FnMut(CellCoord) -> bool,
 ) -> bool {
+    let (nav_clearance, corner_mode) = navigation;
+    let terrain_available = |cell| {
+        if !crate::search::clearance_ok(map, cell, nav_clearance) {
+            return false;
+        }
+        map.cell(cell).is_some_and(|terrain| {
+            terrain.allows_surface(surfaces) && speed_by_land[usize::from(terrain.land_type)] > 0
+        })
+    };
     let mut available = |cell| {
         crate::search::clearance_ok(map, cell, nav_clearance)
             && map.cell(cell).is_some_and(|terrain| {
@@ -21,12 +30,25 @@ pub(crate) fn open_cross(
                     && !occupied(cell)
             })
     };
-    map.can_cross_surfaces(from, to, surfaces)
-        && available(to)
+    map.can_cross_surfaces_with_corner(
+        from,
+        to,
+        surfaces,
+        corner_mode == engine_schema::CornerMode::Loose,
+    ) && available(to)
         && (from.x == to.x
             || from.y == to.y
-            || (available(CellCoord { x: from.x, y: to.y })
-                && available(CellCoord { x: to.x, y: from.y })))
+            || match corner_mode {
+                engine_schema::CornerMode::Loose => true,
+                engine_schema::CornerMode::TerrainOnly => {
+                    terrain_available(CellCoord { x: from.x, y: to.y })
+                        && terrain_available(CellCoord { x: to.x, y: from.y })
+                }
+                engine_schema::CornerMode::Strict => {
+                    available(CellCoord { x: from.x, y: to.y })
+                        && available(CellCoord { x: to.x, y: from.y })
+                }
+            })
 }
 
 pub(crate) fn center(cell: CellCoord) -> Position {

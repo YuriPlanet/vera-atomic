@@ -52,10 +52,10 @@ fn unique_reference_click_has_one_nearest_shore_candidate() {
         .collect();
     assert_eq!(frames, [1, 2, 3, 4]);
 
-    // Retail resolves a revealed-map click before emitting a wire Move. The
-    // Atomic public Move below receives the raw requested cell and resolves
-    // it during movement; only the observable final position is compared.
+    // The reference click resolves before the wire Move. Feed that observed
+    // resolved cell to Atomic; a raw blocked-water target is a different input.
     for (frame, final_cell) in frames.into_iter().zip(expected) {
+        assert_ne!(requested, final_cell);
         let mut case = fixture("island-projection");
         case.map = StaticMap::from_cells(
             (0..32)
@@ -77,7 +77,7 @@ fn unique_reference_click_has_one_nearest_shore_candidate() {
         case.moves = vec![Move {
             actor: 0,
             frame,
-            target: requested,
+            target: final_cell,
         }];
         let result = execute(&case, RULES);
         assert!(
@@ -92,6 +92,18 @@ fn unique_reference_click_has_one_nearest_shore_candidate() {
             "frame {frame}"
         );
         assert_eq!(result.actors[0].house, Some(HouseId(0)));
+
+        // The raw reference click is one cell from shore, so Adjacent can
+        // produce the same result without claiming the inputs are identical.
+        case.moves[0].target = requested;
+        let raw = execute(&case, RULES);
+        assert_eq!(raw.actors[0].cells.last(), Some(&final_cell));
+
+        // Further out there is no traversable neighbor. Adjacent must not
+        // silently become a whole-map projection.
+        case.moves[0].target = cell(23, 12);
+        let distant = execute(&case, RULES);
+        assert_eq!(distant.actors[0].cells.last(), Some(&cell(6, 12)));
     }
 }
 
@@ -525,8 +537,9 @@ fn blocked_near_gate_falls_back_to_the_far_gate_within_the_shared_budget() {
 
 #[test]
 fn sparse_island_projection_scans_once_and_stably_stops_at_the_reachable_cell() {
+    let rules = RULES.replace("[Pathfinding]", "[Pathfinding]\nUnreachableGoal=Project");
     let compiled =
-        compile_ini("zone-sparse-island.ini", &format!("{RULES}\n{EXTRA_RULES}")).unwrap();
+        compile_ini("zone-sparse-island.ini", &format!("{rules}\n{EXTRA_RULES}")).unwrap();
     let spawn = |name: &str, x, y| InitialEntitySpawn {
         surface_id: 0,
         cell: cell(x, y),
@@ -643,7 +656,8 @@ fn a_resumed_coarse_query_does_not_starve_a_short_order_during_topology_churn() 
     let mut deferred = sim.movement_work().corridor_deferred;
     let short_start = sim.position(short).unwrap();
     let mut short_moved_early = false;
-    let mut owner_fine_or_budget = false;
+    let owner_start = sim.position(owner).unwrap();
+    let mut owner_progress_or_budget = false;
     for frame in 2..=20 {
         let commands = if let Some(entity) = changing_wall.take() {
             vec![Command::Despawn { entity }]
@@ -669,21 +683,11 @@ fn a_resumed_coarse_query_does_not_starve_a_short_order_during_topology_churn() 
         if frame < 9 && sim.position(short) != Some(short_start) {
             short_moved_early = true;
         }
-        if frame >= 9
-            && sim
-                .movement_status(short)
-                .is_some_and(|status| status.arrivals > 0)
-        {
-            owner_fine_or_budget |= sim
-                .movement_work()
-                .searches_by_urgency
-                .iter()
-                .any(|&count| count > 0)
-                || sim.movement_diagnostics().iter().any(|item| {
-                    item.entity == Some(owner)
-                        && item.kind == engine_sim::MovementDiagnosticKind::SearchBudget
-                });
-        }
+        owner_progress_or_budget |= sim.position(owner) != Some(owner_start)
+            || sim.movement_diagnostics().iter().any(|item| {
+                item.entity == Some(owner)
+                    && item.kind == engine_sim::MovementDiagnosticKind::SearchBudget
+            });
     }
     assert!(
         deferred > 0,
@@ -694,7 +698,8 @@ fn a_resumed_coarse_query_does_not_starve_a_short_order_during_topology_churn() 
         "short order waited for the owner to expire"
     );
     assert!(
-        owner_fine_or_budget,
-        "the invalidated owner did not fall back or report its budget"
+        owner_progress_or_budget,
+        "the invalidated owner did not advance or report its budget"
     );
+    assert!(sim.movement_status(short).unwrap().arrivals > 0);
 }

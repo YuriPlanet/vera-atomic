@@ -12,6 +12,7 @@ mod suite {
     mod movement_turn_attachment;
     mod nav_clearance;
     mod pathfinding_feel;
+    mod pathfinding_m5a;
     mod pathfinding_parity;
     mod subcell_occupancy;
     mod zone_budget;

@@ -296,36 +296,21 @@ impl Sim {
         else {
             return;
         };
-        if !map.can_cross_surfaces(from, cell, profile.surfaces.0)
-            || [from, cell].into_iter().any(|point| {
-                !crate::search::clearance_ok(map, point, profile.nav_clearance)
-                    || map
-                        .cell(point)
-                        .is_none_or(|terrain| !terrain_allows(Some(profile), terrain))
-            })
+        if !crate::search::clearance_ok(map, from, profile.nav_clearance)
+            || map
+                .cell(from)
+                .is_none_or(|terrain| !terrain_allows(Some(profile), terrain))
+            || !straight::open_cross_configured(
+                map,
+                from,
+                cell,
+                profile.surfaces.0,
+                &profile.speed_by_land,
+                (profile.nav_clearance, self.rules.pathfinding.corner_mode),
+                |point| point != cell && self.movement.occupancy.any(point),
+            )
         {
             return;
-        }
-        if from.x != cell.x && from.y != cell.y {
-            for side in [
-                CellCoord {
-                    x: from.x,
-                    y: cell.y,
-                },
-                CellCoord {
-                    x: cell.x,
-                    y: from.y,
-                },
-            ] {
-                if !crate::search::clearance_ok(map, side, profile.nav_clearance)
-                    || self.movement.occupancy.any(side)
-                    || map
-                        .cell(side)
-                        .is_none_or(|terrain| !terrain_allows(Some(profile), terrain))
-                {
-                    return;
-                }
-            }
         }
         let before = *budget;
         match self.contact_candidates(mover, cell, budget) {

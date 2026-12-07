@@ -4,9 +4,52 @@
 //! Singleton configuration for ground path-search costs and escalation.
 use super::parse::{Index, Parse, Reader, list};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BlockedGoal {
+    Adjacent,
+    Fail,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UnreachableGoal {
+    Stop,
+    Project,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CornerMode {
+    Loose,
+    TerrainOnly,
+    Strict,
+}
+
+macro_rules! parse_policy {
+    ($name:ty { $($value:literal => $variant:path),+ $(,)? }) => {
+        impl Parse for $name {
+            fn parse(text: &str, _: &mut Index) -> Result<Self, String> {
+                match text.trim() {
+                    $($value => Ok($variant),)+
+                    _ => Err(format!("invalid {} {text}", stringify!($name))),
+                }
+            }
+        }
+    };
+}
+parse_policy!(BlockedGoal { "Adjacent" => BlockedGoal::Adjacent, "Fail" => BlockedGoal::Fail });
+parse_policy!(UnreachableGoal { "Stop" => UnreachableGoal::Stop, "Project" => UnreachableGoal::Project });
+parse_policy!(CornerMode { "Loose" => CornerMode::Loose, "TerrainOnly" => CornerMode::TerrainOnly, "Strict" => CornerMode::Strict });
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PathfindingDef {
-    /// Positive costs added to the 10/14 base edge length.
+    pub orthogonal_step_cost: u32,
+    pub diagonal_step_cost: u32,
+    pub target_cell_cost: bool,
+    pub blocked_goal: BlockedGoal,
+    pub unreachable_goal: UnreachableGoal,
+    pub corner_mode: CornerMode,
+    pub path_delay: u16,
+    pub enemy_occupied_cost: u32,
+    /// Additional costs measured in integer multiples of the orthogonal step.
     pub moving_ally_cost: u32,
     pub jammed_ally_cost: u32,
     pub route_around_ally_cost: u32,
@@ -22,15 +65,64 @@ pub struct PathfindingDef {
 impl Default for PathfindingDef {
     fn default() -> Self {
         Self {
+            orthogonal_step_cost: 1000,
+            diagonal_step_cost: 1004,
+            target_cell_cost: true,
+            blocked_goal: BlockedGoal::Adjacent,
+            unreachable_goal: UnreachableGoal::Stop,
+            corner_mode: CornerMode::Loose,
+            path_delay: 8,
+            enemy_occupied_cost: 20,
             moving_ally_cost: 1,
             jammed_ally_cost: 4,
             route_around_ally_cost: 1000,
-            crushable_cost: 8,
-            idle_ally_cost: 20,
+            crushable_cost: 60,
+            idle_ally_cost: 8,
             blocked_neighbor_penalty: 4,
             jam_lookahead_hops: 10,
             replan_urgency_steps: [0, 1, 2],
         }
+    }
+}
+
+fn valid_urgency_steps(steps: [u8; 3]) -> bool {
+    steps[0] == 0 && steps[0] < steps[1] && steps[1] < steps[2]
+}
+
+fn valid_step_ratio(orthogonal: u32, diagonal: u32) -> bool {
+    u64::from(diagonal) >= u64::from(orthogonal) && u64::from(diagonal) <= u64::from(orthogonal) * 2
+}
+
+impl PathfindingDef {
+    fn positive_costs(&self) -> [(&'static str, u32); 8] {
+        [
+            ("OrthogonalStepCost", self.orthogonal_step_cost),
+            ("DiagonalStepCost", self.diagonal_step_cost),
+            ("EnemyOccupiedCost", self.enemy_occupied_cost),
+            ("MovingAllyCost", self.moving_ally_cost),
+            ("JammedAllyCost", self.jammed_ally_cost),
+            ("RouteAroundAllyCost", self.route_around_ally_cost),
+            ("CrushableCost", self.crushable_cost),
+            ("IdleAllyCost", self.idle_ally_cost),
+        ]
+    }
+
+    /// Validate fields relied on by ground search after direct rule mutation.
+    pub fn invalid_runtime_field(&self) -> Option<&'static str> {
+        if let Some((key, _)) = self
+            .positive_costs()
+            .into_iter()
+            .find(|(_, value)| *value == 0)
+        {
+            return Some(key);
+        }
+        if !valid_step_ratio(self.orthogonal_step_cost, self.diagonal_step_cost) {
+            return Some("DiagonalStepCost");
+        }
+        if !valid_urgency_steps(self.replan_urgency_steps) {
+            return Some("ReplanUrgencySteps");
+        }
+        None
     }
 }
 
@@ -47,7 +139,7 @@ impl Parse for UrgencySteps {
                 .map_err(|_| "invalid urgency threshold".to_string())
         };
         let steps = [parse(first)?, parse(second)?, parse(third)?];
-        if steps[0] != 0 || steps[0] >= steps[1] || steps[1] >= steps[2] {
+        if !valid_urgency_steps(steps) {
             return Err("ReplanUrgencySteps must start at 0 and increase strictly".into());
         }
         Ok(Self(steps))
@@ -57,6 +149,28 @@ impl Parse for UrgencySteps {
 pub(super) fn compile(reader: &mut Reader<'_>) -> PathfindingDef {
     let defaults = PathfindingDef::default();
     let result = PathfindingDef {
+        orthogonal_step_cost: reader
+            .optional("OrthogonalStepCost")
+            .unwrap_or(defaults.orthogonal_step_cost),
+        diagonal_step_cost: reader
+            .optional("DiagonalStepCost")
+            .unwrap_or(defaults.diagonal_step_cost),
+        target_cell_cost: reader
+            .optional("TargetCellCost")
+            .unwrap_or(defaults.target_cell_cost),
+        blocked_goal: reader
+            .optional("BlockedGoal")
+            .unwrap_or(defaults.blocked_goal),
+        unreachable_goal: reader
+            .optional("UnreachableGoal")
+            .unwrap_or(defaults.unreachable_goal),
+        corner_mode: reader
+            .optional("CornerMode")
+            .unwrap_or(defaults.corner_mode),
+        path_delay: reader.optional("PathDelay").unwrap_or(defaults.path_delay),
+        enemy_occupied_cost: reader
+            .optional("EnemyOccupiedCost")
+            .unwrap_or(defaults.enemy_occupied_cost),
         moving_ally_cost: reader
             .optional("MovingAllyCost")
             .unwrap_or(defaults.moving_ally_cost),
@@ -82,17 +196,18 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> PathfindingDef {
             .optional::<UrgencySteps>("ReplanUrgencySteps")
             .map_or(defaults.replan_urgency_steps, |steps| steps.0),
     };
-    for (key, value) in [
-        ("MovingAllyCost", result.moving_ally_cost),
-        ("JammedAllyCost", result.jammed_ally_cost),
-        ("RouteAroundAllyCost", result.route_around_ally_cost),
-        ("CrushableCost", result.crushable_cost),
-        ("IdleAllyCost", result.idle_ally_cost),
-    ] {
+    for (key, value) in result.positive_costs() {
         if value == 0
             && let Some(field) = reader.section.fields.get(key)
         {
             reader.report(field, format!("{key} must be positive"));
+        }
+    }
+    if !valid_step_ratio(result.orthogonal_step_cost, result.diagonal_step_cost) {
+        for key in ["OrthogonalStepCost", "DiagonalStepCost"] {
+            if let Some(field) = reader.section.fields.get(key) {
+                reader.report(field, "DiagonalStepCost must be between OrthogonalStepCost and twice OrthogonalStepCost");
+            }
         }
     }
     result

@@ -260,11 +260,35 @@ impl StaticMap {
     }
     /// Cross one adjacent cell, requiring both cardinal paths for a diagonal.
     pub fn can_cross_surfaces(&self, from: CellCoord, to: CellCoord, surfaces: u8) -> bool {
+        self.can_cross_surfaces_with_corner(from, to, surfaces, false)
+    }
+
+    /// Loose diagonals check both endpoints and their directional edge bits.
+    pub fn can_cross_surfaces_with_corner(
+        &self,
+        from: CellCoord,
+        to: CellCoord,
+        surfaces: u8,
+        loose: bool,
+    ) -> bool {
         let delta = (
             i64::from(to.x) - i64::from(from.x),
             i64::from(to.y) - i64::from(from.y),
         );
         if delta.0.abs() == 1 && delta.1.abs() == 1 {
+            if loose {
+                let (Some(a), Some(b)) = (self.cell(from), self.cell(to)) else {
+                    return false;
+                };
+                let x = if delta.0 > 0 { (0, 2) } else { (2, 0) };
+                let y = if delta.1 > 0 { (1, 3) } else { (3, 1) };
+                return a.allows_surface(surfaces)
+                    && b.allows_surface(surfaces)
+                    && a.edges & (1 << x.0) != 0
+                    && b.edges & (1 << x.1) != 0
+                    && a.edges & (1 << y.0) != 0
+                    && b.edges & (1 << y.1) != 0;
+            }
             let x = CellCoord { x: to.x, y: from.y };
             let y = CellCoord { x: from.x, y: to.y };
             return self.can_cross_surfaces(from, x, surfaces)
@@ -313,3 +337,45 @@ mod lzo;
 pub mod native;
 pub mod retail;
 pub mod theater;
+
+#[cfg(test)]
+mod corner_tests {
+    use super::*;
+
+    #[test]
+    fn loose_diagonal_preserves_endpoints_and_directional_edges() {
+        let c = |x, y| CellCoord { x, y };
+        let ground = TerrainCell {
+            height: 0,
+            blocked: false,
+            edges: 15,
+            land_type: 0,
+        };
+        let wall = TerrainCell {
+            blocked: true,
+            ..ground
+        };
+        let map = StaticMap::from_cells(vec![
+            (c(0, 0), ground),
+            (c(1, 0), wall),
+            (c(0, 1), wall),
+            (c(1, 1), ground),
+        ])
+        .unwrap();
+        assert!(!map.can_cross_surfaces(c(0, 0), c(1, 1), 1));
+        assert!(map.can_cross_surfaces_with_corner(c(0, 0), c(1, 1), 1, true));
+        let closed = TerrainCell {
+            edges: ground.edges & !1,
+            ..ground
+        };
+        let map = StaticMap::from_cells(vec![
+            (c(0, 0), closed),
+            (c(1, 0), ground),
+            (c(0, 1), ground),
+            (c(1, 1), ground),
+        ])
+        .unwrap();
+        assert!(!map.can_cross_surfaces_with_corner(c(0, 0), c(1, 1), 1, true));
+        assert!(!map.can_cross_surfaces_with_corner(c(1, 1), c(0, 0), 1, true));
+    }
+}

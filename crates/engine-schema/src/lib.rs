@@ -10,11 +10,12 @@ mod rule_sources;
 pub use rule_compiler::MAX_COLLISION_TAGS;
 pub use rule_compiler::{
     AbilityCost, AbilityDef, AreaLayer, AreaPriorityDef, AreaShape, AreaSort, ArmorDef,
-    CastStepDef, ConditionDef, DataLinkDef, EffectDef, ElevationModelDef, EntityDef, EventDef,
-    FilterDef, LocomotorDef, PathfindingDef, QueueManagerDef, RouteCycleDef, RouteCycleSource,
-    OccupiedSurfacePolicy, SearchAreaDef, SplashShape, StatusDef, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef,
-    TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef,
-    ValueExprDef, VectorMotionDef, WarheadDef, WeaponSlotDef, slope_speed_resolves,
+    BlockedGoal, CastStepDef, ConditionDef, CornerMode, DataLinkDef, EffectDef, ElevationModelDef,
+    EntityDef, EventDef, FilterDef, LocomotorDef, OccupiedSurfacePolicy, PathfindingDef,
+    QueueManagerDef, RouteCycleDef, RouteCycleSource, SearchAreaDef, SplashShape, StatusDef,
+    SurfaceLinkDef, SurfacePoint, SurfaceSpanDef, TileEffectDef, TileResourceDef, TypedTables,
+    UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef, UnreachableGoal, ValueExprDef,
+    VectorMotionDef, WarheadDef, WeaponSlotDef, slope_speed_resolves,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, Color, Component,
@@ -233,7 +234,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 32]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 34]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

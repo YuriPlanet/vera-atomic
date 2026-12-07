@@ -666,7 +666,18 @@ record!(super::SurfaceLinkDef {
     to,
     entry_mask
 });
+plain_enum!(super::BlockedGoal { super::BlockedGoal::Adjacent => 0, super::BlockedGoal::Fail => 1 });
+plain_enum!(super::UnreachableGoal { super::UnreachableGoal::Stop => 0, super::UnreachableGoal::Project => 1 });
+plain_enum!(super::CornerMode { super::CornerMode::Loose => 0, super::CornerMode::TerrainOnly => 1, super::CornerMode::Strict => 2 });
 record!(super::PathfindingDef {
+    orthogonal_step_cost,
+    diagonal_step_cost,
+    target_cell_cost,
+    blocked_goal,
+    unreachable_goal,
+    corner_mode,
+    path_delay,
+    enemy_occupied_cost,
     moving_ally_cost,
     jammed_ally_cost,
     route_around_ally_cost,
@@ -736,7 +747,7 @@ record!(CellQueryDef {
 });
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 32];
+    let mut out = vec![0x56, 0x41, 0, 34];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);

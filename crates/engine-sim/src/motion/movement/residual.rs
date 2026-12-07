@@ -199,13 +199,13 @@ impl Sim {
             let mut count = 0;
             let clear = straight::trace(at, position, &mut 2, |a, b| {
                 if count == crossed.len()
-                    || !straight::open_cross(
+                    || !straight::open_cross_configured(
                         map,
                         a,
                         b,
                         locomotor.surfaces.0,
                         &locomotor.speed_by_land,
-                        locomotor.nav_clearance,
+                        (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
                         |cell| {
                             self.movement
                                 .reservations
@@ -241,10 +241,21 @@ impl Sim {
                 crossed,
             }
         } else {
-            if !map.can_cross_surfaces(from, to, locomotor.surfaces.0) || !allows(to) {
+            if !straight::open_cross_configured(
+                map,
+                from,
+                to,
+                locomotor.surfaces.0,
+                &locomotor.speed_by_land,
+                (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
+                |_| false,
+            ) {
                 return;
             }
-            if to.x != from.x && to.y != from.y {
+            if self.rules.pathfinding.corner_mode == engine_schema::CornerMode::Strict
+                && to.x != from.x
+                && to.y != from.y
+            {
                 for side in [
                     CellCoord { x: from.x, y: to.y },
                     CellCoord { x: to.x, y: from.y },

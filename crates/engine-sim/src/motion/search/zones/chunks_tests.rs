@@ -35,6 +35,7 @@ fn structural_gate_changes_connectivity_and_contact_can_open_it() {
     let speeds = [1; 9];
     let profile = SearchProfile {
         surfaces: 1,
+        corner_mode: engine_schema::CornerMode::Strict,
         speed_by_land: &speeds,
         nav_clearance: 1,
     };
@@ -106,6 +107,7 @@ fn exhausted_stable_search_resumes_until_connectivity_is_known() {
     let speeds = [1; 9];
     let profile = SearchProfile {
         surfaces: 1,
+        corner_mode: engine_schema::CornerMode::Strict,
         speed_by_land: &speeds,
         nav_clearance: 1,
     };

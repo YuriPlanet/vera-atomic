@@ -19,7 +19,9 @@ fn can_yield(unit: &Unit) -> bool {
 impl Sim {
     /// Stop adjacent to an idle ally at the goal if it has no legal side exit.
     pub(super) fn should_settle_near_goal(&self, entity: SlotHandle) -> bool {
-        if !self.is_alive_slot(entity) {
+        if self.rules.pathfinding.blocked_goal != engine_schema::BlockedGoal::Adjacent
+            || !self.is_alive_slot(entity)
+        {
             return false;
         }
         let Some(unit) = self.movement.units.get(entity.slot) else {
@@ -87,13 +89,13 @@ impl Sim {
         else {
             return false;
         };
-        if !straight::open_cross(
+        if !straight::open_cross_configured(
             map,
             current,
             target,
             locomotor.surfaces.0,
             &locomotor.speed_by_land,
-            locomotor.nav_clearance,
+            (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
             |candidate| candidate != target && self.movement.cell_occupied(candidate),
         ) {
             return false;
@@ -147,13 +149,16 @@ impl Sim {
                     continue;
                 };
                 let cell = CellCoord { x, y };
-                if straight::open_cross(
+                if straight::open_cross_configured(
                     map,
                     target,
                     cell,
                     blocker_locomotor.surfaces.0,
                     &blocker_locomotor.speed_by_land,
-                    blocker_locomotor.nav_clearance,
+                    (
+                        blocker_locomotor.nav_clearance,
+                        self.rules.pathfinding.corner_mode,
+                    ),
                     |candidate| {
                         if candidate == cell {
                             self.movement
@@ -322,13 +327,13 @@ impl Sim {
                 continue;
             }
             if forbidden.binary_search(&cell).is_err()
-                && straight::open_cross(
+                && straight::open_cross_configured(
                     map,
                     blocked,
                     cell,
                     locomotor.surfaces.0,
                     &locomotor.speed_by_land,
-                    locomotor.nav_clearance,
+                    (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
                     |candidate| {
                         if candidate == cell {
                             self.movement
@@ -352,13 +357,13 @@ impl Sim {
         let mut used_forward = false;
         if destination.is_none()
             && let Some((cell, true)) = forward
-            && straight::open_cross(
+            && straight::open_cross_configured(
                 map,
                 blocked,
                 cell,
                 locomotor.surfaces.0,
                 &locomotor.speed_by_land,
-                locomotor.nav_clearance,
+                (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
                 |candidate| {
                     if candidate == cell {
                         self.movement

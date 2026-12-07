@@ -26,7 +26,7 @@ pub use cell_query::{
     CellSelector,
 };
 pub use navigation::{OccupiedSurfacePolicy, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef};
-pub use pathfinding::PathfindingDef;
+pub use pathfinding::{BlockedGoal, CornerMode, PathfindingDef, UnreachableGoal};
 pub use structured::RuleField;
 pub use terrain::{LandType, LandTypeMask, SurfaceMask};
 mod value_expr;

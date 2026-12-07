@@ -12,7 +12,7 @@ impl Sim {
         append: bool,
         kind: OrderKind,
     ) -> bool {
-        let Some(map) = self.map.as_ref() else {
+        let Some(map) = self.map.clone() else {
             self.reject_move();
             return false;
         };
@@ -20,9 +20,7 @@ impl Sim {
             || entities.is_empty()
             || points.is_empty()
             || points.len() > MAX_WAYPOINTS
-            || points
-                .iter()
-                .any(|&p| !map.cell(p).is_some_and(|c| !c.blocked))
+            || points.iter().any(|&p| map.cell(p).is_none())
         {
             self.reject_move();
             return false;
@@ -94,6 +92,69 @@ impl Sim {
                     .expect("validated actor")
             })
             .collect();
+        // Check authored targets with the same hard/soft occupancy rules as
+        // the path runner, excluding members of this formation.
+        let mut target_blocked = vec![vec![false; members.len()]; points.len()];
+        let mut target_budget = FORMATION_LIMIT.saturating_sub(contact_checks);
+        let mut target_checks = 0;
+        for (point_index, &point) in points.iter().enumerate() {
+            for (member_index, (&entity, &id)) in members.iter().zip(&profiles).enumerate() {
+                let locomotor = &self.rules.locomotors[id.0 as usize];
+                let profile = crate::search::SearchProfile {
+                    surfaces: locomotor.surfaces.0,
+                    corner_mode: self.rules.pathfinding.corner_mode,
+                    speed_by_land: &locomotor.speed_by_land,
+                    nav_clearance: locomotor.nav_clearance,
+                };
+                let context = super::super::path_cost::PathCostContext {
+                    mover: entity,
+                    profile: &profile,
+                    nonexclusive: self.nonexclusive_entity(entity),
+                    urgency: 0,
+                    access: self.ground_access(entity),
+                    excluded: &members,
+                };
+                match self.path_goal_blocked(
+                    &context,
+                    point,
+                    &mut target_budget,
+                    &mut target_checks,
+                ) {
+                    Ok(blocked) => target_blocked[point_index][member_index] = blocked,
+                    Err(_) => {
+                        self.movement.work.path_cost_checks += target_checks;
+                        self.movement.diagnostics.push(MovementDiagnostic {
+                            frame: self.frame,
+                            entity: None,
+                            kind: MovementDiagnosticKind::FormationBudget,
+                        });
+                        return false;
+                    }
+                }
+            }
+        }
+        self.movement.work.path_cost_checks += target_checks;
+        let entry_checks = FORMATION_LIMIT - target_budget;
+        if source.len() == 1
+            && (target_blocked.iter().any(|blocked| blocked[0])
+                || (kind == OrderKind::Move
+                    && points.len() == 1
+                    && self.rules.pathfinding.blocked_goal == engine_schema::BlockedGoal::Fail))
+        {
+            let entity = source[0];
+            let armed = !self.rules.templates()
+                [self.entities.templates[entity.slot as usize].0 as usize]
+                .weapon_slots
+                .is_empty();
+            let entity_kind = if kind == OrderKind::AttackMove && !armed {
+                OrderKind::Move
+            } else {
+                kind
+            };
+            self.install_movement_order(entity, points.to_vec(), append, entity_kind);
+            self.movement.work.orders_accepted += 1;
+            return true;
+        }
         let source_cell = |entity: SlotHandle| {
             self.movement.anchors[entity.slot as usize]
                 .as_ref()
@@ -170,26 +231,71 @@ impl Sim {
             }
             layout_land[layout] |= masks[i];
         }
-        let available = |entity: SlotHandle, cell: CellCoord| {
-            let index = members.binary_search(&entity).expect("validated actor");
-            let id = profiles[index];
-            let locomotor = &self.rules.locomotors[id.0 as usize];
-            crate::search::clearance_ok(map, cell, locomotor.nav_clearance)
-                && map.cell(cell).is_some_and(|c| {
-                    c.allows_surface(locomotor.surfaces.0)
-                        && locomotor
-                            .speed_by_land
-                            .get(c.land_type as usize)
-                            .is_some_and(|speed| *speed > 0)
-                })
-        };
         let mut assigned = vec![Vec::with_capacity(points.len()); source.len()];
-        for &target in points {
+        for (point_index, &target) in points.iter().enumerate() {
+            let blocked_target = target_blocked[point_index].iter().any(|&blocked| blocked);
+            if blocked_target {
+                let per_actor: Vec<_> = source
+                    .iter()
+                    .map(|entity| {
+                        target_blocked[point_index]
+                            [members.binary_search(entity).expect("validated actor")]
+                    })
+                    .collect();
+                let destinations =
+                    if self.rules.pathfinding.blocked_goal == engine_schema::BlockedGoal::Fail {
+                        vec![target; source.len()]
+                    } else {
+                        let starts: Vec<_> = cells
+                            .iter()
+                            .zip(&assigned)
+                            .map(|(&cell, path)| path.last().copied().unwrap_or(cell))
+                            .collect();
+                        match self.blocked_formation_destinations(
+                            &map,
+                            &source,
+                            &members,
+                            &starts,
+                            &accesses,
+                            &layouts,
+                            target,
+                            &per_actor,
+                            entry_checks,
+                        ) {
+                            Ok(destinations) => destinations,
+                            Err(kind) => {
+                                self.movement.diagnostics.push(MovementDiagnostic {
+                                    frame: self.frame,
+                                    entity: None,
+                                    kind,
+                                });
+                                return false;
+                            }
+                        }
+                    };
+                for (assigned, destination) in assigned.iter_mut().zip(destinations) {
+                    assigned.push(destination);
+                }
+                continue;
+            }
+            let available = |entity: SlotHandle, cell: CellCoord| {
+                let index = members.binary_search(&entity).expect("validated actor");
+                let id = profiles[index];
+                let locomotor = &self.rules.locomotors[id.0 as usize];
+                crate::search::clearance_ok(&map, cell, locomotor.nav_clearance)
+                    && map.cell(cell).is_some_and(|c| {
+                        c.allows_surface(locomotor.surfaces.0)
+                            && locomotor
+                                .speed_by_land
+                                .get(c.land_type as usize)
+                                .is_some_and(|speed| *speed > 0)
+                    })
+            };
             let mut snapshots = DenseSparseSet::default();
             let mut any_assigned = DenseSparseSet::<()>::default();
             let mut nonexclusive_assigned = DenseSparseSet::<()>::default();
             let mut destinations = vec![None; source.len()];
-            let mut checked = contact_checks;
+            let mut checked = entry_checks;
             let mut exhausted = false;
             // A shared-layout move explicitly aimed at one cell first fills
             // that cell's compatible slots. Whole-cell formations retain the
@@ -271,7 +377,7 @@ impl Sim {
             }
             if !exhausted && destinations.iter().any(Option::is_none) {
                 let mut matcher =
-                    FormationMatcher::new(&masks, &layouts, &clearances, destinations, map);
+                    FormationMatcher::new(&masks, &layouts, &clearances, destinations, &map);
                 formation_candidates(bounds, target, |cell| {
                     if formation_spend(&mut checked).is_err() {
                         exhausted = true;
@@ -296,7 +402,7 @@ impl Sim {
                             return false;
                         }
                         let candidate = layout_access[layout].expect("known layout");
-                        let class = matcher.class(map, cell, land + 9 * layout);
+                        let class = matcher.class(&map, cell, land + 9 * layout);
                         if matcher.accepts(class)
                             && matcher.remaining_by_layout[layout] != 0
                             && layout_land[layout] & (1 << (land + 9 * layout)) != 0
@@ -307,7 +413,7 @@ impl Sim {
                         }
                     }
                     if let Some(access) = access {
-                        let class = matcher.class(map, cell, land + 9 * layout_class(access));
+                        let class = matcher.class(&map, cell, land + 9 * layout_class(access));
                         while claim_formation_slot(snapshot, access) {
                             if matcher.offer(cell, class, &mut checked).is_err() {
                                 exhausted = true;

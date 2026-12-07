@@ -136,7 +136,7 @@ fn corridor() -> StaticMap {
 
 #[test]
 fn residual_crosses_a_free_corner_but_never_an_occupied_cell() {
-    let ini = BASE
+    let ini = format!("[Pathfinding]\nCornerMode=Strict\n{BASE}")
         .replace("Speed=0.5", "Speed=0.75")
         .replace("TurnRate=4096", "TurnRate=32768")
         .replace("MoveWhileTurningAngle=45", "MoveWhileTurningAngle=180")
@@ -253,7 +253,7 @@ fn smoothed_detour_replans_after_dynamic_blocker() {
 #[test]
 fn side_yield_is_allied_and_near_full_target_completes() {
     let ini = format!(
-        "[Pathfinding]\nIdleAllyCost=1\nBlockedNeighborPenalty=0\n{}",
+        "[Pathfinding]\nCornerMode=Strict\nDiagonalStepCost=2000\nIdleAllyCost=1\nBlockedNeighborPenalty=0\n{}",
         BASE.replace("TurnRate=4096", "TurnRate=32768")
             .replace("MoveWhileTurningAngle=45", "MoveWhileTurningAngle=180")
     );
@@ -364,7 +364,7 @@ fn centroid_formation_preserves_mixed_surface_compatibility() {
 
 #[test]
 fn disconnected_target_projects_to_nearest_reachable_zone() {
-    let ini = BASE
+    let ini = format!("[Pathfinding]\nUnreachableGoal=Project\n{BASE}")
         .replace("TurnRate=4096", "TurnRate=32768")
         .replace("MoveWhileTurningAngle=45", "MoveWhileTurningAngle=180");
     let blocked: Vec<_> = (0..7).map(|y| (5, y)).collect();
@@ -397,7 +397,8 @@ fn disconnected_target_projects_to_nearest_reachable_zone() {
 
 #[test]
 fn blocked_diagonal_is_not_a_successful_near_goal() {
-    let (mut sim, symbols) = fixture(BASE, map(7, 7, &[(3, 2)], &[]));
+    let ini = format!("[Pathfinding]\nCornerMode=Strict\n{BASE}");
+    let (mut sim, symbols) = fixture(&ini, map(7, 7, &[(3, 2)], &[]));
     let template = symbols.template("Unit").unwrap();
     sim.step(&[spawn(template, 0, 2, 2)]).unwrap();
     let requester = sim.entities().next().unwrap();
@@ -440,6 +441,7 @@ fn residual_uses_next_segment_terrain_and_applies_modifier_once() {
         (false, true, 1_i64 << 27),
     ] {
         let ini = "\
+[Pathfinding]\nCornerMode=Strict\n\
 [Locomotor:Track]\nMode=GroundTrack\nSpeed=1\nTurnRate=32768\n\
 MoveWhileTurningAngle=180\nCornerSpeedFactor=0.25\nCarryOverResidual=true\n\
 SpeedByLand=Rough(0.125)\n\
@@ -492,7 +494,8 @@ SpeedByLand=Rough(0.125)\n\
 #[test]
 fn disconnected_target_projecting_to_current_cell_finishes_without_retry() {
     let blocked = [(1, 0), (1, 1), (1, 2)];
-    let (mut sim, symbols) = fixture(BASE, map(3, 3, &blocked, &[]));
+    let ini = format!("[Pathfinding]\nUnreachableGoal=Project\n{BASE}");
+    let (mut sim, symbols) = fixture(&ini, map(3, 3, &blocked, &[]));
     sim.step(&[spawn(symbols.template("Unit").unwrap(), 0, 0, 1)])
         .unwrap();
     let unit = sim.entities().next().unwrap();

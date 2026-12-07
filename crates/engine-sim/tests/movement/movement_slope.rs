@@ -201,7 +201,7 @@ fn turning_in_place_does_not_consume_slope_movement() {
 
 #[test]
 fn remaining_frame_time_uses_the_next_segments_height() {
-    let ini = "[Locomotor:T]\nMode=GroundTrack\nSpeed=1\nTurnRate=32768\nMoveWhileTurningAngle=180\nCornerSpeedFactor=0.25\nCarryOverResidual=true\nDownhillSpeedFactor=0.5\n[Entity:Unit]\nLocomotor=T\n";
+    let ini = "[Pathfinding]\nCornerMode=Strict\n[Locomotor:T]\nMode=GroundTrack\nSpeed=1\nTurnRate=32768\nMoveWhileTurningAngle=180\nCornerSpeedFactor=0.25\nCarryOverResidual=true\nDownhillSpeedFactor=0.5\n[Entity:Unit]\nLocomotor=T\n";
     let mut heights = vec![0; 20];
     heights[2 * 5 + 1] = 1;
     let open = [(1, 1), (1, 2), (2, 2), (3, 2)];

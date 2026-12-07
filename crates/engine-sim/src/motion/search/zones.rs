@@ -24,6 +24,7 @@ struct Zones {
     surfaces: u8,
     mask: u16,
     nav_clearance: u8,
+    loose: bool,
     labels: Vec<u32>,
 }
 
@@ -60,6 +61,34 @@ fn available(map: &StaticMap, cell: CellCoord, surfaces: u8, mask: u16, nav_clea
         })
 }
 
+fn can_cross_mask(
+    map: &StaticMap,
+    from: CellCoord,
+    to: CellCoord,
+    surfaces: u8,
+    mask: u16,
+    mode: engine_schema::CornerMode,
+    nav_clearance: u8,
+) -> bool {
+    map.can_cross_surfaces_with_corner(from, to, surfaces, mode == engine_schema::CornerMode::Loose)
+        && (from.x == to.x
+            || from.y == to.y
+            || mode == engine_schema::CornerMode::Loose
+            || (available(
+                map,
+                CellCoord { x: from.x, y: to.y },
+                surfaces,
+                mask,
+                nav_clearance,
+            ) && available(
+                map,
+                CellCoord { x: to.x, y: from.y },
+                surfaces,
+                mask,
+                nav_clearance,
+            )))
+}
+
 fn build(
     map: &StaticMap,
     bounds: CellBounds,
@@ -87,7 +116,12 @@ fn build(
             // Every admitted diagonal also admits both two-edge cardinal paths
             // through passable side cells, so cardinal flood has the same
             // connected components without evaluating those diagonals again.
-            for (dx, dy) in NEIGHBORS[..4].iter().copied() {
+            let neighbors = if profile.corner_mode == engine_schema::CornerMode::Loose {
+                &NEIGHBORS[..]
+            } else {
+                &NEIGHBORS[..4]
+            };
+            for (dx, dy) in neighbors.iter().copied() {
                 let (Some(x), Some(y)) = (cell.x.checked_add(dx), cell.y.checked_add(dy)) else {
                     continue;
                 };
@@ -98,7 +132,15 @@ fn build(
                 let next_index = next_index.as_usize();
                 if labels[next_index] != 0
                     || !available(map, next, profile.surfaces, mask, profile.nav_clearance)
-                    || !map.can_cross_surfaces(cell, next, profile.surfaces)
+                    || !can_cross_mask(
+                        map,
+                        cell,
+                        next,
+                        profile.surfaces,
+                        mask,
+                        profile.corner_mode,
+                        profile.nav_clearance,
+                    )
                 {
                     continue;
                 }
@@ -111,6 +153,7 @@ fn build(
         surfaces: profile.surfaces & 3,
         mask,
         nav_clearance: profile.nav_clearance,
+        loose: profile.corner_mode == engine_schema::CornerMode::Loose,
         labels,
     }
 }
@@ -129,7 +172,8 @@ impl ZoneCache {
         budget: &mut usize,
         built_chunks: &mut usize,
     ) -> Result<bool, SearchFailure> {
-        self.surface_chunks.reachable(map, start, target, profile, enabled, budget, built_chunks)
+        self.surface_chunks
+            .reachable(map, start, target, profile, enabled, budget, built_chunks)
     }
 
     pub(crate) fn mark_structural_change(&mut self, cell: CellCoord) {
@@ -160,6 +204,7 @@ impl ZoneCache {
             entry.mask == key
                 && entry.surfaces == profile.surfaces & 3
                 && entry.nav_clearance == profile.nav_clearance
+                && entry.loose == (profile.corner_mode == engine_schema::CornerMode::Loose)
         }) {
             0
         } else {
@@ -173,6 +218,7 @@ impl ZoneCache {
             h.u8(entry.surfaces);
             h.u32(u32::from(entry.mask));
             h.u8(entry.nav_clearance);
+            h.u8(u8::from(entry.loose));
         }
         h.u64(self.next as u64);
         self.chunks.hash(h);
@@ -191,6 +237,7 @@ impl ZoneCache {
             entry.mask == key
                 && entry.surfaces == profile.surfaces & 3
                 && entry.nav_clearance == profile.nav_clearance
+                && entry.loose == (profile.corner_mode == engine_schema::CornerMode::Loose)
         }) {
             return index;
         }
@@ -237,7 +284,29 @@ impl ZoneCache {
         source != 0 && zone_at(requested) != source
     }
 
+    /// Compare two cells using the cached static profile, charging cold builds.
+    pub(crate) fn same_component(
+        &mut self,
+        map: &StaticMap,
+        (start, target): (CellCoord, CellCoord),
+        profile: &SearchProfile<'_>,
+        work: &mut ZoneWork,
+        remaining_cells: &mut usize,
+    ) -> Result<bool, SearchFailure> {
+        let bounds = map.bounds().ok_or(SearchFailure::NoPath)?;
+        let cold = self.cold_build_cells(map, profile);
+        *remaining_cells = remaining_cells
+            .checked_sub(cold)
+            .ok_or(SearchFailure::Budget)?;
+        let index = self.ensure(map, bounds, profile, work);
+        let labels = &self.entries[index].labels;
+        let label = |cell| bounds.index(cell).map_or(0, |i| labels[i.as_usize()]);
+        let source = label(start);
+        Ok(source != 0 && source == label(target))
+    }
+
     /// Find a statically reachable free cell in Manhattan, y, x order.
+    #[cfg(test)]
     pub(crate) fn target(
         &mut self,
         map: &StaticMap,
@@ -247,6 +316,18 @@ impl ZoneCache {
         occupied: impl Fn(CellCoord) -> bool,
         work: &mut ZoneWork,
     ) -> Result<CellCoord, SearchFailure> {
+        self.target_with_policy(map, (start, requested), profile, occupied, work, false)
+    }
+
+    pub(crate) fn target_with_policy(
+        &mut self,
+        map: &StaticMap,
+        (start, requested): (CellCoord, CellCoord),
+        profile: &SearchProfile<'_>,
+        occupied: impl Fn(CellCoord) -> bool,
+        work: &mut ZoneWork,
+        adjacent_only: bool,
+    ) -> Result<CellCoord, SearchFailure> {
         let bounds = map.bounds().ok_or(SearchFailure::NoPath)?;
         let index = self.ensure(map, bounds, profile, work);
         let zones = &self.entries[index].labels;
@@ -255,7 +336,7 @@ impl ZoneCache {
         if source_zone == 0 {
             return Err(SearchFailure::NoPath);
         }
-        if zone_at(requested) == source_zone {
+        if !adjacent_only && zone_at(requested) == source_zone {
             return Ok(requested);
         }
         work.rejected += 1;
@@ -266,6 +347,7 @@ impl ZoneCache {
             |cell| zone_at(cell) == source_zone,
             occupied,
             work,
+            adjacent_only,
         )
     }
 }
@@ -277,6 +359,7 @@ fn project(
     reachable: impl Fn(CellCoord) -> bool,
     occupied: impl Fn(CellCoord) -> bool,
     work: &mut ZoneWork,
+    adjacent_only: bool,
 ) -> Result<CellCoord, SearchFailure> {
     let min = bounds.min();
     let (x0, y0) = (i64::from(min.x), i64::from(min.y));
@@ -285,6 +368,33 @@ fn project(
         y0 + bounds.height() as i64 - 1,
     );
     let (tx, ty) = (i64::from(requested.x), i64::from(requested.y));
+    if adjacent_only {
+        let mut best = None;
+        for (dx, dy) in NEIGHBORS {
+            let (Some(x), Some(y)) = (requested.x.checked_add(dx), requested.y.checked_add(dy))
+            else {
+                continue;
+            };
+            let cell = CellCoord { x, y };
+            if bounds.index(cell).is_none() {
+                continue;
+            }
+            if work.projection_checks >= PROJECTION_LIMIT {
+                return Err(SearchFailure::Budget);
+            }
+            work.projection_checks += 1;
+            if !reachable(cell) || (cell != start && occupied(cell)) {
+                continue;
+            }
+            let xdist = i128::from(x) - i128::from(start.x);
+            let ydist = i128::from(y) - i128::from(start.y);
+            let key = (xdist * xdist + ydist * ydist, y, x);
+            if best.is_none_or(|(old, _)| key < old) {
+                best = Some((key, cell));
+            }
+        }
+        return best.map(|(_, cell)| cell).ok_or(SearchFailure::NoPath);
+    }
     let min_dx = (tx - tx.clamp(x0, x1)).abs();
     let first = min_dx + (ty - ty.clamp(y0, y1)).abs();
     let max_dx = (tx - x0).abs().max((tx - x1).abs());
@@ -362,6 +472,7 @@ mod tests {
                 cell(1, 0),
                 &SearchProfile {
                     surfaces: 1,
+                    corner_mode: engine_schema::CornerMode::Strict,
                     speed_by_land: &speeds,
                     nav_clearance: 1,
                 },
@@ -381,6 +492,7 @@ mod tests {
                 cell(1, 0),
                 &SearchProfile {
                     surfaces: 1,
+                    corner_mode: engine_schema::CornerMode::Strict,
                     speed_by_land: &speeds,
                     nav_clearance: 1,
                 },
@@ -399,6 +511,7 @@ mod tests {
                 cell(1, 0),
                 &SearchProfile {
                     surfaces: 1,
+                    corner_mode: engine_schema::CornerMode::Strict,
                     speed_by_land: &speeds,
                     nav_clearance: 1,
                 },
@@ -427,6 +540,7 @@ mod tests {
                 cell(i32::MAX, i32::MIN),
                 &SearchProfile {
                     surfaces: 1,
+                    corner_mode: engine_schema::CornerMode::Strict,
                     speed_by_land: &[1; 9],
                     nav_clearance: 1,
                 },
@@ -457,6 +571,7 @@ mod tests {
                     cell(1, 0),
                     &SearchProfile {
                         surfaces: 1,
+                        corner_mode: engine_schema::CornerMode::Strict,
                         speed_by_land: &speeds,
                         nav_clearance: 1,
                     },
@@ -477,6 +592,7 @@ mod tests {
                 cell(1, 0),
                 &SearchProfile {
                     surfaces: 1,
+                    corner_mode: engine_schema::CornerMode::Strict,
                     speed_by_land: &speeds,
                     nav_clearance: 1,
                 },
@@ -510,6 +626,7 @@ mod tests {
                 cell(1, 1),
                 &SearchProfile {
                     surfaces: 1,
+                    corner_mode: engine_schema::CornerMode::Strict,
                     speed_by_land: &speeds,
                     nav_clearance: 1,
                 },
@@ -536,6 +653,7 @@ mod tests {
                 cell(1, 1),
                 &SearchProfile {
                     surfaces: 1,
+                    corner_mode: engine_schema::CornerMode::Strict,
                     speed_by_land: &speeds,
                     nav_clearance: 1,
                 },
@@ -570,6 +688,7 @@ mod tests {
                 cell(511, 511),
                 &SearchProfile {
                     surfaces: 1,
+                    corner_mode: engine_schema::CornerMode::Strict,
                     speed_by_land: &[1; 9],
                     nav_clearance: 1,
                 },

@@ -521,7 +521,9 @@ fn force_chase_keeps_its_reachable_destination_in_a_branched_corridor() {
     let mut visited_post = false;
     for _ in 0..40 {
         sim.step(&[]).unwrap();
-        visited_post |= sim.position(ids[0]) == Some(position(4, 6));
+        visited_post |= sim
+            .position(ids[0])
+            .is_some_and(|position| position.cell_floor() == cell(4, 6));
     }
     assert!(visited_post, "the shooter must reach the corridor branch");
     assert!(

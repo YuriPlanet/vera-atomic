@@ -30,7 +30,8 @@ fn in_transit_patrol_keeps_reserved_step_then_reaches_original_goal() {
 }
 
 fn verify_profile_change(teleport: bool, patrol: bool) {
-    let ini = "[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+    let ini = "[Pathfinding]\nUnreachableGoal=Project\n\
+[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Locomotor:Land]\nMode=Ground\nSpeed=0.25\n\
 [Locomotor:Amphibious]\nMode=Ground\nSpeed=0.25\nSurfaces=Ground|Water\n\
 [Status:Amphibious]\nOverrideLocomotor=Amphibious\n\

@@ -11,6 +11,7 @@ use crate::{CounterId, TemplateId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuntimeUnsupported {
+    Pathfinding,
     Event(EventId),
     Counter(CounterId),
     Entity(TemplateId),

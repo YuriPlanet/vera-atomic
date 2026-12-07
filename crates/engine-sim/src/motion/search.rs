@@ -11,9 +11,11 @@ mod smooth;
 mod surface;
 mod zones;
 
-pub(crate) use smooth::smooth_path;
-pub(crate) use surface::{SurfacePathStep, SurfaceSearchWorkspace, can_cross_surface, heading_index};
 use core::Visit;
+pub(crate) use smooth::smooth_path;
+pub(crate) use surface::{
+    SurfacePathStep, SurfaceSearchWorkspace, can_cross_surface, heading_index,
+};
 pub(crate) use zones::{
     ChunkCorridor, ComponentResult, ZoneCache, ZoneQueryError, ZoneRequest, ZoneWork,
 };
@@ -55,10 +57,11 @@ fn heading(from: CellCoord, to: CellCoord) -> usize {
         .unwrap_or(0)
 }
 
-fn distance(a: CellCoord, b: CellCoord) -> u64 {
+fn distance(a: CellCoord, b: CellCoord, config: &engine_schema::PathfindingDef) -> u64 {
     let x = (i64::from(a.x) - i64::from(b.x)).unsigned_abs();
     let y = (i64::from(a.y) - i64::from(b.y)).unsigned_abs();
-    14 * x.min(y) + 10 * (x.max(y) - x.min(y))
+    u64::from(config.diagonal_step_cost) * x.min(y)
+        + u64::from(config.orthogonal_step_cost) * (x.max(y) - x.min(y))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,6 +72,7 @@ pub(crate) enum SearchFailure {
 
 pub(crate) struct SearchProfile<'a> {
     pub surfaces: u8,
+    pub corner_mode: engine_schema::CornerMode,
     pub speed_by_land: &'a [i64; 9],
     pub nav_clearance: u8,
 }
@@ -118,9 +122,11 @@ impl PathCostCache {
     }
 }
 
+type OpenNode = Reverse<(u64, u64, u64, CellCoord, u64)>;
+
 #[derive(Default)]
 pub(crate) struct SearchWorkspace {
-    open: BinaryHeap<Reverse<(u64, u64, u64, CellCoord)>>,
+    open: BinaryHeap<OpenNode>,
     visits: Vec<Visit<CellCoord>>,
     edges: Vec<core::Edge<CellCoord>>,
     stamp: u32,
@@ -172,7 +178,7 @@ impl SearchWorkspace {
         self.find_weighted_path_in(
             map,
             (start, target, None),
-            profile,
+            (profile, &engine_schema::PathfindingDef::default()),
             weight,
             remaining_pops,
             path,
@@ -183,14 +189,15 @@ impl SearchWorkspace {
         &mut self,
         map: &StaticMap,
         (start, target, corridor): (CellCoord, CellCoord, Option<&ChunkCorridor>),
-        profile: &SearchProfile<'_>,
+        (profile, config): (&SearchProfile<'_>, &engine_schema::PathfindingDef),
         mut weight: impl FnMut(CellCoord, bool, &mut usize) -> Result<Option<(u64, u64)>, SearchFailure>,
         remaining_pops: &mut usize,
         path: &mut VecDeque<CellCoord>,
     ) -> Result<(), SearchFailure> {
         path.clear();
         let bounds = map.bounds().ok_or(SearchFailure::NoPath)?;
-        if bounds.index(start).is_none() || bounds.index(target).is_none()
+        if bounds.index(start).is_none()
+            || bounds.index(target).is_none()
             || corridor.is_some_and(|area| !area.contains(start) || !area.contains(target))
         {
             return Err(SearchFailure::NoPath);
@@ -200,10 +207,25 @@ impl SearchWorkspace {
         }
         self.begin(bounds);
         let mut graph = flat::FlatGraph {
-            map, bounds, start, target, corridor, profile, weight,
-            visits: &mut self.visits, stamp: self.stamp,
+            map,
+            bounds,
+            start,
+            target,
+            corridor,
+            profile,
+            config,
+            weight,
+            visits: &mut self.visits,
+            stamp: self.stamp,
         };
-        core::run(&mut graph, &mut self.open, &mut self.edges, start, remaining_pops, |cell, _| path.push_front(cell))
+        core::run(
+            &mut graph,
+            &mut self.open,
+            &mut self.edges,
+            start,
+            remaining_pops,
+            |cell, _| path.push_front(cell),
+        )
     }
 }
 
@@ -292,6 +314,7 @@ mod tests {
                 (cell(0, 0), cell(1, 1)),
                 &SearchProfile {
                     surfaces: 1,
+                    corner_mode: engine_schema::CornerMode::Strict,
                     speed_by_land: &[1; 9],
                     nav_clearance: 1,
                 },
@@ -311,6 +334,7 @@ mod tests {
                 (cell(0, 0), cell(1, 1)),
                 &SearchProfile {
                     surfaces: 1,
+                    corner_mode: engine_schema::CornerMode::Strict,
                     speed_by_land: &[1; 9],
                     nav_clearance: 1,
                 },
@@ -335,6 +359,7 @@ mod tests {
                 (cell(0, 0), cell(1, 1)),
                 &SearchProfile {
                     surfaces: 1,
+                    corner_mode: engine_schema::CornerMode::Strict,
                     speed_by_land: &[1; 9],
                     nav_clearance: 1,
                 },
@@ -352,6 +377,7 @@ mod tests {
                 (cell(0, 0), cell(1, 1)),
                 &SearchProfile {
                     surfaces: 2,
+                    corner_mode: engine_schema::CornerMode::Strict,
                     speed_by_land: &[1; 9],
                     nav_clearance: 1,
                 },
@@ -368,6 +394,7 @@ mod tests {
                 (cell(0, 0), cell(1, 1)),
                 &SearchProfile {
                     surfaces: 1,
+                    corner_mode: engine_schema::CornerMode::Strict,
                     speed_by_land: &[0; 9],
                     nav_clearance: 1,
                 },
@@ -412,5 +439,109 @@ mod tests {
             next < 512
         });
         assert_eq!(next, 512);
+    }
+    #[test]
+    fn target_cell_cost_is_added_only_when_enabled() {
+        let map = flat(2);
+        for (step, enabled, ini) in [
+            (
+                10_u32,
+                false,
+                "[Pathfinding]\nOrthogonalStepCost=10\nDiagonalStepCost=10\nTargetCellCost=false\n",
+            ),
+            (
+                10,
+                true,
+                "[Pathfinding]\nOrthogonalStepCost=10\nDiagonalStepCost=10\nTargetCellCost=true\n",
+            ),
+            (
+                1000,
+                false,
+                "[Pathfinding]\nOrthogonalStepCost=1000\nDiagonalStepCost=1000\nTargetCellCost=false\n",
+            ),
+            (
+                1000,
+                true,
+                "[Pathfinding]\nOrthogonalStepCost=1000\nDiagonalStepCost=1000\nTargetCellCost=true\n",
+            ),
+        ] {
+            let compiled = engine_schema::compile_ini("target-cost.ini", ini).unwrap();
+            let config = &compiled.rules.pathfinding;
+            let profile = SearchProfile {
+                surfaces: 1,
+                nav_clearance: 1,
+                corner_mode: engine_schema::CornerMode::Strict,
+                speed_by_land: &[1; 9],
+            };
+            let target = cell(1, 0);
+            let mut search = SearchWorkspace::default();
+            let mut budget = 100;
+            search
+                .find_weighted_path_in(
+                    &map,
+                    (cell(0, 0), target, None),
+                    (&profile, config),
+                    |point, _, _| {
+                        Ok(Some(if point == target {
+                            (7 * u64::from(step), 3 * u64::from(step))
+                        } else {
+                            (0, 0)
+                        }))
+                    },
+                    &mut budget,
+                    &mut VecDeque::new(),
+                )
+                .unwrap();
+            let index = map.bounds().unwrap().index(target).unwrap().as_usize();
+            assert_eq!(
+                search.visits[index].cost,
+                u64::from(step) * if enabled { 11 } else { 1 }
+            );
+        }
+    }
+
+    #[test]
+    fn saturated_priority_retains_the_original_node_cost() {
+        let map = flat(3);
+        let compiled = engine_schema::compile_ini(
+            "max-cost.ini",
+            "[Pathfinding]\nOrthogonalStepCost=4294967295\nDiagonalStepCost=4294967295\n",
+        )
+        .unwrap();
+        let config = &compiled.rules.pathfinding;
+        let profile = SearchProfile {
+            surfaces: 1,
+            nav_clearance: 1,
+            corner_mode: engine_schema::CornerMode::Strict,
+            speed_by_land: &[1; 9],
+        };
+        let mut search = SearchWorkspace::default();
+        let mut path = VecDeque::new();
+        let mut budget = 1000;
+        let extra = u64::from(u32::MAX) * u64::from(u32::MAX);
+        search
+            .find_weighted_path_in(
+                &map,
+                (cell(0, 0), cell(2, 0), None),
+                (&profile, config),
+                |_, _, _| Ok(Some((extra, 0))),
+                &mut budget,
+                &mut path,
+            )
+            .unwrap();
+        assert_eq!(path.back(), Some(&cell(2, 0)));
+        let first = path.clone();
+        let mut budget = 1000;
+        search
+            .find_weighted_path_in(
+                &map,
+                (cell(0, 0), cell(2, 0), None),
+                (&profile, config),
+                |_, _, _| Ok(Some((extra, 0))),
+                &mut budget,
+                &mut path,
+            )
+            .unwrap();
+        assert_eq!(path, first);
     }
 }
