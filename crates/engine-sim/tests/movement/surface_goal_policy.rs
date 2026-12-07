@@ -365,9 +365,9 @@ fn unrelated_bridge_keeps_ground_direct_probe() {
     let template = compiled.symbols.template("Unit").unwrap();
     let map = Arc::new(
         StaticMap::from_cells(
-            (0..5)
+            (0..256)
                 .flat_map(|y| {
-                    (0..10).map(move |x| {
+                    (0..512).map(move |x| {
                         (
                             CellCoord { x, y },
                             TerrainCell {
@@ -409,13 +409,22 @@ fn unrelated_bridge_keeps_ground_direct_probe() {
     sim.step(&[Command::Move {
         house: HouseId(0),
         entities: vec![id],
-        target: CellCoord { x: 8, y: 3 },
+        target: CellCoord { x: 500, y: 3 },
         append: false,
     }])
     .unwrap();
     let work = sim.movement_work();
     assert!(work.straight_checks > 0);
     assert_eq!(work.search_pops, 0);
+    assert_eq!(work.corridor_checks, 0);
+    assert_eq!(work.zone_build_cells, 0);
+    for _ in 0..510 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        sim.position(id).unwrap().cell_floor(),
+        CellCoord { x: 500, y: 3 }
+    );
 }
 
 #[test]

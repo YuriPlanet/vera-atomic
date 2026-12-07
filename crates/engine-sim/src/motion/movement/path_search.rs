@@ -271,7 +271,10 @@ pub(super) fn static_surface_reachable(
     let nonexclusive = sim.nonexclusive_entity(mover);
     let result = search.surface.find_surface_path(
         map,
-        nodes,
+        (
+            nodes,
+            locomotor.mode == Some(engine_schema::LocomotorMode::Teleport),
+        ),
         (profile, &sim.rules.pathfinding),
         (
             |node| sim.surface_enabled(node),
@@ -424,7 +427,10 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
         } else {
             search.surface.find_surface_path(
                 map,
-                nodes,
+                (
+                    nodes,
+                    locomotor.mode == Some(engine_schema::LocomotorMode::Teleport),
+                ),
                 (&profile, &sim.rules.pathfinding),
                 (
                     |node| sim.surface_enabled(node),

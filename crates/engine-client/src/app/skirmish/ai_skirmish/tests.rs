@@ -694,7 +694,7 @@ fn authored_ai_completes_economy_combat_and_victory_with_exact_replay() {
         replayed.last().unwrap()
     );
     // Includes the opposing scouts in the initialized match scene.
-    assert_eq!(digest, 0xe696_1af6_9e86_40c6);
+    assert_eq!(digest, 0xa956_c13b_2516_53f5);
     let first_input = first_input.unwrap();
     replay.frame_commands_mut(first_input).unwrap().clear();
     assert!(matches!(

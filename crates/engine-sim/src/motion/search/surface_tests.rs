@@ -47,7 +47,7 @@ fn search(
     let mut result = VecDeque::new();
     SurfaceSearchWorkspace::default().find_surface_path(
         map,
-        (start, target, initial),
+        ((start, target, initial), false),
         (
             &SearchProfile {
                 surfaces: 1,
@@ -62,6 +62,53 @@ fn search(
         &mut result,
     )?;
     Ok(result)
+}
+
+#[test]
+fn teleport_grid_steps_forget_heading_but_links_preserve_authored_exit() {
+    let map = map(
+        &[node(1, 1), node(2, 2)],
+        vec![
+            SurfaceLink {
+                from: node(0, 1),
+                to: node(1, 1),
+                entry_mask: 1,
+            },
+            SurfaceLink {
+                from: node(1, 1),
+                to: node(2, 2),
+                entry_mask: 1,
+            },
+        ],
+    );
+    let profile = SearchProfile {
+        surfaces: 1,
+        corner_mode: engine_schema::CornerMode::Strict,
+        speed_by_land: &[1; 9],
+        nav_clearance: 1,
+    };
+    let config = engine_schema::PathfindingDef::default();
+    let mut search = SurfaceSearchWorkspace::default();
+    let mut path = VecDeque::new();
+    let mut run = |start, target, heading| {
+        search.find_surface_path(
+            &map,
+            ((start, target, heading), true),
+            (&profile, &config),
+            (|_| true, |_, _, _| Ok(Some((0, 0)))),
+            &mut 10000,
+            &mut path,
+        )
+    };
+    assert_eq!(
+        run(node(0, 0), node(1, 1), Some(0)),
+        Err(SearchFailure::NoPath)
+    );
+    assert!(run(node(0, 1), node(2, 2), Some(0)).is_ok());
+    assert_eq!(
+        run(node(0, 1), node(1, 1), None),
+        Err(SearchFailure::NoPath)
+    );
 }
 
 #[test]
@@ -207,7 +254,7 @@ fn disabled_link_endpoint_rejects_path() {
     let mut path = VecDeque::new();
     let result = SurfaceSearchWorkspace::default().find_surface_path(
         &map,
-        (node(0, 0), node(1, 1), None),
+        ((node(0, 0), node(1, 1), None), false),
         (
             &SearchProfile {
                 surfaces: 1,
@@ -272,7 +319,7 @@ fn disabled_surface_routes_over_the_other_bridge() {
     search
         .find_surface_path(
             &map,
-            (node(0, 7), node(0, 12), None),
+            ((node(0, 7), node(0, 12), None), false),
             (&profile, &config),
             (|_| true, |_, _, _| Ok(Some((0, 0)))),
             &mut 10_000,
@@ -283,7 +330,7 @@ fn disabled_surface_routes_over_the_other_bridge() {
     search
         .find_surface_path(
             &map,
-            (node(0, 7), node(0, 12), None),
+            ((node(0, 7), node(0, 12), None), false),
             (&profile, &config),
             (|node| node != node_at_break(), |_, _, _| Ok(Some((0, 0)))),
             &mut 10_000,
@@ -337,7 +384,7 @@ fn link_cost_tracks_distance_and_local_bridge_uses_geometric_lower_bound() {
     search
         .find_surface_path(
             &map,
-            (at(0, 0), at(9, 0), None),
+            ((at(0, 0), at(9, 0), None), false),
             (&profile, &rules.pathfinding),
             (|_| true, |_, _, _| Ok(Some((0, 0)))),
             &mut budget,
@@ -350,7 +397,7 @@ fn link_cost_tracks_distance_and_local_bridge_uses_geometric_lower_bound() {
     search
         .find_surface_path(
             &map,
-            (at(0, 0), at(31, 31), None),
+            ((at(0, 0), at(31, 31), None), false),
             (&profile, &rules.pathfinding),
             (|_| true, |_, _, _| Ok(Some((0, 0)))),
             &mut budget,
@@ -416,7 +463,7 @@ fn weighted_surfaces_have_independent_costs_and_reused_search_is_fresh() {
         search
             .find_surface_path(
                 &map,
-                (node(0, 0), node(0, 4), None),
+                ((node(0, 0), node(0, 4), None), false),
                 (&profile, &rules.pathfinding),
                 (
                     |_| true,
@@ -484,7 +531,7 @@ fn rejected_and_disabled_links_consume_search_budget() {
         let mut search = SurfaceSearchWorkspace::default();
         let result = search.find_surface_path(
             &map,
-            (node(0, 0), node(1, 0), None),
+            ((node(0, 0), node(1, 0), None), false),
             (&profile, &engine_schema::PathfindingDef::default()),
             (
                 |n: SurfaceNode| !directions_allowed || n == node(0, 0) || n == node(1, 0),
@@ -500,7 +547,7 @@ fn rejected_and_disabled_links_consume_search_budget() {
         assert_eq!(
             search.find_surface_path(
                 &map,
-                (node(0, 0), node(1, 0), Some(8)),
+                ((node(0, 0), node(1, 0), Some(8)), false),
                 (&profile, &engine_schema::PathfindingDef::default()),
                 (|_| true, |_, _, _| Ok(Some((0, 0)))),
                 &mut 3,

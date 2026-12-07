@@ -162,6 +162,7 @@ struct SurfaceGraph<'a, W, E> {
     target: SurfaceNode,
     profile: &'a SearchProfile<'a>,
     config: &'a engine_schema::PathfindingDef,
+    teleport: bool,
     weight: W,
     enabled: E,
     visits: &'a mut [Visit<State>],
@@ -278,7 +279,13 @@ where
             edges.push(Edge {
                 state: State {
                     node: next,
-                    heading: heading_index(current.node.cell, next.cell).expect("adjacent"),
+                    // Grid relocation clears heading in the teleport executor; links
+                    // instead retain the authored link's own exit direction.
+                    heading: if self.teleport {
+                        UNKNOWN
+                    } else {
+                        heading_index(current.node.cell, next.cell).expect("adjacent")
+                    },
                 },
                 cost: u64::from(step).saturating_add(addition),
                 via_link: false,
@@ -327,7 +334,10 @@ impl SurfaceSearchWorkspace {
     pub(crate) fn find_surface_path(
         &mut self,
         map: &StaticMap,
-        (start, target, initial_heading): (SurfaceNode, SurfaceNode, Option<u8>),
+        ((start, target, initial_heading), teleport): (
+            (SurfaceNode, SurfaceNode, Option<u8>),
+            bool,
+        ),
         (profile, config): (&SearchProfile<'_>, &engine_schema::PathfindingDef),
         (enabled, mut weight): (
             impl Fn(SurfaceNode) -> bool,
@@ -363,6 +373,7 @@ impl SurfaceSearchWorkspace {
             target,
             profile,
             config,
+            teleport,
             weight,
             enabled,
             visits: &mut self.visits,

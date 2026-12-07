@@ -247,6 +247,69 @@ fn teleport_reuses_relocation_transaction_on_current_surface() {
     assert_eq!(sim.teleport_seq(id), Some(1));
 }
 
+fn warp_link_sim(entry: &str) -> (Sim, engine_sim::EntityId) {
+    let ini = format!(
+        "[Pathfinding]\nUnreachableGoal=Stop\n\
+[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,0\nTo=2,0\nHeight=1\nLandType=Clear\n\
+[SurfaceLink:Up]\nFrom=2,0,0\nTo=2,0,7\n{entry}\
+[Locomotor:Warp]\nMode=Teleport\nSpeed=1\nSurfaces=Ground\n\
+[Entity:Mover]\nLocomotor=Warp\n"
+    );
+    let compiled = compile_ini("warp-link.ini", &ini).unwrap();
+    let template = compiled.symbols.template("Mover").unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells((0..3).map(|x| (cell(x), terrain(0, false))).collect()).unwrap(),
+    );
+    let scene = InitialScene {
+        spawns: vec![spawn(template, 0)],
+        ..Default::default()
+    };
+    let mut sim = Sim::try_start_on_map(compiled.rules, houses(), map, &scene, &[]).unwrap();
+    let id = sim.entities().next().unwrap();
+    sim.step(&[Command::MoveOnSurface {
+        house: HouseId(0),
+        entities: vec![id],
+        target: SurfaceNode {
+            surface: SurfaceId(7),
+            cell: cell(2),
+        },
+        append: false,
+    }])
+    .unwrap();
+    (sim, id)
+}
+
+#[test]
+fn warp_restricted_link_does_not_oscillate_with_invented_heading() {
+    let (mut sim, id) = warp_link_sim("EntryDirections=E\n");
+    let mut previous = sim.position(id).unwrap().cell_floor();
+    let mut transitions = 0;
+    for _ in 0..80 {
+        sim.step(&[]).unwrap();
+        let current = sim.position(id).unwrap().cell_floor();
+        transitions += usize::from(current != previous);
+        previous = current;
+        assert_eq!(sim.spatial_pose(id).unwrap().surface_id, 0);
+    }
+    assert!(
+        transitions <= 1,
+        "unreachable restricted entry repeatedly relocates: {transitions}"
+    );
+}
+
+#[test]
+fn warp_any_direction_link_can_be_crossed() {
+    let (mut sim, id) = warp_link_sim("");
+    for _ in 0..40 {
+        sim.step(&[]).unwrap();
+        if sim.spatial_pose(id).unwrap().surface_id == 7 {
+            break;
+        }
+    }
+    assert_eq!(sim.spatial_pose(id).unwrap().surface_id, 7);
+    assert_eq!(sim.position(id).unwrap().cell_floor(), cell(2));
+}
+
 #[test]
 fn ini_directed_tunnel_accepts_entry_heading_and_rejects_reverse() {
     let ini = "[SurfaceLink:Tunnel]\nFrom=1,0,0\nTo=5,0,0\nEntryDirections=E\n\

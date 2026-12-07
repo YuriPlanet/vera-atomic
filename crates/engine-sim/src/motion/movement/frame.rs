@@ -258,6 +258,27 @@ impl Sim {
                     speed_by_land: &speed_by_land,
                     nav_clearance: locomotor.nav_clearance,
                 };
+                let mut remaining = SEARCH_LIMIT;
+                if let Some((job, probe)) = self.surface_direct_probe(
+                    entity,
+                    (start_node, target_node),
+                    locomotor_index,
+                    remaining,
+                ) {
+                    remaining = probe.remaining;
+                    if probe.clear {
+                        jobs.push(path_search::PathTask {
+                            job: path_search::PathJob {
+                                probe: Some(probe),
+                                ..job
+                            },
+                            corridor: None,
+                        });
+                        continue;
+                    }
+                    self.movement.work.straight_checks += probe.trace_work;
+                    self.movement.work.path_cost_checks += probe.cost_checks;
+                }
                 let (mut projected, mut remaining) = self.surface_target_with_policy(
                     &map,
                     entity,
@@ -265,7 +286,7 @@ impl Sim {
                     &profile,
                     nonexclusive,
                     urgency,
-                    SEARCH_LIMIT,
+                    remaining,
                     &[],
                     false,
                     None,
@@ -284,28 +305,6 @@ impl Sim {
                         false,
                         None,
                     );
-                }
-                if projected == Ok(requested)
-                    && let Some((job, probe)) = self.surface_direct_probe(
-                        entity,
-                        (start_node, target_node),
-                        locomotor_index,
-                        remaining,
-                    )
-                {
-                    remaining = probe.remaining;
-                    if probe.clear {
-                        jobs.push(path_search::PathTask {
-                            job: path_search::PathJob {
-                                probe: Some(probe),
-                                ..job
-                            },
-                            corridor: None,
-                        });
-                        continue;
-                    }
-                    self.movement.work.straight_checks += probe.trace_work;
-                    self.movement.work.path_cost_checks += probe.cost_checks;
                 }
                 let target_node = engine_map::SurfaceNode {
                     cell: projected.unwrap_or(requested),
