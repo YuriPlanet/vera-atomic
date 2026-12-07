@@ -10,6 +10,7 @@ mod elevation;
 mod encode;
 mod ops;
 mod parse;
+mod passage;
 mod pathfinding;
 mod preset;
 mod schema;
@@ -24,6 +25,7 @@ pub use cell_query::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
     CellSelector,
 };
+pub use passage::{PassageDecision, PassageRelation, PassageRule, PassageVisibility};
 pub use pathfinding::{BlockedGoal, CornerMode, PathfindingDef, UnreachableGoal};
 pub use structured::RuleField;
 pub use terrain::{LandType, LandTypeMask, SurfaceMask};

@@ -9,6 +9,7 @@ pub(crate) mod gather;
 pub(crate) mod house_outcome;
 pub(crate) mod house_tags;
 pub(crate) mod owner;
+pub(crate) mod passage;
 pub(crate) mod presentation;
 pub(crate) mod spatial;
 pub(crate) mod spawn;

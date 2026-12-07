@@ -11,6 +11,7 @@ fn defaults_and_boundaries_are_typed_without_an_extra_cost_ceiling() {
     let default = compile_ini("default.ini", "").unwrap().rules;
     assert_eq!(default.pathfinding, PathfindingDef::default());
     let expected = PathfindingDef {
+        passage_rules: Vec::new(),
         orthogonal_step_cost: 1000,
         diagonal_step_cost: 1004,
         target_cell_cost: true,

@@ -11,9 +11,10 @@ pub use rule_compiler::MAX_COLLISION_TAGS;
 pub use rule_compiler::{
     AbilityCost, AbilityDef, AreaLayer, AreaPriorityDef, AreaShape, AreaSort, ArmorDef,
     BlockedGoal, CastStepDef, ConditionDef, CornerMode, DataLinkDef, EffectDef, ElevationModelDef,
-    EntityDef, EventDef, FilterDef, LocomotorDef, PathfindingDef, QueueManagerDef, RouteCycleDef,
-    RouteCycleSource, SearchAreaDef, SplashShape, StatusDef, TileEffectDef, TileResourceDef,
-    TypedTables, UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef, UnreachableGoal, ValueExprDef,
+    EntityDef, EventDef, FilterDef, LocomotorDef, PassageDecision, PassageRelation, PassageRule,
+    PassageVisibility, PathfindingDef, QueueManagerDef, RouteCycleDef, RouteCycleSource,
+    SearchAreaDef, SplashShape, StatusDef, TileEffectDef, TileResourceDef, TypedTables,
+    UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef, UnreachableGoal, ValueExprDef,
     VectorMotionDef, WarheadDef, WeaponSlotDef, slope_speed_resolves,
 };
 pub use rule_compiler::{
