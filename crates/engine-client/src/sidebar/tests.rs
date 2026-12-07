@@ -15,7 +15,7 @@ mod power_meter;
 mod presentation;
 mod timed_operations;
 
-const BASE: &str = include_str!("../bin/support/demo.ini");
+const BASE: &str = include_str!("../app/session/demo.ini");
 const HOUSE: &str = include_str!("../../tests/fixtures/sidebar-house.ini");
 const ENTITY: &str = include_str!("../../tests/fixtures/sidebar-entity.ini");
 const HOUSE_UI: &str = include_str!("../../tests/fixtures/sidebar-house.ui.ini");

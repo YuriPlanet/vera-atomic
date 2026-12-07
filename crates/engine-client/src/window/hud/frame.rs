@@ -1,0 +1,345 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Assemble frame-specific HUD observations through the production path.
+use super::{CanvasState, DrawContext, canvas_draws};
+use crate::window::{minimap::Minimap, sidebar::WindowSidebar};
+use crate::{
+    Camera,
+    session::SessionHost,
+    sidebar::SidebarDraw,
+    ui_canvas::{Widget, budget::HudBudget, layout::contains},
+};
+use engine_render_proto::{Handle, RenderFramePacket};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+};
+
+pub(crate) struct FrameContext<'a> {
+    pub host: &'a SessionHost,
+    pub frame: &'a RenderFramePacket,
+    pub selection: &'a BTreeSet<Handle>,
+    pub camera: &'a Camera,
+    pub sidebar: Option<&'a mut WindowSidebar>,
+    pub minimap: Option<&'a mut Minimap>,
+    pub cursor: [f32; 2],
+    pub fx: u8,
+    pub eva: u8,
+    pub side: u32,
+    pub target: Option<crate::window::sidebar::WaitingTarget>,
+}
+
+pub(crate) fn draw_for_frame(
+    state: &mut CanvasState,
+    mut ctx: FrameContext<'_>,
+) -> Result<Vec<SidebarDraw>, Box<dyn Error>> {
+    let viewport = ctx.camera.size.map(|value| value.max(1.0) as u32);
+    state
+        .resolve_for_side(
+            ctx.host,
+            ctx.selection,
+            viewport,
+            ctx.side,
+            ctx.sidebar.as_deref(),
+        )
+        .ok_or("canvas layout unavailable")?;
+    let layout = state.layout.as_ref().ok_or("canvas layout unavailable")?;
+    let mut extras = BTreeMap::new();
+    let mut budget = HudBudget::default();
+    budget.take(layout.slot_work);
+    let mut active = BTreeSet::new();
+    let hover = state.hit(ctx.cursor);
+    let mut tooltip = Vec::new();
+    if let Some(sidebar) = ctx.sidebar.as_deref_mut() {
+        sidebar.refresh_canvas(ctx.host, ctx.frame, ctx.selection, viewport)?;
+        sidebar
+            .refresh_canvas_grids(
+                ctx.host,
+                ctx.frame,
+                ctx.selection,
+                &state.config,
+                layout,
+                &mut budget,
+            )
+            .map_err(|error| format!("canvas grid observation failed: {error:?}"))?;
+        let panels = sidebar.panel_info();
+        for placed in &layout.nodes {
+            let Some(node) = state.config.node(placed.id) else {
+                continue;
+            };
+            budget.enter(node.id);
+            match &node.widget {
+                Widget::SlotGrid(grid) => {
+                    let mut draws = Vec::new();
+                    if let Some(chrome) = &grid.row_chrome
+                        && let Some(geometry) = placed.grid
+                    {
+                        for row in geometry.first_row..geometry.first_row + geometry.full_rows {
+                            let rect = row_rect(placed.rect, row, grid.pitch[1], layout.scale);
+                            draws.extend(state.assets.draw_budgeted(
+                                chrome,
+                                None,
+                                rect,
+                                placed.clip,
+                                layout.scale,
+                                &mut budget,
+                            ));
+                        }
+                    }
+                    if let Some(grid_draws) = sidebar.canvas_grid_draws(node.id) {
+                        draws.extend_from_slice(grid_draws);
+                    }
+                    if let Some(visuals) =
+                        sidebar.canvas_grid_visuals(node.id, ctx.frame.frame, ctx.selection)
+                    {
+                        for visual in visuals {
+                            if let (Some(spec), Some(progress)) =
+                                (&grid.clock_overlay, visual.progress)
+                            {
+                                let count = state.assets.frame_count(spec);
+                                if count > 0 {
+                                    let frame = (progress.clamp(0.0, 1.0) * (count - 1) as f32)
+                                        .round()
+                                        as u32;
+                                    draws.extend(state.assets.draw_budgeted(
+                                        spec,
+                                        Some(frame),
+                                        visual.rect,
+                                        visual.clip,
+                                        layout.scale,
+                                        &mut budget,
+                                    ));
+                                }
+                            }
+                            if (visual.held || visual.waiting_for_funds)
+                                && let Some(spec) = &grid.hold_badge
+                            {
+                                draws.extend(state.assets.draw_budgeted(
+                                    spec,
+                                    None,
+                                    visual.rect,
+                                    visual.clip,
+                                    layout.scale,
+                                    &mut budget,
+                                ));
+                            }
+                        }
+                    }
+                    if budget.remaining() > 0
+                        && hover == Some(node.id)
+                        && contains(placed.rect, ctx.cursor)
+                        && contains(placed.clip, ctx.cursor)
+                    {
+                        tooltip = sidebar.canvas_grid_tooltip(
+                            node.id,
+                            ctx.cursor,
+                            ctx.frame.frame,
+                            ctx.selection,
+                        );
+                    }
+                    extras.insert(node.id, draws);
+                }
+                Widget::PanelTabs(tabs) => {
+                    let mut draws = Vec::new();
+                    let tab_count = budget.take(panels.len());
+                    for (panel, rect) in tab_rects(
+                        placed.rect,
+                        tabs.orientation,
+                        tabs.gap as f32 * layout.scale,
+                        &panels[..tab_count],
+                    ) {
+                        if budget.take(1) == 0 {
+                            break;
+                        }
+                        let selected = panel.id == sidebar.active_panel();
+                        draws.push(SidebarDraw::Rect {
+                            rect,
+                            color: if selected {
+                                [0.30, 0.42, 0.32, 1.0]
+                            } else {
+                                [0.12, 0.17, 0.14, 1.0]
+                            },
+                        });
+                        let text = budget.text(&panel.label);
+                        draws.push(SidebarDraw::ClippedText {
+                            origin: [rect[0] + 2.0, rect[1] + 2.0],
+                            text,
+                            color: [1.0, 1.0, 0.9, 1.0],
+                            scale: layout.scale,
+                            clip: rect,
+                        });
+                    }
+                    extras.insert(node.id, draws);
+                }
+                Widget::SidebarReadout(_) => {
+                    let draws = sidebar.canvas_readout_draws(
+                        ctx.frame,
+                        placed.rect,
+                        placed.clip,
+                        layout.scale,
+                        &mut budget,
+                        ctx.target,
+                    );
+                    extras.insert(node.id, draws);
+                }
+                Widget::Button(button) => {
+                    if let crate::ui_canvas::Action::CommandAction(name) = &button.action {
+                        use crate::sidebar::TacticalTab;
+                        use crate::window::controls::Action;
+                        let tab = match crate::window::controls::action_named(name) {
+                            Some(Action::Structure) => Some(TacticalTab::Structure),
+                            Some(Action::Defense) => Some(TacticalTab::Defense),
+                            Some(Action::Infantry) => Some(TacticalTab::Infantry),
+                            Some(Action::Unit) => Some(TacticalTab::Unit),
+                            _ => None,
+                        };
+                        if tab.is_some()
+                            && panels.iter().any(|panel| {
+                                panel.id == sidebar.active_panel() && panel.tactical_tab == tab
+                            })
+                        {
+                            active.insert(node.id);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let pressed = state.capture.map(|capture| capture.node);
+    let mut draws = canvas_draws(
+        DrawContext {
+            config: &state.config,
+            layout,
+            host: ctx.host,
+            frame: ctx.frame,
+            camera: ctx.camera,
+            minimap: ctx.minimap,
+            disabled: &state.disabled,
+            timers: &state.timers,
+            active: &active,
+            hover,
+            pressed,
+            fx: ctx.fx,
+            eva: ctx.eva,
+            extras: &extras,
+        },
+        &mut state.assets,
+        &mut budget,
+    );
+    if let Some(id) = hover {
+        budget.enter(id);
+    }
+    for draw in tooltip {
+        match draw {
+            SidebarDraw::Text {
+                origin,
+                text,
+                color,
+                scale,
+            } => {
+                let text = budget.text(&text);
+                if !text.is_empty() {
+                    draws.push(SidebarDraw::Text {
+                        origin,
+                        text,
+                        color,
+                        scale,
+                    });
+                }
+            }
+            SidebarDraw::ClippedText {
+                origin,
+                text,
+                color,
+                scale,
+                clip,
+            } => {
+                let text = budget.text(&text);
+                if !text.is_empty() {
+                    draws.push(SidebarDraw::ClippedText {
+                        origin,
+                        text,
+                        color,
+                        scale,
+                        clip,
+                    });
+                }
+            }
+            other => {
+                if budget.take(1) == 1 {
+                    draws.push(other);
+                }
+            }
+        }
+    }
+    let exceeded = layout.layout_budget_exceeded.or(budget.exceeded());
+    if exceeded != state.budget_exceeded
+        && let Some(id) = exceeded
+        && let Some(node) = state.config.node(id)
+    {
+        if let Some(location) = state.config.location(id) {
+            eprintln!(
+                "{}:{} [{}] HUD primitive budget exceeded at {}",
+                state.config.source, location.line, location.section, node.name
+            );
+        } else {
+            eprintln!("HUD primitive budget exceeded at {}", node.name);
+        }
+    }
+    state.budget_exceeded = exceeded;
+    Ok(draws)
+}
+
+fn row_rect(grid: [f32; 4], row: u16, pitch: u32, scale: f32) -> [f32; 4] {
+    let top = grid[1] + f32::from(row) * pitch as f32 * scale;
+    [grid[0], top, grid[2], top + pitch as f32 * scale]
+}
+
+pub(super) fn tab_rects(
+    rect: [f32; 4],
+    orientation: crate::ui_canvas::Orientation,
+    gap: f32,
+    panels: &[crate::sidebar::PanelInfo],
+) -> Vec<(&crate::sidebar::PanelInfo, [f32; 4])> {
+    if panels.is_empty() {
+        return Vec::new();
+    }
+    let horizontal = matches!(orientation, crate::ui_canvas::Orientation::Horizontal);
+    let length = if horizontal {
+        rect[2] - rect[0]
+    } else {
+        rect[3] - rect[1]
+    };
+    let step =
+        (length - gap * panels.len().saturating_sub(1) as f32).max(0.0) / panels.len() as f32;
+    panels
+        .iter()
+        .enumerate()
+        .map(|(index, panel)| {
+            let offset = index as f32 * (step + gap);
+            let area = if horizontal {
+                [rect[0] + offset, rect[1], rect[0] + offset + step, rect[3]]
+            } else {
+                [rect[0], rect[1] + offset, rect[2], rect[1] + offset + step]
+            };
+            (panel, area)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::row_rect;
+    #[test]
+    fn row_chrome_uses_full_grid_canvas_and_pitch() {
+        let grid = [600.0, 100.0, 768.0, 400.0];
+        assert_eq!(row_rect(grid, 0, 50, 1.0), [600.0, 100.0, 768.0, 150.0]);
+        assert_eq!(row_rect(grid, 1, 50, 1.0), [600.0, 150.0, 768.0, 200.0]);
+        assert_eq!(
+            row_rect([0.0, -24.0, 168.0, 176.0], 1, 50, 1.0),
+            [0.0, 26.0, 168.0, 76.0]
+        );
+    }
+}

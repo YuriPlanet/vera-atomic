@@ -10,6 +10,28 @@ use std::{
 };
 
 #[test]
+fn spawn_inspection_uses_new_verb_and_old_alias_is_rejected() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cncnet-l1");
+    let output = Command::new(env!("CARGO_BIN_EXE_vera-headless"))
+        .args(["spawn", "inspect"])
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("houses=2"));
+    let retired = Command::new(env!("CARGO_BIN_EXE_vera-headless"))
+        .arg("inspect-spawn")
+        .arg(fixture)
+        .output()
+        .unwrap();
+    assert!(!retired.status.success());
+}
+
+#[test]
 fn headless_rejects_invalid_presentation_overrides_without_assets() {
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)

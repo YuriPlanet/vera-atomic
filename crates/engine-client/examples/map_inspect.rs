@@ -1,11 +1,8 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-#[allow(dead_code)]
-#[path = "../src/bin/support/retail.rs"]
-mod retail;
+use engine_client::app::retail::load_retail_map;
 use engine_map::CellCoord;
-use retail::load_retail_map;
 use std::collections::{BTreeSet, VecDeque};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().collect();

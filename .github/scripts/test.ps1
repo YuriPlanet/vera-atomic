@@ -118,8 +118,8 @@ try {
                 Invoke-Native $headless @('verify', '--scenario', 'yr-sandbox', $sandboxReplay)
                 foreach ($scenario in 'movement-lifecycle', 'combat') {
                     $replay = Join-Path $temp "$scenario.vareplay"
-                    Invoke-Native $headless @('record-synthetic', $scenario, $replay)
-                    Invoke-Native $headless @('verify-synthetic', $scenario, $replay)
+                    Invoke-Native $headless @('record', '--suite', $scenario, $replay)
+                    Invoke-Native $headless @('verify', '--suite', $scenario, $replay)
                 }
             } finally {
                 foreach ($name in 'yr-sandbox.vareplay', 'movement-lifecycle.vareplay', 'combat.vareplay') {

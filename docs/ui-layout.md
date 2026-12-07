@@ -1,11 +1,11 @@
 # 局内 HUD 画布配置
 
-画布由纯 INI 描述，只负责表现和输入映射；它不持有或修改仿真规则。默认预设为 [Atomic 矢量 HUD](../crates/engine-client/src/bin/support/ui-modern-default.ini)，可选 [经典资源预设](../crates/engine-client/src/bin/support/ui-yr-classic.ini) 从调用方提供的资源源读取素材。仓库不包含游戏素材。源素材尺寸和坐标用于布局，不代表窗口手感已经验收。
+画布由纯 INI 描述，只负责表现和输入映射；它不持有或修改仿真规则。默认预设为 [Atomic 矢量 HUD](../crates/engine-client/src/window/hud/ui-modern-default.ini)，可选 [经典资源预设](../crates/engine-client/src/window/hud/ui-yr-classic.ini) 从调用方提供的资源源读取素材。仓库不包含游戏素材。源素材尺寸和坐标用于布局，不代表窗口手感已经验收。
 
 窗口使用 `--ui-layout <INI路径>` 选择画布；省略时使用内嵌的 Atomic 默认布局。F5 重新加载配置和资源，候选配置失败时保留当前界面。例如，在拥有原版素材的现有零售场景使用经典资源预设：
 
 ```powershell
-$layout = './crates/engine-client/src/bin/support/ui-yr-classic.ini'
+$layout = './crates/engine-client/src/window/hud/ui-yr-classic.ini'
 cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox --assets $env:VERA_ASSET_ROOT --ui-layout $layout
 ```
 
@@ -29,7 +29,7 @@ cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox -
 
 以下五个原稿由仓库测试直接静态编译并解析布局；引用规则的示例采用 `Optional=yes`，实际启用时需在规则中定义对应名称并进行玩法验收：
 
-- [YR 经典资源画布](../crates/engine-client/src/bin/support/ui-yr-classic.ini)
+- [YR 经典资源画布](../crates/engine-client/src/window/hud/ui-yr-classic.ini)
 - [将军式底部指令条](../crates/engine-client/tests/fixtures/ui-canvas/bottom-command.ini)
 - [第二经济计数与条形显示](../crates/engine-client/tests/fixtures/ui-canvas/counter-and-bar.ini)
 - [限时能力按钮](../crates/engine-client/tests/fixtures/ui-canvas/timed-ability.ini)
