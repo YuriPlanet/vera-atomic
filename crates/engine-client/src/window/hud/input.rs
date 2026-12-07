@@ -208,6 +208,9 @@ impl App {
         if self.canvas.presented_disabled(id) {
             return true;
         }
+        if matches!(node.widget, Widget::Minimap(_)) && !self.frame.radar_enabled {
+            return true;
+        }
         if matches!(node.widget, Widget::Minimap(_))
             && button == MouseButton::Left
             && !self

@@ -64,6 +64,7 @@ impl VisualConfig {
         });
         let mut sequences = BTreeMap::new();
         let mut result = Self {
+            fog_visual: super::fog::FogVisual::default(),
             state_styles,
             animations,
             emitters,
@@ -88,7 +89,9 @@ impl VisualConfig {
             let section = entry.name.as_str();
             let line = entry.line;
             let fields = &mut entry.fields;
-            if section == "Lighting" {
+            if section == "FogOfWar" {
+                result.fog_visual = super::fog::compile(fields, source, section)?;
+            } else if section == "Lighting" {
                 result.lighting = super::lighting::compile(fields, source, section)?;
             } else if let Some(name) = section.strip_prefix("Sequence:") {
                 if name.is_empty() || name.contains(':') {

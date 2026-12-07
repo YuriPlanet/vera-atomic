@@ -12,11 +12,20 @@ use engine_render_proto::{
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+mod fog;
 mod terrain;
+#[cfg(test)]
+mod tests_fog;
 
 const GRID: usize = 64;
 const MAX_PULSES: usize = 128;
 const PULSE_FRAMES: u64 = 40;
+
+pub(crate) struct MinimapRects {
+    pub outer: [f32; 4],
+    pub content: [f32; 4],
+    pub tactical: [f32; 4],
+}
 
 fn clip(rect: [f32; 4], bounds: [f32; 4]) -> Option<[f32; 4]> {
     let clipped = crate::ui_canvas::layout::intersect(rect, bounds);
@@ -74,7 +83,12 @@ pub struct Minimap {
     extent: [f32; 2],
     terrain: Vec<([f32; 2], [f32; 4])>,
     terrain_image: Option<Arc<crate::sprite::SpriteFrame>>,
-    pulses: VecDeque<(u64, [f32; 2])>,
+    raster: terrain::Raster,
+    fog_mask: Option<fog::Mask>,
+    pulses: VecDeque<(u64, Point)>,
+    pulse_observer: Option<u32>,
+    radar_online: bool,
+    offline_color: [f32; 4],
     cached: Option<([f32; 4], Vec<SidebarDraw>)>,
     projectile_templates: Vec<bool>,
     house_colors: [[f32; 4]; 32],
@@ -102,10 +116,13 @@ impl Minimap {
         max[1] += 15.0;
         let extent = [(max[0] - min[0]).max(1.0), (max[1] - min[1]).max(1.0)];
         let mut pixels = vec![None; GRID * GRID];
-        for cell in &terrain.cells {
+        let mut owners = vec![0; GRID * GRID];
+        let cells = terrain.cells.iter().map(|cell| [cell.x, cell.y]).collect();
+        for (index, cell) in terrain.cells.iter().enumerate() {
             let p = project_cell(cell.x, cell.y, cell.height);
             let x = (((p[0] - min[0]) / extent[0] * GRID as f32) as usize).min(GRID - 1);
             let y = (((p[1] - min[1]) / extent[1] * GRID as f32) as usize).min(GRID - 1);
+            owners[y * GRID + x] = index as u32 + 1;
             let shade = (0.29 + f32::from(cell.height).clamp(-5.0, 8.0) * 0.018).clamp(0.12, 0.48);
             pixels[y * GRID + x] = Some(if cell.blocked {
                 [shade * 0.7, shade * 0.7, shade * 0.65, 1.0]
@@ -113,6 +130,7 @@ impl Minimap {
                 [shade * 0.75, shade, shade * 0.68, 1.0]
             });
         }
+        let raster = terrain::fallback(&pixels, owners, cells);
         let terrain = pixels
             .into_iter()
             .enumerate()
@@ -133,7 +151,12 @@ impl Minimap {
             extent,
             terrain,
             terrain_image: None,
+            raster,
+            fog_mask: None,
             pulses: VecDeque::new(),
+            pulse_observer: None,
+            radar_online: true,
+            offline_color: [0.005_181_517, 0.009_134_059, 0.014_443_844, 1.0],
             cached: None,
             projectile_templates: Vec::new(),
             house_colors: std::array::from_fn(fallback_color),
@@ -147,7 +170,10 @@ impl Minimap {
         art: &engine_render_proto::terrain_art::TerrainArt,
         colors: &[[[u8; 3]; 2]],
     ) {
-        self.terrain_image = terrain::texture(terrain, art, colors, self.min, self.extent);
+        let raster = terrain::texture(terrain, art, colors, self.min, self.extent);
+        self.terrain_image = raster.as_ref().map(|value| Arc::clone(&value.image));
+        self.raster = raster.unwrap_or_else(|| Self::new(terrain).raster);
+        self.fog_mask = None;
         self.cached = None;
     }
 
@@ -172,6 +198,16 @@ impl Minimap {
 
     /// Replace every slot on each update, so removing a mod cannot retain its colors.
     pub fn set_house_colors(&mut self, config: Option<&VisualConfig>) {
+        let rgba = config.map_or([16, 24, 32, 255], VisualConfig::radar_offline);
+        self.offline_color = rgba.map(|channel| {
+            let srgb = f32::from(channel) / 255.0;
+            if srgb <= 0.04045 {
+                srgb / 12.92
+            } else {
+                ((srgb + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        self.offline_color[3] = 1.0;
         self.house_colors = std::array::from_fn(|house| {
             let Some(ramp) = config.and_then(|visuals| visuals.house_colors(house as u32)) else {
                 return fallback_color(house);
@@ -230,7 +266,23 @@ impl Minimap {
         ]
     }
 
-    pub fn observe(&mut self, cues: &CueFrame) {
+    pub fn observe(&mut self, cues: &CueFrame, frame: &RenderFramePacket) {
+        if self.pulse_observer != frame.observer || !frame.radar_enabled || !self.radar_online {
+            self.pulses.clear();
+        }
+        self.pulse_observer = frame.observer;
+        self.radar_online = frame.radar_enabled;
+        if !frame.radar_enabled {
+            return;
+        }
+        if frame
+            .fog
+            .as_ref()
+            .is_some_and(|view| frame.observer != Some(view.observer))
+        {
+            self.pulses.clear();
+            return;
+        }
         self.pulses
             .retain(|(frame, _)| cues.frame.saturating_sub(*frame) < PULSE_FRAMES);
         for cue in &cues.cues {
@@ -245,14 +297,18 @@ impl Minimap {
                 CueKind::ProjectileLaunched { .. } => None,
             };
             if let Some(point) = point {
+                if !fog::point_visible(frame.fog.as_ref(), point) {
+                    continue;
+                }
                 if self.pulses.len() == MAX_PULSES {
                     self.pulses.pop_front();
                 }
-                self.pulses.push_back((cue.frame, project_point(point)));
+                self.pulses.push_back((cue.frame, point));
             }
         }
     }
 
+    #[cfg(test)]
     pub fn draws(
         &mut self,
         outer: [f32; 4],
@@ -261,14 +317,50 @@ impl Minimap {
         camera: &Camera,
         frame: &RenderFramePacket,
     ) -> Vec<SidebarDraw> {
+        self.draws_with_memory(outer, rect, tactical, camera, frame, None)
+    }
+
+    fn draws_with_memory(
+        &mut self,
+        outer: [f32; 4],
+        rect: [f32; 4],
+        tactical: [f32; 4],
+        camera: &Camera,
+        frame: &RenderFramePacket,
+        visuals: Option<&crate::window::visuals::SceneVisuals>,
+    ) -> Vec<SidebarDraw> {
         if rect[2] <= rect[0] || rect[3] <= rect[1] {
             return Vec::new();
         }
-        let content = self.content_rect(rect);
-        if self
-            .cached
+        if self.pulse_observer != frame.observer {
+            self.pulses.clear();
+            self.pulse_observer = frame.observer;
+        }
+        if !frame.radar_enabled {
+            self.pulses.clear();
+            self.radar_online = false;
+            return vec![SidebarDraw::Rect {
+                rect: outer,
+                color: self.offline_color,
+            }];
+        }
+        if frame
+            .fog
             .as_ref()
-            .is_none_or(|(bounds, _)| *bounds != rect)
+            .is_some_and(|view| frame.observer != Some(view.observer))
+        {
+            self.pulses.clear();
+            return vec![SidebarDraw::Rect {
+                rect: outer,
+                color: [0.0, 0.0, 0.0, 1.0],
+            }];
+        }
+        let content = self.content_rect(rect);
+        if frame.fog.is_none()
+            && self
+                .cached
+                .as_ref()
+                .is_none_or(|(bounds, _)| *bounds != rect)
         {
             let mut terrain = Vec::with_capacity(self.terrain.len() + 2);
             terrain.push(SidebarDraw::Rect {
@@ -303,9 +395,63 @@ impl Minimap {
             rect: outer,
             color: [0.35, 0.38, 0.36, 1.0],
         }];
-        out.extend_from_slice(&self.cached.as_ref().expect("terrain cache").1);
+        if let Some(view) = &frame.fog {
+            out.push(SidebarDraw::Rect {
+                rect,
+                color: [0.0, 0.0, 0.0, 1.0],
+            });
+            out.push(SidebarDraw::Texture {
+                rect: content,
+                clip: rect,
+                image: self.fog_base(view),
+            });
+        } else {
+            out.extend_from_slice(&self.cached.as_ref().expect("terrain cache").1);
+        }
         out.reserve(frame.entities.len() + self.pulses.len() * 4 + 4);
+        if let (Some(fog), Some(visuals)) = (&frame.fog, visuals) {
+            for building in visuals.remembered_buildings() {
+                if fog.get(building.cell[0], building.cell[1])
+                    != engine_render_proto::fog::FogCell::Fog
+                    || 1_u32
+                        .checked_shl(building.house)
+                        .is_none_or(|bit| fog.allied_houses & bit != 0)
+                {
+                    continue;
+                }
+                let p = self.screen(
+                    rect,
+                    project(
+                        building.position[0],
+                        building.position[1],
+                        building.position[2],
+                    ),
+                );
+                if let Some(marker) =
+                    clip([p[0] - 1.0, p[1] - 1.0, p[0] + 1.0, p[1] + 1.0], content)
+                {
+                    let mut color = self
+                        .house_colors
+                        .get(building.house as usize)
+                        .copied()
+                        .unwrap_or_else(|| fallback_color(building.house as usize));
+                    for channel in &mut color[..3] {
+                        *channel *= 0.5;
+                    }
+                    out.push(SidebarDraw::Rect {
+                        rect: marker,
+                        color,
+                    });
+                }
+            }
+        }
         for entity in &frame.entities {
+            if frame.fog.as_ref().is_some_and(|fog| {
+                fog.get((entity.x >> 32) as i32, (entity.y >> 32) as i32)
+                    != engine_render_proto::fog::FogCell::Visible
+            }) {
+                continue;
+            }
             if self
                 .projectile_templates
                 .get(entity.template_id as usize)
@@ -339,7 +485,10 @@ impl Minimap {
             if age >= PULSE_FRAMES {
                 continue;
             }
-            let p = self.screen(rect, point);
+            if !fog::point_visible(frame.fog.as_ref(), point) {
+                continue;
+            }
+            let p = self.screen(rect, project_point(point));
             let radius = 2.0 + (age as f32 / 4.0).min(7.0);
             outline(
                 &mut out,
@@ -348,26 +497,70 @@ impl Minimap {
                 [1.0, 0.75, 0.1, 1.0],
             );
         }
+        if let Some(view) = &frame.fog {
+            out.push(SidebarDraw::Texture {
+                rect: content,
+                clip: rect,
+                image: self.fog_mask(view),
+            });
+        }
         out
     }
 
     /// Reserve before constructing terrain and entity marker vectors.
     pub fn draws_budgeted(
         &mut self,
-        outer: [f32; 4],
-        rect: [f32; 4],
-        tactical: [f32; 4],
+        rects: MinimapRects,
         camera: &Camera,
         frame: &RenderFramePacket,
         budget: &mut crate::ui_canvas::budget::HudBudget,
+        visuals: Option<&crate::window::visuals::SceneVisuals>,
     ) -> Vec<SidebarDraw> {
+        let MinimapRects {
+            outer,
+            content: rect,
+            tactical,
+        } = rects;
+        if !frame.radar_enabled {
+            self.pulses.clear();
+            self.radar_online = false;
+            return if budget.take(1) == 1 {
+                vec![SidebarDraw::Rect {
+                    rect: outer,
+                    color: self.offline_color,
+                }]
+            } else {
+                Vec::new()
+            };
+        }
+        if frame
+            .fog
+            .as_ref()
+            .is_some_and(|view| frame.observer != Some(view.observer))
+        {
+            self.pulses.clear();
+            return if budget.take(1) == 1 {
+                vec![SidebarDraw::Rect {
+                    rect: outer,
+                    color: [0.0, 0.0, 0.0, 1.0],
+                }]
+            } else {
+                Vec::new()
+            };
+        }
         let terrain = if self.terrain_image.is_some() {
             2
         } else {
             self.terrain.len().saturating_add(1)
         };
-        let needed = terrain
+        let remembered = if frame.fog.is_some() {
+            visuals.map_or(0, |visuals| visuals.remembered_buildings().count())
+        } else {
+            0
+        };
+        let needed = (if frame.fog.is_some() { 3 } else { terrain })
             .saturating_add(frame.entities.len())
+            .saturating_add(remembered)
             .saturating_add(self.pulses.len().saturating_mul(4))
             .saturating_add(5);
         let granted = budget.take(needed);
@@ -375,13 +568,17 @@ impl Minimap {
             return if granted > 0 {
                 vec![SidebarDraw::Rect {
                     rect: outer,
-                    color: [0.04, 0.04, 0.04, 1.0],
+                    color: if frame.fog.is_some() {
+                        [0.0, 0.0, 0.0, 1.0]
+                    } else {
+                        [0.04, 0.04, 0.04, 1.0]
+                    },
                 }]
             } else {
                 Vec::new()
             };
         }
-        self.draws(outer, rect, tactical, camera, frame)
+        self.draws_with_memory(outer, rect, tactical, camera, frame, visuals)
     }
 }
 
@@ -414,251 +611,4 @@ fn outline(out: &mut Vec<SidebarDraw>, clip: [f32; 4], rect: [f32; 4], color: [f
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use engine_render_proto::Cell;
-
-    #[test]
-    fn opaque_bezel_precedes_map_and_markers_and_uses_same_hit_rect() {
-        use engine_render_proto::{Entity, Handle, Layer};
-        let mut map = Minimap::new(&TerrainPacket::default());
-        let layout = crate::sidebar::hud_layout::HudLayout::new([800, 600], 240, true, true);
-        let rect = layout.radar_outer.unwrap();
-        let inner = layout.radar_inner.unwrap();
-        assert_eq!(
-            inner,
-            [rect[0] + 4.0, rect[1] + 4.0, rect[2] - 4.0, rect[3] - 4.0]
-        );
-        assert!(!crate::sidebar::hud_layout::HudLayout::contains(
-            inner,
-            [rect[0] + 1.0, rect[1] + 1.0]
-        ));
-        let world = [0.0, 0.0];
-        let screen = map.screen(inner, world);
-        let back = map.world_at(inner, screen);
-        assert!((back[0] - world[0]).abs() < 0.001 && (back[1] - world[1]).abs() < 0.001);
-        let frame = RenderFramePacket {
-            entities: vec![Entity {
-                handle: Handle(1),
-                x: 0,
-                y: 0,
-                z: 0,
-                layer: Layer::Ground,
-                surface_id: 0,
-                facing: 0,
-                house: 0,
-                template_id: 0,
-                blueprint_pending: false,
-                health: None,
-                turret_facing: None,
-                teleport_seq: None,
-            }],
-            ..Default::default()
-        };
-        let camera = Camera {
-            center: [0.0, 0.0],
-            zoom: 1.0,
-            size: [120.0, 120.0],
-        };
-        let draws = map.draws(rect, inner, layout.tactical, &camera, &frame);
-        assert!(
-            matches!(draws.first(), Some(SidebarDraw::Rect { rect: drawn, .. }) if *drawn == rect)
-        );
-        assert!(draws.iter().skip(1).any(
-            |draw| matches!(draw, SidebarDraw::Rect { color, .. } if *color == map.house_colors[0])
-        ));
-    }
-
-    #[test]
-    fn projection_round_trips_and_drag_clamps() {
-        let map = Minimap::new(&TerrainPacket {
-            cells: vec![
-                Cell {
-                    x: -2,
-                    y: 3,
-                    height: 1,
-                    blocked: false,
-                },
-                Cell {
-                    x: 8,
-                    y: 9,
-                    height: 0,
-                    blocked: true,
-                },
-            ],
-        });
-        let rect = [500.0, 4.0, 700.0, 140.0];
-        let world = project_cell(-2, 3, 1);
-        let back = map.world_at(rect, map.screen(rect, world));
-        assert!((world[0] - back[0]).abs() < 0.001 && (world[1] - back[1]).abs() < 0.001);
-        assert_eq!(map.world_at(rect, [-100.0, -100.0]), map.min);
-        assert!(!crate::sidebar::hud_layout::HudLayout::contains(
-            rect,
-            [700.0, 30.0]
-        ));
-        assert!(map.terrain.len() <= GRID * GRID);
-    }
-
-    #[test]
-    fn aspect_fit_uses_same_rectangle_for_draw_hit_and_inverse() {
-        let map = Minimap::new(&TerrainPacket {
-            cells: vec![
-                Cell {
-                    x: -8,
-                    y: 3,
-                    height: 0,
-                    blocked: false,
-                },
-                Cell {
-                    x: 8,
-                    y: 9,
-                    height: 0,
-                    blocked: false,
-                },
-            ],
-        });
-        let rect = [0.0, 0.0, 400.0, 100.0];
-        let content = map.content_rect(rect);
-        assert!((content[2] - content[0]) < 400.0 || (content[3] - content[1]) < 100.0);
-        assert!(!map.contains_map(rect, [0.0, 0.0]));
-        let world = project_cell(0, 5, 0);
-        let point = map.screen(rect, world);
-        assert!(map.contains_map(rect, point));
-        let inverse = map.world_at(rect, point);
-        assert!((inverse[0] - world[0]).abs() < 0.001 && (inverse[1] - world[1]).abs() < 0.001);
-        let zoomed = [20.0, 30.0, 220.0, 230.0];
-        let inverse_zoomed = map.world_at(zoomed, map.screen(zoomed, world));
-        assert!(
-            (inverse_zoomed[0] - world[0]).abs() < 0.001
-                && (inverse_zoomed[1] - world[1]).abs() < 0.001
-        );
-    }
-
-    #[test]
-    fn event_pulses_are_bounded_and_expire() {
-        use engine_render_proto::{
-            Handle, Layer,
-            fx::{Cue, Pose},
-        };
-        let mut map = Minimap::new(&TerrainPacket::default());
-        let cue = Cue {
-            frame: 10,
-            sequence: 0,
-            kind: CueKind::EntityDestroyed {
-                entity: Handle(1),
-                template: 0,
-                warhead: None,
-                pose: Some(Pose {
-                    position: Point { x: 0, y: 0, z: 0 },
-                    layer: Layer::Ground,
-                    surface_id: 0,
-                }),
-            },
-        };
-        map.observe(&CueFrame {
-            frame: 10,
-            cues: vec![cue; MAX_PULSES + 10],
-            ..Default::default()
-        });
-        assert_eq!(map.pulses.len(), MAX_PULSES);
-        map.observe(&CueFrame {
-            frame: 10 + PULSE_FRAMES,
-            ..Default::default()
-        });
-        assert!(map.pulses.is_empty());
-    }
-
-    #[test]
-    fn fallback_colors_are_distinct_for_all_player_slots() {
-        let map = Minimap::new(&TerrainPacket::default());
-        for first in 0..32 {
-            for second in first + 1..32 {
-                assert_ne!(
-                    map.house_colors[first], map.house_colors[second],
-                    "slots {first} and {second}"
-                );
-            }
-        }
-        assert_ne!(map.house_colors[0], map.house_colors[8]);
-    }
-
-    #[test]
-    fn configured_house_colors_drive_dots_and_reset_after_removal() {
-        use engine_render_proto::{Entity, Handle, Layer};
-        use engine_schema::compile_ini;
-        let compiled = compile_ini("demo.ini", crate::app::session::BASE_RULES).unwrap();
-        let blue = vec!["0000ff"; 16].join(",");
-        let red = vec!["ff0000"; 16].join(",");
-        let text = format!("[House:0]\nColors={blue}\n[House:31]\nColors={red}\n");
-        let config =
-            VisualConfig::compile("colors.ini", &text, &compiled.rules, &compiled.symbols).unwrap();
-        let empty =
-            VisualConfig::compile("empty.ini", "", &compiled.rules, &compiled.symbols).unwrap();
-        let mut map = Minimap::new(&TerrainPacket {
-            cells: vec![Cell {
-                x: 0,
-                y: 0,
-                height: 0,
-                blocked: false,
-            }],
-        });
-        let fallback = map.house_colors;
-        map.set_house_colors(Some(&config));
-        assert_eq!(map.house_colors[0], [0.0, 0.0, 1.0, 1.0]);
-        assert_eq!(map.house_colors[31], [1.0, 0.0, 0.0, 1.0]);
-        assert_eq!(map.house_colors[1], fallback[1]);
-        let frame = RenderFramePacket {
-            entities: vec![Entity {
-                handle: Handle(1),
-                x: 1_i64 << 31,
-                y: 1_i64 << 31,
-                z: 0,
-                layer: Layer::Ground,
-                surface_id: 0,
-                facing: 0,
-                house: 0,
-                template_id: 0,
-                blueprint_pending: false,
-                health: None,
-                turret_facing: None,
-                teleport_seq: None,
-            }],
-            ..Default::default()
-        };
-        let camera = Camera {
-            center: [0.0, 0.0],
-            zoom: 1.0,
-            size: [800.0, 600.0],
-        };
-        let rect = [500.0, 0.0, 700.0, 150.0];
-        let draws = map.draws(rect, rect, [0.0, 0.0, 500.0, 600.0], &camera, &frame);
-        assert!(draws.iter().any(
-            |draw| matches!(draw, SidebarDraw::Rect { color, .. } if *color == [0.0, 0.0, 1.0, 1.0])
-        ));
-        map.set_house_colors(Some(&empty));
-        assert_eq!(map.house_colors, fallback);
-        map.set_house_colors(Some(&config));
-        map.set_house_colors(None);
-        assert_eq!(map.house_colors, fallback);
-    }
-
-    #[test]
-    fn varying_ramp_selects_a_middle_bright_entry() {
-        let compiled =
-            engine_schema::compile_ini("demo.ini", crate::app::session::BASE_RULES).unwrap();
-        let ramp = (0..16)
-            .map(|i| format!("0000{:02x}", i * 16))
-            .collect::<Vec<_>>()
-            .join(",");
-        let config = VisualConfig::compile(
-            "colors.ini",
-            &format!("[House:0]\nColors={ramp}\n"),
-            &compiled.rules,
-            &compiled.symbols,
-        )
-        .unwrap();
-        let mut map = Minimap::new(&TerrainPacket::default());
-        map.set_house_colors(Some(&config));
-        assert_eq!(map.house_colors[0], [0.0, 0.0, 192.0 / 255.0, 1.0]);
-    }
-}
+mod tests;

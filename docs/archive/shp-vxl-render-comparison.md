@@ -275,3 +275,18 @@ Atomic 地形及不透明精灵都有硬件深度测试；精灵使用逐像素�
 | 黑幕、迷雾和边缘 | `src/sim/vision/cell_reveal.rs` 维护历史探索、实时视野和邻格边缘索引。`src/app/loading/transitions.rs` 安装 `src/render/shroud_buffer.rs` 的边缘帧。`src/app/presentation/render/terrain_picture.rs` 和 `src/app/presentation/render/draw_passes.rs` 调用合成路径，采样见 `src/render/shroud_compose.wgsl`。 | 固定镜头像素检查黑幕内部、雾内压暗、二者边缘和单位透明度；原生配置可指定 SHP 边缘素材。 |
 | 建筑残影 | `src/sim/world/fog_objects.rs` 和 `src/sim/vision/fog_objects.rs` 保存已观测样貌，`src/app/presentation/instances/fogged.rs` 生成静态实例，`src/app/presentation/render/draw_passes.rs` 合成。 | 从观察方实时快照记录最后可见的建筑样貌，雾内绘制冻结残影，复见即替换或清除。测试观察方隔离、重载清理、输入拾取和血条。 |
 | 雷达权限 | `src/sim/power_system.rs` 评估当前 House 的雷达，`src/app/presentation/render/minimap_transaction.rs` 把权限交给 `src/render/radar/minimap.rs` 与 `src/render/radar/visibility.rs`；交互入口为 `src/app/input/radar.rs`。 | 同一场景比较离线遮罩、在线三态和事件点；验证离线不绘制实时内容，雾内只绘制许可的历史建筑点。 |
+
+## M5-3B 离屏像素与规模验收
+
+- 合成离屏用例在固定视角核对地形黑幕及压暗、高地坐标、可配黑幕色、两种 SHP 边缘输入、缺帧回退和探索侧渐变。未知地形的跨格贴图、暗化阴影和地表污渍受黑幕覆盖。小地图用例核对黑、暗、亮三个格态、后置遮罩省略时的底图及雷达离线颜色。
+- `yr-sandbox` 的原生演示使用正版素材目录中的二进制 SHP。固定镜头回归覆盖敌方车辆退出视野后消失、敌方建筑保留残影、重见时恢复实时主体，以及建筑在雾下被摧毁后复见时清除残影。无头回归走真实侦察移动和局内按钮，验证限时揭幕到期、重盖、低电和独立雷达权限。 [演示步骤](../manual/06-visuals-audio-ui.md#战争迷雾建筑残影与雷达)
+- 规模场景由真实启雾仿真生成观察方快照，含 128×128 地形和 20,000 个完全入镜的实例。视口内有 994 个未探索格、365 个雾格及 945 个可见格。实例分布在 860 个地格锚点，允许同格重叠。GPU 接纳 18,000 个不透明和 2,000 个半透明实例，无遗漏，地形、不透明和半透明各一次 draw call。
+
+本机 Windows，RTX 5060 / Vulkan，Release，1920×1080，1× 缩放。两组各采 60 帧，统计 CPU 发起到 GPU 完成提交的墙钟时间，排除场景构造和回读。
+
+| 雾图 | P50 (ms) | P95 (ms) | 最大 (ms) |
+| --- | ---: | ---: | ---: |
+| 状态稳定 | 6.440 | 7.676 | 9.520 |
+| 每帧更改一格并重传纹理 | 5.852 | 7.391 | 8.240 |
+
+更新组的 CPU 纹理入队耗时 P50/P95 为 0.028/0.042 ms。20,000 实例的边缘透明度计算另测得 CPU P50/P95 0.161/0.257 ms。两组使用独立样本，提交耗时包含整个绘制路径。本实测覆盖固定离屏密集场景。

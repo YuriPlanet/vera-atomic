@@ -745,6 +745,8 @@ impl App {
 #[cfg(test)]
 mod discovery_tests;
 #[cfg(test)]
+mod fog_tests;
+#[cfg(test)]
 mod lighting_tests;
 #[cfg(test)]
 mod oil_tests;

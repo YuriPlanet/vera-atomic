@@ -63,7 +63,18 @@ impl SceneVisuals {
         self.air_shadow_samples.clear();
         self.marker_samples.clear();
         self.authored_sprites = 0;
-        for resource in frame.resources.iter() {
+        self.fog_memory.begin(frame);
+        self.fog_memory.append(&mut self.sprites);
+        for resource in frame
+            .resources
+            .iter()
+            .filter(|resource| {
+                frame.fog.as_ref().is_none_or(|fog| {
+                    fog.get(resource.x, resource.y) == engine_render_proto::fog::FogCell::Visible
+                })
+            })
+            .chain(self.fog_memory.resources())
+        {
             if resource.amount <= 0 || resource.capacity <= 0 {
                 continue;
             }
@@ -360,6 +371,11 @@ impl SceneVisuals {
                     pickable: def.pickable,
                     pick_through: def.pick_through,
                 });
+                if def.is_fog_memory_building() {
+                    let body = self.sprites.instances.last().expect("building body");
+                    let shadow = shadow_index.and_then(|index| self.sprites.instances.get(index));
+                    self.fog_memory.observe(frame, entity, body, shadow);
+                }
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     !layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
                 }) {

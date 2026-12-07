@@ -28,6 +28,9 @@ pub struct OffscreenProfile {
     pub backend: String,
     /// CPU wall time through completion of each GPU submission, not GPU timestamps.
     pub frame_times: Vec<Duration>,
+    /// CPU wall time spent preparing and enqueueing each fog update.
+    #[cfg(test)]
+    pub(crate) fog_update_times: Vec<Duration>,
     pub draw_calls: OffscreenDrawCalls,
     /// Counts from the actual prepared sprite batches after the final sample.
     pub sprite_counts: OffscreenSpriteCounts,
@@ -60,7 +63,10 @@ pub async fn render_offscreen(
         1,
         false,
         1.0,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
+        ProfileStyle {
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            alternate_fog: None,
+        },
     )
     .await?
     .rgba)
@@ -85,9 +91,44 @@ pub async fn profile_offscreen(
         samples,
         true,
         1.0,
-        wgpu::TextureFormat::Rgba8UnormSrgb,
+        ProfileStyle {
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            alternate_fog: None,
+        },
     )
     .await
+}
+
+/// Benchmark repeated full-size fog texture updates on the same device.
+#[cfg(test)]
+pub(crate) async fn profile_offscreen_fog_changes(
+    camera: &Camera,
+    terrain: &StaticGeometry,
+    geometry: &Geometry<'_>,
+    alternate: &crate::geometry::FogRender,
+    samples: usize,
+) -> Result<OffscreenProfile, Box<dyn Error>> {
+    if !(1..=10_000).contains(&samples) || geometry.fog.is_none() {
+        return Err("fog profiling requires a fog view and 1..=10000 samples".into());
+    }
+    render_profile(
+        camera,
+        terrain,
+        geometry,
+        samples,
+        true,
+        1.0,
+        ProfileStyle {
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            alternate_fog: Some(alternate),
+        },
+    )
+    .await
+}
+
+struct ProfileStyle<'a> {
+    format: wgpu::TextureFormat,
+    alternate_fog: Option<&'a crate::geometry::FogRender>,
 }
 
 async fn render_profile(
@@ -97,8 +138,9 @@ async fn render_profile(
     samples: usize,
     warm: bool,
     clear_alpha: f64,
-    format: wgpu::TextureFormat,
+    style: ProfileStyle<'_>,
 ) -> Result<OffscreenProfile, Box<dyn Error>> {
+    let format = style.format;
     let [width, height] = camera.size;
     if !width.is_finite()
         || !height.is_finite()
@@ -120,12 +162,16 @@ async fn render_profile(
         .request_device(&wgpu::DeviceDescriptor::default())
         .await?;
     let (camera_buffer, camera_layout, camera_bind_group) = camera_bindings(&device);
+    let mut fog = fog::FogGpu::new(&device, &queue, format);
+    fog.update(&device, &queue, geometry.fog.as_ref())?;
     let pipeline = colored_pipeline(
         &device,
         &camera_layout,
         format,
         false,
         wgpu::CompareFunction::Always,
+        None,
+        false,
     );
     let ground_pipeline = colored_pipeline(
         &device,
@@ -133,6 +179,8 @@ async fn render_profile(
         format,
         true,
         wgpu::CompareFunction::LessEqual,
+        Some(&fog.layout),
+        false,
     );
     let effect_pipeline = colored_pipeline(
         &device,
@@ -140,10 +188,35 @@ async fn render_profile(
         format,
         false,
         wgpu::CompareFunction::LessEqual,
+        None,
+        false,
+    );
+    let marker_pipeline = colored_pipeline(
+        &device,
+        &camera_layout,
+        format,
+        false,
+        wgpu::CompareFunction::Always,
+        Some(&fog.layout),
+        true,
+    );
+    let marker_coordinates = marker_coordinates(geometry);
+    let marker_buffer = vertex_buffer(
+        &device,
+        bytemuck::cast_slice(&marker_coordinates),
+        "offscreen fog coordinates",
     );
     let scene_depth = depth_view(&device, width, height);
-    let textured = terrain::TexturedTerrain::new(&device, &queue, &camera_layout, format, terrain)?;
-    let mut sprites = sprite::Sprites::new(&device, &camera_layout, format);
+    let textured = terrain::TexturedTerrain::new(
+        &device,
+        &queue,
+        &camera_layout,
+        &fog.layout,
+        format,
+        terrain,
+    )?;
+    let terrain_fog_buffer = fog_coordinate_buffer(&device, terrain);
+    let mut sprites = sprite::Sprites::new(&device, &camera_layout, &fog.layout, format);
     sprites.prepare(&device, &queue, geometry.sprites, geometry.depth_mode)?;
     sprites.prepare_overlays(&device, &queue, &geometry.textures)?;
     let static_data = if textured.is_some() {
@@ -204,8 +277,22 @@ async fn render_profile(
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let mut frame_times = Vec::with_capacity(samples);
+    #[cfg(test)]
+    let mut fog_update_times = Vec::with_capacity(samples);
     for frame in 0..samples + usize::from(warm) {
         let started = Instant::now();
+        let current_fog = if frame % 2 == 1 {
+            style.alternate_fog.or(geometry.fog.as_ref())
+        } else {
+            geometry.fog.as_ref()
+        };
+        #[cfg(test)]
+        let fog_started = Instant::now();
+        fog.update(&device, &queue, current_fog)?;
+        #[cfg(test)]
+        if frame >= usize::from(warm) {
+            fog_update_times.push(fog_started.elapsed());
+        }
         queue.write_buffer(&camera_buffer, 0, bytemuck::cast_slice(&uniform));
         let dynamic_data = bytemuck::cast_slice(&geometry.vertices);
         if !dynamic_data.is_empty() {
@@ -250,10 +337,14 @@ async fn render_profile(
                 geometry,
                 DrawResources {
                     pipeline: &pipeline,
+                    marker_pipeline: &marker_pipeline,
+                    marker_buffer: &marker_buffer,
                     ground_pipeline: &ground_pipeline,
                     effect_pipeline: &effect_pipeline,
                     camera: &camera_bind_group,
                     terrain_buffer: &static_buffer,
+                    terrain_fog_buffer: &terrain_fog_buffer,
+                    fog: &fog.bind,
                     terrain_texture: textured.as_ref(),
                     dynamic_buffer: &dynamic_buffer,
                     sprites: &sprites,
@@ -336,6 +427,8 @@ async fn render_profile(
         adapter_name: adapter_info.name,
         backend: format!("{:?}", adapter_info.backend),
         frame_times,
+        #[cfg(test)]
+        fog_update_times,
         draw_calls,
         sprite_counts,
         rgba: pixels,
@@ -367,3 +460,6 @@ mod animation_tests;
 
 #[cfg(test)]
 mod darken_tests;
+
+#[cfg(test)]
+mod fog_tests;

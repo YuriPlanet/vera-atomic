@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Reproducible captures through the regular sandbox visual and GPU pipeline.
+#[path = "fog_demo_capture.rs"]
+mod fog_demo;
 use super::{SceneLighting, SceneVisuals, append_effects};
 use crate::{
     Camera,

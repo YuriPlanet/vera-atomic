@@ -17,14 +17,14 @@
 | **M4c** | ⚙️ 主体完成 | 泛技能化管道、`OperationStore` 单一账本、`UiCanvas` 纯 INI 画布、泛对象收口、仓库四档整理（混战火焰图收口待做） |
 | **M5-1 & M5-2** | ✅ 已闭环 | 2 万稀疏回归 + **M5-2A/B/C**（`gamemd` 默认对齐 `[Pathfinding]` INI 开放、`SurfaceId` 桥隧、`NavClearance`、4×4 威胁、通用 `PassageRules`）；Linux 混战 Ground 降至 **3.47–3.82 ms** |
 | **M5-P** | 已完成 | P1–P4 原生 INI 表现层对齐，含沙盒固定机位回归和 20,000 实体同屏离屏测量。 |
-| **M5-3** | 分批交付 | A 批交付 32 玩家增量视野、原生 INI 原语、雷达条件与观察方过滤。B 批交付 GPU 遮罩、建筑残影与小地图 |
+| **M5-3** | 已完成 | 32 玩家增量视野、原生 INI 雷达条件及观察方过滤，GPU 迷雾与黑幕、建筑残影及雷达小地图。 |
 | **M5-4 – M5-5** | 📋 已规划 | 实证只读并行、规范态快照（存读档/重连）与 CnCNet L2 锁步联机 |
 | **M6** | 📋 已规划 | RA2/Ares/Phobos 迁移脚本、去符号 `.vrules`、`.vpak`/`.fingerprints`、Schema 稳定后 LSP/构筑器导出、轻量混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
 
 ### 当前基线要点（Rules V36 / State Hash V47 / Replay V47）
 
-- **黄金回放与门禁**：`movement-lifecycle` 与 `combat` 各有 500 帧 V47 黄金哈希，重录后的末帧分别为 `6ba369ade5fe84d4` 和 `f815a4a20cc9a373`。此前 M5-2 的双平台 32 玩家 × 20,000 实体回放数据保存在版本归档。 [历史哈希与规模数据](archive/release-history.md)
+- **黄金回放与门禁**：`movement-lifecycle` 与 `combat` 各有 500 帧 V47 黄金哈希，末帧分别为 `6ba369ade5fe84d4` 和 `f815a4a20cc9a373`。M5-3A 启雾后的 32 玩家 × 20,000 实体场景在 Windows、Linux 和 1、4 寻路线程下逐帧一致，末帧为 `af6be5f50e465b1d`。 [历史哈希与规模数据](archive/release-history.md)
 - **代码与测试结构**：工作区维持八个 crate 的单向依赖和 Rust 行数门禁。`vera-client` 使用本机正版 YR 素材，`vera-headless` 可以通过合成 `NEWURBAN` 头表无素材投影 `yrsandbox.map`。 [四档测试指南](reference/cncnet-and-testing.md)
 
 ---
@@ -91,7 +91,8 @@
 
 ### M5-3 32 玩家战争迷雾与雷达权限
 - [x] **M5-3A**。每格维护 32 位探索和实时视野位图，使用引用计数增量更新。规则提供 `[FogOfWar]`、`Vision.Radius`、限时揭幕、重盖和房主雷达条件。按观察方过滤快照与瞬态提示。 [原生规则入口](manual/02-entities-and-world.md#5-战争迷雾和雷达条件)
-- [ ] **M5-3B**。将视野接入 GPU 黑幕、迷雾边缘及单位透明度，支持可选 `SHROUD.SHP` 和 `FOG.SHP` 遮罩。在客户端维护建筑残影和小地图雷达权限，保持 V36 / V47 / V47。
+- [x] **M5-3B**。观察方格网接入 GPU 黑幕、迷雾边缘和单位渐隐，支持可选的 `SHROUD.SHP` / `FOG.SHP` 遮罩。客户端保存静态建筑残影，在线小地图按格显示，雷达休眠时停止实时标记和交互。延续 V36 / V47 / V47。 [沙盒演示与视觉字段](manual/06-visuals-audio-ui.md#战争迷雾建筑残影与雷达)
+- 本机 RTX 5060 / Vulkan 在 1920×1080 离屏提交 20,000 个完全入镜的实例。雾图稳定时 P50/P95 为 6.440 / 7.676 ms，每帧重传雾图时为 5.852 / 7.391 ms。 [场景、测量方法和边界](archive/shp-vxl-render-comparison.md#m5-3b-离屏像素与规模验收)
 
 ### M5-4 实证只读并行化与空间细节收口
 - [ ] 保留 YR 格网寻路手感（不做流场替代寻路），仅将火焰图实证高耗的只读阶段（只读 `SearchArea` 索敌意向、表现快照打包）并行化，各阶段产出局部结果再按确定顺序仲裁提交。

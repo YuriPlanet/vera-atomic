@@ -233,6 +233,10 @@ impl App {
     }
 
     pub(super) fn pan_minimap(&mut self, cursor: [f32; 2]) {
+        if !self.frame.radar_enabled {
+            self.dragging_minimap = false;
+            return;
+        }
         let Some(capture) = self.canvas.capture else {
             return;
         };
@@ -254,14 +258,16 @@ impl App {
                     .observe_house_condition(LOCAL_HOUSE, id, &mut budget)
                     .unwrap_or(true)
             });
-        if !radar_drag_allowed(self.canvas.presented_disabled(capture.node), unavailable)
-            || !self.canvas.eligible_now(
-                &self.session.host,
-                &self.selected,
-                capture.node,
-                self.sidebar.as_ref(),
-            )
-        {
+        if !radar_drag_allowed(
+            self.canvas.presented_disabled(capture.node),
+            unavailable,
+            self.frame.radar_enabled,
+        ) || !self.canvas.eligible_now(
+            &self.session.host,
+            &self.selected,
+            capture.node,
+            self.sidebar.as_ref(),
+        ) {
             // Keep button ownership until release, but do not continue panning.
             self.dragging_minimap = false;
             return;
@@ -337,8 +343,8 @@ impl App {
     }
 }
 
-fn radar_drag_allowed(previously_disabled: bool, disabled_now: bool) -> bool {
-    !previously_disabled && !disabled_now
+fn radar_drag_allowed(previously_disabled: bool, disabled_now: bool, radar_enabled: bool) -> bool {
+    radar_enabled && !previously_disabled && !disabled_now
 }
 
 #[cfg(test)]
@@ -391,9 +397,10 @@ mod tests {
 
     #[test]
     fn radar_drag_stops_when_power_condition_changes() {
-        assert!(radar_drag_allowed(false, false));
-        assert!(!radar_drag_allowed(false, true));
-        assert!(!radar_drag_allowed(true, false));
+        assert!(radar_drag_allowed(false, false, true));
+        assert!(!radar_drag_allowed(false, true, true));
+        assert!(!radar_drag_allowed(true, false, true));
+        assert!(!radar_drag_allowed(false, false, false));
     }
 
     #[test]

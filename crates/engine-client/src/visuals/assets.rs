@@ -5,6 +5,7 @@
 #[cfg(feature = "window")]
 mod animations;
 mod building;
+mod fog;
 mod frame_cache;
 mod load;
 mod resolve;
@@ -23,6 +24,7 @@ use engine_assets::{
     vpl_file::VplFile,
     vxl_file::VxlFile,
 };
+pub use fog::FogMask;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug)]
@@ -116,6 +118,8 @@ struct FrameKey {
 }
 
 pub struct VisualAssets {
+    shroud_mask: Option<Arc<FogMask>>,
+    fog_mask: Option<Arc<FogMask>>,
     asset_profile: Option<super::config::discovery::AssetProfile>,
     shps: BTreeMap<String, ShpFile>,
     vxls: BTreeMap<String, VxlFile>,
@@ -137,6 +141,12 @@ pub struct VisualAssets {
 }
 
 impl VisualAssets {
+    pub fn shroud_mask(&self) -> Option<&Arc<FogMask>> {
+        self.shroud_mask.as_ref()
+    }
+    pub fn fog_mask(&self) -> Option<&Arc<FogMask>> {
+        self.fog_mask.as_ref()
+    }
     /// Whether this template's optional or mandatory primary artwork loaded.
     pub fn has_template(&self, template: u32) -> bool {
         self.material_by_template

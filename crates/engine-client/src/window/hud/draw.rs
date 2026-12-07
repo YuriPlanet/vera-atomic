@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Convert the resolved canvas into ordered presentation draw commands.
-use crate::window::{minimap::Minimap, sidebar::LOCAL_HOUSE};
+use crate::window::{
+    minimap::{Minimap, MinimapRects},
+    sidebar::LOCAL_HOUSE,
+};
 use crate::{
     Camera,
     session::SessionHost,
@@ -25,6 +28,7 @@ pub(super) struct DrawContext<'a> {
     pub frame: &'a RenderFramePacket,
     pub camera: &'a Camera,
     pub minimap: Option<&'a mut Minimap>,
+    pub visuals: Option<&'a crate::window::visuals::SceneVisuals>,
     pub disabled: &'a BTreeSet<NodeId>,
     pub timers: &'a BTreeMap<NodeId, (u64, u64)>,
     pub active: &'a BTreeSet<NodeId>,
@@ -317,7 +321,7 @@ pub(super) fn canvas_draws(
                 }
             }
             Widget::Minimap(map) => {
-                if context.disabled.contains(&node.id) {
+                if context.disabled.contains(&node.id) && context.frame.radar_enabled {
                     if budget.take(1) == 1 {
                         out.push(SidebarDraw::Rect {
                             rect: area,
@@ -336,12 +340,15 @@ pub(super) fn canvas_draws(
                     }
                 } else if let Some(minimap) = context.minimap.as_deref_mut() {
                     let items = minimap.draws_budgeted(
-                        placed.rect,
-                        placed.rect,
-                        context.layout.tactical,
+                        MinimapRects {
+                            outer: placed.rect,
+                            content: placed.rect,
+                            tactical: context.layout.tactical,
+                        },
                         context.camera,
                         context.frame,
                         budget,
+                        context.visuals,
                     );
                     add_clipped(&mut out, items, placed.clip, budget, false);
                 }

@@ -15,20 +15,23 @@ struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var picture_sampler: sampler;
 @group(1) @binding(2) var depth_picture: texture_2d<f32>;
-struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) opacity: f32, @location(4) tint: vec3<f32>, @location(5) lighting: vec4<f32> };
-struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) depth: f32, @location(2) opacity: f32, @location(3) tint: vec3<f32>, @location(4) lighting: vec4<f32> };
+struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) opacity: f32, @location(4) tint: vec3<f32>, @location(5) lighting: vec4<f32>, @location(6) fog_pos: vec3<f32> };
+struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) depth: f32, @location(2) opacity: f32, @location(3) tint: vec3<f32>, @location(4) lighting: vec4<f32>, @location(5) fog_pos: vec2<f32>, @location(6) @interpolate(flat) fog_kind: f32 };
 struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
 @vertex fn vs_main(v: Input) -> Output {
     var o: Output;
     let p = (v.position - camera.center_zoom.xy) * camera.center_zoom.z;
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, 0.0, 1.0);
     o.uv = v.uv; o.depth = v.depth; o.opacity = v.opacity; o.tint = v.tint; o.lighting = v.lighting;
+    o.fog_pos = v.fog_pos.xy; o.fog_kind = v.fog_pos.z;
     return o;
 }
 fn sample_sprite(v: Output) -> Fragment {
     var o: Fragment;
     o.color = textureSample(picture, picture_sampler, v.uv);
     o.color = vec4<f32>(o.color.rgb * v.tint * v.lighting.rgb * v.lighting.a, o.color.a);
+    if (v.fog_kind > 1.5) { o.color = fog_ground(o.color, v.fog_pos); }
+    else if (v.fog_kind > 0.0) { o.color = fog_sprite(o.color, v.fog_pos); }
     o.color.a *= v.opacity;
     if (o.color.a <= 0.0) { discard; }
     let dims = textureDimensions(depth_picture);
@@ -41,6 +44,9 @@ fn sample_sprite(v: Output) -> Fragment {
     return sample_sprite(v);
 }
 @fragment fn fs_darken(v: Output) -> Fragment {
+    // A shadow is an observation of its receiving cell, even when its owner
+    // remains authorized in unexplored terrain. Never mark the shroud itself.
+    if (fog_uniform.options.x != 0u && v.fog_kind > 0.0 && fog_state(vec2<i32>(floor(v.fog_pos))) == 0u) { discard; }
     var o = sample_sprite(v);
     // White on an sRGB target becomes 0.5 encoded; other values retain
     // a constant linear-light multiplier, so their encoded ratios can differ.
@@ -59,6 +65,7 @@ struct SpriteVertex {
     opacity: f32,
     tint: [f32; 3],
     lighting: [f32; 4],
+    fog_pos: [f32; 3],
 }
 
 struct Batch {
@@ -125,6 +132,7 @@ impl Sprites {
     pub(super) fn new(
         device: &wgpu::Device,
         camera: &wgpu::BindGroupLayout,
+        fog: &wgpu::BindGroupLayout,
         format: wgpu::TextureFormat,
     ) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -168,7 +176,7 @@ impl Sprites {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sprite layout"),
-            bind_group_layouts: &[Some(camera), Some(&layout)],
+            bind_group_layouts: &[Some(camera), Some(&layout), Some(fog)],
             immediate_size: 0,
         });
         let shader_source = if format.is_srgb() {
@@ -178,7 +186,9 @@ impl Sprites {
         };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sprite shader"),
-            source: wgpu::ShaderSource::Wgsl(shader_source.into()),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{shader_source}{}", super::fog::SHADER).into(),
+            ),
         });
         let pipeline = |write, compare, darken| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -186,7 +196,7 @@ impl Sprites {
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<SpriteVertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32, 4 => Float32x3, 5 => Float32x4] })] },
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32, 4 => Float32x3, 5 => Float32x4, 6 => Float32x3] })] },
             fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some(if darken { "fs_darken" } else { "fs_main" }), compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState { format, blend: Some(if darken { wgpu::BlendState {
                     color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::Src, operation: wgpu::BlendOperation::Add },
@@ -312,6 +322,7 @@ impl Sprites {
                 opacity: 1.0,
                 tint: [1.0; 3],
                 lighting: [1.0; 4],
+                fog_pos: [0.0; 3],
             };
             let corners = [
                 make([x0, y0], [u0, v0]),
@@ -495,13 +506,28 @@ impl Sprites {
                 min[0] + item.frame.width as f32,
                 min[1] + item.frame.height as f32,
             ];
-            let make = |position, uv| SpriteVertex {
-                position,
-                uv,
-                depth: mode.at(item.position),
-                opacity: item.opacity.clamp(0.0, 1.0),
-                tint: item.tint.map(|value| value.clamp(0.0, 1.0)),
-                lighting: item.lighting.map(|value| value.clamp(0.0, 2.0)),
+            let anchor = position;
+            let make = |position: [f32; 2], uv| {
+                let fog_pos = if item.entity.0 == u64::MAX || item.frame.darken() {
+                    let dx = (position[0] - anchor[0]) / crate::HALF_WIDTH;
+                    let dy = (position[1] - anchor[1]) / crate::HALF_HEIGHT;
+                    [
+                        item.position[0] + (dx + dy) * 0.5,
+                        item.position[1] + (dy - dx) * 0.5,
+                        2.0,
+                    ]
+                } else {
+                    [item.position[0], item.position[1], 1.0]
+                };
+                SpriteVertex {
+                    position,
+                    uv,
+                    depth: mode.at(item.position),
+                    opacity: item.opacity.clamp(0.0, 1.0),
+                    tint: item.tint.map(|value| value.clamp(0.0, 1.0)),
+                    lighting: item.lighting.map(|value| value.clamp(0.0, 2.0)),
+                    fog_pos,
+                }
             };
             let corners = [
                 make(min, [0.0, 0.0]),

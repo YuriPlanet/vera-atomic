@@ -3,6 +3,7 @@
 
 //! wgpu presentation of cached terrain and ordered entity geometry.
 mod buffer_limit;
+mod fog;
 mod offscreen;
 #[cfg(test)]
 mod scissor_tests;
@@ -12,6 +13,8 @@ use crate::{
     Camera,
     geometry::{CacheStats, Draw, Geometry, StaticGeometry, Vertex},
 };
+#[cfg(test)]
+pub(crate) use offscreen::profile_offscreen_fog_changes;
 pub use offscreen::{
     OffscreenDrawCalls, OffscreenProfile, OffscreenSpriteCounts, profile_offscreen,
     render_offscreen,
@@ -43,11 +46,16 @@ pub struct Gpu {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
+    marker_pipeline: wgpu::RenderPipeline,
     ground_pipeline: wgpu::RenderPipeline,
     effect_pipeline: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     capacity: u64,
     terrain_buffer: wgpu::Buffer,
+    terrain_fog_buffer: wgpu::Buffer,
+    marker_buffer: wgpu::Buffer,
+    marker_capacity: u64,
+    fog: fog::FogGpu,
     terrain_texture: Option<terrain::TexturedTerrain>,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
@@ -113,8 +121,16 @@ impl Gpu {
             .ok_or("surface has no supported format")?;
         surface.configure(&device, &config);
         let (camera_buffer, camera_layout, camera_bind_group) = camera_bindings(&device);
-        let terrain_texture =
-            terrain::TexturedTerrain::new(&device, &queue, &camera_layout, config.format, terrain)?;
+        let fog = fog::FogGpu::new(&device, &queue, config.format);
+        let terrain_texture = terrain::TexturedTerrain::new(
+            &device,
+            &queue,
+            &camera_layout,
+            &fog.layout,
+            config.format,
+            terrain,
+        )?;
+        let terrain_fog_buffer = fog_coordinate_buffer(&device, terrain);
         let terrain_bytes = if terrain_texture.is_some() {
             &[][..]
         } else {
@@ -148,6 +164,8 @@ impl Gpu {
             config.format,
             false,
             wgpu::CompareFunction::Always,
+            None,
+            false,
         );
         let ground_pipeline = colored_pipeline(
             &device,
@@ -155,6 +173,8 @@ impl Gpu {
             config.format,
             true,
             wgpu::CompareFunction::LessEqual,
+            Some(&fog.layout),
+            false,
         );
         let effect_pipeline = colored_pipeline(
             &device,
@@ -162,10 +182,28 @@ impl Gpu {
             config.format,
             false,
             wgpu::CompareFunction::LessEqual,
+            None,
+            false,
+        );
+        let marker_pipeline = colored_pipeline(
+            &device,
+            &camera_layout,
+            config.format,
+            false,
+            wgpu::CompareFunction::Always,
+            Some(&fog.layout),
+            true,
         );
         let depth_view = depth_view(&device, config.width, config.height);
-        let sprites = sprite::Sprites::new(&device, &camera_layout, config.format);
+        let sprites = sprite::Sprites::new(&device, &camera_layout, &fog.layout, config.format);
         let capacity = 256;
+        let marker_capacity = 256;
+        let marker_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dynamic fog coordinates"),
+            size: marker_capacity,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("geometry"),
             size: capacity,
@@ -180,11 +218,16 @@ impl Gpu {
             queue,
             config,
             pipeline,
+            marker_pipeline,
             ground_pipeline,
             effect_pipeline,
             buffer,
             capacity,
             terrain_buffer,
+            terrain_fog_buffer,
+            marker_buffer,
+            marker_capacity,
+            fog,
             terrain_texture,
             camera_buffer,
             camera_bind_group,
@@ -272,6 +315,28 @@ impl Gpu {
             geometry.depth_range[0] - 1.0,
             1.0 / (geometry.depth_range[1] - geometry.depth_range[0] + 2.0).max(1.0),
         ];
+        self.fog
+            .update(&self.device, &self.queue, geometry.fog.as_ref())?;
+        if geometry.fog.is_some() {
+            let coordinates = marker_coordinates(geometry);
+            let bytes = bytemuck::cast_slice(&coordinates);
+            if bytes.len() as u64 > self.marker_capacity {
+                self.marker_capacity = buffer_limit::capacity(
+                    bytes.len() as u64,
+                    self.marker_capacity,
+                    self.device.limits().max_buffer_size,
+                )?;
+                self.marker_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("dynamic fog coordinates"),
+                    size: self.marker_capacity,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+            }
+            if !bytes.is_empty() {
+                self.queue.write_buffer(&self.marker_buffer, 0, bytes);
+            }
+        }
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&uniform));
         let bytes = bytemuck::cast_slice(&geometry.vertices);
@@ -339,10 +404,14 @@ impl Gpu {
                 geometry,
                 DrawResources {
                     pipeline: &self.pipeline,
+                    marker_pipeline: &self.marker_pipeline,
+                    marker_buffer: &self.marker_buffer,
                     ground_pipeline: &self.ground_pipeline,
                     effect_pipeline: &self.effect_pipeline,
                     camera: &self.camera_bind_group,
                     terrain_buffer: &self.terrain_buffer,
+                    terrain_fog_buffer: &self.terrain_fog_buffer,
+                    fog: &self.fog.bind,
                     terrain_texture: self.terrain_texture.as_ref(),
                     dynamic_buffer: &self.buffer,
                     sprites: &self.sprites,
@@ -359,10 +428,14 @@ impl Gpu {
 
 struct DrawResources<'a> {
     pipeline: &'a wgpu::RenderPipeline,
+    marker_pipeline: &'a wgpu::RenderPipeline,
+    marker_buffer: &'a wgpu::Buffer,
     ground_pipeline: &'a wgpu::RenderPipeline,
     effect_pipeline: &'a wgpu::RenderPipeline,
     camera: &'a wgpu::BindGroup,
     terrain_buffer: &'a wgpu::Buffer,
+    terrain_fog_buffer: &'a wgpu::Buffer,
+    fog: &'a wgpu::BindGroup,
     terrain_texture: Option<&'a terrain::TexturedTerrain>,
     dynamic_buffer: &'a wgpu::Buffer,
     sprites: &'a sprite::Sprites,
@@ -391,16 +464,21 @@ fn draw_geometry(
 ) {
     let DrawResources {
         pipeline,
+        marker_pipeline,
+        marker_buffer,
         ground_pipeline,
         effect_pipeline,
         camera,
         terrain_buffer,
+        terrain_fog_buffer,
+        fog,
         terrain_texture,
         dynamic_buffer,
         sprites,
         extent,
     } = resources;
     pass.set_bind_group(0, camera, &[]);
+    pass.set_bind_group(2, fog, &[]);
     let (clip, end) = geometry.world_clip.unwrap_or((
         [0.0, 0.0, extent[0] as f32, extent[1] as f32],
         geometry.commands.len(),
@@ -418,6 +496,7 @@ fn draw_geometry(
                     pass.set_pipeline(ground_pipeline);
                     pass.set_vertex_buffer(0, terrain_buffer.slice(..));
                 }
+                pass.set_vertex_buffer(1, terrain_fog_buffer.slice(..));
                 pass.draw(range.clone(), 0..1);
             }
         }
@@ -433,39 +512,70 @@ fn draw_geometry(
         draw_dynamic(
             pass,
             world,
-            pipeline,
-            effect_pipeline,
-            camera,
-            dynamic_buffer,
-            sprites,
+            DynamicResources {
+                pipeline,
+                effect_pipeline,
+                camera,
+                dynamic_buffer,
+                sprites,
+                world_fog: geometry
+                    .fog
+                    .as_ref()
+                    .map(|_| (marker_pipeline, marker_buffer)),
+                fog,
+            },
         );
     }
     pass.set_scissor_rect(0, 0, extent[0], extent[1]);
     draw_dynamic(
         pass,
         overlay,
+        DynamicResources {
+            pipeline,
+            effect_pipeline,
+            camera,
+            dynamic_buffer,
+            sprites,
+            world_fog: None,
+            fog,
+        },
+    );
+}
+
+struct DynamicResources<'a> {
+    pipeline: &'a wgpu::RenderPipeline,
+    effect_pipeline: &'a wgpu::RenderPipeline,
+    camera: &'a wgpu::BindGroup,
+    dynamic_buffer: &'a wgpu::Buffer,
+    sprites: &'a sprite::Sprites,
+    world_fog: Option<(&'a wgpu::RenderPipeline, &'a wgpu::Buffer)>,
+    fog: &'a wgpu::BindGroup,
+}
+fn draw_dynamic(
+    pass: &mut wgpu::RenderPass<'_>,
+    commands: &[Draw],
+    resources: DynamicResources<'_>,
+) {
+    let DynamicResources {
         pipeline,
         effect_pipeline,
         camera,
         dynamic_buffer,
         sprites,
-    );
-}
-
-fn draw_dynamic(
-    pass: &mut wgpu::RenderPass<'_>,
-    commands: &[Draw],
-    pipeline: &wgpu::RenderPipeline,
-    effect_pipeline: &wgpu::RenderPipeline,
-    camera: &wgpu::BindGroup,
-    dynamic_buffer: &wgpu::Buffer,
-    sprites: &sprite::Sprites,
-) {
+        world_fog,
+        fog,
+    } = resources;
     for command in commands {
         match command {
             Draw::Terrain(_) | Draw::SurfaceEffect(_) => {}
             Draw::Dynamic(range) => {
-                pass.set_pipeline(pipeline);
+                if let Some((fog_pipeline, coordinates)) = world_fog {
+                    pass.set_pipeline(fog_pipeline);
+                    pass.set_vertex_buffer(1, coordinates.slice(..));
+                    pass.set_bind_group(2, fog, &[]);
+                } else {
+                    pass.set_pipeline(pipeline);
+                }
                 pass.set_vertex_buffer(0, dynamic_buffer.slice(..));
                 pass.draw(range.clone(), 0..1);
             }
@@ -547,16 +657,58 @@ fn colored_pipeline(
     target_format: wgpu::TextureFormat,
     write_depth: bool,
     compare: wgpu::CompareFunction,
+    fog_layout: Option<&wgpu::BindGroupLayout>,
+    marker: bool,
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("colored geometry"),
-        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        source: wgpu::ShaderSource::Wgsl(if fog_layout.is_some() {
+            format!(
+                "{}{}",
+                if marker {
+                    fog::MARKER_SHADER
+                } else {
+                    fog::GROUND_SHADER
+                },
+                fog::SHADER
+            )
+            .into()
+        } else {
+            SHADER.into()
+        }),
     });
+    let empty_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("unused colored group"),
+        entries: &[],
+    });
+    let bindings = if let Some(fog) = fog_layout {
+        vec![Some(camera_layout), Some(&empty_layout), Some(fog)]
+    } else {
+        vec![Some(camera_layout)]
+    };
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: None,
-        bind_group_layouts: &[Some(camera_layout)],
+        bind_group_layouts: &bindings,
         immediate_size: 0,
     });
+    let vertex_attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4, 2 => Float32];
+    let fog_attributes = if marker {
+        wgpu::vertex_attr_array![3 => Float32x3]
+    } else {
+        wgpu::vertex_attr_array![3 => Float32x2]
+    };
+    let mut vertex_layouts = vec![Some(wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<Vertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &vertex_attributes,
+    })];
+    if fog_layout.is_some() {
+        vertex_layouts.push(Some(wgpu::VertexBufferLayout {
+            array_stride: if marker { 12 } else { 16 },
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &fog_attributes,
+        }));
+    }
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("colored geometry"),
         layout: Some(&layout),
@@ -564,11 +716,7 @@ fn colored_pipeline(
             module: &shader,
             entry_point: Some("vs_main"),
             compilation_options: Default::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<Vertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4, 2 => Float32],
-            })],
+            buffers: &vertex_layouts,
         },
         fragment: Some(wgpu::FragmentState {
             module: &shader,
@@ -586,4 +734,29 @@ fn colored_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+fn fog_coordinate_buffer(device: &wgpu::Device, terrain: &StaticGeometry) -> wgpu::Buffer {
+    let bytes = bytemuck::cast_slice(terrain.fog_coordinates());
+    if bytes.is_empty() {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("terrain fog coordinates"),
+            size: 16,
+            usage: wgpu::BufferUsages::VERTEX,
+            mapped_at_creation: false,
+        })
+    } else {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("terrain fog coordinates"),
+            contents: bytes,
+            usage: wgpu::BufferUsages::VERTEX,
+        })
+    }
+}
+
+fn marker_coordinates(geometry: &Geometry<'_>) -> Vec<[f32; 3]> {
+    let mut coordinates = vec![[0.0; 3]; geometry.vertices.len()];
+    let len = coordinates.len().min(geometry.fog_markers.len());
+    coordinates[..len].copy_from_slice(&geometry.fog_markers[..len]);
+    coordinates
 }

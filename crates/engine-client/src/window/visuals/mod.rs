@@ -29,6 +29,7 @@ mod cue_effects;
 mod effects;
 mod emitters;
 mod extended;
+mod fog_memory;
 mod gauges;
 mod illumination;
 mod infantry;
@@ -57,6 +58,7 @@ mod voxel_pose;
 pub use effects::append_effects;
 pub use effects::append_effects_interpolated;
 use effects::{Effect, Shape, Smudges};
+pub(crate) use fog_memory::RememberedBuilding;
 pub use gauges::{append_meters, meter_colors};
 pub(super) use illumination::SceneLighting;
 
@@ -76,6 +78,7 @@ pub struct SceneVisuals {
     building: building::Slots,
     cloak: cloak::CloakFades,
     state_tints: state_tints::StateTints,
+    fog_memory: fog_memory::Memory,
     debris: extended::Debris,
     body_samples: Vec<subframe::Sample>,
     air_shadow_samples: Vec<(usize, (i32, i32))>,
@@ -148,6 +151,18 @@ impl SceneVisuals {
         self.assets.as_ref().map(|(config, _)| config)
     }
 
+    pub fn shroud_mask(&self) -> Option<&std::sync::Arc<crate::visuals::FogMask>> {
+        self.assets
+            .as_ref()
+            .and_then(|(_, assets)| assets.shroud_mask())
+    }
+
+    pub fn fog_mask(&self) -> Option<&std::sync::Arc<crate::visuals::FogMask>> {
+        self.assets
+            .as_ref()
+            .and_then(|(_, assets)| assets.fog_mask())
+    }
+
     pub(super) fn take_animation_audio(
         &mut self,
         audio: Option<&crate::presentation::audio::AudioConfig>,
@@ -193,11 +208,18 @@ impl SceneVisuals {
             .observe(frame, self.assets.as_ref().map(|(config, _)| config), host);
         self.state_tints
             .observe(frame, self.assets.as_ref().map(|(config, _)| config), host);
+        self.fog_memory
+            .apply_observed_tints(frame.frame, &self.state_tints);
     }
 
     pub fn apply_cloak(&self, sprites: &mut SpriteScene, frame: u64, alpha: f32) {
         self.cloak.apply(sprites, frame, alpha);
         self.state_tints.apply(sprites);
+        self.fog_memory.apply_tints(sprites);
+    }
+
+    pub(crate) fn remembered_buildings(&self) -> impl Iterator<Item = &RememberedBuilding> {
+        self.fog_memory.buildings()
     }
 }
 

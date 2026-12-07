@@ -12,6 +12,7 @@ mod building_p2;
 mod config;
 mod connectivity;
 mod discovery;
+mod fog;
 mod infantry;
 mod missing;
 mod resource;

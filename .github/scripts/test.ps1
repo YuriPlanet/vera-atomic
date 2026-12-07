@@ -13,6 +13,12 @@ param(
 $ErrorActionPreference = 'Stop'
 $workspaceRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $gpu = @(
+    'smudge_respects_observer_fog_pixels',
+    'fog_placeholder_entity_uses_world_pipeline',
+    'fog_edge_images_and_unexplored_pixels',
+    'twenty_thousand_visible_entities_with_fog_gpu_profile',
+    'fog_world_terrain_sprite_and_hud_pixels',
+    'minimap_fog_and_offline_gpu_pixels',
     'twenty_thousand_visible_entities_gpu_profile',
     'synthetic_sidebar_offscreen', 'presentation_effects_render_offscreen',
     'anytown_synthetic_effect_image', 'building_zshape_raster_and_pick_choose_the_same_owner_at_each_pixel',
@@ -39,6 +45,8 @@ $gpu = @(
     'translucent_mask_darkens_the_icon_without_replacing_its_color'
 )
 $retail = @(
+    'fog_demo_retail_ghost_pixels_and_reobserve',
+    'retail_shroud_and_fog_masks_decode_through_visual_assets',
     'sandbox_fixed_camera_visual_states',
     'sandbox_shadow_sources_resolve_without_copying_assets',
     'retail_anytown_complete_match_with_gpu_profile', 'retail_classic_skirmish_effect_image',

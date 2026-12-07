@@ -428,9 +428,21 @@ fn subframe_body_turn_uses_cached_sprites_without_rotating_turret() {
     let mut start = visuals.sprites.clone();
     let mut middle = visuals.sprites.clone();
     let mut end = visuals.sprites.clone();
+    let mut denied = visuals.sprites.clone();
     visuals.interpolate_facing(&mut start, 0.0).unwrap();
     visuals.interpolate_facing(&mut middle, 0.5).unwrap();
     visuals.interpolate_facing(&mut end, 1.0).unwrap();
+    visuals
+        .interpolate_facing_with_snaps(
+            &mut denied,
+            0.0,
+            &std::collections::HashSet::from([tank.handle]),
+        )
+        .unwrap();
+    assert!(Arc::ptr_eq(
+        &denied.instances[0].frame,
+        &end.instances[0].frame
+    ));
     let mut nonfinite = visuals.sprites.clone();
     visuals
         .interpolate_facing(&mut nonfinite, f32::NAN)

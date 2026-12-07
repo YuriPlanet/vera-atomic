@@ -1,0 +1,128 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Immutable edge-frame texture arrays, rebuilt only for a new asset generation.
+#[cfg(feature = "app")]
+use std::error::Error;
+#[cfg(feature = "app")]
+use std::sync::Arc;
+
+pub(super) struct EdgeTexture {
+    pub texture: wgpu::Texture,
+    #[cfg(feature = "app")]
+    source: Option<Arc<crate::visuals::FogMask>>,
+}
+impl EdgeTexture {
+    pub fn empty(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let texture = Self::create(device, [1, 1], 1);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &[254],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(1),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        Self {
+            texture,
+            #[cfg(feature = "app")]
+            source: None,
+        }
+    }
+    fn create(device: &wgpu::Device, size: [u32; 2], layers: u32) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fog edge frames"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: layers,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    }
+    pub fn view(&self) -> wgpu::TextureView {
+        self.texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        })
+    }
+    #[cfg(feature = "app")]
+    pub fn update(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        source: Option<&Arc<crate::visuals::FogMask>>,
+    ) -> Result<bool, Box<dyn Error>> {
+        if match (self.source.as_ref(), source) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        } {
+            return Ok(false);
+        }
+        let Some(mask) = source else {
+            *self = Self::empty(device, queue);
+            return Ok(true);
+        };
+        let layers = u32::try_from(mask.frames.len())?;
+        let size = [mask.width, mask.height];
+        if size.contains(&0)
+            || layers == 0
+            || layers > device.limits().max_texture_array_layers
+            || size
+                .iter()
+                .any(|&v| v > device.limits().max_texture_dimension_2d)
+            || mask
+                .frames
+                .iter()
+                .any(|frame| frame.len() as u64 != u64::from(size[0]) * u64::from(size[1]))
+        {
+            return Err("fog edge image exceeds GPU limits or has invalid frames".into());
+        }
+        let texture = Self::create(device, size, layers);
+        for (i, frame) in mask.frames.iter().enumerate() {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: i as u32,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                frame,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size[0]),
+                    rows_per_image: Some(size[1]),
+                },
+                wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        self.texture = texture;
+        self.source = Some(Arc::clone(mask));
+        Ok(true)
+    }
+}

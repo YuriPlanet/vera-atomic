@@ -35,7 +35,13 @@ fn reload_stages_a_fresh_material_budget_and_retains_cache_on_failure() {
     let (device, queue) =
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let (_, layout, _) = camera_bindings(&device);
-    let mut sprites = Sprites::new(&device, &layout, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let fog = crate::gpu::fog::FogGpu::new(&device, &queue, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut sprites = Sprites::new(
+        &device,
+        &layout,
+        &fog.layout,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+    );
 
     let old = instance(50);
     let old_frame = Arc::downgrade(&old.frame);
@@ -86,7 +92,13 @@ fn materials_evict_idle_frames_but_keep_the_whole_current_draw() {
     let (device, queue) =
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let (_, layout, _) = camera_bindings(&device);
-    let mut sprites = Sprites::new(&device, &layout, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let fog = crate::gpu::fog::FogGpu::new(&device, &queue, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut sprites = Sprites::new(
+        &device,
+        &layout,
+        &fog.layout,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+    );
     sprites.materials.max_bytes = 16;
     let a = instance(50);
     let b = instance(100);

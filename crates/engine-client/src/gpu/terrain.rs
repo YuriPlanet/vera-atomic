@@ -11,13 +11,15 @@ struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(0) var terrain: texture_2d<f32>;
 @group(1) @binding(1) var terrain_depth: texture_2d<f32>;
-struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) lighting: vec4<f32> };
+struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) lighting: vec4<f32>, @location(4) fog_pos: vec2<f32>, @location(5) fog_owner: vec2<f32> };
 struct Output {
     @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(flat) anchor_uv: vec2<f32>,
     @location(1) @interpolate(flat) anchor_world: vec2<f32>,
     @location(2) depth: f32,
     @location(3) @interpolate(flat) lighting: vec4<f32>,
+    @location(4) fog_pos: vec2<f32>,
+    @location(5) @interpolate(flat) fog_owner: vec2<f32>,
 };
 struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
 @vertex fn vs_main(v: Input) -> Output {
@@ -28,6 +30,8 @@ struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32
     o.anchor_world = v.position;
     o.depth = v.depth;
     o.lighting = v.lighting;
+    o.fog_pos = v.fog_pos;
+    o.fog_owner = v.fog_owner;
     return o;
 }
 @fragment fn fs_main(v: Output) -> Fragment {
@@ -40,6 +44,11 @@ struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32
     let texel = vec2<i32>(floor(world)) + offset;
     out.color = textureLoad(terrain, texel, 0);
     out.color = vec4<f32>(out.color.rgb * v.lighting.rgb * v.lighting.a, out.color.a);
+    if (fog_uniform.options.x != 0u && fog_state(vec2<i32>(floor(v.fog_owner))) == 0u) {
+        out.color = vec4<f32>(fog_uniform.color_opacity.rgb, out.color.a);
+    } else {
+        out.color = fog_ground(out.color, v.fog_pos);
+    }
     if (out.color.a == 0.0) { discard; }
     // TMP Z grows away from the viewer; the flat 30-row diamond centre is 15.
     let local = round(textureLoad(terrain_depth, texel, 0).r * 255.0);
@@ -59,6 +68,7 @@ impl TexturedTerrain {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         camera_layout: &wgpu::BindGroupLayout,
+        fog_layout: &wgpu::BindGroupLayout,
         target_format: wgpu::TextureFormat,
         terrain: &StaticGeometry,
     ) -> Result<Option<Self>, Box<dyn Error>> {
@@ -175,12 +185,12 @@ impl TexturedTerrain {
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("textured terrain layout"),
-            bind_group_layouts: &[Some(camera_layout), Some(&atlas_layout)],
+            bind_group_layouts: &[Some(camera_layout), Some(&atlas_layout), Some(fog_layout)],
             immediate_size: 0,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("textured terrain"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{SHADER}{}", super::fog::SHADER).into()),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("textured terrain"),
@@ -193,6 +203,10 @@ impl TexturedTerrain {
                     array_stride: std::mem::size_of::<TextureVertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32x4],
+                }), Some(wgpu::VertexBufferLayout {
+                    array_stride: 16,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![4 => Float32x2, 5 => Float32x2],
                 })],
             },
             fragment: Some(wgpu::FragmentState {

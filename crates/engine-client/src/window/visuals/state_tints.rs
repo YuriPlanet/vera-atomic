@@ -12,6 +12,10 @@ use std::collections::HashMap;
 pub(super) struct StateTints(HashMap<Handle, ([f32; 3], f32)>);
 
 impl StateTints {
+    pub(super) fn snapshot(&self, handle: Handle) -> ([f32; 3], f32) {
+        self.0.get(&handle).copied().unwrap_or(([1.0; 3], 1.0))
+    }
+
     pub(super) fn observe(
         &mut self,
         frame: &RenderFramePacket,
