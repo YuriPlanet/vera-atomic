@@ -159,6 +159,8 @@ pub(crate) fn run(
         )?;
         if let Some(art) = art.as_ref() {
             crate::visuals::VisualAssets::load(&config, art.source(), Default::default())?;
+            art.terrain_shadows
+                .rebuild(session.host.map(), Some(&config), art.source())?;
         }
     }
     if let Some(path) = paths.audio.as_deref() {

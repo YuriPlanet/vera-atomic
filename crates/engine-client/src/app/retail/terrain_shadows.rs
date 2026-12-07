@@ -1,121 +1,21 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Opt-in, authored tile shadows. Stock theater files do not enable this route.
-use super::{err, need};
-use crate::sprite::{SpriteFrame, SpriteInstance, SpriteScene};
+//! Opt-in tile shadows using imported topology and Atomic visual configuration.
+use crate::{
+    ini::diagnostic as error,
+    sprite::{SpriteFrame, SpriteInstance, SpriteScene},
+    visuals::{VisualConfig, VisualError},
+};
 use engine_assets::{ArchiveSource, shp_file::ShpFile};
-use engine_map::{CellCoord, MapError, retail::LoadedMap};
+use engine_map::{CellCoord, StaticMap, retail::TerrainVisualCell};
 use engine_render_proto::Handle;
 use std::{collections::BTreeMap, sync::Arc};
-
-#[derive(Clone)]
-struct Mapping {
-    image: String,
-    frame: usize,
-    offset: [i32; 2],
-}
-
-#[derive(Default)]
-struct Section {
-    count: Option<i32>,
-    caster: bool,
-    shadow_tiles: i32,
-    image: Option<String>,
-    frame: Option<usize>,
-    offset: Option<[i32; 2]>,
-}
-
-fn mappings(text: &str) -> Result<Vec<Option<Arc<Mapping>>>, String> {
-    let mut sections = BTreeMap::<u32, Section>::new();
-    let mut selected = None;
-    for line in engine_schema::ini_text::lines(text) {
-        if let Some(name) = line.section() {
-            let name = name.trim().to_ascii_lowercase();
-            selected = name
-                .strip_prefix("tileset")
-                .and_then(|n| n.parse::<u32>().ok())
-                .filter(|id| *id <= 65535 && name == format!("tileset{id:04}"));
-        } else if let (Some(id), Some((key, value))) = (selected, line.pair()) {
-            let section = sections.entry(id).or_default();
-            let value = value.trim();
-            match key.trim().to_ascii_lowercase().as_str() {
-                "tilesinset" => section.count = value.parse().ok(),
-                "shadowcaster" => {
-                    section.caster =
-                        matches!(value.to_ascii_lowercase().as_str(), "yes" | "true" | "1")
-                }
-                "shadowtiles" => section.shadow_tiles = value.parse().unwrap_or(0),
-                "atomicshadowimage" => {
-                    if value.is_empty()
-                        || value.len() > 255
-                        || !value
-                            .bytes()
-                            .all(|b| b.is_ascii_graphic() && !matches!(b, b'/' | b'\\' | b':'))
-                    {
-                        return Err(format!("invalid AtomicShadowImage on line {}", line.number));
-                    }
-                    section.image = Some(value.to_owned());
-                }
-                "atomicshadowframe" => {
-                    section.frame = Some(value.parse().map_err(|_| {
-                        format!("invalid AtomicShadowFrame on line {}", line.number)
-                    })?)
-                }
-                "atomicshadowoffset" => {
-                    section.offset = Some(
-                        value
-                            .split_once(',')
-                            .and_then(|(x, y)| {
-                                Some([x.trim().parse().ok()?, y.trim().parse().ok()?])
-                            })
-                            .ok_or_else(|| {
-                                format!("invalid AtomicShadowOffset on line {}", line.number)
-                            })?,
-                    );
-                }
-                _ => {}
-            }
-        }
-    }
-    let mut result = Vec::new();
-    for ordinal in 0..=65535 {
-        let Some(section) = sections.remove(&ordinal) else {
-            break;
-        };
-        let Some(count) = section.count else { break };
-        if count == -1 {
-            break;
-        }
-        let mapping = if section.caster && section.shadow_tiles != 0 {
-            match (section.image, section.frame, section.offset) {
-                (None, None, None) => None,
-                (Some(image), Some(frame), Some(offset)) => Some(Arc::new(Mapping {
-                    image,
-                    frame,
-                    offset,
-                })),
-                _ => {
-                    return Err(format!(
-                        "TileSet{ordinal:04} requires AtomicShadowImage, AtomicShadowFrame and AtomicShadowOffset together"
-                    ));
-                }
-            }
-        } else {
-            None
-        };
-        let count = usize::try_from(count).unwrap_or(0);
-        if result.len().saturating_add(count) > 65535 {
-            return Err("too many tiles".into());
-        }
-        result.extend(std::iter::repeat_n(mapping, count));
-    }
-    Ok(result)
-}
 
 /// Immutable map-lifetime chunks; only visible chunks contribute sprites per frame.
 #[derive(Default)]
 pub struct TerrainShadows {
+    cells: Arc<[TerrainVisualCell]>,
     chunks: Vec<Chunk>,
 }
 struct Chunk {
@@ -125,6 +25,13 @@ struct Chunk {
 }
 
 impl TerrainShadows {
+    pub(crate) fn from_cells(cells: &[TerrainVisualCell]) -> Self {
+        Self {
+            cells: Arc::from(cells),
+            chunks: Vec::new(),
+        }
+    }
+
     pub fn append_visible(&self, camera: &crate::Camera, scene: &mut SpriteScene) {
         for chunk in &self.chunks {
             let min = camera.screen(chunk.min);
@@ -135,172 +42,174 @@ impl TerrainShadows {
             scene.instances.extend(chunk.items.iter().cloned());
         }
     }
-}
-
-pub(super) fn load(
-    map: &LoadedMap,
-    source: &impl ArchiveSource,
-) -> Result<TerrainShadows, MapError> {
-    let control = match map
-        .visuals
-        .theater
-        .extension()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "tem" => "temperat",
-        "sno" => "snow",
-        "urb" => "urban",
-        "ubn" => "urbann",
-        "des" => "desert",
-        "lun" => "lunar",
-        _ => return Ok(TerrainShadows::default()),
-    };
-    let modern = format!("{control}md.ini");
-    let fallback = format!("{control}.ini");
-    let (name, bytes) = match source
-        .read(&modern, 16 * 1024 * 1024)
-        .map_err(|e| err(&modern, "source", e.to_string()))?
-    {
-        Some(bytes) => (modern, bytes),
-        None => (fallback.clone(), need(source, &fallback, 16 * 1024 * 1024)?),
-    };
-    let mappings =
-        mappings(&String::from_utf8_lossy(&bytes)).map_err(|e| err(&name, "tile shadows", e))?;
-    let mut images = BTreeMap::<(String, usize), Arc<SpriteFrame>>::new();
-    let mut remaining_pixels = 16 * 1024 * 1024_usize;
-    let mut items = Vec::new();
-    for cell in &map.visuals.cells {
-        let Some(Some(mapping)) = mappings.get(cell.tile_index as usize) else {
-            continue;
+    pub fn rebuild(
+        &self,
+        map: &StaticMap,
+        config: Option<&VisualConfig>,
+        source: &impl ArchiveSource,
+    ) -> Result<TerrainShadows, VisualError> {
+        let Some(config) = config else {
+            return Ok(TerrainShadows {
+                cells: Arc::clone(&self.cells),
+                chunks: Vec::new(),
+            });
         };
-        let Some(x) = cell.coord.x.checked_add(mapping.offset[0]) else {
-            continue;
-        };
-        let Some(y) = cell.coord.y.checked_add(mapping.offset[1]) else {
-            continue;
-        };
-        let Some(receiver) = map.map.cell(CellCoord { x, y }) else {
-            continue;
-        };
-        let key = (mapping.image.to_ascii_lowercase(), mapping.frame);
-        let image = if let Some(image) = images.get(&key) {
-            Arc::clone(image)
-        } else {
-            let bytes = need(source, &mapping.image, 16 * 1024 * 1024)?;
-            let shp = ShpFile::from_bytes_bounded(&bytes, 4 * 1024 * 1024)
-                .map_err(|e| err(&mapping.image, "tile shadow", e.to_string()))?;
-            let part = shp
-                .frames
-                .get(mapping.frame)
-                .ok_or_else(|| err(&mapping.image, "tile shadow", "frame out of range"))?;
-            remaining_pixels =
-                remaining_pixels
-                    .checked_sub(part.pixels.len())
-                    .ok_or_else(|| {
-                        err(
-                            &mapping.image,
-                            "tile shadow",
-                            "shadow image budget exhausted",
-                        )
-                    })?;
-            let rgba = part
-                .pixels
-                .iter()
-                .flat_map(|&p| [0, 0, 0, if p == 0 { 0 } else { 255 }])
-                .collect();
-            let image = Arc::new(
-                SpriteFrame::new(
-                    u32::from(part.frame_width),
-                    u32::from(part.frame_height),
-                    i32::from(part.frame_x) - i32::from(shp.width) / 2,
-                    i32::from(part.frame_y) - i32::from(shp.height) / 2,
-                    rgba,
-                    // TMP local depth is 15 - byte, so +16 is just beyond
-                    // the closest pixel of this receiver's own tile. A nearer
-                    // neighboring tile or opaque sprite can still occlude it.
-                    vec![16.0; part.pixels.len()],
-                )
-                .with_terrain_darken(),
-            );
-            if !image.valid() {
-                return Err(err(&mapping.image, "tile shadow", "invalid frame"));
-            }
-            images.insert(key, Arc::clone(&image));
-            image
-        };
-        items.push(SpriteInstance {
-            entity: Handle(u64::MAX),
-            frame: image,
-            position: [
-                x as f32 + 0.5,
-                y as f32 + 0.5,
-                f32::from(receiver.height) * (13.0 / 32.0),
-            ],
-            opacity: 1.0,
-            tint: [1.0; 3],
-            lighting: [1.0; 4],
-            primary: false,
-            pickable: false,
-            pick_through: true,
-        });
-    }
-    let chunks = items
-        .chunks(128)
-        .map(|items| {
-            let mut min = [f32::INFINITY; 2];
-            let mut max = [f32::NEG_INFINITY; 2];
-            for item in items {
-                let p = crate::project(item.position[0], item.position[1], item.position[2]);
-                let start = [
-                    p[0] + item.frame.offset_x as f32,
-                    p[1] + item.frame.offset_y as f32,
-                ];
-                for axis in 0..2 {
-                    min[axis] = min[axis].min(start[axis]);
-                    max[axis] = max[axis]
-                        .max(start[axis] + [item.frame.width, item.frame.height][axis] as f32);
+        let mappings = &config.terrain_shadows;
+        if mappings.is_empty() {
+            return Ok(TerrainShadows {
+                cells: Arc::clone(&self.cells),
+                chunks: Vec::new(),
+            });
+        }
+        let mut images = BTreeMap::<(String, u16), Arc<SpriteFrame>>::new();
+        let mut remaining_pixels = 16 * 1024 * 1024_usize;
+        let mut items = Vec::new();
+        for cell in self.cells.iter() {
+            let Some(mapping) = mappings.get(&cell.tile_index) else {
+                continue;
+            };
+            let Some(x) = cell.coord.x.checked_add(mapping.offset[0]) else {
+                continue;
+            };
+            let Some(y) = cell.coord.y.checked_add(mapping.offset[1]) else {
+                continue;
+            };
+            let Some(receiver) = map.cell(CellCoord { x, y }) else {
+                continue;
+            };
+            let key = (mapping.image.to_ascii_lowercase(), mapping.frame);
+            let image = if let Some(image) = images.get(&key) {
+                Arc::clone(image)
+            } else {
+                let invalid = |line, detail: String| {
+                    error(
+                        &mapping.source,
+                        &mapping.section,
+                        line,
+                        format!("{}: {detail}", mapping.image),
+                    )
+                };
+                let bytes = source
+                    .read(&mapping.image, 16 * 1024 * 1024)
+                    .map_err(|e| invalid(mapping.image_line, e.to_string()))?
+                    .ok_or_else(|| invalid(mapping.image_line, "asset not found".into()))?;
+                let shp = ShpFile::from_bytes_bounded(&bytes, 4 * 1024 * 1024)
+                    .map_err(|e| invalid(mapping.image_line, e.to_string()))?;
+                let part = shp
+                    .frames
+                    .get(usize::from(mapping.frame))
+                    .ok_or_else(|| invalid(mapping.frame_line, "frame out of range".into()))?;
+                remaining_pixels =
+                    remaining_pixels
+                        .checked_sub(part.pixels.len())
+                        .ok_or_else(|| {
+                            invalid(mapping.image_line, "shadow image budget exhausted".into())
+                        })?;
+                let rgba = part
+                    .pixels
+                    .iter()
+                    .flat_map(|&p| [0, 0, 0, if p == 0 { 0 } else { 255 }])
+                    .collect();
+                let image = Arc::new(
+                    SpriteFrame::new(
+                        u32::from(part.frame_width),
+                        u32::from(part.frame_height),
+                        i32::from(part.frame_x) - i32::from(shp.width) / 2,
+                        i32::from(part.frame_y) - i32::from(shp.height) / 2,
+                        rgba,
+                        // TMP local depth is 15 - byte, so +16 is just beyond
+                        // the closest pixel of this receiver's own tile. A nearer
+                        // neighboring tile or opaque sprite can still occlude it.
+                        vec![16.0; part.pixels.len()],
+                    )
+                    .with_terrain_darken(),
+                );
+                if !image.valid() {
+                    return Err(invalid(mapping.frame_line, "invalid frame".into()));
                 }
-            }
-            Chunk {
-                min,
-                max,
-                items: items.to_vec(),
-            }
+                images.insert(key, Arc::clone(&image));
+                image
+            };
+            items.push(SpriteInstance {
+                entity: Handle(u64::MAX),
+                frame: image,
+                position: [
+                    x as f32 + 0.5,
+                    y as f32 + 0.5,
+                    f32::from(receiver.height) * (13.0 / 32.0),
+                ],
+                opacity: 1.0,
+                tint: [1.0; 3],
+                lighting: [1.0; 4],
+                primary: false,
+                pickable: false,
+                pick_through: true,
+            });
+        }
+        let chunks = items
+            .chunks(128)
+            .map(|items| {
+                let mut min = [f32::INFINITY; 2];
+                let mut max = [f32::NEG_INFINITY; 2];
+                for item in items {
+                    let p = crate::project(item.position[0], item.position[1], item.position[2]);
+                    let start = [
+                        p[0] + item.frame.offset_x as f32,
+                        p[1] + item.frame.offset_y as f32,
+                    ];
+                    for axis in 0..2 {
+                        min[axis] = min[axis].min(start[axis]);
+                        max[axis] = max[axis]
+                            .max(start[axis] + [item.frame.width, item.frame.height][axis] as f32);
+                    }
+                }
+                Chunk {
+                    min,
+                    max,
+                    items: items.to_vec(),
+                }
+            })
+            .collect();
+        Ok(TerrainShadows {
+            cells: Arc::clone(&self.cells),
+            chunks,
         })
-        .collect();
-    Ok(TerrainShadows { chunks })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use engine_assets::{AssetError, SharedBytes};
-    use engine_map::{
-        StaticMap, TerrainCell,
-        native::MapHeader,
-        retail::{RetailObjects, TerrainVisualCell, TerrainVisuals},
-        theater::Theater,
-    };
+    use engine_map::{StaticMap, TerrainCell};
+    use std::sync::Mutex;
 
-    struct Source(BTreeMap<String, Arc<[u8]>>);
+    const CONFIG: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/terrain-shadow.ini"
+    ));
+
+    #[derive(Default)]
+    struct Source {
+        files: BTreeMap<String, Arc<[u8]>>,
+        reads: Mutex<Vec<String>>,
+    }
     impl ArchiveSource for Source {
         fn read(&self, name: &str, max: usize) -> Result<Option<SharedBytes>, AssetError> {
+            self.reads.lock().unwrap().push(name.into());
             Ok(self
-                .0
+                .files
                 .get(&name.to_ascii_lowercase())
                 .filter(|bytes| bytes.len() <= max)
                 .cloned()
                 .map(SharedBytes::from))
         }
     }
-
-    fn fixture(enabled: bool) -> (LoadedMap, Source) {
-        let ini = format!(
-            "[TileSet0000]\nTilesInSet=1\nFileName=cliff\nShadowCaster=yes\nShadowTiles={}\nAtomicShadowImage=mask.shp\nAtomicShadowFrame=0\nAtomicShadowOffset=1,0\n",
-            u8::from(enabled)
-        );
-        let theater = Theater::from_ini("theater.ini", ini.as_bytes(), "tem").unwrap();
+    fn config(text: &str) -> Result<VisualConfig, VisualError> {
+        let rules = engine_schema::compile_ini("rules.ini", "[Entity:Dummy]\n").unwrap();
+        VisualConfig::compile("visuals.ini", text, &rules.rules, &rules.symbols)
+    }
+    fn fixture() -> (StaticMap, TerrainShadows, Source, VisualConfig) {
         let mut shp = Vec::new();
         for value in [0_u16, 1, 1, 1, 0, 0, 1, 1] {
             shp.extend_from_slice(&value.to_le_bytes());
@@ -315,53 +224,55 @@ mod tests {
             edges: 0,
             land_type: 0,
         };
-        let map = LoadedMap {
-            map: StaticMap::from_cells(coords.into_iter().map(|coord| (coord, cell)).collect())
-                .unwrap(),
-            header: MapHeader {
-                theater: "TEMPERATE".into(),
-                size: [0, 0, 2, 2],
-                local_size: [0, 0, 2, 2],
-            },
-            visuals: TerrainVisuals {
-                theater,
-                cells: vec![TerrainVisualCell {
-                    coord: coords[0],
-                    tile_index: 0,
-                    subtile: 0,
-                    ramp: Some(0),
-                }],
-            },
-            objects: RetailObjects::default(),
+        let map =
+            StaticMap::from_cells(coords.into_iter().map(|coord| (coord, cell)).collect()).unwrap();
+        let topology = TerrainShadows::from_cells(&[TerrainVisualCell {
+            coord: coords[0],
+            tile_index: 7,
+            subtile: 0,
+            ramp: Some(0),
+        }]);
+        let source = Source {
+            files: BTreeMap::from([("mask.shp".into(), Arc::from(shp))]),
+            reads: Mutex::new(Vec::new()),
         };
-        let source = Source(BTreeMap::from([
-            ("temperatmd.ini".into(), Arc::from(ini.into_bytes())),
-            ("mask.shp".into(), Arc::from(shp)),
-        ]));
-        (map, source)
+        (map, topology, source, config(CONFIG).unwrap())
     }
+
     #[test]
-    fn tile_shadow_requires_gate_and_explicit_mapping() {
-        let map = mappings("[TileSet0000]\nTilesInSet=1\nShadowCaster=yes\nShadowTiles=0\n\
-            [TileSet0001]\nTilesInSet=1\nShadowCaster=yes\nShadowTiles=1\n\
-            [TileSet0002]\nTilesInSet=1\nShadowCaster=yes\nShadowTiles=1\nAtomicShadowImage=mask.shp\nAtomicShadowFrame=0\nAtomicShadowOffset=1,-1\n").unwrap();
-        assert!(map[0].is_none() && map[1].is_none());
-        assert_eq!(map[2].as_ref().unwrap().offset, [1, -1]);
-        assert!(mappings("[TileSet0000]\nTilesInSet=1\nShadowCaster=yes\nShadowTiles=1\nAtomicShadowImage=mask.shp\n").is_err());
-        assert!(mappings("[TileSet0000]\nTilesInSet=1\nShadowCaster=yes\nShadowTiles=1\nAtomicShadowFrame=bad\n").is_err());
-        assert!(mappings("[TileSet0000]\nTilesInSet=1\nAtomicShadowImage=../mask.shp\n").is_err());
-        let aliases = mappings("[ TileSet0000 ]\nTilesInSet=2\nShadowCaster=yes\nShadowTiles=1\nAtomicShadowImage=mask.shp\nAtomicShadowFrame=0\nAtomicShadowOffset=0,0\n[TileSet0]\nTilesInSet=1\nShadowCaster=no\n").unwrap();
-        assert_eq!(aliases.len(), 2);
-        assert!(Arc::ptr_eq(
-            aliases[0].as_ref().unwrap(),
-            aliases[1].as_ref().unwrap()
-        ));
+    fn terrain_shadow_visual_ini_reports_exact_errors_and_semantic_equality() {
+        let duplicate = format!(
+            "{CONFIG}\n[TerrainShadow:Other]\nTileIndex=7\nImage=mask.shp\nFrame=0\nOffset=1,0\n"
+        );
+        let error = config(&duplicate).unwrap_err();
+        assert_eq!(
+            (error.source.as_str(), error.section.as_str(), error.line),
+            ("visuals.ini", "TerrainShadow:Other", 8)
+        );
+        assert!(error.message.contains("duplicate TileIndex"));
+        for (text, line) in [
+            (CONFIG.replace("Frame=0", "Frame=bad"), 4),
+            (CONFIG.replace("Offset=1,0", "Offset=bad"), 5),
+            (CONFIG.replace("Image=mask.shp", "Image=../mask.shp"), 3),
+            (format!("{CONFIG}Unknown=yes\n"), 6),
+            (format!("{CONFIG}Frame=0\n"), 6),
+        ] {
+            assert_eq!(config(&text).unwrap_err().line, line, "{text}");
+        }
+        let shifted = format!("; comment\n{CONFIG}");
+        assert_eq!(config(CONFIG).unwrap(), config(&shifted).unwrap());
+        assert_eq!(
+            config(&format!("{CONFIG}\n[TerrainShadow:Cliff]\n"))
+                .unwrap_err()
+                .line,
+            7
+        );
     }
 
     #[test]
     fn tile_shadow_uses_receiving_cell_and_culls_distant_chunks() {
-        let (map, source) = fixture(true);
-        let shadows = load(&map, &source).unwrap();
+        let (map, topology, source, config) = fixture();
+        let shadows = topology.rebuild(&map, Some(&config), &source).unwrap();
         let mut scene = SpriteScene::default();
         let camera = crate::Camera {
             center: [30.0, 30.0],
@@ -382,8 +293,32 @@ mod tests {
             &mut offscreen,
         );
         assert!(offscreen.instances.is_empty());
-        let (stock, source) = fixture(false);
-        assert!(load(&stock, &source).unwrap().chunks.is_empty());
+        assert!(
+            topology
+                .rebuild(&map, None, &source)
+                .unwrap()
+                .chunks
+                .is_empty()
+        );
+        assert_eq!(*source.reads.lock().unwrap(), ["mask.shp"]);
+        let missing = Source::default();
+        let error = topology
+            .rebuild(&map, Some(&config), &missing)
+            .err()
+            .unwrap();
+        assert_eq!(
+            (error.source.as_str(), error.section.as_str(), error.line),
+            ("visuals.ini", "TerrainShadow:Cliff", 3)
+        );
+        let invalid_frame = self::config(&CONFIG.replace("Frame=0", "Frame=1")).unwrap();
+        let error = topology
+            .rebuild(&map, Some(&invalid_frame), &source)
+            .err()
+            .unwrap();
+        assert_eq!(
+            (error.source.as_str(), error.section.as_str(), error.line),
+            ("visuals.ini", "TerrainShadow:Cliff", 4)
+        );
     }
 
     #[cfg(feature = "window")]
@@ -398,8 +333,8 @@ mod tests {
             Cell, RenderFramePacket, TerrainPacket,
             terrain_art::{TerrainArt, TileImage},
         };
-        let (map, source) = fixture(true);
-        let shadows = load(&map, &source).unwrap();
+        let (map, topology, source, config) = fixture();
+        let shadows = topology.rebuild(&map, Some(&config), &source).unwrap();
         let camera = crate::Camera {
             center: [30.0, 30.0],
             zoom: 1.0,

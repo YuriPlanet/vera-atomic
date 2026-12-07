@@ -347,7 +347,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             StaticGeometry::new(terrain, &cache_stats),
         )
     };
-    let mut lighting = visuals::SceneLighting::new(art.as_ref().map_or_default(|art| art.lighting));
+    let mut lighting =
+        visuals::SceneLighting::new(visuals.config().map_or_default(|config| config.lighting()));
     lighting.update(&frame, visuals.config());
     lighting.relight(&mut terrain_geometry, terrain);
     visuals.update_with_terrain(
@@ -361,7 +362,12 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let display_frame = frame.clone();
     let display_sprites = visuals.sprites.clone();
     let sources = art.as_ref().map(|art| art.shared_source());
-    let terrain_shadows = art.map_or_else(Default::default, |art| art.terrain_shadows);
+    let terrain_shadows = if let Some(art) = &art {
+        art.terrain_shadows
+            .rebuild(session.host.map(), visuals.config(), art.source())?
+    } else {
+        Default::default()
+    };
     let reload = (!is_spawn).then(|| SandboxReload {
         sources,
         retail_plan: session.retail_plan(),

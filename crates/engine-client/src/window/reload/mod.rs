@@ -500,6 +500,17 @@ impl SandboxReload {
     }
 }
 
+fn stage_terrain_shadows(
+    current: &support::retail::TerrainShadows,
+    visuals: Option<&SceneVisuals>,
+    host: &SessionHost,
+    source: &impl ArchiveSource,
+) -> Result<Option<support::retail::TerrainShadows>, VisualError> {
+    visuals
+        .map(|visuals| current.rebuild(host.map(), visuals.config(), source))
+        .transpose()
+}
+
 impl App {
     pub(super) fn reload_sandbox(&mut self) {
         let result = self.try_reload();
@@ -562,6 +573,12 @@ impl App {
             .world
             .as_ref()
             .map_or(&self.session.host, |world| &world.session.host);
+        let terrain_shadows = stage_terrain_shadows(
+            &self.terrain_shadows,
+            next.visuals.as_ref(),
+            next_host,
+            source,
+        )?;
         let canvas_config = next
             .files
             .canvas(next.symbols.as_ref().unwrap_or_else(|| next_host.symbols()))?;
@@ -633,6 +650,7 @@ impl App {
         }
         self.canvas = canvas;
         let reset = next.world.is_some();
+        let relight = reset || next.visuals.is_some();
         self.canvas_cast.after_reload(reset);
         if let Some(world) = next.world {
             self.lighting.invalidate();
@@ -679,6 +697,20 @@ impl App {
         if let Some(visuals) = next.visuals {
             self.visuals = visuals;
         }
+        if let Some(terrain_shadows) = terrain_shadows {
+            self.terrain_shadows = terrain_shadows;
+        }
+        if relight {
+            let ranges = self.lighting.reconfigure(
+                self.visuals.config(),
+                &self.frame,
+                &mut self.terrain_geometry,
+                self.session.host.terrain(),
+            );
+            if let Some(gpu) = &self.gpu {
+                gpu.update_terrain_lighting(&self.terrain_geometry, &ranges);
+            }
+        }
         self.display_frame = self.frame.clone();
         self.display_sprites = self.visuals.sprites.clone();
         self.visuals.observe_cloak(&self.frame, &self.session.host);
@@ -710,6 +742,8 @@ impl App {
     }
 }
 
+#[cfg(test)]
+mod lighting_tests;
 #[cfg(test)]
 mod oil_tests;
 #[cfg(test)]

@@ -30,6 +30,39 @@ impl SceneLighting {
     pub fn invalidate(&mut self) {
         self.frame = None;
     }
+
+    /// Apply an accepted F5 configuration even while the simulation is paused.
+    pub fn reconfigure(
+        &mut self,
+        config: Option<&VisualConfig>,
+        frame: &RenderFramePacket,
+        geometry: &mut crate::geometry::StaticGeometry,
+        terrain: &engine_render_proto::TerrainPacket,
+    ) -> Vec<std::ops::Range<usize>> {
+        let profile = config.map_or_default(VisualConfig::lighting);
+        let changed = self.profile != profile;
+        self.profile = profile;
+        if changed {
+            self.samples.clear();
+            self.sample_order.clear();
+        }
+        self.invalidate();
+        let sources_changed = self.update(frame, config);
+        if changed {
+            self.relight(geometry, terrain);
+            self.dirty.clear();
+            let count = geometry.terrain_vertex_count();
+            if count == 0 {
+                Vec::new()
+            } else {
+                std::iter::once(0..count).collect()
+            }
+        } else if sources_changed {
+            self.relight_changed(geometry, terrain)
+        } else {
+            Vec::new()
+        }
+    }
     pub fn new(profile: Lighting) -> Self {
         Self {
             profile,

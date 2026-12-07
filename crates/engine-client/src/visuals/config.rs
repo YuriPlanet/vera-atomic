@@ -11,13 +11,16 @@ mod connectivity;
 mod effects;
 mod extended;
 mod illumination;
+mod lighting;
 mod parse;
 mod resources;
+mod terrain_shadow;
 pub use connectivity::Connectivity;
 use effects::Triggered;
 pub use effects::{ParticleStyle, Recoil, SmudgeStyle};
 pub use extended::{DebrisStyle, LightStyle, StateTint};
 pub use illumination::Illumination;
+pub(crate) use terrain_shadow::TerrainShadowDef;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum VisualKind {
@@ -254,7 +257,9 @@ impl VisualLayer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualConfig {
+    pub(crate) terrain_shadows: BTreeMap<u32, TerrainShadowDef>,
     pub(crate) defs: Vec<Option<VisualDef>>,
+    lighting: crate::lighting::Lighting,
     illumination: Vec<Option<Illumination>>,
     extended_effects: Vec<Option<extended::ExtendedVisual>>,
     pub(crate) layers: Vec<Vec<VisualLayer>>,
@@ -264,6 +269,9 @@ pub struct VisualConfig {
 }
 
 impl VisualConfig {
+    pub fn lighting(&self) -> crate::lighting::Lighting {
+        self.lighting
+    }
     #[cfg(feature = "window")]
     pub(crate) fn illumination_styles(&self) -> &[Option<Illumination>] {
         &self.illumination

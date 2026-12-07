@@ -4,7 +4,7 @@
 //! Presentation-only map and point-light calculations.
 //!
 //! Intensities and RGB multipliers remain separate until a material is shaded.
-//! A missing map section is the identity, preserving existing unlit scenes.
+//! The default profile is the identity, preserving existing unlit scenes.
 
 use std::collections::HashMap;
 

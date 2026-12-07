@@ -26,7 +26,11 @@ impl VisualConfig {
         if text.len() > MAX_CONFIG_BYTES {
             return Err(error(source, "", 0, "visual INI exceeds size limit"));
         }
-        let mut sections = ini::sections(source, text, usize::MAX)?;
+        let (terrain_sections, mut sections): (Vec<_>, Vec<_>) =
+            ini::sections(source, text, usize::MAX)?
+                .into_iter()
+                .partition(|entry| entry.name.starts_with("TerrainShadow:"));
+        let terrain_shadows = super::terrain_shadow::compile(source, terrain_sections)?;
         let rank = |name: &str| {
             if name.starts_with("Sequence:") {
                 0
@@ -39,7 +43,9 @@ impl VisualConfig {
         });
         let mut sequences = BTreeMap::new();
         let mut result = Self {
+            terrain_shadows,
             defs: vec![None; rules.templates().len()],
+            lighting: crate::lighting::Lighting::default(),
             illumination: vec![None; rules.templates().len()],
             extended_effects: vec![None; rules.templates().len()],
             layers: vec![Vec::new(); rules.templates().len()],
@@ -55,7 +61,9 @@ impl VisualConfig {
             let section = entry.name.as_str();
             let line = entry.line;
             let fields = &mut entry.fields;
-            if let Some(name) = section.strip_prefix("Sequence:") {
+            if section == "Lighting" {
+                result.lighting = super::lighting::compile(fields, source, section)?;
+            } else if let Some(name) = section.strip_prefix("Sequence:") {
                 if name.is_empty() || name.contains(':') {
                     return Err(error(source, section, line, "Sequence requires a name"));
                 }
@@ -152,7 +160,7 @@ impl VisualConfig {
                     source,
                     section,
                     line,
-                    "expected Visual:template, Layer:template:name, Sequence:name or House:id",
+                    "unknown visual configuration section",
                 ));
             }
             if let Some((key, (at, _))) = entry.fields.into_iter().next() {

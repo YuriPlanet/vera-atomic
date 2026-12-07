@@ -10,7 +10,6 @@ use std::sync::{Arc, OnceLock};
 
 mod art;
 mod config;
-mod lighting;
 mod terrain_shadows;
 use config::{ART_ARCHIVES, CHILD_ARCHIVES, OUTER_ARCHIVES, PATCH_ARCHIVES};
 pub use terrain_shadows::TerrainShadows;
@@ -69,7 +68,6 @@ pub fn open_audio_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapErr
 pub struct RetailArt {
     pub terrain: TerrainArt,
     pub radar: Vec<[[u8; 3]; 2]>,
-    pub lighting: crate::lighting::Lighting,
     pub terrain_shadows: TerrainShadows,
     sources: RetailSources,
 }
@@ -253,12 +251,8 @@ pub fn load_retail_map_with_art(
     entry_name: &str,
 ) -> Result<(LoadedMap, RetailArt), MapError> {
     let sources = source_stack(asset_dir)?;
-    let bytes = retail_entry_bytes(&sources, mix_name, entry_name)?;
-    let imported = engine_map::retail::project_map(entry_name, &bytes, &sources)?;
-    let (map, mut art) = attach_art(imported, sources)?;
-    art.lighting =
-        lighting::from_map(&bytes).map_err(|e| err(entry_name, "Lighting", e.to_string()))?;
-    Ok((map, art))
+    let imported = project_retail_entry(&sources, mix_name, entry_name)?;
+    attach_art(imported, sources)
 }
 
 /// Project explicitly selected retail objects as dynamic scenario occupants.
@@ -279,13 +273,8 @@ pub fn load_retail_scene_map_with_art(
     options: &engine_map::retail::ProjectionOptions,
 ) -> Result<(LoadedMap, RetailArt), MapError> {
     let sources = source_stack(asset_dir)?;
-    let bytes = retail_entry_bytes(&sources, mix_name, entry_name)?;
-    let imported =
-        engine_map::retail::project_map_with_options(entry_name, &bytes, &sources, options)?;
-    let (map, mut art) = attach_art(imported, sources)?;
-    art.lighting =
-        lighting::from_map(&bytes).map_err(|e| err(entry_name, "Lighting", e.to_string()))?;
-    Ok((map, art))
+    let imported = project_retail_entry_with_options(&sources, mix_name, entry_name, options)?;
+    attach_art(imported, sources)
 }
 /// Open the normal mod/loose asset stack followed by verified retail cameo packs.
 pub fn open_cameo_sources(asset_dir: &Path) -> Result<CameoSources, MapError> {
@@ -304,13 +293,12 @@ fn attach_art(
 ) -> Result<(LoadedMap, RetailArt), MapError> {
     sources.extend_for_art()?;
     let (terrain, radar) = art::decode_terrain_with_radar(&imported, &sources)?;
-    let terrain_shadows = terrain_shadows::load(&imported, &sources)?;
+    let terrain_shadows = TerrainShadows::from_cells(&imported.visuals.cells);
     Ok((
         imported,
         RetailArt {
             terrain,
             radar,
-            lighting: crate::lighting::Lighting::default(),
             terrain_shadows,
             sources: RetailSources::new(sources),
         },
@@ -336,19 +324,11 @@ fn project_retail_entry_with_options(
     entry_name: &str,
     options: &engine_map::retail::ProjectionOptions,
 ) -> Result<LoadedMap, MapError> {
-    let bytes = retail_entry_bytes(sources, mix_name, entry_name)?;
-    engine_map::retail::project_map_with_options(entry_name, &bytes, sources, options)
-}
-
-fn retail_entry_bytes(
-    sources: &Sources,
-    mix_name: &str,
-    entry_name: &str,
-) -> Result<SharedBytes, MapError> {
     let archive_bytes = need(&sources.loose, mix_name, 1024 * 1024 * 1024)?;
     let archive =
         MixArchive::from_shared(archive_bytes).map_err(|e| err(mix_name, "MIX", e.to_string()))?;
-    need(&archive, entry_name, 16 * 1024 * 1024)
+    let bytes = need(&archive, entry_name, 16 * 1024 * 1024)?;
+    engine_map::retail::project_map_with_options(entry_name, &bytes, sources, options)
 }
 
 /// Project a loose map file using the same asset resolution as MIX entries.
@@ -382,9 +362,7 @@ pub fn load_map_bytes_with_art(
 ) -> Result<(LoadedMap, RetailArt), MapError> {
     let sources = source_stack(asset_dir)?;
     let imported = engine_map::retail::project_map(name, bytes, &sources)?;
-    let (map, mut art) = attach_art(imported, sources)?;
-    art.lighting = lighting::from_map(bytes).map_err(|e| err(name, "Lighting", e.to_string()))?;
-    Ok((map, art))
+    attach_art(imported, sources)
 }
 
 /// Load a loose scenario with its sparse playable ground materialized.
@@ -407,9 +385,7 @@ pub fn load_scenario_bytes_with_art(
     let sources = source_stack(asset_dir)?;
     let imported =
         engine_map::retail::project_scenario_map(name, bytes, &ScenarioSources(&sources), options)?;
-    let (map, mut art) = attach_art(imported, sources)?;
-    art.lighting = lighting::from_map(bytes).map_err(|e| err(name, "Lighting", e.to_string()))?;
-    Ok((map, art))
+    attach_art(imported, sources)
 }
 
 // The shipped NEWURBAN registry contains `TilesInSet=o` in set 105. The

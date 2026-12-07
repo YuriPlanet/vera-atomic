@@ -9,6 +9,38 @@ use engine_render_proto::{
 };
 
 #[test]
+fn scene_lighting_is_strict_atomic_visual_ini() {
+    let c = rules();
+    let compile = |text| VisualConfig::compile("visuals.ini", text, &c.rules, &c.symbols);
+    assert_eq!(
+        compile("").unwrap().lighting(),
+        crate::lighting::Lighting::default()
+    );
+    assert_eq!(
+        compile("[Lighting]\n").unwrap().lighting(),
+        crate::lighting::Lighting::default()
+    );
+    let config =
+        compile("[Lighting]\nAmbient=.5\nRed=.8\nGreen=.7\nBlue=.6\nGround=.1\nLevel=.02\n")
+            .unwrap();
+    let sample = config.lighting().sample([0.5, 0.5], 2, &[]);
+    assert!((sample.intensity - 0.44).abs() < 0.00001);
+    assert_eq!(sample.tint, [0.8, 0.7, 0.6]);
+    for (text, line) in [
+        ("[Lighting]\nAmbient=NaN\n", 2),
+        ("[Lighting]\nRed=2.1\n", 2),
+        ("[Lighting]\nUnrecognized=1\n", 2),
+        ("[Lighting]\nAmbient=1\nAmbient=.5\n", 3),
+        ("[Lighting]\nAmbient=1\n[Lighting]\n", 3),
+        ("[Lighting]\nambient=.5\n", 2),
+    ] {
+        let error = compile(text).unwrap_err();
+        assert_eq!(error.source, "visuals.ini");
+        assert_eq!(error.line, line, "{text}: {error}");
+    }
+}
+
+#[test]
 fn illumination_is_ini_only_and_validates_ranges() {
     let c = rules();
     let ini = "[Illumination:Tank]\nExtraLight=150\nAirborneSteps=yes\nLightVisibility=512\nLightIntensity=.2\nLightRedTint=.1\nLightGreenTint=0\nLightBlueTint=-.1\n";

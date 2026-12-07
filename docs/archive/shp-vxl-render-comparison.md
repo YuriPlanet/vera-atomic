@@ -8,6 +8,8 @@
 
 Atomic 基线为 `927987e`，参考项目为 `2b49b6823`。以下范围来自参考项目的只读源码核对。Atomic 按 C12 在局内表现层独立实现。
 
+配置入口采用 Atomic 原生 `visuals.ini`。环境光读取 `[Lighting]`，瓦片阴影读取 `[TerrainShadow:名称]` 并匹配已导入的瓦片索引。参考项目中的地图和战区 INI 只用于核对规格，其配置迁移由 M6 离线工具负责。
+
 | 环节 | `vera-mod-base` 调用路径 | 可观测规格与验收范围 |
 | :--- | :--- | :--- |
 | 地图与局部光照 | `src/map/lighting.rs` 读取环境光参数，`src/rules/building_light.rs` 读取光源字段，`src/sim/light_sources.rs` 发布光源变化。`src/app/presentation/lighting.rs` 计算对象附加亮度和飞机高度光阶，`src/render/terrain_instances.rs` 与 `src/render/batch_shader.wgsl` 接入绘制。 | 暗图的地面和对象同时变暗，亮度与 RGB 色调可分别调整。局部灯光随距离衰减，步兵或建筑可增加自身亮度，空中对象可按离地高度分阶。合成地图验证字段、格采样和输出颜色。 |
