@@ -358,3 +358,39 @@ fn closing_surface_cancels_a_nonexclusive_inflight_destination() {
         CellCoord { x: 1, y: 0 }
     );
 }
+
+#[test]
+fn simultaneous_span_writes_reject_occupied_and_are_name_independent() {
+    let build = |disable: &str, enable: &str| {
+        let base = COMMON.replace(
+            "Events=Break,Repair",
+            &format!("Events={disable},{enable},Repair"),
+        );
+        let ini = format!(
+            "{base}\
+[Event:{disable}]\nEvent=OnSpawn\nEffect=Eff_SetSurfaceSpan(Deck,false,Destroy),Eff_AddCounter(OwnerHouse,Committed,1)\n\
+[Event:{enable}]\nEvent=OnSpawn\nEffect=Eff_SetSurfaceSpan(Deck,true,Reject),Eff_AddCounter(OwnerHouse,Committed,1)\n"
+        );
+        scene(&ini)
+    };
+    let (first, _, first_counter) = build("A", "Z");
+    let (renamed, _, renamed_counter) = build("Z", "A");
+    for (sim, counter) in [(&first, first_counter), (&renamed, renamed_counter)] {
+        assert_eq!(sim.entities().count(), 4);
+        assert_eq!(
+            sim.counter(ScopeTarget::House(HouseId(0)), counter),
+            Some(0)
+        );
+        assert_eq!(
+            sim.entities()
+                .filter(|&id| sim.spatial_pose(id).unwrap().surface_id == 7)
+                .count(),
+            2
+        );
+        assert_eq!(sim.diagnostics().len(), 1);
+        assert_eq!(
+            sim.diagnostics()[0].kind,
+            engine_sim::DiagnosticKind::InvalidTopology
+        );
+    }
+}

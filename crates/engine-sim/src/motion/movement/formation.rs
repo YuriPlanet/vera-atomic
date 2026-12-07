@@ -13,6 +13,28 @@ use crate::search::{FORMATION_LIMIT, formation_candidates};
 
 // Match terrain and slot layout classes, without constructing a map-wide graph.
 const FORMATION_CLASSES: usize = 27;
+struct PlannedOrder {
+    entity: SlotHandle,
+    points: Vec<CellCoord>,
+    kind: OrderKind,
+    surface: Option<engine_map::SurfaceId>,
+}
+
+impl Sim {
+    fn finish_formation_orders(&mut self, orders: Vec<PlannedOrder>, append: bool) {
+        for order in orders {
+            self.install_movement_order_on_surface(
+                order.entity,
+                order.points,
+                append,
+                order.kind,
+                order.surface,
+            );
+        }
+        self.movement.work.orders_accepted += 1;
+    }
+}
+
 struct FormationGroup {
     mask: u32,
     layout: usize,
@@ -281,12 +303,20 @@ impl FormationMatcher {
         let mut heap_parent = Vec::new();
         let mut heap_seen = Vec::new();
         let (queue, parent, seen) = if count <= FORMATION_CLASSES {
-            (&mut stack_queue[..count], &mut stack_parent[..count], &mut stack_seen[..count])
+            (
+                &mut stack_queue[..count],
+                &mut stack_parent[..count],
+                &mut stack_seen[..count],
+            )
         } else {
             heap_queue.resize(count, 0);
             heap_parent.resize(count, None);
             heap_seen.resize(count, false);
-            (heap_queue.as_mut_slice(), heap_parent.as_mut_slice(), heap_seen.as_mut_slice())
+            (
+                heap_queue.as_mut_slice(),
+                heap_parent.as_mut_slice(),
+                heap_seen.as_mut_slice(),
+            )
         };
         queue[0] = root;
         seen[root] = true;

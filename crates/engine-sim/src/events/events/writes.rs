@@ -84,7 +84,11 @@ enum Write {
     Enqueue(AbilityId, Option<crate::production::ProductionCandidate>),
     Move(CellCoord),
     HouseOutcome(crate::HouseOutcome),
-    SurfaceSpan(engine_schema::SurfaceSpanId, bool, engine_schema::OccupiedSurfacePolicy),
+    SurfaceSpan(
+        engine_schema::SurfaceSpanId,
+        bool,
+        engine_schema::OccupiedSurfacePolicy,
+    ),
     PlaceEntity(engine_schema::CellPlacementId, Option<CellCoord>),
 }
 

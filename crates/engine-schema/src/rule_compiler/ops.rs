@@ -1,9 +1,9 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{CellSelector, OccupiedSurfacePolicy};
 use super::parse::{Fixed, Index, Parse, call};
 use super::typed::*;
+use super::{CellSelector, OccupiedSurfacePolicy};
 use crate::{CounterId, TagId, TemplateId};
 
 impl Parse for ModifierKind {

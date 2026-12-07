@@ -179,7 +179,10 @@ impl Sim {
                         for point in [link.from, link.to] {
                             self.movement.mark_surface_change(engine_map::SurfaceNode {
                                 surface: engine_map::SurfaceId(point.surface_id),
-                                cell: CellCoord { x: point.x, y: point.y },
+                                cell: CellCoord {
+                                    x: point.x,
+                                    y: point.y,
+                                },
                             });
                         }
                     }

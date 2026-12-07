@@ -5,8 +5,8 @@
 
 use super::cell_placement::{CellOccupancy, CellPlacementDef, WeightedChoiceDef};
 use super::cell_query::{CellQueryDef, CellSelector};
-use super::pathfinding::PathfindingDef;
 use super::navigation::OccupiedSurfacePolicy;
+use super::pathfinding::PathfindingDef;
 use super::terrain::{LandType, LandTypeMask, SurfaceMask};
 /// Bound per-candidate collision matching work for one vector controller.
 pub const MAX_COLLISION_TAGS: usize = 8;

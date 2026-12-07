@@ -300,7 +300,23 @@ impl Sim {
         cell: CellCoord,
         blueprint: bool,
     ) -> bool {
-        let Some(terrain) = self.map.as_ref().and_then(|map| map.cell(cell)) else {
+        self.template_terrain_node_allows(
+            template,
+            engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(0),
+                cell,
+            },
+            blueprint,
+        )
+    }
+
+    fn template_terrain_node_allows(
+        &self,
+        template: TemplateId,
+        node: engine_map::SurfaceNode,
+        blueprint: bool,
+    ) -> bool {
+        let Some(terrain) = self.map.as_ref().and_then(|map| map.surface_cell(node)) else {
             return false;
         };
         let def = &self.rules.templates()[template.0 as usize];

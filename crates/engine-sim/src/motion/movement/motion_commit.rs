@@ -103,6 +103,30 @@ impl Sim {
             });
             return;
         }
+        // A topology link consumes the last actual cell edge, not the net
+        // displacement across an entire direct or residual movement segment.
+        let crossed_heading = if self.map.as_ref().is_some_and(|map| map.has_topology()) {
+            match action {
+                MotionAction::Straight { from, crossed, .. } => {
+                    let mut previous = from;
+                    let mut heading = None;
+                    for cell in crossed.into_iter().flatten() {
+                        heading = crate::search::heading_index(previous, cell).or(heading);
+                        previous = cell;
+                    }
+                    heading
+                }
+                MotionAction::Travel { position, .. } | MotionAction::Retreat { position, .. } => {
+                    crate::search::heading_index(
+                        self.entities.positions[i].cell_floor(),
+                        position.cell_floor(),
+                    )
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         if let MotionAction::Travel { position, .. }
         | MotionAction::Recenter { position, .. }
         | MotionAction::Retreat { position, .. }
@@ -160,6 +184,9 @@ impl Sim {
         }
         let movement = &mut self.movement;
         let unit = movement.units.get_mut(i as u32).expect("active unit");
+        if let Some(heading) = crossed_heading {
+            unit.entry_heading = Some(heading);
+        }
         let anchor = movement.anchors[i].as_mut().expect("active anchor");
         let exclusive = !anchor.nonexclusive;
         match action {

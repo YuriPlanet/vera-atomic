@@ -88,19 +88,18 @@ impl Sim {
             return;
         };
         if !ground.is_empty() && self.issue_movement(house, &ground, points, append, patrol) {
-            self.cancel_gather(&ground);
-            if !patrol {
-                for &entity in &ground {
-                    self.interrupt_weapon_operations(entity);
-                }
-            }
+            self.finish_movement_order(&ground, patrol);
         }
         if !air.is_empty() && self.issue_air_movement(house, &air, points, append, patrol) {
-            self.cancel_gather(&air);
-            if !patrol {
-                for &entity in &air {
-                    self.interrupt_weapon_operations(entity);
-                }
+            self.finish_movement_order(&air, patrol);
+        }
+    }
+
+    pub(crate) fn finish_movement_order(&mut self, entities: &[SlotHandle], patrol: bool) {
+        self.cancel_gather(entities);
+        if !patrol {
+            for &entity in entities {
+                self.interrupt_weapon_operations(entity);
             }
         }
     }

@@ -12,33 +12,63 @@ impl Sim {
         entities: &[SlotHandle],
         target: engine_map::SurfaceNode,
         append: bool,
-    ) {
+    ) -> bool {
+        let Some(map) = self.map.clone() else {
+            self.reject_move();
+            return false;
+        };
         if house.0 as usize >= self.houses.len()
-            || entities.len() != 1
-            || !self.movement_actor_valid_on_surface(house, entities[0])
-            || self
-                .map
-                .as_deref()
-                .and_then(StaticMap::bounds)
+            || entities.is_empty()
+            || map
+                .bounds()
                 .and_then(|bounds| bounds.index(target.cell))
                 .is_none()
-            || (append
-                && self
-                    .movement
-                    .units
-                    .get(entities[0].slot)
-                    .is_some_and(|unit| {
-                        unit.orders
-                            .iter()
-                            .map(|order| order.points.len())
-                            .sum::<usize>()
-                            >= MAX_WAYPOINTS
-                    }))
         {
             self.reject_move();
-            return;
+            return false;
         }
-        let entity = entities[0];
+        let mut actors = entities.to_vec();
+        actors.sort_unstable();
+        if actors.windows(2).any(|pair| pair[0] == pair[1])
+            || actors.iter().any(|&entity| {
+                !self.movement_actor_valid_on_surface(house, entity)
+                    || (append
+                        && self.movement.units.get(entity.slot).is_some_and(|unit| {
+                            unit.orders
+                                .iter()
+                                .map(|order| order.points.len())
+                                .sum::<usize>()
+                                >= MAX_WAYPOINTS
+                        }))
+            })
+        {
+            self.reject_move();
+            return false;
+        }
+        if actors.len() > 1 {
+            if target.surface.0 == 0
+                && actors
+                    .iter()
+                    .all(|entity| self.entities.surfaces[entity.slot as usize] == 0)
+            {
+                return self.issue_movement_kind(
+                    house,
+                    &actors,
+                    &[target.cell],
+                    append,
+                    OrderKind::Move,
+                );
+            }
+            return self.issue_layered_formation(
+                &map,
+                &actors,
+                &[target.cell],
+                append,
+                OrderKind::Move,
+                Some(target.surface),
+            );
+        }
+        let entity = actors[0];
         self.install_movement_order_on_surface(
             entity,
             vec![target.cell],
@@ -46,8 +76,8 @@ impl Sim {
             OrderKind::Move,
             Some(target.surface),
         );
-        self.cancel_gather(entities);
         self.movement.work.orders_accepted += 1;
+        true
     }
     /// Scatter checks four adjacent cells per actor in stable handle order.
     pub(crate) fn issue_scatter(&mut self, house: HouseId, entities: &[SlotHandle]) {

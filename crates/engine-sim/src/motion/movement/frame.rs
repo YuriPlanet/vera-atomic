@@ -174,6 +174,11 @@ impl Sim {
                 continue;
             };
             let access = self.ground_access(entity);
+            let placement = self.movement.anchors[entity.slot as usize]
+                .as_ref()
+                .and_then(|anchor| anchor.placement)
+                .expect("validated ground anchor");
+            let valid_start = self.ground_node_compatible(entity, placement.node());
             let unit = self.movement.units.get_mut(entity.slot).unwrap();
             let requested = unit.chase_destination.unwrap_or_else(|| {
                 unit.orders.front().unwrap().points[unit.orders.front().unwrap().index]
@@ -193,24 +198,12 @@ impl Sim {
                 .is_some_and(|anchor| anchor.nonexclusive);
             let locomotor_index = locomotor.0 as usize;
             let locomotor = &self.rules.locomotors[locomotor_index];
-            let placement = self.movement.anchors[entity.slot as usize]
-                .as_ref()
-                .and_then(|anchor| anchor.placement)
-                .expect("validated ground anchor");
             let surface_target = unit.orders.front().and_then(|order| order.surface);
             // Preserve teleport operations that stay on the current surface.
             if locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
                 && surface_target.is_none_or(|surface| surface == placement.surface)
                 && unit.reserved.is_none()
             {
-                let node = placement.node();
-                let valid_start = self.surface_enabled(node)
-                    && (locomotor.nav_clearance <= 1
-                        || map.clearance(node) >= locomotor.nav_clearance)
-                    && map.surface_cell(node).is_some_and(|cell| {
-                        cell.allows_surface(locomotor.surfaces.0)
-                            && locomotor.speed_by_land[usize::from(cell.land_type)] > 0
-                    });
                 self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
                 let unit = self.movement.units.get_mut(entity.slot).unwrap();
                 unit.request = None;
@@ -224,6 +217,14 @@ impl Sim {
                     unit.surface_paused = true;
                     self.movement.active.set(entity.slot as usize, false);
                 }
+                continue;
+            }
+            if !valid_start {
+                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                let unit = self.movement.units.get_mut(entity.slot).unwrap();
+                unit.request = None;
+                unit.surface_paused = true;
+                self.movement.active.set(entity.slot as usize, false);
                 continue;
             }
             if map.has_topology() || placement.surface.0 != 0 || surface_target.is_some() {
@@ -284,16 +285,6 @@ impl Sim {
                         None,
                     );
                 }
-                if projected == Err(SearchFailure::Budget) {
-                    self.movement.units.get_mut(entity.slot).unwrap().request = Some(request);
-                    deferred.push(request);
-                    self.movement.diagnostics.push(MovementDiagnostic {
-                        frame: self.frame,
-                        entity: self.registry.id(entity),
-                        kind: MovementDiagnosticKind::SearchBudget,
-                    });
-                    continue;
-                }
                 if projected == Ok(requested)
                     && let Some((job, probe)) = self.surface_direct_probe(
                         entity,
@@ -345,19 +336,6 @@ impl Sim {
                     },
                     corridor: None,
                 });
-                continue;
-            }
-            if !crate::search::clearance_ok(&map, start, locomotor.nav_clearance)
-                || !map.cell(start).is_some_and(|cell| {
-                    cell.allows_surface(locomotor.surfaces.0)
-                        && locomotor.speed_by_land[usize::from(cell.land_type)] > 0
-                })
-            {
-                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
-                let unit = self.movement.units.get_mut(entity.slot).unwrap();
-                unit.request = None;
-                unit.surface_paused = true;
-                self.movement.active.set(entity.slot as usize, false);
                 continue;
             }
             if unit.reserved.is_none()

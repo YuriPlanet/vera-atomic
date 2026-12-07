@@ -215,16 +215,10 @@ impl Sim {
             return Err(());
         }
         let map = self.map.as_deref().ok_or(())?;
-        let terrain = map.surface_cell(node).ok_or(())?;
         let locomotor = def
             .locomotor
             .and_then(|id| self.rules.locomotors.get(id.0 as usize));
-        let terrain_allowed = if self.nonexclusive_template(template) && locomotor.is_none() {
-            !terrain.blocked
-        } else {
-            movement::terrain_allows(locomotor, terrain)
-        };
-        if !terrain_allowed
+        if !self.template_terrain_node_allows(template, node, false)
             || locomotor.is_some_and(|profile| {
                 profile.nav_clearance > 1 && map.clearance(node) < profile.nav_clearance
             })
@@ -262,7 +256,20 @@ impl Sim {
             return movement::ground_spawn_cell_at_center(position).is_some()
                 && self.template_terrain_cell_allows(template, position.cell_floor(), true);
         }
+        let clearance_valid = def
+            .locomotor
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+            .is_none_or(|profile| {
+                profile.nav_clearance <= 1
+                    || self.map.as_ref().is_some_and(|map| {
+                        map.clearance(engine_map::SurfaceNode {
+                            surface: engine_map::SurfaceId(0),
+                            cell: position.cell_floor(),
+                        }) >= profile.nav_clearance
+                    })
+            });
         movement::ground_spawn_cell_at_center(position).is_some()
+            && clearance_valid
             && self.template_terrain_allows(template, position.cell_floor())
     }
 

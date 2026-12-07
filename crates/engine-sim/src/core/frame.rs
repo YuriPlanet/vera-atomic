@@ -257,7 +257,9 @@ impl Sim {
                     append,
                 } => {
                     let entities = self.movement_entities(entities);
-                    self.issue_surface_movement(house, &entities, target, append);
+                    if self.issue_surface_movement(house, &entities, target, append) {
+                        self.finish_movement_order(&entities, false);
+                    }
                     None
                 }
                 Command::Patrol {

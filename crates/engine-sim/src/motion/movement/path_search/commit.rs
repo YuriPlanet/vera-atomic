@@ -209,7 +209,7 @@ impl Sim {
         unit.request = None;
         unit.path = route;
         unit.straight = direct
-            || (job.surface.is_none()
+            || (matches!(&unit.path, super::super::route::Route::Flat(_))
                 && unit.path.front().is_some_and(|next| {
                     (i64::from(next.x) - i64::from(start.x)).abs() > 1
                         || (i64::from(next.y) - i64::from(start.y)).abs() > 1

@@ -118,11 +118,33 @@ impl Sim {
         points: &[CellCoord],
         append: bool,
         kind: OrderKind,
+        destination_surface: Option<SurfaceId>,
     ) -> bool {
-        let mut surfaces: Vec<_> = source
-            .iter()
-            .map(|entity| self.entities.surfaces[entity.slot as usize])
-            .collect();
+        let Some(orders) =
+            self.plan_layered_formation(map, source, points, (append, kind, destination_surface))
+        else {
+            return false;
+        };
+        self.finish_formation_orders(orders, append);
+        true
+    }
+
+    pub(super) fn plan_layered_formation(
+        &mut self,
+        map: &StaticMap,
+        source: &[SlotHandle],
+        points: &[CellCoord],
+        (append, kind, destination_surface): (bool, OrderKind, Option<SurfaceId>),
+    ) -> Option<Vec<PlannedOrder>> {
+        let mut surfaces: Vec<_> = destination_surface.map_or_else(
+            || {
+                source
+                    .iter()
+                    .map(|entity| self.entities.surfaces[entity.slot as usize])
+                    .collect()
+            },
+            |surface| vec![surface.0],
+        );
         surfaces.sort_unstable();
         surfaces.dedup();
         let mut destinations = vec![Vec::with_capacity(points.len()); source.len()];
@@ -136,7 +158,9 @@ impl Sim {
                     .iter()
                     .enumerate()
                     .filter_map(|(index, entity)| {
-                        (self.entities.surfaces[entity.slot as usize] == surface).then_some(index)
+                        (destination_surface.is_some()
+                            || self.entities.surfaces[entity.slot as usize] == surface)
+                            .then_some(index)
                     })
                     .collect();
                 let origin = |index: usize| {
@@ -226,7 +250,7 @@ impl Sim {
                                 entity: None,
                                 kind: MovementDiagnosticKind::FormationBudget,
                             });
-                            return false;
+                            return None;
                         }
                     }
                 }
@@ -331,7 +355,11 @@ impl Sim {
                             continue;
                         }
                         let start = SurfaceNode {
-                            surface: SurfaceId(surface),
+                            surface: if point_index == 0 {
+                                SurfaceId(self.entities.surfaces[actor.slot as usize])
+                            } else {
+                                SurfaceId(surface)
+                            },
                             cell: starts[index],
                         };
                         let heading = if point_index == 0 && !append {
@@ -391,8 +419,8 @@ impl Sim {
                     assignments.iter().any(Option::is_none)
                 };
                 let mut more = true;
-                for actor in 0..actors.len() {
-                    if accesses[actor].slots != engine_schema::SubCellSlots::One {
+                for (actor, access) in accesses.iter().enumerate() {
+                    if access.slots != engine_schema::SubCellSlots::One {
                         more = visit(target, Some(actor));
                         if !more {
                             break;
@@ -400,8 +428,7 @@ impl Sim {
                     }
                 }
                 if more {
-                    for actor in 0..actors.len() {
-                        let start = starts[actor];
+                    for (actor, &start) in starts.iter().enumerate() {
                         let dx = i64::from(start.x) - i64::from(anchor.x);
                         let dy = i64::from(start.y) - i64::from(anchor.y);
                         for (ox, oy) in [(dx, dy), (dx.signum(), dy.signum())] {
@@ -439,7 +466,7 @@ impl Sim {
                             MovementDiagnosticKind::FormationFull
                         },
                     });
-                    return false;
+                    return None;
                 }
                 for (index, assignment) in indices.into_iter().zip(assignments) {
                     destinations[index].push(candidates[assignment.expect("assigned")].cell);
@@ -448,6 +475,7 @@ impl Sim {
         }
         self.movement.work.candidate_checks += FORMATION_LIMIT - remaining;
         self.movement.work.path_cost_checks += checks;
+        let mut orders = Vec::with_capacity(source.len());
         for (&entity, points) in source.iter().zip(destinations) {
             let armed = !self.rules.templates()
                 [self.entities.templates[entity.slot as usize].0 as usize]
@@ -458,15 +486,16 @@ impl Sim {
             } else {
                 kind
             };
-            self.install_movement_order_on_surface(
+            orders.push(PlannedOrder {
                 entity,
                 points,
-                append,
-                entity_kind,
-                Some(SurfaceId(self.entities.surfaces[entity.slot as usize])),
-            );
+                kind: entity_kind,
+                surface: Some(
+                    destination_surface
+                        .unwrap_or(SurfaceId(self.entities.surfaces[entity.slot as usize])),
+                ),
+            });
         }
-        self.movement.work.orders_accepted += 1;
-        true
+        Some(orders)
     }
 }

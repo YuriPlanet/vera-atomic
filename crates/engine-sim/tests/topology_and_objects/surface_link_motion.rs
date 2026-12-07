@@ -294,3 +294,208 @@ fn ini_directed_tunnel_accepts_entry_heading_and_rejects_reverse() {
         }
     }
 }
+
+#[test]
+fn direct_arrival_heading_controls_next_surface_link() {
+    for (direction, allowed) in [("E", true), ("W", false)] {
+        let ini = format!(
+            "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,0\nTo=2,0\nHeight=1\nLandType=Clear\n[SurfaceLink:Up]\nFrom=2,0,0\nTo=2,0,7\nEntryDirections={direction}\n[Locomotor:Drive]\nMode=GroundTrack\nSpeed=1\n[Entity:Mover]\nLocomotor=Drive\n"
+        );
+        let compiled = compile_ini("direct-heading.ini", &ini).unwrap();
+        let template = compiled.symbols.template("Mover").unwrap();
+        let map = Arc::new(
+            StaticMap::from_cells((0..3).map(|x| (cell(x), terrain(0, false))).collect()).unwrap(),
+        );
+        let scene = InitialScene {
+            spawns: vec![spawn(template, 0)],
+            ..Default::default()
+        };
+        let mut sim = Sim::try_start_on_map(compiled.rules, houses(), map, &scene, &[]).unwrap();
+        let id = sim.entities().next().unwrap();
+        sim.step(&[Command::Move {
+            house: HouseId(0),
+            entities: vec![id],
+            target: cell(2),
+            append: false,
+        }])
+        .unwrap();
+        assert!(
+            sim.movement_work().straight_checks > 0,
+            "first order must use direct probe"
+        );
+        for _ in 0..10 {
+            if sim.movement_status(id).unwrap().arrivals > 0 {
+                break;
+            }
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(sim.position(id).unwrap().cell_floor(), cell(2));
+        sim.step(&[Command::MoveOnSurface {
+            house: HouseId(0),
+            entities: vec![id],
+            target: SurfaceNode {
+                surface: SurfaceId(7),
+                cell: cell(2),
+            },
+            append: false,
+        }])
+        .unwrap();
+        if allowed {
+            assert_eq!(
+                sim.spatial_pose(id).unwrap().surface_id,
+                7,
+                "correct entry must be accepted immediately"
+            );
+        }
+        for _ in 0..15 {
+            sim.step(&[]).unwrap();
+        }
+        assert_eq!(
+            sim.spatial_pose(id).unwrap().surface_id == 7,
+            allowed,
+            "entry {direction}, diagnostics {:?}",
+            sim.movement_diagnostics()
+        );
+    }
+}
+
+#[test]
+fn direct_diagonal_final_crossing_sets_heading_to_last_actual_edge() {
+    let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,1\nTo=2,1\nHeight=1\nLandType=Clear\n[SurfaceLink:Up]\nFrom=2,1,0\nTo=2,1,7\nEntryDirections=E\n[Locomotor:Drive]\nMode=GroundTrack\nSpeed=1\n[Entity:Mover]\nLocomotor=Drive\n";
+    let compiled = compile_ini("corner-heading.ini", ini).unwrap();
+    let template = compiled.symbols.template("Mover").unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..2)
+                .flat_map(|y| (0..3).map(move |x| (CellCoord { x, y }, terrain(0, false))))
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let scene = InitialScene {
+        spawns: vec![spawn(template, 0)],
+        ..Default::default()
+    };
+    let mut sim = Sim::try_start_on_map(compiled.rules, houses(), map, &scene, &[]).unwrap();
+    let id = sim.entities().next().unwrap();
+    let target = CellCoord { x: 2, y: 1 };
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: vec![id],
+        target,
+        append: false,
+    }])
+    .unwrap();
+    assert!(sim.movement_work().straight_checks > 0);
+    let mut previous = sim.position(id).unwrap().cell_floor();
+    let mut two_faces = false;
+    for _ in 0..10 {
+        if sim.movement_status(id).unwrap().arrivals > 0 {
+            break;
+        }
+        sim.step(&[]).unwrap();
+        let now = sim.position(id).unwrap().cell_floor();
+        two_faces |= previous == CellCoord { x: 1, y: 0 } && now == target;
+        previous = now;
+    }
+    assert!(two_faces, "expected one frame to cross south then east");
+    sim.step(&[Command::MoveOnSurface {
+        house: HouseId(0),
+        entities: vec![id],
+        target: SurfaceNode {
+            surface: SurfaceId(7),
+            cell: target,
+        },
+        append: false,
+    }])
+    .unwrap();
+    assert_eq!(
+        sim.spatial_pose(id).unwrap().surface_id,
+        7,
+        "last crossed edge is east"
+    );
+}
+
+#[test]
+fn teleport_does_not_reuse_heading_from_before_discontinuous_relocation() {
+    let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=4,0\nTo=4,0\nHeight=1\nLandType=Clear\n\
+[SurfaceLink:Up]\nFrom=4,0,0\nTo=4,0,7\nEntryDirections=E\n\
+[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+[Locomotor:Drive]\nMode=GroundTrack\nSpeed=1\n[Locomotor:Warp]\nMode=Teleport\nSpeed=1\n\
+[Status:Warp]\nOverrideLocomotor=Warp\n\
+[Event:On]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_ApplyStatus(Self,Warp)\n\
+[Event:Off]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_RemoveStatus(Self,Warp)\n\
+[Entity:Mover]\nComponents=Transform,CommandQueue,Counters\nLocomotor=Drive\nCounters=Switch\nEvents=On,Off\n";
+    let compiled = compile_ini("teleport-heading.ini", ini).unwrap();
+    let template = compiled.symbols.template("Mover").unwrap();
+    let switch = compiled.symbols.counter("Switch").unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells((0..5).map(|x| (cell(x), terrain(0, false))).collect()).unwrap(),
+    );
+    let scene = InitialScene {
+        spawns: vec![spawn(template, 0)],
+        ..Default::default()
+    };
+    let mut sim = Sim::try_start_on_map(compiled.rules, houses(), map, &scene, &[]).unwrap();
+    let id = sim.entities().next().unwrap();
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: vec![id],
+        target: cell(2),
+        append: false,
+    }])
+    .unwrap();
+    for _ in 0..10 {
+        if sim.movement_status(id).unwrap().arrivals > 0 {
+            break;
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.position(id).unwrap().cell_floor(), cell(2));
+    sim.step(&[Command::AddCounter {
+        target: engine_sim::ScopeTarget::Entity(id),
+        counter: switch,
+        delta: 1,
+    }])
+    .unwrap();
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: vec![id],
+        target: cell(4),
+        append: false,
+    }])
+    .unwrap();
+    assert_eq!(sim.position(id).unwrap().cell_floor(), cell(4));
+    sim.step(&[Command::AddCounter {
+        target: engine_sim::ScopeTarget::Entity(id),
+        counter: switch,
+        delta: -1,
+    }])
+    .unwrap();
+    sim.step(&[Command::MoveOnSurface {
+        house: HouseId(0),
+        entities: vec![id],
+        target: SurfaceNode {
+            surface: SurfaceId(7),
+            cell: cell(4),
+        },
+        append: false,
+    }])
+    .unwrap();
+    assert_eq!(
+        sim.spatial_pose(id).unwrap().surface_id,
+        0,
+        "teleport must not reuse the old eastward entry"
+    );
+    for _ in 0..20 {
+        sim.step(&[]).unwrap();
+        if sim.spatial_pose(id).unwrap().surface_id == 7 {
+            break;
+        }
+    }
+    assert_eq!(
+        sim.spatial_pose(id).unwrap().surface_id,
+        7,
+        "moving away and entering east establishes a fresh heading"
+    );
+}

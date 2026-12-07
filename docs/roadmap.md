@@ -282,9 +282,10 @@ M0 至 M4b 与 Locomotor V2 的历史基线为 Rules V25 / State Hash V34 / Repl
   - 验收方式：按专题批次集中升版，以 `state_hash` 逐帧一致性、`yr-sandbox` 手感对照与定向纯 INI 回归为主（同步重定受行为变化影响的既有 `pathfinding_parity` 基线）。
   - A 的合并提交为 `9ac2cab`。本机 CI、GPU 与零售素材档通过。两份 500 帧黄金录像独立回读一致，移动生命周期和综合战斗末帧为 `19da8c73cf4307dc`、`2011f50a4630f897`，第 200 帧输入差分通过。真人窗口手感待实测。 [PR #89](https://github.com/YuriPlanet/vera-atomic/pull/89) · [沙盒复现与轨迹](manual-testing.md) · [双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47743956601)
   - 32 玩家、20,000 实体的九组 500 帧规模回放在 Windows 与 Linux 逐帧一致。混战 `mixed-combat-on` 的 Ground 均值 / P95 以毫秒计，Linux 由 `7.932 / 19.114` 降到 `3.473 / 8.542`，Windows 由 `9.622 / 21.875` 降到 `6.300 / 15.270`。各 House 穿门数由 `24–38` 增至 `88–114`。 [同配置基线](https://github.com/YuriPlanet/vera-atomic/actions/runs/47736180543) · [A 批验收](https://github.com/YuriPlanet/vera-atomic/actions/runs/47743811163)
-- [ ] **B. 通用 `SurfaceId` 桥梁表面、隧道与 `Clearance` 净空图**：
+- [x] **B. 通用 `SurfaceId` 桥梁表面、隧道与 `Clearance` 净空图**：
   - 实现通用稀疏 `SurfaceId(u16)` 表面图（`surface_id == 0` 保留扁平快速路径），在搜索状态与 closed 表中引入表面/层维度（覆盖单层高/低桥梁记录、端点与分区解析、占格、跨表面寻路、隧道额外邻接与入向约束，以及断桥触发既有 8×8 局部连通修补而非全图重建）；
   - 接入既有格网 A* 的 `1 B/格` 静态 `Clearance` 净空图（支持巨舰走宽航道与海陆混合占地，不引入连续物理软排斥）。
+  - 本机两份黄金录像各 500 帧独立录制与回读一致，移动生命周期末帧为 `c54e55dd277b4da1`，综合战斗末帧为 `59d120e862f23042`，第 200 帧输入差分通过。无头用例覆盖重叠表面、断桥重连、单向隧道、分层编队和窄航道净空。真人窗口手感待实测。 [沙盒与复现步骤](manual-testing.md) · [规则配置](rule-compiler.md#地形材料与移动)
 - [ ] **C. 可选增量项（纯 INI / 泛对象原语驱动，默认关闭或零硬编码）**：
   - 4×4 粗粒度威胁图 + 单位/队伍级 `ThreatAvoidanceCoefficient`（默认 `0` 关闭，开启后参与走廊代价与直段平滑拒绝，服务 AI `AvoidThreats` 并支持无损 A/B 对照）；
   - 基于泛对象标签、阵营关系与观察可见性的通用动态通行代价规则表（以通用原语表达隐形敌军高代价、同盟闸门开门放行、可破围墙代价与特殊单位出界许可，不在 `engine-sim` 寻路器内写死兵种/建筑类别硬分支）；

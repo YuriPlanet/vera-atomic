@@ -29,6 +29,11 @@ impl Sim {
         if old != Some(cell) {
             self.note_cell_contact(entity, cell);
         }
+        // Unlike a declared surface link, teleportation has no entry edge at
+        // the destination; retaining the pre-teleport heading is incorrect.
+        if old != Some(cell) && self.map.as_ref().is_some_and(|map| map.has_topology()) {
+            unit.entry_heading = None;
+        }
         unit.path.clear();
         unit.projected_goal = None;
         unit.straight = false;

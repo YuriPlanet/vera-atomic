@@ -9,16 +9,15 @@ impl super::super::App {
         &self,
         camera: &Camera,
         summary: crate::session::input::InputSummary,
-    ) -> Option<((i32, i32), crate::session::input::InputCapability)> {
-        let target = self.terrain_index.pick_cell(camera, self.cursor)?;
+    ) -> Option<((i32, i32), crate::session::input::InputCapability, bool)> {
+        let (target, walkable) = self.terrain_index.pick_movement_cell(camera, self.cursor)?;
         if !summary.movable {
             return None;
         }
         if !summary.surface_movable {
-            let walkable = self.terrain_index.pick_walkable(camera, self.cursor) == Some(target);
-            return Some((target, summary.movement_capability(walkable)?));
+            return Some((target, summary.movement_capability(walkable)?, walkable));
         }
-        let commands = self.movement_target_commands(target);
+        let commands = self.movement_target_commands(target, walkable);
         if commands.is_empty() {
             return None;
         }
@@ -38,7 +37,7 @@ impl super::super::App {
         } else {
             crate::session::input::InputCapability::AirMovable
         };
-        Some((target, capability))
+        Some((target, capability, walkable))
     }
 
     pub(super) fn pick_flat_movement_target(
@@ -51,7 +50,7 @@ impl super::super::App {
         Some((target, summary.movement_capability(walkable)?))
     }
 
-    fn movement_target_commands(&self, target: (i32, i32)) -> Vec<Command> {
+    fn movement_target_commands(&self, target: (i32, i32), walkable: bool) -> Vec<Command> {
         self.session
             .host
             .move_commands_for_selection(
@@ -62,19 +61,19 @@ impl super::super::App {
                     x: target.0,
                     y: target.1,
                 },
-                self.terrain_index.is_walkable_cell(target.0, target.1),
+                walkable,
             )
             .unwrap_or_default()
     }
 
     pub(super) fn issue_move(&mut self, camera: &Camera) -> bool {
-        let Some((target, capability)) = self
+        let Some((target, capability, walkable)) = self
             .movement_summary()
             .and_then(|summary| self.pick_movement_target(camera, summary))
         else {
             return false;
         };
-        let commands = self.movement_target_commands(target);
+        let commands = self.movement_target_commands(target, walkable);
         if commands.is_empty() {
             return false;
         }

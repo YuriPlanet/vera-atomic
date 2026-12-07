@@ -12,6 +12,22 @@ impl Sim {
         append: bool,
         kind: OrderKind,
     ) -> bool {
+        let mut orders = Vec::with_capacity(entities.len());
+        if !self.plan_movement_kind(house, entities, points, (append, kind), &mut orders) {
+            return false;
+        }
+        self.finish_formation_orders(orders, append);
+        true
+    }
+
+    fn plan_movement_kind(
+        &mut self,
+        house: HouseId,
+        entities: &[SlotHandle],
+        points: &[CellCoord],
+        (append, kind): (bool, OrderKind),
+        planned: &mut Vec<PlannedOrder>,
+    ) -> bool {
         let Some(map) = self.map.clone() else {
             self.reject_move();
             return false;
@@ -65,18 +81,37 @@ impl Sim {
                 kind
             };
             let surface = engine_map::SurfaceId(self.entities.surfaces[entity.slot as usize]);
-            self.install_movement_order_on_surface(
+            planned.push(PlannedOrder {
                 entity,
-                points.to_vec(),
-                append,
-                entity_kind,
-                Some(surface),
-            );
-            self.movement.work.orders_accepted += 1;
+                points: points.to_vec(),
+                kind: entity_kind,
+                surface: Some(surface),
+            });
             return true;
         }
-        if map.has_topology() && source.len() > 1 {
-            return self.issue_layered_formation(&map, &source, points, append, kind);
+        if source.len() > 1
+            && source
+                .iter()
+                .any(|entity| self.entities.surfaces[entity.slot as usize] != 0)
+        {
+            let (ground, upper): (Vec<_>, Vec<_>) = source
+                .iter()
+                .copied()
+                .partition(|entity| self.entities.surfaces[entity.slot as usize] == 0);
+            if !ground.is_empty()
+                && !self.plan_movement_kind(house, &ground, points, (append, kind), planned)
+            {
+                return false;
+            }
+            if !upper.is_empty() {
+                let Some(orders) =
+                    self.plan_layered_formation(&map, &upper, points, (append, kind, None))
+                else {
+                    return false;
+                };
+                planned.extend(orders);
+            }
+            return true;
         }
         if source
             .iter()
@@ -183,16 +218,14 @@ impl Sim {
             } else {
                 kind
             };
-            self.install_movement_order_on_surface(
+            planned.push(PlannedOrder {
                 entity,
-                points.to_vec(),
-                append,
-                entity_kind,
-                map.has_topology().then_some(engine_map::SurfaceId(
+                points: points.to_vec(),
+                kind: entity_kind,
+                surface: map.has_topology().then_some(engine_map::SurfaceId(
                     self.entities.surfaces[entity.slot as usize],
                 )),
-            );
-            self.movement.work.orders_accepted += 1;
+            });
             return true;
         }
         let source_cell = |entity: SlotHandle| {
@@ -495,17 +528,15 @@ impl Sim {
             } else {
                 kind
             };
-            self.install_movement_order_on_surface(
+            planned.push(PlannedOrder {
                 entity,
-                destinations,
-                append,
-                entity_kind,
-                map.has_topology().then_some(engine_map::SurfaceId(
+                points: destinations,
+                kind: entity_kind,
+                surface: map.has_topology().then_some(engine_map::SurfaceId(
                     self.entities.surfaces[entity.slot as usize],
                 )),
-            );
+            });
         }
-        self.movement.work.orders_accepted += 1;
         true
     }
 }

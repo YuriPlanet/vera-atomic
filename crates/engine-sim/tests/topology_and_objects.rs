@@ -12,6 +12,7 @@ mod suite {
     mod relocation_topology;
     mod runtime_support;
     mod simulation;
+    mod spawn_clearance;
     mod surface_link_motion;
     mod surface_transactions;
     mod topology_write_conflicts;
