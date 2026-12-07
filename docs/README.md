@@ -1,7 +1,5 @@
 # VERA Atomic 文档总索引
 
-应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层。`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译。`vera-headless` 提供 `run`、`record`、`verify`、`bench`、`spawn` 五个动词，可仅启用 `app` 运行。PR2 的两份黄金录像各 500 帧本机逐帧核验通过。窗口短帧与真实素材 GPU 定向检查不等同于实机手感或规模性能验收，双平台结果以最终 CI 为准。
-
 > 当前格式为 **Rules V32 / State Hash V44 / Replay V43**。[路线图](roadmap.md)记录历史基线、回放及各项验收边界。
 
 > [项目概览](../README.md) · [工程约束](../AGENTS.md) · [手测与四档测试](manual-testing.md)
