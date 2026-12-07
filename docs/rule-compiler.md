@@ -8,7 +8,7 @@
 
 调用方也可向 `compile_layers_with_defaults` 提供有来源和行号的结构化字段作为最低优先层，仍经过同一预设展开与规则编译；普通 INI 层按键覆盖这些字段。对于同一预设，较高优先的显式调用覆盖较低优先的兼容字段，较高优先的兼容字段也可覆盖较低优先的显式调用；同优先级同时使用二者仍报错。普通 INI 各层之间沿用既有冲突规则。[字段合并和来源回归](../crates/engine-schema/tests/structured_fields.rs)
 
-规则节涵盖 `Tag`、`Counter`、`Entity`、`Event`、`Condition`、`Effect`、`Ability`、`Filter`、`WeaponSlot`、`UiBinding`、`CastStep`、`DataLink`、`QueueManager`、`UiButton`、`UiSlot`、`UiPanel`、`Locomotor`、`Armor`、`Warhead`、`TileEffect`、`TileResource`、`SearchArea`、`ValueExpr`、`CellPlacement`、`CellQuery` 和 `Status`，另有单例节 `[Pathfinding]`、`[ElevationModel]` 与 `[EntityDefaults]`。编译器拒绝未知字段、未知操作和错误引用。`Counter` 必须提供 `Scope`、`Min`、`Max`、`Initial`，`Event` 必须提供 `Event`，`DataLink` 必须提供 `OnSourceLost`，`ValueExpr` 必须提供 `Expr`。`UiSlot.Color` 统一校验槽颜色。[节与字段](../crates/engine-schema/src/rule_compiler/compile.rs) · [操作签名](../crates/engine-schema/src/rule_compiler/ops.rs) · [六个静态编译原稿](../crates/engine-schema/tests/fixtures/rule_compiler/)
+规则节涵盖 `Tag`、`Counter`、`Entity`、`Event`、`Condition`、`Effect`、`Ability`、`Filter`、`WeaponSlot`、`UiBinding`、`CastStep`、`DataLink`、`QueueManager`、`UiButton`、`UiSlot`、`UiPanel`、`Locomotor`、`Armor`、`Warhead`、`TileEffect`、`TileResource`、`SearchArea`、`ValueExpr`、`CellPlacement`、`CellQuery`、`SurfaceSpan`、`SurfaceLink` 和 `Status`，另有单例节 `[Pathfinding]`、`[ElevationModel]` 与 `[EntityDefaults]`。编译器拒绝未知字段、未知操作和错误引用。`Counter` 必须提供 `Scope`、`Min`、`Max`、`Initial`，`Event` 必须提供 `Event`，`DataLink` 必须提供 `OnSourceLost`，`ValueExpr` 必须提供 `Expr`。`UiSlot.Color` 统一校验槽颜色。[节与字段](../crates/engine-schema/src/rule_compiler/compile.rs) · [操作签名](../crates/engine-schema/src/rule_compiler/ops.rs) · [六个静态编译原稿](../crates/engine-schema/tests/fixtures/rule_compiler/)
 
 标签条件使用 `Cond_HasTag(Actor,Harvester)`，第三个可选布尔参数可指定是否存在。计数器比较使用 `Cond_CounterGT(Actor,Cnt_OreLoad,0)`、`Cond_CounterGTE` 或 `Cond_CounterLT`，均显式指定选择器。标签和计数器效果分别使用 `Eff_SetTag(Child,Upgrade_A1,true)` 和 `Eff_AddCounter(Self,Cnt_OreLoad,1)`；选择器会保留在类型化规则中。
 
@@ -73,6 +73,18 @@ LandTypes=Clear,Rough
 地面布局可在 `[Locomotor:名称]` 或 `[Entity:名称]` 填写 `SubCellSlots=1|3|5`（实际填写其中一个数）。实体显式值优先于模板中静态声明的移动器值，均缺省时为 1；普通实体在 `Status.OverrideLocomotor` 期间沿用原布局。单槽为格中心，三槽为对称三角形，五槽为中心加四个偏移四分之一格的角点。仅同 House 且布局相同的地面实体可共享；不同 House（包括盟友）、不同布局和整格占地不共享。显式 `Footprint=Rect(1,1)` 可使用子槽，蓝图及多格 footprint 按整格处理。槽位对应的 XY 是仿真位置，表现层不得再次叠加偏移；移动预留、出生、死亡、换主、变形、容器和遥移保持位置与占格事务一致。本机纯 INI 行为回归 20/20，包含同形及部分重叠多格变形、四向对角实际坐标一致性；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)已完成，窗口待实测。[纯 INI 用例](../crates/engine-sim/tests/fixtures/subcell-occupancy.ini) · [运行回归](../crates/engine-sim/tests/movement/subcell_occupancy.rs)
 
 单格墙与多格结构通过占格事务更新动态连通。请求原目标格、不可进入时选邻格和可达性投影具有各自的结束条件。按距离选择候选时，搜索避开占格和同阵营的目标认领。碾压资格取决于实际移动器、阵营和接触条件。查询预算耗尽或连接信息未知时保留相应诊断。非排他占格沿用其自身通行语义。[运行回归](../crates/engine-sim/tests/movement/pathfinding_parity/zone.rs) · [参考轨迹及差异](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)
+
+#### 通行表面、净空与占地
+
+`[SurfaceSpan:名称]` 在基础地图已有坐标上声明额外表面。`SurfaceId` 使用 `1..65535`，`From` 和 `To` 填写包含边界的 `X,Y` 矩形，`Height` 使用地图高度级，`LandType` 按地材配置。`SurfaceId=0` 表示基础地形。附加表面格总数受基础地图格槽数约束。场景 `[Spawn:名称]` 可指定 `SurfaceId`，缺省为 0。地图指纹覆盖实际装配的表面和连接，场景及逐帧状态保存实际层位。 [静态表面验证](../crates/engine-map/tests/surface_topology.rs) · [沙盒 INI 原稿](../crates/engine-client/scenarios/yr-sandbox/surface-demo-rules.ini)
+
+`[SurfaceLink:名称]` 的 `From` 和 `To` 填写 `X,Y,SurfaceId`，声明一次有向连接。双向桥端写两条反向连接。`EntryDirections` 缺省为 `Any`，也可填写 `E,S,W,N,SE,SW,NW,NE` 的子集。方向按地图坐标定义，`E` 为 X 增大，`S` 为 Y 增大。桥端和隧道使用同一连接数据。显式连接的步长费用为正交基底乘以格网切比雪夫距离，同格换面计一步。地形、地材、净空与占用条件都通过后才可提交切换，搜索状态按格和表面记录，限制入向的连接按实际入向判定。
+
+`Eff_SetSurfaceSpan(名称,是否开放,占用处置)` 在同一事件桶内提交整段通行性。关闭时 `Reject` 在仍有占用时拒绝整桶，`Destroy` 通过既有销毁事务处理该段的占用者和租赁。修复重新开放对应表面格和连接，受影响的 8×8 块及边界连接按需更新。 [纯 INI 事务验收](../crates/engine-sim/tests/topology_and_objects/surface_transactions.rs)
+
+地面移动器的 `NavClearance` 为 `1..255`，缺省 `1`。静态净空以每个表面格 1 字节存储，值为从该格沿 X、Y 正向展开可容纳的最大同地表方形边长，受障碍、孔洞、边界和关闭的内部边限制。水与陆分别形成净空域。A* 使用常数时间查询净空，实际进格同时检查动态占用和移动器的地材配置。 [宽窄航道运行回归](../crates/engine-sim/tests/movement/nav_clearance.rs)
+
+静态实体可用 `Footprint.Surfaces=Ground|Water` 指定占地允许的地表。出生、变形和蓝图落位检查占地的每一格，费用和租赁作为同一事务处理。移动实体沿用其移动器的 `Surfaces` 和 `SpeedByLand`。 [混合地表蓝图回归](../crates/engine-sim/tests/topology_and_objects/blueprint_place_at.rs)
 
 `TileResource.LandTypes` 限制自然生长和向邻格扩散，缺省允许除 `Water`、`Road`、`Paving` 以外的材料。例子只允许 `Clear` 和 `Rough`；需要水面、道路或铺装资源时可显式列出。已配置的正数初始存量仍会保留并可采集。[资源处理](../crates/engine-sim/src/world/tile_resources.rs)
 
@@ -140,9 +152,9 @@ Seed=123
 
 `SearchArea.Shape=Cone` 以 `Radius` 和 `CosHalfAngle` 描述正向扇区；`Shape=Line` 以 `Radius` 和 `HalfWidth` 描述前方矩形。两者包含边界，显式瞄准使用实际方向，零方向使用实体朝向。显式瞄准时，直线上共线目标以精确方向和欧氏长度判定；正宽直线对非共线目标按 Q32.32 归一化方向计算，存在定点舍入。[方向查询运行回归](../crates/engine-sim/tests/combat/directional_area.rs)
 
-## 数值序列版本 33
+## 数值序列版本 34
 
-`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。当前 V33 开头为 `56 41 00 21`，接着是 `u32` 标签数及按固定顺序编码的规则表；本批门禁与回放验收以实际运行记录为准。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。V15 统一表达式输入、编码同步伤害顺序并简化弹头护甲表。V16 编码技能生产费用及队列容量和出口偏移。V17 增加启动条件、同主筛选和计数转移上限。V18 增加施法输入、捕获区域及重定位。V19 增加拓扑、归属与变形原语，并编码队列集结偏移。V20 一次编码队列作用域和并发上限、变形继承标志及多个数据链，并移除未接通的配置。V21 增加目标格蓝图落位、House 胜负写入和标签消失事件。V22 编码瓦片资源、高地倍率、连射、状态期限、概率、开火和跨格事件，并收口未接通的 UI 旧字段。V23 加入自治规则，V24 编码地表与向量运动，V25 增加实体路线、飞行碰撞与方向形状。V26 编码 M4c-1 新增规则字段；V27 增加地面转弯与跨格余量配置。V28 将技能触发编码为 Active 和 Auto 的标志集合，并编码阶段自动搜索区域与原点。V29 增加非排他占格、同格接触、地格放置配置及加权效果；V30 增加地格查询、地格资源效果和归属变更事件；V31 增加寻路配置和上下坡倍率；V32 增加实体与移动器的子格布局。V33 编码步长权重、敌方占用代价、目标处理、角点策略与重寻路冷却。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs) · [字段语法](abilities.md#自动触发与阶段选点)
+`rules.to_bytes()` 直接编码类型化规则表，所有多字节整数使用小端序。当前 V34 开头为 `56 41 00 22`，接着是 `u32` 标签数及按固定顺序编码的规则表；本批门禁与回放验收以实际运行记录为准。表和列表以 `u32` 数量开头，枚举写显式单字节判别值，可选值先写单字节存在标记。ID 为 `u32`，数值和 Q32.32 定点数为 `i64`。V12 增加状态、状态增删和数值伤害的来源选择器。V13 增加来源侧 `OnPostDealDamage` 与数值治疗 `Eff_Heal`，V14 增加弹头 `SplashShape`。V15 统一表达式输入、编码同步伤害顺序并简化弹头护甲表。V16 编码技能生产费用及队列容量和出口偏移。V17 增加启动条件、同主筛选和计数转移上限。V18 增加施法输入、捕获区域及重定位。V19 增加拓扑、归属与变形原语，并编码队列集结偏移。V20 一次编码队列作用域和并发上限、变形继承标志及多个数据链，并移除未接通的配置。V21 增加目标格蓝图落位、House 胜负写入和标签消失事件。V22 编码瓦片资源、高地倍率、连射、状态期限、概率、开火和跨格事件，并收口未接通的 UI 旧字段。V23 加入自治规则，V24 编码地表与向量运动，V25 增加实体路线、飞行碰撞与方向形状。V26 编码 M4c-1 新增规则字段；V27 增加地面转弯与跨格余量配置。V28 将技能触发编码为 Active 和 Auto 的标志集合，并编码阶段自动搜索区域与原点。V29 增加非排他占格、同格接触、地格放置配置及加权效果；V30 增加地格查询、地格资源效果和归属变更事件；V31 增加寻路配置和上下坡倍率；V32 增加实体与移动器的子格布局。V33 编码步长权重、敌方占用代价、目标处理、角点策略与重寻路冷却。V34 编码导航表面、有向连接、净空、占地地表和表面通行性效果。名称和位置保留在独立的符号元数据中。[数值编码](../crates/engine-schema/src/rule_compiler/encode.rs) · [字段语法](abilities.md#自动触发与阶段选点)
 
 下面列出十原语在当前静态格式中的表达入口；它们是数据模型映射，不等于对应运行时能力已完成。
 

@@ -126,7 +126,8 @@ ids!(
     TileResourceId,
     CellPlacementId,
     WeightedChoiceId,
-    CellQueryId
+    CellQueryId,
+    SurfaceSpanId
 );
 macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => {
     impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { let n: u8 = match self { $($variant => $n,)* }; n.encode(out); } }
@@ -285,6 +286,15 @@ impl Encode for EffectOp {
             Self::EnqueueAbility(a, b) => variant!(out, 9, a, b),
             Self::DealDamage(a, v, w, source) => variant!(out, 43, a, v, w, source),
             Self::Heal(a, v) => variant!(out, 47, a, v),
+            Self::SetSurfaceSpan(span, enabled, policy) => {
+                67_u8.encode(out);
+                span.encode(out);
+                enabled.encode(out);
+                match policy {
+                    super::OccupiedSurfacePolicy::Reject => 0_u8.encode(out),
+                    super::OccupiedSurfacePolicy::Destroy => 1_u8.encode(out),
+                }
+            }
             Self::DestroyEntity(actor) => variant!(out, 31, actor),
             Self::MoveTo(a, destination) => variant!(out, 18, a, destination),
             Self::Relocate(a, destination) => variant!(out, 48, a, destination),
@@ -404,6 +414,7 @@ impl Encode for EntityDef {
             x.encode(out);
             y.encode(out);
         }
+        self.footprint_surfaces.encode(out);
         self.blueprint.encode(out);
         self.visibility_hidden_tag.encode(out);
         self.visibility_detector_tag.encode(out);
@@ -570,6 +581,7 @@ record!(LocomotorDef {
     mode,
     speed,
     surfaces,
+    nav_clearance,
     speed_by_land,
     uphill_speed_factor,
     downhill_speed_factor,
@@ -632,27 +644,7 @@ record!(ElevationModelDef {
     damage_by_delta,
     range_by_delta
 });
-plain_enum!(super::BlockedGoal { super::BlockedGoal::Adjacent => 0, super::BlockedGoal::Fail => 1 });
-plain_enum!(super::UnreachableGoal { super::UnreachableGoal::Stop => 0, super::UnreachableGoal::Project => 1 });
-plain_enum!(super::CornerMode { super::CornerMode::Loose => 0, super::CornerMode::TerrainOnly => 1, super::CornerMode::Strict => 2 });
-record!(super::PathfindingDef {
-    orthogonal_step_cost,
-    diagonal_step_cost,
-    target_cell_cost,
-    blocked_goal,
-    unreachable_goal,
-    corner_mode,
-    path_delay,
-    enemy_occupied_cost,
-    moving_ally_cost,
-    jammed_ally_cost,
-    route_around_ally_cost,
-    crushable_cost,
-    idle_ally_cost,
-    blocked_neighbor_penalty,
-    jam_lookahead_hops,
-    replan_urgency_steps
-});
+mod navigation_map;
 record!(TileResourceDef {
     capacity,
     interval,
@@ -714,8 +706,8 @@ record!(CellQueryDef {
 
 mod navigation;
 
-pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 33];
+fn encode_base(tables: &TypedTables, version: u8) -> Vec<u8> {
+    let mut out = vec![0x56, 0x41, 0, version];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -748,8 +740,23 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.weighted_choices.encode(&mut out);
     tables.cell_queries.encode(&mut out);
     tables.pathfinding.encode(&mut out);
-    navigation::encode(tables, &mut out);
+    tables.surface_spans.encode(&mut out);
+    tables.surface_links.encode(&mut out);
     out
+}
+
+pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
+    let mut out = encode_base(tables, 35);
+    navigation::encode(tables, &mut out, true);
+    out
+}
+pub(super) fn encode_simulation(tables: &TypedTables) -> Vec<u8> {
+    let mut out = encode_base(tables, 34);
+    navigation::encode(tables, &mut out, false);
+    out
+}
+pub(super) fn threat_sources_fingerprint(tables: &TypedTables) -> u64 {
+    navigation::threat_sources_fingerprint(tables)
 }
 
 #[cfg(test)]

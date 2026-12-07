@@ -183,7 +183,10 @@ fn contact_charges_attachment_validation_after_cheap_rejections() {
     );
     let unit = sim.movement.units.get_mut(mover.slot).unwrap();
     let request = unit.request.take().unwrap();
-    unit.path.push_back(CellCoord { x: 1, y: 0 });
+    unit.path.set_single_node(SurfaceNode {
+        surface: SurfaceId(0),
+        cell: CellCoord { x: 1, y: 0 },
+    });
     sim.movement.requests.remove(&request);
     for _ in 0..RETRY_LIMIT {
         sim.plan_motion_with_contact_limit(2);
@@ -256,7 +259,10 @@ fn discovery_exhaustion_does_not_consume_the_dispatch_allowance() {
         sim.install_movement_order(handle, vec![CellCoord { x: 2, y }], false, OrderKind::Move);
         let unit = sim.movement.units.get_mut(handle.slot).unwrap();
         let request = unit.request.take().unwrap();
-        unit.path.push_back(CellCoord { x: 1, y });
+        unit.path.set_single_node(SurfaceNode {
+            surface: SurfaceId(0),
+            cell: CellCoord { x: 1, y },
+        });
         sim.movement.requests.remove(&request);
     }
     assert_eq!(sim.plan_motion_with_contact_limit(1), 1);
@@ -266,11 +272,16 @@ fn discovery_exhaustion_does_not_consume_the_dispatch_allowance() {
     }
     let mut budget = CONTACT_WORK_PER_FRAME;
     for delta in deltas {
-        if let MotionAction::Contact { targets, cell } = delta.action {
-            sim.dispatch_contact::<false>(
+        if let MotionAction::Contact {
+            targets,
+            node,
+            via_link,
+        } = delta.action
+        {
+            sim.dispatch_contact_node::<false>(
                 delta.entity,
                 targets,
-                cell,
+                (node, via_link),
                 &mut budget,
                 &mut 0,
                 &mut false,
@@ -354,7 +365,10 @@ fn repeated_partial_discovery_exhaustion_replans_instead_of_stalling_forever() {
         sim.install_movement_order(mover, vec![CellCoord { x: 2, y }], false, OrderKind::Move);
         let unit = sim.movement.units.get_mut(mover.slot).unwrap();
         let request = unit.request.take().unwrap();
-        unit.path.push_back(CellCoord { x: 1, y });
+        unit.path.set_single_node(SurfaceNode {
+            surface: SurfaceId(0),
+            cell: CellCoord { x: 1, y },
+        });
         sim.movement.requests.remove(&request);
     }
     let mut full_budget = CONTACT_WORK_PER_FRAME;

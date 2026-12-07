@@ -57,6 +57,12 @@ impl Sim {
         if !unsupported.details.is_empty() {
             return Err(unsupported);
         }
+        let map = super::navigation_map::assemble(&rules, map).map_err(|navigation| InitError {
+            navigation: Some(navigation),
+            ..InitError::default()
+        })?;
+        let surface_passability =
+            super::passability::SurfacePassability::new(&rules, map.as_deref());
         let ui_button_validation = ui_view::UiButtonValidationCache::new(&rules);
         let tag_count = rules.tag_count();
         let counter_count = rules.counters().len();
@@ -77,14 +83,15 @@ impl Sim {
             })
             .collect();
         let rules_fingerprint = rules.simulation_fingerprint();
+        let threat_sources_fingerprint = rules.threat_sources_fingerprint();
         let auto_production = auto_production::AutoProduction::new(&rules, house_count as usize);
         let mut house_tags = house_tags::HouseTags::new(house_count as usize);
         house_tags.watch_rules(&rules);
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
-        let mut movement = movement::Movement::new(map.as_deref());
+        let mut movement = movement::Movement::new(map.clone());
         movement.prewarm_zones(map.as_deref(), &rules);
         let tile_effects = tile_effects::TileEffects::new(map.as_deref());
-        let nonexclusive = nonexclusive::Nonexclusive::new(map.as_deref());
+        let nonexclusive = nonexclusive::Nonexclusive::new(map.clone());
         let tile_resources = match prepared_resources {
             Some(resources) => resources,
             None => tile_resources::TileResources::prepare(map.as_deref(), &rules, None).map_err(
@@ -121,6 +128,7 @@ impl Sim {
         Ok(Self {
             rules,
             rules_fingerprint,
+            threat_sources_fingerprint,
             frame: 0,
             halted: false,
             entities: EntityStore::new(tag_count, counter_count),
@@ -135,6 +143,7 @@ impl Sim {
             global: Group::default(),
             map,
             map_fingerprint,
+            surface_passability,
             movement,
             house_counter_index,
             roots: Vec::new(),

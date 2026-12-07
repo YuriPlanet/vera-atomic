@@ -46,10 +46,15 @@ impl Sim {
                 .map(|index| changes[index].1)
                 .or_else(|| self.owner_slot(entity))
         };
-        claims.sort_unstable_by_key(|claim| claim.0.cell);
+        claims.sort_unstable_by_key(|claim| claim.0.node());
         for (index, &(lease, access)) in claims.iter().enumerate() {
             budget.spend_topology(1, origin)?;
-            for other in self.movement.occupants(lease.cell).into_iter().flatten() {
+            for other in self
+                .movement
+                .occupants_node(lease.node())
+                .into_iter()
+                .flatten()
+            {
                 budget.spend_topology(1, origin)?;
                 if destroyed.binary_search(&other).is_err()
                     && final_owner(other) != Some(access.house)
@@ -60,7 +65,7 @@ impl Sim {
             for &(prior, prior_access) in claims[..index]
                 .iter()
                 .rev()
-                .take_while(|entry| entry.0.cell == lease.cell)
+                .take_while(|entry| entry.0.node() == lease.node())
             {
                 budget.spend_topology(1, origin)?;
                 if prior_access != access
@@ -118,7 +123,12 @@ impl Sim {
                     continue;
                 }
                 budget.spend_topology(1, rule)?;
-                for other in self.movement.occupants(lease.cell).into_iter().flatten() {
+                for other in self
+                    .movement
+                    .occupants_node(lease.node())
+                    .into_iter()
+                    .flatten()
+                {
                     budget.spend_topology(1, rule)?;
                     if other != entity
                         && destroyed.binary_search(&other).is_err()

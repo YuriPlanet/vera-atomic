@@ -50,6 +50,7 @@ impl Sim {
         explicit: Option<LocomotorId>,
     ) -> Result<LocomotorId, DiagnosticKind> {
         if !self.is_alive_slot(entity)
+            || self.entities.surfaces[entity.slot as usize] != 0
             || !self.can_relocate_topology(entity)
             || self.entities.vector_events.get(entity.slot).is_some()
         {

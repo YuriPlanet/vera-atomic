@@ -272,6 +272,7 @@ fn full_resource_quota_rejects_whole_bucket_and_reuses_depleted_slot() {
     let scene = InitialScene {
         resources,
         spawns: vec![InitialEntitySpawn {
+            surface_id: 0,
             cell: empty,
             template: compiled.symbols.template("Seeder").unwrap(),
             house: HouseId(0),
@@ -359,6 +360,7 @@ Blocked=No\nOccupancy=Any\nResourceFilter=Empty\nMaxCandidates=9\nMaxTargets=1\n
     let scene = InitialScene {
         resources,
         spawns: vec![InitialEntitySpawn {
+            surface_id: 0,
             cell: source,
             template: compiled.symbols.template("Worker").unwrap(),
             house: HouseId(0),

@@ -5,6 +5,7 @@
 
 use super::cell_placement::{CellOccupancy, CellPlacementDef, WeightedChoiceDef};
 use super::cell_query::{CellQueryDef, CellSelector};
+use super::navigation::OccupiedSurfacePolicy;
 use super::pathfinding::PathfindingDef;
 use super::terrain::{LandType, LandTypeMask, SurfaceMask};
 /// Bound per-candidate collision matching work for one vector controller.
@@ -41,7 +42,8 @@ ids!(
     TileResourceId,
     CellPlacementId,
     WeightedChoiceId,
-    CellQueryId
+    CellQueryId,
+    SurfaceSpanId
 );
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -310,6 +312,8 @@ pub enum EffectOp {
     ),
     ApplyTileEffect(CellSelector, TileEffectId),
     AddTileResource(CellSelector, TileResourceId, i64),
+    /// Atomically enable or disable an authored surface span.
+    SetSurfaceSpan(SurfaceSpanId, bool, OccupiedSurfacePolicy),
     DestroyEntity(ActorSelector),
     PreventDeath,
     MoveTo(ActorSelector, DestinationSelector),
@@ -586,6 +590,8 @@ pub struct LocomotorDef {
     /// Q32.32 cells per frame.
     pub speed: Option<i64>,
     pub surfaces: SurfaceMask,
+    /// Minimum static clearance in cells, anchored at the movement cell.
+    pub nav_clearance: u8,
     /// Per-material speed multipliers in stable LandType order (Q32.32).
     pub speed_by_land: [i64; 9],
     /// Positive ground speed factors for ascending and descending transitions (Q32.32).
@@ -641,6 +647,7 @@ impl Default for LocomotorDef {
             mode: None,
             speed: None,
             surfaces: SurfaceMask::GROUND,
+            nav_clearance: 1,
             speed_by_land: [1_i64 << 32; 9],
             uphill_speed_factor: 1_i64 << 32,
             downhill_speed_factor: 1_i64 << 32,
@@ -743,5 +750,7 @@ pub struct TypedTables {
     pub value_exprs: Vec<ValueExprDef>,
     pub elevation_model: ElevationModelDef,
     pub pathfinding: PathfindingDef,
+    pub surface_spans: Vec<super::SurfaceSpanDef>,
+    pub surface_links: Vec<super::SurfaceLinkDef>,
     pub tile_resources: Vec<TileResourceDef>,
 }

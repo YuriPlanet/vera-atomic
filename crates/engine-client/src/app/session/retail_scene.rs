@@ -412,6 +412,7 @@ impl RetailPlan {
                 }
             };
             initial.spawns.push(InitialEntitySpawn {
+                surface_id: 0,
                 cell: object.cell,
                 template,
                 house: HouseId(object.house),
@@ -446,11 +447,13 @@ impl ScenarioSession {
         let position = setup
             .iter()
             .find_map(|command| match command {
-                Command::Spawn { position, .. } => Some(*position),
+                Command::Spawn { position, .. } | Command::SpawnOnSurface { position, .. } => {
+                    Some(*position)
+                }
                 _ => None,
             })
             .ok_or_else(|| io::Error::other("retail scene requires a player spawn anchor"))?;
-        if setup.iter().any(|command| matches!(command, Command::Spawn { house, .. } if house.0 == config.neutral_house)) { return Err(io::Error::other("retail neutral house must not own player spawns").into()); }
+        if setup.iter().any(|command| matches!(command, Command::Spawn { house, .. } | Command::SpawnOnSurface { house, .. } if house.0 == config.neutral_house)) { return Err(io::Error::other("retail neutral house must not own player spawns").into()); }
         let neutral_marker = compiled
             .symbols
             .template(&config.neutral_template)

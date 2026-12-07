@@ -36,13 +36,25 @@ impl<'a> LeaseTransaction<'a> {
     }
 
     fn snapshot(&mut self, cell: CellCoord) -> Option<&mut CellSnapshot> {
-        let index = u32::try_from(self.bounds?.index(cell)?.as_usize()).ok()?;
+        self.snapshot_node(engine_map::SurfaceNode {
+            surface: engine_map::SurfaceId(0),
+            cell,
+        })
+    }
+
+    fn snapshot_node(&mut self, node: engine_map::SurfaceNode) -> Option<&mut CellSnapshot> {
+        let index = if node.surface.0 == 0 {
+            self.bounds?.index(node.cell)?.as_usize()
+        } else {
+            self.sim.map.as_deref()?.node_index(node)?.as_usize()
+        };
+        let index = u32::try_from(index).ok()?;
         if self.first.as_ref().is_some_and(|entry| entry.0 == index) {
             return self.first.as_mut().map(|entry| &mut entry.1);
         }
         if self.first.is_none() || self.cells.get(index).is_none() {
-            let mut snapshot = self.sim.movement.cell_snapshot(cell);
-            for entity in self.sim.movement.occupants(cell).into_iter().flatten() {
+            let mut snapshot = self.sim.movement.cell_snapshot_node(node);
+            for entity in self.sim.movement.occupants_node(node).into_iter().flatten() {
                 if self.excluded.binary_search(&entity).is_ok() {
                     snapshot.exclude(entity);
                 }
@@ -63,11 +75,29 @@ impl<'a> LeaseTransaction<'a> {
         access: GroundAccess,
         preferred: Option<SubSlot>,
     ) -> Option<CellLease> {
-        let snapshot = self.snapshot(cell)?;
+        self.claim_node(
+            engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(0),
+                cell,
+            },
+            access,
+            preferred,
+        )
+    }
+
+    pub(crate) fn claim_node(
+        &mut self,
+        node: engine_map::SurfaceNode,
+        access: GroundAccess,
+        preferred: Option<SubSlot>,
+    ) -> Option<CellLease> {
+        let snapshot = self.snapshot_node(node)?;
         let slot = snapshot.select(access, preferred)?;
-        snapshot
-            .claim(access, slot)
-            .then_some(CellLease { cell, slot })
+        snapshot.claim(access, slot).then_some(CellLease {
+            surface: node.surface,
+            cell: node.cell,
+            slot,
+        })
     }
 
     fn select(
@@ -78,17 +108,21 @@ impl<'a> LeaseTransaction<'a> {
     ) -> Option<CellLease> {
         self.snapshot(cell)?
             .select(access, preferred)
-            .map(|slot| CellLease { cell, slot })
+            .map(|slot| CellLease {
+                surface: engine_map::SurfaceId(0),
+                cell,
+                slot,
+            })
     }
 
     /// Hold a slot already selected by another participant in the same plan.
     pub(crate) fn claim_exact(&mut self, lease: CellLease, access: GroundAccess) -> bool {
-        self.snapshot(lease.cell)
+        self.snapshot_node(lease.node())
             .is_some_and(|snapshot| snapshot.claim(access, lease.slot))
     }
 
-    pub(crate) fn block_whole(&mut self, cell: CellCoord) {
-        if let Some(snapshot) = self.snapshot(cell) {
+    pub(crate) fn block_whole(&mut self, node: engine_map::SurfaceNode) {
+        if let Some(snapshot) = self.snapshot_node(node) {
             snapshot.block_whole();
         }
     }
@@ -96,7 +130,7 @@ impl<'a> LeaseTransaction<'a> {
     pub(crate) fn release_entity(&mut self, entity: SlotHandle) {
         let leases = self.sim.movement.entity_leases(entity);
         for lease in leases.into_iter().flatten() {
-            if let Some(snapshot) = self.snapshot(lease.cell) {
+            if let Some(snapshot) = self.snapshot_node(lease.node()) {
                 snapshot.exclude(entity);
             }
         }
@@ -144,6 +178,66 @@ impl<'a> LeaseTransaction<'a> {
 }
 
 impl Sim {
+    /// Validate and claim one additional-surface node; flat callers keep their existing path.
+    pub(crate) fn plan_spawn_lease_on_surface(
+        &self,
+        transaction: &mut LeaseTransaction<'_>,
+        template: TemplateId,
+        house: HouseId,
+        location: (Position, engine_map::SurfaceId),
+        placed: bool,
+        preferred: Option<SubSlot>,
+    ) -> Result<Option<CellLease>, ()> {
+        let (position, surface) = location;
+        if surface.0 == 0 {
+            return self.plan_spawn_lease(
+                transaction,
+                template,
+                house,
+                position,
+                placed,
+                preferred,
+            );
+        }
+        let def = &self.rules.templates()[template.0 as usize];
+        if self.template_air_profile(template).is_some()
+            || def.blueprint.unwrap_or(false)
+            || def.footprint.len() > 1
+            || movement::ground_spawn_cell_at_center(position).is_none()
+        {
+            return Err(());
+        }
+        let node = engine_map::SurfaceNode {
+            surface,
+            cell: position.cell_floor(),
+        };
+        if !self.surface_enabled(node) {
+            return Err(());
+        }
+        let map = self.map.as_deref().ok_or(())?;
+        let locomotor = def
+            .locomotor
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize));
+        if !self.template_terrain_node_allows(template, node, false)
+            || locomotor.is_some_and(|profile| {
+                profile.nav_clearance > 1 && map.clearance(node) < profile.nav_clearance
+            })
+        {
+            return Err(());
+        }
+        if self.nonexclusive_template(template) {
+            return Ok(None);
+        }
+        transaction
+            .claim_node(
+                node,
+                self.ground_access_for_template(template, house),
+                preferred,
+            )
+            .map(Some)
+            .ok_or(())
+    }
+
     /// Validate spawn geometry independently of temporary or actual claims.
     pub(super) fn spawn_geometry_valid(
         &self,
@@ -160,12 +254,22 @@ impl Sim {
         let def = &self.rules.templates()[template.0 as usize];
         if def.blueprint.unwrap_or(false) && !placed {
             return movement::ground_spawn_cell_at_center(position).is_some()
-                && self.map.as_ref().is_some_and(|map| {
-                    map.cell(position.cell_floor())
-                        .is_some_and(|cell| cell.allows_surface(1))
-                });
+                && self.template_terrain_cell_allows(template, position.cell_floor(), true);
         }
+        let clearance_valid = def
+            .locomotor
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+            .is_none_or(|profile| {
+                profile.nav_clearance <= 1
+                    || self.map.as_ref().is_some_and(|map| {
+                        map.clearance(engine_map::SurfaceNode {
+                            surface: engine_map::SurfaceId(0),
+                            cell: position.cell_floor(),
+                        }) >= profile.nav_clearance
+                    })
+            });
         movement::ground_spawn_cell_at_center(position).is_some()
+            && clearance_valid
             && self.template_terrain_allows(template, position.cell_floor())
     }
 

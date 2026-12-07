@@ -8,6 +8,7 @@ use super::*;
 fn two_stationary_allies_force_a_distant_gate_without_harming_them() {
     let compiled = compile_ini("zone-three-gates.ini", &format!("{RULES}\n{EXTRA_RULES}")).unwrap();
     let spawn = |name: &str, x, y| InitialEntitySpawn {
+        surface_id: 0,
         cell: cell(x, y),
         template: compiled.symbols.template(name).unwrap(),
         house: HouseId(0),
@@ -89,6 +90,7 @@ fn terrain_restricted_ally_forces_replan_then_the_other_gate() {
     );
     assert!(loco.speed_by_land[engine_schema::LandType::Road as usize] > 0);
     let spawn = |name: &str, x, y| InitialEntitySpawn {
+        surface_id: 0,
         cell: cell(x, y),
         template: compiled.symbols.template(name).unwrap(),
         house: HouseId(0),
@@ -201,6 +203,7 @@ fn moving_teleport_ally_is_soft_even_when_its_scaled_speed_rounds_to_zero() {
         let scene = InitialScene {
             spawns: vec![
                 InitialEntitySpawn {
+                    surface_id: 0,
                     cell: cell(1, 0),
                     template: runner_type,
                     house: HouseId(0),
@@ -208,6 +211,7 @@ fn moving_teleport_ally_is_soft_even_when_its_scaled_speed_rounds_to_zero() {
                     health_override: None,
                 },
                 InitialEntitySpawn {
+                    surface_id: 0,
                     cell: cell(4, 0),
                     template: warp_type,
                     house: HouseId(0),

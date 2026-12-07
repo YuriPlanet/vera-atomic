@@ -1,0 +1,225 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Atomic directed surface links share the ordinary movement lease authority.
+use super::*;
+use crate::search::SurfacePathStep;
+
+impl Sim {
+    pub(super) fn surface_link_valid(
+        &self,
+        entity: SlotHandle,
+        from: CellLease,
+        to: CellLease,
+    ) -> bool {
+        let Some(map) = self.map.as_deref() else {
+            return false;
+        };
+        if !self.surface_enabled(from.node()) || !self.surface_enabled(to.node()) {
+            return false;
+        }
+        let heading = self
+            .movement
+            .units
+            .get(entity.slot)
+            .and_then(|unit| unit.entry_heading);
+        let links = map.surface_links(from.node());
+        let Ok(index) = links.binary_search_by_key(&to.node(), |link| link.to) else {
+            return false;
+        };
+        let entry_mask = links[index].entry_mask;
+        if !heading.map_or(entry_mask == u8::MAX, |heading| {
+            entry_mask & (1 << heading) != 0
+        }) {
+            return false;
+        }
+        let Some(profile) = self
+            .effective_ground_locomotor(entity)
+            .ok()
+            .flatten()
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+        else {
+            return false;
+        };
+        map.surface_cell(to.node())
+            .is_some_and(|terrain| terrain_allows(Some(profile), terrain))
+            && (profile.nav_clearance <= 1 || map.clearance(to.node()) >= profile.nav_clearance)
+    }
+
+    pub(super) fn plan_surface_link(
+        &mut self,
+        entity: SlotHandle,
+        from: CellLease,
+        access: GroundAccess,
+        step: SurfacePathStep,
+        contact_budget: &mut usize,
+    ) -> MotionAction {
+        if self
+            .effective_ground_locomotor(entity)
+            .ok()
+            .flatten()
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+            .and_then(|locomotor| locomotor.speed)
+            .unwrap_or(0)
+            == 0
+            || self.combined_modifier(entity, engine_schema::ModifierKind::MoveSpeed) <= 0
+        {
+            return MotionAction::Blocked(None);
+        }
+        let candidate = CellLease {
+            surface: step.node.surface,
+            cell: step.node.cell,
+            slot: SubSlot::Whole,
+        };
+        if !self.surface_link_valid(entity, from, candidate) {
+            return MotionAction::Blocked(None);
+        }
+        let Some(to) = self.movement.reservations.select_lease_node(
+            &self.movement.occupancy,
+            step.node,
+            access,
+            entity,
+            Some(from.slot),
+        ) else {
+            return match self.contact_candidates_node(entity, step.node, contact_budget) {
+                Ok(Some(targets)) => MotionAction::Contact {
+                    targets,
+                    node: step.node,
+                    via_link: true,
+                },
+                Ok(None) => MotionAction::Blocked(None),
+                Err(()) => MotionAction::ContactDeferred,
+            };
+        };
+        let Some(position) = slot_center(to, access.slots) else {
+            return MotionAction::Blocked(None);
+        };
+        let Some(terrain) = self
+            .map
+            .as_deref()
+            .and_then(|map| map.surface_cell(to.node()))
+        else {
+            return MotionAction::Blocked(None);
+        };
+        let Some(mut pose) = self.spatial_pose_slot(entity) else {
+            return MotionAction::Blocked(None);
+        };
+        pose.position = position;
+        pose.z = engine_math::terrain_level_z(terrain.height);
+        pose.surface_id = to.surface.0;
+        let facing = self.movement.anchors[entity.slot as usize]
+            .as_ref()
+            .expect("active anchor")
+            .facing;
+        if !topology::attachment_positions_representable(
+            &self.rules,
+            &self.entities,
+            entity,
+            pose,
+            facing,
+        ) || !self.surface_link_valid(entity, from, to)
+            || !self.movement.reservations.reserve_lease(
+                &self.movement.occupancy,
+                to,
+                access,
+                entity,
+            )
+        {
+            return MotionAction::Blocked(None);
+        }
+        if !self
+            .movement
+            .reservations
+            .release_lease(&self.movement.occupancy, from, entity)
+        {
+            self.movement
+                .reservations
+                .release_lease(&self.movement.occupancy, to, entity);
+            return MotionAction::Blocked(None);
+        }
+        MotionAction::SurfaceLink { from, to }
+    }
+
+    pub(super) fn commit_surface_link(
+        &mut self,
+        entity: SlotHandle,
+        from: CellLease,
+        to: CellLease,
+    ) -> bool {
+        let index = entity.slot as usize;
+        let Some(anchor) = self.movement.anchors.get(index).and_then(Option::as_ref) else {
+            return false;
+        };
+        let exclusive = !anchor.nonexclusive;
+        let access = if exclusive {
+            self.ground_access(entity)
+        } else {
+            GroundAccess {
+                house: self.entities.owners[index],
+                slots: engine_schema::SubCellSlots::One,
+            }
+        };
+        let valid_path = self
+            .movement
+            .units
+            .get(entity.slot)
+            .and_then(|unit| unit.path.front_step())
+            .is_some_and(|step| step.via_link && step.node == to.node());
+        if anchor.placement != Some(from)
+            || !valid_path
+            || !self.surface_link_valid(entity, from, to)
+        {
+            return false;
+        }
+        if exclusive && self.movement.occupancy.lease_for_node(from.node(), entity) != Some(from) {
+            return false;
+        }
+        let Some(position) = slot_center(to, access.slots) else {
+            return false;
+        };
+        let Some(terrain) = self
+            .map
+            .as_deref()
+            .and_then(|map| map.surface_cell(to.node()))
+        else {
+            return false;
+        };
+        if exclusive {
+            if !self.movement.occupancy.occupy_lease(entity, access, to) {
+                return false;
+            }
+            assert!(
+                self.movement.occupancy.release_lease(entity, from),
+                "validated source lease"
+            );
+        }
+        let mut pose = self.spatial_pose_slot(entity).expect("live movement actor");
+        pose.position = position;
+        pose.z = engine_math::terrain_level_z(terrain.height);
+        pose.surface_id = to.surface.0;
+        self.commit_spatial_pose(entity, pose);
+        self.movement.anchors[index]
+            .as_mut()
+            .expect("validated anchor")
+            .placement = Some(to);
+        let unit = self
+            .movement
+            .units
+            .get_mut(entity.slot)
+            .expect("validated active unit");
+        unit.entry_heading =
+            crate::search::heading_index(from.cell, to.cell).or(unit.entry_heading);
+        unit.path.pop_front();
+        unit.straight = false;
+        unit.retries = 0;
+        unit.replans = 0;
+        self.movement.moved_this_frame.set(index, true);
+        if (i64::from(from.cell.x) - i64::from(to.cell.x)).abs() > 1
+            || (i64::from(from.cell.y) - i64::from(to.cell.y)).abs() > 1
+        {
+            self.presentation_teleport(entity);
+        }
+        self.note_cell_entry(entity, to.cell);
+        true
+    }
+}

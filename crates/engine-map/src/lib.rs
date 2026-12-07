@@ -6,6 +6,9 @@
 
 use std::fmt;
 
+mod topology;
+pub use topology::{NodeIndex, SurfaceCell, SurfaceId, SurfaceLink, SurfaceNode};
+
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CellCoord {
     pub x: i32,
@@ -140,6 +143,7 @@ pub struct StaticMap {
     min_chunk: (i32, i32),
     chunk_height: usize,
     chunks: Vec<Option<Box<[Slot; 64]>>>,
+    topology: topology::Topology,
 }
 fn locate(c: CellCoord) -> ((i32, i32), usize) {
     (
@@ -210,6 +214,7 @@ impl StaticMap {
             }
             chunk[index] = Slot::from_cell(cell);
         }
+        map.rebuild_clearance();
         Ok(map)
     }
     /// Construct a map with an explicit playable classification for each authored cell.
@@ -410,7 +415,7 @@ impl StaticMap {
             }
         }
         if !self.retains_outside_playable {
-            return hash;
+            return self.hash_topology(hash);
         }
         // Keep the historical fingerprint for maps without outside cells.
         // Outside classifications must participate in replay map identity.
@@ -438,7 +443,7 @@ impl StaticMap {
                 hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
             }
         }
-        hash
+        self.hash_topology(hash)
     }
 }
 
@@ -488,5 +493,46 @@ mod corner_tests {
         .unwrap();
         assert!(!map.can_cross_surfaces_with_corner(c(0, 0), c(1, 1), 1, true));
         assert!(!map.can_cross_surfaces_with_corner(c(1, 1), c(0, 0), 1, true));
+    }
+}
+
+#[cfg(test)]
+mod merge_navigation_tests {
+    use super::*;
+
+    #[test]
+    fn outside_classification_and_surface_topology_both_affect_identity() {
+        let inside = CellCoord { x: 0, y: 0 };
+        let outside = CellCoord { x: 1, y: 0 };
+        let terrain = TerrainCell {
+            height: 0,
+            blocked: false,
+            edges: 15,
+            land_type: 0,
+        };
+        let plain = StaticMap::from_cells(vec![(inside, terrain), (outside, terrain)]).unwrap();
+        let clipped = StaticMap::from_cells_with_playability(vec![
+            (inside, terrain, true),
+            (outside, terrain, false),
+        ])
+        .unwrap();
+        let surface = SurfaceCell {
+            node: SurfaceNode {
+                surface: SurfaceId(1),
+                cell: outside,
+            },
+            terrain,
+        };
+        let plain_topology = plain.clone().with_topology(vec![surface], vec![]).unwrap();
+        let clipped_topology = clipped
+            .clone()
+            .with_topology(vec![surface], vec![])
+            .unwrap();
+        assert_eq!(clipped_topology.is_playable(outside), Some(false));
+        assert_eq!(clipped_topology.surface_cell(surface.node), Some(terrain));
+        assert_eq!(clipped_topology.clearance(surface.node), 1);
+        assert_ne!(plain.fingerprint(), plain_topology.fingerprint());
+        assert_ne!(clipped.fingerprint(), clipped_topology.fingerprint());
+        assert_ne!(plain_topology.fingerprint(), clipped_topology.fingerprint());
     }
 }

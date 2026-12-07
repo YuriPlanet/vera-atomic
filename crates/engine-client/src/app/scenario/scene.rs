@@ -25,6 +25,7 @@ struct Spawn {
     template: String,
     house: u32,
     cell: CellCoord,
+    surface_id: u16,
 }
 
 /// A parsed scene preserves spawn declaration order; rules and map are resolved at assembly.
@@ -132,12 +133,19 @@ impl SceneFile {
                         .parse()
                         .map_err(|_| invalid(source, &section, line, "invalid Cell y"))?,
                 };
+                let surface_id = match fields.remove("SurfaceId") {
+                    Some((at, value)) => value
+                        .parse::<u16>()
+                        .map_err(|_| invalid(source, &section, at, "invalid SurfaceId"))?,
+                    None => 0,
+                };
                 spawns.push(Spawn {
                     line,
                     name: name.to_owned(),
                     template,
                     house,
                     cell,
+                    surface_id,
                 });
             } else {
                 return Err(invalid(
@@ -235,7 +243,7 @@ impl SceneFile {
                 .template(&spawn.template)
                 .ok_or_else(|| invalid(&self.source, &section, spawn.line, "unknown Template"))?;
             if rules.templates()[template.0 as usize].occupancy == CellOccupancy::Exclusive
-                && !occupied.insert(spawn.cell)
+                && !occupied.insert((spawn.surface_id, spawn.cell))
             {
                 return Err(invalid(
                     &self.source,
@@ -244,7 +252,10 @@ impl SceneFile {
                     "duplicate exclusive spawn cell",
                 ));
             }
-            if map.cell(spawn.cell).is_none_or(|cell| cell.blocked) {
+            if map
+                .cell(spawn.cell)
+                .is_none_or(|cell| spawn.surface_id == 0 && cell.blocked)
+            {
                 return Err(invalid(
                     &self.source,
                     &section,
@@ -253,13 +264,23 @@ impl SceneFile {
                 ));
             }
             let center = |n: i32| SimFixed::from_bits((i64::from(n) << 32) + (1_i64 << 31));
-            setup.push(Command::Spawn {
-                template,
-                house: HouseId(spawn.house),
-                position: Position {
-                    x: center(spawn.cell.x),
-                    y: center(spawn.cell.y),
-                },
+            let position = Position {
+                x: center(spawn.cell.x),
+                y: center(spawn.cell.y),
+            };
+            setup.push(if spawn.surface_id == 0 {
+                Command::Spawn {
+                    template,
+                    house: HouseId(spawn.house),
+                    position,
+                }
+            } else {
+                Command::SpawnOnSurface {
+                    template,
+                    house: HouseId(spawn.house),
+                    position,
+                    surface_id: spawn.surface_id,
+                }
             });
         }
         Ok((self.houses.clone(), setup))
@@ -341,6 +362,38 @@ mod tests {
         );
         let session = ScenarioSession::from_map_with_scene(map(), Some(&rules), &scene).unwrap();
         assert_eq!(session.host.sim().entities().count(), 2);
+    }
+
+    #[test]
+    fn authored_surface_ids_preserve_spawn_order_and_default_to_ground() {
+        let ini = "[House:0]\nSide=0\nAlliance=0\n[Spawn:Base]\nTemplate=Scout\nHouse=0\nCell=0,0\nSurfaceId=0\n[Spawn:Deck]\nTemplate=Scout\nHouse=0\nCell=0,0\nSurfaceId=7\n";
+        let scene = SceneFile::parse("scene.ini", ini).unwrap();
+        let compiled = compile_ini("rules.ini", "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=1,0\nHeight=2\nLandType=Clear\n[Entity:Scout]\n").unwrap();
+        let mut session =
+            ScenarioSession::from_compiled(std::sync::Arc::new(map()), compiled, 0, Some(&scene))
+                .unwrap();
+        let setup = session.host.setup_commands();
+        assert!(matches!(setup[0], Command::Spawn { .. }));
+        assert!(matches!(
+            setup[1],
+            Command::SpawnOnSurface { surface_id: 7, .. }
+        ));
+        let ids: Vec<_> = session.host.sim().entities().collect();
+        assert_eq!(ids.len(), 2);
+        assert_eq!(
+            session.host.sim().spatial_pose(ids[0]).unwrap().surface_id,
+            0
+        );
+        assert_eq!(
+            session.host.sim().spatial_pose(ids[1]).unwrap().surface_id,
+            7
+        );
+        let replay = session.record_empty(2).unwrap();
+        assert_eq!(
+            session.host.verify(&replay).unwrap().last().copied(),
+            Some(session.host.sim().state_hash())
+        );
+        assert!(SceneFile::parse("bad", &ini.replace("SurfaceId=7", "SurfaceId=65536")).is_err());
     }
 
     #[test]

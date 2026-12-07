@@ -3,6 +3,7 @@
 
 //! Sparse, bounded contact roots for contested ground cells.
 use super::*;
+use engine_map::{SurfaceId, SurfaceNode};
 
 pub(super) const CONTACT_WORK_PER_FRAME: usize = 65_536;
 
@@ -19,7 +20,7 @@ impl ContactTargets {
 #[derive(Clone)]
 struct Attempt {
     mover: SlotHandle,
-    cell: CellCoord,
+    node: SurfaceNode,
     targets: ContactTargets,
 }
 
@@ -38,23 +39,23 @@ impl ContactTrack {
         }
     }
 
-    fn has(&self, mover: SlotHandle, cell: CellCoord, target: SlotHandle) -> bool {
+    fn has(&self, mover: SlotHandle, node: SurfaceNode, target: SlotHandle) -> bool {
         self.0.get(mover.slot).is_some_and(|entry| {
-            entry.mover == mover && entry.cell == cell && entry.targets.iter().any(|&v| v == target)
+            entry.mover == mover && entry.node == node && entry.targets.iter().any(|&v| v == target)
         })
     }
 
     fn record(
         &mut self,
         mover: SlotHandle,
-        cell: CellCoord,
+        node: SurfaceNode,
         target: SlotHandle,
         current: ContactTargets,
     ) {
         let mut targets = self
             .0
             .get(mover.slot)
-            .filter(|entry| entry.mover == mover && entry.cell == cell)
+            .filter(|entry| entry.mover == mover && entry.node == node)
             .map_or(ContactTargets([None; 5]), |entry| entry.targets);
         for value in &mut targets.0 {
             if value.is_some_and(|v| !current.iter().any(|&live| live == v)) {
@@ -75,7 +76,7 @@ impl ContactTrack {
             mover.slot,
             Attempt {
                 mover,
-                cell,
+                node,
                 targets,
             },
         );
@@ -89,8 +90,9 @@ impl ContactTrack {
         h.u8(1);
         h.u32(entry.mover.slot);
         h.u32(entry.mover.generation);
-        h.i64(i64::from(entry.cell.x));
-        h.i64(i64::from(entry.cell.y));
+        h.i64(i64::from(entry.node.cell.x));
+        h.i64(i64::from(entry.node.cell.y));
+        h.u32(u32::from(entry.node.surface.0));
         h.u64(entry.targets.iter().count() as u64);
         for target in entry.targets.iter() {
             h.u32(target.slot);
@@ -112,13 +114,29 @@ impl Sim {
         cell: CellCoord,
         target: SlotHandle,
     ) -> bool {
-        self.movement.contact_track.has(mover, cell, target)
+        self.has_attempted_contact_node(
+            mover,
+            SurfaceNode {
+                surface: SurfaceId(0),
+                cell,
+            },
+            target,
+        )
+    }
+
+    pub(super) fn has_attempted_contact_node(
+        &self,
+        mover: SlotHandle,
+        node: SurfaceNode,
+        target: SlotHandle,
+    ) -> bool {
+        self.movement.contact_track.has(mover, node, target)
     }
 
     fn contact_attachment_fits(
         &self,
         mover: SlotHandle,
-        cell: CellCoord,
+        node: SurfaceNode,
         budget: &mut usize,
     ) -> Result<bool, ()> {
         let children = self.attachment_children(mover);
@@ -128,14 +146,14 @@ impl Sim {
         *budget = budget
             .checked_sub(children.len().saturating_add(1))
             .ok_or(())?;
-        let Some(z) = self.terrain_z(straight::center(cell)) else {
+        let Some(terrain) = self.map.as_ref().and_then(|map| map.surface_cell(node)) else {
             return Ok(false);
         };
         let pose = SpatialPose {
-            position: straight::center(cell),
-            z,
+            position: straight::center(node.cell),
+            z: engine_math::terrain_level_z(terrain.height),
             layer: Layer::Ground,
-            surface_id: 0,
+            surface_id: node.surface.0,
         };
         Ok(topology::attachment_positions_representable(
             &self.rules,
@@ -165,7 +183,23 @@ impl Sim {
         cell: CellCoord,
         budget: &mut usize,
     ) -> Result<Option<ContactTargets>, ()> {
-        self.contact_candidates_inner(mover, cell, budget, true)
+        self.contact_candidates_node(
+            mover,
+            SurfaceNode {
+                surface: SurfaceId(0),
+                cell,
+            },
+            budget,
+        )
+    }
+
+    pub(super) fn contact_candidates_node(
+        &self,
+        mover: SlotHandle,
+        node: SurfaceNode,
+        budget: &mut usize,
+    ) -> Result<Option<ContactTargets>, ()> {
+        self.contact_candidates_inner(mover, node, budget, true)
     }
 
     pub(super) fn contact_candidates_fresh(
@@ -174,14 +208,30 @@ impl Sim {
         cell: CellCoord,
         budget: &mut usize,
     ) -> Result<Option<ContactTargets>, ()> {
-        self.contact_candidates_inner(mover, cell, budget, false)
+        self.contact_candidates_fresh_node(
+            mover,
+            SurfaceNode {
+                surface: SurfaceId(0),
+                cell,
+            },
+            budget,
+        )
+    }
+
+    pub(super) fn contact_candidates_fresh_node(
+        &self,
+        mover: SlotHandle,
+        node: SurfaceNode,
+        budget: &mut usize,
+    ) -> Result<Option<ContactTargets>, ()> {
+        self.contact_candidates_inner(mover, node, budget, false)
     }
 
     fn contact_target_eligible(
         &self,
         mover: SlotHandle,
         target: SlotHandle,
-        cell: CellCoord,
+        node: SurfaceNode,
         budget: &mut usize,
         honor_previous: bool,
     ) -> Result<bool, ()> {
@@ -201,7 +251,7 @@ impl Sim {
         {
             return Ok(false);
         }
-        if honor_previous && self.has_attempted_contact(mover, cell, target) {
+        if honor_previous && self.has_attempted_contact_node(mover, node, target) {
             return Ok(true);
         }
         let mut matched = false;
@@ -220,7 +270,7 @@ impl Sim {
             .and_then(|id| self.rules.filters.get(id.0 as usize));
         self.target_filter(
             filter,
-            self.contact_event(mover, target, cell),
+            self.contact_event(mover, target, node.cell),
             mover,
             target,
             Some(engine_schema::Relation::Enemy),
@@ -231,32 +281,144 @@ impl Sim {
     fn contact_candidates_inner(
         &self,
         mover: SlotHandle,
-        cell: CellCoord,
+        node: SurfaceNode,
         budget: &mut usize,
         honor_previous: bool,
     ) -> Result<Option<ContactTargets>, ()> {
         if !self.is_alive_slot(mover) {
             return Ok(None);
         }
-        let targets = ContactTargets(self.actual_ground_occupants(cell));
+        let targets = ContactTargets(self.actual_ground_occupants_node(node));
         if targets.iter().next().is_none() {
             return Ok(None);
         }
         for &target in targets.iter() {
-            if !self.contact_target_eligible(mover, target, cell, budget, honor_previous)? {
+            if !self.contact_target_eligible(mover, target, node, budget, honor_previous)? {
                 return Ok(None);
             }
         }
         Ok(self
-            .contact_attachment_fits(mover, cell, budget)?
+            .contact_attachment_fits(mover, node, budget)?
             .then_some(targets))
     }
 
+    fn contact_step_valid(
+        &self,
+        mover: SlotHandle,
+        placement: CellLease,
+        node: SurfaceNode,
+        via_link: bool,
+    ) -> bool {
+        let from = placement.cell;
+        let cell = node.cell;
+        let Some(map) = self.map.as_ref() else {
+            return false;
+        };
+        let Some(profile) = self
+            .effective_ground_locomotor(mover)
+            .ok()
+            .flatten()
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+        else {
+            return false;
+        };
+        let from_node = placement.node();
+        let step = self
+            .movement
+            .units
+            .get(mover.slot)
+            .and_then(|unit| unit.path.front_step());
+        if via_link {
+            step.is_some_and(|step| step.via_link && step.node == node)
+                && self.surface_link_valid(
+                    mover,
+                    placement,
+                    CellLease {
+                        surface: node.surface,
+                        cell,
+                        slot: SubSlot::Whole,
+                    },
+                )
+        } else if from_node.surface.0 == 0 && node.surface.0 == 0 {
+            crate::search::clearance_ok(map, from, profile.nav_clearance)
+                && map
+                    .cell(from)
+                    .is_some_and(|terrain| terrain_allows(Some(profile), terrain))
+                && straight::open_cross_configured(
+                    map,
+                    from,
+                    cell,
+                    profile.surfaces.0,
+                    &profile.speed_by_land,
+                    (profile.nav_clearance, self.rules.pathfinding.corner_mode),
+                    |point| point != cell && self.movement.occupancy.any(point),
+                )
+        } else {
+            let search_profile = crate::search::SearchProfile {
+                surfaces: profile.surfaces.0,
+                speed_by_land: &profile.speed_by_land,
+                nav_clearance: profile.nav_clearance,
+                corner_mode: self.rules.pathfinding.corner_mode,
+            };
+            crate::search::can_cross_surface(map, from_node, node, &search_profile, &|node| {
+                self.surface_enabled(node)
+            }) && (search_profile.corner_mode != engine_schema::CornerMode::Strict
+                || from.x == cell.x
+                || from.y == cell.y
+                || [
+                    CellCoord {
+                        x: from.x,
+                        y: cell.y,
+                    },
+                    CellCoord {
+                        x: cell.x,
+                        y: from.y,
+                    },
+                ]
+                .into_iter()
+                .all(|cell| {
+                    self.movement
+                        .occupants_node(SurfaceNode {
+                            cell,
+                            surface: from_node.surface,
+                        })
+                        .iter()
+                        .all(Option::is_none)
+                }))
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn dispatch_contact<const TRACE: bool>(
         &mut self,
         mover: SlotHandle,
         targets: ContactTargets,
         cell: CellCoord,
+        budget: &mut usize,
+        frame_derived: &mut usize,
+        fused: &mut bool,
+    ) {
+        self.dispatch_contact_node::<TRACE>(
+            mover,
+            targets,
+            (
+                SurfaceNode {
+                    surface: SurfaceId(0),
+                    cell,
+                },
+                false,
+            ),
+            budget,
+            frame_derived,
+            fused,
+        );
+    }
+
+    pub(super) fn dispatch_contact_node<const TRACE: bool>(
+        &mut self,
+        mover: SlotHandle,
+        targets: ContactTargets,
+        (node, via_link): (SurfaceNode, bool),
         budget: &mut usize,
         frame_derived: &mut usize,
         fused: &mut bool,
@@ -276,7 +438,7 @@ impl Sim {
             return;
         };
         let nonexclusive = anchor.nonexclusive;
-        let from = placement.cell;
+        let cell = node.cell;
         let Some(pose) = self
             .spatial_pose_slot(mover)
             .filter(|pose| pose.layer == Layer::Ground)
@@ -285,34 +447,11 @@ impl Sim {
         };
         let original_cell = pose.position.cell_floor();
         let original_surface = pose.surface_id;
-        let Some(map) = self.map.as_ref() else {
-            return;
-        };
-        let Some(profile) = self
-            .effective_ground_locomotor(mover)
-            .ok()
-            .flatten()
-            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-        else {
-            return;
-        };
-        if map
-            .cell(from)
-            .is_none_or(|terrain| !terrain_allows(Some(profile), terrain))
-            || !straight::open_cross_configured(
-                map,
-                from,
-                cell,
-                profile.surfaces.0,
-                &profile.speed_by_land,
-                self.rules.pathfinding.corner_mode,
-                |point| point != cell && self.movement.occupancy.any(point),
-            )
-        {
+        if !self.contact_step_valid(mover, placement, node, via_link) {
             return;
         }
         let before = *budget;
-        match self.contact_candidates(mover, cell, budget) {
+        match self.contact_candidates_node(mover, node, budget) {
             Ok(Some(current)) if current == targets => {}
             Ok(_) => return,
             Err(()) => {
@@ -339,6 +478,7 @@ impl Sim {
                         || pose.position.cell_floor() != original_cell
                         || pose.surface_id != original_surface
                 })
+                || (changed && !self.contact_step_valid(mover, placement, node, via_link))
                 || self
                     .effective_ground_locomotor(mover)
                     .ok()
@@ -347,14 +487,14 @@ impl Sim {
             {
                 break;
             }
-            let current = ContactTargets(self.actual_ground_occupants(cell));
+            let current = ContactTargets(self.actual_ground_occupants_node(node));
             if !current.iter().any(|&v| v == target)
-                || self.has_attempted_contact(mover, cell, target)
+                || self.has_attempted_contact_node(mover, node, target)
             {
                 continue;
             }
             if changed {
-                match self.contact_target_eligible(mover, target, cell, budget, false) {
+                match self.contact_target_eligible(mover, target, node, budget, false) {
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(()) => {
@@ -365,7 +505,7 @@ impl Sim {
             }
             self.movement
                 .contact_track
-                .record(mover, cell, target, current);
+                .record(mover, node, target, current);
             let slot = target.slot as usize;
             if self.movement.contact_seen.get(slot).copied().flatten()
                 == Some((self.frame, target.generation))
@@ -411,3 +551,7 @@ impl Sim {
 #[cfg(test)]
 #[path = "contact_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "contact_surface_tests.rs"]
+mod surface_tests;

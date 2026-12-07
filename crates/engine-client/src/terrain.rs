@@ -217,14 +217,23 @@ impl TerrainIndex {
             .map(|(c, _)| (c.x, c.y))
     }
     pub fn pick_walkable(&self, camera: &Camera, screen: [f32; 2]) -> Option<(i32, i32)> {
+        let (cell, walkable) = self.pick_movement_cell(camera, screen)?;
+        walkable.then_some(cell)
+    }
+
+    /// Return the visible terrain cell and walkability from the same depth hit.
+    pub(crate) fn pick_movement_cell(
+        &self,
+        camera: &Camera,
+        screen: [f32; 2],
+    ) -> Option<((i32, i32), bool)> {
         let (cell, _) = self.pick_with_depth(camera, screen)?;
-        if self.artwork.is_some() {
-            return (!cell.blocked).then_some((cell.x, cell.y));
-        }
-        self.heights
-            .get(&(cell.x, cell.y))?
-            .walkable
-            .then_some((cell.x, cell.y))
+        let walkable = if self.artwork.is_some() {
+            !cell.blocked
+        } else {
+            self.heights.get(&(cell.x, cell.y))?.walkable
+        };
+        Some(((cell.x, cell.y), walkable))
     }
 }
 #[cfg(test)]

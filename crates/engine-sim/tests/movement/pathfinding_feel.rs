@@ -522,3 +522,41 @@ fn disconnected_target_projecting_to_current_cell_finishes_without_retry() {
         assert_eq!(sim.movement_work().zone_rejects, 0);
     }
 }
+
+#[test]
+fn remote_surface_preserves_flat_detour_and_residual_timing() {
+    let ini = format!("[Pathfinding]\nCornerMode=Strict\n{BASE}")
+        .replace("Speed=0.5", "Speed=0.75")
+        .replace("TurnRate=4096", "TurnRate=32768")
+        .replace("MoveWhileTurningAngle=45", "MoveWhileTurningAngle=180")
+        .replace("CornerSpeedFactor=0.75", "CornerSpeedFactor=1.0");
+    let layered = format!(
+        "{ini}\n[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=4,4\nTo=4,4\nHeight=2\nLandType=Clear\n"
+    );
+    let (mut flat, flat_symbols) = fixture(&ini, corridor());
+    let (mut with_surface, surface_symbols) = fixture(&layered, corridor());
+    flat.step(&[spawn(flat_symbols.template("Unit").unwrap(), 0, 1, 1)])
+        .unwrap();
+    with_surface
+        .step(&[spawn(surface_symbols.template("Unit").unwrap(), 0, 1, 1)])
+        .unwrap();
+    let a = flat.entities().next().unwrap();
+    let b = with_surface.entities().next().unwrap();
+    flat.step(&[order(a, cell(3, 3))]).unwrap();
+    with_surface.step(&[order(b, cell(3, 3))]).unwrap();
+    for frame in 0..30 {
+        assert_eq!(flat.position(a), with_surface.position(b), "frame {frame}");
+        assert_eq!(
+            flat.movement_status(a).unwrap().ready,
+            with_surface.movement_status(b).unwrap().ready,
+            "frame {frame}"
+        );
+        if flat.movement_status(a).unwrap().ready {
+            assert_eq!(flat.position(a), Some(position(3, 3)));
+            return;
+        }
+        flat.step(&[]).unwrap();
+        with_surface.step(&[]).unwrap();
+    }
+    panic!("detour did not finish");
+}

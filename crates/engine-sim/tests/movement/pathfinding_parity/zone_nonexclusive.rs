@@ -14,6 +14,7 @@ fn exercise(ghost_first: bool) {
         compiled.rules.templates()[ghost_type.0 as usize].locomotor,
     );
     let spawn = |name: &str, x, y| InitialEntitySpawn {
+        surface_id: 0,
         cell: cell(x, y),
         template: compiled.symbols.template(name).unwrap(),
         house: HouseId(0),

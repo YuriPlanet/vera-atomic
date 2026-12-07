@@ -271,6 +271,30 @@ impl SessionHost {
 
 fn describe_initialization(error: InitError, symbols: &Symbols) -> io::Error {
     let text = error.to_string();
+    if let Some(navigation) = error.navigation {
+        let reference = match navigation {
+            engine_sim::NavigationInitError::Span { index, .. } => {
+                Some((RuleKind::SurfaceSpan, index))
+            }
+            engine_sim::NavigationInitError::Link { index, .. } => {
+                Some((RuleKind::SurfaceLink, index))
+            }
+            _ => None,
+        };
+        if let Some((kind, index)) = reference
+            && let Ok(id) = u32::try_from(index)
+            && let Some(symbol) = symbols
+                .iter()
+                .find(|item| item.kind == kind && item.id == id)
+        {
+            let location = &symbol.location;
+            return io::Error::other(format!(
+                "{}:{} [{}] {text}",
+                location.source, location.line, location.section
+            ));
+        }
+        return io::Error::other(format!("simulation initialization: {text}"));
+    }
     let lines = error
         .details
         .iter()
@@ -320,6 +344,29 @@ mod tests {
     use engine_sim::{RuntimeUnsupportedDetail, RuntimeUnsupportedReason};
 
     #[test]
+    fn navigation_initialization_diagnostic_identifies_authored_span() {
+        let symbols = engine_schema::compile_ini(
+            "surface.ini",
+            "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=1,0\nHeight=2\nLandType=Clear\n",
+        )
+        .unwrap()
+        .symbols;
+        let error = InitError {
+            navigation: Some(engine_sim::NavigationInitError::Span {
+                index: 0,
+                problem: engine_sim::NavigationProblem::OutsideMap,
+            }),
+            ..InitError::default()
+        };
+        let message = describe_initialization(error, &symbols).to_string();
+        assert!(
+            message.contains("surface.ini:1 [SurfaceSpan:Deck]"),
+            "{message}"
+        );
+        assert!(message.contains("OutsideMap"), "{message}");
+    }
+
+    #[test]
     fn singleton_pathfinding_initialization_diagnostic_needs_no_symbol() {
         let symbols = engine_schema::compile_ini("empty.ini", "").unwrap().symbols;
         let subject = RuntimeUnsupported::Pathfinding;
@@ -331,6 +378,7 @@ mod tests {
                 reason: RuntimeUnsupportedReason::Field("OrthogonalStepCost"),
             }],
             player_limit_exceeded: false,
+            navigation: None,
         };
         assert_eq!(
             describe_initialization(error, &symbols).to_string(),

@@ -80,7 +80,7 @@ fn relocation_checks_each_members_effective_surface_and_speed_atomically() {
         .collect();
     assert_eq!(entities.len(), 6);
     let to = |x| CellCoord { x, y: 0 };
-    let plan = |entity, x| sim.plan_relocation(&[(entity, 0, 0)], to(x));
+    let plan = |entity, x| sim.plan_relocation_with_birth(&[(entity, 0, 0)], to(x), &[]);
     assert!(
         plan(entities[0], 6).is_none(),
         "ground cannot relocate to water"
@@ -118,7 +118,7 @@ fn relocation_checks_each_members_effective_surface_and_speed_atomically() {
     );
     assert!(plan(entities[4], 8).is_none());
     assert!(
-        sim.plan_relocation(&[(entities[1], 0, 0), (entities[0], 1, 0)], to(6))
+        sim.plan_relocation_with_birth(&[(entities[1], 0, 0), (entities[0], 1, 0)], to(6), &[])
             .is_none(),
         "one illegal member rejects the full batch"
     );

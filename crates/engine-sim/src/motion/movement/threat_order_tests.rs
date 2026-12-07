@@ -6,7 +6,17 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 fn setup() -> (Sim, engine_schema::TemplateId, EntityId, EntityId) {
-    let compiled = engine_schema::compile_ini("threat-orders.ini", "[Locomotor:Ground]\nMode=GroundTrack\nSpeed=0.25\n[Entity:Unit]\nLocomotor=Ground\nThreatAvoidanceCoefficient=2\n").unwrap();
+    setup_rules(0, 2)
+}
+
+fn setup_rules(
+    strength: u32,
+    coefficient: u32,
+) -> (Sim, engine_schema::TemplateId, EntityId, EntityId) {
+    let ini = format!(
+        "[Locomotor:Ground]\nMode=GroundTrack\nSpeed=0.25\n[Entity:Unit]\nLocomotor=Ground\nThreatAvoidanceCoefficient={coefficient}\nThreat.Strength={strength}\nThreat.Range=3\n"
+    );
+    let compiled = engine_schema::compile_ini("threat-orders.ini", &ini).unwrap();
     let template = compiled.symbols.template("Unit").unwrap();
     let terrain = engine_map::TerrainCell {
         height: 0,
@@ -52,6 +62,25 @@ fn setup() -> (Sim, engine_schema::TemplateId, EntityId, EntityId) {
     .unwrap();
     let ids: Vec<_> = sim.entities().collect();
     (sim, template, ids[0], ids[1])
+}
+
+#[test]
+fn override_hash_binds_dormant_sources_only_for_order_lifetime() {
+    let (mut a, _, id, _) = setup_rules(1, 0);
+    let (mut b, _, other_id, _) = setup_rules(9, 0);
+    assert_eq!(id, other_id);
+    assert_eq!(a.state_hash(), b.state_hash());
+    let command = order(id, 8, 5, false, false);
+    a.step(std::slice::from_ref(&command)).unwrap();
+    b.step(&[command]).unwrap();
+    assert_ne!(a.state_hash(), b.state_hash());
+    let stop = Command::Stop {
+        house: HouseId(0),
+        entities: vec![id],
+    };
+    a.step(std::slice::from_ref(&stop)).unwrap();
+    b.step(&[stop]).unwrap();
+    assert_eq!(a.state_hash(), b.state_hash());
 }
 
 fn order(id: EntityId, x: i32, value: u32, append: bool, attack_move: bool) -> Command {

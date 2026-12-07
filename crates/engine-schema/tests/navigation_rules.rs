@@ -10,10 +10,8 @@ fn hash(bytes: &[u8]) -> u64 {
 }
 
 #[test]
-fn all_default_navigation_keeps_the_prior_a_canonical_bytes_and_hash() {
-    // This is the same A-version empty rules encoding fixture used by
-    // rule_compiler::numeric_binary_version_and_little_endian_layout_are_stable.
-    let mut expected = vec![0x56, 0x41, 0, 33];
+fn all_default_navigation_keeps_the_b_simulation_baseline() {
+    let mut expected = vec![0x56, 0x41, 0, 35];
     expected.extend_from_slice(&[0; 30 * 4]);
     expected.extend_from_slice(&1000_u32.to_le_bytes());
     expected.extend_from_slice(&1004_u32.to_le_bytes());
@@ -25,11 +23,14 @@ fn all_default_navigation_keeps_the_prior_a_canonical_bytes_and_hash() {
     }
     expected.extend_from_slice(&10_u16.to_le_bytes());
     expected.extend_from_slice(&[0, 1, 2]);
+    expected.extend_from_slice(&[0; 8]); // B surface span and link tables
+    let mut simulation = expected.clone();
+    simulation[3] = 34;
     for text in ["", "[Pathfinding]\nPassageRules=\n"] {
         let rules = compile_ini("base", text).unwrap().rules;
         assert_eq!(rules.to_bytes(), expected);
         assert_eq!(rules.fingerprint(), hash(&expected));
-        assert_eq!(rules.simulation_fingerprint(), hash(&expected));
+        assert_eq!(rules.simulation_fingerprint(), hash(&simulation));
     }
 }
 
@@ -55,9 +56,14 @@ fn passage_domain_has_explicit_codes_and_preserves_rule_precedence() {
     suffix.extend_from_slice(&7_u32.to_le_bytes());
     suffix.extend_from_slice(&[0, 0, 3, 2, 0]); // any tags, enemy, hidden, block
     suffix.extend_from_slice(&0_u32.to_le_bytes()); // disabled trail
+    suffix.extend_from_slice(&[0, 0]); // no outside tag, corridor retry disabled
     assert_eq!(rules.to_bytes(), [baseline.clone(), suffix].concat());
     assert_ne!(rules.fingerprint(), hash(&baseline));
-    assert_eq!(rules.simulation_fingerprint(), rules.fingerprint());
+    let baseline_rules = compile_ini("base", base).unwrap().rules;
+    assert_ne!(
+        rules.simulation_fingerprint(),
+        baseline_rules.simulation_fingerprint()
+    );
     let reversed = "Rule(Any,Any,Enemy,Hidden,Block),Rule(M,O,Self,Visible,Prospective(7))";
     let reverse = compile_ini(
         "reverse",
@@ -110,6 +116,7 @@ fn threats_are_entity_id_ordered_and_sources_without_consumers_still_count() {
     }
     suffix.extend_from_slice(&0_u32.to_le_bytes());
     suffix.extend_from_slice(&0_u32.to_le_bytes()); // disabled trail
+    suffix.extend_from_slice(&[0, 0]);
     assert_eq!(
         configured.to_bytes(),
         [baseline.to_bytes(), suffix].concat()
@@ -121,13 +128,13 @@ fn threats_are_entity_id_ordered_and_sources_without_consumers_still_count() {
     .unwrap()
     .rules;
     assert_ne!(source_only.fingerprint(), baseline.fingerprint());
-    assert_ne!(
+    assert_eq!(
         source_only.simulation_fingerprint(),
         baseline.simulation_fingerprint()
     );
-    assert_eq!(
-        source_only.fingerprint(),
-        source_only.simulation_fingerprint()
+    assert_ne!(
+        source_only.threat_sources_fingerprint(),
+        baseline.threat_sources_fingerprint()
     );
     let reordered = compile_ini(
         "reordered",
@@ -160,6 +167,7 @@ fn threat_and_passage_share_one_domain_and_never_disappear_individually() {
     suffix.extend_from_slice(&[0, 0, 0, 0, 1]); // any tags, any relation, any visibility, Cost
     suffix.extend_from_slice(&9_u32.to_le_bytes());
     suffix.extend_from_slice(&0_u32.to_le_bytes()); // disabled trail
+    suffix.extend_from_slice(&[0, 0]);
     assert_eq!(combined.to_bytes(), [original.to_bytes(), suffix].concat());
     for field in [
         "Threat.Strength=7",
@@ -170,11 +178,24 @@ fn threat_and_passage_share_one_domain_and_never_disappear_individually() {
             .unwrap()
             .rules;
         assert_ne!(rules.fingerprint(), original.fingerprint(), "{field}");
-        assert_ne!(
-            rules.simulation_fingerprint(),
-            original.simulation_fingerprint(),
-            "{field}"
-        );
+        if field.starts_with("ThreatAvoidanceCoefficient") {
+            assert_ne!(
+                rules.simulation_fingerprint(),
+                original.simulation_fingerprint(),
+                "{field}"
+            );
+        } else {
+            assert_eq!(
+                rules.simulation_fingerprint(),
+                original.simulation_fingerprint(),
+                "{field}"
+            );
+            assert_ne!(
+                rules.threat_sources_fingerprint(),
+                original.threat_sources_fingerprint(),
+                "{field}"
+            );
+        }
     }
 }
 
@@ -198,6 +219,7 @@ fn following_trail_multiplier_is_checked_and_fingerprinted() {
         suffix.extend_from_slice(&0_u32.to_le_bytes()); // threats
         suffix.extend_from_slice(&0_u32.to_le_bytes()); // passage rules
         suffix.extend_from_slice(&value.to_le_bytes());
+        suffix.extend_from_slice(&[0, 0]);
         assert_eq!(rules.to_bytes(), [base.to_bytes(), suffix].concat());
         assert_ne!(rules.fingerprint(), base.fingerprint());
         assert_ne!(
@@ -213,4 +235,121 @@ fn following_trail_multiplier_is_checked_and_fingerprinted() {
         .unwrap_err();
         assert!(errors.iter().any(|error| error.line == 2));
     }
+}
+
+#[test]
+fn outside_and_corridor_options_participate_in_both_fingerprints() {
+    let base = "[Tag:Permit]\n";
+    let disabled = compile_ini("default", base).unwrap().rules;
+    for option in ["OutsidePlayableTag=Permit", "CorridorRetry=yes"] {
+        let changed = compile_ini("enabled", &format!("{base}[Pathfinding]\n{option}\n"))
+            .unwrap()
+            .rules;
+        assert_ne!(changed.fingerprint(), disabled.fingerprint(), "{option}");
+        assert_ne!(
+            changed.simulation_fingerprint(),
+            disabled.simulation_fingerprint(),
+            "{option}"
+        );
+    }
+}
+
+#[test]
+fn unrelated_navigation_settings_do_not_activate_dormant_threat_sources() {
+    let a = "[Entity:A]\n[Pathfinding]\nCorridorRetry=yes\n";
+    let b = "[Entity:A]\nThreat.Strength=17\nThreat.Range=3\n[Pathfinding]\nCorridorRetry=yes\n";
+    let baseline = compile_ini("a", a).unwrap().rules;
+    let source = compile_ini("b", b).unwrap().rules;
+    assert_eq!(
+        baseline.simulation_fingerprint(),
+        source.simulation_fingerprint()
+    );
+    assert_ne!(baseline.fingerprint(), source.fingerprint());
+    assert_ne!(
+        baseline.threat_sources_fingerprint(),
+        source.threat_sources_fingerprint()
+    );
+    let active = compile_ini(
+        "active",
+        &b.replace(
+            "Threat.Strength",
+            "ThreatAvoidanceCoefficient=4\nThreat.Strength",
+        ),
+    )
+    .unwrap()
+    .rules;
+    let changed = compile_ini(
+        "changed",
+        &b.replace(
+            "Threat.Strength=17",
+            "ThreatAvoidanceCoefficient=4\nThreat.Strength=18",
+        ),
+    )
+    .unwrap()
+    .rules;
+    assert_ne!(
+        active.simulation_fingerprint(),
+        changed.simulation_fingerprint()
+    );
+    assert_eq!(
+        active.threat_sources_fingerprint(),
+        source.threat_sources_fingerprint()
+    );
+}
+
+#[test]
+fn b_surface_and_link_simulation_bytes_keep_their_exact_layout() {
+    let rules = compile_ini("surfaces", "[SurfaceSpan:Bridge]\nSurfaceId=7\nFrom=1,2\nTo=3,4\nHeight=6\nLandType=Road\n[SurfaceLink:Entry]\nFrom=0,2,0\nTo=1,2,7\nEntryDirections=E,SE\n").unwrap().rules;
+    let mut bytes = vec![0x56, 0x41, 0, 34];
+    bytes.extend_from_slice(&[0; 30 * 4]);
+    bytes.extend_from_slice(&1000_u32.to_le_bytes());
+    bytes.extend_from_slice(&1004_u32.to_le_bytes());
+    bytes.extend_from_slice(&[1, 0, 0, 0]);
+    bytes.extend_from_slice(&8_u16.to_le_bytes());
+    bytes.extend_from_slice(&20_u32.to_le_bytes());
+    for value in [1_u32, 4, 1000, 60, 8, 4] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&10_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0, 1, 2]);
+    bytes.extend_from_slice(&1_u32.to_le_bytes()); // one surface span
+    bytes.extend_from_slice(&7_u16.to_le_bytes());
+    for value in [1_i32, 2, 3, 4] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&6_i16.to_le_bytes());
+    bytes.push(1); // Road
+    bytes.extend_from_slice(&1_u32.to_le_bytes()); // one directed link
+    for (x, y, surface) in [(0_i32, 2_i32, 0_u16), (1, 2, 7)] {
+        bytes.extend_from_slice(&x.to_le_bytes());
+        bytes.extend_from_slice(&y.to_le_bytes());
+        bytes.extend_from_slice(&surface.to_le_bytes());
+    }
+    bytes.push(0b0001_0001);
+    assert_eq!(rules.simulation_fingerprint(), hash(&bytes));
+    bytes[3] = 35;
+    assert_eq!(rules.to_bytes(), bytes);
+}
+
+#[test]
+fn outside_and_corridor_have_explicit_canonical_bytes() {
+    let base = "[Tag:Permit]\n";
+    let baseline = compile_ini("base", base).unwrap().rules;
+    let configured = compile_ini(
+        "configured",
+        &format!("{base}[Pathfinding]\nOutsidePlayableTag=Permit\nCorridorRetry=yes\n"),
+    )
+    .unwrap()
+    .rules;
+    let mut suffix = b"NAVIGATION\0".to_vec();
+    suffix.extend_from_slice(&0_u32.to_le_bytes()); // threats
+    suffix.extend_from_slice(&0_u32.to_le_bytes()); // passage rules
+    suffix.extend_from_slice(&0_u32.to_le_bytes()); // trail multiplier
+    suffix.push(1); // outside tag present
+    suffix.extend_from_slice(&0_u32.to_le_bytes()); // tag ID
+    suffix.push(1); // corridor retry
+    assert_eq!(
+        configured.to_bytes(),
+        [baseline.to_bytes(), suffix].concat()
+    );
 }

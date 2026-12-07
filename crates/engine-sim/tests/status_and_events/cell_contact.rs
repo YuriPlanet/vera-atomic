@@ -129,6 +129,7 @@ fn authored_spawn_shares_a_cell_without_counting_as_a_crossing() {
     let scene = InitialScene {
         spawns: vec![
             InitialEntitySpawn {
+                surface_id: 0,
                 cell: cell(1, 1),
                 template: unit,
                 house: HouseId(0),
@@ -136,6 +137,7 @@ fn authored_spawn_shares_a_cell_without_counting_as_a_crossing() {
                 health_override: None,
             },
             InitialEntitySpawn {
+                surface_id: 0,
                 cell: cell(1, 1),
                 template: box_type,
                 house: HouseId(1),
@@ -324,6 +326,7 @@ fn same_frame_entrants_compete_for_one_reward() {
     let scene = InitialScene {
         spawns: vec![
             InitialEntitySpawn {
+                surface_id: 0,
                 cell: cell(0, 1),
                 template: unit,
                 house: HouseId(0),
@@ -331,6 +334,7 @@ fn same_frame_entrants_compete_for_one_reward() {
                 health_override: None,
             },
             InitialEntitySpawn {
+                surface_id: 0,
                 cell: cell(0, 1),
                 template: unit,
                 house: HouseId(1),
@@ -338,6 +342,7 @@ fn same_frame_entrants_compete_for_one_reward() {
                 health_override: None,
             },
             InitialEntitySpawn {
+                surface_id: 0,
                 cell: cell(1, 1),
                 template: box_type,
                 house: HouseId(1),

@@ -67,6 +67,7 @@ fn at(house: usize, x: i32, y: i32) -> CellCoord {
 }
 fn spawn(scene: &mut InitialScene, template: TemplateId, house: usize, cell: CellCoord) {
     scene.spawns.push(InitialEntitySpawn {
+        surface_id: 0,
         cell,
         template,
         house: HouseId(house as u32),

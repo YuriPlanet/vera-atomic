@@ -2,10 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use engine_map::{SurfaceId, SurfaceNode};
 
 #[cfg(test)]
 #[path = "yielding_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "yielding_surface_tests.rs"]
+mod surface_tests;
 
 const MAX_YIELD_MODIFIER_WORK: usize = 65_536;
 
@@ -17,6 +22,88 @@ fn can_yield(unit: &Unit) -> bool {
 }
 
 impl Sim {
+    /// Test one same-surface yield edge against the mover's profile and the
+    /// destination/diagonal occupancy. This preserves the flat fast path.
+    fn yield_step_open(
+        &self,
+        map: &StaticMap,
+        actor: SlotHandle,
+        from: SurfaceNode,
+        to: SurfaceNode,
+        locomotor: &engine_schema::LocomotorDef,
+        occupied_goal: bool,
+    ) -> bool {
+        if from.surface != to.surface {
+            return false;
+        }
+        if from.surface.0 == 0 {
+            return straight::open_cross_configured(
+                map,
+                from.cell,
+                to.cell,
+                locomotor.surfaces.0,
+                &locomotor.speed_by_land,
+                (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
+                |candidate| {
+                    if candidate == to.cell {
+                        !occupied_goal
+                            && self
+                                .movement
+                                .select_lease_node(to, self.ground_access(actor), Some(actor), None)
+                                .is_none()
+                    } else {
+                        self.movement.cell_occupied(candidate)
+                    }
+                },
+            );
+        }
+        let profile = crate::search::SearchProfile {
+            surfaces: locomotor.surfaces.0,
+            speed_by_land: &locomotor.speed_by_land,
+            nav_clearance: locomotor.nav_clearance,
+            corner_mode: self.rules.pathfinding.corner_mode,
+        };
+        if !crate::search::can_cross_surface(map, from, to, &profile, &|node| {
+            self.surface_enabled(node)
+        }) {
+            return false;
+        }
+        if !occupied_goal
+            && self
+                .movement
+                .select_lease_node(to, self.ground_access(actor), Some(actor), None)
+                .is_none()
+        {
+            return false;
+        }
+        if profile.corner_mode == engine_schema::CornerMode::Strict
+            && from.cell.x != to.cell.x
+            && from.cell.y != to.cell.y
+        {
+            for cell in [
+                CellCoord {
+                    x: from.cell.x,
+                    y: to.cell.y,
+                },
+                CellCoord {
+                    x: to.cell.x,
+                    y: from.cell.y,
+                },
+            ] {
+                if self
+                    .movement
+                    .cell_snapshot_node(SurfaceNode {
+                        surface: from.surface,
+                        cell,
+                    })
+                    .is_occupied()
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
     /// Stop adjacent to an idle ally at the goal if it has no legal side exit.
     pub(super) fn should_settle_near_goal(&self, entity: SlotHandle) -> bool {
         if self.rules.pathfinding.blocked_goal != engine_schema::BlockedGoal::Adjacent
@@ -42,15 +129,6 @@ impl Sim {
         {
             return false;
         }
-        let Some(current) = self
-            .movement
-            .anchors
-            .get(entity.slot as usize)
-            .and_then(Option::as_ref)
-            .and_then(Anchor::cell)
-        else {
-            return false;
-        };
         let Some(placement) = self.movement.anchors[entity.slot as usize]
             .as_ref()
             .and_then(|anchor| anchor.placement)
@@ -62,10 +140,21 @@ impl Sim {
         {
             return false;
         }
+        let current = placement.cell;
         let target = order.points[order.index];
+        if order
+            .surface
+            .is_some_and(|surface| surface != placement.surface)
+        {
+            return false;
+        }
+        let target_node = SurfaceNode {
+            surface: placement.surface,
+            cell: target,
+        };
         if self
             .movement
-            .select_lease(target, self.ground_access(entity), Some(entity), None)
+            .select_lease_node(target_node, self.ground_access(entity), Some(entity), None)
             .is_some()
         {
             return false;
@@ -89,18 +178,10 @@ impl Sim {
         else {
             return false;
         };
-        if !straight::open_cross_configured(
-            map,
-            current,
-            target,
-            locomotor.surfaces.0,
-            &locomotor.speed_by_land,
-            self.rules.pathfinding.corner_mode,
-            |candidate| candidate != target && self.movement.cell_occupied(candidate),
-        ) {
+        if !self.yield_step_open(map, entity, placement.node(), target_node, locomotor, true) {
             return false;
         }
-        if self.movement.occupancy.is_footprint(target) {
+        if target_node.surface.0 == 0 && self.movement.occupancy.is_footprint(target) {
             return false;
         }
         let stationary_ally = |owner: SlotHandle| {
@@ -115,7 +196,7 @@ impl Sim {
         };
         let mut eligible = false;
         for blocker in self
-            .actual_ground_occupants(target)
+            .actual_ground_occupants_node(target_node)
             .into_iter()
             .flatten()
             .filter(|&owner| stationary_ally(owner))
@@ -149,27 +230,16 @@ impl Sim {
                     continue;
                 };
                 let cell = CellCoord { x, y };
-                if straight::open_cross_configured(
+                if self.yield_step_open(
                     map,
-                    target,
-                    cell,
-                    blocker_locomotor.surfaces.0,
-                    &blocker_locomotor.speed_by_land,
-                    self.rules.pathfinding.corner_mode,
-                    |candidate| {
-                        if candidate == cell {
-                            self.movement
-                                .select_lease(
-                                    candidate,
-                                    self.ground_access(blocker),
-                                    Some(blocker),
-                                    None,
-                                )
-                                .is_none()
-                        } else {
-                            self.movement.cell_occupied(candidate)
-                        }
+                    blocker,
+                    target_node,
+                    SurfaceNode {
+                        surface: target_node.surface,
+                        cell,
                     },
+                    blocker_locomotor,
+                    false,
                 ) {
                     return false;
                 }
@@ -186,20 +256,42 @@ impl Sim {
         blocked: CellCoord,
         forbidden: &[CellCoord],
     ) -> bool {
-        self.request_yield(requester, blocked, forbidden, None, None)
+        self.request_yield(
+            requester,
+            SurfaceNode {
+                surface: SurfaceId(0),
+                cell: blocked,
+            },
+            forbidden,
+            None,
+            None,
+        )
     }
 
     pub(super) fn request_directional_yield(
         &mut self,
         requester: SlotHandle,
-        from: CellCoord,
-        to: CellCoord,
-        blocked: CellCoord,
+        from: SurfaceNode,
+        to: SurfaceNode,
+        blocked: SurfaceNode,
         forbidden: &[CellCoord],
     ) -> bool {
+        if from.surface != to.surface
+            || to.surface != blocked.surface
+            || self
+                .movement
+                .anchors
+                .get(requester.slot as usize)
+                .and_then(Option::as_ref)
+                .and_then(|anchor| anchor.placement)
+                .map(CellLease::node)
+                != Some(from)
+        {
+            return false;
+        }
         let direction = (
-            i64::from(to.x) - i64::from(from.x),
-            i64::from(to.y) - i64::from(from.y),
+            i64::from(to.cell.x) - i64::from(from.cell.x),
+            i64::from(to.cell.y) - i64::from(from.cell.y),
         );
         let forward = self.movement.units.get(requester.slot).and_then(|unit| {
             let order = unit.orders.front()?;
@@ -214,11 +306,11 @@ impl Sim {
                 return None;
             }
             let cell = CellCoord {
-                x: blocked.x.checked_add(dx)?,
-                y: blocked.y.checked_add(dy)?,
+                x: blocked.cell.x.checked_add(dx)?,
+                y: blocked.cell.y.checked_add(dy)?,
             };
             let goal = unit.effective_path_goal(order.points[order.index]);
-            let permitted = !order.forward_yield_used && blocked != goal && cell != goal;
+            let permitted = !order.forward_yield_used && blocked.cell != goal && cell != goal;
             Some((cell, permitted))
         });
         self.request_yield(requester, blocked, forbidden, Some(direction), forward)
@@ -227,13 +319,17 @@ impl Sim {
     fn request_yield(
         &mut self,
         requester: SlotHandle,
-        blocked: CellCoord,
+        blocked: SurfaceNode,
         forbidden: &[CellCoord],
         direction: Option<(i64, i64)>,
         forward: Option<(CellCoord, bool)>,
     ) -> bool {
         self.movement.work.yield_requests += 1;
-        for entity in self.actual_ground_occupants(blocked).into_iter().flatten() {
+        for entity in self
+            .actual_ground_occupants_node(blocked)
+            .into_iter()
+            .flatten()
+        {
             if self.try_yield_actor(requester, entity, blocked, forbidden, direction, forward) {
                 return true;
             }
@@ -245,7 +341,7 @@ impl Sim {
         &mut self,
         requester: SlotHandle,
         entity: SlotHandle,
-        blocked: CellCoord,
+        blocked: SurfaceNode,
         forbidden: &[CellCoord],
         direction: Option<(i64, i64)>,
         forward: Option<(CellCoord, bool)>,
@@ -271,11 +367,12 @@ impl Sim {
                 .anchors
                 .get(i)
                 .and_then(Option::as_ref)
-                .and_then(Anchor::cell)
+                .and_then(|anchor| anchor.placement)
+                .map(CellLease::node)
                 != Some(blocked)
-            || self
-                .spatial_pose_slot(entity)
-                .is_none_or(|pose| pose.layer != Layer::Ground || pose.surface_id != 0)
+            || self.spatial_pose_slot(entity).is_none_or(|pose| {
+                pose.layer != Layer::Ground || pose.surface_id != blocked.surface.0
+            })
         {
             return false;
         }
@@ -316,7 +413,12 @@ impl Sim {
         }
         for (dx, dy) in directions {
             self.movement.work.yield_candidate_checks += 1;
-            let Some((x, y)) = blocked.x.checked_add(dx).zip(blocked.y.checked_add(dy)) else {
+            let Some((x, y)) = blocked
+                .cell
+                .x
+                .checked_add(dx)
+                .zip(blocked.cell.y.checked_add(dy))
+            else {
                 continue;
             };
             let cell = CellCoord { x, y };
@@ -324,27 +426,16 @@ impl Sim {
                 continue;
             }
             if forbidden.binary_search(&cell).is_err()
-                && straight::open_cross_configured(
+                && self.yield_step_open(
                     map,
+                    entity,
                     blocked,
-                    cell,
-                    locomotor.surfaces.0,
-                    &locomotor.speed_by_land,
-                    self.rules.pathfinding.corner_mode,
-                    |candidate| {
-                        if candidate == cell {
-                            self.movement
-                                .select_lease(
-                                    candidate,
-                                    self.ground_access(entity),
-                                    Some(entity),
-                                    None,
-                                )
-                                .is_none()
-                        } else {
-                            self.movement.cell_occupied(candidate)
-                        }
+                    SurfaceNode {
+                        surface: blocked.surface,
+                        cell,
                     },
+                    locomotor,
+                    false,
                 )
             {
                 destination = Some(cell);
@@ -354,22 +445,16 @@ impl Sim {
         let mut used_forward = false;
         if destination.is_none()
             && let Some((cell, true)) = forward
-            && straight::open_cross_configured(
+            && self.yield_step_open(
                 map,
+                entity,
                 blocked,
-                cell,
-                locomotor.surfaces.0,
-                &locomotor.speed_by_land,
-                self.rules.pathfinding.corner_mode,
-                |candidate| {
-                    if candidate == cell {
-                        self.movement
-                            .select_lease(candidate, self.ground_access(entity), Some(entity), None)
-                            .is_none()
-                    } else {
-                        self.movement.cell_occupied(candidate)
-                    }
+                SurfaceNode {
+                    surface: blocked.surface,
+                    cell,
                 },
+                locomotor,
+                false,
             )
         {
             destination = Some(cell);
@@ -394,10 +479,15 @@ impl Sim {
             return false;
         }
         let access = self.ground_access(entity);
-        let Some(lease) = self
-            .movement
-            .select_lease(destination, access, Some(entity), None)
-        else {
+        let Some(lease) = self.movement.select_lease_node(
+            SurfaceNode {
+                surface: blocked.surface,
+                cell: destination,
+            },
+            access,
+            Some(entity),
+            None,
+        ) else {
             return false;
         };
         if !self.movement.occupy_lease(entity, access, lease) {
@@ -408,9 +498,10 @@ impl Sim {
         }
         let unit = self.movement.units.get_mut(entity.slot).unwrap();
         debug_assert!(can_yield(unit));
-        unit.path.push_back(destination);
+        unit.path.set_single_node(lease.node());
         unit.orders.push_back(Order {
             threat_avoidance: None,
+            surface: (blocked.surface.0 != 0).then_some(blocked.surface),
             points: vec![destination],
             kind: OrderKind::YieldPending,
             index: 0,

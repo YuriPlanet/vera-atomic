@@ -6,7 +6,7 @@ use super::*;
 
 impl Sim {
     pub(crate) fn refresh_zone_structure(&mut self, entity: SlotHandle) {
-        if !self.movement.has_anchor(entity) {
+        if !self.movement.has_anchor(entity) || self.entities.surfaces[entity.slot as usize] != 0 {
             return;
         }
         let cell = self.entities.positions[entity.slot as usize].cell_floor();

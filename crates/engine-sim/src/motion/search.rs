@@ -5,10 +5,17 @@ use engine_map::{CellBounds, CellCoord, StaticMap};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
+mod core;
+mod flat;
 mod smooth;
+mod surface;
 mod zones;
 
+use core::Visit;
 pub(crate) use smooth::smooth_path;
+pub(crate) use surface::{
+    SurfacePathStep, SurfaceSearchWorkspace, can_cross_surface, heading_index,
+};
 pub(crate) use zones::{
     ChunkCorridor, ComponentResult, ZoneCache, ZoneQueryError, ZoneRequest, ZoneWork,
 };
@@ -67,13 +74,16 @@ pub(crate) struct SearchProfile<'a> {
     pub surfaces: u8,
     pub corner_mode: engine_schema::CornerMode,
     pub speed_by_land: &'a [i64; 9],
+    pub nav_clearance: u8,
 }
 
-#[derive(Clone, Copy, Default)]
-struct Visit {
-    stamp: u32,
-    cost: u64,
-    parent: Option<CellCoord>,
+/// Surface-zero clearance check; the default needs no map lookup.
+pub(crate) fn clearance_ok(map: &StaticMap, cell: CellCoord, required: u8) -> bool {
+    required <= 1
+        || map.clearance(engine_map::SurfaceNode {
+            surface: engine_map::SurfaceId(0),
+            cell,
+        }) >= required
 }
 
 #[derive(Clone, Copy, Default)]
@@ -117,9 +127,11 @@ type OpenNode = Reverse<(u64, u64, u64, CellCoord, u64)>;
 #[derive(Default)]
 pub(crate) struct SearchWorkspace {
     open: BinaryHeap<OpenNode>,
-    visits: Vec<Visit>,
+    visits: Vec<Visit<CellCoord>>,
+    edges: Vec<core::Edge<CellCoord>>,
     stamp: u32,
     pub(crate) cost_cache: PathCostCache,
+    pub(crate) surface: SurfaceSearchWorkspace,
 }
 
 impl SearchWorkspace {
@@ -184,8 +196,8 @@ impl SearchWorkspace {
     ) -> Result<(), SearchFailure> {
         path.clear();
         let bounds = map.bounds().ok_or(SearchFailure::NoPath)?;
-        let start_index = bounds.index(start).ok_or(SearchFailure::NoPath)?;
-        if bounds.index(target).is_none()
+        if bounds.index(start).is_none()
+            || bounds.index(target).is_none()
             || corridor.is_some_and(|area| !area.contains(start) || !area.contains(target))
         {
             return Err(SearchFailure::NoPath);
@@ -194,120 +206,26 @@ impl SearchWorkspace {
             return Err(SearchFailure::NoPath);
         }
         self.begin(bounds);
-        self.visits[start_index.as_usize()] = Visit {
+        let mut graph = flat::FlatGraph {
+            map,
+            bounds,
+            start,
+            target,
+            corridor,
+            profile,
+            config,
+            weight,
+            visits: &mut self.visits,
             stamp: self.stamp,
-            cost: 0,
-            parent: None,
         };
-        let initial = distance(start, target, config);
-        let mut sequence = 0_u64;
-        self.open
-            .push(Reverse((initial, initial, sequence, start, 0)));
-        while !self.open.is_empty() {
-            if *remaining_pops == 0 {
-                return Err(SearchFailure::Budget);
-            }
-            *remaining_pops -= 1;
-            let Reverse((_, _, _, cell, cost)) = self.open.pop().expect("nonempty heap");
-            let index = bounds.index(cell).expect("queued cell is in bounds");
-            if self.visits[index.as_usize()].cost != cost {
-                continue;
-            }
-            if cell == target {
-                let mut cursor = target;
-                while cursor != start {
-                    path.push_front(cursor);
-                    let index = bounds.index(cursor).expect("path is in bounds");
-                    cursor = self.visits[index.as_usize()]
-                        .parent
-                        .expect("visited noninitial cell has a parent");
-                }
-                return Ok(());
-            }
-            let origin = self.visits[index.as_usize()].parent.unwrap_or(start);
-            let direction = if cell == start {
-                heading(start, target)
-            } else {
-                heading(origin, cell)
-            };
-            for turn in HEADING_TURNS {
-                let (dx, dy) = HEADING_RING[(direction + turn) % HEADING_RING.len()];
-                let (Some(x), Some(y)) = (cell.x.checked_add(dx), cell.y.checked_add(dy)) else {
-                    continue;
-                };
-                let next = CellCoord { x, y };
-                if corridor.is_some_and(|area| !area.contains(next)) {
-                    continue;
-                }
-                let passable = |point| {
-                    map.cell(point).is_some_and(|terrain| {
-                        profile
-                            .speed_by_land
-                            .get(terrain.land_type as usize)
-                            .is_some_and(|speed| *speed > 0)
-                    })
-                };
-                if !map.can_cross_surfaces_with_corner(
-                    cell,
-                    next,
-                    profile.surfaces,
-                    profile.corner_mode == engine_schema::CornerMode::Loose,
-                ) || !passable(next)
-                {
-                    continue;
-                }
-                if dx != 0 && dy != 0 && profile.corner_mode != engine_schema::CornerMode::Loose {
-                    let first = CellCoord { x, y: cell.y };
-                    let second = CellCoord { x: cell.x, y };
-                    if !passable(first)
-                        || !passable(second)
-                        || (profile.corner_mode == engine_schema::CornerMode::Strict
-                            && (weight(first, true, remaining_pops)?.is_none()
-                                || weight(second, true, remaining_pops)?.is_none()))
-                    {
-                        continue;
-                    }
-                }
-                let Some((extra, penalty)) = weight(next, false, remaining_pops)? else {
-                    continue;
-                };
-                let index = bounds.index(next).expect("crossable neighbor is in bounds");
-                let visit = &mut self.visits[index.as_usize()];
-                let cost = cost
-                    .saturating_add(u64::from(if dx != 0 && dy != 0 {
-                        config.diagonal_step_cost
-                    } else {
-                        config.orthogonal_step_cost
-                    }))
-                    .saturating_add(if next == target && !config.target_cell_cost {
-                        0
-                    } else {
-                        extra
-                    })
-                    .saturating_add(if next == target && !config.target_cell_cost {
-                        0
-                    } else {
-                        penalty
-                    });
-                if visit.stamp != self.stamp || cost < visit.cost {
-                    *visit = Visit {
-                        stamp: self.stamp,
-                        cost,
-                        parent: Some(cell),
-                    };
-                    let remaining = distance(next, target, config);
-                    sequence += 1;
-                    self.open.push(Reverse((
-                        cost.saturating_add(remaining),
-                        remaining,
-                        sequence,
-                        next,
-                        cost,
-                    )));
-                }
-            }
-        }
-        Err(SearchFailure::NoPath)
+        core::run(
+            &mut graph,
+            &mut self.open,
+            &mut self.edges,
+            start,
+            remaining_pops,
+            |cell, _| path.push_front(cell),
+        )
     }
 }
 
@@ -397,7 +315,8 @@ mod tests {
                 &SearchProfile {
                     surfaces: 1,
                     corner_mode: engine_schema::CornerMode::Strict,
-                    speed_by_land: &[1; 9]
+                    speed_by_land: &[1; 9],
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut budget,
@@ -417,6 +336,7 @@ mod tests {
                     surfaces: 1,
                     corner_mode: engine_schema::CornerMode::Strict,
                     speed_by_land: &[1; 9],
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut budget,
@@ -441,6 +361,7 @@ mod tests {
                     surfaces: 1,
                     corner_mode: engine_schema::CornerMode::Strict,
                     speed_by_land: &[1; 9],
+                    nav_clearance: 1,
                 },
                 |point| point == cell(1, 0),
                 &mut budget,
@@ -457,7 +378,8 @@ mod tests {
                 &SearchProfile {
                     surfaces: 2,
                     corner_mode: engine_schema::CornerMode::Strict,
-                    speed_by_land: &[1; 9]
+                    speed_by_land: &[1; 9],
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut budget,
@@ -473,7 +395,8 @@ mod tests {
                 &SearchProfile {
                     surfaces: 1,
                     corner_mode: engine_schema::CornerMode::Strict,
-                    speed_by_land: &[0; 9]
+                    speed_by_land: &[0; 9],
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut budget,
@@ -546,6 +469,7 @@ mod tests {
             let config = &compiled.rules.pathfinding;
             let profile = SearchProfile {
                 surfaces: 1,
+                nav_clearance: 1,
                 corner_mode: engine_schema::CornerMode::Strict,
                 speed_by_land: &[1; 9],
             };
@@ -587,6 +511,7 @@ mod tests {
         let config = &compiled.rules.pathfinding;
         let profile = SearchProfile {
             surfaces: 1,
+            nav_clearance: 1,
             corner_mode: engine_schema::CornerMode::Strict,
             speed_by_land: &[1; 9],
         };

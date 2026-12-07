@@ -100,6 +100,7 @@ impl Sim {
                 if cell != lease.cell {
                     external_leases.push((
                         crate::movement::CellLease {
+                            surface: engine_map::SurfaceId(0),
                             cell,
                             slot: crate::movement::SubSlot::Whole,
                         },

@@ -103,6 +103,13 @@ pub enum Command {
         house: HouseId,
         position: Position,
     },
+    /// Trusted scene spawn on a specific static ground surface.
+    SpawnOnSurface {
+        template: TemplateId,
+        house: HouseId,
+        position: Position,
+        surface_id: u16,
+    },
     Despawn {
         entity: EntityId,
     },
@@ -129,6 +136,13 @@ pub enum Command {
         append: bool,
         attack_move: bool,
         coefficient: std::num::NonZeroU32,
+    },
+    /// Move to a specific surface using the ordinary ground movement executor.
+    MoveOnSurface {
+        house: HouseId,
+        entities: Vec<EntityId>,
+        target: engine_map::SurfaceNode,
+        append: bool,
     },
     Patrol {
         house: HouseId,
@@ -232,6 +246,7 @@ pub enum StepError {
     InvalidProjectileTemplate(TemplateId),
 }
 
+pub use core::navigation_map::{NavigationInitError, NavigationProblem};
 pub use runtime_support::{
     AbilityEffectSite, InitError, RuntimeUnsupported, RuntimeUnsupportedDetail,
     RuntimeUnsupportedEffect, RuntimeUnsupportedReason,
@@ -352,6 +367,7 @@ pub(crate) use world::{
 pub struct Sim {
     rules: Rules,
     rules_fingerprint: u64,
+    threat_sources_fingerprint: u64,
     frame: u64,
     halted: bool,
     entities: EntityStore,
@@ -366,6 +382,7 @@ pub struct Sim {
     global: Group,
     map: Option<Arc<StaticMap>>,
     map_fingerprint: Option<u64>,
+    surface_passability: core::passability::SurfacePassability,
     movement: movement::Movement,
     house_counter_index: Vec<Option<usize>>,
     roots: Vec<Event>,

@@ -12,6 +12,32 @@ impl Sim {
         append: bool,
         kind: OrderKind,
     ) -> bool {
+        self.issue_movement_kind_with_threat(house, entities, points, (append, kind, None))
+    }
+
+    pub(in crate::motion::movement) fn issue_movement_kind_with_threat(
+        &mut self,
+        house: HouseId,
+        entities: &[SlotHandle],
+        points: &[CellCoord],
+        (append, kind, coefficient): (bool, OrderKind, Option<std::num::NonZeroU32>),
+    ) -> bool {
+        let mut orders = Vec::with_capacity(entities.len());
+        if !self.plan_movement_kind(house, entities, points, (append, kind), &mut orders) {
+            return false;
+        }
+        self.finish_formation_orders(orders, append, coefficient);
+        true
+    }
+
+    fn plan_movement_kind(
+        &mut self,
+        house: HouseId,
+        entities: &[SlotHandle],
+        points: &[CellCoord],
+        (append, kind): (bool, OrderKind),
+        planned: &mut Vec<PlannedOrder>,
+    ) -> bool {
         let Some(map) = self.map.clone() else {
             self.reject_move();
             return false;
@@ -29,7 +55,7 @@ impl Sim {
         source.sort_unstable();
         if source.windows(2).any(|w| w[0] == w[1])
             || source.iter().any(|&e| {
-                if !self.movement_actor_valid(house, e) {
+                if !self.movement_actor_valid_on_surface(house, e) {
                     return true;
                 }
                 let queued = self.movement.units.get(e.slot).map_or(0, |unit| {
@@ -49,6 +75,57 @@ impl Sim {
                 });
                 append && queued + points.len() > MAX_WAYPOINTS
             })
+        {
+            self.reject_move();
+            return false;
+        }
+        if source.len() == 1 && self.entities.surfaces[source[0].slot as usize] != 0 {
+            let entity = source[0];
+            let armed = !self.rules.templates()
+                [self.entities.templates[entity.slot as usize].0 as usize]
+                .weapon_slots
+                .is_empty();
+            let entity_kind = if kind == OrderKind::AttackMove && !armed {
+                OrderKind::Move
+            } else {
+                kind
+            };
+            let surface = engine_map::SurfaceId(self.entities.surfaces[entity.slot as usize]);
+            planned.push(PlannedOrder {
+                entity,
+                points: points.to_vec(),
+                kind: entity_kind,
+                surface: Some(surface),
+            });
+            return true;
+        }
+        if source.len() > 1
+            && source
+                .iter()
+                .any(|entity| self.entities.surfaces[entity.slot as usize] != 0)
+        {
+            let (ground, upper): (Vec<_>, Vec<_>) = source
+                .iter()
+                .copied()
+                .partition(|entity| self.entities.surfaces[entity.slot as usize] == 0);
+            if !ground.is_empty()
+                && !self.plan_movement_kind(house, &ground, points, (append, kind), planned)
+            {
+                return false;
+            }
+            if !upper.is_empty() {
+                let Some(orders) =
+                    self.plan_layered_formation(&map, &upper, points, (append, kind, None))
+                else {
+                    return false;
+                };
+                planned.extend(orders);
+            }
+            return true;
+        }
+        if source
+            .iter()
+            .any(|entity| self.entities.surfaces[entity.slot as usize] != 0)
         {
             self.reject_move();
             return false;
@@ -104,6 +181,7 @@ impl Sim {
                     surfaces: locomotor.surfaces.0,
                     corner_mode: self.rules.pathfinding.corner_mode,
                     speed_by_land: &locomotor.speed_by_land,
+                    nav_clearance: locomotor.nav_clearance,
                 };
                 let context = super::super::path_cost::PathCostContext {
                     mover: entity,
@@ -150,8 +228,14 @@ impl Sim {
             } else {
                 kind
             };
-            self.install_movement_order(entity, points.to_vec(), append, entity_kind);
-            self.movement.work.orders_accepted += 1;
+            planned.push(PlannedOrder {
+                entity,
+                points: points.to_vec(),
+                kind: entity_kind,
+                surface: map.has_topology().then_some(engine_map::SurfaceId(
+                    self.entities.surfaces[entity.slot as usize],
+                )),
+            });
             return true;
         }
         let source_cell = |entity: SlotHandle| {
@@ -210,6 +294,13 @@ impl Sim {
                         mask
                     }
                 })
+            })
+            .collect();
+        let clearances: Vec<u8> = source
+            .iter()
+            .map(|entity| {
+                let id = profiles[members.binary_search(entity).expect("validated actor")];
+                self.rules.locomotors[id.0 as usize].nav_clearance
             })
             .collect();
         let mut layout_access = [None; 3];
@@ -274,13 +365,14 @@ impl Sim {
                 let index = members.binary_search(&entity).expect("validated actor");
                 let id = profiles[index];
                 let locomotor = &self.rules.locomotors[id.0 as usize];
-                map.cell(cell).is_some_and(|c| {
-                    c.allows_surface(locomotor.surfaces.0)
-                        && locomotor
-                            .speed_by_land
-                            .get(c.land_type as usize)
-                            .is_some_and(|speed| *speed > 0)
-                })
+                crate::search::clearance_ok(&map, cell, locomotor.nav_clearance)
+                    && map.cell(cell).is_some_and(|c| {
+                        c.allows_surface(locomotor.surfaces.0)
+                            && locomotor
+                                .speed_by_land
+                                .get(c.land_type as usize)
+                                .is_some_and(|speed| *speed > 0)
+                    })
             };
             let mut snapshots = DenseSparseSet::default();
             let mut any_assigned = DenseSparseSet::<()>::default();
@@ -367,7 +459,8 @@ impl Sim {
                 }
             }
             if !exhausted && destinations.iter().any(Option::is_none) {
-                let mut matcher = FormationMatcher::new(&masks, &layouts, destinations, &map);
+                let mut matcher =
+                    FormationMatcher::new(&masks, &layouts, &clearances, destinations, &map);
                 formation_candidates(bounds, target, |cell| {
                     if formation_spend(&mut checked).is_err() {
                         exhausted = true;
@@ -392,7 +485,9 @@ impl Sim {
                             return false;
                         }
                         let candidate = layout_access[layout].expect("known layout");
-                        if matcher.remaining_by_layout[layout] != 0
+                        let class = matcher.class(&map, cell, land + 9 * layout);
+                        if matcher.accepts(class)
+                            && matcher.remaining_by_layout[layout] != 0
                             && layout_land[layout] & (1 << (land + 9 * layout)) != 0
                             && snapshot.select(candidate, None).is_some()
                         {
@@ -401,7 +496,7 @@ impl Sim {
                         }
                     }
                     if let Some(access) = access {
-                        let class = land + 9 * layout_class(access);
+                        let class = matcher.class(&map, cell, land + 9 * layout_class(access));
                         while claim_formation_slot(snapshot, access) {
                             if matcher.offer(cell, class, &mut checked).is_err() {
                                 exhausted = true;
@@ -443,9 +538,15 @@ impl Sim {
             } else {
                 kind
             };
-            self.install_movement_order(entity, destinations, append, entity_kind);
+            planned.push(PlannedOrder {
+                entity,
+                points: destinations,
+                kind: entity_kind,
+                surface: map.has_topology().then_some(engine_map::SurfaceId(
+                    self.entities.surfaces[entity.slot as usize],
+                )),
+            });
         }
-        self.movement.work.orders_accepted += 1;
         true
     }
 }

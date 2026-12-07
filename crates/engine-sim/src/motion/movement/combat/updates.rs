@@ -370,6 +370,7 @@ impl Sim {
             };
             unit.orders.push_back(Order {
                 threat_avoidance: None,
+                surface: None,
                 points: vec![anchor],
                 kind: OrderKind::ForceHold,
                 index: 0,

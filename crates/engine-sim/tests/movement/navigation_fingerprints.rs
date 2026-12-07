@@ -24,7 +24,8 @@ fn simulation_hash_uses_conservative_logical_rule_fingerprint() {
         Sim::new(base.clone(), 1).state_hash(),
         Sim::new(explicit_zero, 1).state_hash()
     );
-    assert_ne!(
+    assert_ne!(base.fingerprint(), source.fingerprint());
+    assert_eq!(
         Sim::new(base, 1).state_hash(),
         Sim::new(source, 1).state_hash()
     );

@@ -8,6 +8,77 @@ use engine_schema::compile_ini;
 use std::sync::Arc;
 
 #[test]
+fn reservations_are_independent_per_surface_and_rollback_exact_node() {
+    let cell = CellCoord { x: 0, y: 0 };
+    let terrain = TerrainCell {
+        height: 0,
+        blocked: false,
+        edges: 15,
+        land_type: 0,
+    };
+    let ground = engine_map::SurfaceNode {
+        surface: engine_map::SurfaceId(0),
+        cell,
+    };
+    let deck = engine_map::SurfaceNode {
+        surface: engine_map::SurfaceId(7),
+        cell,
+    };
+    let map = StaticMap::from_cells(vec![(cell, terrain)])
+        .unwrap()
+        .with_topology(
+            vec![engine_map::SurfaceCell {
+                node: deck,
+                terrain,
+            }],
+            vec![],
+        )
+        .unwrap();
+    let mut occupancy = Occupancy::new(Some(Arc::new(map)));
+    let a = SlotHandle {
+        slot: 0,
+        generation: 1,
+    };
+    let b = SlotHandle {
+        slot: 1,
+        generation: 1,
+    };
+    let access = GroundAccess {
+        house: HouseId(0),
+        slots: engine_schema::SubCellSlots::One,
+    };
+    let base = CellLease {
+        surface: ground.surface,
+        cell,
+        slot: SubSlot::Whole,
+    };
+    let upper = CellLease {
+        surface: deck.surface,
+        cell,
+        slot: SubSlot::Whole,
+    };
+    assert!(occupancy.occupy_lease(a, access, base));
+    let mut frame = occupancy::MotionReservations::default();
+    frame.start(&occupancy);
+    assert!(frame.occupied_node(&occupancy, ground));
+    assert!(!frame.occupied_node(&occupancy, deck));
+    assert_eq!(
+        frame.select_lease_node(&occupancy, deck, access, b, None),
+        Some(upper)
+    );
+    assert!(frame.reserve_lease(&occupancy, upper, access, b));
+    assert!(frame.occupied_node(&occupancy, deck));
+    assert!(frame.release_lease(&occupancy, upper, b));
+    assert!(!frame.occupied_node(&occupancy, deck));
+    assert!(frame.occupied_node(&occupancy, ground));
+    frame.set_node(&occupancy, deck, true);
+    assert!(frame.occupied_node(&occupancy, deck));
+    frame.start(&occupancy);
+    assert!(!frame.occupied_node(&occupancy, deck));
+    assert!(frame.occupied_node(&occupancy, ground));
+}
+
+#[test]
 fn scratch_promotes_a_released_whole_cell_to_one_shared_authority() {
     let cell = CellCoord { x: 0, y: 0 };
     let map = StaticMap::from_cells(vec![(
@@ -20,7 +91,7 @@ fn scratch_promotes_a_released_whole_cell_to_one_shared_authority() {
         },
     )])
     .unwrap();
-    let mut occupancy = Occupancy::new(map.bounds());
+    let mut occupancy = Occupancy::new(Some(Arc::new(map)));
     let old = SlotHandle {
         slot: 1,
         generation: 1,

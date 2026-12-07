@@ -46,20 +46,11 @@ impl Sim {
                     continue;
                 }
                 if unit.surface_paused {
-                    let Some(id) = self.effective_ground_locomotor(entity).ok().flatten() else {
-                        continue;
+                    let actual = engine_map::SurfaceNode {
+                        surface: placement.surface,
+                        cell: self.entities.positions[i].cell_floor(),
                     };
-                    let locomotor = &self.rules.locomotors[id.0 as usize];
-                    let actual = self.entities.positions[i].cell_floor();
-                    if self
-                        .map
-                        .as_ref()
-                        .and_then(|map| map.cell(actual))
-                        .is_some_and(|cell| {
-                            cell.allows_surface(locomotor.surfaces.0)
-                                && locomotor.speed_by_land[usize::from(cell.land_type)] > 0
-                        })
-                    {
+                    if self.ground_node_compatible(entity, actual) {
                         self.movement.deltas.push(MotionDelta {
                             entity,
                             action: MotionAction::ResumeSurface,
@@ -73,7 +64,19 @@ impl Sim {
                 let mut residual_speed = 0;
                 let mut residual_spent = None;
                 let mut residual_prop_speed = 0_i128;
-                let action = if let Some(to) = unit.path.front().copied() {
+                let action = if let Some(step) = unit.path.front_step() {
+                    let to = step.node.cell;
+                    if step.via_link {
+                        let action = self.plan_surface_link(
+                            entity,
+                            placement,
+                            access,
+                            step,
+                            &mut contact_budget,
+                        );
+                        self.movement.deltas.push(MotionDelta { entity, action });
+                        continue;
+                    }
                     let Some(locomotor) = self.effective_ground_locomotor(entity).ok().flatten()
                     else {
                         self.release_invalid_ground_reservation(entity, placement, shared);
@@ -106,7 +109,12 @@ impl Sim {
                     let terrain_speed = self
                         .map
                         .as_ref()
-                        .and_then(|map| map.cell(self.entities.positions[i].cell_floor()))
+                        .and_then(|map| {
+                            map.surface_cell(engine_map::SurfaceNode {
+                                surface: placement.surface,
+                                cell: self.entities.positions[i].cell_floor(),
+                            })
+                        })
                         .and_then(|cell| locomotor.speed_by_land.get(cell.land_type as usize))
                         .copied()
                         .unwrap_or(0);
@@ -129,26 +137,67 @@ impl Sim {
                         );
                         factor
                     } else {
-                        kinematics::slope_factor(map, locomotor, from, to)
+                        kinematics::slope_factor_node(map, locomotor, placement.node(), step.node)
                     };
                     let speed = kinematics::terrain_speed(prop_speed, terrain_speed, slope);
+                    if unit.straight && placement.surface.0 != 0 && step.node == placement.node() {
+                        if !self.ground_node_compatible(entity, placement.node()) {
+                            continue;
+                        }
+                        let target =
+                            slot_center(placement, access.slots).expect("valid current slot");
+                        let (position, arrived) =
+                            straight::step(self.entities.positions[i], target, speed);
+                        self.movement.deltas.push(MotionDelta {
+                            entity,
+                            action: MotionAction::Recenter { position, arrived },
+                        });
+                        continue;
+                    }
                     let allows = |cell| {
-                        map.cell(cell).is_some_and(|terrain| {
-                            terrain.allows_surface(locomotor.surfaces.0)
-                                && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
-                        })
+                        crate::search::clearance_ok(map, cell, locomotor.nav_clearance)
+                            && map.cell(cell).is_some_and(|terrain| {
+                                terrain.allows_surface(locomotor.surfaces.0)
+                                    && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
+                            })
                     };
-                    let invalid_transition = !unit.straight
-                        && !straight::open_cross_configured(
+                    let invalid_transition = if placement.surface.0 != 0 {
+                        let profile = crate::search::SearchProfile {
+                            surfaces: locomotor.surfaces.0,
+                            corner_mode: self.rules.pathfinding.corner_mode,
+                            speed_by_land: &locomotor.speed_by_land,
+                            nav_clearance: locomotor.nav_clearance,
+                        };
+                        !crate::search::can_cross_surface(
                             map,
-                            from,
-                            to,
-                            locomotor.surfaces.0,
-                            &locomotor.speed_by_land,
-                            self.rules.pathfinding.corner_mode,
-                            |_| false,
-                        );
-                    if !allows(from) || invalid_transition {
+                            placement.node(),
+                            step.node,
+                            &profile,
+                            &|node| self.surface_enabled(node),
+                        )
+                    } else {
+                        !unit.straight
+                            && !straight::open_cross_configured(
+                                map,
+                                from,
+                                to,
+                                locomotor.surfaces.0,
+                                &locomotor.speed_by_land,
+                                (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
+                                |_| false,
+                            )
+                    };
+                    let from_allowed = if placement.surface.0 == 0 {
+                        allows(from)
+                    } else {
+                        self.surface_enabled(placement.node())
+                            && map
+                                .surface_cell(placement.node())
+                                .is_some_and(|terrain| terrain_allows(Some(locomotor), terrain))
+                            && (locomotor.nav_clearance <= 1
+                                || map.clearance(placement.node()) >= locomotor.nav_clearance)
+                    };
+                    if !from_allowed || invalid_transition {
                         if let Some(reserved) = unit.reserved_cell() {
                             let actual = self.entities.positions[i].cell_floor();
                             if actual != from && actual != reserved {
@@ -167,9 +216,12 @@ impl Sim {
                                     entity,
                                 );
                             } else {
-                                self.movement.reservations.set(
+                                self.movement.reservations.set_node(
                                     &self.movement.occupancy,
-                                    released,
+                                    engine_map::SurfaceNode {
+                                        surface: placement.surface,
+                                        cell: released,
+                                    },
                                     false,
                                 );
                             }
@@ -179,7 +231,7 @@ impl Sim {
                             });
                             continue;
                         }
-                        if !allows(from) {
+                        if !from_allowed {
                             continue;
                         }
                         self.movement.deltas.push(MotionDelta {
@@ -236,9 +288,11 @@ impl Sim {
                                     entity,
                                 );
                             } else {
-                                self.movement
-                                    .reservations
-                                    .set(&self.movement.occupancy, to, false);
+                                self.movement.reservations.set_node(
+                                    &self.movement.occupancy,
+                                    step.node,
+                                    false,
+                                );
                             }
                         }
                         self.movement.deltas.push(MotionDelta {
@@ -260,9 +314,11 @@ impl Sim {
                                 entity,
                             );
                         } else {
-                            self.movement
-                                .reservations
-                                .set(&self.movement.occupancy, to, false);
+                            self.movement.reservations.set_node(
+                                &self.movement.occupancy,
+                                step.node,
+                                false,
+                            );
                         }
                         self.movement.deltas.push(MotionDelta {
                             entity,
@@ -314,16 +370,20 @@ impl Sim {
                         .into_iter()
                         .flatten()
                         .find(|&side| {
-                            self.movement
-                                .reservations
-                                .occupied(&self.movement.occupancy, side)
+                            self.movement.reservations.occupied_node(
+                                &self.movement.occupancy,
+                                engine_map::SurfaceNode {
+                                    surface: placement.surface,
+                                    cell: side,
+                                },
+                            )
                         });
                     let lease = if !reserve {
                         unit.reserved
                     } else if shared {
-                        self.movement.reservations.select_lease(
+                        self.movement.reservations.select_lease_node(
                             &self.movement.occupancy,
-                            to,
+                            step.node,
                             access,
                             entity,
                             Some(placement.slot),
@@ -331,9 +391,10 @@ impl Sim {
                     } else if !self
                         .movement
                         .reservations
-                        .occupied(&self.movement.occupancy, to)
+                        .occupied_node(&self.movement.occupancy, step.node)
                     {
                         Some(CellLease {
+                            surface: placement.surface,
                             cell: to,
                             slot: SubSlot::Whole,
                         })
@@ -342,8 +403,12 @@ impl Sim {
                     };
                     if reserve && side_blocked.is_none() && lease.is_none() {
                         let before = contact_budget;
-                        match self.contact_candidates(entity, to, &mut contact_budget) {
-                            Ok(Some(targets)) => MotionAction::Contact { targets, cell: to },
+                        match self.contact_candidates_node(entity, step.node, &mut contact_budget) {
+                            Ok(Some(targets)) => MotionAction::Contact {
+                                targets,
+                                node: step.node,
+                                via_link: false,
+                            },
                             Err(()) => {
                                 contact_exhausted = true;
                                 if before == contact_limit {
@@ -353,22 +418,29 @@ impl Sim {
                                 }
                             }
                             Ok(None) => MotionAction::Blocked(Some(YieldRequest {
-                                from,
-                                to,
-                                blocked: to,
+                                from: placement.node(),
+                                to: step.node,
+                                blocked: step.node,
                                 lookahead: kinematics::lookahead(
                                     unit,
                                     self.entities.positions[i],
-                                    to,
+                                    step.node,
                                 ),
                             })),
                         }
                     } else if reserve && side_blocked.is_some() {
                         MotionAction::Blocked(Some(YieldRequest {
-                            from,
-                            to,
-                            blocked: side_blocked.expect("blocked side"),
-                            lookahead: kinematics::lookahead(unit, self.entities.positions[i], to),
+                            from: placement.node(),
+                            to: step.node,
+                            blocked: engine_map::SurfaceNode {
+                                surface: placement.surface,
+                                cell: side_blocked.expect("blocked side"),
+                            },
+                            lookahead: kinematics::lookahead(
+                                unit,
+                                self.entities.positions[i],
+                                step.node,
+                            ),
                         }))
                     } else {
                         let lease = lease.expect("available destination lease");
@@ -411,7 +483,12 @@ impl Sim {
                                 {
                                     self.map
                                         .as_ref()
-                                        .and_then(|map| map.cell(position.cell_floor()))
+                                        .and_then(|map| {
+                                            map.surface_cell(engine_map::SurfaceNode {
+                                                surface: placement.surface,
+                                                cell: position.cell_floor(),
+                                            })
+                                        })
                                         .map(|cell| engine_math::terrain_level_z(cell.height))
                                         .expect("ground movement stays on terrain")
                                 } else {
@@ -443,7 +520,11 @@ impl Sim {
                                         entity,
                                     );
                                 } else {
-                                    movement.reservations.set(&movement.occupancy, to, true);
+                                    movement.reservations.set_node(
+                                        &movement.occupancy,
+                                        step.node,
+                                        true,
+                                    );
                                 }
                             }
                             if arrived {
@@ -454,7 +535,11 @@ impl Sim {
                                         entity,
                                     );
                                 } else {
-                                    movement.reservations.set(&movement.occupancy, from, false);
+                                    movement.reservations.set_node(
+                                        &movement.occupancy,
+                                        placement.node(),
+                                        false,
+                                    );
                                 }
                             }
                             MotionAction::Travel {
@@ -471,14 +556,21 @@ impl Sim {
                     MotionAction::Ready
                 };
                 self.movement.deltas.push(MotionDelta { entity, action });
-                self.plan_residual(
-                    entity,
-                    action,
-                    self.entities.positions[i],
-                    residual_speed,
-                    residual_prop_speed,
-                    residual_spent,
-                );
+                if placement.surface.0 == 0
+                    && matches!(
+                        self.movement.units.get(entity.slot).unwrap().path,
+                        route::Route::Flat(_)
+                    )
+                {
+                    self.plan_residual(
+                        entity,
+                        action,
+                        self.entities.positions[i],
+                        residual_speed,
+                        residual_prop_speed,
+                        residual_spent,
+                    );
+                }
             }
         }
         if contact_exhausted {

@@ -4,6 +4,63 @@
 use super::*;
 
 #[test]
+fn surface_spawn_and_move_keep_distinct_codes_and_reject_truncation() {
+    let entity = EntityId::from_wire((3_u64 << 32) | 1).unwrap();
+    let cases = [
+        (
+            18,
+            Command::SpawnOnSurface {
+                template: TemplateId(2),
+                house: HouseId(3),
+                position: Position {
+                    x: SimFixed::from_bits(42),
+                    y: SimFixed::from_bits(-17),
+                },
+                surface_id: 7,
+            },
+        ),
+        (
+            19,
+            Command::MoveOnSurface {
+                house: HouseId(3),
+                entities: vec![entity],
+                target: engine_map::SurfaceNode {
+                    cell: CellCoord { x: -5, y: 9 },
+                    surface: engine_map::SurfaceId(7),
+                },
+                append: true,
+            },
+        ),
+    ];
+    for (opcode, command) in cases {
+        let mut bytes = Vec::new();
+        commands_to(&mut bytes, std::slice::from_ref(&command)).unwrap();
+        assert_eq!(bytes[4], opcode);
+        assert_eq!(
+            Input(&bytes).list(MAX_COMMANDS, Input::command).unwrap(),
+            vec![command]
+        );
+        for end in 0..bytes.len() {
+            assert!(
+                Input(&bytes[..end])
+                    .list(MAX_COMMANDS, Input::command)
+                    .is_err()
+            );
+        }
+    }
+    let invalid = Command::MoveOnSurface {
+        house: HouseId(MAX_PLAYERS),
+        entities: vec![entity],
+        target: engine_map::SurfaceNode {
+            cell: CellCoord { x: 0, y: 0 },
+            surface: engine_map::SurfaceId(7),
+        },
+        append: false,
+    };
+    assert!(commands_to(&mut Vec::new(), &[invalid]).is_err());
+}
+
+#[test]
 fn tactical_autonomy_commands_have_fixed_codes_and_reject_truncation() {
     let house = HouseId(4);
     let entity = EntityId::from_wire((3_u64 << 32) | 1).unwrap();

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::CellSelector;
 use super::parse::{Fixed, Index, Parse, call};
 use super::typed::*;
+use super::{CellSelector, OccupiedSurfacePolicy};
 use crate::{CounterId, TagId, TemplateId};
 
 impl Parse for ModifierKind {
@@ -148,6 +148,15 @@ impl Parse for EffectOp {
     fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
         let result = match (name, args.as_slice()) {
+            ("Eff_SetSurfaceSpan", [span, enabled, policy]) => Self::SetSurfaceSpan(
+                SurfaceSpanId::parse(span, i)?,
+                bool::parse(enabled, i)?,
+                match *policy {
+                    "Reject" => OccupiedSurfacePolicy::Reject,
+                    "Destroy" => OccupiedSurfacePolicy::Destroy,
+                    _ => return Err("occupied surface policy must be Reject or Destroy".into()),
+                },
+            ),
             ("Eff_SearchCells", [center, query, child]) => Self::SearchCells(
                 CellSelector::parse(center, i)?,
                 CellQueryId::parse(query, i)?,

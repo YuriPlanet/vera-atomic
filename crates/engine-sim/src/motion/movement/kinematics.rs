@@ -31,6 +31,25 @@ pub(super) fn slope_factor(
     }
 }
 
+pub(super) fn slope_factor_node(
+    map: &StaticMap,
+    locomotor: &engine_schema::LocomotorDef,
+    from: engine_map::SurfaceNode,
+    to: engine_map::SurfaceNode,
+) -> i64 {
+    if from.surface.0 == 0 && to.surface.0 == 0 {
+        return slope_factor(map, locomotor, from.cell, to.cell);
+    }
+    let (Some(from), Some(to)) = (map.surface_cell(from), map.surface_cell(to)) else {
+        return 1_i64 << 32;
+    };
+    match to.height.cmp(&from.height) {
+        std::cmp::Ordering::Greater => locomotor.uphill_speed_factor,
+        std::cmp::Ordering::Less => locomotor.downhill_speed_factor,
+        std::cmp::Ordering::Equal => 1_i64 << 32,
+    }
+}
+
 /// One turn budget per frame. Returning None means the unit turns in place.
 pub(super) fn turn_and_speed(
     current: u16,
@@ -55,15 +74,22 @@ pub(super) fn turn_and_speed(
 }
 
 /// Actual next grid transitions on the already installed path, excluding `to`.
-pub(super) fn lookahead(unit: &Unit, position: Position, to: CellCoord) -> [Option<CellCoord>; 9] {
+pub(super) fn lookahead(
+    unit: &Unit,
+    position: Position,
+    to: engine_map::SurfaceNode,
+) -> [Option<CellCoord>; 9] {
     let mut result = [None; 9];
     let mut count = 0;
     let mut transitions = 0;
     let mut seen = false;
     let mut from = position;
     let mut work = 4;
-    for &waypoint in &unit.path {
-        let end = straight::center(waypoint);
+    for step in unit.path.steps() {
+        if step.via_link || step.node.surface != to.surface {
+            break;
+        }
+        let end = straight::center(step.node.cell);
         let complete = straight::trace(from, end, &mut work, |a, b| {
             if seen {
                 transitions += 1;
@@ -78,7 +104,7 @@ pub(super) fn lookahead(unit: &Unit, position: Position, to: CellCoord) -> [Opti
                         count += 1;
                     }
                 }
-            } else if b == to {
+            } else if b == to.cell {
                 seen = true;
             }
             transitions < 3

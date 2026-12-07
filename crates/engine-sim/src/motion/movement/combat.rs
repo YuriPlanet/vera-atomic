@@ -95,10 +95,12 @@ impl Sim {
         append: bool,
         coefficient: Option<std::num::NonZeroU32>,
     ) {
-        if self.issue_movement_kind(house, entities, &[target], append, OrderKind::AttackMove) {
-            if let Some(coefficient) = coefficient {
-                self.set_order_threat_avoidance(entities, coefficient);
-            }
+        if self.issue_movement_kind_with_threat(
+            house,
+            entities,
+            &[target],
+            (append, OrderKind::AttackMove, coefficient),
+        ) {
             self.cancel_gather(entities);
         }
     }
@@ -209,12 +211,18 @@ impl Sim {
             if unit.reserved.is_some() {
                 unit.path.truncate(1);
             } else {
-                unit.path.clear();
-                unit.path.push_back(cell);
+                unit.path.set_single_node(
+                    self.movement.anchors[entity.slot as usize]
+                        .as_ref()
+                        .and_then(|anchor| anchor.placement)
+                        .expect("ground lease")
+                        .node(),
+                );
                 unit.straight = true;
             }
             unit.orders.push_back(Order {
                 threat_avoidance: None,
+                surface: None,
                 points: vec![cell],
                 kind: OrderKind::Stopping,
                 index: 0,
@@ -240,7 +248,10 @@ impl Sim {
 
     /// Register bounded pursuit only for a live movable shooter.
     pub(crate) fn force_movement_start(&mut self, entity: SlotHandle) {
-        if !self.is_alive_slot(entity) || !self.can_move_topology(entity) {
+        if !self.is_alive_slot(entity)
+            || self.entities.surfaces[entity.slot as usize] != 0
+            || !self.can_move_topology(entity)
+        {
             return;
         }
         let Some(anchor) = self
@@ -267,6 +278,7 @@ impl Sim {
         if unit.orders.is_empty() {
             unit.orders.push_back(Order {
                 threat_avoidance: None,
+                surface: None,
                 points: vec![anchor],
                 kind: OrderKind::ForceHold,
                 index: 0,

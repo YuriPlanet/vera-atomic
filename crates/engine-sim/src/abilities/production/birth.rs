@@ -34,6 +34,9 @@ impl Sim {
             .locomotor
             .and_then(|id| self.rules.locomotors.get(id.0 as usize))
             .is_some_and(|locomotor| locomotor.mode == Some(LocomotorMode::Ballistic));
+        if !ballistic && self.entities.surfaces[caster.slot as usize] != 0 {
+            return Ok(None);
+        }
         let Some(origin) = self.position_slot(caster) else {
             return Ok(None);
         };

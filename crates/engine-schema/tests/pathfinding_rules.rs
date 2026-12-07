@@ -11,6 +11,8 @@ fn defaults_and_boundaries_are_typed_without_an_extra_cost_ceiling() {
     let default = compile_ini("default.ini", "").unwrap().rules;
     assert_eq!(default.pathfinding, PathfindingDef::default());
     let expected = PathfindingDef {
+        outside_playable_tag: None,
+        corridor_retry: false,
         passage_rules: Vec::new(),
         following_trail_multiplier: 0,
         orthogonal_step_cost: 1000,
@@ -148,9 +150,9 @@ fn layers_and_structured_defaults_share_one_singleton() {
 }
 
 #[test]
-fn every_pathfinding_field_is_in_v33_encoding() {
+fn every_pathfinding_field_is_in_current_encoding() {
     let base = compile_ini("base", "").unwrap().rules;
-    assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 33]);
+    assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 35]);
     for field in [
         "OrthogonalStepCost=999",
         "DiagonalStepCost=1414",

@@ -97,6 +97,9 @@ pub(super) fn problem(
             Some(l) if movement::is_ground_mode(l.mode) && !has_map => {
                 return Some(Field("Locomotor.Mode requires a map"));
             }
+            Some(l) if movement::is_ground_mode(l.mode) && l.nav_clearance == 0 => {
+                return Some(Field("Locomotor.NavClearance (requires at least 1)"));
+            }
             Some(l) if movement::is_ground_mode(l.mode) && !super::valid_ground_motion(l) => {
                 return Some(Field("Locomotor ground turning configuration"));
             }

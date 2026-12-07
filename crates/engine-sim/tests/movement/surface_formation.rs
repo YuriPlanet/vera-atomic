@@ -1,0 +1,332 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use engine_map::{CellCoord, StaticMap, TerrainCell};
+use engine_schema::compile_ini;
+use engine_sim::{Command, HouseId, HouseSetup, InitialEntitySpawn, InitialScene, Sim};
+use std::sync::Arc;
+
+fn scenario() -> Sim {
+    let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=7,2\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n[Entity:Unit]\nLocomotor=Ground\n";
+    let compiled = compile_ini("formation-surfaces.ini", ini).unwrap();
+    let template = compiled.symbols.template("Unit").unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..3)
+                .flat_map(|y| {
+                    (0..8).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                height: 0,
+                                edges: 15,
+                                land_type: 0,
+                                blocked: false,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let spawns = [0, 7]
+        .into_iter()
+        .flat_map(|surface_id| {
+            (1..=2).map(move |x| InitialEntitySpawn {
+                cell: CellCoord { x, y: 1 },
+                template,
+                house: HouseId(0),
+                surface_id,
+                facing: 0,
+                health_override: None,
+            })
+        })
+        .collect();
+    Sim::try_start_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map,
+        &InitialScene {
+            spawns,
+            ..InitialScene::default()
+        },
+        &[],
+    )
+    .unwrap()
+}
+
+#[test]
+fn same_xy_formations_keep_each_surface_and_relative_spacing() {
+    let mut sim = scenario();
+    let ids: Vec<_> = sim.entities().collect();
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: ids.clone(),
+        target: CellCoord { x: 4, y: 1 },
+        append: false,
+    }])
+    .unwrap();
+    for _ in 0..80 {
+        sim.step(&[]).unwrap();
+    }
+    for (index, &id) in ids.iter().enumerate() {
+        assert_eq!(
+            sim.position(id).unwrap().cell_floor(),
+            CellCoord {
+                x: 4 + (index % 2) as i32,
+                y: 1
+            }
+        );
+        assert_eq!(
+            sim.spatial_pose(id).unwrap().surface_id,
+            if index < 2 { 0 } else { 7 }
+        );
+    }
+}
+
+#[test]
+fn invalid_member_rejects_whole_multi_surface_order() {
+    let mut sim = scenario();
+    let ids: Vec<_> = sim.entities().collect();
+    sim.step(&[Command::Despawn { entity: ids[3] }]).unwrap();
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: ids.clone(),
+        target: CellCoord { x: 4, y: 1 },
+        append: false,
+    }])
+    .unwrap();
+    for _ in 0..20 {
+        sim.step(&[]).unwrap();
+    }
+    for (index, &id) in ids[..3].iter().enumerate() {
+        assert_eq!(
+            sim.position(id).unwrap().cell_floor(),
+            CellCoord {
+                x: 1 + (index % 2) as i32,
+                y: 1
+            }
+        );
+    }
+}
+
+#[test]
+fn explicit_surface_order_rejects_stale_member_without_moving_live_members() {
+    let mut sim = scenario();
+    let ids: Vec<_> = sim.entities().collect();
+    sim.step(&[Command::Despawn { entity: ids[3] }]).unwrap();
+    sim.step(&[Command::MoveOnSurface {
+        house: HouseId(0),
+        entities: vec![ids[2], ids[3]],
+        target: engine_map::SurfaceNode {
+            surface: engine_map::SurfaceId(7),
+            cell: CellCoord { x: 4, y: 1 },
+        },
+        append: false,
+    }])
+    .unwrap();
+    for _ in 0..20 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        sim.position(ids[2]).unwrap().cell_floor(),
+        CellCoord { x: 1, y: 1 }
+    );
+}
+
+#[test]
+fn remote_surface_keeps_large_ground_formation_within_budget_and_deterministic() {
+    let ini = "[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=60,0\nTo=61,0\nHeight=2\nLandType=Clear\n[SurfaceSpan:Near]\nSurfaceId=7\nFrom=35,40\nTo=45,40\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n[Entity:Unit]\nLocomotor=Ground\n";
+    let compiled = compile_ini("remote-ground-formation.ini", ini).unwrap();
+    let template = compiled.symbols.template("Unit").unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..64)
+                .flat_map(|y| {
+                    (0..64).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                height: 0,
+                                edges: 15,
+                                land_type: 0,
+                                blocked: false,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let start = |mixed| {
+        let mut spawns: Vec<_> = (0..16)
+            .flat_map(|y| {
+                (0..16).map(move |x| InitialEntitySpawn {
+                    cell: CellCoord { x: x + 4, y: y + 4 },
+                    template,
+                    house: HouseId(0),
+                    surface_id: 0,
+                    facing: 0,
+                    health_override: None,
+                })
+            })
+            .collect();
+        if mixed {
+            spawns.push(InitialEntitySpawn {
+                cell: CellCoord { x: 38, y: 40 },
+                template,
+                house: HouseId(0),
+                surface_id: 7,
+                facing: 0,
+                health_override: None,
+            });
+        }
+        Sim::try_start_on_map(
+            compiled.rules.clone(),
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map.clone(),
+            &InitialScene {
+                spawns,
+                ..InitialScene::default()
+            },
+            &[],
+        )
+        .unwrap()
+    };
+    for (explicit, mixed, reject) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, true, true),
+    ] {
+        let mut a = start(mixed);
+        let mut b = start(mixed);
+        let ids: Vec<_> = a.entities().collect();
+        let target = if reject {
+            CellCoord { x: 30, y: 30 }
+        } else {
+            CellCoord { x: 40, y: 40 }
+        };
+        let order = if explicit {
+            Command::MoveOnSurface {
+                house: HouseId(0),
+                entities: ids.clone(),
+                target: engine_map::SurfaceNode {
+                    surface: engine_map::SurfaceId(0),
+                    cell: target,
+                },
+                append: false,
+            }
+        } else {
+            Command::Move {
+                house: HouseId(0),
+                entities: ids.clone(),
+                target,
+                append: false,
+            }
+        };
+        a.step(std::slice::from_ref(&order)).unwrap();
+        b.step(std::slice::from_ref(&order)).unwrap();
+        assert_eq!(a.movement_work().orders_accepted, usize::from(!reject));
+        assert!(
+            a.movement_work().candidate_checks < 10_000,
+            "{:?}",
+            a.movement_work()
+        );
+        assert_eq!(a.state_hash(), b.state_hash());
+        let positions: Vec<_> = ids.iter().map(|&id| a.position(id)).collect();
+        for _ in 0..20 {
+            a.step(&[]).unwrap();
+            b.step(&[]).unwrap();
+            assert_eq!(a.state_hash(), b.state_hash());
+        }
+        let moved = ids
+            .iter()
+            .enumerate()
+            .any(|(index, &id)| a.position(id) != positions[index]);
+        assert_eq!(moved, !reject);
+        if mixed && !reject {
+            assert_ne!(
+                a.position(*ids.last().unwrap()),
+                positions.last().copied().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn disconnected_deck_members_get_reachable_adjacent_cells() {
+    let ini = "[SurfaceSpan:Left]\nSurfaceId=7\nFrom=0,0\nTo=2,0\nHeight=2\nLandType=Clear\n[SurfaceSpan:Right]\nSurfaceId=7\nFrom=4,0\nTo=6,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n[Entity:Unit]\nLocomotor=Ground\n";
+    let compiled = compile_ini("formation-disconnected.ini", ini).unwrap();
+    let template = compiled.symbols.template("Unit").unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..7)
+                .map(|x| {
+                    (
+                        CellCoord { x, y: 0 },
+                        TerrainCell {
+                            height: 0,
+                            edges: 15,
+                            land_type: 0,
+                            blocked: false,
+                        },
+                    )
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let spawns = [1, 5]
+        .into_iter()
+        .map(|x| InitialEntitySpawn {
+            cell: CellCoord { x, y: 0 },
+            template,
+            house: HouseId(0),
+            surface_id: 7,
+            facing: 0,
+            health_override: None,
+        })
+        .collect();
+    let mut sim = Sim::try_start_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map,
+        &InitialScene {
+            spawns,
+            ..InitialScene::default()
+        },
+        &[],
+    )
+    .unwrap();
+    let ids: Vec<_> = sim.entities().collect();
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: ids.clone(),
+        target: CellCoord { x: 3, y: 0 },
+        append: false,
+    }])
+    .unwrap();
+    for _ in 0..40 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(
+        sim.position(ids[0]).unwrap().cell_floor(),
+        CellCoord { x: 2, y: 0 }
+    );
+    assert_eq!(
+        sim.position(ids[1]).unwrap().cell_floor(),
+        CellCoord { x: 4, y: 0 }
+    );
+}

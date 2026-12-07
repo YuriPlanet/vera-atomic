@@ -176,7 +176,8 @@ pub(super) fn status_value_supported(rules: &Rules, input: ValueInput) -> bool {
 }
 
 pub(super) fn valid_ground_motion(locomotor: &engine_schema::LocomotorDef) -> bool {
-    locomotor.turn_rate <= 32768
+    locomotor.nav_clearance > 0
+        && locomotor.turn_rate <= 32768
         && locomotor.move_while_turning_angle <= 32768
         && (1..=(1_i64 << 32)).contains(&locomotor.corner_speed_factor)
         && locomotor.uphill_speed_factor > 0

@@ -51,6 +51,7 @@ fn trace(workers: usize) -> Trace {
     )
     .unwrap();
     let spawn = |template, house, x, y| InitialEntitySpawn {
+        surface_id: 0,
         cell: cell(x, y),
         template,
         house,
