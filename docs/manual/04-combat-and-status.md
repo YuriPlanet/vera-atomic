@@ -125,6 +125,7 @@ RangeByDelta=Delta(1,1.25)
 | 修饰与状态 | `Eff_SetModifier(目标,来源,种类,非负倍率)`、`Eff_RemoveModifier(目标,来源,种类)`、`Eff_ApplyStatus(角色,状态)`、`Eff_RemoveStatus(角色,状态)` |
 | 伤害与治疗 | `Eff_DealDamage(目标,值[,Warhead=弹头,Source=来源])`、`Eff_Heal(目标,正值)`、`Eff_SetDamage(值)`（仅同步伤害钩子）、`Eff_PreventDeath`（仅 `OnPreFatalDamage`） |
 | 空间与搜索 | `Eff_SearchArea(中心角色,SearchArea,效果)`、`Eff_SearchCells(中心格,CellQuery,效果)`、`Eff_PlaceEntity(CellPlacement)`、`Eff_ChooseWeighted(种子,Choice(权,效果),...)` |
+| 区域视野 | `Eff_RevealArea(地格,半径,持续帧数)`、`Eff_ShroudArea(地格,半径,关系)`。半径为 `0..64` 格，持续帧数为 `0` 时仅探索，正值提供限时实时视野。重盖可按 `Self`、`Ally` 或 `Enemy` 筛选 House |
 | 瓦片 | `Eff_ApplyTileEffect(地格,TileEffect)`、`Eff_AddTileResource(地格,TileResource,正数量)`、`Eff_TransferTileCounter(TileResource,角色,计数器,正倍率[,上限])`、`Eff_SetSurfaceSpan(SurfaceSpan,true\|false,Reject\|Destroy)` |
 | 移动与拓扑 | `Eff_MoveTo(角色,目的地)`、`Eff_Relocate(角色,目的地)`、`Eff_ApplyImpulse(目标,原点,x,y,z,径向[,Locomotor])`、`Eff_SpawnEntity(模板)`、`Eff_DestroyEntity(角色)`、`Eff_EnterContainer(成员,宿主)`、`Eff_ExitContainer(成员)`、`Eff_AttachEntity(部件,宿主)`、`Eff_DetachEntity(部件)`、`Eff_PlaceBlueprint(角色)`、`Eff_PlaceBlueprintAt(角色,目的地)`、`Eff_TransformEntity(角色,模板[,Inherit=HealthRatio])` |
 | 归属与技能 | `Eff_RecordOwner(角色)`、`Eff_TransferOwner(角色,新主)`、`Eff_RestoreOwner(角色)`、`Eff_EnqueueAbility(工厂,Ability)` |

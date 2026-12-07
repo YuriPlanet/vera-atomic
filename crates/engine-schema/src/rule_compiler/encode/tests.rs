@@ -4,6 +4,26 @@
 use super::*;
 
 #[test]
+fn fog_effects_have_stable_codes_and_unsigned_fields() {
+    let mut bytes = Vec::new();
+    EffectOp::RevealArea {
+        center: CellSelector::TargetCell,
+        radius: 64,
+        duration_frames: 0x01020304,
+    }
+    .encode(&mut bytes);
+    assert_eq!(bytes, [68, 255, 64, 0, 4, 3, 2, 1]);
+    bytes.clear();
+    EffectOp::ShroudArea {
+        center: CellSelector::Actor(ActorSelector::Self_),
+        radius: 3,
+        relation: Relation::Enemy,
+    }
+    .encode(&mut bytes);
+    assert_eq!(bytes, [69, 0, 3, 0, 2]);
+}
+
+#[test]
 fn surface_transaction_has_explicit_encoding() {
     let mut bytes = Vec::new();
     EffectOp::SetSurfaceSpan(
@@ -295,6 +315,7 @@ fn topology_operations_have_explicit_encodings() {
     );
     bytes.clear();
     EntityDef {
+        vision_radius: 64,
         container_capacity: Some(256),
         attachment_offset: Some((1, -2, 3)),
         footprint: vec![(0, 0)],
@@ -315,6 +336,7 @@ fn topology_operations_have_explicit_encodings() {
     expected.extend_from_slice(&[0, 0, 0]); // visibility fields absent
     expected.extend_from_slice(&0i64.to_le_bytes()); // collision height
     expected.push(0); // no entity subcell override
+    expected.extend_from_slice(&64_u16.to_le_bytes()); // sight radius
     assert_eq!(bytes, expected);
     bytes.clear();
     QueueManagerDef {

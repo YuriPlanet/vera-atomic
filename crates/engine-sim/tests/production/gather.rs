@@ -111,6 +111,73 @@ fn an_accepted_move_replaces_the_cycle_but_a_rejected_move_does_not() {
 }
 
 #[test]
+fn explicit_gather_does_not_probe_unseen_deposits_or_cancel_existing_route() {
+    let input = format!(
+        "[FogOfWar]\nEnabled=yes\nShareAllianceVision=no\n{RULES}[Entity:Scout]\nVision.Radius=1\n"
+    );
+    let (mut sim, symbols) = setup(&input);
+    let worker = sim.entities().next().unwrap();
+    let id = |name| {
+        TileResourceId(
+            symbols
+                .iter()
+                .find(|entry| {
+                    entry.name == name && entry.kind == engine_schema::RuleKind::TileResource
+                })
+                .unwrap()
+                .id,
+        )
+    };
+    let ore = id("Ore");
+    let gem = id("Gem");
+    assert_eq!(sim.gather_resource(worker), Some(ore));
+    for cell in [CellCoord { x: 4, y: 3 }, CellCoord { x: 4, y: 4 }] {
+        sim.step(&[Command::Gather {
+            house: HouseId(0),
+            entities: vec![worker],
+            resource: gem,
+            target: Some(cell),
+        }])
+        .unwrap();
+        assert_eq!(sim.gather_resource(worker), Some(ore));
+    }
+    sim.step(&[Command::Spawn {
+        template: symbols.template("Scout").unwrap(),
+        house: HouseId(0),
+        position: pos(3, 3),
+    }])
+    .unwrap();
+    sim.step(&[Command::Gather {
+        house: HouseId(0),
+        entities: vec![worker],
+        resource: gem,
+        target: Some(CellCoord { x: 4, y: 3 }),
+    }])
+    .unwrap();
+    assert_eq!(sim.gather_resource(worker), Some(gem));
+
+    let (mut sim, symbols) = setup(RULES);
+    let worker = sim.entities().next().unwrap();
+    let gem = TileResourceId(
+        symbols
+            .iter()
+            .find(|entry| {
+                entry.name == "Gem" && entry.kind == engine_schema::RuleKind::TileResource
+            })
+            .unwrap()
+            .id,
+    );
+    sim.step(&[Command::Gather {
+        house: HouseId(0),
+        entities: vec![worker],
+        resource: gem,
+        target: Some(CellCoord { x: 4, y: 3 }),
+    }])
+    .unwrap();
+    assert_eq!(sim.gather_resource(worker), Some(gem));
+}
+
+#[test]
 fn temporary_airborne_worker_cancels_and_rejects_ground_gather_routes() {
     let input = RULES
         .replace(

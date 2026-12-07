@@ -104,6 +104,11 @@ impl Sim {
         if entities.is_empty() || entities.len() > MAX_ENTITIES {
             return;
         }
+        if self.fog.is_some()
+            && target.is_some_and(|cell| self.fog_at(house, cell) != Some(crate::FogCell::Visible))
+        {
+            return;
+        }
         for &entity in entities {
             if !self.is_alive_slot(entity)
                 || self

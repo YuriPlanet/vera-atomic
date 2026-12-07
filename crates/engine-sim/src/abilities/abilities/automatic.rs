@@ -25,6 +25,19 @@ impl Sim {
         let record = *self.operation_store.record(session.operation);
         let bound = record.trigger.weapon().map(|weapon| weapon.target);
         let Some(area_id) = step.auto_search_area else {
+            if self.fog.is_some()
+                && let Some(ForceTarget::Entity(entity) | ForceTarget::HostileEntity(entity)) =
+                    bound
+            {
+                let mut budget = self.area_work_remaining;
+                let visible = self.visible_to_slot(record.initiator_house, entity, &mut budget);
+                self.area_work_remaining = budget;
+                match visible {
+                    Ok(true) => {}
+                    Ok(false) => return AutoSelection::Missing,
+                    Err(()) => return AutoSelection::Budget,
+                }
+            }
             return match (input, bound) {
                 (
                     CastInput::Entity,
@@ -120,6 +133,11 @@ impl Sim {
             ),
             &mut budget,
             |candidate, bound_event, _, remaining| {
+                if self.fog.is_some()
+                    && !self.visible_to_slot(record.initiator_house, candidate.entity, remaining)?
+                {
+                    return Ok(());
+                }
                 for filter in [ability_filter, step.target_filter].into_iter().flatten() {
                     if !self.target_filter(
                         self.rules.filters.get(filter.0 as usize),

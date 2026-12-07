@@ -255,6 +255,16 @@ impl Encode for ConditionOp {
 impl Encode for EffectOp {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
+            Self::RevealArea {
+                center,
+                radius,
+                duration_frames,
+            } => variant!(out, 68, center, radius, duration_frames),
+            Self::ShroudArea {
+                center,
+                radius,
+                relation,
+            } => variant!(out, 69, center, radius, relation),
             Self::ApplyImpulse {
                 actor,
                 origin,
@@ -421,6 +431,7 @@ impl Encode for EntityDef {
         self.visibility_detector_area.encode(out);
         self.collision_height.encode(out);
         self.sub_cell_slots.encode(out);
+        self.vision_radius.encode(out);
     }
 }
 record!(RouteCycleDef {
@@ -704,6 +715,7 @@ record!(CellQueryDef {
     seed
 });
 
+mod fog;
 mod navigation;
 
 fn encode_base(tables: &TypedTables, version: u8) -> Vec<u8> {
@@ -746,12 +758,14 @@ fn encode_base(tables: &TypedTables, version: u8) -> Vec<u8> {
 }
 
 pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = encode_base(tables, 35);
+    let mut out = encode_base(tables, 36);
+    tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, true);
     out
 }
 pub(super) fn encode_simulation(tables: &TypedTables) -> Vec<u8> {
-    let mut out = encode_base(tables, 34);
+    let mut out = encode_base(tables, 35);
+    tables.fog_of_war.encode(&mut out);
     navigation::encode(tables, &mut out, false);
     out
 }

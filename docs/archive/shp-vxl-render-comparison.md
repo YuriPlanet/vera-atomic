@@ -75,6 +75,10 @@ $env:VERA_TEST_ARTIFACT_DIR = Join-Path (Get-Location) 'target/m5-p-capture'
 cargo test --release --locked -p engine-client --lib window::visuals::scale_capture::twenty_thousand_visible_entities_gpu_profile -- --ignored --exact --nocapture
 ```
 
+## M5-3A 采集输入的观察方核对
+
+Atomic 基线为 `84a00e5`，参考项目为 `2b49b6823`。参考的 `src/app/input/context_order/queue.rs` 按观察方检查黑幕后派发格命令，`src/app/input/context_order/click_command.rs` 的 `cell_harvest_order` 通过带观察方的格动作取得采集决策，`src/app/input/radar.rs` 对黑幕格使用默认光标。Atomic 在目标准备阶段用当前视野授权访问资源数量。验收比较同一隐蔽格有矿与无矿时的输入结果。
+
 ## 主要差异（历史）
 
 | 环节 | Atomic | vera-mod-base | 可观察影响与证据范围 |

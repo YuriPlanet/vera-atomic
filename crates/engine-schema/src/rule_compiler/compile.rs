@@ -116,6 +116,12 @@ pub fn compile(
                 });
             }
             Kind::Entity => {
+                let vision_radius: u16 = r.optional("Vision.Radius").unwrap_or(0);
+                if vision_radius > 64
+                    && let Some(field) = s.fields.get("Vision.Radius")
+                {
+                    r.report(field, "Vision.Radius must be between 0 and 64");
+                }
                 let container_capacity: Option<u16> = r.optional("Container.Capacity");
                 if container_capacity.is_some_and(|n| !(1..=256).contains(&n))
                     && let Some(field) = s.fields.get("Container.Capacity")
@@ -144,6 +150,7 @@ pub fn compile(
                     r.report(field, "Collider.Height must be between 0 and 1024 cells");
                 }
                 tables.entities.push(EntityDef {
+                    vision_radius,
                     threat_strength: r.optional("Threat.Strength").unwrap_or(0),
                     threat_range: r.optional("Threat.Range").unwrap_or(0),
                     threat_avoidance_coefficient: r
@@ -413,6 +420,7 @@ pub fn compile(
             Kind::Pathfinding => {
                 tables.pathfinding = super::pathfinding::compile(&mut r);
             }
+            Kind::FogOfWar => tables.fog_of_war = super::fog::compile(&mut r),
             Kind::TileResource => {
                 tables
                     .tile_resources

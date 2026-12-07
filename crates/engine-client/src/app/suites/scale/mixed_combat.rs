@@ -5,7 +5,7 @@
 use super::{FRAMES, MAX_PLAYERS, offset, spawn, write_hashes};
 use crate::session::SessionHost;
 use engine_map::{CellCoord, StaticMap, TerrainCell};
-use engine_schema::{AbilityId, CounterId, TemplateId, compile_ini};
+use engine_schema::{AbilityId, CounterId, IniLayer, TemplateId, compile_ini, compile_layers};
 use engine_sim::{
     Command, EntityId, FrameObserver, FramePhase, FrameStats, HouseId, HouseSetup, MovementWork,
     OperationId, ProductionOrderId, ScopeTarget,
@@ -15,6 +15,9 @@ use std::{error::Error, io, path::Path, time::Instant};
 const HOLD_FRAME: usize = 2;
 const RELEASE_FRAME: usize = 100;
 const RULES: &str = include_str!("scale_mixed.ini");
+const FOG_RULES: &str = include_str!("scale_fog.ini");
+
+mod fog;
 
 #[derive(Clone, Copy)]
 struct Layout {
@@ -157,6 +160,12 @@ struct Outcome {
     products: usize,
     spent: i64,
     production_frame: usize,
+    path_requests: usize,
+    search_batches: usize,
+    parallel_batches: usize,
+    batch_peak: usize,
+    fog_movers_observed: usize,
+    fog_reveals_expired: usize,
 }
 
 fn template(symbols: &engine_schema::Symbols, name: &str) -> io::Result<TemplateId> {
@@ -181,9 +190,35 @@ fn battlefield(
     layout: Layout,
     observed: bool,
     failure_hash_output: Option<&Path>,
+    fog_workers: Option<usize>,
 ) -> Result<Outcome, Box<dyn Error>> {
-    let compiled = compile_ini("scale-mixed.ini", RULES)
-        .map_err(|errors| io::Error::other(format!("mixed combat rules: {errors:?}")))?;
+    let compiled = if fog_workers.is_some() {
+        compile_layers(&[
+            IniLayer {
+                name: "scale-mixed.ini",
+                text: RULES,
+            },
+            IniLayer {
+                name: "scale-fog.ini",
+                text: FOG_RULES,
+            },
+        ])
+    } else {
+        compile_ini("scale-mixed.ini", RULES)
+    }
+    .map_err(|errors| io::Error::other(format!("mixed combat rules: {errors:?}")))?;
+    if fog_workers.is_some()
+        && (!compiled.rules.fog_of_war().enabled
+            || compiled
+                .rules
+                .templates()
+                .iter()
+                .any(|def| def.vision_radius == 0))
+    {
+        return Err(
+            io::Error::other("fog scale rules require enabled fog and nonzero vision").into(),
+        );
+    }
     let symbols = &compiled.symbols;
     let factory = template(symbols, "Factory")?;
     let caster = template(symbols, "Caster")?;
@@ -259,8 +294,49 @@ fn battlefield(
         }
     }
     let mut host = SessionHost::new(map, compiled, houses, setup)?;
+    if let Some(workers) = fog_workers
+        && !host.set_pathfinding_workers(workers)
+    {
+        return Err(io::Error::other("invalid pathfinding worker count").into());
+    }
     let (rules_hash, map_hash) = host.scenario_fingerprints();
     let sim = host.sim();
+    if fog_workers.is_some() {
+        for entity in sim.entities() {
+            let house = sim.owner(entity).expect("live owner").0 as usize;
+            let cell = sim.position(entity).expect("live position").cell_floor();
+            let probe = fog::probe(house);
+            let radius = i64::from(
+                host.rules().templates()[sim.template(entity).expect("live template").0 as usize]
+                    .vision_radius,
+            );
+            let dx = i64::from(cell.x) - i64::from(probe.x);
+            let dy = i64::from(cell.y) - i64::from(probe.y);
+            if dx * dx + dy * dy <= radius * radius {
+                return Err(io::Error::other(format!(
+                    "fog probe has ordinary vision for house {house}"
+                ))
+                .into());
+            }
+        }
+    }
+    if fog_workers.is_some()
+        && (sim.fog_mode().is_none()
+            || sim.fog_at(HouseId(0), offset(0, 5, 3)) != Some(engine_sim::FogCell::Visible)
+            || !(0..layout.houses).all(|house| {
+                sim.fog_at(HouseId(house as u32), fog::probe(house))
+                    == Some(engine_sim::FogCell::Visible)
+            })
+            || sim
+                .diagnostics()
+                .iter()
+                .any(|d| d.kind == engine_sim::DiagnosticKind::FogWorkLimit)
+            || sim.fog_at(HouseId(0), offset(0, 31, 63)) != Some(engine_sim::FogCell::Unexplored))
+    {
+        return Err(
+            io::Error::other("fog scale scenario lacks isolated initial visibility").into(),
+        );
+    }
     let mut rows: Vec<_> = (0..layout.houses)
         .map(|_| Members {
             factory: None,
@@ -334,6 +410,11 @@ fn battlefield(
     let mut middle_fire = vec![(0, 0); layout.houses];
     let mut first_work = MovementWork::default();
     let mut movement_totals = (0_usize, 0_usize, 0_usize, 0_usize);
+    let mut parallel_batches = 0;
+    let mut search_batches = 0;
+    let mut batch_peak = 0;
+    let mut fog_movers_observed = vec![false; layout.houses];
+    let mut fog_reveals_expired = 0;
     let mut first_positions = Vec::new();
     let mut diagnostic_count = 0;
     let mut diagnostic_samples = Vec::new();
@@ -400,6 +481,25 @@ fn battlefield(
         }
         step_ns.push(start.elapsed().as_nanos());
         let sim = host.sim();
+        if fog_workers.is_some() {
+            if sim
+                .diagnostics()
+                .iter()
+                .any(|d| d.kind == engine_sim::DiagnosticKind::FogWorkLimit)
+            {
+                return Err(
+                    io::Error::other(format!("fog work exhausted at frame {frame}")).into(),
+                );
+            }
+            if frame == 3 {
+                fog_reveals_expired = (0..layout.houses)
+                    .filter(|&house| {
+                        sim.fog_at(HouseId(house as u32), fog::probe(house))
+                            == Some(engine_sim::FogCell::Fog)
+                    })
+                    .count();
+            }
+        }
         if frame == 1 {
             for (house, row) in rows.iter().enumerate() {
                 orders[house] = sim
@@ -457,14 +557,31 @@ fn battlefield(
         }
         movement_totals.0 += movement.orders_accepted;
         movement_totals.1 += movement.requests;
+        parallel_batches += movement.search_parallel_batches;
+        search_batches += movement.search_batches;
+        batch_peak = batch_peak.max(movement.search_batch_peak);
         movement_totals.2 += movement.search_pops;
         movement_totals.3 += movement.path_cost_checks;
         for (house, row) in rows.iter().enumerate() {
             let wall_end = offset(house, 0, 54).y;
-            for (&entity, crossed) in row.ground.iter().zip(&mut ground_crossed[house]) {
+            for ((&entity, crossed), initial) in row
+                .ground
+                .iter()
+                .zip(&mut ground_crossed[house])
+                .zip(&initial_ground[house])
+            {
                 *crossed |= sim
                     .position(entity)
                     .is_some_and(|position| position.cell_floor().y >= wall_end);
+                if fog_workers.is_some()
+                    && !fog_movers_observed[house]
+                    && let Some(position) = sim.position(entity)
+                    && Some(position) != *initial
+                    && sim.fog_at(HouseId(house as u32), position.cell_floor())
+                        == Some(engine_sim::FogCell::Visible)
+                {
+                    fog_movers_observed[house] = true;
+                }
             }
         }
         diagnostic_count += sim.movement_diagnostics().len();
@@ -638,132 +755,25 @@ fn battlefield(
         products,
         spent,
         production_frame: production_frame.expect("release checked"),
+        path_requests: movement_totals.1,
+        search_batches,
+        parallel_batches,
+        batch_peak,
+        fog_movers_observed: fog_movers_observed
+            .into_iter()
+            .filter(|visible| *visible)
+            .count(),
+        fog_reveals_expired,
     })
 }
 
-fn report_time(name: &str, samples: &mut [u128]) {
-    if samples.is_empty() {
-        return;
-    }
-    let sum: u128 = samples.iter().sum();
-    samples.sort_unstable();
-    let p95 = samples[(samples.len() * 95).div_ceil(100) - 1];
-    println!(
-        "{name}_mean_ns={} {name}_p95_ns={p95}",
-        sum / samples.len() as u128
-    );
+pub(super) fn run_fog(output: &Path, workers: usize) -> Result<(), Box<dyn Error>> {
+    fog::run(output, workers)
 }
 
-pub(super) fn run(output: &Path, observed: bool) -> Result<(), Box<dyn Error>> {
-    let layout = Layout {
-        houses: MAX_PLAYERS as usize,
-        fighters: 180,
-        ground: 130,
-        air: 100,
-        reserve: 33,
-        frames: FRAMES,
-    };
-    let mut result = battlefield(layout, observed, Some(output))?;
-    write_hashes(output, &result.hashes)?;
-    println!(
-        "profile=mixed-combat-{} frames={} houses={} per_house={} live={} map={:016x} rules={:016x} final_hash={:016x} snapshot_observer=0",
-        if observed { "on" } else { "off" },
-        layout.frames,
-        layout.houses,
-        layout.per_house(),
-        layout.houses * layout.per_house(),
-        result.map_hash,
-        result.rules_hash,
-        result.hashes[layout.frames - 1]
-    );
-    println!(
-        "movement_candidates={} movement_pending_peak={} ability_scheduled_peak={} production_pending_peak={} ability_work_max_lateness={}",
-        result.candidates,
-        result.move_pending_peak,
-        result.scheduled_peak,
-        result.production_pending_peak,
-        result.max_lateness
-    );
-    println!(
-        "instant_shots={} charged_shots={} damage={} ground_moved={} air_moved={} research={} casts={} products={} spent={} production_admitted_frame=1 production_completed_frame={}",
-        result.instant_shots,
-        result.charged_shots,
-        result.damage,
-        result.ground_moved,
-        result.air_moved,
-        result.research_completed,
-        result.casts_completed,
-        result.products,
-        result.spent,
-        result.production_frame
-    );
-    if observed {
-        println!(
-            "weapon_candidates={} weapon_budget_units={} production_ready_attempts={} production_charge_due={} ability_ready_attempts={} ability_charge_due={} production_attempt_max_lateness={} production_oldest_due_lateness={:?} production_charge_max_lateness={} ability_attempt_max_lateness={} ability_oldest_due_lateness={:?}",
-            result.phases.weapon_candidates,
-            result.phases.weapon_budget_units,
-            result.phases.production_due,
-            result.phases.production_charge_due,
-            result.phases.ability_due,
-            result.phases.ability_charge_due,
-            result.phases.production_lateness,
-            result.phases.production_oldest_due_lateness,
-            result.phases.production_charge_lateness,
-            result.phases.ability_lateness,
-            result.phases.ability_oldest_due_lateness
-        );
-    }
-    report_time("step", &mut result.step_ns);
-    report_time("snapshot", &mut result.snapshot_ns);
-    println!(
-        "snapshot_entities_min={} snapshot_entities_max={}",
-        result.snapshot_entities.iter().min().copied().unwrap_or(0),
-        result.snapshot_entities.iter().max().copied().unwrap_or(0)
-    );
-    for (phase, values) in &mut result.phases.samples {
-        report_time(&format!("{phase:?}"), values);
-    }
-    Ok(())
-}
+mod report;
+use report::report_time;
+pub(super) use report::run;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn observer_does_not_change_mixed_battle_hashes() {
-        let layout = Layout {
-            houses: 2,
-            fighters: 3,
-            ground: 4,
-            air: 4,
-            reserve: 2,
-            frames: 120,
-        };
-        let plain = battlefield(layout, false, None).unwrap();
-        let observed = battlefield(layout, true, None).unwrap();
-        assert_eq!(plain.hashes, observed.hashes);
-        assert!(plain.phases.samples.is_empty());
-        assert!(!observed.phases.samples.is_empty());
-        assert!(observed.phases.weapon_candidates > 0);
-        assert!(observed.phases.weapon_budget_units > 0);
-        assert!(observed.phases.production_due > 0);
-        assert!(observed.phases.production_charge_due > 0);
-        assert!(observed.phases.ability_due > 0);
-        assert!(observed.phases.ability_charge_due > 0);
-    }
-
-    #[test]
-    fn dense_movers_advance_in_the_same_ini_battlefield() {
-        let layout = Layout {
-            houses: 2,
-            fighters: 3,
-            ground: 130,
-            air: 100,
-            reserve: 33,
-            frames: 500,
-        };
-        let result = battlefield(layout, false, None).unwrap();
-        assert!(result.ground_moved >= layout.houses);
-        assert!(result.air_moved >= layout.houses);
-    }
-}
+mod tests;

@@ -130,6 +130,7 @@ impl Sim {
             let tag = self.rules.templates()[template.0 as usize].tags[index];
             self.set_entity_tag(entity.slot, tag, true);
         }
+        self.fog_sight(house, template, pose.position.cell_floor(), true);
         if let Some(profile) = air_profile {
             self.mount_air_flight(entity, profile, pose);
         }

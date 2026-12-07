@@ -62,9 +62,11 @@ pub fn run(profile: &str, output: &Path) -> Result<(), Box<dyn Error>> {
         "subcell" => return subcell::run(output),
         "mixed-combat-off" => return mixed_combat::run(output, false),
         "mixed-combat-on" => return mixed_combat::run(output, true),
+        "fog-1" => return mixed_combat::run_fog(output, 1),
+        "fog-4" => return mixed_combat::run_fog(output, 4),
         _ => {
             return Err(io::Error::other(
-                "expected scale profile mixed, burst, status, production, abilities, yielding, objects, subcell, mixed-combat-off or mixed-combat-on",
+                "expected scale profile mixed, burst, status, production, abilities, yielding, objects, subcell, mixed-combat-off, mixed-combat-on, fog-1 or fog-4",
             )
             .into());
         }

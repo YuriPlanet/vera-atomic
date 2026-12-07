@@ -43,30 +43,35 @@ impl Sim {
             let mut work = allowance;
             let forced = self.entities.force_attack.get(shooter.slot).copied();
             let selected = match forced {
-                Some(target) if !self.ordered_attack_target_valid(shooter, target) => {
-                    expired_orders.push(shooter);
-                    if TRACE {
-                        self.trace_weapon(
-                            self.registry.id(shooter),
-                            None,
-                            None,
-                            TraceWeaponOutcome::NoTarget,
-                        );
+                Some(target) => {
+                    match self.ordered_attack_target_valid(shooter, target, &mut work) {
+                        Ok(false) => {
+                            expired_orders.push(shooter);
+                            if TRACE {
+                                self.trace_weapon(
+                                    self.registry.id(shooter),
+                                    None,
+                                    None,
+                                    TraceWeaponOutcome::NoTarget,
+                                );
+                            }
+                            Ok(WeaponSelection {
+                                shot: None,
+                                threat: None,
+                            })
+                        }
+                        Ok(true) => self
+                            .select_forced_weapon::<TRACE>(shooter, target, &mut work, &mut shots)
+                            .map(|selection| WeaponSelection {
+                                shot: match selection {
+                                    ForcedSelection::Ready(shot) => shot,
+                                    ForcedSelection::Disabled => None,
+                                },
+                                threat: None,
+                            }),
+                        Err(()) => Err(()),
                     }
-                    Ok(WeaponSelection {
-                        shot: None,
-                        threat: None,
-                    })
                 }
-                Some(target) => self
-                    .select_forced_weapon::<TRACE>(shooter, target, &mut work, &mut shots)
-                    .map(|selection| WeaponSelection {
-                        shot: match selection {
-                            ForcedSelection::Ready(shot) => shot,
-                            ForcedSelection::Disabled => None,
-                        },
-                        threat: None,
-                    }),
                 None => self.select_weapon::<TRACE, OBSERVE>(shooter, &mut work, stats),
             };
             if OBSERVE {

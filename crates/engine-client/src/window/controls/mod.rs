@@ -119,6 +119,11 @@ fn gather_order(
     cell: CellCoord,
 ) -> Option<Command> {
     let sim = host.sim();
+    if sim.fog_mode().is_some()
+        && sim.fog_at(LOCAL_HOUSE, cell) != Some(engine_sim::FogCell::Visible)
+    {
+        return None;
+    }
     for index in 0..host.rules().tile_resources.len() {
         let resource = engine_schema::TileResourceId(index as u32);
         if sim
@@ -680,3 +685,5 @@ impl super::App {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_fog;

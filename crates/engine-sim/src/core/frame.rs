@@ -100,6 +100,9 @@ impl Sim {
         self.reset_ability_diagnostics();
         self.roots.clear();
         self.frame = self.frame.checked_add(1).ok_or(StepError::FrameOverflow)?;
+        if let Some(fog) = &mut self.fog {
+            fog.expire(self.frame);
+        }
         self.begin_data_link_frame();
         self.remove_expired_statuses::<TRACE>();
         let mut operation_diagnostics = (0, 0);
@@ -162,6 +165,9 @@ impl Sim {
                         && !self.house_setup.iter().any(|h| h.alliance == old_alliance)
                     {
                         scopes::remove_empty_group(&mut self.alliances, old_alliance);
+                    }
+                    if old_alliance != alliance {
+                        self.fog_refresh_alliances();
                     }
                     None
                 }

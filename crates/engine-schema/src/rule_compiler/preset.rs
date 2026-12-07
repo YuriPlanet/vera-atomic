@@ -80,15 +80,13 @@ fn append(
     let section = sections
         .get_mut(&(String::from("Entity"), entity.to_owned()))
         .expect("selected entity exists");
-    if key == "AutoNameTag" {
-        set_auto_name_tag(
-            section,
-            Field {
-                value: value.into(),
-                location: location.clone(),
-                is_default: false,
-            },
-        );
+    if matches!(key, "AutoNameTag" | "Vision.Radius") {
+        let incoming = Field {
+            value: value.into(),
+            location: location.clone(),
+            is_default: false,
+        };
+        set_default_scalar(section, key, incoming);
         return;
     }
     let field = section.fields.entry(key.into()).or_insert_with(|| Field {
@@ -105,9 +103,12 @@ fn append(
 }
 
 fn set_auto_name_tag(section: &mut Section, value: Field) {
+    set_default_scalar(section, "AutoNameTag", value);
+}
+fn set_default_scalar(section: &mut Section, key: &str, value: Field) {
     let field = section
         .fields
-        .entry("AutoNameTag".into())
+        .entry(key.into())
         .or_insert_with(|| value.clone());
     if field.is_default {
         *field = value;

@@ -1,6 +1,6 @@
 # VERA Atomic 架构图纸
 
-> 当前格式基线为 **Rules V35 / State Hash V46 / Replay V46**。各阶段双平台规模与回归范围见[路线图](../roadmap.md#当前基线与阶段总览)。
+> 当前格式基线为 **Rules V36 / State Hash V47 / Replay V47**。各阶段双平台规模与回归范围见[路线图](../roadmap.md#当前基线与阶段总览)。
 
 箭头表示已接通的数据流；后续接入点见[路线图](../roadmap.md)。
 
@@ -10,23 +10,23 @@ flowchart TB
         Layered["分层 INI · compile_layers"] --> Compiler["共享的 INI 编译器<br/>合并、展开预设、校验引用"]
         Prototype["单份 INI · compile_ini"] --> Compiler
         Compiler --> Rules["Rules<br/>强类型规则表"]
-        Rules --> Binary["版本化数值编码 V35"]
+        Rules --> Binary["版本化数值编码 V36"]
         Compiler --> Symbols["源位置与符号表"]
     end
 
     Math["engine-math<br/>Q32.32 定点数"] --> Sim
     Rules --> Gate["仿真能力检查<br/>实体、事件、计数器、状态与瓦片资源 ID"] --> Sim["engine-sim<br/>共享效果事务 · 技能与生产调度<br/>空间查询 · 容器、挂点和占位"]
-    Log["录像 V46 · 初始场景<br/>规则和地图摘要 · 逐帧指令与哈希"] --> Net["engine-net<br/>离线录制与校验"]
+    Log["录像 V47 · 初始场景<br/>规则和地图摘要 · 逐帧指令与哈希"] --> Net["engine-net<br/>离线录制与校验"]
     Net --> Sim
-    Sim --> Hash["逐帧 state_hash V46"]
+    Sim --> Hash["逐帧 state_hash V47"]
 
     AssetInputs["本地目录 / MIX"] --> Archive["engine-assets · ArchiveSource<br/>按逻辑名称限量读取"]
     Archive --> Assets["只读资产解码<br/>SHP / VXL / HVA / TMP / PAL / CSF"]
     Map["engine-map<br/>静态地形、表面、净空与格子数据"] --> Sim
-    Sim -->|批量姿态、操作进度与已提交的瞬态观察| Session["SessionHost<br/>engine-client app"]
+    Sim -->|批量姿态、操作进度、视野与已提交的瞬态观察| Session["SessionHost<br/>engine-client app"]
     Rules -->|视觉声明、UI 绑定和按钮| Session
     Map -->|TerrainVisuals 的剧场、瓦片和子图标识| Session
-    Session --> Protocol["engine-render-proto<br/>地形、实体状态、瞬态事件和本 House 绑定"]
+    Session --> Protocol["engine-render-proto<br/>观察方地形、可见实体、瞬态事件与雷达权限"]
     Protocol --> Client["engine-client<br/>window: 渲染、操控与音频"]
     Math -->|地形与世界高度标尺| Client
     Client -->|类型化指令| Session

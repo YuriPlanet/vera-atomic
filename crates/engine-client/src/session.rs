@@ -106,6 +106,11 @@ impl SessionHost {
         &self.sim
     }
 
+    /// Configure the deterministic path-search pool for headless scale runs.
+    pub(crate) fn set_pathfinding_workers(&mut self, workers: usize) -> bool {
+        self.sim.set_pathfinding_workers(workers)
+    }
+
     pub fn rules(&self) -> &Rules {
         &self.rules
     }
@@ -304,7 +309,9 @@ fn describe_initialization(error: InitError, symbols: &Symbols) -> io::Error {
                 .referenced_event
                 .map_or(detail.subject, RuntimeUnsupported::Event);
             let (kind, id) = match subject {
-                RuntimeUnsupported::Pathfinding => return message.to_owned(),
+                RuntimeUnsupported::Pathfinding | RuntimeUnsupported::FogOfWar => {
+                    return message.to_owned();
+                }
                 RuntimeUnsupported::Event(id) => (RuleKind::Event, id.0),
                 RuntimeUnsupported::Counter(id) => (RuleKind::Counter, id.0),
                 RuntimeUnsupported::Entity(id) => (RuleKind::Entity, id.0),

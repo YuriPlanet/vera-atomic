@@ -295,6 +295,19 @@ impl Sim {
         area: SearchAreaDef,
         budget: &mut usize,
     ) -> Result<Vec<SlotHandle>, ()> {
+        self.search_area_targets_at_filtered(origin, pose, event, area, budget, |_, _| Ok(true))
+    }
+
+    /// Filter candidates before applying the authored target limit and ranking.
+    pub(crate) fn search_area_targets_at_filtered(
+        &self,
+        origin: SlotHandle,
+        pose: SpatialPose,
+        event: Event,
+        area: SearchAreaDef,
+        budget: &mut usize,
+        mut include: impl FnMut(SlotHandle, &mut usize) -> Result<bool, ()>,
+    ) -> Result<Vec<SlotHandle>, ()> {
         let mut matches = BinaryHeap::new();
         let limit = usize::from(area.max_targets);
         self.visit_area_matches_at(
@@ -309,7 +322,10 @@ impl Sim {
                 ),
             ),
             budget,
-            |candidate, _, _, _| {
+            |candidate, _, _, remaining| {
+                if !include(candidate.entity, remaining)? {
+                    return Ok(());
+                }
                 if matches.len() < limit {
                     matches.push(candidate);
                 } else if let Some(mut worst) = matches.peek_mut()

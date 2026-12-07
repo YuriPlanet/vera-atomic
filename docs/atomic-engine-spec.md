@@ -1,6 +1,6 @@
 # 原子化 INI 驱动 RTS 引擎：架构规格书、工程约束与执行蓝图
 
-> **当前基线**：**Rules V35 / State Hash V46 / Replay V46** · 本规格书阐述项目初心、架构边界、8-Crate 拓扑、十类核心原语与 12 条工程宪章；各阶段可勾选进度与实测基准见[路线图](roadmap.md)，面向 Mod 作者的完整 INI 写法见[INI 说明书](manual/01-quickstart.md)。
+> **当前基线**：**Rules V36 / State Hash V47 / Replay V47** · 本规格书阐述项目初心、架构边界、8-Crate 拓扑、十类核心原语与 12 条工程宪章。各阶段的实测见[路线图](roadmap.md)，配置写法见[INI 说明书](manual/01-quickstart.md)。
 
 > **项目初心**为服务喜欢红色警戒的 Mod 创作者。引擎用 Atomic 原生 INI 组合玩法，保留干脆的格网微操、只读二进制素材解码和外部 CnCNet 启动链。局内引擎面向 32 玩家与 2 万实体，Mod 作者通过高级 INI 标签和参数创作。
 
@@ -21,7 +21,7 @@
 
 Atomic 运行时的新增内容入口采用原生严格 INI。RA2/YR、Ares、Phobos 的规则、美术、音频、AI、战区 INI 与旧 `.map` 内联规则由 M6 外部离线批处理工具迁移。已有零售外围读取冻结至 M6，禁止新增原版解析或向原版文件混写 Atomic 键。运行时保留二进制素材解码和 CnCNet `spawn.ini` / `RA2MD.INI` 薄协议。
 
-M5-P 维持 Rules V35、State Hash V46 和 Replay V46。历史接口的扩充自此冻结，由单独批次处理。 [V1 Schema 极简收口清单](roadmap.md#m6-前--v1-schema-极简收口)
+M5-P 在 Rules V35、State Hash V46 和 Replay V46 下交付。M5-3A 集中升版到 V36 / V47 / V47，后续 M5-3B 沿用三项版本。历史接口继续冻结，由单独批次处理。 [V1 Schema 极简收口清单](roadmap.md#m6-前--v1-schema-极简收口)
 
 ### 1.3 三大统一支柱与务实工程权衡
 
@@ -125,7 +125,7 @@ flowchart TD
 | 3 | **Scoped Tags** | `TagId(u32)` + 分页位集 | Entity / House / Ally / Side / Global 五级作用域；支持 `AutoNameTag` 与同桶清除优先 |
 | 4 | **Scoped Counters** | `{ val, min, max, initial }` | Entity / House / Ally / Global 四级作用域；增量合并后限幅、实变派发、可绑定 `ValueExpr` 与 UI |
 | 5 | **Validators** | 树/扁平谓词字节码 | `All`/`Any`/`Not`、标签/计数/状态/存活/所属/概率、`ValueExpr` 比较（深度 ≤ 16，指令 ≤ 64） |
-| 6 | **Target Filters & Spatial** | 8×8 分块网格 + 筛选器 | `Cylinder`/`Sphere`/`Cone`/`Line`、`IndexTag` 标签分桶、`SortMode`（含模板/标签优先级加权）与 `Verses` 继承 |
+| 6 | **Target Filters & Spatial** | 8×8 分块网格 + 筛选器 | `Cylinder`/`Sphere`/`Cone`/`Line`、`IndexTag` 标签分桶、`SortMode`、`Verses` 继承及可选 32 玩家实时视野门控 |
 | 7 | **ECA & Status** | 分桶 `EventBus` + BFS + 伤害钩子 | 25 类事件、`Set` 与 `Sequence` 阶段屏障、三阶段同步伤害改写、`Status`（修饰/周期/脉冲/验证器）与稀疏 `TileEffect` |
 | 8 | **Unified Abilities** | 统一 `OperationStore` 账本 | 涵盖武器、主动超武、`CastStep` 多段选点、双模生产队列、`Effects` 纯研发、`DataLink`（`Keep`/`Detach`/`Transfer`）与采集 `RouteCycle` |
 | 9 | **Locomotors & Surfaces** | 格网 A* × `VectorMotion` × 队列 | 可配 `[Pathfinding]`、`SubCellSlots=1\|3\|5`、`SurfaceSpan`/`SurfaceLink` 桥梁隧道、`NavClearance` 净空、4×4 威胁、`PassageRules`、三维 `VectorBody` 与冲量 |

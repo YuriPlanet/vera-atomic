@@ -220,6 +220,13 @@ impl Sim {
     }
     pub(super) fn remove_spatial_membership(&mut self, entity: SlotHandle) {
         let pose = self.stored_spatial_pose(entity.slot as usize);
+        let i = entity.slot as usize;
+        self.fog_sight(
+            self.entities.owners[i],
+            self.entities.templates[i],
+            pose.position.cell_floor(),
+            false,
+        );
         self.spatial.remove(
             entity,
             pose.position,
@@ -228,6 +235,13 @@ impl Sim {
     }
     pub(super) fn insert_spatial_membership(&mut self, entity: SlotHandle) {
         let pose = self.stored_spatial_pose(entity.slot as usize);
+        let i = entity.slot as usize;
+        self.fog_sight(
+            self.entities.owners[i],
+            self.entities.templates[i],
+            pose.position.cell_floor(),
+            true,
+        );
         self.spatial.insert(
             entity,
             pose.position,

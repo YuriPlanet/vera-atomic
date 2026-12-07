@@ -148,6 +148,28 @@ impl Parse for EffectOp {
     fn parse(s: &str, i: &mut Index) -> Result<Self, String> {
         let (name, args) = call(s)?;
         let result = match (name, args.as_slice()) {
+            ("Eff_RevealArea", [center, radius, duration]) => {
+                let radius = u16::parse(radius, i)?;
+                if radius > 64 {
+                    return Err("RevealArea radius must be between 0 and 64".into());
+                }
+                Self::RevealArea {
+                    center: CellSelector::parse(center, i)?,
+                    radius,
+                    duration_frames: u32::parse(duration, i)?,
+                }
+            }
+            ("Eff_ShroudArea", [center, radius, relation]) => {
+                let radius = u16::parse(radius, i)?;
+                if radius > 64 {
+                    return Err("ShroudArea radius must be between 0 and 64".into());
+                }
+                Self::ShroudArea {
+                    center: CellSelector::parse(center, i)?,
+                    radius,
+                    relation: Relation::parse(relation, i)?,
+                }
+            }
             ("Eff_SetSurfaceSpan", [span, enabled, policy]) => Self::SetSurfaceSpan(
                 SurfaceSpanId::parse(span, i)?,
                 bool::parse(enabled, i)?,

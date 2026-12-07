@@ -317,6 +317,19 @@ pub(in crate::events_domain::events) fn effect_supported(
                         }
                 })
         }
+        Effect::RevealArea { center, radius, .. } => {
+            context.has_map && radius <= 64 && cell_selector_ok(center)
+        }
+        Effect::ShroudArea {
+            center,
+            radius,
+            relation,
+        } => {
+            context.has_map
+                && radius <= 64
+                && cell_selector_ok(center)
+                && relation != engine_schema::Relation::Neutral
+        }
         Effect::AddTileResource(selector, id, amount) => {
             context.has_map
                 && cell_selector_ok(selector)

@@ -34,6 +34,7 @@ enum Field {
     Damage(Option<WarheadId>, bool),
     Heal,
     TileEffect(TileEffectId, CellCoord),
+    Fog(bool, u32, CellCoord, u16, u32),
     PreventDeath,
     SetDamage,
     Destroy,
@@ -65,6 +66,7 @@ enum Write {
     Damage(Option<WarheadId>, i128),
     Heal(i128),
     TileEffect(TileEffectId, CellCoord),
+    Fog(crate::FogOp),
     PreventDeath,
     SetDamage(i64),
     Destroy,
@@ -130,6 +132,9 @@ impl Write {
             Self::Damage(id, damage) => Field::Damage(id, damage < 0),
             Self::Heal(_) => Field::Heal,
             Self::TileEffect(id, cell) => Field::TileEffect(id, cell),
+            Self::Fog(op) => {
+                Field::Fog(op.reveal, op.house_mask, op.center, op.radius, op.duration)
+            }
             Self::PreventDeath => Field::PreventDeath,
             Self::SetDamage(_) => Field::SetDamage,
             Self::Destroy => Field::Destroy,
@@ -199,8 +204,14 @@ impl Write {
             }
             (Self::Modifier(_, _, a), Self::Modifier(_, _, b)) => *a = (*a).min(b),
             (Self::TileAdd(_, _, a), Self::TileAdd(_, _, b)) => *a = a.saturating_add(b),
-            (Self::TileEffect(..) | Self::PreventDeath | Self::SetDamage(_) | Self::Destroy, _) => {
-            }
+            (
+                Self::TileEffect(..)
+                | Self::Fog(_)
+                | Self::PreventDeath
+                | Self::SetDamage(_)
+                | Self::Destroy,
+                _,
+            ) => {}
             (Self::HouseOutcome(a), Self::HouseOutcome(b)) => debug_assert_eq!(*a, b),
             (Self::SurfaceSpan(_, a, policy), Self::SurfaceSpan(_, b, other)) => {
                 *a &= b;
@@ -221,6 +232,7 @@ pub(crate) struct PendingWrite {
 }
 
 pub(super) struct PreparedWrites {
+    pub(super) fog: Option<crate::PreparedFog>,
     pub(super) remaining: i64,
     pub(super) topology: Vec<crate::topology::PreparedTopology>,
     pub(super) retired: Vec<SlotHandle>,
@@ -238,6 +250,7 @@ pub(super) struct PreparedWrites {
 
 /// Preflighted lifecycle writes whose operation refunds are committed.
 pub(super) struct AuthorizedWrites {
+    pub(super) fog: Option<crate::PreparedFog>,
     pub(super) topology: Vec<crate::topology::PreparedTopology>,
     pub(super) retired: Vec<SlotHandle>,
     pub(super) placement_diagnostics: Vec<(EffectOrigin, DiagnosticKind)>,

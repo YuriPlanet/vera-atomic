@@ -6,7 +6,7 @@ param(
     [string] $Tier = 'ci',
     [string] $Binary,
     [string] $OutputDirectory,
-    [ValidateSet('default', 'objects')] [string] $Suite = 'default',
+    [ValidateSet('default', 'objects', 'fog')] [string] $Suite = 'default',
     [switch] $IncludeFont
 )
 

@@ -269,6 +269,16 @@ impl TransformInherit {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EffectOp {
+    RevealArea {
+        center: CellSelector,
+        radius: u16,
+        duration_frames: u32,
+    },
+    ShroudArea {
+        center: CellSelector,
+        radius: u16,
+        relation: Relation,
+    },
     /// Adds a world-space vector and a signed radial impulse from origin to actor.
     ApplyImpulse {
         actor: ActorSelector,
@@ -721,6 +731,7 @@ pub struct TileResourceDef {
 /// A single immutable compilation consumed directly by the simulation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TypedTables {
+    pub fog_of_war: super::fog::FogOfWarDef,
     pub cell_queries: Vec<CellQueryDef>,
     pub cell_placements: Vec<CellPlacementDef>,
     pub weighted_choices: Vec<WeightedChoiceDef>,

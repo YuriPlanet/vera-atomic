@@ -6,6 +6,89 @@ use engine_map::TerrainCell;
 use engine_schema::compile_ini;
 
 #[test]
+fn fog_visibility_budget_defers_pursuit_without_losing_attack_order() {
+    let text = "[FogOfWar]\nEnabled=yes\n[Tag:Hidden]\n[Tag:Detector]\n\
+[Entity:Shooter]\nLocomotor=Walk\nWeapons.Slots=Gun\n\
+[Entity:Sensor]\nVision.Radius=2\nTags=Detector\nVisibility.DetectorArea=Detection\n\
+[Entity:Victim]\nTags=Hidden\nVisibility.HiddenTag=Hidden\nVisibility.DetectorTag=Detector\n\
+[Locomotor:Walk]\nMode=GroundTrack\nSpeed=1\n[SearchArea:Detection]\nRadius=2\n\
+[SearchArea:Range]\nRadius=4\n[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n\
+[Ability:Fire]\nTriggerMode=Auto\nCooldown=30\nEffects=Eff_DealDamage(Target,1)\n";
+    let compiled = compile_ini("fog-pursuit-budget.ini", text).unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..4)
+                .map(|x| {
+                    (
+                        CellCoord { x, y: 0 },
+                        TerrainCell {
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                            land_type: 0,
+                        },
+                    )
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![
+            HouseSetup {
+                side: 0,
+                alliance: 0,
+            },
+            HouseSetup {
+                side: 0,
+                alliance: 1,
+            },
+        ],
+        map,
+    )
+    .unwrap();
+    let spawn = |name, house, x| Command::Spawn {
+        template: compiled.symbols.template(name).unwrap(),
+        house: HouseId(house),
+        position: Position::at_cell_center(CellCoord { x, y: 0 }),
+    };
+    sim.step(&[
+        spawn("Shooter", 0, 0),
+        spawn("Sensor", 0, 1),
+        spawn("Victim", 1, 2),
+    ])
+    .unwrap();
+    let ids: Vec<_> = sim.entities().collect();
+    let shooter = sim.registry.get(ids[0]).unwrap();
+    let target = sim.registry.get(ids[2]).unwrap();
+    sim.issue_force_attack(HouseId(0), &[shooter], crate::AbilityTarget::Entity(ids[2]));
+    let order = sim
+        .force_attack_target(shooter)
+        .expect("visible order accepted");
+    let mut budget = 0;
+    assert_eq!(
+        sim.ordered_attack_target_valid(shooter, order, &mut budget),
+        Err(())
+    );
+    sim.update_force_movement(shooter, &mut budget);
+    assert!(
+        matches!(sim.force_attack_target(shooter), Some(crate::weapons::ForceTarget::Entity(entity)) if entity == target)
+    );
+    assert!(
+        sim.movement
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == MovementDiagnosticKind::CombatBudget)
+    );
+    let mut budget = 1_000;
+    assert_eq!(
+        sim.ordered_attack_target_valid(shooter, order, &mut budget),
+        Ok(true)
+    );
+}
+
+#[test]
 fn pursuit_candidates_and_retry_cache_use_effective_terrain_capability() {
     let ini = "\
 [Locomotor:G]\nMode=GroundTrack\nSpeed=0.5\nSpeedByLand=Road(0)\n\

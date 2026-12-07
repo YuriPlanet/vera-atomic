@@ -4,6 +4,30 @@
 use super::*;
 
 impl Sim {
+    /// Keep legacy explicit-target behavior with fog disabled. When enabled,
+    /// use the same bounded cloak and current visibility check as observation.
+    pub(crate) fn fog_target_visible(
+        &self,
+        observer: HouseId,
+        target: SlotHandle,
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
+        if self.fog.is_none() {
+            Ok(true)
+        } else {
+            self.visible_to_slot(observer, target, budget)
+        }
+    }
+
+    pub(crate) fn fog_order_visible(&mut self, observer: HouseId, target: SlotHandle) -> bool {
+        let mut budget = self.area_work_remaining;
+        let visible = self
+            .fog_target_visible(observer, target, &mut budget)
+            .unwrap_or(false);
+        self.area_work_remaining = budget;
+        visible
+    }
+
     pub(crate) fn hostile_attack_pair(&self, shooter: SlotHandle, target: SlotHandle) -> bool {
         let (Some(source), Some(target)) = (self.owner_slot(shooter), self.owner_slot(target))
         else {
@@ -17,17 +41,22 @@ impl Sim {
         &self,
         shooter: SlotHandle,
         target: ForceTarget,
-    ) -> bool {
+        budget: &mut usize,
+    ) -> Result<bool, ()> {
         if self.spatial_pose_slot(shooter).is_none() {
-            return false;
+            return Ok(false);
         }
+        let Some(house) = self.owner_slot(shooter) else {
+            return Ok(false);
+        };
         match target {
-            ForceTarget::Entity(target) => self.spatial_pose_slot(target).is_some(),
-            ForceTarget::HostileEntity(target) => {
-                self.spatial_pose_slot(target).is_some()
-                    && self.hostile_attack_pair(shooter, target)
-            }
-            ForceTarget::Cell(cell) => self.ground_pose_at_cell(cell).is_some(),
+            ForceTarget::Entity(target) => Ok(self.fog_target_visible(house, target, budget)?
+                && self.spatial_pose_slot(target).is_some()),
+            ForceTarget::HostileEntity(target) => Ok(self
+                .fog_target_visible(house, target, budget)?
+                && self.spatial_pose_slot(target).is_some()
+                && self.hostile_attack_pair(shooter, target)),
+            ForceTarget::Cell(cell) => Ok(self.ground_pose_at_cell(cell).is_some()),
         }
     }
 
@@ -76,7 +105,8 @@ impl Sim {
             });
             return;
         };
-        if !self.hostile_attack_pair(shooters[0], target) {
+        if !self.fog_order_visible(house, target) || !self.hostile_attack_pair(shooters[0], target)
+        {
             self.weapons.diagnostics.push(WeaponDiagnostic {
                 entity: None,
                 kind: WeaponDiagnosticKind::InvalidTarget,
@@ -160,6 +190,15 @@ impl Sim {
             });
             return;
         };
+        if let ForceTarget::Entity(entity) = target
+            && !self.fog_order_visible(house, entity)
+        {
+            self.weapons.diagnostics.push(WeaponDiagnostic {
+                entity: None,
+                kind: WeaponDiagnosticKind::InvalidTarget,
+            });
+            return;
+        }
         self.cancel_gather(shooters);
         for &shooter in shooters {
             self.cancel_weapon_operations(shooter);

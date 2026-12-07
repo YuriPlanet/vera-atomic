@@ -71,7 +71,16 @@ impl Sim {
             sequence_parent: None,
         };
         if let Some(entity) = selection.entity {
-            if !self.is_alive_slot(entity) {
+            let house = self
+                .operation_store
+                .record(session.operation)
+                .initiator_house;
+            let mut budget = self.area_work_remaining;
+            let visible = self.fog_target_visible(house, entity, &mut budget);
+            self.area_work_remaining = budget;
+            if !self.is_alive_slot(entity)
+                || !visible.map_err(|()| AbilityDiagnosticKind::CaptureBudget)?
+            {
                 return Err(AbilityDiagnosticKind::InvalidTarget);
             }
             let mut budget = self.area_work_remaining;
@@ -119,7 +128,22 @@ impl Sim {
             surface_id: 0,
         };
         let mut budget = self.area_work_remaining;
-        let result = self.search_area_targets_at(session.caster, pose, event, area, &mut budget);
+        let house = self
+            .operation_store
+            .record(session.operation)
+            .initiator_house;
+        let result = if self.fog.is_none() {
+            self.search_area_targets_at(session.caster, pose, event, area, &mut budget)
+        } else {
+            self.search_area_targets_at_filtered(
+                session.caster,
+                pose,
+                event,
+                area,
+                &mut budget,
+                |candidate, remaining| self.fog_target_visible(house, candidate, remaining),
+            )
+        };
         self.area_work_remaining = budget;
         let mut captured = Vec::new();
         for member in result.map_err(|()| AbilityDiagnosticKind::CaptureBudget)? {
@@ -337,6 +361,120 @@ mod tests {
         );
         assert!(sim.ability_cooldown_until(caster, ability).is_none());
         assert!(!sim.has_tag(ScopeTarget::Entity(replacement), mark));
+    }
+
+    #[test]
+    fn fog_visibility_budget_defers_selected_cast_without_losing_target() {
+        use engine_map::{CellCoord, StaticMap, TerrainCell};
+        use std::sync::Arc;
+        let text = "[FogOfWar]\nEnabled=yes\n[Tag:Hidden]\n[Tag:Detector]\n[Tag:Mark]\n\
+[Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
+[Entity:Caster]\nComponents=Abilities\nAbilities=Cast\nVision.Radius=2\nTags=Detector\nVisibility.DetectorArea=Detection\n\
+[Entity:Victim]\nTags=Hidden\nVisibility.HiddenTag=Hidden\nVisibility.DetectorTag=Detector\n\
+[SearchArea:Detection]\nRadius=2\n[Ability:Cast]\nTriggerMode=Active\nCostMode=PayOnCast\nCost=Credits(10)\nCastSteps=Pick\n\
+[CastStep:Pick]\nInput=Entity\nEffects=Eff_SetTag(Target,Mark,true)\n";
+        let compiled = compile_ini("fog-cast-budget.ini", text).unwrap();
+        let caster_type = compiled.symbols.template("Caster").unwrap();
+        let victim_type = compiled.symbols.template("Victim").unwrap();
+        let ability = compiled.rules.templates()[caster_type.0 as usize].abilities[0];
+        let credits = compiled.symbols.counter("Credits").unwrap();
+        let mark = compiled.symbols.tag("Mark").unwrap();
+        let map = Arc::new(
+            StaticMap::from_cells(
+                (0..2)
+                    .map(|x| {
+                        (
+                            CellCoord { x, y: 0 },
+                            TerrainCell {
+                                height: 0,
+                                blocked: false,
+                                edges: 15,
+                                land_type: 0,
+                            },
+                        )
+                    })
+                    .collect(),
+            )
+            .unwrap(),
+        );
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules,
+            vec![
+                HouseSetup {
+                    side: 0,
+                    alliance: 0,
+                },
+                HouseSetup {
+                    side: 0,
+                    alliance: 1,
+                },
+            ],
+            map,
+        )
+        .unwrap();
+        let spawn = |template, house, x| Command::Spawn {
+            template,
+            house: HouseId(house),
+            position: Position::at_cell_center(CellCoord { x, y: 0 }),
+        };
+        sim.step(&[spawn(caster_type, 0, 0), spawn(victim_type, 1, 1)])
+            .unwrap();
+        let entities: Vec<_> = sim.entities().collect();
+        let (caster, victim) = (entities[0], entities[1]);
+        sim.step(&[Command::RequestAbility {
+            house: HouseId(0),
+            caster,
+            ability,
+        }])
+        .unwrap();
+        let cast = sim.cast_sessions(caster)[0].id;
+        sim.step(&[Command::SelectAbilityTarget {
+            house: HouseId(0),
+            caster,
+            cast,
+            target: AbilityTarget::Entity(victim),
+        }])
+        .unwrap();
+        assert_eq!(
+            sim.cast_session(caster, cast).unwrap().selected,
+            Some(AbilityTarget::Entity(victim))
+        );
+        let caster_slot = sim.registry.get(caster).unwrap();
+        let operation = sim.operation_store.casts.find(caster_slot, cast).unwrap();
+        sim.set_cast_ready(operation, sim.frame);
+        sim.area_work_remaining = 0;
+        sim.advance_abilities::<false>(&mut 0, &mut false);
+        assert_eq!(
+            sim.cast_session(caster, cast).unwrap().selected,
+            Some(AbilityTarget::Entity(victim))
+        );
+        assert!(
+            sim.ability_diagnostics()
+                .iter()
+                .any(|d| d.kind == AbilityDiagnosticKind::CaptureBudget)
+        );
+        assert!(!sim.has_tag(ScopeTarget::Entity(victim), mark));
+        let victim_slot = sim.registry.get(victim).unwrap();
+        sim.set_cast_capture(operation, vec![(victim_slot, 0, 0)])
+            .unwrap();
+        sim.set_cast_ready(operation, sim.frame);
+        sim.area_work_remaining = 0;
+        sim.advance_abilities::<false>(&mut 0, &mut false);
+        assert_eq!(
+            sim.cast_session(caster, cast).unwrap().selected,
+            Some(AbilityTarget::Entity(victim))
+        );
+        assert_eq!(sim.cast_session(caster, cast).unwrap().captured.len(), 1);
+        sim.step(&[Command::AddCounter {
+            target: ScopeTarget::House(HouseId(0)),
+            counter: credits,
+            delta: 10,
+        }])
+        .unwrap();
+        for _ in 0..3 {
+            sim.step(&[]).unwrap();
+        }
+        assert!(sim.has_tag(ScopeTarget::Entity(victim), mark));
     }
 
     #[test]
