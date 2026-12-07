@@ -70,6 +70,7 @@ pub struct ResolvedVisual {
 pub struct VoxelOverrides {
     pub orientation: Option<(u16, i16, i16)>,
     pub firer: Option<(u32, u32)>,
+    pub scale_percent: Option<u16>,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -110,6 +111,7 @@ struct FrameKey {
     heading: u16,
     remap: Option<[u8; 48]>,
     voxel_pose: Option<super::voxel::pose::VoxelPose>,
+    voxel_lighting: super::voxel::LightingMode,
     palette_id: u32,
 }
 

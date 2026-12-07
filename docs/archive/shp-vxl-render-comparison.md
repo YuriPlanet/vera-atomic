@@ -39,6 +39,42 @@ Atomic 基线为 `a52dc49`，参考项目为 `2b49b6823`。SHP 动画、粒子�
 | 跟随粒子 | `src/sim/particles/system_ai.rs` 调度 `src/sim/particles/smoke.rs` 的移动跟随与周期发射，`src/sim/particles/fire.rs` 读取发射者及目标。`src/app/presentation/instances/overlays.rs` 调用 `src/app/presentation/instances/particles.rs` 绘制存活粒子。 | 用在移动的发射者、切换目标和离场行为验证持续创建、停止发射及剩余粒子寿命。以亚帧位置检查平滑，并用真实快照验证句柄隔离。 |
 | 体素姿态与来源色盘 | `src/app/presentation/instances/projectiles.rs` 读弹体资料和发射者色盘，`src/render/vxl_raster.rs` 变换弹体和炮管，`src/render/vxl_native.rs` 组合姿态与 HVA。`src/map/voxel_pose.rs`、`src/map/voxel_slope.rs` 提供四元数插值与绘制矩阵。 | 测试速度向量的水平及俯仰角、枢轴平移和缩放、邻接朝向跨零插值与发射者色盘。用连续观测、间断和零速度覆盖姿态回退。 |
 
+## M5-P4 实施前核对
+
+Atomic 基线为 `9ad2288`，参考项目为 `2b49b6823`。下表记录只读源码核对及计划验证的可观测行为。Atomic 从既有表现提示和原生 INI 取得输入，在客户端独立实现。
+
+| 环节 | `vera-mod-base` 调用路径 | 可观测规格与验收范围 |
+| :--- | :--- | :--- |
+| 染色与亮度 | `src/app/presentation/instances/units.rs` 取得单位的效果染色和光照，`src/render/draw_state.rs` 将效果参数传至 `src/render/batch_shader.wgsl` 和 `src/render/palette_light.wgsl`。 | 在同一机位比较着色、亮度和脉冲叠加，检查条件恢复、车体和部件一致性，以及地图光强与对象染色的组合。 |
+| 体素光照和镜像 | `src/render/vxl_raster.rs` 选择绘制光照，`src/render/vxl_normals.rs` 分别生成漫反射量化页与含高光的光照页。`src/render/vxl_native.rs` 的朝向表和 `src/render/voxel_gpu.rs` 的镜像输入决定体素遍历。 | 比较固定朝向、斜坡和俯仰下的同一素材，核对 17 级漫反射、Blinn–Phong 高光和镜像重叠像素。Atomic 沿用硬件深度和现有调色板素材。 |
+| 体素碎片和残骸 | `src/sim/combat/destruction_effects.rs` 产生摧毁效果，`src/app/presentation/instances/voxel_anims.rs` 选择碎片的体素部件，`src/render/unit_atlas.rs` 的 `render_tumble` 使用当前姿态成像。 | 验证碎片滚转、落地显示和退场期限，核对锚点及深度。片段姿态、显示寿命和素材由客户端管理。 |
+| 命中与摧毁表现 | `src/sim/combat/detonation_anim.rs` 根据命中信息选择爆炸动画，`src/sim/combat/destruction_effects.rs` 另外调度对象摧毁表现。 | 确认可以辨识的同一目标命中链只显示一次内置闪光，核对同格独立命中、不同目标和原生配置的独立效果。 |
+| 固定机位与规模 | `src/app/presentation/instances/units.rs` 提交绘制实例，`src/render/tactical_draw_plan.rs` 安排合成顺序。 | 对固定时间、机位、朝向和光照做离屏画面对照，另记录 20,000 实体的实际准入、透明批次、绘制次数和离屏用时。窗口实机手感独立验收。 |
+
+### 沙盒固定机位对照
+
+`sandbox_fixed_camera_visual_states` 在 `retail` 档通过真实 `yr-sandbox` 会话和本机安装的零售二进制素材生成 960×640 截图。捕获包含起始场景的重型坦克阴影与局部光照、真实部署后的通电及低电建造场、示例坦克的护盾染色、重型坦克开火和同一枚炮弹到达，以及装甲靶车摧毁的体素碎片。
+
+一次 RTX 5060 离屏运行中，同帧同机位的低电标记、护盾、炮口和爆炸区域分别有 12、790、10 和 505 个像素变化。三个落地残骸区域分别计数后合计有 230 个像素变化。爆炸覆盖时的飞行碎片由生命周期和姿态测试验收，落地静止后的残骸另有 GPU 像素对照。导出元数据记录帧号、机位、对象朝向、光照、实体数、资源瓦片数、精灵准入和绘制批次。设置 `VERA_TEST_ARTIFACT_DIR` 可留存本地截图和元数据。
+
+体素成像继续使用现有逐像素深度。相机翻转时，同一分节内的等深像素采用视向决定的稳定优先级，分节之间保留既有次序。体素帧生成期间的等深优先级缓冲按光栅尺寸分配，512×512 时占 2 MiB。已生成的材质帧只保留原有颜色和深度数据。
+
+### 20,000 实体离屏实测
+
+2026-12-07 在 NVIDIA GeForce RTX 5060（Vulkan）上，以 Release 构建、1920×1080 和每档 60 次样本测量。两档均使用 11×11 合成 SHP 和空地形缓冲，所有实体的主体精灵矩形均在视口内。准入数取自实际生成的精灵顶点批次。
+
+| 精灵负载 | 实际准入（不透明 / 透明） | 遗漏 | 材质 | 精灵绘制次数（不透明 / 透明） | p50 | p95 | 最大值 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 全不透明 | 20,000 / 0 | 0 | 1 | 1 / 0 | 4.282 ms | 6.055 ms | 6.493 ms |
+| 90% 不透明、10% 半透明 | 18,000 / 2,000 | 0 | 2 | 1 / 1 | 5.062 ms | 5.770 ms | 6.578 ms |
+
+每档预热一次。百分位采用最近秩法。用时是离屏准备、动态上传、编码、提交和等待 GPU 完成的 CPU 墙钟时间，场景构造和像素回读在计时区间之外。完整沙盒画面和可交互窗口的手感各有独立验收范围。
+
+```powershell
+$env:VERA_TEST_ARTIFACT_DIR = Join-Path (Get-Location) 'target/m5-p-capture'
+cargo test --release --locked -p engine-client --lib window::visuals::scale_capture::twenty_thousand_visible_entities_gpu_profile -- --ignored --exact --nocapture
+```
+
 ## 主要差异（历史）
 
 | 环节 | Atomic | vera-mod-base | 可观察影响与证据范围 |

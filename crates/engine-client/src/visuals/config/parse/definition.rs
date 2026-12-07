@@ -180,6 +180,31 @@ pub(super) fn compile(
             Ok(name)
         })
         .transpose()?;
+    let voxel_lighting = if let Some((at, value)) = fields.remove("VoxelLighting") {
+        use crate::visuals::voxel::LightingMode;
+        if !matches!(kind, VisualKind::Vxl { .. }) {
+            return Err(error(source, section, at, "VoxelLighting requires VXL"));
+        }
+        let mode = match value.as_str() {
+            "Flat" => LightingMode::Flat,
+            "Diffuse" => LightingMode::Diffuse,
+            "BlinnPhong" => LightingMode::BlinnPhong,
+            _ => {
+                return Err(error(
+                    source,
+                    section,
+                    at,
+                    "VoxelLighting must be Flat, Diffuse or BlinnPhong",
+                ));
+            }
+        };
+        if mode != LightingMode::Flat && vpl.is_none() {
+            return Err(error(source, section, at, "VoxelLighting requires VPL"));
+        }
+        mode
+    } else {
+        Default::default()
+    };
     let anchor = fields
         .remove("Anchor")
         .map(|(at, v)| array(source, section, at, "Anchor", &v))
@@ -623,6 +648,7 @@ pub(super) fn compile(
         pick_through,
         connectivity,
         vpl,
+        voxel_lighting,
         voxel_pose,
         anchor,
         depth_mode,

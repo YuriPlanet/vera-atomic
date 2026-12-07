@@ -13,6 +13,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $workspaceRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $gpu = @(
+    'twenty_thousand_visible_entities_gpu_profile',
     'synthetic_sidebar_offscreen', 'presentation_effects_render_offscreen',
     'anytown_synthetic_effect_image', 'building_zshape_raster_and_pick_choose_the_same_owner_at_each_pixel',
     'reload_stages_a_fresh_material_budget_and_retains_cache_on_failure',
@@ -29,6 +30,7 @@ $gpu = @(
     'terrain_and_sprite_apply_independent_intensity_and_tint',
     'authored_tile_shadow_darkens_receiving_terrain_on_gpu',
     'projected_voxel_ground_slope_and_air_masks_darken_offscreen',
+    'voxel_diffuse_and_highlight_pixels_render_offscreen',
     'projectile_velocity_pose_changes_drawn_pixels_offscreen',
     'configured_infantry_and_projectile_masks_darken_at_ground_on_gpu',
     'surface_effect_is_composited_beneath_transparent_and_opaque_sprites',
@@ -37,6 +39,7 @@ $gpu = @(
     'translucent_mask_darkens_the_icon_without_replacing_its_color'
 )
 $retail = @(
+    'sandbox_fixed_camera_visual_states',
     'sandbox_shadow_sources_resolve_without_copying_assets',
     'retail_anytown_complete_match_with_gpu_profile', 'retail_classic_skirmish_effect_image',
     'anytown_mineral_sources_have_one_body_and_one_shadow', 'retail_units_render_in_anytown',

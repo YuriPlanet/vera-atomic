@@ -160,6 +160,8 @@ pub fn rasterize_shadow(
         origin: [min_x, min_y],
         rgba: vec![0; width * height * 4],
         depth: vec![f32::NEG_INFINITY; width * height],
+        tie: vec![0; width * height],
+        current_rank: 0,
         work: MAX_PIXEL_WORK,
     };
     let dx = (limb.bounds[3] - limb.bounds[0]) / f32::from(limb.size_x);

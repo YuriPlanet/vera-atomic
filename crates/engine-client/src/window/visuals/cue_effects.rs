@@ -4,8 +4,44 @@
 //! Cue-driven transient effects and presentation-only position admission.
 use super::*;
 
+mod overlap;
+#[cfg(test)]
+mod tests;
+
+const ARRIVAL_TICKS: u64 = 4;
+const DAMAGE_TICKS: u64 = 3;
+const DEATH_TICKS: u64 = 6;
+
 impl SceneVisuals {
-    pub(super) fn apply_effects(&mut self, cue: &Cue, now: u64) -> usize {
+    pub(super) fn apply_cue_effects(&mut self, cues: &[Cue], now: u64) -> usize {
+        let suppressed = overlap::suppressed(
+            cues,
+            |cue| {
+                let duration = match cue.kind {
+                    CueKind::ProjectileArrived { .. } => ARRIVAL_TICKS,
+                    CueKind::DamageApplied { .. } => DAMAGE_TICKS,
+                    CueKind::EntityDestroyed { .. } => DEATH_TICKS,
+                    _ => return false,
+                };
+                !self.animation_pool.replaces(cue)
+                    && now.checked_sub(cue.frame).is_some_and(|age| age < duration)
+                    && cue_point(cue.kind).is_some_and(|point| self.in_map(point))
+            },
+            |cue| {
+                self.animation_pool.replaces(cue)
+                    || (now
+                        .checked_sub(cue.frame)
+                        .is_some_and(|age| age < ARRIVAL_TICKS)
+                        && cue_point(cue.kind).is_some_and(|point| self.in_map(point)))
+            },
+        );
+        cues.iter()
+            .zip(suppressed)
+            .map(|(cue, suppress)| self.apply_effects(cue, now, suppress))
+            .sum()
+    }
+
+    fn apply_effects(&mut self, cue: &Cue, now: u64, suppress_fallback: bool) -> usize {
         let Some(age) = now.checked_sub(cue.frame) else {
             return 0;
         };
@@ -15,7 +51,8 @@ impl SceneVisuals {
             config.muzzle_facing(&cue.kind, facing)
         });
         let mut dropped = 0;
-        if !self.animation_pool.replaces(cue)
+        if !suppress_fallback
+            && !self.animation_pool.replaces(cue)
             && let Some(effect) = self.effect(cue, muzzle)
             && effect.opacity(now) > 0.0
         {
@@ -114,11 +151,13 @@ impl SceneVisuals {
                 }
             }
             CueKind::ProjectileArrived { pose, .. } => {
-                flare(pose.position, 9.0, [1.0, 0.63, 0.26], 4)
+                flare(pose.position, 9.0, [1.0, 0.63, 0.26], ARRIVAL_TICKS)
             }
-            CueKind::DamageApplied { pose, .. } => flare(pose?.position, 5.0, [1.0, 0.7, 0.33], 3),
+            CueKind::DamageApplied { pose, .. } => {
+                flare(pose?.position, 5.0, [1.0, 0.7, 0.33], DAMAGE_TICKS)
+            }
             CueKind::EntityDestroyed { pose, .. } => {
-                flare(pose?.position, 15.0, [1.0, 0.38, 0.1], 6)
+                flare(pose?.position, 15.0, [1.0, 0.38, 0.1], DEATH_TICKS)
             }
             CueKind::UnitProduced { .. }
             | CueKind::BlueprintPlaced { .. }

@@ -4,6 +4,7 @@
 //! Bounded CPU voxel rendering. Optional VPL shading uses native flat-facing
 //! light pages; the cube rasterizer remains an approximation of retail.
 mod lighting;
+mod normals;
 pub mod pose;
 mod shadow;
 use engine_assets::{
@@ -12,6 +13,7 @@ use engine_assets::{
     vpl_file::VplFile,
     vxl_file::{VxlDecodeLimits, VxlFile},
 };
+pub use lighting::LightingMode;
 pub use shadow::{ShadowSlope, rasterize_shadow};
 use std::{error::Error, fmt};
 
@@ -164,6 +166,28 @@ pub fn rasterize_with_pose(
     vpl: Option<&VplFile>,
     pose: Option<pose::VoxelPose>,
 ) -> Result<VoxelFrame, VoxelError> {
+    rasterize_with_mode(
+        vxl,
+        hva,
+        palette,
+        frame,
+        facing,
+        vpl.map(|vpl| (vpl, LightingMode::Flat)),
+        pose,
+    )
+}
+
+/// Render an explicitly selected client lighting mode.
+pub fn rasterize_with_mode(
+    vxl: &VxlFile,
+    hva: &HvaFile,
+    palette: &Palette,
+    frame: u32,
+    facing: u16,
+    lighting: Option<(&VplFile, LightingMode)>,
+    pose: Option<pose::VoxelPose>,
+) -> Result<VoxelFrame, VoxelError> {
+    let (vpl, mode) = lighting.map_or((None, LightingMode::Flat), |(vpl, mode)| (Some(vpl), mode));
     if pose.is_some_and(|value| value.scale_percent == 0 || value.scale_percent > 400) {
         return Err(VoxelError::InvalidGeometry);
     }
@@ -197,6 +221,28 @@ pub fn rasterize_with_pose(
     let (cx, sy) = HEADING[usize::from(facing_index(facing))];
     let heading = (cx as f32 / 32768.0, sy as f32 / 32768.0);
     let prepared_pose = pose.map(pose::PreparedPose::new);
+    let pages = vpl.map(|_| {
+        let first = lighting::pages(
+            mode,
+            vxl.limbs[0].normals_mode,
+            facing,
+            prepared_pose.as_ref(),
+        );
+        let other = (mode != LightingMode::Flat
+            && vxl
+                .limbs
+                .iter()
+                .any(|limb| (limb.normals_mode == 2) != (vxl.limbs[0].normals_mode == 2)))
+        .then(|| {
+            lighting::pages(
+                mode,
+                if vxl.limbs[0].normals_mode == 2 { 4 } else { 2 },
+                facing,
+                prepared_pose.as_ref(),
+            )
+        });
+        (first, other)
+    });
     let project_model = |point, matrix: &[f32; 12]| {
         if let Some(pose) = &prepared_pose {
             let transformed = pose.model_point(point, matrix, scale);
@@ -258,6 +304,8 @@ pub fn rasterize_with_pose(
         origin,
         rgba: vec![0; pixels * 4],
         depth: vec![f32::NEG_INFINITY; pixels],
+        tie: vec![0; pixels],
+        current_rank: 0,
         work: MAX_PIXEL_WORK,
     };
     const TRIANGLES: [[usize; 3]; 12] = [
@@ -282,6 +330,12 @@ pub fn rasterize_with_pose(
         let step = std::array::from_fn::<_, 3, _>(|i| {
             (limb.bounds[i + 3] - limb.bounds[i]) / f32::from(dims[i])
         });
+        let base = project_model([limb.bounds[0], limb.bounds[1], limb.bounds[2]], matrix);
+        let toward: [bool; 3] = std::array::from_fn(|axis| {
+            let mut point = [limb.bounds[0], limb.bounds[1], limb.bounds[2]];
+            point[axis] += step[axis];
+            project_model(point, matrix).depth >= base.depth
+        });
         for voxel in &limb.voxels {
             let coords = [voxel.x, voxel.y, voxel.z];
             if (0..3).any(|i| coords[i] >= dims[i]) {
@@ -290,12 +344,32 @@ pub fn rasterize_with_pose(
             if vpl.is_none() && voxel.color_index == 0 {
                 continue;
             }
+            // Equal-depth surfaces choose a stable camera-facing side, independent
+            // of VXL span order. Exact overlapping points use color/normal as a
+            // deterministic final tie, while all non-equal depths remain unchanged.
+            let side = std::array::from_fn::<_, 3, _>(|axis| {
+                if toward[axis] {
+                    coords[axis]
+                } else {
+                    u8::MAX - coords[axis]
+                }
+            });
+            canvas.current_rank = ((255 - index as u64) << 40)
+                | (u64::from(side[0]) << 32)
+                | (u64::from(side[1]) << 24)
+                | (u64::from(side[2]) << 16)
+                | (u64::from(voxel.color_index) << 8)
+                | u64::from(voxel.normal_index);
             let index = if let Some(vpl) = vpl {
-                let page = usize::from(lighting::page(
-                    vxl.limbs[0].normals_mode,
-                    facing,
-                    voxel.normal_index,
-                ));
+                let (first, other) = pages.as_ref().expect("VPL pages were prepared");
+                let table = if mode != LightingMode::Flat
+                    && (limb.normals_mode == 2) != (vxl.limbs[0].normals_mode == 2)
+                {
+                    other.as_ref().unwrap_or(first)
+                } else {
+                    first
+                };
+                let page = usize::from(table[usize::from(voxel.normal_index)]);
                 vpl.lookup(page.min(vpl.section_count() - 1), voxel.color_index)
                     .ok_or(VoxelError::InvalidLighting)?
             } else {
@@ -354,6 +428,8 @@ struct Canvas {
     origin: [i32; 2],
     rgba: Vec<u8>,
     depth: Vec<f32>,
+    tie: Vec<u64>,
+    current_rank: u64,
     work: usize,
 }
 impl Canvas {
@@ -366,8 +442,11 @@ impl Canvas {
     }
     fn write(&mut self, x: usize, y: usize, depth: f32, color: [u8; 4]) {
         let index = y * self.width + x;
-        if depth > self.depth[index] {
+        if depth > self.depth[index]
+            || (depth == self.depth[index] && self.current_rank > self.tie[index])
+        {
             self.depth[index] = depth;
+            self.tie[index] = self.current_rank;
             self.rgba[index * 4..index * 4 + 4].copy_from_slice(&color);
         }
     }

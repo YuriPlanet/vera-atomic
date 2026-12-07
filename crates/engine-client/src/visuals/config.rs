@@ -19,6 +19,7 @@ pub(crate) mod infantry;
 mod lighting;
 mod parse;
 mod resources;
+pub(crate) mod state_tint;
 mod terrain_shadow;
 mod voxel_pose;
 pub use connectivity::Connectivity;
@@ -273,6 +274,7 @@ pub struct VisualDef {
     pub connectivity: Option<Connectivity>,
     /// Optional voxel lighting table, independent of the gameplay rules.
     pub vpl: Option<String>,
+    pub voxel_lighting: super::voxel::LightingMode,
     pub voxel_pose: Option<VoxelPoseConfig>,
     /// Pixels subtracted from the SHP canvas or VXL raster's foot-relative origin.
     pub anchor: [i32; 2],
@@ -353,6 +355,7 @@ impl VisualLayer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualConfig {
+    pub(crate) state_styles: Vec<Vec<state_tint::StateStyle>>,
     pub(crate) animations: animations::Animations,
     pub(crate) emitters: Vec<Vec<EmitterStyle>>,
     pub(crate) asset_profile: Option<discovery::AssetProfile>,
@@ -398,15 +401,23 @@ impl VisualConfig {
         self.illumination.get(template as usize).copied().flatten()
     }
     pub fn has_state_tints(&self) -> bool {
-        self.defs
-            .iter()
-            .flatten()
-            .any(|def| def.state_tint.is_some())
+        self.state_styles.iter().any(|styles| !styles.is_empty())
+            || self
+                .defs
+                .iter()
+                .flatten()
+                .any(|def| def.state_tint.is_some())
             || self
                 .extended_effects
                 .iter()
                 .flatten()
                 .any(|effect| effect.tint.is_some())
+    }
+    #[cfg(feature = "window")]
+    pub(crate) fn state_styles(&self, template: u32) -> &[state_tint::StateStyle] {
+        self.state_styles
+            .get(template as usize)
+            .map_or(&[], Vec::as_slice)
     }
     pub fn state_tint(&self, template: u32) -> Option<StateTint> {
         self.extended_effects

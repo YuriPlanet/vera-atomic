@@ -16,6 +16,21 @@ pub struct VoxelPoseConfig {
     pub scale_percent: u16,
 }
 
+impl Default for VoxelPoseConfig {
+    fn default() -> Self {
+        Self {
+            velocity: false,
+            slerp: false,
+            firers_palette: false,
+            turret_offset: [0; 3],
+            barrel_pivot: [0; 3],
+            scale_pivot: [0; 3],
+            pitch: 0,
+            scale_percent: 100,
+        }
+    }
+}
+
 fn vector(
     fields: &mut Fields,
     source: &str,

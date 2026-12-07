@@ -61,8 +61,6 @@ impl App {
             .interpolate_markers(&mut display_sprites, &display_frame);
         self.visuals
             .reanchor_air_shadows(&mut display_sprites, &self.terrain_index);
-        self.visuals
-            .apply_cloak(&mut display_sprites, self.frame.frame, alpha);
         if self.lighting.update(&self.frame, self.visuals.config()) {
             let ranges = self
                 .lighting
@@ -73,6 +71,8 @@ impl App {
         }
         self.lighting
             .apply(&self.terrain_index, &mut display_sprites);
+        self.visuals
+            .apply_cloak(&mut display_sprites, self.frame.frame, alpha);
         let Some(tactical) = self.canvas.layout.as_deref().map(|layout| layout.tactical) else {
             return;
         };

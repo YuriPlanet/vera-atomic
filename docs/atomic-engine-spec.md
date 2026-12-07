@@ -129,7 +129,7 @@ flowchart TD
 | 7 | **ECA & Status** | 分桶 `EventBus` + BFS + 伤害钩子 | 25 类事件、`Set` 与 `Sequence` 阶段屏障、三阶段同步伤害改写、`Status`（修饰/周期/脉冲/验证器）与稀疏 `TileEffect` |
 | 8 | **Unified Abilities** | 统一 `OperationStore` 账本 | 涵盖武器、主动超武、`CastStep` 多段选点、双模生产队列、`Effects` 纯研发、`DataLink`（`Keep`/`Detach`/`Transfer`）与采集 `RouteCycle` |
 | 9 | **Locomotors & Surfaces** | 格网 A* × `VectorMotion` × 队列 | 可配 `[Pathfinding]`、`SubCellSlots=1\|3\|5`、`SurfaceSpan`/`SurfaceLink` 桥梁隧道、`NavClearance` 净空、4×4 威胁、`PassageRules`、三维 `VectorBody` 与冲量 |
-| 10 | **Data-Driven UI & Visuals** | 只读快照、Atomic `visuals.ini` 与 `UiCanvas` | `RenderFramePacket` / `UiBindingPacket`、原生素材发现、步兵序列、建筑状态层、独立 SHP 动画、持续粒子、体素姿态、侧栏与画布、`audio.ini` / EVA、F3/F5 沙盒 |
+| 10 | **Data-Driven UI & Visuals** | 只读快照、Atomic `visuals.ini` 与 `UiCanvas` | `RenderFramePacket` / `UiBindingPacket`、原生素材发现、步兵序列、建筑状态层、独立 SHP 动画、持续粒子、状态染色与体素残骸、体素光照与姿态、侧栏与画布、`audio.ini` / EVA、F3/F5 沙盒 |
 
 ---
 
