@@ -77,6 +77,7 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     }
     expected.extend_from_slice(&10_u16.to_le_bytes());
     expected.extend_from_slice(&[0, 1, 2]);
+    expected.extend_from_slice(&[0; 8]); // empty surface spans and links
     assert_eq!(bytes, expected);
 
     let bytes = compile(
@@ -98,6 +99,7 @@ fn numeric_binary_version_and_little_endian_layout_are_stable() {
     }
     expected.extend_from_slice(&10_u16.to_le_bytes());
     expected.extend_from_slice(&[0, 1, 2]);
+    expected.extend_from_slice(&[0; 8]); // empty surface spans and links
     assert_eq!(bytes, expected);
 }
 #[test]

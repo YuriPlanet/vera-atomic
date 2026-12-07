@@ -570,6 +570,7 @@ record!(LocomotorDef {
     mode,
     speed,
     surfaces,
+    nav_clearance,
     speed_by_land,
     uphill_speed_factor,
     downhill_speed_factor,
@@ -631,6 +632,29 @@ impl Encode for (i64, i64, i64) {
 record!(ElevationModelDef {
     damage_by_delta,
     range_by_delta
+});
+impl Encode for super::SurfacePoint {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.x.encode(out);
+        self.y.encode(out);
+        self.surface_id.encode(out);
+    }
+}
+impl Encode for super::SurfaceSpanDef {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.surface_id.encode(out);
+        self.from.0.encode(out);
+        self.from.1.encode(out);
+        self.to.0.encode(out);
+        self.to.1.encode(out);
+        out.extend_from_slice(&self.height.to_le_bytes());
+        (self.land_type as u8).encode(out);
+    }
+}
+record!(super::SurfaceLinkDef {
+    from,
+    to,
+    entry_mask
 });
 record!(super::PathfindingDef {
     moving_ally_cost,
@@ -735,6 +759,8 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.weighted_choices.encode(&mut out);
     tables.cell_queries.encode(&mut out);
     tables.pathfinding.encode(&mut out);
+    tables.surface_spans.encode(&mut out);
+    tables.surface_links.encode(&mut out);
     out
 }
 

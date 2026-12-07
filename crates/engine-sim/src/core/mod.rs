@@ -8,6 +8,7 @@ pub(crate) mod frame_observer;
 pub(crate) mod hash;
 pub(crate) mod identity;
 pub(crate) mod inspection;
+pub(crate) mod navigation_map;
 pub(crate) mod operations;
 #[cfg(test)]
 pub(crate) mod pose_tests;

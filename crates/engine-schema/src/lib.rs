@@ -12,9 +12,9 @@ pub use rule_compiler::{
     AbilityCost, AbilityDef, AreaLayer, AreaPriorityDef, AreaShape, AreaSort, ArmorDef,
     CastStepDef, ConditionDef, DataLinkDef, EffectDef, ElevationModelDef, EntityDef, EventDef,
     FilterDef, LocomotorDef, PathfindingDef, QueueManagerDef, RouteCycleDef, RouteCycleSource,
-    SearchAreaDef, SplashShape, StatusDef, TileEffectDef, TileResourceDef, TypedTables,
-    UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef, ValueExprDef, VectorMotionDef, WarheadDef,
-    WeaponSlotDef, slope_speed_resolves,
+    SearchAreaDef, SplashShape, StatusDef, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef,
+    TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef,
+    ValueExprDef, VectorMotionDef, WarheadDef, WeaponSlotDef, slope_speed_resolves,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, Color, Component,

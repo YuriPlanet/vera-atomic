@@ -92,6 +92,18 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
             SurfaceMask::GROUND
         }
     });
+    let nav_clearance = reader.optional::<u16>("NavClearance").unwrap_or(1);
+    if !(1..=255).contains(&nav_clearance)
+        && let Some(field) = section.fields.get("NavClearance")
+    {
+        reader.report(field, "NavClearance must be between 1 and 255");
+    }
+    if section.fields.contains_key("NavClearance") && mode != Some(LocomotorMode::Ground) {
+        reader.report(
+            &section.fields["NavClearance"],
+            "NavClearance requires a ground locomotor",
+        );
+    }
     let speed_by_land = reader
         .optional::<LandSpeeds>("SpeedByLand")
         .map_or([1_i64 << 32; 9], |v| v.0);
@@ -368,6 +380,7 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> LocomotorDef {
                 .then_some(1_i64 << 32)
         }),
         surfaces,
+        nav_clearance: nav_clearance.clamp(1, 255) as u8,
         speed_by_land,
         uphill_speed_factor,
         downhill_speed_factor,

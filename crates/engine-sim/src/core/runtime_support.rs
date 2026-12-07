@@ -60,6 +60,7 @@ pub struct InitError {
     pub unsupported_operations: Vec<RuntimeUnsupported>,
     pub details: Vec<RuntimeUnsupportedDetail>,
     pub player_limit_exceeded: bool,
+    pub navigation: Option<crate::NavigationInitError>,
 }
 
 impl InitError {
@@ -88,6 +89,9 @@ impl fmt::Display for InitError {
                 "simulation supports at most {} player slots",
                 crate::MAX_PLAYERS
             );
+        }
+        if let Some(navigation) = self.navigation {
+            return write!(output, "navigation initialization failed: {navigation:?}");
         }
         for (index, detail) in self.details.iter().enumerate() {
             if index != 0 {

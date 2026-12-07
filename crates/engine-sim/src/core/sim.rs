@@ -57,6 +57,10 @@ impl Sim {
         if !unsupported.details.is_empty() {
             return Err(unsupported);
         }
+        let map = super::navigation_map::assemble(&rules, map).map_err(|navigation| InitError {
+            navigation: Some(navigation),
+            ..InitError::default()
+        })?;
         let ui_button_validation = ui_view::UiButtonValidationCache::new(&rules);
         let tag_count = rules.tag_count();
         let counter_count = rules.counters().len();

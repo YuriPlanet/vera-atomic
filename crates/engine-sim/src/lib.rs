@@ -220,6 +220,7 @@ pub enum StepError {
     InvalidProjectileTemplate(TemplateId),
 }
 
+pub use core::navigation_map::{NavigationInitError, NavigationProblem};
 pub use runtime_support::{
     AbilityEffectSite, InitError, RuntimeUnsupported, RuntimeUnsupportedDetail,
     RuntimeUnsupportedEffect, RuntimeUnsupportedReason,

@@ -586,6 +586,8 @@ pub struct LocomotorDef {
     /// Q32.32 cells per frame.
     pub speed: Option<i64>,
     pub surfaces: SurfaceMask,
+    /// Minimum static clearance in cells, anchored at the movement cell.
+    pub nav_clearance: u8,
     /// Per-material speed multipliers in stable LandType order (Q32.32).
     pub speed_by_land: [i64; 9],
     /// Positive ground speed factors for ascending and descending transitions (Q32.32).
@@ -641,6 +643,7 @@ impl Default for LocomotorDef {
             mode: None,
             speed: None,
             surfaces: SurfaceMask::GROUND,
+            nav_clearance: 1,
             speed_by_land: [1_i64 << 32; 9],
             uphill_speed_factor: 1_i64 << 32,
             downhill_speed_factor: 1_i64 << 32,
@@ -743,5 +746,7 @@ pub struct TypedTables {
     pub value_exprs: Vec<ValueExprDef>,
     pub elevation_model: ElevationModelDef,
     pub pathfinding: PathfindingDef,
+    pub surface_spans: Vec<super::SurfaceSpanDef>,
+    pub surface_links: Vec<super::SurfaceLinkDef>,
     pub tile_resources: Vec<TileResourceDef>,
 }

@@ -8,6 +8,8 @@ pub fn kind(s: &str) -> Option<Kind> {
         "Status" => Kind::Status,
         "ElevationModel" => Kind::ElevationModel,
         "Pathfinding" => Kind::Pathfinding,
+        "SurfaceSpan" => Kind::SurfaceSpan,
+        "SurfaceLink" => Kind::SurfaceLink,
         "Tag" => Kind::Tag,
         "Counter" => Kind::Counter,
         "Entity" => Kind::Entity,

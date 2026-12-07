@@ -395,6 +395,8 @@ pub fn compile(
             Kind::ElevationModel => {
                 tables.elevation_model = super::elevation::compile(&mut r);
             }
+            Kind::SurfaceSpan => tables.surface_spans.push(super::navigation::span(&mut r)),
+            Kind::SurfaceLink => tables.surface_links.push(super::navigation::link(&mut r)),
             Kind::Pathfinding => {
                 tables.pathfinding = super::pathfinding::compile(&mut r);
             }
