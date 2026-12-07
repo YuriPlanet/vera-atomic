@@ -186,6 +186,8 @@ impl VisualAssets {
             hvas: BTreeMap::new(),
             vpls: BTreeMap::new(),
             palettes: BTreeMap::new(),
+            palette_ids: BTreeMap::new(),
+            palette_names: Vec::new(),
             building_shape: None,
             materials: Vec::new(),
             material_by_template: vec![None; config.defs.len()],
@@ -196,6 +198,7 @@ impl VisualAssets {
                 .map(|layers| vec![None; layers.len()])
                 .collect(),
             material_by_resource: vec![None; config.resources.len()],
+            material_by_animation: vec![None; config.animations.clips.len()],
             cache: super::frame_cache::FrameCache::new(
                 limits.max_cached_frames,
                 limits.max_cached_bytes,
@@ -240,9 +243,19 @@ impl VisualAssets {
             .iter()
             .enumerate()
             .filter_map(|(id, def)| def.as_ref().map(|def| (id, Some(usize::MAX), def)));
-        for (template, layer, authored) in primary.chain(alternates).chain(layers).chain(resources)
+        let animations = config
+            .animations
+            .clips
+            .iter()
+            .enumerate()
+            .map(|(id, clip)| (id, Some(usize::MAX - 2), &clip.visual));
+        for (template, layer, authored) in primary
+            .chain(alternates)
+            .chain(layers)
+            .chain(resources)
+            .chain(animations)
         {
-            if layer.is_some_and(|index| index != usize::MAX)
+            if layer.is_some_and(|index| index != usize::MAX && index != usize::MAX - 2)
                 && out.material_by_template[template].is_none()
             {
                 continue;
@@ -539,6 +552,7 @@ impl VisualAssets {
                 None
             };
             let material = MaterialKey {
+                y_sort: def.y_sort,
                 image,
                 palette: def.palette.to_ascii_lowercase(),
                 hva: match &def.kind {
@@ -563,6 +577,8 @@ impl VisualAssets {
             };
             if layer == Some(usize::MAX) {
                 out.material_by_resource[template] = Some(binding);
+            } else if layer == Some(usize::MAX - 2) {
+                out.material_by_animation[template] = Some(binding);
             } else if layer == Some(usize::MAX - 1) {
                 out.material_by_alternate[template] = Some(binding);
             } else if let Some(layer) = layer {
@@ -571,6 +587,13 @@ impl VisualAssets {
                 out.material_by_template[template] = Some(binding);
             }
         }
+        out.palette_names = out.palettes.keys().cloned().collect();
+        out.palette_ids = out
+            .palette_names
+            .iter()
+            .enumerate()
+            .map(|(id, name)| (name.clone(), id as u32))
+            .collect();
         super::building::validate_sync(&out, config, &bad_shp_frames)?;
         Ok(out)
     }

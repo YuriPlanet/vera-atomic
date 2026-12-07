@@ -1,0 +1,213 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Read-only projectile presentation observations, scoped to full handles.
+use crate::{
+    presentation::can_interpolate,
+    visuals::{
+        VisualConfig, VisualDef, VoxelOverrides,
+        voxel::pose::{Quaternion, velocity_orientation},
+    },
+};
+use engine_render_proto::{
+    Entity, Handle, RenderFramePacket,
+    fx::{Cue, CueKind},
+};
+use std::collections::HashMap;
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Firer {
+    pub template: u32,
+    pub house: u32,
+}
+
+#[derive(Clone, Copy)]
+struct Observation {
+    entity: Entity,
+    frame: u64,
+    previous: Option<Quaternion>,
+    current: Option<Quaternion>,
+    firer: Option<Firer>,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct VoxelTracker {
+    entries: HashMap<Handle, Observation>,
+}
+
+impl VoxelTracker {
+    pub fn observe(&mut self, config: &VisualConfig, frame: &RenderFramePacket, cues: &[Cue]) {
+        // An owner is admitted only if that source is visible in this packet.
+        // Full handles prevent a reused source slot from supplying another owner.
+        let mut launches = HashMap::new();
+        if cues.iter().any(|cue| {
+            let CueKind::ProjectileLaunched {
+                projectile,
+                template,
+                ..
+            } = cue.kind
+            else {
+                return false;
+            };
+            cue.frame == frame.frame
+                && config
+                    .definition(template)
+                    .and_then(|def| def.voxel_pose)
+                    .is_some_and(|pose| pose.firers_palette)
+                && frame
+                    .entities
+                    .iter()
+                    .any(|entity| entity.handle == projectile && entity.template_id == template)
+        }) {
+            let owners: HashMap<_, _> = frame
+                .entities
+                .iter()
+                .map(|entity| {
+                    (
+                        entity.handle,
+                        Firer {
+                            template: entity.template_id,
+                            house: entity.house,
+                        },
+                    )
+                })
+                .collect();
+            for cue in cues {
+                if cue.frame != frame.frame {
+                    continue;
+                }
+                if let CueKind::ProjectileLaunched {
+                    projectile,
+                    template,
+                    source,
+                    ..
+                } = cue.kind
+                    && config
+                        .definition(template)
+                        .and_then(|def| def.voxel_pose)
+                        .is_some_and(|pose| pose.firers_palette)
+                    && let Some(owner) = owners.get(&source)
+                {
+                    launches.insert(projectile, (template, *owner));
+                }
+            }
+        }
+        for entity in &frame.entities {
+            let Some(settings) = config
+                .definition(entity.template_id)
+                .and_then(|def| def.voxel_pose)
+                .filter(|settings| settings.velocity || settings.firers_palette)
+            else {
+                continue;
+            };
+            if let Some(old) = self.entries.get_mut(&entity.handle)
+                && old.frame == frame.frame
+                && old.entity.template_id == entity.template_id
+                && old.entity.teleport_seq == entity.teleport_seq
+            {
+                if let Some((template, firer)) = launches.get(&entity.handle)
+                    && *template == entity.template_id
+                {
+                    old.firer = Some(*firer);
+                }
+                continue;
+            }
+            let identity = self.entries.get(&entity.handle).copied().filter(|old| {
+                old.entity.template_id == entity.template_id
+                    && old.frame.checked_add(1) == Some(frame.frame)
+            });
+            let old = identity.filter(|old| can_interpolate(&old.entity, entity));
+            let motion = old.and_then(|old| {
+                if old.entity.x == entity.x && old.entity.y == entity.y && old.entity.z != entity.z
+                {
+                    let yaw = old.current.map_or(
+                        f32::from(entity.facing) * std::f32::consts::TAU / 65536.0,
+                        |rotation| rotation.angles().0 * std::f32::consts::TAU,
+                    );
+                    let pitch = if entity.z > old.entity.z {
+                        std::f32::consts::FRAC_PI_2
+                    } else {
+                        -std::f32::consts::FRAC_PI_2
+                    };
+                    Some(Quaternion::yaw_pitch(yaw, pitch))
+                } else {
+                    velocity_orientation(
+                        [old.entity.x, old.entity.y, old.entity.z],
+                        [entity.x, entity.y, entity.z],
+                    )
+                }
+            });
+            let current = if settings.velocity {
+                motion.or_else(|| old.and_then(|old| old.current))
+            } else {
+                None
+            };
+            let previous =
+                current.and_then(|current| old.and_then(|old| old.current).or(Some(current)));
+            let firer = launches
+                .get(&entity.handle)
+                .filter(|(template, _)| *template == entity.template_id)
+                .map(|(_, firer)| *firer)
+                .or_else(|| identity.and_then(|old| old.firer));
+            self.entries.insert(
+                entity.handle,
+                Observation {
+                    entity: *entity,
+                    frame: frame.frame,
+                    previous,
+                    current,
+                    firer,
+                },
+            );
+        }
+        self.entries.retain(|_, item| item.frame == frame.frame);
+    }
+
+    pub fn orientation(&self, handle: Handle, alpha: f32) -> Option<(u16, i16, i16)> {
+        let entry = self.entries.get(&handle)?;
+        Some(
+            entry
+                .previous
+                .unwrap_or(entry.current?)
+                .slerp(entry.current?, alpha)
+                .quantized(),
+        )
+    }
+
+    pub fn firer(&self, handle: Handle) -> Option<Firer> {
+        self.entries.get(&handle)?.firer
+    }
+
+    pub fn overrides(
+        &self,
+        def: &VisualDef,
+        entity: &Entity,
+        facing: u16,
+        previous: Option<u16>,
+        alpha: f32,
+    ) -> VoxelOverrides {
+        let Some(settings) = def.voxel_pose else {
+            return VoxelOverrides::default();
+        };
+        let orientation = if settings.velocity {
+            self.orientation(entity.handle, if settings.slerp { alpha } else { 1.0 })
+        } else if settings.slerp {
+            previous.map(|old| {
+                let angle = |heading: u16| {
+                    Quaternion::yaw_pitch(f32::from(heading) * std::f32::consts::TAU / 65536.0, 0.0)
+                };
+                angle(old).slerp(angle(facing), alpha).quantized()
+            })
+        } else {
+            None
+        };
+        VoxelOverrides {
+            orientation,
+            firer: self
+                .firer(entity.handle)
+                .map(|value| (value.template, value.house)),
+        }
+    }
+}

@@ -26,11 +26,22 @@ impl VisualConfig {
         if text.len() > MAX_CONFIG_BYTES {
             return Err(error(source, "", 0, "visual INI exceeds size limit"));
         }
-        let (terrain_sections, sections): (Vec<_>, Vec<_>) =
+        let (animation_sections, sections): (Vec<_>, Vec<_>) =
             ini::sections(source, text, usize::MAX)?
                 .into_iter()
-                .partition(|entry| entry.name.starts_with("TerrainShadow:"));
+                .partition(|entry| {
+                    entry.name.starts_with("Animation:")
+                        || entry.name.starts_with("AnimationBinding:")
+                });
+        let animations = super::animations::compile(source, animation_sections, rules, symbols)?;
+        let (terrain_sections, sections): (Vec<_>, Vec<_>) = sections
+            .into_iter()
+            .partition(|entry| entry.name.starts_with("TerrainShadow:"));
         let terrain_shadows = super::terrain_shadow::compile(source, terrain_sections)?;
+        let (emitter_sections, sections): (Vec<_>, Vec<_>) = sections
+            .into_iter()
+            .partition(|entry| entry.name.starts_with("Emitter:"));
+        let emitters = super::emitter::compile(source, emitter_sections, rules, symbols)?;
         let (discovery_sections, mut sections): (Vec<_>, Vec<_>) =
             sections.into_iter().partition(|entry| {
                 entry.name == "VisualAssets" || entry.name.starts_with("AssetProfile:")
@@ -48,6 +59,8 @@ impl VisualConfig {
         });
         let mut sequences = BTreeMap::new();
         let mut result = Self {
+            animations,
+            emitters,
             asset_profile,
             alternate_defs: vec![None; rules.templates().len()],
             terrain_shadows,

@@ -194,6 +194,14 @@ pub(super) fn compile(
         ));
     }
     let vxl = matches!(kind, VisualKind::Vxl { .. });
+    let voxel_pose = super::super::voxel_pose::compile(
+        fields,
+        source,
+        section,
+        line,
+        vxl,
+        layer_name.is_some(),
+    )?;
     if vxl && discovery.is_some() {
         return Err(error(
             source,
@@ -602,6 +610,7 @@ pub(super) fn compile(
         (true, false)
     };
     let visual = VisualDef {
+        y_sort: 0,
         template_id: template.0,
         template_name: name.into(),
         kind,
@@ -614,6 +623,7 @@ pub(super) fn compile(
         pick_through,
         connectivity,
         vpl,
+        voxel_pose,
         anchor,
         depth_mode,
         body_half,

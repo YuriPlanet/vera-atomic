@@ -4,6 +4,7 @@
 //! Bounded CPU voxel rendering. Optional VPL shading uses native flat-facing
 //! light pages; the cube rasterizer remains an approximation of retail.
 mod lighting;
+pub mod pose;
 mod shadow;
 use engine_assets::{
     hva_file::HvaFile,
@@ -150,6 +151,22 @@ pub fn rasterize_with_lighting(
     facing: u16,
     vpl: Option<&VplFile>,
 ) -> Result<VoxelFrame, VoxelError> {
+    rasterize_with_pose(vxl, hva, palette, frame, facing, vpl, None)
+}
+
+/// Apply a client-only orientation and pivot chain to HVA-transformed voxels.
+pub fn rasterize_with_pose(
+    vxl: &VxlFile,
+    hva: &HvaFile,
+    palette: &Palette,
+    frame: u32,
+    facing: u16,
+    vpl: Option<&VplFile>,
+    pose: Option<pose::VoxelPose>,
+) -> Result<VoxelFrame, VoxelError> {
+    if pose.is_some_and(|value| value.scale_percent == 0 || value.scale_percent > 400) {
+        return Err(VoxelError::InvalidGeometry);
+    }
     let count = vxl.limbs.len();
     if count == 0
         || count > DECODE_LIMITS.max_limbs
@@ -179,6 +196,16 @@ pub fn rasterize_with_lighting(
     }
     let (cx, sy) = HEADING[usize::from(facing_index(facing))];
     let heading = (cx as f32 / 32768.0, sy as f32 / 32768.0);
+    let prepared_pose = pose.map(pose::PreparedPose::new);
+    let project_model = |point, matrix: &[f32; 12]| {
+        if let Some(pose) = &prepared_pose {
+            let transformed = pose.model_point(point, matrix, scale);
+            const IDENTITY: [f32; 12] = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
+            project(transformed, &IDENTITY, 1.0, (1.0, 0.0))
+        } else {
+            project(point, matrix, scale, heading)
+        }
+    };
     let mut minimum = [f32::INFINITY; 2];
     let mut maximum = [f32::NEG_INFINITY; 2];
     let mut total_voxels = 0usize;
@@ -208,7 +235,7 @@ pub fn rasterize_with_lighting(
             let p = std::array::from_fn(|i| {
                 limb.bounds[i + if corner & (1 << i) == 0 { 0 } else { 3 }]
             });
-            let p = project(p, matrix, scale, heading);
+            let p = project_model(p, matrix);
             if !valid(p.x) || !valid(p.y) || !valid(p.depth) {
                 return Err(VoxelError::InvalidGeometry);
             }
@@ -281,7 +308,7 @@ pub fn rasterize_with_lighting(
                         + (f32::from(coords[i]) + if corner & (1 << i) == 0 { 0.0 } else { 1.0 })
                             * step[i]
                 });
-                project(p, matrix, scale, heading)
+                project_model(p, matrix)
             });
             let rgba = if index == 0 {
                 [0, 0, 0, 0]
@@ -301,7 +328,7 @@ pub fn rasterize_with_lighting(
             // Very small projected cubes may cover no pixel center.
             let center =
                 std::array::from_fn(|i| limb.bounds[i] + (f32::from(coords[i]) + 0.5) * step[i]);
-            canvas.point(project(center, matrix, scale, heading), rgba)?;
+            canvas.point(project_model(center, matrix), rgba)?;
         }
     }
     // A zero index clears any farther voxel in the local visibility map, then

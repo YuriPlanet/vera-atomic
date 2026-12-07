@@ -15,163 +15,14 @@ use engine_assets::pal_file::Palette;
 use engine_render_proto::Entity;
 use std::sync::Arc;
 
-struct Projection {
-    facing: u16,
-    material: u32,
-    ramp: Option<u8>,
+pub(super) struct Projection {
+    pub(super) facing: u16,
+    pub(super) material: u32,
+    pub(super) ramp: Option<u8>,
+    pub(super) overrides: super::VoxelOverrides,
 }
 
 impl VisualAssets {
-    /// Resolve the current authored pose; output shares cached sprite pixels.
-    pub fn resolve_frame(
-        &mut self,
-        config: &VisualConfig,
-        entity: &Entity,
-        pose: VisualPose,
-    ) -> Result<ResolvedVisual, VisualError> {
-        self.resolve_frame_on_ramp(config, entity, pose, None)
-    }
-
-    pub fn resolve_frame_on_ramp(
-        &mut self,
-        config: &VisualConfig,
-        entity: &Entity,
-        pose: VisualPose,
-        ramp: Option<u8>,
-    ) -> Result<ResolvedVisual, VisualError> {
-        self.resolve_frame_variant_on_ramp(config, entity, pose, ramp, false)
-    }
-
-    /// Select a loaded alternate only when its observed presentation condition holds.
-    pub fn resolve_frame_variant_on_ramp(
-        &mut self,
-        config: &VisualConfig,
-        entity: &Entity,
-        pose: VisualPose,
-        ramp: Option<u8>,
-        alternate: bool,
-    ) -> Result<ResolvedVisual, VisualError> {
-        let def = config.definition(entity.template_id).ok_or_else(|| {
-            error(
-                "visual",
-                format!("no visual definition for template {}", entity.template_id),
-            )
-        })?;
-        let selected = alternate
-            .then(|| {
-                self.material_by_alternate
-                    .get(entity.template_id as usize)
-                    .and_then(Option::as_ref)
-            })
-            .flatten();
-        let def = if selected.is_some() {
-            config
-                .alternate_defs
-                .get(entity.template_id as usize)
-                .and_then(Option::as_ref)
-                .ok_or_else(|| error(&def.image, "alternate definition was not loaded"))?
-        } else {
-            def
-        };
-        let material = selected
-            .or_else(|| {
-                self.material_by_template
-                    .get(entity.template_id as usize)
-                    .and_then(Option::as_ref)
-            })
-            .ok_or_else(|| error(&def.image, "visual definition was not loaded"))?;
-        if !material.matches(def) {
-            return Err(error(
-                &def.image,
-                "visual configuration differs from loaded assets",
-            ));
-        }
-        let material = material.id;
-        self.resolve_def(
-            config,
-            Some(entity),
-            pose,
-            def,
-            Projection {
-                facing: entity.facing,
-                material,
-                ramp,
-            },
-        )
-    }
-
-    /// Resolve one attached part with the same bounded caches as its primary image.
-    pub fn resolve_layer(
-        &mut self,
-        config: &VisualConfig,
-        entity: &Entity,
-        index: usize,
-        pose: VisualPose,
-    ) -> Result<ResolvedVisual, VisualError> {
-        self.resolve_layer_on_ramp(config, entity, index, pose, None)
-    }
-
-    pub fn resolve_layer_on_ramp(
-        &mut self,
-        config: &VisualConfig,
-        entity: &Entity,
-        index: usize,
-        pose: VisualPose,
-        ramp: Option<u8>,
-    ) -> Result<ResolvedVisual, VisualError> {
-        let layer = config
-            .layers(entity.template_id)
-            .get(index)
-            .ok_or_else(|| error("visual", "unknown layer"))?;
-        if matches!(layer.visual.depth_mode, ShpDepthMode::Building(_)) {
-            let primary = self
-                .material_by_template
-                .get(entity.template_id as usize)
-                .and_then(Option::as_ref);
-            if !config
-                .definition(entity.template_id)
-                .zip(primary)
-                .is_some_and(|(def, binding)| {
-                    binding.matches(def) && self.materials[binding.id as usize].matches_shape(def)
-                })
-            {
-                return Err(error(
-                    &layer.visual.image,
-                    "primary Building depth differs from loaded assets",
-                ));
-            }
-        }
-        let facing = if layer.turret_facing {
-            entity.turret_facing.unwrap_or(entity.facing)
-        } else {
-            entity.facing
-        };
-        let material = self
-            .material_by_layer
-            .get(entity.template_id as usize)
-            .and_then(|layers| layers.get(index))
-            .and_then(Option::as_ref)
-            .ok_or_else(|| error(&layer.visual.image, "visual layer was not loaded"))?;
-        if !material.matches(&layer.visual) {
-            return Err(error(
-                &layer.visual.image,
-                "visual configuration differs from loaded assets",
-            ));
-        }
-        let material = material.id;
-        self.resolve_def(
-            config,
-            Some(entity),
-            pose,
-            &layer.visual,
-            Projection {
-                facing,
-                material,
-                ramp,
-            },
-        )
-    }
-
     /// Resolve a positive resource amount to its authored SHP stage.
     pub fn resolve_resource(
         &mut self,
@@ -218,12 +69,13 @@ impl VisualAssets {
                 facing: 0,
                 material,
                 ramp: None,
+                overrides: super::VoxelOverrides::default(),
             },
         )
         .map(Some)
     }
 
-    fn resolve_def(
+    pub(super) fn resolve_def(
         &mut self,
         config: &VisualConfig,
         entity: Option<&Entity>,
@@ -235,6 +87,7 @@ impl VisualAssets {
             facing,
             material: material_id,
             ramp,
+            overrides,
         } = projection;
         if self.asset_profile != config.asset_profile {
             return Err(error(
@@ -359,19 +212,48 @@ impl VisualAssets {
         if def.body_half && matches!(def.kind, VisualKind::Shp) {
             frame = super::building::body_frame(frame, self.shps[&material.image].frames.len());
         }
-        let house = entity
-            .filter(|_| def.remap == Remap::House)
-            .map(|entity| entity.house);
-        let colors = house
-            .map(|house| {
-                config.house_colors(house).ok_or_else(|| {
-                    error(
-                        &def.image,
-                        format!("missing remap colors for House {house}"),
-                    )
-                })
+        let firer_mode = def
+            .voxel_pose
+            .is_some_and(|settings| settings.firers_palette);
+        let firer = if firer_mode {
+            overrides.firer.and_then(|(template, house)| {
+                let binding = self.material_by_template.get(template as usize)?.as_ref()?;
+                if !config
+                    .definition(template)
+                    .is_some_and(|source| binding.matches(source))
+                {
+                    return None;
+                }
+                let palette = &self.materials[binding.id as usize].palette;
+                Some((*self.palette_ids.get(palette)?, config.house_colors(house)?))
             })
-            .transpose()?;
+        } else {
+            None
+        };
+        let palette_id = firer.map_or_else(
+            || {
+                self.palette_ids
+                    .get(&material.palette)
+                    .copied()
+                    .ok_or_else(|| error(&def.palette, "palette was not loaded"))
+            },
+            |(palette_id, _)| Ok(palette_id),
+        )?;
+        let colors = if let Some((_, colors)) = firer {
+            Some(colors)
+        } else {
+            entity
+                .filter(|_| def.remap == Remap::House)
+                .map(|entity| {
+                    config.house_colors(entity.house).ok_or_else(|| {
+                        error(
+                            &def.image,
+                            format!("missing remap colors for House {}", entity.house),
+                        )
+                    })
+                })
+                .transpose()?
+        };
         let remap = colors.map(|colors| {
             let mut bytes = [0; 48];
             for (chunk, color) in bytes.as_chunks_mut::<3>().0.iter_mut().zip(colors) {
@@ -379,15 +261,37 @@ impl VisualAssets {
             }
             bytes
         });
+        let voxel_pose = def.voxel_pose.map(|settings| {
+            let (yaw, pitch, roll) =
+                overrides
+                    .orientation
+                    .unwrap_or((facing.wrapping_add(128) & 0xff00, 0, 0));
+            voxel::pose::VoxelPose {
+                yaw,
+                pitch: i32::from(pitch)
+                    .saturating_add(i32::from(settings.pitch))
+                    .clamp(-16384, 16384) as i16,
+                roll,
+                body_yaw: entity.map_or(yaw, |entity| entity.facing.wrapping_add(128) & 0xff00),
+                turret_offset: settings.turret_offset,
+                barrel_pivot: settings.barrel_pivot,
+                scale_pivot: settings.scale_pivot,
+                scale_percent: settings.scale_percent,
+            }
+        });
         let key = FrameKey {
             material: material_id,
             frame,
             heading: if matches!(def.kind, VisualKind::Vxl { .. }) {
-                u16::from(voxel::facing_index(heading)) * 2048
+                u16::from(voxel::facing_index(
+                    voxel_pose.map_or(heading, |pose| pose.yaw),
+                )) * 2048
             } else {
                 0
             },
             remap,
+            voxel_pose,
+            palette_id,
         };
         let airborne = entity.is_some_and(|e| e.layer == engine_render_proto::Layer::Air);
         let shadow = if airborne && def.shadow_image.is_some() {
@@ -430,15 +334,18 @@ impl VisualAssets {
                 shadow,
             });
         }
+        let palette_name = &self.palette_names[key.palette_id as usize];
         let palette = self
             .palettes
-            .get(&material.palette)
+            .get(palette_name)
             .ok_or_else(|| error(&def.palette, "palette was not loaded"))?;
         let palette = match colors {
             Some(colors) => palette.with_house_colors(colors),
             None => palette.clone(),
         };
-        let sprite = self.render(def, &key, &palette)?;
+        let sprite = self
+            .render(def, &key, &palette)?
+            .with_sort_adjust(def.y_sort);
         if !sprite.valid() {
             return Err(error(
                 &def.image,
@@ -685,9 +592,16 @@ impl VisualAssets {
                             .ok_or_else(|| error(name, "VPL was not loaded"))
                     })
                     .transpose()?;
-                let image =
-                    voxel::rasterize_with_lighting(vxl, hva, palette, key.frame, key.heading, vpl)
-                        .map_err(|e| error(&def.image, e.to_string()))?;
+                let image = voxel::rasterize_with_pose(
+                    vxl,
+                    hva,
+                    palette,
+                    key.frame,
+                    key.heading,
+                    vpl,
+                    key.voxel_pose,
+                )
+                .map_err(|e| error(&def.image, e.to_string()))?;
                 let pixels = image.width as usize * image.height as usize;
                 if pixels > self.limits.max_frame_pixels {
                     return Err(error(&def.image, "frame pixel budget exhausted"));

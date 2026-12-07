@@ -10,7 +10,7 @@ use crate::window::{
     },
     hud, inspector, outcome,
     sidebar::LOCAL_HOUSE,
-    visuals::{append_effects, append_meters, append_target_indicator},
+    visuals::{append_effects_interpolated, append_meters, append_target_indicator},
 };
 use crate::{
     geometry,
@@ -136,12 +136,13 @@ impl App {
                     .and_then(|start| controls::clipped_drag(tactical, start, self.cursor)),
                 self.patrol.as_deref().unwrap_or(&[]),
             );
-            append_effects(
+            append_effects_interpolated(
                 &mut draws,
                 camera,
                 &self.terrain_index,
                 &self.visuals,
                 self.frame.frame,
+                alpha,
             );
             append_meters(
                 &mut draws,

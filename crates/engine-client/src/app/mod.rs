@@ -7,5 +7,5 @@ pub mod retail;
 pub mod scenario;
 pub mod session;
 #[cfg(test)]
-mod skirmish;
+pub(crate) mod skirmish;
 pub mod suites;

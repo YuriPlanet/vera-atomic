@@ -340,4 +340,7 @@ fn vertex_buffer(device: &wgpu::Device, data: &[u8], label: &str) -> wgpu::Buffe
 mod tests;
 
 #[cfg(test)]
+mod animation_tests;
+
+#[cfg(test)]
 mod darken_tests;

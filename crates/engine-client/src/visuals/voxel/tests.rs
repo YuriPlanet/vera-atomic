@@ -44,6 +44,23 @@ fn sample() -> (VxlFile, HvaFile, Palette) {
 }
 
 #[test]
+fn posed_voxel_raster_changes_geometry_and_validates_scale() {
+    let (vxl, hva, palette) = sample();
+    let base = rasterize(&vxl, &hva, &palette, 0, 0).unwrap();
+    let mut pose = super::pose::VoxelPose::flat(0);
+    pose.pitch = 8192;
+    pose.barrel_pivot = [2, 0, 0];
+    pose.scale_percent = 150;
+    let angled = rasterize_with_pose(&vxl, &hva, &palette, 0, 0, None, Some(pose)).unwrap();
+    assert_ne!(base, angled);
+    pose.scale_percent = 0;
+    assert_eq!(
+        rasterize_with_pose(&vxl, &hva, &palette, 0, 0, None, Some(pose)),
+        Err(VoxelError::InvalidGeometry)
+    );
+}
+
+#[test]
 fn projected_shadow_uses_frame_zero_selected_section_and_ground_pose() {
     let (vxl, mut hva, _) = sample();
     let flat = rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), false).unwrap();

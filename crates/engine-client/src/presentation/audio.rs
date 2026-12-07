@@ -76,6 +76,7 @@ pub struct AudioConfig {
     pub(crate) tag_edges: BTreeMap<(u32, AudioEvent), u32>,
     pub(crate) power_counter: Option<u32>,
     pub(crate) power_demand_counter: Option<u32>,
+    pub(crate) animation_sounds: BTreeMap<String, (Option<u32>, Option<u32>)>,
 }
 
 impl Default for AudioConfig {
@@ -89,12 +90,31 @@ impl Default for AudioConfig {
             tag_edges: BTreeMap::new(),
             power_counter: None,
             power_demand_counter: None,
+            animation_sounds: BTreeMap::new(),
         }
     }
 }
 
 impl AudioConfig {
     pub const MAX_BYTES: usize = 1024 * 1024;
+
+    #[cfg(feature = "window")]
+    pub(crate) fn trigger_animation(
+        &self,
+        name: &str,
+        start: bool,
+        frame: u64,
+        sequence: u32,
+        position: Point,
+    ) -> Option<AudioTrigger> {
+        let &(first, last) = self.animation_sounds.get(name)?;
+        Some(AudioTrigger {
+            frame,
+            sequence,
+            sound: if start { first? } else { last? },
+            position,
+        })
+    }
 
     pub fn sound(&self, id: u32) -> Option<&AudioSound> {
         self.sounds.get(id as usize)

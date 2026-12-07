@@ -41,6 +41,7 @@ pub(crate) enum SpriteBlend {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpriteFrame {
+    sort_adjust: i32,
     pub width: u32,
     pub height: u32,
     /// Image origin in pixels relative to the projected entity anchor.
@@ -74,6 +75,7 @@ impl SpriteFrame {
             }
         }
         Self {
+            sort_adjust: 0,
             width,
             height,
             offset_x,
@@ -109,6 +111,15 @@ impl SpriteFrame {
 
     pub fn rgba(&self) -> &[u8] {
         &self.rgba
+    }
+
+    pub(crate) fn with_sort_adjust(mut self, value: i32) -> Self {
+        self.sort_adjust = value;
+        self
+    }
+
+    pub(crate) fn sort_adjust(&self) -> f32 {
+        self.sort_adjust as f32
     }
 
     pub fn depth(&self) -> &[f32] {
@@ -212,7 +223,11 @@ pub fn pick(
         .filter(|(_, index)| !scene.instances[*index].transparent())
         .max_by(|a, b| {
             if a.0 == b.0 {
-                a.1.cmp(&b.1)
+                scene.instances[a.1]
+                    .frame
+                    .sort_adjust()
+                    .total_cmp(&scene.instances[b.1].frame.sort_adjust())
+                    .then(a.1.cmp(&b.1))
             } else {
                 a.0.total_cmp(&b.0)
             }
@@ -227,10 +242,13 @@ pub fn pick(
         .filter_map(candidate)
         .filter(|(depth, index)| scene.instances[*index].transparent() && *depth >= threshold)
         .max_by(|a, b| {
-            depth_mode
-                .at(scene.instances[a.1].position)
-                .total_cmp(&depth_mode.at(scene.instances[b.1].position))
-                .then(a.1.cmp(&b.1))
+            (depth_mode.at(scene.instances[a.1].position)
+                + scene.instances[a.1].frame.sort_adjust())
+            .total_cmp(
+                &(depth_mode.at(scene.instances[b.1].position)
+                    + scene.instances[b.1].frame.sort_adjust()),
+            )
+            .then(a.1.cmp(&b.1))
         });
     let (_, index) = transparent.or(opaque)?;
     let top = &scene.instances[index];

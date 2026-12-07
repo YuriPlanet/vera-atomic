@@ -28,6 +28,17 @@ Atomic 基线为 `30b378e`，参考项目为 `2b49b6823`。本节记录实施前
 | 步兵动作与朝向 | `src/rules/infantry_sequence.rs` 定义 42 个动作和帧跨度，`src/sim/animation.rs` 选择实用动作和步兵朝向帧组，`src/app/presentation/instances/shp.rs` 取帧绘制。 | 验收 42 动作结构、32 向帧组映射、8 向相位、重叠帧组、已有手写序列、涉水动作与死亡切换。Atomic 只根据现有可观察数据及作者配置选择动作。 |
 | 建筑部件与动画 | `src/app/presentation/instances/shp.rs` 提交地基、门和主体，`src/render/native_z.rs` 定义地基宽度门限，`src/rules/art_data.rs` 与 `src/sim/building_art.rs` 提供动作槽选择。`src/render/tactical_draw_plan.rs` 决定部件顺序。 | 核对主体帧的前半区、地基宽 7 与 8 的深度差异、地基随主体帧、屋顶及地面门和黄血阈值。验收建造、部署、出售的表现替换和多状态槽组合，检查遮挡、拾取及状态切换。 |
 
+## M5-P3 实施前核对
+
+Atomic 基线为 `a52dc49`，参考项目为 `2b49b6823`。SHP 动画、粒子和体素姿态均由 Atomic 原生配置与现有只读观测驱动。以下为实现前的源码与验收范围。
+
+| 环节 | `vera-mod-base` 调用路径 | 可观测规格与验收范围 |
+| :--- | :--- | :--- |
+| 命中、开火和多格摧毁 | `src/sim/combat/detonation_anim.rs` 选择命中动画，`src/app/presentation/fire_effects.rs` 从炮口发出开火表现，`src/sim/combat/destruction_effects.rs` 按建筑地基安排爆炸。 | 用已提交的命中、开火和摧毁提示验证动画触发、炮口定位、附着和多格延时。素材与列表由 Atomic 配置。 |
+| 透明、深度、排序与声音 | `src/app/presentation/instances/anim_draw.rs` 提交 Flat、Tiled 与透明动画；`src/app/presentation/instances/helpers.rs` 和 `src/sim/anim_class/object.rs` 分别提供深度与排序调整；`src/sim/anim_class/ai.rs` 与 `src/sim/anim_class/lifecycle.rs` 提供起止声音。 | 合成离屏场景核对透明档位、平贴、竖向重复、深度遮挡与同格排序。动画生命周期测试核对起止音、失去附着目标和容量边界。 |
+| 跟随粒子 | `src/sim/particles/system_ai.rs` 调度 `src/sim/particles/smoke.rs` 的移动跟随与周期发射，`src/sim/particles/fire.rs` 读取发射者及目标。`src/app/presentation/instances/overlays.rs` 调用 `src/app/presentation/instances/particles.rs` 绘制存活粒子。 | 用在移动的发射者、切换目标和离场行为验证持续创建、停止发射及剩余粒子寿命。以亚帧位置检查平滑，并用真实快照验证句柄隔离。 |
+| 体素姿态与来源色盘 | `src/app/presentation/instances/projectiles.rs` 读弹体资料和发射者色盘，`src/render/vxl_raster.rs` 变换弹体和炮管，`src/render/vxl_native.rs` 组合姿态与 HVA。`src/map/voxel_pose.rs`、`src/map/voxel_slope.rs` 提供四元数插值与绘制矩阵。 | 测试速度向量的水平及俯仰角、枢轴平移和缩放、邻接朝向跨零插值与发射者色盘。用连续观测、间断和零速度覆盖姿态回退。 |
+
 ## 主要差异（历史）
 
 | 环节 | Atomic | vera-mod-base | 可观察影响与证据范围 |

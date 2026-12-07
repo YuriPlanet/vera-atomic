@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     Camera,
@@ -19,12 +19,15 @@ use engine_render_proto::{
 };
 
 mod animation;
+mod animation_pool;
 mod building;
 #[cfg(test)]
 mod building_tests;
 mod cloak;
 mod connectivity;
+mod cue_effects;
 mod effects;
+mod emitters;
 mod extended;
 mod gauges;
 mod illumination;
@@ -43,7 +46,10 @@ mod shadow;
 #[cfg(test)]
 mod skirmish_tests;
 mod subframe;
+mod voxel_pose;
+#[cfg(test)]
 pub use effects::append_effects;
+pub use effects::append_effects_interpolated;
 use effects::{Effect, Shape, Smudges};
 pub use gauges::{append_meters, meter_colors};
 pub(super) use illumination::SceneLighting;
@@ -59,6 +65,8 @@ pub struct SceneVisuals {
     pub sprites: SpriteScene,
     pub authored_sprites: usize,
     animation: animation::Animation,
+    voxel_tracker: voxel_pose::VoxelTracker,
+    animation_pool: animation_pool::Pool,
     building: building::Slots,
     cloak: cloak::CloakFades,
     state_tints: extended::StateTints,
@@ -68,6 +76,7 @@ pub struct SceneVisuals {
     infantry_water: Option<infantry::WaterIndex>,
     marker_samples: Vec<(usize, usize)>,
     effects: Vec<Effect>,
+    emitters: emitters::Emitters,
     smudges: Smudges,
 }
 
@@ -133,14 +142,43 @@ impl SceneVisuals {
         self.assets.as_ref().map(|(config, _)| config)
     }
 
+    pub(super) fn take_animation_audio(
+        &mut self,
+        audio: Option<&crate::presentation::audio::AudioConfig>,
+        frame: u64,
+    ) -> Vec<engine_render_proto::fx::AudioTrigger> {
+        self.animation_pool
+            .take_sounds()
+            .into_iter()
+            .filter_map(|event| {
+                audio?.trigger_animation(
+                    &event.name,
+                    event.start,
+                    event.frame.max(frame),
+                    event.sequence,
+                    event.position,
+                )
+            })
+            .collect()
+    }
+
     pub fn copy_transients(&mut self, previous: &Self) {
         self.animation.copy_transients(&previous.animation);
+        self.voxel_tracker.clone_from(&previous.voxel_tracker);
+        if self
+            .config()
+            .zip(previous.config())
+            .is_some_and(|(a, b)| a.animations == b.animations)
+        {
+            self.animation_pool.copy_from(&previous.animation_pool);
+        }
         self.building =
             building::Slots::compatible(&previous.building, previous.config(), self.config());
         self.cloak.clone_from(&previous.cloak);
         self.state_tints.clone_from(&previous.state_tints);
         self.debris.clone_from(&previous.debris);
         self.effects.clone_from(&previous.effects);
+        self.emitters = emitters::Emitters::compatible(&previous.emitters, self.config());
         self.smudges.copy_from(&previous.smudges);
     }
 
@@ -184,6 +222,9 @@ impl SceneVisuals {
             self.infantry_water = Some(infantry::WaterIndex::new(host, needed));
         }
         let now = frame.frame;
+        if let Some((config, _)) = &self.assets {
+            self.voxel_tracker.observe(config, frame, cues);
+        }
         self.effects.retain(|effect| effect.opacity(now) > 0.0);
         self.debris.retain_at(now);
         self.smudges.retain_at(now);
@@ -270,6 +311,7 @@ impl SceneVisuals {
             self.animation
                 .append_deaths(config, assets, &mut self.sprites, now)?;
         }
+        self.emitters.begin_observation();
         for (entity_index, entity) in frame.entities.iter().enumerate() {
             let position = world(Point {
                 x: entity.x,
@@ -285,6 +327,9 @@ impl SceneVisuals {
             {
                 let sprite = self.animation.sample(config, *entity, now);
                 let entity = &sprite.entity;
+                if !config.emitters(entity.template_id).is_empty() {
+                    self.emitters.record_pose(entity);
+                }
                 let started = sprite.firing_since;
                 let moving = sprite.moving_since;
                 let layers = config.layers(entity.template_id);
@@ -322,8 +367,15 @@ impl SceneVisuals {
                     )
                 } else {
                     (
-                        assets
-                            .resolve_frame_variant_on_ramp(config, entity, pose, ramp, alternate)?,
+                        assets.resolve_frame_with_voxel(
+                            config,
+                            entity,
+                            pose,
+                            ramp,
+                            alternate,
+                            self.voxel_tracker
+                                .overrides(def, entity, entity.facing, None, 1.0),
+                        )?,
                         pose,
                         None,
                     )
@@ -382,12 +434,24 @@ impl SceneVisuals {
                         sprite
                             .previous_body_facing
                             .filter(|&old| old != entity.facing)
-                    } {
+                    }
+                    .or_else(|| {
+                        (layer.turret_facing
+                            && layer
+                                .visual
+                                .voxel_pose
+                                .is_some_and(|settings| settings.turret_offset != [0; 3])
+                            && sprite
+                                .previous_body_facing
+                                .is_some_and(|old| old != entity.facing))
+                        .then_some(entity.turret_facing.unwrap_or(entity.facing))
+                    }) {
                         if let Some(shadow_index) = shadow_index {
                             self.body_samples.push(subframe::Sample {
                                 index: shadow_index,
                                 entity: *entity,
                                 previous,
+                                previous_body: sprite.previous_body_facing,
                                 pose: layer_pose,
                                 layer: Some(index),
                                 turret: layer.turret_facing,
@@ -400,6 +464,7 @@ impl SceneVisuals {
                             index: self.sprites.instances.len(),
                             entity: *entity,
                             previous,
+                            previous_body: sprite.previous_body_facing,
                             pose: layer_pose,
                             layer: Some(index),
                             turret: layer.turret_facing,
@@ -438,12 +503,20 @@ impl SceneVisuals {
                 if let Some(previous) = sprite
                     .previous_body_facing
                     .filter(|&old| old != entity.facing)
+                    .or_else(|| {
+                        def.voxel_pose
+                            .is_some_and(|settings| settings.velocity && settings.slerp)
+                            .then(|| self.voxel_tracker.orientation(entity.handle, 1.0))
+                            .flatten()
+                            .map(|_| entity.facing)
+                    })
                 {
                     if let Some(index) = shadow_index {
                         self.body_samples.push(subframe::Sample {
                             index,
                             entity: *entity,
                             previous,
+                            previous_body: sprite.previous_body_facing,
                             pose,
                             layer: body_layer,
                             turret: false,
@@ -456,6 +529,7 @@ impl SceneVisuals {
                         index: self.sprites.instances.len(),
                         entity: *entity,
                         previous,
+                        previous_body: sprite.previous_body_facing,
                         pose,
                         layer: body_layer,
                         turret: false,
@@ -529,12 +603,24 @@ impl SceneVisuals {
                         sprite
                             .previous_body_facing
                             .filter(|&old| old != entity.facing)
-                    } {
+                    }
+                    .or_else(|| {
+                        (layer.turret_facing
+                            && layer
+                                .visual
+                                .voxel_pose
+                                .is_some_and(|settings| settings.turret_offset != [0; 3])
+                            && sprite
+                                .previous_body_facing
+                                .is_some_and(|old| old != entity.facing))
+                        .then_some(entity.turret_facing.unwrap_or(entity.facing))
+                    }) {
                         if let Some(shadow_index) = shadow_index {
                             self.body_samples.push(subframe::Sample {
                                 index: shadow_index,
                                 entity: *entity,
                                 previous,
+                                previous_body: sprite.previous_body_facing,
                                 pose: layer_pose,
                                 layer: Some(index),
                                 turret: layer.turret_facing,
@@ -547,6 +633,7 @@ impl SceneVisuals {
                             index: self.sprites.instances.len(),
                             entity: *entity,
                             previous,
+                            previous_body: sprite.previous_body_facing,
                             pose: layer_pose,
                             layer: Some(index),
                             turret: layer.turret_facing,
@@ -598,157 +685,58 @@ impl SceneVisuals {
         }
         self.building.finish();
         self.animation.finish(now);
+        let muzzles: BTreeMap<_, _> =
+            self.assets
+                .as_ref()
+                .filter(|(config, _)| {
+                    config.animations.bindings.iter().any(|binding| {
+                        binding.trigger == crate::visuals::AnimationTrigger::WeaponFired
+                    })
+                })
+                .map(|(config, _)| {
+                    cues.iter()
+                        .filter_map(|cue| {
+                            let facing = self.animation.muzzle_facing(config, cue, now);
+                            config
+                                .muzzle_facing(&cue.kind, facing)
+                                .map(|point| ((cue.frame, cue.sequence), point))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+        if let Some((config, assets)) = &mut self.assets {
+            dropped += self.animation_pool.update(
+                config,
+                assets,
+                &mut self.sprites,
+                animation_pool::Input {
+                    frame,
+                    cues,
+                    muzzles: &muzzles,
+                    bounds: self.bounds,
+                },
+            )?;
+        }
         for cue in cues {
             dropped += self.apply_effects(cue, now);
         }
+        dropped += self.emitters.update(
+            emitters::Observation {
+                frame,
+                config: self.assets.as_ref().map(|(config, _)| config),
+                assets: self.assets.as_ref().map(|(_, assets)| assets),
+                host,
+                terrain,
+                alpha: visual_alpha,
+            },
+            &mut self.effects,
+            MAX_ACTIVE_EFFECTS.saturating_sub(self.debris.count()),
+        );
         if let Some((config, assets)) = &mut self.assets {
             self.debris
                 .append(config, assets, &mut self.sprites, self.bounds, now)?;
         }
         Ok(dropped)
-    }
-
-    fn apply_effects(&mut self, cue: &Cue, now: u64) -> usize {
-        let Some(age) = now.checked_sub(cue.frame) else {
-            return 0;
-        };
-        let config = self.assets.as_ref().map(|(config, _)| config);
-        let muzzle = config.and_then(|config| {
-            let facing = self.animation.muzzle_facing(config, cue, now);
-            config.muzzle_facing(&cue.kind, facing)
-        });
-        let mut dropped = 0;
-        if let Some(effect) = self.effect(cue, muzzle)
-            && effect.opacity(now) > 0.0
-        {
-            if self.effects.len() + self.debris.count() < MAX_ACTIVE_EFFECTS {
-                self.effects.push(effect);
-            } else {
-                dropped += 1;
-            }
-        }
-        if let Some(config) = config
-            && let Some(point) = cue_point(cue.kind).filter(|&point| self.in_map(point))
-        {
-            if let Some(style) = config.light(&cue.kind)
-                && age < u64::from(style.ticks)
-            {
-                if self.effects.len() + self.debris.count() < MAX_ACTIVE_EFFECTS {
-                    self.effects.push(Effect {
-                        shape: Shape::Light {
-                            center: world(point),
-                            radius: f32::from(style.radius) * crate::HALF_WIDTH / 256.0,
-                        },
-                        color: style.color.map(|channel| f32::from(channel) / 255.0),
-                        frame: cue.frame,
-                        duration: u64::from(style.ticks),
-                    });
-                } else {
-                    dropped += 1;
-                }
-            }
-            if let Some(style) = config.debris(&cue.kind)
-                && age < u64::from(style.ticks)
-            {
-                let allowance =
-                    MAX_ACTIVE_EFFECTS.saturating_sub(self.effects.len() + self.debris.count());
-                dropped += self.debris.capture(cue, point, style, allowance);
-            }
-            if let Some(style) = config.particles(&cue.kind)
-                && age < u64::from(style.ticks)
-            {
-                let emitter = muzzle.unwrap_or(point);
-                if self.in_map(emitter) {
-                    let available =
-                        MAX_ACTIVE_EFFECTS.saturating_sub(self.effects.len() + self.debris.count());
-                    let count = usize::from(style.count).min(available);
-                    self.effects.extend(
-                        (0..count as u8).map(|index| Effect::particle(cue, emitter, style, index)),
-                    );
-                    dropped += usize::from(style.count) - count;
-                }
-            }
-            if let Some(style) = config.smudge(&cue.kind)
-                && age < u64::from(style.ticks)
-                && !self.smudges.insert(point, cue, style)
-            {
-                dropped += 1;
-            }
-        }
-        dropped
-    }
-
-    fn effect(&self, cue: &Cue, muzzle: Option<Point>) -> Option<Effect> {
-        let config = self.assets.as_ref().map(|(config, _)| config);
-        let flare = |position, radius, color, duration| {
-            self.in_map(position).then(|| Effect {
-                shape: Shape::Flare {
-                    center: world(position),
-                    radius,
-                },
-                color,
-                frame: cue.frame,
-                duration,
-            })
-        };
-        match cue.kind {
-            CueKind::WeaponFired {
-                source_pose, aim, ..
-            } => {
-                if !self.in_map(source_pose.position) {
-                    return None;
-                }
-                let muzzle = muzzle.unwrap_or(source_pose.position);
-                if config.is_some_and(|config| config.is_beam(&cue.kind))
-                    && self.in_map(aim.position)
-                {
-                    Some(Effect {
-                        shape: Shape::Beam {
-                            from: world(muzzle),
-                            to: world(aim.position),
-                        },
-                        color: [1.0, 0.35, 0.14],
-                        frame: cue.frame,
-                        duration: 3,
-                    })
-                } else {
-                    flare(muzzle, 7.0, [1.0, 0.78, 0.25], 2)
-                }
-            }
-            CueKind::ProjectileArrived { pose, .. } => {
-                flare(pose.position, 9.0, [1.0, 0.63, 0.26], 4)
-            }
-            CueKind::DamageApplied { pose, .. } => flare(pose?.position, 5.0, [1.0, 0.7, 0.33], 3),
-            CueKind::EntityDestroyed { pose, .. } => {
-                flare(pose?.position, 15.0, [1.0, 0.38, 0.1], 6)
-            }
-            CueKind::UnitProduced { .. }
-            | CueKind::BlueprintPlaced { .. }
-            | CueKind::ProjectileLaunched { .. } => None,
-        }
-    }
-
-    fn in_map(&self, point: Point) -> bool {
-        let cell = CellCoord {
-            x: (point.x >> 32) as i32,
-            y: (point.y >> 32) as i32,
-        };
-        self.bounds
-            .is_some_and(|bounds| bounds.index(cell).is_some())
-    }
-}
-
-fn cue_point(cue: CueKind) -> Option<Point> {
-    use CueKind::*;
-    match cue {
-        WeaponFired {
-            source_pose: pose, ..
-        }
-        | ProjectileLaunched { pose, .. }
-        | ProjectileArrived { pose, .. }
-        | UnitProduced { pose, .. }
-        | BlueprintPlaced { pose, .. } => Some(pose.position),
-        EntityDestroyed { pose, .. } | DamageApplied { pose, .. } => pose.map(|pose| pose.position),
     }
 }
 

@@ -101,6 +101,7 @@ impl Smudges {
     }
 }
 
+#[cfg(test)]
 pub fn append_effects(
     geometry: &mut Geometry<'_>,
     camera: &Camera,
@@ -108,6 +109,23 @@ pub fn append_effects(
     visuals: &SceneVisuals,
     frame: u64,
 ) {
+    append_effects_interpolated(geometry, camera, terrain, visuals, frame, 1.0);
+}
+
+/// Particle motion interpolates only across the caller's consecutive observations.
+pub fn append_effects_interpolated(
+    geometry: &mut Geometry<'_>,
+    camera: &Camera,
+    terrain: &TerrainIndex,
+    visuals: &SceneVisuals,
+    frame: u64,
+    alpha: f32,
+) {
+    let alpha = if alpha.is_finite() {
+        alpha.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
     for (&cell, &smudge) in &visuals.smudges.0 {
         draw_smudge(geometry, camera, terrain, cell, smudge, frame);
     }
@@ -133,8 +151,8 @@ pub fn append_effects(
             }
             Shape::Beam { from, to } => draw_beam(geometry, from, to, color),
             Shape::Particle { origin, velocity } => {
-                let elapsed = frame.saturating_sub(effect.frame) as f32;
-                let position = std::array::from_fn(|axis| origin[axis] + velocity[axis] * elapsed);
+                let position =
+                    particle_position(origin, velocity, frame.saturating_sub(effect.frame), alpha);
                 draw_diamond(
                     geometry,
                     project(position[0], position[1], position[2]),
@@ -145,6 +163,15 @@ pub fn append_effects(
             }
         }
     }
+}
+
+fn particle_position(origin: [f32; 3], velocity: [f32; 3], age: u64, alpha: f32) -> [f32; 3] {
+    let elapsed = if age == 0 {
+        0.0
+    } else {
+        age as f32 - 1.0 + alpha
+    };
+    std::array::from_fn(|axis| origin[axis] + velocity[axis] * elapsed)
 }
 
 fn draw_smudge(
@@ -282,6 +309,22 @@ pub(super) fn append_quad(
 #[cfg(test)]
 mod light_tests {
     use super::light_vertices;
+
+    #[test]
+    fn particles_interpolate_between_observed_ticks() {
+        let origin = [1.0, 2.0, 3.0];
+        let speed = [0.5, -1.0, 2.0];
+        assert_eq!(super::particle_position(origin, speed, 1, 0.0), origin);
+        assert_eq!(
+            super::particle_position(origin, speed, 1, 0.5),
+            [1.25, 1.5, 4.0]
+        );
+        assert_eq!(
+            super::particle_position(origin, speed, 1, 1.0),
+            [1.5, 1.0, 5.0]
+        );
+        assert_eq!(super::particle_position(origin, speed, 0, 0.0), origin);
+    }
 
     #[test]
     fn light_fades_from_center_to_the_configured_isometric_radius() {

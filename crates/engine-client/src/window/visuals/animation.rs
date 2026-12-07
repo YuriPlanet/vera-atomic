@@ -301,7 +301,17 @@ impl Animation {
         let logical_facing = entity.facing;
         let turret = layers.iter().any(|layer| layer.turret_facing);
         let body_turn = def.body_turn_per_tick != 0;
+        let sample_body = body_turn
+            || def.voxel_pose.is_some_and(|settings| settings.slerp)
+            || layers.iter().any(|layer| {
+                layer.turret_facing
+                    && layer
+                        .visual
+                        .voxel_pose
+                        .is_some_and(|settings| settings.turret_offset != [0; 3])
+            });
         let track = body_turn
+            || sample_body
             || turret
             || def.has_move()
             || def.death_duration().is_some()
@@ -383,7 +393,7 @@ impl Animation {
         let adjacent = continuous.filter(|old| old.frame.checked_add(1) == Some(now));
         Animated {
             entity,
-            previous_body_facing: body_turn
+            previous_body_facing: sample_body
                 .then(|| adjacent.map(|old| old.entity.facing))
                 .flatten(),
             previous_turret_facing: adjacent.and_then(|old| old.entity.turret_facing),

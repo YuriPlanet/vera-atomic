@@ -125,6 +125,8 @@ mod tests {
             frame: 0,
             heading: 0,
             remap: None,
+            voxel_pose: None,
+            palette_id: 0,
         });
         let shadow = CacheKey::Shadow(0, 0);
         let next = CacheKey::Shadow(1, 0);

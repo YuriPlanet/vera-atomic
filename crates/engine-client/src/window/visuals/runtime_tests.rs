@@ -15,6 +15,54 @@ const INI: &str = include_str!(concat!(
 ));
 const CELL: i64 = 1 << 32;
 
+#[test]
+fn authored_muzzle_animation_uses_displayed_turret_heading() {
+    let Fixture {
+        tank,
+        scout,
+        bounds,
+        ..
+    } = fixture();
+    let compiled = compile_ini(
+        "practice",
+        "[Entity:Scout]\n[Entity:Tank]\nWeapons.Slots=Gun\n[WeaponSlot:Gun]\n",
+    )
+    .unwrap();
+    let text = format!(
+        "{INI}\n[Animation:Flash]\nImage=practice.shp\nPalette=practice.pal\nFrames=1\nTicksPerFrame=2\nYSortAdjust=17\n[AnimationBinding:Flash]\nTrigger=WeaponFired\nSubject=Gun\nAnimList=Flash\n"
+    );
+    let config =
+        VisualConfig::compile("visuals.ini", &text, &compiled.rules, &compiled.symbols).unwrap();
+    let mut visuals = SceneVisuals::load(config, &Practice, bounds).unwrap();
+    let shooter = entity(1, tank, CELL / 2, CELL / 2);
+    let target = entity(7, scout, shooter.x, shooter.y + 2 * CELL);
+    let original_aim = entity(8, scout, shooter.x + 2 * CELL, shooter.y);
+    update(&mut visuals, 1, &[shooter, target], &[]);
+    update(
+        &mut visuals,
+        2,
+        &[shooter, target],
+        &[fire(2, shooter, Some(target.handle), original_aim)],
+    );
+    let flash = visuals
+        .sprites
+        .instances
+        .iter()
+        .find(|sprite| sprite.frame.sort_adjust() == 17.0)
+        .unwrap();
+    assert!(
+        flash.position[1] > 0.63 && flash.position[1] < 0.65,
+        "{:?}",
+        flash.position
+    );
+    assert!(
+        !visuals
+            .effects()
+            .iter()
+            .any(|effect| matches!(effect.shape, Shape::Flare { .. }))
+    );
+}
+
 pub(crate) struct Practice;
 
 impl ArchiveSource for Practice {
