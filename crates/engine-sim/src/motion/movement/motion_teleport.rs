@@ -53,6 +53,7 @@ impl Sim {
                     .lease_for_node(placement.node(), entity)
                     == Some(placement))
             && self.surface_enabled(to_node)
+            && (!map.has_outside_playable_cells() || self.path_cell_playable(entity, to_node))
             && (locomotor.nav_clearance <= 1 || map.clearance(to_node) >= locomotor.nav_clearance)
             && map
                 .surface_cell(to_node)

@@ -136,6 +136,11 @@ impl Sim {
             };
             let mut result = Err(SearchFailure::NoPath);
             {
+                // Dynamic admission needs the same fine search as the eventual
+                // order; coarse components alone ignore per-actor permissions.
+                let verify_candidates = map.has_outside_playable_cells()
+                    || !self.rules.pathfinding.passage_rules.is_empty();
+                let mut candidate_search = SearchWorkspace::default();
                 let mut visit = |cell: CellCoord| {
                     let Some(left) = remaining.checked_sub(1) else {
                         result = Err(SearchFailure::Budget);
@@ -185,6 +190,55 @@ impl Sim {
                     self.movement.work.zone_build_cells += built * 64;
                     match reachable {
                         Ok(true) => {
+                            if verify_candidates {
+                                let Some(locomotor) =
+                                    self.effective_ground_locomotor(entity).ok().flatten()
+                                else {
+                                    return true;
+                                };
+                                let heading = self
+                                    .movement
+                                    .units
+                                    .get(entity.slot)
+                                    .and_then(|unit| unit.entry_heading);
+                                let job = path_search::PathJob {
+                                    entity,
+                                    house: self.entities.owners[entity.slot as usize],
+                                    start: start.cell,
+                                    requested: cell,
+                                    target: cell,
+                                    old_claim: None,
+                                    locomotor: locomotor.0 as usize,
+                                    nonexclusive,
+                                    urgency,
+                                    direct: false,
+                                    dynamic_unreachable: false,
+                                    projected: Ok(cell),
+                                    remaining,
+                                    probe: None,
+                                    diagnose_static: false,
+                                    surface: Some((start, node, heading)),
+                                };
+                                let task = path_search::PathTask {
+                                    job,
+                                    corridor: None,
+                                    weighted_graph: None,
+                                };
+                                let found =
+                                    path_search::solve(self, &task, &mut candidate_search, None);
+                                remaining = found.remaining;
+                                self.movement.work.path_cost_checks += found.cost_checks;
+                                self.movement.work.search_pops += found.astar_pops;
+                                self.movement.work.surface_link_checks += found.link_checks;
+                                match found.result {
+                                    Ok(()) => {}
+                                    Err(SearchFailure::NoPath) => return true,
+                                    Err(SearchFailure::Budget) => {
+                                        result = Err(SearchFailure::Budget);
+                                        return false;
+                                    }
+                                }
+                            }
                             result = Ok(cell);
                             false
                         }

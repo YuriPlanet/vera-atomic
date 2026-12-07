@@ -9,6 +9,7 @@ impl Sim {
     }
 
     pub(super) fn plan_motion_with_contact_limit(&mut self, contact_limit: usize) -> usize {
+        self.movement.passage_budget = contact_limit;
         self.movement.reservations.start(&self.movement.occupancy);
         let mut contact_budget = contact_limit;
         let mut contact_exhausted = false;
@@ -40,6 +41,74 @@ impl Sim {
                     }
                 };
                 self.movement.reservations.set_nonexclusive(nonexclusive);
+                // Passage reads the shared, committed movement-phase prestate;
+                // earlier planned moves do not change that view. Lease changes
+                // are then arbitrated in slot order after admission succeeds.
+                let next = if self.rules.pathfinding.passage_rules.is_empty() {
+                    None
+                } else {
+                    self.movement.units.get(i as u32).and_then(|unit| {
+                        if unit.surface_paused
+                            || unit.request.is_some()
+                            || (unit.combat_paused && unit.reserved.is_none())
+                        {
+                            return None;
+                        }
+                        if unit.retreat {
+                            return Some((placement.node(), false));
+                        }
+                        let step = unit.path.front_step()?;
+                        let teleport = !step.via_link
+                            && unit.reserved.is_none()
+                            && self
+                                .effective_ground_locomotor(entity)
+                                .ok()
+                                .flatten()
+                                .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+                                .is_some_and(|locomotor| {
+                                    locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
+                                });
+                        if unit.straight && !step.via_link && !teleport {
+                            return None;
+                        }
+                        Some((step.node, step.via_link || teleport))
+                    })
+                };
+                if let Some((next, destination_only)) = next {
+                    let actual = engine_map::SurfaceNode {
+                        surface: placement.surface,
+                        cell: self.entities.positions[i].cell_floor(),
+                    };
+                    if next != actual {
+                        match self.passage_plan_blocked(
+                            entity,
+                            next,
+                            (!destination_only).then_some(actual),
+                        ) {
+                            Ok(false) => {}
+                            blocked => {
+                                contact_exhausted |= blocked.is_err();
+                                if self
+                                    .movement
+                                    .units
+                                    .get(i as u32)
+                                    .and_then(|unit| unit.reserved)
+                                    .is_some()
+                                {
+                                    self.release_invalid_ground_reservation(
+                                        entity, placement, shared,
+                                    );
+                                } else {
+                                    self.movement.deltas.push(MotionDelta {
+                                        entity,
+                                        action: MotionAction::StraightBlocked,
+                                    });
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                }
                 let unit = self.movement.units.get(i as u32).expect("active unit");
                 // Finish an already reserved cell before pausing between cells.
                 if unit.combat_paused && unit.reserved.is_none() {
@@ -161,32 +230,34 @@ impl Sim {
                                     && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
                             })
                     };
-                    let invalid_transition = if placement.surface.0 != 0 {
-                        let profile = crate::search::SearchProfile {
-                            surfaces: locomotor.surfaces.0,
-                            corner_mode: self.rules.pathfinding.corner_mode,
-                            speed_by_land: &locomotor.speed_by_land,
-                            nav_clearance: locomotor.nav_clearance,
-                        };
-                        !crate::search::can_cross_surface(
-                            map,
-                            placement.node(),
-                            step.node,
-                            &profile,
-                            &|node| self.surface_enabled(node),
-                        )
-                    } else {
-                        !unit.straight
-                            && !straight::open_cross_configured(
+                    let invalid_transition = (!unit.straight
+                        && !self.path_cross_playable(entity, placement.node(), step.node))
+                        || if placement.surface.0 != 0 {
+                            let profile = crate::search::SearchProfile {
+                                surfaces: locomotor.surfaces.0,
+                                corner_mode: self.rules.pathfinding.corner_mode,
+                                speed_by_land: &locomotor.speed_by_land,
+                                nav_clearance: locomotor.nav_clearance,
+                            };
+                            !crate::search::can_cross_surface(
                                 map,
-                                from,
-                                to,
-                                locomotor.surfaces.0,
-                                &locomotor.speed_by_land,
-                                (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
-                                |_| false,
+                                placement.node(),
+                                step.node,
+                                &profile,
+                                &|node| self.surface_enabled(node),
                             )
-                    };
+                        } else {
+                            !unit.straight
+                                && !straight::open_cross_configured(
+                                    map,
+                                    from,
+                                    to,
+                                    locomotor.surfaces.0,
+                                    &locomotor.speed_by_land,
+                                    (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
+                                    |_| false,
+                                )
+                        };
                     let from_allowed = if placement.surface.0 == 0 {
                         allows(from)
                     } else {
@@ -568,7 +639,7 @@ impl Sim {
                         self.entities.positions[i],
                         residual_speed,
                         residual_prop_speed,
-                        residual_spent,
+                        (residual_spent, &mut contact_exhausted),
                     );
                 }
             }

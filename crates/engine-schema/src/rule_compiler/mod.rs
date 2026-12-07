@@ -11,6 +11,7 @@ mod encode;
 mod navigation;
 mod ops;
 mod parse;
+mod passage;
 mod pathfinding;
 mod preset;
 mod schema;
@@ -26,6 +27,7 @@ pub use cell_query::{
     CellSelector,
 };
 pub use navigation::{OccupiedSurfacePolicy, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef};
+pub use passage::{PassageDecision, PassageRelation, PassageRule, PassageVisibility};
 pub use pathfinding::{BlockedGoal, CornerMode, PathfindingDef, UnreachableGoal};
 pub use structured::RuleField;
 pub use terrain::{LandType, LandTypeMask, SurfaceMask};
@@ -93,6 +95,12 @@ pub enum Kind {
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)
+}
+pub(crate) fn encode_simulation_tables(t: &TypedTables) -> Vec<u8> {
+    encode::encode_simulation(t)
+}
+pub(crate) fn threat_sources_fingerprint(t: &TypedTables) -> u64 {
+    encode::threat_sources_fingerprint(t)
 }
 type SectionKey = (String, String);
 type Sections = BTreeMap<SectionKey, Section>;

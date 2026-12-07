@@ -4,7 +4,7 @@
 use super::{CellCoord, CellLease, Movement, SubSlot};
 
 impl Movement {
-    pub(crate) fn hash(&self, h: &mut crate::hash::Fnv) {
+    pub(crate) fn hash(&self, h: &mut crate::hash::Fnv, threat_sources_fingerprint: u64) {
         h.u64(self.anchors.len() as u64);
         for (slot, anchor) in self.anchors.iter().enumerate() {
             let Some(anchor) = anchor else {
@@ -106,6 +106,24 @@ impl Movement {
                 h.u64(order.points.len() as u64);
                 for &cell in &order.points {
                     hash_cell(h, cell);
+                }
+            }
+            // Preserve existing bytes when every order uses its template default.
+            let overrides = unit
+                .orders
+                .iter()
+                .filter(|order| order.threat_avoidance.is_some())
+                .count();
+            if overrides != 0 {
+                h.u8(0xff);
+                h.u8(1); // Threat override hash extension, version 1.
+                h.u64(threat_sources_fingerprint);
+                h.u64(overrides as u64);
+                for (index, order) in unit.orders.iter().enumerate() {
+                    if let Some(coefficient) = order.threat_avoidance {
+                        h.u64(index as u64);
+                        h.u32(coefficient.get());
+                    }
                 }
             }
         }

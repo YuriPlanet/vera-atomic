@@ -23,6 +23,12 @@ pub struct RouteCycleDef {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct EntityDef {
+    /// Threat contributed to each affected 4x4 region.
+    pub threat_strength: u32,
+    /// Square radius in map cells (Chebyshev distance).
+    pub threat_range: u16,
+    /// Additional cost per unit of sampled hostile threat; zero disables it.
+    pub threat_avoidance_coefficient: u32,
     pub occupancy: CellOccupancy,
     pub route_cycle: Option<RouteCycleDef>,
     /// Vertical extent above the entity origin, Q32.32 cells.

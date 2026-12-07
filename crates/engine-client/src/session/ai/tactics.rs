@@ -55,7 +55,15 @@ impl Tactics {
                 rally,
                 target,
                 replan,
-            } => self.team(context, members, *rally, *target, *replan, work),
+                threat_avoidance_coefficient,
+            } => self.team(
+                context,
+                members,
+                *rally,
+                *target,
+                (*replan, *threat_avoidance_coefficient),
+                work,
+            ),
             Order::Cast {
                 caster,
                 ability,
@@ -72,9 +80,10 @@ impl Tactics {
         requirements: &[(TagId, u16)],
         rally: TagId,
         target_tag: TagId,
-        replan: u64,
+        navigation: (u64, Option<std::num::NonZeroU32>),
         work: &mut Work,
     ) -> Option<Command> {
+        let (replan, coefficient) = navigation;
         if self.team.is_none() {
             let members = recruit(context, requirements, work)?;
             let anchor = own_anchor(context, rally, work)?;
@@ -89,12 +98,13 @@ impl Tactics {
                 progressed: false,
                 target_health: None,
             });
-            return Some(Command::Move {
-                house: context.house,
-                entities: ids,
-                target: destination,
-                append: false,
-            });
+            return Some(team_move(
+                context.house,
+                ids,
+                destination,
+                false,
+                coefficient,
+            ));
         }
 
         let team = self.team.as_mut()?;
@@ -198,12 +208,13 @@ impl Tactics {
                 team.attempts = attempt;
                 team.progress_frame = context.frame;
                 team.progressed = false;
-                return Some(Command::Move {
-                    house: context.house,
-                    entities: team.members.clone(),
-                    target: destination,
-                    append: false,
-                });
+                return Some(team_move(
+                    context.house,
+                    team.members.clone(),
+                    destination,
+                    false,
+                    coefficient,
+                ));
             }
         }
         let Some(target) = hostile_target(context, target_tag, None, work) else {
@@ -231,12 +242,13 @@ impl Tactics {
         team.target_health = context.sim.health(target.id).map(|(current, _)| current);
         team.progress_frame = context.frame;
         team.attempts = attempt;
-        Some(Command::AttackMove {
-            house: context.house,
-            entities: team.members.clone(),
-            target: destination,
-            append: false,
-        })
+        Some(team_move(
+            context.house,
+            team.members.clone(),
+            destination,
+            true,
+            coefficient,
+        ))
     }
 
     fn cast(
@@ -294,6 +306,39 @@ impl Tactics {
             }
         }
         None
+    }
+}
+
+fn team_move(
+    house: HouseId,
+    entities: Vec<EntityId>,
+    target: CellCoord,
+    attack_move: bool,
+    coefficient: Option<std::num::NonZeroU32>,
+) -> Command {
+    if let Some(coefficient) = coefficient {
+        Command::MoveWithThreatAvoidance {
+            house,
+            entities,
+            target,
+            append: false,
+            attack_move,
+            coefficient,
+        }
+    } else if attack_move {
+        Command::AttackMove {
+            house,
+            entities,
+            target,
+            append: false,
+        }
+    } else {
+        Command::Move {
+            house,
+            entities,
+            target,
+            append: false,
+        }
     }
 }
 
@@ -489,4 +534,49 @@ fn approach(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod threat_tests {
+    use super::*;
+    use std::num::NonZeroU32;
+
+    #[test]
+    fn team_movement_emits_ordinary_or_weighted_commands() {
+        let house = HouseId(1);
+        let target = CellCoord { x: 3, y: 4 };
+        for attack_move in [false, true] {
+            let ordinary = team_move(house, vec![], target, attack_move, None);
+            assert_eq!(
+                ordinary,
+                if attack_move {
+                    Command::AttackMove {
+                        house,
+                        entities: vec![],
+                        target,
+                        append: false,
+                    }
+                } else {
+                    Command::Move {
+                        house,
+                        entities: vec![],
+                        target,
+                        append: false,
+                    }
+                }
+            );
+            let coefficient = NonZeroU32::new(9).unwrap();
+            assert_eq!(
+                team_move(house, vec![], target, attack_move, Some(coefficient)),
+                Command::MoveWithThreatAvoidance {
+                    house,
+                    entities: vec![],
+                    target,
+                    append: false,
+                    attack_move,
+                    coefficient
+                }
+            );
+        }
+    }
 }

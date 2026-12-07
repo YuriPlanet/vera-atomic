@@ -84,7 +84,23 @@ impl Sim {
         target: CellCoord,
         append: bool,
     ) {
-        if self.issue_movement_kind(house, entities, &[target], append, OrderKind::AttackMove) {
+        self.issue_attack_move_with_threat(house, entities, target, append, None);
+    }
+
+    pub(crate) fn issue_attack_move_with_threat(
+        &mut self,
+        house: HouseId,
+        entities: &[SlotHandle],
+        target: CellCoord,
+        append: bool,
+        coefficient: Option<std::num::NonZeroU32>,
+    ) {
+        if self.issue_movement_kind_with_threat(
+            house,
+            entities,
+            &[target],
+            (append, OrderKind::AttackMove, coefficient),
+        ) {
             self.cancel_gather(entities);
         }
     }
@@ -205,6 +221,7 @@ impl Sim {
                 unit.straight = true;
             }
             unit.orders.push_back(Order {
+                threat_avoidance: None,
                 surface: None,
                 points: vec![cell],
                 kind: OrderKind::Stopping,
@@ -260,6 +277,7 @@ impl Sim {
             .expect("movement unit");
         if unit.orders.is_empty() {
             unit.orders.push_back(Order {
+                threat_avoidance: None,
                 surface: None,
                 points: vec![anchor],
                 kind: OrderKind::ForceHold,

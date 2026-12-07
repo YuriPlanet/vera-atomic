@@ -140,6 +140,22 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
                 handles_to(out, entities)?;
                 cell_to(out, *target);
             }
+            Command::MoveWithThreatAvoidance {
+                house,
+                entities,
+                target,
+                append,
+                attack_move,
+                coefficient,
+            } => {
+                out.push(20);
+                u32_to(out, house.0);
+                out.push(u8::from(*append));
+                out.push(u8::from(*attack_move));
+                handles_to(out, entities)?;
+                cell_to(out, *target);
+                u32_to(out, coefficient.get());
+            }
             Command::MoveOnSurface {
                 house,
                 entities,
@@ -303,6 +319,9 @@ fn validate_references(command: &Command) -> io::Result<()> {
         Command::Move {
             house, entities, ..
         }
+        | Command::MoveWithThreatAvoidance {
+            house, entities, ..
+        }
         | Command::MoveOnSurface {
             house, entities, ..
         }
@@ -446,6 +465,23 @@ impl Input<'_> {
                 house: self.house()?,
                 alliance: self.u32()?,
             }),
+            20 => {
+                let house = self.house()?;
+                let append = self.bool()?;
+                let attack_move = self.bool()?;
+                let entities = self.list(MAX_ENTITIES, Self::handle)?;
+                let target = self.cell()?;
+                let coefficient = std::num::NonZeroU32::new(self.u32()?)
+                    .ok_or_else(|| invalid("zero threat avoidance coefficient"))?;
+                Ok(Command::MoveWithThreatAvoidance {
+                    house,
+                    entities,
+                    target,
+                    append,
+                    attack_move,
+                    coefficient,
+                })
+            }
             19 => {
                 let house = self.house()?;
                 let append = self.bool()?;

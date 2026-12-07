@@ -155,7 +155,7 @@ fn v38_scene_round_trip_and_changed_initial_health_diverges() {
     let path = recording_path();
     replay.write_file(&path).unwrap();
     let bytes = fs::read(&path).unwrap();
-    assert_eq!(bytes[7], 45);
+    assert_eq!(bytes[7], 46);
     let mut saved = Replay::read_file(&path).unwrap();
     fs::remove_file(path).unwrap();
     assert_eq!(saved.world.as_ref().unwrap().scene, scene);
@@ -326,6 +326,79 @@ fn historical_input_reports_divergence_if_it_depends_on_unbounded_formation_fall
     });
     assert!(matches!(
         replay.verify_on_map(compiled.rules, map),
+        Err(ReplayError::Diverged { frame: 1, .. })
+    ));
+}
+
+#[test]
+fn threat_avoidance_order_replay_round_trips_and_detects_changed_coefficient() {
+    let compiled = compile_ini(
+        "threat-replay.ini",
+        "[Locomotor:Drive]\nMode=GroundTrack\nSpeed=0.25\n[Entity:Unit]\nLocomotor=Drive\n",
+    )
+    .unwrap();
+    let map = Arc::new(synthetic_map(false));
+    let houses = vec![HouseSetup {
+        side: 0,
+        alliance: 0,
+    }];
+    let setup = vec![Command::Spawn {
+        template: compiled.symbols.template("Unit").unwrap(),
+        house: HouseId(0),
+        position: Position {
+            x: SimFixed::from_bits(1 << 31),
+            y: SimFixed::from_bits(1 << 31),
+        },
+    }];
+    let mut sim =
+        Sim::try_new_on_map(compiled.rules.clone(), houses.clone(), Arc::clone(&map)).unwrap();
+    sim.step(&setup).unwrap();
+    let id = sim.entities().next().unwrap();
+    let frames = vec![
+        vec![Command::MoveWithThreatAvoidance {
+            house: HouseId(0),
+            entities: vec![id],
+            target: CellCoord { x: 6, y: 0 },
+            append: false,
+            attack_move: false,
+            coefficient: std::num::NonZeroU32::new(7).unwrap(),
+        }],
+        vec![],
+        vec![],
+    ];
+    let expected: Vec<_> = frames
+        .iter()
+        .map(|commands| {
+            sim.step(commands).unwrap();
+            sim.state_hash()
+        })
+        .collect();
+    let mut replay = Replay::new(&compiled.rules, 1, setup, frames);
+    replay.world = Some(ReplayWorld {
+        map_fingerprint: map.fingerprint(),
+        houses,
+        scene: InitialScene::default(),
+        expected: expected.clone(),
+    });
+    let path = recording_path();
+    replay.write_file(&path).unwrap();
+    assert_eq!(fs::read(&path).unwrap()[7], 46);
+    let mut saved = Replay::read_file(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    assert_eq!(
+        saved
+            .verify_on_map(compiled.rules.clone(), Arc::clone(&map))
+            .unwrap(),
+        expected
+    );
+    let Command::MoveWithThreatAvoidance { coefficient, .. } =
+        &mut saved.frame_commands_mut(0).unwrap()[0]
+    else {
+        panic!("expected threat-aware move")
+    };
+    *coefficient = std::num::NonZeroU32::new(8).unwrap();
+    assert!(matches!(
+        saved.verify_on_map(compiled.rules, map),
         Err(ReplayError::Diverged { frame: 1, .. })
     ));
 }

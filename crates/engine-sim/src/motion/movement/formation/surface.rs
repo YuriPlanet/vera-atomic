@@ -174,7 +174,7 @@ impl Sim {
         else {
             return false;
         };
-        self.finish_formation_orders(orders, append);
+        self.finish_formation_orders(orders, append, None);
         true
     }
 
@@ -336,6 +336,9 @@ impl Sim {
                         surface: SurfaceId(surface),
                         cell,
                     };
+                    if map.has_outside_playable_cells() && !self.path_cell_playable(actor, node) {
+                        return Ok(false);
+                    }
                     let id = self
                         .effective_ground_locomotor(actor)
                         .ok()

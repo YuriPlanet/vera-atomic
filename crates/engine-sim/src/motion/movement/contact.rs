@@ -235,6 +235,24 @@ impl Sim {
         budget: &mut usize,
         honor_previous: bool,
     ) -> Result<bool, ()> {
+        if target != mover
+            && self.is_alive_slot(target)
+            && !self.rules.pathfinding.passage_rules.is_empty()
+        {
+            let decision = self
+                .resolve_path_passage_slot(mover, target, budget)
+                .map_err(|_| ())?;
+            match decision {
+                Some(engine_schema::PassageDecision::Block) => return Ok(false),
+                Some(engine_schema::PassageDecision::Prospective(_)) => {
+                    return Ok(self.event_rules.listens(
+                        Bucket::Contact,
+                        self.entities.templates[mover.slot as usize],
+                    ));
+                }
+                _ => {}
+            }
+        }
         let Some(id) = self.effective_ground_locomotor(mover).ok().flatten() else {
             return Ok(false);
         };

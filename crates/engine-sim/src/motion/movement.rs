@@ -66,11 +66,15 @@ pub struct MovementWork {
     pub surface_link_checks: usize,
     pub searches_by_urgency: [usize; 3],
     pub search_batch_peak: usize,
+    pub search_batches: usize,
+    pub threat_snapshot_builds: usize,
     pub search_parallel_batches: usize,
     pub corridor_searches: usize,
     pub corridor_fallbacks: usize,
     pub corridor_checks: usize,
     pub corridor_deferred: usize,
+    pub corridor_detach_retries: usize,
+    pub corridor_detach_successes: usize,
     pub path_cost_checks: usize,
     pub path_cost_cache_hits: usize,
     pub straight_checks: usize,
@@ -91,6 +95,7 @@ pub struct MovementWork {
     pub contact_checks: usize,
     pub contact_discovery_checks: usize,
     pub contact_dispatch_checks: usize,
+    pub passage_checks: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +134,7 @@ pub struct MovementDiagnostic {
 #[derive(Clone)]
 struct Order {
     points: Vec<CellCoord>,
+    threat_avoidance: Option<std::num::NonZeroU32>,
     surface: Option<engine_map::SurfaceId>,
     kind: OrderKind,
     index: usize,
@@ -213,6 +219,7 @@ pub(crate) struct Movement {
     picked: Vec<u32>,
     pick_stamp: u32,
     work: MovementWork,
+    passage_budget: usize,
     diagnostics: Vec<MovementDiagnostic>,
     reservations: MotionReservations,
     deltas: Vec<MotionDelta>,
@@ -455,6 +462,76 @@ impl Movement {
 }
 
 impl Sim {
+    /// Test authored terrain and the mover's current permission for outside cells.
+    pub(crate) fn path_cell_playable(
+        &self,
+        mover: SlotHandle,
+        node: engine_map::SurfaceNode,
+    ) -> bool {
+        let Some(map) = self.map.as_deref() else {
+            return false;
+        };
+        if map.surface_cell(node).is_none() {
+            return false;
+        }
+        if !map.has_outside_playable_cells() {
+            return true;
+        }
+        match map.is_playable(node.cell) {
+            Some(true) => true,
+            Some(false) => self
+                .rules
+                .pathfinding
+                .outside_playable_tag
+                .is_some_and(|tag| self.has_tag_slot(SlotTarget::Entity(mover), tag)),
+            None => false,
+        }
+    }
+
+    fn path_cross_playable(
+        &self,
+        mover: SlotHandle,
+        from: engine_map::SurfaceNode,
+        to: engine_map::SurfaceNode,
+    ) -> bool {
+        let Some(map) = self.map.as_deref() else {
+            return false;
+        };
+        if !map.has_outside_playable_cells() {
+            return true;
+        }
+        if !self.path_cell_playable(mover, to) {
+            return false;
+        }
+        if self.rules.pathfinding.corner_mode != engine_schema::CornerMode::Loose
+            && from.surface == to.surface
+            && (i64::from(from.cell.x) - i64::from(to.cell.x)).abs() == 1
+            && (i64::from(from.cell.y) - i64::from(to.cell.y)).abs() == 1
+        {
+            return [
+                CellCoord {
+                    x: from.cell.x,
+                    y: to.cell.y,
+                },
+                CellCoord {
+                    x: to.cell.x,
+                    y: from.cell.y,
+                },
+            ]
+            .into_iter()
+            .all(|cell| {
+                self.path_cell_playable(
+                    mover,
+                    engine_map::SurfaceNode {
+                        surface: to.surface,
+                        cell,
+                    },
+                )
+            });
+        }
+        true
+    }
+
     /// Configure parallel path-search workers without changing logical state.
     pub fn set_pathfinding_workers(&mut self, workers: usize) -> bool {
         if !(1..=8).contains(&workers) {

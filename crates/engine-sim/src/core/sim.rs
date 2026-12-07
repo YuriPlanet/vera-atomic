@@ -82,7 +82,8 @@ impl Sim {
                 ..House::default()
             })
             .collect();
-        let rules_fingerprint = rules.fingerprint();
+        let rules_fingerprint = rules.simulation_fingerprint();
+        let threat_sources_fingerprint = rules.threat_sources_fingerprint();
         let auto_production = auto_production::AutoProduction::new(&rules, house_count as usize);
         let mut house_tags = house_tags::HouseTags::new(house_count as usize);
         house_tags.watch_rules(&rules);
@@ -127,6 +128,7 @@ impl Sim {
         Ok(Self {
             rules,
             rules_fingerprint,
+            threat_sources_fingerprint,
             frame: 0,
             halted: false,
             entities: EntityStore::new(tag_count, counter_count),

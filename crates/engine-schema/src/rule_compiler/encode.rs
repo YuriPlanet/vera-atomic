@@ -704,8 +704,10 @@ record!(CellQueryDef {
     seed
 });
 
-pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
-    let mut out = vec![0x56, 0x41, 0, 34];
+mod navigation;
+
+fn encode_base(tables: &TypedTables, version: u8) -> Vec<u8> {
+    let mut out = vec![0x56, 0x41, 0, version];
     u32::try_from(tables.tag_count)
         .expect("tag count exceeds u32")
         .encode(&mut out);
@@ -741,6 +743,20 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.surface_spans.encode(&mut out);
     tables.surface_links.encode(&mut out);
     out
+}
+
+pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
+    let mut out = encode_base(tables, 35);
+    navigation::encode(tables, &mut out, true);
+    out
+}
+pub(super) fn encode_simulation(tables: &TypedTables) -> Vec<u8> {
+    let mut out = encode_base(tables, 34);
+    navigation::encode(tables, &mut out, false);
+    out
+}
+pub(super) fn threat_sources_fingerprint(tables: &TypedTables) -> u64 {
+    navigation::threat_sources_fingerprint(tables)
 }
 
 #[cfg(test)]

@@ -21,14 +21,19 @@ struct PlannedOrder {
 }
 
 impl Sim {
-    fn finish_formation_orders(&mut self, orders: Vec<PlannedOrder>, append: bool) {
+    fn finish_formation_orders(
+        &mut self,
+        orders: Vec<PlannedOrder>,
+        append: bool,
+        coefficient: Option<std::num::NonZeroU32>,
+    ) {
         for order in orders {
-            self.install_movement_order_on_surface(
+            self.install_movement_order_with_options(
                 order.entity,
                 order.points,
                 append,
                 order.kind,
-                order.surface,
+                (order.surface, coefficient),
             );
         }
         self.movement.work.orders_accepted += 1;

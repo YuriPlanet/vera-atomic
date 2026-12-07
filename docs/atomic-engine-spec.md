@@ -4,7 +4,7 @@
 
 当前局内测试使用 [yr-sandbox 手测入口](manual-testing.md)；历史场景验收记录只说明对应旧版本，不能证明当前窗口或性能结果。
 
-当前格式基线为 **Rules V34 / State Hash V46 / Replay V45**。地面寻路通过 `[Pathfinding]` 配置步长权重、目标处理、角点检查和重寻路冷却。M5-2B 为桥梁和隧道引入通行表面及有向连接，并以静态净空约束宽体移动。工作区 CI、黄金录像、规模回放和用户窗口手感各有独立验收记录。[参数规格](rule-compiler.md#地形材料与移动) · [路线图](roadmap.md#当前基线与阶段总览)
+当前格式基线为 **Rules V35 / State Hash V46 / Replay V46**。地面寻路通过 `[Pathfinding]` 配置步长权重、目标处理、角点检查和重寻路冷却。M5-2B 为桥梁和隧道引入通行表面及有向连接，并以静态净空约束宽体移动。M5-2C 提供可选威胁图、基于实体标签和观察可见性的通行规则、请求内走廊摘链和只读 worker 前车轨迹加权。关闭增量配置时沿用 B 批的原始状态哈希。工作区 CI、黄金录像、规模回放和用户窗口手感各有独立验收记录。[参数规格](rule-compiler.md#地形材料与移动) · [路线图](roadmap.md#当前基线与阶段总览)
 
 仿真源码按 `core`、`rules_eval`、`events`、`abilities`、`motion`、`combat` 和 `world` 七个领域组织，不新增 crate 或仿真阶段。[领域职责](architecture.md#仿真源码组织)及[本次整理的验证范围](roadmap.md#当前基线与阶段总览)单独记录。
 

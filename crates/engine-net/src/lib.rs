@@ -84,6 +84,11 @@ impl Replay {
         }
     }
 
+    /// Map identity recorded for on-map playback, if this is an on-map replay.
+    pub fn map_fingerprint(&self) -> Option<u64> {
+        self.world.as_ref().map(|world| world.map_fingerprint)
+    }
+
     pub fn frame_count(&self) -> usize {
         self.input.frames.len()
     }

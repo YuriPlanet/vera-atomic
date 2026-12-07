@@ -18,8 +18,6 @@ use engine_schema::compile_ini;
 use engine_schema::{IniLayer, compile_layers};
 use engine_sim::{Command, HouseId, HouseSetup, MAX_ENTITIES, Position};
 
-use super::retail;
-
 pub const BASE_RULES: &str = include_str!("demo.ini");
 const NEIGHBORS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 

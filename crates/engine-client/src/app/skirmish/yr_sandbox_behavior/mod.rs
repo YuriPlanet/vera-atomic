@@ -22,10 +22,12 @@ use engine_sim::{AbilityTarget, Command, EntityId, HouseId, Layer, Position, Sco
 const PLAYER: HouseId = HouseId(0);
 
 mod ai_tests;
+mod passage_demo_tests;
 mod pathfinding_tests;
 mod retail_tests;
 mod subcell_tests;
 mod surface_demo_tests;
+mod threat_demo_tests;
 
 fn scenario_file(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

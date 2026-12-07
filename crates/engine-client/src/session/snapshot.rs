@@ -74,10 +74,13 @@ impl SessionHost {
         let mut meter_errors = Vec::new();
         let mut meter_budget_exhausted = false;
         let mut visibility_budget = 65_536;
-        let bounds = self.map().bounds();
+        let bounds = self.map().playable_bounds();
         let mut resources = Vec::new();
         let mut aim_intents = Vec::new();
         self.sim.visit_tile_resources(|view| {
+            if self.map().is_playable(view.cell) == Some(false) {
+                return;
+            }
             if let Some(cell) = self.map().cell(view.cell) {
                 resources.push(ResourceCell {
                     x: view.cell.x,
@@ -95,6 +98,9 @@ impl SessionHost {
                     .visible_to(house, view.entity, &mut visibility_budget)
                     != Ok(true)
             }) {
+                return;
+            }
+            if self.map().is_playable(view.pose.position.cell_floor()) == Some(false) {
                 return;
             }
             if bounds

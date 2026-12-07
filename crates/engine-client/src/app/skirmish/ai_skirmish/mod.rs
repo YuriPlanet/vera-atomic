@@ -16,6 +16,7 @@ use std::{
 
 mod match_observation;
 mod tests;
+mod threat_tests;
 
 const DEFAULT_FRAMES: u64 = 4_000;
 

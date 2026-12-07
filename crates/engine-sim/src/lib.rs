@@ -10,6 +10,9 @@
 
 #![forbid(unsafe_code)]
 
+pub mod following_trail;
+pub mod threat;
+
 use engine_map::{CellCoord, StaticMap};
 use engine_math::SimFixed;
 pub use engine_schema::Rules;
@@ -124,6 +127,15 @@ pub enum Command {
         entities: Vec<EntityId>,
         target: CellCoord,
         append: bool,
+    },
+    /// Move or attack-move with an explicit nonzero threat-avoidance override.
+    MoveWithThreatAvoidance {
+        house: HouseId,
+        entities: Vec<EntityId>,
+        target: CellCoord,
+        append: bool,
+        attack_move: bool,
+        coefficient: std::num::NonZeroU32,
     },
     /// Move to a specific surface using the ordinary ground movement executor.
     MoveOnSurface {
@@ -355,6 +367,7 @@ pub(crate) use world::{
 pub struct Sim {
     rules: Rules,
     rules_fingerprint: u64,
+    threat_sources_fingerprint: u64,
     frame: u64,
     halted: bool,
     entities: EntityStore,

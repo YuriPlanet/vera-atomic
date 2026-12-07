@@ -36,16 +36,29 @@ impl ScenarioSession {
         scene: Option<&crate::app::scenario::scene::SceneFile>,
     ) -> Result<Vec<u64>, Box<dyn Error>> {
         let (rules, map) = if let Some(scene) = scene {
-            let config = scene
+            scene
                 .retail()
                 .ok_or_else(|| io::Error::other("verify --scene requires [Retail]"))?;
-            let imported =
-                retail::load_retail_scene_map(root, archive, entry, &config.projection())?;
+            let imported = crate::app::scenario::map::load_retail_map_for_replay(
+                root,
+                archive,
+                entry,
+                Some(scene),
+                layer,
+                replay.map_fingerprint(),
+            )?;
             let plan = RetailPlan::new(&imported, scene)?;
             let rules = compile_demo_rules_with_plan(layer, Some(&plan))?.rules;
             (rules, Arc::new(imported.map))
         } else {
-            let imported = retail::load_retail_map(root, archive, entry)?;
+            let imported = crate::app::scenario::map::load_retail_map_for_replay(
+                root,
+                archive,
+                entry,
+                None,
+                layer,
+                replay.map_fingerprint(),
+            )?;
             (compile_demo_rules(layer)?.rules, Arc::new(imported.map))
         };
         replay

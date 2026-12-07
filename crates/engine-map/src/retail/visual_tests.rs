@@ -423,6 +423,8 @@ fn packed_retail_objects_preserve_data_and_only_opted_in_objects_unblock() {
         dynamic_crates: vec![],
         dynamic_terrain: vec!["tree01".into()],
         structure_metadata: vec![],
+        retain_outside_playable: false,
+        outside_structure_cells: Vec::new(),
     };
     let mapped =
         project_map_with_options("retail-fixture", map.as_bytes(), &source, &options).unwrap();
@@ -486,6 +488,8 @@ fn selected_records_remove_only_their_own_blocking_contribution() {
         dynamic_crates: vec![],
         dynamic_terrain: vec!["Tree01".into()],
         structure_metadata: vec![],
+        retain_outside_playable: false,
+        outside_structure_cells: Vec::new(),
     };
     let projected =
         project_map_with_options("overlap.map", map.as_bytes(), &source, &options).unwrap();
@@ -602,4 +606,76 @@ fn one_native_overlay_cannot_select_both_wall_and_crate() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn authored_outside_cells_are_retained_only_on_request_without_visual_expansion() {
+    let source = Source::new();
+    let data = MAP.replace(
+        "MAAsAD0OAA4A/////wcAAA0ADgACAAAAAQAADAAOAAIAAAACAAABAAEADycAAAAAABEAAA==",
+        "MAAsAD0OAA4A/////wcAAA0ADgACAAAAAQAADAAOAAIAAAACAAABAAEA/////wAAABEAAA==",
+    );
+    let original = project_scenario_map(
+        "test",
+        data.as_bytes(),
+        &source,
+        &ProjectionOptions::default(),
+    )
+    .unwrap();
+    let options = ProjectionOptions {
+        retain_outside_playable: true,
+        ..ProjectionOptions::default()
+    };
+    let extended = project_scenario_map("test", data.as_bytes(), &source, &options).unwrap();
+    let outside = CellCoord { x: 1, y: 1 };
+    assert_eq!(original.map.is_playable(outside), None);
+    assert_eq!(extended.map.is_playable(outside), Some(false));
+    assert!(extended.map.cell(outside).is_some());
+    assert_eq!(extended.map.is_playable(CellCoord { x: 2, y: 1 }), None);
+    assert_eq!(original.visuals.cells, extended.visuals.cells);
+    assert_ne!(original.map.fingerprint(), extended.map.fingerprint());
+}
+
+#[test]
+fn outside_anchored_structures_block_all_existing_footprint_cells() {
+    let source = Source::new();
+    let data = MAP.replace(
+        "MAAsAD0OAA4A/////wcAAA0ADgACAAAAAQAADAAOAAIAAAACAAABAAEADycAAAAAABEAAA==",
+        "MAAsAD0OAA4A/////wcAAA0ADgACAAAAAQAADAAOAAIAAAACAAABAAEA/////wAAABEAAA==",
+    );
+    let outside = CellCoord { x: 1, y: 1 };
+    let missing = CellCoord { x: 2, y: 1 };
+    let inside = CellCoord { x: 14, y: 14 };
+    let options = ProjectionOptions {
+        retain_outside_playable: true,
+        outside_structure_cells: vec![outside, missing, inside],
+        ..ProjectionOptions::default()
+    };
+    let loaded = project_scenario_map("test", data.as_bytes(), &source, &options).unwrap();
+    assert!(loaded.map.cell(outside).unwrap().blocked);
+    assert!(loaded.map.clipped_structure_only(outside));
+    assert!(loaded.map.cell(missing).is_none());
+    assert!(loaded.map.cell(inside).unwrap().blocked);
+    assert!(loaded.map.clipped_structure_only(inside));
+    let default = project_scenario_map(
+        "test",
+        data.as_bytes(),
+        &source,
+        &ProjectionOptions {
+            outside_structure_cells: vec![inside],
+            ..ProjectionOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(!default.map.cell(inside).unwrap().blocked);
+    let base_blocked = StaticMap::from_cells_with_playability(
+        loaded
+            .map
+            .cells()
+            .map(|(coord, cell)| (coord, cell, loaded.map.is_playable(coord).unwrap()))
+            .collect(),
+    )
+    .unwrap();
+    assert_eq!(base_blocked.cell(outside), loaded.map.cell(outside));
+    assert_ne!(base_blocked.fingerprint(), loaded.map.fingerprint());
 }

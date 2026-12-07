@@ -6,7 +6,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 生产是技能的真子集：队列分配和产物放置、出厂是生产特化，共享技能的可用性与操作账本；队列也可执行无产物的研发效果。[技能](docs/abilities.md) · [生产](docs/production.md)
 
-> 当前格式基线为 **Rules V34 / State Hash V46 / Replay V45**。[路线图](docs/roadmap.md)记录各批次的黄金录像及双平台规模回放。窗口手感、设备音频和 GPU 性能需要分别实测。
+> 当前格式基线为 **Rules V35 / State Hash V46 / Replay V46**。[路线图](docs/roadmap.md)记录各批次的黄金录像及双平台规模回放。窗口手感、设备音频和 GPU 性能需要分别实测。
 
 测试分为 `ci`、`gpu`、`retail` 和 `scale` 四档。运行 `pwsh -File ./.github/scripts/test.ps1 -Tier ci` 可执行工作区门禁。其他档位的设备、素材和参数要求见[手测与测试说明](docs/manual-testing.md)。局内窗口从 `./scripts/play.ps1` 启动。
 
@@ -17,7 +17,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
 | **规则与编译** | 分层 INI、`[#include]`、数据驱动 `@Preset` 宏与旧键兼容展开、可配置实体同名标签、循环组全量报错、子格布局与 寻路、表面与净空配置及数值编码与符号表分离 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移脚本 |
-| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`（含 `Cone`/`Line`）、自动武器与连射、分期停表生产、全玩家共享采集与稀疏瓦片资源、多段选点技能、容器与挂点、陆地蓝图占地、统一 3D 向量运动与三维冲量（含活体抛射），以及空军、地表扫掠碰撞与标签碾压、隐形/反隐与还击、RTS 操控与数据化胜负、Replay V45 和独立路径批次 | M5 32 玩家迷雾与桥梁表面、多格移动与飞行实体间连续碰撞 |
+| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`（含 `Cone`/`Line`）、自动武器与连射、分期停表生产、全玩家共享采集与稀疏瓦片资源、多段选点技能、容器与挂点、陆地蓝图占地、统一 3D 向量运动与三维冲量（含活体抛射），以及空军、地表扫掠碰撞与标签碾压、隐形/反隐与还击、RTS 操控与数据化胜负、Replay V46 和独立路径批次 | M5 32 玩家迷雾与桥梁表面、多格移动与飞行实体间连续碰撞 |
 | **地图与资产** | 原版 `.map` 地形高度、`LandType` 地形材料与八向/直行拉直寻路、局部编队与友军让格、单层桥梁及有向隧道、静态 `Clearance` 净空、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 及 `.wav`/`audio.bag`/`audio.idx` 只读解码 | 多层立交桥、`.vpak` 容器（署名清单与离线内容指纹） |
 | **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，15 TPS 基准+调速与亚帧插值，原生 `cpal` 音频/EVA，TMP/SHP/VXL 深度渲染与 SHP 阴影、Cameo 与中文侧栏、小地图、局内矢量 HUD、Esc 覆层及[纯 INI 声明式画布](docs/ui-layout.md)、[沙盒手测](docs/manual-testing.md)、[应用层遭遇战 AI](docs/skirmish-ai.md)、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 用户窗口手感；M5 其他只读阶段并行、规范态快照与 CnCNet L2 锁步联机（外部 CnCNet 客户端承担局外大厅） |
 

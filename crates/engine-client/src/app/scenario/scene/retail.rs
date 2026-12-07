@@ -223,6 +223,8 @@ impl RetailConfig {
             dynamic_crates: self.crates.keys().cloned().collect(),
             dynamic_terrain: self.trees.keys().cloned().collect(),
             structure_metadata: self.structure_metadata.clone(),
+            retain_outside_playable: false,
+            outside_structure_cells: Vec::new(),
         }
     }
 }

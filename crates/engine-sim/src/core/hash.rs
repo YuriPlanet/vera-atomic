@@ -116,7 +116,7 @@ impl Sim {
         }
         hash_group(&mut h, &self.global);
         self.surface_passability.hash(&mut h);
-        self.movement.hash(&mut h);
+        self.movement.hash(&mut h, self.threat_sources_fingerprint);
         self.registry.hash(&mut h);
         self.timers.hash(&mut h);
         self.cooldowns.hash(&mut h);

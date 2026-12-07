@@ -5,9 +5,12 @@
 #[cfg(test)]
 #[path = "surface_chunks_tests.rs"]
 mod tests;
+#[path = "surface_chunks/weighted.rs"]
+mod weighted;
 use super::{CACHE_CAPACITY, SearchFailure, SearchProfile, labels, mask};
 use crate::search::surface::{available, can_cross_surface};
 use engine_map::{CellBounds, CellCoord, StaticMap, SurfaceId, SurfaceNode};
+pub(crate) use weighted::FrozenSurfaceGraph;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 struct Key {

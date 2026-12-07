@@ -144,6 +144,11 @@ pub fn compile(
                     r.report(field, "Collider.Height must be between 0 and 1024 cells");
                 }
                 tables.entities.push(EntityDef {
+                    threat_strength: r.optional("Threat.Strength").unwrap_or(0),
+                    threat_range: r.optional("Threat.Range").unwrap_or(0),
+                    threat_avoidance_coefficient: r
+                        .optional("ThreatAvoidanceCoefficient")
+                        .unwrap_or(0),
                     occupancy: if r.optional::<bool>("OccupiesCell").unwrap_or(true) {
                         CellOccupancy::Exclusive
                     } else {

@@ -500,6 +500,7 @@ impl Sim {
         debug_assert!(can_yield(unit));
         unit.path.set_single_node(lease.node());
         unit.orders.push_back(Order {
+            threat_avoidance: None,
             surface: (blocked.surface.0 != 0).then_some(blocked.surface),
             points: vec![destination],
             kind: OrderKind::YieldPending,

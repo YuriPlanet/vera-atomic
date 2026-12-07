@@ -18,6 +18,7 @@ pub(super) struct FlatGraph<'a, W> {
     pub profile: &'a SearchProfile<'a>,
     pub config: &'a engine_schema::PathfindingDef,
     pub weight: W,
+    pub edge_multiplier: Option<super::EdgeMultiplier<'a>>,
     pub visits: &'a mut [Visit<CellCoord>],
     pub stamp: u32,
 }
@@ -108,9 +109,29 @@ where
             } else {
                 self.config.orthogonal_step_cost
             };
+            let multiplier = if let Some(edge) = self.edge_multiplier {
+                edge(
+                    engine_map::SurfaceNode {
+                        surface: engine_map::SurfaceId(0),
+                        cell,
+                    },
+                    engine_map::SurfaceNode {
+                        surface: engine_map::SurfaceId(0),
+                        cell: next,
+                    },
+                    remaining,
+                )?
+            } else {
+                1
+            };
+            if multiplier == 0 {
+                continue;
+            }
             edges.push(Edge {
                 state: next,
-                cost: u64::from(step).saturating_add(addition),
+                cost: u64::from(step)
+                    .saturating_mul(u64::from(multiplier.max(1)))
+                    .saturating_add(addition),
                 via_link: false,
             });
         }

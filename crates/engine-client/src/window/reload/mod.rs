@@ -330,6 +330,29 @@ impl SandboxReload {
         if files.rules != self.accepted.rules || ai_changed {
             let compiled =
                 compile_demo_rules_with_plan(files.rules.as_ref(), self.retail_plan.as_deref())?;
+            if compiled.rules.pathfinding.outside_playable_tag.is_some()
+                && !current.host.shared_map().retains_outside_playable()
+            {
+                return Err(
+                    "OutsidePlayableTag requires reopening the scenario to retain outside terrain"
+                        .into(),
+                );
+            }
+            if let Some(plan) = self.retail_plan.as_deref()
+                && current.host.shared_map().retains_outside_playable()
+            {
+                let map = current.host.shared_map();
+                let old = plan.outside_structure_cells(
+                    current.host.rules(),
+                    current.host.symbols(),
+                    Some(&map),
+                )?;
+                let new =
+                    plan.outside_structure_cells(&compiled.rules, &compiled.symbols, Some(&map))?;
+                if old != new {
+                    return Err("outside structure footprints changed; reopen the scenario".into());
+                }
+            }
             let next_symbols = compiled.symbols.iter();
             let old_symbols = current.host.symbols().iter();
             if !ai_changed
@@ -414,7 +437,7 @@ impl SandboxReload {
                 config.validate_damage_stages(&plan.damage_stages(scene, names)?)?;
             }
             if reset || config.as_ref() != current.visuals.config() {
-                let bounds = host.map().bounds();
+                let bounds = host.map().playable_bounds();
                 let mut next = match config {
                     Some(config) => {
                         let source = load_assets()?;
@@ -690,3 +713,6 @@ mod oil_tests;
 mod source_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod outside_tests;

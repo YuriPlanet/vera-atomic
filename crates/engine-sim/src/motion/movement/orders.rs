@@ -32,6 +32,8 @@ impl Sim {
         if actors.windows(2).any(|pair| pair[0] == pair[1])
             || actors.iter().any(|&entity| {
                 !self.movement_actor_valid_on_surface(house, entity)
+                    || (map.has_outside_playable_cells()
+                        && !self.path_cell_playable(entity, target))
                     || (append
                         && self.movement.units.get(entity.slot).is_some_and(|unit| {
                             unit.orders
@@ -169,16 +171,29 @@ impl Sim {
         append: bool,
         patrol: bool,
     ) -> bool {
-        self.issue_movement_kind(
+        self.issue_movement_with_threat(house, entities, points, (append, patrol, None))
+    }
+
+    pub(crate) fn issue_movement_with_threat(
+        &mut self,
+        house: HouseId,
+        entities: &[SlotHandle],
+        points: &[CellCoord],
+        (append, patrol, coefficient): (bool, bool, Option<std::num::NonZeroU32>),
+    ) -> bool {
+        self.issue_movement_kind_with_threat(
             house,
             entities,
             points,
-            append,
-            if patrol {
-                OrderKind::Patrol
-            } else {
-                OrderKind::Move
-            },
+            (
+                append,
+                if patrol {
+                    OrderKind::Patrol
+                } else {
+                    OrderKind::Move
+                },
+                coefficient,
+            ),
         )
     }
 
@@ -246,6 +261,17 @@ impl Sim {
         kind: OrderKind,
         surface: Option<engine_map::SurfaceId>,
     ) {
+        self.install_movement_order_with_options(entity, points, append, kind, (surface, None));
+    }
+
+    pub(super) fn install_movement_order_with_options(
+        &mut self,
+        entity: SlotHandle,
+        points: Vec<CellCoord>,
+        append: bool,
+        kind: OrderKind,
+        (surface, coefficient): (Option<engine_map::SurfaceId>, Option<std::num::NonZeroU32>),
+    ) {
         if !append {
             self.clear_force_attack(entity);
             self.movement.forget_contact(entity);
@@ -288,6 +314,7 @@ impl Sim {
             unit.projected_goal = None;
         }
         unit.orders.push_back(Order {
+            threat_avoidance: coefficient,
             surface,
             points,
             kind,
@@ -312,6 +339,23 @@ impl Sim {
             self.movement.requests.insert(request);
         }
     }
+    /// Read-only active order override for threat snapshot and path workers.
+    #[allow(dead_code, reason = "Consumed by threat snapshot and path integration")]
+    pub(crate) fn movement_threat_avoidance(&self, entity: SlotHandle) -> u32 {
+        self.movement
+            .units
+            .get(entity.slot)
+            .and_then(|unit| unit.orders.front())
+            .and_then(|order| order.threat_avoidance)
+            .map_or_else(
+                || {
+                    self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize]
+                        .threat_avoidance_coefficient
+                },
+                std::num::NonZeroU32::get,
+            )
+    }
+
     pub(super) fn reject_move(&mut self) {
         self.movement.diagnostics.push(MovementDiagnostic {
             frame: self.frame,
@@ -320,3 +364,7 @@ impl Sim {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "threat_order_tests.rs"]
+mod threat_order_tests;

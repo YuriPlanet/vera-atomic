@@ -12,7 +12,7 @@ impl Sim {
         initial: Position,
         speed: i64,
         prop_speed: i128,
-        spent_override: Option<u128>,
+        (spent_override, contact_exhausted): (Option<u128>, &mut bool),
     ) {
         let (from, at, facing, arrived, first_lease) = match first {
             MotionAction::Travel {
@@ -66,6 +66,20 @@ impl Sim {
         let Some(to) = unit.path.get(1).copied() else {
             return;
         };
+        let ground = engine_map::SurfaceId(0);
+        if !self.path_cross_playable(
+            entity,
+            engine_map::SurfaceNode {
+                surface: ground,
+                cell: from,
+            },
+            engine_map::SurfaceNode {
+                surface: ground,
+                cell: to,
+            },
+        ) {
+            return;
+        }
         let Some(id) = self.effective_ground_locomotor(entity).ok().flatten() else {
             return;
         };
@@ -101,6 +115,31 @@ impl Sim {
         if left <= 0 {
             return;
         }
+        let shared = matches!(first_lease.slot, SubSlot::Shared(_));
+        let straight_segment = !shared && kinematics::is_straight(from, to);
+        let next = engine_map::SurfaceNode {
+            surface: first_lease.surface,
+            cell: to,
+        };
+        if !straight_segment && !self.rules.pathfinding.passage_rules.is_empty() {
+            let before = self.movement.passage_budget;
+            let mut remaining = before;
+            let from_node = engine_map::SurfaceNode {
+                surface: first_lease.surface,
+                cell: from,
+            };
+            let blocked = self.passage_cross_blocked(entity, from_node, next, &mut remaining);
+            self.movement.passage_budget = remaining;
+            self.movement.work.passage_checks += before - remaining;
+            match blocked {
+                Ok(false) => {}
+                Ok(true) => return,
+                Err(()) => {
+                    *contact_exhausted = true;
+                    return;
+                }
+            }
+        }
         let previous = self.movement.anchors[entity.slot as usize]
             .as_ref()
             .expect("ground anchor")
@@ -109,7 +148,6 @@ impl Sim {
             .unsigned_abs()
             .min(u32::from(locomotor.turn_rate));
         let budget = locomotor.turn_rate - used as u16;
-        let shared = matches!(first_lease.slot, SubSlot::Shared(_));
         let access = self.ground_access(entity);
         let next_lease = if shared {
             let Some(lease) = self.movement.reservations.select_lease(
@@ -193,12 +231,42 @@ impl Sim {
                 return;
             }
         }
-        let straight_segment = !shared && kinematics::is_straight(from, to);
         let action = if straight_segment {
             let mut crossed = [None; 2];
             let mut count = 0;
+            let mut passage_budget = self.movement.passage_budget;
+            let passage_before = passage_budget;
+            let mut passage_exhausted = false;
             let clear = straight::trace(at, position, &mut 2, |a, b| {
-                if count == crossed.len()
+                if !self.rules.pathfinding.passage_rules.is_empty() {
+                    let node = engine_map::SurfaceNode {
+                        surface: ground,
+                        cell: b,
+                    };
+                    let from_node = engine_map::SurfaceNode {
+                        surface: ground,
+                        cell: a,
+                    };
+                    match self.passage_cross_blocked(entity, from_node, node, &mut passage_budget) {
+                        Ok(false) => {}
+                        Ok(true) => return false,
+                        Err(()) => {
+                            passage_exhausted = true;
+                            return false;
+                        }
+                    }
+                }
+                if !self.path_cross_playable(
+                    entity,
+                    engine_map::SurfaceNode {
+                        surface: ground,
+                        cell: a,
+                    },
+                    engine_map::SurfaceNode {
+                        surface: ground,
+                        cell: b,
+                    },
+                ) || count == crossed.len()
                     || !straight::open_cross_configured(
                         map,
                         a,
@@ -219,6 +287,9 @@ impl Sim {
                 count += 1;
                 true
             });
+            self.movement.passage_budget = passage_budget;
+            self.movement.work.passage_checks += passage_before - passage_budget;
+            *contact_exhausted |= passage_exhausted;
             if !clear {
                 return;
             }

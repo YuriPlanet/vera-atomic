@@ -11,11 +11,12 @@ pub use rule_compiler::MAX_COLLISION_TAGS;
 pub use rule_compiler::{
     AbilityCost, AbilityDef, AreaLayer, AreaPriorityDef, AreaShape, AreaSort, ArmorDef,
     BlockedGoal, CastStepDef, ConditionDef, CornerMode, DataLinkDef, EffectDef, ElevationModelDef,
-    EntityDef, EventDef, FilterDef, LocomotorDef, OccupiedSurfacePolicy, PathfindingDef,
-    QueueManagerDef, RouteCycleDef, RouteCycleSource, SearchAreaDef, SplashShape, StatusDef,
-    SurfaceLinkDef, SurfacePoint, SurfaceSpanDef, TileEffectDef, TileResourceDef, TypedTables,
-    UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef, UnreachableGoal, ValueExprDef,
-    VectorMotionDef, WarheadDef, WeaponSlotDef, slope_speed_resolves,
+    EntityDef, EventDef, FilterDef, LocomotorDef, OccupiedSurfacePolicy, PassageDecision,
+    PassageRelation, PassageRule, PassageVisibility, PathfindingDef, QueueManagerDef,
+    RouteCycleDef, RouteCycleSource, SearchAreaDef, SplashShape, StatusDef, SurfaceLinkDef,
+    SurfacePoint, SurfaceSpanDef, TileEffectDef, TileResourceDef, TypedTables, UiBindingDef,
+    UiButtonDef, UiPanelDef, UiSlotDef, UnreachableGoal, ValueExprDef, VectorMotionDef, WarheadDef,
+    WeaponSlotDef, slope_speed_resolves,
 };
 pub use rule_compiler::{
     AbilityId, ActorSelector, ArmorId, AutoSearchOrigin, CastInput, CastStepId, Color, Component,
@@ -166,8 +167,20 @@ impl Rules {
     pub fn to_bytes(&self) -> Vec<u8> {
         rule_compiler::encode_tables(&self.0)
     }
+    /// Fingerprint the B baseline and the enabled simulation navigation settings.
+    /// Threat sources enter this fingerprint when any entity coefficient is nonzero.
+    pub fn simulation_fingerprint(&self) -> u64 {
+        Self::hash_bytes(&rule_compiler::encode_simulation_tables(&self.0))
+    }
+    /// Bind threat sources to state when an active command supplies its own coefficient.
+    pub fn threat_sources_fingerprint(&self) -> u64 {
+        rule_compiler::threat_sources_fingerprint(&self.0)
+    }
     pub fn fingerprint(&self) -> u64 {
-        self.to_bytes().iter().fold(0xcbf29ce484222325u64, |h, b| {
+        Self::hash_bytes(&self.to_bytes())
+    }
+    fn hash_bytes(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xcbf29ce484222325u64, |h, b| {
             (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
         })
     }
@@ -234,7 +247,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 34]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 35]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {
