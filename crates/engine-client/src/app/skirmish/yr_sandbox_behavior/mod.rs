@@ -39,7 +39,7 @@ fn read(name: &str) -> String {
     fs::read_to_string(scenario_file(name)).unwrap()
 }
 
-fn session() -> ScenarioSession {
+pub(crate) fn session() -> ScenarioSession {
     let scene = SceneFile::read(&scenario_file("scene.ini")).unwrap();
     let rules = RuleLayerFile::read(&scenario_file("rules.ini")).unwrap();
     let map =
@@ -48,7 +48,7 @@ fn session() -> ScenarioSession {
     ScenarioSession::from_map_with_scene(map.map, Some(&rules), &scene).unwrap()
 }
 
-fn sandbox_cell(x: i32, y: i32) -> CellCoord {
+pub(crate) fn sandbox_cell(x: i32, y: i32) -> CellCoord {
     CellCoord {
         x: x + 80,
         y: y + 50,
@@ -63,7 +63,7 @@ fn named(host: &SessionHost, kind: RuleKind, name: &str) -> u32 {
         .id
 }
 
-fn entity(host: &SessionHost, name: &str) -> EntityId {
+pub(crate) fn entity(host: &SessionHost, name: &str) -> EntityId {
     let template = host.symbols().template(name).unwrap();
     host.sim()
         .entities()
@@ -80,7 +80,7 @@ fn house_counter(host: &SessionHost, name: &str) -> i64 {
         .unwrap()
 }
 
-fn request(host: &SessionHost, caster: EntityId, name: &str) -> Command {
+pub(crate) fn request(host: &SessionHost, caster: EntityId, name: &str) -> Command {
     Command::RequestAbility {
         house: PLAYER,
         caster,

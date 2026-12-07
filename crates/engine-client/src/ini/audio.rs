@@ -93,6 +93,7 @@ impl AudioConfig {
         let mut definitions = BTreeMap::new();
         let mut cues = Vec::new();
         let mut events = Vec::new();
+        let mut animations = Vec::new();
         let mut all_sections = sections(source, text, MAX_SECTIONS)?;
         all_sections.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         for section in all_sections {
@@ -132,6 +133,9 @@ impl AudioConfig {
                 continue;
             } else if name.starts_with("Cue:") {
                 cues.push(reader);
+                continue;
+            } else if name.starts_with("AnimationSound:") {
+                animations.push(reader);
                 continue;
             } else {
                 return Err(reader.error(reader.section.line, "unknown audio section"));
@@ -204,6 +208,39 @@ impl AudioConfig {
             if config.events.insert((event, template), id).is_some() {
                 return Err(reader.error(reader.section.line, "duplicate audio event binding"));
             }
+            reader.finish()?;
+        }
+        for mut reader in animations {
+            let name = reader.section.name["AnimationSound:".len()..].to_owned();
+            if name.is_empty() || name.contains(':') {
+                return Err(reader.error(reader.section.line, "invalid animation sound name"));
+            }
+            let mut sound = |key: &str| -> Result<Option<u32>, IniError> {
+                reader
+                    .section
+                    .fields
+                    .remove(key)
+                    .map(|(line, name)| {
+                        definitions.get(&name).copied().ok_or_else(|| {
+                            diagnostic(
+                                source,
+                                &reader.section.name,
+                                line,
+                                format!("unknown sound {name}"),
+                            )
+                        })
+                    })
+                    .transpose()
+            };
+            let start = sound("Start")?;
+            let stop = sound("Stop")?;
+            if start.is_none() && stop.is_none() {
+                return Err(reader.error(
+                    reader.section.line,
+                    "animation sound requires Start or Stop",
+                ));
+            }
+            config.animation_sounds.insert(name, (start, stop));
             reader.finish()?;
         }
         Ok(config)

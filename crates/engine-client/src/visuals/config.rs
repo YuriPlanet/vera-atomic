@@ -7,10 +7,12 @@ use engine_render_proto::Entity;
 use engine_render_proto::fx::{CueKind, Point};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod animations;
 pub(crate) mod building;
 mod connectivity;
 pub(crate) mod discovery;
 mod effects;
+mod emitter;
 mod extended;
 mod illumination;
 pub(crate) mod infantry;
@@ -18,13 +20,16 @@ mod lighting;
 mod parse;
 mod resources;
 mod terrain_shadow;
+mod voxel_pose;
 pub use connectivity::Connectivity;
 use effects::Triggered;
 pub use effects::{ParticleStyle, Recoil, SmudgeStyle};
+pub use emitter::{EmitterMode, EmitterStyle, OffsetFacing};
 pub use extended::{DebrisStyle, LightStyle, StateTint};
 pub use illumination::Illumination;
 pub use infantry::InfantrySequence;
 pub(crate) use terrain_shadow::TerrainShadowDef;
+pub use voxel_pose::VoxelPoseConfig;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum VisualKind {
@@ -251,6 +256,7 @@ impl VisualDef {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualDef {
+    pub(crate) y_sort: i32,
     pub template_id: u32,
     pub template_name: String,
     pub kind: VisualKind,
@@ -267,6 +273,7 @@ pub struct VisualDef {
     pub connectivity: Option<Connectivity>,
     /// Optional voxel lighting table, independent of the gameplay rules.
     pub vpl: Option<String>,
+    pub voxel_pose: Option<VoxelPoseConfig>,
     /// Pixels subtracted from the SHP canvas or VXL raster's foot-relative origin.
     pub anchor: [i32; 2],
     pub(crate) depth_mode: ShpDepthMode,
@@ -346,6 +353,8 @@ impl VisualLayer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualConfig {
+    pub(crate) animations: animations::Animations,
+    pub(crate) emitters: Vec<Vec<EmitterStyle>>,
     pub(crate) asset_profile: Option<discovery::AssetProfile>,
     pub(crate) alternate_defs: Vec<Option<VisualDef>>,
     pub(crate) terrain_shadows: BTreeMap<u32, TerrainShadowDef>,
@@ -361,6 +370,16 @@ pub struct VisualConfig {
 }
 
 impl VisualConfig {
+    pub fn emitters(&self, template: u32) -> &[EmitterStyle] {
+        self.emitters
+            .get(template as usize)
+            .map_or(&[], Vec::as_slice)
+    }
+    #[cfg(feature = "window")]
+    pub(crate) fn has_emitters(&self) -> bool {
+        self.emitters.iter().any(|entries| !entries.is_empty())
+    }
+
     #[cfg(feature = "window")]
     pub(crate) fn has_stateful_layers(&self, template: u32) -> bool {
         self.stateful_layers

@@ -14,6 +14,7 @@ pub(super) struct Sample {
     pub index: usize,
     pub entity: Entity,
     pub previous: u16,
+    pub previous_body: Option<u16>,
     pub pose: VisualPose,
     pub layer: Option<usize>,
     pub turret: bool,
@@ -63,7 +64,30 @@ impl SceneVisuals {
         };
         for sample in &self.body_samples {
             let mut entity = sample.entity;
+            let def = sample
+                .layer
+                .and_then(|index| {
+                    config
+                        .layers(entity.template_id)
+                        .get(index)
+                        .map(|layer| &layer.visual)
+                })
+                .or_else(|| config.definition(entity.template_id));
+            let facing = if sample.turret {
+                entity.turret_facing.unwrap_or(entity.facing)
+            } else {
+                entity.facing
+            };
+            let overrides = def
+                .map(|def| {
+                    self.voxel_tracker
+                        .overrides(def, &entity, facing, Some(sample.previous), alpha)
+                })
+                .unwrap_or_default();
             if sample.turret {
+                if let Some(previous_body) = sample.previous_body {
+                    entity.facing = short_arc(previous_body, entity.facing, alpha);
+                }
                 if let Some(facing) = entity.turret_facing {
                     entity.turret_facing = Some(short_arc(sample.previous, facing, alpha));
                 }
@@ -71,14 +95,22 @@ impl SceneVisuals {
                 entity.facing = short_arc(sample.previous, entity.facing, alpha);
             }
             let resolved = if let Some(layer) = sample.layer {
-                assets.resolve_layer_on_ramp(config, &entity, layer, sample.pose, sample.ramp)?
+                assets.resolve_layer_with_voxel(
+                    config,
+                    &entity,
+                    layer,
+                    sample.pose,
+                    sample.ramp,
+                    overrides,
+                )?
             } else {
-                assets.resolve_frame_variant_on_ramp(
+                assets.resolve_frame_with_voxel(
                     config,
                     &entity,
                     sample.pose,
                     sample.ramp,
                     sample.alternate,
+                    overrides,
                 )?
             };
             if sample.shadow {

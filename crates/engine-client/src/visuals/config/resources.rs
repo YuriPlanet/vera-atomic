@@ -83,6 +83,7 @@ pub(super) fn compile(
         .transpose()?
         .unwrap_or([0, 0]);
     Ok(VisualDef {
+        y_sort: 0,
         template_id: 0,
         template_name: name.to_owned(),
         kind: VisualKind::Shp,
@@ -95,6 +96,7 @@ pub(super) fn compile(
         pick_through: true,
         connectivity: None,
         vpl: None,
+        voxel_pose: None,
         anchor,
         depth_mode,
         body_half: false,

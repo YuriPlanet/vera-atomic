@@ -7,14 +7,17 @@ mod assets;
 mod building_depth;
 mod config;
 #[cfg(feature = "window")]
+pub(crate) use config::animations::{Mode as AnimationMode, Trigger as AnimationTrigger};
+#[cfg(feature = "window")]
 pub(crate) use config::building::Playback;
 pub mod voxel;
 
 pub use crate::ini::IniError as VisualError;
-pub use assets::{AssetLimits, ResolvedVisual, VisualAssets};
+pub use assets::{AssetLimits, ResolvedVisual, VisualAssets, VoxelOverrides};
 pub use config::{
-    CloakFade, DebrisStyle, FrameLayout, Illumination, LightStyle, ParticleStyle, Recoil, Remap,
-    SmudgeStyle, StateTint, VisualConfig, VisualDef, VisualKind, VisualLayer, VisualPose,
+    CloakFade, DebrisStyle, EmitterMode, EmitterStyle, FrameLayout, Illumination, LightStyle,
+    OffsetFacing, ParticleStyle, Recoil, Remap, SmudgeStyle, StateTint, VisualConfig, VisualDef,
+    VisualKind, VisualLayer, VisualPose,
 };
 
 #[cfg(test)]

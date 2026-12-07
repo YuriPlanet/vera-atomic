@@ -210,18 +210,6 @@ impl App {
                 batch.missed_frames
             );
         }
-        if let Some(audio) = &mut self.audio {
-            let extra = self.audio_feedback.triggers(
-                audio.config(),
-                &self.session.host,
-                &self.previous_frame,
-                &self.frame,
-                &batch.cues,
-                Instant::now(),
-            );
-            let admitted = audio.advance_combined(self.frame.frame, &batch.cues, &extra);
-            self.play_admitted(&admitted);
-        }
         self.note_tactical_event(&batch.cues);
         self.note_heavy_impacts(&batch.cues);
         let dropped = self.visuals.update_with_terrain(
@@ -231,6 +219,23 @@ impl App {
             Some(&self.terrain_index),
             Some(&self.session.host),
         )?;
+        let mut animation_audio = self.visuals.take_animation_audio(
+            self.audio.as_ref().map(|audio| audio.config()),
+            self.frame.frame,
+        );
+        if let Some(audio) = &mut self.audio {
+            let mut extra = self.audio_feedback.triggers(
+                audio.config(),
+                &self.session.host,
+                &self.previous_frame,
+                &self.frame,
+                &batch.cues,
+                Instant::now(),
+            );
+            extra.append(&mut animation_audio);
+            let admitted = audio.advance_combined(self.frame.frame, &batch.cues, &extra);
+            self.play_admitted(&admitted);
+        }
         self.visuals.observe_cloak(&self.frame, &self.session.host);
         if dropped != 0 {
             eprintln!("presentation effects dropped: {dropped}");

@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bounded scene-lifetime source decoding and presentation-frame caching.
+#[cfg(feature = "window")]
+mod animations;
 mod building;
 mod frame_cache;
 mod load;
 mod resolve;
+mod resolve_entities;
 
 use super::{
     VisualDef, VisualError,
@@ -62,8 +65,16 @@ pub struct ResolvedVisual {
     pub shadow: Option<Arc<SpriteFrame>>,
 }
 
+/// Optional observed client presentation inputs for a voxel draw.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VoxelOverrides {
+    pub orientation: Option<(u16, i16, i16)>,
+    pub firer: Option<(u32, u32)>,
+}
+
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct MaterialKey {
+    y_sort: i32,
     image: String,
     palette: String,
     hva: Option<String>,
@@ -98,6 +109,8 @@ struct FrameKey {
     frame: u32,
     heading: u16,
     remap: Option<[u8; 48]>,
+    voxel_pose: Option<super::voxel::pose::VoxelPose>,
+    palette_id: u32,
 }
 
 pub struct VisualAssets {
@@ -107,12 +120,15 @@ pub struct VisualAssets {
     hvas: BTreeMap<String, HvaFile>,
     vpls: BTreeMap<String, VplFile>,
     palettes: BTreeMap<String, Palette>,
+    palette_ids: BTreeMap<String, u32>,
+    palette_names: Vec<String>,
     building_shape: Option<DepthShape>,
     materials: Vec<MaterialKey>,
     material_by_template: Vec<Option<MaterialBinding>>,
     material_by_alternate: Vec<Option<MaterialBinding>>,
     material_by_layer: Vec<Vec<Option<MaterialBinding>>>,
     material_by_resource: Vec<Option<MaterialBinding>>,
+    material_by_animation: Vec<Option<MaterialBinding>>,
     cache: frame_cache::FrameCache,
     blank: Option<Arc<SpriteFrame>>,
     limits: AssetLimits,

@@ -5,6 +5,125 @@ use super::{Source, entity, rules};
 use crate::visuals::{AssetLimits, VisualAssets, VisualConfig, VisualPose};
 use std::{collections::BTreeMap, sync::Arc};
 
+#[test]
+fn voxel_pose_ini_checks_kind_ranges_and_layer_scope() {
+    let compiled = rules();
+    let base = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\n";
+    for settings in [
+        "VoxelScale=0",
+        "VoxelScale=401",
+        "BarrelPitch=16385",
+        "TurretOffset3D=1,2",
+        "ScalePivot=513,0,0",
+        "VoxelSlerp=maybe",
+    ] {
+        assert!(
+            VisualConfig::compile(
+                "v",
+                &format!("{base}{settings}\n"),
+                &compiled.rules,
+                &compiled.symbols
+            )
+            .is_err(),
+            "{settings}"
+        );
+    }
+    assert!(VisualConfig::compile("v", &format!("{base}[Layer:Tank:Turret]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nFirersPalette=yes\n"), &compiled.rules, &compiled.symbols).is_err());
+    assert!(
+        VisualConfig::compile(
+            "v",
+            "[Visual:Tank]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nVoxelSlerp=yes\n",
+            &compiled.rules,
+            &compiled.symbols
+        )
+        .is_err()
+    );
+    assert!(
+        VisualConfig::compile(
+            "v",
+            &format!("{base}VoxelScale=400\nBarrelPitch=-16384\nTurretOffset3D=-512,0,512\n"),
+            &compiled.rules,
+            &compiled.symbols
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn firer_palette_cache_uses_resolved_palette_and_remap_and_falls_back() {
+    use crate::visuals::VoxelOverrides;
+    let compiled =
+        engine_schema::compile_ini("rules", "[Entity:FirerA]\n[Entity:FirerB]\n[Entity:Shot]\n")
+            .unwrap();
+    let text = format!(
+        "[Visual:FirerA]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=source.pal\n[Visual:FirerB]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=source.pal\nAnchor=1,0\n[Visual:Shot]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=shot.pal\nRemap=House\nFirersPalette=yes\n[House:0]\nColors={}\n[House:1]\nColors={}\n",
+        vec!["FF0000"; 16].join(","),
+        vec!["00FF00"; 16].join(",")
+    );
+    let config = VisualConfig::compile("v", &text, &compiled.rules, &compiled.symbols).unwrap();
+    let mut voxels = voxel_bytes();
+    let offset = voxels
+        .windows(7)
+        .position(|w| w == [0, 2, 10, 0, 0, 0, 2])
+        .unwrap();
+    voxels[offset + 2] = 16;
+    let mut source_palette = vec![0; 768];
+    let mut shot_palette = vec![0; 768];
+    source_palette[50 * 3] = 63;
+    shot_palette[50 * 3 + 2] = 63;
+    let source = Source(BTreeMap::from([
+        ("body.vxl".into(), voxels),
+        ("body.hva".into(), voxel_hva()),
+        ("source.pal".into(), source_palette),
+        ("shot.pal".into(), shot_palette),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let shot = entity(compiled.symbols.template("Shot").unwrap().0, false);
+    let a = compiled.symbols.template("FirerA").unwrap().0;
+    let b = compiled.symbols.template("FirerB").unwrap().0;
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let mut resolve = |firer| {
+        assets
+            .resolve_frame_with_voxel(
+                &config,
+                &shot,
+                pose,
+                None,
+                false,
+                VoxelOverrides {
+                    orientation: None,
+                    firer,
+                },
+            )
+            .unwrap()
+            .frame
+    };
+    let fallback = resolve(None);
+    assert!(Arc::ptr_eq(&fallback, &resolve(Some((u32::MAX, 1)))));
+    let first = resolve(Some((a, 0)));
+    let second = resolve(Some((b, 0)));
+    assert!(
+        Arc::ptr_eq(&first, &second),
+        "equivalent firer materials share the effective palette and remap cache key"
+    );
+    assert_ne!(first.rgba(), fallback.rgba());
+    let other_house = resolve(Some((a, 1)));
+    assert!(!Arc::ptr_eq(&first, &other_house));
+    assert_ne!(first.rgba(), other_house.rgba());
+    let plain = VisualConfig::compile(
+        "v",
+        &text.replace("FirersPalette=yes", "FirersPalette=no"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    let baseline = assets.resolve_frame(&plain, &shot, pose).unwrap().frame;
+    assert!(
+        Arc::ptr_eq(&fallback, &baseline),
+        "missing source keeps the projectile palette and House remap"
+    );
+}
+
 pub(super) fn voxel_bytes() -> Vec<u8> {
     let mut bytes = b"Voxel Animation\0".to_vec();
     for value in [0_u32, 1, 1, 28] {
