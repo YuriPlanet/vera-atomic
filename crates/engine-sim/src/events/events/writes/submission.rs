@@ -114,6 +114,7 @@ impl Sim {
                 Write::Destroy
                     | Write::Topology(..)
                     | Write::Transform(..)
+                    | Write::SurfaceSpan(..)
                     | Write::TileSet(_, _, 0)
             )
         }) {
@@ -156,6 +157,34 @@ impl Sim {
                 elevations.get(index).copied().unwrap_or(1_i64 << 32),
                 &prepared.transforms,
             );
+        }
+        // After normal lifecycle cleanup all affected leases have been released.
+        for write in writes {
+            if let Write::SurfaceSpan(id, enabled, _) = write.op
+                && self.surface_passability.span_enabled(id) != enabled
+            {
+                let map = self.map.as_deref().expect("surface operation requires map");
+                self.surface_passability.set(&self.rules, map, id, enabled);
+                for node in crate::core::passability::span_nodes(&self.rules, id) {
+                    self.movement.mark_surface_change(node);
+                }
+                let span = &self.rules.surface_spans[id.0 as usize];
+                for link in &self.rules.surface_links {
+                    let inside = |point: engine_schema::SurfacePoint| {
+                        point.surface_id == span.surface_id
+                            && (span.from.0..=span.to.0).contains(&point.x)
+                            && (span.from.1..=span.to.1).contains(&point.y)
+                    };
+                    if inside(link.from) || inside(link.to) {
+                        for point in [link.from, link.to] {
+                            self.movement.mark_surface_change(engine_map::SurfaceNode {
+                                surface: engine_map::SurfaceId(point.surface_id),
+                                cell: CellCoord { x: point.x, y: point.y },
+                            });
+                        }
+                    }
+                }
+            }
         }
         elevations.clear();
         self.damage.elevation_factors = elevations;
@@ -502,6 +531,7 @@ impl Sim {
                 }
                 .expect("validated projectile and reserved birth capacity");
             }
+            Write::SurfaceSpan(..) => unreachable!("surface writes commit after lifecycle"),
             Write::Destroy => {
                 if let SlotTarget::Entity(entity) = write.target
                     && self.is_alive_slot(entity)

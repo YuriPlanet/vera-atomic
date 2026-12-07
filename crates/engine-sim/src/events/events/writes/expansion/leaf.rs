@@ -66,6 +66,16 @@ impl Sim {
             });
             return Ok(());
         }
+        if let Effect::SetSurfaceSpan(id, enabled, policy) = effect {
+            writes.push(PendingWrite {
+                target: SlotTarget::Global,
+                op: Write::SurfaceSpan(id, enabled, policy),
+                rule,
+                event,
+                damage_origin: None,
+            });
+            return Ok(());
+        }
         if let Effect::PlaceEntity(id) = effect {
             writes.push(PendingWrite {
                 target: SlotTarget::Global,

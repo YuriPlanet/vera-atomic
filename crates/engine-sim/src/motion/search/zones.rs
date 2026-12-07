@@ -6,6 +6,8 @@
 use super::{NEIGHBORS, SearchFailure, SearchProfile};
 use engine_map::{CellBounds, CellCoord, StaticMap};
 mod chunks;
+mod labels;
+mod surface_chunks;
 pub(crate) use chunks::{ChunkCorridor, ComponentResult, ZoneQueryError, ZoneRequest};
 
 const CACHE_CAPACITY: usize = 8;
@@ -31,6 +33,7 @@ pub(crate) struct ZoneCache {
     next: usize,
     queue: Vec<u32>,
     chunks: chunks::ChunkCache,
+    surface_chunks: surface_chunks::SurfaceChunkCache,
 }
 
 fn coord(bounds: CellBounds, index: usize) -> CellCoord {
@@ -113,6 +116,22 @@ fn build(
 }
 
 impl ZoneCache {
+    pub(crate) fn mark_surface_change(&mut self, node: engine_map::SurfaceNode) {
+        self.surface_chunks.mark_dirty(node);
+    }
+
+    pub(crate) fn surface_reachable(
+        &mut self,
+        map: &StaticMap,
+        (start, target): (engine_map::SurfaceNode, engine_map::SurfaceNode),
+        profile: &SearchProfile<'_>,
+        enabled: impl Fn(engine_map::SurfaceNode) -> bool,
+        budget: &mut usize,
+        built_chunks: &mut usize,
+    ) -> Result<bool, SearchFailure> {
+        self.surface_chunks.reachable(map, start, target, profile, enabled, budget, built_chunks)
+    }
+
     pub(crate) fn mark_structural_change(&mut self, cell: CellCoord) {
         self.chunks.mark_dirty(cell);
     }
@@ -157,6 +176,7 @@ impl ZoneCache {
         }
         h.u64(self.next as u64);
         self.chunks.hash(h);
+        self.surface_chunks.hash(h);
     }
 
     fn ensure(

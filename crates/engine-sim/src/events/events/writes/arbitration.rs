@@ -25,6 +25,45 @@ impl Sim {
         external_leases: &[(crate::movement::CellLease, crate::movement::GroundAccess)],
         external_births: usize,
     ) -> BucketResult<PreparedWrites> {
+        // Resolve every surface write against the same pre-state. Disable wins,
+        // and Reject wins over Destroy when policies disagree in the same bucket.
+        let mut changes: Vec<_> = writes.iter().filter_map(|write| match write.op {
+            Write::SurfaceSpan(id, enabled, policy) => Some((id, enabled, policy, *write)),
+            _ => None,
+        }).collect();
+        changes.sort_unstable_by_key(|(id, _, _, write)| (*id, write.rule));
+        let mut start = 0;
+        while start < changes.len() {
+            let (id, mut enabled, mut policy, origin) = changes[start];
+            let mut end = start + 1;
+            while end < changes.len() && changes[end].0 == id {
+                enabled &= changes[end].1;
+                policy = policy.min(changes[end].2);
+                end += 1;
+            }
+            if enabled != self.surface_passability.span_enabled(id) {
+                let span = &self.rules.surface_spans[id.0 as usize];
+                let width = (i64::from(span.to.0) - i64::from(span.from.0) + 1) as usize;
+                let height = (i64::from(span.to.1) - i64::from(span.from.1) + 1) as usize;
+                // Charge node updates and the link scan before allocating or committing.
+                budget.spend_topology(width * height + self.rules.surface_links.len() * 2, origin.rule)?;
+            }
+            if !enabled && self.surface_passability.span_enabled(id) {
+                let occupants = self.surface_span_occupants(id);
+                budget.spend_topology(occupants.len(), origin.rule)?;
+                if !occupants.is_empty() && policy == engine_schema::OccupiedSurfacePolicy::Reject {
+                    return Err((origin.rule, DiagnosticKind::InvalidTopology));
+                }
+                for entity in occupants {
+                    writes.push(PendingWrite {
+                        target: SlotTarget::Entity(entity),
+                        op: Write::Destroy,
+                        ..origin
+                    });
+                }
+            }
+            start = end;
+        }
         // A weapon stage that commits this bucket owns its fee until this
         // preflight succeeds. Other operations affected by the same writes
         // still receive their normal refund authorization.
@@ -236,7 +275,7 @@ impl Sim {
             let mut lease_claims = crate::topology::lease::LeaseTransaction::new(self, &excluded);
             for &(lease, access) in &all_claims {
                 if !lease_claims.claim_exact(lease, access) {
-                    lease_claims.block_whole(lease.cell);
+                    lease_claims.block_whole(lease.node());
                 }
             }
             let mut destinations = Vec::with_capacity(moves.len());

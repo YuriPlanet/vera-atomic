@@ -5,6 +5,20 @@ use super::{
     CellCoord, CellLease, CellSnapshot, DenseSparseSet, GroundAccess, SlotHandle, StaticMap,
     SubSlot,
 };
+use engine_map::{SurfaceId, SurfaceNode};
+
+fn ground(cell: CellCoord) -> SurfaceNode {
+    SurfaceNode {
+        surface: SurfaceId(0),
+        cell,
+    }
+}
+
+impl super::Movement {
+    pub(crate) fn mark_surface_change(&mut self, node: SurfaceNode) {
+        self.zones.mark_surface_change(node);
+    }
+}
 
 struct SharedCell {
     access: GroundAccess,
@@ -32,21 +46,37 @@ impl MotionReservations {
     }
 
     pub(super) fn occupied(&self, occupancy: &Occupancy, cell: CellCoord) -> bool {
+        self.occupied_node(occupancy, ground(cell))
+    }
+
+    pub(super) fn occupied_node(&self, occupancy: &Occupancy, node: SurfaceNode) -> bool {
         if self.nonexclusive {
             return false;
         }
-        let index = occupancy.index(cell);
+        let Some(index) = occupancy.node_index(node) else {
+            return true;
+        };
         if let Some(snapshot) = self.shared.get(index as u32) {
             return snapshot.is_occupied();
         }
-        self.overrides[index].unwrap_or_else(|| occupancy.any(cell))
+        self.overrides[index].unwrap_or_else(|| {
+            if node.surface.0 == 0 {
+                occupancy.any(node.cell)
+            } else {
+                occupancy.snapshot_node(node).is_occupied()
+            }
+        })
     }
 
     pub(super) fn set(&mut self, occupancy: &Occupancy, cell: CellCoord, occupied: bool) {
+        self.set_node(occupancy, ground(cell), occupied);
+    }
+
+    pub(super) fn set_node(&mut self, occupancy: &Occupancy, node: SurfaceNode, occupied: bool) {
         if self.nonexclusive {
             return;
         }
-        let index = occupancy.index(cell);
+        let index = occupancy.node_index(node).expect("reservation node exists");
         if let Some(snapshot) = self.shared.get_mut(index as u32) {
             snapshot.whole_held = occupied;
             if !occupied {
@@ -65,14 +95,11 @@ impl MotionReservations {
     fn snapshot_mut(
         &mut self,
         occupancy: &Occupancy,
-        cell: CellCoord,
+        node: SurfaceNode,
     ) -> Option<&mut CellSnapshot> {
-        let index = occupancy
-            .bounds
-            .and_then(|bounds| bounds.index(cell))?
-            .as_usize();
+        let index = occupancy.node_index(node)?;
         if self.shared.get(index as u32).is_none() {
-            let mut snapshot = occupancy.snapshot(cell);
+            let mut snapshot = occupancy.snapshot_node(node);
             if let Some(occupied) = self.overrides[index].take() {
                 if occupied {
                     snapshot.whole_held = true;
@@ -94,18 +121,30 @@ impl MotionReservations {
         entity: SlotHandle,
         preferred: Option<SubSlot>,
     ) -> Option<CellLease> {
+        self.select_lease_node(occupancy, ground(cell), access, entity, preferred)
+    }
+
+    pub(super) fn select_lease_node(
+        &self,
+        occupancy: &Occupancy,
+        node: SurfaceNode,
+        access: GroundAccess,
+        entity: SlotHandle,
+        preferred: Option<SubSlot>,
+    ) -> Option<CellLease> {
+        occupancy.node_index(node)?;
         if self.nonexclusive {
             return Some(CellLease {
-                surface: engine_map::SurfaceId(0),
-                cell,
+                surface: node.surface,
+                cell: node.cell,
                 slot: SubSlot::Whole,
             });
         }
-        let mut snapshot = self.preview(occupancy, cell)?;
+        let mut snapshot = self.preview_node(occupancy, node)?;
         snapshot.exclude(entity);
         snapshot.select(access, preferred).map(|slot| CellLease {
-            surface: engine_map::SurfaceId(0),
-            cell,
+            surface: node.surface,
+            cell: node.cell,
             slot,
         })
     }
@@ -123,14 +162,15 @@ impl MotionReservations {
     }
 
     fn preview(&self, occupancy: &Occupancy, cell: CellCoord) -> Option<CellSnapshot> {
-        let index = occupancy
-            .bounds
-            .and_then(|bounds| bounds.index(cell))?
-            .as_usize();
+        self.preview_node(occupancy, ground(cell))
+    }
+
+    fn preview_node(&self, occupancy: &Occupancy, node: SurfaceNode) -> Option<CellSnapshot> {
+        let index = occupancy.node_index(node)?;
         let snapshot = if let Some(snapshot) = self.shared.get(index as u32) {
             *snapshot
         } else {
-            let mut snapshot = occupancy.snapshot(cell);
+            let mut snapshot = occupancy.snapshot_node(node);
             if let Some(occupied) = self.overrides[index] {
                 if occupied {
                     snapshot.whole_held = true;
@@ -152,7 +192,7 @@ impl MotionReservations {
     ) -> bool {
         self.nonexclusive
             || self
-                .snapshot_mut(occupancy, lease.cell)
+                .snapshot_mut(occupancy, lease.node())
                 .is_some_and(|snapshot| snapshot.reserve(entity, access, lease.slot))
     }
 
@@ -164,7 +204,7 @@ impl MotionReservations {
     ) -> bool {
         self.nonexclusive
             || self
-                .snapshot_mut(occupancy, lease.cell)
+                .snapshot_mut(occupancy, lease.node())
                 .is_some_and(|snapshot| snapshot.release(entity, lease.slot))
     }
 }

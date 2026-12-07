@@ -61,6 +61,7 @@ impl Sim {
             navigation: Some(navigation),
             ..InitError::default()
         })?;
+        let surface_passability = super::passability::SurfacePassability::new(&rules, map.as_deref());
         let ui_button_validation = ui_view::UiButtonValidationCache::new(&rules);
         let tag_count = rules.tag_count();
         let counter_count = rules.counters().len();
@@ -139,6 +140,7 @@ impl Sim {
             global: Group::default(),
             map,
             map_fingerprint,
+            surface_passability,
             movement,
             house_counter_index,
             roots: Vec::new(),

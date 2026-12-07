@@ -126,7 +126,8 @@ ids!(
     TileResourceId,
     CellPlacementId,
     WeightedChoiceId,
-    CellQueryId
+    CellQueryId,
+    SurfaceSpanId
 );
 macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => {
     impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { let n: u8 = match self { $($variant => $n,)* }; n.encode(out); } }
@@ -285,6 +286,15 @@ impl Encode for EffectOp {
             Self::EnqueueAbility(a, b) => variant!(out, 9, a, b),
             Self::DealDamage(a, v, w, source) => variant!(out, 43, a, v, w, source),
             Self::Heal(a, v) => variant!(out, 47, a, v),
+            Self::SetSurfaceSpan(span, enabled, policy) => {
+                67_u8.encode(out);
+                span.encode(out);
+                enabled.encode(out);
+                match policy {
+                    super::OccupiedSurfacePolicy::Reject => 0_u8.encode(out),
+                    super::OccupiedSurfacePolicy::Destroy => 1_u8.encode(out),
+                }
+            }
             Self::DestroyEntity(actor) => variant!(out, 31, actor),
             Self::MoveTo(a, destination) => variant!(out, 18, a, destination),
             Self::Relocate(a, destination) => variant!(out, 48, a, destination),

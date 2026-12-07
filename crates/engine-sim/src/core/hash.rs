@@ -115,6 +115,7 @@ impl Sim {
             hash_group(&mut h, group);
         }
         hash_group(&mut h, &self.global);
+        self.surface_passability.hash(&mut h);
         self.movement.hash(&mut h);
         self.registry.hash(&mut h);
         self.timers.hash(&mut h);

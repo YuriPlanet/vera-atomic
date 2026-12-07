@@ -13,4 +13,5 @@ mod suite {
     mod runtime_support;
     mod simulation;
     mod topology_write_conflicts;
+    mod surface_transactions;
 }

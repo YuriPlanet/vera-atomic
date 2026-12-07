@@ -98,7 +98,7 @@ impl Sim {
         self.movement.work.search_pops += astar_pops;
         let unit = self.movement.units.get_mut(entity.slot).unwrap();
         unit.request = None;
-        unit.path = route;
+        unit.path.set_flat(route);
         unit.straight = direct
             || unit.path.front().is_some_and(|next| {
                 (i64::from(next.x) - i64::from(start.x)).abs() > 1

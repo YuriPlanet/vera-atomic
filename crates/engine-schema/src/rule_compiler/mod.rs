@@ -25,7 +25,7 @@ pub use cell_query::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
     CellSelector,
 };
-pub use navigation::{SurfaceLinkDef, SurfacePoint, SurfaceSpanDef};
+pub use navigation::{OccupiedSurfacePolicy, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef};
 pub use pathfinding::PathfindingDef;
 pub use structured::RuleField;
 pub use terrain::{LandType, LandTypeMask, SurfaceMask};

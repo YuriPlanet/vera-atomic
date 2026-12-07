@@ -19,6 +19,7 @@ mod path_cost;
 mod path_search;
 mod relocation;
 mod residual;
+mod route;
 pub(crate) mod straight;
 mod subcell;
 mod subcell_motion;
@@ -160,7 +161,7 @@ struct ProjectedGoal {
 }
 #[derive(Clone, Default)]
 struct Unit {
-    path: VecDeque<CellCoord>,
+    path: route::Route,
     straight: bool,
     projected_goal: Option<ProjectedGoal>,
     orders: VecDeque<Order>,

@@ -362,6 +362,7 @@ pub struct Sim {
     global: Group,
     map: Option<Arc<StaticMap>>,
     map_fingerprint: Option<u64>,
+    surface_passability: core::passability::SurfacePassability,
     movement: movement::Movement,
     house_counter_index: Vec<Option<usize>>,
     roots: Vec<Event>,

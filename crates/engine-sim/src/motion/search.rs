@@ -5,10 +5,15 @@ use engine_map::{CellBounds, CellCoord, StaticMap};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
+mod core;
+mod flat;
 mod smooth;
+mod surface;
 mod zones;
 
 pub(crate) use smooth::smooth_path;
+pub(crate) use surface::{SurfacePathStep, SurfaceSearchWorkspace, can_cross_surface, heading_index};
+use core::Visit;
 pub(crate) use zones::{
     ChunkCorridor, ComponentResult, ZoneCache, ZoneQueryError, ZoneRequest, ZoneWork,
 };
@@ -78,13 +83,6 @@ pub(crate) fn clearance_ok(map: &StaticMap, cell: CellCoord, required: u8) -> bo
 }
 
 #[derive(Clone, Copy, Default)]
-struct Visit {
-    stamp: u32,
-    cost: u64,
-    parent: Option<CellCoord>,
-}
-
-#[derive(Clone, Copy, Default)]
 struct CostVisit {
     stamp: u32,
     value: Option<(u64, u64)>,
@@ -123,9 +121,11 @@ impl PathCostCache {
 #[derive(Default)]
 pub(crate) struct SearchWorkspace {
     open: BinaryHeap<Reverse<(u64, u64, u64, CellCoord)>>,
-    visits: Vec<Visit>,
+    visits: Vec<Visit<CellCoord>>,
+    edges: Vec<core::Edge<CellCoord>>,
     stamp: u32,
     pub(crate) cost_cache: PathCostCache,
+    pub(crate) surface: SurfaceSearchWorkspace,
 }
 
 impl SearchWorkspace {
@@ -190,8 +190,7 @@ impl SearchWorkspace {
     ) -> Result<(), SearchFailure> {
         path.clear();
         let bounds = map.bounds().ok_or(SearchFailure::NoPath)?;
-        let start_index = bounds.index(start).ok_or(SearchFailure::NoPath)?;
-        if bounds.index(target).is_none()
+        if bounds.index(start).is_none() || bounds.index(target).is_none()
             || corridor.is_some_and(|area| !area.contains(start) || !area.contains(target))
         {
             return Err(SearchFailure::NoPath);
@@ -200,101 +199,11 @@ impl SearchWorkspace {
             return Err(SearchFailure::NoPath);
         }
         self.begin(bounds);
-        self.visits[start_index.as_usize()] = Visit {
-            stamp: self.stamp,
-            cost: 0,
-            parent: None,
+        let mut graph = flat::FlatGraph {
+            map, bounds, start, target, corridor, profile, weight,
+            visits: &mut self.visits, stamp: self.stamp,
         };
-        let initial = distance(start, target);
-        let mut sequence = 0_u64;
-        self.open.push(Reverse((initial, initial, sequence, start)));
-        while !self.open.is_empty() {
-            if *remaining_pops == 0 {
-                return Err(SearchFailure::Budget);
-            }
-            *remaining_pops -= 1;
-            let Reverse((total, remaining, _, cell)) = self.open.pop().expect("nonempty heap");
-            let cost = total - remaining;
-            let index = bounds.index(cell).expect("queued cell is in bounds");
-            if self.visits[index.as_usize()].cost != cost {
-                continue;
-            }
-            if cell == target {
-                let mut cursor = target;
-                while cursor != start {
-                    path.push_front(cursor);
-                    let index = bounds.index(cursor).expect("path is in bounds");
-                    cursor = self.visits[index.as_usize()]
-                        .parent
-                        .expect("visited noninitial cell has a parent");
-                }
-                return Ok(());
-            }
-            let origin = self.visits[index.as_usize()].parent.unwrap_or(start);
-            let direction = if cell == start {
-                heading(start, target)
-            } else {
-                heading(origin, cell)
-            };
-            for turn in HEADING_TURNS {
-                let (dx, dy) = HEADING_RING[(direction + turn) % HEADING_RING.len()];
-                let (Some(x), Some(y)) = (cell.x.checked_add(dx), cell.y.checked_add(dy)) else {
-                    continue;
-                };
-                let next = CellCoord { x, y };
-                if corridor.is_some_and(|area| !area.contains(next)) {
-                    continue;
-                }
-                let passable = |point| {
-                    clearance_ok(map, point, profile.nav_clearance)
-                        && map.cell(point).is_some_and(|terrain| {
-                            profile
-                                .speed_by_land
-                                .get(terrain.land_type as usize)
-                                .is_some_and(|speed| *speed > 0)
-                        })
-                };
-                if !map.can_cross_surfaces(cell, next, profile.surfaces) || !passable(next) {
-                    continue;
-                }
-                if dx != 0 && dy != 0 {
-                    let first = CellCoord { x, y: cell.y };
-                    let second = CellCoord { x: cell.x, y };
-                    if !passable(first)
-                        || !passable(second)
-                        || weight(first, true, remaining_pops)?.is_none()
-                        || weight(second, true, remaining_pops)?.is_none()
-                    {
-                        continue;
-                    }
-                }
-                let Some((extra, penalty)) = weight(next, false, remaining_pops)? else {
-                    continue;
-                };
-                let index = bounds.index(next).expect("crossable neighbor is in bounds");
-                let visit = &mut self.visits[index.as_usize()];
-                let cost = cost
-                    .saturating_add(if dx != 0 && dy != 0 { 14 } else { 10 })
-                    .saturating_add(if next == target { 0 } else { extra })
-                    .saturating_add(if next == target { 0 } else { penalty });
-                if visit.stamp != self.stamp || cost < visit.cost {
-                    *visit = Visit {
-                        stamp: self.stamp,
-                        cost,
-                        parent: Some(cell),
-                    };
-                    let remaining = distance(next, target);
-                    sequence += 1;
-                    self.open.push(Reverse((
-                        cost.saturating_add(remaining),
-                        remaining,
-                        sequence,
-                        next,
-                    )));
-                }
-            }
-        }
-        Err(SearchFailure::NoPath)
+        core::run(&mut graph, &mut self.open, &mut self.edges, start, remaining_pops, |cell, _| path.push_front(cell))
     }
 }
 

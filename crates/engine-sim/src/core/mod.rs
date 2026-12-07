@@ -10,6 +10,7 @@ pub(crate) mod identity;
 pub(crate) mod inspection;
 pub(crate) mod navigation_map;
 pub(crate) mod operations;
+pub(crate) mod passability;
 #[cfg(test)]
 pub(crate) mod pose_tests;
 pub(crate) mod runtime_support;

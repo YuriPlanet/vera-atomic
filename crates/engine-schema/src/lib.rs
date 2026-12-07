@@ -12,7 +12,7 @@ pub use rule_compiler::{
     AbilityCost, AbilityDef, AreaLayer, AreaPriorityDef, AreaShape, AreaSort, ArmorDef,
     CastStepDef, ConditionDef, DataLinkDef, EffectDef, ElevationModelDef, EntityDef, EventDef,
     FilterDef, LocomotorDef, PathfindingDef, QueueManagerDef, RouteCycleDef, RouteCycleSource,
-    SearchAreaDef, SplashShape, StatusDef, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef,
+    OccupiedSurfacePolicy, SearchAreaDef, SplashShape, StatusDef, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef,
     TileEffectDef, TileResourceDef, TypedTables, UiBindingDef, UiButtonDef, UiPanelDef, UiSlotDef,
     ValueExprDef, VectorMotionDef, WarheadDef, WeaponSlotDef, slope_speed_resolves,
 };
@@ -21,7 +21,7 @@ pub use rule_compiler::{
     ConditionId, ConditionOp, CostMode, CounterComparison, DataLinkId, DestinationSelector,
     EffectId, EffectOp, EventId, EventOp, FilterId, InitialAim, LandType, LandTypeMask,
     LocomotorId, LocomotorMode, ModifierKind, QueueManagerId, QueueMode, Relation, SearchAreaId,
-    SourceLost, SourceOp, StatusId, SubCellSlots, SurfaceMask, TileEffectId, TileResourceId,
+    SourceLost, SourceOp, StatusId, SubCellSlots, SurfaceMask, SurfaceSpanId, TileEffectId, TileResourceId,
     TransformInherit, TriggerMode, UiBindingId, UiButtonId, UiPanelId, UiSlotId, ValueExprId,
     ValueInput, ValueOp, WarheadId, WeaponSlotId,
 };

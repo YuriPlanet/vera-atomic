@@ -12,6 +12,12 @@ pub struct SurfacePoint {
     pub surface_id: u16,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum OccupiedSurfacePolicy {
+    Reject,
+    Destroy,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SurfaceSpanDef {
     pub surface_id: u16,

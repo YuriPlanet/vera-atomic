@@ -6,6 +6,7 @@
 use super::cell_placement::{CellOccupancy, CellPlacementDef, WeightedChoiceDef};
 use super::cell_query::{CellQueryDef, CellSelector};
 use super::pathfinding::PathfindingDef;
+use super::navigation::OccupiedSurfacePolicy;
 use super::terrain::{LandType, LandTypeMask, SurfaceMask};
 /// Bound per-candidate collision matching work for one vector controller.
 pub const MAX_COLLISION_TAGS: usize = 8;
@@ -41,7 +42,8 @@ ids!(
     TileResourceId,
     CellPlacementId,
     WeightedChoiceId,
-    CellQueryId
+    CellQueryId,
+    SurfaceSpanId
 );
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -310,6 +312,8 @@ pub enum EffectOp {
     ),
     ApplyTileEffect(CellSelector, TileEffectId),
     AddTileResource(CellSelector, TileResourceId, i64),
+    /// Atomically enable or disable an authored surface span.
+    SetSurfaceSpan(SurfaceSpanId, bool, OccupiedSurfacePolicy),
     DestroyEntity(ActorSelector),
     PreventDeath,
     MoveTo(ActorSelector, DestinationSelector),

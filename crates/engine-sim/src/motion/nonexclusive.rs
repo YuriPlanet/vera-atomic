@@ -48,7 +48,7 @@ impl Nonexclusive {
         }
     }
 
-    fn entries(&self, node: engine_map::SurfaceNode) -> &[SlotHandle] {
+    pub(crate) fn entries(&self, node: engine_map::SurfaceNode) -> &[SlotHandle] {
         self.index(node)
             .map_or(&[], |index| self.cells.entries(index))
     }

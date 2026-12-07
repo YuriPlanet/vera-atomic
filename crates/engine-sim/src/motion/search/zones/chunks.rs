@@ -10,10 +10,7 @@ use super::{CACHE_CAPACITY, SearchFailure, SearchProfile, ZoneWork, mask};
 use crate::SlotHandle;
 use engine_map::{CellBounds, CellCoord, StaticMap};
 
-const SIDE: usize = 8;
-const CELLS: usize = SIDE * SIDE;
-// Structural scan, terrain scan, and at most four cardinal flood edges.
-const BUILD_WORK: usize = CELLS * 6;
+use super::labels::{self, SIDE, CELLS, BUILD_WORK};
 // Reserve the complete 3x3 halo for every predecessor before enqueueing it.
 const HALO_WORK: usize = 9;
 
@@ -209,53 +206,18 @@ fn clean_key(index: usize) -> u64 {
 }
 
 fn build(map: &StaticMap, entry: &Entry, chunk: usize, blocked: u64) -> [u8; CELLS] {
-    let mut labels = [0_u8; CELLS];
-    let mut queue = [0_u8; CELLS];
-    let mut next_label = 0_u8;
-    for first in 0..CELLS {
-        let cell = point(entry.bounds, entry.columns, chunk, first);
-        if labels[first] != 0
-            || blocked & (1_u64 << first) != 0
-            || !super::available(map, cell, entry.surfaces, entry.mask, entry.nav_clearance)
-        {
-            continue;
-        }
-        next_label += 1;
-        labels[first] = next_label;
-        queue[0] = first as u8;
-        let (mut head, mut end) = (0, 1);
-        while head < end {
-            let offset = queue[head] as usize;
-            head += 1;
+    labels::build(
+        |offset| {
             let cell = point(entry.bounds, entry.columns, chunk, offset);
-            let (x, y) = (offset % SIDE, offset / SIDE);
-            for (dx, dy) in [(1_i32, 0_i32), (0, 1), (-1, 0), (0, -1)] {
-                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                if !(0..SIDE as i32).contains(&nx) || !(0..SIDE as i32).contains(&ny) {
-                    continue;
-                }
-                let to = ny as usize * SIDE + nx as usize;
-                let target = point(entry.bounds, entry.columns, chunk, to);
-                if labels[to] != 0
-                    || blocked & (1_u64 << to) != 0
-                    || !super::available(
-                        map,
-                        target,
-                        entry.surfaces,
-                        entry.mask,
-                        entry.nav_clearance,
-                    )
-                    || !map.can_cross_surfaces(cell, target, entry.surfaces)
-                {
-                    continue;
-                }
-                labels[to] = next_label;
-                queue[end] = to as u8;
-                end += 1;
-            }
-        }
-    }
-    labels
+            blocked & (1_u64 << offset) == 0
+                && super::available(map, cell, entry.surfaces, entry.mask, entry.nav_clearance)
+        },
+        |from, to| map.can_cross_surfaces(
+            point(entry.bounds, entry.columns, chunk, from),
+            point(entry.bounds, entry.columns, chunk, to),
+            entry.surfaces,
+        ),
+    )
 }
 
 impl ChunkCache {

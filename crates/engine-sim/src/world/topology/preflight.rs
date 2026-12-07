@@ -213,7 +213,7 @@ impl Sim {
         work.charge(held.len())?;
         for &(lease, access) in held {
             if !reserved.claim_exact(lease, access) {
-                reserved.block_whole(lease.cell);
+                reserved.block_whole(lease.node());
             }
         }
         let mut capacity = Capacities::new(self.entities.live.len());

@@ -362,6 +362,9 @@ pub(in crate::events_domain::events) fn effect_supported(
                             }))
                 })
         }
+        Effect::SetSurfaceSpan(id, _, _) => {
+            context.has_map && rules.surface_spans.get(id.0 as usize).is_some()
+        }
         Effect::DestroyEntity(actor) => bound_entity(actor),
         Effect::EnqueueAbility(actor, ability) => {
             context.has_map

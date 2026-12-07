@@ -121,8 +121,8 @@ impl<'a> LeaseTransaction<'a> {
             .is_some_and(|snapshot| snapshot.claim(access, lease.slot))
     }
 
-    pub(crate) fn block_whole(&mut self, cell: CellCoord) {
-        if let Some(snapshot) = self.snapshot(cell) {
+    pub(crate) fn block_whole(&mut self, node: engine_map::SurfaceNode) {
+        if let Some(snapshot) = self.snapshot_node(node) {
             snapshot.block_whole();
         }
     }
@@ -211,12 +211,20 @@ impl Sim {
             surface,
             cell: position.cell_floor(),
         };
+        if !self.surface_enabled(node) {
+            return Err(());
+        }
         let map = self.map.as_deref().ok_or(())?;
         let terrain = map.surface_cell(node).ok_or(())?;
         let locomotor = def
             .locomotor
             .and_then(|id| self.rules.locomotors.get(id.0 as usize));
-        if !movement::terrain_allows(locomotor, terrain)
+        let terrain_allowed = if self.nonexclusive_template(template) && locomotor.is_none() {
+            !terrain.blocked
+        } else {
+            movement::terrain_allows(locomotor, terrain)
+        };
+        if !terrain_allowed
             || locomotor.is_some_and(|profile| {
                 profile.nav_clearance > 1 && map.clearance(node) < profile.nav_clearance
             })
