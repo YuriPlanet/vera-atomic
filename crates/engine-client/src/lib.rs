@@ -4,6 +4,11 @@
 //! Presentation and input calculations, independent of simulation state.
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "app")]
+pub mod app;
+#[cfg(all(feature = "app", feature = "window"))]
+pub mod window;
+
 pub mod damage_stages;
 pub mod geometry;
 #[cfg(feature = "window")]

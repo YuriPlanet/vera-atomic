@@ -13,7 +13,7 @@ use engine_sim::{
     UiButtonContext,
 };
 
-const BASE: &str = include_str!("../src/bin/support/demo.ini");
+const BASE: &str = include_str!("../src/app/session/demo.ini");
 const HOUSE: &str = include_str!("fixtures/sidebar-house.ini");
 const ENTITY: &str = include_str!("fixtures/sidebar-entity.ini");
 const HOUSE_UI: &str = include_str!("fixtures/sidebar-house.ui.ini");

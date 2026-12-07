@@ -1,0 +1,266 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use engine_schema::{
+    Compilation, Diagnostic, RuleField, RuleSources, compile_layers_with_defaults,
+};
+
+#[derive(PartialEq, Eq)]
+pub struct RuleLayerFile(RuleSources);
+
+impl RuleLayerFile {
+    pub fn read(path: &Path) -> io::Result<Self> {
+        RuleSources::read(path).map(Self).map_err(rule_errors)
+    }
+
+    #[cfg(test)]
+    pub fn new(name: String, text: String) -> Self {
+        Self(RuleSources::inline(name, text))
+    }
+}
+
+pub fn compile_demo_rules(layer: Option<&RuleLayerFile>) -> io::Result<Compilation> {
+    compile_demo_rules_with_plan(layer, None)
+}
+
+pub(crate) fn compile_demo_rules_with_plan(
+    layer: Option<&RuleLayerFile>,
+    plan: Option<&RetailPlan>,
+) -> io::Result<Compilation> {
+    let base = IniLayer {
+        name: "demo.ini",
+        text: BASE_RULES,
+    };
+    let layers = std::iter::once(base)
+        .chain(layer.into_iter().flat_map(|layer| layer.0.layers()))
+        .collect::<Vec<_>>();
+    let defaults = plan
+        .into_iter()
+        .flat_map(|plan| &plan.defaults)
+        .map(|field| RuleField {
+            kind: "Entity",
+            name: &field.name,
+            key: field.key,
+            value: &field.value,
+            source: &field.source,
+            line: 1,
+        })
+        .collect::<Vec<_>>();
+    compile_layers_with_defaults(&defaults, &layers).map_err(rule_errors)
+}
+
+fn rule_errors(errors: Vec<Diagnostic>) -> io::Error {
+    let messages = errors.iter().take(16).map(|error| {
+        format!(
+            "{}:{} [{}] {}",
+            error.source, error.line, error.section, error.message
+        )
+    });
+    let mut messages = messages.collect::<Vec<_>>();
+    if errors.len() > messages.len() {
+        messages.push(format!(
+            "{} more rule diagnostics",
+            errors.len() - messages.len()
+        ));
+    }
+    io::Error::other(messages.join("\n"))
+}
+
+impl ScenarioSession {
+    /// Assemble exactly the houses and spawns declared in the application scene.
+    pub fn from_map_with_scene(
+        map: StaticMap,
+        layer: Option<&RuleLayerFile>,
+        scene: &crate::app::scenario::scene::SceneFile,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::from_compiled(Arc::new(map), compile_demo_rules(layer)?, 0, Some(scene))
+    }
+
+    pub fn load_scene(
+        root: &Path,
+        archive: &str,
+        entry: &str,
+        layer: Option<&RuleLayerFile>,
+        scene: &crate::app::scenario::scene::SceneFile,
+    ) -> Result<Self, Box<dyn Error>> {
+        if let Some(config) = scene.retail() {
+            let imported =
+                retail::load_retail_scene_map(root, archive, entry, &config.projection())?;
+            Self::from_retail_scene(imported, layer, scene)
+        } else {
+            let imported = retail::load_retail_map(root, archive, entry)?;
+            Self::from_map_with_scene(imported.map, layer, scene)
+        }
+    }
+
+    pub fn load(
+        root: &Path,
+        archive: &str,
+        entry: &str,
+        count: usize,
+        layer: Option<&RuleLayerFile>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let imported = retail::load_retail_map(root, archive, entry)?;
+        Self::from_map_with_layer(imported.map, count, layer)
+    }
+
+    pub fn from_map(map: StaticMap, count: usize) -> Result<Self, Box<dyn Error>> {
+        Self::from_map_with_layer(map, count, None)
+    }
+
+    pub fn from_map_with_layer(
+        map: StaticMap,
+        count: usize,
+        layer: Option<&RuleLayerFile>,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::from_compiled(Arc::new(map), compile_demo_rules(layer)?, count, None)
+    }
+
+    pub fn from_compiled(
+        map: Arc<StaticMap>,
+        compiled: Compilation,
+        count: usize,
+        scene: Option<&crate::app::scenario::scene::SceneFile>,
+    ) -> Result<Self, Box<dyn Error>> {
+        if let Some(scene) = scene {
+            let (houses, setup) = scene.assemble(&map, &compiled.symbols, &compiled.rules)?;
+            return Ok(Self {
+                host: SessionHost::new_shared(map, compiled, houses, setup)?,
+                waypoints: [(0, 0); 3],
+                retail_plan: None,
+            });
+        }
+        if count == 0 || count > MAX_ENTITIES {
+            return Err(io::Error::other(format!("expected 1–{MAX_ENTITIES} entities")).into());
+        }
+        let template = compiled
+            .symbols
+            .template("Scout")
+            .ok_or_else(|| io::Error::other("missing demo template"))?;
+        let (cells, waypoints) = layout(&map, count)?;
+        let setup: Vec<_> = cells
+            .into_iter()
+            .map(|cell| Command::Spawn {
+                template,
+                house: HouseId(0),
+                position: Position {
+                    x: center_coordinate(cell.x),
+                    y: center_coordinate(cell.y),
+                },
+            })
+            .collect();
+        let houses = vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }];
+        Ok(Self {
+            host: SessionHost::new_shared(map, compiled, houses, setup)?,
+            waypoints,
+            retail_plan: None,
+        })
+    }
+
+    /// Assemble a deliberately minimal, multi-house scene from a launch config.
+    pub fn from_match(
+        map: StaticMap,
+        config: &crate::app::cncnet::MatchConfig,
+        bytes: &[u8],
+    ) -> Result<Self, Box<dyn Error>> {
+        let parts = crate::app::cncnet::map::extract(bytes)?;
+        if config.players.len() > parts.player_limit {
+            return Err(io::Error::other(format!(
+                "map allows {} players, launch has {}",
+                parts.player_limit,
+                config.players.len()
+            ))
+            .into());
+        }
+        let compiled = compile_layers(&[
+            IniLayer {
+                name: "demo.ini",
+                text: BASE_RULES,
+            },
+            IniLayer {
+                name: "spawnmap.ini",
+                text: &parts.typed_layer,
+            },
+        ])
+        .map_err(|errors| io::Error::other(format!("spawnmap rules: {errors:?}")))?;
+        let template = compiled
+            .symbols
+            .template("Scout")
+            .ok_or_else(|| io::Error::other("missing Scout template"))?;
+        let mut used = BTreeSet::new();
+        let mut occupied = BTreeSet::new();
+        for player in &config.players {
+            if let Some(start) = player.start {
+                if start >= parts.player_limit {
+                    return Err(io::Error::other(format!(
+                        "starting waypoint {start} exceeds map player range 0..{}",
+                        parts.player_limit
+                    ))
+                    .into());
+                }
+                let cell = *parts.starts.get(&start).ok_or_else(|| {
+                    io::Error::other(format!("missing starting waypoint {start}"))
+                })?;
+                if map
+                    .cell(cell)
+                    .is_none_or(|terrain| !terrain.allows_surface(1))
+                    || !used.insert(start)
+                    || !occupied.insert(cell)
+                {
+                    return Err(io::Error::other(format!(
+                        "starting waypoint {start} is blocked, outside the map, or duplicated"
+                    ))
+                    .into());
+                }
+            }
+        }
+        let mut setup = Vec::new();
+        let mut houses = Vec::new();
+        for player in &config.players {
+            let start = if let Some(start) = player.start {
+                start
+            } else {
+                let start = parts
+                    .starts
+                    .iter()
+                    .find(|(key, cell)| {
+                        !used.contains(key)
+                            && !occupied.contains(cell)
+                            && map
+                                .cell(**cell)
+                                .is_some_and(|terrain| terrain.allows_surface(1))
+                    })
+                    .map(|(&key, _)| key)
+                    .ok_or_else(|| io::Error::other("not enough playable starting waypoints"))?;
+                used.insert(start);
+                occupied.insert(parts.starts[&start]);
+                start
+            };
+            let cell = *parts
+                .starts
+                .get(&start)
+                .ok_or_else(|| io::Error::other(format!("missing starting waypoint {start}")))?;
+            houses.push(HouseSetup {
+                side: player.side,
+                alliance: player.team.map_or(32 + player.slot as u32, |v| v as u32),
+            });
+            setup.push(Command::Spawn {
+                template,
+                house: HouseId((houses.len() - 1) as u32),
+                position: Position {
+                    x: center_coordinate(cell.x),
+                    y: center_coordinate(cell.y),
+                },
+            });
+        }
+        Ok(Self {
+            host: SessionHost::new(map, compiled, houses, setup)?,
+            waypoints: [(0, 0); 3],
+            retail_plan: None,
+        })
+    }
+}

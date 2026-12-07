@@ -18,7 +18,7 @@ second=b.ini
 
 ## 生产与瓦片资源
 
-`CostMode=DuringCharge` 按累计生产进度从付款 House 扣费。缺钱时进度停在可支付的边界，资金增加后按当前 `BuildSpeed` 继续。取消订单或配套的实体队列工厂被毁时退回已扣金额。House 共享队列可在没有工厂时取消，也可保留支付进度等待补建。出口阻塞时保存已付清的成品进度，通行恢复后出厂。[纯 INI 运行验收](../crates/engine-sim/tests/production_during_charge.rs) · [规模场景](../crates/engine-client/src/bin/support/scale_production.rs)
+`CostMode=DuringCharge` 按累计生产进度从付款 House 扣费。缺钱时进度停在可支付的边界，资金增加后按当前 `BuildSpeed` 继续。取消订单或配套的实体队列工厂被毁时退回已扣金额。House 共享队列可在没有工厂时取消，也可保留支付进度等待补建。出口阻塞时保存已付清的成品进度，通行恢复后出厂。[纯 INI 运行验收](../crates/engine-sim/tests/production_during_charge.rs) · [规模场景](../crates/engine-client/src/app/suites/scale/production.rs)
 
 在 `[TileResource:名称]` 中声明 `Capacity`、`Interval` 以及一组 `Cells=Cell(x,y,初始量)`。可选 `Growth` 每次到期补充库存，`Spread` 把部分库存转到一个合法的空邻格，邻格顺序固定。可选 `Pulse` 向实际所在格的地面实体发送已订阅的自定义信号。`Eff_TransferTileCounter(资源,目标,计数器,倍率[,上限])` 根据起始库存和目标可用容量原子转账。同桶请求共享库存与容量账本。到期顺序超预算会延期至下一帧。
 

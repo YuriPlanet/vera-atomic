@@ -93,10 +93,10 @@ fn default_fit_has_one_shared_pixel_boundary_for_drawing_and_input() {
 
 pub(crate) fn default_fit_fixture() -> (CanvasLayout, NodeId) {
     let rules =
-        engine_schema::compile_ini("demo.ini", include_str!("../../bin/support/demo.ini")).unwrap();
+        engine_schema::compile_ini("demo.ini", include_str!("../../app/session/demo.ini")).unwrap();
     let config = CanvasConfig::compile(
         "modern.ini",
-        include_str!("../../bin/support/ui-modern-default.ini"),
+        include_str!("../../window/hud/ui-modern-default.ini"),
         &rules.symbols,
     )
     .unwrap();
@@ -182,12 +182,12 @@ fn clipped_grid_keeps_complete_later_rows_and_page_indices() {
 #[test]
 fn shipped_yr_ini_fits_offsets_and_reserves_footer_at_multiple_scales() {
     let symbols =
-        engine_schema::compile_ini("demo.ini", include_str!("../../bin/support/demo.ini"))
+        engine_schema::compile_ini("demo.ini", include_str!("../../app/session/demo.ini"))
             .unwrap()
             .symbols;
     let config = CanvasConfig::compile(
         "ui-yr-classic.ini",
-        include_str!("../../bin/support/ui-yr-classic.ini"),
+        include_str!("../../window/hud/ui-yr-classic.ini"),
         &symbols,
     )
     .unwrap();

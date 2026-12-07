@@ -5,14 +5,14 @@ use engine_client::ui_canvas::{CanvasConfig, assets::CanvasAssets, layout::Canva
 
 #[test]
 fn shipped_canvas_originals_compile_and_resolve_without_retail_assets() {
-    let rules = engine_schema::compile_ini("demo.ini", include_str!("../src/bin/support/demo.ini"))
+    let rules = engine_schema::compile_ini("demo.ini", include_str!("../src/app/session/demo.ini"))
         .unwrap();
     let originals = [
         (
             "modern",
-            include_str!("../src/bin/support/ui-modern-default.ini"),
+            include_str!("../src/window/hud/ui-modern-default.ini"),
         ),
-        ("yr", include_str!("../src/bin/support/ui-yr-classic.ini")),
+        ("yr", include_str!("../src/window/hud/ui-yr-classic.ini")),
         (
             "counter",
             include_str!("fixtures/ui-canvas/counter-and-bar.ini"),
@@ -65,11 +65,11 @@ fn shipped_canvas_originals_compile_and_resolve_without_retail_assets() {
 #[test]
 fn classic_funds_are_centered_at_native_sidebar_top_for_each_side() {
     use engine_client::ui_canvas::{TextAlign, Widget};
-    let rules = engine_schema::compile_ini("demo.ini", include_str!("../src/bin/support/demo.ini"))
+    let rules = engine_schema::compile_ini("demo.ini", include_str!("../src/app/session/demo.ini"))
         .unwrap();
     let config = CanvasConfig::compile(
         "yr",
-        include_str!("../src/bin/support/ui-yr-classic.ini"),
+        include_str!("../src/window/hud/ui-yr-classic.ini"),
         &rules.symbols,
     )
     .unwrap();
@@ -89,11 +89,11 @@ fn classic_funds_are_centered_at_native_sidebar_top_for_each_side() {
 #[test]
 fn classic_art_declares_repeating_rails_and_translucent_clocks() {
     use engine_client::ui_canvas::{ImageMode, LabelMode, Widget};
-    let rules = engine_schema::compile_ini("demo.ini", include_str!("../src/bin/support/demo.ini"))
+    let rules = engine_schema::compile_ini("demo.ini", include_str!("../src/app/session/demo.ini"))
         .unwrap();
     let config = CanvasConfig::compile(
         "yr",
-        include_str!("../src/bin/support/ui-yr-classic.ini"),
+        include_str!("../src/window/hud/ui-yr-classic.ini"),
         &rules.symbols,
     )
     .unwrap();
@@ -143,11 +143,11 @@ fn classic_art_declares_repeating_rails_and_translucent_clocks() {
 
 #[test]
 fn classic_arrows_and_small_viewport_controls_keep_draw_and_hit_geometry() {
-    let rules = engine_schema::compile_ini("demo.ini", include_str!("../src/bin/support/demo.ini"))
+    let rules = engine_schema::compile_ini("demo.ini", include_str!("../src/app/session/demo.ini"))
         .unwrap();
     let config = CanvasConfig::compile(
         "yr",
-        include_str!("../src/bin/support/ui-yr-classic.ini"),
+        include_str!("../src/window/hud/ui-yr-classic.ini"),
         &rules.symbols,
     )
     .unwrap();

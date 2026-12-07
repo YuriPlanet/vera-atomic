@@ -343,7 +343,7 @@ mod tests {
         let compiled = compile_layers(&[
             IniLayer {
                 name: "demo",
-                text: include_str!("../bin/support/demo.ini"),
+                text: include_str!("../app/session/demo.ini"),
             },
             IniLayer {
                 name: "rts",

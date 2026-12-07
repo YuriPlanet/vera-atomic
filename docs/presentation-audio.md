@@ -18,4 +18,4 @@
 
 `Asset` 可指向音频配置所在目录下的相对 WAV 路径，也可使用资产源中的 WAV 或 RA2/YR 的 IDX/BAG 条目名。路径不得包含上级目录、盘符或反斜线；优先查配置目录，再查资产源。支持 8/16 位 PCM 和块式 IMA ADPCM、单声道或立体声；未知格式和超过限制的文件不会播放。播放器只保留有界的解码缓存和有限条混音声音，EVA 仍在一个语音通道中播放。仓库不包含游戏音频。
 
-静态回归直接编译 Anytown 原稿。运行时回归检查音效并发、冷却、优先级、等待队列、合并交付与软件混音。本地正版素材的无头探针读取配置中的 29 个声音，包括 BAG 语音和音频 MIX 中的独立 EVA WAV。[配置与交付测试](../crates/engine-client/src/ini/audio.rs) · [调度测试](../crates/engine-client/src/presentation/audio.rs) · [零售探针](../crates/engine-client/src/bin/support/window_audio.rs)
+静态回归直接编译 Anytown 原稿。运行时回归检查音效并发、冷却、优先级、等待队列、合并交付与软件混音。本地正版素材的无头探针读取配置中的 29 个声音，包括 BAG 语音和音频 MIX 中的独立 EVA WAV。[配置与交付测试](../crates/engine-client/src/ini/audio.rs) · [调度测试](../crates/engine-client/src/presentation/audio.rs) · [零售探针](../crates/engine-client/src/window/audio.rs)

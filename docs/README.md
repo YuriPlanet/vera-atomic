@@ -1,5 +1,7 @@
 # VERA Atomic 文档总索引
 
+应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译。`vera-headless` 提供 `run`、`record`、`verify`、`bench`、`spawn` 五个动词，可仅启用 `app` 运行。当前格式保持 **Rules V32 / State Hash V44 / Replay V43**；两份黄金录像各 500 帧本机逐帧核验通过。窗口短帧与真实素材 GPU 定向检查不等同于实机手感或规模性能验收，双平台结果以最终 CI 为准。
+
 > **基线与状态**：已验收历史基线为 **Rules V25 / State Hash V34 / Replay V32**，对应 M0–M4b 与 Locomotor V2。M4c-1 双平台规模回放已通过；#61、纯 INI 画布 #62 和[零升版修补 #63](https://github.com/YuriPlanet/vera-atomic/pull/63) 已合并，其基线为 **Rules V26 / State Hash V35 / Replay V33**。#64 的操作账本与实体位姿代码为 **Rules V26 / State Hash V36 / Replay V34**；四项本地门禁与双平台规模回放已通过，见 [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)。实机手感仍待复验；本批已进行[无头混战测量](roadmap.md#技能生命周期混战测量)。
 >
 > **总入口**：[工程约束合同](../AGENTS.md) · [项目概览与验证命令](../README.md)

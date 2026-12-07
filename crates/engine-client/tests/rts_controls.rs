@@ -26,7 +26,7 @@ fn scene() -> SessionHost {
     let compilation = compile_layers(&[
         IniLayer {
             name: "demo.ini",
-            text: include_str!("../src/bin/support/demo.ini"),
+            text: include_str!("../src/app/session/demo.ini"),
         },
         IniLayer {
             name: "rts-controls.ini",

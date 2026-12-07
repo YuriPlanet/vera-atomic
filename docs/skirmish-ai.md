@@ -27,7 +27,7 @@ cargo run --locked -p engine-client --no-default-features --features app --bin v
 | 科技解锁 / 超武 | 272 / 320 | 321 / 370 |
 | 胜利 / 败北 | 1,195 | 1,194 |
 
-V32 本机无头录像校验覆盖 1,194 条输入帧，末帧哈希 `39881746d324762c`，全帧摘要 `73e7a1b376c28f69`。应用侧单帧规划工作峰值 3,744，异常预算熔断为零。无头回归比较记录会话、第二个独立会话与录像回读，观察到实际超武伤害 220、高地额外射程、具名弹头和弹道连射、受击还击、隐形与反隐、治疗与解控、辐射、升星、点燃树木和领取工具箱。[固定摘要回归](../crates/engine-client/src/bin/support/ai_skirmish/tests.rs) · [可观测行为](../crates/engine-client/src/bin/support/ai_skirmish/match_observation.rs)
+V32 本机无头录像校验覆盖 1,194 条输入帧，末帧哈希 `39881746d324762c`，全帧摘要 `73e7a1b376c28f69`。应用侧单帧规划工作峰值 3,744，异常预算熔断为零。无头回归比较记录会话、第二个独立会话与录像回读，观察到实际超武伤害 220、高地额外射程、具名弹头和弹道连射、受击还击、隐形与反隐、治疗与解控、辐射、升星、点燃树木和领取工具箱。[固定摘要回归](../crates/engine-client/src/app/skirmish/ai_skirmish/tests.rs) · [可观测行为](../crates/engine-client/src/app/skirmish/ai_skirmish/match_observation.rs)
 
 ## 窗口入口
 

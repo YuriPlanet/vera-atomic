@@ -1,5 +1,7 @@
 # VERA Atomic 路线图
 
+应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译。`vera-headless` 提供 `run`、`record`、`verify`、`bench`、`spawn` 五个动词，可仅启用 `app` 运行。当前格式保持 **Rules V32 / State Hash V44 / Replay V43**；两份黄金录像各 500 帧本机逐帧核验通过。窗口短帧与真实素材 GPU 定向检查不等同于实机手感或规模性能验收，双平台结果以最终 CI 为准。
+
 当前局内测试使用 [yr-sandbox 手测入口](manual-testing.md)；历史场景验收记录只说明对应旧版本，不能证明当前窗口或性能结果。
 
 更新于 2026 年 12 月 5 日，记录至已合入的 `Locomotor V2`、M4c 阶段与泛对象和资源的独立验收，以及后续 **M4c-3 → M5 → M6 → V2** 规划。阶段编号沿用《原子化 INI 驱动 RTS 引擎》规格书，打勾表示已通过条目所列范围的验证。[文档总索引](README.md) · [总规格](atomic-engine-spec.md)
@@ -50,7 +52,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 [PR3 双平台规模运行](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)测量源码 `7a72d31` 的同夹具混战：地面移动 3,696 个、空中移动 3,200 个，各 House 穿门 24–38 个，末帧 `2728569be3fbb27c`。Ground 每帧均值 / P95：Linux **14.242 / 34.480 ms**，Windows **9.508 / 22.504 ms**；数值属于该次运行及源码，并非对其他提交或环境的测量。
 
-这是同一规模夹具各平台的无头对照，不包含客户端画面或 GPU，也不能代表窗口操作体验或其他地图的收益。此前[封闭通道的诊断运行](https://github.com/YuriPlanet/vera-atomic/actions/runs/47490157660)在两端均未满足穿门检查；它用于发现夹具封路，不能作为优化前后性能数据。[规模场景和观测口径](../crates/engine-client/src/bin/support/scale_mixed.rs) · [运行脚本](../.github/scripts/run-m2-scale.ps1)
+这是同一规模夹具各平台的无头对照，不包含客户端画面或 GPU，也不能代表窗口操作体验或其他地图的收益。此前[封闭通道的诊断运行](https://github.com/YuriPlanet/vera-atomic/actions/runs/47490157660)在两端均未满足穿门检查；它用于发现夹具封路，不能作为优化前后性能数据。[规模场景和观测口径](../crates/engine-client/src/app/suites/scale/mixed_combat.rs) · [运行脚本](../.github/scripts/run-m2-scale.ps1)
 
 ### 泛对象与资源验收
 
@@ -67,13 +69,13 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 | Linux | 9.333 ms | 9.938 ms | 2.398 s | 78,458,880 B |
 | Windows | 11.366 ms | 13.934 ms | 2.855 s | 78,954,496 B |
 
-步进计时包含 `SessionHost` 录像步骤和逻辑哈希，不含探针、录像回读和渲染；峰值工作集是整个 CLI 的采样值。这是各平台一次无头运行，不能推断窗口体验、GPU 性能或 M5 验收。运行方式使用[现有规模脚本](../.github/scripts/run-m2-scale.ps1)的 `-Suite objects`；场景原稿见[纯 INI](../crates/engine-client/src/bin/support/scale_objects.ini)。
+步进计时包含 `SessionHost` 录像步骤和逻辑哈希，不含探针、录像回读和渲染；峰值工作集是整个 CLI 的采样值。这是各平台一次无头运行，不能推断窗口体验、GPU 性能或 M5 验收。运行方式使用[现有规模脚本](../.github/scripts/run-m2-scale.ps1)的 `-Suite objects`；场景原稿见[纯 INI](../crates/engine-client/src/app/suites/scale/scale_objects.ini)。
 
 ### 技能生命周期混战测量
 
 此前技能专题零语义收口使用 **Rules V28 / State Hash V39 / Replay V37**。[PR #71](https://github.com/YuriPlanet/vera-atomic/pull/71) 已合并，作为本批对照的提交为 `a4288d29229a762b2f676702a5e79381097b6623`。两份各 500 帧的黄金场景用于逐帧哈希对照；六组历史规模场景分别覆盖常态移动、突发寻路、状态、生产积压、技能到期和友军让格。它们与下面的混战剖析是不同的验收项目。
 
-混战入口为 `vera-headless bench m2-scale mixed-combat-off HASH_OUTPUT` 与 `vera-headless bench m2-scale mixed-combat-on HASH_OUTPUT`。两者使用同一场景与输入，混合瞬时和充能武器、队列生产与研发、主动施法、地面与自由空间移动；`on` 启用只读阶段观测。运行已比较两种模式及双平台的逐帧状态哈希，并记录源码、规则、地图、构建和机器信息。[场景与统计实现](../crates/engine-client/src/bin/support/scale_mixed.rs) · [纯 INI 场景](../crates/engine-client/src/bin/support/scale_mixed.ini)
+混战入口为 `vera-headless bench m2-scale mixed-combat-off HASH_OUTPUT` 与 `vera-headless bench m2-scale mixed-combat-on HASH_OUTPUT`。两者使用同一场景与输入，混合瞬时和充能武器、队列生产与研发、主动施法、地面与自由空间移动；`on` 启用只读阶段观测。运行已比较两种模式及双平台的逐帧状态哈希，并记录源码、规则、地图、构建和机器信息。[场景与统计实现](../crates/engine-client/src/app/suites/scale/mixed_combat.rs) · [纯 INI 场景](../crates/engine-client/src/app/suites/scale/scale_mixed.ini)
 
 步进与只读表现快照分别计时，报告均值和 P95；阶段计时不重叠，阶段内部触发的事件归触发它的父阶段。观测记录候选和工作预算、生产与技能到期处理数量、等待帧数及积压，并记录进程峰值工作集。`on` 的步进和阶段耗时包含采样开销；测量范围是无头仿真与单观察方只读快照。
 
@@ -185,7 +187,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] 交付单厂 FIFO 生产队列、成功入队扣费、堵塞等待、真实出厂事件与销毁退款。规则 V16、状态 V23、录像 V21。[运行契约与回归](production.md)
 - [x] 扩展 `QueueManager` 支持双模生产配置（`Scope=Entity` 每厂独立产线为默认，`Scope=House` 阵营共享队列配主厂失效回退，均支持 `SingleThread` / `MultiThread_Parallel` 与 `Concurrency`）与 `ModifierStack` 速率倍乘（`BuildSpeed` / `RechargeSpeed`，支持归零暂停与变更时惰性重算进度）。
 - [x] 验收陆地多格建筑蓝图确认、出厂集结与父子数据链失联的 `Keep` 和 `Detach`。海陆混合占地、`Bib`、最近边缘测距、碾压与 `Transfer` 列入后续切片；当时 `Transfer` 可解析但运行期未支持，M4c-1 已通过本机回归。[黄金 05](production.md#工厂数据链与集结)
-- [x] 友军局部主动让格。M3 当时按固定四邻格顺序寻找空位。当前地面移动专题扩展为八邻域：有行进方向时优先侧向，无方向入口保留原四邻优先顺序，再检查斜向；让格仍遵守地形、占位和斜角通行限制。保留敌军卡位、移动预留和离散停格；单格产品的工厂出口复用此逻辑。[纯 INI 回归](../crates/engine-sim/tests/local_yield.rs) · [规模场景](../crates/engine-client/src/bin/support/scale_yielding.rs)
+- [x] 友军局部主动让格。M3 当时按固定四邻格顺序寻找空位。当前地面移动专题扩展为八邻域：有行进方向时优先侧向，无方向入口保留原四邻优先顺序，再检查斜向；让格仍遵守地形、占位和斜角通行限制。保留敌军卡位、移动预留和离散停格；单格产品的工厂出口复用此逻辑。[纯 INI 回归](../crates/engine-sim/tests/local_yield.rs) · [规模场景](../crates/engine-client/src/app/suites/scale/yielding.rs)
 - [x] 黄金 06 按 House 累计实际出厂并完成奖励排产，覆盖余量、工厂等待、退款补发和阵营隔离。黄金 02 验收固定路线、原子采矿转移及本 House 卸货。规则 V17、状态 V24、录像 V22。[生产与经济回归](production.md)
 - [x] 黄金 02、04、05、06 原稿进入运行时回归。规则 V19、状态 V26、录像 V24。
 - [x] M3 审查整改统一调度与取消，支持区域目标组、事件入队、出厂效果链与动态数据链，修正变形锚点和蓝图显示。规则 V20、状态 V27、录像 V25。[技能](abilities.md) · [生产](production.md) · [拓扑](topology.md)
@@ -195,9 +197,9 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 - [x] 校准统一客户端投影。零售 TMP 样本尺寸为 60×30 像素，高程按半格高 15 像素投影。渲染、裁剪与拾取覆盖固定坐标回归。[投影实现](../crates/engine-client/src/lib.rs)
 - [x] 固定跨线程表现契约。实体状态包含生命与配置槽读数，瞬态开火和到达保留帧内顺序，传送序号标记插值断点。`UiBindingPacket` 按观察 House 提供资源、两种队列、技能和按钮状态。相同 V26 战斗录像在观测开启时逐帧通过。[表现边界](primitive-contracts.md#10-数据驱动-ui-与视觉)
-- [x] 从零售地图导入 `TerrainVisuals` 并使用 TMP/PAL 图集绘制。Anytown 离屏实测验证真实坡面接缝、拾取像素与 GI 样本锚点。[零售回归](../crates/engine-client/src/bin/support/retail_tests.rs)
+- [x] 从零售地图导入 `TerrainVisuals` 并使用 TMP/PAL 图集绘制。Anytown 离屏实测验证真实坡面接缝、拾取像素与 GI 样本锚点。[零售回归](../crates/engine-client/src/app/retail/tests.rs)
 - [x] 在 Anytown 原生窗口验收缩放、平移和拾取。框选并指挥 128 个实体抵达，地形构建、上传各一次。V26 录像由独立无界面进程逐帧核对 240 帧，末帧哈希为 `efae3b87e5a38df2`。
-- [x] 接通静态地形和 SHP/VXL 实体的硬件深度，验证子图像素、真实实体、透明蓝图、计量条、开火偏移和命中效果。Anytown 零售同屏与硬件读回覆盖遮挡、拾取和 1.5 倍缩放的接缝，V20/V28/V26 黄金基准保持一致。[真实素材回归](../crates/engine-client/src/window_visuals/retail_tests.rs)
+- [x] 接通静态地形和 SHP/VXL 实体的硬件深度，验证子图像素、真实实体、透明蓝图、计量条、开火偏移和命中效果。Anytown 零售同屏与硬件读回覆盖遮挡、拾取和 1.5 倍缩放的接缝，V20/V28/V26 黄金基准保持一致。[真实素材回归](../crates/engine-client/src/window/visuals/retail_tests.rs)
 - [x] 声明式侧栏消费 `UiBindingPacket`，显示资源、生命、计量、`Scope=House` 共享队列和 `Scope=Entity` 独立生产线。按钮按当前观察条件显示并通过既有命令入队或选点。蓝图红绿预览复用仿真占位判定。[纯 INI 示例](../README.md#声明式侧栏示例)
 - [x] 完成目标格的原子建造确认、核心 RTS 操控和数据化胜负。规则 V21、状态 V29、录像 V27。[操控与纯 INI 原稿](rts-controls.md)
 - [x] 用 Anytown 零售地图、两个阵营和纯 INI 验收部署、蓝图前置、采矿、生产、战斗及胜负。状态 V30、录像 V28 覆盖地格强攻语义修正，规则编码保持 V21。[启动、回放与性能采样](anytown-skirmish.md)

@@ -25,11 +25,11 @@ cargo run --locked -p engine-client --bin vera-client -- $env:VERA_ASSET_ROOT mu
 
 主 SHP 视觉可用 `DeathWarhead.弹头名=序列名` 为已编译的具名弹头选择该序列中的 `InfDeath`。弹头没有映射时回退主视觉的默认 `InfDeath`；普通销毁不携带弹头。此映射属于表现配置，不修改仿真规则或状态哈希。静态编译与素材帧选择的无头用例见 [视觉测试原稿](../crates/engine-client/src/visuals/tests.rs)，致死命中与普通销毁的运行时观察见 [仿真提交测试](../crates/engine-sim/tests/presentation_commits.rs)。
 
-资源格从每逻辑帧的只读快照读取类型、当前数量、容量与地形高度，用 12 档点阵表达数量；耗尽时隐藏，再生后重新显示。点阵按类型循环使用八种颜色，是占位表现，不代表零售矿石素材。插值共享资源快照，地面点阵不会被选为实体。无头回归覆盖多类型、耗尽与再生；窗口视觉效果和规模性能尚未实测。[资源状态测试](../crates/engine-sim/tests/tile_resources.rs) · [表现测试](../crates/engine-client/src/window_visuals/runtime_tests.rs)
+资源格从每逻辑帧的只读快照读取类型、当前数量、容量与地形高度，用 12 档点阵表达数量；耗尽时隐藏，再生后重新显示。点阵按类型循环使用八种颜色，是占位表现，不代表零售矿石素材。插值共享资源快照，地面点阵不会被选为实体。无头回归覆盖多类型、耗尽与再生；窗口视觉效果和规模性能尚未实测。[资源状态测试](../crates/engine-sim/tests/tile_resources.rs) · [表现测试](../crates/engine-client/src/window/visuals/runtime_tests.rs)
 
 ## 场景与录像
 
-`--scene` 接受连续的 `[House:0]`、`[House:1]` 等阵营节，设置 `Side` 和 `Alliance`。在 `[Spawn:名称]` 中填写 `Template`、`House` 和 `Cell=x,y`。模板在编译后的规则中解析，出生声明顺序决定初始生成顺序。启动时校验引用、地图通行和实体占位。[场景读取与静态回归](../crates/engine-client/src/bin/support/scene.rs)
+`--scene` 接受连续的 `[House:0]`、`[House:1]` 等阵营节，设置 `Side` 和 `Alliance`。在 `[Spawn:名称]` 中填写 `Template`、`House` 和 `Cell=x,y`。模板在编译后的规则中解析，出生声明顺序决定初始生成顺序。启动时校验引用、地图通行和实体占位。[场景读取与静态回归](../crates/engine-client/src/app/scenario/scene.rs)
 
 给窗口命令加 `--record "./target/anytown-play.vareplay" --frames 6000` 可从首条玩家输入开始录像，关闭窗口时保存。用相同地图和规则在独立进程逐帧核验。
 
@@ -37,7 +37,7 @@ cargo run --locked -p engine-client --bin vera-client -- $env:VERA_ASSET_ROOT mu
 cargo run --locked -p engine-client --bin vera-headless -- verify $env:VERA_ASSET_ROOT multimd.mix XMP03T4.MAP ./target/anytown-play.vareplay --rules "$scene/rules.ini"
 ```
 
-录像包含初始 House 和出生命令，校验时从录像恢复。编辑玩法后需使用录制时的规则复验。侧栏、视觉和键位文件由客户端读取，可独立调整。[完整对局运行回归](../crates/engine-client/src/window_visuals/skirmish_tests.rs)
+录像包含初始 House 和出生命令，校验时从录像恢复。编辑玩法后需使用录制时的规则复验。侧栏、视觉和键位文件由客户端读取，可独立调整。[完整对局运行回归](../crates/engine-client/src/window/visuals/skirmish_tests.rs)
 
 ## 创作者试写
 
@@ -52,6 +52,6 @@ cargo run --locked -p engine-client --bin vera-headless -- verify $env:VERA_ASSE
 
 ## 性能采样
 
-`retail_anytown_complete_match_with_gpu_profile` 驱动与窗口相同的会话和侧栏，验证从 450 点资金、部署、四栋建筑和矿石转账，一直到部队出厂、敌方失去基地和胜负。它逐项验证蓝图局部相交时整栋拒绝、地基前沿的 GPU 像素、三件式灰熊和三类载具的 VPL 像素差分，再在蓝图预览、交战与胜利三张快照上记录绘制批次。每张快照预热后重复提交 30 次。采样时间包含动态上传、编码、提交和 GPU 完成等待，设备创建、画面准备、最终像素读回和窗口呈现各自独立于该数据。[离屏验收](../crates/engine-client/src/window_visuals/skirmish_tests/render.rs)
+`retail_anytown_complete_match_with_gpu_profile` 驱动与窗口相同的会话和侧栏，验证从 450 点资金、部署、四栋建筑和矿石转账，一直到部队出厂、敌方失去基地和胜负。它逐项验证蓝图局部相交时整栋拒绝、地基前沿的 GPU 像素、三件式灰熊和三类载具的 VPL 像素差分，再在蓝图预览、交战与胜利三张快照上记录绘制批次。每张快照预热后重复提交 30 次。采样时间包含动态上传、编码、提交和 GPU 完成等待，设备创建、画面准备、最终像素读回和窗口呈现各自独立于该数据。[离屏验收](../crates/engine-client/src/window/visuals/skirmish_tests/render.rs)
 
 ![合成素材上的蓝图确认效果图](media/m4a-anytown.png)

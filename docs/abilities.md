@@ -38,7 +38,7 @@
 
 这些字段的可复制 INI 与静态编译断言见[规则测试原稿](../crates/engine-schema/tests/ability_automatic_config.rs)。不同自动入口能否提供所需输入由仿真初始化检查。本机定向回归已通过同一能力的按钮、自动队列和武器两阶段运行，以及自动选点筛选和输入缺失诊断。[跨入口用例](../crates/engine-sim/tests/pr3_automatic_pipeline.rs) · [筛选用例](../crates/engine-sim/tests/pr3_automatic_filters.rs) · [诊断用例](../crates/engine-sim/tests/pr3_automatic_diagnostics.rs)
 
-本机定向回归还覆盖武器费用、失靶和移动中断退款，以及队列连射和产物放置。[费用](../crates/engine-sim/tests/pr3_weapon_costs.rs) · [中断](../crates/engine-sim/tests/pr3_weapon_interrupt.rs) · [队列与产物](../crates/engine-sim/tests/pr3_weapon_queue.rs) 充能武器取消和目标槽位复用的逐帧录像回归已通过。[录像用例](../crates/engine-net/tests/pr3_weapon_replay.rs) 客户端侧栏和 AI 的组合触发定向用例也已通过。[侧栏](../crates/engine-client/src/bin/support/window_sidebar/tests/batch.rs) · [AI](../crates/engine-client/src/session/ai/tests.rs) 工作区全套门禁、双平台 CI 与混合规模剖析仍以最终验收记录为准。
+本机定向回归还覆盖武器费用、失靶和移动中断退款，以及队列连射和产物放置。[费用](../crates/engine-sim/tests/pr3_weapon_costs.rs) · [中断](../crates/engine-sim/tests/pr3_weapon_interrupt.rs) · [队列与产物](../crates/engine-sim/tests/pr3_weapon_queue.rs) 充能武器取消和目标槽位复用的逐帧录像回归已通过。[录像用例](../crates/engine-net/tests/pr3_weapon_replay.rs) 客户端侧栏和 AI 的组合触发定向用例也已通过。[侧栏](../crates/engine-client/src/window/sidebar/tests/batch.rs) · [AI](../crates/engine-client/src/session/ai/tests.rs) 工作区全套门禁、双平台 CI 与混合规模剖析仍以最终验收记录为准。
 
 ## 黄金 04：两次选格
 
@@ -48,4 +48,4 @@
 
 ## 只读因果追踪
 
-开发态通过 `set_rule_trace_enabled(true)` 记录技能请求、选择、取消、阶段、捕获成员和提交、阻塞或拒绝结果。`rule_trace()` 提供只读访问，关闭后丢弃缓冲。追踪关闭时不分配追踪记录，开关和记录均不进入 `state_hash`。使用 `vera-headless trace-synthetic combat OUTPUT` 保存合成战斗的记录。
+开发态通过 `set_rule_trace_enabled(true)` 记录技能请求、选择、取消、阶段、捕获成员和提交、阻塞或拒绝结果。`rule_trace()` 提供只读访问，关闭后丢弃缓冲。追踪关闭时不分配追踪记录，开关和记录均不进入 `state_hash`。使用 `vera-headless record --suite combat --trace OUTPUT` 保存合成战斗的记录。

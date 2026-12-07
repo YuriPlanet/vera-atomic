@@ -1,0 +1,227 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Transient local feedback, deliberately outside the simulation state.
+use super::*;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CursorKind {
+    Select,
+    Move,
+    Blocked,
+    Attack,
+    ForceAttack,
+    AttackMove,
+    Guard,
+    Rally,
+    Deploy,
+    Repair,
+    Sell,
+    Skill,
+}
+
+#[derive(Default)]
+pub struct ControlFeedback {
+    pub(super) last_click: Option<(Handle, Instant)>,
+    pub(super) last_type: Option<u32>,
+    pub flash: Option<([f32; 2], CursorKind, Instant)>,
+    pub last_event: Option<[f32; 2]>,
+}
+
+impl ControlFeedback {
+    pub(super) fn double_click(&mut self, entity: Handle, now: Instant) -> bool {
+        let double = self.last_click.is_some_and(|(previous, at)| {
+            previous == entity && now.saturating_duration_since(at) <= Duration::from_millis(400)
+        });
+        self.last_click = if double { None } else { Some((entity, now)) };
+        double
+    }
+
+    pub(crate) fn flash(&mut self, point: [f32; 2], kind: CursorKind) {
+        self.flash = Some((point, kind, Instant::now()));
+    }
+}
+
+/// Match the ordinary context command and its cursor using exactly the same facts.
+pub(super) fn classify_context(
+    selected: bool,
+    entity: Option<crate::session::input::InputRelation>,
+    armed: bool,
+    movable: bool,
+    factories_only: bool,
+    walkable: bool,
+) -> CursorKind {
+    use crate::session::input::InputRelation;
+    if !selected {
+        CursorKind::Select
+    } else if entity == Some(InputRelation::Enemy) {
+        if armed {
+            CursorKind::Attack
+        } else {
+            CursorKind::Blocked
+        }
+    } else if entity.is_some() {
+        CursorKind::Select
+    } else if !walkable {
+        CursorKind::Blocked
+    } else if factories_only {
+        CursorKind::Rally
+    } else if movable {
+        CursorKind::Move
+    } else {
+        CursorKind::Blocked
+    }
+}
+
+pub(super) fn placement_valid(target_valid: bool, footprint_valid: bool) -> bool {
+    target_valid && footprint_valid
+}
+
+impl super::super::App {
+    pub(crate) fn context_cursor(&self, camera: &Camera, picked: Option<EntityId>) -> CursorKind {
+        use crate::sidebar::TacticalAbility;
+        if !self
+            .hud_layout()
+            .is_some_and(|layout| crate::ui_canvas::layout::contains(layout.tactical, self.cursor))
+            || self.canvas.hit(self.cursor).is_some()
+        {
+            return CursorKind::Select;
+        }
+        let target = self.canvas_cast.current(&self.session.host);
+        let target_valid = target.is_some_and(|target| {
+            target.is_current(&self.session.host)
+                && match target.input {
+                    engine_schema::CastInput::Entity => picked.is_some(),
+                    engine_schema::CastInput::Cell => {
+                        self.terrain_index.pick_cell(camera, self.cursor).is_some()
+                    }
+                }
+        });
+        if let Some(sidebar) = &self.sidebar
+            && sidebar.preview.is_some()
+        {
+            let cells = sidebar.footprint(
+                &self.session.host,
+                &self.terrain_index,
+                self.terrain_index.pick_cell(camera, self.cursor),
+            );
+            return if placement_valid(
+                target_valid,
+                !cells.is_empty() && cells.iter().all(|cell| cell.valid),
+            ) {
+                CursorKind::Skill
+            } else {
+                CursorKind::Blocked
+            };
+        }
+        if target.is_some() {
+            return if target_valid {
+                CursorKind::Skill
+            } else {
+                CursorKind::Blocked
+            };
+        }
+        if let Some(role) = self.tactical_mode {
+            if !picked.is_some_and(|entity| {
+                self.sidebar.as_ref().is_some_and(|sidebar| {
+                    sidebar.can_tactical_ability(&self.session.host, entity, role)
+                })
+            }) {
+                return CursorKind::Blocked;
+            }
+            return match role {
+                TacticalAbility::Deploy => CursorKind::Deploy,
+                TacticalAbility::Repair => CursorKind::Repair,
+                TacticalAbility::Sell => CursorKind::Sell,
+            };
+        }
+        let mode =
+            self.target_mode
+                .or_else(|| match click_chord(self.control, self.shift, self.alt) {
+                    Some(Chord::Order(mode)) => Some(mode),
+                    _ => None,
+                });
+        if self.selected.is_empty() {
+            return if mode.is_some()
+                || matches!(
+                    click_chord(self.control, self.shift, self.alt),
+                    Some(Chord::ForceMove)
+                )
+                || self.patrol.is_some()
+            {
+                CursorKind::Blocked
+            } else {
+                CursorKind::Select
+            };
+        }
+        let Some(input) = self.session.host.input_frame(&self.frame, LOCAL_HOUSE) else {
+            return CursorKind::Blocked;
+        };
+        let picked = picked.map(|id| Handle(id.to_wire()));
+        let summary = input.selection_summary(&self.selected, picked);
+        if let Some(mode) = mode {
+            let capable = match mode {
+                TargetMode::Guard | TargetMode::AttackMove => summary.ground_movable,
+                TargetMode::Rally => summary.factory,
+                TargetMode::ForceAttack => summary.armed,
+            };
+            let valid_target = match mode {
+                TargetMode::ForceAttack => {
+                    picked.is_some() || self.terrain_index.pick_cell(camera, self.cursor).is_some()
+                }
+                _ => self
+                    .terrain_index
+                    .pick_walkable(camera, self.cursor)
+                    .is_some(),
+            };
+            if !capable || !valid_target {
+                return CursorKind::Blocked;
+            }
+            return match mode {
+                TargetMode::AttackMove => CursorKind::AttackMove,
+                TargetMode::Guard => CursorKind::Guard,
+                TargetMode::ForceAttack => CursorKind::ForceAttack,
+                TargetMode::Rally => CursorKind::Rally,
+            };
+        }
+        if matches!(
+            click_chord(self.control, self.shift, self.alt),
+            Some(Chord::ForceMove)
+        ) {
+            return if self.pick_movement_target(camera, summary).is_some() {
+                CursorKind::Move
+            } else {
+                CursorKind::Blocked
+            };
+        }
+        if self.patrol.is_some() {
+            return if self.pick_movement_target(camera, summary).is_some() {
+                CursorKind::Move
+            } else {
+                CursorKind::Blocked
+            };
+        }
+        if let Some(handle) = picked
+            && !self.shift
+            && self.selected.contains(&handle)
+            && let Some(entity) = EntityId::from_wire(handle.0)
+            && self.sidebar.as_ref().is_some_and(|sidebar| {
+                sidebar.can_tactical_ability(&self.session.host, entity, TacticalAbility::Deploy)
+            })
+        {
+            return CursorKind::Deploy;
+        }
+        if self.shift && picked.is_some() {
+            return CursorKind::Select;
+        }
+        classify_context(
+            summary.selected,
+            summary.hovered,
+            summary.armed,
+            summary.movable,
+            summary.factories_only,
+            self.pick_movement_target(camera, summary).is_some(),
+        )
+    }
+}
