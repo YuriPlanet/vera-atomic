@@ -251,7 +251,7 @@ impl RetailPlan {
     }
 
     /// Resolve mapped structure footprints using the same compiled entity templates as simulation.
-    /// If a map is supplied, keep only currently present outside-playable cells.
+    /// If a map is supplied, keep existing cells whose effective blockage can change.
     pub(crate) fn outside_structure_cells(
         &self,
         rules: &engine_schema::Rules,
@@ -276,9 +276,8 @@ impl RetailPlan {
                 if let (Some(x), Some(y)) = (anchor.x.checked_add(dx), anchor.y.checked_add(dy)) {
                     let cell = CellCoord { x, y };
                     if map.is_none_or(|map| {
-                        map.is_playable(cell) == Some(false)
-                            && (map.cell(cell).is_some_and(|terrain| !terrain.blocked)
-                                || map.outside_structure_only(cell))
+                        map.cell(cell).is_some_and(|terrain| !terrain.blocked)
+                            || map.clipped_structure_only(cell)
                     }) {
                         cells.insert(cell);
                     }

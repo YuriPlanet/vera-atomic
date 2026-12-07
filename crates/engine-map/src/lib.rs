@@ -273,12 +273,13 @@ impl StaticMap {
     pub fn has_outside_playable_cells(&self) -> bool {
         self.has_outside_playable_cells
     }
-    /// Mark outside cells whose only static blocker is a projected structure.
-    pub fn with_outside_structure_only(mut self, cells: &[CellCoord]) -> Self {
+    /// Mark cells whose only static blocker is a projected, clipped structure.
+    pub fn with_clipped_structure_only(mut self, cells: &[CellCoord]) -> Self {
+        if !self.retains_outside_playable {
+            return self;
+        }
         for &coord in cells {
-            if self.is_playable(coord) != Some(false)
-                || !self.cell(coord).is_some_and(|cell| cell.blocked)
-            {
+            if !self.cell(coord).is_some_and(|cell| cell.blocked) {
                 continue;
             }
             let (key, index) = locate(coord);
@@ -287,8 +288,8 @@ impl StaticMap {
         }
         self
     }
-    /// Whether removing projected structure occupancy would make this outside cell unblocked.
-    pub fn outside_structure_only(&self, coord: CellCoord) -> bool {
+    /// Whether removing clipped structure occupancy would make this cell unblocked.
+    pub fn clipped_structure_only(&self, coord: CellCoord) -> bool {
         let Some((chunk, index)) =
             self.bounds
                 .and_then(|bounds| bounds.index(coord))
@@ -441,7 +442,7 @@ impl StaticMap {
         }
         for (coord, _) in self
             .cells()
-            .filter(|(coord, _)| self.outside_structure_only(*coord))
+            .filter(|(coord, _)| self.clipped_structure_only(*coord))
         {
             for byte in [0xff, 0x53]
                 .into_iter()

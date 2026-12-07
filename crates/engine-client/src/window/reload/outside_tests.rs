@@ -44,7 +44,7 @@ fn retained() -> (SandboxReload, ScenarioSession) {
         (CellCoord { x: 3, y: 0 }, tile(false), false),
     ])
     .unwrap()
-    .with_outside_structure_only(&[CellCoord { x: 1, y: 0 }]);
+    .with_clipped_structure_only(&[CellCoord { x: 1, y: 0 }]);
     let imported = LoadedMap {
         map,
         header: MapHeader {
@@ -247,4 +247,209 @@ fn outside_terrain_and_objects_are_clipped_from_window_packets() {
     );
     let index = crate::terrain::TerrainIndex::new(host.terrain());
     assert_eq!(index.cell_bounds(), Some(((0, 0), (0, 1))));
+}
+
+#[test]
+fn outside_anchor_footprint_change_inside_playfield_requires_reopen() {
+    let scene = SceneFile::parse("scene.ini", SCENE).unwrap();
+    let tile = |blocked| TerrainCell {
+        height: 0,
+        blocked,
+        edges: 15,
+        land_type: 0,
+    };
+    let outside = CellCoord { x: 1, y: 0 };
+    let inside = CellCoord { x: 2, y: 0 };
+    let map = StaticMap::from_cells_with_playability(vec![
+        (CellCoord { x: 0, y: 0 }, tile(false), true),
+        (outside, tile(true), false),
+        (inside, tile(true), true),
+        (CellCoord { x: 3, y: 0 }, tile(false), true),
+    ])
+    .unwrap()
+    .with_clipped_structure_only(&[outside, inside]);
+    let imported = LoadedMap {
+        map,
+        header: MapHeader {
+            theater: "TEMPERATE".into(),
+            size: [0, 0, 20, 20],
+            local_size: [0, 0, 20, 20],
+        },
+        visuals: TerrainVisuals {
+            theater: Theater::from_ini("theater.ini", b"", "tem").unwrap(),
+            cells: vec![],
+        },
+        objects: RetailObjects {
+            structures: vec![StructureRecord {
+                key: "0".into(),
+                owner: "Neutral".into(),
+                type_id: "BUILDING".into(),
+                health: 256,
+                cell: outside,
+                facing: 0,
+            }],
+            ..RetailObjects::default()
+        },
+    };
+    let mut active =
+        ScenarioSession::from_retail_scene(imported, rule(RULES).as_ref(), &scene).unwrap();
+    active.host.start_recording().unwrap();
+    let reload = SandboxReload {
+        paths: ConfigPaths::default(),
+        accepted: ConfigFiles {
+            rules: rule(RULES),
+            ..Default::default()
+        },
+        scene: Some(scene),
+        count: 0,
+        sources: None,
+        retail_plan: active.retail_plan(),
+    };
+    let new_rules = RULES.replace(
+        "[Entity:Building]\nFootprint=Rect(2,1)",
+        "[Entity:Building]\nFootprint=Rect(1,1)",
+    );
+    let error = prepare(
+        &reload,
+        &active,
+        ConfigFiles {
+            rules: rule(&new_rules),
+            ..Default::default()
+        },
+    )
+    .err()
+    .expect("the inside blocked cell would change");
+    assert!(
+        error
+            .to_string()
+            .contains("outside structure footprints changed")
+    );
+}
+
+#[test]
+fn outside_reload_disabled_recording_verifies_after_independent_map_load() {
+    use std::{
+        fs,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    struct Files(std::path::PathBuf);
+    impl Drop for Files {
+        fn drop(&mut self) {
+            for name in ["yrsandbox.map", "scene.ini", "rules.ini", "match.varepl"] {
+                let _ = fs::remove_file(self.0.join(name));
+            }
+            let _ = fs::remove_dir(&self.0);
+        }
+    }
+    let dir = std::env::temp_dir().join(format!(
+        "vera-outside-replay-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&dir).unwrap();
+    let files = Files(dir);
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/outside-playable.map");
+    fs::copy(source, files.0.join("yrsandbox.map")).unwrap();
+    let scene_text =
+        "[House:0]\nSide=0\nAlliance=0\n[Spawn:Scout]\nTemplate=Scout\nHouse=0\nCell=14,13\n";
+    let start_rules = "[Tag:Permit]\n[Pathfinding]\nOutsidePlayableTag=Permit\n";
+    let final_rules = start_rules.replace("OutsidePlayableTag=Permit\n", "");
+    fs::write(files.0.join("scene.ini"), scene_text).unwrap();
+    fs::write(files.0.join("rules.ini"), &final_rules).unwrap();
+    let scene = SceneFile::parse("scene.ini", scene_text).unwrap();
+    let start = rule(start_rules);
+    let loaded = support::scenario::map::load_scenario_map_for_rules(
+        &files.0.join("yrsandbox.map"),
+        None,
+        &scene,
+        start.as_ref(),
+    )
+    .unwrap();
+    assert!(loaded.map.has_outside_playable_cells());
+    let mut active =
+        ScenarioSession::from_map_with_scene(loaded.map, start.as_ref(), &scene).unwrap();
+    active.host.start_recording().unwrap();
+    let reload = SandboxReload {
+        paths: ConfigPaths::default(),
+        accepted: ConfigFiles {
+            rules: start,
+            ..Default::default()
+        },
+        scene: Some(scene.clone()),
+        count: 0,
+        sources: None,
+        retail_plan: None,
+    };
+    let mut restarted = prepare(
+        &reload,
+        &active,
+        ConfigFiles {
+            rules: rule(&final_rules),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .world
+    .unwrap()
+    .session;
+    for _ in 0..3 {
+        restarted.host.step(&[]).unwrap();
+    }
+    let replay = restarted.host.finish_recording().unwrap();
+    replay.write_file(files.0.join("match.varepl")).unwrap();
+    let loaded_replay = engine_net::Replay::read_file(files.0.join("match.varepl")).unwrap();
+    let final_layer = RuleLayerFile::read(&files.0.join("rules.ini")).unwrap();
+    let ordinary = support::scenario::map::load_scenario_map_for_rules(
+        &files.0.join("yrsandbox.map"),
+        None,
+        &scene,
+        Some(&final_layer),
+    )
+    .unwrap();
+    assert_ne!(
+        Some(ordinary.map.fingerprint()),
+        loaded_replay.map_fingerprint()
+    );
+    let recovered = support::scenario::map::load_scenario_map_for_replay(
+        &files.0.join("yrsandbox.map"),
+        None,
+        &scene,
+        Some(&final_layer),
+        loaded_replay.map_fingerprint(),
+    )
+    .unwrap();
+    assert_eq!(
+        Some(recovered.map.fingerprint()),
+        loaded_replay.map_fingerprint()
+    );
+    assert!(recovered.map.retains_outside_playable());
+    let unrelated = support::scenario::map::load_scenario_map_for_replay(
+        &files.0.join("yrsandbox.map"),
+        None,
+        &scene,
+        Some(&final_layer),
+        Some(0),
+    )
+    .unwrap();
+    assert_eq!(unrelated.map.fingerprint(), ordinary.map.fingerprint());
+    assert!(matches!(
+        loaded_replay.verify_on_map(
+            support::session::compile_demo_rules(Some(&final_layer))
+                .unwrap()
+                .rules,
+            Arc::new(unrelated.map)
+        ),
+        Err(engine_net::ReplayError::MapMismatch { .. })
+    ));
+    support::scenario::cli::run(
+        support::cli::RunMode::Verify,
+        vec![
+            "--scenario".into(),
+            files.0.as_os_str().into(),
+            files.0.join("match.varepl").into_os_string(),
+        ],
+    )
+    .unwrap();
 }

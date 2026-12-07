@@ -290,3 +290,56 @@ fn all_playable_long_obstructed_route_matches_ordinary_map_each_frame() {
     assert!(detoured);
     assert_eq!(a.position(id).unwrap().cell_floor(), cell(39, 0));
 }
+
+#[test]
+fn weighted_cache_is_shared_across_different_outside_permissions() {
+    let map = StaticMap::from_cells_with_playability(
+        (0..16)
+            .map(|x| (cell(x, 0), terrain(false), x != 10))
+            .collect(),
+    )
+    .unwrap();
+    let rules = format!(
+        "[SurfaceSpan:Remote]\nSurfaceId=7\nFrom=15,0\nTo=15,0\nHeight=1\nLandType=Clear\n{}",
+        RULES
+            .replace(
+                "[Entity:Unit]\nLocomotor=Drive",
+                "[Entity:Unit]\nLocomotor=Drive\nThreatAvoidanceCoefficient=1"
+            )
+            .replace(
+                "[Entity:Scout]\nLocomotor=Drive",
+                "[Entity:Scout]\nLocomotor=Drive\nThreatAvoidanceCoefficient=1"
+            )
+    );
+    let (mut sim, unpermitted, _) = setup_with_rules("Unit", map, &rules);
+    move_to(&mut sim, unpermitted, cell(1, 0));
+    let mut built = sim.movement_work().zone_build_cells;
+    for _ in 0..40 {
+        sim.step(&[]).unwrap();
+        built += sim.movement_work().zone_build_cells;
+    }
+    assert_eq!(sim.position(unpermitted).unwrap().cell_floor(), cell(1, 0));
+    assert!(
+        built >= 128,
+        "weighted prewarm must build both chunks: {built}"
+    );
+    let compiled = compile_ini("outside.ini", &rules).unwrap();
+    let scout = compiled.symbols.template("Scout").unwrap();
+    sim.step(&[Command::Spawn {
+        template: scout,
+        house: HouseId(0),
+        position: position(cell(8, 0)),
+    }])
+    .unwrap();
+    let permitted = sim.entities().find(|&id| id != unpermitted).unwrap();
+    move_to(&mut sim, permitted, cell(12, 0));
+    assert!(
+        run(&mut sim, permitted, 100).contains(&cell(12, 0)),
+        "permitted unit must cross prewarmed outside cell"
+    );
+    move_to(&mut sim, unpermitted, cell(12, 0));
+    assert!(
+        run(&mut sim, unpermitted, 100).iter().all(|p| p.x < 10),
+        "unpermitted unit must not cross outside cell"
+    );
+}

@@ -41,6 +41,72 @@ impl Sim {
                     }
                 };
                 self.movement.reservations.set_nonexclusive(nonexclusive);
+                // Passage reads the shared, committed movement-phase prestate;
+                // earlier planned moves do not change that view. Lease changes
+                // are then arbitrated in slot order after admission succeeds.
+                let next = if self.rules.pathfinding.passage_rules.is_empty() {
+                    None
+                } else {
+                    self.movement.units.get(i as u32).and_then(|unit| {
+                        if unit.surface_paused
+                            || unit.request.is_some()
+                            || (unit.combat_paused && unit.reserved.is_none())
+                        {
+                            return None;
+                        }
+                        if unit.retreat {
+                            return Some(placement.node());
+                        }
+                        let step = unit.path.front_step()?;
+                        if unit.straight
+                            && !step.via_link
+                            && (unit.reserved.is_some()
+                                || self
+                                    .effective_ground_locomotor(entity)
+                                    .ok()
+                                    .flatten()
+                                    .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+                                    .is_none_or(|locomotor| {
+                                        locomotor.mode
+                                            != Some(engine_schema::LocomotorMode::Teleport)
+                                    }))
+                        {
+                            return None;
+                        }
+                        Some(step.node)
+                    })
+                };
+                if let Some(next) = next {
+                    let actual = engine_map::SurfaceNode {
+                        surface: placement.surface,
+                        cell: self.entities.positions[i].cell_floor(),
+                    };
+                    if next != actual {
+                        match self.passage_plan_blocked(entity, next) {
+                            Ok(false) => {}
+                            blocked => {
+                                contact_exhausted |= blocked.is_err();
+                                if self
+                                    .movement
+                                    .units
+                                    .get(i as u32)
+                                    .and_then(|unit| unit.reserved)
+                                    .is_some()
+                                {
+                                    self.release_invalid_ground_reservation(
+                                        entity, placement, shared,
+                                    );
+                                } else {
+                                    self.movement.deltas.push(MotionDelta {
+                                        entity,
+                                        action: MotionAction::StraightBlocked,
+                                    });
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                }
                 let unit = self.movement.units.get(i as u32).expect("active unit");
                 // Finish an already reserved cell before pausing between cells.
                 if unit.combat_paused && unit.reserved.is_none() {
@@ -571,7 +637,7 @@ impl Sim {
                         self.entities.positions[i],
                         residual_speed,
                         residual_prop_speed,
-                        residual_spent,
+                        (residual_spent, &mut contact_exhausted),
                     );
                 }
             }

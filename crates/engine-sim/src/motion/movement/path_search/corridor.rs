@@ -60,12 +60,7 @@ pub(super) fn prepare_graphs(sim: &mut Sim, tasks: &mut [PathTask]) {
             &map,
             (start, target),
             &profile,
-            |node| {
-                sim.surface_enabled(node)
-                    && (node == start
-                        || !map.has_outside_playable_cells()
-                        || sim.path_cell_playable(job.entity, node))
-            },
+            |node| sim.surface_enabled(node),
             &mut remaining,
             &mut built,
         );

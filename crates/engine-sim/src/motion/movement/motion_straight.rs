@@ -79,6 +79,9 @@ impl Sim {
         let mut contact_deferred = false;
         let mut contact_unserviceable = false;
         let mut yield_request = None;
+        let mut passage_budget = self.movement.passage_budget;
+        let passage_before = passage_budget;
+        let mut passage_exhausted = false;
         let map = self.map.as_ref().expect("moving entity has map");
         let clear = straight::trace(current, position, &mut 2, |a, b| {
             let same_slot_available = !shared
@@ -99,6 +102,16 @@ impl Sim {
                 surface: engine_map::SurfaceId(0),
                 cell: b,
             };
+            if !self.rules.pathfinding.passage_rules.is_empty() {
+                match self.passage_entry_blocked(entity, to_node, &mut passage_budget) {
+                    Ok(false) => {}
+                    Ok(true) => return false,
+                    Err(()) => {
+                        passage_exhausted = true;
+                        return false;
+                    }
+                }
+            }
             if !self.path_cross_playable(entity, from_node, to_node) {
                 return false;
             }
@@ -197,6 +210,9 @@ impl Sim {
             count += 1;
             true
         });
+        self.movement.passage_budget = passage_budget;
+        self.movement.work.passage_checks += passage_before - passage_budget;
+        *contact_exhausted |= passage_exhausted;
         let destination = position.cell_floor();
         let attachments_fit = if !clear {
             false
@@ -281,6 +297,13 @@ impl Sim {
             }
         };
         self.movement.deltas.push(MotionDelta { entity, action });
-        self.plan_residual(entity, action, current, speed, prop_speed, None);
+        self.plan_residual(
+            entity,
+            action,
+            current,
+            speed,
+            prop_speed,
+            (None, contact_exhausted),
+        );
     }
 }

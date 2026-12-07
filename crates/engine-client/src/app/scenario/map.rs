@@ -39,13 +39,22 @@ fn outside_configuration(
     scene: Option<&SceneFile>,
     rules: Option<&crate::app::session::RuleLayerFile>,
 ) -> Result<Option<Vec<engine_map::CellCoord>>, Box<dyn Error>> {
+    outside_configuration_with_force(map, scene, rules, false)
+}
+
+fn outside_configuration_with_force(
+    map: &LoadedMap,
+    scene: Option<&SceneFile>,
+    rules: Option<&crate::app::session::RuleLayerFile>,
+    force: bool,
+) -> Result<Option<Vec<engine_map::CellCoord>>, Box<dyn Error>> {
     use crate::app::session::{RetailPlan, compile_demo_rules_with_plan};
     let plan = scene
         .filter(|scene| scene.retail().is_some())
         .map(|scene| RetailPlan::new(map, scene))
         .transpose()?;
     let compiled = compile_demo_rules_with_plan(rules, plan.as_ref())?;
-    if compiled.rules.pathfinding.outside_playable_tag.is_none() {
+    if !force && compiled.rules.pathfinding.outside_playable_tag.is_none() {
         return Ok(None);
     }
     let cells = plan
@@ -130,6 +139,61 @@ pub fn load_retail_map_with_art_for_rules(
     } else {
         Ok((initial, art))
     }
+}
+
+/// Select a replay map by its recorded identity without adding replay metadata.
+fn replay_projection(
+    initial: LoadedMap,
+    expected: Option<u64>,
+    retain: impl FnOnce(&LoadedMap) -> Result<LoadedMap, Box<dyn Error>>,
+) -> LoadedMap {
+    if let Some(expected) = expected
+        && initial.map.fingerprint() != expected
+        && !initial.map.retains_outside_playable()
+        && let Ok(candidate) = retain(&initial)
+        && candidate.map.fingerprint() == expected
+    {
+        return candidate;
+    }
+    initial
+}
+
+pub(crate) fn load_scenario_map_for_replay(
+    map_path: &Path,
+    asset_root: Option<&Path>,
+    scene: &SceneFile,
+    rules: Option<&crate::app::session::RuleLayerFile>,
+    expected: Option<u64>,
+) -> Result<LoadedMap, Box<dyn Error>> {
+    let initial = load_scenario_map_for_rules(map_path, asset_root, scene, rules)?;
+    Ok(replay_projection(initial, expected, |map| {
+        let cells = outside_configuration_with_force(map, Some(scene), rules, true)?
+            .expect("forced retention");
+        load_scenario_map_with_retention(map_path, asset_root, scene, Some(cells))
+    }))
+}
+
+pub(crate) fn load_retail_map_for_replay(
+    root: &Path,
+    archive: &str,
+    entry: &str,
+    scene: Option<&SceneFile>,
+    rules: Option<&crate::app::session::RuleLayerFile>,
+    expected: Option<u64>,
+) -> Result<LoadedMap, Box<dyn Error>> {
+    let initial = load_retail_map_for_rules(root, archive, entry, scene, rules)?;
+    Ok(replay_projection(initial, expected, |map| {
+        let cells =
+            outside_configuration_with_force(map, scene, rules, true)?.expect("forced retention");
+        let mut options = scene
+            .and_then(SceneFile::retail)
+            .map_or_else(ProjectionOptions::default, |config| config.projection());
+        options.retain_outside_playable = true;
+        options.outside_structure_cells = cells;
+        Ok(retail::load_retail_scene_map(
+            root, archive, entry, &options,
+        )?)
+    }))
 }
 
 /// Without assets, the synthetic theater accepts only its known tile metadata.
@@ -448,7 +512,7 @@ mod outside_tests {
             (CellCoord { x: 3, y: 1 }, terrain(false), false),
         ])
         .unwrap()
-        .with_outside_structure_only(&[CellCoord { x: 1, y: 1 }]);
+        .with_clipped_structure_only(&[CellCoord { x: 1, y: 1 }]);
         let cells = |width| {
             let input = RuleLayerFile::new(
                 "footprint.ini".into(),
@@ -478,9 +542,9 @@ mod outside_edge_tests {
 
     // Two outside authored cells: (26,10) adjoins the inside anchor (25,10),
     // while (1,1) carries an outside-anchored structure.
-    const MAP: &str = "[Map]\nTheater=NEWURBAN\nSize=0,0,20,20\nLocalSize=0,0,20,20\n[Basic]\nNewINIFormat=4\n[IsoMapPack5]\n1=MAAsAD0OAA4A/////wAAAA0ADgD/////AAAAGgAKAP////8AAAABAAEA/////wAAABEAAA==\n[Structures]\n0=Neutral,BUILDING,256,25,10,64\n1=Neutral,BUILDING,256,1,1,64\n";
-    const SCENE: &str = "[Retail]\nNeutralHouse=1\nNeutralTemplate=Marker\nOreResource=Ore\nGemResource=Gems\nOreAmount=1\nGemAmount=1\nOreOverlays=TIB01\nGemOverlays=GEM01\n[RetailStructure:BUILDING]\nTemplate=Building\n[RetailOwner:Neutral]\nHouse=1\n[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=0\nAlliance=1\n[Spawn:Scout]\nTemplate=Scout\nHouse=0\nCell=11,15\n";
-    const RULES: &str = "[Tag:PermitOutside]\n[Pathfinding]\nOutsidePlayableTag=PermitOutside\n[Entity:Marker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=Neutralize\n[Event:Neutralize]\nEvent=OnSpawn\nEffect=Eff_DefeatHouse(OwnerHouse),Eff_DestroyEntity(Self)\n[Entity:Building]\nFootprint=Rect(2,1)\nVitality.MaxHP=200\n[Entity:Scout]\nTags=PermitOutside\n[TileResource:Ore]\nCapacity=10\nInterval=10\n[TileResource:Gems]\nCapacity=10\nInterval=10\n";
+    pub(super) const MAP: &str = "[Map]\nTheater=NEWURBAN\nSize=0,0,20,20\nLocalSize=0,0,20,20\n[Basic]\nNewINIFormat=4\n[IsoMapPack5]\n1=MAAsAD0OAA4A/////wAAAA0ADgD/////AAAAGgAKAP////8AAAABAAEA/////wAAABEAAA==\n[Structures]\n0=Neutral,BUILDING,256,25,10,64\n1=Neutral,BUILDING,256,1,1,64\n";
+    pub(super) const SCENE: &str = "[Retail]\nNeutralHouse=1\nNeutralTemplate=Marker\nOreResource=Ore\nGemResource=Gems\nOreAmount=1\nGemAmount=1\nOreOverlays=TIB01\nGemOverlays=GEM01\n[RetailStructure:BUILDING]\nTemplate=Building\n[RetailOwner:Neutral]\nHouse=1\n[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=0\nAlliance=1\n[Spawn:Scout]\nTemplate=Scout\nHouse=0\nCell=11,15\n";
+    pub(super) const RULES: &str = "[Tag:PermitOutside]\n[Pathfinding]\nOutsidePlayableTag=PermitOutside\n[Entity:Marker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=Neutralize\n[Event:Neutralize]\nEvent=OnSpawn\nEffect=Eff_DefeatHouse(OwnerHouse),Eff_DestroyEntity(Self)\n[Entity:Building]\nFootprint=Rect(2,1)\nVitality.MaxHP=200\n[Entity:Scout]\nTags=PermitOutside\n[TileResource:Ore]\nCapacity=10\nInterval=10\n[TileResource:Gems]\nCapacity=10\nInterval=10\n";
 
     #[test]
     fn native_inside_anchor_spawns_across_edge_without_static_self_blocking() {
@@ -577,4 +641,85 @@ mod outside_edge_tests {
             "the live building must own its entire footprint"
         );
     }
+
+    #[test]
+    fn native_outside_anchor_blocks_its_entire_authored_footprint() {
+        let source = Synthetic::new().unwrap();
+        let scene = SceneFile::parse("scene.ini", SCENE).unwrap();
+        let layer = RuleLayerFile::new("rules.ini".into(), RULES.into());
+        let input = MAP
+            .replace(
+                "MAAsAD0OAA4A/////wAAAA0ADgD/////AAAAGgAKAP////8AAAABAAEA/////wAAABEAAA==",
+                "MAAsAD0OAA4A/////wAAAA0ADgD/////AAAACwANAP////8AAAABAAEA/////wAAABEAAA==",
+            )
+            .replace(
+                "0=Neutral,BUILDING,256,25,10,64",
+                "0=Neutral,BUILDING,256,11,13,64",
+            )
+            .replace("1=Neutral,BUILDING,256,1,1,64\n", "");
+        let default = engine_map::retail::project_scenario_map(
+            "reverse.ini",
+            input.as_bytes(),
+            &source,
+            &ProjectionOptions::default(),
+        )
+        .unwrap();
+        let outside = CellCoord { x: 11, y: 13 };
+        let inside = CellCoord { x: 12, y: 13 };
+        assert_eq!(default.map.is_playable(outside), None);
+        assert_eq!(default.map.is_playable(inside), Some(true));
+        assert!(!default.map.cell(inside).unwrap().blocked);
+        let footprint = outside_configuration(&default, Some(&scene), Some(&layer))
+            .unwrap()
+            .unwrap();
+        assert!(footprint.contains(&outside) && footprint.contains(&inside));
+        let disabled = engine_map::retail::project_scenario_map(
+            "reverse.ini",
+            input.as_bytes(),
+            &source,
+            &ProjectionOptions {
+                outside_structure_cells: footprint.clone(),
+                ..ProjectionOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(default.map.fingerprint(), disabled.map.fingerprint());
+        assert_eq!(default.visuals.cells, disabled.visuals.cells);
+        let options = ProjectionOptions {
+            retain_outside_playable: true,
+            outside_structure_cells: footprint,
+            ..ProjectionOptions::default()
+        };
+        let retained = engine_map::retail::project_scenario_map(
+            "reverse.ini",
+            input.as_bytes(),
+            &source,
+            &options,
+        )
+        .unwrap();
+        assert_eq!(retained.map.is_playable(outside), Some(false));
+        assert_eq!(retained.map.is_playable(inside), Some(true));
+        assert!(retained.map.cell(outside).unwrap().blocked);
+        assert!(retained.map.cell(inside).unwrap().blocked);
+        assert!(retained.map.clipped_structure_only(outside));
+        assert!(retained.map.clipped_structure_only(inside));
+        assert_eq!(default.visuals.cells, retained.visuals.cells);
+        assert_eq!(
+            default.map.playable_bounds(),
+            retained.map.playable_bounds()
+        );
+        let session = ScenarioSession::from_retail_scene(retained, Some(&layer), &scene).unwrap();
+        let building = session.host.symbols().template("Building").unwrap();
+        assert!(
+            session
+                .host
+                .sim()
+                .entities()
+                .all(|id| session.host.sim().template(id) != Some(building)),
+            "clipped structure must not become an entity"
+        );
+    }
 }
+
+#[cfg(test)]
+mod replay_tests;

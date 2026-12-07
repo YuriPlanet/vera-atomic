@@ -96,18 +96,19 @@ pub(crate) fn run(
     let map_path = paths.map.as_deref().ok_or("missing map")?;
     if operation == RunMode::Verify {
         use crate::app::session::{RetailPlan, compile_demo_rules_with_plan};
-        let map = scenario_map::load_scenario_map_for_rules(
+        let replay = Replay::read_file(output.expect("verify path"))?;
+        let map = scenario_map::load_scenario_map_for_replay(
             map_path,
             assets.as_deref(),
             &scene,
             rules.as_ref(),
+            replay.map_fingerprint(),
         )?;
         let plan = scene
             .retail()
             .map(|_| RetailPlan::new(&map, &scene))
             .transpose()?;
         let compiled = compile_demo_rules_with_plan(rules.as_ref(), plan.as_ref())?;
-        let replay = Replay::read_file(output.expect("verify path"))?;
         let hashes = replay
             .verify_on_map(compiled.rules, std::sync::Arc::new(map.map))
             .map_err(|e| io::Error::other(format!("{e:?}")))?;

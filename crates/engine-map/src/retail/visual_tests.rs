@@ -637,7 +637,7 @@ fn authored_outside_cells_are_retained_only_on_request_without_visual_expansion(
 }
 
 #[test]
-fn outside_structure_footprints_only_block_existing_outside_cells() {
+fn outside_anchored_structures_block_all_existing_footprint_cells() {
     let source = Source::new();
     let data = MAP.replace(
         "MAAsAD0OAA4A/////wcAAA0ADgACAAAAAQAADAAOAAIAAAACAAABAAEADycAAAAAABEAAA==",
@@ -653,9 +653,21 @@ fn outside_structure_footprints_only_block_existing_outside_cells() {
     };
     let loaded = project_scenario_map("test", data.as_bytes(), &source, &options).unwrap();
     assert!(loaded.map.cell(outside).unwrap().blocked);
-    assert!(loaded.map.outside_structure_only(outside));
+    assert!(loaded.map.clipped_structure_only(outside));
     assert!(loaded.map.cell(missing).is_none());
-    assert!(!loaded.map.cell(inside).unwrap().blocked);
+    assert!(loaded.map.cell(inside).unwrap().blocked);
+    assert!(loaded.map.clipped_structure_only(inside));
+    let default = project_scenario_map(
+        "test",
+        data.as_bytes(),
+        &source,
+        &ProjectionOptions {
+            outside_structure_cells: vec![inside],
+            ..ProjectionOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(!default.map.cell(inside).unwrap().blocked);
     let base_blocked = StaticMap::from_cells_with_playability(
         loaded
             .map

@@ -182,7 +182,7 @@ impl LoadedMap {
 pub struct ProjectionOptions {
     /// Retain explicitly authored terrain outside LocalSize without extending visuals.
     pub retain_outside_playable: bool,
-    /// Authored structure footprints resolved by the caller from compiled rules.
+    /// Footprints of outside-anchored structures, resolved from compiled rules.
     pub outside_structure_cells: Vec<CellCoord>,
     pub dynamic_walls: Vec<String>,
     pub dynamic_crates: Vec<String>,
@@ -551,7 +551,7 @@ fn project(
                 }
             }
         }
-        if !in_playable && outside_structures.contains(&cell.coord) {
+        if options.retain_outside_playable && outside_structures.contains(&cell.coord) {
             if !blocked {
                 structure_only.push(cell.coord);
             }
@@ -621,7 +621,7 @@ fn project(
     Ok(LoadedMap {
         map: if options.retain_outside_playable {
             StaticMap::from_cells_with_playability(out)?
-                .with_outside_structure_only(&structure_only)
+                .with_clipped_structure_only(&structure_only)
         } else {
             StaticMap::from_cells(
                 out.into_iter()

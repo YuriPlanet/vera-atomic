@@ -12,7 +12,7 @@ impl Sim {
         initial: Position,
         speed: i64,
         prop_speed: i128,
-        spent_override: Option<u128>,
+        (spent_override, contact_exhausted): (Option<u128>, &mut bool),
     ) {
         let (from, at, facing, arrived, first_lease) = match first {
             MotionAction::Travel {
@@ -114,6 +114,25 @@ impl Sim {
         let left = ((next_base * (one - used_time).max(0)) >> 32) as i64;
         if left <= 0 {
             return;
+        }
+        let next = engine_map::SurfaceNode {
+            surface: first_lease.surface,
+            cell: to,
+        };
+        if !self.rules.pathfinding.passage_rules.is_empty() {
+            let before = self.movement.passage_budget;
+            let mut remaining = before;
+            let blocked = self.passage_entry_blocked(entity, next, &mut remaining);
+            self.movement.passage_budget = remaining;
+            self.movement.work.passage_checks += before - remaining;
+            match blocked {
+                Ok(false) => {}
+                Ok(true) => return,
+                Err(()) => {
+                    *contact_exhausted = true;
+                    return;
+                }
+            }
         }
         let previous = self.movement.anchors[entity.slot as usize]
             .as_ref()

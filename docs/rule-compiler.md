@@ -90,11 +90,11 @@ LandTypes=Clear,Rough
 
 #### 可选寻路权重与通行原语
 
-实体通过 `Threat.Strength` 和 `Threat.Range` 向地图提供威胁强度和格网半径。区域按地图左上界划分为 4×4 格，各 House 的读数按敌我关系汇总。实体 `ThreatAvoidanceCoefficient` 缺省为零。`[Order:名称]` 的 `Kind=Team` 可设置 `AvoidThreats=yes` 和非零系数，覆盖该小队集结与攻移订单中的单位配置。寻路对正交步长尺度下的威胁代价计费，直线探测与平滑使用同一威胁条件。 [AI 订单配置](skirmish-ai.md) · [实走与逐帧回放原稿](../crates/engine-client/tests/fixtures/ai-threat/)
+实体通过 `Threat.Strength` 和 `Threat.Range` 向地图提供威胁强度和切比雪夫半径，二者缺省为零。区域按地图左上界划分为 4×4 格，覆盖范围内各区按 House 的敌我关系累加强度。实体 `ThreatAvoidanceCoefficient` 缺省为零。`[Order:名称]` 的 `Kind=Team` 可设置 `AvoidThreats=yes` 和非零系数，覆盖该小队集结与攻移订单中的单位配置。寻路对正交步长尺度下的威胁代价计费，直线探测与平滑使用同一威胁条件。 [AI 订单配置](skirmish-ai.md) · [实走与逐帧回放原稿](../crates/engine-client/tests/fixtures/ai-threat/)
 
-`[Pathfinding] PassageRules` 按声明顺序处理 `Rule(移动者标签,占用者标签,关系,可见性,决定)`，每个实际占用者使用首条匹配规则。标签可填 `Any`，关系可填 `Self`、`Ally`、`Enemy` 或 `Any`，可见性可填 `Visible`、`Hidden` 或 `Any`，由移动者所属 House 的观测决定。`Block` 拒绝该格，`Cost(n)` 以正交步为单位加入路径代价，`Prospective(n)` 允许考虑可通过已有 `OnContact` 规则处理的占用者。接触触发后仍按既有事务校验地形和租赁再进入。
+`[Pathfinding] PassageRules` 按声明顺序处理 `Rule(移动者标签,占用者标签,关系,可见性,决定)`，每个实际占用者使用首条匹配规则。标签可填 `Any`，关系可填 `Self`、`Ally`、`Enemy` 或 `Any`，可见性可填 `Visible`、`Hidden` 或 `Any`，由移动者所属 House 的观测决定。`Block` 拒绝该格，`Cost(n)` 以正交步为单位加入路径代价，`Prospective(n)` 允许考虑可通过已有 `OnContact` 规则处理的占用者。实际移动根据同一地面移动阶段的前态检查硬门控，然后按槽序仲裁暂占。接触触发后仍按既有事务校验地形和租赁再进入。
 
-`OutsidePlayableTag` 指定允许移动到可玩区外已著地形的实体标签。启用时地图保留原有外部地形，仍检查地材、占位和净空。相机与地图显示使用原可玩边界。规则重载沿用启动地图，改变外部地形装配时需重开场景。 [外部地形运行回归](../crates/engine-sim/tests/outside_playable.rs)
+`OutsidePlayableTag` 指定允许移动到可玩区外已著地形的实体标签。启用时地图保留原有外部地形，仍检查地材、占位和净空。相机与地图显示使用原可玩边界。规则重载沿用启动地图，改变外部地形装配时需重开场景。独立录像验证按记录的地图指纹选用对应投影。 [外部地形运行回归](../crates/engine-sim/tests/outside_playable.rs)
 
 `FollowingTrailMultiplier` 缺省为 `0`，`1` 为中性，较大的值放大前方同层友军已规划的有向步边代价。采样受 `JamLookaheadHops` 和搜索预算约束，临时表只由当前 worker 请求持有。`CorridorRetry` 缺省为 `no`，启用后失败走廊可在本次请求内排除候选连接并重新查询，回退细搜仍共用剩余预算。
 
