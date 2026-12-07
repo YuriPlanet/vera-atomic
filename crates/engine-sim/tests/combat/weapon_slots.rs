@@ -1,10 +1,8 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::test_support as pr3_support;
-
+use crate::test_support::{setup, spawn};
 use engine_sim::{Command, HouseId, ScopeTarget};
-use pr3_support::{setup, spawn};
 
 #[test]
 fn two_charging_slots_run_independently_and_cancel_only_unfinished_shots() {

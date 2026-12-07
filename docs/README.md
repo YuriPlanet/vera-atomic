@@ -51,6 +51,7 @@
 | [沙盒局内侧栏配置](../crates/engine-client/scenarios/yr-sandbox/sidebar.ini) | 沙盒当前使用的 INI 侧栏 |
 | [沙盒手测入口](manual-testing.md) | 启动、录像校验、场景与调试按键 |
 | [Anytown 历史验收](anytown-skirmish.md) | 已退役场景的历史证据 |
+| [SHP / VXL 渲染源码历史对照](archive/shp-vxl-render-comparison.md) | 历史工作树上的静态对照与待验收项，不能替代当前窗口或性能验证 |
 | [数据驱动遭遇战 AI](skirmish-ai.md) | 指挥官 INI 语法、旧 `AIBasePlanningSide`/`TeamType`/`AIScript`/`AITrigger` 映射、双 AI 无头及零售整局验收 |
 | [声明式音频与 EVA 调度](presentation-audio.md) | `.wav`/`audio.bag`/`audio.idx` 解码、并发上限、冷却优先级、EVA 队列及本地设备输出 |
 | [扩展表现与地图实体](extended-effects.md) | 状态染色 `Paintball`、渐淡点光斑、有界 `VoxelAnim` 碎片、工具箱与可燃树木纯 INI 回归 |

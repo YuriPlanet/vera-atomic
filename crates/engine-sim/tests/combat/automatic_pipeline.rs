@@ -1,10 +1,8 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::test_support as pr3_support;
-
+use crate::test_support::{setup, spawn};
 use engine_sim::{AbilityTarget, Command, HouseId, OperationId, ScopeTarget};
-use pr3_support::{setup, spawn};
 
 const RULES: &str = "\
 [Tag:Anchor]\n[Tag:Goal]\n[Tag:MarkedAnchor]\n[Tag:MarkedGoal]\n\

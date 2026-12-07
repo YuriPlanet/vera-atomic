@@ -1,11 +1,9 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::test_support as pr3_support;
-
+use crate::test_support::{position, setup, spawn};
 use engine_map::CellCoord;
 use engine_sim::{AbilityTarget, Command, HouseId, ScopeTarget};
-use pr3_support::{position, setup, spawn};
 
 fn shot(extra: &str) -> String {
     format!(

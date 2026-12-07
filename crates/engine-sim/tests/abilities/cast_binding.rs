@@ -1,11 +1,9 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::test_support as pr3_support;
-
+use crate::test_support::{setup, spawn};
 use engine_map::CellCoord;
 use engine_sim::{AbilityTarget, Command, HouseId, ScopeTarget};
-use pr3_support::{setup, spawn};
 
 #[test]
 fn cell_input_allows_search_leaf_and_captured_group_to_bind_entities() {
