@@ -11,12 +11,13 @@ struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(0) var terrain: texture_2d<f32>;
 @group(1) @binding(1) var terrain_depth: texture_2d<f32>;
-struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32 };
+struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) lighting: vec4<f32> };
 struct Output {
     @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(flat) anchor_uv: vec2<f32>,
     @location(1) @interpolate(flat) anchor_world: vec2<f32>,
     @location(2) depth: f32,
+    @location(3) @interpolate(flat) lighting: vec4<f32>,
 };
 struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
 @vertex fn vs_main(v: Input) -> Output {
@@ -26,6 +27,7 @@ struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32
     o.anchor_uv = v.uv;
     o.anchor_world = v.position;
     o.depth = v.depth;
+    o.lighting = v.lighting;
     return o;
 }
 @fragment fn fs_main(v: Output) -> Fragment {
@@ -37,6 +39,7 @@ struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32
     let offset = vec2<i32>(round(v.anchor_uv * atlas_size - v.anchor_world));
     let texel = vec2<i32>(floor(world)) + offset;
     out.color = textureLoad(terrain, texel, 0);
+    out.color = vec4<f32>(out.color.rgb * v.lighting.rgb * v.lighting.a, out.color.a);
     if (out.color.a == 0.0) { discard; }
     // TMP Z grows away from the viewer; the flat 30-row diamond centre is 15.
     let local = round(textureLoad(terrain_depth, texel, 0).r * 255.0);
@@ -189,7 +192,7 @@ impl TexturedTerrain {
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<TextureVertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32x4],
                 })],
             },
             fragment: Some(wgpu::FragmentState {
@@ -214,14 +217,14 @@ impl TexturedTerrain {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("textured terrain"),
                 size: 4,
-                usage: wgpu::BufferUsages::VERTEX,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             })
         } else {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("textured terrain"),
                 contents,
-                usage: wgpu::BufferUsages::VERTEX,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             })
         };
         Ok(Some(Self {

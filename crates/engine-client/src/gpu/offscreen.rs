@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 #[cfg(all(test, feature = "app"))]
 mod cameo_tests;
+#[cfg(test)]
+mod lighting_tests;
 
 /// Actual draw calls in the prepared geometry and sprite batches.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -38,9 +40,17 @@ pub async fn render_offscreen(
     terrain: &StaticGeometry,
     geometry: &Geometry<'_>,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
-    Ok(render_profile(camera, terrain, geometry, 1, false)
-        .await?
-        .rgba)
+    Ok(render_profile(
+        camera,
+        terrain,
+        geometry,
+        1,
+        false,
+        1.0,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+    )
+    .await?
+    .rgba)
 }
 
 /// Warm once, then measure repeated frames on the same GPU resources.
@@ -55,7 +65,16 @@ pub async fn profile_offscreen(
     if !(1..=10_000).contains(&samples) {
         return Err("offscreen samples must be in 1..=10000".into());
     }
-    render_profile(camera, terrain, geometry, samples, true).await
+    render_profile(
+        camera,
+        terrain,
+        geometry,
+        samples,
+        true,
+        1.0,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+    )
+    .await
 }
 
 async fn render_profile(
@@ -64,6 +83,8 @@ async fn render_profile(
     geometry: &Geometry<'_>,
     samples: usize,
     warm: bool,
+    clear_alpha: f64,
+    format: wgpu::TextureFormat,
 ) -> Result<OffscreenProfile, Box<dyn Error>> {
     let [width, height] = camera.size;
     if !width.is_finite()
@@ -85,7 +106,6 @@ async fn render_profile(
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor::default())
         .await?;
-    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     let (camera_buffer, camera_layout, camera_bind_group) = camera_bindings(&device);
     let pipeline = colored_pipeline(
         &device,
@@ -195,7 +215,7 @@ async fn render_profile(
                             r: 0.035,
                             g: 0.045,
                             b: 0.055,
-                            a: 1.0,
+                            a: clear_alpha,
                         }),
                         store: wgpu::StoreOp::Store,
                     },
@@ -318,3 +338,6 @@ fn vertex_buffer(device: &wgpu::Device, data: &[u8], label: &str) -> wgpu::Buffe
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod darken_tests;

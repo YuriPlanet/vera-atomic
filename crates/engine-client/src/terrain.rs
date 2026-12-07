@@ -11,6 +11,7 @@ struct IndexedCell {
     height: i16,
     walkable: bool,
     all_walkable: bool,
+    ramp: Option<u8>,
 }
 pub struct TerrainIndex {
     heights: HashMap<(i32, i32), IndexedCell>,
@@ -54,6 +55,7 @@ impl TerrainIndex {
                 .and_modify(|cell| {
                     cell.index = i;
                     cell.height = c.height;
+                    cell.ramp = art.and_then(|art| art.tiles[art.cells[i] as usize].ramp);
                     cell.walkable |= !c.blocked;
                     cell.all_walkable &= !c.blocked;
                 })
@@ -62,6 +64,7 @@ impl TerrainIndex {
                     height: c.height,
                     walkable: !c.blocked,
                     all_walkable: !c.blocked,
+                    ramp: art.and_then(|art| art.tiles[art.cells[i] as usize].ramp),
                 });
             let p = project_cell(c.x, c.y, c.height);
             let (min, max) = art.map_or_else(
@@ -135,6 +138,11 @@ impl TerrainIndex {
 
     pub fn height(&self, x: i32, y: i32) -> i16 {
         self.heights.get(&(x, y)).map_or(0, |cell| cell.height)
+    }
+
+    /// Optional source ramp type of the selected visual cell.
+    pub fn ramp(&self, x: i32, y: i32) -> Option<u8> {
+        self.heights.get(&(x, y)).and_then(|cell| cell.ramp)
     }
 
     /// Whether a previously picked coordinate permits the current ground input path.
@@ -244,6 +252,7 @@ mod tests {
     fn tile(width: u32, height: u32, offset_x: i32, offset_y: i32, alpha: &[u8]) -> TileImage {
         let rgba = alpha.iter().flat_map(|&a| [30, 60, 90, a]).collect();
         TileImage {
+            ramp: None,
             width,
             height,
             offset_x,

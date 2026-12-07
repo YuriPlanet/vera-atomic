@@ -110,6 +110,7 @@ struct App {
     audio_started: usize,
     audio_dropped: usize,
     visuals: SceneVisuals,
+    lighting: visuals::SceneLighting,
     shake: display::ViewportShake,
     sidebar: Option<WindowSidebar>,
     minimap: Option<minimap::Minimap>,
@@ -118,6 +119,7 @@ struct App {
     meter_colors: Vec<[f32; 3]>,
     terrain_index: TerrainIndex,
     terrain_geometry: StaticGeometry,
+    terrain_shadows: support::retail::TerrainShadows,
     cache_stats: CacheStats,
     gpu: Option<Gpu>,
     camera: Option<Camera>,
@@ -222,9 +224,13 @@ impl App {
         }
         self.note_tactical_event(&batch.cues);
         self.note_heavy_impacts(&batch.cues);
-        let dropped = self
-            .visuals
-            .update(&self.frame, &batch.cues, &self.visual_alpha)?;
+        let dropped = self.visuals.update_with_terrain(
+            &self.frame,
+            &batch.cues,
+            &self.visual_alpha,
+            Some(&self.terrain_index),
+            Some(&self.session.host),
+        )?;
         self.visuals.observe_cloak(&self.frame, &self.session.host);
         if dropped != 0 {
             eprintln!("presentation effects dropped: {dropped}");

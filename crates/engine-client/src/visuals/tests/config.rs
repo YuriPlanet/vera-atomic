@@ -9,6 +9,36 @@ use engine_render_proto::{
 };
 
 #[test]
+fn illumination_is_ini_only_and_validates_ranges() {
+    let c = rules();
+    let ini = "[Illumination:Tank]\nExtraLight=150\nAirborneSteps=yes\nLightVisibility=512\nLightIntensity=.2\nLightRedTint=.1\nLightGreenTint=0\nLightBlueTint=-.1\n";
+    let config = VisualConfig::compile("visual.ini", ini, &c.rules, &c.symbols).unwrap();
+    let style = config
+        .illumination(c.symbols.template("Tank").unwrap().0)
+        .unwrap();
+    assert_eq!(style.extra_light, 150);
+    assert_eq!(style.visibility, 512.0);
+    assert_eq!(style.tint, [0.1, 0.0, -0.1]);
+    assert!(style.airborne_steps);
+    for bad in [
+        "LightVisibility=8193",
+        "LightIntensity=NaN",
+        "ExtraLight=2001",
+        "AirborneSteps=maybe",
+    ] {
+        assert!(
+            VisualConfig::compile(
+                "visual.ini",
+                &format!("[Illumination:Tank]\n{bad}\n"),
+                &c.rules,
+                &c.symbols
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn body_turn_defaults_to_voxel_only_and_shp_can_opt_in() {
     let c = rules();
     let source = "[Visual:Tank]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\nBodyTurnPerTick=2048\n[Visual:Plan]\nKind=VXL\nImage=plan.vxl\nHVA=plan.hva\nPalette=unit.pal\n";
@@ -43,6 +73,16 @@ fn body_turn_defaults_to_voxel_only_and_shp_can_opt_in() {
         );
         assert!(VisualConfig::compile("visual.ini", &source, &c.rules, &c.symbols).is_err());
     }
+}
+
+#[test]
+fn no_shadow_on_primary_disables_attached_layers() {
+    let c = rules();
+    let source = "[Visual:Tank]\nKind=VXL\nImage=tank.vxl\nHVA=tank.hva\nPalette=unit.pal\nShadow=yes\nNoShadow=yes\n[Layer:Tank:Turret]\nKind=VXL\nImage=tur.vxl\nHVA=tur.hva\nPalette=unit.pal\nShadow=yes\nNoShadow=no\n";
+    let config = VisualConfig::compile("visual.ini", source, &c.rules, &c.symbols).unwrap();
+    let tank = c.symbols.template("Tank").unwrap().0;
+    assert!(!config.definition(tank).unwrap().shadow);
+    assert!(!config.layers(tank)[0].visual.shadow);
 }
 
 #[test]

@@ -15,6 +15,7 @@ pub mod geometry;
 pub mod gpu;
 #[cfg(feature = "app")]
 pub mod ini;
+pub mod lighting;
 pub mod presentation;
 #[cfg(feature = "app")]
 pub mod session;

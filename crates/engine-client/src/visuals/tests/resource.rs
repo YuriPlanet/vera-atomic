@@ -79,7 +79,9 @@ fn optional_shadow_uses_paired_half_as_transparent_dark_mask() {
         .resolve_frame(&config, &unit, VisualPose::Idle { elapsed_frames: 0 })
         .unwrap();
     let mask = first.shadow.unwrap();
-    assert_eq!(mask.rgba(), &[0, 0, 0, 128]);
+    assert_eq!(mask.rgba(), &[0, 0, 0, 255]);
+    #[cfg(feature = "window")]
+    assert!(mask.darken());
     let again = assets
         .resolve_frame(&config, &unit, VisualPose::Idle { elapsed_frames: 0 })
         .unwrap();
@@ -97,4 +99,103 @@ fn optional_shadow_uses_paired_half_as_transparent_dark_mask() {
         ("unit.pal".into(), vec![0; 768]),
     ]));
     assert!(VisualAssets::load(&config, &odd, AssetLimits::default()).is_err());
+}
+
+#[test]
+fn resource_shadow_uses_paired_half_for_each_amount() {
+    let compiled =
+        compile_ini("rules.ini", "[TileResource:Ore]\nCapacity=2\nInterval=1\n").unwrap();
+    let text =
+        "[ResourceVisual:Ore]\nImage=ore.shp\nPalette=unit.pal\nStart=0\nFrames=2\nShadow=yes\n";
+    let config =
+        VisualConfig::compile("visual.ini", text, &compiled.rules, &compiled.symbols).unwrap();
+    let source = Source(BTreeMap::from([
+        ("ore.shp".into(), shp_frames(&[[1, 1]; 4])),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let low = assets.resolve_resource(&config, 0, 1, 2).unwrap().unwrap();
+    let full = assets.resolve_resource(&config, 0, 2, 2).unwrap().unwrap();
+    assert!(low.shadow.as_ref().unwrap().darken());
+    assert!(full.shadow.as_ref().unwrap().darken());
+    assert!(!Arc::ptr_eq(
+        low.shadow.as_ref().unwrap(),
+        full.shadow.as_ref().unwrap()
+    ));
+    assert!(
+        VisualConfig::compile(
+            "visual.ini",
+            &text.replace("Shadow=yes", "Shadow=maybe"),
+            &compiled.rules,
+            &compiled.symbols
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn independent_air_shadow_uses_authored_frame_and_ground_keeps_paired_frame() {
+    let compiled = compile_ini("rules.ini", "[Entity:Tank]\n").unwrap();
+    let text = "[Visual:Tank]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nShadow=yes\nShadowImage=INFSHDW.SHP\nShadowFrame=1\n";
+    let config =
+        VisualConfig::compile("visual.ini", text, &compiled.rules, &compiled.symbols).unwrap();
+    let source = Source(BTreeMap::from([
+        ("unit.shp".into(), shp_frames(&[[1, 1]; 2])),
+        ("infshdw.shp".into(), shp_frames(&[[1, 1], [2, 1]])),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let mut unit = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let ground = assets
+        .resolve_frame(&config, &unit, pose)
+        .unwrap()
+        .shadow
+        .unwrap();
+    unit.layer = Layer::Air;
+    let air = assets
+        .resolve_frame(&config, &unit, pose)
+        .unwrap()
+        .shadow
+        .unwrap();
+    assert_eq!((ground.width, air.width), (1, 2));
+    assert!(Arc::ptr_eq(
+        &air,
+        &assets
+            .resolve_frame(&config, &unit, pose)
+            .unwrap()
+            .shadow
+            .unwrap()
+    ));
+    let invalid = VisualConfig::compile(
+        "visual.ini",
+        &text.replace("ShadowFrame=1", "ShadowFrame=2"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    assert!(VisualAssets::load(&invalid, &source, AssetLimits::default()).is_err());
+    let independent = VisualConfig::compile(
+        "visual.ini",
+        &text.replace("Shadow=yes", "Shadow=no"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    let mut standalone = VisualAssets::load(&independent, &source, AssetLimits::default()).unwrap();
+    assert!(
+        standalone
+            .resolve_frame(&independent, &unit, pose)
+            .unwrap()
+            .shadow
+            .is_some()
+    );
+    unit.layer = Layer::Ground;
+    assert!(
+        standalone
+            .resolve_frame(&independent, &unit, pose)
+            .unwrap()
+            .shadow
+            .is_none()
+    );
 }

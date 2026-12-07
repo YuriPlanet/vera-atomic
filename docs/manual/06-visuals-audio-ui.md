@@ -46,6 +46,13 @@ Remap=House
 | 开火与粒子提示 | `FireFLH.<武器>=F,L,H`、`FireBeam.<武器>=yes`（3 帧光束）、`Particle.Trigger/Count/Ticks/Speed/Color`（`Trigger` 支持 `WeaponFired`、`ProjectileLaunch`、`ProjectileArrival`、`DamageApplied`、`EntityDestroyed`、`UnitProduced`、`BlueprintPlaced`；数量 1..16、寿命 1..600、速度 1..256） |
 | `[VisualEffects:名]` | 状态染色 `Tint.Tag`/`Tint.Color`/`Tint.Strength`；渐淡点光斑 `Light.Trigger`/`Radius`（leptons，256=1 格）/`Ticks`/`Color`；物理抛物碎片 `Debris.Trigger`/`Visual`（须为 `Remap=None` 的 VXL）/`Count`/`Ticks`/`Speed` |
 
+### 地图光照与对象阴影
+
+- 地图 `[Lighting]` 的 `Ambient`、`Ground` 和 `Level` 决定各格亮度，`Red`、`Green` 和 `Blue` 调整颜色。省略该节时环境为中性。两路值在材质着色时合成。
+- `visuals.ini` 中的 `[Illumination:模板]` 可用 `ExtraLight` 调整对象自身亮度，范围为 `-2000..2000`，单位为千分之一。`AirborneSteps=yes` 让空中对象按每两级离地高度叠加一次 `Level`。`LightVisibility` 指定 `0..8192` leptons 的光源半径。`LightIntensity`、`LightRedTint`、`LightGreenTint`、`LightBlueTint` 的范围均为 `-2..2`，贡献随距离衰减。沙盒原稿包含可操作的灯光配置。 [yr-sandbox 的 `visuals.ini`](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
+- `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 HVA 第 0 帧投影。`ShadowIndex` 选择体素分节，`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
+- 战区的瓦片组可通过 `ShadowCaster=yes` 与非零 `ShadowTiles` 打开瓦片阴影入口。用 `AtomicShadowImage`、`AtomicShadowFrame` 和 `AtomicShadowOffset` 显式指定遮罩、零基帧号与相对受影格。Atomic 的帧与受影格由该组三个字段确定。默认原版战区保持现有瓦片行为。资源覆层可在 `[ResourceVisual:资源]` 用 `Shadow=yes` 读取与成长阶段对应的 SHP 后半帧。
+
 ---
 
 ## 2. 音频与 EVA 调度 `audio.ini`（`--audio`）

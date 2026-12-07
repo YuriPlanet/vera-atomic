@@ -4,7 +4,19 @@
 
 本记录对照 Atomic 工作树（HEAD `6f6d846`，含当时未提交修改）和 `vera-mod-base`（HEAD `2b49b6823`，仅 `.gitignore` 有本地修改）。结论来自只读源码检查，不代表两边窗口画面、原版逐像素一致性或性能实测。下文 Atomic 路径相对于本仓库，`vera-mod-base:` 路径相对于参考仓库。
 
-## 主要差异
+## M5-P1 实施前核对
+
+Atomic 基线为 `927987e`，参考项目为 `2b49b6823`。以下范围来自参考项目的只读源码核对。Atomic 按 C12 在局内表现层独立实现。
+
+| 环节 | `vera-mod-base` 调用路径 | 可观测规格与验收范围 |
+| :--- | :--- | :--- |
+| 地图与局部光照 | `src/map/lighting.rs` 读取环境光参数，`src/rules/building_light.rs` 读取光源字段，`src/sim/light_sources.rs` 发布光源变化。`src/app/presentation/lighting.rs` 计算对象附加亮度和飞机高度光阶，`src/render/terrain_instances.rs` 与 `src/render/batch_shader.wgsl` 接入绘制。 | 暗图的地面和对象同时变暗，亮度与 RGB 色调可分别调整。局部灯光随距离衰减，步兵或建筑可增加自身亮度，空中对象可按离地高度分阶。合成地图验证字段、格采样和输出颜色。 |
+| 目标压暗与深度 | `src/app/presentation/instances/voxel_anims.rs` 分别提交阴影及主体，`src/render/sprite_voxel_shader.wgsl` 用遮罩选择要压暗的目标像素，`src/app/presentation/render/terrain_ground_gpu_tests.rs` 验证地形与对象遮挡。 | 合成离屏场景覆盖不同目标色、透明遮罩边缘、重叠阴影和遮挡。阴影只读场景深度并保留目标 alpha。 |
+| 对象阴影与锚点 | `src/app/presentation/instances/units.rs` 选择影子姿态和坡面输入，调用 `src/render/unit_shadow.rs`、`src/render/aircraft_shadow.rs` 和 `src/render/vxl_shadow.rs`。独立步兵与弹体影分别见 `src/app/presentation/instances/shp.rs` 和 `src/app/presentation/instances/projectiles.rs`。 | 检查 HVA 第 0 帧投影、坡面方向、半尺寸航空影、着地影锚及步兵和弹体的独立影。合成测试覆盖遮罩与锚点，零售档覆盖既有场景回归。 |
+| 地形阴影 | `src/map/theater.rs` 提供地形瓦片投影标志，`src/app/presentation/render/draw_passes.rs` 将瓦片、覆层与桥面阴影分开。原版战区配置的瓦片投影路径默认未启用。 | 用显式配置的合成瓦片核对地形影入口，核对未启用瓦片影的地图是否保持原表现。固定机位画面对照在 P4 记录。 |
+| 帧与材质缓存 | `src/render/unit_atlas.rs` 按素材与姿态复用贴图，`src/render/unit_pose_cache.rs` 分别管理稳定图像与临时姿态，`src/render/unit_shadow_cache.rs` 复用已生成阴影。 | 合成测试覆盖帧数、内存字节、访问顺序、淘汰后重建及跨阵营复用。缓存性能需要单独测量。 |
+
+## 主要差异（历史）
 
 | 环节 | Atomic | vera-mod-base | 可观察影响与证据范围 |
 | :--- | :--- | :--- | :--- |

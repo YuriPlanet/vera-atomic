@@ -4,12 +4,14 @@
 //! Bounded CPU voxel rendering. Optional VPL shading uses native flat-facing
 //! light pages; the cube rasterizer remains an approximation of retail.
 mod lighting;
+mod shadow;
 use engine_assets::{
     hva_file::HvaFile,
     pal_file::Palette,
     vpl_file::VplFile,
     vxl_file::{VxlDecodeLimits, VxlFile},
 };
+pub use shadow::{ShadowSlope, rasterize_shadow};
 use std::{error::Error, fmt};
 
 /// Apply these limits during parsing, before constructing a `VxlFile`.

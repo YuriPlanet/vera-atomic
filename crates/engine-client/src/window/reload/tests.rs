@@ -174,6 +174,7 @@ pub(super) fn prepare(
     reload.prepare(
         files,
         CurrentSandbox {
+            terrain: None,
             host,
             frame: &host.snapshot(),
             visual_alpha: &host.visual_alpha(),
@@ -367,6 +368,7 @@ fn equivalent_visual_text_updates_source_without_opening_the_archive() {
                 ..Default::default()
             },
             CurrentSandbox {
+                terrain: None,
                 host,
                 frame: &host.snapshot(),
                 visual_alpha: &host.visual_alpha(),
@@ -464,6 +466,7 @@ fn an_inherited_anchor_follows_visual_reload_without_restarting() {
                 ..Default::default()
             },
             CurrentSandbox {
+                terrain: None,
                 host,
                 frame: &frame,
                 visual_alpha: &alpha,
@@ -680,6 +683,7 @@ fn sidebar_without_cameos_does_not_open_language_archives() {
                 ..Default::default()
             },
             CurrentSandbox {
+                terrain: None,
                 host,
                 frame: &host.snapshot(),
                 visual_alpha: &host.visual_alpha(),

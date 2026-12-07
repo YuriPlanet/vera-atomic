@@ -5,6 +5,8 @@
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TileImage {
+    /// Source TMP ramp type, when available for this terrain artwork.
+    pub ramp: Option<u8>,
     pub width: u32,
     pub height: u32,
     /// Image origin relative to the upper-left of the 60x30 tile diamond.

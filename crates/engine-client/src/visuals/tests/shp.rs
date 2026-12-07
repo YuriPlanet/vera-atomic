@@ -83,6 +83,49 @@ fn named_warhead_selects_death_layout_with_default_fallback() {
 }
 
 #[test]
+fn shared_shadow_and_body_validate_reachable_frames_in_either_load_order() {
+    let compiled = compile_ini("rules.ini", "[Entity:First]\n[Entity:Second]\n").unwrap();
+    assert!(
+        compiled.symbols.template("First").unwrap().0
+            < compiled.symbols.template("Second").unwrap().0
+    );
+    let source = Source(BTreeMap::from([
+        ("owner.shp".into(), shp_frames(&[[1, 1]])),
+        ("shared.shp".into(), shp_frames(&[[1, 1], [513, 512]])),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    for (shadow_owner, body_owner) in [("First", "Second"), ("Second", "First")] {
+        let text = format!(
+            "[Visual:{shadow_owner}]\nKind=SHP\nImage=owner.shp\nPalette=unit.pal\nShadowImage=SHARED.SHP\nShadowFrame=0\n\
+             [Visual:{body_owner}]\nKind=SHP\nImage=shared.shp\nPalette=unit.pal\nIdle.Start=1\n"
+        );
+        let compile = |text: &str| {
+            VisualConfig::compile("visual.ini", text, &compiled.rules, &compiled.symbols).unwrap()
+        };
+        let bad = compile(&text);
+        let failure = match VisualAssets::load(&bad, &source, AssetLimits::default()) {
+            Ok(_) => panic!("oversized reachable body frame was accepted"),
+            Err(error) => error,
+        };
+        assert!(
+            failure
+                .message
+                .contains("frame 1 exceeds frame pixel budget"),
+            "{failure:?}"
+        );
+
+        // The oversized frame is harmless when neither user can reach it;
+        // a shared asset is also charged only once against the decode budget.
+        let valid = compile(&text.replace("Idle.Start=1", "Idle.Start=0"));
+        let limits = AssetLimits {
+            max_decoded_pixels: 1 + 1 + 513 * 512,
+            ..Default::default()
+        };
+        assert!(VisualAssets::load(&valid, &source, limits).is_ok());
+    }
+}
+
+#[test]
 fn extreme_shp_frame_ranges_are_checked_before_loading() {
     let compiled = rules();
     let source = Source(BTreeMap::from([
@@ -255,7 +298,7 @@ fn sprite_cache_reuses_frames_and_remaps_only_house_colors() {
 }
 
 #[test]
-fn bounded_loading_and_frame_cache_fail_explicitly() {
+fn bounded_loading_rejects_oversized_source_but_not_oversized_cached_frame() {
     let compiled = rules();
     let config = VisualConfig::compile(
         "v",
@@ -278,15 +321,60 @@ fn bounded_loading_and_frame_cache_fail_explicitly() {
         ..Default::default()
     };
     let mut assets = VisualAssets::load(&config, &source, limits).unwrap();
-    assert!(
-        assets
-            .resolve_frame(
-                &config,
-                &entity(compiled.symbols.template("Tank").unwrap().0, false),
-                VisualPose::Idle { elapsed_frames: 0 }
-            )
-            .is_err()
+    let tank = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let first = assets.resolve_frame(&config, &tank, pose).unwrap();
+    let second = assets.resolve_frame(&config, &tank, pose).unwrap();
+    assert_eq!(first.frame.rgba, second.frame.rgba);
+    assert!(!Arc::ptr_eq(&first.frame, &second.frame));
+}
+
+#[test]
+fn shared_shadow_survives_house_frame_churn() {
+    let compiled = rules();
+    let colors = |value: &str| vec![value; 16].join(",");
+    let text = format!(
+        "[Visual:Tank]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\nRemap=House\nShadow=yes\n[House:0]\nColors={}\n[House:1]\nColors={}\n[House:2]\nColors={}\n",
+        colors("ff0000"),
+        colors("00ff00"),
+        colors("0000ff")
     );
+    let config = VisualConfig::compile("v", &text, &compiled.rules, &compiled.symbols).unwrap();
+    let source = Source(BTreeMap::from([
+        ("tank.shp".into(), two_frame_shp()),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    let limits = AssetLimits {
+        max_cached_frames: 3,
+        max_cached_bytes: 24,
+        ..Default::default()
+    };
+    let mut assets = VisualAssets::load(&config, &source, limits).unwrap();
+    let mut tank = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let first = assets.resolve_frame(&config, &tank, pose).unwrap();
+    tank.house = 1;
+    let second = assets.resolve_frame(&config, &tank, pose).unwrap();
+    assert!(Arc::ptr_eq(
+        first.shadow.as_ref().unwrap(),
+        second.shadow.as_ref().unwrap()
+    ));
+    tank.house = 2;
+    let third = assets.resolve_frame(&config, &tank, pose).unwrap();
+    assert!(Arc::ptr_eq(
+        first.shadow.as_ref().unwrap(),
+        third.shadow.as_ref().unwrap()
+    ));
+    tank.house = 1;
+    let hit = assets.resolve_frame(&config, &tank, pose).unwrap();
+    assert!(Arc::ptr_eq(&second.frame, &hit.frame));
+    tank.house = 0;
+    let evicted = assets.resolve_frame(&config, &tank, pose).unwrap();
+    assert!(!Arc::ptr_eq(&first.frame, &evicted.frame));
+    assert!(Arc::ptr_eq(
+        first.shadow.as_ref().unwrap(),
+        evicted.shadow.as_ref().unwrap()
+    ));
 }
 
 #[test]

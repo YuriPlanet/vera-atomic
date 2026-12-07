@@ -40,6 +40,7 @@ impl VisualConfig {
         let mut sequences = BTreeMap::new();
         let mut result = Self {
             defs: vec![None; rules.templates().len()],
+            illumination: vec![None; rules.templates().len()],
             extended_effects: vec![None; rules.templates().len()],
             layers: vec![Vec::new(); rules.templates().len()],
             resources: vec![None; rules.tile_resources.len()],
@@ -84,6 +85,12 @@ impl VisualConfig {
                 result.resources[id] = Some(super::resources::compile(
                     fields, source, section, line, name,
                 )?);
+            } else if let Some(name) = section.strip_prefix("Illumination:") {
+                let template = symbols
+                    .template(name)
+                    .ok_or_else(|| error(source, section, line, "unknown Illumination template"))?;
+                result.illumination[template.0 as usize] =
+                    Some(super::illumination::compile(fields, source, section, line)?);
             } else if let Some(name) = section.strip_prefix("VisualEffects:") {
                 let template = symbols.template(name).ok_or_else(|| {
                     error(source, section, line, "unknown VisualEffects template")

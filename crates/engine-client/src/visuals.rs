@@ -11,8 +11,8 @@ pub mod voxel;
 pub use crate::ini::IniError as VisualError;
 pub use assets::{AssetLimits, ResolvedVisual, VisualAssets};
 pub use config::{
-    CloakFade, DebrisStyle, FrameLayout, LightStyle, ParticleStyle, Recoil, Remap, SmudgeStyle,
-    StateTint, VisualConfig, VisualDef, VisualKind, VisualLayer, VisualPose,
+    CloakFade, DebrisStyle, FrameLayout, Illumination, LightStyle, ParticleStyle, Recoil, Remap,
+    SmudgeStyle, StateTint, VisualConfig, VisualDef, VisualKind, VisualLayer, VisualPose,
 };
 
 #[cfg(test)]

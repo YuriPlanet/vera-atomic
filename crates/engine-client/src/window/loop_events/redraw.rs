@@ -60,7 +60,19 @@ impl App {
         self.visuals
             .interpolate_markers(&mut display_sprites, &display_frame);
         self.visuals
+            .reanchor_air_shadows(&mut display_sprites, &self.terrain_index);
+        self.visuals
             .apply_cloak(&mut display_sprites, self.frame.frame, alpha);
+        if self.lighting.update(&self.frame, self.visuals.config()) {
+            let ranges = self
+                .lighting
+                .relight_changed(&mut self.terrain_geometry, self.session.host.terrain());
+            if let Some(gpu) = &self.gpu {
+                gpu.update_terrain_lighting(&self.terrain_geometry, &ranges);
+            }
+        }
+        self.lighting
+            .apply(&self.terrain_index, &mut display_sprites);
         let Some(tactical) = self.canvas.layout.as_deref().map(|layout| layout.tactical) else {
             return;
         };
@@ -109,6 +121,8 @@ impl App {
             Vec::new()
         };
         if let (Some(camera), Some(gpu)) = (&world_camera, &mut self.gpu) {
+            self.terrain_shadows
+                .append_visible(camera, &mut display_sprites);
             let mut draws = geometry::build_with_sprites(
                 camera,
                 &self.terrain_index,

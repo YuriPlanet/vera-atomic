@@ -66,6 +66,7 @@ fn scene() -> (Camera, sprite::SpriteScene) {
         position: [0.0; 3],
         opacity: visual.opacity,
         tint: [1.0; 3],
+        lighting: [1.0; 4],
         primary,
         pickable: true,
         pick_through: false,

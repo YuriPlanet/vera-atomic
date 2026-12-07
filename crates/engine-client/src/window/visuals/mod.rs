@@ -24,7 +24,10 @@ mod connectivity;
 mod effects;
 mod extended;
 mod gauges;
+mod illumination;
 mod markers;
+#[cfg(test)]
+mod retail_shadow_assets_tests;
 #[cfg(test)]
 mod retail_wall_tests;
 #[cfg(test)]
@@ -38,6 +41,7 @@ mod subframe;
 pub use effects::append_effects;
 use effects::{Effect, Shape, Smudges};
 pub use gauges::{append_meters, meter_colors};
+pub(super) use illumination::SceneLighting;
 
 const MAX_ACTIVE_EFFECTS: usize = 2_048;
 const Q32: f64 = 4_294_967_296.0;
@@ -54,6 +58,7 @@ pub struct SceneVisuals {
     state_tints: extended::StateTints,
     debris: extended::Debris,
     body_samples: Vec<subframe::Sample>,
+    air_shadow_samples: Vec<(usize, (i32, i32))>,
     marker_samples: Vec<(usize, usize)>,
     effects: Vec<Effect>,
     smudges: Smudges,
@@ -142,11 +147,23 @@ impl SceneVisuals {
         self.state_tints.apply(sprites);
     }
 
+    #[cfg(test)]
     pub fn update(
         &mut self,
         frame: &RenderFramePacket,
         cues: &[Cue],
         visual_alpha: &[Option<i64>],
+    ) -> Result<usize, VisualError> {
+        self.update_with_terrain(frame, cues, visual_alpha, None, None)
+    }
+
+    pub fn update_with_terrain(
+        &mut self,
+        frame: &RenderFramePacket,
+        cues: &[Cue],
+        visual_alpha: &[Option<i64>],
+        terrain: Option<&TerrainIndex>,
+        host: Option<&crate::session::SessionHost>,
     ) -> Result<usize, VisualError> {
         let now = frame.frame;
         self.effects.retain(|effect| effect.opacity(now) > 0.0);
@@ -165,6 +182,7 @@ impl SceneVisuals {
 
         self.sprites.instances.clear();
         self.body_samples.clear();
+        self.air_shadow_samples.clear();
         self.marker_samples.clear();
         self.authored_sprites = 0;
         for resource in frame.resources.iter() {
@@ -184,19 +202,34 @@ impl SceneVisuals {
             } else {
                 None
             };
+            let position = [
+                resource.x as f32 + 0.5,
+                resource.y as f32 + 0.5,
+                f32::from(resource.height) * (13.0 / 32.0) + 0.01,
+            ];
+            if let Some(shadow) = visual.as_ref().and_then(|visual| visual.shadow.as_ref()) {
+                self.sprites.instances.push(SpriteInstance {
+                    entity: Handle(u64::MAX),
+                    frame: std::sync::Arc::clone(shadow),
+                    position,
+                    opacity: 1.0,
+                    tint: [1.0; 3],
+                    lighting: [1.0; 4],
+                    primary: false,
+                    pickable: false,
+                    pick_through: true,
+                });
+            }
             self.sprites.instances.push(SpriteInstance {
                 entity: Handle(u64::MAX),
                 frame: visual.map_or_else(
                     || self.markers.resource(resource.resource, stage),
                     |value| value.frame,
                 ),
-                position: [
-                    resource.x as f32 + 0.5,
-                    resource.y as f32 + 0.5,
-                    f32::from(resource.height) * (13.0 / 32.0) + 0.01,
-                ],
+                position,
                 opacity: 1.0,
                 tint: [1.0; 3],
+                lighting: [1.0; 4],
                 primary: false,
                 pickable: false,
                 pick_through: true,
@@ -217,6 +250,9 @@ impl SceneVisuals {
                 y: entity.y,
                 z: entity.z,
             });
+            let ramp = terrain.and_then(|terrain| {
+                terrain.ramp(position[0].floor() as i32, position[1].floor() as i32)
+            });
             if let Some((config, assets)) = &mut self.assets
                 && let Some(def) = config.definition(entity.template_id)
                 && assets.has_template(entity.template_id)
@@ -233,13 +269,23 @@ impl SceneVisuals {
                         continue;
                     }
                     let layer_pose = layer.pose_with_motion(now, started, moving);
-                    let resolved = assets.resolve_layer(config, entity, index, layer_pose)?;
+                    let resolved =
+                        assets.resolve_layer_on_ramp(config, entity, index, layer_pose, ramp)?;
                     let shadow_index = shadow::append(
                         &mut self.sprites,
                         entity,
                         sprite.layer_anchor(layer, now, position),
                         &resolved,
+                        terrain,
+                        host.and_then(|host| host.projectile_altitude(entity.handle)),
                     );
+                    if entity.layer == engine_render_proto::Layer::Air
+                        && let Some(index) = shadow_index
+                    {
+                        let p = self.sprites.instances[index].position;
+                        self.air_shadow_samples
+                            .push((index, (p[0].floor() as i32, p[1].floor() as i32)));
+                    }
                     if let Some(previous) = if layer.turret_facing {
                         sprite
                             .previous_turret_facing
@@ -258,6 +304,7 @@ impl SceneVisuals {
                                 layer: Some(index),
                                 turret: layer.turret_facing,
                                 shadow: true,
+                                ramp,
                             });
                         }
                         self.body_samples.push(subframe::Sample {
@@ -268,6 +315,7 @@ impl SceneVisuals {
                             layer: Some(index),
                             turret: layer.turret_facing,
                             shadow: false,
+                            ramp,
                         });
                     }
                     self.sprites.instances.push(SpriteInstance {
@@ -276,6 +324,7 @@ impl SceneVisuals {
                         position: sprite.layer_anchor(layer, now, position),
                         opacity: resolved.opacity,
                         tint: [1.0; 3],
+                        lighting: [1.0; 4],
                         primary: false,
                         pickable: def.pickable && layer.pickable,
                         pick_through: def.pick_through,
@@ -285,8 +334,22 @@ impl SceneVisuals {
                     .as_ref()
                     .and_then(|index| index.pose(config, entity))
                     .unwrap_or_else(|| def.pose_with_motion(now, started, moving));
-                let resolved = assets.resolve_frame(config, entity, pose)?;
-                let shadow_index = shadow::append(&mut self.sprites, entity, position, &resolved);
+                let resolved = assets.resolve_frame_on_ramp(config, entity, pose, ramp)?;
+                let shadow_index = shadow::append(
+                    &mut self.sprites,
+                    entity,
+                    position,
+                    &resolved,
+                    terrain,
+                    host.and_then(|host| host.projectile_altitude(entity.handle)),
+                );
+                if entity.layer == engine_render_proto::Layer::Air
+                    && let Some(index) = shadow_index
+                {
+                    let p = self.sprites.instances[index].position;
+                    self.air_shadow_samples
+                        .push((index, (p[0].floor() as i32, p[1].floor() as i32)));
+                }
                 if let Some(previous) = sprite
                     .previous_body_facing
                     .filter(|&old| old != entity.facing)
@@ -300,6 +363,7 @@ impl SceneVisuals {
                             layer: None,
                             turret: false,
                             shadow: true,
+                            ramp,
                         });
                     }
                     self.body_samples.push(subframe::Sample {
@@ -310,6 +374,7 @@ impl SceneVisuals {
                         layer: None,
                         turret: false,
                         shadow: false,
+                        ramp,
                     });
                 }
                 self.sprites.instances.push(SpriteInstance {
@@ -318,6 +383,7 @@ impl SceneVisuals {
                     position,
                     opacity: resolved.opacity,
                     tint: [1.0; 3],
+                    lighting: [1.0; 4],
                     primary: true,
                     pickable: def.pickable,
                     pick_through: def.pick_through,
@@ -329,13 +395,23 @@ impl SceneVisuals {
                         continue;
                     }
                     let layer_pose = layer.pose_with_motion(now, started, moving);
-                    let resolved = assets.resolve_layer(config, entity, index, layer_pose)?;
+                    let resolved =
+                        assets.resolve_layer_on_ramp(config, entity, index, layer_pose, ramp)?;
                     let shadow_index = shadow::append(
                         &mut self.sprites,
                         entity,
                         sprite.layer_anchor(layer, now, position),
                         &resolved,
+                        terrain,
+                        host.and_then(|host| host.projectile_altitude(entity.handle)),
                     );
+                    if entity.layer == engine_render_proto::Layer::Air
+                        && let Some(index) = shadow_index
+                    {
+                        let p = self.sprites.instances[index].position;
+                        self.air_shadow_samples
+                            .push((index, (p[0].floor() as i32, p[1].floor() as i32)));
+                    }
                     if let Some(previous) = if layer.turret_facing {
                         sprite
                             .previous_turret_facing
@@ -354,6 +430,7 @@ impl SceneVisuals {
                                 layer: Some(index),
                                 turret: layer.turret_facing,
                                 shadow: true,
+                                ramp,
                             });
                         }
                         self.body_samples.push(subframe::Sample {
@@ -364,6 +441,7 @@ impl SceneVisuals {
                             layer: Some(index),
                             turret: layer.turret_facing,
                             shadow: false,
+                            ramp,
                         });
                     }
                     self.sprites.instances.push(SpriteInstance {
@@ -372,6 +450,7 @@ impl SceneVisuals {
                         position: sprite.layer_anchor(layer, now, position),
                         opacity: resolved.opacity,
                         tint: [1.0; 3],
+                        lighting: [1.0; 4],
                         primary: false,
                         pickable: def.pickable && layer.pickable,
                         pick_through: def.pick_through,
@@ -399,6 +478,7 @@ impl SceneVisuals {
                     position,
                     opacity: marker_opacity(entity, visual_alpha),
                     tint: [1.0; 3],
+                    lighting: [1.0; 4],
                     primary: true,
                     pickable: policy.is_none_or(|def| def.pickable),
                     pick_through: policy.is_some_and(|def| def.pick_through),

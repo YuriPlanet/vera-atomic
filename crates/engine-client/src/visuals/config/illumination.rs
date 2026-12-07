@@ -1,0 +1,74 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Template-local illumination hints, independent of gameplay and artwork.
+use crate::ini::{Fields, IniError, diagnostic, number};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Illumination {
+    pub extra_light: i32,
+    pub airborne_steps: bool,
+    /// Visibility is in leptons, 256 per cell. Zero disables the source.
+    pub visibility: f32,
+    pub intensity: f32,
+    pub tint: [f32; 3],
+}
+
+pub(super) fn compile(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    line: usize,
+) -> Result<Illumination, IniError> {
+    let extra_light: i32 = number(fields, source, section, "ExtraLight", 0)?;
+    if !(-2000..=2000).contains(&extra_light) {
+        return Err(diagnostic(
+            source,
+            section,
+            line,
+            "ExtraLight must be -2000..=2000",
+        ));
+    }
+    let airborne_steps = match fields.remove("AirborneSteps") {
+        None => false,
+        Some((_, value)) if value.eq_ignore_ascii_case("yes") => true,
+        Some((_, value)) if value.eq_ignore_ascii_case("no") => false,
+        Some((at, _)) => {
+            return Err(diagnostic(
+                source,
+                section,
+                at,
+                "AirborneSteps must be yes or no",
+            ));
+        }
+    };
+    let visibility: f32 = number(fields, source, section, "LightVisibility", 0.0)?;
+    let intensity: f32 = number(fields, source, section, "LightIntensity", 0.0)?;
+    let tint = [
+        number(fields, source, section, "LightRedTint", 0.0)?,
+        number(fields, source, section, "LightGreenTint", 0.0)?,
+        number(fields, source, section, "LightBlueTint", 0.0)?,
+    ];
+    if !visibility.is_finite()
+        || !(0.0..=8192.0).contains(&visibility)
+        || !intensity.is_finite()
+        || !(-2.0..=2.0).contains(&intensity)
+        || tint
+            .iter()
+            .any(|v: &f32| !v.is_finite() || !(-2.0..=2.0).contains(v))
+    {
+        return Err(diagnostic(
+            source,
+            section,
+            line,
+            "invalid illumination values",
+        ));
+    }
+    Ok(Illumination {
+        extra_light,
+        airborne_steps,
+        visibility,
+        intensity,
+        tint,
+    })
+}

@@ -335,6 +335,7 @@ fn retail_anytown_art_and_anchors() {
         let sprite_art = TerrainArt {
             cells: vec![0],
             tiles: vec![TileImage {
+                ramp: None,
                 width: u32::from(frame.frame_width),
                 height: u32::from(frame.frame_height),
                 offset_x: 30 + shp_offset[0],

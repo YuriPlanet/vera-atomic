@@ -10,12 +10,14 @@ use std::collections::{BTreeMap, BTreeSet};
 mod connectivity;
 mod effects;
 mod extended;
+mod illumination;
 mod parse;
 mod resources;
 pub use connectivity::Connectivity;
 use effects::Triggered;
 pub use effects::{ParticleStyle, Recoil, SmudgeStyle};
 pub use extended::{DebrisStyle, LightStyle, StateTint};
+pub use illumination::Illumination;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum VisualKind {
@@ -183,6 +185,13 @@ pub struct VisualDef {
     pub(crate) depth_mode: ShpDepthMode,
     pub(crate) depth_bias: i32,
     pub shadow: bool,
+    /// Disables this object's shadow, inherited by attached visual layers.
+    pub no_shadow: bool,
+    /// VXL section used by the independent ground shadow.
+    pub shadow_index: u32,
+    /// Independent airborne SHP mask, alongside the paired ground mask.
+    pub shadow_image: Option<String>,
+    pub shadow_frame: u32,
     pub idle: FrameLayout,
     /// Maximum presentation body turn per logical frame, in u16 turn units; zero snaps.
     pub body_turn_per_tick: u16,
@@ -246,6 +255,7 @@ impl VisualLayer {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualConfig {
     pub(crate) defs: Vec<Option<VisualDef>>,
+    illumination: Vec<Option<Illumination>>,
     extended_effects: Vec<Option<extended::ExtendedVisual>>,
     pub(crate) layers: Vec<Vec<VisualLayer>>,
     pub(crate) resources: Vec<Option<VisualDef>>,
@@ -254,6 +264,13 @@ pub struct VisualConfig {
 }
 
 impl VisualConfig {
+    #[cfg(feature = "window")]
+    pub(crate) fn illumination_styles(&self) -> &[Option<Illumination>] {
+        &self.illumination
+    }
+    pub fn illumination(&self, template: u32) -> Option<Illumination> {
+        self.illumination.get(template as usize).copied().flatten()
+    }
     pub fn has_state_tints(&self) -> bool {
         self.defs
             .iter()

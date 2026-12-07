@@ -57,6 +57,75 @@ fn vpl_bytes(mapped: u8) -> Vec<u8> {
 }
 
 #[test]
+fn ini_voxel_shadow_is_bounded_cached_and_can_be_disabled() {
+    let compiled = rules();
+    let ini = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\nShadow=yes\nShadowIndex=0\n";
+    let config = VisualConfig::compile("v", ini, &compiled.rules, &compiled.symbols).unwrap();
+    let source = Source(BTreeMap::from([
+        ("body.vxl".into(), voxel_bytes()),
+        ("body.hva".into(), voxel_hva()),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let mut tank = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let shadow = assets
+        .resolve_frame(&config, &tank, pose)
+        .unwrap()
+        .shadow
+        .unwrap();
+    let again = assets
+        .resolve_frame(&config, &tank, pose)
+        .unwrap()
+        .shadow
+        .unwrap();
+    assert!(Arc::ptr_eq(&shadow, &again));
+    assert!(shadow.rgba().as_chunks::<4>().0.iter().any(|p| p[3] == 255));
+    let slope = assets
+        .resolve_frame_on_ramp(&config, &tank, pose, Some(1))
+        .unwrap()
+        .shadow
+        .unwrap();
+    let slope_again = assets
+        .resolve_frame_on_ramp(&config, &tank, pose, Some(1))
+        .unwrap()
+        .shadow
+        .unwrap();
+    assert!(!Arc::ptr_eq(&shadow, &slope));
+    assert!(Arc::ptr_eq(&slope, &slope_again));
+    assert_ne!(shadow.rgba(), slope.rgba());
+    tank.layer = engine_render_proto::Layer::Air;
+    let air = assets
+        .resolve_frame(&config, &tank, pose)
+        .unwrap()
+        .shadow
+        .unwrap();
+    assert!(air.width < shadow.width && air.height < shadow.height);
+    let disabled = VisualConfig::compile(
+        "v",
+        &(ini.to_owned() + "NoShadow=yes\n"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    assert!(
+        assets
+            .resolve_frame(&disabled, &tank, pose)
+            .unwrap()
+            .shadow
+            .is_none()
+    );
+    let invalid = VisualConfig::compile(
+        "v",
+        &ini.replace("ShadowIndex=0", "ShadowIndex=1"),
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    assert!(VisualAssets::load(&invalid, &source, AssetLimits::default()).is_err());
+}
+
+#[test]
 fn voxel_vpl_is_explicit_bounded_shared_and_part_of_frame_cache_key() {
     let compiled = rules();
     let body =

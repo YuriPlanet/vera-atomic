@@ -177,6 +177,7 @@ fn world_sprites_are_clipped_with_the_same_boundary() {
             position: [0.0, 0.0, 0.0],
             opacity: 1.0,
             tint: [1.0; 3],
+            lighting: [1.0; 4],
             primary: true,
             pickable: false,
             pick_through: false,

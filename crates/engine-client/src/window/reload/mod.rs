@@ -277,6 +277,7 @@ pub(super) struct ReloadNotice {
 
 struct CurrentSandbox<'a> {
     host: &'a SessionHost,
+    terrain: Option<&'a crate::terrain::TerrainIndex>,
     frame: &'a RenderFramePacket,
     visual_alpha: &'a [Option<i64>],
     visuals: &'a SceneVisuals,
@@ -457,7 +458,7 @@ impl SandboxReload {
                 } else {
                     &[]
                 };
-                next.update(frame, cues, alpha)
+                next.update_with_terrain(frame, cues, alpha, current.terrain, Some(host))
                     .map_err(|error| files.locate_asset_error(error))?;
                 Some(next)
             } else {
@@ -539,6 +540,7 @@ impl App {
             files,
             CurrentSandbox {
                 host: &self.session.host,
+                terrain: Some(&self.terrain_index),
                 frame: &self.frame,
                 visual_alpha: &self.visual_alpha,
                 visuals: &self.visuals,
@@ -633,6 +635,7 @@ impl App {
         let reset = next.world.is_some();
         self.canvas_cast.after_reload(reset);
         if let Some(world) = next.world {
+            self.lighting.invalidate();
             self.session = world.session;
             self.frame = world.frame;
             self.previous_frame = self.frame.clone();
@@ -709,6 +712,8 @@ impl App {
 
 #[cfg(test)]
 mod oil_tests;
+#[cfg(test)]
+mod shadow_tests;
 #[cfg(test)]
 mod source_tests;
 #[cfg(test)]

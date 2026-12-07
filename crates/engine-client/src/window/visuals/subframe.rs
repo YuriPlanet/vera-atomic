@@ -18,9 +18,27 @@ pub(super) struct Sample {
     pub layer: Option<usize>,
     pub turret: bool,
     pub shadow: bool,
+    pub ramp: Option<u8>,
 }
 
 impl SceneVisuals {
+    /// Re-anchor airborne shadows to the receiver under the interpolated XY.
+    pub fn reanchor_air_shadows(
+        &self,
+        sprites: &mut SpriteScene,
+        terrain: &crate::terrain::TerrainIndex,
+    ) {
+        for &(index, current) in &self.air_shadow_samples {
+            let Some(sprite) = sprites.instances.get_mut(index) else {
+                continue;
+            };
+            let x = sprite.position[0].floor() as i32;
+            let y = sprite.position[1].floor() as i32;
+            if current != (x, y) && terrain.contains_cell(x, y) {
+                sprite.position[2] = f32::from(terrain.height(x, y)) * (13.0 / 32.0);
+            }
+        }
+    }
     /// Re-select fallback marker frames from the interpolated display packet.
     pub fn interpolate_markers(&mut self, sprites: &mut SpriteScene, frame: &RenderFramePacket) {
         for &(sprite_index, entity_index) in &self.marker_samples {
@@ -52,9 +70,9 @@ impl SceneVisuals {
                 entity.facing = short_arc(sample.previous, entity.facing, alpha);
             }
             let resolved = if let Some(layer) = sample.layer {
-                assets.resolve_layer(config, &entity, layer, sample.pose)?
+                assets.resolve_layer_on_ramp(config, &entity, layer, sample.pose, sample.ramp)?
             } else {
-                assets.resolve_frame(config, &entity, sample.pose)?
+                assets.resolve_frame_on_ramp(config, &entity, sample.pose, sample.ramp)?
             };
             if sample.shadow {
                 if let Some(shadow) = resolved.shadow {
@@ -77,5 +95,58 @@ mod tests {
         assert_eq!(short_arc(65_000, 536, 0.5), 0);
         assert_eq!(short_arc(65_000, 536, 1.0), 536);
         assert_eq!(short_arc(536, 65_000, 0.5), 0);
+    }
+
+    #[test]
+    fn airborne_shadow_uses_interpolated_receiver_cell() {
+        use crate::{
+            sprite::{SpriteFrame, SpriteInstance, SpriteScene},
+            terrain::TerrainIndex,
+        };
+        use engine_render_proto::{Cell, Handle, TerrainPacket};
+        use std::sync::Arc;
+        let terrain = TerrainIndex::new(&TerrainPacket {
+            cells: vec![
+                Cell {
+                    x: 0,
+                    y: 0,
+                    height: 0,
+                    blocked: false,
+                },
+                Cell {
+                    x: 1,
+                    y: 0,
+                    height: 1,
+                    blocked: false,
+                },
+            ],
+        });
+        let frame =
+            Arc::new(SpriteFrame::new(1, 1, 0, 0, vec![0, 0, 0, 255], vec![0.0]).with_darken());
+        let mut scene = SpriteScene {
+            instances: vec![SpriteInstance {
+                entity: Handle(1),
+                frame,
+                position: [0.5, 0.5, 13.0 / 32.0],
+                opacity: 1.0,
+                tint: [1.0; 3],
+                lighting: [1.0; 4],
+                primary: false,
+                pickable: false,
+                pick_through: true,
+            }],
+        };
+        let visuals = super::SceneVisuals {
+            air_shadow_samples: vec![(0, (1, 0))],
+            ..Default::default()
+        };
+        visuals.reanchor_air_shadows(&mut scene, &terrain);
+        assert_eq!(scene.instances[0].position[2], 0.0);
+        scene.instances[0].position = [1.5, 0.5, 0.7];
+        visuals.reanchor_air_shadows(&mut scene, &terrain);
+        assert_eq!(
+            scene.instances[0].position[2], 0.7,
+            "same-cell receiver height is preserved"
+        );
     }
 }

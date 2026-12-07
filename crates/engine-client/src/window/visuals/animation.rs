@@ -446,6 +446,8 @@ impl Animation {
                     z: entity.z,
                 }),
                 &resolved,
+                None,
+                None,
             );
             scene.instances.push(SpriteInstance {
                 entity: entity.handle,
@@ -457,6 +459,7 @@ impl Animation {
                 }),
                 opacity: resolved.opacity,
                 tint: [1.0; 3],
+                lighting: [1.0; 4],
                 primary: false,
                 pickable: false,
                 pick_through: false,

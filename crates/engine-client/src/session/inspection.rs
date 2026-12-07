@@ -10,6 +10,13 @@ use engine_schema::{CounterId, ModifierKind, Scope, TagId};
 use engine_sim::{AbilityTarget, EntityId, RuleTraceEvent, ScopeTarget};
 
 impl SessionHost {
+    /// Read-only projectile altitude in Q32.32 cells; non-projectiles have no value.
+    pub fn projectile_altitude(&self, handle: Handle) -> Option<i64> {
+        self.sim
+            .projectile_altitude(EntityId::from_wire(handle.0)?)
+            .map(|height| height.to_bits())
+    }
+
     pub fn set_inspection_enabled(&mut self, enabled: bool) {
         self.sim.set_rule_trace_enabled(enabled);
     }

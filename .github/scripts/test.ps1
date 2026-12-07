@@ -22,12 +22,19 @@ $gpu = @(
     'sidebar_and_footprint_overlay_world_in_order',
     'terrain_sprite_and_alpha_obey_same_pixel_depth_for_pick_and_draw',
     'transparent_pick_matches_gpu_blend_order_and_depth_tests',
+    'darken_multiplies_masked_destination_and_respects_depth',
+    'materials_evict_idle_frames_but_keep_the_whole_current_draw',
+    'terrain_and_sprite_apply_independent_intensity_and_tint',
+    'authored_tile_shadow_darkens_receiving_terrain_on_gpu',
+    'projected_voxel_ground_slope_and_air_masks_darken_offscreen',
+    'configured_infantry_and_projectile_masks_darken_at_ground_on_gpu',
     'surface_effect_is_composited_beneath_transparent_and_opaque_sprites',
     'fractional_zoom_uses_the_same_tile_pixels_as_cpu_picking',
     'cameo_midtones_round_trip_through_srgb_texture',
     'translucent_mask_darkens_the_icon_without_replacing_its_color'
 )
 $retail = @(
+    'sandbox_shadow_sources_resolve_without_copying_assets',
     'retail_anytown_complete_match_with_gpu_profile', 'retail_classic_skirmish_effect_image',
     'anytown_mineral_sources_have_one_body_and_one_shadow', 'retail_units_render_in_anytown',
     'classic_retail_resources_and_cameo_assets_decode_headlessly',
