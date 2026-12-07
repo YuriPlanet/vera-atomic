@@ -5,6 +5,7 @@ use crate::*;
 
 pub(crate) mod data_link;
 pub(crate) mod entity_view;
+pub(crate) mod fog;
 pub(crate) mod gather;
 pub(crate) mod house_outcome;
 pub(crate) mod house_tags;

@@ -156,3 +156,18 @@ SurfaceId=0
   - `[Retail]`：`OreResource` / `GemResource` / `OreAmount` / `GemAmount`。
   - `[RetailCrate:原名]`：`Template`、`House`、`Surface=Land|Water`。
   - `[RetailWall:原名]`、`[RetailTerrain:原名]`、`[RetailStructure:原名]`、`[RetailOwner:原名]`，支持 `NativeFields=yes` 将原地图与规则的 `Foundation` 等字段以低优先结构化默认层注入规则编译器。
+
+## 5. 战争迷雾和雷达条件
+
+在 Atomic 规则 INI 中最多声明一个 `[FogOfWar]`。场景最多有 32 个 House，启用格网迷雾需要有界地图。
+
+| 字段 | 默认 | 用途 |
+| :--- | :--- | :--- |
+| `Enabled` | `no` | 设为 `yes` 启用格网视野、按格探索和敌方可见性限制 |
+| `Mode` | `ShroudAndFog` | 可选 `ShroudAndFog`、`ShroudOnly` 和 `FogOnly`。三种模式使用相同的敌方实时视野限制，并各自定义地形遮罩的显示方式 |
+| `ShareAllianceVision` | `yes` | 合并当前盟友的探索和实时视野。同盟改变后按当前成员计算，各自保留自己的探索记录 |
+| `RadarCondition` | 无 | 引用一个能在 House 上下文求值的 `[Condition:名称]`。缺省时雷达权限开启，可用 `Cond_OwnerHasEntityWithTag` 和房主计数器比较组合建筑存亡与电力 |
+
+`[Entity:名称]` 可填写 `Vision.Radius`。半径范围为 `0..64` 格，默认 `0` 表示该模板不产生视野。地图上的视野来源以所在格为中心覆盖整数圆盘。移动、归属变化和进出容器会更新贡献。多个来源重叠时，最后一个有效来源离开后才结束实时视野。
+
+`Eff_RevealArea` 可永久探索或限时提供实时视野。`Eff_ShroudArea` 可按施法方与其他 House 的关系重盖探索。同一事件桶同时提交两种效果时，先重盖再揭幕。重盖影响探索记录，活动视野仍提供观测。临时来源到期后，已有的探索记录可继续保留地形轮廓。敌方超出实时视野时，实体、弹体、计量条和配套提示会从该观察方的实时快照中移除。 [区域视野原语](04-combat-and-status.md#effectop-全部效果原语)

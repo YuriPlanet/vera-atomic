@@ -27,6 +27,20 @@ impl Sim {
         if old == house {
             return;
         }
+        if let Some(pose) = self.spatial_pose_slot(entity) {
+            self.fog_sight(
+                old,
+                self.entities.templates[slot],
+                pose.position.cell_floor(),
+                false,
+            );
+            self.fog_sight(
+                house,
+                self.entities.templates[slot],
+                pose.position.cell_floor(),
+                true,
+            );
+        }
         self.retire_entity_operations(entity, false);
         self.forget_weapon_operations(entity);
         self.clear_force_attack(entity);

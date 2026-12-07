@@ -45,6 +45,23 @@ pub(crate) fn compute_unsupported(
 ) -> InitError {
     let mut unsupported = InitError::default();
     validate_pathfinding(&rules.pathfinding, &mut unsupported);
+    if let Some(condition) = rules.fog_of_war().radar_condition {
+        let mut budget = crate::world::ui_view::MAX_UI_BUTTON_CONDITION_WORK;
+        if conditions::supported_list_bounded(
+            rules,
+            &[Condition::Ref(condition)],
+            &mut budget,
+            &|op| Sim::ui_condition_supported(rules, op, false),
+        )
+        .is_err()
+        {
+            unsupported.reject(
+                RuntimeUnsupported::FogOfWar,
+                None,
+                RuntimeUnsupportedReason::Condition(Condition::Ref(condition)),
+            );
+        }
+    }
     let mut effect_validation = effects::EventValidation::default();
     for (id, entity) in rules.templates().iter().enumerate() {
         let template = TemplateId(id as u32);

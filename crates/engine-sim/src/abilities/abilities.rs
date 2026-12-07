@@ -435,14 +435,17 @@ impl Sim {
             self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
             return;
         };
-        let (entity, cell) = match (step.input, target) {
-            (Some(CastInput::Entity), AbilityTarget::Entity(id)) => match self
-                .registry
-                .get(id)
-                .and_then(|e| self.position_slot(e).map(|p| (Some(e), p.cell_floor())))
-            {
-                Some(v) => v,
-                None => {
+        let input = step.input;
+        let (entity, cell) = match (input, target) {
+            (Some(CastInput::Entity), AbilityTarget::Entity(id)) => match self.registry.get(id) {
+                Some(entity) if self.fog_order_visible(house, entity) => {
+                    let Some(position) = self.position_slot(entity) else {
+                        self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
+                        return;
+                    };
+                    (Some(entity), position.cell_floor())
+                }
+                _ => {
                     self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
                     return;
                 }

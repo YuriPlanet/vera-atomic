@@ -54,6 +54,24 @@ fn ordinary(effect: Effect) -> Effect {
             Effect::DealDamage(actor(a), value, warhead, source.map(actor))
         }
         Effect::ApplyTileEffect(a, id) => Effect::ApplyTileEffect(cell_selector(a), id),
+        Effect::RevealArea {
+            center,
+            radius,
+            duration_frames,
+        } => Effect::RevealArea {
+            center: cell_selector(center),
+            radius,
+            duration_frames,
+        },
+        Effect::ShroudArea {
+            center,
+            radius,
+            relation,
+        } => Effect::ShroudArea {
+            center: cell_selector(center),
+            radius,
+            relation,
+        },
         Effect::AddTileResource(a, id, amount) => {
             Effect::AddTileResource(cell_selector(a), id, amount)
         }

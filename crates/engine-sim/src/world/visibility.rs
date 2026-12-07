@@ -84,6 +84,16 @@ impl Sim {
         if self.house_setup[owner.0 as usize].alliance == observer_setup.alliance {
             return Ok(true);
         }
+        if self.fog.is_some() {
+            let Some(pose) = self.spatial_pose_slot(target) else {
+                return Ok(false);
+            };
+            let mask = self.fog_allied_mask(observer).expect("validated observer");
+            if self.fog_cell_with_mask(mask, pose.position.cell_floor()) != crate::FogCell::Visible
+            {
+                return Ok(false);
+            }
+        }
         let template = self.entities.templates[target.slot as usize];
         let def = &self.rules.templates()[template.0 as usize];
         let (Some(hidden), Some(detectors)) =

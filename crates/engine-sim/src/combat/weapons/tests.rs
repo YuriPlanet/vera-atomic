@@ -14,6 +14,84 @@ const RULES: &str = "\
 [Ability:Fire]\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,20)\n";
 
 #[test]
+fn fog_detector_budget_defers_fire_without_clearing_the_order() {
+    let rules = "[FogOfWar]\nEnabled=yes\n[Tag:Hidden]\n[Tag:Detector]\n\
+[Entity:Tower]\nWeapons.Slots=Gun\n[Entity:Decoy]\nTags=Detector\nOccupiesCell=no\n\
+[Entity:Sensor]\nTags=Detector\nOccupiesCell=no\nVision.Radius=2\nVisibility.DetectorArea=Detection\n\
+[Entity:Victim]\nOccupiesCell=no\nVitality.MaxHP=100\nTags=Hidden\nVisibility.HiddenTag=Hidden\nVisibility.DetectorTag=Detector\n\
+[SearchArea:Detection]\nRadius=2\n[SearchArea:Range]\nRadius=4\n\
+[WeaponSlot:Gun]\nAbility=Fire\nSearchArea=Range\n[Ability:Fire]\nTriggerMode=Auto\nCooldown=3\nEffects=Eff_DealDamage(Target,20)\n";
+    let compiled = compile_ini("fog-weapon-budget.ini", rules).unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..3)
+                .map(|x| {
+                    (
+                        CellCoord { x, y: 0 },
+                        TerrainCell {
+                            height: 0,
+                            blocked: false,
+                            edges: 15,
+                            land_type: 0,
+                        },
+                    )
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let mut sim = Sim::try_new_on_map(
+        compiled.rules,
+        vec![
+            HouseSetup {
+                side: 0,
+                alliance: 0,
+            },
+            HouseSetup {
+                side: 0,
+                alliance: 1,
+            },
+        ],
+        map,
+    )
+    .unwrap();
+    let spawn = |name, house, x| Command::Spawn {
+        template: compiled.symbols.template(name).unwrap(),
+        house: HouseId(house),
+        position: Position::at_cell_center(CellCoord { x, y: 0 }),
+    };
+    let mut commands = vec![spawn("Tower", 0, 0)];
+    commands.extend((0..1_100).map(|_| spawn("Decoy", 1, 1)));
+    commands.push(spawn("Sensor", 0, 1));
+    commands.push(spawn("Victim", 1, 2));
+    sim.step(&commands).unwrap();
+    let ids: Vec<_> = sim.entities().collect();
+    let shooter = sim.registry.get(ids[0]).unwrap();
+    let victim = *ids.last().unwrap();
+    sim.issue_force_attack(HouseId(0), &[shooter], AbilityTarget::Entity(victim));
+    assert!(sim.force_attack_target(shooter).is_some());
+    sim.weapons.diagnostics.clear();
+    let health = sim.health(victim);
+    sim.auto_weapons::<false, false>(&mut 0, &mut false, &mut crate::FrameStats::default());
+    assert!(sim.force_attack_target(shooter).is_some());
+    assert_eq!(sim.health(victim), health);
+    assert!(
+        sim.weapon_diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.kind == WeaponDiagnosticKind::ShooterBudget)
+    );
+    let mut budget = crate::MAX_FRAME_AREA_WORK;
+    assert_eq!(
+        sim.ordered_attack_target_valid(
+            shooter,
+            sim.force_attack_target(shooter).unwrap(),
+            &mut budget
+        ),
+        Ok(true)
+    );
+}
+
+#[test]
 fn empty_burst_effect_releases_the_slot_but_keeps_the_live_target() {
     let rules = "\
 [Entity:Tower]\nWeapons.Slots=Gun\n\

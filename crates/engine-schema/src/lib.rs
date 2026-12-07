@@ -35,6 +35,7 @@ pub use rule_compiler::{
     CellOccupancy, CellPlacementDef, CellPlacementId, CellPlacementOrder, WeightedChoice,
     WeightedChoiceDef, WeightedChoiceId,
 };
+pub use rule_compiler::{FogMode, FogOfWarDef};
 pub use rule_compiler::{
     IniLayer, Kind as RuleKind, RuleField, Symbol as RuleSymbol, compile_layers,
     compile_layers_with_defaults,
@@ -113,6 +114,9 @@ impl std::ops::Deref for Rules {
     }
 }
 impl Rules {
+    pub fn fog_of_war(&self) -> FogOfWarDef {
+        self.0.fog_of_war
+    }
     pub fn tag_count(&self) -> usize {
         self.0.tag_count
     }
@@ -247,7 +251,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 35]);
+        assert_eq!(&c.rules.to_bytes()[..4], &[0x56, 0x41, 0, 36]);
     }
     #[test]
     fn fingerprints_only_compiled_data() {

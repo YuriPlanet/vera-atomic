@@ -15,6 +15,71 @@ impl Sim {
     ) -> BucketResult {
         let bound_target = binding.target;
         use crate::topology::TopologyOp;
+        let fog = match effect {
+            Effect::RevealArea {
+                center,
+                radius,
+                duration_frames,
+            } => Some((center, radius, duration_frames, None)),
+            Effect::ShroudArea {
+                center,
+                radius,
+                relation,
+            } => Some((center, radius, 0, Some(relation))),
+            _ => None,
+        };
+        if let Some((selector, radius, duration, relation)) = fog {
+            if self.fog_mode().is_none() {
+                return Ok(());
+            }
+            let Some(center) = self.resolve_cell_selector(event, selector, bound_target) else {
+                return Ok(());
+            };
+            if self.map.as_ref().and_then(|map| map.cell(center)).is_none() {
+                return Ok(());
+            }
+            let Some(owner) = event.house(self).or(event.caster_house) else {
+                return Ok(());
+            };
+            let house_mask = if let Some(relation) = relation {
+                self.house_setup
+                    .iter()
+                    .enumerate()
+                    .fold(0_u32, |mask, (index, setup)| {
+                        let other = HouseId(index as u32);
+                        let actual = if other == owner {
+                            engine_schema::Relation::Self_
+                        } else if setup.alliance == self.house_setup[owner.0 as usize].alliance {
+                            engine_schema::Relation::Ally
+                        } else {
+                            engine_schema::Relation::Enemy
+                        };
+                        if actual == relation {
+                            mask | (1_u32 << index)
+                        } else {
+                            mask
+                        }
+                    })
+            } else {
+                1_u32 << owner.0
+            };
+            if house_mask != 0 {
+                writes.push(PendingWrite {
+                    target: SlotTarget::Global,
+                    op: Write::Fog(crate::FogOp {
+                        house_mask,
+                        center,
+                        radius,
+                        duration,
+                        reveal: relation.is_none(),
+                    }),
+                    rule,
+                    event,
+                    damage_origin: None,
+                });
+            }
+            return Ok(());
+        }
         if let Effect::ApplyTileEffect(selector, id) = effect {
             let Some(cell) = self.resolve_cell_selector(event, selector, bound_target) else {
                 return Ok(());

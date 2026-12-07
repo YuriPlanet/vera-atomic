@@ -1,13 +1,13 @@
 param(
     [Parameter(Mandatory)] [string] $Binary,
     [Parameter(Mandatory)] [string] $OutputDirectory,
-    [ValidateSet('default', 'objects')] [string] $Suite = 'default'
+    [ValidateSet('default', 'objects', 'fog')] [string] $Suite = 'default'
 )
 
 $ErrorActionPreference = 'Stop'
 $executable = (Resolve-Path -LiteralPath $Binary).Path
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-$profiles = if ($Suite -eq 'objects') { @('objects') } else { @('mixed', 'burst', 'status', 'production', 'abilities', 'yielding', 'mixed-combat-off', 'mixed-combat-on', 'subcell') }
+$profiles = if ($Suite -eq 'objects') { @('objects') } elseif ($Suite -eq 'fog') { @('fog-1', 'fog-4') } else { @('mixed', 'burst', 'status', 'production', 'abilities', 'yielding', 'mixed-combat-off', 'mixed-combat-on', 'subcell') }
 $artifactNames = @('environment.txt') + @($profiles | ForEach-Object { "$_.hashes"; "$_.log" })
 if ($Suite -eq 'objects') { $artifactNames += 'objects.vareplay' }
 foreach ($name in $artifactNames) {

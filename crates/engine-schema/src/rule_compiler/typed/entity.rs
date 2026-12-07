@@ -23,6 +23,8 @@ pub struct RouteCycleDef {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct EntityDef {
+    /// Circular sight radius in cells; zero disables this entity's sight.
+    pub vision_radius: u16,
     /// Threat contributed to each affected 4x4 region.
     pub threat_strength: u32,
     /// Square radius in map cells (Chebyshev distance).

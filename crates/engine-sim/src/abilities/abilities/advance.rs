@@ -36,18 +36,41 @@ impl Sim {
             let lateness = self.frame.saturating_sub(ready_due);
             self.abilities.work.delayed_attempts += usize::from(lateness > 0);
             self.abilities.work.max_lateness = self.abilities.work.max_lateness.max(lateness);
-            if !self.is_alive_slot(session.caster)
-                || self
-                    .operation_store
-                    .casts
-                    .get(handle)
-                    .unwrap()
-                    .captured
-                    .iter()
-                    .any(|&(member, _, _)| !self.is_alive_slot(member))
-            {
+            if !self.is_alive_slot(session.caster) {
                 self.finish_session_cast(handle, false, true);
                 continue;
+            }
+            let mut visibility_budget = self.area_work_remaining;
+            let capture_visible = self
+                .operation_store
+                .casts
+                .get(handle)
+                .unwrap()
+                .captured
+                .iter()
+                .try_fold(true, |visible, &(member, _, _)| {
+                    if !visible || !self.is_alive_slot(member) {
+                        Ok(false)
+                    } else {
+                        self.fog_target_visible(
+                            operation.initiator_house,
+                            member,
+                            &mut visibility_budget,
+                        )
+                    }
+                });
+            self.area_work_remaining = visibility_budget;
+            match capture_visible {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.finish_session_cast(handle, false, true);
+                    continue;
+                }
+                Err(()) => {
+                    self.abilities.reject(AbilityDiagnosticKind::CaptureBudget);
+                    self.set_cast_ready(handle, self.frame.saturating_add(1));
+                    continue;
+                }
             }
             if !self.is_spatial(session.caster) {
                 continue;
@@ -125,11 +148,26 @@ impl Sim {
                     }
                 }
             }
-            if let Some(selection) = session.selection
-                && selection
-                    .entity
-                    .is_some_and(|entity| !self.is_alive_slot(entity))
-            {
+            let selected_visible =
+                if let Some(entity) = session.selection.and_then(|selection| selection.entity) {
+                    if !self.is_alive_slot(entity) {
+                        Ok(false)
+                    } else {
+                        let mut budget = self.area_work_remaining;
+                        let visible =
+                            self.fog_target_visible(operation.initiator_house, entity, &mut budget);
+                        self.area_work_remaining = budget;
+                        visible
+                    }
+                } else {
+                    Ok(true)
+                };
+            if selected_visible.is_err() {
+                self.abilities.reject(AbilityDiagnosticKind::CaptureBudget);
+                self.set_cast_ready(handle, self.frame.saturating_add(1));
+                continue;
+            }
+            if selected_visible == Ok(false) {
                 self.abilities.reject(AbilityDiagnosticKind::InvalidTarget);
                 if TRACE {
                     self.trace_cast_outcome(
@@ -224,6 +262,11 @@ impl Sim {
                 }
                 let captured = match self.capture_for_step(&session, selection, step) {
                     Ok(captured) => captured,
+                    Err(AbilityDiagnosticKind::CaptureBudget) if self.fog.is_some() => {
+                        self.abilities.reject(AbilityDiagnosticKind::CaptureBudget);
+                        self.set_cast_ready(handle, self.frame.saturating_add(1));
+                        continue;
+                    }
                     Err(error) => {
                         self.abilities.reject(error);
                         if TRACE {

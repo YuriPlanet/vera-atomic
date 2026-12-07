@@ -12,10 +12,29 @@ impl Sim {
             return;
         };
         if matches!(target, crate::weapons::ForceTarget::HostileEntity(_))
-            && !self.ordered_attack_target_valid(entity, target)
+            || self.fog.is_some() && matches!(target, crate::weapons::ForceTarget::Entity(_))
         {
-            self.clear_force_attack(entity);
-            return;
+            let allowance = (*remaining).min(COMBAT_WORK_PER_ENTITY);
+            let mut budget = allowance;
+            let visible = self.ordered_attack_target_valid(entity, target, &mut budget);
+            *remaining -= allowance - budget;
+            match visible {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.clear_force_attack(entity);
+                    return;
+                }
+                Err(()) => {
+                    self.set_combat_paused(entity, false);
+                    self.set_temporary_destination(entity, None);
+                    self.movement.diagnostics.push(MovementDiagnostic {
+                        frame: self.frame,
+                        entity: self.registry.id(entity),
+                        kind: MovementDiagnosticKind::CombatBudget,
+                    });
+                    return;
+                }
+            }
         }
         let target_cell = match target {
             crate::weapons::ForceTarget::Entity(target)

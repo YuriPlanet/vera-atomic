@@ -291,6 +291,7 @@ pub enum DiagnosticKind {
     InvalidImpulse,
     ConflictingHouseOutcomeWrites,
     InvalidDamageRewrite,
+    FogWorkLimit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -359,6 +360,8 @@ pub use trace::{
 pub use ui_view::*;
 pub use visibility::VisibilityError;
 pub use weapons::{WeaponDiagnostic, WeaponDiagnosticKind};
+pub use world::fog::FogCell;
+pub(crate) use world::fog::{FogOp, PreparedFog};
 pub(crate) use world::{
     data_link, entity_view, gather, house_outcome, house_tags, presentation, spatial, tile_effects,
     tile_resources, topology, ui_view, visibility,
@@ -416,6 +419,7 @@ pub struct Sim {
     tile_placements_remaining: usize,
     weapons: weapons::Weapons,
     spatial: spatial::SpatialIndex,
+    fog: Option<world::fog::FogState>,
     // Derived from immutable detector areas; excluded from simulation state.
     visibility_detector_radius: Option<i64>,
     production: production::Production,

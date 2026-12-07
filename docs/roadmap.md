@@ -1,6 +1,6 @@
 # VERA Atomic 路线图
 
-> **当前基线**：**Rules V35 / State Hash V46 / Replay V46** · 更新于 2026 年 12 月 7 日。
+> **当前基线**：**Rules V36 / State Hash V47 / Replay V47** · 更新于 2026 年 12 月 8 日。
 > **相关入口**：[文档总索引](README.md) · [总规格书](atomic-engine-spec.md) · [INI 说明书](manual/01-quickstart.md) · [历史版本与规模归档](archive/release-history.md)
 
 应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译；`vera-headless` 提供 `run`、`record`、`verify`、`bench`、`spawn` 五个动词。局内窗口手测使用 [yr-sandbox 手测入口](manual/01-quickstart.md)；无头/离屏测试不替代真人窗口手感、设备音频或实机 GPU 验收。
@@ -17,14 +17,15 @@
 | **M4c** | ⚙️ 主体完成 | 泛技能化管道、`OperationStore` 单一账本、`UiCanvas` 纯 INI 画布、泛对象收口、仓库四档整理（混战火焰图收口待做） |
 | **M5-1 & M5-2** | ✅ 已闭环 | 2 万稀疏回归 + **M5-2A/B/C**（`gamemd` 默认对齐 `[Pathfinding]` INI 开放、`SurfaceId` 桥隧、`NavClearance`、4×4 威胁、通用 `PassageRules`）；Linux 混战 Ground 降至 **3.47–3.82 ms** |
 | **M5-P** | 已完成 | P1–P4 原生 INI 表现层对齐，含沙盒固定机位回归和 20,000 实体同屏离屏测量。 |
-| **M5-3 – M5-5** | 📋 已规划 | 32 玩家迷雾与雷达（含迷雾边缘 GPU 遮罩耦合）、实证只读并行、规范态快照（存读档/重连）与 CnCNet L2 锁步联机 |
+| **M5-3** | 分批交付 | A 批交付 32 玩家增量视野、原生 INI 原语、雷达条件与观察方过滤。B 批交付 GPU 遮罩、建筑残影与小地图 |
+| **M5-4 – M5-5** | 📋 已规划 | 实证只读并行、规范态快照（存读档/重连）与 CnCNet L2 锁步联机 |
 | **M6** | 📋 已规划 | RA2/Ares/Phobos 迁移脚本、去符号 `.vrules`、`.vpak`/`.fingerprints`、Schema 稳定后 LSP/构筑器导出、轻量混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
 
-### 当前基线要点（Rules V35 / State Hash V46 / Replay V46）
+### 当前基线要点（Rules V36 / State Hash V47 / Replay V47）
 
-- **黄金回放与门禁**：`movement-lifecycle` 与 `combat` 两份 500 帧黄金录像本机独立录制/复验通过（末帧 `c54e55dd277b4da1` / `59d120e862f23042`，第 200 帧输入差分通过）；Windows 与 Linux 双平台 9 组 32 玩家 × 20,000 实体规模回放关闭可选 C 项时与 B 逐帧一致（混战末帧 `0c4fa367e8d5bebb`）。
-- **代码与测试结构**：全仓 8-Crate 无环，最长源文件 ≤ 771 行（`engine-sim/src/` 268 文件最长 725 行），仿真集成测试收敛为 8 个领域入口，`vera-client` 强制正版 YR 素材，`vera-headless` 零图形依赖且以合成 `NEWURBAN` 头表无素材投影 `yrsandbox.map`。[四档测试指南](reference/cncnet-and-testing.md) · [历史哈希与规模数据](archive/release-history.md)
+- **黄金回放与门禁**：`movement-lifecycle` 与 `combat` 各有 500 帧 V47 黄金哈希，重录后的末帧分别为 `6ba369ade5fe84d4` 和 `f815a4a20cc9a373`。此前 M5-2 的双平台 32 玩家 × 20,000 实体回放数据保存在版本归档。 [历史哈希与规模数据](archive/release-history.md)
+- **代码与测试结构**：工作区维持八个 crate 的单向依赖和 Rust 行数门禁。`vera-client` 使用本机正版 YR 素材，`vera-headless` 可以通过合成 `NEWURBAN` 头表无素材投影 `yrsandbox.map`。 [四档测试指南](reference/cncnet-and-testing.md)
 
 ---
 
@@ -89,7 +90,8 @@
   - `yr-sandbox` 以固定相机、朝向和光照做像素对照，记录 20,000 实体同屏的实际准入、绘制批次和离屏耗时。两份 500 帧黄金回放保持一致。 [对照路径及离屏实测](archive/shp-vxl-render-comparison.md#m5-p4-实施前核对)
 
 ### M5-3 32 玩家战争迷雾与雷达权限
-- [ ] 实现每格 32 位玩家迷雾与黑幕位图，按观察方视野过滤快照；小地图接入可选雷达建筑与电力启用条件；**迷雾/黑幕边缘（`SHROUD.SHP` / `FOG.SHP`）采用客户端 GPU 遮罩纹理与单位透明度联动**；迷雾下的建筑残影记忆留在客户端表现层，绝不进入仿真状态。
+- [x] **M5-3A**。每格维护 32 位探索和实时视野位图，使用引用计数增量更新。规则提供 `[FogOfWar]`、`Vision.Radius`、限时揭幕、重盖和房主雷达条件。按观察方过滤快照与瞬态提示。 [原生规则入口](manual/02-entities-and-world.md#5-战争迷雾和雷达条件)
+- [ ] **M5-3B**。将视野接入 GPU 黑幕、迷雾边缘及单位透明度，支持可选 `SHROUD.SHP` 和 `FOG.SHP` 遮罩。在客户端维护建筑残影和小地图雷达权限，保持 V36 / V47 / V47。
 
 ### M5-4 实证只读并行化与空间细节收口
 - [ ] 保留 YR 格网寻路手感（不做流场替代寻路），仅将火焰图实证高耗的只读阶段（只读 `SearchArea` 索敌意向、表现快照打包）并行化，各阶段产出局部结果再按确定顺序仲裁提交。

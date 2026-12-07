@@ -174,6 +174,16 @@ pub struct UiButtonObservation {
 }
 
 impl Sim {
+    /// Evaluate the observer's configured radar policy in the same house context as UI conditions.
+    pub fn radar_enabled(&self, observer: HouseId) -> bool {
+        let Some(condition) = self.rules.fog_of_war().radar_condition else {
+            return true;
+        };
+        let mut budget = MAX_UI_BUTTON_CONDITION_WORK;
+        self.observe_house_condition(observer, condition, &mut budget)
+            .unwrap_or(false)
+    }
+
     /// Evaluate a named condition in a house-only context, charging validation and evaluation work.
     pub fn observe_house_condition(
         &self,
@@ -418,7 +428,11 @@ impl Sim {
         })
     }
 
-    fn ui_condition_supported(rules: &Rules, condition: Condition, has_entity: bool) -> bool {
+    pub(crate) fn ui_condition_supported(
+        rules: &Rules,
+        condition: Condition,
+        has_entity: bool,
+    ) -> bool {
         let entity = |actor| actor == ActorSelector::Self_ && has_entity;
         let actor = |value| {
             entity(value)

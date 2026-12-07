@@ -6,7 +6,7 @@ on:
       suite:
         description: Scale scenario suite
         type: choice
-        options: [default, objects]
+        options: [default, objects, fog]
         default: default
 
 jobs:
@@ -53,6 +53,7 @@ jobs:
           case "$SCALE_SUITE" in
             default) profiles='mixed burst status production abilities yielding mixed-combat-off mixed-combat-on subcell' ;;
             objects) profiles='objects' ;;
+            fog) profiles='fog-1 fog-4' ;;
             *) echo "Unknown scale suite: $SCALE_SUITE" >&2; exit 1 ;;
           esac
           for profile in $profiles; do
@@ -75,11 +76,15 @@ jobs:
             windows_transform="$(grep -Eo 'full_world_transform=[0-9a-f]{16}' "$windows")"
             test "$linux_transform" = "$windows_transform"
             echo "$linux_transform"
-          else
+          elif [ "$SCALE_SUITE" = objects ]; then
             linux="scale-results/m2-scale-ubuntu-latest/objects.vareplay"
             windows="scale-results/m2-scale-windows-latest/objects.vareplay"
             test -s "$linux"
             test -s "$windows"
             cmp -- "$linux" "$windows"
             sha256sum "$linux"
+          else
+            for os in ubuntu-latest windows-latest; do
+              diff -u "scale-results/m2-scale-$os/fog-1.hashes" "scale-results/m2-scale-$os/fog-4.hashes"
+            done
           fi

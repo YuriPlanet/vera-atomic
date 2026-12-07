@@ -8,6 +8,7 @@ mod compile;
 mod cycles;
 mod elevation;
 mod encode;
+mod fog;
 mod navigation;
 mod ops;
 mod parse;
@@ -26,6 +27,7 @@ pub use cell_query::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
     CellSelector,
 };
+pub use fog::{FogMode, FogOfWarDef};
 pub use navigation::{OccupiedSurfacePolicy, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef};
 pub use passage::{PassageDecision, PassageRelation, PassageRule, PassageVisibility};
 pub use pathfinding::{BlockedGoal, CornerMode, PathfindingDef, UnreachableGoal};
@@ -92,6 +94,7 @@ pub enum Kind {
     Pathfinding,
     SurfaceSpan,
     SurfaceLink,
+    FogOfWar,
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)
@@ -124,8 +127,11 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                     continue;
                 };
                 let Some((kind, name)) = inner.split_once(':').or_else(|| {
-                    matches!(inner, "ElevationModel" | "EntityDefaults" | "Pathfinding")
-                        .then_some((inner, "Global"))
+                    matches!(
+                        inner,
+                        "ElevationModel" | "EntityDefaults" | "Pathfinding" | "FogOfWar"
+                    )
+                    .then_some((inner, "Global"))
                 }) else {
                     errors.push(error(layer.name, inner, line, "expected Kind:Name"));
                     continue;
@@ -141,6 +147,10 @@ pub(super) fn load_sections(layers: &[IniLayer<'_>]) -> (Sections, Vec<Diagnosti
                 }
                 if kind == "Pathfinding" && inner != "Pathfinding" {
                     errors.push(error(layer.name, inner, line, "expected [Pathfinding]"));
+                    continue;
+                }
+                if kind == "FogOfWar" && inner != "FogOfWar" {
+                    errors.push(error(layer.name, inner, line, "expected [FogOfWar]"));
                     continue;
                 }
                 if (schema::kind(kind).is_none()

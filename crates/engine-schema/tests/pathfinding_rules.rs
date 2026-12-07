@@ -152,7 +152,7 @@ fn layers_and_structured_defaults_share_one_singleton() {
 #[test]
 fn every_pathfinding_field_is_in_current_encoding() {
     let base = compile_ini("base", "").unwrap().rules;
-    assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 35]);
+    assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 36]);
     for field in [
         "OrthogonalStepCost=999",
         "DiagonalStepCost=1414",

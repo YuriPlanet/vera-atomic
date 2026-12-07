@@ -105,6 +105,31 @@ impl Sim {
         };
         let weapons = weapons::Weapons::new(&rules);
         let visibility_detector_radius = visibility::max_detector_radius(&rules);
+        let fog = if rules.fog_of_war().enabled {
+            let Some(bounds) = map.as_deref().and_then(|map| map.bounds()) else {
+                unsupported.reject(
+                    RuntimeUnsupported::FogOfWar,
+                    None,
+                    RuntimeUnsupportedReason::Field("enabled FogOfWar requires a nonempty map"),
+                );
+                return Err(unsupported);
+            };
+            let Some(fog) =
+                world::fog::FogState::new(bounds, house_count as usize, rules.fog_of_war().mode)
+            else {
+                unsupported.reject(
+                    RuntimeUnsupported::FogOfWar,
+                    None,
+                    RuntimeUnsupportedReason::Field("FogOfWar storage exceeds available capacity"),
+                );
+                return Err(unsupported);
+            };
+            let mut fog = fog;
+            fog.refresh_alliances(&setups);
+            Some(fog)
+        } else {
+            None
+        };
         let mut spatial = spatial::SpatialIndex::new(map.as_deref());
         spatial.configure_tags(
             rules.tag_count(),
@@ -177,6 +202,7 @@ impl Sim {
             tile_placements_remaining: TILE_PLACEMENTS_PER_FRAME,
             weapons,
             spatial,
+            fog,
             visibility_detector_radius,
             production: production::Production::default(),
             abilities: abilities::Abilities::default(),
@@ -254,6 +280,12 @@ impl Sim {
             self.auto_production.wake_tag(house, TagId(tag));
         }
         if let Some(pose) = self.spatial_pose_slot(entity) {
+            self.fog_sight(
+                house,
+                self.entities.templates[slot as usize],
+                pose.position.cell_floor(),
+                false,
+            );
             let membership =
                 spatial::Membership::for_pose(pose, self.entities.health.get(slot).is_some());
             self.spatial.remove(entity, pose.position, membership);

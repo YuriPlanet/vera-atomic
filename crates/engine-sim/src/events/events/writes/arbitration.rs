@@ -593,7 +593,34 @@ impl Sim {
         if has_transfers {
             self.prepare_transfers(writes, budget, firepower)?;
         }
+        let fog = if self.fog_mode().is_some() {
+            let mut origin = None;
+            let ops: Vec<_> = writes
+                .iter()
+                .filter_map(|write| {
+                    if let Write::Fog(op) = write.op {
+                        origin = Some(
+                            origin.map_or(write.rule, |old: EffectOrigin| old.min(write.rule)),
+                        );
+                        Some(op)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if let Some(origin) = origin {
+                Some(
+                    self.fog_prepare(&ops, &mut budget.topology_remaining)
+                        .map_err(|()| (origin, DiagnosticKind::FogWorkLimit))?,
+                )
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         Ok(PreparedWrites {
+            fog,
             remaining: rewrite.map_or(self.damage.remaining, |(remaining, _)| remaining),
             topology: prepared_topology,
             retired,

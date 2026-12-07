@@ -127,6 +127,10 @@ fn leaf_possible(rules: &Rules, effect: Effect, target_bound: bool) -> bool {
             engine_schema::CellSelector::Actor(actor) => bound(actor),
             engine_schema::CellSelector::TargetCell => true,
         },
+        Effect::RevealArea { center, .. } | Effect::ShroudArea { center, .. } => match center {
+            engine_schema::CellSelector::Actor(actor) => bound(actor),
+            engine_schema::CellSelector::TargetCell => true,
+        },
         Effect::TransferCounterScaled(from, _, to, ..)
         | Effect::EnterContainer(from, to)
         | Effect::AttachEntity(from, to)

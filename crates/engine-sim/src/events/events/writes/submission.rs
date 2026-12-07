@@ -10,6 +10,7 @@ impl Sim {
     ) -> AuthorizedWrites {
         self.mark_operation_refunds(&prepared.refund_operations);
         AuthorizedWrites {
+            fog: prepared.fog,
             topology: prepared.topology,
             retired: prepared.retired,
             placement_diagnostics: prepared.placement_diagnostics,
@@ -27,6 +28,9 @@ impl Sim {
         queue: &mut Vec<Event>,
         chain: &mut ChainProgress,
     ) {
+        if let Some(fog) = prepared.fog.take() {
+            self.fog_commit(fog);
+        }
         for (origin, kind) in prepared.placement_diagnostics.drain(..) {
             match origin {
                 EffectOrigin::Event(rule) => self.diagnostics.push(Diagnostic {
@@ -220,6 +224,7 @@ impl Sim {
             ..write.event
         };
         match write.op {
+            Write::Fog(_) => {} // The whole fog batch was committed before ordinary writes.
             Write::PlaceEntity(id, cell) => {
                 if let Some(cell) = cell {
                     let profile = self.rules.cell_placements[id.0 as usize];

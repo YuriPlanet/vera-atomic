@@ -5,6 +5,7 @@
 //! Q32.32 world-cell coordinates; one terrain height level is 13/32 of a cell.
 #![forbid(unsafe_code)]
 
+pub mod fog;
 pub mod fx;
 pub mod inspection;
 pub mod terrain_art;
@@ -103,9 +104,15 @@ pub struct AimIntent {
     pub target: AimTarget,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RenderFramePacket {
     pub frame: u64,
+    /// Observer whose disclosure policy produced this packet, if filtered.
+    pub observer: Option<u32>,
+    /// Observer-local immutable cell observations; absent when fog is disabled.
+    pub fog: Option<fog::FogView>,
+    /// Whether this observer can use radar; defaults to enabled.
+    pub radar_enabled: bool,
     pub entities: Vec<Entity>,
     pub resources: std::sync::Arc<[ResourceCell]>,
     pub aim_intents: std::sync::Arc<[AimIntent]>,
@@ -115,4 +122,22 @@ pub struct RenderFramePacket {
     pub meter_budget_exhausted: bool,
     /// Immutable observations for this frame; applications move them to a handoff.
     pub transient_fx: fx::CueFrame,
+}
+
+impl Default for RenderFramePacket {
+    fn default() -> Self {
+        Self {
+            frame: 0,
+            observer: None,
+            fog: None,
+            radar_enabled: true,
+            entities: Vec::new(),
+            resources: Default::default(),
+            aim_intents: Default::default(),
+            meters: Vec::new(),
+            meter_errors: Vec::new(),
+            meter_budget_exhausted: false,
+            transient_fx: Default::default(),
+        }
+    }
 }

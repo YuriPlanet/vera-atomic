@@ -11,6 +11,9 @@ use std::collections::BTreeSet;
 
 use super::SessionHost;
 use crate::presentation::{AudioRule, audio_triggers};
+mod fog;
+#[cfg(test)]
+mod tests_fog;
 
 pub(super) fn render_layer(layer: engine_sim::Layer) -> Layer {
     match layer {
@@ -42,8 +45,40 @@ impl SessionHost {
         observer: HouseId,
         previous: Option<&RenderFramePacket>,
     ) -> RenderFramePacket {
+        if self.houses().get(observer.0 as usize).is_none() {
+            return RenderFramePacket {
+                frame: self.sim.frame(),
+                observer: Some(observer.0),
+                fog: fog::invalid_view(self, observer),
+                radar_enabled: false,
+                ..Default::default()
+            };
+        }
         let mut frame = self.snapshot_observed(&[], 65_536, Some(observer));
-        if !frame.transient_fx.cues.is_empty()
+        if let Some(view) = &frame.fog {
+            let previous = previous.filter(|previous| {
+                previous.observer == Some(observer.0)
+                    && previous.frame.checked_add(1) == Some(frame.frame)
+            });
+            let allow_old = |entity: &Entity| {
+                self.rules
+                    .templates()
+                    .get(entity.template_id as usize)
+                    .is_some_and(|def| def.visibility_hidden_tag.is_none())
+            };
+            fog::retain_cues(
+                &mut frame.transient_fx.cues,
+                &frame.entities,
+                previous,
+                view,
+                allow_old,
+            );
+            frame.transient_fx.dropped = 0;
+            for (sequence, cue) in frame.transient_fx.cues.iter_mut().enumerate() {
+                cue.sequence = sequence as u32;
+            }
+            frame.transient_fx.audio_triggers.clear();
+        } else if !frame.transient_fx.cues.is_empty()
             && self
                 .rules
                 .templates()
@@ -75,9 +110,25 @@ impl SessionHost {
         let mut meter_budget_exhausted = false;
         let mut visibility_budget = 65_536;
         let bounds = self.map().playable_bounds();
+        let fog_enabled = self.sim.fog_mode().is_some();
+        let allies = if fog_enabled {
+            observer
+                .and_then(|house| self.sim.fog_allied_mask(house))
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let fog = observer.filter(|_| fog_enabled).and_then(|house| {
+            fog::view(self, house, allies).or_else(|| fog::invalid_view(self, house))
+        });
         let mut resources = Vec::new();
         let mut aim_intents = Vec::new();
         self.sim.visit_tile_resources(|view| {
+            if fog.as_ref().is_some_and(|fog| {
+                fog.get(view.cell.x, view.cell.y) != engine_render_proto::fog::FogCell::Visible
+            }) {
+                return;
+            }
             if self.map().is_playable(view.cell) == Some(false) {
                 return;
             }
@@ -93,6 +144,15 @@ impl SessionHost {
             }
         });
         self.sim.visit_render_entities(|view| {
+            if fog.as_ref().is_some_and(|fog| {
+                let allied = 1_u32
+                    .checked_shl(view.owner.0)
+                    .is_some_and(|bit| fog.allied_houses & bit != 0);
+                let cell = view.pose.position.cell_floor();
+                !allied && fog.get(cell.x, cell.y) != engine_render_proto::fog::FogCell::Visible
+            }) {
+                return;
+            }
             if observer.is_some_and(|house| {
                 self.sim
                     .visible_to(house, view.entity, &mut visibility_budget)
@@ -172,10 +232,23 @@ impl SessionHost {
         let mut transient_fx = self.presentation_frame();
         if observer.is_some() {
             retain_observed_aims(&mut aim_intents, &entities);
+            if let Some(fog) = &fog {
+                aim_intents.retain(|intent| match intent.target {
+                    AimTarget::Cell { x, y } => {
+                        fog.get(x, y) == engine_render_proto::fog::FogCell::Visible
+                    }
+                    AimTarget::Entity(_) => true,
+                });
+            }
         }
-        transient_fx.audio_triggers = audio_triggers(&transient_fx.cues, audio);
+        if observer.is_none() {
+            transient_fx.audio_triggers = audio_triggers(&transient_fx.cues, audio);
+        }
         RenderFramePacket {
             frame: self.sim.frame(),
+            observer: observer.map(|house| house.0),
+            fog,
+            radar_enabled: observer.is_none_or(|house| self.sim.radar_enabled(house)),
             entities,
             resources: resources.into(),
             aim_intents: aim_intents.into(),
