@@ -166,6 +166,12 @@ impl Rules {
     pub fn to_bytes(&self) -> Vec<u8> {
         rule_compiler::encode_tables(&self.0)
     }
+    /// Fingerprint all rules that may affect simulation. Navigation sources
+    /// remain included even when all currently authored coefficients are zero:
+    /// future consumers may enable sampling without changing those sources.
+    pub fn simulation_fingerprint(&self) -> u64 {
+        self.fingerprint()
+    }
     pub fn fingerprint(&self) -> u64 {
         self.to_bytes().iter().fold(0xcbf29ce484222325u64, |h, b| {
             (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)

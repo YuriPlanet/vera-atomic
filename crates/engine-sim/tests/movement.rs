@@ -10,6 +10,7 @@ mod suite {
     mod movement_projected_override;
     mod movement_slope;
     mod movement_turn_attachment;
+    mod navigation_fingerprints;
     mod pathfinding_feel;
     mod pathfinding_m5a;
     mod pathfinding_parity;
