@@ -1,6 +1,6 @@
 # SHP / VXL 渲染源码对照
 
-> 本文记录当时的静态源码观察。文中的“当前”与“本次”指各节注明的历史工作树，现有版本的行为和验收结果需要另行核实。Atomic 路径已更新至整理后的源码位置，用于定位后续代码。源稿包含未提交修改，固定提交不能完整重建当时工作树。Anytown 场景和无素材网格窗口现已退役。文中的网格回退描述保留为历史记录，可参阅[当时的素材加载代码](https://github.com/YuriPlanet/vera-atomic/blob/d2a0364/crates/engine-client/src/visuals/assets/load.rs)与[窗口入口](https://github.com/YuriPlanet/vera-atomic/blob/d2a0364/crates/engine-client/src/bin/support/window_launch.rs)。当前手测与验收边界见[手测说明](../manual-testing.md)。
+> 本文记录当时的静态源码观察。文中的“当前”与“本次”指各节注明的历史工作树，现有版本的行为和验收结果需要另行核实。Atomic 路径已更新至整理后的源码位置，用于定位后续代码。源稿包含未提交修改，固定提交不能完整重建当时工作树。Anytown 场景和无素材网格窗口现已退役。文中的网格回退描述保留为历史记录，可参阅[当时的素材加载代码](https://github.com/YuriPlanet/vera-atomic/blob/d2a0364/crates/engine-client/src/visuals/assets/load.rs)与[窗口入口](https://github.com/YuriPlanet/vera-atomic/blob/d2a0364/crates/engine-client/src/bin/support/window_launch.rs)。当前手测与验收边界见[01 · 上手与沙盒](../manual/01-quickstart.md)。
 
 本记录对照 Atomic 工作树（HEAD `6f6d846`，含当时未提交修改）和 `vera-mod-base`（HEAD `2b49b6823`，仅 `.gitignore` 有本地修改）。结论来自只读源码检查，不代表两边窗口画面、原版逐像素一致性或性能实测。下文 Atomic 路径相对于本仓库，`vera-mod-base:` 路径相对于参考仓库。
 

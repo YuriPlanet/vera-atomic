@@ -1,0 +1,174 @@
+# 03 · 移动器、寻路参数、子格、桥梁与向量飞行
+
+VERA Atomic 将地面格网 A* 与三维自由空间运动统一归属 `[Locomotor:*]` 家族，底层使用确定性 Q32.32 定点数与 8 邻域格网/向量质点核心，**禁止引入连续物理软碰撞推挤或浮点积分**。
+
+---
+
+## 1. `[Locomotor:名称]` 地面与瞬移模式
+
+### 最小可运行示例
+
+```ini
+[Locomotor:Loco_Tank]
+Mode=GroundTrack
+Speed=0.05859375
+TurnRate=1280
+MoveWhileTurningAngle=60
+CornerSpeedFactor=0.75
+CarryOverResidual=true
+SubCellSlots=1
+NavClearance=1
+Surfaces=Ground
+SpeedByLand=Road(1.5),Rough(0.75)
+UphillSpeedFactor=1
+DownhillSpeedFactor=1.2
+CrushTags=Crushable
+CrushFilter=EnemyCrushable
+```
+
+### 地面 / 瞬移字段速查
+
+| 字段 | 类型 / 范围 | 缺省值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `Mode` | `Ground` / `GroundTrack` / `GroundWheel` / `Infantry` / `Teleport` | 必填 | 前四者共用 `Ground` 寻路核心；`Teleport` 支持受 `MoveSpeed=0` 暂停、正倍率后整跳瞬移 |
+| `Speed` | `(0, 1]` 格/帧 | `1` | 地面每帧基准速度 |
+| `Surfaces` | `Ground \| Water \| Air` 组合 | 地面 `Ground`；飞行/弹道 `Air` | 允许通行的地面/水体表面掩码 |
+| `SpeedByLand` | `地材(0..16)` 列表 | 全部 `1` | 地材名：`Clear`、`Road`、`Rough`、`Water`、`Beach`、`Rock`、`Cliff`、`Ice`、`Paving`。**`0` 表示禁入**；编译器强制检查所有 `Speed × SpeedByLand <= 1` |
+| `UphillSpeedFactor` / `DownhillSpeedFactor` | 正 Q32.32 | `1` / `1` | 相邻格高度不同时生效的上下坡倍率（均须使合法地材实际速度 > 0） |
+| `TurnRate` | `0..32768`（地面整数） | `32768` | 每帧最大转角（整圈 = `65536`；`32768` = 瞬转） |
+| `MoveWhileTurningAngle` | `0..180`（度） | `0` | 偏角不超过该值时允许边转向边推进 |
+| `CornerSpeedFactor` | `(0, 1]` | `1` | 偏角内边转边走时的速度倍率 |
+| `CarryOverResidual` | `yes \| no` | `true` | 是否结转跨格剩余步长到下一格 |
+| `SubCellSlots` | `1 \| 3 \| 5` | `1` | 地面共享子槽位数量（`3` 对齐原版步兵 3 个功能子格；仅同 House 同布局且无多格/蓝图占据时共享；实体显式配置优先） |
+| `NavClearance` | `1..255` | `1` | 最小通行净空边长（例如宽体船只设 `2` 或 `3` 只走宽航道） |
+| `CrushTags` / `CrushFilter` | `Tag` 列表 / `Filter` 名 | 空 | 满足接触条件时触发 `OnContact` 与碾压判定（`CrushFilter` 要求 `CrushTags` 非空） |
+
+---
+
+## 2. 全局寻路配置 `[Pathfinding]`
+
+单例节 `[Pathfinding]` 可按 INI 层逐键覆盖；**默认配置已对齐原版 `gamemd` 寻路直觉**，全部开关开放自由调整：
+
+| 键 | 缺省值 | 范围与语义 |
+| :--- | :--- | :--- |
+| `OrthogonalStepCost` | `1000` | 正整数，正交移动一步的基准权重 |
+| `DiagonalStepCost` | `1004` | `[Orthogonal, 2×Orthogonal]`。默认 `1004` 保持低对角惩罚（贴原版斜切）；填 `1414` 按真实几何距离选路 |
+| `TargetCellCost` | `true` | 目标格是否计入占用与硬阻邻格附加费用 |
+| `BlockedGoal` | `Adjacent` | `Adjacent`（目标格不可进入时自动落到最近可达邻格） \| `Fail`（直接失败） |
+| `UnreachableGoal` | `Stop` | `Stop`（目标不可达时清空目的地） \| `Project`（在工作预算内投影到最近可达格） |
+| `CornerMode` | `Loose` | 对角穿缝检查：`Loose`（不查侧格，贴原版） \| `TerrainOnly`（查两侧地形） \| `Strict`（查两侧地形与动态占位） |
+| `PathDelay` | `8` | `u16` 逻辑帧数，受阻后自动重寻路冷却（`0` 允许下一次调度即重算） |
+| `MovingAllyCost` | `1` | 正整数（按 `OrthogonalStepCost` 倍数计），前瞻未堵的移动友军 |
+| `JammedAllyCost` | `4` | 正整数倍数，前瞻发现堵链或中度重规划等级下的移动友军 |
+| `RouteAroundAllyCost` | `1000` | 正整数倍数，最高重规划等级或无法让开的友军 |
+| `IdleAllyCost` | `8` | 正整数倍数，可让格的静止友军 |
+| `EnemyOccupiedCost` | `20` | 正整数倍数，可作为绕路代价的非友军占格 |
+| `CrushableCost` | `60` | 正整数倍数，符合碾压条件的非友军占格者 |
+| `BlockedNeighborPenalty` | `4` | 非负整数倍数，邻居存在硬阻地面单位时的追加惩罚 |
+| `JamLookaheadHops` | `10` | `u16`，友军拥堵链前瞻跳数（`0` 保守按拥堵处理） |
+| `ReplanUrgencySteps` | `0,1,2` | 3 个严格递增阈值（首项须为 `0`），把重规划次数映射为 urgency `0 / 1 / 2` |
+| `PassageRules` | 规则列表 | 见第 4 节通用动态通行规则表 |
+| `OutsidePlayableTag` | `Tag` 名 | 持有该标签的实体可进入地图可玩边界外的已著地形 |
+| `FollowingTrailMultiplier` | `0` | `u32`；`>1` 时在 worker 私有表中放大前方同层友军已规划步边代价 |
+| `CorridorRetry` | `no` | 走廊搜索失败后是否在本次请求内排除受阻边重试 |
+
+---
+
+## 3. 桥梁、隧道与表面事务（`SurfaceSpan` / `SurfaceLink`）
+
+在基础地形（`SurfaceId=0`）上方用纯 INI 定义单层桥面与单/双向隧道：
+
+```ini
+[SurfaceSpan:NorthBridge]
+SurfaceId=7
+From=84,54
+To=90,54
+Height=2
+LandType=Road
+
+[SurfaceLink:WestEntrance]
+From=83,54,0
+To=84,54,7
+EntryDirections=E,NE,SE
+
+[SurfaceLink:WestExit]
+From=84,54,7
+To=83,54,0
+```
+
+- **`[SurfaceSpan:名称]`**：`SurfaceId` 取 `1..65535`（`0` 保留给基础地形），每轴跨度 `1..512`。同格不同表面独立维护占用、租赁与接触。
+- **`[SurfaceLink:名称]`**：声明有向连接 `X,Y,SurfaceId`。双向桥端写两条反向 `SurfaceLink`；`EntryDirections` 默认 `Any`，可限定 `E,S,W,N,SE,SW,NW,NE`（`E`=+X，`S`=+Y）——用于限制隧道入向或特定斜坡接入。
+- **断桥与修桥**：在事件内调用 `Eff_SetSurfaceSpan(NorthBridge, false, Destroy|Reject)` 或 `true`：
+  - `Reject`：桥面上仍有占用实体时拒绝整桶写入；
+  - `Destroy`：按统一销毁事务清理桥面残留单位与租赁；
+  - 修改后只增量重算受影响的 **8×8 局部连通块**，不重建全图。
+
+---
+
+## 4. 威胁规避与泛对象通行规则 `PassageRules`
+
+### 威胁规避（默认零开销）
+- 产生威胁：实体模板配 `Threat.Strength` 与 `Threat.Range`。引擎按 4×4 格划分 House 粗粒度威胁图（全员系数为 0 时完全不构建，零额外开销）。
+- 消费威胁：实体设 `ThreatAvoidanceCoefficient=<整数>`，或在 AI `[Order]` 中配 `AvoidThreats=yes` 与 `ThreatAvoidanceCoefficient=<整数>`（覆盖队员设置）。
+
+### 通用动态通行规则 `PassageRules`
+
+按顺序匹配首条命中的规则，格式为 `Rule(移动者标签, 占用者标签, 关系, 可见性, 决定)`，用通用原语替代硬编码“闸门/围墙/隐形”分支：
+
+```ini
+[Pathfinding]
+PassageRules=Rule(Any,AlliedGate,Ally,Any,Prospective(1)),Rule(Any,WallTag,Any,Any,Cost(60)),Rule(Any,Any,Enemy,Hidden,Cost(1000))
+```
+
+| 参数 | 可选值 |
+| :--- | :--- |
+| `移动者标签` / `占用者标签` | `Any` 或任意 `[Tag:名称]` |
+| `关系` | `Any` \| `Self` \| `Ally` \| `Enemy` |
+| `可见性` | `Any` \| `Visible` \| `Hidden`（按移动者所属 House 观测） |
+| `决定` | `Block`（禁止通过） \| `Cost(n)`（加 `n` 倍正交代价，原有准入不变） \| `Prospective(n)`（搜索期预判可通过，常配合 `OnContact` 开门移除门体后再实际进格） |
+
+---
+
+## 5. `[Locomotor]` 自由空间飞行、弹道与三维冲量
+
+`Mode=Flight`（受控飞行器）与 `Mode=Ballistic`（抛射体）共用三维向量运动核与共享碰撞预算：
+
+```ini
+[Locomotor:ArcShell]
+Mode=Ballistic
+Trajectory=Arc
+Height=2
+FlightTime=12
+Scatter=0.25
+
+[Locomotor:HoverGunship]
+Mode=Flight
+Speed=0.35
+MinSpeed=0
+TurnRate=0.25
+PreferredHeight=2
+LiftRate=0.2
+CirclingRadius=4
+```
+
+### 完整向量运动字段表
+
+| 字段 | 类型 / 范围 | 缺省值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `Speed` / `MinSpeed` | `(0, 1]` / `>=0`（且 `<= Speed`） | `1` / `0` | 推进速度与最小速度下限（格/帧） |
+| `TurnRate` | `0..1`（浮点/定点，切向步长） | `0` | 向量模式下为 `0..1`（`0` = 立即转向），**与地面模式的整数 0..32768 不同** |
+| `Acceleration` / `Drag` / `Gravity` | `>=0` / `0..1` / `>=0` | `0` / `0` / `0` | 加速、阻尼比例、向下重力（每帧每格） |
+| `MaxFallSpeed` | `>=0` | 最大定点 | 垂直下落上限 |
+| `PreferredHeight` / `LiftRate` | `>=0` / `>=0` | `0` / `0` | 相对脚下地形目标高度（格）及垂直调整速度；同时设 `MinSpeed=0, LiftRate>0, PreferredHeight>0` 为贴地悬停模式 |
+| `CirclingRadius` | `0..64`（仅 `Flight`） | `0` | 无航点目标时的盘旋半径 |
+| `Homing` / `HomingDelay` / `HomingAltitude` | `yes\|no` / 帧 / `>=0` | `no` / `0` / `0` | 追踪开关、延迟激活帧、高度门槛 |
+| `BallisticAim` / `FlightTime` | `yes\|no` / `0..65535` | `no` / `0` | 反解到达目标的弹道初速度（启用时须 `0 < FlightTime <= Lifetime`） |
+| `InitialAim` / `LaunchVelocity` | `Full\|Horizontal\|None` / `Vector3(x,y,z)` | `Full` / `(0,0,0)` | 发射初速方向与叠加速度向量 |
+| `Scatter` / `Lifetime` | `0..64` / `1..65535` | `0` / `3600` | 水平落点散布半径、最大寿命（受控 `Flight` 须保持默认寿命） |
+| `BlockedByTerrain` / `BlockedByTags` | `yes\|no` / 最多 8 个 Tag | `no` / 空 | 扫掠沿途地形或实体柱体（依被撞实体 `Collider.Height` 判定）；撞击提前终止派发 `OnReachTarget` |
+| `Trajectory` / `Height` | `Linear\|Arc\|Guided\|Vertical\|Raise` / `0..1024` | 无 | 传统弹道简写语法，编译期自动展开为上述向量参数 |
+
+### 冲量与状态覆盖移动器
+- **冲击与抛飞**：`Eff_ApplyImpulse(目标, 原点, x, y, z, 径向量[, 移动器])`。向实体施加三维世界偏移与径向冲量（正推开、负拉近）。
+- **状态覆写移动器**：`[Status:名称]` 配 `OverrideLocomotor=移动器名` 与可选 `OverridePriority=<整数>`（默认 `0`，高优先级胜出；同最高优先级指向不同移动器报冲突）。地面实体未显式指定移动器受到冲量且挂载可控 `Flight` 覆写时可动态切换空中导引，撤销覆写且安全落地后派发 `OnLanded`，落点全阻时停留空中并派发 `OnLandingBlocked`。
+- **绝对高度标尺**：逻辑 `z` 单位为世界格，**每 1 级地图地形高度 = `13/32` 世界格**（客户端按每格 60×30 像素、每级高 15 像素投影）。

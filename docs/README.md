@@ -1,72 +1,49 @@
 # VERA Atomic 文档总索引
 
-> 当前格式为 **Rules V35 / State Hash V46 / Replay V46**。[路线图](roadmap.md)记录历史基线、回放及各项验收边界。
+> 当前格式基线：**Rules V35 / State Hash V46 / Replay V46** · [项目概览](../README.md) · [工程约束](../AGENTS.md)
 
-> [项目概览](../README.md) · [工程约束](../AGENTS.md) · [手测与四档测试](manual-testing.md)
-
-测试入口分为 `ci`、`gpu`、`retail`、`scale`。窗口客户端通过 `scripts/play.ps1` 启动，前置条件和各档参数见手测说明。
-
-仿真源码按七个领域组织，职责见[架构图](architecture.md#仿真源码组织)。本次整理的完整门禁、回放和 CI 状态见[路线图](roadmap.md#当前基线与阶段总览)。
+文档按**「Mod 创作者 INI 说明书」**、**「引擎开发与架构参考」**与**「路线图与历史归档」**三层组织；所有配置字段均经源码静态校验，验收记录严格区分**静态编译**、**无头回放 / 规模采样**与**用户窗口手感**三类证据边界。
 
 ---
 
-## 1. 宪章、总规格与路线图
+## 1. Mod 创作者纯 INI 说明书（`docs/manual/`）
+
+| 章节 | 内容覆盖 |
+| :--- | :--- |
+| [01 · 上手、沙盒与规则分层](manual/01-quickstart.md) | 零编程定位、`$env:VERA_ASSET_ROOT` 与 `./scripts/play.ps1`、`yr-sandbox` 布局与专题场景、INI 分层与 `[#include]`、`F3`/`F5` 调试与排错 |
+| [02 · 泛对象、组件、作用域与地图](manual/02-entities-and-world.md) | `[Entity]` 组件与 `AutoNameTag`、`[Tag]` 5 级与 `[Counter]` 4 级作用域、容器/挂点/蓝图/变形/归属、`TileResource`/`CellQuery`/`CellPlacement`、`scene.ini` |
+| [03 · 移动器、寻路、桥梁与飞行](manual/03-movement-and-map.md) | `[Locomotor]` 地面与瞬移、`[Pathfinding]` 全参数表（含默认对齐参数）、`SubCellSlots`、`NavClearance`、`[SurfaceSpan]`/`[SurfaceLink]` 桥梁隧道、威胁图、`PassageRules`、三维 `Flight`/`Ballistic` 与 `Eff_ApplyImpulse` |
+| [04 · 战斗、伤害、状态与 ECA 全表](manual/04-combat-and-status.md) | `[Armor]`/`[Warhead]`/`[ElevationModel]`、`[WeaponSlot]`/`[SearchArea]`/`[Filter]`、8 步同步伤害管线、`[ValueExpr]`、`[Status]`、隐形反隐、`[TileEffect]` 与全部 `EventOp`/`ConditionOp`/`EffectOp` 速查表 |
+| [05 · 泛技能、生产队列、经济与 AI](manual/05-abilities-and-econ.md) | `[Ability]`/`[CastStep]` 选点与研发、`[QueueManager]`（`Entity`/`House`）、`[DataLink]`（`Keep`/`Detach`/`Transfer`）、`RouteCycle` 采矿循环、胜负事件与 `[Commander]`/`[Order]` 遭遇战 AI |
+| [06 · 视觉、音频 EVA、UI 画布与操控](manual/06-visuals-audio-ui.md) | `visuals.ini`（VXL/SHP/Layer/Sequence/粒子/光斑/碎片）、`audio.ini`/EVA/本地化、`UiCanvas` 纯 INI 画布与 `[Sidebar]`、RTS 默认键位与 `--hotkeys` |
+| [07 · `@Preset` 宏系统与配方手册](manual/07-presets-cookbook.md) | `@Preset`/`PresetSection`/`PresetBinding`/`PresetCompat` 语法、六大内置成品预设，以及雷达奖励/油井/工具箱/研发纯 INI 拼装范例 |
+
+---
+
+## 2. 引擎规格、路线图与开发参考（`docs/reference/`）
 
 | 文档 | 内容说明 |
 | :--- | :--- |
-| [工程约束合同](../AGENTS.md) | 终端零编程、纯局内边界、三大统一支柱、仿真确定性、文件/升版上限与评审合并铁律 |
-| [总规格书与长期蓝图](atomic-engine-spec.md) | 项目初心与基本约定、三大统一支柱与务实工程权衡、8-Crate 拓扑、VERA20K 复用分层、CnCNet 边界与 10 大原子原语 |
-| [开发路线图与验收状态](roadmap.md) | 当前基线总览、M0–M4b 与 Locomotor V2 已勾选项、M4c/M5/M6/V2 待办里程碑与实测记录 |
-| [架构图纸](architecture.md) | 模块数据流图、Cargo 依赖边界矩阵、深度缓冲渲染与各运行阶段衔接 |
+| [总规格书与长期蓝图](atomic-engine-spec.md) | 项目初心、三大统一支柱、务实工程权衡、8-Crate 架构、10 大原子原语与 12 条工程宪章 |
+| [开发路线图与验收状态](roadmap.md) | 当前基线总览、M0–M5-2 已完成项、紧接专题 **M5-P（YR 表现层对齐）** 与 M5-3..5 / M6 / V2 规划 |
+| [架构图纸](reference/architecture.md) | 模块数据流图、Cargo 依赖矩阵、仿真 7 域组织与 `app`/`window` 边界 |
+| [原语契约与内部运行机制](reference/primitive-contracts.md) | 编译与初始化门控、帧内阶段顺序、空间索引 ADR 契约、工作预算上限与 Rules V35 二进制编码 |
+| [CnCNet 接入与四档测试指南](reference/cncnet-and-testing.md) | CnCNet L1 `-SPAWN` 配置、`.github/scripts/test.ps1` 四档矩阵（`ci`/`gpu`/`retail`/`scale`）与黄金录像更新规程 |
+| [KratosPP 能力对照备忘](reference/kratospp-gap-analysis.md) | 后期扩展能力差距对照与纯 INI `@Preset` / 元逻辑演进方向 |
 
-## 2. 原语契约与规则编译
+---
 
-| 文档 | 内容说明 |
-| :--- | :--- |
-| [原语接口契约](primitive-contracts.md) | 十类核心原语的所有权、阶段顺序、坐标交接、生命周期与跨线程表现边界 |
-| [规则编译器说明](rule-compiler.md) | 分层 INI 与 `[#include]`、`@Preset` 宏与旧键展开、静态环检查、数值编码、`[Pathfinding]`、桥梁与隧道表面、净空、地形材料与方向查询 |
-| [主动技能](abilities.md) | 有地图的多段选点、费用模式、捕获组、取消退款与因果追踪 |
-| [生产与经济](production.md) | 双模生产队列（`Scope=Entity` / `Scope=House`）、分期扣费与停表、`BuildSpeed` 与工厂数据链 |
-| [容器、挂点与拓扑](topology.md) | 离散 `Container`、在图旋转 `Attachment`、蓝图占地、变形继承与归属控制 |
-| [状态与预设组合](status.md) | 稀疏 `Status` 生命周期、修饰器栈、周期脉冲、同步伤害响应与状态预设回归 |
-
-## 3. 战斗、弹道、移动与瓦片机制
+## 3. 历史证据归档（`docs/archive/`）
 
 | 文档 | 内容说明 |
 | :--- | :--- |
-| [自动武器与冷却预算](automatic-weapons.md) | 武器槽位选择、连射 `Burst`/`BurstDelay`、多格建筑测距、冷却计算与预算上限 |
-| [伤害原语与数值表达式](damage-primitives.md) | 同步可改写伤害阶段、有界定点 `ValueExpr`、护甲继承查表与 `CasterHouse` 阵营归属 |
-| [串联效果与同桶语义](effect-sequences.md) | `Set` 合并写入、`Sequence` 同帧分阶段提交、事件重命名回归与派生预算熔断 |
-| [向量弹道、溅射与碰撞](projectile-flight.md) | 统一 3D 向量运动、三维冲量 `Eff_ApplyImpulse`、沿途地表/墙体碰撞、通用碾压与弹头溅射 |
-| [瓦片信号与战斗回放](tile-effects.md) | 稀疏地格信号区（辐射/医疗）、周期刷新以及 500 帧战斗黄金录像契约 |
-| [战术自治与可见性](tactical-autonomy.md) | 全玩家共享采集循环、地面散开与受击还击、隐形可见性与观察过滤、自动索敌护甲过滤 |
-| [遭遇战底座契约](skirmish-foundation.md) | 分期生产、稀疏瓦片资源再生、`[ElevationModel]` 高地修正、矩形占地与可破坏占格实体 |
-
-## 4. 局内体验、AI、表现与 CnCNet 适配
-
-| 文档 | 内容说明 |
-| :--- | :--- |
-| [RTS 操控、落位与胜负](rts-controls.md) | 默认键表与 `--hotkeys` 覆盖、上下文指令、小地图、编组、巡逻与数据化胜负规则 |
-| [局内 HUD 画布配置](ui-layout.md) | 纯 INI 画布节点、资源与官方预设、可编译示例及验收范围 |
-| [沙盒局内侧栏配置](../crates/engine-client/scenarios/yr-sandbox/sidebar.ini) | 沙盒当前使用的 INI 侧栏 |
-| [沙盒手测入口](manual-testing.md) | 启动、录像校验、场景与调试按键 |
-| [Anytown 历史验收](anytown-skirmish.md) | 已退役场景的历史证据 |
-| [SHP / VXL 渲染源码历史对照](archive/shp-vxl-render-comparison.md) | 历史工作树上的静态对照与待验收项，不能替代当前窗口或性能验证 |
-| [数据驱动遭遇战 AI](skirmish-ai.md) | 指挥官 INI 语法、旧 `AIBasePlanningSide`/`TeamType`/`AIScript`/`AITrigger` 映射、双 AI 无头及零售整局验收 |
-| [声明式音频与 EVA 调度](presentation-audio.md) | `.wav`/`audio.bag`/`audio.idx` 解码、并发上限、冷却优先级、EVA 队列及本地设备输出 |
-| [扩展表现与地图实体](extended-effects.md) | 状态染色 `Paintball`、渐淡点光斑、有界 `VoxelAnim` 碎片、工具箱与可燃树木纯 INI 回归 |
-| [CnCNet L1 本地场景启动](cncnet-l1.md) | 外部 CnCNet 启动器 `-SPAWN` / `spawn.ini` 适配契约、边界隔离与本地实测范围 |
-
-## 5. 架构决策记录（ADR）
-
-| 文档 | 内容说明 |
-| :--- | :--- |
-| [具名效果叶与多级引用](adr-named-effect-leaves.md) | 事件与自动武器复用具名 `Op` 叶效果、保留三锚点上下文与工作预算的决策记录 |
-| [空间查询、筛选与冷却顺序](adr-search-filter-cooldown.md) | 分块空间索引、交互标签分桶 `IndexTag`、`SearchArea` 排序截断与零浪费冷却顺序 |
+| [历史版本与规模验收归档](archive/release-history.md) | M0–M5-2 历代格式版本号（V1–V34）、历史黄金录像哈希与 2 万实体规模对比日志 |
+| [Anytown 历史对局档案](archive/anytown-skirmish.md) | 已退役 `anytown` / `classic-ai` 场景的历史验收记录与截图 |
+| [SHP / VXL 渲染源码静态对照](archive/shp-vxl-render-comparison.md) | 对照历史工作树的渲染与素材静态分析归档（供推进 `M5-P` 参考） |
 
 ---
 
 ## 文档维护约定
 
-- 每篇文档均须严格区分**静态编译通过**、**无头确定性回放验收**与**用户窗口手感 / 性能实测**三类证据边界。
-- 严禁将 `LOCAL.md` 中的任何本机绝对路径或受版权保护的零售资产写入本目录任意文件。
+- 每篇文档均须严格区分**静态编译通过**、**无头确定性回放 / 规模采样**与**用户窗口手感 / 性能实测**三类证据边界。
+- 严禁将 `LOCAL.md` 中的任何本机绝对路径、反编译地址或受版权保护的零售资产写入受跟踪文件。
