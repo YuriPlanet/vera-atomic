@@ -237,17 +237,46 @@ pub(super) fn compile(
         .map(|(_, value)| value.as_str())
         .unwrap_or("no")
     {
-        "yes" if !vxl => true,
+        "yes" => true,
         "no" => false,
         _ => {
-            return Err(error(
-                source,
-                section,
-                line,
-                "Shadow must be yes or no and requires SHP",
-            ));
+            return Err(error(source, section, line, "Shadow must be yes or no"));
         }
     };
+    let no_shadow = match fields
+        .remove("NoShadow")
+        .as_ref()
+        .map(|(_, value)| value.as_str())
+        .unwrap_or("no")
+    {
+        "yes" => true,
+        "no" => false,
+        _ => return Err(error(source, section, line, "NoShadow must be yes or no")),
+    };
+    let no_shadow = no_shadow || primary.is_some_and(|def| def.no_shadow);
+    let shadow = shadow && !no_shadow;
+    let shadow_index: u32 = number(fields, source, section, "ShadowIndex", 0)?;
+    if shadow_index >= 64 || (!vxl && shadow_index != 0) {
+        return Err(error(
+            source,
+            section,
+            line,
+            "ShadowIndex requires a VXL section below 64",
+        ));
+    }
+    let shadow_image = fields.remove("ShadowImage").map(|(_, image)| image);
+    let shadow_frame: u32 = number(fields, source, section, "ShadowFrame", 1)?;
+    if shadow_image.as_ref().is_some_and(|image| image.is_empty())
+        || (shadow_image.is_some() && vxl)
+    {
+        return Err(error(
+            source,
+            section,
+            line,
+            "ShadowImage requires a nonempty SHP filename on an SHP visual",
+        ));
+    }
+    let shadow_image = if no_shadow { None } else { shadow_image };
     if layer_name.is_some() && fields.contains_key("BodyTurnPerTick") {
         return Err(error(
             source,
@@ -530,6 +559,10 @@ pub(super) fn compile(
         depth_mode,
         depth_bias,
         shadow,
+        no_shadow,
+        shadow_index,
+        shadow_image,
+        shadow_frame,
         idle: animation.idle,
         body_turn_per_tick,
         impact_shake,

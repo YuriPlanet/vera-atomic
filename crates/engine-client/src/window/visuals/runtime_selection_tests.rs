@@ -9,6 +9,66 @@ use engine_schema::compile_ini;
 use std::sync::Arc;
 
 #[test]
+fn authored_resource_overlay_submits_its_paired_shadow() {
+    struct Paired;
+    impl ArchiveSource for Paired {
+        fn read(&self, name: &str, _: usize) -> Result<Option<SharedBytes>, AssetError> {
+            if name == "ore.pal" {
+                return Ok(Some(Arc::<[u8]>::from(vec![0; 768]).into()));
+            }
+            if name != "ore.shp" {
+                return Ok(None);
+            }
+            let mut bytes = Vec::new();
+            for word in [0_u16, 1, 1, 2] {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+            for offset in [56_u32, 57] {
+                for word in [0_u16, 0, 1, 1] {
+                    bytes.extend_from_slice(&word.to_le_bytes());
+                }
+                bytes.extend_from_slice(&[0; 12]);
+                bytes.extend_from_slice(&offset.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[1, 2]);
+            Ok(Some(Arc::<[u8]>::from(bytes).into()))
+        }
+    }
+    let compiled =
+        compile_ini("rules.ini", "[TileResource:Ore]\nCapacity=10\nInterval=1\n").unwrap();
+    let config = VisualConfig::compile(
+        "visual.ini",
+        "[ResourceVisual:Ore]\nImage=ore.shp\nPalette=ore.pal\nShadow=yes\n",
+        &compiled.rules,
+        &compiled.symbols,
+    )
+    .unwrap();
+    let mut visuals = SceneVisuals::load(config, &Paired, None).unwrap();
+    let mut frame = packet(1, &[]);
+    frame.resources = vec![engine_render_proto::ResourceCell {
+        x: 0,
+        y: 0,
+        height: 0,
+        resource: 0,
+        amount: 10,
+        capacity: 10,
+    }]
+    .into();
+    visuals.update(&frame, &[], &[]).unwrap();
+    assert_eq!(visuals.sprites.instances.len(), 2);
+    assert!(visuals.sprites.instances[0].frame.darken());
+    assert!(visuals.sprites.instances[0].frame.terrain_darken());
+    assert!(!visuals.sprites.instances[1].frame.darken());
+    assert!(
+        visuals
+            .sprites
+            .instances
+            .iter()
+            .all(|sprite| sprite.pick_through)
+    );
+}
+
+#[test]
 fn primary_pick_policy_survives_missing_optional_art_and_box_selection() {
     let compiled = compile_ini("pick.ini", "[Entity:Unit]\n[Entity:Crate]\n").unwrap();
     for image in ["practice.shp", "missing.shp"] {

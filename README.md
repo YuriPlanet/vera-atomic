@@ -2,7 +2,7 @@
 
 **License:** `GPL-3.0-only` · **Language:** Rust (`Edition 2024`) · **Scale Target:** `32 Players / 20,000 Entities` · **Platforms:** `Windows / Linux`
 
-VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mod 创作者**的**原子化 INI 驱动局内 RTS 引擎**。它保留红警经典的格网微操手感，直接复用现有 `MIX / SHP / VXL / HVA / TMP / PAL / .map` 资源与外部 CnCNet 启动器（**本仓库严格只负责局内引擎，不实现局外大厅、房间或主菜单壳 UI**）；Mod 作者无需编写任何编程语言，即可通过泛对象、泛技能、通用向量/格网运动器与 `@Preset` 自由拼装玩法。
+VERA Atomic 是用 Rust 构建的 **Atomic 原生 INI 驱动局内 RTS 引擎**，服务喜欢红色警戒的 Mod 创作者。Mod 作者通过高级 INI 标签和预设组合玩法，引擎开发者维护 `@Preset` / `PresetCompat`。引擎保留经典格网微操、二进制原版素材解码和外部 CnCNet 薄协议。原版 INI 与旧地图规则由 M6 外部离线批处理工具迁移，现有外围读取在迁出前冻结。
 
 > **当前格式基线**：**Rules V35 / State Hash V46 / Replay V46** · [开发路线图](docs/roadmap.md) · [INI 完整说明书](docs/manual/01-quickstart.md)
 
@@ -14,7 +14,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 | :--- | :--- | :--- |
 | **规则与编译** | 分层 INI 与 `[#include]`、`@Preset`/`PresetCompat` 展开、`AutoNameTag`、静态环检查、`ValueExpr`、`Pathfinding`/`SurfaceSpan`/`SurfaceLink`/`PassageRules`/`NavClearance` 及版本化数值编码（V35） | 发布态去符号 `.vrules` 与 RA2/Ares/Phobos 迁移脚本（M6） |
 | **仿真与确定性** | Q32.32 定点数、`EntityStore`、`Sequence` 阶段屏障、三阶段同步伤害钩子、双模 `QueueManager`、`DataLink`（`Keep`/`Detach`/`Transfer`）、多段选点技能、采集 `RouteCycle`、3D `VectorBody` 与冲量、`gamemd` 默认对齐寻路 + `SurfaceId` 桥隧 + 4×4 威胁 + `PassageRules` | M5-3 32 玩家迷雾、M5-4 只读阶段并行与 M5-5 规范态快照 |
-| **地图与资产** | 原版 `.map` 导入、`ArchiveSource`（目录 / `.mix`）、MIX/SHP/VXL/HVA/TMP/PAL/CSF 及 WAV/BAG/IDX 只读解码、`yrsandbox.map` 合成无头投影与零售一致校验 | `.vpak` 容器与离线内容指纹（M6） |
+| **地图与资产** | 冻结中的零售 `.map` 外围导入、`ArchiveSource`（目录 / `.mix`）、MIX/SHP/VXL/HVA/TMP/PAL/CSF 及 WAV/BAG/IDX 只读解码、`yrsandbox.map` 合成无头投影与零售一致校验 | 外部离线迁移与 `.vpak` 容器及内容指纹（M6） |
 | **客户端与联机** | `RenderFramePacket` / `UiBindingPacket`、15 TPS+亚帧插值、`cpal` 音频/EVA、SHP/VXL 深度渲染、Cameo 与纯 INI `UiCanvas` 画布、拖线/锁阵编队、F3 因果追踪与 F5 热重载、CnCNet L1 `-SPAWN` | **M5-P YR 表现层对齐（光影/VXL 阴影/SHP 爆炸动画/建筑多态）**、实机手感验收与 M5-5 CnCNet L2 锁步联机 |
 
 ---

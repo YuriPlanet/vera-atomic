@@ -10,6 +10,61 @@ use std::{
 };
 
 #[test]
+fn headless_compiles_visual_lighting_and_ignores_map_lighting_text() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("vera-visual-light-{}-{unique}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let map = root.join("test.map");
+    let visuals = root.join("visuals.ini");
+    let original = fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/yr-sandbox/yrsandbox.map"),
+    )
+    .unwrap();
+    assert!(original.contains("Ambient=1.000000"));
+    fs::write(&visuals, "[Lighting]\nAmbient=.4\nRed=.8\n").unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_vera-headless"))
+            .args(["run", "--scenario", "yr-sandbox", "--map"])
+            .arg(&map)
+            .arg("--visuals")
+            .arg(&visuals)
+            .arg("0")
+            .output()
+            .unwrap()
+    };
+    fs::write(&map, original.replace("Ambient=1.000000", "Ambient=.2")).unwrap();
+    let first = run();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    fs::write(
+        &map,
+        original.replace("Ambient=1.000000", "Ambient=invalid"),
+    )
+    .unwrap();
+    let second = run();
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert_eq!(first.stdout, second.stdout);
+    fs::write(&visuals, "[Lighting]\nAmbient=NaN\n").unwrap();
+    let invalid = run();
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("visuals.ini:2"));
+    fs::remove_file(map).unwrap();
+    fs::remove_file(visuals).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
 fn spawn_inspection_uses_new_verb_and_old_alias_is_rejected() {
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cncnet-l1");
     let output = Command::new(env!("CARGO_BIN_EXE_vera-headless"))

@@ -48,6 +48,7 @@ fn artwork_atlas_has_guard_and_uses_decoded_offsets_at_cell_height() {
         }],
     };
     let tile = TileImage {
+        ramp: None,
         width: 2,
         height: 3,
         offset_x: -3,
@@ -95,6 +96,7 @@ fn artwork_culling_uses_expanded_image_bounds() {
     };
     let art = TerrainArt {
         tiles: vec![TileImage {
+            ramp: None,
             width: 60,
             height: 30,
             offset_x: -160,
@@ -449,6 +451,7 @@ fn mapped_sprite_skips_only_its_placeholder_and_effects_batch() {
             position: [0.0; 3],
             opacity: 1.0,
             tint: [1.0; 3],
+            lighting: [1.0; 4],
             primary: true,
             pickable: true,
             pick_through: false,

@@ -4,9 +4,10 @@
 //! Cached sprite materials and depth-tested world-space quads.
 use super::*;
 use crate::sprite::{DepthMode, SpriteFrame, SpriteInstance, SpriteScene};
-use std::collections::{HashMap, hash_map::Entry};
-
-const MATERIAL_BYTES: usize = 128 * 1024 * 1024;
+mod materials;
+#[cfg(test)]
+use materials::MATERIAL_BYTES;
+use materials::{Material, Materials};
 
 const SHADER: &str = r#"
 struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
@@ -14,26 +15,37 @@ struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
 @group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var picture_sampler: sampler;
 @group(1) @binding(2) var depth_picture: texture_2d<f32>;
-struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) opacity: f32, @location(4) tint: vec3<f32> };
-struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) depth: f32, @location(2) opacity: f32, @location(3) tint: vec3<f32> };
+struct Input { @location(0) position: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) depth: f32, @location(3) opacity: f32, @location(4) tint: vec3<f32>, @location(5) lighting: vec4<f32> };
+struct Output { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) depth: f32, @location(2) opacity: f32, @location(3) tint: vec3<f32>, @location(4) lighting: vec4<f32> };
 struct Fragment { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
 @vertex fn vs_main(v: Input) -> Output {
     var o: Output;
     let p = (v.position - camera.center_zoom.xy) * camera.center_zoom.z;
     o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, 0.0, 1.0);
-    o.uv = v.uv; o.depth = v.depth; o.opacity = v.opacity; o.tint = v.tint;
+    o.uv = v.uv; o.depth = v.depth; o.opacity = v.opacity; o.tint = v.tint; o.lighting = v.lighting;
     return o;
 }
-@fragment fn fs_main(v: Output) -> Fragment {
+fn sample_sprite(v: Output) -> Fragment {
     var o: Fragment;
     o.color = textureSample(picture, picture_sampler, v.uv);
-    o.color = vec4<f32>(o.color.rgb * v.tint, o.color.a);
+    o.color = vec4<f32>(o.color.rgb * v.tint * v.lighting.rgb * v.lighting.a, o.color.a);
     o.color.a *= v.opacity;
     if (o.color.a <= 0.0) { discard; }
     let dims = textureDimensions(depth_picture);
     let at = clamp(vec2<i32>(v.uv * vec2<f32>(dims)), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1));
     let local = textureLoad(depth_picture, at, 0).r;
     o.depth = clamp(1.0 - (v.depth + local - camera.size.z) * camera.size.w, 0.0, 1.0);
+    return o;
+}
+@fragment fn fs_main(v: Output) -> Fragment {
+    return sample_sprite(v);
+}
+@fragment fn fs_darken(v: Output) -> Fragment {
+    var o = sample_sprite(v);
+    // White on an sRGB target becomes 0.5 encoded; other values retain
+    // a constant linear-light multiplier, so their encoded ratios can differ.
+    let factor = 1.0 - o.color.a * (1.0 - 0.21404114);
+    o.color = vec4<f32>(vec3<f32>(factor), o.color.a);
     return o;
 }
 "#;
@@ -46,67 +58,20 @@ struct SpriteVertex {
     depth: f32,
     opacity: f32,
     tint: [f32; 3],
+    lighting: [f32; 4],
 }
 
-struct Material {
-    frame: Arc<SpriteFrame>,
-    bind_group: wgpu::BindGroup,
-}
 struct Batch {
     material: usize,
     range: std::ops::Range<u32>,
     transparent: bool,
 }
 
-#[derive(Default)]
-struct Materials {
-    entries: HashMap<usize, Material>,
-    bytes: usize,
-}
-
-impl Materials {
-    fn prepare(
-        &mut self,
-        item: &SpriteInstance,
-        upload: impl FnOnce(Arc<SpriteFrame>) -> Material,
-    ) -> Result<Option<usize>, Box<dyn Error>> {
-        if item.position.iter().any(|p| !p.is_finite())
-            || !item.opacity.is_finite()
-            || item.tint.iter().any(|p| !p.is_finite())
-        {
-            return Err("invalid sprite frame or world position".into());
-        }
-        if item.opacity <= 0.0 {
-            return Ok(None);
-        }
-        self.prepare_frame(&item.frame, upload).map(Some)
-    }
-
-    fn prepare_frame(
-        &mut self,
-        frame: &Arc<SpriteFrame>,
-        upload: impl FnOnce(Arc<SpriteFrame>) -> Material,
-    ) -> Result<usize, Box<dyn Error>> {
-        let key = Arc::as_ptr(frame) as usize;
-        if let Entry::Vacant(entry) = self.entries.entry(key) {
-            if !frame.valid() {
-                return Err("invalid sprite frame".into());
-            }
-            let size = frame.rgba.len() + frame.depth.len() * 4;
-            if self.bytes.saturating_add(size) > MATERIAL_BYTES {
-                return Err("sprite GPU cache budget exhausted".into());
-            }
-            entry.insert(upload(Arc::clone(frame)));
-            self.bytes += size;
-        }
-        Ok(key)
-    }
-}
-
 pub(super) struct Sprites {
     layout: wgpu::BindGroupLayout,
     opaque: wgpu::RenderPipeline,
     transparent: wgpu::RenderPipeline,
+    darken: wgpu::RenderPipeline,
     overlay: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     materials: Materials,
@@ -114,6 +79,7 @@ pub(super) struct Sprites {
     buffer: wgpu::Buffer,
     capacity: u64,
     batches: Vec<Batch>,
+    terrain_batches: usize,
     overlay_buffer: wgpu::Buffer,
     overlay_capacity: u64,
     overlay_materials: Vec<Option<usize>>,
@@ -191,19 +157,27 @@ impl Sprites {
             bind_group_layouts: &[Some(camera), Some(&layout)],
             immediate_size: 0,
         });
+        let shader_source = if format.is_srgb() {
+            SHADER.to_owned()
+        } else {
+            SHADER.replace("0.21404114", "0.5")
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sprite shader"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(shader_source.into()),
         });
-        let pipeline = |write, compare| {
+        let pipeline = |write, compare, darken| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sprite"), layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<SpriteVertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32, 4 => Float32x3] })] },
-            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32, 4 => Float32x3, 5 => Float32x4] })] },
+            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some(if darken { "fs_darken" } else { "fs_main" }), compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(if darken { wgpu::BlendState {
+                    color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::Src, operation: wgpu::BlendOperation::Add },
+                    alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+                }} else { wgpu::BlendState::ALPHA_BLENDING }), write_mask: wgpu::ColorWrites::ALL })] }),
             primitive: Default::default(), depth_stencil: Some(depth_state(write, compare)),
             multisample: Default::default(), multiview_mask: None, cache: None,
         })
@@ -223,15 +197,17 @@ impl Sprites {
         });
         Self {
             layout,
-            opaque: pipeline(true, wgpu::CompareFunction::LessEqual),
-            transparent: pipeline(false, wgpu::CompareFunction::LessEqual),
-            overlay: pipeline(false, wgpu::CompareFunction::Always),
+            opaque: pipeline(true, wgpu::CompareFunction::LessEqual, false),
+            transparent: pipeline(false, wgpu::CompareFunction::LessEqual, false),
+            darken: pipeline(false, wgpu::CompareFunction::LessEqual, true),
+            overlay: pipeline(false, wgpu::CompareFunction::Always, false),
             sampler,
             materials: Materials::default(),
             overlay_cache: Materials::default(),
             buffer,
             capacity,
             batches: Vec::new(),
+            terrain_batches: 0,
             overlay_buffer,
             overlay_capacity: capacity,
             overlay_materials: Vec::new(),
@@ -276,6 +252,8 @@ impl Sprites {
             .values()
             .map(|material| material.frame.rgba.len() + material.frame.depth.len() * 4)
             .sum();
+        self.overlay_cache
+            .begin_frame(textures.iter().take(visible).map(|texture| &texture.frame));
         let mut material_failure = false;
         for (index, texture) in textures.iter().enumerate() {
             if index >= visible {
@@ -319,6 +297,7 @@ impl Sprites {
                 depth: 0.0,
                 opacity: 1.0,
                 tint: [1.0; 3],
+                lighting: [1.0; 4],
             };
             let corners = [
                 make([x0, y0], [u0, v0]),
@@ -382,6 +361,13 @@ impl Sprites {
         let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let mut next = Materials::default();
+        next.begin_frame(
+            scene
+                .instances
+                .iter()
+                .filter(|item| item.opacity > 0.0)
+                .map(|item| &item.frame),
+        );
         let loaded = scene.instances.iter().try_for_each(|item| {
             let max = device.limits().max_texture_dimension_2d;
             if item.frame.width > max || item.frame.height > max {
@@ -401,6 +387,7 @@ impl Sprites {
         }
         self.materials = next;
         self.batches.clear();
+        self.terrain_batches = 0;
         Ok(())
     }
 
@@ -428,11 +415,20 @@ impl Sprites {
             .ok_or("sprite vertex count overflow")?;
         super::buffer_limit::bytes_for::<SpriteVertex>(count, device.limits().max_buffer_size)?;
         self.batches.clear();
+        self.terrain_batches = 0;
         let mut vertices = Vec::with_capacity(count);
         let mut instances = Vec::with_capacity(instance_count);
         let layout = &self.layout;
         let sampler = &self.sampler;
         let mut material_failure = false;
+        self.materials.begin_frame(
+            scene
+                .instances
+                .iter()
+                .take(instance_count)
+                .filter(|item| item.opacity > 0.0)
+                .map(|item| &item.frame),
+        );
         for (index, item) in scene.instances.iter().take(instance_count).enumerate() {
             let max = device.limits().max_texture_dimension_2d;
             let prepared = if item.frame.width > max || item.frame.height > max {
@@ -461,7 +457,10 @@ impl Sprites {
             self.warned_world_material = false;
         }
         instances.sort_by(|(ia, a, _, ta), (ib, b, _, tb)| {
-            ta.cmp(tb)
+            b.frame
+                .terrain_darken()
+                .cmp(&a.frame.terrain_darken())
+                .then(ta.cmp(tb))
                 .then_with(|| {
                     if *ta {
                         mode.at(a.position).total_cmp(&mode.at(b.position))
@@ -487,6 +486,7 @@ impl Sprites {
                 depth: mode.at(item.position),
                 opacity: item.opacity.clamp(0.0, 1.0),
                 tint: item.tint.map(|value| value.clamp(0.0, 1.0)),
+                lighting: item.lighting.map(|value| value.clamp(0.0, 2.0)),
             };
             let corners = [
                 make(min, [0.0, 0.0]),
@@ -510,6 +510,11 @@ impl Sprites {
                 });
             }
         }
+        self.terrain_batches = self.batches.partition_point(|batch| {
+            self.materials.entries[&batch.material]
+                .frame
+                .terrain_darken()
+        });
         let data = bytemuck::cast_slice(&vertices);
         if data.len() as u64 > self.capacity {
             self.capacity = super::buffer_limit::capacity(
@@ -604,12 +609,36 @@ impl Sprites {
     }
 
     pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, camera: &wgpu::BindGroup) {
+        self.draw_phase(pass, camera, false);
+    }
+
+    pub(super) fn draw_terrain_shadows(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        camera: &wgpu::BindGroup,
+    ) {
+        self.draw_phase(pass, camera, true);
+    }
+
+    fn draw_phase(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        camera: &wgpu::BindGroup,
+        terrain_darken: bool,
+    ) {
         pass.set_bind_group(0, camera, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
-        for batch in &self.batches {
+        let batches = if terrain_darken {
+            &self.batches[..self.terrain_batches]
+        } else {
+            &self.batches[self.terrain_batches..]
+        };
+        for batch in batches {
             let material = &self.materials.entries[&batch.material];
             let _keep_frame_alive = &material.frame;
-            pass.set_pipeline(if batch.transparent {
+            pass.set_pipeline(if material.frame.darken() {
+                &self.darken
+            } else if batch.transparent {
                 &self.transparent
             } else {
                 &self.opaque
@@ -639,6 +668,7 @@ mod tests {
             position: [0.5, 0.5, 0.0],
             opacity: 1.0,
             tint: [1.0; 3],
+            lighting: [1.0; 4],
             primary: true,
             pickable: true,
             pick_through: false,
@@ -694,5 +724,75 @@ mod tests {
             .unwrap();
         assert_eq!(sprites.materials.bytes, 8);
         assert_eq!(sprites.draw_counts(), (1, 0));
+    }
+
+    #[test]
+    #[ignore = "requires a graphics adapter"]
+    fn materials_evict_idle_frames_but_keep_the_whole_current_draw() {
+        let adapter = pollster::block_on(
+            wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default()),
+        )
+        .unwrap();
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        let (_, layout, _) = camera_bindings(&device);
+        let mut sprites = Sprites::new(&device, &layout, wgpu::TextureFormat::Rgba8UnormSrgb);
+        sprites.materials.max_bytes = 16;
+        let a = instance(50);
+        let b = instance(100);
+        let weak_b = Arc::downgrade(&b.frame);
+        let first = SpriteScene {
+            instances: vec![a.clone(), b],
+        };
+        sprites
+            .prepare(&device, &queue, &first, DepthMode::Placeholder)
+            .unwrap();
+        drop(first);
+        let c = instance(150);
+        // The old A appears after the new C, so it must be protected before
+        // the preparation loop starts, not only when it is encountered.
+        let second = SpriteScene {
+            instances: vec![c, a],
+        };
+        sprites
+            .prepare(&device, &queue, &second, DepthMode::Placeholder)
+            .unwrap();
+        assert!(weak_b.upgrade().is_none());
+        assert_eq!(sprites.materials.bytes, 16);
+        assert_eq!(sprites.materials.entries.len(), 2);
+        assert_eq!(sprites.draw_counts(), (2, 0));
+
+        let mut oversized = second;
+        oversized.instances.push(instance(200));
+        sprites
+            .prepare(&device, &queue, &oversized, DepthMode::Placeholder)
+            .unwrap();
+        assert!(sprites.warned_world_material);
+        assert_eq!(sprites.materials.entries.len(), 2);
+        assert_eq!(sprites.draw_counts(), (2, 0));
+
+        // With bytes unconstrained, the independent entry limit still evicts
+        // an idle frame while protecting a later frame in this same draw.
+        let old_c = Arc::downgrade(&oversized.instances[0].frame);
+        let keep = oversized.instances[1].clone();
+        drop(oversized);
+        sprites.materials.max_bytes = MATERIAL_BYTES;
+        sprites.materials.max_entries = 2;
+        let replacement = SpriteScene {
+            instances: vec![instance(220), keep],
+        };
+        sprites
+            .prepare(&device, &queue, &replacement, DepthMode::Placeholder)
+            .unwrap();
+        assert!(old_c.upgrade().is_none());
+        assert_eq!(sprites.materials.entries.len(), 2);
+        let mut over_count = replacement;
+        over_count.instances.push(instance(230));
+        sprites
+            .prepare(&device, &queue, &over_count, DepthMode::Placeholder)
+            .unwrap();
+        assert!(sprites.warned_world_material);
+        assert_eq!(sprites.materials.entries.len(), 2);
+        assert_eq!(sprites.draw_counts(), (2, 0));
     }
 }

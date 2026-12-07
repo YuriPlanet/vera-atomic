@@ -1,6 +1,6 @@
 # 06 · 视觉配置、音频 EVA、UI 画布与 RTS 操控
 
-表现层、音频与局内操控配置**完全与仿真解耦**：仅修改下列客户端 INI 不会破坏确定性与录像校验（在 `yr-sandbox` 中按 `F5` 可保持当前帧即时重载）。
+表现层、音频与局内操控配置和仿真解耦。仅修改下列客户端 INI 时，规则与录像校验保持一致。`yr-sandbox` 可以按 `F5` 在当前帧重载 Atomic 配置。原版 INI 与旧地图内联规则属于外部离线迁移输入。 [迁移路线图](../roadmap.md#m6-模组生态迁移工具与分发)
 
 ---
 
@@ -45,6 +45,13 @@ Remap=House
 | 亚帧、抖动与隐形 | `BodyTurnPerTick`（VXL 默认 `4096`，设 `0` 即时转向）、`ImpactShake=1..4`（重型命中微震像素）、`CloakFade`（引用渐隐/显形标签与帧数） |
 | 开火与粒子提示 | `FireFLH.<武器>=F,L,H`、`FireBeam.<武器>=yes`（3 帧光束）、`Particle.Trigger/Count/Ticks/Speed/Color`（`Trigger` 支持 `WeaponFired`、`ProjectileLaunch`、`ProjectileArrival`、`DamageApplied`、`EntityDestroyed`、`UnitProduced`、`BlueprintPlaced`；数量 1..16、寿命 1..600、速度 1..256） |
 | `[VisualEffects:名]` | 状态染色 `Tint.Tag`/`Tint.Color`/`Tint.Strength`；渐淡点光斑 `Light.Trigger`/`Radius`（leptons，256=1 格）/`Ticks`/`Color`；物理抛物碎片 `Debris.Trigger`/`Visual`（须为 `Remap=None` 的 VXL）/`Count`/`Ticks`/`Speed` |
+
+### 地图光照与对象阴影
+
+- Atomic `visuals.ini` 的 `[Lighting]` 用 `Ambient`、`Ground`、`Level` 决定各格亮度，用 `Red`、`Green`、`Blue` 调整颜色。两路值在材质着色时合成。数值范围为 `-2..=2`，`Ambient` 和三个颜色通道默认 `1`，`Ground` 和 `Level` 默认 `0`。省略该节时环境为中性，局部光源和对象附加亮度仍可单独配置。环境光以 `visuals.ini` 为唯一来源，旧 `.map` 中的同名节不参与计算。
+- `visuals.ini` 中的 `[Illumination:模板]` 可用 `ExtraLight` 调整对象自身亮度，范围为 `-2000..2000`，单位为千分之一。`AirborneSteps=yes` 让空中对象按每两级离地高度叠加一次 `Level`。`LightVisibility` 指定 `0..8192` leptons 的光源半径。`LightIntensity`、`LightRedTint`、`LightGreenTint`、`LightBlueTint` 的范围均为 `-2..2`，贡献随距离衰减。沙盒原稿包含可操作的灯光配置。 [yr-sandbox 的 `visuals.ini`](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
+- `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 HVA 第 0 帧投影。`ShadowIndex` 选择体素分节，`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
+- Atomic `visuals.ini` 使用 `[TerrainShadow:名称]` 声明地形投影。`TileIndex` 匹配当前地图已导入的瓦片索引 `0..=65534`，同一索引只配置一次。`Image` 是 `.shp` 遮罩素材名，`Frame` 是零基帧号，`Offset=x,y` 是从投影格到受影格的格偏移，每轴允许 `-8192..=8192`。四个字段均为必填。配置错误带源文件行号。资源覆层可在 `[ResourceVisual:资源]` 用 `Shadow=yes` 读取与成长阶段对应的 SHP 后半帧。 [地形阴影合成测试原稿](../../crates/engine-client/tests/fixtures/terrain-shadow.ini)
 
 ---
 

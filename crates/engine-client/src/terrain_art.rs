@@ -149,6 +149,7 @@ mod tests {
         // Packing rejects before copying; actual image-size validation is separate.
         let tiles = (0..50)
             .map(|_| TileImage {
+                ramp: None,
                 width: 512,
                 height: 512,
                 offset_x: 0,

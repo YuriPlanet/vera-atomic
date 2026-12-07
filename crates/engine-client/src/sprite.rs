@@ -32,6 +32,13 @@ pub fn gpu_depth(depth: f32, range: [f32; 2]) -> f32 {
     (1.0 - (depth - range[0]) / (range[1] - range[0]).max(1.0)).clamp(0.0, 1.0)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SpriteBlend {
+    Color,
+    Darken,
+    TerrainDarken,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpriteFrame {
     pub width: u32,
@@ -44,6 +51,7 @@ pub struct SpriteFrame {
     pub(crate) depth: Vec<f32>,
     depth_range: [f32; 2],
     transparent: bool,
+    blend: SpriteBlend,
 }
 
 impl SpriteFrame {
@@ -74,7 +82,29 @@ impl SpriteFrame {
             depth,
             depth_range,
             transparent,
+            blend: SpriteBlend::Color,
         }
+    }
+
+    /// Treat alpha as a destination-darkening mask instead of sprite color.
+    pub fn with_darken(mut self) -> Self {
+        self.blend = SpriteBlend::Darken;
+        self
+    }
+
+    #[cfg(feature = "app")]
+    pub(crate) fn with_terrain_darken(mut self) -> Self {
+        self.blend = SpriteBlend::TerrainDarken;
+        self
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn terrain_darken(&self) -> bool {
+        self.blend == SpriteBlend::TerrainDarken
+    }
+
+    pub(crate) fn darken(&self) -> bool {
+        self.blend != SpriteBlend::Color
     }
 
     pub fn rgba(&self) -> &[u8] {
@@ -114,6 +144,8 @@ pub struct SpriteInstance {
     pub opacity: f32,
     /// Presentation-only RGB multiplier; picking and depth are unchanged.
     pub tint: [f32; 3],
+    /// Map RGB multipliers and scalar intensity, kept independent on the GPU.
+    pub lighting: [f32; 4],
     /// Primary artwork anchors entity selection and health bars exactly once.
     pub primary: bool,
     /// A non-pickable part still occludes items behind its visible pixels.
@@ -125,7 +157,7 @@ pub struct SpriteInstance {
 impl SpriteInstance {
     /// Matches the GPU's material-wide blending classification.
     pub(crate) fn transparent(&self) -> bool {
-        self.frame.transparent || self.opacity < 1.0
+        self.frame.blend != SpriteBlend::Color || self.frame.transparent || self.opacity < 1.0
     }
 }
 
@@ -237,6 +269,7 @@ mod tests {
             position,
             opacity,
             tint: [1.0; 3],
+            lighting: [1.0; 4],
             primary: true,
             pickable: true,
             pick_through: false,
@@ -370,6 +403,7 @@ mod tests {
             let art = TerrainArt {
                 cells: vec![0],
                 tiles: vec![TileImage {
+                    ramp: None,
                     width: 3,
                     height: 1,
                     offset_x: 30,

@@ -54,6 +54,32 @@ pub struct Gpu {
 }
 
 impl Gpu {
+    /// Re-upload the existing terrain vertex buffer after lighting inputs change.
+    pub fn update_terrain_lighting(
+        &self,
+        terrain: &StaticGeometry,
+        ranges: &[std::ops::Range<usize>],
+    ) {
+        if let Some(texture) = &self.terrain_texture {
+            for range in ranges {
+                let bytes = bytemuck::cast_slice(&terrain.texture_vertices()[range.clone()]);
+                self.queue.write_buffer(
+                    &texture.buffer,
+                    (range.start * std::mem::size_of::<crate::geometry::TextureVertex>()) as u64,
+                    bytes,
+                );
+            }
+        } else {
+            for range in ranges {
+                let bytes = bytemuck::cast_slice(&terrain.vertices()[range.clone()]);
+                self.queue.write_buffer(
+                    &self.terrain_buffer,
+                    (range.start * std::mem::size_of::<Vertex>()) as u64,
+                    bytes,
+                );
+            }
+        }
+    }
     /// Whether the most recently submitted frame omitted primitives due to device limits.
     pub fn presentation_degraded(&self) -> bool {
         self.warned_dynamic_limit || self.sprites.degraded()
@@ -100,14 +126,14 @@ impl Gpu {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("terrain"),
                 size: 4,
-                usage: wgpu::BufferUsages::VERTEX,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             })
         } else {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("terrain"),
                 contents: terrain_bytes,
-                usage: wgpu::BufferUsages::VERTEX,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             })
         };
         if terrain.terrain_vertex_count() != 0 {
@@ -399,6 +425,7 @@ fn draw_geometry(
                 pass.draw(range.clone(), 0..1);
             }
         }
+        sprites.draw_terrain_shadows(pass, camera);
         sprites.draw(pass, camera);
         draw_dynamic(
             pass,

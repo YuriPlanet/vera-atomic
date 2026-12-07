@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Resolve authored poses and cache sprites, including their per-pixel depth.
+use super::frame_cache::CacheKey;
 use super::{FrameKey, ResolvedVisual, VisualAssets, empty_shp_frame, error};
 use crate::{
     sprite::SpriteFrame,
@@ -14,6 +15,12 @@ use engine_assets::pal_file::Palette;
 use engine_render_proto::Entity;
 use std::sync::Arc;
 
+struct Projection {
+    facing: u16,
+    material: u32,
+    ramp: Option<u8>,
+}
+
 impl VisualAssets {
     /// Resolve the current authored pose; output shares cached sprite pixels.
     pub fn resolve_frame(
@@ -21,6 +28,16 @@ impl VisualAssets {
         config: &VisualConfig,
         entity: &Entity,
         pose: VisualPose,
+    ) -> Result<ResolvedVisual, VisualError> {
+        self.resolve_frame_on_ramp(config, entity, pose, None)
+    }
+
+    pub fn resolve_frame_on_ramp(
+        &mut self,
+        config: &VisualConfig,
+        entity: &Entity,
+        pose: VisualPose,
+        ramp: Option<u8>,
     ) -> Result<ResolvedVisual, VisualError> {
         let def = config.definition(entity.template_id).ok_or_else(|| {
             error(
@@ -34,7 +51,17 @@ impl VisualAssets {
             .copied()
             .flatten()
             .ok_or_else(|| error(&def.image, "visual definition was not loaded"))?;
-        self.resolve_def(config, Some(entity), pose, def, entity.facing, material)
+        self.resolve_def(
+            config,
+            Some(entity),
+            pose,
+            def,
+            Projection {
+                facing: entity.facing,
+                material,
+                ramp,
+            },
+        )
     }
 
     /// Resolve one attached part with the same bounded caches as its primary image.
@@ -44,6 +71,17 @@ impl VisualAssets {
         entity: &Entity,
         index: usize,
         pose: VisualPose,
+    ) -> Result<ResolvedVisual, VisualError> {
+        self.resolve_layer_on_ramp(config, entity, index, pose, None)
+    }
+
+    pub fn resolve_layer_on_ramp(
+        &mut self,
+        config: &VisualConfig,
+        entity: &Entity,
+        index: usize,
+        pose: VisualPose,
+        ramp: Option<u8>,
     ) -> Result<ResolvedVisual, VisualError> {
         let layer = config
             .layers(entity.template_id)
@@ -78,7 +116,17 @@ impl VisualAssets {
             .copied()
             .flatten()
             .ok_or_else(|| error(&layer.visual.image, "visual layer was not loaded"))?;
-        self.resolve_def(config, Some(entity), pose, &layer.visual, facing, material)
+        self.resolve_def(
+            config,
+            Some(entity),
+            pose,
+            &layer.visual,
+            Projection {
+                facing,
+                material,
+                ramp,
+            },
+        )
     }
 
     /// Resolve a positive resource amount to its authored SHP stage.
@@ -117,8 +165,11 @@ impl VisualAssets {
                 elapsed_frames: u64::from(stage),
             },
             def,
-            0,
-            material,
+            Projection {
+                facing: 0,
+                material,
+                ramp: None,
+            },
         )
         .map(Some)
     }
@@ -129,9 +180,13 @@ impl VisualAssets {
         entity: Option<&Entity>,
         pose: VisualPose,
         def: &VisualDef,
-        facing: u16,
-        material_id: u32,
+        projection: Projection,
     ) -> Result<ResolvedVisual, VisualError> {
+        let Projection {
+            facing,
+            material: material_id,
+            ramp,
+        } = projection;
         let material = &self.materials[material_id as usize];
         let hva_matches = match (&def.kind, &material.hva) {
             (VisualKind::Shp, None) => true,
@@ -247,15 +302,25 @@ impl VisualAssets {
             },
             remap,
         };
-        let shadow = if def.shadow {
-            Some(self.resolve_shadow(def, material_id, frame)?)
+        let airborne = entity.is_some_and(|e| e.layer == engine_render_proto::Layer::Air);
+        let shadow = if airborne && def.shadow_image.is_some() {
+            Some(self.resolve_shadow(def, material_id, frame, true, false)?)
+        } else if def.shadow {
+            Some(match def.kind {
+                VisualKind::Shp => {
+                    self.resolve_shadow(def, material_id, frame, false, entity.is_none())?
+                }
+                VisualKind::Vxl { .. } => {
+                    self.resolve_voxel_shadow(def, material_id, key.heading, airborne, ramp)?
+                }
+            })
         } else {
             None
         };
         let material = &self.materials[material_id as usize];
-        if let Some(frame) = self.frames.get(&key) {
+        if let Some(frame) = self.cache.get(&CacheKey::Frame(key.clone())) {
             return Ok(ResolvedVisual {
-                frame: Arc::clone(frame),
+                frame,
                 opacity: entity.map_or(1.0, |entity| config.alpha(entity)),
                 shadow,
             });
@@ -276,9 +341,6 @@ impl VisualAssets {
                 shadow,
             });
         }
-        if self.frames.len() + self.shadows.len() >= self.limits.max_cached_frames {
-            return Err(error(&def.image, "frame cache count exhausted"));
-        }
         let palette = self
             .palettes
             .get(&material.palette)
@@ -294,18 +356,8 @@ impl VisualAssets {
                 "decoded sprite has invalid dimensions or depth",
             ));
         }
-        let pixels = sprite.width as usize * sprite.height as usize;
-        let bytes = pixels
-            .checked_mul(8)
-            .ok_or_else(|| error(&def.image, "frame size overflow"))?;
-        let next = self
-            .cached_bytes
-            .checked_add(bytes)
-            .filter(|&v| v <= self.limits.max_cached_bytes)
-            .ok_or_else(|| error(&def.image, "frame cache byte budget exhausted"))?;
         let frame = Arc::new(sprite);
-        self.frames.insert(key, Arc::clone(&frame));
-        self.cached_bytes = next;
+        self.cache.insert(CacheKey::Frame(key), Arc::clone(&frame));
         Ok(ResolvedVisual {
             frame,
             opacity: entity.map_or(1.0, |entity| config.alpha(entity)),
@@ -313,31 +365,108 @@ impl VisualAssets {
         })
     }
 
+    fn resolve_voxel_shadow(
+        &mut self,
+        def: &VisualDef,
+        material: u32,
+        heading: u16,
+        airborne: bool,
+        ramp: Option<u8>,
+    ) -> Result<Arc<SpriteFrame>, VisualError> {
+        let key = CacheKey::VoxelShadow {
+            material,
+            heading,
+            section: def.shadow_index,
+            airborne,
+            ramp,
+        };
+        if let Some(frame) = self.cache.get(&key) {
+            return Ok(frame);
+        }
+        let material = &self.materials[material as usize];
+        let vxl = self
+            .vxls
+            .get(&material.image)
+            .ok_or_else(|| error(&def.image, "VXL was not loaded"))?;
+        let hva = self
+            .hvas
+            .get(material.hva.as_deref().unwrap_or_default())
+            .ok_or_else(|| error(&def.image, "HVA was not loaded"))?;
+        let image = voxel::rasterize_shadow(
+            vxl,
+            hva,
+            def.shadow_index,
+            heading,
+            voxel::ShadowSlope::from_ramp(ramp),
+            airborne,
+        )
+        .map_err(|e| error(&def.image, e.to_string()))?;
+        if image.width as usize * image.height as usize > self.limits.max_frame_pixels {
+            return Err(error(&def.image, "shadow frame pixel budget exhausted"));
+        }
+        let frame = Arc::new(
+            SpriteFrame::new(
+                image.width,
+                image.height,
+                image.offset_x - def.anchor[0],
+                image.offset_y - def.anchor[1],
+                image.rgba,
+                image.depth,
+            )
+            .with_darken(),
+        );
+        self.cache.insert(key, Arc::clone(&frame));
+        Ok(frame)
+    }
+
     fn resolve_shadow(
         &mut self,
         def: &VisualDef,
         material: u32,
         frame: u32,
+        independent: bool,
+        terrain: bool,
     ) -> Result<Arc<SpriteFrame>, VisualError> {
-        let key = (material, frame);
-        if let Some(cached) = self.shadows.get(&key) {
-            return Ok(Arc::clone(cached));
+        let key = if independent {
+            CacheKey::IndependentShadow(
+                material,
+                def.shadow_image
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase(),
+                def.shadow_frame,
+            )
+        } else if terrain {
+            CacheKey::TerrainShadow(material, frame)
+        } else {
+            CacheKey::Shadow(material, frame)
+        };
+        if let Some(cached) = self.cache.get(&key) {
+            return Ok(cached);
         }
-        if self.frames.len() + self.shadows.len() >= self.limits.max_cached_frames {
-            return Err(error(&def.image, "frame cache count exhausted"));
-        }
-        let image = &self.materials[material as usize].image;
+        let image = if independent {
+            def.shadow_image
+                .as_deref()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+        } else {
+            self.materials[material as usize].image.clone()
+        };
         let shp = self
             .shps
-            .get(image)
+            .get(&image)
             .ok_or_else(|| error(&def.image, "SHP was not loaded"))?;
         let half = shp.frames.len() / 2;
-        if !shp.frames.len().is_multiple_of(2) || frame as usize >= half {
+        if !independent && (!shp.frames.len().is_multiple_of(2) || frame as usize >= half) {
             return Err(error(&def.image, "invalid SHP shadow frame"));
         }
         let part = shp
             .frames
-            .get(half + frame as usize)
+            .get(if independent {
+                def.shadow_frame as usize
+            } else {
+                half + frame as usize
+            })
             .ok_or_else(|| error(&def.image, "invalid SHP shadow frame"))?;
         if empty_shp_frame(part) {
             let blank = self.blank.get_or_insert_with(|| {
@@ -348,9 +477,14 @@ impl VisualAssets {
         let rgba: Vec<u8> = part
             .pixels
             .iter()
-            .flat_map(|&p| [0, 0, 0, if p == 0 { 0 } else { 128 }])
+            .flat_map(|&p| [0, 0, 0, if p == 0 { 0 } else { 255 }])
             .collect();
-        let offset_y = i32::from(part.frame_y as i16) - def.anchor[1];
+        let anchor = if independent {
+            [i32::from(shp.width) / 2, i32::from(shp.height) / 2]
+        } else {
+            def.anchor
+        };
+        let offset_y = i32::from(part.frame_y as i16) - anchor[1];
         let depth: Vec<f32> = part
             .pixels
             .iter()
@@ -363,22 +497,20 @@ impl VisualAssets {
                 }
             })
             .collect();
-        let bytes = rgba.len() + depth.len() * 4;
-        let next = self
-            .cached_bytes
-            .checked_add(bytes)
-            .filter(|&n| n <= self.limits.max_cached_bytes)
-            .ok_or_else(|| error(&def.image, "frame cache byte budget exhausted"))?;
-        let result = Arc::new(SpriteFrame::new(
+        let result = SpriteFrame::new(
             u32::from(part.frame_width),
             u32::from(part.frame_height),
-            i32::from(part.frame_x as i16) - def.anchor[0],
+            i32::from(part.frame_x as i16) - anchor[0],
             offset_y,
             rgba,
             depth,
-        ));
-        self.cached_bytes = next;
-        self.shadows.insert(key, Arc::clone(&result));
+        );
+        let result = Arc::new(if terrain {
+            result.with_terrain_darken()
+        } else {
+            result.with_darken()
+        });
+        self.cache.insert(key, Arc::clone(&result));
         Ok(result)
     }
 

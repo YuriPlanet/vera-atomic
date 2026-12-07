@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Cached world-space terrain and dynamically ordered colored geometry.
+mod lighting;
 #[cfg(feature = "window")]
 mod limit;
 use crate::terrain::TerrainIndex;
@@ -12,7 +13,7 @@ use crate::{
 use bytemuck::{Pod, Zeroable};
 use engine_render_proto::{Handle, RenderFramePacket, TerrainPacket, terrain_art::TerrainArt};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     ops::Range,
     sync::{
         Arc,
@@ -36,6 +37,7 @@ pub struct TextureVertex {
     pub position: [f32; 2],
     pub uv: [f32; 2],
     pub depth: f32,
+    pub lighting: [f32; 4],
 }
 
 pub struct TerrainTexture {
@@ -106,9 +108,11 @@ impl CacheStats {
 /// Immutable projected terrain geometry, sorted by the original painter key.
 pub struct StaticGeometry {
     vertices: Vec<Vertex>,
+    unlit_colors: Vec<[f32; 4]>,
     texture_vertices: Vec<TextureVertex>,
     texture: Option<TerrainTexture>,
     keys: Vec<(i64, u8, usize)>,
+    light_buckets: HashMap<(i32, i32), Vec<usize>>,
     bounds: Vec<([f32; 2], [f32; 2])>,
     depth_range: [f32; 2],
 }
@@ -303,21 +307,25 @@ impl StaticGeometry {
                     position: min,
                     uv: uv_min,
                     depth,
+                    lighting: [1.0; 4],
                 },
                 TextureVertex {
                     position: [max[0], min[1]],
                     uv: [uv_max[0], uv_min[1]],
                     depth,
+                    lighting: [1.0; 4],
                 },
                 TextureVertex {
                     position: max,
                     uv: uv_max,
                     depth,
+                    lighting: [1.0; 4],
                 },
                 TextureVertex {
                     position: [min[0], max[1]],
                     uv: [uv_min[0], uv_max[1]],
                     depth,
+                    lighting: [1.0; 4],
                 },
             ];
             vertices.extend_from_slice(&[
@@ -341,6 +349,8 @@ impl StaticGeometry {
         stats.0.builds.fetch_add(1, Ordering::Relaxed);
         Ok(Self {
             vertices: Vec::new(),
+            unlit_colors: Vec::new(),
+            light_buckets: lighting::buckets(terrain, &keys),
             texture_vertices: vertices,
             texture: Some(TerrainTexture {
                 width: atlas.width,
@@ -412,8 +422,16 @@ impl StaticGeometry {
                 (min, max)
             })
             .collect();
+        let unlit_colors = vertices
+            .as_chunks::<6>()
+            .0
+            .iter()
+            .map(|v| v[0].color)
+            .collect();
         Self {
             vertices,
+            unlit_colors,
+            light_buckets: lighting::buckets(terrain, &keys),
             texture_vertices: Vec::new(),
             texture: None,
             keys,

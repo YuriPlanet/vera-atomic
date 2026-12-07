@@ -10,7 +10,9 @@ use std::sync::{Arc, OnceLock};
 
 mod art;
 mod config;
+mod terrain_shadows;
 use config::{ART_ARCHIVES, CHILD_ARCHIVES, OUTER_ARCHIVES, PATCH_ARCHIVES};
+pub use terrain_shadows::TerrainShadows;
 
 struct Sources {
     loose: DirectorySource,
@@ -66,6 +68,7 @@ pub fn open_audio_sources(asset_dir: &Path) -> Result<impl ArchiveSource, MapErr
 pub struct RetailArt {
     pub terrain: TerrainArt,
     pub radar: Vec<[[u8; 3]; 2]>,
+    pub terrain_shadows: TerrainShadows,
     sources: RetailSources,
 }
 
@@ -290,11 +293,13 @@ fn attach_art(
 ) -> Result<(LoadedMap, RetailArt), MapError> {
     sources.extend_for_art()?;
     let (terrain, radar) = art::decode_terrain_with_radar(&imported, &sources)?;
+    let terrain_shadows = TerrainShadows::from_cells(&imported.visuals.cells);
     Ok((
         imported,
         RetailArt {
             terrain,
             radar,
+            terrain_shadows,
             sources: RetailSources::new(sources),
         },
     ))

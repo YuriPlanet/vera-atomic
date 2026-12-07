@@ -15,6 +15,16 @@ pub(super) fn compile(
 ) -> Result<VisualDef, IniError> {
     let image = required(fields, source, section, line, "Image")?;
     let palette = required(fields, source, section, line, "Palette")?;
+    let shadow = match fields
+        .remove("Shadow")
+        .as_ref()
+        .map(|(_, value)| value.as_str())
+        .unwrap_or("no")
+    {
+        "yes" => true,
+        "no" => false,
+        _ => return Err(error(source, section, line, "Shadow must be yes or no")),
+    };
     let start: u32 = number(fields, source, section, "Start", 0)?;
     let frames: u32 = number(fields, source, section, "Frames", 1)?;
     let depth_bias: i32 = number(fields, source, section, "DepthBias", 12)?;
@@ -86,7 +96,11 @@ pub(super) fn compile(
         anchor,
         depth_mode,
         depth_bias,
-        shadow: false,
+        shadow,
+        no_shadow: false,
+        shadow_index: 0,
+        shadow_image: None,
+        shadow_frame: 1,
         idle: FrameLayout {
             start,
             facings: 1,

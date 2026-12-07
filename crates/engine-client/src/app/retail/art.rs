@@ -96,6 +96,7 @@ pub(super) fn decode_terrain_with_radar(
             indices.insert((cell.tile_index, cell.subtile), tiles.len() as u32);
             radar.push([image.radar_left, image.radar_right]);
             tiles.push(TileImage {
+                ramp: cell.ramp,
                 width: image.pixel_width,
                 height: image.pixel_height,
                 offset_x: image.offset_x,

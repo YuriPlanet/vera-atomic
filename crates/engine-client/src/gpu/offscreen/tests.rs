@@ -138,6 +138,7 @@ fn terrain_sprite_and_alpha_obey_same_pixel_depth_for_pick_and_draw() {
     let art = TerrainArt {
         cells: vec![0],
         tiles: vec![TileImage {
+            ramp: None,
             width: 60,
             height: 30,
             offset_x: 0,
@@ -178,6 +179,7 @@ fn terrain_sprite_and_alpha_obey_same_pixel_depth_for_pick_and_draw() {
                 position: [0.5, 0.5, f32::from(height) * (13.0 / 32.0)],
                 opacity: 1.0,
                 tint: [1.0; 3],
+                lighting: [1.0; 4],
                 primary: true,
                 pickable: true,
                 pick_through: false,
@@ -245,6 +247,7 @@ fn transparent_pick_matches_gpu_blend_order_and_depth_tests() {
                 position,
                 opacity,
                 tint: [1.0; 3],
+                lighting: [1.0; 4],
                 primary: true,
                 pickable: true,
                 pick_through: false,
@@ -370,6 +373,7 @@ fn surface_effect_is_composited_beneath_transparent_and_opaque_sprites() {
                 position: [0.0; 3],
                 opacity,
                 tint: [1.0; 3],
+                lighting: [1.0; 4],
                 primary: true,
                 pickable: true,
                 pick_through: false,
@@ -424,6 +428,7 @@ fn fractional_zoom_uses_the_same_tile_pixels_as_cpu_picking() {
     let art = TerrainArt {
         cells: vec![0; terrain.cells.len()],
         tiles: vec![TileImage {
+            ramp: None,
             width: 60,
             height: 30,
             offset_x: 0,

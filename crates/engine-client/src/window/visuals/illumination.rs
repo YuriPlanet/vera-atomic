@@ -1,0 +1,248 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Observer-local light sources and shading of interpolated artwork.
+use crate::{
+    lighting::{LightGrid, Lighting, PointLight},
+    sprite::SpriteScene,
+    terrain::TerrainIndex,
+    visuals::VisualConfig,
+};
+use engine_render_proto::{Handle, Layer, RenderFramePacket};
+use std::collections::{HashMap, VecDeque};
+
+pub(in crate::window) struct SceneLighting {
+    profile: Lighting,
+    sources: Option<Vec<(Handle, PointLight)>>,
+    grid: LightGrid,
+    frame: Option<u64>,
+    styles: Vec<Option<crate::visuals::Illumination>>,
+    objects: HashMap<Handle, (crate::visuals::Illumination, Layer)>,
+    dirty: Vec<[i32; 4]>,
+    samples: HashMap<(i32, i32, i16), crate::lighting::LightSample>,
+    sample_order: VecDeque<(i32, i32, i16)>,
+}
+
+#[cfg(test)]
+mod tests;
+
+impl SceneLighting {
+    pub fn invalidate(&mut self) {
+        self.frame = None;
+    }
+
+    /// Apply an accepted F5 configuration even while the simulation is paused.
+    pub fn reconfigure(
+        &mut self,
+        config: Option<&VisualConfig>,
+        frame: &RenderFramePacket,
+        geometry: &mut crate::geometry::StaticGeometry,
+        terrain: &engine_render_proto::TerrainPacket,
+    ) -> Vec<std::ops::Range<usize>> {
+        let profile = config.map_or_default(VisualConfig::lighting);
+        let changed = self.profile != profile;
+        self.profile = profile;
+        if changed {
+            self.samples.clear();
+            self.sample_order.clear();
+        }
+        self.invalidate();
+        let sources_changed = self.update(frame, config);
+        if changed {
+            self.relight(geometry, terrain);
+            self.dirty.clear();
+            let count = geometry.terrain_vertex_count();
+            if count == 0 {
+                Vec::new()
+            } else {
+                std::iter::once(0..count).collect()
+            }
+        } else if sources_changed {
+            self.relight_changed(geometry, terrain)
+        } else {
+            Vec::new()
+        }
+    }
+    pub fn new(profile: Lighting) -> Self {
+        Self {
+            profile,
+            sources: None,
+            grid: LightGrid::default(),
+            frame: None,
+            styles: Vec::new(),
+            objects: HashMap::new(),
+            dirty: Vec::new(),
+            samples: HashMap::new(),
+            sample_order: VecDeque::new(),
+        }
+    }
+
+    /// Rebuild only when the actual source list or a source position changed.
+    pub fn update(&mut self, frame: &RenderFramePacket, config: Option<&VisualConfig>) -> bool {
+        let styles = config.map_or(&[][..], VisualConfig::illumination_styles);
+        let styles = if styles.iter().any(Option::is_some) {
+            styles
+        } else {
+            &[]
+        };
+        if self.frame == Some(frame.frame) && self.styles == styles {
+            return false;
+        }
+        self.frame = Some(frame.frame);
+        if self.styles != styles {
+            self.styles.clear();
+            self.styles.extend_from_slice(styles);
+        }
+        self.objects.clear();
+        if styles
+            .iter()
+            .flatten()
+            .any(|style| style.extra_light != 0 || style.airborne_steps)
+        {
+            for entity in &frame.entities {
+                if let Some(style) =
+                    config.and_then(|config| config.illumination(entity.template_id))
+                    && (style.extra_light != 0 || style.airborne_steps)
+                {
+                    self.objects.insert(entity.handle, (style, entity.layer));
+                }
+            }
+        }
+        let has_sources = styles.iter().flatten().any(|style| {
+            style.visibility > 0.0 && (style.intensity != 0.0 || style.tint != [0.0; 3])
+        });
+        let sources: Vec<_> = if has_sources {
+            frame
+                .entities
+                .iter()
+                .filter_map(|entity| {
+                    if entity.blueprint_pending {
+                        return None;
+                    }
+                    let style = config?.illumination(entity.template_id)?;
+                    if style.visibility <= 0.0 || (style.intensity == 0.0 && style.tint == [0.0; 3])
+                    {
+                        return None;
+                    }
+                    Some((
+                        entity.handle,
+                        PointLight {
+                            position: [
+                                (entity.x as f64 / 4294967296.0) as f32,
+                                (entity.y as f64 / 4294967296.0) as f32,
+                            ],
+                            visibility: style.visibility,
+                            intensity: style.intensity,
+                            tint: style.tint,
+                        },
+                    ))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut sources = sources;
+        sources.sort_unstable_by_key(|(handle, _)| *handle);
+        if self.sources.as_ref() == Some(&sources) {
+            return false;
+        }
+        self.dirty.clear();
+        if let Some(previous) = &self.sources {
+            let (mut old_index, mut new_index) = (0, 0);
+            while old_index < previous.len() || new_index < sources.len() {
+                let old = previous.get(old_index);
+                let new = sources.get(new_index);
+                let take_old = old.is_some_and(|old| new.is_none_or(|new| old.0 <= new.0));
+                let take_new = new.is_some_and(|new| old.is_none_or(|old| new.0 <= old.0));
+                let old_light = old.filter(|_| take_old).map(|entry| &entry.1);
+                let new_light = new.filter(|_| take_new).map(|entry| &entry.1);
+                old_index += usize::from(take_old);
+                new_index += usize::from(take_new);
+                if old_light == new_light {
+                    continue;
+                }
+                for light in [old_light, new_light].into_iter().flatten() {
+                    let radius = light.visibility / 256.0;
+                    self.dirty.push([
+                        (light.position[0] - radius).floor() as i32,
+                        (light.position[1] - radius).floor() as i32,
+                        (light.position[0] + radius).ceil() as i32,
+                        (light.position[1] + radius).ceil() as i32,
+                    ]);
+                }
+            }
+        }
+        self.grid = LightGrid::new(&sources.iter().map(|(_, light)| *light).collect::<Vec<_>>());
+        self.samples.clear();
+        self.sample_order.clear();
+        self.sources = Some(sources);
+        true
+    }
+
+    pub fn relight(
+        &self,
+        geometry: &mut crate::geometry::StaticGeometry,
+        terrain: &engine_render_proto::TerrainPacket,
+    ) {
+        geometry.relight(terrain, self.profile, &self.grid);
+    }
+
+    pub fn relight_changed(
+        &mut self,
+        geometry: &mut crate::geometry::StaticGeometry,
+        terrain: &engine_render_proto::TerrainPacket,
+    ) -> Vec<std::ops::Range<usize>> {
+        let ranges = geometry.relight_regions(terrain, self.profile, &self.grid, &self.dirty);
+        self.dirty.clear();
+        ranges
+    }
+
+    pub fn apply(&mut self, terrain: &TerrainIndex, sprites: &mut SpriteScene) {
+        if self.profile == Lighting::default()
+            && self.sources.as_ref().is_none_or(Vec::is_empty)
+            && self.objects.is_empty()
+        {
+            return;
+        }
+        for sprite in &mut sprites.instances {
+            if sprite.frame.darken() {
+                continue;
+            }
+            let [x, y, z] = sprite.position;
+            let cell = [x.floor(), y.floor()];
+            let elevation = terrain.height(cell[0] as i32, cell[1] as i32);
+            let key = (cell[0] as i32, cell[1] as i32, elevation);
+            let mut sample = if let Some(&sample) = self.samples.get(&key) {
+                sample
+            } else {
+                let sample =
+                    self.grid
+                        .sample(self.profile, [cell[0] + 0.5, cell[1] + 0.5], elevation);
+                if self.samples.len() >= engine_sim::MAX_ENTITIES
+                    && let Some(oldest) = self.sample_order.pop_front()
+                {
+                    self.samples.remove(&oldest);
+                }
+                self.samples.insert(key, sample);
+                self.sample_order.push_back(key);
+                sample
+            };
+            if let Some((style, layer)) = self.objects.get(&sprite.entity) {
+                let height = if style.airborne_steps && *layer == Layer::Air {
+                    Some(z - f32::from(elevation) * (13.0 / 32.0))
+                } else {
+                    None
+                };
+                sample = self
+                    .profile
+                    .object_sample(sample, style.extra_light, height);
+            }
+            sprite.lighting = [
+                sample.tint[0],
+                sample.tint[1],
+                sample.tint[2],
+                sample.intensity,
+            ];
+        }
+    }
+}

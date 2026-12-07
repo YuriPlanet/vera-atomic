@@ -116,13 +116,19 @@ pub fn interpolate(
             let original = original.map(|v| v as f64 / 4_294_967_296.0);
             offsets.insert(
                 entity.handle,
-                std::array::from_fn::<_, 3, _>(|i| (offset[i] - original[i]) as f32),
+                (
+                    std::array::from_fn::<_, 3, _>(|i| (offset[i] - original[i]) as f32),
+                    entity.layer,
+                ),
             );
         }
     }
     for sprite in &mut sprites.instances {
-        if let Some(offset) = offsets.get(&sprite.entity) {
-            for (position, delta) in sprite.position.iter_mut().zip(offset) {
+        if let Some((offset, layer)) = offsets.get(&sprite.entity) {
+            for (axis, (position, delta)) in sprite.position.iter_mut().zip(offset).enumerate() {
+                if axis == 2 && sprite.frame.darken() && *layer == engine_render_proto::Layer::Air {
+                    continue;
+                }
                 *position += delta;
             }
         }
@@ -219,6 +225,7 @@ mod tests {
                     position: [1.0, 2.0, 3.0],
                     opacity: 1.0,
                     tint: [1.0; 3],
+                    lighting: [1.0; 4],
                     primary: true,
                     pickable: true,
                     pick_through: false,
@@ -229,6 +236,38 @@ mod tests {
         assert_eq!(sprites.instances[0].position, [0.5, 1.0, 1.5]);
         assert_eq!(sprites.instances[1].position, [1.0, 2.0, 3.0]);
         assert_eq!(sprites.instances[2].position, [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn shadow_tracks_horizontal_motion_without_following_body_altitude() {
+        let unit = 1_i64 << 32;
+        let old = RenderFramePacket {
+            frame: 1,
+            entities: vec![entity(1, 0, Some(0))],
+            ..Default::default()
+        };
+        let now = RenderFramePacket {
+            frame: 2,
+            entities: vec![entity(1, unit, Some(0))],
+            ..Default::default()
+        };
+        let frame =
+            Arc::new(SpriteFrame::new(1, 1, 0, 0, vec![0, 0, 0, 255], vec![0.0]).with_darken());
+        let scene = SpriteScene {
+            instances: vec![SpriteInstance {
+                entity: Handle(1),
+                frame,
+                position: [1.0, 2.0, 0.0],
+                opacity: 1.0,
+                tint: [1.0; 3],
+                lighting: [1.0; 4],
+                primary: false,
+                pickable: false,
+                pick_through: true,
+            }],
+        };
+        let (_, sprites) = interpolate(&old, &now, &scene, 0.5);
+        assert_eq!(sprites.instances[0].position, [0.5, 1.0, 0.0]);
     }
 
     #[test]
@@ -260,6 +299,7 @@ mod tests {
                 position: [0.5, 0.5, 0.0],
                 opacity: 1.0,
                 tint: [1.0; 3],
+                lighting: [1.0; 4],
                 primary: false,
                 pickable: false,
                 pick_through: true,

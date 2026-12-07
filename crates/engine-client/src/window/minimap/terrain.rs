@@ -72,6 +72,7 @@ mod tests {
         let art = TerrainArt {
             cells: vec![0],
             tiles: vec![TileImage {
+                ramp: None,
                 width: 1,
                 height: 1,
                 offset_x: 0,

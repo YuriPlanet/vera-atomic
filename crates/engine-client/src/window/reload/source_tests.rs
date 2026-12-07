@@ -43,6 +43,7 @@ fn reload_preserves_world_on_missing_or_invalid_art() {
     let visuals = SceneVisuals::new(host.map().bounds());
     let empty = BTreeSet::new();
     let current = || CurrentSandbox {
+        terrain: None,
         host,
         frame: &frame,
         visual_alpha: &alpha,
@@ -172,6 +173,7 @@ fn opened_mix_is_reused_by_real_reload_preparation() {
         .prepare(
             candidate("[Visual:Scout]\nKind=SHP\nImage=dot.shp\nPalette=dot.pal\n"),
             CurrentSandbox {
+                terrain: None,
                 host,
                 frame: &frame,
                 visual_alpha: &alpha,

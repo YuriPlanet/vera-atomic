@@ -104,6 +104,41 @@ fn valid_shp_frame(frame: &ShpFrame, max_pixels: usize) -> bool {
             && frame.pixels.len() <= max_pixels)
 }
 
+/// Decode once and retain frame validity for every use of the shared SHP.
+fn load_shp(
+    out: &mut VisualAssets,
+    source: &impl ArchiveSource,
+    name: &str,
+    raw: &mut BTreeMap<String, Option<SharedBytes>>,
+    source_left: &mut usize,
+    pixels_left: &mut usize,
+    bad_frames: &mut BTreeMap<String, Vec<usize>>,
+) -> Result<(), VisualError> {
+    let key = name.to_ascii_lowercase();
+    if out.shps.contains_key(&key) {
+        return Ok(());
+    }
+    let bytes = read_asset(source, name, raw, source_left, out.limits.max_asset_bytes)?;
+    let shp = ShpFile::from_bytes_bounded(&bytes, *pixels_left)
+        .map_err(|e| error(name, e.to_string()))?;
+    let mut used = 0;
+    let mut invalid = Vec::new();
+    for (index, frame) in shp.frames.iter().enumerate() {
+        used += frame.pixels.len();
+        if !valid_shp_frame(frame, out.limits.max_frame_pixels) {
+            invalid.push(index);
+        }
+    }
+    *pixels_left = pixels_left
+        .checked_sub(used)
+        .ok_or_else(|| error(name, "SHP pixel budget exhausted"))?;
+    if !invalid.is_empty() {
+        bad_frames.insert(key.clone(), invalid);
+    }
+    out.shps.insert(key, shp);
+    Ok(())
+}
+
 /// Query sorted bad frame indices by the layout's actually reachable ranges.
 fn first_bad_shp_frame(layout: FrameLayout, last: usize, invalid: &[usize]) -> Option<usize> {
     let find = |start, end| {
@@ -147,10 +182,11 @@ impl VisualAssets {
                 .map(|layers| vec![None; layers.len()])
                 .collect(),
             material_by_resource: vec![None; config.resources.len()],
-            frames: BTreeMap::new(),
-            shadows: BTreeMap::new(),
+            cache: super::frame_cache::FrameCache::new(
+                limits.max_cached_frames,
+                limits.max_cached_bytes,
+            ),
             blank: None,
-            cached_bytes: 0,
             limits,
         };
         let mut raw = BTreeMap::new();
@@ -244,32 +280,15 @@ impl VisualAssets {
             }
             match &def.kind {
                 VisualKind::Shp => {
-                    if !out.shps.contains_key(&image) {
-                        let bytes = read_asset(
-                            source,
-                            &def.image,
-                            &mut raw,
-                            &mut source_left,
-                            limits.max_asset_bytes,
-                        )?;
-                        let shp = ShpFile::from_bytes_bounded(&bytes, pixels_left)
-                            .map_err(|e| error(&def.image, e.to_string()))?;
-                        let mut used = 0;
-                        let mut invalid = Vec::new();
-                        for (index, frame) in shp.frames.iter().enumerate() {
-                            used += frame.pixels.len();
-                            if !valid_shp_frame(frame, limits.max_frame_pixels) {
-                                invalid.push(index);
-                            }
-                        }
-                        if !invalid.is_empty() {
-                            bad_shp_frames.insert(image.clone(), invalid);
-                        }
-                        pixels_left = pixels_left
-                            .checked_sub(used)
-                            .ok_or_else(|| error(&def.image, "SHP pixel budget exhausted"))?;
-                        out.shps.insert(image.clone(), shp);
-                    }
+                    load_shp(
+                        &mut out,
+                        source,
+                        &def.image,
+                        &mut raw,
+                        &mut source_left,
+                        &mut pixels_left,
+                        &mut bad_shp_frames,
+                    )?;
                     let shp = &out.shps[&image];
                     if def.shadow && (shp.frames.is_empty() || !shp.frames.len().is_multiple_of(2))
                     {
@@ -380,6 +399,9 @@ impl VisualAssets {
                     }
                     let vxl = &out.vxls[&image];
                     let animation = &out.hvas[&name];
+                    if def.shadow && def.shadow_index as usize >= vxl.limbs.len() {
+                        return Err(error(&def.image, "ShadowIndex exceeds VXL section count"));
+                    }
                     if vxl.limbs.len() != animation.section_names.len()
                         || vxl
                             .limbs
@@ -397,6 +419,25 @@ impl VisualAssets {
                             return Err(error(hva, "configured HVA frame is out of range"));
                         }
                     }
+                }
+            }
+            if let Some(name) = &def.shadow_image {
+                let key = name.to_ascii_lowercase();
+                load_shp(
+                    &mut out,
+                    source,
+                    name,
+                    &mut raw,
+                    &mut source_left,
+                    &mut pixels_left,
+                    &mut bad_shp_frames,
+                )?;
+                let frame = out.shps[&key]
+                    .frames
+                    .get(def.shadow_frame as usize)
+                    .ok_or_else(|| error(name, "ShadowFrame is out of range"))?;
+                if !valid_shp_frame(frame, limits.max_frame_pixels) {
+                    return Err(error(name, "shadow frame exceeds size budget"));
                 }
             }
             let building_depth = if let ShpDepthMode::Building(alignment) = def.depth_mode {

@@ -334,13 +334,9 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     if let Some(minimap) = &mut minimap {
         minimap.set_house_colors(visuals.config());
     }
-    visuals.update(&frame, &frame.transient_fx.cues, &visual_alpha)?;
-    visuals.observe_cloak(&frame, &session.host);
-    let display_frame = frame.clone();
-    let display_sprites = visuals.sprites.clone();
     let cache_stats = CacheStats::default();
     let terrain = session.host.terrain();
-    let (terrain_index, terrain_geometry) = if let Some(art) = &art {
+    let (terrain_index, mut terrain_geometry) = if let Some(art) = &art {
         (
             TerrainIndex::with_art(terrain, &art.terrain)?,
             StaticGeometry::with_art(terrain, &art.terrain, &cache_stats)?,
@@ -351,8 +347,27 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             StaticGeometry::new(terrain, &cache_stats),
         )
     };
+    let mut lighting =
+        visuals::SceneLighting::new(visuals.config().map_or_default(|config| config.lighting()));
+    lighting.update(&frame, visuals.config());
+    lighting.relight(&mut terrain_geometry, terrain);
+    visuals.update_with_terrain(
+        &frame,
+        &frame.transient_fx.cues,
+        &visual_alpha,
+        Some(&terrain_index),
+        Some(&session.host),
+    )?;
+    visuals.observe_cloak(&frame, &session.host);
+    let display_frame = frame.clone();
+    let display_sprites = visuals.sprites.clone();
     let sources = art.as_ref().map(|art| art.shared_source());
-    drop(art);
+    let terrain_shadows = if let Some(art) = &art {
+        art.terrain_shadows
+            .rebuild(session.host.map(), visuals.config(), art.source())?
+    } else {
+        Default::default()
+    };
     let reload = (!is_spawn).then(|| SandboxReload {
         sources,
         retail_plan: session.retail_plan(),
@@ -378,6 +393,8 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         audio_started: 0,
         audio_dropped: 0,
         visuals,
+        lighting,
+        terrain_shadows,
         shake: Default::default(),
         sidebar,
         minimap,

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bounded scene-lifetime source decoding and presentation-frame caching.
+mod frame_cache;
 mod load;
 mod resolve;
 
@@ -97,10 +98,8 @@ pub struct VisualAssets {
     material_by_template: Vec<Option<u32>>,
     material_by_layer: Vec<Vec<Option<u32>>>,
     material_by_resource: Vec<Option<u32>>,
-    frames: BTreeMap<FrameKey, Arc<SpriteFrame>>,
-    shadows: BTreeMap<(u32, u32), Arc<SpriteFrame>>,
+    cache: frame_cache::FrameCache,
     blank: Option<Arc<SpriteFrame>>,
-    cached_bytes: usize,
     limits: AssetLimits,
 }
 
