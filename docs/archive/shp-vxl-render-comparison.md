@@ -265,3 +265,13 @@ Atomic 地形及不透明精灵都有硬件深度测试；精灵使用逐像素�
 参考项目的普通点选按已准入对象的屏幕锚点距离选最近者，无匹配时回退点击格的地面对象，并检查迷雾、隐形等条件；这与 Atomic 的逐像素 alpha / 深度候选规则不同。参考实现对 `IsVeinhole` 地形对象的锚点选择注明 residual，不能据此宣称全部原版点选行为已实现。参考建筑 Z-shape 和 Display 绘制顺序又与拾取规则各自独立，不能从一个推断另一个。见 `vera-mod-base: src/app/input/entity_pick.rs`、`vera-mod-base: src/render/building_zshape.rs`、`vera-mod-base: src/render/tactical_draw_plan.rs`。
 
 建议后续在相同素材、相机和地点下，逐项验证地面与空中阴影、高低地和桥面、相互重叠的透明精灵、建筑遮挡及点击结果；同时记录亮度来源、阵营色和规则模式。画面结果与硬件耗时须分别实测。
+
+## M5-3B 迷雾、黑幕与雷达的实施前核对
+
+只读核对参考源码提交 `2b49b6823`。Atomic 保持已有观察方权限，使用原生配置独立实现以下可观察行为。
+
+| 行为 | vera-mod-base 相对源码及调用路径 | Atomic 验收 |
+| --- | --- | --- |
+| 黑幕、迷雾和边缘 | `src/sim/vision/cell_reveal.rs` 维护历史探索、实时视野和邻格边缘索引。`src/app/loading/transitions.rs` 安装 `src/render/shroud_buffer.rs` 的边缘帧。`src/app/presentation/render/terrain_picture.rs` 和 `src/app/presentation/render/draw_passes.rs` 调用合成路径，采样见 `src/render/shroud_compose.wgsl`。 | 固定镜头像素检查黑幕内部、雾内压暗、二者边缘和单位透明度；原生配置可指定 SHP 边缘素材。 |
+| 建筑残影 | `src/sim/world/fog_objects.rs` 和 `src/sim/vision/fog_objects.rs` 保存已观测样貌，`src/app/presentation/instances/fogged.rs` 生成静态实例，`src/app/presentation/render/draw_passes.rs` 合成。 | 从观察方实时快照记录最后可见的建筑样貌，雾内绘制冻结残影，复见即替换或清除。测试观察方隔离、重载清理、输入拾取和血条。 |
+| 雷达权限 | `src/sim/power_system.rs` 评估当前 House 的雷达，`src/app/presentation/render/minimap_transaction.rs` 把权限交给 `src/render/radar/minimap.rs` 与 `src/render/radar/visibility.rs`；交互入口为 `src/app/input/radar.rs`。 | 同一场景比较离线遮罩、在线三态和事件点；验证离线不绘制实时内容，雾内只绘制许可的历史建筑点。 |
