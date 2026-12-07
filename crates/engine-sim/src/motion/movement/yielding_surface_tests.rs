@@ -34,7 +34,8 @@ fn setup(span: &str, corridor: bool) -> (Sim, engine_schema::TemplateId) {
                     (
                         cell(x, y),
                         engine_map::TerrainCell {
-                            blocked: corridor && y != 1 && x != 1,
+                            blocked: corridor
+                                && ((y == 1 && x == 2) || (y == 0 && x == 0) || (y == 2 && x != 1)),
                             ..terrain
                         },
                     )
@@ -70,7 +71,7 @@ fn remote_ini_surface_does_not_make_idle_ground_yield_panic() {
         Command::Spawn {
             template,
             house: HouseId(0),
-            position: position(2, 1),
+            position: position(4, 1),
         },
     ])
     .unwrap();
