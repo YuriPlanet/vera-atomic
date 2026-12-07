@@ -746,6 +746,30 @@ pub(super) fn encode(tables: &TypedTables) -> Vec<u8> {
     tables.weighted_choices.encode(&mut out);
     tables.cell_queries.encode(&mut out);
     tables.pathfinding.encode(&mut out);
+    // Optional, ID-ordered extension. Its absence leaves the pre-extension
+    // canonical bytes unchanged. The format version is raised at integration.
+    let threats: Vec<_> = tables
+        .entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            e.threat_strength != 0 || e.threat_range != 0 || e.threat_avoidance_coefficient != 0
+        })
+        .collect();
+    if !threats.is_empty() {
+        out.extend_from_slice(b"THREAT\0");
+        u32::try_from(threats.len())
+            .expect("entity count exceeds u32")
+            .encode(&mut out);
+        for (id, entity) in threats {
+            u32::try_from(id)
+                .expect("entity ID exceeds u32")
+                .encode(&mut out);
+            entity.threat_strength.encode(&mut out);
+            entity.threat_range.encode(&mut out);
+            entity.threat_avoidance_coefficient.encode(&mut out);
+        }
+    }
     out
 }
 

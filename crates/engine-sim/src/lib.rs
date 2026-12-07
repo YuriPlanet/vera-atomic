@@ -10,6 +10,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod threat;
+
 use engine_map::{CellCoord, StaticMap};
 use engine_math::SimFixed;
 pub use engine_schema::Rules;
