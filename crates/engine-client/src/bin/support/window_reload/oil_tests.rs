@@ -63,7 +63,7 @@ fn retail_reload_reuses_native_defaults_and_honors_authored_override() {
     };
     let text = format!(
         "[Counter:Money]\nScope=House\nMin=0\nMax=10000\nInitial=0\n[Armor:ClassicStructure]\n[Tag:RetailCaptureTarget]\n[Entity:NeutralMarker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=ExcludeSceneryHouse\n[TileResource:OreField]\nCapacity=10\nInterval=10\n[TileResource:GemField]\nCapacity=10\nInterval=10\n{}",
-        include_str!("../../../../scenarios/classic-ai/rules/retail-oil.ini")
+        include_str!("../../../../tests/fixtures/classic-rules/retail-oil.ini")
     )
     .replace("\r\n", "\n")
     .replace('\n', "\r\n");
@@ -80,8 +80,7 @@ fn retail_reload_reuses_native_defaults_and_honors_authored_override() {
         },
         scene: Some(scene),
         count: 0,
-        asset_dir: PathBuf::new(),
-        grid_assets: None,
+        sources: None,
         retail_plan: active.retail_plan(),
     };
     let equivalent = prepare(

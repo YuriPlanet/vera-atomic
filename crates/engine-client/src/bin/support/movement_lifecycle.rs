@@ -369,7 +369,7 @@ mod tests {
             .collect::<String>();
         assert!(matches_fixture(&hashes, &crlf));
         let actual: String = hashes.iter().map(|h| format!("{h:016x}\n")).collect();
-        if std::env::var_os("UPDATE_MOVEMENT_REPLAY_FIXTURE").is_some() {
+        if std::env::var("VERA_UPDATE_GOLDEN").as_deref() == Ok("1") {
             std::fs::write(
                 concat!(
                     env!("CARGO_MANIFEST_DIR"),

@@ -677,7 +677,9 @@ fn presentation_effects_render_offscreen() {
             > 50
     );
 
-    if let Some(path) = std::env::var_os("VERA_M4B49_PPM") {
+    if let Some(directory) = std::env::var_os("VERA_TEST_ARTIFACT_DIR") {
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = std::path::Path::new(&directory).join("presentation-effects.ppm");
         let mut output = std::io::BufWriter::new(std::fs::File::create_new(path).unwrap());
         write!(output, "P6\n{width} {height}\n255\n").unwrap();
         for rgba in after.as_chunks::<4>().0 {

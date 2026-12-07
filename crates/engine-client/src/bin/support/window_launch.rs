@@ -18,12 +18,22 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let is_spawn = args
         .first()
         .is_some_and(|a| a.eq_ignore_ascii_case("-SPAWN"));
-    let is_grid = args.first().is_some_and(|arg| arg == "--grid");
-    if !is_spawn && !is_grid && args.len() < 3 {
-        return Err(
-            "Usage: vera-client <game-directory> <archive> <map-entry> [count] or vera-client --grid --scene INI\nOptions: [--assets DIR (grid only)] [--ai INI] [--scene INI] [--frames N] [--tps 15|20|30|60] [--record PATH] [--visuals INI] [--rules INI] [--sidebar INI] [--ui-layout INI] [--hotkeys INI] [--csf PATH] [--strings INI] [--audio INI] [--mute] [--right-click-orders]".into(),
+    let bare_scenario = !is_spawn
+        && args.first().is_some_and(|arg| !arg.starts_with('-'))
+        && (args.len() < 3 || args[1].starts_with('-') || args[2].starts_with('-'));
+    let legacy =
+        !is_spawn && !bare_scenario && args.first().is_some_and(|arg| !arg.starts_with('-'));
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--help" || arg == "-h")
+    {
+        println!(
+            "Usage: vera-client [NAME|DIR | --scenario NAME|DIR] [--assets DIR] [--map PATH] [--scene PATH] [--rules PATH] [--sidebar PATH] [--ui-layout PATH] [--visuals PATH] [--audio PATH] [--strings PATH] [--ai PATH] [--hotkeys PATH] [--csf PATH] [--record PATH] [--frames N] [--tps 15|20|30|60] [--mute] [--right-click-orders]"
         );
+        return Ok(());
     }
+    let mut scenario_name: Option<PathBuf> = bare_scenario.then(|| PathBuf::from(&args[0]));
+    let mut map_file: Option<PathBuf> = None;
     let mut count = 1000;
     let mut count_set = false;
     let mut frames = None;
@@ -34,7 +44,13 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let mut config_paths = ConfigPaths::default();
     let mut right_click_orders = false;
     let mut audio_muted = false;
-    let mut i = if is_spawn || is_grid { 1 } else { 3 };
+    let mut i = if is_spawn || bare_scenario {
+        1
+    } else if legacy {
+        3
+    } else {
+        0
+    };
     while i < args.len() {
         let flag = args[i].as_str();
         let path = match flag {
@@ -58,9 +74,6 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
                     .ok_or_else(|| format!("{flag} requires a path"))?,
             ));
         } else if args[i] == "--assets" {
-            if !is_grid {
-                return Err("--assets requires --grid".into());
-            }
             i += 1;
             if asset_dir.is_some() {
                 return Err("--assets may only be specified once".into());
@@ -69,6 +82,21 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
                 args.get(i)
                     .filter(|value| !value.starts_with('-'))
                     .ok_or("--assets requires a directory")?,
+            ));
+        } else if !is_spawn && (args[i] == "--scenario" || args[i] == "--map") {
+            let target = if args[i] == "--scenario" {
+                &mut scenario_name
+            } else {
+                &mut map_file
+            };
+            let flag = args[i].clone();
+            i += 1;
+            if target.is_some() {
+                return Err(format!("{flag} may only be specified once").into());
+            }
+            *target = Some(PathBuf::from(
+                args.get(i)
+                    .ok_or_else(|| format!("{flag} requires a path"))?,
             ));
         } else if args[i] == "--right-click-orders" {
             right_click_orders = true;
@@ -102,7 +130,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             if scene_file.is_some() {
                 return Err("--scene may only be specified once".into());
             }
-            scene_file = Some(Path::new(args.get(i).ok_or("--scene requires a path")?));
+            scene_file = Some(PathBuf::from(args.get(i).ok_or("--scene requires a path")?));
         } else if args[i] == "--frames" {
             i += 1;
             frames = Some(
@@ -124,21 +152,36 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         }
         i += 1;
     }
+    if (legacy || is_spawn) && (scenario_name.is_some() || map_file.is_some()) {
+        return Err("--scenario and --map cannot be combined with legacy or -SPAWN launch".into());
+    }
+    if (legacy || is_spawn) && asset_dir.is_some() {
+        return Err("--assets is supported only with scenario launches".into());
+    }
+    if !legacy && !is_spawn {
+        let name = scenario_name.as_deref().unwrap_or(Path::new("yr-sandbox"));
+        let defaults = support::scenario::ScenarioPaths::resolve(name)?;
+        map_file = map_file.or(defaults.map);
+        scene_file = scene_file.or(defaults.scene);
+        config_paths.rules = config_paths.rules.or(defaults.rules);
+        config_paths.sidebar = config_paths.sidebar.or(defaults.sidebar);
+        config_paths.visuals = config_paths.visuals.or(defaults.visuals);
+        config_paths.audio = config_paths.audio.or(defaults.audio);
+        config_paths.strings = config_paths.strings.or(defaults.strings);
+        config_paths.ai = config_paths.ai.or(defaults.ai);
+        config_paths.ui_layout = config_paths.ui_layout.or(defaults.ui_layout);
+        config_paths.hotkeys = config_paths.hotkeys.or(defaults.hotkeys);
+        asset_dir = asset_dir.or_else(|| std::env::var_os("VERA_ASSET_ROOT").map(PathBuf::from));
+        if asset_dir.as_ref().is_none_or(|path| !path.is_dir()) {
+            return Err("retail assets required: set VERA_ASSET_ROOT or pass --assets DIR".into());
+        }
+    }
     if scene_file.is_some() && count_set {
         return Err("--scene cannot be combined with an entity count".into());
     }
-    let grid_assets = if is_grid {
-        Some(support::retail::open_grid_sources(asset_dir.as_deref())?)
-    } else {
-        None
-    };
-    let files = if let Some(assets) = &grid_assets {
-        config_paths.read_for_grid(assets)?
-    } else {
-        config_paths.read()?
-    };
+    let mut files = config_paths.read()?;
     let hotkeys = files.hotkeys()?;
-    let scene = scene_file.map(SceneFile::read).transpose()?;
+    let scene = scene_file.as_deref().map(SceneFile::read).transpose()?;
     if record.is_some() {
         let limit = frames.get_or_insert(1000);
         if *limit == 0 || *limit > MAX_RECORDING_FRAMES as u64 {
@@ -149,13 +192,19 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         let (config, session, art) = support::cncnet::load_session_with_art(Path::new("."))?;
         support::cncnet::report(&config, &session);
         (session, config.video, Some(art))
-    } else if is_grid {
-        let scene = scene.as_ref().ok_or("--grid requires --scene INI")?;
-        (
-            DemoSession::from_map_with_scene(scene.grid_map()?, files.rules.as_ref(), scene)?,
-            [1280, 800],
-            None,
-        )
+    } else if !legacy {
+        let scene = scene.as_ref().ok_or("scenario requires scene.ini")?;
+        let (map, art) = support::scenario_map::load_scenario_map_with_art(
+            map_file.as_deref().ok_or("scenario requires a map")?,
+            asset_dir.as_deref().expect("assets validated"),
+            scene,
+        )?;
+        let session = if scene.retail().is_some() {
+            DemoSession::from_retail_scene(map, files.rules.as_ref(), scene)?
+        } else {
+            DemoSession::from_map_with_scene(map.map, files.rules.as_ref(), scene)?
+        };
+        (session, [1280, 800], Some(art))
     } else {
         let (map, art) = if let Some(config) = scene.as_ref().and_then(|scene| scene.retail()) {
             support::retail::load_retail_scene_map_with_art(
@@ -181,6 +230,11 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             Some(art),
         )
     };
+    if let Some(art) = &art
+        && config_paths.csf.is_none()
+    {
+        config_paths.apply_asset_csf(&mut files, &art.cameo_source()?)?;
+    }
     let mut sidebar = files.sidebar(session.host.rules(), session.host.symbols(), None)?;
     let canvas_config = files.canvas(session.host.symbols())?;
     let panel_ids = sidebar.as_ref().map(|sidebar| {
@@ -207,12 +261,6 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
                         Some(art.source()),
                     )
                 }
-            } else if let Some(source) = &grid_assets {
-                window_hud::assets::preload(
-                    &canvas_config,
-                    config_paths.ui_layout.as_deref(),
-                    Some(source),
-                )
             } else {
                 window_hud::assets::preload(&canvas_config, config_paths.ui_layout.as_deref(), None)
             }
@@ -248,11 +296,6 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             sidebar.load_cameos(art.source());
         }
     }
-    if let (Some(sidebar), Some(source)) = (&mut sidebar, &grid_assets)
-        && sidebar.has_cameos()
-    {
-        sidebar.load_cameos(source);
-    }
     let mut minimap = Some({
         let mut minimap = window_minimap::Minimap::new(session.host.terrain());
         minimap.set_rules(session.host.rules());
@@ -265,19 +308,11 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         .audio(session.host.rules(), session.host.symbols())?
         .map(engine_client::presentation::audio::AudioScheduler::new);
     let mut audio_player = audio.as_ref().map(|schedule| {
-        if let Some(source) = &grid_assets {
-            window_audio::player(
-                config_paths.audio.as_deref(),
-                Some(source),
-                schedule.config(),
-            )
-        } else {
-            window_audio::player(
-                config_paths.audio.as_deref(),
-                art.as_ref().map(|art| art.source()),
-                schedule.config(),
-            )
-        }
+        window_audio::player(
+            config_paths.audio.as_deref(),
+            art.as_ref().map(|art| art.source()),
+            schedule.config(),
+        )
     });
     if let Some(player) = &mut audio_player {
         let level = if audio_muted { 0 } else { 100 };
@@ -299,10 +334,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             }
             SceneVisuals::load(config, art.source(), bounds)?
         }
-        (Some(config), None) => {
-            let source = grid_assets.as_ref().ok_or("visual assets unavailable")?;
-            SceneVisuals::load_allow_missing(config, source, bounds)?
-        }
+        (Some(_), None) => return Err("visual assets unavailable".into()),
         (None, _) => SceneVisuals::new(bounds),
     };
     if let Some(minimap) = &mut minimap {
@@ -319,41 +351,16 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             TerrainIndex::with_art(terrain, &art.terrain)?,
             StaticGeometry::with_art(terrain, &art.terrain, &cache_stats)?,
         )
-    } else if grid_assets.is_some() {
-        (
-            TerrainIndex::new(terrain),
-            StaticGeometry::with_grid_materials(terrain, &cache_stats, |x, y| {
-                use engine_client::geometry::GridMaterial;
-                match session
-                    .host
-                    .map()
-                    .cell(CellCoord { x, y })
-                    .map(|cell| cell.land_type)
-                {
-                    Some(value) if value == engine_schema::LandType::Water as u8 => {
-                        GridMaterial::Water
-                    }
-                    Some(value) if value == engine_schema::LandType::Beach as u8 => {
-                        GridMaterial::Beach
-                    }
-                    _ => GridMaterial::Default,
-                }
-            }),
-        )
     } else {
         (
             TerrainIndex::new(terrain),
             StaticGeometry::new(terrain, &cache_stats),
         )
     };
+    let sources = art.as_ref().map(|art| art.shared_source());
     drop(art);
     let reload = (!is_spawn).then(|| SandboxReload {
-        asset_dir: if is_grid {
-            PathBuf::new()
-        } else {
-            PathBuf::from(&args[0])
-        },
-        grid_assets,
+        sources,
         retail_plan: session.retail_plan(),
         paths: config_paths,
         accepted: files,

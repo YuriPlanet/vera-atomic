@@ -8,3 +8,6 @@ pub mod scene;
 
 pub mod cncnet;
 pub mod cncnet_map;
+pub mod scenario;
+pub mod scenario_cli;
+pub mod scenario_map;

@@ -1,6 +1,8 @@
 # Anytown 双阵营遭遇战
 
-这一局从基地车和矿车开局。对方拥有已部署的建造场、步兵和坦克，使用普通自动武器守卫。部署、解锁、排队、采矿入账、交战和胜负均由 INI 组合。两个阵营共用单位规则，以颜色区分。素材和地图由已有《尤里的复仇》安装提供。[场景设置](../crates/engine-client/scenarios/anytown/scene.ini) · [玩法规则](../crates/engine-client/scenarios/anytown/rules.ini) · [侧栏](../crates/engine-client/scenarios/anytown/sidebar.ini) · [视觉](../crates/engine-client/scenarios/anytown/visuals.ini)
+> **历史记录**：本文有关 Anytown / Classic 场景的命令和配置路径对应已退役场景，仅作为旧版本验收证据，不是当前运行入口。当前入口见[沙盒手测](manual-testing.md)。
+
+这一局从基地车和矿车开局。对方拥有已部署的建造场、步兵和坦克，使用普通自动武器守卫。部署、解锁、排队、采矿入账、交战和胜负均由 INI 组合。两个阵营共用单位规则，以颜色区分。素材和地图由已有《尤里的复仇》安装提供。[场景设置](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/anytown/scene.ini) · [玩法规则](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/anytown/rules.ini) · [侧栏](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/anytown/sidebar.ini) · [视觉](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/anytown/visuals.ini)
 
 ## 启动
 
@@ -19,7 +21,7 @@ cargo run --locked -p engine-client --bin vera-client -- $env:VERA_ASSET_ROOT mu
 
 建筑使用零售 `Foundation` 的格数。建造场为 4×4，电厂为 2×2，矿场为 4×3，兵营为 3×2，重工为 5×3。主体使用 `DepthMode=Building`，按 `Footprint` 和可选的 `ZShapePointMove` 对齐零售 `BUILDNGZ.SHA`。同为 `Building` 的门和常驻动画共用主体的深度形状，可用 `DepthOffset` 微调相对深度。超出形状的像素沿用主体基准深度，保留画面轮廓。矿场与重工的地基使用 `DepthMode=Ground`，按地面投影逐行写深度。绘制与拾取采样同一份像素深度。
 
-灰熊的车体、炮塔和炮管按像素深度合成。带 `Facing=Turret` 的部件跟随表现层的瞄准朝向，炮管通过后坐配置响应开火提示。`VPL=voxels.vpl` 以平面朝向和法线选择零售调色阶，再应用 House 颜色。步兵的声明式 `Sequence` 用当前移动和开火观察选择动画，死亡时用最后的位姿播放 `InfDeath`。命中提示可产生有时限的粒子和地面残痕。绘制与拾取共享像素深度。[本局视觉原稿](../crates/engine-client/scenarios/anytown/visuals.ini)
+灰熊的车体、炮塔和炮管按像素深度合成。带 `Facing=Turret` 的部件跟随表现层的瞄准朝向，炮管通过后坐配置响应开火提示。`VPL=voxels.vpl` 以平面朝向和法线选择零售调色阶，再应用 House 颜色。步兵的声明式 `Sequence` 用当前移动和开火观察选择动画，死亡时用最后的位姿播放 `InfDeath`。命中提示可产生有时限的粒子和地面残痕。绘制与拾取共享像素深度。[本局视觉原稿](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/anytown/visuals.ini)
 
 主 SHP 视觉可用 `DeathWarhead.弹头名=序列名` 为已编译的具名弹头选择该序列中的 `InfDeath`。弹头没有映射时回退主视觉的默认 `InfDeath`；普通销毁不携带弹头。此映射属于表现配置，不修改仿真规则或状态哈希。静态编译与素材帧选择的无头用例见 [视觉测试原稿](../crates/engine-client/src/visuals/tests.rs)，致死命中与普通销毁的运行时观察见 [仿真提交测试](../crates/engine-sim/tests/presentation_commits.rs)。
 
@@ -44,7 +46,7 @@ cargo run --locked -p engine-client --bin vera-headless -- verify $env:VERA_ASSE
 - **F3** 打开或关闭因果检查器。选中实体后可看实时标签、实体计数器、当前有效状态和修饰器倍率。清除选区后可以查看全局及阵营事件，包括胜负结算。用 Page Up / Page Down 翻看近期记录。`F` 标记帧，`B` 标记帧内事件桶。同桶规则、改写阶段和拒绝诊断可用这两个编号对应到同一次结算。面板用节名和 INI 文件行号定位规则，每帧最多保留 2,048 条追踪，超限计入 `dropped`。
 - **F5** 校验启动时配置的玩法、侧栏、视觉、键位、字符串和音频。只修改客户端配置时保留当前帧和录像。玩法规则或节名映射变化时，从启动时的地图与场景初始配置重新开始，`--record` 从新局开始录制。仅修改注释或空白时会更新源码位置。任何候选校验失败都会显示诊断并保留当前对局，修好后按 F5 重试，Esc 可关闭提示。
 
-可选参数 `--csf PATH` 读取一份本机字符串表，须通过整表边界、计数和 UTF-16 校验。`--strings` 指定 UTF-8 `[Strings]` 覆盖，侧栏可用 `LabelKey` 取值，以现有 `Label` 或键名回退。窗口布局保留 UTF-8，当前位图字库覆盖 ASCII。音频使用逻辑提示触发，可从窗口结束时的 `audio_started` 和 `audio_dropped` 核对设备无关的调度结果。[字符串原稿](../crates/engine-client/scenarios/anytown/strings.ini) · [音频调度](presentation-audio.md)
+可选参数 `--csf PATH` 读取一份本机字符串表，须通过整表边界、计数和 UTF-16 校验。`--strings` 指定 UTF-8 `[Strings]` 覆盖，侧栏可用 `LabelKey` 取值，以现有 `Label` 或键名回退。窗口布局保留 UTF-8，当前位图字库覆盖 ASCII。音频使用逻辑提示触发，可从窗口结束时的 `audio_started` 和 `audio_dropped` 核对设备无关的调度结果。[字符串原稿](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/anytown/strings.ini) · [音频调度](presentation-audio.md)
 
 沙盒重新开始时会丢弃旧局尚未写盘的录制，已保存的录像仍可用录制时的规则独立校验。`scene.ini` 是启动输入，修改后需要重启窗口。F3 和 F5 用于本地沙盒启动。[录像复验](#场景与录像)
 

@@ -41,7 +41,7 @@ fn squad_button_spawns_five_and_snapshot_preserves_their_actual_subcell_position
         })
         .collect();
     assert_eq!(group.len(), 5);
-    let goal = CellCoord { x: 28, y: 39 };
+    let goal = sandbox_cell(28, 39);
     host.step(&[Command::Move {
         house: PLAYER,
         entities: group.clone(),

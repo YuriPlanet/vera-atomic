@@ -22,7 +22,7 @@ second=b.ini
 
 在 `[TileResource:名称]` 中声明 `Capacity`、`Interval` 以及一组 `Cells=Cell(x,y,初始量)`。可选 `Growth` 每次到期补充库存，`Spread` 把部分库存转到一个合法的空邻格，邻格顺序固定。可选 `Pulse` 向实际所在格的地面实体发送已订阅的自定义信号。`Eff_TransferTileCounter(资源,目标,计数器,倍率[,上限])` 根据起始库存和目标可用容量原子转账。同桶请求共享库存与容量账本。到期顺序超预算会延期至下一帧。
 
-`OnCellEntered` 在常规地面位移实际跨格后触发，可驱动停靠交互。Anytown 通过瓦片脉冲采集并筛选己方矿场卸货，账户满额时保留货物。围墙使用普通实体的占格、生命与武器伤害，摧毁即释放占位。[Anytown 原稿](../crates/engine-client/scenarios/anytown/rules.ini) · [资源与围墙运行验收](../crates/engine-sim/tests/tile_resources.rs)
+`OnCellEntered` 在常规地面位移实际跨格后触发，可驱动停靠交互。Anytown 通过瓦片脉冲采集并筛选己方矿场卸货，账户满额时保留货物。围墙使用普通实体的占格、生命与武器伤害，摧毁即释放占位。[Anytown 原稿](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/anytown/rules.ini) · [资源与围墙运行验收](../crates/engine-sim/tests/tile_resources.rs)
 
 ## 战斗、状态与概率
 

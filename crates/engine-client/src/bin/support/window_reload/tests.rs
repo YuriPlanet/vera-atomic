@@ -159,8 +159,7 @@ pub(super) fn sandbox() -> (SandboxReload, DemoSession) {
         accepted: initial,
         scene: Some(scene),
         count: 0,
-        asset_dir: PathBuf::new(),
-        grid_assets: None,
+        sources: None,
         retail_plan: None,
     };
     (reload, session)
@@ -632,8 +631,7 @@ fn retail_reload_reuses_initial_map_and_keeps_world_for_equivalent_rules() {
         },
         scene: Some(scene),
         count: 0,
-        asset_dir: PathBuf::from("definitely-missing-assets"),
-        grid_assets: None,
+        sources: None,
         retail_plan: active.retail_plan(),
     };
     let equivalent = prepare(

@@ -21,13 +21,10 @@ impl ArchiveSource for Counted {
 }
 
 #[test]
-fn grid_materials_share_one_bounded_read_and_skip_missing_parts() {
-    let compiled = compile_ini(
-        "rules",
-        "[Entity:Tank]\n[Entity:Truck]\n[TileResource:Ore]\nCapacity=2\nInterval=1\n",
-    )
-    .unwrap();
-    let config = VisualConfig::compile("visual", "[Visual:Tank]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\n[Layer:Tank:Turret]\nKind=SHP\nImage=missing.shp\nPalette=unit.pal\n[Visual:Truck]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\n[ResourceVisual:Ore]\nImage=missing.shp\nPalette=unit.pal\nFrames=1\n", &compiled.rules, &compiled.symbols).unwrap();
+fn authored_optional_visuals_skip_missing_assets_and_share_cached_reads() {
+    let compiled =
+        compile_ini("rules", "[Entity:Tank]\n[Entity:Truck]\n[Entity:Absent]\n").unwrap();
+    let config = VisualConfig::compile("visual", "[Visual:Tank]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\n[Visual:Truck]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\n[OptionalVisual:Absent]\nKind=SHP\nImage=missing.shp\nPalette=unit.pal\nOptional=yes\n", &compiled.rules, &compiled.symbols).unwrap();
     let source = Counted {
         data: Source(BTreeMap::from([
             ("unit.shp".into(), shp()),
@@ -37,21 +34,8 @@ fn grid_materials_share_one_bounded_read_and_skip_missing_parts() {
     };
     let tank = compiled.symbols.template("Tank").unwrap().0;
     let truck = compiled.symbols.template("Truck").unwrap().0;
-    let mut assets =
-        VisualAssets::load_allow_missing(&config, &source, AssetLimits::default()).unwrap();
+    let assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
     assert!(assets.has_template(tank) && assets.has_template(truck));
-    assert!(!assets.has_layer(tank, 0));
-    assert!(
-        assets
-            .resolve_layer(
-                &config,
-                &entity(tank, false),
-                0,
-                VisualPose::Idle { elapsed_frames: 0 }
-            )
-            .is_err()
-    );
-    assert!(assets.resolve_resource(&config, 0, 1, 2).unwrap().is_none());
     assert_eq!(
         *source.reads.borrow(),
         BTreeMap::from([
@@ -64,8 +48,7 @@ fn grid_materials_share_one_bounded_read_and_skip_missing_parts() {
         max_source_bytes: shp().len() + 767,
         ..Default::default()
     };
-    assert!(VisualAssets::load_allow_missing(&config, &source, limits).is_err());
-    assert!(VisualAssets::load(&config, &source, AssetLimits::default()).is_err());
+    assert!(VisualAssets::load(&config, &source, limits).is_err());
 }
 
 #[test]
@@ -82,7 +65,7 @@ fn shared_source_cache_still_enforces_each_dependency_limit() {
         data: Source(BTreeMap::from([("shared.dat".into(), vec![0; 769])])),
         reads: RefCell::new(BTreeMap::new()),
     };
-    assert!(VisualAssets::load_allow_missing(&config, &source, AssetLimits::default()).is_err());
+    assert!(VisualAssets::load(&config, &source, AssetLimits::default()).is_err());
     assert_eq!(
         *source.reads.borrow(),
         BTreeMap::from([("shared.dat".into(), 1)])

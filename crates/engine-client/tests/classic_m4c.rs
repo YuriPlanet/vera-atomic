@@ -17,15 +17,15 @@ fn classic_research_queue_and_timed_grant_use_authored_rules() {
     let c = compile_layers(&[
         IniLayer {
             name: "base.ini",
-            text: include_str!("../scenarios/classic-ai/rules/base.ini"),
+            text: include_str!("fixtures/classic-rules/base.ini"),
         },
         IniLayer {
             name: "extra.ini",
-            text: include_str!("../scenarios/classic-ai/rules/extra.ini"),
+            text: include_str!("fixtures/classic-rules/extra.ini"),
         },
         IniLayer {
             name: "extended.ini",
-            text: include_str!("../scenarios/classic-ai/rules/extended.ini"),
+            text: include_str!("fixtures/classic-rules/extended.ini"),
         },
     ])
     .unwrap();
@@ -187,15 +187,15 @@ fn classic_superweapon_admission_uses_each_houses_power() {
     let c = compile_layers(&[
         IniLayer {
             name: "base.ini",
-            text: include_str!("../scenarios/classic-ai/rules/base.ini"),
+            text: include_str!("fixtures/classic-rules/base.ini"),
         },
         IniLayer {
             name: "extra.ini",
-            text: include_str!("../scenarios/classic-ai/rules/extra.ini"),
+            text: include_str!("fixtures/classic-rules/extra.ini"),
         },
         IniLayer {
             name: "extended.ini",
-            text: include_str!("../scenarios/classic-ai/rules/extended.ini"),
+            text: include_str!("fixtures/classic-rules/extended.ini"),
         },
     ])
     .unwrap();

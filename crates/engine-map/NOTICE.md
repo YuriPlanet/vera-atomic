@@ -4,7 +4,7 @@ The read-only Base64, LZO1X and LCW decoders in `src/base64.rs`, `src/lzo.rs`, a
 
 ## Local Anytown verification
 
-Set `VERA_RETAIL_ASSET_DIR` to a local game directory and run the retail map regression.
+Set `VERA_ASSET_ROOT` to a local game directory and run the retail map regression.
 
 ```powershell
 cargo test --locked -p engine-client --no-default-features --features app --bin vera-headless retail_anytown_raw_records -- --ignored --nocapture

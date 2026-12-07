@@ -101,11 +101,7 @@ impl VisualAssets {
             .copied()
             .flatten();
         let Some(material) = material else {
-            return if self.allow_missing {
-                Ok(None)
-            } else {
-                Err(error(&def.image, "resource visual was not loaded"))
-            };
+            return Err(error(&def.image, "resource visual was not loaded"));
         };
         let frames = def.idle.frames;
         let stage = if capacity == 1 {

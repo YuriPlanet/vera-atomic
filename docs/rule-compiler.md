@@ -114,7 +114,7 @@ Seed=123
 
 `Eff_AddTileResource(地格,资源名,数量)` 的数量须为正整数。已有同类资源按 `Capacity` 限幅；首次在格上加入资源时，以当前帧加 `Interval` 作为首次再生到期帧，补充已有格不重设计时。地材和阻挡可通过查询筛选，直接写入要求目标格在地图内。零初始库存不创建活跃条目；采空或扩散耗尽后释放该格条目和配额，可再次创建。同桶采集使用事件前态的已有库存，随后合并新增量并限幅；需要先添后采时应使用显式串联阶段。配额或事件预算不足的具体处理和运行回归以本批验收为准。
 
-地面 `Speed` 以格/帧填写，须大于 0 且至多为 1。编译器检查 `Speed × SpeedByLand` 的每一项不能超过 1 格/帧；例如 `Speed=0.75` 和 `Road(1.5)` 会被拒绝。地面移动器可选 `UphillSpeedFactor`、`DownhillSpeedFactor`，均为严格正数 Q32.32 倍率，缺省 1；依相邻格高度比较选择，不改变地形通行性。非默认坡度倍率须使基础速度与所有可用地材倍率按实际定点次序相乘后仍大于零，否则编译报错；地材倍率为 0 或地表不允许的地材不参与这一检查。运行时合成 `MoveSpeed`、地材和坡度倍率后限制在 0 至 1 格/帧，因而 `DownhillSpeedFactor=1.2` 合法。经典遭遇战和沙盒使用地面上下坡倍率 1 / 1.2；其选定车辆通过 `Status` 和血量条件在生命值不超过一半时应用 `MoveSpeed(0.75)`，不是内核按兵种硬编码。[经典规则](../crates/engine-client/scenarios/classic-ai/rules/base.ini) · [沙盒规则](../crates/engine-client/scenarios/yr-sandbox/rules/common.ini)。本机纯 INI 坡度运行测试覆盖上下坡、平地、折返、余量和半血；参考坡度倍率的逐帧行为尚未证明一致。极低速度在斜向格角若不足以同时量化两个轴，移动会暂缓，以保持占格一致。地面 `TurnRate` 是整数，每帧单位为一整圈的 1/65536，范围 0 至 32768；缺省 32768 可在一帧完成任意方向的转向，0 不转向。它与向量运动的 `TurnRate` 数值含义不同，见[向量运动参数](projectile-flight.md#向量运动参数)。
+地面 `Speed` 以格/帧填写，须大于 0 且至多为 1。编译器检查 `Speed × SpeedByLand` 的每一项不能超过 1 格/帧；例如 `Speed=0.75` 和 `Road(1.5)` 会被拒绝。地面移动器可选 `UphillSpeedFactor`、`DownhillSpeedFactor`，均为严格正数 Q32.32 倍率，缺省 1；依相邻格高度比较选择，不改变地形通行性。非默认坡度倍率须使基础速度与所有可用地材倍率按实际定点次序相乘后仍大于零，否则编译报错；地材倍率为 0 或地表不允许的地材不参与这一检查。运行时合成 `MoveSpeed`、地材和坡度倍率后限制在 0 至 1 格/帧，因而 `DownhillSpeedFactor=1.2` 合法。经典遭遇战和沙盒使用地面上下坡倍率 1 / 1.2；其选定车辆通过 `Status` 和血量条件在生命值不超过一半时应用 `MoveSpeed(0.75)`，不是内核按兵种硬编码。[经典规则](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/classic-ai/rules/base.ini) · [沙盒规则](../crates/engine-client/scenarios/yr-sandbox/rules/common.ini)。本机纯 INI 坡度运行测试覆盖上下坡、平地、折返、余量和半血；参考坡度倍率的逐帧行为尚未证明一致。极低速度在斜向格角若不足以同时量化两个轴，移动会暂缓，以保持占格一致。地面 `TurnRate` 是整数，每帧单位为一整圈的 1/65536，范围 0 至 32768；缺省 32768 可在一帧完成任意方向的转向，0 不转向。它与向量运动的 `TurnRate` 数值含义不同，见[向量运动参数](projectile-flight.md#向量运动参数)。
 
 地面移动器可配置 `MoveWhileTurningAngle`（角度，0 至 180，缺省 0）、`CornerSpeedFactor`（转弯移动速度倍率，范围大于 0 且不超过 1，缺省 1）和 `CarryOverResidual`（跨格余量结转，缺省 `true`）。偏角不超过阈值时可同时转向和推进；偏角较大时先转向。结转只在后续格可通行且满足转向门控时执行。经典遭遇战中坦克使用 `60 / 0.75 / true`，步兵使用 `180 / 1 / true`；MCV 与轮式采矿车沿用各自配置。纯 INI 运行场景和本专题验证结果见[地面移动验收](../crates/engine-sim/tests/pathfinding_feel.rs)。
 
@@ -158,7 +158,7 @@ Seed=123
 `[Event:名称]` 的字段为 `Event`、`Condition`、`Effect` 和 `Global`。同步伤害事件还支持 `Order`。同一事件的匹配规则读取同一前态。对同一目标的同名标签同时增删时清除优先，同一计数器的增量先合并再按范围限幅。实际变化按目标和计数器 ID 入队，按广度优先分事件处理。先后依赖通过仿真的显式事件阶段或串联事件表达。后续事件读取已提交的状态。[运行时事件行为](../crates/engine-sim/tests/simulation.rs)
 
 
-同格接触由实体的 `OccupiesCell=no` 与 `Event=OnCellContact` 配置。`Self` 为非排他实体，`Target` 为进入者，`CasterHouse` 为进入者所属方；`Eff_ChooseWeighted` 的 `Choice(权重,效果名)` 引用具名效果。`CellPlacement` 通过周期事件和 `Eff_PlaceEntity` 指定地形、数量上限、候选预算与种子，原稿见[经典规则](../crates/engine-client/scenarios/classic-ai/rules/extended.ini)。静态编译、运行及规模验收分别以对应测试结果为准。
+同格接触由实体的 `OccupiesCell=no` 与 `Event=OnCellContact` 配置。`Self` 为非排他实体，`Target` 为进入者，`CasterHouse` 为进入者所属方；`Eff_ChooseWeighted` 的 `Choice(权重,效果名)` 引用具名效果。`CellPlacement` 通过周期事件和 `Eff_PlaceEntity` 指定地形、数量上限、候选预算与种子，原稿见[经典规则](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/classic-ai/rules/extended.ini)。静态编译、运行及规模验收分别以对应测试结果为准。
 
 以下是[静态编译测试](../crates/engine-schema/tests/structured_fields.rs)直接编译的归属变更语法。`OnOwnerChanged` 的 `Self` 为归属发生变化的实体，`PreviousOwner` 和 `NewOwner` 选择该次变化时捕获的旧、新 House；`OwnerHouse` 继续选择事件执行时的当前所属方。其他上下文没有旧、新 House 绑定。运行行为与时序以本批验收记录为准。
 

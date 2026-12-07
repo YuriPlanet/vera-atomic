@@ -64,6 +64,49 @@ impl ArchiveSource for Source {
 }
 
 #[test]
+fn scenario_fill_preserves_explicit_ramp_and_legacy_projection() {
+    let source = Source::new();
+    let original = project_map("test", MAP.as_bytes(), &source).unwrap();
+    let filled = project_scenario_map(
+        "test",
+        MAP.as_bytes(),
+        &source,
+        &ProjectionOptions::default(),
+    )
+    .unwrap();
+    let authored = CellCoord { x: 12, y: 14 };
+    let new_cell = CellCoord { x: 14, y: 13 };
+    let before = original.map.cell(authored).unwrap();
+    let after = filled.map.cell(authored).unwrap();
+    assert_eq!(
+        (before.height, before.blocked, before.land_type),
+        (after.height, after.blocked, after.land_type)
+    );
+    assert_eq!(
+        filled
+            .visuals
+            .cells
+            .iter()
+            .find(|v| v.coord == authored)
+            .unwrap()
+            .ramp,
+        Some(3)
+    );
+    assert!(original.map.cell(new_cell).is_none());
+    assert!(filled.map.cell(new_cell).is_some_and(|cell| !cell.blocked));
+    let water = MAP.replace("Theater=TEMPERATE", "Theater=TEMPERATE\nFill=Water");
+    assert!(
+        project_scenario_map(
+            "water",
+            water.as_bytes(),
+            &source,
+            &ProjectionOptions::default()
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn selected_structure_metadata_uses_rule_image_and_map_overrides() {
     let mut source = Source::new();
     source.files.insert("rulesmd.ini".into(), Arc::from(&b"[Clear]\nTrack=1\n[CAOILD]\nImage=OLDART\nProduceCashStartup=1000\nProduceCashAmount=20\nProduceCashDelay=100\n"[..]));
