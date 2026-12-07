@@ -24,7 +24,7 @@ pub use cell_query::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
     CellSelector,
 };
-pub use pathfinding::PathfindingDef;
+pub use pathfinding::{BlockedGoal, CornerMode, PathfindingDef, UnreachableGoal};
 pub use structured::RuleField;
 pub use terrain::{LandType, LandTypeMask, SurfaceMask};
 mod value_expr;

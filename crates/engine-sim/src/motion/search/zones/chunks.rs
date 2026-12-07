@@ -12,8 +12,9 @@ use engine_map::{CellBounds, CellCoord, StaticMap};
 
 const SIDE: usize = 8;
 const CELLS: usize = SIDE * SIDE;
-// Structural scan, terrain scan, and at most four cardinal flood edges.
-const BUILD_WORK: usize = CELLS * 6;
+// Structural scan, terrain scan, and the applicable flood edges.
+const BUILD_CARDINAL_WORK: usize = CELLS * 6;
+const BUILD_DIAGONAL_WORK: usize = CELLS * 10;
 // Reserve the complete 3x3 halo for every predecessor before enqueueing it.
 const HALO_WORK: usize = 9;
 
@@ -38,6 +39,7 @@ struct Entry {
     columns: usize,
     surfaces: u8,
     mask: u16,
+    corner_mode: engine_schema::CornerMode,
     chunks: Vec<Chunk>,
     clean_fingerprint: u64,
 }
@@ -128,6 +130,7 @@ impl Corridor {
             words,
         }
     }
+    #[cfg(test)]
     pub(crate) fn target(
         &self,
         start: CellCoord,
@@ -135,10 +138,20 @@ impl Corridor {
         occupied: impl Fn(CellCoord) -> bool,
         work: &mut ZoneWork,
     ) -> Result<CellCoord, SearchFailure> {
+        self.target_with_policy(start, requested, occupied, work, false)
+    }
+    pub(crate) fn target_with_policy(
+        &self,
+        start: CellCoord,
+        requested: CellCoord,
+        occupied: impl Fn(CellCoord) -> bool,
+        work: &mut ZoneWork,
+        adjacent_only: bool,
+    ) -> Result<CellCoord, SearchFailure> {
         if !self.contains(start) {
             return Err(SearchFailure::NoPath);
         }
-        if self.contains(requested) {
+        if !adjacent_only && self.contains(requested) {
             return Ok(requested);
         }
         work.rejected += 1;
@@ -149,6 +162,7 @@ impl Corridor {
             |cell| self.contains(cell),
             occupied,
             work,
+            adjacent_only,
         )
     }
 }
@@ -173,6 +187,7 @@ struct ActiveQuery {
     requested: CellCoord,
     surfaces: u8,
     mask: u16,
+    corner_mode: engine_schema::CornerMode,
     head: usize,
     queue_hash: u64,
 }
@@ -227,7 +242,12 @@ fn build(map: &StaticMap, entry: &Entry, chunk: usize, blocked: u64) -> [u8; CEL
             head += 1;
             let cell = point(entry.bounds, entry.columns, chunk, offset);
             let (x, y) = (offset % SIDE, offset / SIDE);
-            for (dx, dy) in [(1_i32, 0_i32), (0, 1), (-1, 0), (0, -1)] {
+            let neighbors = if entry.corner_mode == engine_schema::CornerMode::Strict {
+                &super::NEIGHBORS[..4]
+            } else {
+                &super::NEIGHBORS[..]
+            };
+            for &(dx, dy) in neighbors {
                 let (nx, ny) = (x as i32 + dx, y as i32 + dy);
                 if !(0..SIDE as i32).contains(&nx) || !(0..SIDE as i32).contains(&ny) {
                     continue;
@@ -237,7 +257,14 @@ fn build(map: &StaticMap, entry: &Entry, chunk: usize, blocked: u64) -> [u8; CEL
                 if labels[to] != 0
                     || blocked & (1_u64 << to) != 0
                     || !super::available(map, target, entry.surfaces, entry.mask)
-                    || !map.can_cross_surfaces(cell, target, entry.surfaces)
+                    || !super::can_cross_mask(
+                        map,
+                        cell,
+                        target,
+                        entry.surfaces,
+                        entry.mask,
+                        entry.corner_mode,
+                    )
                 {
                     continue;
                 }
@@ -306,6 +333,7 @@ impl ChunkCache {
         for entry in &self.entries {
             h.u8(entry.surfaces);
             h.u32(u32::from(entry.mask));
+            h.u8(entry.corner_mode as u8);
             h.u64(entry.clean_fingerprint);
         }
         h.u64(self.next as u64);
@@ -323,6 +351,7 @@ impl ChunkCache {
             h.u32(active.requested.y as u32);
             h.u8(active.surfaces);
             h.u32(u32::from(active.mask));
+            h.u8(active.corner_mode as u8);
             h.u64(active.head as u64);
             h.u64(active.queue_hash);
         } else {
@@ -334,7 +363,10 @@ impl ChunkCache {
         let key = mask(profile);
         let surfaces = profile.surfaces & 3;
         if let Some(index) = self.entries.iter().position(|entry| {
-            entry.bounds == bounds && entry.surfaces == surfaces && entry.mask == key
+            entry.bounds == bounds
+                && entry.surfaces == surfaces
+                && entry.mask == key
+                && entry.corner_mode == profile.corner_mode
         }) {
             return index;
         }
@@ -345,6 +377,7 @@ impl ChunkCache {
             columns,
             surfaces,
             mask: key,
+            corner_mode: profile.corner_mode,
             chunks: vec![Chunk::default(); columns * rows],
             clean_fingerprint: 0,
         };
@@ -372,9 +405,14 @@ impl ChunkCache {
             return Ok(());
         }
         let entry = &mut self.entries[entry_index];
+        let build_work = if entry.corner_mode == engine_schema::CornerMode::Strict {
+            BUILD_CARDINAL_WORK
+        } else {
+            BUILD_DIAGONAL_WORK
+        };
         if entry.chunks[chunk].dirty {
             *budget = budget
-                .checked_sub(BUILD_WORK)
+                .checked_sub(build_work)
                 .ok_or(SearchFailure::Budget)?;
             let mut bits = 0_u64;
             for offset in 0..CELLS {
@@ -406,7 +444,7 @@ impl ChunkCache {
             base.labels
         } else {
             *budget = budget
-                .checked_sub(BUILD_WORK)
+                .checked_sub(build_work)
                 .ok_or(SearchFailure::Budget)?;
             build(map, entry, chunk, actual)
         };
@@ -439,6 +477,7 @@ impl ChunkCache {
                 && active.requested == requested
                 && active.surfaces == profile.surfaces & 3
                 && active.mask == mask(profile)
+                && active.corner_mode == profile.corner_mode
         });
         if self.active.is_some() && !can_resume {
             if let Some((due, owner, frame)) = resume
@@ -511,6 +550,7 @@ impl ChunkCache {
                     requested,
                     surfaces: profile.surfaces & 3,
                     mask: mask(profile),
+                    corner_mode: profile.corner_mode,
                     head: 0,
                     queue_hash: queue_hash(0xcbf29ce484222325, first_chunk, first, usize::MAX),
                 });
@@ -526,7 +566,12 @@ impl ChunkCache {
                     continue;
                 }
                 let cell = point(bounds, columns, chunk, offset);
-                for (dx, dy) in [(1_i32, 0_i32), (0, 1), (-1, 0), (0, -1)] {
+                let neighbors = if profile.corner_mode == engine_schema::CornerMode::Strict {
+                    &super::NEIGHBORS[..4]
+                } else {
+                    &super::NEIGHBORS[..]
+                };
+                for &(dx, dy) in neighbors {
                     *budget = budget.checked_sub(1).ok_or(SearchFailure::Budget)?;
                     let (Some(x), Some(y)) = (cell.x.checked_add(dx), cell.y.checked_add(dy))
                     else {
@@ -536,7 +581,16 @@ impl ChunkCache {
                     let Some((other, other_offset)) = self.corridor.locate(target) else {
                         continue;
                     };
-                    if other == chunk || !map.can_cross_surfaces(cell, target, profile.surfaces) {
+                    if other == chunk
+                        || !super::can_cross_mask(
+                            map,
+                            cell,
+                            target,
+                            profile.surfaces,
+                            mask(profile),
+                            profile.corner_mode,
+                        )
+                    {
                         continue;
                     }
                     self.prepare_chunk(map, entry_index, other, &structural, &mut blocked, budget)?;

@@ -111,8 +111,8 @@ impl Sim {
                     effective: target,
                 });
             }
-            Err(SearchFailure::Budget) if unit.retries < RETRY_LIMIT - 1 => {
-                unit.retries = unit.retries.saturating_add(1).min(RETRY_LIMIT);
+            Err(SearchFailure::Budget) if unit.retries < u16::from(RETRY_LIMIT - 1) => {
+                unit.retries = unit.retries.saturating_add(1).min(u16::from(RETRY_LIMIT));
                 let delay = 1_u64 << unit.retries.min(3);
                 let request = (self.frame.saturating_add(delay), entity);
                 unit.request = Some(request);
@@ -129,7 +129,11 @@ impl Sim {
                         < self.rules.pathfinding.replan_urgency_steps[2].max(RETRY_LIMIT) =>
             {
                 unit.replans = unit.replans.saturating_add(1);
-                let request = (self.frame.saturating_add(u64::from(RETRY_LIMIT)), entity);
+                let request = (
+                    self.frame
+                        .saturating_add(u64::from(self.rules.pathfinding.path_delay)),
+                    entity,
+                );
                 unit.request = Some(request);
                 deferred.push(request);
                 self.movement.diagnostics.push(MovementDiagnostic {
@@ -145,7 +149,10 @@ impl Sim {
                         .front()
                         .is_some_and(|order| order.kind == OrderKind::Guard);
                 if persistent {
-                    unit.guard_retry_at = Some(self.frame.saturating_add(u64::from(RETRY_LIMIT)));
+                    unit.guard_retry_at = Some(
+                        self.frame
+                            .saturating_add(u64::from(self.rules.pathfinding.path_delay)),
+                    );
                     if unit.chase_destination.is_some() {
                         unit.chase_attempt = unit.chase_attempt.wrapping_add(1);
                     }

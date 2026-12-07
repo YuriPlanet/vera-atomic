@@ -92,7 +92,11 @@ fn fixture(name: &str) -> Fixture {
 }
 
 fn run(case: &Fixture) -> Run {
-    let actual = execute(case, RULES);
+    run_with_rules(case, RULES)
+}
+
+fn run_with_rules(case: &Fixture, rules: &str) -> Run {
+    let actual = execute(case, rules);
     report(case, &actual);
     assert!(
         actual.rejections.is_empty(),
@@ -296,7 +300,12 @@ fn enemy_contact_and_allied_blocker_are_distinguished() {
         "allied infantry was destroyed"
     );
     assert_eq!(ally.actors[1].reference.end_cell, cell(15, 12));
-    assert_eq!(ally_result.actors[1].cells.last(), Some(&cell(15, 12)));
+    // The scaled idle-ally cost now selects the outer lane before contact;
+    // the friendly blocker stays in its original cell.
+    assert_eq!(
+        ally_result.actors[1].cells.last(),
+        Some(&ally.actors[1].cell)
+    );
     assert_eq!(ally_result.actors[1].health, Some((125, 125)));
     assert_eq!(ally_result.actors[1].house, Some(ally.actors[1].house));
     assert!(
@@ -308,7 +317,10 @@ fn enemy_contact_and_allied_blocker_are_distinguished() {
 #[test]
 fn sustained_blockage_exercises_three_urgency_levels() {
     let case = fixture("corridor-diversion");
-    let result = run(&case);
+    // Keep this escalation scenario meaningful after costs changed units:
+    // a one-step idle cost makes the rear unit attempt the congested lane.
+    let rules = RULES.replace("IdleAllyCost=20", "IdleAllyCost=1");
+    let result = run_with_rules(&case, &rules);
     assert_eq!(case.reference_urgency_steps, Some((45, 66)));
     let overlap = case
         .reference_overlap

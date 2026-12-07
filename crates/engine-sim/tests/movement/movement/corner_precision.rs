@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 fn world(speed: &str) -> (Sim, engine_schema::Symbols) {
     let input = format!(
-        "[Counter:Entries]\nScope=Entity\nMin=0\nMax=20\nInitial=0\n\
+        "[Pathfinding]\nCornerMode=Strict\n[Counter:Entries]\nScope=Entity\nMin=0\nMax=20\nInitial=0\n\
 [Locomotor:T]\nMode=GroundTrack\nSpeed={speed}\n\
 [Entity:Tank]\nLocomotor=T\nComponents=Transform,CommandQueue,Counters\nCounters=Entries\nEvents=Entry\n\
 [Entity:Block]\nComponents=Transform\n\

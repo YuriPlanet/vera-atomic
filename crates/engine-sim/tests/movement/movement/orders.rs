@@ -261,8 +261,11 @@ fn unreachable_order_does_not_discard_later_order() {
         ])
         .unwrap(),
     );
+    let ini = "[Pathfinding]\nUnreachableGoal=Project\n\
+[Locomotor:T]\nMode=GroundTrack\nSpeed=0.5\n\
+[Entity:Tank]\nLocomotor=T\nComponents=Transform,CommandQueue\n";
     let mut sim = Sim::try_new_on_map(
-        rules(),
+        compile_ini("move-project.ini", ini).unwrap().rules,
         vec![HouseSetup {
             side: 0,
             alliance: 0,

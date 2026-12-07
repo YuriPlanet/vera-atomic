@@ -165,7 +165,7 @@ struct Unit {
     projected_goal: Option<ProjectedGoal>,
     orders: VecDeque<Order>,
     request: Option<(u64, SlotHandle)>,
-    retries: u8,
+    retries: u16,
     replans: u8,
     reserved: Option<CellLease>,
     retreat: bool,

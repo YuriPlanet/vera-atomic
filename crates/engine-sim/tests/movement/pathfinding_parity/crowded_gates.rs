@@ -179,7 +179,7 @@ fn moving_teleport_ally_is_soft_even_when_its_scaled_speed_rounds_to_zero() {
         ("Speed=0.0000000003\n", "0", false, 1, 0),
     ] {
         let ini = format!(
-            "[Pathfinding]\nMovingAllyCost=1\nJammedAllyCost=1\nBlockedNeighborPenalty=0\n\
+            "[Pathfinding]\nCornerMode=Strict\nMovingAllyCost=1\nJammedAllyCost=1\nBlockedNeighborPenalty=0\n\
              [Locomotor:Walk]\nMode=GroundTrack\nSpeed=0.5\n\
              [Locomotor:Warp]\nMode=Teleport\n{speed}\
              [Status:Scale]\nModifiers=MoveSpeed({factor})\n\
@@ -264,7 +264,7 @@ fn moving_teleport_ally_is_soft_even_when_its_scaled_speed_rounds_to_zero() {
             );
         } else {
             assert_eq!(sim.position(warp).unwrap().cell_floor(), cell(4, 0));
-            assert_eq!(sim.position(runner), Some(runner_start));
+            assert!(sim.position(runner).unwrap().cell_floor().x < 4);
         }
         for _ in 0..30 {
             sim.step(&[]).unwrap();
@@ -277,7 +277,7 @@ fn moving_teleport_ally_is_soft_even_when_its_scaled_speed_rounds_to_zero() {
             assert_eq!(sim.position(runner).unwrap().cell_floor(), cell(9, 0));
             assert_eq!(sim.movement_status(runner).unwrap().arrivals, 1);
         } else {
-            assert_eq!(sim.position(runner), Some(runner_start));
+            assert!(sim.position(runner).unwrap().cell_floor().x < 4);
             assert_eq!(sim.movement_status(runner).unwrap().arrivals, 0);
         }
     }

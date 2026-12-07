@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use engine_schema::{
-    IniLayer, PathfindingDef, RuleField, RuleKind, compile_ini, compile_layers,
-    compile_layers_with_defaults,
+    BlockedGoal, CornerMode, IniLayer, PathfindingDef, RuleField, RuleKind, UnreachableGoal,
+    compile_ini, compile_layers, compile_layers_with_defaults,
 };
 
 #[test]
@@ -11,11 +11,19 @@ fn defaults_and_boundaries_are_typed_without_an_extra_cost_ceiling() {
     let default = compile_ini("default.ini", "").unwrap().rules;
     assert_eq!(default.pathfinding, PathfindingDef::default());
     let expected = PathfindingDef {
+        orthogonal_step_cost: 1000,
+        diagonal_step_cost: 1004,
+        target_cell_cost: true,
+        blocked_goal: BlockedGoal::Adjacent,
+        unreachable_goal: UnreachableGoal::Stop,
+        corner_mode: CornerMode::Loose,
+        path_delay: 8,
+        enemy_occupied_cost: 20,
         moving_ally_cost: 1,
         jammed_ally_cost: 4,
         route_around_ally_cost: 1000,
-        crushable_cost: 8,
-        idle_ally_cost: 20,
+        crushable_cost: 60,
+        idle_ally_cost: 8,
         blocked_neighbor_penalty: 4,
         jam_lookahead_hops: 10,
         replan_urgency_steps: [0, 1, 2],
@@ -138,10 +146,18 @@ fn layers_and_structured_defaults_share_one_singleton() {
 }
 
 #[test]
-fn every_pathfinding_field_is_in_v31_encoding() {
+fn every_pathfinding_field_is_in_v33_encoding() {
     let base = compile_ini("base", "").unwrap().rules;
-    assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 32]);
+    assert_eq!(&base.to_bytes()[..4], &[0x56, 0x41, 0, 33]);
     for field in [
+        "OrthogonalStepCost=999",
+        "DiagonalStepCost=1414",
+        "TargetCellCost=no",
+        "BlockedGoal=Fail",
+        "UnreachableGoal=Project",
+        "CornerMode=TerrainOnly",
+        "PathDelay=0",
+        "EnemyOccupiedCost=21",
         "MovingAllyCost=2",
         "JammedAllyCost=5",
         "RouteAroundAllyCost=999",
@@ -238,4 +254,98 @@ fn nondefault_slope_rejects_fixed_point_underflow_on_usable_terrain() {
     }
     let prior = "[Locomotor:L]\nMode=Ground\nSpeed=0.5\nSpeedByLand=Road(0.0000000003)\n";
     assert!(compile_ini("prior.ini", prior).is_ok());
+}
+
+#[test]
+fn pathfinding_policies_and_cost_boundaries_compile_from_ini() {
+    for (ini, goal) in [
+        ("Adjacent", BlockedGoal::Adjacent),
+        ("Fail", BlockedGoal::Fail),
+    ] {
+        let rules = compile_ini("policy", &format!("[Pathfinding]\nBlockedGoal={ini}\n"))
+            .unwrap()
+            .rules;
+        assert_eq!(rules.pathfinding.blocked_goal, goal);
+    }
+    for (ini, goal) in [
+        ("Stop", UnreachableGoal::Stop),
+        ("Project", UnreachableGoal::Project),
+    ] {
+        let rules = compile_ini("policy", &format!("[Pathfinding]\nUnreachableGoal={ini}\n"))
+            .unwrap()
+            .rules;
+        assert_eq!(rules.pathfinding.unreachable_goal, goal);
+    }
+    for (ini, mode) in [
+        ("Loose", CornerMode::Loose),
+        ("TerrainOnly", CornerMode::TerrainOnly),
+        ("Strict", CornerMode::Strict),
+    ] {
+        let rules = compile_ini("policy", &format!("[Pathfinding]\nCornerMode={ini}\n"))
+            .unwrap()
+            .rules;
+        assert_eq!(rules.pathfinding.corner_mode, mode);
+    }
+    for (orth, diagonal) in [
+        (1, 1),
+        (1, 2),
+        (1000, 1414),
+        (2_147_483_648, u32::MAX),
+        (u32::MAX, u32::MAX),
+    ] {
+        let ini = format!(
+            "[Pathfinding]\nOrthogonalStepCost={orth}\nDiagonalStepCost={diagonal}\nPathDelay=65535\nTargetCellCost=no\n"
+        );
+        let path = &compile_ini("bounds", &ini).unwrap().rules.pathfinding;
+        assert_eq!(
+            (path.orthogonal_step_cost, path.diagonal_step_cost),
+            (orth, diagonal)
+        );
+        assert_eq!(path.path_delay, u16::MAX);
+        assert!(!path.target_cell_cost);
+    }
+}
+
+#[test]
+fn pathfinding_rejects_invalid_values_and_step_relationships() {
+    for field in [
+        "OrthogonalStepCost=0",
+        "OrthogonalStepCost=-1",
+        "OrthogonalStepCost=4294967296",
+        "DiagonalStepCost=0",
+        "DiagonalStepCost=no",
+        "EnemyOccupiedCost=0",
+        "EnemyOccupiedCost=-1",
+        "TargetCellCost=maybe",
+        "BlockedGoal=Stop",
+        "UnreachableGoal=Fail",
+        "CornerMode=terrainonly",
+        "PathDelay=-1",
+        "PathDelay=65536",
+    ] {
+        let errors = compile_ini("invalid.ini", &format!("[Pathfinding]\n{field}\n")).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.source == "invalid.ini" && error.line == 2),
+            "{field}: {errors:?}"
+        );
+    }
+    for (orth, diagonal) in [(1000, 999), (1000, 2001), (1, u32::MAX)] {
+        let ini =
+            format!("[Pathfinding]\nOrthogonalStepCost={orth}\nDiagonalStepCost={diagonal}\n");
+        let errors = compile_ini("invalid.ini", &ini).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("twice OrthogonalStepCost")),
+            "{ini}: {errors:?}"
+        );
+    }
+    for ini in [
+        "[Pathfinding]\nOrthogonalStepCost=2000\n",
+        "[Pathfinding]\nDiagonalStepCost=999\n",
+    ] {
+        assert!(compile_ini("invalid.ini", ini).is_err(), "{ini}");
+    }
 }

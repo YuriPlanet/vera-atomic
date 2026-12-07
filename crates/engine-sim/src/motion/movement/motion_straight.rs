@@ -91,12 +91,13 @@ impl Sim {
                     placement.slot,
                 );
             if count == crossed.len()
-                || !straight::open_cross(
+                || !straight::open_cross_configured(
                     map,
                     a,
                     b,
                     locomotor.surfaces.0,
                     &locomotor.speed_by_land,
+                    self.rules.pathfinding.corner_mode,
                     |cell| {
                         if shared && cell == b {
                             !same_slot_available
@@ -111,16 +112,20 @@ impl Sim {
                 if !shared
                     && count == 0
                     && a == from
-                    && straight::open_cross(
+                    && straight::open_cross_configured(
                         map,
                         a,
                         b,
                         locomotor.surfaces.0,
                         &locomotor.speed_by_land,
+                        self.rules.pathfinding.corner_mode,
                         |_| false,
                     )
                 {
-                    let side = (a.x != b.x && a.y != b.y)
+                    let side = (self.rules.pathfinding.corner_mode
+                        == engine_schema::CornerMode::Strict
+                        && a.x != b.x
+                        && a.y != b.y)
                         .then_some([CellCoord { x: a.x, y: b.y }, CellCoord { x: b.x, y: a.y }])
                         .into_iter()
                         .flatten()

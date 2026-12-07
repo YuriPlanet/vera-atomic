@@ -32,6 +32,37 @@ cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox -
 
 纯无头测试已核对 House 0 的兵营和工厂生产、数量上限及费用。该测试不覆盖窗口操作。
 
+## 寻路两档对照（窗口待人工观察）
+
+以下场景沿用 `yrsandbox.map`，坦克均从 `(82,54)` 出发。开放场景的标记步兵在 `(92,70)`，目标是其左上方相邻空格 `(91,70)`（地图 X 减一）；障碍场景的标记步兵在 `(91,54)`，目标同样是其左上方相邻空格 `(90,54)`。障碍场景在 `(83,53)`、`(85,54)`、`(85,55)` 放置固定围墙，挡住直达线。左键选中坦克，再左键点击标记步兵左上方的空格；必要时滚轮缩小、右键拖动画面以看清目标，不要点击步兵本体。
+
+下面依次启动六次，关闭一个窗口后启动下一次。每次保持相同缩放、速度和目标，不要额外下令：
+
+```powershell
+$scenario = 'crates/engine-client/scenarios/yr-sandbox'
+$cases = @(
+    @('pathfinding-scene.ini', 'pathfinding-low.ini'),
+    @('pathfinding-scene.ini', 'pathfinding-geometric.ini'),
+    @('pathfinding-obstacle-scene.ini', 'pathfinding-low.ini'),
+    @('pathfinding-obstacle-scene.ini', 'pathfinding-geometric.ini'),
+    @('pathfinding-obstacle-scene.ini', 'pathfinding-low-strict.ini'),
+    @('pathfinding-obstacle-scene.ini', 'pathfinding-geometric-strict.ini')
+)
+foreach ($case in $cases) {
+    cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox --assets $env:VERA_ASSET_ROOT --scene "$scenario/$($case[0])" --rules "$scenario/$($case[1])"
+}
+```
+
+各份规则均显式设置 `OrthogonalStepCost=1000`；低对角代价为 `1004`、几何对照为 `1414`。开放场景使用默认 `CornerMode=Loose`；障碍场景分别使用默认 Loose 与显式 `CornerMode=Strict`，只有角点模式相同的结果才能直接比较障碍的影响。窗口内观察是否到达目标、沿途方向变化及是否出现频繁左右折返；记录每档的路线、转向和感受，以及素材、分辨率、缩放和播放速度。规则代价和单位实际斜向移动距离并非同一数值；低斜向代价并不保证窗口中没有锯齿。若使用录像，给每次指定不同的 `--record` 文件，再以相同场景、规则及素材运行无头 `verify`；录像校验只验证仿真一致，不替代窗口观察。
+
+以下自动化使用同一地图、出生和精确目标，断言两档到达目标以及围墙场景绕开占格，输出每帧采样后变化的格坐标、格转移数、移动帧数、按实际 XY 位移累加的距离和仿真朝向变化。格转移不等于实际转向；仿真朝向与 XY 结果也不替代窗口动画和人工手感：
+
+```powershell
+cargo test --locked -p engine-client --no-default-features --features app --lib authored_map_pathfinding_comparison_reaches_the_same_marked_goal -- --nocapture
+```
+
+一次本地无头采样中，开放场景两档均为 37 个移动帧、18.357560 格、朝向变化 0 次；Loose 围墙场景两档均为 17 帧、8.246641 格、朝向变化 1 次；Strict 围墙场景低对角档绕经 `y=56`，19 帧、9.171289 格、朝向变化 2 次，几何档绕经 `y=53`，17 帧、8.235172 格、朝向变化 1 次。这里的朝向变化是仿真方向字段的帧间变化，距离是 XY 位移累加；这些数字只覆盖该场景和当次代码，不是窗口手感或规模性能结论。
+
 ## 无素材无头投影
 
 无头入口可使用仓库内的合成 `NEWURBAN` 地砖头信息解析当前沙盒地图，不需要商业像素。头信息表只覆盖已纳入的地砖。编辑地图并引入未知地砖后，无素材投影可能拒绝加载，需要补充对应头信息或使用真实素材。地图包含地形对象、建筑记录或非空覆盖物时，需要提供素材目录进行投影。合成投影不验证真实素材的显示效果。
@@ -54,3 +85,5 @@ cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox -
 ## 参考与验收范围
 
 只读核对 `vera-mod-base` 的 `src/map/theater.rs` 与 `src/app/loading/init_helpers.rs`：`NEWURBAN` 地形和单位分别使用 `isoubn.pal`、`unitubn.pal`；`src/headless_scenario.rs` 与 `src/map/resolved_terrain/build.rs` 展开地图范围并叠加地图中显式记录。此处仅为地图与素材路径的静态对照，不等于 Atomic 的窗口渲染、拾取或 GPU 性能验收。
+
+寻路场景实施前另只读核对 `vera-mod-base` 的 `src/app/input/dispatch.rs`、`src/app/input/context_order/click_command.rs` 与 `src/sim/pathfinding/core.rs`：选择和下令经战术输入分发，移动动作进入寻路；目标可观察范围是玩家点击、单位路线与转向。本场景沿用 Atomic 的输入与绘制，不声明原版行为或窗口手感已经验收。

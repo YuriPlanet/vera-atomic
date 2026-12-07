@@ -279,6 +279,7 @@ fn describe_initialization(error: InitError, symbols: &Symbols) -> io::Error {
                 .referenced_event
                 .map_or(detail.subject, RuntimeUnsupported::Event);
             let (kind, id) = match subject {
+                RuntimeUnsupported::Pathfinding => return message.to_owned(),
                 RuntimeUnsupported::Event(id) => (RuleKind::Event, id.0),
                 RuntimeUnsupported::Counter(id) => (RuleKind::Counter, id.0),
                 RuntimeUnsupported::Entity(id) => (RuleKind::Entity, id.0),
@@ -310,4 +311,29 @@ fn describe_initialization(error: InitError, symbols: &Symbols) -> io::Error {
         ));
     }
     io::Error::other(lines.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_sim::{RuntimeUnsupportedDetail, RuntimeUnsupportedReason};
+
+    #[test]
+    fn singleton_pathfinding_initialization_diagnostic_needs_no_symbol() {
+        let symbols = engine_schema::compile_ini("empty.ini", "").unwrap().symbols;
+        let subject = RuntimeUnsupported::Pathfinding;
+        let error = InitError {
+            unsupported_operations: vec![subject],
+            details: vec![RuntimeUnsupportedDetail {
+                subject,
+                referenced_event: None,
+                reason: RuntimeUnsupportedReason::Field("OrthogonalStepCost"),
+            }],
+            player_limit_exceeded: false,
+        };
+        assert_eq!(
+            describe_initialization(error, &symbols).to_string(),
+            "Pathfinding has unsupported OrthogonalStepCost"
+        );
+    }
 }

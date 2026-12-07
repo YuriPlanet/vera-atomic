@@ -10,7 +10,7 @@ fn projected_destinations_are_distinct_before_either_unit_arrives() {
     let rules = engine_schema::compile_ini(
         "zone-claims.ini",
         "\
-[Locomotor:L]\nMode=GroundTrack\nSpeed=0.5\nTurnRate=32768\n\
+[Pathfinding]\nUnreachableGoal=Project\n[Locomotor:L]\nMode=GroundTrack\nSpeed=0.5\nTurnRate=32768\n\
 [Entity:U]\nLocomotor=L\nComponents=Transform,CommandQueue\n",
     )
     .unwrap();
@@ -89,7 +89,7 @@ fn projection_respects_same_house_move_target_without_leaking_other_houses() {
         let rules = engine_schema::compile_ini(
             "zone-move-claim.ini",
             "\
-[Locomotor:L]\nMode=GroundTrack\nSpeed=0.5\nTurnRate=32768\n\
+[Pathfinding]\nUnreachableGoal=Project\n[Locomotor:L]\nMode=GroundTrack\nSpeed=0.5\nTurnRate=32768\n\
 [Entity:U]\nLocomotor=L\nComponents=Transform,CommandQueue\n",
         )
         .unwrap();
