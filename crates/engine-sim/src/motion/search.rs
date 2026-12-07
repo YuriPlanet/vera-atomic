@@ -65,6 +65,16 @@ pub(crate) enum SearchFailure {
 pub(crate) struct SearchProfile<'a> {
     pub surfaces: u8,
     pub speed_by_land: &'a [i64; 9],
+    pub nav_clearance: u8,
+}
+
+/// Surface-zero clearance check; the default needs no map lookup.
+pub(crate) fn clearance_ok(map: &StaticMap, cell: CellCoord, required: u8) -> bool {
+    required <= 1
+        || map.clearance(engine_map::SurfaceNode {
+            surface: engine_map::SurfaceId(0),
+            cell,
+        }) >= required
 }
 
 #[derive(Clone, Copy, Default)]
@@ -236,12 +246,13 @@ impl SearchWorkspace {
                     continue;
                 }
                 let passable = |point| {
-                    map.cell(point).is_some_and(|terrain| {
-                        profile
-                            .speed_by_land
-                            .get(terrain.land_type as usize)
-                            .is_some_and(|speed| *speed > 0)
-                    })
+                    clearance_ok(map, point, profile.nav_clearance)
+                        && map.cell(point).is_some_and(|terrain| {
+                            profile
+                                .speed_by_land
+                                .get(terrain.land_type as usize)
+                                .is_some_and(|speed| *speed > 0)
+                        })
                 };
                 if !map.can_cross_surfaces(cell, next, profile.surfaces) || !passable(next) {
                     continue;
@@ -372,7 +383,8 @@ mod tests {
                 (cell(0, 0), cell(1, 1)),
                 &SearchProfile {
                     surfaces: 1,
-                    speed_by_land: &[1; 9]
+                    speed_by_land: &[1; 9],
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut budget,
@@ -391,6 +403,7 @@ mod tests {
                 &SearchProfile {
                     surfaces: 1,
                     speed_by_land: &[1; 9],
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut budget,
@@ -414,6 +427,7 @@ mod tests {
                 &SearchProfile {
                     surfaces: 1,
                     speed_by_land: &[1; 9],
+                    nav_clearance: 1,
                 },
                 |point| point == cell(1, 0),
                 &mut budget,
@@ -429,7 +443,8 @@ mod tests {
                 (cell(0, 0), cell(1, 1)),
                 &SearchProfile {
                     surfaces: 2,
-                    speed_by_land: &[1; 9]
+                    speed_by_land: &[1; 9],
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut budget,
@@ -444,7 +459,8 @@ mod tests {
                 (cell(0, 0), cell(1, 1)),
                 &SearchProfile {
                     surfaces: 1,
-                    speed_by_land: &[0; 9]
+                    speed_by_land: &[0; 9],
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut budget,

@@ -60,7 +60,8 @@ impl Sim {
                 let Some(grid_index) = bounds.index(cell) else {
                     continue;
                 };
-                if map.can_cross_surfaces(origin, cell, locomotor.surfaces.0)
+                if crate::search::clearance_ok(map, cell, locomotor.nav_clearance)
+                    && map.can_cross_surfaces(origin, cell, locomotor.surfaces.0)
                     && map.cell(cell).is_some_and(|terrain| {
                         locomotor
                             .speed_by_land

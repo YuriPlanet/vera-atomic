@@ -275,8 +275,10 @@ impl Sim {
                 let Some(terrain) = map.cell(neighbor) else {
                     continue;
                 };
-                let terrain_open = map.can_cross_surfaces(cell, neighbor, context.profile.surfaces)
-                    && context.profile.speed_by_land[usize::from(terrain.land_type)] > 0;
+                let terrain_open =
+                    crate::search::clearance_ok(map, neighbor, context.profile.nav_clearance)
+                        && map.can_cross_surfaces(cell, neighbor, context.profile.surfaces)
+                        && context.profile.speed_by_land[usize::from(terrain.land_type)] > 0;
                 if !terrain_open {
                     continue;
                 }

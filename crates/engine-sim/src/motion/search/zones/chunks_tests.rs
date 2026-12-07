@@ -36,6 +36,7 @@ fn structural_gate_changes_connectivity_and_contact_can_open_it() {
     let profile = SearchProfile {
         surfaces: 1,
         speed_by_land: &speeds,
+        nav_clearance: 1,
     };
     let mut cache = ChunkCache::default();
     let mut budget = 100_000;
@@ -106,6 +107,7 @@ fn exhausted_stable_search_resumes_until_connectivity_is_known() {
     let profile = SearchProfile {
         surfaces: 1,
         speed_by_land: &speeds,
+        nav_clearance: 1,
     };
     let mut cache = ChunkCache::default();
     let owner = SlotHandle {

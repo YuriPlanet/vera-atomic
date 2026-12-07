@@ -114,6 +114,7 @@ impl Movement {
             let profile = SearchProfile {
                 surfaces: locomotor.surfaces.0,
                 speed_by_land: &locomotor.speed_by_land,
+                nav_clearance: locomotor.nav_clearance,
             };
             if !self.zones.prewarm(map, &profile) {
                 break;
@@ -189,10 +190,12 @@ impl Sim {
                 .is_some_and(|anchor| anchor.nonexclusive);
             let locomotor_index = locomotor.0 as usize;
             let locomotor = &self.rules.locomotors[locomotor_index];
-            if !map.cell(start).is_some_and(|cell| {
-                cell.allows_surface(locomotor.surfaces.0)
-                    && locomotor.speed_by_land[usize::from(cell.land_type)] > 0
-            }) {
+            if !crate::search::clearance_ok(&map, start, locomotor.nav_clearance)
+                || !map.cell(start).is_some_and(|cell| {
+                    cell.allows_surface(locomotor.surfaces.0)
+                        && locomotor.speed_by_land[usize::from(cell.land_type)] > 0
+                })
+            {
                 self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
                 let unit = self.movement.units.get_mut(entity.slot).unwrap();
                 unit.request = None;
@@ -225,6 +228,7 @@ impl Sim {
             let profile = SearchProfile {
                 surfaces: locomotor.surfaces.0,
                 speed_by_land: &locomotor.speed_by_land,
+                nav_clearance: locomotor.nav_clearance,
             };
             let cold_cells = self.movement.zones.cold_build_cells(&map, &profile);
             if cold_cells > zone_cells_left {
@@ -256,6 +260,7 @@ impl Sim {
             let profile = SearchProfile {
                 surfaces: locomotor.surfaces.0,
                 speed_by_land: &locomotor.speed_by_land,
+                nav_clearance: locomotor.nav_clearance,
             };
             // Select projection candidates only after the structural query:
             // either the exact component or the static fallback owns the
@@ -412,6 +417,7 @@ impl Sim {
                 let profile = SearchProfile {
                     surfaces: locomotor.surfaces.0,
                     speed_by_land: &locomotor.speed_by_land,
+                    nav_clearance: locomotor.nav_clearance,
                 };
                 let mut zones = std::mem::take(&mut self.movement.zones);
                 projected = zones.target(

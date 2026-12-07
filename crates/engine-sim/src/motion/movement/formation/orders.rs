@@ -152,6 +152,13 @@ impl Sim {
                 })
             })
             .collect();
+        let clearances: Vec<u8> = source
+            .iter()
+            .map(|entity| {
+                let id = profiles[members.binary_search(entity).expect("validated actor")];
+                self.rules.locomotors[id.0 as usize].nav_clearance
+            })
+            .collect();
         let mut layout_access = [None; 3];
         let mut layout_land = [0_u32; 3];
         let mut layout_order = Vec::new();
@@ -167,13 +174,14 @@ impl Sim {
             let index = members.binary_search(&entity).expect("validated actor");
             let id = profiles[index];
             let locomotor = &self.rules.locomotors[id.0 as usize];
-            map.cell(cell).is_some_and(|c| {
-                c.allows_surface(locomotor.surfaces.0)
-                    && locomotor
-                        .speed_by_land
-                        .get(c.land_type as usize)
-                        .is_some_and(|speed| *speed > 0)
-            })
+            crate::search::clearance_ok(map, cell, locomotor.nav_clearance)
+                && map.cell(cell).is_some_and(|c| {
+                    c.allows_surface(locomotor.surfaces.0)
+                        && locomotor
+                            .speed_by_land
+                            .get(c.land_type as usize)
+                            .is_some_and(|speed| *speed > 0)
+                })
         };
         let mut assigned = vec![Vec::with_capacity(points.len()); source.len()];
         for &target in points {
@@ -262,7 +270,8 @@ impl Sim {
                 }
             }
             if !exhausted && destinations.iter().any(Option::is_none) {
-                let mut matcher = FormationMatcher::new(&masks, &layouts, destinations, map);
+                let mut matcher =
+                    FormationMatcher::new(&masks, &layouts, &clearances, destinations, map);
                 formation_candidates(bounds, target, |cell| {
                     if formation_spend(&mut checked).is_err() {
                         exhausted = true;
@@ -287,7 +296,9 @@ impl Sim {
                             return false;
                         }
                         let candidate = layout_access[layout].expect("known layout");
-                        if matcher.remaining_by_layout[layout] != 0
+                        let class = matcher.class(map, cell, land + 9 * layout);
+                        if matcher.accepts(class)
+                            && matcher.remaining_by_layout[layout] != 0
                             && layout_land[layout] & (1 << (land + 9 * layout)) != 0
                             && snapshot.select(candidate, None).is_some()
                         {
@@ -296,7 +307,7 @@ impl Sim {
                         }
                     }
                     if let Some(access) = access {
-                        let class = land + 9 * layout_class(access);
+                        let class = matcher.class(map, cell, land + 9 * layout_class(access));
                         while claim_formation_slot(snapshot, access) {
                             if matcher.offer(cell, class, &mut checked).is_err() {
                                 exhausted = true;

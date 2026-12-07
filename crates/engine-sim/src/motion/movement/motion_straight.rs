@@ -97,6 +97,7 @@ impl Sim {
                     b,
                     locomotor.surfaces.0,
                     &locomotor.speed_by_land,
+                    locomotor.nav_clearance,
                     |cell| {
                         if shared && cell == b {
                             !same_slot_available
@@ -117,6 +118,7 @@ impl Sim {
                         b,
                         locomotor.surfaces.0,
                         &locomotor.speed_by_land,
+                        locomotor.nav_clearance,
                         |_| false,
                     )
                 {

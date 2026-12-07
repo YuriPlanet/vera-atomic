@@ -43,6 +43,7 @@ pub(crate) fn smooth_path(
                             to,
                             profile.surfaces,
                             profile.speed_by_land,
+                            profile.nav_clearance,
                             &mut occupied,
                         )
                 },
@@ -111,6 +112,7 @@ mod tests {
         let profile = SearchProfile {
             surfaces: 1,
             speed_by_land: &[1; 9],
+            nav_clearance: 1,
         };
         let occupied = |point| point == cell(2, 1);
         let work = smooth_path(&map, cell(0, 0), &profile, occupied, |_, _| true, &mut path);
@@ -123,7 +125,7 @@ mod tests {
                 straight::center(from),
                 straight::center(to),
                 &mut 100,
-                |a, b| straight::open_cross(&map, a, b, 1, &[1; 9], occupied)
+                |a, b| straight::open_cross(&map, a, b, 1, &[1; 9], 1, occupied)
             ));
             from = to;
         }
@@ -137,6 +139,7 @@ mod tests {
         let profile = SearchProfile {
             surfaces: 1,
             speed_by_land: &[1; 9],
+            nav_clearance: 1,
         };
         assert_eq!(
             smooth_path(

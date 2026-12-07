@@ -54,7 +54,11 @@ impl Sim {
                     if self
                         .map
                         .as_ref()
-                        .and_then(|map| map.cell(actual))
+                        .and_then(|map| {
+                            crate::search::clearance_ok(map, actual, locomotor.nav_clearance)
+                                .then(|| map.cell(actual))
+                                .flatten()
+                        })
                         .is_some_and(|cell| {
                             cell.allows_surface(locomotor.surfaces.0)
                                 && locomotor.speed_by_land[usize::from(cell.land_type)] > 0
@@ -133,10 +137,11 @@ impl Sim {
                     };
                     let speed = kinematics::terrain_speed(prop_speed, terrain_speed, slope);
                     let allows = |cell| {
-                        map.cell(cell).is_some_and(|terrain| {
-                            terrain.allows_surface(locomotor.surfaces.0)
-                                && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
-                        })
+                        crate::search::clearance_ok(map, cell, locomotor.nav_clearance)
+                            && map.cell(cell).is_some_and(|terrain| {
+                                terrain.allows_surface(locomotor.surfaces.0)
+                                    && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
+                            })
                     };
                     let invalid_transition = !unit.straight
                         && (!map.can_cross_surfaces(from, to, locomotor.surfaces.0)

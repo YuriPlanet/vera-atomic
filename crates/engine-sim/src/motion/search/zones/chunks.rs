@@ -38,6 +38,7 @@ struct Entry {
     columns: usize,
     surfaces: u8,
     mask: u16,
+    nav_clearance: u8,
     chunks: Vec<Chunk>,
     clean_fingerprint: u64,
 }
@@ -173,6 +174,7 @@ struct ActiveQuery {
     requested: CellCoord,
     surfaces: u8,
     mask: u16,
+    nav_clearance: u8,
     head: usize,
     queue_hash: u64,
 }
@@ -214,7 +216,7 @@ fn build(map: &StaticMap, entry: &Entry, chunk: usize, blocked: u64) -> [u8; CEL
         let cell = point(entry.bounds, entry.columns, chunk, first);
         if labels[first] != 0
             || blocked & (1_u64 << first) != 0
-            || !super::available(map, cell, entry.surfaces, entry.mask)
+            || !super::available(map, cell, entry.surfaces, entry.mask, entry.nav_clearance)
         {
             continue;
         }
@@ -236,7 +238,13 @@ fn build(map: &StaticMap, entry: &Entry, chunk: usize, blocked: u64) -> [u8; CEL
                 let target = point(entry.bounds, entry.columns, chunk, to);
                 if labels[to] != 0
                     || blocked & (1_u64 << to) != 0
-                    || !super::available(map, target, entry.surfaces, entry.mask)
+                    || !super::available(
+                        map,
+                        target,
+                        entry.surfaces,
+                        entry.mask,
+                        entry.nav_clearance,
+                    )
                     || !map.can_cross_surfaces(cell, target, entry.surfaces)
                 {
                     continue;
@@ -306,6 +314,7 @@ impl ChunkCache {
         for entry in &self.entries {
             h.u8(entry.surfaces);
             h.u32(u32::from(entry.mask));
+            h.u8(entry.nav_clearance);
             h.u64(entry.clean_fingerprint);
         }
         h.u64(self.next as u64);
@@ -323,6 +332,7 @@ impl ChunkCache {
             h.u32(active.requested.y as u32);
             h.u8(active.surfaces);
             h.u32(u32::from(active.mask));
+            h.u8(active.nav_clearance);
             h.u64(active.head as u64);
             h.u64(active.queue_hash);
         } else {
@@ -334,7 +344,10 @@ impl ChunkCache {
         let key = mask(profile);
         let surfaces = profile.surfaces & 3;
         if let Some(index) = self.entries.iter().position(|entry| {
-            entry.bounds == bounds && entry.surfaces == surfaces && entry.mask == key
+            entry.bounds == bounds
+                && entry.surfaces == surfaces
+                && entry.mask == key
+                && entry.nav_clearance == profile.nav_clearance
         }) {
             return index;
         }
@@ -345,6 +358,7 @@ impl ChunkCache {
             columns,
             surfaces,
             mask: key,
+            nav_clearance: profile.nav_clearance,
             chunks: vec![Chunk::default(); columns * rows],
             clean_fingerprint: 0,
         };
@@ -439,6 +453,7 @@ impl ChunkCache {
                 && active.requested == requested
                 && active.surfaces == profile.surfaces & 3
                 && active.mask == mask(profile)
+                && active.nav_clearance == profile.nav_clearance
         });
         if self.active.is_some() && !can_resume {
             if let Some((due, owner, frame)) = resume
@@ -511,6 +526,7 @@ impl ChunkCache {
                     requested,
                     surfaces: profile.surfaces & 3,
                     mask: mask(profile),
+                    nav_clearance: profile.nav_clearance,
                     head: 0,
                     queue_hash: queue_hash(0xcbf29ce484222325, first_chunk, first, usize::MAX),
                 });

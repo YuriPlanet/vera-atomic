@@ -21,6 +21,7 @@ pub(crate) struct ZoneWork {
 struct Zones {
     surfaces: u8,
     mask: u16,
+    nav_clearance: u8,
     labels: Vec<u32>,
 }
 
@@ -49,10 +50,11 @@ fn mask(profile: &SearchProfile<'_>) -> u16 {
     result
 }
 
-fn available(map: &StaticMap, cell: CellCoord, surfaces: u8, mask: u16) -> bool {
-    map.cell(cell).is_some_and(|terrain| {
-        terrain.allows_surface(surfaces) && mask & (1 << terrain.land_type) != 0
-    })
+fn available(map: &StaticMap, cell: CellCoord, surfaces: u8, mask: u16, nav_clearance: u8) -> bool {
+    super::clearance_ok(map, cell, nav_clearance)
+        && map.cell(cell).is_some_and(|terrain| {
+            terrain.allows_surface(surfaces) && mask & (1 << terrain.land_type) != 0
+        })
 }
 
 fn build(
@@ -66,7 +68,9 @@ fn build(
     let mut label = 0_u32;
     for index in 0..bounds.len() {
         let cell = coord(bounds, index);
-        if labels[index] != 0 || !available(map, cell, profile.surfaces, mask) {
+        if labels[index] != 0
+            || !available(map, cell, profile.surfaces, mask, profile.nav_clearance)
+        {
             continue;
         }
         label += 1;
@@ -90,7 +94,7 @@ fn build(
                 };
                 let next_index = next_index.as_usize();
                 if labels[next_index] != 0
-                    || !available(map, next, profile.surfaces, mask)
+                    || !available(map, next, profile.surfaces, mask, profile.nav_clearance)
                     || !map.can_cross_surfaces(cell, next, profile.surfaces)
                 {
                     continue;
@@ -103,6 +107,7 @@ fn build(
     Zones {
         surfaces: profile.surfaces & 3,
         mask,
+        nav_clearance: profile.nav_clearance,
         labels,
     }
 }
@@ -132,11 +137,11 @@ impl ZoneCache {
 
     pub(crate) fn cold_build_cells(&self, map: &StaticMap, profile: &SearchProfile<'_>) -> usize {
         let key = mask(profile);
-        if self
-            .entries
-            .iter()
-            .any(|entry| entry.mask == key && entry.surfaces == profile.surfaces & 3)
-        {
+        if self.entries.iter().any(|entry| {
+            entry.mask == key
+                && entry.surfaces == profile.surfaces & 3
+                && entry.nav_clearance == profile.nav_clearance
+        }) {
             0
         } else {
             map.bounds().map_or(0, |bounds| bounds.len())
@@ -148,6 +153,7 @@ impl ZoneCache {
         for entry in &self.entries {
             h.u8(entry.surfaces);
             h.u32(u32::from(entry.mask));
+            h.u8(entry.nav_clearance);
         }
         h.u64(self.next as u64);
         self.chunks.hash(h);
@@ -161,11 +167,11 @@ impl ZoneCache {
         work: &mut ZoneWork,
     ) -> usize {
         let key = mask(profile);
-        if let Some(index) = self
-            .entries
-            .iter()
-            .position(|entry| entry.mask == key && entry.surfaces == profile.surfaces & 3)
-        {
+        if let Some(index) = self.entries.iter().position(|entry| {
+            entry.mask == key
+                && entry.surfaces == profile.surfaces & 3
+                && entry.nav_clearance == profile.nav_clearance
+        }) {
             return index;
         }
         work.built_cells += bounds.len();
@@ -336,7 +342,8 @@ mod tests {
                 cell(1, 0),
                 &SearchProfile {
                     surfaces: 1,
-                    speed_by_land: &speeds
+                    speed_by_land: &speeds,
+                    nav_clearance: 1,
                 },
                 |point| point == cell(-1, 0),
                 &mut work
@@ -354,7 +361,8 @@ mod tests {
                 cell(1, 0),
                 &SearchProfile {
                     surfaces: 1,
-                    speed_by_land: &speeds
+                    speed_by_land: &speeds,
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut work
@@ -371,7 +379,8 @@ mod tests {
                 cell(1, 0),
                 &SearchProfile {
                     surfaces: 1,
-                    speed_by_land: &speeds
+                    speed_by_land: &speeds,
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut work
@@ -398,7 +407,8 @@ mod tests {
                 cell(i32::MAX, i32::MIN),
                 &SearchProfile {
                     surfaces: 1,
-                    speed_by_land: &[1; 9]
+                    speed_by_land: &[1; 9],
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut work
@@ -427,7 +437,8 @@ mod tests {
                     cell(1, 0),
                     &SearchProfile {
                         surfaces: 1,
-                        speed_by_land: &speeds
+                        speed_by_land: &speeds,
+                        nav_clearance: 1,
                     },
                     |_| false,
                     &mut work
@@ -446,7 +457,8 @@ mod tests {
                 cell(1, 0),
                 &SearchProfile {
                     surfaces: 1,
-                    speed_by_land: &speeds
+                    speed_by_land: &speeds,
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut work
@@ -478,7 +490,8 @@ mod tests {
                 cell(1, 1),
                 &SearchProfile {
                     surfaces: 1,
-                    speed_by_land: &speeds
+                    speed_by_land: &speeds,
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut work
@@ -503,7 +516,8 @@ mod tests {
                 cell(1, 1),
                 &SearchProfile {
                     surfaces: 1,
-                    speed_by_land: &speeds
+                    speed_by_land: &speeds,
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut work
@@ -536,7 +550,8 @@ mod tests {
                 cell(511, 511),
                 &SearchProfile {
                     surfaces: 1,
-                    speed_by_land: &[1; 9]
+                    speed_by_land: &[1; 9],
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut work

@@ -4,7 +4,7 @@
 //! Reference observations use public fixture APIs and are not gamemd recordings.
 //! Sampled frame-end cell sequences are not complete A* search paths.
 #[path = "pathfinding_parity/fixture.rs"]
-mod fixture;
+pub(super) mod fixture;
 #[path = "pathfinding_parity/run.rs"]
 mod run;
 #[path = "pathfinding_parity/workers.rs"]

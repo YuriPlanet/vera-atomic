@@ -298,8 +298,10 @@ impl Sim {
         };
         if !map.can_cross_surfaces(from, cell, profile.surfaces.0)
             || [from, cell].into_iter().any(|point| {
-                map.cell(point)
-                    .is_none_or(|terrain| !terrain_allows(Some(profile), terrain))
+                !crate::search::clearance_ok(map, point, profile.nav_clearance)
+                    || map
+                        .cell(point)
+                        .is_none_or(|terrain| !terrain_allows(Some(profile), terrain))
             })
         {
             return;
@@ -315,7 +317,8 @@ impl Sim {
                     y: from.y,
                 },
             ] {
-                if self.movement.occupancy.any(side)
+                if !crate::search::clearance_ok(map, side, profile.nav_clearance)
+                    || self.movement.occupancy.any(side)
                     || map
                         .cell(side)
                         .is_none_or(|terrain| !terrain_allows(Some(profile), terrain))

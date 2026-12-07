@@ -169,6 +169,7 @@ pub(super) fn probe_direct(sim: &Sim, job: PathJob) -> DirectProbe {
     let profile = SearchProfile {
         surfaces: locomotor.surfaces.0,
         speed_by_land: &locomotor.speed_by_land,
+        nav_clearance: locomotor.nav_clearance,
     };
     let context = path_cost::PathCostContext {
         mover: job.entity,
@@ -204,6 +205,7 @@ pub(super) fn probe_direct(sim: &Sim, job: PathJob) -> DirectProbe {
                 to,
                 locomotor.surfaces.0,
                 &locomotor.speed_by_land,
+                locomotor.nav_clearance,
                 |cell| {
                     direct_blocked(
                         sim,
@@ -258,6 +260,7 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
     let profile = SearchProfile {
         surfaces: locomotor.surfaces.0,
         speed_by_land: &locomotor.speed_by_land,
+        nav_clearance: locomotor.nav_clearance,
     };
     let context = path_cost::PathCostContext {
         mover: job.entity,
@@ -295,6 +298,7 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
                         to,
                         profile.surfaces,
                         profile.speed_by_land,
+                        profile.nav_clearance,
                         |cell| {
                             direct_blocked(
                                 sim,

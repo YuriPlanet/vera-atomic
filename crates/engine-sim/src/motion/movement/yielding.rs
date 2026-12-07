@@ -93,6 +93,7 @@ impl Sim {
             target,
             locomotor.surfaces.0,
             &locomotor.speed_by_land,
+            locomotor.nav_clearance,
             |candidate| candidate != target && self.movement.cell_occupied(candidate),
         ) {
             return false;
@@ -152,6 +153,7 @@ impl Sim {
                     cell,
                     blocker_locomotor.surfaces.0,
                     &blocker_locomotor.speed_by_land,
+                    blocker_locomotor.nav_clearance,
                     |candidate| {
                         if candidate == cell {
                             self.movement
@@ -326,6 +328,7 @@ impl Sim {
                     cell,
                     locomotor.surfaces.0,
                     &locomotor.speed_by_land,
+                    locomotor.nav_clearance,
                     |candidate| {
                         if candidate == cell {
                             self.movement
@@ -355,6 +358,7 @@ impl Sim {
                 cell,
                 locomotor.surfaces.0,
                 &locomotor.speed_by_land,
+                locomotor.nav_clearance,
                 |candidate| {
                     if candidate == cell {
                         self.movement

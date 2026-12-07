@@ -156,10 +156,11 @@ impl Sim {
         };
         let map = self.map.as_ref().expect("moving entity has map");
         let allows = |cell| {
-            map.cell(cell).is_some_and(|terrain| {
-                terrain.allows_surface(locomotor.surfaces.0)
-                    && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
-            })
+            crate::search::clearance_ok(map, cell, locomotor.nav_clearance)
+                && map.cell(cell).is_some_and(|terrain| {
+                    terrain.allows_surface(locomotor.surfaces.0)
+                        && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
+                })
         };
         if !allows(from) {
             return;
@@ -202,6 +203,7 @@ impl Sim {
                         b,
                         locomotor.surfaces.0,
                         &locomotor.speed_by_land,
+                        locomotor.nav_clearance,
                         |cell| {
                             self.movement
                                 .reservations
