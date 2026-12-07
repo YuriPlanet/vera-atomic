@@ -95,8 +95,8 @@ fn remote_ini_surface_does_not_make_idle_ground_yield_panic() {
     let unit = sim.movement.units.get(blocker.slot).unwrap();
     assert!(unit.path.is_empty());
     assert!(
-        matches!(unit.path, route::Route::Surface(_)),
-        "remote topology must exercise an emptied surface route"
+        matches!(unit.path, route::Route::Flat(_)),
+        "a route staying on ground keeps the flat representation"
     );
     sim.step(&[Command::Move {
         house: HouseId(0),
@@ -153,7 +153,7 @@ fn stacked_blockers_yield_only_on_requesters_surface() {
         Command::SpawnOnSurface {
             template,
             house: HouseId(0),
-            position: position(1, 1),
+            position: position(2, 1),
             surface_id: 7,
         },
     ])
@@ -162,6 +162,22 @@ fn stacked_blockers_yield_only_on_requesters_surface() {
     let ground = sim.registry.get(ids[0]).unwrap();
     let requester = sim.registry.get(ids[1]).unwrap();
     let deck_blocker = sim.registry.get(ids[2]).unwrap();
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: vec![ids[2]],
+        target: cell(1, 1),
+        append: false,
+    }])
+    .unwrap();
+    for _ in 0..20 {
+        if sim.movement_status(ids[2]).unwrap().ready {
+            break;
+        }
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.position(ids[2]), Some(position(1, 1)));
+    let route = &sim.movement.units.get(deck_blocker.slot).unwrap().path;
+    assert!(route.is_empty() && matches!(route, route::Route::Surface(_)));
     assert!(!sim.request_directional_yield(
         requester,
         node(7, 0, 1),

@@ -20,6 +20,29 @@ struct FormationActors<'a> {
     shared: &'a [bool],
 }
 
+#[derive(Default)]
+struct AugmentWork {
+    queue: VecDeque<usize>,
+    parent: Vec<Option<(usize, usize)>>,
+    seen: Vec<u32>,
+    stamp: u32,
+}
+
+impl AugmentWork {
+    fn begin(&mut self, count: usize, root: usize) {
+        self.parent.resize(count, None);
+        self.seen.resize(count, 0);
+        if self.stamp == u32::MAX {
+            self.seen.fill(0);
+            self.stamp = 0;
+        }
+        self.stamp += 1;
+        self.queue.clear();
+        self.queue.push_back(root);
+        self.seen[root] = self.stamp;
+    }
+}
+
 fn cached_edge(
     candidate: &mut Candidate,
     actor: usize,
@@ -33,6 +56,9 @@ fn cached_edge(
         Ok(index) => Ok(candidate.edges[index].1),
         Err(index) => {
             let value = evaluate(actor, candidate.cell, remaining)?;
+            *remaining = remaining
+                .checked_sub(candidate.edges.len() - index)
+                .ok_or(())?;
             candidate.edges.insert(index, (actor, value));
             Ok(value)
         }
@@ -70,13 +96,11 @@ fn augment(
     actors: &FormationActors<'_>,
     remaining: &mut usize,
     evaluate: &mut impl FnMut(usize, CellCoord, &mut usize) -> Result<bool, ()>,
+    work: &mut AugmentWork,
 ) -> Result<bool, ()> {
-    let mut queue = VecDeque::from([root]);
-    let mut parent = vec![None; actors.entities.len()];
-    let mut seen = vec![false; actors.entities.len()];
-    seen[root] = true;
+    work.begin(actors.entities.len(), root);
     let mut found = None;
-    while let Some(actor) = queue.pop_front() {
+    while let Some(actor) = work.queue.pop_front() {
         for (index, candidate) in candidates.iter_mut().enumerate() {
             *remaining = remaining.checked_sub(1).ok_or(())?;
             if assignments[actor] == Some(index)
@@ -90,10 +114,12 @@ fn augment(
             }
             for &other in &candidate.assigned {
                 *remaining = remaining.checked_sub(1).ok_or(())?;
-                if !seen[other] && available_after_removing(candidate, actor, Some(other), actors) {
-                    seen[other] = true;
-                    parent[other] = Some((actor, index));
-                    queue.push_back(other);
+                if work.seen[other] != work.stamp
+                    && available_after_removing(candidate, actor, Some(other), actors)
+                {
+                    work.seen[other] = work.stamp;
+                    work.parent[other] = Some((actor, index));
+                    work.queue.push_back(other);
                 }
             }
         }
@@ -105,17 +131,25 @@ fn augment(
         return Ok(false);
     };
     loop {
-        if let Some(old) = assignments[actor] {
+        if let Some(old) = assignments[actor]
+            && !actors.shared[actor]
+        {
             let index = candidates[old]
                 .assigned
                 .iter()
                 .position(|&value| value == actor)
                 .expect("assigned actor");
+            *remaining = remaining
+                .checked_sub(candidates[old].assigned.len() - index - 1)
+                .ok_or(())?;
             candidates[old].assigned.remove(index);
         }
-        candidates[destination].assigned.push(actor);
+        if !actors.shared[actor] {
+            candidates[destination].assigned.push(actor);
+        }
         assignments[actor] = Some(destination);
-        if let Some((previous, next)) = parent[actor] {
+        if actor != root {
+            let (previous, next) = work.parent[actor].expect("augment parent");
             actor = previous;
             destination = next;
         } else {
@@ -284,7 +318,9 @@ impl Sim {
                     shared: &shared,
                 };
                 let mut assignments = vec![None; actors.len()];
+                let mut unassigned = actors.len();
                 let mut candidates = Vec::<Candidate>::new();
+                let mut augment_work = AugmentWork::default();
                 let mut budget_failure = false;
                 let bounds = map.bounds().expect("validated map");
                 // Cache only requested actor edges; use augmenting search only
@@ -353,46 +389,52 @@ impl Sim {
                     }
                 };
                 let mut visit = |cell, preferred: Option<usize>| {
-                    let candidate_index =
-                        match offered.binary_search_by_key(&cell, |&(cell, _)| cell) {
-                            Ok(index) => offered[index].1,
-                            Err(index) => {
-                                let Some(next) = remaining.checked_sub(1) else {
-                                    budget_failure = true;
-                                    return false;
-                                };
-                                remaining = next;
-                                let node = SurfaceNode {
-                                    surface: SurfaceId(surface),
-                                    cell,
-                                };
-                                let permitted = (!blocked_target
-                                    || ((i64::from(cell.x) - i64::from(target.x)).abs() <= 1
-                                        && (i64::from(cell.y) - i64::from(target.y)).abs() <= 1))
-                                    && self.surface_enabled(node)
-                                    && map.surface_cell(node).is_some();
-                                let candidate_index = permitted.then(|| {
-                                    let mut snapshot = self.movement.cell_snapshot_node(node);
-                                    for occupant in
-                                        self.movement.occupants_node(node).into_iter().flatten()
-                                    {
-                                        if source.binary_search(&occupant).is_ok() {
-                                            snapshot.exclude(occupant);
-                                        }
+                    let candidate_index = match offered
+                        .binary_search_by_key(&cell, |&(cell, _)| cell)
+                    {
+                        Ok(index) => offered[index].1,
+                        Err(index) => {
+                            let Some(next) = remaining.checked_sub(1) else {
+                                budget_failure = true;
+                                return false;
+                            };
+                            remaining = next;
+                            let node = SurfaceNode {
+                                surface: SurfaceId(surface),
+                                cell,
+                            };
+                            let permitted = (!blocked_target
+                                || ((i64::from(cell.x) - i64::from(target.x)).abs() <= 1
+                                    && (i64::from(cell.y) - i64::from(target.y)).abs() <= 1))
+                                && self.surface_enabled(node)
+                                && map.surface_cell(node).is_some();
+                            let candidate_index = permitted.then(|| {
+                                let mut snapshot = self.movement.cell_snapshot_node(node);
+                                for occupant in
+                                    self.movement.occupants_node(node).into_iter().flatten()
+                                {
+                                    if source.binary_search(&occupant).is_ok() {
+                                        snapshot.exclude(occupant);
                                     }
-                                    let index = candidates.len();
-                                    candidates.push(Candidate {
-                                        cell,
-                                        snapshot,
-                                        edges: Vec::new(),
-                                        assigned: Vec::new(),
-                                    });
-                                    index
+                                }
+                                let index = candidates.len();
+                                candidates.push(Candidate {
+                                    cell,
+                                    snapshot,
+                                    edges: Vec::new(),
+                                    assigned: Vec::new(),
                                 });
-                                offered.insert(index, (cell, candidate_index));
-                                candidate_index
-                            }
-                        };
+                                index
+                            });
+                            let Some(next) = remaining.checked_sub(offered.len() - index) else {
+                                budget_failure = true;
+                                return false;
+                            };
+                            remaining = next;
+                            offered.insert(index, (cell, candidate_index));
+                            candidate_index
+                        }
+                    };
                     if let Some(actor) = preferred {
                         if assignments[actor].is_none()
                             && let Some(index) = candidate_index
@@ -401,8 +443,11 @@ impl Sim {
                             if available_after_removing(candidate, actor, None, &actor_view) {
                                 match cached_edge(candidate, actor, &mut remaining, &mut evaluate) {
                                     Ok(true) => {
-                                        candidate.assigned.push(actor);
+                                        if !actor_view.shared[actor] {
+                                            candidate.assigned.push(actor);
+                                        }
                                         assignments[actor] = Some(index);
+                                        unassigned -= 1;
                                     }
                                     Ok(false) => {}
                                     Err(()) => {
@@ -414,23 +459,27 @@ impl Sim {
                         }
                     } else {
                         for actor in 0..actors.len() {
-                            if assignments[actor].is_none()
-                                && augment(
+                            if assignments[actor].is_none() {
+                                match augment(
                                     actor,
                                     &mut candidates,
                                     &mut assignments,
                                     &actor_view,
                                     &mut remaining,
                                     &mut evaluate,
-                                )
-                                .is_err()
-                            {
-                                budget_failure = true;
-                                return false;
+                                    &mut augment_work,
+                                ) {
+                                    Ok(true) => unassigned -= 1,
+                                    Ok(false) => {}
+                                    Err(()) => {
+                                        budget_failure = true;
+                                        return false;
+                                    }
+                                }
                             }
                         }
                     }
-                    assignments.iter().any(Option::is_none)
+                    unassigned != 0
                 };
                 let mut more = true;
                 for (actor, access) in accesses.iter().enumerate() {
@@ -466,7 +515,21 @@ impl Sim {
                     }
                 }
                 if more {
-                    formation_candidates(bounds, target, |cell| visit(cell, None));
+                    if blocked_target {
+                        for (dx, dy) in crate::search::NEIGHBORS {
+                            let (Some(x), Some(y)) =
+                                (target.x.checked_add(dx), target.y.checked_add(dy))
+                            else {
+                                continue;
+                            };
+                            let cell = CellCoord { x, y };
+                            if bounds.index(cell).is_some() && !visit(cell, None) {
+                                break;
+                            }
+                        }
+                    } else {
+                        formation_candidates(bounds, target, |cell| visit(cell, None));
+                    }
                 }
                 if assignments.iter().any(Option::is_none) {
                     self.movement.work.candidate_checks += FORMATION_LIMIT - remaining;
