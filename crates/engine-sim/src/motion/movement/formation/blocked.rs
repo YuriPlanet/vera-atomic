@@ -38,6 +38,7 @@ impl Sim {
             }
         }
         let mut masks = vec![0_u32; source.len()];
+        let mut contact_target = vec![false; source.len()];
         let mut zone_work = ZoneWork::default();
         let mut snapshots = DenseSparseSet::default();
         let bounds = map.bounds().expect("valid target bounds");
@@ -89,12 +90,26 @@ impl Sim {
                 if bounds.index(candidate).is_none() {
                     continue;
                 }
-                if !self.nonexclusive_entity(entity)
+                let unavailable = !self.nonexclusive_entity(entity)
                     && formation_snapshot(self, &mut snapshots, members, candidate)
                         .select(accesses[i], None)
-                        .is_none()
-                {
-                    continue;
+                        .is_none();
+                if unavailable {
+                    if candidate_index != 0 || blocked[i] {
+                        continue;
+                    }
+                    let allowance = (FORMATION_LIMIT - checked).saturating_sub(match_reserve);
+                    let mut remaining = allowance;
+                    let result = self.contact_candidates_fresh(entity, candidate, &mut remaining);
+                    checked += allowance - remaining;
+                    match result {
+                        Ok(Some(_)) => contact_target[i] = true,
+                        Ok(None) => continue,
+                        Err(()) => {
+                            saw_unknown = true;
+                            continue;
+                        }
+                    }
                 }
                 let has_structural =
                     !self.nonexclusive_entity(entity) && self.movement.occupancy.has_structural();
@@ -228,13 +243,30 @@ impl Sim {
             return Err(MovementDiagnosticKind::FormationBudget);
         }
         let mut destinations = vec![None; source.len()];
+        let contact_actor = (0..source.len()).find(|&actor| {
+            contact_target[actor] && masks[actor] & (1 << (layouts[actor] * 9)) != 0
+        });
+        if let Some(actor) = contact_actor {
+            destinations[actor] = Some(target);
+        }
         let exclusive: Vec<_> = source
             .iter()
             .enumerate()
-            .filter_map(|(index, &entity)| (!self.nonexclusive_entity(entity)).then_some(index))
+            .filter_map(|(index, &entity)| {
+                (!self.nonexclusive_entity(entity) && Some(index) != contact_actor).then_some(index)
+            })
             .collect();
         let exclusive_layouts: Vec<_> = exclusive.iter().map(|&actor| layouts[actor]).collect();
-        let exclusive_masks: Vec<_> = exclusive.iter().map(|&actor| masks[actor]).collect();
+        let exclusive_masks: Vec<_> = exclusive
+            .iter()
+            .map(|&actor| {
+                if contact_actor.is_some() {
+                    masks[actor] & !(1 << (layouts[actor] * 9))
+                } else {
+                    masks[actor]
+                }
+            })
+            .collect();
         let combined_mask = exclusive_masks
             .iter()
             .fold(0_u32, |combined, mask| combined | mask);
@@ -342,6 +374,7 @@ impl Sim {
             destinations[actor] = destination;
         }
         let mut claimed = [false; 9];
+        claimed[0] = contact_actor.is_some();
         for &actor in &exclusive {
             if let Some(cell) = destinations[actor]
                 && let Some(index) = candidates.iter().position(|&candidate| candidate == cell)
@@ -352,7 +385,7 @@ impl Sim {
         // Shared actors do not consume leases. Prefer a cell not assigned to
         // an exclusive actor, but allow overlap when no such choice exists.
         for (actor, &entity) in source.iter().enumerate() {
-            if !self.nonexclusive_entity(entity) {
+            if !self.nonexclusive_entity(entity) || Some(actor) == contact_actor {
                 continue;
             }
             if formation_spend(&mut checked).is_err() {

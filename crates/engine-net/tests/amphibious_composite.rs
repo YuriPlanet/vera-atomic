@@ -106,7 +106,8 @@ fn composite_ini_replays_every_frame_with_observable_results() {
         (1, 8, 2),
         (2, 8, 4),
         (3, 8, 6),
-        (10, 5, 18),
+        // Target the crushable cell; a farther goal can validly route around it.
+        (10, 2, 18),
         (12, 5, 20),
     ]
     .into_iter()
@@ -191,5 +192,5 @@ fn composite_ini_replays_every_frame_with_observable_results() {
         (acc ^ hash).wrapping_mul(0x100000001b3)
     });
     println!("600-frame composite digest {digest:016x}");
-    assert_eq!(digest, 0xc4ec_62f0_462e_42c5);
+    assert_eq!(digest, 0xa7b1_bb83_5f1f_bb32);
 }
