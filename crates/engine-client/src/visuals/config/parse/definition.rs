@@ -16,7 +16,6 @@ use crate::{
 use engine_schema::{RuleKind, Rules, Symbols};
 use std::collections::{BTreeMap, BTreeSet};
 
-const MAX_DEPTH_OFFSET: u32 = 256;
 const CLIP_PREFIXES: [&str; 4] = ["Idle.", "Move.", "Fire.", "InfDeath."];
 
 fn array<const N: usize>(
@@ -58,65 +57,6 @@ fn parse_alpha(source: &str, section: &str, line: usize, value: &str) -> Result<
     Ok(alpha)
 }
 
-fn depth_bias(
-    fields: &mut Fields,
-    source: &str,
-    section: &str,
-    parent: Option<&VisualDef>,
-    vxl: bool,
-) -> Result<i32, IniError> {
-    let absolute = fields.remove("DepthBias");
-    let relative = fields.remove("DepthOffset");
-    let (key, (at, text)) = match (absolute, relative) {
-        (None, None) => return Ok(0),
-        (Some(_), Some((at, _))) => {
-            return Err(error(
-                source,
-                section,
-                at,
-                "DepthOffset cannot be combined with DepthBias",
-            ));
-        }
-        (Some(value), None) => ("DepthBias", value),
-        (None, Some(value)) => ("DepthOffset", value),
-    };
-    if vxl {
-        return Err(error(source, section, at, format!("{key} requires SHP")));
-    }
-    let value = text.parse::<i32>().map_err(|_| {
-        error(
-            source,
-            section,
-            at,
-            format!("{key} must be a signed integer"),
-        )
-    })?;
-    let bias = if key == "DepthOffset" {
-        let parent =
-            parent.ok_or_else(|| error(source, section, at, "DepthOffset requires a Layer"))?;
-        if value.unsigned_abs() > MAX_DEPTH_OFFSET {
-            return Err(error(
-                source,
-                section,
-                at,
-                format!("DepthOffset is limited to +/−{MAX_DEPTH_OFFSET}"),
-            ));
-        }
-        parent.depth_bias + value
-    } else {
-        value
-    };
-    if bias.unsigned_abs() > 8192 {
-        return Err(error(
-            source,
-            section,
-            at,
-            "resolved depth bias is outside the supported range",
-        ));
-    }
-    Ok(bias)
-}
-
 pub(super) fn compile(
     result: &mut VisualConfig,
     source: &str,
@@ -129,6 +69,9 @@ pub(super) fn compile(
     let line = entry.line;
     let fields = &mut entry.fields;
     let layer_name = section.strip_prefix("Layer:");
+    if layer_name.is_some() {
+        super::super::building::validate_replacement(fields, source, section)?;
+    }
     let name = if let Some(layer) = layer_name {
         let (name, part) = layer
             .split_once(':')
@@ -186,12 +129,41 @@ pub(super) fn compile(
     }).transpose()?;
     let kind = required(fields, source, section, line, "Kind")?;
     let image = required(fields, source, section, line, "Image")?;
+    let discovery_line = fields.get("ImageDiscovery").map_or(line, |(at, _)| *at);
+    let discovery = super::super::discovery::mode(fields, source, section)?;
+    if let Some(mode) = discovery {
+        let profile = result.asset_profile.as_ref().ok_or_else(|| {
+            error(
+                source,
+                section,
+                discovery_line,
+                "ImageDiscovery requires SelectedProfile",
+            )
+        })?;
+        if !profile.supports(mode) {
+            return Err(error(
+                source,
+                section,
+                discovery_line,
+                "ImageDiscovery requires an Extension in the selected profile",
+            ));
+        }
+    }
     let palette = required(fields, source, section, line, "Palette")?;
     let kind = match kind.as_str() {
         "SHP" => VisualKind::Shp,
-        "VXL" => VisualKind::Vxl {
-            hva: required(fields, source, section, line, "HVA")?,
-        },
+        "VXL" => {
+            let discover = fields
+                .get("VoxelParts")
+                .is_some_and(|(_, value)| value == "yes")
+                || fields.contains_key("Alternate.Tag");
+            let hva = if discover && !fields.contains_key("HVA") {
+                super::super::discovery::hva_for_image(&image)
+            } else {
+                required(fields, source, section, line, "HVA")?
+            };
+            VisualKind::Vxl { hva }
+        }
         _ => {
             return Err(error(source, section, line, "Kind must be SHP or VXL"));
         }
@@ -222,6 +194,21 @@ pub(super) fn compile(
         ));
     }
     let vxl = matches!(kind, VisualKind::Vxl { .. });
+    if vxl && discovery.is_some() {
+        return Err(error(
+            source,
+            section,
+            line,
+            "ImageDiscovery requires SHP; VXL parts use VoxelParts",
+        ));
+    }
+    let voxel_parts = super::super::discovery::voxel_parts(
+        fields,
+        source,
+        section,
+        symbols,
+        layer_name.is_none() && vxl,
+    )?;
     let (optional, connectivity) = super::super::connectivity::compile(
         fields,
         source,
@@ -358,6 +345,11 @@ pub(super) fn compile(
                     far_cell: footprint
                         .iter()
                         .fold([0, 0], |[x, y], &(dx, dy)| [x.max(dx), y.max(dy)]),
+                    use_shape: {
+                        let min = footprint.iter().map(|&(x, _)| x).min().unwrap_or(0);
+                        let max = footprint.iter().map(|&(x, _)| x).max().unwrap_or(0);
+                        i64::from(max) - i64::from(min) < 7
+                    },
                     point_move: point_move
                         .map(|(at, value)| array(source, section, at, "ZShapePointMove", &value))
                         .transpose()?
@@ -387,7 +379,36 @@ pub(super) fn compile(
             ));
         }
     };
-    let depth_bias = depth_bias(fields, source, section, primary, vxl)?;
+    let depth_mode = if fields
+        .get("Role")
+        .is_some_and(|(_, value)| value == "ReplaceBody")
+    {
+        primary.expect("replacement is a layer").depth_mode
+    } else {
+        depth_mode
+    };
+    let body_half = match fields.remove("BodyHalf") {
+        None => layer_name.is_none() && matches!(depth_mode, ShpDepthMode::Building(_)),
+        Some((_, value)) if value == "yes" && !vxl && layer_name.is_none() => true,
+        Some((_, value)) if value == "no" && !vxl && layer_name.is_none() => false,
+        Some((at, _)) => {
+            return Err(error(
+                source,
+                section,
+                at,
+                "BodyHalf must be yes or no on a primary SHP Visual",
+            ));
+        }
+    };
+    let depth_bias = super::super::building::depth_bias(fields, source, section, primary, vxl)?;
+    let depth_bias = if fields
+        .get("Role")
+        .is_some_and(|(_, value)| value == "ReplaceBody")
+    {
+        primary.expect("replacement is a layer").depth_bias
+    } else {
+        depth_bias
+    };
     let animation = if let Some((at, sequence)) = fields.remove("Sequence") {
         if vxl {
             return Err(error(source, section, at, "Sequence requires SHP"));
@@ -403,12 +424,48 @@ pub(super) fn compile(
                 "Sequence cannot be combined with inline frame layouts",
             ));
         }
-        *sequences
+        sequences
             .get(&sequence)
             .ok_or_else(|| error(source, section, at, format!("unknown Sequence {sequence}")))?
+            .clone()
     } else {
         clips(fields, source, section, line, vxl)?
     };
+    if layer_name.is_some() {
+        super::super::building::validate_clips(
+            fields,
+            source,
+            section,
+            line,
+            animation.moving.is_some() || animation.fire.is_some() || animation.infantry.is_some(),
+        )?;
+    }
+    let mut action_tags = Vec::new();
+    for (index, name) in crate::visuals::config::infantry::ACTION_NAMES
+        .iter()
+        .enumerate()
+    {
+        let key = format!("ActionTag.{name}");
+        if let Some((at, tag)) = fields.remove(&key) {
+            if animation
+                .infantry
+                .as_ref()
+                .and_then(|sequence| sequence.layout(index as u8))
+                .is_none()
+            {
+                return Err(error(
+                    source,
+                    section,
+                    at,
+                    format!("{key} requires its authored action"),
+                ));
+            }
+            let tag = symbols
+                .tag(&tag)
+                .ok_or_else(|| error(source, section, at, format!("unknown tag {tag}")))?;
+            action_tags.push((index as u8, tag));
+        }
+    }
     let mut inf_death_warheads = BTreeMap::new();
     let death_keys: Vec<_> = fields
         .keys()
@@ -549,6 +606,8 @@ pub(super) fn compile(
         template_name: name.into(),
         kind,
         image,
+        discovery,
+        voxel_parts,
         palette,
         optional,
         pickable,
@@ -557,6 +616,7 @@ pub(super) fn compile(
         vpl,
         anchor,
         depth_mode,
+        body_half,
         depth_bias,
         shadow,
         no_shadow,
@@ -564,6 +624,8 @@ pub(super) fn compile(
         shadow_image,
         shadow_frame,
         idle: animation.idle,
+        infantry: animation.infantry,
+        action_tags,
         body_turn_per_tick,
         impact_shake,
         cloak_fade,
@@ -581,7 +643,7 @@ pub(super) fn compile(
         particle,
         smudge,
     };
-    if layer_name.is_some() {
+    if let Some(layer_name) = layer_name {
         if visual.alpha.is_some() || !visual.fire_flh.is_empty() || !visual.fire_beam.is_empty() {
             return Err(error(
                 source,
@@ -661,22 +723,31 @@ pub(super) fn compile(
                 return Err(error(source, section, line, "Pickable must be yes or no"));
             }
         };
-        if result.layers[index].len() >= 8 {
-            return Err(error(
-                source,
-                section,
-                line,
-                "maximum eight layers per template",
-            ));
-        }
-        result.layers[index].push(VisualLayer {
+        let state = super::super::building::compile(fields, source, section, line, rules, symbols)?;
+        super::super::building::check_limit(source, section, line, result.layers[index].len() + 1)?;
+        let layer = VisualLayer {
+            name: layer_name
+                .split_once(':')
+                .expect("validated layer section")
+                .1
+                .to_owned(),
             visual,
+            state,
             behind,
             turret_facing,
             show_blueprint,
             pickable,
             recoil: effects::recoil(fields, source, section)?,
-        });
+        };
+        super::super::building::validate_sync_facing(
+            source,
+            section,
+            line,
+            primary.expect("layer has a primary"),
+            &result.layers[index],
+            &layer,
+        )?;
+        result.layers[index].push(layer);
     } else {
         result.defs[index] = Some(visual);
     }

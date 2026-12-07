@@ -18,6 +18,16 @@ Atomic 基线为 `927987e`，参考项目为 `2b49b6823`。以下范围来自参
 | 地形阴影 | `src/map/theater.rs` 提供地形瓦片投影标志，`src/app/presentation/render/draw_passes.rs` 将瓦片、覆层与桥面阴影分开。原版战区配置的瓦片投影路径默认未启用。 | 用显式配置的合成瓦片核对地形影入口，核对未启用瓦片影的地图是否保持原表现。固定机位画面对照在 P4 记录。 |
 | 帧与材质缓存 | `src/render/unit_atlas.rs` 按素材与姿态复用贴图，`src/render/unit_pose_cache.rs` 分别管理稳定图像与临时姿态，`src/render/unit_shadow_cache.rs` 复用已生成阴影。 | 合成测试覆盖帧数、内存字节、访问顺序、淘汰后重建及跨阵营复用。缓存性能需要单独测量。 |
 
+## M5-P2 实施前核对
+
+Atomic 基线为 `30b378e`，参考项目为 `2b49b6823`。本节记录实施前的静态核对范围。Atomic 的资源发现、动作序列与建筑组合均由原生 `visuals.ini` 声明，沿用二进制素材解码。外部工具负责把原版配置转换成原生声明。
+
+| 环节 | `vera-mod-base` 调用路径 | 可观测规格与验收范围 |
+| :--- | :--- | :--- |
+| 素材发现 | `src/rules/object_image.rs` 建立图像候选，`src/rules/art_data.rs` 展开战区扩展和名称替换，`src/render/sprite_atlas.rs` 选择命中。主件和选配体素来自 `src/rules/voxel_model_plan.rs`、`src/rules/voxel_asset_catalog.rs`，由 `src/render/unit_atlas.rs` 使用。 | 合成素材核对明确配置的扩展名、次字符和通用回退顺序。主件、炮塔、炮管、替代体素各用 VXL/HVA 配对。核对缺失选配与损坏素材、替代条件和热重载的素材身份。 |
+| 步兵动作与朝向 | `src/rules/infantry_sequence.rs` 定义 42 个动作和帧跨度，`src/sim/animation.rs` 选择实用动作和步兵朝向帧组，`src/app/presentation/instances/shp.rs` 取帧绘制。 | 验收 42 动作结构、32 向帧组映射、8 向相位、重叠帧组、已有手写序列、涉水动作与死亡切换。Atomic 只根据现有可观察数据及作者配置选择动作。 |
+| 建筑部件与动画 | `src/app/presentation/instances/shp.rs` 提交地基、门和主体，`src/render/native_z.rs` 定义地基宽度门限，`src/rules/art_data.rs` 与 `src/sim/building_art.rs` 提供动作槽选择。`src/render/tactical_draw_plan.rs` 决定部件顺序。 | 核对主体帧的前半区、地基宽 7 与 8 的深度差异、地基随主体帧、屋顶及地面门和黄血阈值。验收建造、部署、出售的表现替换和多状态槽组合，检查遮挡、拾取及状态切换。 |
+
 ## 主要差异（历史）
 
 | 环节 | Atomic | vera-mod-base | 可观察影响与证据范围 |

@@ -26,11 +26,16 @@ impl VisualConfig {
         if text.len() > MAX_CONFIG_BYTES {
             return Err(error(source, "", 0, "visual INI exceeds size limit"));
         }
-        let (terrain_sections, mut sections): (Vec<_>, Vec<_>) =
+        let (terrain_sections, sections): (Vec<_>, Vec<_>) =
             ini::sections(source, text, usize::MAX)?
                 .into_iter()
                 .partition(|entry| entry.name.starts_with("TerrainShadow:"));
         let terrain_shadows = super::terrain_shadow::compile(source, terrain_sections)?;
+        let (discovery_sections, mut sections): (Vec<_>, Vec<_>) =
+            sections.into_iter().partition(|entry| {
+                entry.name == "VisualAssets" || entry.name.starts_with("AssetProfile:")
+            });
+        let asset_profile = super::discovery::compile(source, discovery_sections)?;
         let rank = |name: &str| {
             if name.starts_with("Sequence:") {
                 0
@@ -43,12 +48,15 @@ impl VisualConfig {
         });
         let mut sequences = BTreeMap::new();
         let mut result = Self {
+            asset_profile,
+            alternate_defs: vec![None; rules.templates().len()],
             terrain_shadows,
             defs: vec![None; rules.templates().len()],
             lighting: crate::lighting::Lighting::default(),
             illumination: vec![None; rules.templates().len()],
             extended_effects: vec![None; rules.templates().len()],
             layers: vec![Vec::new(); rules.templates().len()],
+            stateful_layers: vec![false; rules.templates().len()],
             resources: vec![None; rules.tile_resources.len()],
             rules_alpha: rules
                 .templates()
@@ -225,6 +233,35 @@ impl VisualConfig {
                     ));
                 }
             }
+        }
+        super::discovery::expand(&mut result);
+        for (index, layers) in result.layers.iter().enumerate() {
+            if let Some(def) = result.defs[index].as_ref() {
+                super::building::check_limit(
+                    source,
+                    &format!("Visual:{}", def.template_name),
+                    0,
+                    layers.len(),
+                )?;
+            }
+        }
+        for (flag, layers) in result.stateful_layers.iter_mut().zip(&result.layers) {
+            *flag = layers.iter().any(|layer| layer.state != Default::default());
+        }
+        if result.asset_profile.is_none()
+            && result
+                .defs
+                .iter()
+                .flatten()
+                .chain(result.layers.iter().flatten().map(|layer| &layer.visual))
+                .any(|def| def.discovery.is_some())
+        {
+            return Err(error(
+                source,
+                "VisualAssets",
+                0,
+                "ImageDiscovery requires SelectedProfile",
+            ));
         }
         Ok(result)
     }

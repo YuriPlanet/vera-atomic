@@ -4,8 +4,12 @@
 //! Parse frame layouts shared by inline animation and named sequences.
 use crate::{
     ini::{Fields, IniError, diagnostic as error, number},
-    visuals::FrameLayout,
+    visuals::{
+        FrameLayout,
+        config::infantry::{ACTION_NAMES, InfantrySequence},
+    },
 };
+use std::sync::Arc;
 
 fn layout(
     fields: &mut Fields,
@@ -57,7 +61,6 @@ fn layout(
     if !(1..=256).contains(&f.facings)
         || f.frames == 0
         || f.ticks_per_frame == 0
-        || (!vxl && f.facings > 1 && f.facing_stride < f.frames)
         || f.max_frame(vxl).is_none()
     {
         return Err(error(
@@ -70,12 +73,105 @@ fn layout(
     Ok(f)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Clips {
     pub(super) idle: FrameLayout,
     pub(super) moving: Option<FrameLayout>,
     pub(super) fire: Option<FrameLayout>,
     pub(super) inf_death: Option<FrameLayout>,
+    pub(super) infantry: Option<Arc<InfantrySequence>>,
+}
+
+fn infantry(
+    fields: &mut Fields,
+    source: &str,
+    section: &str,
+    line: usize,
+    vxl: bool,
+) -> Result<Option<Arc<InfantrySequence>>, IniError> {
+    if !fields
+        .keys()
+        .any(|key| key.starts_with("Action.") || key == "FacingCount" || key == "FacingMap")
+    {
+        return Ok(None);
+    }
+    if vxl {
+        return Err(error(source, section, line, "Action layouts require SHP"));
+    }
+    let facings: u16 = number(fields, source, section, "FacingCount", 8)?;
+    if facings != 8 && facings != 32 {
+        return Err(error(source, section, line, "FacingCount must be 8 or 32"));
+    }
+    let mut facing_map = std::array::from_fn(|i| {
+        let direction = (29_u8.wrapping_sub(i as u8)) & 31;
+        if facings == 8 {
+            direction / 4
+        } else {
+            direction
+        }
+    });
+    if let Some((at, value)) = fields.remove("FacingMap") {
+        let values = value
+            .split(',')
+            .map(|value| value.trim().parse::<u8>())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| error(source, section, at, "invalid FacingMap"))?;
+        facing_map = values
+            .try_into()
+            .map_err(|_| error(source, section, at, "FacingMap requires 32 slots"))?;
+        if facing_map.iter().any(|&slot| u16::from(slot) >= facings) {
+            return Err(error(
+                source,
+                section,
+                at,
+                "FacingMap slot exceeds FacingCount",
+            ));
+        }
+        if (0..facings).any(|slot| !facing_map.contains(&(slot as u8))) {
+            return Err(error(
+                source,
+                section,
+                at,
+                "FacingMap must cover every slot",
+            ));
+        }
+    }
+    let defaults = FrameLayout {
+        start: 0,
+        facings,
+        facing_stride: 1,
+        frames: 1,
+        ticks_per_frame: 1,
+        facing_offset: 0,
+    };
+    let mut actions = [None; 42];
+    for (index, name) in ACTION_NAMES.iter().enumerate() {
+        let prefix = format!("Action.{name}.");
+        if fields.keys().any(|key| key.starts_with(&prefix)) {
+            let clip = layout(fields, source, section, line, &prefix, defaults, false)?;
+            if clip.facings != facings {
+                return Err(error(
+                    source,
+                    section,
+                    line,
+                    "action Facings must match FacingCount",
+                ));
+            }
+            actions[index] = Some(clip);
+        }
+    }
+    if actions[0].is_none() {
+        return Err(error(
+            source,
+            section,
+            line,
+            "action sequences require Action.Ready",
+        ));
+    }
+    Ok(Some(Arc::new(InfantrySequence {
+        actions,
+        facing_map,
+    })))
 }
 
 pub(super) fn clips(
@@ -114,10 +210,12 @@ pub(super) fn clips(
             Ok(None)
         }
     };
+    let infantry = infantry(fields, source, section, line, vxl)?;
     Ok(Clips {
         idle,
         moving: optional(fields, "Move.", idle)?,
         fire: optional(fields, "Fire.", idle)?,
         inf_death: optional(fields, "InfDeath.", defaults)?,
+        infantry,
     })
 }

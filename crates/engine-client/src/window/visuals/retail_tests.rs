@@ -488,7 +488,8 @@ fn sandbox_map_gpu_depth_agrees_with_sprite_picking() {
     let rules = RuleLayerFile::read(&dir.join("rules.ini")).unwrap();
     let (loaded, art) =
         load_scenario_map_with_art(&dir.join("yrsandbox.map"), &root, &scene).unwrap();
-    let session = ScenarioSession::from_map_with_scene(loaded.map, Some(&rules), &scene).unwrap();
+    let mut session =
+        ScenarioSession::from_map_with_scene(loaded.map, Some(&rules), &scene).unwrap();
     let host = &session.host;
     let frame = host.snapshot();
     let config = VisualConfig::compile(
@@ -587,5 +588,123 @@ fn sandbox_map_gpu_depth_agrees_with_sprite_picking() {
     assert!(
         picked_and_drawn * 10 >= pickable * 9,
         "GPU/CPU disagreement on sandbox terrain: {picked_and_drawn}/{pickable}"
+    );
+
+    // Exercise the authored building indicator through the same sandbox commands.
+    let host = &mut session.host;
+    let find = |host: &SessionHost, name: &str| {
+        let template = host.symbols().template(name).unwrap();
+        host.sim()
+            .entities()
+            .find(|&id| host.sim().template(id) == Some(template))
+            .unwrap()
+    };
+    let amcv = find(host, "AMCV");
+    let deploy = host.symbols().ability("RetailDeploy").unwrap();
+    host.step(&[Command::RequestAbility {
+        house: HouseId(0),
+        caster: amcv,
+        ability: deploy,
+    }])
+    .unwrap();
+    for _ in 0..3 {
+        host.step(&[]).unwrap();
+    }
+    let yard = find(host, "GACNST");
+    let yard_handle = engine_render_proto::Handle(yard.to_wire());
+    let before = host.snapshot();
+    visuals
+        .update_with_terrain(&before, &[], &host.visual_alpha(), None, Some(host))
+        .unwrap();
+    assert_eq!(
+        visuals
+            .sprites
+            .instances
+            .iter()
+            .filter(|item| item.entity == yard_handle && !item.primary)
+            .count(),
+        0
+    );
+    let console = find(host, "SandboxConsole");
+    let toggle = host.symbols().ability("ConsolePower").unwrap();
+    host.step(&[Command::RequestAbility {
+        house: HouseId(0),
+        caster: console,
+        ability: toggle,
+    }])
+    .unwrap();
+    for _ in 0..3 {
+        host.step(&[]).unwrap();
+    }
+    let after = host.snapshot();
+    visuals
+        .update_with_terrain(&after, &[], &host.visual_alpha(), None, Some(host))
+        .unwrap();
+    let marker = visuals
+        .sprites
+        .instances
+        .iter()
+        .find(|item| item.entity == yard_handle && !item.primary)
+        .expect("low-power indicator")
+        .clone();
+    assert!(!marker.pickable);
+    let indicator = sprite::SpriteScene {
+        instances: vec![marker.clone()],
+    };
+    let camera = Camera {
+        center: project(marker.position[0], marker.position[1], marker.position[2]),
+        zoom: 1.0,
+        size: [400.0, 300.0],
+    };
+    let marker_geometry = geometry::build_with_sprites(
+        &camera,
+        &index,
+        &cached,
+        (&after, &[], &indicator),
+        &BTreeSet::new(),
+        None,
+        &[],
+    );
+    let empty_geometry = geometry::build(
+        &camera,
+        &index,
+        &cached,
+        (&RenderFramePacket::default(), &[]),
+        &BTreeSet::new(),
+        None,
+        &[],
+    );
+    let visible = pollster::block_on(render_offscreen(&camera, &cached, &marker_geometry)).unwrap();
+    let empty = pollster::block_on(render_offscreen(&camera, &cached, &empty_geometry)).unwrap();
+    assert!(
+        visible != empty,
+        "indicator must produce visible GPU pixels"
+    );
+    host.step(&[Command::RequestAbility {
+        house: HouseId(0),
+        caster: console,
+        ability: toggle,
+    }])
+    .unwrap();
+    for _ in 0..3 {
+        host.step(&[]).unwrap();
+    }
+    visuals
+        .update_with_terrain(
+            &host.snapshot(),
+            &[],
+            &host.visual_alpha(),
+            None,
+            Some(host),
+        )
+        .unwrap();
+    assert_eq!(
+        visuals
+            .sprites
+            .instances
+            .iter()
+            .filter(|item| item.entity == yard_handle && !item.primary)
+            .count(),
+        0
     );
 }

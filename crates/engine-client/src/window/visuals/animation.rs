@@ -43,6 +43,8 @@ struct Death {
     entity: Entity,
     frame: u64,
     warhead: Option<u32>,
+    action: Option<u8>,
+    duration: u64,
 }
 
 #[derive(Default)]
@@ -120,12 +122,20 @@ impl Animation {
             });
             self.deaths.retain(|death| {
                 now.checked_sub(death.frame)
-                    .zip(
-                        config
-                            .definition(death.entity.template_id)
-                            .and_then(|def| def.death_duration_for(death.warhead)),
-                    )
-                    .is_some_and(|(elapsed, duration)| elapsed < duration)
+                    .is_some_and(|elapsed| elapsed < death.duration)
+                    && config
+                        .definition(death.entity.template_id)
+                        .is_some_and(|def| {
+                            death.action.map_or_else(
+                                || def.death_layout(death.warhead).is_some(),
+                                |action| {
+                                    def.infantry
+                                        .as_ref()
+                                        .and_then(|sequence| sequence.layout(action))
+                                        .is_some()
+                                },
+                            )
+                        })
             });
         } else {
             self.shots.clear();
@@ -134,7 +144,15 @@ impl Animation {
         }
     }
 
-    pub fn capture(&mut self, config: &VisualConfig, cue: &Cue, now: u64, on_map: bool) -> usize {
+    pub fn capture(
+        &mut self,
+        config: &VisualConfig,
+        cue: &Cue,
+        now: u64,
+        on_map: bool,
+        host: Option<&crate::session::SessionHost>,
+        water: Option<&super::infantry::WaterIndex>,
+    ) -> usize {
         let Some(elapsed) = now.checked_sub(cue.frame) else {
             return 0;
         };
@@ -196,11 +214,7 @@ impl Animation {
                 let Some((def, pose)) = config.definition(template).zip(pose) else {
                     return 0;
                 };
-                if !on_map
-                    || def
-                        .death_duration_for(warhead)
-                        .is_none_or(|duration| elapsed >= duration)
-                {
+                if !on_map {
                     return 0;
                 }
                 let previous = previous.filter(|sample| sample.entity.template_id == template);
@@ -209,27 +223,38 @@ impl Animation {
                     // does not identify its faction. Its optional flare still plays.
                     return 0;
                 }
+                let entity = Entity {
+                    handle,
+                    x: pose.position.x,
+                    y: pose.position.y,
+                    z: pose.position.z,
+                    layer: pose.layer,
+                    surface_id: pose.surface_id,
+                    facing: previous.map_or(0, |sample| sample.entity.facing),
+                    house: previous.map_or(0, |sample| sample.entity.house),
+                    template_id: template,
+                    blueprint_pending: false,
+                    health: None,
+                    turret_facing: None,
+                    teleport_seq: None,
+                };
+                let Some((action, duration)) =
+                    super::infantry::death_selection(host, water, def, &entity, warhead)
+                else {
+                    return 0;
+                };
+                if elapsed >= duration {
+                    return 0;
+                }
                 if self.deaths.len() == MAX_DEATH_CLIPS {
                     return 1;
                 }
                 self.deaths.push(Death {
-                    entity: Entity {
-                        handle,
-                        x: pose.position.x,
-                        y: pose.position.y,
-                        z: pose.position.z,
-                        layer: pose.layer,
-                        surface_id: pose.surface_id,
-                        facing: previous.map_or(0, |sample| sample.entity.facing),
-                        house: previous.map_or(0, |sample| sample.entity.house),
-                        template_id: template,
-                        blueprint_pending: false,
-                        health: None,
-                        turret_facing: None,
-                        teleport_seq: None,
-                    },
+                    entity,
                     frame: cue.frame,
                     warhead,
+                    action,
+                    duration,
                 });
             }
             _ => {}
@@ -432,10 +457,16 @@ impl Animation {
             let resolved = assets.resolve_frame(
                 config,
                 entity,
-                VisualPose::DeathByWarhead {
-                    elapsed_frames: now - death.frame,
-                    warhead: death.warhead,
-                },
+                death.action.map_or(
+                    VisualPose::DeathByWarhead {
+                        elapsed_frames: now - death.frame,
+                        warhead: death.warhead,
+                    },
+                    |action| VisualPose::Action {
+                        action,
+                        elapsed_frames: now - death.frame,
+                    },
+                ),
             )?;
             let _ = super::shadow::append(
                 scene,

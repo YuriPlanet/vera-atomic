@@ -415,13 +415,15 @@ fn attached_layers_validate_and_share_primary_frame_cache_and_alpha() {
             "{bad}"
         );
     }
-    let mut too_many = base.to_owned();
+    let mut many_layers = base.to_owned();
     for index in 0..9 {
-        too_many.push_str(&format!(
+        many_layers.push_str(&format!(
             "[Layer:Tank:Part{index}]\nKind=SHP\nImage=tank.shp\nPalette=unit.pal\n"
         ));
     }
-    assert!(VisualConfig::compile("bad", &too_many, &compiled.rules, &compiled.symbols).is_err());
+    let config =
+        VisualConfig::compile("many", &many_layers, &compiled.rules, &compiled.symbols).unwrap();
+    assert_eq!(config.layers(tank.template_id).len(), 9);
 }
 
 #[test]
