@@ -32,7 +32,10 @@ pub(super) fn capture(
     source: &dyn ArchiveSource,
 ) {
     std::fs::create_dir_all(output).unwrap();
-    let input = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/window/hud/ui-yr-classic.ini"));
+    let input = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/window/hud/ui-yr-classic.ini"
+    ));
     let config = CanvasConfig::compile("ui-yr-classic.ini", input, host.symbols()).unwrap();
     let assets = crate::window::hud::preload(&config, None, Some(source));
     let mut state = CanvasState::new(config, assets).unwrap();
