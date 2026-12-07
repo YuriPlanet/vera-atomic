@@ -1,23 +1,14 @@
 # VERA Atomic
 
-应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译。`vera-headless` 提供 `run`、`record`、`verify`、`bench`、`spawn` 五个动词，可仅启用 `app` 运行。当前格式保持 **Rules V32 / State Hash V44 / Replay V43**；两份黄金录像各 500 帧本机逐帧核验通过。窗口短帧与真实素材 GPU 定向检查不等同于实机手感或规模性能验收，双平台结果以最终 CI 为准。
-
 **License:** `GPL-3.0-only` · **Language:** Rust (`Edition 2024`) · **Scale Target:** `32 Players / 20,000 Entities` · **Platforms:** `Windows / Linux`
 
 VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mod 创作者**的 **原子化 INI 驱动局内 RTS 引擎**。它保留红警经典的格网微操手感，直接复用现有 `MIX / SHP / VXL / HVA / TMP / PAL / .map` 资源与外部 CnCNet 启动器（**本仓库严格只负责局内引擎，不实现局外大厅、房间或主菜单壳 UI**）；Mod 作者无需编写任何编程语言，也不再受限于 C++ 补丁钩子，即可通过泛对象、泛技能、通用向量运动器与双层预设自由拼装玩法，而不追逐 1:1 复刻 `gamemd.exe` 或历史冷门包袱。
 
 生产是技能的真子集：队列分配和产物放置、出厂是生产特化，共享技能的可用性与操作账本；队列也可执行无产物的研发效果。[技能](docs/abilities.md) · [生产](docs/production.md)
 
-> [!NOTE]
-> **当前阶段**：已交付 **M0–M4b 与 Locomotor V2**（`PR #56–#58`，历史基线 **Rules V25 / State Hash V34 / Replay V32**；M4c-1 双平台规模回放通过）。#61、纯 INI HUD 画布 #62 及[零升版修补 #63](https://github.com/YuriPlanet/vera-atomic/pull/63) 已合并，其基线为 **Rules V26 / State Hash V35 / Replay V33**。#64 合并操作账本与实体位姿来源，代码格式为 **Rules V26 / State Hash V36 / Replay V34**；四项本地门禁和双平台规模回放已通过，详见 [#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64)。用户指出手感与参考有差距，窗口手感仍待复验；本批已进行[无头混战测量](docs/roadmap.md#技能生命周期混战测量)。[画布配置](docs/ui-layout.md) · [文档总索引](docs/README.md) · [路线图](docs/roadmap.md)
+> 当前格式基线为 **Rules V32 / State Hash V44 / Replay V43**。既有双平台规模回放与本次整理的验证范围见[路线图](docs/roadmap.md)。窗口手感、设备音频和 GPU 性能需要分别实测。
 
-[PR #66](https://github.com/YuriPlanet/vera-atomic/pull/66) 将冲量、受控飞行和弹体统一到同一运动体及共享预算，格式为 Rules V26 / State Hash V37 / Replay V35。Windows 与 Linux 在六组 32 玩家、20,000 实体的 500 帧规模回放及满世界变形场景逐帧一致。[规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904)
-
-[PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 将地面移动升至 Rules V27 / State Hash V38 / Replay V36，覆盖纯 INI 转弯与余量、绕障平滑、局部让格、编队及静态连通域预检。[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085) 已通过；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 覆盖 32 玩家、20,000 存活实体的各配置 500 帧，并比较两平台哈希；该回放不等同于实际混战渲染性能或窗口手感实测。客户端已实现 `F` 拖线编队、`O` 锁阵、普通移动保持队形、地面波纹和最短弧朝向插值；客户端可执行程序无头测试 152 项通过、10 项忽略，两份既有 V36 录像各 500 帧逐帧一致，第 200 帧输入扰动产生分歧。格式保持 V27 / V38 / V36；实机窗口和 GPU 性能待测。[移动规则](docs/rule-compiler.md#地形材料与移动) · [纯 INI 场景](crates/engine-sim/tests/pathfinding_feel.rs)
-
-当前子格批次采用 **Rules V32 / State Hash V44 / Replay V43**。地面实体可通过纯 INI 选择 1、3 或 5 个位置；仅同一 House 且布局相同的实体共享格，实体配置优先于其静态移动器，缺省为 1。临时移动器覆盖不改变普通实体的槽位布局，显式单格 footprint 可共享，多格和蓝图占整格。本机无头回归已验证占格事务、非中心直线和遇占用后回退寻路；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)已完成，常规 CI 结果见 [PR #83 检查记录](https://github.com/YuriPlanet/vera-atomic/pull/83/checks)。本批验收为无头，窗口手感待实测。[移动配置](docs/rule-compiler.md#地形材料与移动) · [逐案对照](crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)
-
-上一批寻路工作已合并：8×8 局部组件跟踪动态结构，静态地形断连可投影，动态封门不会虚报到达。路径请求冻结后按稳定顺序提交，长途粗走廊可在同一预算内回退完整搜索。[双平台无头规模对照](docs/roadmap.md#寻路专题无头规模对照)使用同一混战夹具，不能替代窗口或 GPU 验收。
+测试分为 `ci`、`gpu`、`retail` 和 `scale` 四档。运行 `pwsh -File ./.github/scripts/test.ps1 -Tier ci` 可执行工作区门禁。其他档位的设备、素材和参数要求见[手测与测试说明](docs/manual-testing.md)。局内窗口从 `./scripts/play.ps1` 启动。
 
 ---
 
@@ -63,12 +54,6 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 | `engine-client` | 纯表现库与渲染入口（默认 `app` + `window` 启动 `vera-client`；`--no-default-features --features app` 启动无窗口 `vera-headless`） |
 
 ---
-
-## M4c-2 局内体验
-
-本次切片（#61）实现局内矢量 HUD、状态驱动的限时按钮、AI 具名条件及客户端计时和暂停。动态按钮以 `TimerStatus` 与 `Cond_HasStatus` 绑定状态与倒计时，暂停中的操作显示 `ON HOLD`；Esc 提供局内暂停与热键覆层。侧栏和游戏规则仍由 INI 配置。[沙盒侧栏](crates/engine-client/scenarios/yr-sandbox/sidebar.ini)
-
-真实 Anytown 同机位 GPU 离屏读回确认 470/470 个资源格来自原始地图；离屏结果不能代替用户窗口操作和设备音量实测。#62 的[纯 INI 画布](docs/ui-layout.md)与零升版修补 #63 已合并；用户指出的实际手感差距仍需实机确认。M4c-3 的[无头混战测量](docs/roadmap.md#技能生命周期混战测量)已记录；这与[对象规模验收](docs/roadmap.md#泛对象与资源验收)是不同场景。
 
 ## 工作区与验证
 
@@ -135,11 +120,7 @@ Linux 下二进制无 `.exe` 后缀。[双平台规模运行](https://github.com
 
 **回放格式与基线刷新原则**
 
-此前 #63 合并基线的本机验收格式为录像 V33、状态哈希 V35、规则编码 V26。#64 账本与位姿专题为录像 V34、状态哈希 V36、规则编码 V26，两份 500 帧黄金回放及第 200 帧输入差分、独立进程录制与校验和双平台规模回放均已通过；用户窗口手感仍待验证。[#64 验收](https://github.com/YuriPlanet/vera-atomic/pull/64) · [战术自治](docs/tactical-autonomy.md) · [战斗验收](docs/tile-effects.md#500-帧战斗录像)
-
-历史 V31 无头验收中，两份录像均由独立进程复验 500 帧：`movement-lifecycle` 末帧为 `c91b5e9bb00069c1`，`combat` 为 `811d3a9ebc7dfeb8`。Classic 与零售 Anytown 的完整对局分别录制并复验 1,194 帧和 856 帧；这不代表窗口手感或规模性能验收。[对局结果](docs/skirmish-ai.md#无头验收)
-
-V32 本机独立进程复验中，`movement-lifecycle` 与 `combat` 各 500 帧，末帧分别为 `0cc69f6a2c4cab46` 与 `55a1230c99a72aba`；Classic 与实际 Anytown 分别复验 1,194 帧与 856 帧。多栖综合 INI 另完成 600 帧逐帧回读。[综合回归](crates/engine-net/tests/amphibious_composite.rs)
+历史录像的版本、末帧与验收范围见[路线图记录](docs/roadmap.md#历史回放与阶段证据)。
 
 `CellSpread` 正范围的默认形状为圆。需要旧方形溅射的 INI 应声明 `SplashShape=Square`。[溅射迁移](docs/projectile-flight.md#弹头范围伤害)
 

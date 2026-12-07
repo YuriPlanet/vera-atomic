@@ -23,9 +23,9 @@ cargo run --locked -p engine-client --bin vera-client -- $env:VERA_ASSET_ROOT mu
 
 灰熊的车体、炮塔和炮管按像素深度合成。带 `Facing=Turret` 的部件跟随表现层的瞄准朝向，炮管通过后坐配置响应开火提示。`VPL=voxels.vpl` 以平面朝向和法线选择零售调色阶，再应用 House 颜色。步兵的声明式 `Sequence` 用当前移动和开火观察选择动画，死亡时用最后的位姿播放 `InfDeath`。命中提示可产生有时限的粒子和地面残痕。绘制与拾取共享像素深度。[本局视觉原稿](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/anytown/visuals.ini)
 
-主 SHP 视觉可用 `DeathWarhead.弹头名=序列名` 为已编译的具名弹头选择该序列中的 `InfDeath`。弹头没有映射时回退主视觉的默认 `InfDeath`；普通销毁不携带弹头。此映射属于表现配置，不修改仿真规则或状态哈希。静态编译与素材帧选择的无头用例见 [视觉测试原稿](../crates/engine-client/src/visuals/tests.rs)，致死命中与普通销毁的运行时观察见 [仿真提交测试](../crates/engine-sim/tests/presentation_commits.rs)。
+主 SHP 视觉可用 `DeathWarhead.弹头名=序列名` 为已编译的具名弹头选择该序列中的 `InfDeath`。弹头没有映射时回退主视觉的默认 `InfDeath`；普通销毁不携带弹头。此映射属于表现配置，不修改仿真规则或状态哈希。静态编译与素材帧选择的无头用例见 [视觉测试原稿](../crates/engine-client/src/visuals/tests.rs)，致死命中与普通销毁的运行时观察见 [仿真提交测试](../crates/engine-sim/tests/autonomy_and_ui/presentation_commits.rs)。
 
-资源格从每逻辑帧的只读快照读取类型、当前数量、容量与地形高度，用 12 档点阵表达数量；耗尽时隐藏，再生后重新显示。点阵按类型循环使用八种颜色，是占位表现，不代表零售矿石素材。插值共享资源快照，地面点阵不会被选为实体。无头回归覆盖多类型、耗尽与再生；窗口视觉效果和规模性能尚未实测。[资源状态测试](../crates/engine-sim/tests/tile_resources.rs) · [表现测试](../crates/engine-client/src/window/visuals/runtime_tests.rs)
+资源格从每逻辑帧的只读快照读取类型、当前数量、容量与地形高度，用 12 档点阵表达数量；耗尽时隐藏，再生后重新显示。点阵按类型循环使用八种颜色，是占位表现，不代表零售矿石素材。插值共享资源快照，地面点阵不会被选为实体。无头回归覆盖多类型、耗尽与再生；窗口视觉效果和规模性能尚未实测。[资源状态测试](../crates/engine-sim/tests/production/tile_resources.rs) · [表现测试](../crates/engine-client/src/window/visuals/runtime_tests.rs)
 
 ## 场景与录像
 

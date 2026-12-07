@@ -14,7 +14,7 @@
 
 `Counter.Scope` 支持 `Entity`、`House`、`Ally`、`Global`，初值须在 `Min` 与 `Max` 的闭区间内。省略 `Components` 时从受支持的实体字段推断组件，显式配置时校验与字段一致。`Condition` 的 `All`、`Any`、`Not` 和 `Effect` 的 `Sequence` 等同步引用按循环组报错，每组列出所有构环引用。异步事件链受运行时深度、单根和整帧预算约束。
 
-编译器为每个实体注册同名标签，显式同名 `Tag` 始终报错。实体默认自动获得该标签；`[EntityDefaults] AutoNameTag=no` 可关闭自动添加，`[Entity:名称] AutoNameTag=yes|no` 可单独覆盖。分层规则先合并，预设展开后按实体显式键、预设、全局默认、`yes` 的顺序决定开关；多个预设提供该标量时首先展开的值生效。关闭自动添加仍可通过 `Tags=名称` 手动添加同名标签，且不会改变标签 ID 分配。[静态编译回归](../crates/engine-schema/tests/auto_name_tag.rs) · [出生、筛选与变形运行回归](../crates/engine-sim/tests/auto_name_tag.rs)
+编译器为每个实体注册同名标签，显式同名 `Tag` 始终报错。实体默认自动获得该标签；`[EntityDefaults] AutoNameTag=no` 可关闭自动添加，`[Entity:名称] AutoNameTag=yes|no` 可单独覆盖。分层规则先合并，预设展开后按实体显式键、预设、全局默认、`yes` 的顺序决定开关；多个预设提供该标量时首先展开的值生效。关闭自动添加仍可通过 `Tags=名称` 手动添加同名标签，且不会改变标签 ID 分配。[静态编译回归](../crates/engine-schema/tests/auto_name_tag.rs) · [出生、筛选与变形运行回归](../crates/engine-sim/tests/autonomy_and_ui/auto_name_tag.rs)
 
 ## 数据驱动预设
 
@@ -24,13 +24,13 @@
 
 `Templates` 列出按顺序展开的 `PresetSection`，后者通过 `Kind` 和 `Name` 指定生成节。`Ensure=yes` 允许复用已有节，并校验生成字段一致；已有实体节的 `AutoNameTag` 按上述标量优先级填补缺省值，不参与一致性比较。`Bindings` 列出 `PresetBinding`。`Select=Self` 或 `Select=Tag:标签` 选择宿主或已有该标签的实体模板，`Field` 与 `Value` 将值追加到实体列表字段；`AutoNameTag` 是遵循上述优先级的标量。标签选择在编译展开时完成，未匹配报错；同名模板匹配不受 `AutoNameTag` 影响，因为该开关只控制实体出生标签。`PresetCompat` 通过 `Preset` 和 `Map.参数=旧字段` 映射旧配置，普通 INI 层中同一实体不得同时调用该预设及其兼容字段；结构化默认字段按上述来源优先级处理。`AutoNameTag` 为保留字段，兼容映射不得消费它；映射指向该字段且实体提供了它时报告编译错误。
 
-`Primary` 展开为武器槽。`Shield.Strength` 等旧字段可等价展开为 `StandardShield`，恢复信号的间隔和延迟使用帧。`Interceptor.Range` 作为 `PointDefense` 的 `Range` 参数展开到 `SearchArea.Radius`。`PointDefense`、`ArmoredShield`、`LifeSteal` 和 `ReflectDamage` 的运行与等价展开已有纯 INI 回归。[基础护盾回归](../crates/engine-sim/tests/damage.rs) · [战斗预设](status.md)
+`Primary` 展开为武器槽。`Shield.Strength` 等旧字段可等价展开为 `StandardShield`，恢复信号的间隔和延迟使用帧。`Interceptor.Range` 作为 `PointDefense` 的 `Range` 参数展开到 `SearchArea.Radius`。`PointDefense`、`ArmoredShield`、`LifeSteal` 和 `ReflectDamage` 的运行与等价展开已有纯 INI 回归。[基础护盾回归](../crates/engine-sim/tests/combat/damage.rs) · [战斗预设](status.md)
 
-实体以 `Locomotor=名称` 引用唯一的移动器，模式由 `Locomotor.Mode` 决定。武器槽以 `SearchArea=名称` 引用范围与形状。`Warhead.Verses` 每项只声明护甲与倍率，例如 `Light(50%)`。采用 `TargetFilter` 编写开火条件。[武器运行回归](../crates/engine-sim/tests/golden_weapons.rs)
+实体以 `Locomotor=名称` 引用唯一的移动器，模式由 `Locomotor.Mode` 决定。武器槽以 `SearchArea=名称` 引用范围与形状。`Warhead.Verses` 每项只声明护甲与倍率，例如 `Light(50%)`。采用 `TargetFilter` 编写开火条件。[武器运行回归](../crates/engine-sim/tests/combat/golden_weapons.rs)
 
 ### 地形材料与移动
 
-下例为静态编译用例原稿，由 [规则测试](../crates/engine-schema/tests/vector_rules.rs) 直接编译；地表准入和速度另有[运行回归](../crates/engine-sim/tests/movement/ground_v2.rs)。
+下例为静态编译用例原稿，由 [规则测试](../crates/engine-schema/tests/vector_rules.rs) 直接编译；地表准入和速度另有[运行回归](../crates/engine-sim/tests/movement/movement/ground_v2.rs)。
 
 ```ini
 [Locomotor:L]
@@ -60,11 +60,11 @@ LandTypes=Clear,Rough
 | `JamLookaheadHops` | 10 | 堵链前瞻最大跳数；0 不做前瞻并保守按堵链处理 |
 | `ReplanUrgencySteps` | `0,1,2` | 三档重规划次数阈值，首项为 0 且严格递增，例如 `0,2,5` |
 
-前五个费用及邻格罚使用 `u32`，前瞻跳数使用 `u16`，阈值各使用 `u8`；前瞻和搜索受共享工作预算限制。邻格罚只检查边本身可通过、实际有占格且占格者使用地面移动器的硬阻候选，存在一个即增加一次；地图外、不可通行地形及建筑自身不收此邻格罚。建筑占格、不可碾压敌人等硬阻条件仍不放行。终点仍需满足通行条件，但不计占用附加费用和邻格罚，避免共同终点费用影响路线选择。斜向跨角仍须检查两侧是否可通过。普通 Move 在侧向不可让且前格合法时，可让闲置友军向前让一格；同一条 Move 最多成功一次，且不能把该友军让入此 Move 的终点。[运行回归](../crates/engine-sim/tests/congestion_pathfinding.rs)
+前五个费用及邻格罚使用 `u32`，前瞻跳数使用 `u16`，阈值各使用 `u8`；前瞻和搜索受共享工作预算限制。邻格罚只检查边本身可通过、实际有占格且占格者使用地面移动器的硬阻候选，存在一个即增加一次；地图外、不可通行地形及建筑自身不收此邻格罚。建筑占格、不可碾压敌人等硬阻条件仍不放行。终点仍需满足通行条件，但不计占用附加费用和邻格罚，避免共同终点费用影响路线选择。斜向跨角仍须检查两侧是否可通过。普通 Move 在侧向不可让且前格合法时，可让闲置友军向前让一格；同一条 Move 最多成功一次，且不能把该友军让入此 Move 的终点。[运行回归](../crates/engine-sim/tests/movement/congestion_pathfinding.rs)
 
-地面布局可在 `[Locomotor:名称]` 或 `[Entity:名称]` 填写 `SubCellSlots=1|3|5`（实际填写其中一个数）。实体显式值优先于模板中静态声明的移动器值，均缺省时为 1；普通实体在 `Status.OverrideLocomotor` 期间沿用原布局。单槽为格中心，三槽为对称三角形，五槽为中心加四个偏移四分之一格的角点。仅同 House 且布局相同的地面实体可共享；不同 House（包括盟友）、不同布局和整格占地不共享。显式 `Footprint=Rect(1,1)` 可使用子槽，蓝图及多格 footprint 按整格处理。槽位对应的 XY 是仿真位置，表现层不得再次叠加偏移；移动预留、出生、死亡、换主、变形、容器和遥移保持位置与占格事务一致。本机纯 INI 行为回归 20/20，包含同形及部分重叠多格变形、四向对角实际坐标一致性；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)已完成，窗口待实测。[纯 INI 用例](../crates/engine-sim/tests/subcell_occupancy/rules.ini) · [运行回归](../crates/engine-sim/tests/subcell_occupancy.rs)
+地面布局可在 `[Locomotor:名称]` 或 `[Entity:名称]` 填写 `SubCellSlots=1|3|5`（实际填写其中一个数）。实体显式值优先于模板中静态声明的移动器值，均缺省时为 1；普通实体在 `Status.OverrideLocomotor` 期间沿用原布局。单槽为格中心，三槽为对称三角形，五槽为中心加四个偏移四分之一格的角点。仅同 House 且布局相同的地面实体可共享；不同 House（包括盟友）、不同布局和整格占地不共享。显式 `Footprint=Rect(1,1)` 可使用子槽，蓝图及多格 footprint 按整格处理。槽位对应的 XY 是仿真位置，表现层不得再次叠加偏移；移动预留、出生、死亡、换主、变形、容器和遥移保持位置与占格事务一致。本机纯 INI 行为回归 20/20，包含同形及部分重叠多格变形、四向对角实际坐标一致性；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)已完成，窗口待实测。[纯 INI 用例](../crates/engine-sim/tests/subcell_occupancy/rules.ini) · [运行回归](../crates/engine-sim/tests/movement/subcell_occupancy.rs)
 
-地形、地表或地材使目标处于另一静态连通域时，搜索在预算内按距离顺序选择可达格，避开占格和同阵营的目标认领。单格墙与多格建筑通过占格事务更新动态连通；如果静态地形相通而结构封住路径，命令不会把墙前当成到达。移除结构后可重新下达同一目标。可碾目标按实际移动器、阵营和接触条件判断，预算不足或信息不完整不当成确定墙体。非排他占格沿用其自身通行语义。[运行回归](../crates/engine-sim/tests/pathfinding_parity/zone.rs) · [参考轨迹及差异](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)
+地形、地表或地材使目标处于另一静态连通域时，搜索在预算内按距离顺序选择可达格，避开占格和同阵营的目标认领。单格墙与多格建筑通过占格事务更新动态连通；如果静态地形相通而结构封住路径，命令不会把墙前当成到达。移除结构后可重新下达同一目标。可碾目标按实际移动器、阵营和接触条件判断，预算不足或信息不完整不当成确定墙体。非排他占格沿用其自身通行语义。[运行回归](../crates/engine-sim/tests/movement/pathfinding_parity/zone.rs) · [参考轨迹及差异](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)
 
 `TileResource.LandTypes` 限制自然生长和向邻格扩散，缺省允许除 `Water`、`Road`、`Paving` 以外的材料。例子只允许 `Clear` 和 `Rough`；需要水面、道路或铺装资源时可显式列出。已配置的正数初始存量仍会保留并可采集。[资源处理](../crates/engine-sim/src/tile_resources.rs)
 
@@ -116,11 +116,11 @@ Seed=123
 
 地面 `Speed` 以格/帧填写，须大于 0 且至多为 1。编译器检查 `Speed × SpeedByLand` 的每一项不能超过 1 格/帧；例如 `Speed=0.75` 和 `Road(1.5)` 会被拒绝。地面移动器可选 `UphillSpeedFactor`、`DownhillSpeedFactor`，均为严格正数 Q32.32 倍率，缺省 1；依相邻格高度比较选择，不改变地形通行性。非默认坡度倍率须使基础速度与所有可用地材倍率按实际定点次序相乘后仍大于零，否则编译报错；地材倍率为 0 或地表不允许的地材不参与这一检查。运行时合成 `MoveSpeed`、地材和坡度倍率后限制在 0 至 1 格/帧，因而 `DownhillSpeedFactor=1.2` 合法。经典遭遇战和沙盒使用地面上下坡倍率 1 / 1.2；其选定车辆通过 `Status` 和血量条件在生命值不超过一半时应用 `MoveSpeed(0.75)`，不是内核按兵种硬编码。[经典规则](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/classic-ai/rules/base.ini) · [沙盒规则](../crates/engine-client/scenarios/yr-sandbox/rules/common.ini)。本机纯 INI 坡度运行测试覆盖上下坡、平地、折返、余量和半血；参考坡度倍率的逐帧行为尚未证明一致。极低速度在斜向格角若不足以同时量化两个轴，移动会暂缓，以保持占格一致。地面 `TurnRate` 是整数，每帧单位为一整圈的 1/65536，范围 0 至 32768；缺省 32768 可在一帧完成任意方向的转向，0 不转向。它与向量运动的 `TurnRate` 数值含义不同，见[向量运动参数](projectile-flight.md#向量运动参数)。
 
-地面移动器可配置 `MoveWhileTurningAngle`（角度，0 至 180，缺省 0）、`CornerSpeedFactor`（转弯移动速度倍率，范围大于 0 且不超过 1，缺省 1）和 `CarryOverResidual`（跨格余量结转，缺省 `true`）。偏角不超过阈值时可同时转向和推进；偏角较大时先转向。结转只在后续格可通行且满足转向门控时执行。经典遭遇战中坦克使用 `60 / 0.75 / true`，步兵使用 `180 / 1 / true`；MCV 与轮式采矿车沿用各自配置。纯 INI 运行场景和本专题验证结果见[地面移动验收](../crates/engine-sim/tests/pathfinding_feel.rs)。
+地面移动器可配置 `MoveWhileTurningAngle`（角度，0 至 180，缺省 0）、`CornerSpeedFactor`（转弯移动速度倍率，范围大于 0 且不超过 1，缺省 1）和 `CarryOverResidual`（跨格余量结转，缺省 `true`）。偏角不超过阈值时可同时转向和推进；偏角较大时先转向。结转只在后续格可通行且满足转向门控时执行。经典遭遇战中坦克使用 `60 / 0.75 / true`，步兵使用 `180 / 1 / true`；MCV 与轮式采矿车沿用各自配置。纯 INI 运行场景和本专题验证结果见[地面移动验收](../crates/engine-sim/tests/movement/pathfinding_feel.rs)。
 
 静态地形连通域按移动器的实际地表和地材通行能力缓存，初始化时最多预热 8 种模板通行签名；运行时每帧静态冷构建最多扫描 262,144 格。动态结构另以 8×8 块维护局部组件与跨块出口，仅修复受占格变化影响的块。每帧先冻结最多 32 个已到期路径请求，目标投影和认领按顺序处理；独立路径任务从只读世界计算，结果按稳定槽位顺序提交。新增或重试的请求留到后续帧。
 
-长距离请求在粗组件可证明连通时，可优先在粗路径及其邻块范围内运行精细 A*；找不到路径或预算不足时，以该请求剩余的同一工作预算回退全图。走廊内找到的路线不承诺是全图最低代价。静态投影、粗图、精细搜索和等待均有工作限制；结构结果未知不会作为不连通的证据。可持续的无条件查询可跨帧续作，竞争和超龄查询安全回退。上述预算是确定性工作上限，不是帧耗时保证。[寻路验收](../crates/engine-sim/tests/pathfinding_parity.rs)
+长距离请求在粗组件可证明连通时，可优先在粗路径及其邻块范围内运行精细 A*；找不到路径或预算不足时，以该请求剩余的同一工作预算回退全图。走廊内找到的路线不承诺是全图最低代价。静态投影、粗图、精细搜索和等待均有工作限制；结构结果未知不会作为不连通的证据。可持续的无条件查询可跨帧续作，竞争和超龄查询安全回退。上述预算是确定性工作上限，不是帧耗时保证。[寻路验收](../crates/engine-sim/tests/movement/pathfinding_parity.rs)
 
 生产里程碑黄金原稿已通过运行验收。同一套生产费用配置处理门槛扣减和订单退款。[生产奖励夹具](../crates/engine-schema/tests/fixtures/rule_compiler/06_production_reward.ini) · [M3 玩法门禁](roadmap.md#m3-技能容器挂点生产与数据链)
 
@@ -128,9 +128,9 @@ Seed=123
 
 ### 实体来源路线和方向查询
 
-`RouteCycle` 可保留原有 `Resources` 瓦片资源来源，也可使用 `SourceFilter` 与 `SourceSignal` 选择实体来源。实体来源必须挂载一个路线计数器，并在载具自身订阅来源信号；信号的 `Self`、`Target` 是载具，`Source` 是选中的来源实体。计数达到上限后转往 `DepotFilter` 选中的同主终点，到下限后寻找来源。信号与效果由规则决定装载和交付内容，普通矿车继续使用原配置。[运行原稿](../crates/engine-sim/tests/fixtures/route-entity.ini) · [路线回归](../crates/engine-sim/tests/route_entity.rs)
+`RouteCycle` 可保留原有 `Resources` 瓦片资源来源，也可使用 `SourceFilter` 与 `SourceSignal` 选择实体来源。实体来源必须挂载一个路线计数器，并在载具自身订阅来源信号；信号的 `Self`、`Target` 是载具，`Source` 是选中的来源实体。计数达到上限后转往 `DepotFilter` 选中的同主终点，到下限后寻找来源。信号与效果由规则决定装载和交付内容，普通矿车继续使用原配置。[运行原稿](../crates/engine-sim/tests/fixtures/route-entity.ini) · [路线回归](../crates/engine-sim/tests/production/route_entity.rs)
 
-`SearchArea.Shape=Cone` 以 `Radius` 和 `CosHalfAngle` 描述正向扇区；`Shape=Line` 以 `Radius` 和 `HalfWidth` 描述前方矩形。两者包含边界，显式瞄准使用实际方向，零方向使用实体朝向。显式瞄准时，直线上共线目标以精确方向和欧氏长度判定；正宽直线对非共线目标按 Q32.32 归一化方向计算，存在定点舍入。[方向查询运行回归](../crates/engine-sim/tests/directional_area.rs)
+`SearchArea.Shape=Cone` 以 `Radius` 和 `CosHalfAngle` 描述正向扇区；`Shape=Line` 以 `Radius` 和 `HalfWidth` 描述前方矩形。两者包含边界，显式瞄准使用实际方向，零方向使用实体朝向。显式瞄准时，直线上共线目标以精确方向和欧氏长度判定；正宽直线对非共线目标按 Q32.32 归一化方向计算，存在定点舍入。[方向查询运行回归](../crates/engine-sim/tests/combat/directional_area.rs)
 
 ## 数值序列版本 32
 
@@ -155,7 +155,7 @@ Seed=123
 
 `compile_ini` 将单份 INI 交给 `compile_layers`。仿真直接读取共用的 `Rules`，并在初始化时报告无法执行的实体、事件、计数器或状态 ID。调用方可从符号表查询 INI 源位置。六份黄金示例均经过静态编译，条件选炮、抛射体和基础护盾另有运行验收。生产、数据链与声明式 UI 的运行支持按路线图推进。[仿真入口](../crates/engine-sim/src/lib.rs) · [黄金示例及证据](atomic-engine-spec.md#4-双层-ini-语法规格与-6-大黄金纯-ini-验证示例)
 
-`[Event:名称]` 的字段为 `Event`、`Condition`、`Effect` 和 `Global`。同步伤害事件还支持 `Order`。同一事件的匹配规则读取同一前态。对同一目标的同名标签同时增删时清除优先，同一计数器的增量先合并再按范围限幅。实际变化按目标和计数器 ID 入队，按广度优先分事件处理。先后依赖通过仿真的显式事件阶段或串联事件表达。后续事件读取已提交的状态。[运行时事件行为](../crates/engine-sim/tests/simulation.rs)
+`[Event:名称]` 的字段为 `Event`、`Condition`、`Effect` 和 `Global`。同步伤害事件还支持 `Order`。同一事件的匹配规则读取同一前态。对同一目标的同名标签同时增删时清除优先，同一计数器的增量先合并再按范围限幅。实际变化按目标和计数器 ID 入队，按广度优先分事件处理。先后依赖通过仿真的显式事件阶段或串联事件表达。后续事件读取已提交的状态。[运行时事件行为](../crates/engine-sim/tests/topology_and_objects/simulation.rs)
 
 
 同格接触由实体的 `OccupiesCell=no` 与 `Event=OnCellContact` 配置。`Self` 为非排他实体，`Target` 为进入者，`CasterHouse` 为进入者所属方；`Eff_ChooseWeighted` 的 `Choice(权重,效果名)` 引用具名效果。`CellPlacement` 通过周期事件和 `Eff_PlaceEntity` 指定地形、数量上限、候选预算与种子，原稿见[经典规则](https://github.com/YuriPlanet/vera-atomic/blob/5521ec6/crates/engine-client/scenarios/classic-ai/rules/extended.ini)。静态编译、运行及规模验收分别以对应测试结果为准。

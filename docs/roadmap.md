@@ -8,6 +8,12 @@
 
 M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已通过真实地图导入、地面移动、最小客户端、满 1,000 个实体的窗口追加巡逻及逐帧回放验收。M2 前置底座已通过仿真数据布局、表现缓存、模块职责及双平台规模验收。[架构图纸](architecture.md) · [工作区验证](../README.md#工作区与验证)
 
+## 历史回放与阶段证据
+
+M0 至 M4b 与 Locomotor V2 的历史基线为 Rules V25 / State Hash V34 / Replay V32。[PR #58](https://github.com/YuriPlanet/vera-atomic/pull/58) 的两项 500 帧黄金回放检查了第 200 帧输入差分。M4c-1 及 #63 使用 Rules V26 / State Hash V35 / Replay V33。#64、#66、#67 的格式和实测范围分别见下方阶段记录、[自由空间规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904)及[地面移动规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387)。
+
+历史 V31 无头录像的 500 帧末帧分别为 `c91b5e9bb00069c1` 和 `811d3a9ebc7dfeb8`。V32 本机独立进程复验的 `movement-lifecycle` 与 `combat` 各 500 帧，末帧分别为 `0cc69f6a2c4cab46` 和 `55a1230c99a72aba`。[多栖综合 INI](../crates/engine-net/tests/amphibious_composite.rs)另完成 600 帧回读。Classic 与 Anytown 的历史对局录像分别复验 1,194 帧和 856 帧，范围见[历史对局](skirmish-ai.md#无头验收)。这些记录不代表当前源码的窗口、音频或规模性能。
+
 ## 当前基线与阶段总览
 
 - **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；#64 为 **Rules V26 / State Hash V36 / Replay V34**；#66 为 **Rules V26 / State Hash V37 / Replay V35**；地面移动专题为 **Rules V27 / State Hash V38 / Replay V36**。上一批 **Rules V30 / State Hash V41 / Replay V40** 的范围见[对象验收记录](#泛对象与资源验收)。已合并寻路批次为 **Rules V31 / State Hash V43 / Replay V42**；当前子格批次为 **Rules V32 / State Hash V44 / Replay V43**，本机定向及双平台规模结果如下，常规 CI 结果见 [PR #83 检查记录](https://github.com/YuriPlanet/vera-atomic/pull/83/checks)。本批验收为无头，窗口手感待实测。
@@ -15,11 +21,13 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - **本批无头验收**：子格集成 20/20、路径对照 27/27、移动 54/54、让格 9/9、仿真库 258/258；双 House 实际回填与沙盒快照 XY 各一项通过，未开窗口。两份 500 帧黄金 `movement-lifecycle` / `combat` 末帧为 `7ef2e9e5df819264` / `3bf6907b5cef8b53`；移除更新变量后重验，并分别检查第 200 帧输入差分。600 帧两栖综合摘要 `c4ec62f0462e42c5`；双 AI 末帧 `843a349213472d8d`，House 1 在帧 1748 获胜。这些本机结果不代表窗口验收。
 - **双平台规模**：[运行 47499597769](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)使用源码 `7a72d31`，九组各 500 帧在 Windows 与 Linux 逐帧一致。第九档 `subcell` 为 32 House、20,000 活体、4,000 个初始五槽满格，验证 64 个实际移动和 32 次精确回填，末帧 `905073c2b7739e05`。该无头运行不覆盖窗口和 GPU。
 - **本机寻路对照**：以 `vera-mod-base` 的共同可观察行为作为设计手感参考。窄走廊中的慢友军实际前移一格，后车经参考同侧外道到达；角点、中途共格和其他轨迹差异没有被归为完全一致，详见[逐案记录](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)。此前 Rules V31 / State Hash V42 / Replay V41 的移动与生命周期、综合战斗录像独立回读各 500 帧，末帧分别为 `d4181c4455463ca3`、`6dd67028a8ffc01b`；这些历史结果不代表本批双平台 CI 或规模性能已验证。
+- **仿真测试聚合**：基于 `5521ec6` 的整理工作树将 115 个集成测试入口归为 8 个领域。锁定依赖的本机测试中，258 项仿真单元测试与 734 项集成测试通过，1 项 20,000 实体规模测试按原条件忽略。735 项集成测试与原基线逐名核对，规模工作流的精确选择器保留该项。该结果不证明重基后的完整工作区、双平台 CI、黄金录像或运行性能，后续以对应执行记录为准。
+- **测试构建单次对照**：2026 年 12 月 7 日在 Windows 使用 Rust/Cargo 1.99.0，以 `cargo test -p engine-sim --tests --no-run --locked --timings -j 4` 分别构建独立且初始为空的目标目录。基线 `e07b981` 的 115 个集成目标耗时 61.224 秒，分组版本 `9985e7d` 的 8 个集成目标耗时 31.585 秒，两次均成功。计时包括共同依赖编译、测试目标编译和链接及 Cargo 开销，不执行测试。先测基线再测分组，未清除操作系统文件缓存和依赖下载缓存，仅各采样一次，未做交替顺序或重复测量，不能据此断言稳定加速幅度或拆分编译与链接时间。
 - **产品边界锁定**：外部启动器为 CnCNet 客户端，本仓库**只负责局内引擎**（不开发局外大厅、联机房间或主菜单壳 UI）。
 - **零售场景装配**：围墙、树木和矿柱映射到实体，矿田使用可回收的结构化瓦片资源；选定原生油井经通用归属变更事件和纯 INI 周期状态配置收益。录像保存结构化初始场景；对象无头规模和零售素材抽样已验证，用户窗口体验待测。[对象验收记录](#泛对象与资源验收)
 - **泛对象化起步**：`AutoNameTag` 在规则编译期控制默认同名标签；标签 ID 与规则编码布局保持不变。[配置、静态与运行回归](rule-compiler.md)
-- **自由空间运动底座**以单一运动体存储和两阶段步进处理冲量、受控飞行和弹体，共享碰撞预算；#66 六组 32 玩家、20,000 实体各 500 帧规模回放及满世界变形在 Windows/Linux 逐帧一致。[规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904) · [飞行与碰撞](projectile-flight.md)
-- **地面移动手感**：#67 的可配置转弯、余量、绕障、友军让格、编队和静态连通域已通过[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085)；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 验证 32 玩家、20,000 存活实体各配置 500 帧并比较双平台哈希。实际混战渲染性能及窗口手感待测。[纯 INI 场景](../crates/engine-sim/tests/pathfinding_feel.rs)
+- **自由空间运动底座**以单一运动体存储和两阶段步进处理冲量、受控飞行和弹体，共享碰撞预算；[PR #66](https://github.com/YuriPlanet/vera-atomic/pull/66) 六组 32 玩家、20,000 实体各 500 帧规模回放及满世界变形在 Windows/Linux 逐帧一致。[规模验证](https://github.com/YuriPlanet/vera-atomic/actions/runs/47273683904) · [飞行与碰撞](projectile-flight.md)
+- **地面移动手感**：[PR #67](https://github.com/YuriPlanet/vera-atomic/pull/67) 的可配置转弯、余量、绕障、友军让格、编队和静态连通域已通过[双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278701085)；[双平台规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47278703387) 验证 32 玩家、20,000 存活实体各配置 500 帧并比较双平台哈希。实际混战渲染性能及窗口手感待测。[纯 INI 场景](../crates/engine-sim/tests/movement/pathfinding_feel.rs)
 - **客户端编队与表现**：客户端已实现 `F` 拖线编队（`Shift` 方阵）、`O` 锁阵、普通移动保持队形，以及移动/攻击/编队地面波纹与最短弧朝向插值。客户端可执行程序无头测试 152 项通过、10 项忽略；两份既有 V36 录像各 500 帧逐帧一致，末帧分别为 `17498787253ec4bd`、`e85ab3eb93688aeb`，第 200 帧输入扰动产生分歧。格式保持 Rules V27 / State Hash V38 / Replay V36。窗口手感与 GPU 性能待实测。
 
 | 阶段 | 状态 | 核心定位与验证门禁 |
@@ -126,9 +134,9 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 - [x] 实现代际实体句柄、SoA 热数据、分页标签位集、稀疏计数器和按实体清理的反向索引。运行时支持实体与阵营级标签和计数器。[仿真存储](../crates/engine-sim/src/storage.rs)
 - [x] 实现 Q32.32 检查算术、固定帧命令提交、内存离线回放和逐帧 `state_hash`。合成场景已有 Windows 与 Linux 共用的 1,000 帧回放基准。[定点数](../crates/engine-math/src/lib.rs) · [回放回归](../crates/engine-net/tests/replay.rs)
-- [x] 接入 Ally、Side、Global 标签和 Ally、Global 计数器，验证联盟变更、类型化作用域以及无来源的全局事件。仿真入口执行 32 玩家槽和 20,000 活实体上限。[作用域与容量回归](../crates/engine-sim/tests/movement.rs)
+- [x] 接入 Ally、Side、Global 标签和 Ally、Global 计数器，验证联盟变更、类型化作用域以及无来源的全局事件。仿真入口执行 32 玩家槽和 20,000 活实体上限。[作用域与容量回归](../crates/engine-sim/tests/movement/movement.rs)
 - [x] 导入真实 `.map` 的地形高度与 GroundTrack 静态阻挡，建立 8×8 分块和四邻通行边。本机原版 Anytown 的最大连通分量可容纳 1,000 个实体。[地图来源与验证](../crates/engine-map/NOTICE.md)
-- [x] 实现 GroundTrack 地面移动器、编队落点、动态占用和可排队、可循环的指令链。框选交互随客户端交付。[移动回归](../crates/engine-sim/tests/movement.rs)
+- [x] 实现 GroundTrack 地面移动器、编队落点、动态占用和可排队、可循环的指令链。框选交互随客户端交付。[移动回归](../crates/engine-sim/tests/movement/movement.rs)
 - [x] 用 `RenderFramePacket` 连接仿真和 `wgpu` 客户端。窗口支持地形绘制、框选、移动和追加巡逻，独立无界面入口复用同一场景驱动。真实窗口手动验收单独记录。
 - [x] 用真实 Anytown 执行 1,000 实体脚本场景并在新进程校验 1,000 帧。脚本运行有 864 个实体到达、472 个完成巡逻循环。Windows 和 Linux CI 共用合成地形的 1,000 帧基准，保留 M0 回归和输入变化的首个分歧帧检查。
 - [x] 单 crate 增量验证低于 5 秒。Windows x64、16 逻辑核、Rust 1.99.0，预热后逐次触碰同一仿真文件并执行 `cargo test -p engine-sim --locked`，三次中位数为 1.532 秒。
@@ -158,9 +166,9 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] 地形索引、拾取分块和静态顶点随地图创建，静态缓冲在窗口初始化时上传。相机与动态几何保留独立更新路径，测试覆盖原有遮挡、拾取与框选。
 - [x] 在 Anytown 窗口验证缩放、拖动和框选。录像第 1 帧移动，第 143 帧向同一组 1,000 个实体追加三个巡逻点。地形构建、上传各一次，独立无界面进程校验全部 500 帧，末帧哈希为 `ab273dca8e8161e4`。
 - [x] `EntityStore` 统一实体生命周期和反向索引。移动队列与路径按实际接单分配，作用域标签使用稀疏位集，仿真门禁禁止 `BTreeSet`。外部 `EntityId` 独立分配，回放从 V3 起维护单一命令编码。原始 Anytown V1 与 V2 录像可用历史提交 `93b0f5d` 及相同地图和规则校验。
-- [x] 生成与计数变更按事件和实体模板分桶。计数变化绑定被修改的作用域。每桶基于同一事件前态求值，校验通过后批量提交并广度优先处理派生事件。深度上限为 16，每根与每帧派生预算分别为 256 和 4,096。超限记录诊断并舍弃整桶写集，下一帧重置帧预算。[事件回归](../crates/engine-sim/tests/simulation.rs)
-- [x] 到期帧调度运行一次性信号、带条件的重排，以及实体和全局周期。验收同帧刷新、同一目标的同批前态、销毁与代际复用，以及计时器状态哈希。[计时器回归](../crates/engine-sim/tests/events.rs)
-- [x] 运行具名条件并限制展开步数。到期计时器支持 `Reset`、`Cancel`、`AddDuration` 和 `TriggeredTimes`。复验同桶合并、延期、取消和代际复用。回放升至 V4。[运行回归](../crates/engine-sim/tests/events.rs)
+- [x] 生成与计数变更按事件和实体模板分桶。计数变化绑定被修改的作用域。每桶基于同一事件前态求值，校验通过后批量提交并广度优先处理派生事件。深度上限为 16，每根与每帧派生预算分别为 256 和 4,096。超限记录诊断并舍弃整桶写集，下一帧重置帧预算。[事件回归](../crates/engine-sim/tests/topology_and_objects/simulation.rs)
+- [x] 到期帧调度运行一次性信号、带条件的重排，以及实体和全局周期。验收同帧刷新、同一目标的同批前态、销毁与代际复用，以及计时器状态哈希。[计时器回归](../crates/engine-sim/tests/status_and_events/events.rs)
+- [x] 运行具名条件并限制展开步数。到期计时器支持 `Reset`、`Cancel`、`AddDuration` 和 `TriggeredTimes`。复验同桶合并、延期、取消和代际复用。回放升至 V4。[运行回归](../crates/engine-sim/tests/status_and_events/events.rs)
 - [x] 在 500 帧战斗验收入口将事件诊断映射到 INI 源位置，并用超预算规则验证定位。校验受击先于到期恢复，第 200 帧改动首次在第 200 帧分歧。[战斗回放](tile-effects.md#500-帧战斗录像)
 - [x] 自动武器按空间分块查候选，匹配阵营关系、标签、距离与具名条件。槽位按配置顺序选择，目标按距离和句柄裁决，射击与伤害共用 `Armor`/`Verses` 查表。已验收瞬时命中、冷却及索敌预算。[自动武器](automatic-weapons.md)
 - [x] 事件和自动武器复用具名 `Op` 叶效果与多级引用，保留原事件角色；纯 INI 用例覆盖同桶、伤害钩子、定时恢复和引用工作预算。[具名效果叶检视](adr-named-effect-leaves.md)
@@ -170,7 +178,7 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] 录像 V13 的 500 帧战斗回放在 Windows 与 Linux 录制并校验，第 200 帧输入差分通过。两平台另各跑 32 玩家、20,000 活实体的常态和突发移动场景，各 500 帧哈希逐帧一致。规模场景覆盖移动、寻路和实体生命周期。[世界高度 PR](https://github.com/YuriPlanet/vera-atomic/pull/24) · [V13 规模工作流](https://github.com/YuriPlanet/vera-atomic/actions/runs/46650841231)
 - [x] 隔离同帧 `Sequence` 的事件根，保留普通命中的帧阶段和入队顺序。即时直击与溅射共享命中预算，耗尽时整次取消且保留冷却状态。仿真与表现共用每级 13/32 格的高度标尺。本片交付时使用规则编码 V9、状态哈希 V16、录像 V14。[事件根回归](effect-sequences.md) · [武器预算](automatic-weapons.md) · [PR #27](https://github.com/YuriPlanet/vera-atomic/pull/27)
 - [x] 纯 INI 合成用例覆盖固定时间弧线、限转追踪、垂直下降与先升后巡航、散布复现、到达和生命周期清理、有限半径范围伤害及事件和查询预算；黄金用例 1 通过运行时选炮、发射与命中测试。[飞行契约](projectile-flight.md)
-- [x] 实现基础伤害管线，从火力倍率、`Armor`/`Verses` 和受伤倍率进入拦截、致死拦截、生命结算、受击后事件和死亡事件。用黄金例 3 验证护盾溢出与同帧受击优先，验证 `PreventDeath` 和死亡后槽位复用。[伤害回归](../crates/engine-sim/tests/damage.rs)
+- [x] 实现基础伤害管线，从火力倍率、`Armor`/`Verses` 和受伤倍率进入拦截、致死拦截、生命结算、受击后事件和死亡事件。用黄金例 3 验证护盾溢出与同帧受击优先，验证 `PreventDeath` 和死亡后槽位复用。[伤害回归](../crates/engine-sim/tests/combat/damage.rs)
 - [x] 用分块索引和通用 `SearchArea` 实现 2D/3D、排序、层与表面筛选。事件区域支持同桶 `Set` 和嵌套搜索。纯 INI 验收带标签弹体拦截、普通诱饵隔离及空中溅射。[区域契约与验收](adr-search-filter-cooldown.md)
 - [x] 接入护甲前同步改写、有界定点 `ValueExpr` 与 `CasterHouse` 快照。纯 INI 验收护盾自身护甲、单次上限、穿透和溢出、吸血和反伤，以及投射物和到期信号在施法者死亡及槽位复用后的阵营归属。[伤害契约](damage-primitives.md)
 - [x] 实现按来源存储、叠加与撤销数值修饰器。战斗和移动已读取火力、受伤、移速、攻速和射程倍率，回归覆盖运行结果与状态哈希。
@@ -187,11 +195,11 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 - [x] 交付单厂 FIFO 生产队列、成功入队扣费、堵塞等待、真实出厂事件与销毁退款。规则 V16、状态 V23、录像 V21。[运行契约与回归](production.md)
 - [x] 扩展 `QueueManager` 支持双模生产配置（`Scope=Entity` 每厂独立产线为默认，`Scope=House` 阵营共享队列配主厂失效回退，均支持 `SingleThread` / `MultiThread_Parallel` 与 `Concurrency`）与 `ModifierStack` 速率倍乘（`BuildSpeed` / `RechargeSpeed`，支持归零暂停与变更时惰性重算进度）。
 - [x] 验收陆地多格建筑蓝图确认、出厂集结与父子数据链失联的 `Keep` 和 `Detach`。海陆混合占地、`Bib`、最近边缘测距、碾压与 `Transfer` 列入后续切片；当时 `Transfer` 可解析但运行期未支持，M4c-1 已通过本机回归。[黄金 05](production.md#工厂数据链与集结)
-- [x] 友军局部主动让格。M3 当时按固定四邻格顺序寻找空位。当前地面移动专题扩展为八邻域：有行进方向时优先侧向，无方向入口保留原四邻优先顺序，再检查斜向；让格仍遵守地形、占位和斜角通行限制。保留敌军卡位、移动预留和离散停格；单格产品的工厂出口复用此逻辑。[纯 INI 回归](../crates/engine-sim/tests/local_yield.rs) · [规模场景](../crates/engine-client/src/app/suites/scale/yielding.rs)
+- [x] 友军局部主动让格。M3 当时按固定四邻格顺序寻找空位。当前地面移动专题扩展为八邻域：有行进方向时优先侧向，无方向入口保留原四邻优先顺序，再检查斜向；让格仍遵守地形、占位和斜角通行限制。保留敌军卡位、移动预留和离散停格；单格产品的工厂出口复用此逻辑。[纯 INI 回归](../crates/engine-sim/tests/movement/local_yield.rs) · [规模场景](../crates/engine-client/src/app/suites/scale/yielding.rs)
 - [x] 黄金 06 按 House 累计实际出厂并完成奖励排产，覆盖余量、工厂等待、退款补发和阵营隔离。黄金 02 验收固定路线、原子采矿转移及本 House 卸货。规则 V17、状态 V24、录像 V22。[生产与经济回归](production.md)
 - [x] 黄金 02、04、05、06 原稿进入运行时回归。规则 V19、状态 V26、录像 V24。
 - [x] M3 审查整改统一调度与取消，支持区域目标组、事件入队、出厂效果链与动态数据链，修正变形锚点和蓝图显示。规则 V20、状态 V27、录像 V25。[技能](abilities.md) · [生产](production.md) · [拓扑](topology.md)
-- [x] 冻结 M3 基线。House 队列在零工厂时可查询和取消，实体生产离图停表，透明度由客户端从规则求值，运行时拒载带具体字段或操作。规则 V20、状态 V28、录像 V26。生产分期扣费、单实体多队列与自动排产合并随后续切片推进；当时 `SourceLost::Transfer` 可解析但运行期尚未支持，M4c-1 已通过本机回归。[生产契约](production.md) · [拒载回归](../crates/engine-sim/tests/runtime_support.rs)
+- [x] 冻结 M3 基线。House 队列在零工厂时可查询和取消，实体生产离图停表，透明度由客户端从规则求值，运行时拒载带具体字段或操作。规则 V20、状态 V28、录像 V26。生产分期扣费、单实体多队列与自动排产合并随后续切片推进；当时 `SourceLost::Transfer` 可解析但运行期尚未支持，M4c-1 已通过本机回归。[生产契约](production.md) · [拒载回归](../crates/engine-sim/tests/topology_and_objects/runtime_support.rs)
 
 ## M4a 最小可玩垂直切片
 
@@ -233,9 +241,9 @@ M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已�
 
 本机依次通过依赖门禁、格式、严格 Clippy 和锁定依赖的工作区测试；定向统一能力 33/33、数据链 7/7 通过。两份 500 帧黄金回放、第 200 帧输入差分和独立进程录制/校验通过。M4c-1 双平台规模回放通过：[规模一致性](https://github.com/YuriPlanet/vera-atomic/actions/runs/47084848684)。当时尚未进行 20,000 实体混战剖析；后续[无头混战测量](#技能生命周期混战测量)已记录，用户窗口和图形设备实测仍待完成。
 
-- [x] 本机回归主动与队列共享效果步进、`StartCondition`、费用、暂停取消和多段选点；武器支持条件及可选费用，各入口仍遵守自身支持范围。[统一能力用例](../crates/engine-sim/tests/unified_abilities.rs) · [武器费用用例](../crates/engine-sim/tests/unified_abilities/m4c_weapon_cost.rs)
+- [x] 本机回归主动与队列共享效果步进、`StartCondition`、费用、暂停取消和多段选点；武器支持条件及可选费用，各入口仍遵守自身支持范围。[统一能力用例](../crates/engine-sim/tests/abilities/unified_abilities.rs) · [武器费用用例](../crates/engine-sim/tests/abilities/unified_abilities/m4c_weapon_cost.rs)
 - [x] 本机回归无产物研发、队列与直接能力产物、`Ballistic` 选点、效果和出厂事务；订单选点期间保留队列占位与费用所有权。[研发原稿](../crates/engine-sim/tests/fixtures/unified_research.ini) · [组合产物原稿](../crates/engine-sim/tests/fixtures/unified_product.ini) · [能力契约](abilities.md) · [生产契约](production.md)
-- [x] 本机回归带显式 `TransferFilter` 的数据链转接和目标优先级权重排序。该基线格式为 Rules V26 / State Hash V35 / Replay V33。[数据链用例](../crates/engine-sim/tests/data_link_transfer.rs) · [排序用例](../crates/engine-sim/tests/unified_abilities/priority_status_observation.rs)
+- [x] 本机回归带显式 `TransferFilter` 的数据链转接和目标优先级权重排序。该基线格式为 Rules V26 / State Hash V35 / Replay V33。[数据链用例](../crates/engine-sim/tests/production/data_link_transfer.rs) · [排序用例](../crates/engine-sim/tests/abilities/unified_abilities/priority_status_observation.rs)
 
 ### M4c-2 局内体验与动态 UI 收口
 

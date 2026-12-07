@@ -1,0 +1,370 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use engine_map::{CellCoord, StaticMap, TerrainCell};
+use engine_math::SimFixed;
+use engine_schema::{Symbols, compile_ini};
+use engine_sim::{
+    AbilityDiagnosticKind, AbilityTarget, Command, DiagnosticKind, HouseId, HouseSetup, Position,
+    ScopeTarget, Sim,
+};
+use std::sync::Arc;
+
+type VisibleEntity = (
+    engine_sim::EntityId,
+    Option<engine_schema::TemplateId>,
+    Option<Position>,
+    Option<HouseId>,
+);
+
+fn visible_entities(sim: &Sim) -> Vec<VisibleEntity> {
+    sim.entities()
+        .map(|id| (id, sim.template(id), sim.position(id), sim.owner(id)))
+        .collect()
+}
+
+const RULES: &str = include_str!("../fixtures/cell-placement.ini");
+
+fn setup(ini: &str, blocked: bool) -> (Sim, Symbols) {
+    let c = compile_ini("cell-placement.ini", ini).unwrap();
+    let cells = (0..3)
+        .map(|x| {
+            (
+                CellCoord { x, y: 0 },
+                TerrainCell {
+                    height: 0,
+                    blocked,
+                    edges: 15,
+                    land_type: 0,
+                },
+            )
+        })
+        .collect();
+    let map = Arc::new(StaticMap::from_cells(cells).unwrap());
+    let houses = vec![HouseSetup {
+        side: 0,
+        alliance: 0,
+    }];
+    (
+        Sim::try_new_on_map(c.rules, houses, map).unwrap(),
+        c.symbols,
+    )
+}
+
+fn spawn(symbols: &Symbols, name: &str, x: i32) -> Command {
+    Command::Spawn {
+        template: symbols.template(name).unwrap(),
+        house: HouseId(0),
+        position: Position {
+            x: SimFixed::from_bits((i64::from(x) << 32) + (1 << 31)),
+            y: SimFixed::from_bits(1 << 31),
+        },
+    }
+}
+
+#[test]
+fn placement_caps_existing_and_retries_after_slot_reuse() {
+    let (mut sim, symbols) = setup(RULES, false);
+    sim.step(&[spawn(&symbols, "Pickup", 0)]).unwrap();
+    for _ in 0..4 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.entities().count(), 2);
+    let old = sim.entities().next().unwrap();
+    sim.step(&[Command::Despawn { entity: old }]).unwrap();
+    for _ in 0..3 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.entities().count(), 2);
+    assert!(!sim.entities().any(|entity| entity == old));
+}
+
+#[test]
+fn no_legal_cell_and_bounded_exhaustion_are_distinct_even_when_no_write_succeeds() {
+    for (limit, expected) in [
+        (3, DiagnosticKind::PlacementNoLegalCell),
+        (1, DiagnosticKind::PlacementSearchExhausted),
+    ] {
+        let ini = RULES.replace("MaxCandidates=3", &format!("MaxCandidates={limit}"));
+        let (mut sim, _) = setup(&ini, true);
+        for _ in 0..3 {
+            sim.step(&[]).unwrap();
+            if sim.diagnostics().iter().any(|d| d.kind == expected) {
+                break;
+            }
+        }
+        assert_eq!(sim.entities().count(), 0);
+        assert!(sim.diagnostics().iter().any(|d| d.kind == expected));
+    }
+}
+
+#[test]
+fn empty_map_reports_no_legal_cell_without_panicking() {
+    let c = compile_ini("empty-map.ini", RULES).unwrap();
+    let map = Arc::new(StaticMap::from_cells(Vec::new()).unwrap());
+    let mut sim = Sim::try_new_on_map(
+        c.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map,
+    )
+    .unwrap();
+    for _ in 0..3 {
+        sim.step(&[]).unwrap();
+        if sim
+            .diagnostics()
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::PlacementNoLegalCell)
+        {
+            return;
+        }
+    }
+    panic!("empty map must report no legal cell");
+}
+
+#[test]
+fn disabled_placement_and_same_seed_repeat() {
+    let disabled = RULES.replace("Initial=1", "Initial=0");
+    let (mut off, _) = setup(&disabled, false);
+    for _ in 0..4 {
+        off.step(&[]).unwrap();
+    }
+    assert_eq!(off.entities().count(), 0);
+    let random = RULES.replace("Order=RowMajor", "Order=DeterministicRandom");
+    let (mut a, _) = setup(&random, false);
+    let (mut b, _) = setup(&random, false);
+    for _ in 0..10 {
+        a.step(&[]).unwrap();
+        b.step(&[]).unwrap();
+        assert_eq!(a.state_hash(), b.state_hash());
+    }
+}
+
+#[test]
+fn expiration_releases_the_limit_for_a_new_entity() {
+    let ini = RULES
+        .replace("OnPeriodicTick(100)", "OnPeriodicTick(2)")
+        .replace("MaxExisting=2", "MaxExisting=1");
+    let (mut sim, _) = setup(&ini, false);
+    for _ in 0..3 {
+        sim.step(&[]).unwrap();
+        if sim.entities().next().is_some() {
+            break;
+        }
+    }
+    let old = sim.entities().next().expect("initial placement");
+    for _ in 0..6 {
+        sim.step(&[]).unwrap();
+    }
+    assert!(!sim.is_alive(old));
+    assert!(sim.entities().any(|entity| entity != old));
+}
+
+#[test]
+fn competing_profiles_share_the_limit_and_renaming_does_not_change_births() {
+    let ini = RULES.replace("MaxExisting=2", "MaxExisting=1").replace(
+        "Effect=Eff_PlaceEntity(Pool)",
+        "Effect=Eff_PlaceEntity(Pool),Eff_PlaceEntity(Second)",
+    );
+    let ini = format!(
+        "{ini}\n[Entity:Other]\nOccupiesCell=no\nTags=Present\n\
+        [CellPlacement:Second]\nTemplate=Other\nHouse=0\nLandTypes=Clear\nCountTag=Present\n\
+        MaxExisting=1\nMaxCandidates=3\nSeed=7\nOrder=RowMajor\n"
+    );
+    let renamed = ini.replace("Pool", "ZZPool").replace("Second", "AASecond");
+    let (mut a, _) = setup(&ini, false);
+    let (mut b, _) = setup(&renamed, false);
+    for _ in 0..4 {
+        a.step(&[]).unwrap();
+        b.step(&[]).unwrap();
+        assert_eq!(visible_entities(&a), visible_entities(&b));
+    }
+    assert_eq!(a.entities().count(), 1);
+    assert_eq!(b.entities().count(), 1);
+    let two = ini.replace("MaxExisting=1", "MaxExisting=2");
+    let renamed_two = renamed.replace("MaxExisting=1", "MaxExisting=2");
+    let (mut a, _) = setup(&two, false);
+    let (mut b, _) = setup(&renamed_two, false);
+    for _ in 0..4 {
+        a.step(&[]).unwrap();
+        b.step(&[]).unwrap();
+        assert_eq!(visible_entities(&a), visible_entities(&b));
+    }
+    assert_eq!(a.entities().count(), 2);
+}
+
+#[test]
+fn relocation_and_placement_reserve_distinct_destinations_before_commit() {
+    let c = compile_ini(
+        "placement-relocate.ini",
+        include_str!("../fixtures/cell-placement-relocate.ini"),
+    )
+    .unwrap();
+    let cells = (0..4)
+        .map(|x| {
+            (
+                CellCoord { x, y: 0 },
+                TerrainCell {
+                    height: 0,
+                    blocked: false,
+                    edges: 15,
+                    land_type: 0,
+                },
+            )
+        })
+        .collect();
+    let map = Arc::new(StaticMap::from_cells(cells).unwrap());
+    let mut sim = Sim::try_new_on_map(
+        c.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map,
+    )
+    .unwrap();
+    sim.step(&[
+        spawn(&c.symbols, "Caster", 0),
+        spawn(&c.symbols, "Victim", 1),
+    ])
+    .unwrap();
+    let entities: Vec<_> = sim.entities().collect();
+    let caster = entities[0];
+    let victim = entities[1];
+    sim.step(&[Command::RequestAbility {
+        house: HouseId(0),
+        caster,
+        ability: c.symbols.ability("Cast").unwrap(),
+    }])
+    .unwrap();
+    for x in [1, 2] {
+        let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
+        sim.step(&[Command::SelectAbilityTarget {
+            house: HouseId(0),
+            caster,
+            cast,
+            target: AbilityTarget::Cell(CellCoord { x, y: 0 }),
+        }])
+        .unwrap();
+    }
+    assert_eq!(
+        sim.position(victim).unwrap().cell_floor(),
+        CellCoord { x: 2, y: 0 }
+    );
+    let pickup = sim
+        .entities()
+        .find(|&id| sim.template(id) == c.symbols.template("Pickup"))
+        .unwrap();
+    assert_eq!(
+        sim.position(pickup).unwrap().cell_floor(),
+        CellCoord { x: 3, y: 0 }
+    );
+}
+
+#[test]
+fn product_and_placement_share_the_birth_reservation() {
+    let ini = include_str!("../fixtures/cell-placement-product.ini");
+    let (mut sim, symbols) = setup(ini, false);
+    sim.step(&[spawn(&symbols, "Caster", 0)]).unwrap();
+    let caster = sim.entities().next().unwrap();
+    sim.step(&[Command::RequestAbility {
+        house: HouseId(0),
+        caster,
+        ability: symbols.ability("Cast").unwrap(),
+    }])
+    .unwrap();
+    let cast = sim.cast_sessions(caster).into_iter().next().unwrap().id;
+    sim.step(&[Command::SelectAbilityTarget {
+        house: HouseId(0),
+        caster,
+        cast,
+        target: AbilityTarget::Cell(CellCoord { x: 1, y: 0 }),
+    }])
+    .unwrap();
+    let child = sim
+        .entities()
+        .find(|&id| sim.template(id) == symbols.template("Child"))
+        .unwrap();
+    let pickup = sim
+        .entities()
+        .find(|&id| sim.template(id) == symbols.template("Pickup"))
+        .unwrap();
+    assert_eq!(
+        sim.position(child).unwrap().cell_floor(),
+        CellCoord { x: 1, y: 0 }
+    );
+    assert_eq!(
+        sim.position(pickup).unwrap().cell_floor(),
+        CellCoord { x: 2, y: 0 }
+    );
+}
+
+#[test]
+fn nonexclusive_blueprint_placement_is_a_reserved_destination() {
+    let ini = include_str!("../fixtures/cell-placement-blueprint.ini");
+    let (mut sim, symbols) = setup(ini, false);
+    sim.step(&[spawn(&symbols, "Blocker", 0), spawn(&symbols, "Plan", 0)])
+        .unwrap();
+    let plan = sim
+        .entities()
+        .find(|&id| sim.template(id) == symbols.template("Plan"))
+        .unwrap();
+    sim.step(&[Command::RequestAbility {
+        house: HouseId(0),
+        caster: plan,
+        ability: symbols.ability("Place").unwrap(),
+    }])
+    .unwrap();
+    let cast = sim.cast_sessions(plan).into_iter().next().unwrap().id;
+    sim.step(&[Command::SelectAbilityTarget {
+        house: HouseId(0),
+        caster: plan,
+        cast,
+        target: AbilityTarget::Cell(CellCoord { x: 1, y: 0 }),
+    }])
+    .unwrap();
+    let pickup = sim
+        .entities()
+        .find(|&id| sim.template(id) == symbols.template("Pickup"))
+        .unwrap();
+    assert_eq!(
+        sim.position(plan).unwrap().cell_floor(),
+        CellCoord { x: 1, y: 0 }
+    );
+    assert_eq!(
+        sim.position(pickup).unwrap().cell_floor(),
+        CellCoord { x: 2, y: 0 }
+    );
+}
+
+#[test]
+fn mixed_ability_reports_skipped_placement_without_rejecting_other_effects() {
+    let ini = include_str!("../fixtures/cell-placement-ability-diagnostic.ini");
+    let (mut sim, symbols) = setup(ini, false);
+    sim.step(&[
+        spawn(&symbols, "Caster", 0),
+        spawn(&symbols, "Blocker", 1),
+        spawn(&symbols, "Blocker", 2),
+    ])
+    .unwrap();
+    let caster = sim.entities().next().unwrap();
+    sim.step(&[Command::RequestAbility {
+        house: HouseId(0),
+        caster,
+        ability: symbols.ability("Cast").unwrap(),
+    }])
+    .unwrap();
+    assert_eq!(
+        sim.counter(
+            ScopeTarget::House(HouseId(0)),
+            symbols.counter("Done").unwrap()
+        ),
+        Some(1)
+    );
+    assert!(
+        sim.ability_diagnostics().iter().any(|d| d.kind
+            == AbilityDiagnosticKind::PlacementSkipped(DiagnosticKind::PlacementNoLegalCell))
+    );
+}
