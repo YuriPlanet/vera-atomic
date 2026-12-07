@@ -91,6 +91,17 @@ impl Sim {
                     access,
                     placement.slot,
                 );
+            let from_node = engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(0),
+                cell: a,
+            };
+            let to_node = engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(0),
+                cell: b,
+            };
+            if !self.path_cross_playable(entity, from_node, to_node) {
+                return false;
+            }
             if count == crossed.len()
                 || !straight::open_cross_configured(
                     map,

@@ -26,8 +26,5 @@ fn replay_transport_rejects_changed_threat_or_passage_before_initialization() {
         Err(ReplayError::RulesMismatch { .. })
     ));
     let authored = Replay::new(&passage, 1, vec![], vec![]);
-    assert!(matches!(
-        authored.run(passage),
-        Err(ReplayError::Initialization(_))
-    ));
+    assert!(authored.run(passage).unwrap().is_empty());
 }

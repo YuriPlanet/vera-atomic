@@ -66,6 +66,20 @@ impl Sim {
         let Some(to) = unit.path.get(1).copied() else {
             return;
         };
+        let ground = engine_map::SurfaceId(0);
+        if !self.path_cross_playable(
+            entity,
+            engine_map::SurfaceNode {
+                surface: ground,
+                cell: from,
+            },
+            engine_map::SurfaceNode {
+                surface: ground,
+                cell: to,
+            },
+        ) {
+            return;
+        }
         let Some(id) = self.effective_ground_locomotor(entity).ok().flatten() else {
             return;
         };
@@ -198,7 +212,17 @@ impl Sim {
             let mut crossed = [None; 2];
             let mut count = 0;
             let clear = straight::trace(at, position, &mut 2, |a, b| {
-                if count == crossed.len()
+                if !self.path_cross_playable(
+                    entity,
+                    engine_map::SurfaceNode {
+                        surface: ground,
+                        cell: a,
+                    },
+                    engine_map::SurfaceNode {
+                        surface: ground,
+                        cell: b,
+                    },
+                ) || count == crossed.len()
                     || !straight::open_cross_configured(
                         map,
                         a,

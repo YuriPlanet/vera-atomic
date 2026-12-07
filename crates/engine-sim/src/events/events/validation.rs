@@ -28,21 +28,6 @@ fn valid_ground_surfaces(surfaces: engine_schema::SurfaceMask) -> bool {
 }
 
 fn validate_pathfinding(profile: &engine_schema::PathfindingDef, unsupported: &mut InitError) {
-    // Passage rules remain disabled until canonical encoding and execution land together.
-    if !profile.passage_rules.is_empty() {
-        unsupported.reject(
-            RuntimeUnsupported::Pathfinding,
-            None,
-            RuntimeUnsupportedReason::Field("PassageRules (not yet executable)"),
-        );
-    }
-    if profile.following_trail_multiplier != 0 {
-        unsupported.reject(
-            RuntimeUnsupported::Pathfinding,
-            None,
-            RuntimeUnsupportedReason::Field("FollowingTrailMultiplier (not yet executable)"),
-        );
-    }
     if let Some(field) = profile.invalid_runtime_field() {
         unsupported.reject(
             RuntimeUnsupported::Pathfinding,

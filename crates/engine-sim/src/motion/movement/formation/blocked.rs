@@ -79,7 +79,15 @@ impl Sim {
                     budget_failure = true;
                     break;
                 }
-                if !crate::search::clearance_ok(map, candidate, profile.nav_clearance)
+                if (map.has_outside_playable_cells()
+                    && !self.path_cell_playable(
+                        entity,
+                        engine_map::SurfaceNode {
+                            surface: engine_map::SurfaceId(0),
+                            cell: candidate,
+                        },
+                    ))
+                    || !crate::search::clearance_ok(map, candidate, profile.nav_clearance)
                     || !map.cell(candidate).is_some_and(|terrain| {
                         terrain.allows_surface(profile.surfaces)
                             && profile

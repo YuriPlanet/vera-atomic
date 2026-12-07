@@ -15,7 +15,10 @@ impl Sim {
         let Some(map) = self.map.as_deref() else {
             return false;
         };
-        if !self.surface_enabled(from.node()) || !self.surface_enabled(to.node()) {
+        if !self.surface_enabled(from.node())
+            || !self.surface_enabled(to.node())
+            || (map.has_outside_playable_cells() && !self.path_cell_playable(entity, to.node()))
+        {
             return false;
         }
         let heading = self

@@ -138,6 +138,7 @@ impl Slot {
 #[derive(Clone, Default)]
 pub struct StaticMap {
     retains_outside_playable: bool,
+    has_outside_playable_cells: bool,
     playable_bounds: Option<CellBounds>,
     bounds: Option<CellBounds>,
     min_chunk: (i32, i32),
@@ -242,6 +243,7 @@ impl StaticMap {
             .collect();
         let mut map = Self::from_cells(terrain)?;
         map.retains_outside_playable = true;
+        map.has_outside_playable_cells = !outside.is_empty();
         map.playable_bounds = playable_extent.map(|(min, max)| CellBounds {
             min,
             width: (i64::from(max.x) - i64::from(min.x) + 1) as usize,
@@ -264,6 +266,12 @@ impl StaticMap {
     /// Whether the importer retained authored cells beyond the playable boundary.
     pub fn retains_outside_playable(&self) -> bool {
         self.retains_outside_playable
+    }
+    /// Whether any authored or materialized terrain cell is outside the playable area.
+    /// This is distinct from retaining outside terrain during import: an import
+    /// may retain it while the input contains no outside cells.
+    pub fn has_outside_playable_cells(&self) -> bool {
+        self.has_outside_playable_cells
     }
     /// Mark outside cells whose only static blocker is a projected structure.
     pub fn with_outside_structure_only(mut self, cells: &[CellCoord]) -> Self {
@@ -534,5 +542,57 @@ mod merge_navigation_tests {
         assert_ne!(plain.fingerprint(), plain_topology.fingerprint());
         assert_ne!(clipped.fingerprint(), clipped_topology.fingerprint());
         assert_ne!(plain_topology.fingerprint(), clipped_topology.fingerprint());
+    }
+}
+
+#[cfg(test)]
+mod outside_presence_tests {
+    use super::*;
+
+    #[test]
+    fn outside_presence_distinguishes_import_mode_and_interior_holes() {
+        let t = TerrainCell {
+            height: 0,
+            blocked: false,
+            edges: 15,
+            land_type: 0,
+        };
+        let a = CellCoord { x: 0, y: 0 };
+        let b = CellCoord { x: 2, y: 2 };
+        let middle = CellCoord { x: 1, y: 1 };
+        let plain = StaticMap::from_cells(vec![(a, t), (b, t), (middle, t)]).unwrap();
+        let retained = StaticMap::from_cells_with_playability(vec![
+            (a, t, true),
+            (b, t, true),
+            (middle, t, true),
+        ])
+        .unwrap();
+        assert!(!plain.retains_outside_playable());
+        assert!(retained.retains_outside_playable());
+        assert!(!plain.has_outside_playable_cells());
+        assert!(!retained.has_outside_playable_cells());
+        assert_eq!(plain.fingerprint(), retained.fingerprint());
+        let empty = StaticMap::from_cells_with_playability(vec![]).unwrap();
+        assert!(empty.retains_outside_playable());
+        assert!(!empty.has_outside_playable_cells());
+        let outside = StaticMap::from_cells_with_playability(vec![
+            (a, t, true),
+            (b, t, true),
+            (middle, t, false),
+        ])
+        .unwrap();
+        assert_eq!(outside.playable_bounds(), outside.bounds());
+        assert_eq!(outside.is_playable(middle), Some(false));
+        assert!(outside.has_outside_playable_cells());
+        assert_ne!(outside.fingerprint(), retained.fingerprint());
+        let node = SurfaceNode {
+            surface: SurfaceId(1),
+            cell: middle,
+        };
+        let layered = outside
+            .with_topology(vec![SurfaceCell { node, terrain: t }], vec![])
+            .unwrap();
+        assert!(layered.has_outside_playable_cells());
+        assert_eq!(layered.is_playable(middle), Some(false));
     }
 }

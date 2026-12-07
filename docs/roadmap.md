@@ -272,7 +272,7 @@ M0 至 M4b 与 Locomotor V2 的历史基线为 Rules V25 / State Hash V34 / Repl
 
 ### M5-2 寻路原生手感对齐、`SurfaceId` 桥梁表面与 `Clearance` 净空图
 
-> 分三批验收。M5-2A 使用 **Rules V33 / State Hash V45 / Replay V44**，M5-2B 使用 **Rules V34 / State Hash V46 / Replay V45**。
+> 分三批验收。M5-2A 使用 **Rules V33 / State Hash V45 / Replay V44**，M5-2B 使用 **Rules V34 / State Hash V46 / Replay V45**，M5-2C 使用 **Rules V35 / State Hash V46 / Replay V46**。
 
 - [x] **A. 核心寻路数值与行为对齐（默认贴近原生 `gamemd` 手感，全部开放 `[Pathfinding]` 纯 INI 配置）**：
   - 统一基底步长与附加代价量纲（避免基底放大后附加代价相对缩水）：按基底步长倍数对齐 `idle_ally`（8×）、新增 `enemy_occupied_cost`（20×）、`crushable_cost`（60×），并保持拥堵分档 `1 / 4 / 1000` 与 10 跳前瞻；
@@ -286,6 +286,7 @@ M0 至 M4b 与 Locomotor V2 的历史基线为 Rules V25 / State Hash V34 / Repl
   - 实现通用稀疏 `SurfaceId(u16)` 表面图（`surface_id == 0` 保留扁平快速路径），在搜索状态与 closed 表中引入表面/层维度（覆盖单层高/低桥梁记录、端点与分区解析、占格、跨表面寻路、隧道额外邻接与入向约束，以及断桥触发既有 8×8 局部连通修补而非全图重建）；
   - 接入既有格网 A* 的 `1 B/格` 静态 `Clearance` 净空图（支持巨舰走宽航道与海陆混合占地，不引入连续物理软排斥）。
   - 本机两份黄金录像各 500 帧独立录制与回读一致，移动生命周期末帧为 `c54e55dd277b4da1`，综合战斗末帧为 `59d120e862f23042`，第 200 帧输入差分通过。无头用例覆盖重叠表面、断桥重连、单向隧道、分层编队和窄航道净空。真人窗口手感待实测。 [沙盒与复现步骤](manual-testing.md) · [规则配置](rule-compiler.md#地形材料与移动)
+  - B 已合入 `d9b2641`。本机 CI、GPU、零售素材及远端两平台 CI 均通过。九组 32 玩家、20,000 实体规模回放各 500 帧跨平台一致，混战末帧为 `0c4fa367e8d5bebb`。混战 Ground 均值 / P95 为 Linux `3.632 / 9.290 ms`、Windows `3.696 / 9.162 ms`。Linux 同型号的 A 数据为 `3.473 / 8.542 ms`，路径请求、A* 扩展与代价检查计数一致。Windows A、B 运行器的处理器型号不同。 [PR #90](https://github.com/YuriPlanet/vera-atomic/pull/90) · [双平台 CI](https://github.com/YuriPlanet/vera-atomic/actions/runs/47757705136) · [规模回放](https://github.com/YuriPlanet/vera-atomic/actions/runs/47757461776)
 - [ ] **C. 可选增量项（纯 INI / 泛对象原语驱动，默认关闭或零硬编码）**：
   - 4×4 粗粒度威胁图 + 单位/队伍级 `ThreatAvoidanceCoefficient`（默认 `0` 关闭，开启后参与走廊代价与直段平滑拒绝，服务 AI `AvoidThreats` 并支持无损 A/B 对照）；
   - 基于泛对象标签、阵营关系与观察可见性的通用动态通行代价规则表（以通用原语表达隐形敌军高代价、同盟闸门开门放行、可破围墙代价与特殊单位出界许可，不在 `engine-sim` 寻路器内写死兵种/建筑类别硬分支）；

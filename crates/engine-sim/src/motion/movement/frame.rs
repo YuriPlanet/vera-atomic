@@ -5,100 +5,18 @@
 
 use super::*;
 
+mod budget;
+mod claims;
 mod goal_surface;
 use crate::search::{
     ComponentResult, SEARCH_LIMIT, SearchFailure, SearchProfile, ZoneQueryError, ZoneRequest,
     ZoneWork,
 };
+use claims::projection_blocked;
+pub(super) use claims::{claimed_destination, initial_claims};
 
 // One maximum-sized map per frame; smaller maps can build multiple profiles.
 const ZONE_BUILD_CELLS_PER_FRAME: usize = 512 * 512;
-
-pub(super) fn claimed_destination(unit: &Unit, position: Position) -> Option<CellCoord> {
-    let requested = unit
-        .chase_destination
-        .or_else(|| unit.orders.front().map(|order| order.points[order.index]))?;
-    let effective = unit
-        .projected_goal
-        .filter(|goal| goal.requested == requested)
-        .map(|goal| goal.effective)
-        .or_else(|| {
-            (unit.chase_destination.is_none()
-                && unit
-                    .orders
-                    .front()
-                    .is_some_and(|order| order.kind == OrderKind::Move))
-            .then_some(requested)
-        })?;
-    (position != straight::center(effective)).then_some(effective)
-}
-
-fn projection_blocked(
-    sim: &Sim,
-    claims: &[(HouseId, CellCoord, u32)],
-    cell: CellCoord,
-    entity: SlotHandle,
-) -> bool {
-    let house = sim.entities.owners[entity.slot as usize];
-    let mut snapshot = sim.movement.cell_snapshot(cell);
-    let occupants = sim.movement.occupants(cell);
-    snapshot.exclude(entity);
-    let start = claims.partition_point(|&(owner, claimed, _)| (owner, claimed) < (house, cell));
-    for &(_, _, slot) in claims[start..]
-        .iter()
-        .take_while(|&&(owner, claimed, _)| (owner, claimed) == (house, cell))
-    {
-        if slot == entity.slot {
-            continue;
-        }
-        let claimant = SlotHandle {
-            slot,
-            generation: sim.entities.generations[slot as usize],
-        };
-        // A claimant already in this cell (including a reservation) has
-        // already consumed its capacity in the snapshot.
-        if occupants.contains(&Some(claimant)) {
-            continue;
-        }
-        let access = sim.ground_access(claimant);
-        let Some(subslot) = snapshot.select(access, None) else {
-            return true;
-        };
-        if !snapshot.claim(access, subslot) {
-            return true;
-        }
-    }
-    snapshot.select(sim.ground_access(entity), None).is_none()
-}
-
-pub(super) fn initial_claims(sim: &Sim) -> Vec<(HouseId, CellCoord, u32)> {
-    let mut current: Vec<_> = sim
-        .movement
-        .units
-        .slots
-        .iter()
-        .copied()
-        .zip(&sim.movement.units.values)
-        .filter(|(slot, _)| {
-            sim.entities
-                .live
-                .get(*slot as usize)
-                .copied()
-                .unwrap_or(false)
-                && sim.movement.active.contains(*slot as usize)
-                && sim.movement.anchors[*slot as usize]
-                    .as_ref()
-                    .is_some_and(|anchor| !anchor.nonexclusive)
-        })
-        .filter_map(|(slot, unit)| {
-            let i = slot as usize;
-            claimed_destination(unit, sim.entities.positions[i])
-                .map(|cell| (sim.entities.owners[i], cell, slot))
-        })
-        .collect();
-    current.sort_unstable();
-    current
-}
 
 impl Movement {
     pub(crate) fn prewarm_zones(&mut self, map: Option<&StaticMap>, rules: &engine_schema::Rules) {
@@ -142,6 +60,7 @@ impl Sim {
         let mut deferred = Vec::new();
         let mut claims: Option<Vec<(HouseId, CellCoord, u32)>> = None;
         let mut jobs = std::mem::take(&mut self.movement.search_jobs);
+        let mut threat_snapshot = None;
         // Freeze the due prefix once. Follow-up orders and retries wait for
         // the next frame, even when a preceding batch commits immediately.
         let mut admitted = [None; PATHS_PER_FRAME];
@@ -166,7 +85,7 @@ impl Sim {
             let entity = request.1;
             let house = self.entities.owners[entity.slot as usize];
             let Some(locomotor) = self.effective_ground_locomotor(entity).ok().flatten() else {
-                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred, &mut threat_snapshot);
                 let unit = self.movement.units.get_mut(entity.slot).unwrap();
                 unit.request = None;
                 unit.surface_paused = true;
@@ -174,6 +93,9 @@ impl Sim {
                 continue;
             };
             let access = self.ground_access(entity);
+            let threat_enabled = self.movement_threat_avoidance(entity) != 0;
+            let trail_enabled = self.rules.pathfinding.following_trail_multiplier > 1
+                && self.rules.pathfinding.jam_lookahead_hops > 0;
             let placement = self.movement.anchors[entity.slot as usize]
                 .as_ref()
                 .and_then(|anchor| anchor.placement)
@@ -204,7 +126,7 @@ impl Sim {
                 && surface_target.is_none_or(|surface| surface == placement.surface)
                 && unit.reserved.is_none()
             {
-                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred, &mut threat_snapshot);
                 let unit = self.movement.units.get_mut(entity.slot).unwrap();
                 unit.request = None;
                 if valid_start {
@@ -220,14 +142,19 @@ impl Sim {
                 continue;
             }
             if !valid_start {
-                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred, &mut threat_snapshot);
                 let unit = self.movement.units.get_mut(entity.slot).unwrap();
                 unit.request = None;
                 unit.surface_paused = true;
                 self.movement.active.set(entity.slot as usize, false);
                 continue;
             }
-            if map.has_topology() || placement.surface.0 != 0 || surface_target.is_some() {
+            if map.has_topology()
+                || map.has_outside_playable_cells()
+                || !self.rules.pathfinding.passage_rules.is_empty()
+                || placement.surface.0 != 0
+                || surface_target.is_some()
+            {
                 let start_node = placement.node();
                 let target_node = engine_map::SurfaceNode {
                     surface: surface_target.unwrap_or(start_node.surface),
@@ -236,7 +163,12 @@ impl Sim {
                 if unit.reserved.is_none()
                     && self.entities.positions[entity.slot as usize] != home_position
                 {
-                    self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                    self.flush_path_jobs(
+                        &mut jobs,
+                        &mut claims,
+                        &mut deferred,
+                        &mut threat_snapshot,
+                    );
                     let unit = self.movement.units.get_mut(entity.slot).unwrap();
                     unit.request = None;
                     unit.path.set_single_node(start_node);
@@ -259,12 +191,15 @@ impl Sim {
                     nav_clearance: locomotor.nav_clearance,
                 };
                 let mut remaining = SEARCH_LIMIT;
-                if let Some((job, probe)) = self.surface_direct_probe(
-                    entity,
-                    (start_node, target_node),
-                    locomotor_index,
-                    remaining,
-                ) {
+                if !threat_enabled
+                    && !trail_enabled
+                    && let Some((job, probe)) = self.surface_direct_probe(
+                        entity,
+                        (start_node, target_node),
+                        locomotor_index,
+                        remaining,
+                    )
+                {
                     remaining = probe.remaining;
                     if probe.clear {
                         jobs.push(path_search::PathTask {
@@ -273,6 +208,7 @@ impl Sim {
                                 ..job
                             },
                             corridor: None,
+                            weighted_graph: None,
                         });
                         continue;
                     }
@@ -292,7 +228,12 @@ impl Sim {
                     None,
                 );
                 if projected != Ok(requested) && !jobs.is_empty() {
-                    self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                    self.flush_path_jobs(
+                        &mut jobs,
+                        &mut claims,
+                        &mut deferred,
+                        &mut threat_snapshot,
+                    );
                     (projected, remaining) = self.surface_target_with_policy(
                         &map,
                         entity,
@@ -334,13 +275,14 @@ impl Sim {
                         surface: Some((start_node, target_node, entry_heading)),
                     },
                     corridor: None,
+                    weighted_graph: None,
                 });
                 continue;
             }
             if unit.reserved.is_none()
                 && self.entities.positions[entity.slot as usize] != home_position
             {
-                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred, &mut threat_snapshot);
                 let unit = self.movement.units.get_mut(entity.slot).unwrap();
                 unit.request = None;
                 unit.path.set_single_node(engine_map::SurfaceNode {
@@ -384,14 +326,8 @@ impl Sim {
             ) {
                 Ok(blocked) => blocked,
                 Err(SearchFailure::Budget) => {
-                    self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
-                    self.movement.units.get_mut(entity.slot).unwrap().request = Some(request);
-                    deferred.push(request);
-                    self.movement.diagnostics.push(MovementDiagnostic {
-                        frame: self.frame,
-                        entity: self.registry.id(entity),
-                        kind: MovementDiagnosticKind::SearchBudget,
-                    });
+                    self.movement.work.path_cost_checks += goal_checks;
+                    budget::enqueue_failure(self, &mut jobs, entity, locomotor_index, nonexclusive);
                     continue;
                 }
                 Err(SearchFailure::NoPath) => true,
@@ -407,7 +343,12 @@ impl Sim {
             if !goal_blocked || may_project {
                 let cold_cells = self.movement.zones.cold_build_cells(&map, &profile);
                 if cold_cells > zone_cells_left {
-                    self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                    self.flush_path_jobs(
+                        &mut jobs,
+                        &mut claims,
+                        &mut deferred,
+                        &mut threat_snapshot,
+                    );
                     let unit = self.movement.units.get_mut(entity.slot).unwrap();
                     unit.request = Some(request);
                     deferred.push(request);
@@ -425,7 +366,7 @@ impl Sim {
                     &mut zone_work,
                 );
             if needs_projection && may_project {
-                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred, &mut threat_snapshot);
             }
             if needs_projection && may_project && claims.is_none() {
                 claims = Some(initial_claims(self));
@@ -473,7 +414,7 @@ impl Sim {
                     .front()
                     .is_some_and(|order| order.kind == OrderKind::Move)
                 && self.entities.positions[entity.slot as usize] == home_position;
-            let probe = direct_candidate.then(|| {
+            let probe = (direct_candidate && !threat_enabled && !trail_enabled).then(|| {
                 path_search::probe_direct(
                     self,
                     path_search::PathJob {
@@ -505,6 +446,8 @@ impl Sim {
             let mut dynamic_unreachable = false;
             let mut remaining = probe.map_or(goal_budget, |probe| probe.remaining);
             if !nonexclusive
+                && self.rules.pathfinding.passage_rules.is_empty()
+                && !map.has_outside_playable_cells()
                 && !probe.is_some_and(|probe| probe.clear)
                 && start != requested
                 && (!needs_projection || (may_project && projected.is_ok()))
@@ -554,7 +497,12 @@ impl Sim {
                         }
                     }
                     Ok(ComponentResult::Disconnected(component)) => {
-                        self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                        self.flush_path_jobs(
+                            &mut jobs,
+                            &mut claims,
+                            &mut deferred,
+                            &mut threat_snapshot,
+                        );
                         if needs_projection && may_project
                             || !goal_blocked
                                 && self.rules.pathfinding.unreachable_goal
@@ -602,7 +550,12 @@ impl Sim {
                 }
                 self.movement.zones = zones;
                 if defer_query {
-                    self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                    self.flush_path_jobs(
+                        &mut jobs,
+                        &mut claims,
+                        &mut deferred,
+                        &mut threat_snapshot,
+                    );
                     self.movement.units.get_mut(entity.slot).unwrap().request = Some(request);
                     deferred.push(request);
                     self.movement.work.corridor_deferred += 1;
@@ -645,12 +598,13 @@ impl Sim {
                     surface: None,
                 },
                 corridor,
+                weighted_graph: None,
             });
             if needs_projection && may_project {
-                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred, &mut threat_snapshot);
             }
         }
-        self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+        self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred, &mut threat_snapshot);
         self.movement.search_jobs = jobs;
         for request in deferred {
             self.movement.requests.insert(request);

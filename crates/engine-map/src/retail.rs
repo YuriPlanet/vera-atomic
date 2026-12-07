@@ -164,6 +164,20 @@ pub struct LoadedMap {
     pub objects: RetailObjects,
 }
 
+impl LoadedMap {
+    /// Test native LocalSize even when no terrain record exists at this coordinate.
+    pub fn playable_area_contains(&self, coord: CellCoord) -> bool {
+        let width = self.header.size[2];
+        let height = self.header.size[3];
+        width > 0
+            && height > 0
+            && width.checked_add(height).is_some_and(|sum| sum <= 512)
+            && (0..512).contains(&coord.x)
+            && (0..512).contains(&coord.y)
+            && playfield(&self.header, "map").is_ok_and(|bounds| playable(coord, bounds))
+    }
+}
+
 #[derive(Default)]
 pub struct ProjectionOptions {
     /// Retain explicitly authored terrain outside LocalSize without extending visuals.

@@ -17,8 +17,21 @@ pub(crate) use surface::{
     SurfacePathStep, SurfaceSearchWorkspace, can_cross_surface, heading_index,
 };
 pub(crate) use zones::{
-    ChunkCorridor, ComponentResult, ZoneCache, ZoneQueryError, ZoneRequest, ZoneWork,
+    ChunkCorridor, ComponentResult, FrozenSurfaceGraph, ZoneCache, ZoneQueryError, ZoneRequest,
+    ZoneWork,
 };
+
+pub(crate) type EdgeMultiplier<'a> = &'a dyn Fn(
+    engine_map::SurfaceNode,
+    engine_map::SurfaceNode,
+    &mut usize,
+) -> Result<u32, SearchFailure>;
+
+pub(crate) type BlockedEdge<'a> = &'a dyn Fn(
+    engine_map::SurfaceNode,
+    engine_map::SurfaceNode,
+    &mut usize,
+) -> Result<(), SearchFailure>;
 
 pub(crate) const SEARCH_LIMIT: usize = 100_000;
 pub(crate) const FORMATION_LIMIT: usize = 65_536;
@@ -185,12 +198,35 @@ impl SearchWorkspace {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn find_weighted_path_in(
         &mut self,
         map: &StaticMap,
         (start, target, corridor): (CellCoord, CellCoord, Option<&ChunkCorridor>),
         (profile, config): (&SearchProfile<'_>, &engine_schema::PathfindingDef),
-        mut weight: impl FnMut(CellCoord, bool, &mut usize) -> Result<Option<(u64, u64)>, SearchFailure>,
+        weight: impl FnMut(CellCoord, bool, &mut usize) -> Result<Option<(u64, u64)>, SearchFailure>,
+        remaining_pops: &mut usize,
+        path: &mut VecDeque<CellCoord>,
+    ) -> Result<(), SearchFailure> {
+        self.find_weighted_path_with_edges(
+            map,
+            (start, target, corridor),
+            (profile, config),
+            (weight, None),
+            remaining_pops,
+            path,
+        )
+    }
+
+    pub(crate) fn find_weighted_path_with_edges(
+        &mut self,
+        map: &StaticMap,
+        (start, target, corridor): (CellCoord, CellCoord, Option<&ChunkCorridor>),
+        (profile, config): (&SearchProfile<'_>, &engine_schema::PathfindingDef),
+        (mut weight, edge_multiplier): (
+            impl FnMut(CellCoord, bool, &mut usize) -> Result<Option<(u64, u64)>, SearchFailure>,
+            Option<EdgeMultiplier<'_>>,
+        ),
         remaining_pops: &mut usize,
         path: &mut VecDeque<CellCoord>,
     ) -> Result<(), SearchFailure> {
@@ -215,6 +251,7 @@ impl SearchWorkspace {
             profile,
             config,
             weight,
+            edge_multiplier,
             visits: &mut self.visits,
             stamp: self.stamp,
         };

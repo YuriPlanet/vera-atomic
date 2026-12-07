@@ -79,6 +79,51 @@ impl Sim {
             self.reject_move();
             return false;
         }
+        let outside_access = |entity: SlotHandle| {
+            self.rules
+                .pathfinding
+                .outside_playable_tag
+                .is_some_and(|tag| self.has_tag_slot(SlotTarget::Entity(entity), tag))
+        };
+        if map.has_outside_playable_cells()
+            && points.iter().any(|&cell| {
+                map.is_playable(cell) == Some(false)
+                    && source.iter().any(|&entity| {
+                        !self.path_cell_playable(
+                            entity,
+                            engine_map::SurfaceNode {
+                                surface: engine_map::SurfaceId(
+                                    self.entities.surfaces[entity.slot as usize],
+                                ),
+                                cell,
+                            },
+                        )
+                    })
+            })
+        {
+            self.reject_move();
+            return false;
+        }
+        let all_outside_access = !map.has_outside_playable_cells()
+            || source.iter().all(|&entity| outside_access(entity));
+        let mixed_outside_access = map.has_outside_playable_cells()
+            && source
+                .iter()
+                .any(|&entity| outside_access(entity) != outside_access(source[0]));
+        if mixed_outside_access
+            && source.len() > 1
+            && source
+                .iter()
+                .all(|entity| self.entities.surfaces[entity.slot as usize] == 0)
+        {
+            let Some(orders) =
+                self.plan_layered_formation(&map, &source, points, (append, kind, None))
+            else {
+                return false;
+            };
+            planned.extend(orders);
+            return true;
+        }
         if source.len() == 1 && self.entities.surfaces[source[0].slot as usize] != 0 {
             let entity = source[0];
             let armed = !self.rules.templates()
@@ -365,7 +410,15 @@ impl Sim {
                 let index = members.binary_search(&entity).expect("validated actor");
                 let id = profiles[index];
                 let locomotor = &self.rules.locomotors[id.0 as usize];
-                crate::search::clearance_ok(&map, cell, locomotor.nav_clearance)
+                (!map.has_outside_playable_cells()
+                    || self.path_cell_playable(
+                        entity,
+                        engine_map::SurfaceNode {
+                            surface: engine_map::SurfaceId(0),
+                            cell,
+                        },
+                    ))
+                    && crate::search::clearance_ok(&map, cell, locomotor.nav_clearance)
                     && map.cell(cell).is_some_and(|c| {
                         c.allows_surface(locomotor.surfaces.0)
                             && locomotor
@@ -469,6 +522,12 @@ impl Sim {
                     let Some(terrain) = map.cell(cell) else {
                         return true;
                     };
+                    if map.has_outside_playable_cells()
+                        && !all_outside_access
+                        && map.is_playable(cell) == Some(false)
+                    {
+                        return true;
+                    }
                     let land = usize::from(terrain.land_type);
                     if terrain.blocked || land >= 9 {
                         return true;

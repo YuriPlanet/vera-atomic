@@ -6,6 +6,79 @@ use super::*;
 impl Sim {
     pub(super) fn commit_motion(&mut self, delta: MotionDelta) {
         let MotionDelta { entity, action } = delta;
+        if !self.rules.pathfinding.passage_rules.is_empty() {
+            let actual = self.entities.positions[entity.slot as usize].cell_floor();
+            let surface = engine_map::SurfaceId(self.entities.surfaces[entity.slot as usize]);
+            let mut nodes = [None, None];
+            match action {
+                MotionAction::Straight { crossed, .. } => {
+                    nodes = crossed
+                        .map(|cell| cell.map(|cell| engine_map::SurfaceNode { surface, cell }));
+                }
+                MotionAction::Travel { lease, .. } | MotionAction::Teleport { lease } => {
+                    if lease.cell != actual || lease.surface != surface {
+                        nodes[0] = Some(lease.node());
+                    }
+                }
+                MotionAction::SurfaceLink { to, .. } => {
+                    nodes[0] = Some(to.node());
+                }
+                MotionAction::Retreat { position, .. } => {
+                    let cell = position.cell_floor();
+                    if cell != actual {
+                        nodes[0] = Some(engine_map::SurfaceNode { surface, cell });
+                    }
+                }
+                _ => {}
+            }
+            for node in nodes.into_iter().flatten() {
+                let before = self.movement.passage_budget;
+                let mut remaining = before;
+                let blocked = self.passage_entry_blocked(entity, node, &mut remaining);
+                self.movement.passage_budget = remaining;
+                self.movement.work.passage_checks += before - remaining;
+                if blocked != Ok(false) {
+                    if blocked.is_err()
+                        && !self.movement.diagnostics.iter().any(|diagnostic| {
+                            diagnostic.frame == self.frame
+                                && diagnostic.kind == MovementDiagnosticKind::ContactBudget
+                        })
+                    {
+                        self.movement.diagnostics.push(MovementDiagnostic {
+                            frame: self.frame,
+                            entity: None,
+                            kind: MovementDiagnosticKind::ContactBudget,
+                        });
+                    }
+                    let from = self.movement.anchors[entity.slot as usize]
+                        .as_ref()
+                        .and_then(|anchor| anchor.cell());
+                    let reserved = self
+                        .movement
+                        .units
+                        .get(entity.slot)
+                        .and_then(|unit| unit.reserved_cell());
+                    let fallback = match (from, reserved) {
+                        (Some(from), Some(reserved)) if actual == from || actual == reserved => {
+                            MotionAction::ReleaseInvalidReservation { from, actual }
+                        }
+                        _ if matches!(
+                            action,
+                            MotionAction::Straight { .. } | MotionAction::Travel { .. }
+                        ) =>
+                        {
+                            MotionAction::StraightBlocked
+                        }
+                        _ => MotionAction::Blocked(None),
+                    };
+                    self.commit_motion(MotionDelta {
+                        entity,
+                        action: fallback,
+                    });
+                    return;
+                }
+            }
+        }
         if let MotionAction::SurfaceLink { from, to } = action {
             if !self.commit_surface_link(entity, from, to) {
                 self.commit_motion(MotionDelta {

@@ -9,6 +9,7 @@ mod chunks;
 mod labels;
 mod surface_chunks;
 pub(crate) use chunks::{ChunkCorridor, ComponentResult, ZoneQueryError, ZoneRequest};
+pub(crate) use surface_chunks::FrozenSurfaceGraph;
 
 const CACHE_CAPACITY: usize = 8;
 const PROJECTION_LIMIT: usize = 65_536;
@@ -174,6 +175,27 @@ impl ZoneCache {
     ) -> Result<bool, SearchFailure> {
         self.surface_chunks
             .reachable(map, (start, target), profile, enabled, budget, built_chunks)
+    }
+
+    /// Freeze the optional weighted graph in the serial movement coordinator.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn freeze_weighted_surface_graph(
+        &mut self,
+        map: &StaticMap,
+        endpoints: (engine_map::SurfaceNode, engine_map::SurfaceNode),
+        profile: &SearchProfile<'_>,
+        enabled: impl Fn(engine_map::SurfaceNode) -> bool,
+        budget: &mut usize,
+        built_chunks: &mut usize,
+    ) -> Result<Option<FrozenSurfaceGraph>, SearchFailure> {
+        self.surface_chunks.freeze_weighted_graph(
+            map,
+            endpoints,
+            profile,
+            enabled,
+            budget,
+            built_chunks,
+        )
     }
 
     pub(crate) fn mark_structural_change(&mut self, cell: CellCoord) {

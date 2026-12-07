@@ -713,3 +713,6 @@ mod oil_tests;
 mod source_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod outside_tests;

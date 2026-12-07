@@ -164,6 +164,8 @@ struct SurfaceGraph<'a, W, E> {
     config: &'a engine_schema::PathfindingDef,
     teleport: bool,
     weight: W,
+    edge_multiplier: Option<super::EdgeMultiplier<'a>>,
+    blocked_edge: Option<super::BlockedEdge<'a>>,
     enabled: E,
     visits: &'a mut [Visit<State>],
     links: &'a mut Vec<LinkVisits>,
@@ -264,6 +266,9 @@ where
                 }
             }
             let Some((extra, penalty)) = (self.weight)(next, false, remaining)? else {
+                if let Some(blocked) = self.blocked_edge {
+                    blocked(current.node, next, remaining)?;
+                }
                 continue;
             };
             let addition = if next == self.target && !self.config.target_cell_cost {
@@ -276,6 +281,14 @@ where
             } else {
                 self.config.orthogonal_step_cost
             };
+            let multiplier = if let Some(edge) = self.edge_multiplier {
+                edge(current.node, next, remaining)?
+            } else {
+                1
+            };
+            if multiplier == 0 {
+                continue;
+            }
             edges.push(Edge {
                 state: State {
                     node: next,
@@ -287,7 +300,9 @@ where
                         heading_index(current.node.cell, next.cell).expect("adjacent")
                     },
                 },
-                cost: u64::from(step).saturating_add(addition),
+                cost: u64::from(step)
+                    .saturating_mul(u64::from(multiplier.max(1)))
+                    .saturating_add(addition),
                 via_link: false,
             });
         }
@@ -300,7 +315,15 @@ where
             {
                 continue;
             }
+            if let Some(edge) = self.edge_multiplier
+                && edge(current.node, link.to, remaining)? == 0
+            {
+                continue;
+            }
             let Some((extra, penalty)) = (self.weight)(link.to, false, remaining)? else {
+                if let Some(blocked) = self.blocked_edge {
+                    blocked(current.node, link.to, remaining)?;
+                }
                 continue;
             };
             let addition = if link.to == self.target && !self.config.target_cell_cost {
@@ -331,6 +354,7 @@ impl SurfaceSearchWorkspace {
     pub(crate) fn link_checks(&self) -> usize {
         self.link_checks
     }
+    #[cfg(test)]
     pub(crate) fn find_surface_path(
         &mut self,
         map: &StaticMap,
@@ -339,9 +363,62 @@ impl SurfaceSearchWorkspace {
             bool,
         ),
         (profile, config): (&SearchProfile<'_>, &engine_schema::PathfindingDef),
-        (enabled, mut weight): (
+        (enabled, weight): (
             impl Fn(SurfaceNode) -> bool,
             impl FnMut(SurfaceNode, bool, &mut usize) -> Result<Option<(u64, u64)>, SearchFailure>,
+        ),
+        remaining: &mut usize,
+        path: &mut VecDeque<SurfacePathStep>,
+    ) -> Result<(), SearchFailure> {
+        self.find_surface_path_with_edges(
+            map,
+            ((start, target, initial_heading), teleport),
+            (profile, config),
+            (enabled, weight, None),
+            remaining,
+            path,
+        )
+    }
+
+    pub(crate) fn find_surface_path_with_edges(
+        &mut self,
+        map: &StaticMap,
+        ((start, target, initial_heading), teleport): (
+            (SurfaceNode, SurfaceNode, Option<u8>),
+            bool,
+        ),
+        (profile, config): (&SearchProfile<'_>, &engine_schema::PathfindingDef),
+        (enabled, weight, edge_multiplier): (
+            impl Fn(SurfaceNode) -> bool,
+            impl FnMut(SurfaceNode, bool, &mut usize) -> Result<Option<(u64, u64)>, SearchFailure>,
+            Option<super::EdgeMultiplier<'_>>,
+        ),
+        remaining: &mut usize,
+        path: &mut VecDeque<SurfacePathStep>,
+    ) -> Result<(), SearchFailure> {
+        self.find_surface_path_with_hooks(
+            map,
+            ((start, target, initial_heading), teleport),
+            (profile, config),
+            (enabled, weight, edge_multiplier, None),
+            remaining,
+            path,
+        )
+    }
+
+    pub(crate) fn find_surface_path_with_hooks(
+        &mut self,
+        map: &StaticMap,
+        ((start, target, initial_heading), teleport): (
+            (SurfaceNode, SurfaceNode, Option<u8>),
+            bool,
+        ),
+        (profile, config): (&SearchProfile<'_>, &engine_schema::PathfindingDef),
+        (enabled, mut weight, edge_multiplier, blocked_edge): (
+            impl Fn(SurfaceNode) -> bool,
+            impl FnMut(SurfaceNode, bool, &mut usize) -> Result<Option<(u64, u64)>, SearchFailure>,
+            Option<super::EdgeMultiplier<'_>>,
+            Option<super::BlockedEdge<'_>>,
         ),
         remaining: &mut usize,
         path: &mut VecDeque<SurfacePathStep>,
@@ -375,6 +452,8 @@ impl SurfaceSearchWorkspace {
             config,
             teleport,
             weight,
+            edge_multiplier,
+            blocked_edge,
             enabled,
             visits: &mut self.visits,
             links: &mut self.links,

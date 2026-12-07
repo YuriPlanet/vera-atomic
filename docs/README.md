@@ -1,6 +1,6 @@
 # VERA Atomic 文档总索引
 
-> 当前格式为 **Rules V34 / State Hash V46 / Replay V45**。[路线图](roadmap.md)记录历史基线、回放及各项验收边界。
+> 当前格式为 **Rules V35 / State Hash V46 / Replay V46**。[路线图](roadmap.md)记录历史基线、回放及各项验收边界。
 
 > [项目概览](../README.md) · [工程约束](../AGENTS.md) · [手测与四档测试](manual-testing.md)
 

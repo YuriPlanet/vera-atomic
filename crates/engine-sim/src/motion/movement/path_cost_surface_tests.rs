@@ -151,8 +151,10 @@ fn strict_surface_side_does_not_pass_through_crushable_contact() {
     let task = super::super::path_search::PathTask {
         job,
         corridor: None,
+        weighted_graph: None,
     };
-    let result = super::super::path_search::solve(&sim, &task, &mut SearchWorkspace::default());
+    let result =
+        super::super::path_search::solve(&sim, &task, &mut SearchWorkspace::default(), None);
     assert!(result.result.is_ok());
     assert_eq!(result.route.front_step().unwrap().node, node(7, 1, 0));
 }
@@ -193,8 +195,10 @@ fn surface_failure_diagnosis_distinguishes_congestion_from_static_disconnect() {
             &super::super::path_search::PathTask {
                 job,
                 corridor: None,
+                weighted_graph: None,
             },
             &mut SearchWorkspace::default(),
+            None,
         )
     };
     let congested = solve(job);
@@ -247,8 +251,10 @@ fn static_diagnosis_respects_structure_and_crushable_contact() {
             &super::super::path_search::PathTask {
                 job,
                 corridor: None,
+                weighted_graph: None,
             },
             &mut SearchWorkspace::default(),
+            None,
         );
         assert_eq!(outcome.static_unreachable, Some(expected));
     }

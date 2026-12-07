@@ -80,6 +80,13 @@ cargo run --locked -p engine-client --no-default-features --features app --bin v
 
 `Kind=Team` 可设置 `AvoidThreats=yes` 和 `ThreatAvoidanceCoefficient=数值`，在集结和攻移寻路时使用小队系数。二者缺省分别为 `no` 和 `0`；只有 `yes` 且系数非零才覆盖成员实体的系数。`no` 或 `0` 不覆盖实体自己的配置。系数是无符号 32 位整数；威胁由规则中实体的 `Threat.Strength` 和 `Threat.Range` 提供。此设置改变路径代价，不改变目标选择。
 
+无头运行时回归使用[地图、场景、规则和 AI INI 原稿](../crates/engine-client/tests/fixtures/ai-threat/)对照禁用、零系数和系数 4：小队提交实际集结与攻移命令，零系数与禁用逐帧状态哈希相同；两条路线到达相同目标，启用后绕过地图索引坐标对应的 4×4 威胁块。测试还将两种录像逐帧回放核对。这验证小场景地面寻路，不代表大规模性能或窗口手感。运行命令：
+
+```powershell
+cargo test --locked -p engine-client --no-default-features --features app --lib ini_team_avoid_threats_changes_actual_route_and_reaches_its_target -- --nocapture
+```
+
+
 
 | 旧数据 | 转写到现有 INI 的含义 |
 | --- | --- |

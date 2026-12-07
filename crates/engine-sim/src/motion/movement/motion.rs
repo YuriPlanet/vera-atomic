@@ -9,6 +9,7 @@ impl Sim {
     }
 
     pub(super) fn plan_motion_with_contact_limit(&mut self, contact_limit: usize) -> usize {
+        self.movement.passage_budget = contact_limit;
         self.movement.reservations.start(&self.movement.occupancy);
         let mut contact_budget = contact_limit;
         let mut contact_exhausted = false;
@@ -161,32 +162,34 @@ impl Sim {
                                     && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
                             })
                     };
-                    let invalid_transition = if placement.surface.0 != 0 {
-                        let profile = crate::search::SearchProfile {
-                            surfaces: locomotor.surfaces.0,
-                            corner_mode: self.rules.pathfinding.corner_mode,
-                            speed_by_land: &locomotor.speed_by_land,
-                            nav_clearance: locomotor.nav_clearance,
-                        };
-                        !crate::search::can_cross_surface(
-                            map,
-                            placement.node(),
-                            step.node,
-                            &profile,
-                            &|node| self.surface_enabled(node),
-                        )
-                    } else {
-                        !unit.straight
-                            && !straight::open_cross_configured(
+                    let invalid_transition = (!unit.straight
+                        && !self.path_cross_playable(entity, placement.node(), step.node))
+                        || if placement.surface.0 != 0 {
+                            let profile = crate::search::SearchProfile {
+                                surfaces: locomotor.surfaces.0,
+                                corner_mode: self.rules.pathfinding.corner_mode,
+                                speed_by_land: &locomotor.speed_by_land,
+                                nav_clearance: locomotor.nav_clearance,
+                            };
+                            !crate::search::can_cross_surface(
                                 map,
-                                from,
-                                to,
-                                locomotor.surfaces.0,
-                                &locomotor.speed_by_land,
-                                (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
-                                |_| false,
+                                placement.node(),
+                                step.node,
+                                &profile,
+                                &|node| self.surface_enabled(node),
                             )
-                    };
+                        } else {
+                            !unit.straight
+                                && !straight::open_cross_configured(
+                                    map,
+                                    from,
+                                    to,
+                                    locomotor.surfaces.0,
+                                    &locomotor.speed_by_land,
+                                    (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
+                                    |_| false,
+                                )
+                        };
                     let from_allowed = if placement.surface.0 == 0 {
                         allows(from)
                     } else {

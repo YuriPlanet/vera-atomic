@@ -10,10 +10,19 @@ impl Sim {
         jobs: &mut Vec<PathTask>,
         claims: &mut Option<Vec<(HouseId, CellCoord, u32)>>,
         deferred: &mut Vec<(u64, SlotHandle)>,
+        threat_snapshot: &mut Option<crate::threat::ThreatSnapshot>,
     ) {
         if jobs.is_empty() {
             return;
         }
+        self.movement.work.search_batches += 1;
+        if threat_snapshot.is_none() {
+            *threat_snapshot = threat::for_batch(self, jobs);
+            if threat_snapshot.is_some() {
+                self.movement.work.threat_snapshot_builds += 1;
+            }
+        }
+        corridor::prepare_graphs(self, jobs);
         self.movement.work.search_batch_peak = self.movement.work.search_batch_peak.max(jobs.len());
         let configured = match self.movement.search_worker_count {
             0 => 4,
@@ -29,11 +38,12 @@ impl Sim {
         let chunk = jobs.len().div_ceil(count);
         if count == 1 {
             for (job, result) in jobs.iter().zip(results.iter_mut()) {
-                *result = Some(solve(self, job, &mut scratch[0]));
+                *result = Some(solve(self, job, &mut scratch[0], threat_snapshot.as_ref()));
             }
         } else {
             self.movement.work.search_parallel_batches += 1;
             let view: &Sim = self;
+            let snapshot = threat_snapshot.as_ref();
             std::thread::scope(|scope| {
                 for ((job_chunk, result_chunk), worker) in jobs
                     .chunks(chunk)
@@ -42,7 +52,7 @@ impl Sim {
                 {
                     scope.spawn(move || {
                         for (job, result) in job_chunk.iter().zip(result_chunk) {
-                            *result = Some(solve(view, job, worker));
+                            *result = Some(solve(view, job, worker, snapshot));
                         }
                     });
                 }
@@ -51,7 +61,10 @@ impl Sim {
         self.movement.search_workers = scratch;
         results.sort_unstable_by_key(|result| result.as_ref().expect("job completed").job.entity);
         for result in results {
-            let outcome = self.retry_surface_projection(result.take().expect("job completed"));
+            let outcome = self.retry_surface_projection(
+                result.take().expect("job completed"),
+                threat_snapshot.as_ref(),
+            );
             self.commit_path_result(outcome, claims, deferred);
         }
         jobs.clear();
@@ -59,7 +72,11 @@ impl Sim {
 
     /// Projection is resolved after prior slots commit so that lease claims are current.
     /// Each fallback is solved on an immutable worker with the same remaining budget.
-    fn retry_surface_projection(&mut self, mut outcome: PathResult) -> PathResult {
+    fn retry_surface_projection(
+        &mut self,
+        mut outcome: PathResult,
+        snapshot: Option<&crate::threat::ThreatSnapshot>,
+    ) -> PathResult {
         let Some((start, requested_node, heading)) = outcome.job.surface else {
             return outcome;
         };
@@ -138,12 +155,13 @@ impl Sim {
             let task = PathTask {
                 job,
                 corridor: None,
+                weighted_graph: None,
             };
             let mut scratch = self.movement.search_workers.pop().unwrap_or_default();
             let mut next = std::thread::scope(|scope| {
                 let view: &Sim = self;
                 scope
-                    .spawn(|| solve(view, &task, &mut scratch))
+                    .spawn(|| solve(view, &task, &mut scratch, snapshot))
                     .join()
                     .expect("surface fallback worker")
             });
@@ -154,6 +172,8 @@ impl Sim {
             next.smooth_checks += outcome.smooth_checks;
             next.astar_pops += outcome.astar_pops;
             next.link_checks += outcome.link_checks;
+            next.detached_retries += outcome.detached_retries;
+            next.detached_successes += outcome.detached_successes;
             outcome = next;
             if outcome.result != Err(SearchFailure::NoPath) {
                 return outcome;
@@ -179,6 +199,8 @@ impl Sim {
             ran_astar,
             corridor_search,
             corridor_fallback,
+            detached_retries,
+            detached_successes,
             cost_checks,
             cache_hits,
             trace_work,
@@ -199,6 +221,8 @@ impl Sim {
         self.movement.work.searches_by_urgency[urgency] += usize::from(ran_astar);
         self.movement.work.corridor_searches += usize::from(corridor_search);
         self.movement.work.corridor_fallbacks += usize::from(corridor_fallback);
+        self.movement.work.corridor_detach_retries += detached_retries;
+        self.movement.work.corridor_detach_successes += detached_successes;
         self.movement.work.path_cost_checks += cost_checks;
         self.movement.work.path_cost_cache_hits += cache_hits;
         self.movement.work.straight_checks += trace_work;

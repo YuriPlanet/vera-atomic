@@ -15,7 +15,7 @@ pub(super) struct PathCostContext<'a> {
 }
 
 fn scale_cost(cost: u64, step: u32) -> u64 {
-    cost * u64::from(step)
+    cost.saturating_mul(u64::from(step))
 }
 
 fn can_advance(
@@ -144,12 +144,65 @@ impl Sim {
         checks: &mut usize,
     ) -> Result<Option<u64>, SearchFailure> {
         spend(remaining, checks)?;
-        if context.nonexclusive {
-            return Ok(Some(0));
+        let mut authored_occupants = None;
+        let mut authored_cost = 0_u64;
+        let mut prospective = [None; 5];
+        if !self.rules.pathfinding.passage_rules.is_empty() {
+            let occupants = self.movement.occupants_node(node);
+            authored_occupants = Some(occupants);
+            for &target in self.nonexclusive.entries(node) {
+                if target == context.mover
+                    || context.excluded.binary_search(&target).is_ok()
+                    || !self.is_alive_slot(target)
+                {
+                    continue;
+                }
+                spend(remaining, checks)?;
+                let before = *remaining;
+                let decision = self
+                    .resolve_path_passage_slot(context.mover, target, remaining)
+                    .map_err(|_| SearchFailure::Budget)?;
+                *checks += before - *remaining;
+                match decision {
+                    Some(engine_schema::PassageDecision::Block) => return Ok(None),
+                    Some(
+                        engine_schema::PassageDecision::Cost(value)
+                        | engine_schema::PassageDecision::Prospective(value),
+                    ) => authored_cost = authored_cost.saturating_add(u64::from(value)),
+                    None => {}
+                }
+            }
+            for (index, target) in occupants.iter().copied().enumerate() {
+                let Some(target) = target else { continue };
+                if target == context.mover || context.excluded.binary_search(&target).is_ok() {
+                    continue;
+                }
+                if !self.is_alive_slot(target) {
+                    return Ok(None);
+                }
+                let before = *remaining;
+                let decision = self
+                    .resolve_path_passage_slot(context.mover, target, remaining)
+                    .map_err(|_| SearchFailure::Budget)?;
+                *checks += before - *remaining;
+                match decision {
+                    Some(engine_schema::PassageDecision::Block) => return Ok(None),
+                    Some(engine_schema::PassageDecision::Cost(value)) => {
+                        authored_cost = authored_cost.saturating_add(u64::from(value))
+                    }
+                    Some(engine_schema::PassageDecision::Prospective(value)) => {
+                        authored_cost = authored_cost.saturating_add(u64::from(value));
+                        prospective[index] = Some(target);
+                    }
+                    None => {}
+                }
+            }
         }
         // A compatible open sub-slot is a genuinely free destination, even
         // when other actors occupy or reserve the same cell.
-        let free = if context.excluded.is_empty() {
+        let free = if context.nonexclusive {
+            true
+        } else if context.excluded.is_empty() {
             self.movement
                 .select_lease_node(node, context.access, Some(context.mover), None)
                 .is_some()
@@ -164,14 +217,34 @@ impl Sim {
             snapshot.select(context.access, None).is_some()
         };
         if free {
-            return Ok(Some(0));
+            return Ok(Some(authored_cost));
         }
-        let occupants = self.movement.occupants_node(node);
+        let occupants = authored_occupants.unwrap_or_else(|| self.movement.occupants_node(node));
+        for target in prospective.iter().copied().flatten() {
+            if !self
+                .actual_ground_occupants_node(node)
+                .contains(&Some(target))
+                || self.has_attempted_contact_node(context.mover, node, target)
+            {
+                return Ok(None);
+            }
+            let before = *remaining;
+            let allowed = self
+                .prospective_contact_allowed(context.mover, target, remaining)
+                .map_err(|_| SearchFailure::Budget)?;
+            *checks += before - *remaining;
+            if !allowed {
+                return Ok(None);
+            }
+        }
         let mut cost = 0;
         let mut has_enemy = false;
         let mut visited = false;
         for target in occupants.into_iter().flatten() {
             if target == context.mover || context.excluded.binary_search(&target).is_ok() {
+                continue;
+            }
+            if prospective.contains(&Some(target)) {
                 continue;
             }
             if visited {
@@ -216,6 +289,7 @@ impl Sim {
                 for target in occupants.into_iter().flatten().filter(|&target| {
                     target != context.mover
                         && context.excluded.binary_search(&target).is_err()
+                        && !prospective.contains(&Some(target))
                         && !self.allied(context.mover, target)
                 }) {
                     let Some(id) = self.effective_ground_locomotor(target).ok().flatten() else {
@@ -247,7 +321,7 @@ impl Sim {
                 cost = cost.max(u64::from(self.rules.pathfinding.enemy_occupied_cost));
             }
         }
-        Ok(Some(cost))
+        Ok(Some(cost.saturating_add(authored_cost)))
     }
 
     fn allied_occupancy_cost(
@@ -339,6 +413,9 @@ impl Sim {
         checks: &mut usize,
     ) -> Result<bool, SearchFailure> {
         let map = self.map.as_ref().expect("ground path has a map");
+        if map.has_outside_playable_cells() && !self.path_cell_playable(context.mover, node) {
+            return Ok(true);
+        }
         if !self.surface_enabled(node)
             || (context.profile.nav_clearance > 1
                 && map.clearance(node) < context.profile.nav_clearance)
@@ -349,11 +426,12 @@ impl Sim {
         {
             return Ok(true);
         }
-        if context.nonexclusive
-            || self
-                .movement
-                .select_lease_node(node, context.access, Some(context.mover), None)
-                .is_some()
+        if self.rules.pathfinding.passage_rules.is_empty()
+            && (context.nonexclusive
+                || self
+                    .movement
+                    .select_lease_node(node, context.access, Some(context.mover), None)
+                    .is_some())
         {
             return Ok(false);
         }
@@ -387,6 +465,14 @@ impl Sim {
         remaining: &mut usize,
         checks: &mut usize,
     ) -> Result<Option<(u64, u64)>, SearchFailure> {
+        if self
+            .map
+            .as_ref()
+            .is_some_and(|map| map.has_outside_playable_cells())
+            && !self.path_cell_playable(context.mover, node)
+        {
+            return Ok(None);
+        }
         let cell = node.cell;
         let Some(cost) = self.occupancy_cost_node(context, node, false, remaining, checks)? else {
             return Ok(None);
@@ -463,298 +549,5 @@ impl Sim {
 mod surface_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn additive_costs_use_whole_orthogonal_steps() {
-        for step in [10_u32, 1000] {
-            for units in [1_u64, 4, 8, 20, 60, 1000, u64::from(u32::MAX)] {
-                assert_eq!(scale_cost(units, step), units * u64::from(step));
-            }
-        }
-    }
-    #[test]
-    fn ini_enemy_and_crushable_costs_scale_and_only_contact_destroys() {
-        for step in [10_u32, 1000] {
-            for (name, expected, destroyed) in [("Mobile", 20_u64, false), ("Crushable", 60, true)]
-            {
-                let ini = format!(
-                    "[Pathfinding]\nOrthogonalStepCost={step}\nDiagonalStepCost={step}\nEnemyOccupiedCost=20\nCrushableCost=60\nBlockedNeighborPenalty=0\n[Tag:Crush]\n[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\nCrushTags=Crush\n[Locomotor:Mobile]\nMode=GroundTrack\nSpeed=1\n[Entity:Mover]\nLocomotor=Track\nComponents=Transform,CommandQueue,EcaHost\nEvents=Touch\n[Entity:Mobile]\nLocomotor=Mobile\n[Entity:Crushable]\nTags=Crush\n[Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n"
-                );
-                let compiled = engine_schema::compile_ini("enemy-cost.ini", &ini).unwrap();
-                let mover_type = compiled.symbols.template("Mover").unwrap();
-                let target_type = compiled.symbols.template(name).unwrap();
-                let terrain = engine_map::TerrainCell {
-                    land_type: 0,
-                    height: 0,
-                    blocked: false,
-                    edges: 15,
-                };
-                let map = std::sync::Arc::new(
-                    StaticMap::from_cells(
-                        (0..3)
-                            .flat_map(|y| (0..3).map(move |x| (CellCoord { x, y }, terrain)))
-                            .collect(),
-                    )
-                    .unwrap(),
-                );
-                let houses = vec![
-                    HouseSetup {
-                        side: 0,
-                        alliance: 0,
-                    },
-                    HouseSetup {
-                        side: 0,
-                        alliance: 1,
-                    },
-                ];
-                let mut sim = Sim::try_new_on_map(compiled.rules, houses, map).unwrap();
-                let point = |x| Position::at_cell_center(CellCoord { x, y: 0 });
-                sim.step(&[
-                    Command::Spawn {
-                        template: mover_type,
-                        house: HouseId(0),
-                        position: point(0),
-                    },
-                    Command::Spawn {
-                        template: target_type,
-                        house: HouseId(1),
-                        position: point(1),
-                    },
-                ])
-                .unwrap();
-                let ids: Vec<_> = sim.entities().collect();
-                let mover = sim.registry.get(ids[0]).unwrap();
-                let locomotor = &sim.rules.locomotors
-                    [sim.effective_ground_locomotor(mover).unwrap().unwrap().0 as usize];
-                let profile = SearchProfile {
-                    surfaces: locomotor.surfaces.0,
-                    speed_by_land: &locomotor.speed_by_land,
-                    corner_mode: sim.rules.pathfinding.corner_mode,
-                    nav_clearance: locomotor.nav_clearance,
-                };
-                let context = PathCostContext {
-                    mover,
-                    excluded: &[],
-                    profile: &profile,
-                    nonexclusive: false,
-                    urgency: 0,
-                    access: sim.ground_access(mover),
-                };
-                assert_eq!(
-                    sim.path_cell_cost(&context, CellCoord { x: 1, y: 0 }, &mut 1000, &mut 0)
-                        .unwrap(),
-                    Some((expected * u64::from(step), 0))
-                );
-                assert_eq!(
-                    sim.path_goal_blocked(&context, CellCoord { x: 1, y: 0 }, &mut 1000, &mut 0),
-                    Ok(false)
-                );
-                sim.step(&[Command::Move {
-                    house: HouseId(0),
-                    entities: vec![ids[0]],
-                    target: CellCoord { x: 1, y: 0 },
-                    append: false,
-                }])
-                .unwrap();
-                for _ in 0..8 {
-                    sim.step(&[]).unwrap();
-                }
-                assert_eq!(!sim.entities().any(|id| id == ids[1]), destroyed);
-                if !destroyed {
-                    assert_ne!(
-                        sim.position(ids[0]).unwrap().cell_floor(),
-                        CellCoord { x: 1, y: 0 }
-                    );
-                }
-            }
-        }
-    }
-    #[test]
-    fn moving_teleporter_uses_modifier_even_when_speed_product_rounds_to_zero() {
-        let rules = engine_schema::compile_ini(
-            "teleporter.ini",
-            "[Locomotor:Warp]\nMode=Teleport\nSpeed=0.0000000003\n[Entity:Warp]\nLocomotor=Warp\n",
-        )
-        .unwrap();
-        let id = rules.rules.templates()[0].locomotor.unwrap();
-        let locomotor = &rules.rules.locomotors[id.0 as usize];
-        let unit = Unit::default();
-        assert_eq!(locomotor.speed, Some(1));
-        assert!(can_advance(locomotor, Some(&unit), true, 1));
-        assert!(!can_advance(locomotor, Some(&unit), true, 0));
-        assert!(!can_advance(locomotor, Some(&unit), false, 1));
-    }
-    #[test]
-    fn ini_ally_costs_scale_in_all_urgency_stages() {
-        for step in [10_u32, 1000] {
-            let ini = format!(
-                "[Pathfinding]\nOrthogonalStepCost={step}\nDiagonalStepCost={step}\nMovingAllyCost=1\nJammedAllyCost=4\nIdleAllyCost=8\nRouteAroundAllyCost=1000\nBlockedNeighborPenalty=0\n[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\n[Entity:Unit]\nLocomotor=Track\nComponents=Transform,CommandQueue\n"
-            );
-            let compiled = engine_schema::compile_ini("ally-cost.ini", &ini).unwrap();
-            let template = compiled.symbols.template("Unit").unwrap();
-            let ground = engine_map::TerrainCell {
-                land_type: 0,
-                height: 0,
-                blocked: false,
-                edges: 15,
-            };
-            let map = std::sync::Arc::new(
-                StaticMap::from_cells(
-                    (0..3)
-                        .flat_map(|y| (0..4).map(move |x| (CellCoord { x, y }, ground)))
-                        .collect(),
-                )
-                .unwrap(),
-            );
-            let mut sim = Sim::try_new_on_map(
-                compiled.rules,
-                vec![HouseSetup {
-                    side: 0,
-                    alliance: 0,
-                }],
-                map,
-            )
-            .unwrap();
-            let point = |x| Position::at_cell_center(CellCoord { x, y: 0 });
-            sim.step(&[
-                Command::Spawn {
-                    template,
-                    house: HouseId(0),
-                    position: point(0),
-                },
-                Command::Spawn {
-                    template,
-                    house: HouseId(0),
-                    position: point(1),
-                },
-            ])
-            .unwrap();
-            let ids: Vec<_> = sim.entities().collect();
-            let mover = sim.registry.get(ids[0]).unwrap();
-            let ally = sim.registry.get(ids[1]).unwrap();
-            let evaluate = |sim: &Sim, urgency| {
-                let locomotor = &sim.rules.locomotors
-                    [sim.effective_ground_locomotor(mover).unwrap().unwrap().0 as usize];
-                let profile = SearchProfile {
-                    surfaces: locomotor.surfaces.0,
-                    speed_by_land: &locomotor.speed_by_land,
-                    corner_mode: sim.rules.pathfinding.corner_mode,
-                    nav_clearance: locomotor.nav_clearance,
-                };
-                let context = PathCostContext {
-                    mover,
-                    excluded: &[],
-                    profile: &profile,
-                    nonexclusive: false,
-                    urgency,
-                    access: sim.ground_access(mover),
-                };
-                sim.path_cell_cost(&context, CellCoord { x: 1, y: 0 }, &mut 1000, &mut 0)
-                    .unwrap()
-            };
-            assert_eq!(evaluate(&sim, 0), Some((8 * u64::from(step), 0)));
-            sim.install_movement_order(
-                ally,
-                vec![CellCoord { x: 3, y: 0 }],
-                false,
-                OrderKind::Move,
-            );
-            sim.movement
-                .units
-                .get_mut(ally.slot)
-                .unwrap()
-                .path
-                .set_single_node(engine_map::SurfaceNode {
-                    surface: engine_map::SurfaceId(0),
-                    cell: CellCoord { x: 2, y: 0 },
-                });
-            assert_eq!(evaluate(&sim, 0), Some((u64::from(step), 0)));
-            assert_eq!(evaluate(&sim, 1), Some((4 * u64::from(step), 0)));
-            assert_eq!(evaluate(&sim, 2), Some((1000 * u64::from(step), 0)));
-        }
-    }
-    #[test]
-    fn ini_blocked_neighbor_penalty_scales_by_orthogonal_step() {
-        for step in [10_u32, 1000] {
-            let ini = format!(
-                "[Pathfinding]\nOrthogonalStepCost={step}\nDiagonalStepCost={step}\nBlockedNeighborPenalty=3\n[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\n[Status:Stop]\nModifiers=MoveSpeed(0)\n[Event:ApplyStop]\nEvent=OnSpawn\nEffect=Eff_ApplyStatus(Self,Stop)\n[Entity:Mover]\nLocomotor=Track\nComponents=Transform,CommandQueue\n[Entity:Stopped]\nLocomotor=Track\nComponents=Transform,EcaHost\nEvents=ApplyStop\n"
-            );
-            let compiled = engine_schema::compile_ini("blocked-neighbor.ini", &ini).unwrap();
-            let mover_type = compiled.symbols.template("Mover").unwrap();
-            let blocker_type = compiled.symbols.template("Stopped").unwrap();
-            let ground = engine_map::TerrainCell {
-                land_type: 0,
-                height: 0,
-                blocked: false,
-                edges: 15,
-            };
-            let map = std::sync::Arc::new(
-                StaticMap::from_cells(
-                    (0..4)
-                        .flat_map(|y| (0..4).map(move |x| (CellCoord { x, y }, ground)))
-                        .collect(),
-                )
-                .unwrap(),
-            );
-            let mut sim = Sim::try_new_on_map(
-                compiled.rules,
-                vec![HouseSetup {
-                    side: 0,
-                    alliance: 0,
-                }],
-                map,
-            )
-            .unwrap();
-            sim.step(&[
-                Command::Spawn {
-                    template: mover_type,
-                    house: HouseId(0),
-                    position: Position::at_cell_center(CellCoord { x: 0, y: 0 }),
-                },
-                Command::Spawn {
-                    template: blocker_type,
-                    house: HouseId(0),
-                    position: Position::at_cell_center(CellCoord { x: 1, y: 2 }),
-                },
-            ])
-            .unwrap();
-            let mover = sim.registry.get(sim.entities().next().unwrap()).unwrap();
-            let locomotor = &sim.rules.locomotors
-                [sim.effective_ground_locomotor(mover).unwrap().unwrap().0 as usize];
-            let profile = SearchProfile {
-                surfaces: locomotor.surfaces.0,
-                speed_by_land: &locomotor.speed_by_land,
-                corner_mode: sim.rules.pathfinding.corner_mode,
-                nav_clearance: locomotor.nav_clearance,
-            };
-            let context = PathCostContext {
-                mover,
-                excluded: &[],
-                profile: &profile,
-                nonexclusive: false,
-                urgency: 0,
-                access: sim.ground_access(mover),
-            };
-            assert_eq!(
-                sim.path_goal_blocked(&context, CellCoord { x: 1, y: 2 }, &mut 1000, &mut 0),
-                Ok(true)
-            );
-            assert_eq!(
-                sim.path_cell_cost(&context, CellCoord { x: 1, y: 1 }, &mut 1000, &mut 0)
-                    .unwrap(),
-                Some((0, 3 * u64::from(step)))
-            );
-            let blocker = sim.registry.get(sim.entities().nth(1).unwrap()).unwrap();
-            let excluded = [blocker];
-            let selected = PathCostContext {
-                excluded: &excluded,
-                ..context
-            };
-            assert_eq!(
-                sim.path_goal_blocked(&selected, CellCoord { x: 1, y: 2 }, &mut 1000, &mut 0),
-                Ok(false)
-            );
-        }
-    }
-}
+#[path = "path_cost_tests.rs"]
+mod tests;

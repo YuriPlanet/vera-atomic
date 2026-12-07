@@ -31,7 +31,8 @@ impl Sim {
             surface,
             cell: target,
         };
-        if !self.surface_enabled(target_node)
+        if (map.has_outside_playable_cells() && !self.path_cell_playable(entity, target_node))
+            || !self.surface_enabled(target_node)
             || !map
                 .surface_cell(target_node)
                 .is_some_and(|cell| !cell.blocked)
@@ -56,7 +57,8 @@ impl Sim {
         let nonexclusive = self.nonexclusive_entity(entity);
         let mut available = |cell| {
             let node = engine_map::SurfaceNode { surface, cell };
-            if !self.surface_enabled(node)
+            if (map.has_outside_playable_cells() && !self.path_cell_playable(entity, node))
+                || !self.surface_enabled(node)
                 || (locomotor.nav_clearance > 1 && map.clearance(node) < locomotor.nav_clearance)
                 || !map.surface_cell(node).is_some_and(|c| {
                     c.allows_surface(locomotor.surfaces.0)

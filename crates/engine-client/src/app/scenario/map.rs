@@ -469,3 +469,112 @@ mod outside_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod outside_edge_tests {
+    use super::*;
+    use crate::app::session::{RuleLayerFile, ScenarioSession};
+    use engine_map::CellCoord;
+
+    // Two outside authored cells: (26,10) adjoins the inside anchor (25,10),
+    // while (1,1) carries an outside-anchored structure.
+    const MAP: &str = "[Map]\nTheater=NEWURBAN\nSize=0,0,20,20\nLocalSize=0,0,20,20\n[Basic]\nNewINIFormat=4\n[IsoMapPack5]\n1=MAAsAD0OAA4A/////wAAAA0ADgD/////AAAAGgAKAP////8AAAABAAEA/////wAAABEAAA==\n[Structures]\n0=Neutral,BUILDING,256,25,10,64\n1=Neutral,BUILDING,256,1,1,64\n";
+    const SCENE: &str = "[Retail]\nNeutralHouse=1\nNeutralTemplate=Marker\nOreResource=Ore\nGemResource=Gems\nOreAmount=1\nGemAmount=1\nOreOverlays=TIB01\nGemOverlays=GEM01\n[RetailStructure:BUILDING]\nTemplate=Building\n[RetailOwner:Neutral]\nHouse=1\n[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=0\nAlliance=1\n[Spawn:Scout]\nTemplate=Scout\nHouse=0\nCell=11,15\n";
+    const RULES: &str = "[Tag:PermitOutside]\n[Pathfinding]\nOutsidePlayableTag=PermitOutside\n[Entity:Marker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=Neutralize\n[Event:Neutralize]\nEvent=OnSpawn\nEffect=Eff_DefeatHouse(OwnerHouse),Eff_DestroyEntity(Self)\n[Entity:Building]\nFootprint=Rect(2,1)\nVitality.MaxHP=200\n[Entity:Scout]\nTags=PermitOutside\n[TileResource:Ore]\nCapacity=10\nInterval=10\n[TileResource:Gems]\nCapacity=10\nInterval=10\n";
+
+    #[test]
+    fn native_inside_anchor_spawns_across_edge_without_static_self_blocking() {
+        let source = Synthetic::new().unwrap();
+        let scene = SceneFile::parse("scene.ini", SCENE).unwrap();
+        let layer = RuleLayerFile::new("rules.ini".into(), RULES.into());
+        let initial = engine_map::retail::project_scenario_map(
+            "edge.ini",
+            MAP.as_bytes(),
+            &source,
+            &ProjectionOptions::default(),
+        )
+        .unwrap();
+        let inside = CellCoord { x: 25, y: 10 };
+        let edge = CellCoord { x: 26, y: 10 };
+        let outside = CellCoord { x: 1, y: 1 };
+        // In explicit-cell imports, a missing interior tile is still inside
+        // LocalSize and must not turn its structure into an outside blocker.
+        let sparse =
+            engine_map::retail::project_map("sparse.ini", MAP.as_bytes(), &source).unwrap();
+        assert_eq!(sparse.map.is_playable(inside), None);
+        assert!(sparse.playable_area_contains(inside));
+        assert!(
+            !outside_configuration(&sparse, Some(&scene), Some(&layer))
+                .unwrap()
+                .unwrap()
+                .contains(&edge)
+        );
+        assert_eq!(initial.map.is_playable(inside), Some(true));
+        assert!(initial.map.cell(edge).is_none());
+        assert!(!initial.playable_area_contains(edge));
+        let outside_cells = outside_configuration(&initial, Some(&scene), Some(&layer))
+            .unwrap()
+            .unwrap();
+        assert!(outside_cells.contains(&outside));
+        assert!(
+            !outside_cells.contains(&edge),
+            "inside anchor is handled by its live entity"
+        );
+        let options = ProjectionOptions {
+            retain_outside_playable: true,
+            outside_structure_cells: outside_cells,
+            ..ProjectionOptions::default()
+        };
+        let retained = || {
+            engine_map::retail::project_scenario_map("edge.ini", MAP.as_bytes(), &source, &options)
+                .unwrap()
+        };
+        let map = retained();
+        assert_eq!(map.map.is_playable(edge), Some(false));
+        assert!(!map.map.cell(edge).unwrap().blocked);
+        assert!(map.map.cell(outside).unwrap().blocked);
+        let session = ScenarioSession::from_retail_scene(map, Some(&layer), &scene).unwrap();
+        let template = session.host.symbols().template("Building").unwrap();
+        let buildings = session
+            .host
+            .sim()
+            .entities()
+            .filter(|&id| session.host.sim().template(id) == Some(template))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            buildings.len(),
+            1,
+            "outside structure must not become a live entity"
+        );
+        assert_eq!(
+            session
+                .host
+                .sim()
+                .position(buildings[0])
+                .unwrap()
+                .cell_floor(),
+            inside
+        );
+        let occupied_scene = SceneFile::parse(
+            "occupied.ini",
+            &format!("{SCENE}[Spawn:Conflict]\nTemplate=Scout\nHouse=0\nCell=26,10\n"),
+        )
+        .unwrap();
+        let without_inside = MAP.replace("0=Neutral,BUILDING,256,25,10,64\n", "");
+        let control = engine_map::retail::project_scenario_map(
+            "control.ini",
+            without_inside.as_bytes(),
+            &source,
+            &options,
+        )
+        .unwrap();
+        assert!(
+            ScenarioSession::from_retail_scene(control, Some(&layer), &occupied_scene).is_ok(),
+            "tagged unit must be admitted when no live building owns the cell"
+        );
+        assert!(
+            ScenarioSession::from_retail_scene(retained(), Some(&layer), &occupied_scene).is_err(),
+            "the live building must own its entire footprint"
+        );
+    }
+}

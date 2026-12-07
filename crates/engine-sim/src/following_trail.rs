@@ -223,11 +223,11 @@ mod runtime_gate_test {
     use crate::Sim;
 
     #[test]
-    fn nonzero_ini_is_rejected_until_search_execution_exists() {
+    fn nonzero_ini_is_accepted_by_the_search_runner() {
         let rules =
             engine_schema::compile_ini("trail", "[Pathfinding]\nFollowingTrailMultiplier=2\n")
                 .unwrap()
                 .rules;
-        assert!(Sim::try_new(rules, 1).is_err());
+        assert!(Sim::try_new(rules, 1).is_ok());
     }
 }

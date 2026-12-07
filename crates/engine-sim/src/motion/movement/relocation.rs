@@ -102,6 +102,7 @@ impl Sim {
             let nonexclusive = self.nonexclusive_entity(entity);
             let node = engine_map::SurfaceNode { surface, cell };
             if !self.surface_enabled(node)
+                || (map.has_outside_playable_cells() && !self.path_cell_playable(entity, node))
                 || locomotor
                     .is_some_and(|l| l.nav_clearance > 1 && map.clearance(node) < l.nav_clearance)
                 || map.surface_cell(node).is_none_or(|terrain| {

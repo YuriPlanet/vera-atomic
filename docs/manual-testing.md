@@ -63,6 +63,40 @@ cargo test --locked -p engine-client --no-default-features --features app --lib 
 
 一次本地无头采样中，开放场景两档均为 37 个移动帧、18.357560 格、朝向变化 0 次；Loose 围墙场景两档均为 17 帧、8.246641 格、朝向变化 1 次；Strict 围墙场景低对角档绕经 `y=56`，19 帧、9.171289 格、朝向变化 2 次，几何档绕经 `y=53`，17 帧、8.235172 格、朝向变化 1 次。这里的朝向变化是仿真方向字段的帧间变化，距离是 XY 位移累加；这些数字只覆盖该场景和当次代码，不是窗口手感或规模性能结论。
 
+## 威胁规避对照（窗口待人工观察）
+
+以下可选场景保留默认沙盒与录像配置。两辆车使用相同的 Track 移动器：`HeavyTank` 从 `(82,54)` 出生，威胁系数为 0；`HTNK` 从 `(82,55)` 出生，系数为 1。敌方固定的目标车辆位于 `(88,54)`，威胁强度为 100、范围为 0，自己不发射武器，也不占格。它提供威胁代价，不是墙；本例中受到影响的 4×4 区域为 `x=88..91, y=52..55`。
+
+```powershell
+$scenario = 'crates/engine-client/scenarios/yr-sandbox'
+cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox --assets $env:VERA_ASSET_ROOT --scene "$scenario/threat-demo-scene.ini" --rules "$scenario/threat-demo-rules.ini"
+```
+
+先单独选中 `(82,54)` 的 HeavyTank，点击 `(95,54)` 标记步兵左上方紧邻空格 `(94,54)`，等待到达；再单独选中 `(82,55)` 的 HTNK，点击另一名标记步兵左上方紧邻空格 `(94,55)`。无头对照中前车沿 `y=54` 穿过受威胁区域，后车先绕到 `y=57` 再从南侧返回，均到达目标；注意不要点击标记步兵或敌车本体。这是当前规则和地图上的路线示例，并非对任何威胁场景保证固定走向。观察窗口时请记录两辆车是否可辨认、点击是否容易、绕行与转向的实际观感。
+
+规则与出生配置分别见 [威胁对照规则](../crates/engine-client/scenarios/yr-sandbox/threat-demo-rules.ini) 和 [出生配置](../crates/engine-client/scenarios/yr-sandbox/threat-demo-scene.ini)。以下无头测试通过真实 app 场景加载、玩家选择生成的普通 Move 与模拟执行，检查二者到达及是否进入威胁区域；它不验证窗口拾取、画面或实际手感。本次尚未进行真人窗口验收。
+
+```powershell
+cargo test --locked -p engine-client --no-default-features --features app --lib sandbox_threat_demo_real_scene_distinguishes_routes -- --nocapture
+```
+
+外域准入使用纯 INI 的 `[Pathfinding] OutsidePlayableTag=Permit` 和实体当前 `Permit` 标签；地图还须包含实际著作的可玩边界外地形，缺失的格子不能行走。可重复的内存地图与配置见 [外域回归](../crates/engine-sim/tests/outside_playable.rs)，测试覆盖有无标签、标签撤销后的回域和缺格；默认 `yrsandbox.map` 的上述威胁对照不作为外域窗口样例。地图导入与场景装配入口见[无素材无头投影](#无素材无头投影)。
+
+## 同盟通行门（窗口待人工观察）
+
+以下可选场景中，`LightVehicle` 从 `(82,54)` 出生，同盟目标车辆作为门占据 `(85,54)`，标记步兵位于 `(89,54)`。保持单位不动时门仍在、资金不变；选中 LightVehicle，点击标记步兵左上方紧邻空格 `(88,54)`。车辆到达门前 `(84,54)` 后，同盟门因接触事件被移除，玩家资金加 1；车辆随后取得空出的门格并驶向目标。这里用通用销毁效果模拟一次性开门，不会自动复原。
+
+```powershell
+$scenario = 'crates/engine-client/scenarios/yr-sandbox'
+cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox --assets $env:VERA_ASSET_ROOT --scene "$scenario/passage-demo-scene.ini" --rules "$scenario/passage-demo-rules.ini"
+```
+
+[通行规则](../crates/engine-client/scenarios/yr-sandbox/passage-demo-rules.ini)使用 `PassageRules=Rule(Any,TargetVehicle,Ally,Any,Prospective(1))`，并给移动单位配置 `OnContact`；真实进入仍需门被清除和正常占格事务成功。该样例设置斜向代价以便观察门，其他地图上单位可能选择绕行。以下 app 无头回归从选择生成普通移动命令，验证门在车辆进入 `(85,54)` 前移除、资金增量及最终到达；窗口选取、单位辨识和实际观感尚未人工验证。
+
+```powershell
+cargo test --locked -p engine-client --no-default-features --features app --lib sandbox_allied_gate_opens_on_contact_before_cell_entry -- --nocapture
+```
+
 ## 双层表面与周期通行性（窗口待人工观察）
 
 使用同一张原创地图和纯 INI 对照，地面和表面 7 的坦克从同一格 `(84,54)` 出生，桥面两端由四条有向链接连接。计时器每 150 帧交替禁用和启用表面；禁用使用 `Destroy` 处置其上仍存活的单位，侧栏资金随禁用减 1、启用加 1，以便观察循环。保持两辆坦克不动时，首次禁用后桥面坦克消失、地面坦克保留；修复不会自动重生已销毁的单位。客户端速度按 15 TPS 基准计算，实际墙钟间隔会随速度档位变化。

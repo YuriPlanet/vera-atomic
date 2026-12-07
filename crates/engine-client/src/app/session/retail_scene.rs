@@ -211,11 +211,15 @@ impl RetailPlan {
                 .structures
                 .get(&structure.type_id.to_ascii_lowercase())
             {
-                outside_structure_sources.push((template.clone(), structure.cell));
-                if imported.map.retains_outside_playable()
-                    && imported.map.is_playable(structure.cell) != Some(true)
-                {
-                    continue;
+                let outside = imported.map.is_playable(structure.cell).map_or_else(
+                    || !imported.playable_area_contains(structure.cell),
+                    |inside| !inside,
+                );
+                if outside {
+                    outside_structure_sources.push((template.clone(), structure.cell));
+                    if imported.map.retains_outside_playable() {
+                        continue;
+                    }
                 }
                 let house = *config
                     .owners

@@ -632,20 +632,7 @@ fn authored_outside_cells_are_retained_only_on_request_without_visual_expansion(
     assert_eq!(extended.map.is_playable(outside), Some(false));
     assert!(extended.map.cell(outside).is_some());
     assert_eq!(extended.map.is_playable(CellCoord { x: 2, y: 1 }), None);
-    assert_eq!(
-        original
-            .visuals
-            .cells
-            .iter()
-            .map(|v| v.coord)
-            .collect::<Vec<_>>(),
-        extended
-            .visuals
-            .cells
-            .iter()
-            .map(|v| v.coord)
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(original.visuals.cells, extended.visuals.cells);
     assert_ne!(original.map.fingerprint(), extended.map.fingerprint());
 }
 

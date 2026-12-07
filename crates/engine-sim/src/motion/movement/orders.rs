@@ -32,6 +32,8 @@ impl Sim {
         if actors.windows(2).any(|pair| pair[0] == pair[1])
             || actors.iter().any(|&entity| {
                 !self.movement_actor_valid_on_surface(house, entity)
+                    || (map.has_outside_playable_cells()
+                        && !self.path_cell_playable(entity, target))
                     || (append
                         && self.movement.units.get(entity.slot).is_some_and(|unit| {
                             unit.orders
