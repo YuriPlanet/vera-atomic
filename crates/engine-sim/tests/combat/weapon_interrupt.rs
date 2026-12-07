@@ -1,11 +1,9 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::test_support as pr3_support;
-
+use crate::test_support::{setup, spawn};
 use engine_map::CellCoord;
 use engine_sim::{Command, HouseId, ScopeTarget};
-use pr3_support::{setup, spawn};
 
 const RULES: &str = "\
 [Tag:Enabled]\n\
@@ -83,7 +81,10 @@ fn rejected_orders_keep_charging_and_accepted_orders_cancel_and_refund() {
         assert_eq!(sim.counter(ScopeTarget::Entity(ids[0]), wallet), Some(100));
         assert_eq!(sim.health(ids[1]), Some((100, 100)));
         if moving {
-            assert_ne!(sim.position(ids[0]), Some(pr3_support::position(1, 1)));
+            assert_ne!(
+                sim.position(ids[0]),
+                Some(crate::test_support::position(1, 1))
+            );
         }
     }
 }

@@ -1,10 +1,8 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::test_support as pr3_support;
-
+use crate::test_support::{setup, spawn};
 use engine_sim::{HouseId, ScopeTarget};
-use pr3_support::{setup, spawn};
 
 #[test]
 fn instant_and_charged_weapons_pay_house_or_entity_in_each_mode() {

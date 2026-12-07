@@ -73,7 +73,7 @@ fn scratch_promotes_a_released_whole_cell_to_one_shared_authority() {
 fn moving_subcell_reservation_is_released_on_despawn() {
     let compiled = compile_ini(
         "subcell-occupancy.ini",
-        include_str!("../../../tests/subcell_occupancy/rules.ini"),
+        include_str!("../../../tests/fixtures/subcell-occupancy.ini"),
     )
     .unwrap();
     let cell = |x, y| CellCoord { x, y };

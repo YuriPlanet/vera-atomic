@@ -1,10 +1,8 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::test_support as pr3_support;
-
+use crate::test_support::{position, setup, spawn};
 use engine_sim::{Command, HouseId, ScopeTarget};
-use pr3_support::{position, setup, spawn};
 
 #[test]
 fn queued_weapon_keeps_its_shooter_for_birth_and_cancels_on_loss() {

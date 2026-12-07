@@ -8,7 +8,7 @@ use engine_math::SimFixed;
 use engine_schema::{Symbols, compile_ini};
 use engine_sim::{Command, EntityId, HouseId, HouseSetup, Position, Sim, StepError};
 
-pub const RULES: &str = include_str!("../../subcell_occupancy/rules.ini");
+pub const RULES: &str = include_str!("../../fixtures/subcell-occupancy.ini");
 
 pub fn cell(x: i32, y: i32) -> CellCoord {
     CellCoord { x, y }
