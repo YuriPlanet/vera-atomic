@@ -103,6 +103,7 @@ fn hash_lease_option(h: &mut crate::hash::Fnv, lease: Option<CellLease>) {
         Some(lease) => {
             h.u8(1);
             hash_cell(h, lease.cell);
+            h.u32(u32::from(lease.surface.0));
             match lease.slot {
                 SubSlot::Whole => h.u8(0),
                 SubSlot::Shared(index) => {

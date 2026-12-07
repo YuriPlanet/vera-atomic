@@ -110,7 +110,13 @@ impl Sim {
                     template,
                     house,
                     position,
-                } => Some(self.spawn_root(template, house, position, None)?),
+                } => Some(self.spawn_root(template, house, position, None, 0)?),
+                Command::SpawnOnSurface {
+                    template,
+                    house,
+                    position,
+                    surface_id,
+                } => Some(self.spawn_root(template, house, position, None, surface_id)?),
                 Command::Despawn { entity } => {
                     let entity = self
                         .registry
@@ -342,6 +348,7 @@ impl Sim {
                     spawn.house,
                     Position::at_cell_center(spawn.cell),
                     Some((spawn.facing, spawn.health_override)),
+                    spawn.surface_id,
                 )
                 .inspect_err(|error| {
                     *failed_spawn = Some((index, error.clone()));

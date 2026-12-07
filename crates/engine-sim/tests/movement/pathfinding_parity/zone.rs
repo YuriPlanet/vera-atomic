@@ -112,6 +112,7 @@ fn corridor_with_mover(
     )
     .unwrap();
     let spawn = |name: &str, house, x| InitialEntitySpawn {
+        surface_id: 0,
         cell: cell(x, 1),
         template: compiled.symbols.template(name).unwrap(),
         house,
@@ -259,6 +260,7 @@ fn relocated_gate_trace() -> Vec<u64> {
     let compiled = compile_ini("zone-relocate.ini", &format!("{RULES}\n{EXTRA_RULES}")).unwrap();
     let ability = compiled.symbols.ability("ZoneMoveGate").unwrap();
     let spawn = |name: &str, x, y| InitialEntitySpawn {
+        surface_id: 0,
         cell: cell(x, y),
         template: compiled.symbols.template(name).unwrap(),
         house: HouseId(0),
@@ -456,6 +458,7 @@ fn multicell_structure_stays_a_seal_with_a_ground_locomotor_override() {
 fn blocked_near_gate_falls_back_to_the_far_gate_within_the_shared_budget() {
     let compiled = compile_ini("zone-two-gates.ini", &format!("{RULES}\n{EXTRA_RULES}")).unwrap();
     let spawn = |name: &str, x, y| InitialEntitySpawn {
+        surface_id: 0,
         cell: cell(x, y),
         template: compiled.symbols.template(name).unwrap(),
         house: HouseId(0),
@@ -525,6 +528,7 @@ fn sparse_island_projection_scans_once_and_stably_stops_at_the_reachable_cell() 
     let compiled =
         compile_ini("zone-sparse-island.ini", &format!("{RULES}\n{EXTRA_RULES}")).unwrap();
     let spawn = |name: &str, x, y| InitialEntitySpawn {
+        surface_id: 0,
         cell: cell(x, y),
         template: compiled.symbols.template(name).unwrap(),
         house: HouseId(0),
@@ -585,6 +589,7 @@ fn a_resumed_coarse_query_does_not_starve_a_short_order_during_topology_churn() 
     let compiled = compile_ini("zone-fairness.ini", &format!("{RULES}\n{EXTRA_RULES}")).unwrap();
     let wall_type = compiled.symbols.template("Wall").unwrap();
     let spawn = |name: &str, x, y| InitialEntitySpawn {
+        surface_id: 0,
         cell: cell(x, y),
         template: compiled.symbols.template(name).unwrap(),
         house: HouseId(0),

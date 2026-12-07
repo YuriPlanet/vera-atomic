@@ -62,6 +62,7 @@ impl Sim {
             .occupied(&self.movement.occupancy, to)
         {
             Some(CellLease {
+                surface: engine_map::SurfaceId(0),
                 cell: to,
                 slot: SubSlot::Whole,
             })

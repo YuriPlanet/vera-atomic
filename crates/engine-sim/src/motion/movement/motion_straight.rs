@@ -45,6 +45,7 @@ impl Sim {
         let target = if shared {
             slot_center(
                 CellLease {
+                    surface: engine_map::SurfaceId(0),
                     cell: to,
                     slot: placement.slot,
                 },
@@ -205,6 +206,7 @@ impl Sim {
                     let mut previous = placement;
                     for cell in crossed.into_iter().flatten() {
                         let lease = CellLease {
+                            surface: engine_map::SurfaceId(0),
                             cell,
                             slot: placement.slot,
                         };

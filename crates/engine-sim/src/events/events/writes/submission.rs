@@ -197,6 +197,7 @@ impl Sim {
                             HouseId(u32::from(profile.house)),
                             Position::at_cell_center(cell),
                             None,
+                            0,
                         )
                         .expect("preflighted cell placement");
                     born.depth = event.depth + 1;

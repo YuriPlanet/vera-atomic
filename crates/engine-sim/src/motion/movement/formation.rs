@@ -347,6 +347,7 @@ impl Sim {
             return Ok(None);
         };
         if !self.is_alive_slot(entity)
+            || self.entities.surfaces[entity.slot as usize] != 0
             || self
                 .entities
                 .vector_bodies

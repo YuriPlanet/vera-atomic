@@ -55,6 +55,7 @@ pub fn execute(fixture: &Fixture, rules: &str) -> Run {
     let mut scene = InitialScene::default();
     for actor in &fixture.actors {
         scene.spawns.push(InitialEntitySpawn {
+            surface_id: 0,
             cell: actor.cell,
             template: template(&compilation.symbols, &actor.kind),
             house: actor.house,
@@ -68,6 +69,7 @@ pub fn execute(fixture: &Fixture, rules: &str) -> Run {
             ObstacleKind::Wall => "Wall",
         };
         scene.spawns.push(InitialEntitySpawn {
+            surface_id: 0,
             cell,
             template: compilation.symbols.template(name).unwrap(),
             house: HouseId(0),

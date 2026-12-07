@@ -58,6 +58,194 @@ fn position(c: CellCoord) -> Position {
     }
 }
 
+const LAYER_RULES: &str = "\
+[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=4,2\nHeight=2\nLandType=Clear\n\
+[Counter:Contacts]\nScope=House\nMin=0\nMax=100\nInitial=0\n\
+[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n\
+[Entity:Unit]\nLocomotor=Ground\n\
+[Entity:Box]\nOccupiesCell=no\nEvents=Pickup\n\
+[Event:Pickup]\nEvent=OnCellContact\nEffect=Eff_AddCounter(CasterHouse,Contacts,1),Eff_DestroyEntity(Self)\n";
+
+#[test]
+fn initial_same_cell_leases_are_independent_and_reused_by_generation() {
+    let compiled = compile_ini("layers.ini", LAYER_RULES).unwrap();
+    let unit = compiled.symbols.template("Unit").unwrap();
+    let at = cell(1, 1);
+    let item = |surface_id| InitialEntitySpawn {
+        cell: at,
+        template: unit,
+        house: HouseId(0),
+        surface_id,
+        facing: 0,
+        health_override: None,
+    };
+    let scene = InitialScene {
+        spawns: vec![item(0), item(7)],
+        ..InitialScene::default()
+    };
+    let mut sim =
+        Sim::try_start_on_map(compiled.rules.clone(), houses(), map(), &scene, &[]).unwrap();
+    let ids: Vec<_> = sim.entities().collect();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(sim.spatial_pose(ids[0]).unwrap().surface_id, 0);
+    let upper = sim.spatial_pose(ids[1]).unwrap();
+    assert_eq!(
+        (upper.surface_id, upper.z),
+        (7, engine_math::terrain_level_z(2))
+    );
+    assert!(sim.ground_subcell(ids[0]).is_some());
+    assert!(sim.ground_subcell(ids[1]).is_some());
+    let mut repeated =
+        Sim::try_start_on_map(compiled.rules.clone(), houses(), map(), &scene, &[]).unwrap();
+    assert_eq!(sim.state_hash(), repeated.state_hash());
+    for world in [&mut sim, &mut repeated] {
+        world
+            .step(&[Command::Move {
+                house: HouseId(0),
+                entities: vec![ids[1]],
+                target: cell(3, 1),
+                append: false,
+            }])
+            .unwrap();
+        for _ in 0..5 {
+            world.step(&[]).unwrap();
+        }
+        assert_eq!(world.position(ids[1]), Some(position(at)));
+        assert_eq!(world.spatial_pose(ids[1]).unwrap().surface_id, 7);
+    }
+    for world in [&mut sim, &mut repeated] {
+        world.step(&[Command::Despawn { entity: ids[1] }]).unwrap();
+        world
+            .step(&[Command::SpawnOnSurface {
+                template: unit,
+                house: HouseId(0),
+                position: position(at),
+                surface_id: 7,
+            }])
+            .unwrap();
+    }
+    assert_eq!(sim.state_hash(), repeated.state_hash());
+    let replacement = sim.entities().find(|&id| id != ids[0]).unwrap();
+    assert_eq!(replacement.to_wire() as u32, ids[1].to_wire() as u32);
+    assert_ne!(replacement, ids[1]);
+    assert!(sim.ground_subcell(replacement).is_some());
+    assert!(sim.ground_subcell(ids[0]).is_some());
+    let bad = InitialScene {
+        spawns: vec![item(8)],
+        ..InitialScene::default()
+    };
+    assert!(matches!(
+        Sim::try_start_on_map(compiled.rules, houses(), map(), &bad, &[]),
+        Err(SceneInitError::Spawn {
+            problem: SceneProblem::InvalidSurface(_),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn contacts_are_filtered_by_surface_with_positive_control() {
+    let compiled = compile_ini("layers.ini", LAYER_RULES).unwrap();
+    let unit = compiled.symbols.template("Unit").unwrap();
+    let box_type = compiled.symbols.template("Box").unwrap();
+    let counter = compiled.symbols.counter("Contacts").unwrap();
+    let scene = InitialScene {
+        spawns: vec![InitialEntitySpawn {
+            cell: cell(2, 1),
+            template: box_type,
+            house: HouseId(0),
+            surface_id: 7,
+            facing: 0,
+            health_override: None,
+        }],
+        ..InitialScene::default()
+    };
+    let setup = [
+        Command::Spawn {
+            template: unit,
+            house: HouseId(0),
+            position: position(cell(0, 1)),
+        },
+        Command::Spawn {
+            template: box_type,
+            house: HouseId(0),
+            position: position(cell(3, 1)),
+        },
+    ];
+    let mut sim = Sim::try_start_on_map(compiled.rules, houses(), map(), &scene, &setup).unwrap();
+    let actor = sim
+        .entities()
+        .find(|&id| sim.template(id) == Some(unit))
+        .unwrap();
+    let upper_box = sim
+        .entities()
+        .find(|&id| sim.spatial_pose(id).unwrap().surface_id == 7)
+        .unwrap();
+    sim.step(&[Command::Move {
+        house: HouseId(0),
+        entities: vec![actor],
+        target: cell(4, 1),
+        append: false,
+    }])
+    .unwrap();
+    for _ in 0..12 {
+        sim.step(&[]).unwrap();
+    }
+    assert!(
+        sim.spatial_pose(upper_box).is_some(),
+        "upper box must not receive ground contact"
+    );
+    assert_eq!(
+        sim.counter(ScopeTarget::House(HouseId(0)), counter),
+        Some(1)
+    );
+}
+
+#[test]
+fn shared_leases_are_independent_per_surface_and_release_exact_slot() {
+    let rules = LAYER_RULES.replace(
+        "[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1",
+        "[Locomotor:Ground]\nMode=Infantry\nSpeed=1\nSubCellSlots=3",
+    );
+    let compiled = compile_ini("layered-subcells.ini", &rules).unwrap();
+    let unit = compiled.symbols.template("Unit").unwrap();
+    let at = cell(1, 1);
+    let spawn = |surface_id| InitialEntitySpawn {
+        cell: at,
+        template: unit,
+        house: HouseId(0),
+        surface_id,
+        facing: 0,
+        health_override: None,
+    };
+    let scene = InitialScene {
+        spawns: vec![spawn(0), spawn(0), spawn(7), spawn(7)],
+        ..InitialScene::default()
+    };
+    let mut sim = Sim::try_start_on_map(compiled.rules, houses(), map(), &scene, &[]).unwrap();
+    let ids: Vec<_> = sim.entities().collect();
+    assert_eq!(ids.len(), 4);
+    assert_eq!(
+        sim.ground_subcell(ids[0]).unwrap().1,
+        sim.ground_subcell(ids[2]).unwrap().1
+    );
+    assert_ne!(
+        sim.ground_subcell(ids[2]).unwrap().1,
+        sim.ground_subcell(ids[3]).unwrap().1
+    );
+    sim.step(&[Command::Despawn { entity: ids[2] }]).unwrap();
+    sim.step(&[Command::SpawnOnSurface {
+        template: unit,
+        house: HouseId(0),
+        position: position(at),
+        surface_id: 7,
+    }])
+    .unwrap();
+    assert!(sim.ground_subcell(ids[0]).is_some());
+    assert!(sim.ground_subcell(ids[1]).is_some());
+    assert!(sim.ground_subcell(ids[3]).is_some());
+}
+
 #[test]
 fn initial_health_precedes_spawn_events_and_blueprints_arrive_placed() {
     let compiled = compile_ini("initial.ini", INI).unwrap();
@@ -68,6 +256,7 @@ fn initial_health_precedes_spawn_events_and_blueprints_arrive_placed() {
     let scene = InitialScene {
         spawns: vec![
             InitialEntitySpawn {
+                surface_id: 0,
                 cell: cell(1, 1),
                 template: wall,
                 house: HouseId(0),
@@ -75,6 +264,7 @@ fn initial_health_precedes_spawn_events_and_blueprints_arrive_placed() {
                 health_override: Some(7),
             },
             InitialEntitySpawn {
+                surface_id: 0,
                 cell: cell(4, 1),
                 template: fragile,
                 house: HouseId(0),
@@ -117,6 +307,7 @@ fn plain_health_override_emits_no_damage_and_resource_replacement_accepts_empty(
     let scene = InitialScene {
         replace_resource_cells: vec![TileResourceId(0)],
         spawns: vec![InitialEntitySpawn {
+            surface_id: 0,
             cell: cell(1, 1),
             template: wall,
             house: HouseId(0),
@@ -137,6 +328,7 @@ fn typed_scene_rejects_overlapping_footprints_and_bad_inputs() {
     let compiled = compile_ini("initial.ini", INI).unwrap();
     let wall = compiled.symbols.template("Wall").unwrap();
     let spawn = InitialEntitySpawn {
+        surface_id: 0,
         cell: cell(1, 1),
         template: wall,
         house: HouseId(0),
@@ -189,6 +381,7 @@ fn setup_and_scene_conflicts_report_the_scene_index() {
     let compiled = compile_ini("initial.ini", INI).unwrap();
     let marker = compiled.symbols.template("Marker").unwrap();
     let spawn = InitialEntitySpawn {
+        surface_id: 0,
         cell: cell(1, 1),
         template: marker,
         house: HouseId(0),
@@ -231,6 +424,7 @@ fn stationary_aircraft_preserves_initial_heading_and_does_not_claim_ground() {
     let plane = compiled.symbols.template("Plane").unwrap();
     let ground = compiled.symbols.template("Ground").unwrap();
     let spawn = |template, facing| InitialEntitySpawn {
+        surface_id: 0,
         cell: cell(1, 1),
         template,
         house: HouseId(0),
@@ -259,6 +453,7 @@ fn stationary_aircraft_keeps_diagonal_and_arbitrary_scene_headings() {
     for facing in [8192_u16, 12345, 40000, 60000] {
         let scene = InitialScene {
             spawns: vec![InitialEntitySpawn {
+                surface_id: 0,
                 cell: cell(1, 1),
                 template: plane,
                 house: HouseId(0),
@@ -283,6 +478,7 @@ fn aircraft_initialization_preserves_world_relative_launch_velocity() {
     let plane = compiled.symbols.template("Plane").unwrap();
     let scene = InitialScene {
         spawns: vec![InitialEntitySpawn {
+            surface_id: 0,
             cell: cell(1, 1),
             template: plane,
             house: HouseId(0),
@@ -354,6 +550,7 @@ fn map_and_player_walls_share_the_placed_blueprint_template() {
     let place = compiled.symbols.ability("Place").unwrap();
     let scene = InitialScene {
         spawns: vec![InitialEntitySpawn {
+            surface_id: 0,
             cell: cell(1, 1),
             template: wall,
             house: HouseId(0),
@@ -415,6 +612,7 @@ fn initial_host_heading_rotates_an_on_spawn_attachment() {
     let scene = InitialScene {
         spawns: vec![
             InitialEntitySpawn {
+                surface_id: 0,
                 cell: cell(2, 2),
                 template: host,
                 house: HouseId(0),
@@ -422,6 +620,7 @@ fn initial_host_heading_rotates_an_on_spawn_attachment() {
                 health_override: None,
             },
             InitialEntitySpawn {
+                surface_id: 0,
                 cell: cell(1, 2),
                 template: child,
                 house: HouseId(0),

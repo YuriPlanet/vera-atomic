@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{
-    CellCoord, CellLease, CellSnapshot, DenseSparseSet, GroundAccess, SlotHandle, SubSlot,
+    CellCoord, CellLease, CellSnapshot, DenseSparseSet, GroundAccess, SlotHandle, StaticMap,
+    SubSlot,
 };
 
 struct SharedCell {
@@ -95,15 +96,18 @@ impl MotionReservations {
     ) -> Option<CellLease> {
         if self.nonexclusive {
             return Some(CellLease {
+                surface: engine_map::SurfaceId(0),
                 cell,
                 slot: SubSlot::Whole,
             });
         }
         let mut snapshot = self.preview(occupancy, cell)?;
         snapshot.exclude(entity);
-        snapshot
-            .select(access, preferred)
-            .map(|slot| CellLease { cell, slot })
+        snapshot.select(access, preferred).map(|slot| CellLease {
+            surface: engine_map::SurfaceId(0),
+            cell,
+            slot,
+        })
     }
 
     pub(super) fn has_other(
@@ -168,6 +172,7 @@ impl MotionReservations {
 #[derive(Default)]
 pub(super) struct Occupancy {
     bounds: Option<engine_map::CellBounds>,
+    map: Option<std::sync::Arc<StaticMap>>,
     owners: Vec<Option<SlotHandle>>,
     shared: DenseSparseSet<SharedCell>,
     footprint_words: Vec<u64>,
@@ -177,10 +182,13 @@ pub(super) struct Occupancy {
     structural_count: usize,
 }
 impl Occupancy {
-    pub(super) fn new(bounds: Option<engine_map::CellBounds>) -> Self {
+    pub(super) fn new(map: Option<std::sync::Arc<StaticMap>>) -> Self {
+        let bounds = map.as_deref().and_then(StaticMap::bounds);
+        let slots = map.as_deref().map_or(0, StaticMap::node_slots);
         Self {
             bounds,
-            owners: vec![None; bounds.map_or(0, |b| b.len())],
+            map,
+            owners: vec![None; slots],
             shared: DenseSparseSet::default(),
             footprint_words: vec![0; bounds.map_or(0, |b| b.len().div_ceil(64))],
             footprint_count: 0,
@@ -194,10 +202,25 @@ impl Occupancy {
             .and_then(|i| self.owners[i.as_usize()])
     }
     pub(super) fn snapshot(&self, cell: CellCoord) -> CellSnapshot {
-        let Some(index) = self.bounds.and_then(|bounds| bounds.index(cell)) else {
+        self.snapshot_node(engine_map::SurfaceNode {
+            surface: engine_map::SurfaceId(0),
+            cell,
+        })
+    }
+    pub(super) fn node_index(&self, node: engine_map::SurfaceNode) -> Option<usize> {
+        if node.surface.0 == 0 {
+            self.bounds?.index(node.cell).map(|index| index.as_usize())
+        } else {
+            self.map
+                .as_deref()?
+                .node_index(node)
+                .map(|index| index.as_usize())
+        }
+    }
+    pub(super) fn snapshot_node(&self, node: engine_map::SurfaceNode) -> CellSnapshot {
+        let Some(index) = self.node_index(node) else {
             return CellSnapshot::default();
         };
-        let index = index.as_usize();
         let shared = self.shared.get(index as u32);
         CellSnapshot {
             valid: true,
@@ -209,10 +232,15 @@ impl Occupancy {
     }
 
     pub(super) fn occupants(&self, cell: CellCoord) -> [Option<SlotHandle>; 5] {
-        let Some(index) = self.bounds.and_then(|bounds| bounds.index(cell)) else {
+        self.occupants_node(engine_map::SurfaceNode {
+            surface: engine_map::SurfaceId(0),
+            cell,
+        })
+    }
+    pub(super) fn occupants_node(&self, node: engine_map::SurfaceNode) -> [Option<SlotHandle>; 5] {
+        let Some(index) = self.node_index(node) else {
             return [None; 5];
         };
-        let index = index.as_usize();
         if let Some(owner) = self.owners[index] {
             [Some(owner), None, None, None, None]
         } else {
@@ -223,9 +251,24 @@ impl Occupancy {
     }
 
     pub(super) fn lease_for(&self, cell: CellCoord, entity: SlotHandle) -> Option<CellLease> {
-        let snapshot = self.snapshot(cell);
+        self.lease_for_node(
+            engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(0),
+                cell,
+            },
+            entity,
+        )
+    }
+    pub(super) fn lease_for_node(
+        &self,
+        node: engine_map::SurfaceNode,
+        entity: SlotHandle,
+    ) -> Option<CellLease> {
+        let cell = node.cell;
+        let snapshot = self.snapshot_node(node);
         if snapshot.whole == Some(entity) {
             return Some(CellLease {
+                surface: node.surface,
                 cell,
                 slot: SubSlot::Whole,
             });
@@ -235,6 +278,7 @@ impl Occupancy {
             .iter()
             .position(|owner| *owner == Some(entity))
             .map(|slot| CellLease {
+                surface: node.surface,
                 cell,
                 slot: SubSlot::Shared(slot as u8),
             })
@@ -264,10 +308,9 @@ impl Occupancy {
         access: GroundAccess,
         lease: CellLease,
     ) -> bool {
-        let Some(index) = self.bounds.and_then(|bounds| bounds.index(lease.cell)) else {
+        let Some(index) = self.node_index(lease.node()) else {
             return false;
         };
-        let index = index.as_usize();
         if lease.slot == SubSlot::Whole && access.slots == engine_schema::SubCellSlots::One {
             if self.shared.get(index as u32).is_some() {
                 return false;
@@ -280,7 +323,7 @@ impl Occupancy {
                 }
             };
         }
-        let mut snapshot = self.snapshot(lease.cell);
+        let mut snapshot = self.snapshot_node(lease.node());
         // An existing exact lease is an idempotent commit, not a second slot.
         if match lease.slot {
             SubSlot::Whole => snapshot.whole == Some(entity),
@@ -319,13 +362,16 @@ impl Occupancy {
     }
 
     pub(super) fn release_lease(&mut self, entity: SlotHandle, lease: CellLease) -> bool {
-        let Some(index) = self.bounds.and_then(|bounds| bounds.index(lease.cell)) else {
+        let Some(index) = self.node_index(lease.node()) else {
             return false;
         };
-        let index = index.as_usize();
         match lease.slot {
             SubSlot::Whole if self.owners[index] == Some(entity) => {
-                self.remove(lease.cell, entity);
+                if lease.surface.0 == 0 {
+                    self.remove(lease.cell, entity);
+                } else {
+                    self.owners[index] = None;
+                }
                 true
             }
             SubSlot::Shared(slot) => {
@@ -357,10 +403,10 @@ impl Occupancy {
         let SubSlot::Shared(slot) = lease.slot else {
             return;
         };
-        let Some(index) = self.bounds.and_then(|bounds| bounds.index(lease.cell)) else {
+        let Some(index) = self.node_index(lease.node()) else {
             return;
         };
-        if let Some(group) = self.shared.get_mut(index.as_usize() as u32)
+        if let Some(group) = self.shared.get_mut(index as u32)
             && group.owners.get(slot as usize) == Some(&Some(entity))
         {
             group.access.house = house;

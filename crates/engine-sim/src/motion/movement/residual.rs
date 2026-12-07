@@ -35,6 +35,7 @@ impl Sim {
                 facing,
                 arrived,
                 CellLease {
+                    surface: engine_map::SurfaceId(0),
                     cell: to,
                     slot: self.movement.anchors[entity.slot as usize]
                         .as_ref()
@@ -123,6 +124,7 @@ impl Sim {
             lease
         } else {
             CellLease {
+                surface: engine_map::SurfaceId(0),
                 cell: to,
                 slot: SubSlot::Whole,
             }

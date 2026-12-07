@@ -221,6 +221,7 @@ impl Sim {
         for &op in &sorted {
             let entity = op.entity();
             if !self.is_alive_slot(entity)
+                || self.entities.surfaces[entity.slot as usize] != 0
                 || self
                     .entities
                     .vector_bodies
@@ -233,6 +234,7 @@ impl Sim {
             let (pose, cells, lease) = match op {
                 TopologyOp::Enter { host, .. } | TopologyOp::Attach { host, .. } => {
                     if !self.is_alive_slot(host)
+                        || self.entities.surfaces[host.slot as usize] != 0
                         || host == entity
                         || self.entities.vector_bodies.get(host.slot).is_some()
                         || self.entities.vector_bodies.get(entity.slot).is_some()

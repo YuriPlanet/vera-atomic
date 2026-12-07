@@ -231,6 +231,7 @@ impl Sim {
                 if from != to {
                     let old = anchor.placement.expect("ground lease");
                     let next = CellLease {
+                        surface: engine_map::SurfaceId(0),
                         cell: to,
                         slot: old.slot,
                     };

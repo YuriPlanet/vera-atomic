@@ -48,6 +48,68 @@ fn recording_path() -> PathBuf {
 }
 
 #[test]
+fn surface_spawn_and_initial_scene_round_trip_from_disk() {
+    let compiled = compile_ini("layers.ini", "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=1,0\nHeight=2\nLandType=Clear\n[Entity:Unit]\n").unwrap();
+    let map = Arc::new(synthetic_map(false));
+    let houses = vec![HouseSetup {
+        side: 0,
+        alliance: 0,
+    }];
+    let template = compiled.symbols.template("Unit").unwrap();
+    let scene = InitialScene {
+        spawns: vec![InitialEntitySpawn {
+            cell: CellCoord { x: 1, y: 0 },
+            template,
+            house: HouseId(0),
+            surface_id: 7,
+            facing: 0,
+            health_override: None,
+        }],
+        ..InitialScene::default()
+    };
+    let setup = vec![Command::SpawnOnSurface {
+        template,
+        house: HouseId(0),
+        position: Position {
+            x: SimFixed::from_bits(1_i64 << 31),
+            y: SimFixed::from_bits(1_i64 << 31),
+        },
+        surface_id: 7,
+    }];
+    let mut sim = Sim::try_start_on_map(
+        compiled.rules.clone(),
+        houses.clone(),
+        Arc::clone(&map),
+        &scene,
+        &setup,
+    )
+    .unwrap();
+    let mut recorder = super::Recorder::new_with_scene(
+        &compiled.rules,
+        Arc::clone(&map),
+        houses,
+        scene.clone(),
+        setup.clone(),
+    )
+    .unwrap();
+    recorder.step(&mut sim, &[]).unwrap();
+    let path = recording_path();
+    recorder.finish().unwrap().write_file(&path).unwrap();
+    let saved = Replay::read_file(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    assert_eq!(saved.world.as_ref().unwrap().scene, scene);
+    assert_eq!(saved.input.setup, setup);
+    assert_eq!(
+        saved
+            .verify_on_map(compiled.rules, map)
+            .unwrap()
+            .last()
+            .copied(),
+        Some(sim.state_hash())
+    );
+}
+
+#[test]
 fn v38_scene_round_trip_and_changed_initial_health_diverges() {
     let compiled = compile_ini("scene.ini", "[Entity:Wall]\nVitality.MaxHP=10\nBlueprint=yes\nFootprint=Rect(1,1)\n[TileResource:Ore]\nCapacity=10\nInterval=100\nCells=Cell(0,0,1)\n").unwrap();
     let map = Arc::new(synthetic_map(false));
@@ -63,6 +125,7 @@ fn v38_scene_round_trip_and_changed_initial_health_diverges() {
             amount: 3,
         }],
         spawns: vec![InitialEntitySpawn {
+            surface_id: 0,
             cell: CellCoord { x: 3, y: 3 },
             template: compiled.symbols.template("Wall").unwrap(),
             house: HouseId(0),

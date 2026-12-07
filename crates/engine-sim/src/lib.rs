@@ -100,6 +100,13 @@ pub enum Command {
         house: HouseId,
         position: Position,
     },
+    /// Trusted scene spawn on a specific static ground surface.
+    SpawnOnSurface {
+        template: TemplateId,
+        house: HouseId,
+        position: Position,
+        surface_id: u16,
+    },
     Despawn {
         entity: EntityId,
     },

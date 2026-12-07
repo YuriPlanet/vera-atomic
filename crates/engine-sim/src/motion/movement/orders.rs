@@ -111,6 +111,7 @@ impl Sim {
 
     pub(super) fn movement_actor_valid(&self, house: HouseId, entity: SlotHandle) -> bool {
         if !self.is_alive_slot(entity)
+            || self.entities.surfaces[entity.slot as usize] != 0
             || self
                 .entities
                 .vector_bodies

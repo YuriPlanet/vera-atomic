@@ -95,6 +95,7 @@ impl Sim {
                 if cell != lease.cell {
                     claims.push((
                         movement::CellLease {
+                            surface: engine_map::SurfaceId(0),
                             cell,
                             slot: movement::SubSlot::Whole,
                         },

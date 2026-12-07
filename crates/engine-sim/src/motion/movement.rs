@@ -285,9 +285,9 @@ impl Movement {
         self.moved_this_frame.set(slot as usize, false);
     }
 
-    pub(crate) fn new(map: Option<&StaticMap>) -> Self {
+    pub(crate) fn new(map: Option<Arc<StaticMap>>) -> Self {
         Self {
-            occupancy: Occupancy::new(map.and_then(StaticMap::bounds)),
+            occupancy: Occupancy::new(map),
             ..Self::default()
         }
     }
@@ -358,6 +358,21 @@ impl Movement {
         self.spawn_with_occupancy(entity, position, true);
     }
 
+    pub(crate) fn spawn_nonexclusive_surface(
+        &mut self,
+        entity: SlotHandle,
+        position: Position,
+        surface: engine_map::SurfaceId,
+    ) {
+        self.spawn_with_occupancy(entity, position, false);
+        if let Some(lease) = self.anchors[entity.slot as usize]
+            .as_mut()
+            .and_then(|anchor| anchor.placement.as_mut())
+        {
+            lease.surface = surface;
+        }
+    }
+
     pub(crate) fn spawn_with_occupancy(
         &mut self,
         entity: SlotHandle,
@@ -371,6 +386,7 @@ impl Movement {
         let cell = ground_spawn_cell_at_center(position);
         self.anchors[i] = Some(Anchor {
             placement: cell.map(|cell| CellLease {
+                surface: engine_map::SurfaceId(0),
                 cell,
                 slot: SubSlot::Whole,
             }),

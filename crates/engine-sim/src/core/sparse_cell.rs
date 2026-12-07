@@ -13,14 +13,20 @@ struct Page<T> {
 /// Lazily allocated pages of cell entries sorted by each caller's key.
 pub(crate) struct SparseCellGrid<T> {
     bounds: Option<CellBounds>,
+    capacity: usize,
     pages: Vec<Option<Box<Page<T>>>>,
     len: usize,
 }
 
 impl<T> SparseCellGrid<T> {
     pub(crate) fn new(bounds: Option<CellBounds>) -> Self {
+        Self::with_capacity(bounds, bounds.map_or(0, |bounds| bounds.len()))
+    }
+
+    pub(crate) fn with_capacity(bounds: Option<CellBounds>, capacity: usize) -> Self {
         Self {
             bounds,
+            capacity,
             pages: Vec::new(),
             len: 0,
         }
@@ -81,7 +87,7 @@ impl<T> SparseCellGrid<T> {
         key_of: impl Fn(&T) -> K,
         insert: impl FnOnce() -> T,
     ) -> (&mut T, bool) {
-        debug_assert!(self.bounds.is_some_and(|bounds| index < bounds.len()));
+        debug_assert!(index < self.capacity);
         let page_index = index / PAGE_SIZE;
         if self.pages.len() <= page_index {
             self.pages.resize_with(page_index + 1, || None);

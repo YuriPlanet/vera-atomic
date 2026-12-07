@@ -77,6 +77,7 @@ fn direct_geometry(
     }
     let destination = subcell::slot_center(
         CellLease {
+            surface: engine_map::SurfaceId(0),
             cell: job.target,
             slot: placement.slot,
         },

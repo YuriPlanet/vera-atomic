@@ -85,10 +85,10 @@ impl Sim {
         let mut house_tags = house_tags::HouseTags::new(house_count as usize);
         house_tags.watch_rules(&rules);
         let map_fingerprint = map.as_ref().map(|map| map.fingerprint());
-        let mut movement = movement::Movement::new(map.as_deref());
+        let mut movement = movement::Movement::new(map.clone());
         movement.prewarm_zones(map.as_deref(), &rules);
         let tile_effects = tile_effects::TileEffects::new(map.as_deref());
-        let nonexclusive = nonexclusive::Nonexclusive::new(map.as_deref());
+        let nonexclusive = nonexclusive::Nonexclusive::new(map.clone());
         let tile_resources = match prepared_resources {
             Some(resources) => resources,
             None => tile_resources::TileResources::prepare(map.as_deref(), &rules, None).map_err(

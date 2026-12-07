@@ -20,7 +20,7 @@ fn scratch_promotes_a_released_whole_cell_to_one_shared_authority() {
         },
     )])
     .unwrap();
-    let mut occupancy = Occupancy::new(map.bounds());
+    let mut occupancy = Occupancy::new(Some(Arc::new(map)));
     let old = SlotHandle {
         slot: 1,
         generation: 1,

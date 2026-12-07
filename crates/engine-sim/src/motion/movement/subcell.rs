@@ -16,7 +16,17 @@ pub(crate) enum SubSlot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CellLease {
     pub cell: CellCoord,
+    pub surface: engine_map::SurfaceId,
     pub slot: SubSlot,
+}
+
+impl CellLease {
+    pub(crate) fn node(self) -> engine_map::SurfaceNode {
+        engine_map::SurfaceNode {
+            surface: self.surface,
+            cell: self.cell,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,6 +184,14 @@ pub(crate) fn slot_center(lease: CellLease, slots: SubCellSlots) -> Option<Posit
 }
 
 impl Movement {
+    pub(crate) fn cell_snapshot_node(&self, node: engine_map::SurfaceNode) -> CellSnapshot {
+        self.occupancy.snapshot_node(node)
+    }
+
+    pub(crate) fn occupants_node(&self, node: engine_map::SurfaceNode) -> [Option<SlotHandle>; 5] {
+        self.occupancy.occupants_node(node)
+    }
+
     pub(crate) fn cell_snapshot(&self, cell: CellCoord) -> CellSnapshot {
         self.occupancy.snapshot(cell)
     }
@@ -187,6 +205,7 @@ impl Movement {
     ) -> Option<CellLease> {
         if access.slots == SubCellSlots::One && self.occupancy.whole_available(cell, exclude) {
             return Some(CellLease {
+                surface: engine_map::SurfaceId(0),
                 cell,
                 slot: SubSlot::Whole,
             });
@@ -195,9 +214,11 @@ impl Movement {
         if let Some(entity) = exclude {
             snapshot.exclude(entity);
         }
-        snapshot
-            .select(access, preferred)
-            .map(|slot| CellLease { cell, slot })
+        snapshot.select(access, preferred).map(|slot| CellLease {
+            surface: engine_map::SurfaceId(0),
+            cell,
+            slot,
+        })
     }
 
     pub(crate) fn occupy_lease(
@@ -210,10 +231,10 @@ impl Movement {
     }
 
     pub(crate) fn release_lease(&mut self, entity: SlotHandle, lease: CellLease) -> bool {
-        if self.occupancy.lease_for(lease.cell, entity) != Some(lease) {
+        if self.occupancy.lease_for_node(lease.node(), entity) != Some(lease) {
             return false;
         }
-        if lease.slot == SubSlot::Whole {
+        if lease.slot == SubSlot::Whole && lease.surface.0 == 0 {
             self.set_zone_structure(lease.cell, false);
         }
         self.occupancy.release_lease(entity, lease)
@@ -237,12 +258,12 @@ impl Movement {
         }
         let current = anchor
             .and_then(|anchor| anchor.placement)
-            .filter(|lease| self.occupancy.lease_for(lease.cell, entity) == Some(*lease));
+            .filter(|lease| self.occupancy.lease_for_node(lease.node(), entity) == Some(*lease));
         let reserved = self
             .units
             .get(entity.slot)
             .and_then(|unit| unit.reserved)
-            .filter(|lease| self.occupancy.lease_for(lease.cell, entity) == Some(*lease));
+            .filter(|lease| self.occupancy.lease_for_node(lease.node(), entity) == Some(*lease));
         [current, reserved]
     }
 
@@ -323,13 +344,25 @@ impl Sim {
     }
 
     pub(crate) fn actual_ground_occupants(&self, cell: CellCoord) -> [Option<SlotHandle>; 5] {
-        let mut occupants = self.movement.occupants(cell);
+        self.actual_ground_occupants_node(engine_map::SurfaceNode {
+            surface: engine_map::SurfaceId(0),
+            cell,
+        })
+    }
+    pub(crate) fn actual_ground_occupants_node(
+        &self,
+        node: engine_map::SurfaceNode,
+    ) -> [Option<SlotHandle>; 5] {
+        let cell = node.cell;
+        let mut occupants = self.movement.occupants_node(node);
         for entity in &mut occupants {
             if !entity.is_some_and(|handle| {
                 self.is_alive_slot(handle)
-                    && (self.movement.occupancy.is_footprint(cell)
+                    && ((node.surface.0 == 0 && self.movement.occupancy.is_footprint(cell))
                         || self.spatial_pose_slot(handle).is_some_and(|pose| {
-                            pose.layer == Layer::Ground && pose.position.cell_floor() == cell
+                            pose.layer == Layer::Ground
+                                && pose.surface_id == node.surface.0
+                                && pose.position.cell_floor() == cell
                         }))
             }) {
                 *entity = None;
