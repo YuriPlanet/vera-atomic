@@ -263,6 +263,123 @@ fn remote_surface_keeps_large_ground_formation_within_budget_and_deterministic()
 }
 
 #[test]
+fn large_deck_and_explicit_mixed_formation_stay_bounded_and_move() {
+    let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=39,39\nHeight=2\nLandType=Clear\n[SurfaceLink:Exit]\nFrom=20,20,7\nTo=20,20,0\n[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n[Entity:Unit]\nLocomotor=Ground\n";
+    let compiled = compile_ini("large-layered-formation.ini", ini).unwrap();
+    let template = compiled.symbols.template("Unit").unwrap();
+    let map = Arc::new(
+        StaticMap::from_cells(
+            (0..40)
+                .flat_map(|y| {
+                    (0..40).map(move |x| {
+                        (
+                            CellCoord { x, y },
+                            TerrainCell {
+                                height: 0,
+                                edges: 15,
+                                land_type: 0,
+                                blocked: false,
+                            },
+                        )
+                    })
+                })
+                .collect(),
+        )
+        .unwrap(),
+    );
+    let setup = |mixed: bool| {
+        let mut spawns: Vec<_> = (0..16)
+            .flat_map(|y| {
+                (0..16).map(move |x| InitialEntitySpawn {
+                    cell: CellCoord { x: x + 4, y: y + 4 },
+                    template,
+                    house: HouseId(0),
+                    surface_id: if mixed { 0 } else { 7 },
+                    facing: 0,
+                    health_override: None,
+                })
+            })
+            .collect();
+        if mixed {
+            spawns.push(InitialEntitySpawn {
+                cell: CellCoord { x: 20, y: 20 },
+                template,
+                house: HouseId(0),
+                surface_id: 7,
+                facing: 0,
+                health_override: None,
+            });
+        }
+        Sim::try_start_on_map(
+            compiled.rules.clone(),
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map.clone(),
+            &InitialScene {
+                spawns,
+                ..InitialScene::default()
+            },
+            &[],
+        )
+        .unwrap()
+    };
+    for mixed in [false, true] {
+        let mut a = setup(mixed);
+        let mut b = setup(mixed);
+        let ids: Vec<_> = a.entities().collect();
+        let before: Vec<_> = ids.iter().map(|&id| a.position(id)).collect();
+        let target = CellCoord { x: 25, y: 25 };
+        let order = if mixed {
+            Command::MoveOnSurface {
+                house: HouseId(0),
+                entities: ids.clone(),
+                target: engine_map::SurfaceNode {
+                    cell: target,
+                    surface: engine_map::SurfaceId(0),
+                },
+                append: false,
+            }
+        } else {
+            Command::Move {
+                house: HouseId(0),
+                entities: ids.clone(),
+                target,
+                append: false,
+            }
+        };
+        a.step(std::slice::from_ref(&order)).unwrap();
+        b.step(std::slice::from_ref(&order)).unwrap();
+        assert_eq!(
+            a.movement_work().orders_accepted,
+            1,
+            "{:?}",
+            a.movement_diagnostics()
+        );
+        assert!(
+            a.movement_work().candidate_checks < 65_536,
+            "{:?}",
+            a.movement_work()
+        );
+        assert_eq!(a.state_hash(), b.state_hash());
+        for _ in 0..15 {
+            a.step(&[]).unwrap();
+            b.step(&[]).unwrap();
+            assert_eq!(a.state_hash(), b.state_hash());
+        }
+        assert!(
+            ids.iter()
+                .enumerate()
+                .any(|(index, &id)| a.position(id) != before[index])
+        );
+        if mixed {
+            assert_eq!(a.spatial_pose(*ids.last().unwrap()).unwrap().surface_id, 0);
+        }
+    }
+}
+
+#[test]
 fn disconnected_deck_members_get_reachable_adjacent_cells() {
     let ini = "[SurfaceSpan:Left]\nSurfaceId=7\nFrom=0,0\nTo=2,0\nHeight=2\nLandType=Clear\n[SurfaceSpan:Right]\nSurfaceId=7\nFrom=4,0\nTo=6,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n[Entity:Unit]\nLocomotor=Ground\n";
     let compiled = compile_ini("formation-disconnected.ini", ini).unwrap();

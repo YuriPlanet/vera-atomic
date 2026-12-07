@@ -10,72 +10,87 @@ use std::collections::VecDeque;
 struct Candidate {
     cell: CellCoord,
     snapshot: CellSnapshot,
-    edges: Vec<bool>,
+    edges: Vec<(usize, bool)>,
     assigned: Vec<usize>,
+}
+
+struct FormationActors<'a> {
+    entities: &'a [SlotHandle],
+    accesses: &'a [GroundAccess],
+    shared: &'a [bool],
+}
+
+fn cached_edge(
+    candidate: &mut Candidate,
+    actor: usize,
+    remaining: &mut usize,
+    evaluate: &mut impl FnMut(usize, CellCoord, &mut usize) -> Result<bool, ()>,
+) -> Result<bool, ()> {
+    match candidate
+        .edges
+        .binary_search_by_key(&actor, |&(index, _)| index)
+    {
+        Ok(index) => Ok(candidate.edges[index].1),
+        Err(index) => {
+            let value = evaluate(actor, candidate.cell, remaining)?;
+            candidate.edges.insert(index, (actor, value));
+            Ok(value)
+        }
+    }
 }
 
 fn available_after_removing(
     candidate: &Candidate,
     actor: usize,
     removed: Option<usize>,
-    entities: &[SlotHandle],
-    accesses: &[GroundAccess],
-    shared: &[bool],
+    actors: &FormationActors<'_>,
 ) -> bool {
-    if shared[actor] {
+    if actors.shared[actor] {
         return true;
     }
     let mut snapshot = candidate.snapshot;
     for &other in &candidate.assigned {
-        if Some(other) == removed || shared[other] {
+        if Some(other) == removed || actors.shared[other] {
             continue;
         }
-        let Some(slot) = snapshot.select(accesses[other], None) else {
+        let Some(slot) = snapshot.select(actors.accesses[other], None) else {
             return false;
         };
-        if !snapshot.reserve(entities[other], accesses[other], slot) {
+        if !snapshot.reserve(actors.entities[other], actors.accesses[other], slot) {
             return false;
         }
     }
-    snapshot.select(accesses[actor], None).is_some()
+    snapshot.select(actors.accesses[actor], None).is_some()
 }
 
 fn augment(
     root: usize,
     candidates: &mut [Candidate],
     assignments: &mut [Option<usize>],
-    entities: &[SlotHandle],
-    accesses: &[GroundAccess],
-    shared: &[bool],
+    actors: &FormationActors<'_>,
     remaining: &mut usize,
+    evaluate: &mut impl FnMut(usize, CellCoord, &mut usize) -> Result<bool, ()>,
 ) -> Result<bool, ()> {
     let mut queue = VecDeque::from([root]);
-    let mut parent = vec![None; entities.len()];
-    let mut seen = vec![false; entities.len()];
+    let mut parent = vec![None; actors.entities.len()];
+    let mut seen = vec![false; actors.entities.len()];
     seen[root] = true;
     let mut found = None;
     while let Some(actor) = queue.pop_front() {
-        for (index, candidate) in candidates.iter().enumerate() {
+        for (index, candidate) in candidates.iter_mut().enumerate() {
             *remaining = remaining.checked_sub(1).ok_or(())?;
-            if !candidate.edges[actor] || assignments[actor] == Some(index) {
+            if assignments[actor] == Some(index)
+                || !cached_edge(candidate, actor, remaining, evaluate)?
+            {
                 continue;
             }
-            if available_after_removing(candidate, actor, None, entities, accesses, shared) {
+            if available_after_removing(candidate, actor, None, actors) {
                 found = Some((actor, index));
                 break;
             }
             for &other in &candidate.assigned {
                 *remaining = remaining.checked_sub(1).ok_or(())?;
-                if !seen[other]
-                    && available_after_removing(
-                        candidate,
-                        actor,
-                        Some(other),
-                        entities,
-                        accesses,
-                        shared,
-                    )
-                {
+                if !seen[other] && available_after_removing(candidate, actor, Some(other), actors) {
                     seen[other] = true;
                     parent[other] = Some((actor, index));
                     queue.push_back(other);
@@ -263,156 +278,155 @@ impl Sim {
                     }
                     continue;
                 }
+                let actor_view = FormationActors {
+                    entities: &actors,
+                    accesses: &accesses,
+                    shared: &shared,
+                };
                 let mut assignments = vec![None; actors.len()];
                 let mut candidates = Vec::<Candidate>::new();
                 let mut budget_failure = false;
                 let bounds = map.bounds().expect("validated map");
-                let mut offered = Vec::<CellCoord>::new();
-                let mut visit = |cell, preferred: Option<usize>| {
-                    if offered.binary_search(&cell).is_ok() {
-                        for actor in 0..actors.len() {
-                            if preferred.is_some_and(|selected| selected != actor) {
-                                continue;
-                            }
-                            if assignments[actor].is_none()
-                                && augment(
-                                    actor,
-                                    &mut candidates,
-                                    &mut assignments,
-                                    &actors,
-                                    &accesses,
-                                    &shared,
-                                    &mut remaining,
-                                )
-                                .is_err()
-                            {
-                                budget_failure = true;
-                                return false;
-                            }
-                        }
-                        return assignments.iter().any(Option::is_none);
+                // Cache only requested actor edges; use augmenting search only
+                // when a direct preferred reservation could not be made.
+                let mut offered = Vec::<(CellCoord, Option<usize>)>::new();
+                let mut evaluate = |index: usize, cell: CellCoord, budget: &mut usize| {
+                    *budget = budget.checked_sub(1).ok_or(())?;
+                    if cell == target && blocked[index] {
+                        return Ok(false);
                     }
-                    let insert = offered.binary_search(&cell).unwrap_err();
-                    offered.insert(insert, cell);
-                    let Some(next) = remaining.checked_sub(1) else {
-                        budget_failure = true;
-                        return false;
-                    };
-                    remaining = next;
-                    if blocked_target
-                        && ((i64::from(cell.x) - i64::from(target.x)).abs() > 1
-                            || (i64::from(cell.y) - i64::from(target.y)).abs() > 1)
-                    {
-                        return true;
-                    }
+                    let actor = actors[index];
                     let node = SurfaceNode {
                         surface: SurfaceId(surface),
                         cell,
                     };
-                    if !self.surface_enabled(node) || map.surface_cell(node).is_none() {
-                        return true;
+                    let id = self
+                        .effective_ground_locomotor(actor)
+                        .ok()
+                        .flatten()
+                        .expect("validated actor");
+                    let loco = &self.rules.locomotors[id.0 as usize];
+                    let profile = SearchProfile {
+                        surfaces: loco.surfaces.0,
+                        corner_mode: self.rules.pathfinding.corner_mode,
+                        speed_by_land: &loco.speed_by_land,
+                        nav_clearance: loco.nav_clearance,
+                    };
+                    if !map.surface_cell(node).is_some_and(|terrain| {
+                        terrain.allows_surface(profile.surfaces)
+                            && profile
+                                .speed_by_land
+                                .get(usize::from(terrain.land_type))
+                                .is_some_and(|&speed| speed > 0)
+                            && (profile.nav_clearance <= 1
+                                || map.clearance(node) >= profile.nav_clearance)
+                    }) {
+                        return Ok(false);
                     }
-                    let mut snapshot = self.movement.cell_snapshot_node(node);
-                    for occupant in self.movement.occupants_node(node).into_iter().flatten() {
-                        if source.binary_search(&occupant).is_ok() {
-                            snapshot.exclude(occupant);
-                        }
-                    }
-                    let mut edges = vec![false; actors.len()];
-                    for (index, &actor) in actors.iter().enumerate() {
-                        let Some(next) = remaining.checked_sub(1) else {
-                            budget_failure = true;
-                            return false;
-                        };
-                        remaining = next;
-                        if cell == target && blocked[index] {
-                            continue;
-                        }
-                        let id = self
-                            .effective_ground_locomotor(actor)
-                            .ok()
-                            .flatten()
-                            .expect("validated actor");
-                        let loco = &self.rules.locomotors[id.0 as usize];
-                        let profile = SearchProfile {
-                            surfaces: loco.surfaces.0,
-                            corner_mode: self.rules.pathfinding.corner_mode,
-                            speed_by_land: &loco.speed_by_land,
-                            nav_clearance: loco.nav_clearance,
-                        };
-                        if !map.surface_cell(node).is_some_and(|terrain| {
-                            terrain.allows_surface(profile.surfaces)
-                                && profile
-                                    .speed_by_land
-                                    .get(usize::from(terrain.land_type))
-                                    .is_some_and(|&speed| speed > 0)
-                                && (profile.nav_clearance <= 1
-                                    || map.clearance(node) >= profile.nav_clearance)
-                        }) {
-                            continue;
-                        }
-                        if !shared[index] && snapshot.select(accesses[index], None).is_none() {
-                            continue;
-                        }
-                        let start = SurfaceNode {
-                            surface: if point_index == 0 {
-                                SurfaceId(self.entities.surfaces[actor.slot as usize])
-                            } else {
-                                SurfaceId(surface)
-                            },
-                            cell: starts[index],
-                        };
-                        let heading = if point_index == 0 && !append {
-                            self.movement
-                                .units
-                                .get(actor.slot)
-                                .and_then(|unit| unit.entry_heading)
+                    let start = SurfaceNode {
+                        surface: if point_index == 0 {
+                            SurfaceId(self.entities.surfaces[actor.slot as usize])
                         } else {
-                            None
-                        };
-                        match super::super::path_search::static_surface_reachable(
-                            self,
-                            &mut search,
-                            actor,
-                            (start, node, heading),
-                            &profile,
-                            (&mut remaining, &mut checks, &mut scratch),
-                        ) {
-                            Ok(value) => edges[index] = value,
-                            Err(SearchFailure::Budget) => {
-                                budget_failure = true;
-                                return false;
-                            }
-                            Err(_) => {}
-                        }
+                            SurfaceId(surface)
+                        },
+                        cell: starts[index],
+                    };
+                    let heading = if point_index == 0 && !append {
+                        self.movement
+                            .units
+                            .get(actor.slot)
+                            .and_then(|unit| unit.entry_heading)
+                    } else {
+                        None
+                    };
+                    match super::super::path_search::static_surface_reachable(
+                        self,
+                        &mut search,
+                        actor,
+                        (start, node, heading),
+                        &profile,
+                        (budget, &mut checks, &mut scratch),
+                    ) {
+                        Ok(value) => Ok(value),
+                        Err(SearchFailure::NoPath) => Ok(false),
+                        Err(_) => Err(()),
                     }
-                    if edges.iter().any(|&edge| edge) {
-                        candidates.push(Candidate {
-                            cell,
-                            snapshot,
-                            edges,
-                            assigned: Vec::new(),
-                        });
-                        for actor in 0..actors.len() {
-                            if preferred.is_some_and(|selected| selected != actor) {
-                                continue;
+                };
+                let mut visit = |cell, preferred: Option<usize>| {
+                    let candidate_index =
+                        match offered.binary_search_by_key(&cell, |&(cell, _)| cell) {
+                            Ok(index) => offered[index].1,
+                            Err(index) => {
+                                let Some(next) = remaining.checked_sub(1) else {
+                                    budget_failure = true;
+                                    return false;
+                                };
+                                remaining = next;
+                                let node = SurfaceNode {
+                                    surface: SurfaceId(surface),
+                                    cell,
+                                };
+                                let permitted = (!blocked_target
+                                    || ((i64::from(cell.x) - i64::from(target.x)).abs() <= 1
+                                        && (i64::from(cell.y) - i64::from(target.y)).abs() <= 1))
+                                    && self.surface_enabled(node)
+                                    && map.surface_cell(node).is_some();
+                                let candidate_index = permitted.then(|| {
+                                    let mut snapshot = self.movement.cell_snapshot_node(node);
+                                    for occupant in
+                                        self.movement.occupants_node(node).into_iter().flatten()
+                                    {
+                                        if source.binary_search(&occupant).is_ok() {
+                                            snapshot.exclude(occupant);
+                                        }
+                                    }
+                                    let index = candidates.len();
+                                    candidates.push(Candidate {
+                                        cell,
+                                        snapshot,
+                                        edges: Vec::new(),
+                                        assigned: Vec::new(),
+                                    });
+                                    index
+                                });
+                                offered.insert(index, (cell, candidate_index));
+                                candidate_index
                             }
-                            if assignments[actor].is_none() {
-                                match augment(
-                                    actor,
-                                    &mut candidates,
-                                    &mut assignments,
-                                    &actors,
-                                    &accesses,
-                                    &shared,
-                                    &mut remaining,
-                                ) {
-                                    Ok(_) => {}
+                        };
+                    if let Some(actor) = preferred {
+                        if assignments[actor].is_none()
+                            && let Some(index) = candidate_index
+                        {
+                            let candidate = &mut candidates[index];
+                            if available_after_removing(candidate, actor, None, &actor_view) {
+                                match cached_edge(candidate, actor, &mut remaining, &mut evaluate) {
+                                    Ok(true) => {
+                                        candidate.assigned.push(actor);
+                                        assignments[actor] = Some(index);
+                                    }
+                                    Ok(false) => {}
                                     Err(()) => {
                                         budget_failure = true;
                                         return false;
                                     }
                                 }
+                            }
+                        }
+                    } else {
+                        for actor in 0..actors.len() {
+                            if assignments[actor].is_none()
+                                && augment(
+                                    actor,
+                                    &mut candidates,
+                                    &mut assignments,
+                                    &actor_view,
+                                    &mut remaining,
+                                    &mut evaluate,
+                                )
+                                .is_err()
+                            {
+                                budget_failure = true;
+                                return false;
                             }
                         }
                     }
