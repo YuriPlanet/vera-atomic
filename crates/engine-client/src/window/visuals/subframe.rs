@@ -8,7 +8,8 @@ use crate::{
     sprite::SpriteScene,
     visuals::{VisualError, VisualPose},
 };
-use engine_render_proto::{Entity, RenderFramePacket};
+use engine_render_proto::{Entity, Handle, RenderFramePacket};
+use std::collections::HashSet;
 
 pub(super) struct Sample {
     pub index: usize,
@@ -54,15 +55,28 @@ impl SceneVisuals {
     }
 
     /// Reuses the asset cache; does not mutate simulation observations or turret aim.
+    #[cfg(test)]
     pub fn interpolate_facing(
         &mut self,
         sprites: &mut SpriteScene,
         alpha: f32,
     ) -> Result<(), VisualError> {
+        self.interpolate_facing_with_snaps(sprites, alpha, &HashSet::new())
+    }
+
+    pub fn interpolate_facing_with_snaps(
+        &mut self,
+        sprites: &mut SpriteScene,
+        alpha: f32,
+        snapped: &HashSet<Handle>,
+    ) -> Result<(), VisualError> {
         let Some((config, assets)) = &mut self.assets else {
             return Ok(());
         };
         for sample in &self.body_samples {
+            if snapped.contains(&sample.entity.handle) {
+                continue;
+            }
             let mut entity = sample.entity;
             let def = sample
                 .layer

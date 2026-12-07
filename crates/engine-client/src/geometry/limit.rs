@@ -26,6 +26,7 @@ impl<'a> Geometry<'a> {
         let mut world_left = max_vertices - hud_left;
         let mut vertices = Vec::with_capacity(self.vertices.len().min(max_vertices));
         let mut commands = Vec::with_capacity(self.commands.len());
+        let mut fog_markers = Vec::with_capacity(vertices.capacity());
         let mut mapped_boundary = 0;
         let mut truncated = false;
         for (index, command) in self.commands.iter().enumerate() {
@@ -54,6 +55,10 @@ impl<'a> Geometry<'a> {
                 vertices.extend_from_slice(
                     &self.vertices[range.start as usize..range.start as usize + count],
                 );
+                fog_markers.extend(
+                    (range.start as usize..range.start as usize + count)
+                        .map(|i| self.fog_markers.get(i).copied().unwrap_or([0.0; 3])),
+                );
                 let range = start..vertices.len() as u32;
                 commands.push(match command {
                     Draw::Dynamic(_) => Draw::Dynamic(range),
@@ -77,6 +82,8 @@ impl<'a> Geometry<'a> {
                 depth_range: self.depth_range,
                 depth_mode: self.depth_mode,
                 world_clip: self.world_clip.map(|(rect, _)| (rect, mapped_boundary)),
+                fog: self.fog.clone(),
+                fog_markers,
             },
             truncated,
         )

@@ -53,6 +53,42 @@ Remap=House
 - `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 HVA 第 0 帧投影。`ShadowIndex` 选择体素分节，`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
 - Atomic `visuals.ini` 使用 `[TerrainShadow:名称]` 声明地形投影。`TileIndex` 匹配当前地图已导入的瓦片索引 `0..=65534`，同一索引只配置一次。`Image` 是 `.shp` 遮罩素材名，`Frame` 是零基帧号，`Offset=x,y` 是从投影格到受影格的格偏移，每轴允许 `-8192..=8192`。四个字段均为必填。配置错误带源文件行号。资源覆层可在 `[ResourceVisual:资源]` 用 `Shadow=yes` 读取与成长阶段对应的 SHP 后半帧。 [地形阴影合成测试原稿](../../crates/engine-client/tests/fixtures/terrain-shadow.ini)
 
+### 战争迷雾、建筑残影与雷达
+
+规则 INI 的 `[FogOfWar]` 控制启用、视野地形模式、盟友共享和房主雷达权限。`visuals.ini` 的同名节负责画面。启用迷雾后，视线内的地格呈正常亮度，探索过的雾格保持地形轮廓，未探索地格使用黑幕色。`Mode=ShroudOnly` 的战术地图保留已探索地格的亮度。更换表现样式时，规则始终按观察方格网判断敌方实时视野。 [视野与雷达规则](02-entities-and-world.md#5-战争迷雾和雷达条件)
+
+| `visuals.ini` 字段 | 默认值 | 用途 |
+| :--- | :--- | :--- |
+| `ShroudColor` | `000000` | 六位十六进制 RGB，黑幕内部和边缘的合成颜色 |
+| `FogOpacity` | `0.5` | `0..1`，探索过的雾格的压暗强度 |
+| `ShroudImage` | 省略 | 使用资产源中的二进制 SHP 覆盖程序化黑幕边缘，可填 `SHROUD.SHP` |
+| `FogImage` | 省略 | 使用资产源中的二进制 SHP 覆盖程序化迷雾边缘，可填 `FOG.SHP` |
+| `RadarOfflineColor` | `101820` | 六位十六进制 RGB，雷达离线小地图的休眠色 |
+
+该节采用严格校验。两个素材字段接受二进制 `.shp` 名称，声明后须能从当前资产源解码。省略素材或素材缺少当前方向的帧时，使用程序化边缘。
+
+对 `DepthMode=Building` 的敌方 SHP 主体，客户端保存最后可见的素材帧、位置、朝向、阵营色和受损样貌。撤出视野后，已探索雾格继续显示静态残影。同一格复见时，以当前观察结果替换或清除。残影没有实时血条与点选目标。切换观察方、重载视觉配置或开始新对局后，客户端按当前可见画面重新建立记录。雾中的资源地格可继续显示最后观察到的图像阶段。
+
+当前观察方最多保留 8,192 条建筑记录、64 MiB 的主体及阴影像素与深度数据，以及 65,536 条资源格记录。容量用尽时优先保留已记下的记录。
+
+雷达离线时，小地图显示可配的休眠遮罩并停止地图交互。雷达在线时，未探索地格为黑色，雾格为暗地形和已观察到的建筑标记，实时可见格显示当前单位点。事件脉冲遵守观察方当前视野。
+
+在仓库根目录启动沙盒的迷雾演示。请先把 `VERA_ASSET_ROOT` 设为本机正版 YR 素材目录。
+
+```powershell
+$demo = 'crates/engine-client/scenarios/yr-sandbox'
+cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox `
+  --assets "$env:VERA_ASSET_ROOT" --scene "$demo/fog-demo-scene.ini" `
+  --rules "$demo/fog-demo-rules.ini" `
+  --visuals "$demo/fog-demo-visuals.ini" --sidebar "$demo/fog-demo-sidebar.ini"
+```
+
+1. 选中 `(120,58)` 的轻型侦察车，移到 `(132,69)` 探索黑幕并看到 `(139,72)` 的敌方靶建筑。返回起点观察残影，再次接近时恢复建筑实时画面。
+2. 在 `Fog demo` 面板用 `TOGGLE POWER` 模拟停电，用 `TOGGLE RADAR` 独立撤销雷达资格。再次点击对应开关恢复。点击 `REVEAL 3 SEC`，靶建筑在 45 逻辑帧内可见，到期后退入迷雾。用 `RE-COVER` 盖回黑幕。
+3. 对照同一场景的无雾画面时，在演示规则将 `Enabled` 改成 `no`，按 `F5` 从起始状态重载。改回 `yes` 并重载可恢复迷雾。标准 `./scripts/play.ps1` 启动使用默认关雾规则。
+
+[演示场景](../../crates/engine-client/scenarios/yr-sandbox/fog-demo-scene.ini) · [演示规则](../../crates/engine-client/scenarios/yr-sandbox/fog-demo-rules.ini) · [演示视觉](../../crates/engine-client/scenarios/yr-sandbox/fog-demo-visuals.ini)
+
 ### 素材发现与步兵动作
 
 - 在 `[VisualAssets]` 用 `SelectedProfile` 选择本文件中的 `[AssetProfile:名称]`。按需声明 `Extension`、`Second` 和 `FallbackSecond`。SHP 视觉可用 `ImageDiscovery=Extension`、`Letters` 或 `Both` 依次尝试特化名、已配置的备用第二字符及原始 `Image`，第一个存在的素材负责加载和报错。省略 `ImageDiscovery` 时直接使用 `Image`。

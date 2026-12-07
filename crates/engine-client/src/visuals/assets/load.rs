@@ -180,6 +180,8 @@ impl VisualAssets {
         limits: AssetLimits,
     ) -> Result<Self, VisualError> {
         let mut out = Self {
+            shroud_mask: None,
+            fog_mask: None,
             asset_profile: config.asset_profile.clone(),
             shps: BTreeMap::new(),
             vxls: BTreeMap::new(),
@@ -585,6 +587,45 @@ impl VisualAssets {
                 out.material_by_layer[template][layer] = Some(binding);
             } else {
                 out.material_by_template[template] = Some(binding);
+            }
+        }
+        let fog = config.fog_visual();
+        for (is_shroud, name) in [(true, &fog.shroud_image), (false, &fog.fog_image)] {
+            let Some(name) = name else { continue };
+            if !is_shroud
+                && fog
+                    .shroud_image
+                    .as_ref()
+                    .is_some_and(|other| other.eq_ignore_ascii_case(name))
+            {
+                out.fog_mask = out.shroud_mask.clone();
+                continue;
+            }
+            load_shp(
+                &mut out,
+                source,
+                name,
+                &mut raw,
+                &mut source_left,
+                &mut pixels_left,
+                &mut bad_shp_frames,
+            )
+            .map_err(|issue| fog.asset_error(is_shroud, issue))?;
+            let key = name.to_ascii_lowercase();
+            if bad_shp_frames
+                .get(&key)
+                .is_some_and(|frames| !frames.is_empty())
+            {
+                return Err(
+                    fog.asset_error(is_shroud, error(name, "fog frame exceeds size budget"))
+                );
+            }
+            let mask = super::fog::decode(name, &out.shps[&key], limits, &mut pixels_left)
+                .map_err(|issue| fog.asset_error(is_shroud, issue))?;
+            if is_shroud {
+                out.shroud_mask = Some(mask);
+            } else {
+                out.fog_mask = Some(mask);
             }
         }
         out.palette_names = out.palettes.keys().cloned().collect();

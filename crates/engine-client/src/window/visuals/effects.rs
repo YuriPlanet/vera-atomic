@@ -182,6 +182,19 @@ fn draw_smudge(
     smudge: Smudge,
     now: u64,
 ) {
+    let light = if let Some(fog) = geometry.fog.as_ref() {
+        match fog.view.get(x, y) {
+            engine_render_proto::fog::FogCell::Unexplored => return,
+            engine_render_proto::fog::FogCell::Fog
+                if fog.view.mode != engine_render_proto::fog::FogMode::ShroudOnly =>
+            {
+                1.0 - fog.fog_opacity.clamp(0.0, 1.0)
+            }
+            _ => 1.0,
+        }
+    } else {
+        1.0
+    };
     let center = project_cell(x, y, terrain.height(x, y));
     // The decal remains on its impact cell even beside cliffs and map holes.
     let radius = (f32::from(smudge.style.radius_leptons) / 256.0).min(0.49);
@@ -196,7 +209,10 @@ fn draw_smudge(
         return;
     }
     let age = now.saturating_sub(smudge.frame) as f32 / f32::from(smudge.style.ticks);
-    let [r, g, b] = smudge.style.color.map(|channel| f32::from(channel) / 255.0);
+    let [r, g, b] = smudge
+        .style
+        .color
+        .map(|channel| f32::from(channel) / 255.0 * light);
     let vertex = |position, opacity| {
         terrain.depth_on_cell(x, y, position).map(|depth| Vertex {
             position,
@@ -309,6 +325,95 @@ pub(super) fn append_quad(
 #[cfg(test)]
 mod light_tests {
     use super::light_vertices;
+
+    #[test]
+    #[ignore = "requires a working hardware or software GPU adapter"]
+    fn smudge_respects_observer_fog_pixels() {
+        use super::*;
+        use crate::{
+            geometry::{self, CacheStats, FogRender, StaticGeometry},
+            gpu::render_offscreen,
+            sprite::SpriteScene,
+        };
+        use engine_render_proto::{
+            Cell, RenderFramePacket, TerrainPacket,
+            fog::{FogMode, FogView},
+        };
+        use std::collections::BTreeSet;
+        let packet = TerrainPacket {
+            cells: vec![Cell {
+                x: 0,
+                y: 0,
+                height: 0,
+                blocked: false,
+            }],
+        };
+        let terrain = StaticGeometry::new(&packet, &CacheStats::default());
+        let index = TerrainIndex::new(&packet);
+        let camera = Camera {
+            center: project_cell(0, 0, 0),
+            zoom: 1.0,
+            size: [80.0; 2],
+        };
+        let scene = SpriteScene::default();
+        let frame = RenderFramePacket::default();
+        let smudge = Smudge {
+            frame: 0,
+            style: SmudgeStyle {
+                radius_leptons: 120,
+                ticks: 60,
+                color: [255, 255, 255],
+            },
+        };
+        let render = |state: Option<u8>, mode: FogMode, show: bool| {
+            let mut geometry = geometry::build_with_sprites(
+                &camera,
+                &index,
+                &terrain,
+                (&frame, &[], &scene),
+                &BTreeSet::new(),
+                None,
+                &[],
+            );
+            if let Some(state) = state {
+                geometry.set_fog(Some(FogRender::new(
+                    FogView {
+                        observer: 0,
+                        allied_houses: 1,
+                        mode,
+                        min: [0, 0],
+                        width: 1,
+                        height: 1,
+                        cells: vec![state].into(),
+                    },
+                    [32, 64, 96],
+                    0.5,
+                )));
+            }
+            if show {
+                draw_smudge(&mut geometry, &camera, &index, (0, 0), smudge, 0);
+            }
+            pollster::block_on(render_offscreen(&camera, &terrain, &geometry)).unwrap()
+        };
+        let p = |pixels: &[u8]| pixels[(40 * 80 + 40) * 4];
+        let unobserved = render(Some(0), FogMode::ShroudAndFog, false);
+        let hidden = render(Some(0), FogMode::ShroudAndFog, true);
+        assert_eq!(
+            hidden, unobserved,
+            "smudge must not disclose unexplored terrain"
+        );
+        let clear = render(Some(2), FogMode::ShroudAndFog, true);
+        let fog = render(Some(1), FogMode::ShroudAndFog, true);
+        let fog_without = render(Some(1), FogMode::ShroudAndFog, false);
+        assert!(
+            p(&fog) > p(&fog_without) && p(&fog) < p(&clear),
+            "fog retains and dims smudge"
+        );
+        let shroud_only = render(Some(1), FogMode::ShroudOnly, true);
+        assert_eq!(p(&shroud_only), p(&clear));
+        let disabled = render(None, FogMode::ShroudAndFog, true);
+        assert_eq!(p(&disabled), p(&clear));
+    }
 
     #[test]
     fn particles_interpolate_between_observed_ticks() {

@@ -5,6 +5,7 @@
 mod lighting;
 #[cfg(feature = "window")]
 mod limit;
+mod terrain_geometry;
 use crate::terrain::TerrainIndex;
 use crate::{
     Camera, HALF_HEIGHT, HALF_WIDTH, entity_xy, facing_direction, project_cell, project_entity,
@@ -115,6 +116,8 @@ pub struct StaticGeometry {
     light_buckets: HashMap<(i32, i32), Vec<usize>>,
     bounds: Vec<([f32; 2], [f32; 2])>,
     depth_range: [f32; 2],
+    #[cfg(feature = "window")]
+    fog_coordinates: Vec<[f32; 4]>,
 }
 
 /// Procedural grid colors, independent of gameplay rule types.
@@ -149,6 +152,39 @@ pub struct Geometry<'a> {
     pub depth_range: [f32; 2],
     pub(crate) depth_mode: crate::sprite::DepthMode,
     pub(crate) world_clip: Option<([f32; 4], usize)>,
+    pub(crate) fog: Option<FogRender>,
+    #[cfg(feature = "window")]
+    pub(crate) fog_markers: Vec<[f32; 3]>,
+}
+
+/// Presentation-only observer grid and visual parameters.
+#[derive(Clone)]
+pub struct FogRender {
+    pub view: engine_render_proto::fog::FogView,
+    pub shroud_color: [u8; 3],
+    pub fog_opacity: f32,
+    #[cfg(feature = "app")]
+    pub shroud_mask: Option<Arc<crate::visuals::FogMask>>,
+    #[cfg(feature = "app")]
+    pub fog_mask: Option<Arc<crate::visuals::FogMask>>,
+}
+
+impl FogRender {
+    pub fn new(
+        view: engine_render_proto::fog::FogView,
+        shroud_color: [u8; 3],
+        fog_opacity: f32,
+    ) -> Self {
+        Self {
+            view,
+            shroud_color,
+            fog_opacity,
+            #[cfg(feature = "app")]
+            shroud_mask: None,
+            #[cfg(feature = "app")]
+            fog_mask: None,
+        }
+    }
 }
 
 impl<'a> Geometry<'a> {
@@ -162,7 +198,15 @@ impl<'a> Geometry<'a> {
             depth_range: [0.0, 1.0],
             depth_mode: crate::sprite::DepthMode::Placeholder,
             world_clip: None,
+            fog: None,
+            #[cfg(feature = "window")]
+            fog_markers: Vec::new(),
         }
+    }
+
+    /// Attach an observer-local grid to world draws. HUD draws remain unaffected.
+    pub fn set_fog(&mut self, fog: Option<FogRender>) {
+        self.fog = fog;
     }
 
     /// The scene's view-depth baseline; world projection still uses absolute z.
@@ -236,215 +280,6 @@ impl<'a> Geometry<'a> {
     }
 }
 
-fn depth_range(depths: impl Iterator<Item = f32>) -> [f32; 2] {
-    let mut range = [f32::INFINITY, f32::NEG_INFINITY];
-    for z in depths {
-        range[0] = range[0].min(z - 240.0);
-        range[1] = range[1].max(z + 15.0);
-    }
-    if range[0].is_finite() {
-        range
-    } else {
-        [0.0, 1.0]
-    }
-}
-
-fn terrain_keys(terrain: &TerrainPacket) -> Vec<(i64, u8, usize)> {
-    let mut keys: Vec<_> = terrain
-        .cells
-        .iter()
-        .enumerate()
-        .map(|(i, c)| ((i64::from(c.x) + i64::from(c.y) + 1) * 1024, 0, i))
-        .collect();
-    keys.sort_unstable();
-    keys
-}
-
-impl StaticGeometry {
-    pub fn vertices(&self) -> &[Vertex] {
-        &self.vertices
-    }
-
-    pub fn texture_vertices(&self) -> &[TextureVertex] {
-        &self.texture_vertices
-    }
-
-    pub fn texture(&self) -> Option<&TerrainTexture> {
-        self.texture.as_ref()
-    }
-
-    /// Number of vertices addressed by terrain draw ranges in either path.
-    pub fn terrain_vertex_count(&self) -> usize {
-        self.keys.len() * 6
-    }
-
-    /// Pack one bounded map-lifetime atlas and retain the existing painter order.
-    pub fn with_art(
-        terrain: &TerrainPacket,
-        art: &TerrainArt,
-        stats: &CacheStats,
-    ) -> Result<Self, crate::TerrainArtError> {
-        crate::terrain_art::validate(terrain, art)?;
-        let atlas = crate::terrain_art::pack(art)?;
-        let keys = terrain_keys(terrain);
-        let mut vertices = Vec::with_capacity(keys.len() * 6);
-        for &(_, _, i) in &keys {
-            let tile_index = art.cells[i] as usize;
-            let tile = &art.tiles[tile_index];
-            let (min, max) = crate::terrain_art::rect(&terrain.cells[i], tile);
-            let [x, y] = atlas.origins[tile_index];
-            let depth = crate::terrain_art::base_depth(&terrain.cells[i]);
-            let uv_min = [
-                x as f32 / atlas.width as f32,
-                y as f32 / atlas.height as f32,
-            ];
-            let uv_max = [
-                (x + tile.width) as f32 / atlas.width as f32,
-                (y + tile.height) as f32 / atlas.height as f32,
-            ];
-            let corners = [
-                TextureVertex {
-                    position: min,
-                    uv: uv_min,
-                    depth,
-                    lighting: [1.0; 4],
-                },
-                TextureVertex {
-                    position: [max[0], min[1]],
-                    uv: [uv_max[0], uv_min[1]],
-                    depth,
-                    lighting: [1.0; 4],
-                },
-                TextureVertex {
-                    position: max,
-                    uv: uv_max,
-                    depth,
-                    lighting: [1.0; 4],
-                },
-                TextureVertex {
-                    position: [min[0], max[1]],
-                    uv: [uv_min[0], uv_max[1]],
-                    depth,
-                    lighting: [1.0; 4],
-                },
-            ];
-            vertices.extend_from_slice(&[
-                corners[0], corners[1], corners[2], corners[0], corners[2], corners[3],
-            ]);
-        }
-        let bounds = vertices
-            .chunks(128 * 6)
-            .map(|chunk| {
-                let mut min = [f32::INFINITY; 2];
-                let mut max = [f32::NEG_INFINITY; 2];
-                for v in chunk {
-                    for axis in 0..2 {
-                        min[axis] = min[axis].min(v.position[axis]);
-                        max[axis] = max[axis].max(v.position[axis]);
-                    }
-                }
-                (min, max)
-            })
-            .collect();
-        stats.0.builds.fetch_add(1, Ordering::Relaxed);
-        Ok(Self {
-            vertices: Vec::new(),
-            unlit_colors: Vec::new(),
-            light_buckets: lighting::buckets(terrain, &keys),
-            texture_vertices: vertices,
-            texture: Some(TerrainTexture {
-                width: atlas.width,
-                height: atlas.height,
-                rgba: atlas.rgba,
-                depth: atlas.depth,
-            }),
-            keys,
-            bounds,
-            depth_range: depth_range(terrain.cells.iter().map(crate::terrain_art::base_depth)),
-        })
-    }
-
-    pub fn new(terrain: &TerrainPacket, stats: &CacheStats) -> Self {
-        Self::with_grid_materials(terrain, stats, |_, _| GridMaterial::Default)
-    }
-
-    /// Build grid placeholder colors from immutable map materials at scene load.
-    /// Missing materials use the ordinary placeholder color.
-    pub fn with_grid_materials(
-        terrain: &TerrainPacket,
-        stats: &CacheStats,
-        material: impl Fn(i32, i32) -> GridMaterial,
-    ) -> Self {
-        stats.0.builds.fetch_add(1, Ordering::Relaxed);
-        let keys = terrain_keys(terrain);
-        let mut vertices = Vec::with_capacity(keys.len() * 6);
-        for &(_, _, i) in &keys {
-            let c = &terrain.cells[i];
-            let p = project_cell(c.x, c.y, c.height);
-            let shade = (f32::from(c.height) * 0.025).clamp(-0.15, 0.2);
-            let base = if c.blocked {
-                [0.35, 0.27, 0.22]
-            } else {
-                match material(c.x, c.y) {
-                    GridMaterial::Water => [0.16, 0.32, 0.48],
-                    GridMaterial::Beach => [0.55, 0.48, 0.30],
-                    GridMaterial::Default => [0.24, 0.41, 0.28],
-                }
-            };
-            let color = [base[0] + shade, base[1] + shade, base[2] + shade, 1.0];
-            let start = vertices.len();
-            polygon(
-                &mut vertices,
-                &[
-                    [p[0], p[1] - HALF_HEIGHT + 0.5],
-                    [p[0] + HALF_WIDTH - 0.5, p[1]],
-                    [p[0], p[1] + HALF_HEIGHT - 0.5],
-                    [p[0] - HALF_WIDTH + 0.5, p[1]],
-                ],
-                color,
-            );
-            let depth = crate::terrain_art::placeholder_depth(c);
-            for vertex in &mut vertices[start..] {
-                vertex.depth = depth;
-            }
-        }
-        let bounds = vertices
-            .chunks(128 * 6)
-            .map(|chunk| {
-                let mut min = [f32::INFINITY; 2];
-                let mut max = [f32::NEG_INFINITY; 2];
-                for v in chunk {
-                    for axis in 0..2 {
-                        min[axis] = min[axis].min(v.position[axis]);
-                        max[axis] = max[axis].max(v.position[axis]);
-                    }
-                }
-                (min, max)
-            })
-            .collect();
-        let unlit_colors = vertices
-            .as_chunks::<6>()
-            .0
-            .iter()
-            .map(|v| v[0].color)
-            .collect();
-        Self {
-            vertices,
-            unlit_colors,
-            light_buckets: lighting::buckets(terrain, &keys),
-            texture_vertices: Vec::new(),
-            texture: None,
-            keys,
-            bounds,
-            depth_range: depth_range(
-                terrain
-                    .cells
-                    .iter()
-                    .map(crate::terrain_art::placeholder_depth),
-            ),
-        }
-    }
-}
 fn push_draw(commands: &mut Vec<Draw>, draw: Draw) {
     match (commands.last_mut(), &draw) {
         (Some(Draw::Terrain(a)), Draw::Terrain(b))
@@ -534,6 +369,8 @@ fn build_inner<'a>(
     objects.sort_unstable();
     let mut vertices = Vec::with_capacity(objects.len() * 9);
     let mut commands = Vec::new();
+    #[cfg(feature = "window")]
+    let mut marker_ranges = Vec::new();
     let mut terrain_cursor = 0;
     for key in objects {
         let next = terrain.keys.partition_point(|k| *k < key);
@@ -562,11 +399,17 @@ fn build_inner<'a>(
         }
         let [r, g, b] = marker_rgb(entity.house);
         let color = [r, g, b, marker_opacity(entity, visual_alpha)];
+        #[cfg(feature = "window")]
+        let marker_start = vertices.len();
         polygon(
             &mut vertices,
             &marker_offsets(entity.facing).map(|offset| [p[0] + offset[0], p[1] + offset[1]]),
             color,
         );
+        #[cfg(feature = "window")]
+        if frame.fog.is_some() {
+            marker_ranges.push((marker_start..vertices.len(), entity_xy(entity)));
+        }
         push_draw(&mut commands, Draw::Dynamic(start..vertices.len() as u32));
     }
     draw_terrain(
@@ -622,11 +465,24 @@ fn build_inner<'a>(
             Draw::Dynamic(overlay_start..vertices.len() as u32),
         );
     }
+    #[cfg(feature = "window")]
+    let mut fog_markers = if frame.fog.is_some() {
+        vec![[0.0; 3]; vertices.len()]
+    } else {
+        Vec::new()
+    };
+    #[cfg(feature = "window")]
+    for (range, position) in marker_ranges {
+        fog_markers[range].fill([position[0], position[1], 1.0]);
+    }
     Geometry {
         vertices,
         commands,
         textures: Vec::new(),
         world_clip: None,
+        fog: None,
+        #[cfg(feature = "window")]
+        fog_markers,
         sprites,
         depth_range: terrain.depth_range,
         depth_mode: if terrain.texture.is_some() {

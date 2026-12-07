@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Wall-clock pacing and observation-only interpolation.
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use engine_render_proto::{Entity, Handle, RenderFramePacket};
 
@@ -89,14 +92,31 @@ pub fn interpolate(
     sprites: &SpriteScene,
     alpha: f32,
 ) -> (RenderFramePacket, SpriteScene) {
+    let (frame, sprites, _) = interpolate_for_display(previous, current, sprites, alpha);
+    (frame, sprites)
+}
+
+pub(crate) fn interpolate_for_display(
+    previous: &RenderFramePacket,
+    current: &RenderFramePacket,
+    sprites: &SpriteScene,
+    alpha: f32,
+) -> (RenderFramePacket, SpriteScene, HashSet<Handle>) {
     let mut frame = current.clone();
     let mut sprites = sprites.clone();
-    if previous.frame.checked_add(1) != Some(current.frame) {
-        return (frame, sprites);
+    let mut snapped = HashSet::new();
+    if previous.frame.checked_add(1) != Some(current.frame)
+        || previous.observer != current.observer
+        || current
+            .fog
+            .as_ref()
+            .is_some_and(|fog| current.observer != Some(fog.observer))
+    {
+        return (frame, sprites, snapped);
     }
     let alpha = display_alpha(alpha);
     if alpha == 1.0 {
-        return (frame, sprites);
+        return (frame, sprites, snapped);
     }
     let old: HashMap<Handle, &Entity> = previous.entities.iter().map(|e| (e.handle, e)).collect();
     let mut offsets = HashMap::with_capacity(frame.entities.len());
@@ -105,9 +125,27 @@ pub fn interpolate(
             prior.template_id == entity.template_id && can_interpolate(prior, entity)
         }) {
             let original = [entity.x, entity.y, entity.z];
-            entity.x = coordinate(prior.x, entity.x, alpha);
-            entity.y = coordinate(prior.y, entity.y, alpha);
-            entity.z = coordinate(prior.z, entity.z, alpha);
+            let candidate = [
+                coordinate(prior.x, entity.x, alpha),
+                coordinate(prior.y, entity.y, alpha),
+                coordinate(prior.z, entity.z, alpha),
+            ];
+            if let Some(fog) = &current.fog {
+                let allied = 1_u32
+                    .checked_shl(entity.house)
+                    .is_some_and(|bit| fog.allied_houses & bit != 0);
+                let cell = [(candidate[0] >> 32) as i32, (candidate[1] >> 32) as i32];
+                let old_cell = [(prior.x >> 32) as i32, (prior.y >> 32) as i32];
+                if !allied
+                    && (fog.get(old_cell[0], old_cell[1])
+                        != engine_render_proto::fog::FogCell::Visible
+                        || fog.get(cell[0], cell[1]) != engine_render_proto::fog::FogCell::Visible)
+                {
+                    snapped.insert(entity.handle);
+                    continue;
+                }
+            }
+            [entity.x, entity.y, entity.z] = candidate;
             entity.facing = short_arc(prior.facing, entity.facing, alpha);
             if let (Some(old), Some(current)) = (prior.turret_facing, entity.turret_facing) {
                 entity.turret_facing = Some(short_arc(old, current, alpha));
@@ -133,7 +171,7 @@ pub fn interpolate(
             }
         }
     }
-    (frame, sprites)
+    (frame, sprites, snapped)
 }
 
 #[cfg(test)]
@@ -162,6 +200,100 @@ mod tests {
     }
 
     #[test]
+    fn hostile_interpolation_snaps_out_of_hidden_cells_and_observer_switches() {
+        use engine_render_proto::fog::{FogMode, FogView};
+        let unit = 1_i64 << 32;
+        let mut prior = entity(1, -unit / 2, Some(0));
+        prior.house = 1;
+        prior.y = 0;
+        prior.facing = 0;
+        let mut next = prior;
+        next.x = unit / 2;
+        next.facing = 16_384;
+        let mut previous = RenderFramePacket {
+            frame: 1,
+            observer: Some(0),
+            entities: vec![prior],
+            ..Default::default()
+        };
+        let mut current = RenderFramePacket {
+            frame: 2,
+            observer: Some(0),
+            entities: vec![next],
+            fog: Some(FogView {
+                observer: 0,
+                allied_houses: 1,
+                mode: FogMode::ShroudAndFog,
+                min: [-1, 0],
+                width: 4,
+                height: 1,
+                cells: vec![1, 2, 1, 2].into(),
+            }),
+            ..Default::default()
+        };
+        let image = Arc::new(SpriteFrame::new(1, 1, 0, 0, vec![255; 4], vec![0.0]));
+        let sprites = SpriteScene {
+            instances: vec![SpriteInstance {
+                entity: next.handle,
+                frame: image,
+                position: [0.5, 0.0, 0.0],
+                opacity: 1.0,
+                tint: [1.0; 3],
+                lighting: [1.0; 4],
+                primary: true,
+                pickable: true,
+                pick_through: false,
+            }],
+        };
+        let (shown, drawn, snapped) = interpolate_for_display(&previous, &current, &sprites, 0.0);
+        assert_eq!(
+            (shown.entities[0].x, shown.entities[0].facing),
+            (next.x, next.facing)
+        );
+        assert_eq!(drawn.instances[0].position, sprites.instances[0].position);
+        assert!(snapped.contains(&next.handle));
+        let (public_shown, public_sprites) = interpolate(&previous, &current, &sprites, 0.0);
+        assert_eq!(public_shown.entities[0].x, next.x);
+        assert_eq!(
+            public_sprites.instances[0].position,
+            sprites.instances[0].position
+        );
+        let (late, _, snapped) = interpolate_for_display(&previous, &current, &sprites, 0.75);
+        assert_eq!(
+            late.entities[0].x, next.x,
+            "old cell fogged: do not slide backward later in the tick"
+        );
+        assert!(snapped.contains(&next.handle));
+
+        previous.entities[0].x = unit / 2;
+        current.entities[0].x = 2 * unit + unit / 2;
+        let (shown, _, snapped) = interpolate_for_display(&previous, &current, &sprites, 0.5);
+        assert_eq!(
+            shown.entities[0].x, current.entities[0].x,
+            "hidden midpoint"
+        );
+        assert!(snapped.contains(&next.handle));
+
+        previous.entities[0].house = 0;
+        current.entities[0].house = 0;
+        let (shown, _, snapped) = interpolate_for_display(&previous, &current, &sprites, 0.5);
+        assert_eq!(
+            shown.entities[0].x,
+            unit + unit / 2,
+            "allied observations interpolate normally"
+        );
+        assert!(snapped.is_empty());
+
+        previous.observer = Some(1);
+        let (shown, drawn, _) = interpolate_for_display(&previous, &current, &sprites, 0.0);
+        assert_eq!(
+            shown.entities[0].x, current.entities[0].x,
+            "observer switch snaps even allies"
+        );
+        assert_eq!(drawn.instances[0].position, sprites.instances[0].position);
+    }
+
+    #[test]
     fn positions_only_interpolate_continuous_full_handles_and_sequences() {
         let old = RenderFramePacket {
             frame: 3,
@@ -177,7 +309,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let (shown, _) = interpolate(&old, &now, &SpriteScene::default(), 0.5);
+        let (shown, _, _) = interpolate_for_display(&old, &now, &SpriteScene::default(), 0.5);
         assert_eq!(
             (
                 shown.entities[0].x,
@@ -188,7 +320,7 @@ mod tests {
         );
         assert_eq!(shown.entities[1].x, 100);
         assert_eq!(shown.entities[2].x, 100);
-        let (gap, _) = interpolate(
+        let (gap, _, _) = interpolate_for_display(
             &RenderFramePacket { frame: 1, ..old },
             &now,
             &SpriteScene::default(),
@@ -232,7 +364,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let (_, sprites) = interpolate(&old, &now, &sprites, 0.5);
+        let (_, sprites, _) = interpolate_for_display(&old, &now, &sprites, 0.5);
         assert_eq!(sprites.instances[0].position, [0.5, 1.0, 1.5]);
         assert_eq!(sprites.instances[1].position, [1.0, 2.0, 3.0]);
         assert_eq!(sprites.instances[2].position, [1.0, 2.0, 3.0]);
@@ -266,7 +398,7 @@ mod tests {
                 pick_through: true,
             }],
         };
-        let (_, sprites) = interpolate(&old, &now, &scene, 0.5);
+        let (_, sprites, _) = interpolate_for_display(&old, &now, &scene, 0.5);
         assert_eq!(sprites.instances[0].position, [0.5, 1.0, 0.0]);
     }
 
@@ -305,7 +437,7 @@ mod tests {
                 pick_through: true,
             }],
         };
-        let (interpolated, sprites) = interpolate(&old, &now, &scene, 0.5);
+        let (interpolated, sprites, _) = interpolate_for_display(&old, &now, &scene, 0.5);
         assert!(Arc::ptr_eq(&interpolated.resources, &now.resources));
         assert_eq!(sprites.instances[0].position, [0.5, 0.5, 0.0]);
     }
@@ -350,7 +482,8 @@ mod tests {
             entities: vec![next],
             ..Default::default()
         };
-        let (shown, _) = interpolate(&previous, &current, &SpriteScene::default(), 0.5);
+        let (shown, _, _) =
+            interpolate_for_display(&previous, &current, &SpriteScene::default(), 0.5);
         assert_eq!(shown.entities[0].facing, 0);
         assert_eq!(shown.entities[0].turret_facing, Some(0));
         assert_eq!(current.entities[0].facing, 536);
@@ -377,7 +510,8 @@ mod tests {
                 entities: vec![rejected],
                 ..Default::default()
             };
-            let (shown, _) = interpolate(&previous, &packet, &SpriteScene::default(), 0.5);
+            let (shown, _, _) =
+                interpolate_for_display(&previous, &packet, &SpriteScene::default(), 0.5);
             assert_eq!(shown.entities[0].facing, rejected.facing);
             assert_eq!(shown.entities[0].turret_facing, rejected.turret_facing);
         }
@@ -385,7 +519,7 @@ mod tests {
             frame: 12,
             ..current
         };
-        let (shown, _) = interpolate(&previous, &gap, &SpriteScene::default(), 0.5);
+        let (shown, _, _) = interpolate_for_display(&previous, &gap, &SpriteScene::default(), 0.5);
         assert_eq!(shown.entities[0].facing, 536);
     }
 
@@ -407,10 +541,10 @@ mod tests {
             entities: vec![next],
             ..Default::default()
         };
-        let (first, _) = interpolate(&old, &now, &SpriteScene::default(), 0.0);
+        let (first, _, _) = interpolate_for_display(&old, &now, &SpriteScene::default(), 0.0);
         assert_eq!(first.entities[0].x, prior.x);
         for alpha in [1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            let (shown, _) = interpolate(&old, &now, &SpriteScene::default(), alpha);
+            let (shown, _, _) = interpolate_for_display(&old, &now, &SpriteScene::default(), alpha);
             assert_eq!(shown.entities[0].x, next.x);
             assert_eq!(shown.entities[0].facing, next.facing);
         }

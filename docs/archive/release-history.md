@@ -25,6 +25,7 @@
 | V32 / V44 / V43 | 子格共享 + 仓整理（PR #83–#88） | `7ef2e9e5df819264` | `3bf6907b5cef8b53` | 9 档规模 `subcell` 末帧 `905073c2b7739e05`；[运行 47499597769](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769) |
 | V33 / V45 / V44 | M5-2A（PR #89） | `19da8c73cf4307dc` | `2011f50a4630f897` | Ground 降至 Linux 3.473/8.542ms，混战末帧 `358b323a5a8e3ab4` |
 | V34 / V46 / V45 | M5-2B（PR #90） | `c54e55dd277b4da1` | `59d120e862f23042` | `SurfaceId` 桥梁与净空；9 档规模混战末帧 `0c4fa367e8d5bebb` |
+| V36 / V47 / V47 | M5-3A（PR #97） | `6ba369ade5fe84d4` | `f815a4a20cc9a373` | 32 House 增量视野、观察方过滤与雷达权限。 [PR #97](https://github.com/YuriPlanet/vera-atomic/pull/97) |
 
 ---
 
@@ -49,6 +50,17 @@
 | **M5-2A（PR #89）** | [47743811163](https://github.com/YuriPlanet/vera-atomic/actions/runs/47743811163) | **3.473 / 8.542** | **6.300 / 15.270** | 每 House 穿门 **88–114**（通行率大幅提升） |
 | **M5-2B（PR #90）** | [47757461776](https://github.com/YuriPlanet/vera-atomic/actions/runs/47757461776) | **3.632 / 9.290** | **3.696 / 9.162** | 加入 `SurfaceId` 与 `NavClearance`，基面计数不变 |
 | **M5-2C（PR #91）** | [47768857263](https://github.com/YuriPlanet/vera-atomic/actions/runs/47768857263) | **3.822 / 9.192** | **7.258 / 18.223** | 关闭 C 可选特性时原始哈希与 B **100% 一致**（注：Windows runner 型号不同） |
+
+### 4. M5-3A 迷雾开启混战（32 House × 20,000 活实体）
+
+`fog-1` 和 `fog-4` 各运行 500 帧。每组均有 32 个 House 移动了视野来源、32 个限时揭幕正常到期，迷雾工作预算未耗尽。4 线程组为 1,360 个并行寻路批次。四组逐帧哈希一致，末帧为 `af6be5f50e465b1d`。以下为 GitHub runner 的无头仿真步测量。 [规模测试](https://github.com/YuriPlanet/vera-atomic/actions/runs/47870624292)
+
+| 系统 | 寻路线程 | 均值 (ms) | p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Linux | 1 | 12.076 | 23.403 |
+| Linux | 4 | 10.303 | 18.292 |
+| Windows | 1 | 9.434 | 18.048 |
+| Windows | 4 | 8.142 | 14.749 |
 
 ---
 

@@ -1,0 +1,404 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Observer-local visibility texture and shared world shading.
+use crate::geometry::FogRender;
+mod edge;
+
+pub(super) const GROUND_SHADER: &str = r#"
+struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
+@group(0) @binding(0) var<uniform> camera: Camera;
+struct Input { @location(0) position: vec2<f32>, @location(1) color: vec4<f32>, @location(2) depth: f32, @location(3) fog_pos: vec2<f32> };
+struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4<f32>, @location(1) fog_pos: vec2<f32> };
+@vertex fn vs_main(v: Input) -> Output {
+    var o: Output;
+    let p = (v.position - camera.center_zoom.xy) * camera.center_zoom.z;
+    let z = clamp(1.0 - (v.depth - camera.size.z) * camera.size.w, 0.0, 1.0);
+    o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, z, 1.0);
+    o.color = v.color; o.fog_pos = v.fog_pos; return o;
+}
+@fragment fn fs_main(v: Output) -> @location(0) vec4<f32> { return fog_ground(v.color, v.fog_pos); }
+"#;
+
+pub(super) const MARKER_SHADER: &str = r#"
+struct Camera { center_zoom: vec4<f32>, size: vec4<f32> };
+@group(0) @binding(0) var<uniform> camera: Camera;
+struct Input { @location(0) position: vec2<f32>, @location(1) color: vec4<f32>, @location(2) depth: f32, @location(3) fog_pos: vec3<f32> };
+struct Output { @builtin(position) position: vec4<f32>, @location(0) color: vec4<f32>, @location(1) @interpolate(flat) fog_pos: vec3<f32> };
+@vertex fn vs_main(v: Input) -> Output {
+    var o: Output;
+    let p = (v.position - camera.center_zoom.xy) * camera.center_zoom.z;
+    let z = clamp(1.0 - (v.depth - camera.size.z) * camera.size.w, 0.0, 1.0);
+    o.position = vec4<f32>(p.x * 2.0 / camera.size.x, -p.y * 2.0 / camera.size.y, z, 1.0);
+    o.color = v.color; o.fog_pos = v.fog_pos; return o;
+}
+@fragment fn fs_main(v: Output) -> @location(0) vec4<f32> {
+    if (v.fog_pos.z == 0.0) { return v.color; }
+    var color = fog_sprite(v.color, v.fog_pos.xy);
+    if (fog_state(vec2<i32>(floor(v.fog_pos.xy))) == 2u) {
+        let coverage = fog_weight(v.fog_pos.xy);
+        color.a *= clamp(1.0 - 0.5 * (coverage.x + coverage.y), 0.5, 1.0);
+    }
+    return color;
+}
+"#;
+
+pub(super) const SHADER: &str = r#"
+struct FogUniform {
+    bounds: vec4<i32>,
+    color_opacity: vec4<f32>,
+    options: vec4<u32>,
+};
+@group(2) @binding(0) var<uniform> fog_uniform: FogUniform;
+@group(2) @binding(1) var fog_texture: texture_2d<u32>;
+@group(2) @binding(2) var shroud_frames: texture_2d_array<u32>;
+@group(2) @binding(3) var fog_frames: texture_2d_array<u32>;
+fn fog_state(cell: vec2<i32>) -> u32 {
+    let at = cell - fog_uniform.bounds.xy;
+    if (any(at < vec2<i32>(0)) || any(at >= fog_uniform.bounds.zw)) { return 0u; }
+    return min(textureLoad(fog_texture, at, 0).r, 2u);
+}
+fn fog_level(cell: vec2<i32>) -> vec2<f32> {
+    let state = fog_state(cell);
+    if (state == 0u) { return vec2<f32>(1.0, 0.0); }
+    if (state == 1u && fog_uniform.options.y != 1u) { return vec2<f32>(0.0, 1.0); }
+    return vec2<f32>(0.0, 0.0);
+}
+fn edge_frame(cell: vec2<i32>, threshold: u32) -> u32 {
+    var frame = 0u;
+    if (fog_state(cell + vec2<i32>(0, -1)) < threshold) { frame |= 1u; }
+    if (fog_state(cell + vec2<i32>(1, 0)) < threshold) { frame |= 2u; }
+    if (fog_state(cell + vec2<i32>(0, 1)) < threshold) { frame |= 4u; }
+    if (fog_state(cell + vec2<i32>(-1, 0)) < threshold) { frame |= 8u; }
+    if (frame != 0u) { return frame; }
+    if (fog_state(cell + vec2<i32>(-1, -1)) < threshold) { return 32u; }
+    if (fog_state(cell + vec2<i32>(1, -1)) < threshold) { return 33u; }
+    if (fog_state(cell + vec2<i32>(1, 1)) < threshold) { return 34u; }
+    if (fog_state(cell + vec2<i32>(-1, 1)) < threshold) { return 35u; }
+    return 255u;
+}
+fn edge_value(frames: texture_2d_array<u32>, cell: vec2<i32>, local: vec2<f32>, threshold: u32) -> vec2<f32> {
+    let frame = edge_frame(cell, threshold);
+    if (frame >= textureNumLayers(frames)) { return vec2<f32>(0.0, 0.0); }
+    let dims = vec2<f32>(textureDimensions(frames));
+    let uv = vec2<f32>((local.x - local.y) * 0.5 + 0.5, (local.x + local.y) * 0.5);
+    let at = clamp(vec2<i32>(uv * dims), vec2<i32>(0), vec2<i32>(dims) - 1);
+    let byte = textureLoad(frames, at, i32(frame), 0).r;
+    if (byte > 127u) { return vec2<f32>(0.0, 1.0); }
+    return vec2<f32>(1.0 - f32(byte) / 127.0, 1.0);
+}
+fn fog_weight(pos: vec2<f32>) -> vec2<f32> {
+    let cell = vec2<i32>(floor(pos));
+    let local = fract(pos);
+    let center = fog_level(cell);
+    // Never reveal unexplored terrain, including the dark side of an edge.
+    if (fog_state(cell) == 0u) { return center; }
+    let edge = 0.15;
+    var result = center;
+    let west = clamp((edge - local.x) / edge, 0.0, 1.0) * 0.5;
+    let east = clamp((local.x - (1.0 - edge)) / edge, 0.0, 1.0) * 0.5;
+    let north = clamp((edge - local.y) / edge, 0.0, 1.0) * 0.5;
+    let south = clamp((local.y - (1.0 - edge)) / edge, 0.0, 1.0) * 0.5;
+    result = mix(result, fog_level(cell + vec2<i32>(-1, 0)), west);
+    result = mix(result, fog_level(cell + vec2<i32>(1, 0)), east);
+    result = mix(result, fog_level(cell + vec2<i32>(0, -1)), north);
+    result = mix(result, fog_level(cell + vec2<i32>(0, 1)), south);
+    let state = fog_state(cell);
+    if (fog_uniform.options.z != 0u && state != 0u) {
+        let value = edge_value(shroud_frames, cell, local, 1u);
+        if (value.y != 0.0) { result.x = value.x; }
+    }
+    if (fog_uniform.options.w != 0u && state == 2u && fog_uniform.options.y != 1u) {
+        let value = edge_value(fog_frames, cell, local, 2u);
+        if (value.y != 0.0) { result.y = value.x; }
+    }
+    return result;
+}
+fn fog_ground(color: vec4<f32>, pos: vec2<f32>) -> vec4<f32> {
+    if (fog_uniform.options.x == 0u) { return color; }
+    let coverage = fog_weight(pos);
+    let dimmed = color.rgb * (1.0 - fog_uniform.color_opacity.a * coverage.y);
+    return vec4<f32>(mix(dimmed, fog_uniform.color_opacity.rgb, coverage.x), color.a);
+}
+fn fog_sprite(color: vec4<f32>, pos: vec2<f32>) -> vec4<f32> {
+    if (fog_uniform.options.x == 0u) { return color; }
+    let state = fog_state(vec2<i32>(floor(pos)));
+    // Snapshots already filter enemies. Authorized own/allied sprites stay visible.
+    let brightness = select(1.0, 1.0 - fog_uniform.color_opacity.a, state == 1u && fog_uniform.options.y != 1u);
+    return vec4<f32>(color.rgb * brightness, color.a);
+}
+"#;
+
+pub(super) struct FogGpu {
+    pub layout: wgpu::BindGroupLayout,
+    pub bind: wgpu::BindGroup,
+    uniform: wgpu::Buffer,
+    texture: wgpu::Texture,
+    size: [u32; 2],
+    cells: Vec<u8>,
+    shroud: edge::EdgeTexture,
+    fog: edge::EdgeTexture,
+    srgb: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct FogUniform {
+    bounds: [i32; 4],
+    color_opacity: [f32; 4],
+    options: [u32; 4],
+}
+
+impl FogGpu {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fog layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("fog uniform"),
+            size: 48,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let texture = Self::texture(device, [1, 1]);
+        let shroud = edge::EdgeTexture::empty(device, queue);
+        let fog = edge::EdgeTexture::empty(device, queue);
+        let bind = Self::bind(device, &layout, &uniform, &texture, &shroud, &fog);
+        let mut fog = Self {
+            layout,
+            bind,
+            uniform,
+            texture,
+            size: [1, 1],
+            cells: Vec::new(),
+            shroud,
+            fog,
+            srgb: format.is_srgb(),
+        };
+        fog.update(device, queue, None)
+            .expect("default fog texture");
+        fog
+    }
+    fn texture(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("observer fog"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    }
+    fn bind(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        uniform: &wgpu::Buffer,
+        texture: &wgpu::Texture,
+        shroud: &edge::EdgeTexture,
+        fog: &edge::EdgeTexture,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("observer fog"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(
+                        &texture.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&shroud.view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&fog.view()),
+                },
+            ],
+        })
+    }
+    pub fn update(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        fog: Option<&FogRender>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (size, min, cells, color, opacity, mode, enabled) = if let Some(fog) = fog {
+            let view = &fog.view;
+            let size = [view.width, view.height];
+            let len = u64::from(size[0]) * u64::from(size[1]);
+            if size.contains(&0)
+                || size
+                    .iter()
+                    .any(|&v| v > device.limits().max_texture_dimension_2d || v > i32::MAX as u32)
+                || len != view.cells.len() as u64
+                || !fog.fog_opacity.is_finite()
+                || !(0.0..=1.0).contains(&fog.fog_opacity)
+            {
+                return Err("invalid observer fog texture or style".into());
+            }
+            (
+                size,
+                view.min,
+                &view.cells[..],
+                fog.shroud_color,
+                fog.fog_opacity,
+                u32::from(matches!(
+                    view.mode,
+                    engine_render_proto::fog::FogMode::ShroudOnly
+                )),
+                1u32,
+            )
+        } else {
+            ([1, 1], [0, 0], &[2u8][..], [0; 3], 0.0, 0, 0)
+        };
+        #[cfg(feature = "app")]
+        let edge_changed =
+            self.shroud
+                .update(device, queue, fog.and_then(|v| v.shroud_mask.as_ref()))?
+                | self
+                    .fog
+                    .update(device, queue, fog.and_then(|v| v.fog_mask.as_ref()))?;
+        #[cfg(not(feature = "app"))]
+        let edge_changed = false;
+        let size_changed = size != self.size;
+        if size_changed {
+            self.texture = Self::texture(device, size);
+            self.size = size;
+            self.cells.clear();
+        }
+        if size_changed || edge_changed {
+            self.bind = Self::bind(
+                device,
+                &self.layout,
+                &self.uniform,
+                &self.texture,
+                &self.shroud,
+                &self.fog,
+            );
+        }
+        if self.cells != cells {
+            // Unknown byte values fail closed rather than becoming visible.
+            self.cells.clear();
+            self.cells.extend_from_slice(cells);
+            let normalized: Vec<_> = cells.iter().map(|&v| if v <= 2 { v } else { 0 }).collect();
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &normalized,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size[0]),
+                    rows_per_image: Some(size[1]),
+                },
+                wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let to_linear = |byte: u8| {
+            let value = f32::from(byte) / 255.0;
+            if !self.srgb {
+                value
+            } else if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let uniform = FogUniform {
+            bounds: [min[0], min[1], size[0] as i32, size[1] as i32],
+            color_opacity: [
+                to_linear(color[0]),
+                to_linear(color[1]),
+                to_linear(color[2]),
+                opacity,
+            ],
+            options: [
+                enabled,
+                mode,
+                {
+                    #[cfg(feature = "app")]
+                    {
+                        u32::from(fog.is_some_and(|v| v.shroud_mask.is_some()))
+                    }
+                    #[cfg(not(feature = "app"))]
+                    {
+                        0
+                    }
+                },
+                {
+                    #[cfg(feature = "app")]
+                    {
+                        u32::from(fog.is_some_and(|v| v.fog_mask.is_some()))
+                    }
+                    #[cfg(not(feature = "app"))]
+                    {
+                        0
+                    }
+                },
+            ],
+        };
+        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
+        Ok(())
+    }
+}

@@ -42,18 +42,28 @@ impl App {
         if let Some(camera) = self.display_camera {
             self.refresh_formation_preview(&camera, now);
         }
-        let alpha = if self.previous_frame.frame.checked_add(1) == Some(self.frame.frame) {
+        let alpha = if self.previous_frame.frame.checked_add(1) == Some(self.frame.frame)
+            && self.previous_frame.observer == self.frame.observer
+            && self
+                .frame
+                .fog
+                .as_ref()
+                .is_none_or(|fog| self.frame.observer == Some(fog.observer))
+        {
             timing::alpha(now, self.next_tick, self.tick_period)
         } else {
             1.0
         };
-        let (display_frame, mut display_sprites) = timing::interpolate(
+        let (display_frame, mut display_sprites, snapped) = timing::interpolate_for_display(
             &self.previous_frame,
             &self.frame,
             &self.visuals.sprites,
             alpha,
         );
-        if let Err(error) = self.visuals.interpolate_facing(&mut display_sprites, alpha) {
+        if let Err(error) =
+            self.visuals
+                .interpolate_facing_with_snaps(&mut display_sprites, alpha, &snapped)
+        {
             self.fail(event_loop, error);
             return;
         }
@@ -73,6 +83,12 @@ impl App {
             .apply(&self.terrain_index, &mut display_sprites);
         self.visuals
             .apply_cloak(&mut display_sprites, self.frame.frame, alpha);
+        crate::sprite::apply_fog_fade_with_masks(
+            &mut display_sprites,
+            display_frame.fog.as_ref(),
+            self.visuals.shroud_mask().map(AsRef::as_ref),
+            self.visuals.fog_mask().map(AsRef::as_ref),
+        );
         let Some(tactical) = self.canvas.layout.as_deref().map(|layout| layout.tactical) else {
             return;
         };
@@ -104,6 +120,7 @@ impl App {
                     camera,
                     sidebar: self.sidebar.as_mut(),
                     minimap: self.minimap.as_mut(),
+                    visuals: Some(&self.visuals),
                     cursor: self.cursor,
                     fx: self.overlay.fx,
                     eva: self.overlay.eva,
@@ -136,6 +153,20 @@ impl App {
                     .and_then(|start| controls::clipped_drag(tactical, start, self.cursor)),
                 self.patrol.as_deref().unwrap_or(&[]),
             );
+            if let Some(view) = display_frame.fog.as_ref() {
+                let (shroud_color, fog_opacity) =
+                    self.visuals.config().map_or(([0; 3], 0.5), |config| {
+                        let style = config.fog_visual();
+                        (style.shroud_color, style.fog_opacity)
+                    });
+                draws.set_fog(Some(geometry::FogRender {
+                    view: view.clone(),
+                    shroud_color,
+                    fog_opacity,
+                    shroud_mask: self.visuals.shroud_mask().cloned(),
+                    fog_mask: self.visuals.fog_mask().cloned(),
+                }));
+            }
             append_effects_interpolated(
                 &mut draws,
                 camera,

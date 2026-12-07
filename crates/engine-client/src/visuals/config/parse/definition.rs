@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Compile primary and attached artwork definitions and bind their rules.
+mod bindings;
+mod depth;
 use super::animation::{Clips, clips};
 use crate::{
     ini::{Fields, IniError, Section, diagnostic as error, number, required},
@@ -329,119 +331,18 @@ pub(super) fn compile(
             "ImpactShake is 0..=4 on a primary Visual",
         ));
     }
-    let depth_field = fields.remove("DepthMode");
-    if let Some((at, _)) = &depth_field
-        && vxl
-    {
-        return Err(error(source, section, *at, "DepthMode requires SHP"));
-    }
-    let (depth_line, depth_text) = depth_field
-        .as_ref()
-        .map_or((line, "Vertical"), |(at, value)| (*at, value.as_str()));
-    let point_move = fields.remove("ZShapePointMove");
-    if let Some((at, _)) = &point_move
-        && (depth_text != "Building" || layer_name.is_some())
-    {
-        return Err(error(
+    let (depth_mode, body_half, depth_bias) = depth::compile(
+        fields,
+        depth::Input {
             source,
             section,
-            *at,
-            "ZShapePointMove requires a primary Building depth",
-        ));
-    }
-    let depth_mode = match depth_text {
-        "Vertical" => ShpDepthMode::Vertical,
-        "Flat" => ShpDepthMode::Flat,
-        "Ground" => ShpDepthMode::Ground,
-        "Building" => {
-            let alignment = if let Some(parent) = primary {
-                let ShpDepthMode::Building(alignment) = parent.depth_mode else {
-                    return Err(error(
-                        source,
-                        section,
-                        depth_line,
-                        "Building depth on a layer requires Building depth on its primary Visual",
-                    ));
-                };
-                alignment
-            } else {
-                let footprint = &rules.templates()[index].footprint;
-                if footprint.is_empty() {
-                    return Err(error(
-                        source,
-                        section,
-                        depth_line,
-                        "Building depth requires a Footprint on the entity",
-                    ));
-                }
-                Alignment {
-                    far_cell: footprint
-                        .iter()
-                        .fold([0, 0], |[x, y], &(dx, dy)| [x.max(dx), y.max(dy)]),
-                    use_shape: {
-                        let min = footprint.iter().map(|&(x, _)| x).min().unwrap_or(0);
-                        let max = footprint.iter().map(|&(x, _)| x).max().unwrap_or(0);
-                        i64::from(max) - i64::from(min) < 7
-                    },
-                    point_move: point_move
-                        .map(|(at, value)| array(source, section, at, "ZShapePointMove", &value))
-                        .transpose()?
-                        .unwrap_or([0, 0]),
-                }
-            };
-            if alignment
-                .point_move
-                .iter()
-                .any(|value| value.unsigned_abs() > 8192)
-            {
-                return Err(error(
-                    source,
-                    section,
-                    depth_line,
-                    "ZShapePointMove is outside the supported range",
-                ));
-            }
-            ShpDepthMode::Building(alignment)
-        }
-        _ => {
-            return Err(error(
-                source,
-                section,
-                depth_line,
-                "DepthMode must be Vertical, Flat, Ground or Building",
-            ));
-        }
-    };
-    let depth_mode = if fields
-        .get("Role")
-        .is_some_and(|(_, value)| value == "ReplaceBody")
-    {
-        primary.expect("replacement is a layer").depth_mode
-    } else {
-        depth_mode
-    };
-    let body_half = match fields.remove("BodyHalf") {
-        None => layer_name.is_none() && matches!(depth_mode, ShpDepthMode::Building(_)),
-        Some((_, value)) if value == "yes" && !vxl && layer_name.is_none() => true,
-        Some((_, value)) if value == "no" && !vxl && layer_name.is_none() => false,
-        Some((at, _)) => {
-            return Err(error(
-                source,
-                section,
-                at,
-                "BodyHalf must be yes or no on a primary SHP Visual",
-            ));
-        }
-    };
-    let depth_bias = super::super::building::depth_bias(fields, source, section, primary, vxl)?;
-    let depth_bias = if fields
-        .get("Role")
-        .is_some_and(|(_, value)| value == "ReplaceBody")
-    {
-        primary.expect("replacement is a layer").depth_bias
-    } else {
-        depth_bias
-    };
+            line,
+            vxl,
+            primary,
+            footprint: &rules.templates()[index].footprint,
+            is_layer: layer_name.is_some(),
+        },
+    )?;
     let animation = if let Some((at, sequence)) = fields.remove("Sequence") {
         if vxl {
             return Err(error(source, section, at, "Sequence requires SHP"));
@@ -473,66 +374,18 @@ pub(super) fn compile(
             animation.moving.is_some() || animation.fire.is_some() || animation.infantry.is_some(),
         )?;
     }
-    let mut action_tags = Vec::new();
-    for (index, name) in crate::visuals::config::infantry::ACTION_NAMES
-        .iter()
-        .enumerate()
-    {
-        let key = format!("ActionTag.{name}");
-        if let Some((at, tag)) = fields.remove(&key) {
-            if animation
-                .infantry
-                .as_ref()
-                .and_then(|sequence| sequence.layout(index as u8))
-                .is_none()
-            {
-                return Err(error(
-                    source,
-                    section,
-                    at,
-                    format!("{key} requires its authored action"),
-                ));
-            }
-            let tag = symbols
-                .tag(&tag)
-                .ok_or_else(|| error(source, section, at, format!("unknown tag {tag}")))?;
-            action_tags.push((index as u8, tag));
-        }
-    }
-    let mut inf_death_warheads = BTreeMap::new();
-    let death_keys: Vec<_> = fields
-        .keys()
-        .filter(|key| key.starts_with("DeathWarhead."))
-        .cloned()
-        .collect();
-    for key in death_keys {
-        let (at, sequence) = fields.remove(&key).unwrap();
-        if vxl || layer_name.is_some() {
-            return Err(error(
-                source,
-                section,
-                at,
-                "DeathWarhead requires a primary SHP Visual",
-            ));
-        }
-        let name = key.strip_prefix("DeathWarhead.").unwrap();
-        let warhead = symbols
-            .iter()
-            .find(|symbol| symbol.kind == RuleKind::Warhead && symbol.name == name)
-            .ok_or_else(|| error(source, section, at, format!("unknown warhead {name}")))?;
-        let layout = sequences
-            .get(&sequence)
-            .and_then(|clip| clip.inf_death)
-            .ok_or_else(|| {
-                error(
-                    source,
-                    section,
-                    at,
-                    format!("Sequence {sequence} has no InfDeath layout"),
-                )
-            })?;
-        inf_death_warheads.insert(warhead.id, layout);
-    }
+    let (action_tags, inf_death_warheads) = bindings::actions(
+        fields,
+        bindings::ActionInput {
+            source,
+            section,
+            animation: &animation,
+            sequences,
+            symbols,
+            vxl,
+            is_layer: layer_name.is_some(),
+        },
+    )?;
     let remap = match fields
         .remove("Remap")
         .as_ref()
@@ -549,57 +402,7 @@ pub(super) fn compile(
         .remove("Alpha")
         .map(|(at, value)| parse_alpha(source, section, at, &value))
         .transpose()?;
-    let mut fire_flh = BTreeMap::new();
-    let mut fire_beam = BTreeSet::new();
-    let keys: Vec<_> = fields
-        .keys()
-        .filter(|key| key.starts_with("FireFLH.") || key.starts_with("FireBeam."))
-        .cloned()
-        .collect();
-    for key in keys {
-        let (at, value) = fields.remove(&key).unwrap();
-        let (is_beam, slot_name) = if let Some(name) = key.strip_prefix("FireBeam.") {
-            (true, name)
-        } else {
-            (false, key.strip_prefix("FireFLH.").unwrap())
-        };
-        let slot = symbols
-            .iter()
-            .find(|symbol| symbol.kind == RuleKind::WeaponSlot && symbol.name == slot_name)
-            .ok_or_else(|| {
-                error(
-                    source,
-                    section,
-                    at,
-                    format!("unknown weapon slot {slot_name}"),
-                )
-            })?;
-        if !rules.templates()[index]
-            .weapon_slots
-            .iter()
-            .any(|weapon| weapon.0 == slot.id)
-        {
-            return Err(error(
-                source,
-                section,
-                at,
-                format!("weapon slot {slot_name} is not mounted"),
-            ));
-        }
-        if is_beam {
-            match value.as_str() {
-                "yes" => {
-                    fire_beam.insert(slot.id);
-                }
-                "no" => {}
-                _ => {
-                    return Err(error(source, section, at, "FireBeam must be yes or no"));
-                }
-            }
-        } else {
-            fire_flh.insert(slot.id, array(source, section, at, &key, &value)?);
-        }
-    }
+    let (fire_flh, fire_beam) = bindings::weapons(fields, source, section, rules, symbols, index)?;
     let particle = effects::particles(fields, source, section, line)?;
     let smudge = effects::smudge(fields, source, section, line)?;
     let state_tint = extended::state_tint(fields, source, section, line, symbols)?;

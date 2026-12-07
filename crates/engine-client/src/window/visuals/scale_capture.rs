@@ -18,6 +18,9 @@ use engine_render_proto::TerrainPacket;
 use engine_schema::compile_ini;
 use std::{collections::BTreeSet, fmt::Write as _, io::Write as _};
 
+#[path = "fog_scale_capture.rs"]
+mod fog;
+
 #[test]
 #[ignore = "requires a GPU adapter; measures a 20,000-entity on-screen scene"]
 fn twenty_thousand_visible_entities_gpu_profile() {

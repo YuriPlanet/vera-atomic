@@ -78,7 +78,10 @@ fn darken_multiplies_masked_destination_and_respects_depth() {
             1,
             false,
             0.4,
-            format,
+            ProfileStyle {
+                format,
+                alternate_fog: None,
+            },
         ))
         .unwrap()
         .rgba;

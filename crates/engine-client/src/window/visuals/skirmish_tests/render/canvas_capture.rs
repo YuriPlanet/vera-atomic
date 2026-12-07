@@ -60,6 +60,7 @@ pub(super) fn capture(
                 camera,
                 sidebar: Some(&mut *sidebar),
                 minimap: Some(&mut *minimap),
+                visuals: Some(visuals),
                 cursor: [-1.0, -1.0],
                 fx: 100,
                 eva: 100,

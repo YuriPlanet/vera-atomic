@@ -14,6 +14,7 @@ pub(crate) mod discovery;
 mod effects;
 mod emitter;
 mod extended;
+mod fog;
 mod illumination;
 pub(crate) mod infantry;
 mod lighting;
@@ -27,6 +28,7 @@ use effects::Triggered;
 pub use effects::{ParticleStyle, Recoil, SmudgeStyle};
 pub use emitter::{EmitterMode, EmitterStyle, OffsetFacing};
 pub use extended::{DebrisStyle, LightStyle, StateTint};
+pub use fog::FogVisual;
 pub use illumination::Illumination;
 pub use infantry::InfantrySequence;
 pub(crate) use terrain_shadow::TerrainShadowDef;
@@ -126,6 +128,11 @@ impl FrameLayout {
 }
 
 impl VisualDef {
+    #[cfg(feature = "window")]
+    pub(crate) fn is_fog_memory_building(&self) -> bool {
+        matches!(self.depth_mode, ShpDepthMode::Building(_))
+    }
+
     /// Pick this part's firing window independently, falling back to global idle time.
     pub fn pose(&self, now: u64, firing_started: Option<u64>) -> VisualPose {
         self.pose_with_motion(now, firing_started, None)
@@ -355,6 +362,7 @@ impl VisualLayer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualConfig {
+    pub(crate) fog_visual: FogVisual,
     pub(crate) state_styles: Vec<Vec<state_tint::StateStyle>>,
     pub(crate) animations: animations::Animations,
     pub(crate) emitters: Vec<Vec<EmitterStyle>>,
@@ -373,6 +381,14 @@ pub struct VisualConfig {
 }
 
 impl VisualConfig {
+    pub fn fog_visual(&self) -> &FogVisual {
+        &self.fog_visual
+    }
+    pub fn radar_offline(&self) -> [u8; 4] {
+        let [r, g, b] = self.fog_visual.radar_offline_color;
+        [r, g, b, 255]
+    }
+
     pub fn emitters(&self, template: u32) -> &[EmitterStyle] {
         self.emitters
             .get(template as usize)

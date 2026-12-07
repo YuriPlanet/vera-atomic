@@ -492,7 +492,7 @@ impl ApplicationHandler for App {
                 },
             );
             if let Some(minimap) = &mut self.minimap {
-                minimap.observe(&cues);
+                minimap.observe(&cues, &self.frame);
             }
             let result = self.presentation.publish(&cues);
             let result = if result == Err(PublishError::FrameGap) {
