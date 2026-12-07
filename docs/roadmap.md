@@ -23,6 +23,7 @@ M0 至 M4b 与 Locomotor V2 的历史基线为 Rules V25 / State Hash V34 / Repl
 - **本机寻路对照**：以 `vera-mod-base` 的共同可观察行为作为设计手感参考。窄走廊中的慢友军实际前移一格，后车经参考同侧外道到达；角点、中途共格和其他轨迹差异没有被归为完全一致，详见[逐案记录](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)。此前 Rules V31 / State Hash V42 / Replay V41 的移动与生命周期、综合战斗录像独立回读各 500 帧，末帧分别为 `d4181c4455463ca3`、`6dd67028a8ffc01b`；这些历史结果不代表本批双平台 CI 或规模性能已验证。
 - **仿真测试聚合**：基于 `5521ec6` 的整理工作树将 115 个集成测试入口归为 8 个领域。锁定依赖的本机测试中，258 项仿真单元测试与 734 项集成测试通过，1 项 20,000 实体规模测试按原条件忽略。735 项集成测试与原基线逐名核对，规模工作流的精确选择器保留该项。该结果不证明重基后的完整工作区、双平台 CI、黄金录像或运行性能，后续以对应执行记录为准。
 - **测试构建单次对照**：2026 年 12 月 7 日在 Windows 使用 Rust/Cargo 1.99.0，以 `cargo test -p engine-sim --tests --no-run --locked --timings -j 4` 分别构建独立且初始为空的目标目录。基线 `e07b981` 的 115 个集成目标耗时 61.224 秒，分组版本 `9985e7d` 的 8 个集成目标耗时 31.585 秒，两次均成功。计时包括共同依赖编译、测试目标编译和链接及 Cargo 开销，不执行测试。先测基线再测分组，未清除操作系统文件缓存和依赖下载缓存，仅各采样一次，未做交替顺序或重复测量，不能据此断言稳定加速幅度或拆分编译与链接时间。
+- **仿真源码整理**：`engine-sim/src/` 按七个领域收拢，未新增 crate。236 个 Rust 源文件中最大为 599 行，拆分后的 `world/topology.rs` 为 433 行，`motion/movement/motion.rs` 为 487 行。[领域职责](architecture.md#仿真源码组织) Windows 定向验证通过 `cargo check -p engine-sim --all-targets --locked` 和严格 `engine-sim` Clippy。`cargo test -p engine-sim --lib --locked` 的 258 项测试通过，测试函数名与原基线一致。依赖门禁、格式检查以及源码禁用项、版权和行数检查通过。本次整理的完整工作区门禁、黄金录像逐帧复验和双平台 CI 以本批 PR 的门禁记录为准，不据此推断窗口或规模性能。
 - **产品边界锁定**：外部启动器为 CnCNet 客户端，本仓库**只负责局内引擎**（不开发局外大厅、联机房间或主菜单壳 UI）。
 - **零售场景装配**：围墙、树木和矿柱映射到实体，矿田使用可回收的结构化瓦片资源；选定原生油井经通用归属变更事件和纯 INI 周期状态配置收益。录像保存结构化初始场景；对象无头规模和零售素材抽样已验证，用户窗口体验待测。[对象验收记录](#泛对象与资源验收)
 - **泛对象化起步**：`AutoNameTag` 在规则编译期控制默认同名标签；标签 ID 与规则编码布局保持不变。[配置、静态与运行回归](rule-compiler.md)
@@ -132,7 +133,7 @@ M0 至 M4b 与 Locomotor V2 的历史基线为 Rules V25 / State Hash V34 / Repl
 
 ## M1 真实地图、移动与表现快照
 
-- [x] 实现代际实体句柄、SoA 热数据、分页标签位集、稀疏计数器和按实体清理的反向索引。运行时支持实体与阵营级标签和计数器。[仿真存储](../crates/engine-sim/src/storage.rs)
+- [x] 实现代际实体句柄、SoA 热数据、分页标签位集、稀疏计数器和按实体清理的反向索引。运行时支持实体与阵营级标签和计数器。[仿真存储](../crates/engine-sim/src/core/storage.rs)
 - [x] 实现 Q32.32 检查算术、固定帧命令提交、内存离线回放和逐帧 `state_hash`。合成场景已有 Windows 与 Linux 共用的 1,000 帧回放基准。[定点数](../crates/engine-math/src/lib.rs) · [回放回归](../crates/engine-net/tests/replay.rs)
 - [x] 接入 Ally、Side、Global 标签和 Ally、Global 计数器，验证联盟变更、类型化作用域以及无来源的全局事件。仿真入口执行 32 玩家槽和 20,000 活实体上限。[作用域与容量回归](../crates/engine-sim/tests/movement/movement.rs)
 - [x] 导入真实 `.map` 的地形高度与 GroundTrack 静态阻挡，建立 8×8 分块和四邻通行边。本机原版 Anytown 的最大连通分量可容纳 1,000 个实体。[地图来源与验证](../crates/engine-map/NOTICE.md)
@@ -159,7 +160,7 @@ M0 至 M4b 与 Locomotor V2 的历史基线为 Rules V25 / State Hash V34 / Repl
 前置整改按 [AGENTS.md](../AGENTS.md) 执行并独立验收：
 
 - [x] 静态地图和动态占用按有界格域直接索引。验证地图指纹、负坐标、稀疏空洞、移动预留及销毁释放。
-- [x] M2 时 A* 已复用直接索引工作区，寻路按帧和句柄排队，每帧最多处理 32 个请求，编队局部扩展每个目标最多检查 65,536 格。后续寻路专题将粗图、细搜索等纳入请求工作预算，并加入独立路径批次；运动占位仍按稳定顺序仲裁。[移动实现](../crates/engine-sim/src/movement.rs)
+- [x] M2 时 A* 已复用直接索引工作区，寻路按帧和句柄排队，每帧最多处理 32 个请求，编队局部扩展每个目标最多检查 65,536 格。后续寻路专题将粗图、细搜索等纳入请求工作预算，并加入独立路径批次；运动占位仍按稳定顺序仲裁。[移动实现](../crates/engine-sim/src/motion/movement.rs)
 - [x] 代码提交 `1c0a6cb` 在 Windows 与 Linux 各通过两种 500 帧规模场景，每帧 32 个阵营、20,000 个活实体，两平台哈希逐帧一致。常态场景完成 320 次实体替换，突发场景处理 16,000 个寻路请求。[规模验收](https://github.com/YuriPlanet/vera-atomic/actions/runs/46596213297)
 - [x] 在 V9 战斗回放代码提交 `44711bc` 复跑同两种 Release 移动规模场景。Windows 与 Linux 的 500 帧逐帧一致，常态末帧为 `ee1a8d80ac6939b7`，突发末帧为 `ed90069dd859cc1e`。[V9 规模工作流](https://github.com/YuriPlanet/vera-atomic/actions/runs/46632356563)
 - [x] 场景和快照装配移到可执行入口，`engine-net` 保留通用回放。调用方提供有序 `ArchiveSource`，默认 CI 验证不含窗口和 GPU 依赖的无界面入口，并新增 M2 500 帧回放。
@@ -267,7 +268,7 @@ M0 至 M4b 与 Locomotor V2 的历史基线为 Rules V25 / State Hash V34 / Repl
 
 ### M5-1 规模基线
 
-- [x] 建立 20,000 实体的稀疏状态回归，覆盖实际挂载数据的存储与哈希一致性。[规模回归](../crates/engine-sim/src/tests.rs)
+- [x] 建立 20,000 实体的稀疏状态回归，覆盖实际挂载数据的存储与哈希一致性。[规模回归](../crates/engine-sim/src/core/tests.rs)
 
 ### M5-2 32 玩家战争迷雾与雷达权限
 

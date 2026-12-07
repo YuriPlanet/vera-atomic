@@ -66,7 +66,7 @@ LandTypes=Clear,Rough
 
 地形、地表或地材使目标处于另一静态连通域时，搜索在预算内按距离顺序选择可达格，避开占格和同阵营的目标认领。单格墙与多格建筑通过占格事务更新动态连通；如果静态地形相通而结构封住路径，命令不会把墙前当成到达。移除结构后可重新下达同一目标。可碾目标按实际移动器、阵营和接触条件判断，预算不足或信息不完整不当成确定墙体。非排他占格沿用其自身通行语义。[运行回归](../crates/engine-sim/tests/movement/pathfinding_parity/zone.rs) · [参考轨迹及差异](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)
 
-`TileResource.LandTypes` 限制自然生长和向邻格扩散，缺省允许除 `Water`、`Road`、`Paving` 以外的材料。例子只允许 `Clear` 和 `Rough`；需要水面、道路或铺装资源时可显式列出。已配置的正数初始存量仍会保留并可采集。[资源处理](../crates/engine-sim/src/tile_resources.rs)
+`TileResource.LandTypes` 限制自然生长和向邻格扩散，缺省允许除 `Water`、`Road`、`Paving` 以外的材料。例子只允许 `Clear` 和 `Rough`；需要水面、道路或铺装资源时可显式列出。已配置的正数初始存量仍会保留并可采集。[资源处理](../crates/engine-sim/src/world/tile_resources.rs)
 
 ### 有界地格查询与资源写入
 
