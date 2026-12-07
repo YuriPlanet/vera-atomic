@@ -355,3 +355,28 @@ fn value_and_damage_operation_codes_are_stable() {
     .encode(&mut bytes);
     assert_eq!(bytes, [43, 1, 1, 2, 1, 0, 0, 0, 1, 0]);
 }
+
+#[test]
+fn pathfinding_policies_have_explicit_scoped_codes() {
+    let mut bytes = Vec::new();
+    for value in [
+        super::super::BlockedGoal::Adjacent,
+        super::super::BlockedGoal::Fail,
+    ] {
+        value.encode(&mut bytes);
+    }
+    for value in [
+        super::super::UnreachableGoal::Stop,
+        super::super::UnreachableGoal::Project,
+    ] {
+        value.encode(&mut bytes);
+    }
+    for value in [
+        super::super::CornerMode::Loose,
+        super::super::CornerMode::TerrainOnly,
+        super::super::CornerMode::Strict,
+    ] {
+        value.encode(&mut bytes);
+    }
+    assert_eq!(bytes, [0, 1, 0, 1, 0, 1, 2]);
+}

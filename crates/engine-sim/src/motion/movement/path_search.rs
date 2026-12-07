@@ -168,10 +168,12 @@ pub(super) fn probe_direct(sim: &Sim, job: PathJob) -> DirectProbe {
     let locomotor = &sim.rules.locomotors[job.locomotor];
     let profile = SearchProfile {
         surfaces: locomotor.surfaces.0,
+        corner_mode: sim.rules.pathfinding.corner_mode,
         speed_by_land: &locomotor.speed_by_land,
     };
     let context = path_cost::PathCostContext {
         mover: job.entity,
+        excluded: &[],
         profile: &profile,
         nonexclusive: job.nonexclusive,
         urgency: job.urgency,
@@ -198,12 +200,13 @@ pub(super) fn probe_direct(sim: &Sim, job: PathJob) -> DirectProbe {
         };
         budget.set(left);
         if kinematics::slope_factor(map, locomotor, from, to) != 1_i64 << 32
-            || !straight::open_cross(
+            || !straight::open_cross_configured(
                 map,
                 from,
                 to,
                 locomotor.surfaces.0,
                 &locomotor.speed_by_land,
+                profile.corner_mode,
                 |cell| {
                     direct_blocked(
                         sim,
@@ -257,10 +260,12 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
     let locomotor = &sim.rules.locomotors[job.locomotor];
     let profile = SearchProfile {
         surfaces: locomotor.surfaces.0,
+        corner_mode: sim.rules.pathfinding.corner_mode,
         speed_by_land: &locomotor.speed_by_land,
     };
     let context = path_cost::PathCostContext {
         mover: job.entity,
+        excluded: &[],
         profile: &profile,
         nonexclusive: job.nonexclusive,
         urgency: job.urgency,
@@ -289,12 +294,13 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
                 };
                 budget.set(left);
                 if kinematics::slope_factor(map, locomotor, from, to) != 1_i64 << 32
-                    || !straight::open_cross(
+                    || !straight::open_cross_configured(
                         map,
                         from,
                         to,
                         profile.surfaces,
                         profile.speed_by_land,
+                        profile.corner_mode,
                         |cell| {
                             direct_blocked(
                                 sim,
@@ -360,7 +366,7 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
             let result = search.find_weighted_path_in(
                 map,
                 (job.start, job.target, Some(corridor)),
-                &profile,
+                (&profile, &sim.rules.pathfinding),
                 &mut weight,
                 &mut corridor_remaining,
                 &mut route,
@@ -373,7 +379,7 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
                 search.find_weighted_path_in(
                     map,
                     (job.start, job.target, None),
-                    &profile,
+                    (&profile, &sim.rules.pathfinding),
                     &mut weight,
                     &mut remaining,
                     &mut route,
@@ -383,7 +389,7 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
             search.find_weighted_path_in(
                 map,
                 (job.start, job.target, None),
-                &profile,
+                (&profile, &sim.rules.pathfinding),
                 &mut weight,
                 &mut remaining,
                 &mut route,

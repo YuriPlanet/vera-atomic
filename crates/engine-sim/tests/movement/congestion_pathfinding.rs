@@ -67,7 +67,7 @@ fn move_to(sim: &mut Sim, entity: EntityId, target: CellCoord) {
 fn changing_crush_cost_changes_the_route_and_only_real_contact_removes_the_target() {
     for (cost, expected_dead) in [(1, true), (1000, false)] {
         let ini = format!(
-            "[Pathfinding]\nCrushableCost={cost}\nBlockedNeighborPenalty=0\n\
+            "[Pathfinding]\nDiagonalStepCost=2000\nCrushableCost={cost}\nBlockedNeighborPenalty=0\n\
 [Tag:Crushable]\n[Locomotor:Track]\nMode=GroundTrack\nSpeed=1\nCrushTags=Crushable\n\
 [Entity:Mover]\nLocomotor=Track\nEvents=Touch\nComponents=Transform,CommandQueue\n\
 [Entity:Victim]\nTags=Crushable\n[Event:Touch]\nEvent=OnContact\nEffect=Eff_DestroyEntity(Target)\n"
@@ -160,7 +160,7 @@ fn contact_without_removal_is_not_repeated_and_does_not_wedge_replanning() {
 
 #[test]
 fn surviving_contact_is_avoided_on_the_next_search_when_a_detour_exists() {
-    let ini = "[Pathfinding]\nCrushableCost=1\nBlockedNeighborPenalty=0\n[Tag:Crushable]\n\
+    let ini = "[Pathfinding]\nDiagonalStepCost=2000\nCrushableCost=1\nBlockedNeighborPenalty=0\n[Tag:Crushable]\n\
 [Counter:Hits]\nScope=Entity\nMin=0\nMax=10\nInitial=0\n\
 [Locomotor:Track]\nMode=GroundTrack\nSpeed=1\nCrushTags=Crushable\n\
 [Entity:Mover]\nLocomotor=Track\nCounters=Hits\nEvents=Touch\nComponents=Transform,CommandQueue,Counters\n\
@@ -362,7 +362,7 @@ fn near_goal_side_exit_uses_the_blockers_surface_profile() {
 #[test]
 fn newly_blocked_static_goal_is_not_reported_as_an_arrival() {
     for house in [0, 1] {
-        let ini = "[Pathfinding]\nBlockedNeighborPenalty=0\n\
+        let ini = "[Pathfinding]\nBlockedGoal=Fail\nBlockedNeighborPenalty=0\n\
 [Locomotor:Track]\nMode=GroundTrack\nSpeed=1\n\
 [Entity:Mover]\nLocomotor=Track\nComponents=Transform,CommandQueue\n[Entity:Wall]\nComponents=Transform\n";
         let (mut sim, symbols) = fixture(ini, 1);

@@ -31,7 +31,7 @@ impl Movement {
             }
             h.u8(unit.retreat as u8);
             h.u8(unit.surface_paused as u8);
-            h.u8(unit.retries);
+            h.u32(u32::from(unit.retries));
             h.u8(unit.replans);
             h.u64(unit.arrivals);
             h.u64(unit.cycles);

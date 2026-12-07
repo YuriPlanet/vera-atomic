@@ -106,7 +106,7 @@ fn pursuit_candidates_and_retry_cache_use_effective_terrain_capability() {
 fn unreachable_chase_destination_retries_after_reaching_its_projected_cell() {
     let compiled = compile_ini(
         "chase-projection.ini",
-        "[Locomotor:Walk]\nMode=GroundTrack\nSpeed=0.5\n[Entity:Unit]\nLocomotor=Walk\n",
+        "[Pathfinding]\nUnreachableGoal=Project\n[Locomotor:Walk]\nMode=GroundTrack\nSpeed=0.5\n[Entity:Unit]\nLocomotor=Walk\n",
     )
     .unwrap();
     let template = compiled.symbols.template("Unit").unwrap();

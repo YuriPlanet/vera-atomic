@@ -208,6 +208,13 @@ impl Sim {
                 // Octile waypoints assume a cell-center departure. A direct
                 // segment can stop elsewhere in its owned cell; recenter there
                 // before asking the ordinary path follower to reserve a step.
+                let request = (
+                    self.frame
+                        .saturating_add(u64::from(self.rules.pathfinding.path_delay)),
+                    entity,
+                );
+                unit.request = Some(request);
+                movement.requests.insert(request);
                 let cell = anchor.cell().expect("active ground anchor");
                 if self.entities.positions[i]
                     != slot_center(anchor.placement.unwrap(), access.slots).unwrap()
@@ -216,9 +223,6 @@ impl Sim {
                     unit.straight = true;
                     return;
                 }
-                let request = (self.frame, entity);
-                unit.request = Some(request);
-                movement.requests.insert(request);
                 return;
             }
             MotionAction::Straight {
@@ -274,7 +278,11 @@ impl Sim {
                     if unit.orders.is_empty() && unit.chase_destination.is_none() {
                         movement.active.set(i, false);
                     } else {
-                        let request = (self.frame, entity);
+                        let request = (
+                            self.frame
+                                .saturating_add(u64::from(self.rules.pathfinding.path_delay)),
+                            entity,
+                        );
                         unit.request = Some(request);
                         movement.requests.insert(request);
                     }
@@ -282,8 +290,8 @@ impl Sim {
                 return;
             }
             MotionAction::Blocked(_) => {
-                unit.retries += 1;
-                if unit.retries >= RETRY_LIMIT {
+                unit.retries = unit.retries.saturating_add(1);
+                if unit.retries >= self.rules.pathfinding.path_delay.max(1) {
                     unit.retries = 0;
                     unit.path.clear();
                     let exhausted = unit.replans
@@ -296,8 +304,10 @@ impl Sim {
                                 .front()
                                 .is_some_and(|order| order.kind == OrderKind::Guard)
                         {
-                            unit.guard_retry_at =
-                                Some(self.frame.saturating_add(u64::from(RETRY_LIMIT)));
+                            unit.guard_retry_at = Some(
+                                self.frame
+                                    .saturating_add(u64::from(self.rules.pathfinding.path_delay)),
+                            );
                             if unit.chase_destination.is_some() {
                                 unit.chase_attempt = unit.chase_attempt.wrapping_add(1);
                             }
@@ -394,9 +404,11 @@ impl Sim {
             return;
         }
         if current_target != anchor.cell() {
-            let request = (self.frame, entity);
-            unit.request = Some(request);
-            movement.requests.insert(request);
+            if unit.request.is_none() {
+                let request = (self.frame, entity);
+                unit.request = Some(request);
+                movement.requests.insert(request);
+            }
             return;
         }
         unit.retries = 0;

@@ -176,7 +176,8 @@ fn cold_profiles_are_deferred_in_order_without_losing_requests() {
 
 #[test]
 fn different_unreachable_orders_do_not_share_a_projected_destination() {
-    let ini = "[Locomotor:L]\nMode=GroundTrack\nSpeed=0.5\nTurnRate=32768\n\
+    let ini = "[Pathfinding]\nUnreachableGoal=Project\n\
+               [Locomotor:L]\nMode=GroundTrack\nSpeed=0.5\nTurnRate=32768\n\
                [Entity:U]\nLocomotor=L\nComponents=Transform,CommandQueue\n";
     let compiled = compile_ini("zone-claims.ini", ini).unwrap();
     let cells = (0..7)

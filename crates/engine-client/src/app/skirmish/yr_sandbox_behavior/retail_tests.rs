@@ -132,7 +132,8 @@ fn tracked_sandbox_units_crush_hostile_infantry_but_not_allies() {
             host.step(&[Command::Move {
                 house: PLAYER,
                 entities: vec![mover],
-                target: sandbox_cell(12, 8),
+                // Target the occupied cell: a goal beyond it may legitimately route around the cost.
+                target: sandbox_cell(10, 8),
                 append: false,
             }])
             .unwrap();

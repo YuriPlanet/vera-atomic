@@ -266,7 +266,10 @@ impl Sim {
             && unit.guard_retry_at.is_none()
         {
             unit.chase_attempt = unit.chase_attempt.wrapping_add(1);
-            unit.guard_retry_at = Some(self.frame.saturating_add(u64::from(RETRY_LIMIT)));
+            unit.guard_retry_at = Some(
+                self.frame
+                    .saturating_add(u64::from(self.rules.pathfinding.path_delay)),
+            );
         }
         if unit.guard_retry_at.is_some_and(|due| due > self.frame) {
             return unit.chase_destination.filter(|&destination| {

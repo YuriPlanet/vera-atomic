@@ -1,10 +1,10 @@
 # VERA Atomic 路线图
 
-应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译。`vera-headless` 提供 `run`、`record`、`verify`、`bench`、`spawn` 五个动词，可仅启用 `app` 运行。当前格式保持 **Rules V32 / State Hash V44 / Replay V43**；两份黄金录像各 500 帧本机逐帧核验通过。窗口短帧与真实素材 GPU 定向检查不等同于实机手感或规模性能验收，双平台结果以最终 CI 为准。
+应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译。`vera-headless` 提供 `run`、`record`、`verify`、`bench`、`spawn` 五个动词，可仅启用 `app` 运行。当前格式为 **Rules V33 / State Hash V45 / Replay V44**。
 
 当前局内测试使用 [yr-sandbox 手测入口](manual-testing.md)；历史场景验收记录只说明对应旧版本，不能证明当前窗口或性能结果。
 
-更新于 2026 年 12 月 5 日，记录至已合入的 `Locomotor V2`、M4c 阶段与泛对象和资源的独立验收，以及后续 **M4c-3 → M5 → M6 → V2** 规划。阶段编号沿用《原子化 INI 驱动 RTS 引擎》规格书，打勾表示已通过条目所列范围的验证。[文档总索引](README.md) · [总规格](atomic-engine-spec.md)
+更新于 2026 年 12 月 7 日，记录至已合入的 `Locomotor V2`、M4c 阶段与泛对象和资源的独立验收，以及后续 **M4c-3 → M5 → M6 → V2** 规划。阶段编号沿用《原子化 INI 驱动 RTS 引擎》规格书，打勾表示已通过条目所列范围的验证。[文档总索引](README.md) · [总规格](atomic-engine-spec.md)
 
 M0 已交付统一规则编译、原语接口规范及只读资产层。M1 已通过真实地图导入、地面移动、最小客户端、满 1,000 个实体的窗口追加巡逻及逐帧回放验收。M2 前置底座已通过仿真数据布局、表现缓存、模块职责及双平台规模验收。[架构图纸](architecture.md) · [工作区验证](../README.md#工作区与验证)
 
@@ -16,9 +16,9 @@ M0 至 M4b 与 Locomotor V2 的历史基线为 Rules V25 / State Hash V34 / Repl
 
 ## 当前基线与阶段总览
 
-- **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；#64 为 **Rules V26 / State Hash V36 / Replay V34**；#66 为 **Rules V26 / State Hash V37 / Replay V35**；地面移动专题为 **Rules V27 / State Hash V38 / Replay V36**。上一批 **Rules V30 / State Hash V41 / Replay V40** 的范围见[对象验收记录](#泛对象与资源验收)。已合并寻路批次为 **Rules V31 / State Hash V43 / Replay V42**；当前子格批次为 **Rules V32 / State Hash V44 / Replay V43**，本机定向及双平台规模结果如下，常规 CI 结果见 [PR #83 检查记录](https://github.com/YuriPlanet/vera-atomic/pull/83/checks)。本批验收为无头，窗口手感待实测。
+- **格式基线**：已验收历史基线为 **Rules V25** · **State Hash V34** · **Replay V32**；M4c-1 本机及 #63 已合并基线为 **Rules V26** · **State Hash V35** · **Replay V33**；#64 为 **Rules V26 / State Hash V36 / Replay V34**；#66 为 **Rules V26 / State Hash V37 / Replay V35**；地面移动专题为 **Rules V27 / State Hash V38 / Replay V36**。上一批 **Rules V30 / State Hash V41 / Replay V40** 的范围见[对象验收记录](#泛对象与资源验收)。已合并寻路批次为 **Rules V31 / State Hash V43 / Replay V42**；子格专题的历史基线为 **Rules V32 / State Hash V44 / Replay V43**，本机定向及双平台规模结果如下，常规 CI 结果见 [PR #83 检查记录](https://github.com/YuriPlanet/vera-atomic/pull/83/checks)。本批验收为无头，窗口手感待实测。
 - **寻路与子格**：已合并的寻路支持纯 INI 拥堵代价和地面坡速、静态地形投影、动态结构封门、8×8 局部组件及有界粗走廊回退。当前子格批次按实体或静态移动器声明 1、3、5 个位置，只允许同 House 同布局共享；显式 1×1 footprint 可共享，多格和蓝图占整格。本机无头回归包括非中心开阔直线、途经占槽回退 A*、对角真实落格、同形及交叠多格变形，窗口手感待验。[参数与限制](rule-compiler.md#地形材料与移动)
-- **本批无头验收**：子格集成 20/20、路径对照 27/27、移动 54/54、让格 9/9、仿真库 258/258；双 House 实际回填与沙盒快照 XY 各一项通过，未开窗口。两份 500 帧黄金 `movement-lifecycle` / `combat` 末帧为 `7ef2e9e5df819264` / `3bf6907b5cef8b53`；移除更新变量后重验，并分别检查第 200 帧输入差分。600 帧两栖综合摘要 `c4ec62f0462e42c5`；双 AI 末帧 `843a349213472d8d`，House 1 在帧 1748 获胜。这些本机结果不代表窗口验收。
+- **子格专题无头验收**：子格集成 20/20、路径对照 27/27、移动 54/54、让格 9/9、仿真库 258/258；双 House 实际回填与沙盒快照 XY 各一项通过，未开窗口。两份 500 帧黄金 `movement-lifecycle` / `combat` 末帧为 `7ef2e9e5df819264` / `3bf6907b5cef8b53`；移除更新变量后重验，并分别检查第 200 帧输入差分。600 帧两栖综合摘要 `c4ec62f0462e42c5`；双 AI 末帧 `843a349213472d8d`，House 1 在帧 1748 获胜。这些本机结果不代表窗口验收。
 - **双平台规模**：[运行 47499597769](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)使用源码 `7a72d31`，九组各 500 帧在 Windows 与 Linux 逐帧一致。第九档 `subcell` 为 32 House、20,000 活体、4,000 个初始五槽满格，验证 64 个实际移动和 32 次精确回填，末帧 `905073c2b7739e05`。该无头运行不覆盖窗口和 GPU。
 - **本机寻路对照**：以 `vera-mod-base` 的共同可观察行为作为设计手感参考。窄走廊中的慢友军实际前移一格，后车经参考同侧外道到达；角点、中途共格和其他轨迹差异没有被归为完全一致，详见[逐案记录](../crates/engine-sim/tests/fixtures/pathfinding_parity/README.md)。此前 Rules V31 / State Hash V42 / Replay V41 的移动与生命周期、综合战斗录像独立回读各 500 帧，末帧分别为 `d4181c4455463ca3`、`6dd67028a8ffc01b`；这些历史结果不代表本批双平台 CI 或规模性能已验证。
 - **仿真测试聚合**：基于 `5521ec6` 的整理工作树将 115 个集成测试入口归为 8 个领域。锁定依赖的本机测试中，258 项仿真单元测试与 734 项集成测试通过，1 项 20,000 实体规模测试按原条件忽略。735 项集成测试与原基线逐名核对，规模工作流的精确选择器保留该项。该结果不证明重基后的完整工作区、双平台 CI、黄金录像或运行性能，后续以对应执行记录为准。
@@ -37,7 +37,7 @@ M0 至 M4b 与 Locomotor V2 的历史基线为 Rules V25 / State Hash V34 / Repl
 | **M4a – M4b** | ✅ 代码闭环 | 硬件深度 SHP/VXL/TMP、F3/F5 热重载、15 TPS+插值、`cpal` 音频、双 AI 无头与零售 Anytown 闭环（窗口手动实测待补） |
 | **Locomotor V2** | ✅ 已交付 | `PR #56–#58`：`LandType`、8 向/拉直、`VectorMotion`、三维冲量与活体抛射、空军、撞墙与碾压 |
 | **M4c（当前阶段）** | M4c-1 完成规模回放，#61–#63 已合并，操作账本与位姿专题已验收；[无头混战测量](#技能生命周期混战测量)已记录 | **泛技能化大一统**、动态限时 UI、[纯 INI 画布](ui-layout.md)配置/几何/交互及用户窗口体验 |
-| **M5** | 📋 已规划 | 32 玩家迷雾、`SurfaceId` 桥梁与 `Clearance` 净空图、实证并行、快照重连与 CnCNet L2 联机 |
+| **M5** | 📋 已规划 | 寻路原生手感对齐（INI 可配）+ `SurfaceId` 桥梁与 `Clearance` 净空图、32 玩家迷雾、实证并行、快照重连与 CnCNet L2 联机 |
 | **M6** | 📋 已规划 | RA2/Ares/Phobos 迁移脚本、去符号 `.vrules`、`.vpak`/`.fingerprints`、Schema 稳定后 LSP/构筑器导出、轻量混装管理器 |
 | **V2** | 📋 长期演进 | 自由角点高度网格（铲除预制斜坡）、立体多层桥梁寻路、战役触发器迁移与可选隔离极客扩展口 |
 
@@ -270,18 +270,34 @@ M0 至 M4b 与 Locomotor V2 的历史基线为 Rules V25 / State Hash V34 / Repl
 
 - [x] 建立 20,000 实体的稀疏状态回归，覆盖实际挂载数据的存储与哈希一致性。[规模回归](../crates/engine-sim/src/core/tests.rs)
 
-### M5-2 32 玩家战争迷雾与雷达权限
+### M5-2 寻路原生手感对齐、`SurfaceId` 桥梁表面与 `Clearance` 净空图
+
+> 分三批验收。M5-2A 使用 **Rules V33 / State Hash V45 / Replay V44**。
+
+- [ ] **A. 核心寻路数值与行为对齐（默认贴近原生 `gamemd` 手感，全部开放 `[Pathfinding]` 纯 INI 配置）**：
+  - 统一基底步长与附加代价量纲（避免基底放大后附加代价相对缩水）：按基底步长倍数对齐 `idle_ally`（8×）、新增 `enemy_occupied_cost`（20×）、`crushable_cost`（60×），并保持拥堵分档 `1 / 4 / 1000` 与 10 跳前瞻；
+  - 开放正交/对角步长权重配置（默认按原生低对角惩罚起步并在 `yr-sandbox` 实测对照实际 √2 移动距离下的锯齿与斜切手感，允许 Mod 作者自由切回真实几何比例）；
+  - 启用目标格计费（可配，默认开启），补齐目标不可进入时的邻格收尾策略（`BlockedGoal=Adjacent|Fail`，默认 `Adjacent`）、不可达目标策略（`UnreachableGoal=Stop|Project`，默认 `Stop`，允许切回现代直觉 `Project`）、角点通行检查策略（`CornerMode=Loose|TerrainOnly|Strict`，默认 `Loose`）及可配置重寻路冷却（`PathDelay`）；
+  - 后处理升级为 90° 折角消除 + 严格空闲格检验的直段重写；`yr-sandbox` 步兵预设改配 `SubCellSlots=Three` 对齐原版 3 个功能子格（引擎保留 `One`/`Three`/`Five` 自由配置）；
+  - 验收方式：按专题批次集中升版，以 `state_hash` 逐帧一致性、`yr-sandbox` 手感对照与定向纯 INI 回归为主（同步重定受行为变化影响的既有 `pathfinding_parity` 基线）。
+- [ ] **B. 通用 `SurfaceId` 桥梁表面、隧道与 `Clearance` 净空图**：
+  - 实现通用稀疏 `SurfaceId(u16)` 表面图（`surface_id == 0` 保留扁平快速路径），在搜索状态与 closed 表中引入表面/层维度（覆盖单层高/低桥梁记录、端点与分区解析、占格、跨表面寻路、隧道额外邻接与入向约束，以及断桥触发既有 8×8 局部连通修补而非全图重建）；
+  - 接入既有格网 A* 的 `1 B/格` 静态 `Clearance` 净空图（支持巨舰走宽航道与海陆混合占地，不引入连续物理软排斥）。
+- [ ] **C. 可选增量项（纯 INI / 泛对象原语驱动，默认关闭或零硬编码）**：
+  - 4×4 粗粒度威胁图 + 单位/队伍级 `ThreatAvoidanceCoefficient`（默认 `0` 关闭，开启后参与走廊代价与直段平滑拒绝，服务 AI `AvoidThreats` 并支持无损 A/B 对照）；
+  - 基于泛对象标签、阵营关系与观察可见性的通用动态通行代价规则表（以通用原语表达隐形敌军高代价、同盟闸门开门放行、可破围墙代价与特殊单位出界许可，不在 `engine-sim` 寻路器内写死兵种/建筑类别硬分支）；
+  - 走廊搜索失败时的临时摘链重试（不跨搜索累积黑名单），以及并行安全版局部前车轨迹加权（仅使用 worker 私有临时表，严禁修改全局地图格标志位）。
+- [ ] **明确不复刻的历史怪癖与保留优势边界**：
+  - 不复刻欧氏过估启发式、`1.009` 浮点松弛魔数、`10,000` 固定扩展上限/`depth > 1`/固定 5 次重试、24 步截断方向码队列、越界斜线性化区号及放建筑全图 BFS 重建；完整保留既有直线 probe、8×8 局部修补、每搜索代价缓存、4 worker 只读并行 + 槽序提交与编队二部图等 2 万实体底座优势。
+
+### M5-3 32 玩家战争迷雾与雷达权限
 
 - [ ] 实现每格 32 位玩家迷雾与黑幕位图，按观察方视野过滤快照；小地图接入可选雷达建筑与电力启用条件，迷雾下的建筑残影记忆留在客户端表现层，绝不进入仿真状态。
-
-### M5-3 通用 `SurfaceId` 桥梁表面与 `Clearance` 净空图
-
-- [ ] 实现通用稀疏 `SurfaceId(u16)` 表面图（`surface_id == 0` 保留扁平快速路径，覆盖单层桥梁通行、占格、跨表面寻路与断桥连锁）以及接入既有格网 A* 的 `1 B/格` 静态 `Clearance` 净空图（支持巨舰走宽航道与海陆混合占地，不引入连续物理软排斥）。
 
 ### M5-4 实证只读并行化与空间细节评估
 
 - [ ] 保留 YR 格网寻路手感（不做流场替代寻路），仅将火焰图实证高耗的只读阶段（只读寻路、只读 `SearchArea` 索敌意向、表现快照打包）并行化，各阶段产出局部结果再按确定顺序仲裁提交。
-- [ ] 结合 2 万实体规模压测数据评估并决定是否引入步兵同格多子位（Sub-cell）。
+- [x] 步兵同格多子位（`SubCellSlots=One|Three|Five`）已由 [PR #83](https://github.com/YuriPlanet/vera-atomic/pull/83) 交付并通过 20,000 实体双平台规模验收（默认 `One`，原版对齐配 `Three`）。
 
 ### M5-5 规范态快照、CnCNet L2 锁步联机与 2 万实体终验收
 

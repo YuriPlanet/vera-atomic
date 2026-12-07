@@ -3,6 +3,7 @@
 
 //! Deterministic formation destination assignment.
 
+mod blocked;
 mod orders;
 
 use super::*;
@@ -19,6 +20,7 @@ struct FormationGroup {
 
 struct FormationMatcher {
     groups: Vec<FormationGroup>,
+    preassigned: bool,
     free: [Vec<CellCoord>; FORMATION_CLASSES],
     blocked: [bool; FORMATION_CLASSES],
     destinations: Vec<Option<CellCoord>>,
@@ -74,6 +76,21 @@ fn claim_formation_slot(snapshot: &mut CellSnapshot, access: GroundAccess) -> bo
 }
 
 impl FormationMatcher {
+    fn preassign(&mut self, actor: usize, class: usize, cell: CellCoord, mask: u32, layout: usize) {
+        let group_index = self
+            .groups
+            .binary_search_by_key(&(mask.count_ones(), mask, layout), |group| {
+                (group.mask.count_ones(), group.mask, group.layout)
+            })
+            .expect("known actor group");
+        let group = &mut self.groups[group_index];
+        group.assigned[class].push(actor);
+        self.destinations[actor] = Some(cell);
+        self.preassigned = true;
+        self.remaining -= 1;
+        self.remaining_by_layout[group.layout] -= 1;
+    }
+
     fn new(
         masks: &[u32],
         layouts: &[usize],
@@ -117,6 +134,7 @@ impl FormationMatcher {
         }
         Self {
             groups,
+            preassigned: false,
             free: std::array::from_fn(|_| Vec::new()),
             blocked: [false; FORMATION_CLASSES],
             destinations,
@@ -126,6 +144,17 @@ impl FormationMatcher {
     }
 
     fn augment(&mut self, root: usize, checked: &mut usize) -> Result<bool, ()> {
+        if self.preassigned {
+            for group in &mut self.groups {
+                while group
+                    .waiting
+                    .last()
+                    .is_some_and(|&actor| self.destinations[actor].is_some())
+                {
+                    group.waiting.pop();
+                }
+            }
+        }
         let mut queue = [0_usize; FORMATION_CLASSES];
         let mut parent = [None; FORMATION_CLASSES];
         let mut seen = [false; FORMATION_CLASSES];
