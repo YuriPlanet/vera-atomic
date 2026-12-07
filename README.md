@@ -2,13 +2,9 @@
 
 **License:** `GPL-3.0-only` · **Language:** Rust (`Edition 2024`) · **Scale Target:** `32 Players / 20,000 Entities` · **Platforms:** `Windows / Linux`
 
-VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mod 创作者**的 **原子化 INI 驱动局内 RTS 引擎**。它保留红警经典的格网微操手感，直接复用现有 `MIX / SHP / VXL / HVA / TMP / PAL / .map` 资源与外部 CnCNet 启动器（**本仓库严格只负责局内引擎，不实现局外大厅、房间或主菜单壳 UI**）；Mod 作者无需编写任何编程语言，也不再受限于 C++ 补丁钩子，即可通过泛对象、泛技能、通用向量运动器与双层预设自由拼装玩法，而不追逐 1:1 复刻 `gamemd.exe` 或历史冷门包袱。
+VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mod 创作者**的**原子化 INI 驱动局内 RTS 引擎**。它保留红警经典的格网微操手感，直接复用现有 `MIX / SHP / VXL / HVA / TMP / PAL / .map` 资源与外部 CnCNet 启动器（**本仓库严格只负责局内引擎，不实现局外大厅、房间或主菜单壳 UI**）；Mod 作者无需编写任何编程语言，即可通过泛对象、泛技能、通用向量/格网运动器与 `@Preset` 自由拼装玩法。
 
-生产是技能的真子集：队列分配和产物放置、出厂是生产特化，共享技能的可用性与操作账本；队列也可执行无产物的研发效果。[技能](docs/abilities.md) · [生产](docs/production.md)
-
-> 当前格式基线为 **Rules V35 / State Hash V46 / Replay V46**。[路线图](docs/roadmap.md)记录各批次的黄金录像及双平台规模回放。窗口手感、设备音频和 GPU 性能需要分别实测。
-
-测试分为 `ci`、`gpu`、`retail` 和 `scale` 四档。运行 `pwsh -File ./.github/scripts/test.ps1 -Tier ci` 可执行工作区门禁。其他档位的设备、素材和参数要求见[手测与测试说明](docs/manual-testing.md)。局内窗口从 `./scripts/play.ps1` 启动。
+> **当前格式基线**：**Rules V35 / State Hash V46 / Replay V46** · [开发路线图](docs/roadmap.md) · [INI 完整说明书](docs/manual/01-quickstart.md)
 
 ---
 
@@ -16,27 +12,59 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 
 | 模块方向 | 已实现并验证 | 规划与开发中 |
 | :--- | :--- | :--- |
-| **规则与编译** | 分层 INI、`[#include]`、数据驱动 `@Preset` 宏与旧键兼容展开、可配置实体同名标签、循环组全量报错、子格布局与 寻路、表面与净空配置及数值编码与符号表分离 | 导出剥离 `symbols` 的发布态 `.vrules`（M6）、传统 RA2/Ares/Phobos 迁移脚本 |
-| **仿真与确定性** | Q32.32 定点数、`EntityStore`、有界 `ValueExpr`、`Sequence`、`SearchArea`（含 `Cone`/`Line`）、自动武器与连射、分期停表生产、全玩家共享采集与稀疏瓦片资源、多段选点技能、容器与挂点、陆地蓝图占地、统一 3D 向量运动与三维冲量（含活体抛射），以及空军、地表扫掠碰撞与标签碾压、隐形/反隐与还击、RTS 操控与数据化胜负、Replay V46 和独立路径批次 | M5 32 玩家迷雾与桥梁表面、多格移动与飞行实体间连续碰撞 |
-| **地图与资产** | 原版 `.map` 地形高度、`LandType` 地形材料与八向/直行拉直寻路、局部编队与友军让格、单层桥梁及有向隧道、静态 `Clearance` 净空、`ArchiveSource`（目录 / `.mix`）与 MIX/SHP/VXL/HVA/TMP/PAL/CSF 及 `.wav`/`audio.bag`/`audio.idx` 只读解码 | 多层立交桥、`.vpak` 容器（署名清单与离线内容指纹） |
-| **客户端与联机** | `RenderFramePacket`、`UiBindingPacket` 只读表现协议，15 TPS 基准+调速与亚帧插值，原生 `cpal` 音频/EVA，TMP/SHP/VXL 深度渲染与 SHP 阴影、Cameo 与中文侧栏、小地图、局内矢量 HUD、Esc 覆层及[纯 INI 声明式画布](docs/ui-layout.md)、[沙盒手测](docs/manual-testing.md)、[应用层遭遇战 AI](docs/skirmish-ai.md)、[CnCNet L1 本地场景启动](docs/cncnet-l1.md) | 用户窗口手感；M5 其他只读阶段并行、规范态快照与 CnCNet L2 锁步联机（外部 CnCNet 客户端承担局外大厅） |
+| **规则与编译** | 分层 INI 与 `[#include]`、`@Preset`/`PresetCompat` 展开、`AutoNameTag`、静态环检查、`ValueExpr`、`Pathfinding`/`SurfaceSpan`/`SurfaceLink`/`PassageRules`/`NavClearance` 及版本化数值编码（V35） | 发布态去符号 `.vrules` 与 RA2/Ares/Phobos 迁移脚本（M6） |
+| **仿真与确定性** | Q32.32 定点数、`EntityStore`、`Sequence` 阶段屏障、三阶段同步伤害钩子、双模 `QueueManager`、`DataLink`（`Keep`/`Detach`/`Transfer`）、多段选点技能、采集 `RouteCycle`、3D `VectorBody` 与冲量、`gamemd` 默认对齐寻路 + `SurfaceId` 桥隧 + 4×4 威胁 + `PassageRules` | M5-3 32 玩家迷雾、M5-4 只读阶段并行与 M5-5 规范态快照 |
+| **地图与资产** | 原版 `.map` 导入、`ArchiveSource`（目录 / `.mix`）、MIX/SHP/VXL/HVA/TMP/PAL/CSF 及 WAV/BAG/IDX 只读解码、`yrsandbox.map` 合成无头投影与零售一致校验 | `.vpak` 容器与离线内容指纹（M6） |
+| **客户端与联机** | `RenderFramePacket` / `UiBindingPacket`、15 TPS+亚帧插值、`cpal` 音频/EVA、SHP/VXL 深度渲染、Cameo 与纯 INI `UiCanvas` 画布、拖线/锁阵编队、F3 因果追踪与 F5 热重载、CnCNet L1 `-SPAWN` | **M5-P YR 表现层对齐（光影/VXL 阴影/SHP 爆炸动画/建筑多态）**、实机手感验收与 M5-5 CnCNet L2 锁步联机 |
 
 ---
 
-## 文档导航
+## 快速导航
 
-| 文档 | 内容说明 |
-| :--- | :--- |
-| [文档总索引](docs/README.md) | 全部 24 篇规格、原语契约、战斗/体验专题与 ADR 决策记录的分类导航 |
-| [总规格书与长期蓝图](docs/atomic-engine-spec.md) | 10 个核心原子原语、12 条工程约束宪章、VERA20K 复用分层、CnCNet 接入规范、`.vrules`/`.vpak` 分发策略与 M0–M6 规划 |
-| [开发路线图与验收状态](docs/roadmap.md) | M0–M6 可勾选项、实测数据记录与当前阶段退出门禁 |
-| [架构图纸](docs/architecture.md) | 模块数据流图与 Workspace Crate 依赖矩阵 |
-| [原语接口契约](docs/primitive-contracts.md) | 十类原语的运行能力、所有权、阶段顺序与坐标交接 |
-| [规则静态编译器说明](docs/rule-compiler.md) | INI 层叠语法、数据驱动预设展开、数值编码格式与当前仿真可执行范围 |
-| [主动技能](docs/abilities.md) | 有地图的多段选点、费用、捕获组和因果追踪 |
-| [生产与经济](docs/production.md) · [容器、挂点与建筑](docs/topology.md) | 出厂和退款、工厂数据链、占地、变形与归属 |
-| [数据驱动遭遇战 AI](docs/skirmish-ai.md) · [窗口入口](docs/manual-testing.md) | 指挥官语法、旧脚本映射、历史无头录像与当前手测入口 |
-| [区域与筛选](docs/adr-search-filter-cooldown.md) · [伤害与数值](docs/damage-primitives.md) · [状态与战斗预设](docs/status.md) | 战斗原语的配置、运行时序与纯 INI 回归入口 |
+### 1. 面向 Mod 创作者（纯 INI 说明书）
+
+- **[01 · 上手、沙盒与规则分层](docs/manual/01-quickstart.md)** — 启动 `yr-sandbox`、`[#include]`、`F3`/`F5` 调试与手测专题
+- **[02 · 泛对象、组件、作用域与地图](docs/manual/02-entities-and-world.md)** — `[Entity]`、`[Tag]`、`[Counter]`、容器挂点、蓝图、`TileResource` 与 `scene.ini`
+- **[03 · 移动器、寻路、桥梁与飞行](docs/manual/03-movement-and-map.md)** — `[Locomotor]`、`[Pathfinding]`、`SubCellSlots`、`[SurfaceSpan]`/`[SurfaceLink]`、威胁与三维飞行
+- **[04 · 战斗、伤害、状态与 ECA 全表](docs/manual/04-combat-and-status.md)** — `[Armor]`/`[Warhead]`、8 步伤害、`[ValueExpr]`、`[Status]` 与全量 `Event`/`Condition`/`Effect` 操作表
+- **[05 · 泛技能、生产队列、经济与 AI](docs/manual/05-abilities-and-econ.md)** — `[Ability]`、`[CastStep]`、`[QueueManager]`、`[DataLink]`、`RouteCycle` 与 `[Commander]` AI
+- **[06 · 视觉、音频 EVA、UI 画布与操控](docs/manual/06-visuals-audio-ui.md)** — `visuals.ini`、`audio.ini`、纯 INI `UiCanvas`、`sidebar.ini` 与键位热键
+- **[07 · `@Preset` 宏与成品配方手册](docs/manual/07-presets-cookbook.md)** — 内置预设与开箱机制拼装示例
+
+### 2. 面向引擎开发者与贡献者
+
+- **[文档总索引](docs/README.md)** · **[总规格书与长期蓝图](docs/atomic-engine-spec.md)** · **[开发路线图](docs/roadmap.md)**
+- **[架构图纸与 8-Crate 拓扑](docs/reference/architecture.md)** · **[原语契约与数值编码](docs/reference/primitive-contracts.md)**
+- **[CnCNet 接入与四档测试指南](docs/reference/cncnet-and-testing.md)** · **[KratosPP 演进对照备忘](docs/reference/kratospp-gap-analysis.md)** · **[历史归档](docs/archive/release-history.md)**
+
+---
+
+## 快速启动与验证
+
+### 1. 标准 CI 门禁（纯无头，无需商业素材）
+
+```powershell
+pwsh -File ./.github/scripts/test.ps1 -Tier ci
+```
+
+其他档位（`-Tier gpu`、`-Tier retail`、`-Tier scale`）与专项快速回归命令见[四档测试指南](docs/reference/cncnet-and-testing.md)。
+
+### 2. 局内沙盒手测（需本机正版 YR 素材）
+
+```powershell
+$env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
+./scripts/play.ps1
+# 录制对局并在退出后自动启动无头逐帧校验
+./scripts/play.ps1 -Record
+```
+
+### 3. 32 玩家 × 20,000 活实体规模压测
+
+```powershell
+cargo build --release --locked -p engine-client --no-default-features --features app --bin vera-headless
+./.github/scripts/run-m2-scale.ps1 -Binary ./target/release/vera-headless.exe -OutputDirectory ./target/m2-scale-local
+./.github/scripts/run-m2-scale.ps1 -Binary ./target/release/vera-headless.exe -OutputDirectory ./target/m2-objects-local -Suite objects
+```
 
 ---
 
@@ -46,125 +74,17 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 | :--- | :--- |
 | `engine-math` | 确定性 Q32.32 定点算术与溢出检查 |
 | `engine-schema` | 分层 INI 解析、数据驱动 `@Preset` 展开、静态环检测、强类型 `Rules` 编译与数值编码 |
-| `engine-assets` | `ArchiveSource` 抽象（目录 / `.mix`）及剥离自 VERA20K 的只读资产解码（MIX / SHP / VXL / HVA / TMP / PAL / CSF） |
-| `engine-map` | 静态分块地形网格（`StaticMap`）、有界格坐标与原版 `.map` 导入 |
-| `engine-sim` | 唯一权威仿真内核，源码按七个领域组织（`#![forbid(unsafe_code)]`，禁用 `String`、`BTreeMap`/`BTreeSet`、`HashMap`/`HashSet`、浮点与墙钟）。[领域与验证范围](docs/architecture.md#仿真源码组织) |
+| `engine-assets` | `ArchiveSource` 抽象（目录 / `.mix`）及只读资产解码（MIX / SHP / VXL / HVA / TMP / PAL / CSF / BAG / IDX） |
+| `engine-map` | 静态地形网格、`SurfaceSpan`/`SurfaceLink` 表面、1 B/格净空与原版 `.map` 导入 |
+| `engine-sim` | 唯一权威仿真内核，源码按七领域组织（`#![forbid(unsafe_code)]`，禁用 `String`、`BTreeMap`/`BTreeSet`、`HashMap`/`HashSet`、浮点与墙钟） |
 | `engine-net` | 版本化输入录像、逐帧 `state_hash` 离线校验（及后续锁步联机与 CnCNet L2 传输） |
 | `engine-render-proto` | 跨线程只读表现协议（`RenderFramePacket` / `TerrainPacket` / `UiBindingPacket`） |
-| `engine-client` | 纯表现库与渲染入口（默认 `app` + `window` 启动 `vera-client`；`--no-default-features --features app` 启动无窗口 `vera-headless`） |
+| `engine-client` | `app` 共享宿主与 `window` 原生渲染/音频客户端（`vera-client` 强制 YR 素材，`vera-headless` 仅启用 `app`） |
 
 ---
 
-## 工作区与验证
+## 参与贡献与许可
 
-### 环境要求
-- Rust 工具链（含 `rustfmt`、`clippy`，Workspace 使用 `Edition 2024`）
-- PowerShell Core（`pwsh`，Windows 与 Linux CI 共用依赖门禁和规模测试脚本）
-- 窗口手测需要本机正版 RA2 / Yuri's Revenge 游戏素材；纯无头测试无需商业素材。
+提交 PR 前请遵守 [AGENTS.md](AGENTS.md)：纯 INI 优先与回归测试覆盖、严守单文件 800/1,000 行上限与 8-Crate 无环拓扑、新增/重构 `.rs` 文件保留 `GPL-3.0-only` 文件头、合并前通过 `pwsh -File ./.github/scripts/check.ps1`，严禁提交商业素材或本机绝对路径。
 
-### 标准 CI 检查
-
-在仓库根目录执行：
-
-```powershell
-pwsh -File ./.github/scripts/test.ps1 -Tier ci
-```
-
-迭代时可按受影响范围运行定向验证，最终对同一份源码执行一次完整门禁。常规 PR 的 Windows 和 Linux CI 还会分别以独立进程录制并校验两种 500 帧无头回放。规模工作流继续手动独立运行。[CI 工作流](.github/workflows/ci.yml) · [规模工作流](.github/workflows/m2-scale.yml)
-
-专项快速回归：
-- 规则与离线回放回归：`cargo test -p engine-net --locked`
-- 无界面场景回放回归：`cargo test -p engine-client --no-default-features --features app --lib --locked`
-- 无头命令行集成回归：`cargo test -p engine-client --no-default-features --features app --test scenario_cli --test yr_sandbox --locked`
-- 合成资产源回归：`cargo test -p engine-assets --test archive_source --locked`（详情见 [资产来源与说明](crates/engine-assets/NOTICE.md)）
-
-### 局内沙盒手测
-
-设置本机《尤里的复仇》素材目录后，在仓库根目录运行：
-
-```powershell
-$env:VERA_ASSET_ROOT = '<本机 YR 素材目录>'
-./scripts/play.ps1
-# 录制并在退出后逐帧校验
-./scripts/play.ps1 -Record
-```
-
-脚本默认使用仓库内的 `yr-sandbox/yrsandbox.map`；录制从首条玩家指令开始，关闭窗口后自动校验。场景覆盖、按键和测试范围见[手测说明](docs/manual-testing.md)。历史 Anytown 验收不能替代当前沙盒的窗口、音频和 GPU 验收。
-
-### 合成回放、规模压测与基线维护
-
-**500 帧战斗场景录制与跨进程校验**
-
-```powershell
-$recording = 'target/combat-{0}.vareplay' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
-cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- record --suite combat $recording
-cargo run --locked -p engine-client --no-default-features --features app --bin vera-headless -- verify --suite combat $recording
-```
-
-**32 玩家 × 20,000 活实体 Release 规模验收**
-
-```powershell
-cargo build --release --locked -p engine-client --no-default-features --features app --bin vera-headless
-./.github/scripts/run-m2-scale.ps1 -Binary ./target/release/vera-headless.exe -OutputDirectory ./target/m2-scale-local
-```
-
-对象场景使用同一入口，并指定独立输出目录。
-
-```powershell
-./.github/scripts/run-m2-scale.ps1 -Binary ./target/release/vera-headless.exe -OutputDirectory ./target/m2-objects-local -Suite objects
-```
-
-Linux 下二进制无 `.exe` 后缀。[双平台规模运行](https://github.com/YuriPlanet/vera-atomic/actions/runs/47499597769)使用源码 `7a72d31`，九组各 500 帧在 Windows 和 Linux 逐帧一致。新增 `subcell` 档为 32 House、20,000 活体、4,000 个初始五槽满格，验证 64 个实际移动和 32 次精确回填，末帧 `905073c2b7739e05`。日志记录步进延迟、峰值工作集和各场景的候选或调度工作量；窗口与 GPU 表现不在该运行范围内。[对象验收记录](docs/roadmap.md#泛对象与资源验收) · [规模工作流](.github/workflows/m2-scale.yml) · [路线图](docs/roadmap.md)
-
-混战剖析另用 `vera-headless bench m2-scale mixed-combat-off HASH_OUTPUT` 与 `mixed-combat-on HASH_OUTPUT`；场景和采样边界见[技能生命周期混战测量](docs/roadmap.md#技能生命周期混战测量)。
-
-**回放格式与基线刷新原则**
-
-历史录像的版本、末帧与验收范围见[路线图记录](docs/roadmap.md#历史回放与阶段证据)。
-
-`CellSpread` 正范围的默认形状为圆。需要旧方形溅射的 INI 应声明 `SplashShape=Square`。[溅射迁移](docs/projectile-flight.md#弹头范围伤害)
-
-```powershell
-$env:VERA_UPDATE_GOLDEN = '1'
-cargo test --locked -p engine-client --no-default-features --features app --lib
-Remove-Item Env:VERA_UPDATE_GOLDEN
-cargo test --locked -p engine-client --no-default-features --features app --lib
-```
-
----
-
-## 首个玩法里程碑
-
-M3 的生产玩法门禁要求在无界面场景中完全通过 INI 跑通**生产里程碑奖励**。雷达在场时，同一阵营每真实完成生产 10 个动员兵，由一座符合条件且有队列容量的重工免费排产 1 辆犀牛坦克。
-
-- 多座雷达或重工同时在场时，每达到一次门槛只发一份奖励；
-- 同帧完成的单位全部计入，跨过门槛的余量保留到下一轮；
-- 仅修改 INI 即可更换门槛数值、前置建筑与奖励单位；
-- 最后一座雷达消失时保留已累计进度但不继续累积；重工不可用或队列满时保留待发额度并在条件恢复后自动补发；
-- 相同初始状态与输入序列回放得到的逐帧 `state_hash` 100% 一致。
-
-> 生产运行回归已覆盖扣费、出厂和退款。黄金 06 直接编译并运行雷达与重工奖励配置，黄金 02 用现有移动指令跑通采矿、固定路线和本 House 卸货。[生产与经济回归](docs/production.md)[规则编译器说明](docs/rule-compiler.md)
-
----
-
-## 参与贡献
-
-欢迎参与架构演进、原生原语实现与回归测试！提交 PR 前请遵守 [AGENTS.md](AGENTS.md) 中的工程契约：
-
-1. **纯 INI 可组合优先**：玩法新机制通过数据配置暴露并附带纯 INI 用例，不接受硬编码业务耦合结构或动态库/暗桩补丁；
-2. **严守 Crate 边界与规模门禁**：单 Rust 源文件不超过 1,000 行，`engine-sim` 保持 `#![forbid(unsafe_code)]` 与确定性禁令；
-3. **统一源码许可头**：新增或重构的 `.rs` 文件顶部添加两行声明：
-   ```rust
-   // Copyright (c) 2026 VERA Atomic Contributors
-   // SPDX-License-Identifier: GPL-3.0-only
-   ```
-4. **本地通过完整检查**：合并前须通过 `pwsh -File ./.github/scripts/check.ps1`。
-5. **严禁提交商业素材与本机私人路径**：不要将游戏 `.mix`/`.map` 或本机绝对路径提交至 Git 历史。
-
----
-
-## 许可证与致谢
-
-- **引擎代码**：工作区全部 Crate 均采用 [`GPL-3.0-only`](LICENSE) 开源许可。
-- **Mod 数据边界**：Mod 作者编写与分发的 INI、`.vrules` 与 `.vpak` 美术/音频资源属于引擎运行期读取的外部数据输入，版权与分发许可归原作者所有。
-- **上游来源**：`engine-assets` 与 `engine-map` 中的部分二进制资产/地图块只读解码移植自 VERA20K，上游版权、许可与验证范围详见 [crates/engine-assets/NOTICE.md](crates/engine-assets/NOTICE.md) 与 [crates/engine-map/NOTICE.md](crates/engine-map/NOTICE.md)。
+- **引擎源码许可**：[`GPL-3.0-only`](LICENSE)（Mod 数据与美术/音频资产归原作者所有）；资产解码上游来源详见 [crates/engine-assets/NOTICE.md](crates/engine-assets/NOTICE.md) 与 [crates/engine-map/NOTICE.md](crates/engine-map/NOTICE.md)。

@@ -1,0 +1,117 @@
+# 06 · 视觉配置、音频 EVA、UI 画布与 RTS 操控
+
+表现层、音频与局内操控配置**完全与仿真解耦**：仅修改下列客户端 INI 不会破坏确定性与录像校验（在 `yr-sandbox` 中按 `F5` 可保持当前帧即时重载）。
+
+---
+
+## 1. 视觉配置 `visuals.ini`（`--visuals`）
+
+### 最小示例（SHP / VXL / 步兵 / 效果）
+
+```ini
+[House:0]
+Colors=d1f2ff,afe9ff,8cdafe,6dcafa,4fbaf1,36a8e5,2496d5,1883c3,1271ae,0f6199,0d5184,0c4170,0a355c,082a4a,071f38,051528
+
+[Visual:HTNK]
+Kind=VXL
+Image=htnk.vxl
+HVA=htnk.hva
+VPL=voxels.vpl
+Palette=unitubn.pal
+Anchor=0,0
+Idle.Facings=32
+FireFLH.Retail120mm=150,0,100
+Remap=House
+
+[Layer:HTNK:Turret]
+Kind=VXL
+Image=htnktur.vxl
+HVA=htnktur.hva
+VPL=voxels.vpl
+Palette=unitubn.pal
+Facing=Turret
+Pickable=yes
+Remap=House
+```
+
+### 主要节与字段
+
+| 节 / 字段 | 说明 |
+| :--- | :--- |
+| `[House:0..31]` | `Colors`：16 个十六进制 RGB 色阶，用于单位重映射与小地图阵营代表色（省略使用内置 32 色表） |
+| `[Visual:模板]` | `Kind=VXL \| SHP`、`Image`、`Palette`（须匹配战区色盘，如 `NEWURBAN` 用 `unitubn.pal`）、`HVA`、`VPL`（VXL 必填 HVA，可选 VPL 法线表）、`Anchor=x,y`、`Remap=House \| None`、`Optional=yes`（主 SHP 缺失资产时允许跳过）、`Shadow=yes`（SHP 偶数帧后半段阴影）、`DepthMode=Vertical \| Flat \| Ground \| Building`（建筑结合 `BUILDNGZ.SHA` 与可选 `ZShapePointMove`） |
+| `[Layer:模板:部件]` | 每个模板最多 **8** 个附加视觉层：`Facing=Body \| Turret`、`Order`（主图前后）、`Pickable=yes \| no`、`Recoil` 炮管后坐 |
+| `[Sequence:名]` | 步兵/SHP 帧布局：`Idle.*`、`Move.*`、`Fire.*`、`InfDeath.*`（配置 `Start`、`Facings`、`Stride`、`Frames`、`Ticks`，要求 `Stride >= Frames`）；主视觉可用 `DeathWarhead.弹头名=序列名` 按致死弹头切换死亡动画 |
+| 亚帧、抖动与隐形 | `BodyTurnPerTick`（VXL 默认 `4096`，设 `0` 即时转向）、`ImpactShake=1..4`（重型命中微震像素）、`CloakFade`（引用渐隐/显形标签与帧数） |
+| 开火与粒子提示 | `FireFLH.<武器>=F,L,H`、`FireBeam.<武器>=yes`（3 帧光束）、`Particle.Trigger/Count/Ticks/Speed/Color`（`Trigger` 支持 `WeaponFired`、`ProjectileLaunch`、`ProjectileArrival`、`DamageApplied`、`EntityDestroyed`、`UnitProduced`、`BlueprintPlaced`；数量 1..16、寿命 1..600、速度 1..256） |
+| `[VisualEffects:名]` | 状态染色 `Tint.Tag`/`Tint.Color`/`Tint.Strength`；渐淡点光斑 `Light.Trigger`/`Radius`（leptons，256=1 格）/`Ticks`/`Color`；物理抛物碎片 `Debris.Trigger`/`Visual`（须为 `Remap=None` 的 VXL）/`Count`/`Ticks`/`Speed` |
+
+---
+
+## 2. 音频与 EVA 调度 `audio.ini`（`--audio`）
+
+```ini
+[Audio]
+Limit=16
+EVAQueue=4
+PowerCounter=PowerSupply
+PowerDemandCounter=PowerDemand
+
+[Sound:TankFire]
+Sounds=$vgriatta $vgriattb $vgriattc
+Control=random
+Duration=8
+Limit=3
+Priority=High
+Dedup=yes
+
+[Cue:Weapon:TankGun]
+Sound=TankFire
+```
+
+- **素材来源**：支持配置所在目录相对路径 `.wav`，或已加载资产源（`.mix` / `audio.bag`+`audio.idx`）逻辑名；解码支持 8/16 位 PCM 与块式 IMA ADPCM（单声道/立体声）。
+- **`[Audio]`**：`Limit`（普通并发上限，默认 32、最大 256）、`EVAQueue`（排队上限，默认 16、最大 64，0 仅空闲即播）、`PowerCounter` / `PowerDemandCounter`（关联 `LowPower` 事件）。
+- **`[Sound:名]`**：`Asset` 或多条 `Sounds`（最多 64），`Duration`（必填正整数逻辑帧，须覆盖音频实际时长），`Control=random|all`，`Limit`（默认 1）、`Cooldown`（帧，默认 0）、`Priority=Lowest|Low|Normal|High|Critical`、`Dedup=yes|no`、`Channel=EVA`（独占语音通道）。
+- **事件映射**：`[Cue:<事件>:<对象>]`（`Weapon` 填武器槽名，`ProjectileLaunch`/`ProjectileArrival`/`EntityDestroyed`/`DamageApplied`/`UnitProduced`/`BlueprintPlaced` 填实体模板名）；`[Event:Select|Move|Attack:<模板名>]`（支持不带模板名全局回退）及 `Building`、`Ready`、`Funds`、`LowPower`、`BaseUnderAttack`。
+
+### 字符串本地化（`--strings` / `--csf`）
+- `--strings <INI>` 读取 UTF-8 `[Strings]` 表；`--csf <PATH>` 读取 RA2/YR 二进制 `.csf` 表；侧栏 `LabelKey` 优先查本地化串，缺失回退 `Label`。
+
+---
+
+## 3. 纯 INI 局内画布 `ui-layout.ini` 与侧栏 `sidebar.ini`
+
+窗口通过 `--ui-layout` 加载声明式画布（内置两套开箱预设：[现代矢量预设](../../crates/engine-client/src/window/hud/ui-modern-default.ini) 与 [YR 经典美术预设](../../crates/engine-client/src/window/hud/ui-yr-classic.ini)）：
+
+- **布局入口 `[UiLayouts]`**：`Default`、`Side0` / `Side1` / `Side2`（按阵营切布局）、`ScaleMode=Fit|Integer|Fixed`、`FixedScale`（百分比）。
+- **节点树**：`[UiLayout:名]`（`Roots`、`Width`、`Height`）组合 `[UiRegion]`、`[UiContainer]`、`[UiWidget]`；`Type=Tactical` 为战术地图视口。
+- **几何与流式排版**：`X`、`Y`、`W`、`H`（可填 `Fill`）、`Dock`、`Anchor`、`Flow`、`FlowColumns`、`Gap`、`Padding`、`Clip`、`Floating`、`Z`、`AfterGrid` / `AfterGridReserve`。
+- **交互控件与图像**：
+  - `Type=SlotGrid` 绑定 `Panel=Active|名`，支持 `RowChrome`、`ClockOverlay`、`HoldBadge`、`VisibleWhen=Condition(名)`、`TimerStatus=状态名`、`Action=RequestAbility|SwitchPanel|ToggleOverlay|CommandAction|ScrollSlotGrid`（`Optional=yes` 允许在当前规则未定义该名时静默禁用而非报错）。
+  - `CounterText`（`Value=MatchTime|Counter(名)`、`Format` 含 `{value}`）、`CounterBar`、`PanelTabs`、`Minimap`（`DisabledWhen=Condition(名)`）、`Overlay`、`Slider`（`Target=FxVolume|EvaVolume`）、`SidebarReadout`（`FallbackMoney/Supply/Demand`）。
+  - `[UiImage:名]`：`Archive`、`Image`、`Palette`、`Frame`、`HoverFrame`、`PressedFrame`、`DisabledFrame`、`Mode=Image|TileX|TileY|NineSlice`（`Insets=左,上,右,下`）、`Tint=r,g,b,a`、`FallbackColor=r,g,b,a`、`LabelMode=Fallback`。
+
+### 侧栏 `sidebar.ini`（`--sidebar`）
+- `[Sidebar]`：`Width`、`TabHeight`、`Columns`、`Gap`、`RowHeight`、`Font`（也可用 `VERA_UI_FONT` 环境变量覆盖）。
+- `[PowerMeter]`：`SupplyCounter`、`DemandCounter`；`[Resource:名]`：`Counter`、`Label`/`LabelKey`。
+- `[Panel:名]`：`RulePanel`、`Context=House|Entity`、`TacticalTab=Structure|Defense|Infantry|Unit`。
+- `[Button:名]`：`Panel`、`RuleButton`、`Ability`、`Action=RequestAbility|PreviewBlueprint`、`TacticalAction=Deploy|Repair|Sell`、`Cameo`（读取 `cameo.pal` 60×48 图标）、`TimerStatus`、`Label`/`LabelKey`。左键排队/恢复，**`Shift+左键`** 批量排队（最多 5 次），**右键**暂停进行中订单、**再右键**取消退款。
+
+---
+
+## 4. 默认 RTS 操控与自定义热键 `--hotkeys`
+
+- **鼠标操控**：默认左键下令（`--right-click-orders` 切右键下令）；左拖框选、右拖平移、滚轮缩放、小地图点击/拖动跳镜头、方向键平移（`Shift` 加速）。
+
+| 功能 | 默认按键 | `[Hotkeys]` 覆盖键名 |
+| :--- | :--- | :--- |
+| 停止 / 就地警戒 / 散开 | `S` / `G` / `X` | `Stop` / `Guard` / `Scatter` |
+| 部署 / 维修 / 变卖 / 巡逻草稿 | `D` / `K` / `L` / `Z` | `Deploy` / `Repair` / `Sell` / `Route` |
+| 四大侧栏页签 | `Q` / `W` / `E` / `R` | `Structure` / `Defense` / `Infantry` / `Unit` |
+| 选屏内/全图同类 / 回基地 / 跳事件 | `T` / `H` / `Space` | `SelectType` / `Home` / `Event` |
+| 拖线 / 方阵编队 & 锁定队形 | **`F` 拖左键（+`Shift` 方阵）** / **`O`** | `FormationLine` / `FormationLock` |
+| 强攻 / 强移 / 攻移 / 指定警戒区 | `Ctrl` / `Alt` / `Ctrl+Shift` / `Ctrl+Alt` + 下令键 | 固定修饰组合 |
+| 编组 1–0 | `Ctrl+数字` 保存、`数字` 选中、`Shift+数字` 追加、`Alt+数字` 或双按居中 | 固定 |
+| 贴边滚屏 | 默认关闭 | `EdgeScroll=yes` |
+
+`[Hotkeys]` 中每个键值须为单个唯一 ASCII 字母或 `Space`（大小不超过 65,536 字节）。

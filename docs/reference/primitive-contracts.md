@@ -1,0 +1,55 @@
+# 原语契约、数值编码与内部运行机制
+
+本文面向引擎开发者，汇总十类原子原语的所有权、帧内阶段顺序、空间索引 ADR 契约、Q32.32 数值编码演化及数据交接面。面向对象 INI 写法见 [INI 说明书](../manual/01-quickstart.md)。
+
+字段权威定义见 [compile.rs](../../crates/engine-schema/src/rule_compiler/compile.rs)、[typed.rs](../../crates/engine-schema/src/rule_compiler/typed.rs)、[ops.rs](../../crates/engine-schema/src/rule_compiler/ops.rs) 与 [engine-schema 公共类型](../../crates/engine-schema/src/lib.rs)。
+
+---
+
+## 1. 编译、初始化门控与帧内阶段
+
+- **编译边界**：`compile_ini` 与 `compile_layers`（及低优先结构化默认层入口 `compile_layers_with_defaults`）共用同一编译流程，产出不可变强类型 `Rules` 与独立 `Symbols`。同类别按名称分配 ID；实体模板同名标签始终注册并检查显式 `[Tag:X]` 冲突；同步组合条件/效果通过静态环检查列出完整构环成员。
+- **初始化门控**：`Sim::try_new` 与有地图入口通过 `RuntimeUnsupported::{Entity, Event, Counter, Status}` 报告运行器不支持的编译定义，可通过 `Symbols` 定位源文件与行号。
+- **帧内阶段顺序（`Sim::step`）**：
+  1. 提交外部输入命令（`Move`/`Patrol` 按发令 House 校验），复核本帧到期 `Status` 验证器；
+  2. 按顺序处理命令事件根及其广度优先派生队列，`Sequence` 阶段等待本阶段含派生命中在内的全部结算；新挂载状态在桶提交后激活/验证；
+  3. 推进地面移动（每帧最多冻结 32 个路径请求，只读并行后按槽序仲裁）、向量实体（`Body`）、挂点随动、`TileEffect` 脉冲与 `TileResource` 再生、向量弹体（`Projectile`）及待结算命中；
+  4. 按只读前态评估自动武器并提交开火，随后依次派发普通到期计时器、状态周期脉冲与各自分支产生的命中与死亡；
+  5. 帧末检测 `OnHouseTagLost`，按规范顺序计算 `state_hash`。
+
+---
+
+## 2. 空间索引、`Sequence` 与具名叶决策契约
+
+- **分块空间索引**：[spatial.rs](../../crates/engine-sim/src/world/spatial.rs) 按 8×8 格分块维护生命分链、空中分链及按 `IndexTag` 分桶的稀疏标签分链（例如 `Interceptable` 导弹点防御仅遍历该标签分桶，跳过普通实体）。坐标在整数格边界向负无穷取整归入正方向下一格。
+- **三锚点角色透传**：具名叶效果、`Eff_SearchArea` 与 `Sequence` 阶段均保留 `(Caster/Self, Source, Target)` 三锚点上下文，按实体代际句柄校验有效性。
+- **确定性预算上界**：
+  - 派生事件深度 ≤ **16**、每根派生 ≤ **256**、每帧派生 ≤ **4,096**、全帧效果工作预算 **65,536**、具名效果路径 ≤ **4,096**；
+  - 碰撞扫掠全帧共用 **65,536** 预算；每射手自动索敌 ≤ **2,048** 次检查（全帧 **65,536**）；拓扑与归属预检共用 **65,536**（每桶最多 **4,096**）；数据链转接/条件重算 **65,536**；采集循环 **16,384**；地格效果每帧处理 ≤ **4,096** 节点（最多保留 **65,536** 个格-类型组合，单帧申请 ≤ **16,384**）。超限只丢弃违例桶或顺延待办，记录类型化诊断。
+
+---
+
+## 3. 十类原语所有权与状态边界
+
+| 原语 | `Rules` 静态归属 | `engine-sim` 运行归属 | 关键不变量 |
+| :--- | :--- | :--- | :--- |
+| 1. 统一实体 | `EntityDef` / `TemplateId` | `EntityStore` 代际槽位与世界姿态 | 上限 **32 玩家 / 20,000 活实体**，外部仅暴露不透明 `EntityId` |
+| 2. 稀疏组件 | `Vec<Component>` / 各组件字段 | 按需挂载的稀疏表与位集 | 禁用 `HashMap`/`HashSet`/`BTreeMap`/`BTreeSet`、浮点与墙钟 |
+| 3. 作用域标签 | `TagId` 与默认标签表 | 5 级分页位集（Entity/House/Ally/Side/Global） | 同桶同时增删以**清除优先** |
+| 4. 作用域计数器 | `CounterDef`（4 级作用域与范围） | 稀疏/作用域计数器表 | 同桶增量先**合并后限幅**，仅实变时派发事件 |
+| 5. 条件验证器 | `ConditionDef` / 数值表达式字节码 | 无状态只读求值 + 有界工作计费 | 单条件展开及表达式指令 ≤ 4,096（`ValueExpr` 深度 16、指令 64） |
+| 6. 目标筛选器 | `FilterDef` / `SearchAreaDef` | 基于分块空间索引的无指针筛选 | 同一候选池可按多种 `SortMode` 截取前 `MaxTargets` |
+| 7. 事件与状态 | `EventDef` / `EffectDef` / `StatusDef` / `TileEffectDef` | `EventBus`、BFS 队列、到期堆与三阶段伤害钩子 | 同桶共享前态，`OnPostDealDamage` 读取实损，延迟信号锁定 `CasterHouse` |
+| 8. 技能与生产 | `AbilityDef` / `CastStepDef` / `QueueManagerDef` / `DataLinkDef` | 统一 `OperationStore` 账本与充能时钟 | 生产为技能真子集；取消/销毁/易主统一退款原账户 |
+| 9. 移动与导航 | `LocomotorDef` / `PathfindingDef` / `SurfaceSpanDef` / `SurfaceLinkDef` | 地面 8×8 局部块、表面图、`NavClearance`、`VectorMotion`、`VectorBody` | 并行只读寻路（4 worker + 槽序仲裁），绝不写全局标志位 |
+| 10. UI 与表现协议 | `UiBindingDef` / `UiSlotDef` / `UiPanelDef` / `UiButtonDef` | 只读 `RenderFramePacket` 与 `UiBindingPacket` 导出 | 观察开关严格零哈希差异；`z` 按每地形级 **13/32 世界格**统一换算 |
+
+---
+
+## 4. 数值编码格式历史（当前 Rules V35）
+
+`rules.to_bytes()` 输出小端序二进制规则表（V35 魔数头 `56 41 00 23`），所有可选字段以单字节存在标记引导，枚举写入显式判别值：
+- **V12–V20**：同步伤害来源、治疗、弹头溅射形状、表达式输入、`Order`、`CastStep`/重定位、`DataLink`（含 `Keep`/`Detach`/`Transfer`）与 `QueueManager`。
+- **V21–V27**：蓝图目标格、胜负与标签消失、瓦片资源、高地倍率、连射、`RouteCycle`、立体飞行与 `Cone`/`Line`、自动能力及地面转弯/余量。
+- **V28–V32**：`Active`/`Auto` 触发组合、`AutoSearchArea`、非排他占格、`CellQuery`/`CellPlacement`、`Pathfinding`/上下坡及 `SubCellSlots`。
+- **V33–V35**：步长权重、目标格与角点策略、`PathDelay`、`SurfaceSpan`/`SurfaceLink`/`NavClearance`/`Footprint.Surfaces`、`Eff_SetSurfaceSpan`、4×4 威胁系数、`PassageRules`、`OutsidePlayableTag`、`FollowingTrailMultiplier` 与 `CorridorRetry`（启用新增可选字段外的默认配置与 V34 指纹语义兼容）。完整历代版本日志见[版本与验收归档](../archive/release-history.md)。
