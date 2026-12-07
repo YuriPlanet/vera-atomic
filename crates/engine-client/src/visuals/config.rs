@@ -7,10 +7,13 @@ use engine_render_proto::Entity;
 use engine_render_proto::fx::{CueKind, Point};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod building;
 mod connectivity;
+pub(crate) mod discovery;
 mod effects;
 mod extended;
 mod illumination;
+pub(crate) mod infantry;
 mod lighting;
 mod parse;
 mod resources;
@@ -20,6 +23,7 @@ use effects::Triggered;
 pub use effects::{ParticleStyle, Recoil, SmudgeStyle};
 pub use extended::{DebrisStyle, LightStyle, StateTint};
 pub use illumination::Illumination;
+pub use infantry::InfantrySequence;
 pub(crate) use terrain_shadow::TerrainShadowDef;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -58,6 +62,13 @@ pub struct FrameLayout {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VisualPose {
+    Frame {
+        index: u32,
+    },
+    Action {
+        action: u8,
+        elapsed_frames: u64,
+    },
     Connectivity {
         index: u32,
     },
@@ -120,6 +131,60 @@ impl VisualDef {
         firing_started: Option<u64>,
         moving_since: Option<u64>,
     ) -> VisualPose {
+        self.pose_on_surface(now, firing_started, moving_since, false)
+    }
+
+    pub fn pose_on_surface(
+        &self,
+        now: u64,
+        firing_started: Option<u64>,
+        moving_since: Option<u64>,
+        wet: bool,
+    ) -> VisualPose {
+        if let Some(sequence) = &self.infantry {
+            let fire = if wet && sequence.layout(22).is_some() {
+                22
+            } else {
+                4
+            };
+            if let Some(elapsed) = firing_started.and_then(|start| now.checked_sub(start)) {
+                if let Some(layout) = sequence.layout(fire) {
+                    if elapsed < layout.duration() {
+                        return VisualPose::Action {
+                            action: fire,
+                            elapsed_frames: elapsed,
+                        };
+                    }
+                } else if self.fire.is_some_and(|layout| elapsed < layout.duration()) {
+                    return VisualPose::Firing {
+                        elapsed_frames: elapsed,
+                    };
+                }
+            }
+            let walk = if wet && sequence.layout(17).is_some() {
+                17
+            } else {
+                3
+            };
+            if let Some(elapsed) = moving_since.and_then(|start| now.checked_sub(start)) {
+                if let Some(pose) = sequence.action_pose(walk, elapsed) {
+                    return pose;
+                }
+                if self.moving.is_some() {
+                    return VisualPose::Moving {
+                        elapsed_frames: elapsed,
+                    };
+                }
+            }
+            let ready = if wet && sequence.layout(16).is_some() {
+                16
+            } else {
+                0
+            };
+            if let Some(pose) = sequence.action_pose(ready, now) {
+                return pose;
+            }
+        }
         if let Some(elapsed) = firing_started.and_then(|started| now.checked_sub(started))
             && let Some(fire) = self.fire
             && elapsed < fire.duration()
@@ -142,14 +207,26 @@ impl VisualDef {
 
     pub fn has_move(&self) -> bool {
         self.moving.is_some()
+            || self.infantry.as_ref().is_some_and(|sequence| {
+                sequence.layout(3).is_some() || sequence.layout(17).is_some()
+            })
     }
 
     pub fn death_duration(&self) -> Option<u64> {
-        self.inf_death.map(FrameLayout::duration)
+        self.death_duration_for(None)
     }
 
     pub fn death_duration_for(&self, warhead: Option<u32>) -> Option<u64> {
-        self.death_layout(warhead).map(FrameLayout::duration)
+        self.death_layout(warhead)
+            .map(FrameLayout::duration)
+            .or_else(|| {
+                self.infantry.as_ref().and_then(|sequence| {
+                    [11, 20]
+                        .into_iter()
+                        .filter_map(|action| sequence.layout(action).map(FrameLayout::duration))
+                        .max()
+                })
+            })
     }
 
     pub(crate) fn death_layout(&self, warhead: Option<u32>) -> Option<FrameLayout> {
@@ -164,6 +241,11 @@ impl VisualDef {
             .flatten()
             .chain(self.inf_death_warheads.values().copied())
             .chain(self.connectivity.as_ref().map(Connectivity::layout))
+            .chain(
+                self.infantry
+                    .iter()
+                    .flat_map(|sequence| sequence.actions.iter().copied().flatten()),
+            )
     }
 }
 
@@ -173,6 +255,8 @@ pub struct VisualDef {
     pub template_name: String,
     pub kind: VisualKind,
     pub image: String,
+    pub(crate) discovery: Option<discovery::DiscoveryMode>,
+    pub(crate) voxel_parts: discovery::VoxelParts,
     pub palette: String,
     /// Missing optional art falls back to the standard entity marker.
     pub optional: bool,
@@ -186,6 +270,7 @@ pub struct VisualDef {
     /// Pixels subtracted from the SHP canvas or VXL raster's foot-relative origin.
     pub anchor: [i32; 2],
     pub(crate) depth_mode: ShpDepthMode,
+    pub(crate) body_half: bool,
     pub(crate) depth_bias: i32,
     pub shadow: bool,
     /// Disables this object's shadow, inherited by attached visual layers.
@@ -196,6 +281,8 @@ pub struct VisualDef {
     pub shadow_image: Option<String>,
     pub shadow_frame: u32,
     pub idle: FrameLayout,
+    pub infantry: Option<std::sync::Arc<InfantrySequence>>,
+    pub(crate) action_tags: Vec<(u8, engine_schema::TagId)>,
     /// Maximum presentation body turn per logical frame, in u16 turn units; zero snaps.
     pub body_turn_per_tick: u16,
     /// Maximum viewport displacement in pixels when this projectile arrives.
@@ -228,7 +315,9 @@ pub struct CloakFade {
 /// An independently cached image attached to the same logical entity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualLayer {
+    pub(crate) name: String,
     pub(crate) visual: VisualDef,
+    pub(crate) state: building::LayerState,
     pub behind: bool,
     pub turret_facing: bool,
     pub show_blueprint: bool,
@@ -257,18 +346,28 @@ impl VisualLayer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisualConfig {
+    pub(crate) asset_profile: Option<discovery::AssetProfile>,
+    pub(crate) alternate_defs: Vec<Option<VisualDef>>,
     pub(crate) terrain_shadows: BTreeMap<u32, TerrainShadowDef>,
     pub(crate) defs: Vec<Option<VisualDef>>,
     lighting: crate::lighting::Lighting,
     illumination: Vec<Option<Illumination>>,
     extended_effects: Vec<Option<extended::ExtendedVisual>>,
     pub(crate) layers: Vec<Vec<VisualLayer>>,
+    stateful_layers: Vec<bool>,
     pub(crate) resources: Vec<Option<VisualDef>>,
     pub(crate) rules_alpha: Vec<Option<f32>>,
     pub(crate) houses: [Option<[Color; 16]>; 32],
 }
 
 impl VisualConfig {
+    #[cfg(feature = "window")]
+    pub(crate) fn has_stateful_layers(&self, template: u32) -> bool {
+        self.stateful_layers
+            .get(template as usize)
+            .copied()
+            .unwrap_or(false)
+    }
     pub fn lighting(&self) -> crate::lighting::Lighting {
         self.lighting
     }
@@ -324,6 +423,19 @@ impl VisualConfig {
     pub fn definition(&self, template: u32) -> Option<&VisualDef> {
         self.defs.get(template as usize)?.as_ref()
     }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn needs_infantry_water(&self) -> bool {
+        self.defs
+            .iter()
+            .flatten()
+            .filter_map(|def| def.infantry.as_ref())
+            .any(|sequence| {
+                [16, 17, 20, 22]
+                    .into_iter()
+                    .any(|action| sequence.layout(action).is_some())
+            })
+    }
     pub fn layers(&self, template: u32) -> &[VisualLayer] {
         self.layers
             .get(template as usize)
@@ -337,6 +449,16 @@ impl VisualConfig {
                 self.layers(template)
                     .iter()
                     .filter_map(|layer| layer.visual.fire),
+            )
+            .chain(
+                self.definition(template)
+                    .and_then(|def| def.infantry.as_ref())
+                    .into_iter()
+                    .flat_map(|sequence| {
+                        [4, 22]
+                            .into_iter()
+                            .filter_map(|action| sequence.layout(action))
+                    }),
             )
             .map(FrameLayout::duration)
             .max()

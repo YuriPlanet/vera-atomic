@@ -1,0 +1,243 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::{
+    Source, entity, rules, shp,
+    voxel::{voxel_bytes, voxel_hva},
+};
+use crate::visuals::{AssetLimits, VisualAssets, VisualConfig, VisualPose};
+use engine_schema::compile_ini;
+use std::{collections::BTreeMap, sync::Arc};
+
+const PROFILE: &str = "[VisualAssets]\nSelectedProfile=Cold\n[AssetProfile:Cold]\nExtension=sno\nSecond=A\nFallbackSecond=G\n";
+
+#[test]
+fn candidates_choose_profile_then_generic_then_literal_and_share_materials() {
+    let compiled = rules();
+    let ini = format!(
+        "{PROFILE}[Visual:Tank]\nKind=SHP\nImage=gtank.shp\nPalette=unit.pal\nImageDiscovery=Letters\n[Visual:Plan]\nKind=SHP\nImage=gGank.shp\nPalette=unit.pal\n"
+    );
+    let config = VisualConfig::compile("v", &ini, &compiled.rules, &compiled.symbols).unwrap();
+    let tank = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let plan = entity(compiled.symbols.template("Plan").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let source = Source(BTreeMap::from([
+        ("ggank.shp".into(), shp()),
+        ("unit.pal".into(), vec![10; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let a = assets.resolve_frame(&config, &tank, pose).unwrap();
+    let b = assets.resolve_frame(&config, &plan, pose).unwrap();
+    assert!(Arc::ptr_eq(&a.frame, &b.frame));
+
+    let source = Source(BTreeMap::from([
+        ("gtank.shp".into(), shp()),
+        ("unit.pal".into(), vec![10; 768]),
+    ]));
+    let single = ini.split("[Visual:Plan]").next().unwrap();
+    let config = VisualConfig::compile("v", single, &compiled.rules, &compiled.symbols).unwrap();
+    assert!(VisualAssets::load(&config, &source, AssetLimits::default()).is_ok());
+    let literal = single.replace("ImageDiscovery=Letters\n", "");
+    let source = Source(BTreeMap::from([
+        ("gaank.shp".into(), shp()),
+        ("unit.pal".into(), vec![10; 768]),
+    ]));
+    let config = VisualConfig::compile("v", &literal, &compiled.rules, &compiled.symbols).unwrap();
+    assert!(VisualAssets::load(&config, &source, AssetLimits::default()).is_err());
+}
+
+#[test]
+fn extension_and_letter_discovery_validate_selection_and_first_present_asset() {
+    let compiled = rules();
+    let visual =
+        "[Visual:Tank]\nKind=SHP\nImage=gtank.shp\nPalette=unit.pal\nImageDiscovery=Both\n";
+    let text = format!("{PROFILE}{visual}");
+    let config = VisualConfig::compile("v", &text, &compiled.rules, &compiled.symbols).unwrap();
+    let source = Source(BTreeMap::from([
+        ("gaank.sno".into(), shp()),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    assert!(VisualAssets::load(&config, &source, AssetLimits::default()).is_ok());
+    let source = Source(BTreeMap::from([
+        ("gaank.sno".into(), vec![0]),
+        ("ggank.sno".into(), shp()),
+        ("gtank.shp".into(), shp()),
+        ("unit.pal".into(), vec![0; 768]),
+    ]));
+    let error = match VisualAssets::load(&config, &source, AssetLimits::default()) {
+        Ok(_) => panic!("corrupt first candidate must not silently fall back"),
+        Err(error) => error,
+    };
+    assert_eq!(error.source, "gtank.shp");
+    assert!(error.message.to_ascii_lowercase().contains("gaank.sno"));
+    for invalid in [
+        visual.to_owned(),
+        text.replace("SelectedProfile=Cold", "SelectedProfile=Missing"),
+        text.replace("Second=A", "Second=AA"),
+        text.replace("Extension=sno", "Extension=../sno"),
+        text.replace("Extension=sno\n", ""),
+        text.replace("ImageDiscovery=Both", "ImageDiscovery=unknown"),
+    ] {
+        assert!(VisualConfig::compile("v", &invalid, &compiled.rules, &compiled.symbols).is_err());
+    }
+    let letters_only = text
+        .replace("Extension=sno\n", "")
+        .replace("ImageDiscovery=Both", "ImageDiscovery=Letters");
+    assert!(VisualConfig::compile("v", &letters_only, &compiled.rules, &compiled.symbols).is_ok());
+}
+
+#[test]
+fn raw_directory_fallback_preserves_path_components() {
+    use engine_assets::DirectorySource;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let directory =
+        std::env::temp_dir().join(format!("vera-discovery-{}-{suffix}", std::process::id()));
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(self.0.join("images/gtank.shp"));
+            let _ = std::fs::remove_file(self.0.join("images/gaank.sno"));
+            let _ = std::fs::remove_file(self.0.join("unit.pal"));
+            let _ = std::fs::remove_dir(self.0.join("images"));
+            let _ = std::fs::remove_dir(&self.0);
+        }
+    }
+    std::fs::create_dir(&directory).unwrap();
+    let temporary = Temp(directory);
+    std::fs::create_dir(temporary.0.join("images")).unwrap();
+    std::fs::write(temporary.0.join("images/gtank.shp"), shp()).unwrap();
+    std::fs::write(temporary.0.join("unit.pal"), vec![0; 768]).unwrap();
+    let source = DirectorySource::open(&temporary.0).unwrap();
+    let compiled = rules();
+    let text = format!(
+        "{PROFILE}[Visual:Tank]\nKind=SHP\nImage=images/gtank.shp\nPalette=unit.pal\nImageDiscovery=Both\n"
+    );
+    let config = VisualConfig::compile("v", &text, &compiled.rules, &compiled.symbols).unwrap();
+    assert!(VisualAssets::load(&config, &source, AssetLimits::default()).is_ok());
+    std::fs::write(temporary.0.join("images/gaank.sno"), vec![0]).unwrap();
+    let refreshed = DirectorySource::open(&temporary.0).unwrap();
+    assert!(
+        VisualAssets::load(&config, &refreshed, AssetLimits::default()).is_err(),
+        "nested replacement is tried before the valid literal"
+    );
+}
+
+#[test]
+fn discovered_parts_are_optional_but_present_parts_require_hva() {
+    let compiled = compile_ini("rules.ini", "[Entity:Tank]\n[Tag:Alternate]\n").unwrap();
+    let ini = "[Visual:Tank]\nKind=VXL\nImage=tank.vxl\nPalette=unit.pal\nVoxelParts=yes\nAlternate.Tag=Alternate\nIdle.Frames=2\nShadow=yes\nShadowIndex=1\n";
+    let config = VisualConfig::compile("v", ini, &compiled.rules, &compiled.symbols).unwrap();
+    let no_discovery = ini
+        .replace("VoxelParts=yes\n", "")
+        .replace("Alternate.Tag=Alternate\n", "");
+    assert!(
+        VisualConfig::compile("v", &no_discovery, &compiled.rules, &compiled.symbols).is_err(),
+        "literal VXL still requires HVA"
+    );
+    let explicit = format!(
+        "{ini}[Layer:Tank:AuthoredTurret]\nKind=VXL\nImage=tanktur.vxl\nHVA=tanktur.hva\nPalette=unit.pal\nFacing=Turret\n"
+    );
+    let explicit =
+        VisualConfig::compile("v", &explicit, &compiled.rules, &compiled.symbols).unwrap();
+    let template = compiled.symbols.template("Tank").unwrap().0;
+    assert_eq!(
+        explicit.layers(template).len(),
+        2,
+        "explicit turret suppresses the generated duplicate"
+    );
+    let base = voxel_bytes();
+    let mut body = base[..32].to_vec();
+    body[20..24].copy_from_slice(&2_u32.to_le_bytes());
+    body[24..28].copy_from_slice(&2_u32.to_le_bytes());
+    body.extend_from_slice(&base[32..60]);
+    let mut extra = base[32..60].to_vec();
+    extra[..16].fill(0);
+    extra[..5].copy_from_slice(b"extra");
+    body.extend_from_slice(&extra);
+    body.extend_from_slice(&base[60..88]);
+    body.extend_from_slice(&base[88..180]);
+    body.extend_from_slice(&base[88..180]);
+    let one_hva = voxel_hva();
+    let mut animated_hva = one_hva[..24].to_vec();
+    animated_hva[16..20].copy_from_slice(&2_u32.to_le_bytes());
+    animated_hva[20..24].copy_from_slice(&2_u32.to_le_bytes());
+    animated_hva.extend_from_slice(&one_hva[24..40]);
+    let mut extra_name = [0; 16];
+    extra_name[..5].copy_from_slice(b"extra");
+    animated_hva.extend_from_slice(&extra_name);
+    for _ in 0..4 {
+        animated_hva.extend_from_slice(&one_hva[40..88]);
+    }
+    let source = |include_hva: bool| {
+        let mut map = BTreeMap::from([
+            ("tank.vxl".into(), body.clone()),
+            ("tank.hva".into(), animated_hva.clone()),
+            ("tanktur.vxl".into(), voxel_bytes()),
+            ("tankwo.vxl".into(), body.clone()),
+            ("tankwo.hva".into(), animated_hva.clone()),
+            ("unit.pal".into(), vec![10; 768]),
+        ]);
+        if include_hva {
+            map.insert("tanktur.hva".into(), voxel_hva());
+        }
+        Source(map)
+    };
+    assert!(VisualAssets::load(&config, &source(false), AssetLimits::default()).is_err());
+    let mut missing_main = source(true);
+    missing_main.0.remove("tank.vxl");
+    assert!(VisualAssets::load(&config, &missing_main, AssetLimits::default()).is_err());
+    let mut missing_alt = source(true);
+    missing_alt.0.remove("tankwo.vxl");
+    missing_alt.0.remove("tankwo.hva");
+    let mut without_alternate =
+        VisualAssets::load(&config, &missing_alt, AssetLimits::default()).unwrap();
+    let tank = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let idle = VisualPose::Idle { elapsed_frames: 0 };
+    let plain = without_alternate
+        .resolve_frame_variant_on_ramp(&config, &tank, idle, None, false)
+        .unwrap();
+    let fallback = without_alternate
+        .resolve_frame_variant_on_ramp(&config, &tank, idle, None, true)
+        .unwrap();
+    assert!(Arc::ptr_eq(&plain.frame, &fallback.frame));
+    let mut assets = VisualAssets::load(&config, &source(true), AssetLimits::default()).unwrap();
+    assert!(assets.has_layer(tank.template_id, 0));
+    assert!(!assets.has_layer(tank.template_id, 1));
+    let pose = VisualPose::Moving { elapsed_frames: 3 };
+    assert!(assets.resolve_layer(&config, &tank, 0, pose).is_ok());
+    let normal = assets
+        .resolve_frame_variant_on_ramp(&config, &tank, pose, None, false)
+        .unwrap();
+    let alternate = assets
+        .resolve_frame_variant_on_ramp(&config, &tank, pose, None, true)
+        .unwrap();
+    assert!(!Arc::ptr_eq(&normal.frame, &alternate.frame));
+    let normal_again = assets
+        .resolve_frame_variant_on_ramp(&config, &tank, pose, None, false)
+        .unwrap();
+    assert!(Arc::ptr_eq(&normal.frame, &normal_again.frame));
+}
+
+#[test]
+fn generated_parts_count_toward_the_layer_limit() {
+    let compiled = rules();
+    let base =
+        "[Visual:Tank]\nKind=VXL\nImage=tank.vxl\nHVA=tank.hva\nPalette=unit.pal\nVoxelParts=yes\n";
+    for (count, valid) in [(62, true), (63, false), (64, false)] {
+        let mut text = base.to_owned();
+        for index in 0..count {
+            text.push_str(&format!(
+                "[Layer:Tank:L{index:02}]\nKind=SHP\nImage=l{index}.shp\nPalette=unit.pal\n"
+            ));
+        }
+        assert_eq!(
+            VisualConfig::compile("v", &text, &compiled.rules, &compiled.symbols).is_ok(),
+            valid,
+            "{count} explicit layers"
+        );
+    }
+}

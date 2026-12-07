@@ -8,8 +8,11 @@ use engine_schema::compile_ini;
 use std::{collections::BTreeMap, sync::Arc};
 
 mod building_depth;
+mod building_p2;
 mod config;
 mod connectivity;
+mod discovery;
+mod infantry;
 mod missing;
 mod resource;
 mod shp;

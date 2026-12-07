@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Decode named scene assets and validate the configured frame layouts.
-use super::{AssetLimits, MaterialKey, VisualAssets, empty_shp_frame, error};
+use super::{AssetLimits, MaterialBinding, MaterialKey, VisualAssets, empty_shp_frame, error};
 use crate::{
     sprite::MAX_SPRITE_FRAME_EXTENT,
     visuals::{
@@ -104,6 +104,14 @@ fn valid_shp_frame(frame: &ShpFrame, max_pixels: usize) -> bool {
             && frame.pixels.len() <= max_pixels)
 }
 
+fn authored_image_error(mut issue: VisualError, authored: &str, selected: &str) -> VisualError {
+    if !authored.eq_ignore_ascii_case(selected) && issue.source.eq_ignore_ascii_case(selected) {
+        issue.message = format!("selected asset {selected}: {}", issue.message);
+        issue.source = authored.to_owned();
+    }
+    issue
+}
+
 /// Decode once and retain frame validity for every use of the shared SHP.
 fn load_shp(
     out: &mut VisualAssets,
@@ -140,7 +148,11 @@ fn load_shp(
 }
 
 /// Query sorted bad frame indices by the layout's actually reachable ranges.
-fn first_bad_shp_frame(layout: FrameLayout, last: usize, invalid: &[usize]) -> Option<usize> {
+pub(super) fn first_bad_shp_frame(
+    layout: FrameLayout,
+    last: usize,
+    invalid: &[usize],
+) -> Option<usize> {
     let find = |start, end| {
         invalid
             .get(invalid.partition_point(|&frame| frame < start))
@@ -168,6 +180,7 @@ impl VisualAssets {
         limits: AssetLimits,
     ) -> Result<Self, VisualError> {
         let mut out = Self {
+            asset_profile: config.asset_profile.clone(),
             shps: BTreeMap::new(),
             vxls: BTreeMap::new(),
             hvas: BTreeMap::new(),
@@ -176,6 +189,7 @@ impl VisualAssets {
             building_shape: None,
             materials: Vec::new(),
             material_by_template: vec![None; config.defs.len()],
+            material_by_alternate: vec![None; config.defs.len()],
             material_by_layer: config
                 .layers
                 .iter()
@@ -213,18 +227,45 @@ impl VisualAssets {
                     .enumerate()
                     .map(move |(index, layer)| (template, Some(index), &layer.visual))
             });
+        let alternates = config
+            .alternate_defs
+            .iter()
+            .enumerate()
+            .filter_map(|(template, def)| {
+                def.as_ref()
+                    .map(|def| (template, Some(usize::MAX - 1), def))
+            });
         let resources = config
             .resources
             .iter()
             .enumerate()
             .filter_map(|(id, def)| def.as_ref().map(|def| (id, Some(usize::MAX), def)));
-        for (template, layer, def) in primary.chain(layers).chain(resources) {
+        for (template, layer, authored) in primary.chain(alternates).chain(layers).chain(resources)
+        {
             if layer.is_some_and(|index| index != usize::MAX)
                 && out.material_by_template[template].is_none()
             {
                 continue;
             }
-            if layer.is_none()
+            let mut resolved = authored.clone();
+            if let (Some(profile), Some(mode)) = (&config.asset_profile, authored.discovery) {
+                for candidate in profile.candidates(&authored.image, mode) {
+                    if read_optional_asset(
+                        source,
+                        &candidate,
+                        &mut raw,
+                        &mut source_left,
+                        limits.max_asset_bytes,
+                    )
+                    .map_err(|issue| authored_image_error(issue, &authored.image, &candidate))?
+                    {
+                        resolved.image = candidate;
+                        break;
+                    }
+                }
+            }
+            let def = &resolved;
+            if (layer.is_none() || def.voxel_parts.generated)
                 && def.optional
                 && (!read_optional_asset(
                     source,
@@ -288,8 +329,15 @@ impl VisualAssets {
                         &mut source_left,
                         &mut pixels_left,
                         &mut bad_shp_frames,
-                    )?;
+                    )
+                    .map_err(|issue| authored_image_error(issue, &authored.image, &def.image))?;
                     let shp = &out.shps[&image];
+                    if def.body_half && shp.frames.is_empty() {
+                        return Err(error(
+                            &def.image,
+                            "building body requires at least one SHP frame",
+                        ));
+                    }
                     if def.shadow && (shp.frames.is_empty() || !shp.frames.len().is_multiple_of(2))
                     {
                         return Err(error(
@@ -297,38 +345,54 @@ impl VisualAssets {
                             "Shadow requires two equal SHP frame halves",
                         ));
                     }
-                    for layout in def.layouts() {
+                    let sync_body = layer
+                        .and_then(|index| config.layers.get(template)?.get(index))
+                        .is_some_and(|layer| layer.state.sync_body);
+                    for layout in def.layouts().filter(|_| !sync_body) {
                         let end = layout
                             .max_frame(false)
                             .ok_or_else(|| error(&def.image, "invalid SHP frame layout"))?;
-                        if end as usize >= shp.frames.len() {
+                        if !def.body_half && end as usize >= shp.frames.len() {
                             return Err(error(
                                 &def.image,
                                 format!("frame {end} exceeds SHP frame count {}", shp.frames.len()),
                             ));
                         }
-                        if def.shadow && end as usize >= shp.frames.len() / 2 {
+                        if def.shadow && !def.body_half && end as usize >= shp.frames.len() / 2 {
                             return Err(error(&def.image, "visual frame overlaps SHP shadow half"));
                         }
                         if def.shadow {
                             let shadow_start = (shp.frames.len() / 2) as u32;
-                            let shadow_layout = FrameLayout {
-                                start: layout.start + shadow_start,
-                                ..layout
-                            };
                             if let Some(invalid) = bad_shp_frames.get(&image)
-                                && first_bad_shp_frame(
-                                    shadow_layout,
-                                    end as usize + shadow_start as usize,
-                                    invalid,
-                                )
+                                && if def.body_half {
+                                    super::building::first_bad(
+                                        layout,
+                                        shp.frames.len(),
+                                        invalid,
+                                        shadow_start as usize,
+                                    )
+                                } else {
+                                    let shadow_layout = FrameLayout {
+                                        start: layout.start + shadow_start,
+                                        ..layout
+                                    };
+                                    first_bad_shp_frame(
+                                        shadow_layout,
+                                        end as usize + shadow_start as usize,
+                                        invalid,
+                                    )
+                                }
                                 .is_some()
                             {
                                 return Err(error(&def.image, "shadow frame exceeds size budget"));
                             }
                         }
                         if let Some(invalid) = bad_shp_frames.get(&image)
-                            && let Some(index) = first_bad_shp_frame(layout, end as usize, invalid)
+                            && let Some(index) = if def.body_half {
+                                super::building::first_bad(layout, shp.frames.len(), invalid, 0)
+                            } else {
+                                first_bad_shp_frame(layout, end as usize, invalid)
+                            }
                         {
                             let frame = &shp.frames[index];
                             let detail = if frame.pixels.len() > limits.max_frame_pixels {
@@ -440,10 +504,13 @@ impl VisualAssets {
                     return Err(error(name, "shadow frame exceeds size budget"));
                 }
             }
-            let building_depth = if let ShpDepthMode::Building(alignment) = def.depth_mode {
+            let building_depth = if let ShpDepthMode::Building(alignment) = def.depth_mode
+                && alignment.use_shape
+            {
                 let profile = if layer.is_some() {
                     out.material_by_template[template]
-                        .and_then(|id| out.materials[id as usize].building_depth)
+                        .as_ref()
+                        .and_then(|binding| out.materials[binding.id as usize].building_depth)
                 } else {
                     let shape = match &out.building_shape {
                         Some(shape) => shape,
@@ -489,14 +556,22 @@ impl VisualAssets {
                 out.materials.push(material);
                 next
             });
+            let binding = MaterialBinding {
+                id,
+                authored_image: authored.image.to_ascii_lowercase(),
+                discovery: authored.discovery,
+            };
             if layer == Some(usize::MAX) {
-                out.material_by_resource[template] = Some(id);
+                out.material_by_resource[template] = Some(binding);
+            } else if layer == Some(usize::MAX - 1) {
+                out.material_by_alternate[template] = Some(binding);
             } else if let Some(layer) = layer {
-                out.material_by_layer[template][layer] = Some(id);
+                out.material_by_layer[template][layer] = Some(binding);
             } else {
-                out.material_by_template[template] = Some(id);
+                out.material_by_template[template] = Some(binding);
             }
         }
+        super::building::validate_sync(&out, config, &bad_shp_frames)?;
         Ok(out)
     }
 }

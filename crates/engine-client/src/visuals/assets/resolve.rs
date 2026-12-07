@@ -39,18 +39,54 @@ impl VisualAssets {
         pose: VisualPose,
         ramp: Option<u8>,
     ) -> Result<ResolvedVisual, VisualError> {
+        self.resolve_frame_variant_on_ramp(config, entity, pose, ramp, false)
+    }
+
+    /// Select a loaded alternate only when its observed presentation condition holds.
+    pub fn resolve_frame_variant_on_ramp(
+        &mut self,
+        config: &VisualConfig,
+        entity: &Entity,
+        pose: VisualPose,
+        ramp: Option<u8>,
+        alternate: bool,
+    ) -> Result<ResolvedVisual, VisualError> {
         let def = config.definition(entity.template_id).ok_or_else(|| {
             error(
                 "visual",
                 format!("no visual definition for template {}", entity.template_id),
             )
         })?;
-        let material = self
-            .material_by_template
-            .get(entity.template_id as usize)
-            .copied()
-            .flatten()
+        let selected = alternate
+            .then(|| {
+                self.material_by_alternate
+                    .get(entity.template_id as usize)
+                    .and_then(Option::as_ref)
+            })
+            .flatten();
+        let def = if selected.is_some() {
+            config
+                .alternate_defs
+                .get(entity.template_id as usize)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| error(&def.image, "alternate definition was not loaded"))?
+        } else {
+            def
+        };
+        let material = selected
+            .or_else(|| {
+                self.material_by_template
+                    .get(entity.template_id as usize)
+                    .and_then(Option::as_ref)
+            })
             .ok_or_else(|| error(&def.image, "visual definition was not loaded"))?;
+        if !material.matches(def) {
+            return Err(error(
+                &def.image,
+                "visual configuration differs from loaded assets",
+            ));
+        }
+        let material = material.id;
         self.resolve_def(
             config,
             Some(entity),
@@ -91,12 +127,13 @@ impl VisualAssets {
             let primary = self
                 .material_by_template
                 .get(entity.template_id as usize)
-                .copied()
-                .flatten();
+                .and_then(Option::as_ref);
             if !config
                 .definition(entity.template_id)
                 .zip(primary)
-                .is_some_and(|(def, id)| self.materials[id as usize].matches_shape(def))
+                .is_some_and(|(def, binding)| {
+                    binding.matches(def) && self.materials[binding.id as usize].matches_shape(def)
+                })
             {
                 return Err(error(
                     &layer.visual.image,
@@ -113,9 +150,15 @@ impl VisualAssets {
             .material_by_layer
             .get(entity.template_id as usize)
             .and_then(|layers| layers.get(index))
-            .copied()
-            .flatten()
+            .and_then(Option::as_ref)
             .ok_or_else(|| error(&layer.visual.image, "visual layer was not loaded"))?;
+        if !material.matches(&layer.visual) {
+            return Err(error(
+                &layer.visual.image,
+                "visual configuration differs from loaded assets",
+            ));
+        }
+        let material = material.id;
         self.resolve_def(
             config,
             Some(entity),
@@ -146,11 +189,17 @@ impl VisualAssets {
         let material = self
             .material_by_resource
             .get(resource as usize)
-            .copied()
-            .flatten();
+            .and_then(Option::as_ref);
         let Some(material) = material else {
             return Err(error(&def.image, "resource visual was not loaded"));
         };
+        if !material.matches(def) {
+            return Err(error(
+                &def.image,
+                "visual configuration differs from loaded assets",
+            ));
+        }
+        let material = material.id;
         let frames = def.idle.frames;
         let stage = if capacity == 1 {
             frames - 1
@@ -187,6 +236,12 @@ impl VisualAssets {
             material: material_id,
             ramp,
         } = projection;
+        if self.asset_profile != config.asset_profile {
+            return Err(error(
+                &def.image,
+                "asset profile differs from loaded assets",
+            ));
+        }
         let material = &self.materials[material_id as usize];
         let hva_matches = match (&def.kind, &material.hva) {
             (VisualKind::Shp, None) => true,
@@ -210,6 +265,28 @@ impl VisualAssets {
             ));
         }
         let (layout, elapsed) = match pose {
+            VisualPose::Frame { index } => (
+                crate::visuals::FrameLayout {
+                    start: index,
+                    facings: 1,
+                    facing_stride: 1,
+                    frames: 1,
+                    ticks_per_frame: 1,
+                    facing_offset: 0,
+                },
+                0,
+            ),
+            VisualPose::Action {
+                action,
+                elapsed_frames,
+            } => {
+                let layout = def
+                    .infantry
+                    .as_ref()
+                    .and_then(|sequence| sequence.layout(action))
+                    .ok_or_else(|| error(&def.image, "visual action is not configured"))?;
+                (layout, elapsed_frames)
+            }
             VisualPose::Connectivity { index } => {
                 let connectivity = def
                     .connectivity
@@ -262,16 +339,26 @@ impl VisualAssets {
         let raw_facing = facing.wrapping_add(layout.facing_offset);
         let direction = u32::from(raw_facing) * u32::from(layout.facings) / 65_536;
         let heading = ((direction * 65_536 / u32::from(layout.facings)) & 65_535) as u16;
-        let frame = match def.kind {
-            VisualKind::Shp => layout
-                .frame(facing, elapsed)
-                .ok_or_else(|| error(&def.image, "frame index overflow"))?,
+        let mut frame = match def.kind {
+            VisualKind::Shp => {
+                let frame = if matches!(pose, VisualPose::Action { .. }) {
+                    def.infantry
+                        .as_ref()
+                        .and_then(|sequence| sequence.frame(layout, facing, elapsed))
+                } else {
+                    layout.frame(facing, elapsed)
+                };
+                frame.ok_or_else(|| error(&def.image, "frame index overflow"))?
+            }
             VisualKind::Vxl { .. } => {
                 layout.start
                     + ((elapsed / u64::from(layout.ticks_per_frame)) % u64::from(layout.frames))
                         as u32
             }
         };
+        if def.body_half && matches!(def.kind, VisualKind::Shp) {
+            frame = super::building::body_frame(frame, self.shps[&material.image].frames.len());
+        }
         let house = entity
             .filter(|_| def.remap == Remap::House)
             .map(|entity| entity.house);
@@ -318,9 +405,10 @@ impl VisualAssets {
             None
         };
         let material = &self.materials[material_id as usize];
-        if let Some(frame) = self.cache.get(&CacheKey::Frame(key.clone())) {
+        if let Some(cached) = self.cache.get(&CacheKey::Frame(key.clone())) {
             return Ok(ResolvedVisual {
-                frame,
+                frame_index: frame,
+                frame: cached,
                 opacity: entity.map_or(1.0, |entity| config.alpha(entity)),
                 shadow,
             });
@@ -336,6 +424,7 @@ impl VisualAssets {
                 Arc::new(SpriteFrame::new(1, 1, 0, 0, vec![0; 4], vec![0.0]))
             });
             return Ok(ResolvedVisual {
+                frame_index: frame,
                 frame: Arc::clone(blank),
                 opacity: 0.0,
                 shadow,
@@ -356,10 +445,12 @@ impl VisualAssets {
                 "decoded sprite has invalid dimensions or depth",
             ));
         }
-        let frame = Arc::new(sprite);
-        self.cache.insert(CacheKey::Frame(key), Arc::clone(&frame));
+        let rendered = Arc::new(sprite);
+        self.cache
+            .insert(CacheKey::Frame(key), Arc::clone(&rendered));
         Ok(ResolvedVisual {
-            frame,
+            frame_index: frame,
+            frame: rendered,
             opacity: entity.map_or(1.0, |entity| config.alpha(entity)),
             shadow,
         })

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Bounded scene-lifetime source decoding and presentation-frame caching.
+mod building;
 mod frame_cache;
 mod load;
 mod resolve;
@@ -54,6 +55,8 @@ impl Default for AssetLimits {
 
 #[derive(Clone)]
 pub struct ResolvedVisual {
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub(crate) frame_index: u32,
     pub frame: Arc<SpriteFrame>,
     pub opacity: f32,
     pub shadow: Option<Arc<SpriteFrame>>,
@@ -73,9 +76,19 @@ struct MaterialKey {
 
 impl MaterialKey {
     fn matches_shape(&self, def: &VisualDef) -> bool {
-        def.image.eq_ignore_ascii_case(&self.image)
-            && def.anchor == self.anchor
-            && def.depth_mode == self.depth_mode
+        def.anchor == self.anchor && def.depth_mode == self.depth_mode
+    }
+}
+
+#[derive(Clone)]
+struct MaterialBinding {
+    id: u32,
+    authored_image: String,
+    discovery: Option<super::config::discovery::DiscoveryMode>,
+}
+impl MaterialBinding {
+    fn matches(&self, def: &VisualDef) -> bool {
+        self.authored_image.eq_ignore_ascii_case(&def.image) && self.discovery == def.discovery
     }
 }
 
@@ -88,6 +101,7 @@ struct FrameKey {
 }
 
 pub struct VisualAssets {
+    asset_profile: Option<super::config::discovery::AssetProfile>,
     shps: BTreeMap<String, ShpFile>,
     vxls: BTreeMap<String, VxlFile>,
     hvas: BTreeMap<String, HvaFile>,
@@ -95,9 +109,10 @@ pub struct VisualAssets {
     palettes: BTreeMap<String, Palette>,
     building_shape: Option<DepthShape>,
     materials: Vec<MaterialKey>,
-    material_by_template: Vec<Option<u32>>,
-    material_by_layer: Vec<Vec<Option<u32>>>,
-    material_by_resource: Vec<Option<u32>>,
+    material_by_template: Vec<Option<MaterialBinding>>,
+    material_by_alternate: Vec<Option<MaterialBinding>>,
+    material_by_layer: Vec<Vec<Option<MaterialBinding>>>,
+    material_by_resource: Vec<Option<MaterialBinding>>,
     cache: frame_cache::FrameCache,
     blank: Option<Arc<SpriteFrame>>,
     limits: AssetLimits,
@@ -117,6 +132,29 @@ impl VisualAssets {
             .get(template as usize)
             .and_then(|layers| layers.get(layer))
             .is_some_and(Option::is_some)
+    }
+
+    #[cfg(feature = "window")]
+    pub(crate) fn has_sync_frame(
+        &self,
+        template: u32,
+        layer: usize,
+        frame: u32,
+        shadow: bool,
+    ) -> bool {
+        self.material_by_layer
+            .get(template as usize)
+            .and_then(|layers| layers.get(layer))
+            .and_then(Option::as_ref)
+            .and_then(|binding| self.shps.get(&self.materials[binding.id as usize].image))
+            .is_some_and(|shp| {
+                (frame as usize)
+                    < if shadow {
+                        shp.frames.len() / 2
+                    } else {
+                        shp.frames.len()
+                    }
+            })
     }
 }
 

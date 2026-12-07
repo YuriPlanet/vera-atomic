@@ -40,8 +40,8 @@ Remap=House
 | :--- | :--- |
 | `[House:0..31]` | `Colors`：16 个十六进制 RGB 色阶，用于单位重映射与小地图阵营代表色（省略使用内置 32 色表） |
 | `[Visual:模板]` | `Kind=VXL \| SHP`、`Image`、`Palette`（须匹配战区色盘，如 `NEWURBAN` 用 `unitubn.pal`）、`HVA`、`VPL`（VXL 必填 HVA，可选 VPL 法线表）、`Anchor=x,y`、`Remap=House \| None`、`Optional=yes`（主 SHP 缺失资产时允许跳过）、`Shadow=yes`（SHP 偶数帧后半段阴影）、`DepthMode=Vertical \| Flat \| Ground \| Building`（建筑结合 `BUILDNGZ.SHA` 与可选 `ZShapePointMove`） |
-| `[Layer:模板:部件]` | 每个模板最多 **8** 个附加视觉层：`Facing=Body \| Turret`、`Order`（主图前后）、`Pickable=yes \| no`、`Recoil` 炮管后坐 |
-| `[Sequence:名]` | 步兵/SHP 帧布局：`Idle.*`、`Move.*`、`Fire.*`、`InfDeath.*`（配置 `Start`、`Facings`、`Stride`、`Frames`、`Ticks`，要求 `Stride >= Frames`）；主视觉可用 `DeathWarhead.弹头名=序列名` 按致死弹头切换死亡动画 |
+| `[Layer:模板:部件]` | 配置附加视觉层、`Facing=Body \| Turret`、`Order`（主图前后）、`Pickable=yes \| no` 与 `Recoil` 炮管后坐。建筑动画可为同一槽配置多个状态候选。 |
+| `[Sequence:名]` | 步兵/SHP 帧布局 `Idle.*`、`Move.*`、`Fire.*`、`InfDeath.*`。配置 `Start`、`Facings`、`Stride`、`Frames`、`Ticks`。主视觉可用 `DeathWarhead.弹头名=序列名` 按致死弹头切换死亡动画。 |
 | 亚帧、抖动与隐形 | `BodyTurnPerTick`（VXL 默认 `4096`，设 `0` 即时转向）、`ImpactShake=1..4`（重型命中微震像素）、`CloakFade`（引用渐隐/显形标签与帧数） |
 | 开火与粒子提示 | `FireFLH.<武器>=F,L,H`、`FireBeam.<武器>=yes`（3 帧光束）、`Particle.Trigger/Count/Ticks/Speed/Color`（`Trigger` 支持 `WeaponFired`、`ProjectileLaunch`、`ProjectileArrival`、`DamageApplied`、`EntityDestroyed`、`UnitProduced`、`BlueprintPlaced`；数量 1..16、寿命 1..600、速度 1..256） |
 | `[VisualEffects:名]` | 状态染色 `Tint.Tag`/`Tint.Color`/`Tint.Strength`；渐淡点光斑 `Light.Trigger`/`Radius`（leptons，256=1 格）/`Ticks`/`Color`；物理抛物碎片 `Debris.Trigger`/`Visual`（须为 `Remap=None` 的 VXL）/`Count`/`Ticks`/`Speed` |
@@ -52,6 +52,20 @@ Remap=House
 - `visuals.ini` 中的 `[Illumination:模板]` 可用 `ExtraLight` 调整对象自身亮度，范围为 `-2000..2000`，单位为千分之一。`AirborneSteps=yes` 让空中对象按每两级离地高度叠加一次 `Level`。`LightVisibility` 指定 `0..8192` leptons 的光源半径。`LightIntensity`、`LightRedTint`、`LightGreenTint`、`LightBlueTint` 的范围均为 `-2..2`，贡献随距离衰减。沙盒原稿包含可操作的灯光配置。 [yr-sandbox 的 `visuals.ini`](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 - `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 HVA 第 0 帧投影。`ShadowIndex` 选择体素分节，`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
 - Atomic `visuals.ini` 使用 `[TerrainShadow:名称]` 声明地形投影。`TileIndex` 匹配当前地图已导入的瓦片索引 `0..=65534`，同一索引只配置一次。`Image` 是 `.shp` 遮罩素材名，`Frame` 是零基帧号，`Offset=x,y` 是从投影格到受影格的格偏移，每轴允许 `-8192..=8192`。四个字段均为必填。配置错误带源文件行号。资源覆层可在 `[ResourceVisual:资源]` 用 `Shadow=yes` 读取与成长阶段对应的 SHP 后半帧。 [地形阴影合成测试原稿](../../crates/engine-client/tests/fixtures/terrain-shadow.ini)
+
+### 素材发现与步兵动作
+
+- 在 `[VisualAssets]` 用 `SelectedProfile` 选择本文件中的 `[AssetProfile:名称]`。按需声明 `Extension`、`Second` 和 `FallbackSecond`。SHP 视觉可用 `ImageDiscovery=Extension`、`Letters` 或 `Both` 依次尝试特化名、已配置的备用第二字符及原始 `Image`，第一个存在的素材负责加载和报错。省略 `ImageDiscovery` 时直接使用 `Image`。
+- VXL 主体声明 `Image`，可用 `VoxelParts=yes` 发现同主干名的 `TUR` 炮塔及 `BARL` 炮管。用 `Alternate.Tag` 绑定现有实体标签，选择 `WO` 替代体素。启用任一发现选项时，可省略与主体同名的 `HVA`。各部件使用成对的 VXL/HVA，自动炮塔和炮管使用独立的单帧布局。
+- `[Sequence:名称]` 支持 `Action.<动作>.Start`、`Frames`、`Stride` 和 `Ticks`，用于步兵的 42 种命名动作。`FacingCount` 可选 `8` 或 `32`，`FacingMap` 可显式给出 32 个方向对应的帧组。`Stride` 可小于 `Frames`，相邻方向可以重叠。`Stride=0` 使所有方向共用帧组。
+- 地面步兵按当前占用表面的水域类型选择游泳、涉水待机、涉水攻击和涉水死亡的动作。新动作缺省时保留适用的手写动作回退。`ActionTag.<动作>` 在主视觉上绑定现有实体标签，用于作者定义的其他动作切换。 [支持的动作名](../../crates/engine-client/src/visuals/config/infantry.rs)
+
+### 建筑主体、地基与状态槽
+
+- `DepthMode=Building` 的 SHP 主体默认限制在前半区，单帧素材使用唯一一帧。为只有正文帧的自制 SHP 可显式设置 `BodyHalf=no`。地基沿 X 方向宽度超过七格时跳过 `BUILDNGZ.SHA` 遮罩。`FrameSync=Body` 从主体读取帧，适用于单朝向或即时转向的主体。素材缺少对应彩色帧时省略该层和阴影。
+- `[Layer:模板:部件]` 可为同一 `Slot` 声明候选，用 `Priority` 选择可见候选。每模板最多 64 层，计入自动生成部件。用 `When.HealthAtMost` 和 `When.HealthAbove` 在黄血阈值两侧切换屋顶门与地面门的图像或帧。状态条件可组合 `When.Tag`、`When.NotTag`、健康百分比和所属阵营的计数器比较。
+- `Role=ReplaceBody` 用入选层替换主体，可配 `Playback=Once` 做建造和部署，或用 `Playback=Reverse` 表达变卖。`Pause.Tag` 或 `Pause.OwnerCounter` 与 `Pause.OwnerBelow` / `Pause.OwnerAtLeast` 可保持当前动画帧，条件结束后继续播放。门、地基、火焰与驻军表现各用作者声明的素材和状态。
+- **沙盒手测**。在 `yr-sandbox` 选中建造车并按 `D` 部署，再在沙盒侧栏点击 `Toggle Low Power`。建造场上方应显示小标记，再点一次应消失。示例读取所属阵营的供需计数器。屋顶门、地面门、地基帧同步和替换动画另用合成素材验收。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 
 ---
 

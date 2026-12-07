@@ -19,6 +19,7 @@ pub(super) struct Sample {
     pub turret: bool,
     pub shadow: bool,
     pub ramp: Option<u8>,
+    pub alternate: bool,
 }
 
 impl SceneVisuals {
@@ -72,7 +73,13 @@ impl SceneVisuals {
             let resolved = if let Some(layer) = sample.layer {
                 assets.resolve_layer_on_ramp(config, &entity, layer, sample.pose, sample.ramp)?
             } else {
-                assets.resolve_frame_on_ramp(config, &entity, sample.pose, sample.ramp)?
+                assets.resolve_frame_variant_on_ramp(
+                    config,
+                    &entity,
+                    sample.pose,
+                    sample.ramp,
+                    sample.alternate,
+                )?
             };
             if sample.shadow {
                 if let Some(shadow) = resolved.shadow {

@@ -13,6 +13,7 @@ const DRAW_POINT: [i32; 2] = [198, 446];
 pub(crate) struct Alignment {
     pub(super) far_cell: [i32; 2],
     pub(super) point_move: [i32; 2],
+    pub(super) use_shape: bool,
 }
 
 pub(super) struct DepthShape {

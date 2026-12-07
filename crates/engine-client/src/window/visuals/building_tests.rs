@@ -1,0 +1,326 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::{
+    SceneVisuals,
+    building::Slots,
+    runtime_tests::{Practice, entity, packet},
+};
+use crate::visuals::{VisualConfig, VisualPose};
+use engine_render_proto::Gauge;
+use engine_schema::compile_ini;
+use std::sync::Arc;
+
+const BASE: &str = "[Visual:B]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Frames=3\n\
+[Layer:B:Bib]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nOrder=Behind\nFrameSync=Body\n\
+[Layer:B:GroundNormal]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nOrder=Behind\nIdle.Start=10\nSlot=GroundDoor\n\
+[Layer:B:GroundYellow]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nOrder=Behind\nIdle.Start=11\nSlot=GroundDoor\nPriority=2\nWhen.HealthAtMost=50\n\
+[Layer:B:DoorYellow]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=5\nSlot=Door\nPriority=2\nWhen.HealthAtMost=50\n\
+[Layer:B:DoorNormal]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=4\nSlot=Door\n\
+[Layer:B:Build]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=6\nIdle.Frames=4\nRole=ReplaceBody\nPlayback=Once\nWhen.HealthAtMost=25\n";
+
+#[test]
+fn bib_and_roof_door_follow_body_and_health_at_runtime() {
+    let c = compile_ini("rules", "[Entity:B]\n").unwrap();
+    let config = VisualConfig::compile("visuals", BASE, &c.rules, &c.symbols).unwrap();
+    let id = c.symbols.template("B").unwrap().0;
+    let mut scene = SceneVisuals::load(config, &Practice, None).unwrap();
+    let mut e = entity(1, id, 0, 0);
+    e.health = Some(Gauge {
+        current: 80,
+        maximum: 100,
+    });
+    scene.update(&packet(1, &[e]), &[], &[]).unwrap();
+    assert_eq!(scene.sprites.instances.len(), 4);
+    assert!(Arc::ptr_eq(
+        &scene.sprites.instances[0].frame,
+        &scene.sprites.instances[2].frame
+    ));
+    assert!(scene.sprites.instances[2].primary && scene.sprites.instances[2].pickable);
+    let ground_normal = scene.sprites.instances[1].frame.clone();
+    let normal = scene.sprites.instances[3].frame.clone();
+    e.health = Some(Gauge {
+        current: 50,
+        maximum: 100,
+    });
+    scene.update(&packet(2, &[e]), &[], &[]).unwrap();
+    assert!(!Arc::ptr_eq(&normal, &scene.sprites.instances[3].frame));
+    assert!(!Arc::ptr_eq(
+        &ground_normal,
+        &scene.sprites.instances[1].frame
+    ));
+    e.health = Some(Gauge {
+        current: 20,
+        maximum: 100,
+    });
+    scene.update(&packet(3, &[e]), &[], &[]).unwrap();
+    assert!(scene.sprites.instances[2].primary && scene.sprites.instances[2].pickable);
+    assert!(Arc::ptr_eq(
+        &scene.sprites.instances[0].frame,
+        &scene.sprites.instances[2].frame
+    ));
+}
+
+#[test]
+fn unchanged_once_clock_survives_unrelated_paused_reload() {
+    let c = compile_ini("rules", "[Entity:B]\n").unwrap();
+    let old = VisualConfig::compile("old", BASE, &c.rules, &c.symbols).unwrap();
+    let new = VisualConfig::compile(
+        "new",
+        &(BASE.to_owned() + "\n[Lighting]\nAmbient=.5\n"),
+        &c.rules,
+        &c.symbols,
+    )
+    .unwrap();
+    let id = c.symbols.template("B").unwrap().0;
+    let mut e = entity(1, id, 0, 0);
+    e.health = Some(Gauge {
+        current: 20,
+        maximum: 100,
+    });
+    let mut slots = Slots::default();
+    slots.begin();
+    slots.select(old.layers(id), &e, None, 10, None, None);
+    slots.finish();
+    slots.begin();
+    slots.select(old.layers(id), &e, None, 12, None, None);
+    slots.finish();
+    let mut reloaded = Slots::compatible(&slots, Some(&old), Some(&new));
+    reloaded.begin();
+    let selected = reloaded.select(new.layers(id), &e, None, 12, None, None);
+    assert_eq!(
+        selected.poses[selected.replacement.unwrap()],
+        Some(VisualPose::Idle { elapsed_frames: 2 })
+    );
+}
+
+#[test]
+fn house_counter_condition_holds_and_resumes_the_same_frame() {
+    use crate::session::SessionHost;
+    use engine_map::{CellCoord, StaticMap, TerrainCell};
+    use engine_sim::{Command, HouseId, HouseSetup, ScopeTarget};
+    let rules = compile_ini("rules", "[Entity:B]\n[Counter:Supply]\nScope=House\nMin=0\nMax=10\nInitial=10\n[Counter:Demand]\nScope=House\nMin=0\nMax=10\nInitial=5\n").unwrap();
+    let ini = "[Visual:B]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n[Layer:B:Active]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Frames=8\nPause.OwnerCounter=Supply\nPause.OwnerBelow=Demand\n";
+    let config = VisualConfig::compile("visuals", ini, &rules.rules, &rules.symbols).unwrap();
+    let id = rules.symbols.template("B").unwrap().0;
+    let supply = rules.symbols.counter("Supply").unwrap();
+    let map = StaticMap::from_cells(vec![(
+        CellCoord { x: 0, y: 0 },
+        TerrainCell {
+            land_type: 0,
+            height: 0,
+            blocked: false,
+            edges: 15,
+        },
+    )])
+    .unwrap();
+    let mut host = SessionHost::new(
+        map,
+        rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        vec![],
+    )
+    .unwrap();
+    let e = entity(1, id, 0, 0);
+    let mut slots = Slots::default();
+    let sample = |slots: &mut Slots, host: &SessionHost, now| {
+        slots.begin();
+        let pose = slots
+            .select(config.layers(id), &e, Some(host), now, None, None)
+            .poses[0];
+        slots.finish();
+        pose
+    };
+    assert_eq!(
+        sample(&mut slots, &host, 0),
+        Some(VisualPose::Idle { elapsed_frames: 0 })
+    );
+    host.step(&[Command::AddCounter {
+        target: ScopeTarget::House(HouseId(0)),
+        counter: supply,
+        delta: -8,
+    }])
+    .unwrap();
+    assert_eq!(
+        sample(&mut slots, &host, 2),
+        Some(VisualPose::Idle { elapsed_frames: 2 })
+    );
+    assert_eq!(
+        sample(&mut slots, &host, 6),
+        Some(VisualPose::Idle { elapsed_frames: 2 })
+    );
+    host.step(&[Command::AddCounter {
+        target: ScopeTarget::House(HouseId(0)),
+        counter: supply,
+        delta: 8,
+    }])
+    .unwrap();
+    assert_eq!(
+        sample(&mut slots, &host, 7),
+        Some(VisualPose::Idle { elapsed_frames: 2 })
+    );
+    assert_eq!(
+        sample(&mut slots, &host, 8),
+        Some(VisualPose::Idle { elapsed_frames: 3 })
+    );
+}
+
+#[test]
+fn more_than_eight_slots_choose_priority_independently() {
+    let c = compile_ini("rules", "[Entity:B]\n").unwrap();
+    let mut text = "[Visual:B]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n".to_owned();
+    for index in 0..12 {
+        for (name, priority, frame) in [("Normal", 0, 1), ("Yellow", 1, 2)] {
+            text.push_str(&format!("[Layer:B:{name}{index:02}]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start={frame}\nSlot=Part{index}\nPriority={priority}\n"));
+            if name == "Yellow" {
+                text.push_str("When.HealthAtMost=50\n");
+            }
+        }
+    }
+    let config = VisualConfig::compile("visuals", &text, &c.rules, &c.symbols).unwrap();
+    let id = c.symbols.template("B").unwrap().0;
+    let mut scene = SceneVisuals::load(config, &Practice, None).unwrap();
+    let mut e = entity(1, id, 0, 0);
+    e.health = Some(Gauge {
+        current: 100,
+        maximum: 100,
+    });
+    scene.update(&packet(1, &[e]), &[], &[]).unwrap();
+    assert_eq!(scene.sprites.instances.len(), 13);
+    let normal = scene.sprites.instances[1].frame.clone();
+    e.health = Some(Gauge {
+        current: 50,
+        maximum: 100,
+    });
+    scene.update(&packet(2, &[e]), &[], &[]).unwrap();
+    assert_eq!(scene.sprites.instances.len(), 13);
+    assert!(!Arc::ptr_eq(&normal, &scene.sprites.instances[1].frame));
+    assert!(
+        scene.sprites.instances[1..]
+            .iter()
+            .all(|sprite| Arc::ptr_eq(&sprite.frame, &scene.sprites.instances[1].frame))
+    );
+}
+
+#[test]
+fn reverse_replacement_runs_to_and_holds_its_first_frame() {
+    let c = compile_ini("rules", "[Entity:B]\n").unwrap();
+    let text = "[Visual:B]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n[Layer:B:Sell]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=4\nIdle.Frames=4\nPlayback=Reverse\nRole=ReplaceBody\n";
+    let config = VisualConfig::compile("visuals", text, &c.rules, &c.symbols).unwrap();
+    let id = c.symbols.template("B").unwrap().0;
+    let e = entity(1, id, 0, 0);
+    let mut slots = Slots::default();
+    for (now, expected) in [(10, 3), (12, 1), (20, 0)] {
+        slots.begin();
+        let selected = slots.select(config.layers(id), &e, None, now, None, None);
+        assert_eq!(
+            selected.poses[selected.replacement.unwrap()],
+            Some(VisualPose::Idle {
+                elapsed_frames: expected
+            })
+        );
+        slots.finish();
+    }
+}
+
+#[test]
+fn short_paired_bib_is_omitted_for_tag_selected_deploy_and_long_body_frames() {
+    use crate::session::SessionHost;
+    use engine_assets::{ArchiveSource, AssetError, SharedBytes};
+    use engine_map::{CellCoord, StaticMap, TerrainCell};
+    use engine_math::SimFixed;
+    use engine_render_proto::Handle;
+    use engine_sim::{Command, HouseId, HouseSetup, Position};
+
+    struct ShortBib;
+    impl ArchiveSource for ShortBib {
+        fn read(&self, name: &str, max: usize) -> Result<Option<SharedBytes>, AssetError> {
+            if name != "bib.shp" {
+                return Practice.read(name, max);
+            }
+            let mut bytes = Vec::new();
+            for value in [0_u16, 1, 1, 4] {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            for frame in 0..4_u32 {
+                for value in [0_u16, 0, 1, 1] {
+                    bytes.extend_from_slice(&value.to_le_bytes());
+                }
+                bytes.extend_from_slice(&[0; 12]);
+                bytes.extend_from_slice(&(104 + frame).to_le_bytes());
+            }
+            bytes.extend_from_slice(&[1, 2, 3, 4]);
+            Ok(Some(Arc::<[u8]>::from(bytes).into()))
+        }
+    }
+    let rules = compile_ini("rules", "[Entity:B]\n").unwrap();
+    let id = rules.symbols.template("B").unwrap();
+    let ini = "[Visual:B]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Frames=2\n[Layer:B:Bib]\nKind=SHP\nImage=bib.shp\nPalette=practice.pal\nOrder=Behind\nFrameSync=Body\nShadow=yes\n[Layer:B:Deploy]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=2\nRole=ReplaceBody\nPlayback=Once\nWhen.Tag=B\n";
+    let config = VisualConfig::compile("visuals", ini, &rules.rules, &rules.symbols).unwrap();
+    let map = StaticMap::from_cells(vec![(
+        CellCoord { x: 0, y: 0 },
+        TerrainCell {
+            land_type: 0,
+            height: 0,
+            blocked: false,
+            edges: 15,
+        },
+    )])
+    .unwrap();
+    let host = SessionHost::new(
+        map,
+        rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        vec![Command::Spawn {
+            template: id,
+            house: HouseId(0),
+            position: Position {
+                x: SimFixed::from_bits(1 << 31),
+                y: SimFixed::from_bits(1 << 31),
+            },
+        }],
+    )
+    .unwrap();
+    let mut e = entity(1, id.0, 0, 0);
+    e.handle = Handle(host.sim().entities().next().unwrap().to_wire());
+    let mut scene = SceneVisuals::load(config, &ShortBib, None).unwrap();
+    scene.update(&packet(0, &[e]), &[], &[]).unwrap();
+    assert_eq!(
+        scene.sprites.instances.len(),
+        3,
+        "paired bib and its shadow are drawn for body frame zero"
+    );
+    let bib_frame_zero = scene.sprites.instances[1].frame.clone();
+    scene.update(&packet(1, &[e]), &[], &[]).unwrap();
+    assert_eq!(scene.sprites.instances.len(), 3);
+    assert!(!Arc::ptr_eq(
+        &bib_frame_zero,
+        &scene.sprites.instances[1].frame
+    ));
+    scene
+        .update_with_terrain(&packet(2, &[e]), &[], &[], None, Some(&host))
+        .unwrap();
+    assert_eq!(
+        scene.sprites.instances.len(),
+        1,
+        "frame two is in the shadow half and must not be drawn as a bib"
+    );
+    assert!(scene.sprites.instances[0].primary);
+
+    let long_body = ini.replace("Idle.Frames=2", "Idle.Start=3\nIdle.Frames=1");
+    let config =
+        VisualConfig::compile("visuals", &long_body, host.rules(), host.symbols()).unwrap();
+    let mut scene = SceneVisuals::load(config, &ShortBib, None).unwrap();
+    scene.update(&packet(1, &[e]), &[], &[]).unwrap();
+    assert_eq!(
+        scene.sprites.instances.len(),
+        1,
+        "disjoint normal body frame omits the short bib"
+    );
+}

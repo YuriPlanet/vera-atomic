@@ -10,6 +10,56 @@ use crate::{
 use engine_assets::{AssetError, SharedBytes};
 
 struct EmptySource;
+
+#[test]
+fn paused_f5_keeps_building_layer_clock_after_lighting_edit() {
+    use crate::window::visuals::runtime_tests::Practice;
+    let (mut reload, active) = super::tests::sandbox();
+    let host = &active.host;
+    let mut frame = host.snapshot();
+    let text = "[Visual:Scout]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\n[Layer:Scout:Build]\nKind=SHP\nImage=practice.shp\nPalette=practice.pal\nIdle.Start=1\nIdle.Frames=4\nPlayback=Once\n";
+    reload.accepted.visuals = visual_file(text);
+    let config = reload
+        .accepted
+        .visual_config(host.rules(), host.symbols())
+        .unwrap()
+        .unwrap();
+    let mut visuals = SceneVisuals::load(config, &Practice, host.map().bounds()).unwrap();
+    frame.frame = 0;
+    visuals.update(&frame, &[], &host.visual_alpha()).unwrap();
+    frame.frame = host.snapshot().frame;
+    visuals.update(&frame, &[], &host.visual_alpha()).unwrap();
+    let before = visuals.sprites.instances[1].frame.rgba.clone();
+    let changed = format!("{text}\n[Lighting]\nAmbient=.5\n");
+    let candidate = reload
+        .prepare(
+            ConfigFiles {
+                rules: super::tests::rule(
+                    "[Locomotor:OverlayWalk]\nMode=GroundTrack\nSpeed=0.5\n[UiPanel:Lab]\n",
+                ),
+                visuals: visual_file(&changed),
+                ..Default::default()
+            },
+            CurrentSandbox {
+                terrain: None,
+                host,
+                frame: &frame,
+                visual_alpha: &host.visual_alpha(),
+                visuals: &visuals,
+                sidebar: None,
+                audio: None,
+                selected: &BTreeSet::new(),
+                viewport: None,
+                recording: true,
+            },
+            || Ok(Practice),
+            || Ok(EmptySource),
+        )
+        .unwrap();
+    assert!(candidate.world.is_none());
+    let next = candidate.visuals.unwrap();
+    assert_eq!(next.sprites.instances[1].frame.rgba, before);
+}
 impl ArchiveSource for EmptySource {
     fn read(&self, _: &str, _: usize) -> Result<Option<SharedBytes>, AssetError> {
         Ok(None)

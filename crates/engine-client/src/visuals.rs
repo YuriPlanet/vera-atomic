@@ -6,6 +6,8 @@
 mod assets;
 mod building_depth;
 mod config;
+#[cfg(feature = "window")]
+pub(crate) use config::building::Playback;
 pub mod voxel;
 
 pub use crate::ini::IniError as VisualError;

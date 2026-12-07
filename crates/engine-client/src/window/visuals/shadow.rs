@@ -92,6 +92,7 @@ mod tests {
         let frame =
             Arc::new(SpriteFrame::new(1, 1, 0, 0, vec![0, 0, 0, 255], vec![0.0]).with_darken());
         let visual = ResolvedVisual {
+            frame_index: 0,
             frame: Arc::clone(&frame),
             opacity: 1.0,
             shadow: Some(frame),

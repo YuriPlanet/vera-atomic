@@ -15,7 +15,7 @@ const INI: &str = include_str!(concat!(
 ));
 const CELL: i64 = 1 << 32;
 
-pub(super) struct Practice;
+pub(crate) struct Practice;
 
 impl ArchiveSource for Practice {
     fn read(&self, name: &str, _: usize) -> Result<Option<SharedBytes>, AssetError> {

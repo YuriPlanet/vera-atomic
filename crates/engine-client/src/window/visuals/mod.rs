@@ -9,7 +9,7 @@ use crate::{
     project, select,
     sprite::{SpriteInstance, SpriteScene, pick},
     terrain::TerrainIndex,
-    visuals::{AssetLimits, VisualAssets, VisualConfig, VisualError},
+    visuals::{AssetLimits, VisualAssets, VisualConfig, VisualError, VisualPose},
 };
 use engine_assets::ArchiveSource;
 use engine_map::{CellBounds, CellCoord};
@@ -19,13 +19,18 @@ use engine_render_proto::{
 };
 
 mod animation;
+mod building;
+#[cfg(test)]
+mod building_tests;
 mod cloak;
 mod connectivity;
 mod effects;
 mod extended;
 mod gauges;
 mod illumination;
+mod infantry;
 mod markers;
+mod observe;
 #[cfg(test)]
 mod retail_shadow_assets_tests;
 #[cfg(test)]
@@ -33,7 +38,7 @@ mod retail_wall_tests;
 #[cfg(test)]
 mod runtime_selection_tests;
 #[cfg(test)]
-mod runtime_tests;
+pub(crate) mod runtime_tests;
 mod shadow;
 #[cfg(test)]
 mod skirmish_tests;
@@ -54,11 +59,13 @@ pub struct SceneVisuals {
     pub sprites: SpriteScene,
     pub authored_sprites: usize,
     animation: animation::Animation,
+    building: building::Slots,
     cloak: cloak::CloakFades,
     state_tints: extended::StateTints,
     debris: extended::Debris,
     body_samples: Vec<subframe::Sample>,
     air_shadow_samples: Vec<(usize, (i32, i32))>,
+    infantry_water: Option<infantry::WaterIndex>,
     marker_samples: Vec<(usize, usize)>,
     effects: Vec<Effect>,
     smudges: Smudges,
@@ -128,6 +135,8 @@ impl SceneVisuals {
 
     pub fn copy_transients(&mut self, previous: &Self) {
         self.animation.copy_transients(&previous.animation);
+        self.building =
+            building::Slots::compatible(&previous.building, previous.config(), self.config());
         self.cloak.clone_from(&previous.cloak);
         self.state_tints.clone_from(&previous.state_tints);
         self.debris.clone_from(&previous.debris);
@@ -165,18 +174,35 @@ impl SceneVisuals {
         terrain: Option<&TerrainIndex>,
         host: Option<&crate::session::SessionHost>,
     ) -> Result<usize, VisualError> {
+        if self.infantry_water.is_none()
+            && let Some(host) = host
+        {
+            let needed = self
+                .assets
+                .as_ref()
+                .is_some_and(|(config, _)| config.needs_infantry_water());
+            self.infantry_water = Some(infantry::WaterIndex::new(host, needed));
+        }
         let now = frame.frame;
         self.effects.retain(|effect| effect.opacity(now) > 0.0);
         self.debris.retain_at(now);
         self.smudges.retain_at(now);
         self.animation
             .begin(now, self.assets.as_ref().map(|(config, _)| config));
+        self.building.begin();
         let mut dropped = 0;
         if let Some((config, _)) = &self.assets {
             for cue in cues {
                 let death_on_map = matches!(cue.kind, CueKind::EntityDestroyed { pose: Some(pose), .. }
                     if self.in_map(pose.position));
-                dropped += self.animation.capture(config, cue, now, death_on_map);
+                dropped += self.animation.capture(
+                    config,
+                    cue,
+                    now,
+                    death_on_map,
+                    host,
+                    self.infantry_water.as_ref(),
+                );
             }
         }
 
@@ -262,13 +288,75 @@ impl SceneVisuals {
                 let started = sprite.firing_since;
                 let moving = sprite.moving_since;
                 let layers = config.layers(entity.template_id);
+                let selection = config.has_stateful_layers(entity.template_id).then(|| {
+                    self.building
+                        .select(layers, entity, host, now, started, moving)
+                });
+                let pose = connected
+                    .as_ref()
+                    .and_then(|index| index.pose(config, entity))
+                    .unwrap_or_else(|| {
+                        infantry::pose(
+                            host,
+                            self.infantry_water.as_ref(),
+                            def,
+                            entity,
+                            now,
+                            started,
+                            moving,
+                        )
+                    });
+                let alternate = def
+                    .voxel_parts
+                    .alternate_tag
+                    .is_some_and(|tag| observe::has_tag(host, entity, tag));
+                let (resolved, pose, body_layer) = if let Some((selection, index)) = selection
+                    .as_ref()
+                    .and_then(|selection| selection.replacement.map(|index| (selection, index)))
+                {
+                    let pose = selection.poses[index].expect("selected replacement");
+                    (
+                        assets.resolve_layer_on_ramp(config, entity, index, pose, ramp)?,
+                        pose,
+                        Some(index),
+                    )
+                } else {
+                    (
+                        assets
+                            .resolve_frame_variant_on_ramp(config, entity, pose, ramp, alternate)?,
+                        pose,
+                        None,
+                    )
+                };
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
                 }) {
-                    if !assets.has_layer(entity.template_id, index) {
+                    if selection.as_ref().is_some_and(|selection| {
+                        selection.replacement == Some(index) || selection.poses[index].is_none()
+                    }) {
                         continue;
                     }
-                    let layer_pose = layer.pose_with_motion(now, started, moving);
+                    if !assets.has_layer(entity.template_id, index)
+                        || (layer.state.sync_body
+                            && !assets.has_sync_frame(
+                                entity.template_id,
+                                index,
+                                resolved.frame_index,
+                                layer.visual.shadow,
+                            ))
+                    {
+                        continue;
+                    }
+                    let layer_pose = if layer.state.sync_body {
+                        VisualPose::Frame {
+                            index: resolved.frame_index,
+                        }
+                    } else {
+                        selection.as_ref().map_or_else(
+                            || layer.pose_with_motion(now, started, moving),
+                            |selection| selection.poses[index].expect("selected layer pose"),
+                        )
+                    };
                     let resolved =
                         assets.resolve_layer_on_ramp(config, entity, index, layer_pose, ramp)?;
                     let shadow_index = shadow::append(
@@ -305,6 +393,7 @@ impl SceneVisuals {
                                 turret: layer.turret_facing,
                                 shadow: true,
                                 ramp,
+                                alternate: false,
                             });
                         }
                         self.body_samples.push(subframe::Sample {
@@ -316,6 +405,7 @@ impl SceneVisuals {
                             turret: layer.turret_facing,
                             shadow: false,
                             ramp,
+                            alternate: false,
                         });
                     }
                     self.sprites.instances.push(SpriteInstance {
@@ -330,11 +420,6 @@ impl SceneVisuals {
                         pick_through: def.pick_through,
                     });
                 }
-                let pose = connected
-                    .as_ref()
-                    .and_then(|index| index.pose(config, entity))
-                    .unwrap_or_else(|| def.pose_with_motion(now, started, moving));
-                let resolved = assets.resolve_frame_on_ramp(config, entity, pose, ramp)?;
                 let shadow_index = shadow::append(
                     &mut self.sprites,
                     entity,
@@ -360,10 +445,11 @@ impl SceneVisuals {
                             entity: *entity,
                             previous,
                             pose,
-                            layer: None,
+                            layer: body_layer,
                             turret: false,
                             shadow: true,
                             ramp,
+                            alternate,
                         });
                     }
                     self.body_samples.push(subframe::Sample {
@@ -371,10 +457,11 @@ impl SceneVisuals {
                         entity: *entity,
                         previous,
                         pose,
-                        layer: None,
+                        layer: body_layer,
                         turret: false,
                         shadow: false,
                         ramp,
+                        alternate,
                     });
                 }
                 self.sprites.instances.push(SpriteInstance {
@@ -391,10 +478,32 @@ impl SceneVisuals {
                 for (index, layer) in layers.iter().enumerate().filter(|(_, layer)| {
                     !layer.behind && (!entity.blueprint_pending || layer.show_blueprint)
                 }) {
-                    if !assets.has_layer(entity.template_id, index) {
+                    if selection.as_ref().is_some_and(|selection| {
+                        selection.replacement == Some(index) || selection.poses[index].is_none()
+                    }) {
                         continue;
                     }
-                    let layer_pose = layer.pose_with_motion(now, started, moving);
+                    if !assets.has_layer(entity.template_id, index)
+                        || (layer.state.sync_body
+                            && !assets.has_sync_frame(
+                                entity.template_id,
+                                index,
+                                resolved.frame_index,
+                                layer.visual.shadow,
+                            ))
+                    {
+                        continue;
+                    }
+                    let layer_pose = if layer.state.sync_body {
+                        VisualPose::Frame {
+                            index: resolved.frame_index,
+                        }
+                    } else {
+                        selection.as_ref().map_or_else(
+                            || layer.pose_with_motion(now, started, moving),
+                            |selection| selection.poses[index].expect("selected layer pose"),
+                        )
+                    };
                     let resolved =
                         assets.resolve_layer_on_ramp(config, entity, index, layer_pose, ramp)?;
                     let shadow_index = shadow::append(
@@ -431,6 +540,7 @@ impl SceneVisuals {
                                 turret: layer.turret_facing,
                                 shadow: true,
                                 ramp,
+                                alternate: false,
                             });
                         }
                         self.body_samples.push(subframe::Sample {
@@ -442,6 +552,7 @@ impl SceneVisuals {
                             turret: layer.turret_facing,
                             shadow: false,
                             ramp,
+                            alternate: false,
                         });
                     }
                     self.sprites.instances.push(SpriteInstance {
@@ -485,6 +596,7 @@ impl SceneVisuals {
                 });
             }
         }
+        self.building.finish();
         self.animation.finish(now);
         for cue in cues {
             dropped += self.apply_effects(cue, now);

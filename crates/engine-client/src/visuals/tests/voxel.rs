@@ -5,7 +5,7 @@ use super::{Source, entity, rules};
 use crate::visuals::{AssetLimits, VisualAssets, VisualConfig, VisualPose};
 use std::{collections::BTreeMap, sync::Arc};
 
-fn voxel_bytes() -> Vec<u8> {
+pub(super) fn voxel_bytes() -> Vec<u8> {
     let mut bytes = b"Voxel Animation\0".to_vec();
     for value in [0_u32, 1, 1, 28] {
         bytes.extend_from_slice(&value.to_le_bytes());
@@ -34,7 +34,7 @@ fn voxel_bytes() -> Vec<u8> {
     bytes
 }
 
-fn voxel_hva() -> Vec<u8> {
+pub(super) fn voxel_hva() -> Vec<u8> {
     let mut bytes = vec![0_u8; 16];
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes.extend_from_slice(&1_u32.to_le_bytes());
