@@ -65,5 +65,8 @@ impl ScenarioPaths {
 pub(crate) mod cli;
 pub mod map;
 pub mod scene;
-pub use map::{load_scenario_map, load_scenario_map_with_art};
+pub use map::{
+    load_retail_map_for_rules, load_retail_map_with_art_for_rules, load_scenario_map,
+    load_scenario_map_for_rules, load_scenario_map_with_art, load_scenario_map_with_art_for_rules,
+};
 pub use scene::SceneFile;

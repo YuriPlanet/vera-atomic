@@ -274,3 +274,44 @@ fn guard_and_attack_preserve_generation_and_cell_boundaries() {
         commands
     );
 }
+
+#[test]
+fn threat_move_opcode_round_trips_and_rejects_zero_invalid_boolean_and_truncation() {
+    let entity = EntityId::from_wire((7_u64 << 32) | 2).unwrap();
+    let command = Command::MoveWithThreatAvoidance {
+        house: HouseId(3),
+        entities: vec![entity],
+        target: CellCoord { x: -5, y: 9 },
+        append: true,
+        attack_move: true,
+        coefficient: std::num::NonZeroU32::new(37).unwrap(),
+    };
+    let mut bytes = Vec::new();
+    commands_to(&mut bytes, std::slice::from_ref(&command)).unwrap();
+    assert_eq!(&bytes[..11], &[1, 0, 0, 0, 20, 3, 0, 0, 0, 1, 1]);
+    assert_eq!(
+        Input(&bytes).list(MAX_COMMANDS, Input::command).unwrap(),
+        vec![command]
+    );
+    let mut invalid = bytes.clone();
+    let end = invalid.len();
+    invalid[end - 4..].fill(0);
+    assert!(Input(&invalid).list(MAX_COMMANDS, Input::command).is_err());
+    invalid = bytes.clone();
+    invalid[10] = 2;
+    assert!(Input(&invalid).list(MAX_COMMANDS, Input::command).is_err());
+    assert!(
+        Input(&bytes[..bytes.len() - 1])
+            .list(MAX_COMMANDS, Input::command)
+            .is_err()
+    );
+    let invalid_house = Command::MoveWithThreatAvoidance {
+        house: HouseId(MAX_PLAYERS),
+        entities: vec![entity],
+        target: CellCoord { x: 1, y: 2 },
+        append: false,
+        attack_move: false,
+        coefficient: std::num::NonZeroU32::new(1).unwrap(),
+    };
+    assert!(commands_to(&mut Vec::new(), &[invalid_house]).is_err());
+}

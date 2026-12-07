@@ -84,12 +84,16 @@ impl ScenarioSession {
         layer: Option<&RuleLayerFile>,
         scene: &crate::app::scenario::scene::SceneFile,
     ) -> Result<Self, Box<dyn Error>> {
-        if let Some(config) = scene.retail() {
-            let imported =
-                retail::load_retail_scene_map(root, archive, entry, &config.projection())?;
+        let imported = crate::app::scenario::load_retail_map_for_rules(
+            root,
+            archive,
+            entry,
+            Some(scene),
+            layer,
+        )?;
+        if scene.retail().is_some() {
             Self::from_retail_scene(imported, layer, scene)
         } else {
-            let imported = retail::load_retail_map(root, archive, entry)?;
             Self::from_map_with_scene(imported.map, layer, scene)
         }
     }
@@ -101,7 +105,8 @@ impl ScenarioSession {
         count: usize,
         layer: Option<&RuleLayerFile>,
     ) -> Result<Self, Box<dyn Error>> {
-        let imported = retail::load_retail_map(root, archive, entry)?;
+        let imported =
+            crate::app::scenario::load_retail_map_for_rules(root, archive, entry, None, layer)?;
         Self::from_map_with_layer(imported.map, count, layer)
     }
 

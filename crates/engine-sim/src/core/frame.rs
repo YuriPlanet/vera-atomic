@@ -244,6 +244,33 @@ impl Sim {
                     self.issue_combined_movement(house, &entities, &[target], append, false);
                     None
                 }
+                Command::MoveWithThreatAvoidance {
+                    house,
+                    ref entities,
+                    target,
+                    append,
+                    attack_move,
+                    coefficient,
+                } => {
+                    let entities = self.movement_entities(entities);
+                    if attack_move {
+                        self.issue_attack_move_with_threat(
+                            house,
+                            &entities,
+                            target,
+                            append,
+                            Some(coefficient),
+                        );
+                    } else {
+                        self.issue_combined_movement_with_threat(
+                            house,
+                            &entities,
+                            &[target],
+                            (append, false, Some(coefficient)),
+                        );
+                    }
+                    None
+                }
                 Command::Patrol {
                     house,
                     ref entities,

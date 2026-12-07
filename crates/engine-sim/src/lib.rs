@@ -121,6 +121,15 @@ pub enum Command {
         target: CellCoord,
         append: bool,
     },
+    /// Move or attack-move with an explicit nonzero threat-avoidance override.
+    MoveWithThreatAvoidance {
+        house: HouseId,
+        entities: Vec<EntityId>,
+        target: CellCoord,
+        append: bool,
+        attack_move: bool,
+        coefficient: std::num::NonZeroU32,
+    },
     Patrol {
         house: HouseId,
         entities: Vec<EntityId>,

@@ -41,6 +41,10 @@ parse_policy!(CornerMode { "Loose" => CornerMode::Loose, "TerrainOnly" => Corner
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PathfindingDef {
+    /// Only entities bearing this tag may enter authored cells outside the playable boundary.
+    pub outside_playable_tag: Option<crate::TagId>,
+    /// Retry a failed corridor with search-local edge exclusions.
+    pub corridor_retry: bool,
     /// Ordered per-occupant rules; empty preserves existing behavior.
     pub passage_rules: Vec<super::passage::PassageRule>,
     /// Multiplier on a sampled edge; zero disables and one preserves its cost.
@@ -69,6 +73,8 @@ pub struct PathfindingDef {
 impl Default for PathfindingDef {
     fn default() -> Self {
         Self {
+            outside_playable_tag: None,
+            corridor_retry: false,
             passage_rules: Vec::new(),
             following_trail_multiplier: 0,
             orthogonal_step_cost: 1000,
@@ -155,6 +161,8 @@ impl Parse for UrgencySteps {
 pub(super) fn compile(reader: &mut Reader<'_>) -> PathfindingDef {
     let defaults = PathfindingDef::default();
     let result = PathfindingDef {
+        outside_playable_tag: reader.optional("OutsidePlayableTag"),
+        corridor_retry: reader.optional("CorridorRetry").unwrap_or(false),
         passage_rules: reader.optional("PassageRules").unwrap_or_default(),
         following_trail_multiplier: reader
             .optional("FollowingTrailMultiplier")

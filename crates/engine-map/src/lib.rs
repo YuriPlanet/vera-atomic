@@ -134,6 +134,8 @@ impl Slot {
 
 #[derive(Clone, Default)]
 pub struct StaticMap {
+    retains_outside_playable: bool,
+    playable_bounds: Option<CellBounds>,
     bounds: Option<CellBounds>,
     min_chunk: (i32, i32),
     chunk_height: usize,
@@ -171,6 +173,7 @@ impl StaticMap {
                 width: width as usize,
                 height: height as usize,
             });
+            map.playable_bounds = map.bounds;
             map.min_chunk = (min.x.div_euclid(8), min.y.div_euclid(8));
             let chunk_width = (max.x.div_euclid(8) - map.min_chunk.0 + 1) as usize;
             map.chunk_height = (max.y.div_euclid(8) - map.min_chunk.1 + 1) as usize;
@@ -208,6 +211,90 @@ impl StaticMap {
             chunk[index] = Slot::from_cell(cell);
         }
         Ok(map)
+    }
+    /// Construct a map with an explicit playable classification for each authored cell.
+    /// Outside cells exist in the map; absent coordinates remain absent.
+    pub fn from_cells_with_playability(
+        cells: Vec<(CellCoord, TerrainCell, bool)>,
+    ) -> Result<Self, MapError> {
+        let mut outside = Vec::new();
+        let mut playable_extent: Option<(CellCoord, CellCoord)> = None;
+        let terrain = cells
+            .into_iter()
+            .map(|(coord, cell, playable)| {
+                if !playable {
+                    outside.push(coord);
+                } else if let Some((min, max)) = &mut playable_extent {
+                    min.x = min.x.min(coord.x);
+                    min.y = min.y.min(coord.y);
+                    max.x = max.x.max(coord.x);
+                    max.y = max.y.max(coord.y);
+                } else {
+                    playable_extent = Some((coord, coord));
+                }
+                (coord, cell)
+            })
+            .collect();
+        let mut map = Self::from_cells(terrain)?;
+        map.retains_outside_playable = true;
+        map.playable_bounds = playable_extent.map(|(min, max)| CellBounds {
+            min,
+            width: (i64::from(max.x) - i64::from(min.x) + 1) as usize,
+            height: (i64::from(max.y) - i64::from(min.y) + 1) as usize,
+        });
+        for coord in outside {
+            let (key, index) = locate(coord);
+            let chunk_index = map.chunk_index(key).expect("outside cell in bounds");
+            map.chunks[chunk_index]
+                .as_mut()
+                .expect("outside cell present")[index]
+                .flags |= 4;
+        }
+        Ok(map)
+    }
+    /// Bounding rectangle of present playable terrain, independent of outside cells.
+    pub fn playable_bounds(&self) -> Option<CellBounds> {
+        self.playable_bounds
+    }
+    /// Whether the importer retained authored cells beyond the playable boundary.
+    pub fn retains_outside_playable(&self) -> bool {
+        self.retains_outside_playable
+    }
+    /// Mark outside cells whose only static blocker is a projected structure.
+    pub fn with_outside_structure_only(mut self, cells: &[CellCoord]) -> Self {
+        for &coord in cells {
+            if self.is_playable(coord) != Some(false)
+                || !self.cell(coord).is_some_and(|cell| cell.blocked)
+            {
+                continue;
+            }
+            let (key, index) = locate(coord);
+            let chunk_index = self.chunk_index(key).expect("cell exists");
+            self.chunks[chunk_index].as_mut().expect("cell exists")[index].flags |= 8;
+        }
+        self
+    }
+    /// Whether removing projected structure occupancy would make this outside cell unblocked.
+    pub fn outside_structure_only(&self, coord: CellCoord) -> bool {
+        let Some((chunk, index)) =
+            self.bounds
+                .and_then(|bounds| bounds.index(coord))
+                .and_then(|_| {
+                    let (key, index) = locate(coord);
+                    Some((self.chunks.get(self.chunk_index(key)?)?.as_ref()?, index))
+                })
+        else {
+            return false;
+        };
+        chunk[index].flags & 8 != 0
+    }
+    /// None means no terrain was authored or materialized at this coordinate.
+    pub fn is_playable(&self, coord: CellCoord) -> Option<bool> {
+        self.bounds?.index(coord)?;
+        let (key, index) = locate(coord);
+        let slot = self.chunks.get(self.chunk_index(key)?)?.as_ref()?[index];
+        slot.cell()?;
+        Some(slot.flags & 4 == 0)
     }
     pub fn bounds(&self) -> Option<CellBounds> {
         self.bounds
@@ -318,6 +405,35 @@ impl StaticMap {
                 .chain(coord.y.to_le_bytes())
                 .chain(cell.height.to_le_bytes())
                 .chain([u8::from(cell.blocked), cell.edges, cell.land_type])
+            {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+            }
+        }
+        if !self.retains_outside_playable {
+            return hash;
+        }
+        // Keep the historical fingerprint for maps without outside cells.
+        // Outside classifications must participate in replay map identity.
+        for (coord, _) in self
+            .cells()
+            .filter(|(coord, _)| self.is_playable(*coord) == Some(false))
+        {
+            for byte in [0xff, 0x50]
+                .into_iter()
+                .chain(coord.x.to_le_bytes())
+                .chain(coord.y.to_le_bytes())
+            {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+            }
+        }
+        for (coord, _) in self
+            .cells()
+            .filter(|(coord, _)| self.outside_structure_only(*coord))
+        {
+            for byte in [0xff, 0x53]
+                .into_iter()
+                .chain(coord.x.to_le_bytes())
+                .chain(coord.y.to_le_bytes())
             {
                 hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
             }

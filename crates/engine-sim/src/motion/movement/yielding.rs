@@ -410,6 +410,7 @@ impl Sim {
         debug_assert!(can_yield(unit));
         unit.path.push_back(destination);
         unit.orders.push_back(Order {
+            threat_avoidance: None,
             points: vec![destination],
             kind: OrderKind::YieldPending,
             index: 0,

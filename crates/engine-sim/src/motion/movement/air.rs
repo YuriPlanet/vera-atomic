@@ -84,10 +84,23 @@ impl Sim {
         append: bool,
         patrol: bool,
     ) {
+        self.issue_combined_movement_with_threat(house, entities, points, (append, patrol, None));
+    }
+
+    pub(crate) fn issue_combined_movement_with_threat(
+        &mut self,
+        house: HouseId,
+        entities: &[SlotHandle],
+        points: &[CellCoord],
+        (append, patrol, coefficient): (bool, bool, Option<std::num::NonZeroU32>),
+    ) {
         let Some((air, ground)) = self.split_player_movement(house, entities) else {
             return;
         };
         if !ground.is_empty() && self.issue_movement(house, &ground, points, append, patrol) {
+            if let Some(coefficient) = coefficient {
+                self.set_order_threat_avoidance(&ground, coefficient);
+            }
             self.cancel_gather(&ground);
             if !patrol {
                 for &entity in &ground {

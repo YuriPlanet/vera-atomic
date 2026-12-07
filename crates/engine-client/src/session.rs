@@ -77,6 +77,7 @@ impl SessionHost {
         let terrain = TerrainPacket {
             cells: map
                 .cells()
+                .filter(|(coord, _)| map.is_playable(*coord) == Some(true))
                 .map(|(coord, terrain)| Cell {
                     x: coord.x,
                     y: coord.y,

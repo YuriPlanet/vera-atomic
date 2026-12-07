@@ -194,10 +194,11 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         (session, config.video, Some(art))
     } else if !legacy {
         let scene = scene.as_ref().ok_or("scenario requires scene.ini")?;
-        let (map, art) = support::scenario::load_scenario_map_with_art(
+        let (map, art) = support::scenario::load_scenario_map_with_art_for_rules(
             map_file.as_deref().ok_or("scenario requires a map")?,
             asset_dir.as_deref().expect("assets validated"),
             scene,
+            files.rules.as_ref(),
         )?;
         let session = if scene.retail().is_some() {
             ScenarioSession::from_retail_scene(map, files.rules.as_ref(), scene)?
@@ -206,16 +207,13 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         };
         (session, [1280, 800], Some(art))
     } else {
-        let (map, art) = if let Some(config) = scene.as_ref().and_then(|scene| scene.retail()) {
-            support::retail::load_retail_scene_map_with_art(
-                Path::new(&args[0]),
-                &args[1],
-                &args[2],
-                &config.projection(),
-            )?
-        } else {
-            support::retail::load_retail_map_with_art(Path::new(&args[0]), &args[1], &args[2])?
-        };
+        let (map, art) = support::scenario::load_retail_map_with_art_for_rules(
+            Path::new(&args[0]),
+            &args[1],
+            &args[2],
+            scene.as_ref(),
+            files.rules.as_ref(),
+        )?;
         (
             if let Some(scene) = &scene {
                 if scene.retail().is_some() {
@@ -318,7 +316,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         player.set_volume(crate::presentation::audio::AudioChannel::Effect, level);
         player.set_volume(crate::presentation::audio::AudioChannel::Eva, level);
     }
-    let bounds = session.host.map().bounds();
+    let bounds = session.host.map().playable_bounds();
     let mut visuals = match (
         files.visual_config(session.host.rules(), session.host.symbols())?,
         &art,

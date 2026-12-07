@@ -87,6 +87,22 @@ impl Movement {
                     hash_cell(h, cell);
                 }
             }
+            // Preserve existing bytes when every order uses its template default.
+            let overrides = unit
+                .orders
+                .iter()
+                .filter(|order| order.threat_avoidance.is_some())
+                .count();
+            if overrides != 0 {
+                h.u8(0xff);
+                h.u64(overrides as u64);
+                for (index, order) in unit.orders.iter().enumerate() {
+                    if let Some(coefficient) = order.threat_avoidance {
+                        h.u64(index as u64);
+                        h.u32(coefficient.get());
+                    }
+                }
+            }
         }
         self.zones.hash(h);
         match self.combat_cursor {

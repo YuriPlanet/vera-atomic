@@ -126,6 +126,7 @@ pub struct MovementDiagnostic {
 #[derive(Clone)]
 struct Order {
     points: Vec<CellCoord>,
+    threat_avoidance: Option<std::num::NonZeroU32>,
     kind: OrderKind,
     index: usize,
     forward_yield_used: bool,

@@ -96,7 +96,12 @@ pub(crate) fn run(
     let map_path = paths.map.as_deref().ok_or("missing map")?;
     if operation == RunMode::Verify {
         use crate::app::session::{RetailPlan, compile_demo_rules_with_plan};
-        let map = scenario_map::load_scenario_map(map_path, assets.as_deref(), &scene)?;
+        let map = scenario_map::load_scenario_map_for_rules(
+            map_path,
+            assets.as_deref(),
+            &scene,
+            rules.as_ref(),
+        )?;
         let plan = scene
             .retail()
             .map(|_| RetailPlan::new(&map, &scene))
@@ -114,11 +119,16 @@ pub(crate) fn run(
         return Ok(());
     }
     let (map, art) = if let Some(root) = assets.as_deref() {
-        let (map, art) = scenario_map::load_scenario_map_with_art(map_path, root, &scene)?;
+        let (map, art) = scenario_map::load_scenario_map_with_art_for_rules(
+            map_path,
+            root,
+            &scene,
+            rules.as_ref(),
+        )?;
         (map, Some(art))
     } else {
         (
-            scenario_map::load_scenario_map(map_path, None, &scene)?,
+            scenario_map::load_scenario_map_for_rules(map_path, None, &scene, rules.as_ref())?,
             None,
         )
     };

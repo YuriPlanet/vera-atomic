@@ -29,6 +29,7 @@ pub(crate) struct RetailPlan {
     ore: Vec<CellCoord>,
     gems: Vec<CellCoord>,
     objects: Vec<Object>,
+    outside_structure_sources: Vec<(String, CellCoord)>,
     pub(crate) defaults: Vec<RetailRuleDefault>,
 }
 
@@ -53,6 +54,7 @@ impl RetailPlan {
         let mut ore = Vec::new();
         let mut gems = Vec::new();
         let mut objects = Vec::new();
+        let mut outside_structure_sources = Vec::new();
         let mut defaults = Vec::new();
         let mut by_field = BTreeMap::new();
         for native in &config.structure_metadata {
@@ -209,6 +211,12 @@ impl RetailPlan {
                 .structures
                 .get(&structure.type_id.to_ascii_lowercase())
             {
+                outside_structure_sources.push((template.clone(), structure.cell));
+                if imported.map.retains_outside_playable()
+                    && imported.map.is_playable(structure.cell) != Some(true)
+                {
+                    continue;
+                }
                 let house = *config
                     .owners
                     .get(&structure.owner.to_ascii_lowercase())
@@ -233,8 +241,47 @@ impl RetailPlan {
             ore,
             gems,
             objects,
+            outside_structure_sources,
             defaults,
         })
+    }
+
+    /// Resolve mapped structure footprints using the same compiled entity templates as simulation.
+    /// If a map is supplied, keep only currently present outside-playable cells.
+    pub(crate) fn outside_structure_cells(
+        &self,
+        rules: &engine_schema::Rules,
+        symbols: &engine_schema::Symbols,
+        map: Option<&StaticMap>,
+    ) -> io::Result<Vec<CellCoord>> {
+        let mut cells = BTreeSet::new();
+        for (name, anchor) in &self.outside_structure_sources {
+            let template = symbols
+                .template(name)
+                .ok_or_else(|| io::Error::other(format!("unknown retail template {name}")))?;
+            let definition = &rules.templates()[template.0 as usize];
+            if definition.occupancy == engine_schema::CellOccupancy::NonExclusive {
+                continue;
+            }
+            let footprint: &[(i32, i32)] = if definition.footprint.is_empty() {
+                &[(0, 0)]
+            } else {
+                &definition.footprint
+            };
+            for &(dx, dy) in footprint {
+                if let (Some(x), Some(y)) = (anchor.x.checked_add(dx), anchor.y.checked_add(dy)) {
+                    let cell = CellCoord { x, y };
+                    if map.is_none_or(|map| {
+                        map.is_playable(cell) == Some(false)
+                            && (map.cell(cell).is_some_and(|terrain| !terrain.blocked)
+                                || map.outside_structure_only(cell))
+                    }) {
+                        cells.insert(cell);
+                    }
+                }
+            }
+        }
+        Ok(cells.into_iter().collect())
     }
 
     pub(crate) fn damage_stages(

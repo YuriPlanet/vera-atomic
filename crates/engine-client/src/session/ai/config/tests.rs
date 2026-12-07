@@ -164,3 +164,40 @@ fn rejects_unreferenced_duplicate_and_malformed_entries() {
         assert!(compile(&text).is_err(), "accepted {text}");
     }
 }
+
+#[test]
+fn team_threat_avoidance_is_explicit_and_zero_is_a_noop() {
+    for (fields, expected) in [
+        ("", None),
+        ("AvoidThreats=yes\n", None),
+        ("AvoidThreats=yes\nThreatAvoidanceCoefficient=0\n", None),
+        ("AvoidThreats=no\nThreatAvoidanceCoefficient=9\n", None),
+        ("AvoidThreats=yes\nThreatAvoidanceCoefficient=9\n", Some(9)),
+        (
+            "AvoidThreats=yes\nThreatAvoidanceCoefficient=4294967295\n",
+            Some(u32::MAX),
+        ),
+    ] {
+        let text = VALID.replace("Replan=30\n", &format!("Replan=30\n{fields}"));
+        let plan = compile(&text).unwrap();
+        let Order::Team {
+            threat_avoidance_coefficient,
+            ..
+        } = &plan.commanders[0].orders[3].order
+        else {
+            panic!("expected team")
+        };
+        assert_eq!(
+            threat_avoidance_coefficient.map(|value| value.get()),
+            expected
+        );
+    }
+    for fields in [
+        "AvoidThreats=maybe",
+        "ThreatAvoidanceCoefficient=-1",
+        "ThreatAvoidanceCoefficient=4294967296",
+    ] {
+        let text = VALID.replace("Replan=30\n", &format!("Replan=30\n{fields}\n"));
+        assert!(compile(&text).is_err(), "accepted {fields}");
+    }
+}

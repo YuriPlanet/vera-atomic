@@ -26,20 +26,130 @@ fn read_map(path: &Path) -> Result<Vec<u8>, Box<dyn Error>> {
     }
     Ok(bytes)
 }
-fn options(scene: &SceneFile) -> ProjectionOptions {
-    scene
+fn options(scene: &SceneFile, retain: bool) -> ProjectionOptions {
+    let mut options = scene
         .retail()
-        .map_or_else(ProjectionOptions::default, |config| config.projection())
+        .map_or_else(ProjectionOptions::default, |config| config.projection());
+    options.retain_outside_playable = retain;
+    options
 }
+
+fn outside_configuration(
+    map: &LoadedMap,
+    scene: Option<&SceneFile>,
+    rules: Option<&crate::app::session::RuleLayerFile>,
+) -> Result<Option<Vec<engine_map::CellCoord>>, Box<dyn Error>> {
+    use crate::app::session::{RetailPlan, compile_demo_rules_with_plan};
+    let plan = scene
+        .filter(|scene| scene.retail().is_some())
+        .map(|scene| RetailPlan::new(map, scene))
+        .transpose()?;
+    let compiled = compile_demo_rules_with_plan(rules, plan.as_ref())?;
+    if compiled.rules.pathfinding.outside_playable_tag.is_none() {
+        return Ok(None);
+    }
+    let cells = plan
+        .as_ref()
+        .map(|plan| plan.outside_structure_cells(&compiled.rules, &compiled.symbols, None))
+        .transpose()?
+        .unwrap_or_default();
+    Ok(Some(cells))
+}
+
+/// Load once for rule-dependent defaults, then retain external authored cells when requested.
+pub fn load_scenario_map_for_rules(
+    map_path: &Path,
+    asset_root: Option<&Path>,
+    scene: &SceneFile,
+    rules: Option<&crate::app::session::RuleLayerFile>,
+) -> Result<LoadedMap, Box<dyn Error>> {
+    let initial = load_scenario_map(map_path, asset_root, scene)?;
+    if let Some(cells) = outside_configuration(&initial, Some(scene), rules)? {
+        load_scenario_map_with_retention(map_path, asset_root, scene, Some(cells))
+    } else {
+        Ok(initial)
+    }
+}
+
+pub fn load_scenario_map_with_art_for_rules(
+    map_path: &Path,
+    asset_root: &Path,
+    scene: &SceneFile,
+    rules: Option<&crate::app::session::RuleLayerFile>,
+) -> Result<(LoadedMap, RetailArt), Box<dyn Error>> {
+    let (initial, art) = load_scenario_map_with_art(map_path, asset_root, scene)?;
+    if let Some(cells) = outside_configuration(&initial, Some(scene), rules)? {
+        Ok((
+            load_scenario_map_with_retention(map_path, Some(asset_root), scene, Some(cells))?,
+            art,
+        ))
+    } else {
+        Ok((initial, art))
+    }
+}
+/// Import a retail MIX map with rule-driven outside terrain retention.
+pub fn load_retail_map_for_rules(
+    root: &Path,
+    archive: &str,
+    entry: &str,
+    scene: Option<&SceneFile>,
+    rules: Option<&crate::app::session::RuleLayerFile>,
+) -> Result<LoadedMap, Box<dyn Error>> {
+    let mut options = scene
+        .and_then(SceneFile::retail)
+        .map_or_else(ProjectionOptions::default, |config| config.projection());
+    let initial = retail::load_retail_scene_map(root, archive, entry, &options)?;
+    if let Some(cells) = outside_configuration(&initial, scene, rules)? {
+        options.retain_outside_playable = true;
+        options.outside_structure_cells = cells;
+        Ok(retail::load_retail_scene_map(
+            root, archive, entry, &options,
+        )?)
+    } else {
+        Ok(initial)
+    }
+}
+pub fn load_retail_map_with_art_for_rules(
+    root: &Path,
+    archive: &str,
+    entry: &str,
+    scene: Option<&SceneFile>,
+    rules: Option<&crate::app::session::RuleLayerFile>,
+) -> Result<(LoadedMap, RetailArt), Box<dyn Error>> {
+    let mut options = scene
+        .and_then(SceneFile::retail)
+        .map_or_else(ProjectionOptions::default, |config| config.projection());
+    let (initial, art) = retail::load_retail_scene_map_with_art(root, archive, entry, &options)?;
+    if let Some(cells) = outside_configuration(&initial, scene, rules)? {
+        options.retain_outside_playable = true;
+        options.outside_structure_cells = cells;
+        Ok((
+            retail::load_retail_scene_map(root, archive, entry, &options)?,
+            art,
+        ))
+    } else {
+        Ok((initial, art))
+    }
+}
+
 /// Without assets, the synthetic theater accepts only its known tile metadata.
 pub fn load_scenario_map(
     map_path: &Path,
     asset_root: Option<&Path>,
     scene: &SceneFile,
 ) -> Result<LoadedMap, Box<dyn Error>> {
+    load_scenario_map_with_retention(map_path, asset_root, scene, None)
+}
+fn load_scenario_map_with_retention(
+    map_path: &Path,
+    asset_root: Option<&Path>,
+    scene: &SceneFile,
+    outside_structure_cells: Option<Vec<engine_map::CellCoord>>,
+) -> Result<LoadedMap, Box<dyn Error>> {
     let bytes = read_map(map_path)?;
     let name = map_path.to_string_lossy();
-    let options = options(scene);
+    let mut options = options(scene, outside_structure_cells.is_some());
+    options.outside_structure_cells = outside_structure_cells.unwrap_or_default();
     if let Some(root) = asset_root {
         return Ok(retail::load_scenario_bytes(root, &name, &bytes, &options)?);
     }
@@ -93,7 +203,7 @@ pub fn load_scenario_map_with_art(
         asset_root,
         &map_path.to_string_lossy(),
         &bytes,
-        &options(scene),
+        &options(scene, false),
     )?)
 }
 
@@ -214,5 +324,148 @@ mod tests {
             difference.and_then(|(coord, _)| retail.map.cell(coord))
         );
         assert_eq!(headless.map.fingerprint(), retail.map.fingerprint());
+    }
+}
+
+#[cfg(test)]
+mod outside_tests {
+    use super::*;
+    use crate::app::session::RuleLayerFile;
+    use engine_map::CellCoord;
+
+    #[test]
+    fn rule_layer_enables_authored_outside_terrain_on_scenario_load() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outside-playable.map");
+        let scene = SceneFile::parse("scene.ini", "[House:0]\nSide=0\nAlliance=0\n").unwrap();
+        let layer = RuleLayerFile::new(
+            "rules.ini".into(),
+            "[Tag:PermitOutside]\n[Pathfinding]\nOutsidePlayableTag=PermitOutside\n".into(),
+        );
+        let ordinary = load_scenario_map_for_rules(&path, None, &scene, None).unwrap();
+        let extended = load_scenario_map_for_rules(&path, None, &scene, Some(&layer)).unwrap();
+        let outside = CellCoord { x: 1, y: 1 };
+        assert_eq!(ordinary.map.is_playable(outside), None);
+        assert!(!ordinary.map.retains_outside_playable());
+        assert_eq!(extended.map.is_playable(outside), Some(false));
+        assert!(extended.map.retains_outside_playable());
+        assert_eq!(
+            ordinary.map.playable_bounds(),
+            extended.map.playable_bounds()
+        );
+        assert_eq!(extended.map.is_playable(CellCoord { x: 2, y: 1 }), None);
+        assert_eq!(
+            ordinary
+                .visuals
+                .cells
+                .iter()
+                .map(|c| c.coord)
+                .collect::<Vec<_>>(),
+            extended
+                .visuals
+                .cells
+                .iter()
+                .map(|c| c.coord)
+                .collect::<Vec<_>>()
+        );
+        let host = crate::session::SessionHost::new(
+            extended.map.clone(),
+            engine_schema::compile_ini("rules.ini", "").unwrap(),
+            vec![engine_sim::HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            vec![],
+        )
+        .unwrap();
+        assert!(
+            !host
+                .terrain()
+                .cells
+                .iter()
+                .any(|cell| (cell.x, cell.y) == (1, 1))
+        );
+    }
+
+    #[test]
+    fn mapped_structure_uses_compiled_template_footprint() {
+        use engine_map::{
+            StaticMap, TerrainCell,
+            native::{MapHeader, StructureRecord},
+            retail::{RetailObjects, TerrainVisuals},
+        };
+        let scene = SceneFile::parse("scene.ini", "[Retail]\nNeutralHouse=1\nNeutralTemplate=Marker\nOreResource=Ore\nGemResource=Gems\nOreAmount=1\nGemAmount=1\nOreOverlays=TIB01\nGemOverlays=GEM01\n[RetailStructure:BUILDING]\nTemplate=Building\n[RetailOwner:Neutral]\nHouse=1\n[House:0]\nSide=0\nAlliance=0\n[House:1]\nSide=0\nAlliance=1\n").unwrap();
+        let layer = RuleLayerFile::new("rules.ini".into(), "[Tag:PermitOutside]\n[Pathfinding]\nOutsidePlayableTag=PermitOutside\n[Entity:Marker]\nBlueprint=yes\nFootprint=Rect(1,1)\nEvents=Neutralize\n[Event:Neutralize]\nEvent=OnSpawn\nEffect=Eff_DefeatHouse(OwnerHouse),Eff_DestroyEntity(Self)\n[Entity:Building]\nFootprint=Rect(2,1)\n[TileResource:Ore]\nCapacity=10\nInterval=10\n[TileResource:Gems]\nCapacity=10\nInterval=10\n".into());
+        let map = StaticMap::from_cells(vec![(
+            CellCoord { x: 10, y: 10 },
+            TerrainCell {
+                height: 0,
+                blocked: false,
+                edges: 15,
+                land_type: 0,
+            },
+        )])
+        .unwrap();
+        let loaded = LoadedMap {
+            map,
+            header: MapHeader {
+                theater: "TEMPERATE".into(),
+                size: [0, 0, 20, 20],
+                local_size: [0, 0, 20, 20],
+            },
+            visuals: TerrainVisuals {
+                theater: Theater::from_ini("theater", b"", "tem").unwrap(),
+                cells: vec![],
+            },
+            objects: RetailObjects {
+                structures: vec![StructureRecord {
+                    key: "0".into(),
+                    owner: "Neutral".into(),
+                    type_id: "BUILDING".into(),
+                    health: 256,
+                    cell: CellCoord { x: 1, y: 1 },
+                    facing: 0,
+                }],
+                ..RetailObjects::default()
+            },
+        };
+        assert_eq!(
+            outside_configuration(&loaded, Some(&scene), Some(&layer))
+                .unwrap()
+                .unwrap(),
+            vec![CellCoord { x: 1, y: 1 }, CellCoord { x: 2, y: 1 }]
+        );
+        let plan = crate::app::session::RetailPlan::new(&loaded, &scene).unwrap();
+        let terrain = |blocked| TerrainCell {
+            height: 0,
+            blocked,
+            edges: 15,
+            land_type: 0,
+        };
+        let marked = StaticMap::from_cells_with_playability(vec![
+            (CellCoord { x: 1, y: 1 }, terrain(true), false),
+            (CellCoord { x: 2, y: 1 }, terrain(true), false),
+            (CellCoord { x: 3, y: 1 }, terrain(false), false),
+        ])
+        .unwrap()
+        .with_outside_structure_only(&[CellCoord { x: 1, y: 1 }]);
+        let cells = |width| {
+            let input = RuleLayerFile::new(
+                "footprint.ini".into(),
+                format!("[Entity:Building]\nFootprint=Rect({width},1)\n"),
+            );
+            let compiled =
+                crate::app::session::compile_demo_rules_with_plan(Some(&input), Some(&plan))
+                    .unwrap();
+            plan.outside_structure_cells(&compiled.rules, &compiled.symbols, Some(&marked))
+                .unwrap()
+        };
+        // Cell (2,1) is blocked by terrain regardless of the structure footprint.
+        assert_eq!(cells(1), cells(2));
+        assert_eq!(cells(2), vec![CellCoord { x: 1, y: 1 }]);
+        assert_eq!(
+            cells(3),
+            vec![CellCoord { x: 1, y: 1 }, CellCoord { x: 3, y: 1 }]
+        );
     }
 }

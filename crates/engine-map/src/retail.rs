@@ -166,6 +166,10 @@ pub struct LoadedMap {
 
 #[derive(Default)]
 pub struct ProjectionOptions {
+    /// Retain explicitly authored terrain outside LocalSize without extending visuals.
+    pub retain_outside_playable: bool,
+    /// Authored structure footprints resolved by the caller from compiled rules.
+    pub outside_structure_cells: Vec<CellCoord>,
     pub dynamic_walls: Vec<String>,
     pub dynamic_crates: Vec<String>,
     pub dynamic_terrain: Vec<String>,
@@ -406,6 +410,7 @@ fn project(
     let mut cache = BTreeMap::new();
     let mut translated_tiles = BTreeMap::new();
     let mut cells = BTreeMap::new();
+    let mut structure_only = Vec::new();
     let bounds = playfield(&parsed.header, name)?;
     let dynamic_walls: BTreeSet<_> = options
         .dynamic_walls
@@ -422,6 +427,7 @@ fn project(
         .iter()
         .map(|name| name.to_ascii_lowercase())
         .collect();
+    let outside_structures: BTreeSet<_> = options.outside_structure_cells.iter().copied().collect();
     let mut terrain = BTreeMap::<CellCoord, Vec<&str>>::new();
     for (cell, name) in &parsed.terrain {
         terrain.entry(*cell).or_default().push(name);
@@ -431,7 +437,8 @@ fn project(
         ..RetailObjects::default()
     };
     for cell in &parsed.cells {
-        if !playable(cell.coord, bounds) {
+        let in_playable = playable(cell.coord, bounds);
+        if !in_playable && !options.retain_outside_playable {
             continue;
         }
         let translated = match translated_tiles.get(&cell.tile) {
@@ -469,12 +476,15 @@ fn project(
         };
         if let Some(entries) = terrain.get(&cell.coord) {
             for &name in entries {
-                let entity_selected = dynamic_terrain.contains(&name.to_ascii_lowercase());
-                objects.terrain.push(TerrainRecord {
-                    cell: cell.coord,
-                    name: name.to_owned(),
-                    entity_selected,
-                });
+                let entity_selected =
+                    in_playable && dynamic_terrain.contains(&name.to_ascii_lowercase());
+                if in_playable {
+                    objects.terrain.push(TerrainRecord {
+                        cell: cell.coord,
+                        name: name.to_owned(),
+                        entity_selected,
+                    });
+                }
                 blocked |= !entity_selected;
             }
         }
@@ -489,9 +499,11 @@ fn project(
                     typ.is_some_and(|typ| enabled(native::value(rules, typ, "tiberium"), false));
                 let crate_type =
                     typ.is_some_and(|typ| enabled(native::value(rules, typ, "crate"), false));
-                let selected_wall = wall && typ.is_some_and(|typ| dynamic_walls.contains(typ));
-                let selected_crate =
-                    crate_type && typ.is_some_and(|typ| dynamic_crates.contains(typ));
+                let selected_wall =
+                    in_playable && wall && typ.is_some_and(|typ| dynamic_walls.contains(typ));
+                let selected_crate = in_playable
+                    && crate_type
+                    && typ.is_some_and(|typ| dynamic_crates.contains(typ));
                 let entity_selected = match (selected_wall, selected_crate) {
                     (true, true) => {
                         return Err(MapError::new(
@@ -505,16 +517,18 @@ fn project(
                     (false, true) => Some(OverlayEntityKind::Crate),
                     (false, false) => None,
                 };
-                objects.overlays.push(OverlayRecord {
-                    cell: cell.coord,
-                    id: overlay,
-                    name: typ.cloned(),
-                    data: parsed.overlay_data.as_ref().map(|data| data[idx]),
-                    wall,
-                    tiberium,
-                    crate_type,
-                    entity_selected,
-                });
+                if in_playable {
+                    objects.overlays.push(OverlayRecord {
+                        cell: cell.coord,
+                        id: overlay,
+                        name: typ.cloned(),
+                        data: parsed.overlay_data.as_ref().map(|data| data[idx]),
+                        wall,
+                        tiberium,
+                        crate_type,
+                        entity_selected,
+                    });
+                }
                 blocked |= overlay_blocked[usize::from(overlay)] && entity_selected.is_none();
                 if entity_selected != Some(OverlayEntityKind::Crate)
                     && let Some(material) = overlay_materials[usize::from(overlay)]
@@ -522,6 +536,12 @@ fn project(
                     land_type = material;
                 }
             }
+        }
+        if !in_playable && outside_structures.contains(&cell.coord) {
+            if !blocked {
+                structure_only.push(cell.coord);
+            }
+            blocked = true;
         }
         if cells
             .insert(
@@ -578,11 +598,23 @@ fn project(
                 }
             }
         }
-        out.push((coord, cell));
-        visual_cells.push(visual);
+        let in_playable = playable(coord, bounds);
+        out.push((coord, cell, in_playable));
+        if in_playable {
+            visual_cells.push(visual);
+        }
     }
     Ok(LoadedMap {
-        map: StaticMap::from_cells(out)?,
+        map: if options.retain_outside_playable {
+            StaticMap::from_cells_with_playability(out)?
+                .with_outside_structure_only(&structure_only)
+        } else {
+            StaticMap::from_cells(
+                out.into_iter()
+                    .map(|(coord, cell, _)| (coord, cell))
+                    .collect(),
+            )?
+        },
         header: parsed.header,
         visuals: TerrainVisuals {
             theater,

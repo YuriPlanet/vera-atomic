@@ -78,6 +78,9 @@ cargo run --locked -p engine-client --no-default-features --features app --bin v
 - `Request` 按能力与角色选择实体，生产同时查看实体或 House 队列。`Place` 按实占足迹寻找与己方锚点相邻的合法格，`Toward` 可让候选偏向矿区。`Rally` 设置指定工厂的出口集结。`Gather` 让带指定 `Unit` 标签的空载采集单位采集 `Resource`，寻矿、近距卸货和重试使用玩家共用的路线调度。
 - `Team` 按 `Members` 声明顺序从空闲单位挑选，每个存活单位只分给一支队伍。标签重叠的配置可先声明约束更窄的组员。小队依次集结、攻移、追击或原地警戒，目标死亡、队伍失员或连续停滞时重新规划。`Cast` 使用标准命令启动技能，只有发起策略持有该施法实例的后续选点。[AI 配置校验](../crates/engine-client/src/session/ai/config.rs) · [经济与放置](../crates/engine-client/src/session/ai/economy.rs) · [战术](../crates/engine-client/src/session/ai/tactics.rs)
 
+`Kind=Team` 可设置 `AvoidThreats=yes` 和 `ThreatAvoidanceCoefficient=数值`，在集结和攻移寻路时使用小队系数。二者缺省分别为 `no` 和 `0`；只有 `yes` 且系数非零才覆盖成员实体的系数。`no` 或 `0` 不覆盖实体自己的配置。系数是无符号 32 位整数；威胁由规则中实体的 `Threat.Strength` 和 `Threat.Range` 提供。此设置改变路径代价，不改变目标选择。
+
+
 | 旧数据 | 转写到现有 INI 的含义 |
 | --- | --- |
 | `AIBasePlanningSide` | 给对应 House 的指挥官编排可用建造能力、锚点标签和供电条件。布局继续由实际地图与占位决定。 |

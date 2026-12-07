@@ -72,6 +72,7 @@ pub(super) enum Order {
         rally: TagId,
         target: TagId,
         replan: u64,
+        threat_avoidance_coefficient: Option<std::num::NonZeroU32>,
     },
     Cast {
         caster: TagId,
@@ -391,11 +392,32 @@ impl<'a> Parser<'a> {
             "Team" => {
                 let (at, raw) = self.take("Members")?;
                 let members = self.members(at, &raw)?;
+                let avoid_threats = match self.section.fields.remove("AvoidThreats") {
+                    Some((_, raw)) if raw == "yes" => true,
+                    Some((_, raw)) if raw == "no" => false,
+                    Some((line, _)) => return Err(self.error(line, "invalid AvoidThreats")),
+                    None => false,
+                };
+                let coefficient = if self
+                    .section
+                    .fields
+                    .contains_key("ThreatAvoidanceCoefficient")
+                {
+                    self.bounded("ThreatAvoidanceCoefficient", 0u32, u32::MAX)?
+                } else {
+                    0
+                };
+                let threat_avoidance_coefficient = if avoid_threats {
+                    std::num::NonZeroU32::new(coefficient)
+                } else {
+                    None
+                };
                 Order::Team {
                     members,
                     rally: self.tag("Rally")?,
                     target: self.tag("Target")?,
                     replan: self.bounded("Replan", 1u64, MAX_TIME)?,
+                    threat_avoidance_coefficient,
                 }
             }
             "Cast" => {

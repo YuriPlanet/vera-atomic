@@ -137,7 +137,7 @@ fn seeded_weighted_cell_contact_round_trips() {
         NEXT_PATH.fetch_add(1, Ordering::Relaxed)
     ));
     recorder.finish().unwrap().write_file(&path).unwrap();
-    assert_eq!(fs::read(&path).unwrap()[7], 44);
+    assert_eq!(fs::read(&path).unwrap()[7], 46);
     let replay = Replay::read_file(&path).unwrap();
     fs::remove_file(path).unwrap();
     assert_eq!(

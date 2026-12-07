@@ -445,6 +445,7 @@ impl Sim {
         }
         if unit.orders.is_empty() && unit.force_movement {
             unit.orders.push_back(Order {
+                threat_avoidance: None,
                 points: vec![anchor.cell().expect("active anchor")],
                 kind: OrderKind::ForceHold,
                 index: 0,

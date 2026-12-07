@@ -17,14 +17,14 @@ pub enum TrailError {
 
 /// Private-to-the-request buffer, mutable only while collecting snapshots.
 pub struct TrailBuilder {
-    edges: Vec<(CellCoord, CellCoord)>,
+    edges: Vec<(u16, CellCoord, CellCoord)>,
     max_hops: u16,
     multiplier: u32,
 }
 
 /// Immutable request-local set of sampled directed edges for repeated search lookups.
 pub struct TrailCache {
-    edges: Vec<(CellCoord, CellCoord)>,
+    edges: Vec<(u16, CellCoord, CellCoord)>,
     multiplier: u32,
 }
 
@@ -43,6 +43,17 @@ impl TrailBuilder {
     /// discard this actor's partial samples; the consumed budget stays spent.
     pub fn add_path(
         &mut self,
+        from: Position,
+        waypoints: impl IntoIterator<Item = CellCoord>,
+        remaining: &mut usize,
+    ) -> Result<(), TrailError> {
+        self.add_path_on_surface(0, from, waypoints, remaining)
+    }
+
+    /// Sample a single surface; the caller stops the input at any surface link.
+    pub fn add_path_on_surface(
+        &mut self,
+        surface: u16,
         from: Position,
         waypoints: impl IntoIterator<Item = CellCoord>,
         remaining: &mut usize,
@@ -66,7 +77,7 @@ impl TrailBuilder {
             let limit = hops.min(*remaining);
             let mut trace_budget = limit;
             let completed = straight::trace(from, target, &mut trace_budget, |from, to| {
-                self.edges.push((from, to));
+                self.edges.push((surface, from, to));
                 true
             });
             let spent = limit - trace_budget;
@@ -105,8 +116,18 @@ impl TrailBuilder {
 impl TrailCache {
     /// Return the configured edge-cost multiplier only for a sampled directed edge.
     pub fn multiplier_for(&self, from: CellCoord, to: CellCoord) -> Option<u32> {
+        self.multiplier_on_surface(0, from, to)
+    }
+
+    /// Look up one directed transition without conflating overlapping surfaces.
+    pub fn multiplier_on_surface(
+        &self,
+        surface: u16,
+        from: CellCoord,
+        to: CellCoord,
+    ) -> Option<u32> {
         self.edges
-            .binary_search(&(from, to))
+            .binary_search(&(surface, from, to))
             .ok()
             .map(|_| self.multiplier)
     }
@@ -165,6 +186,22 @@ mod tests {
         assert_eq!(cache.multiplier_for(cell(-2, -1), cell(-2, 0)), Some(1));
         assert_eq!(cache.multiplier_for(cell(5, 5), cell(6, 5)), None);
         assert_eq!(saved, 25); // two waypoints and three crossings
+    }
+
+    #[test]
+    fn overlapping_surface_edges_remain_independent() {
+        let mut builder = TrailBuilder::new(4, 8).unwrap();
+        let mut budget = 100;
+        builder
+            .add_path_on_surface(7, pos(0, 0), [cell(2, 0)], &mut budget)
+            .unwrap();
+        let cache = builder.finish();
+        assert_eq!(
+            cache.multiplier_on_surface(7, cell(0, 0), cell(1, 0)),
+            Some(4)
+        );
+        assert_eq!(cache.multiplier_on_surface(0, cell(0, 0), cell(1, 0)), None);
+        assert_eq!(cache.multiplier_on_surface(7, cell(1, 0), cell(0, 0)), None);
     }
 
     #[test]

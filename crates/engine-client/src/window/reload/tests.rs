@@ -696,3 +696,18 @@ fn sidebar_without_cameos_does_not_open_language_archives() {
         .unwrap();
     assert!(result.sidebar.is_some());
 }
+
+#[test]
+fn enabling_outside_terrain_on_an_unretained_map_requires_reopening() {
+    let (reload, active) = sandbox();
+    let files = ConfigFiles {
+        rules: rule(&format!(
+            "{BASE}\n[Tag:PermitOutside]\n[Pathfinding]\nOutsidePlayableTag=PermitOutside\n"
+        )),
+        ..Default::default()
+    };
+    let error = prepare(&reload, &active, files)
+        .err()
+        .expect("outside terrain was not retained");
+    assert!(error.to_string().contains("reopening the scenario"));
+}

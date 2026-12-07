@@ -187,6 +187,7 @@ impl Sim {
             unit.projected_goal = None;
         }
         unit.orders.push_back(Order {
+            threat_avoidance: None,
             points,
             kind,
             index: 0,
@@ -210,6 +211,40 @@ impl Sim {
             self.movement.requests.insert(request);
         }
     }
+    /// Read-only active order override for threat snapshot and path workers.
+    #[allow(dead_code, reason = "Consumed by threat snapshot and path integration")]
+    pub(crate) fn movement_threat_avoidance(&self, entity: SlotHandle) -> u32 {
+        self.movement
+            .units
+            .get(entity.slot)
+            .and_then(|unit| unit.orders.front())
+            .and_then(|order| order.threat_avoidance)
+            .map_or_else(
+                || {
+                    self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize]
+                        .threat_avoidance_coefficient
+                },
+                std::num::NonZeroU32::get,
+            )
+    }
+
+    pub(super) fn set_order_threat_avoidance(
+        &mut self,
+        entities: &[SlotHandle],
+        coefficient: std::num::NonZeroU32,
+    ) {
+        for entity in entities {
+            self.movement
+                .units
+                .get_mut(entity.slot)
+                .expect("accepted movement unit")
+                .orders
+                .back_mut()
+                .expect("accepted movement order")
+                .threat_avoidance = Some(coefficient);
+        }
+    }
+
     pub(super) fn reject_move(&mut self) {
         self.movement.diagnostics.push(MovementDiagnostic {
             frame: self.frame,
@@ -218,3 +253,7 @@ impl Sim {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "threat_order_tests.rs"]
+mod threat_order_tests;
