@@ -4,6 +4,26 @@
 use super::*;
 
 #[test]
+fn surface_transaction_has_explicit_encoding() {
+    let mut bytes = Vec::new();
+    EffectOp::SetSurfaceSpan(
+        SurfaceSpanId(258),
+        false,
+        super::super::OccupiedSurfacePolicy::Reject,
+    )
+    .encode(&mut bytes);
+    assert_eq!(bytes, [67, 2, 1, 0, 0, 0, 0]);
+    bytes.clear();
+    EffectOp::SetSurfaceSpan(
+        SurfaceSpanId(258),
+        true,
+        super::super::OccupiedSurfacePolicy::Destroy,
+    )
+    .encode(&mut bytes);
+    assert_eq!(bytes, [67, 2, 1, 0, 0, 1, 1]);
+}
+
+#[test]
 fn owner_change_event_and_house_selectors_have_explicit_codes() {
     let mut bytes = Vec::new();
     EventOp::OwnerChanged.encode(&mut bytes);
@@ -278,6 +298,7 @@ fn topology_operations_have_explicit_encodings() {
         container_capacity: Some(256),
         attachment_offset: Some((1, -2, 3)),
         footprint: vec![(0, 0)],
+        footprint_surfaces: Some(SurfaceMask(3)),
         blueprint: Some(true),
         ..EntityDef::default()
     }
@@ -289,6 +310,7 @@ fn topology_operations_have_explicit_encodings() {
     expected.extend_from_slice(&3i64.to_le_bytes());
     expected.extend_from_slice(&[1, 0, 0, 0]); // footprint length
     expected.extend_from_slice(&[0; 8]);
+    expected.extend_from_slice(&[1, 3]); // footprint surface policy presence and mask
     expected.extend_from_slice(&[1, 1]); // blueprint presence and value
     expected.extend_from_slice(&[0, 0, 0]); // visibility fields absent
     expected.extend_from_slice(&0i64.to_le_bytes()); // collision height

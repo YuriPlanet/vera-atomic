@@ -51,6 +51,7 @@ enum Field {
     Enqueue(AbilityId),
     Move(i32, i32),
     HouseOutcome,
+    SurfaceSpan(engine_schema::SurfaceSpanId),
     PlaceEntity(Option<CellCoord>),
 }
 
@@ -83,6 +84,11 @@ enum Write {
     Enqueue(AbilityId, Option<crate::production::ProductionCandidate>),
     Move(CellCoord),
     HouseOutcome(crate::HouseOutcome),
+    SurfaceSpan(
+        engine_schema::SurfaceSpanId,
+        bool,
+        engine_schema::OccupiedSurfacePolicy,
+    ),
     PlaceEntity(engine_schema::CellPlacementId, Option<CellCoord>),
 }
 
@@ -154,6 +160,7 @@ impl Write {
             Self::Enqueue(ability, _) => Field::Enqueue(ability),
             Self::Move(cell) => Field::Move(cell.x, cell.y),
             Self::HouseOutcome(_) => Field::HouseOutcome,
+            Self::SurfaceSpan(id, _, _) => Field::SurfaceSpan(id),
             Self::PlaceEntity(_, cell) => Field::PlaceEntity(cell),
         }
     }
@@ -195,6 +202,10 @@ impl Write {
             (Self::TileEffect(..) | Self::PreventDeath | Self::SetDamage(_) | Self::Destroy, _) => {
             }
             (Self::HouseOutcome(a), Self::HouseOutcome(b)) => debug_assert_eq!(*a, b),
+            (Self::SurfaceSpan(_, a, policy), Self::SurfaceSpan(_, b, other)) => {
+                *a &= b;
+                *policy = (*policy).min(other);
+            }
             _ => unreachable!("writes are grouped by field"),
         }
     }

@@ -4,6 +4,7 @@
 //! Observer-bound input projection over the same visible frame used for picking.
 use std::collections::BTreeSet;
 
+use engine_map::CellCoord;
 use engine_render_proto::{Entity, Handle, Layer, RenderFramePacket};
 use engine_schema::{LocomotorMode, Rules};
 use engine_sim::{EntityId, HouseId};
@@ -71,6 +72,7 @@ pub struct InputSummary {
     pub selected: bool,
     pub movable: bool,
     pub ground_movable: bool,
+    pub surface_movable: bool,
     pub air_movable: bool,
     pub armed: bool,
     pub factory: bool,
@@ -102,6 +104,63 @@ pub struct InputFrame<'a> {
 }
 
 impl SessionHost {
+    /// Bind a click to owned movers. A node on the current plane retains normal
+    /// target-policy handling; only a missing node falls back to ground.
+    pub fn move_commands_for_selection(
+        &self,
+        frame: &RenderFramePacket,
+        observer: HouseId,
+        selection: &BTreeSet<Handle>,
+        target: CellCoord,
+        ground_walkable: bool,
+    ) -> Option<Vec<engine_sim::Command>> {
+        let input = self.input_frame(frame, observer)?;
+        let mut current = Vec::new();
+        let mut ground = Vec::new();
+        for id in input.selected(selection, InputCapability::Movable) {
+            let Some(pose) = self.sim.spatial_pose(id) else {
+                continue;
+            };
+            match pose.layer {
+                engine_sim::Layer::Air => current.push(id),
+                engine_sim::Layer::Ground if pose.surface_id == 0 && ground_walkable => {
+                    current.push(id)
+                }
+                engine_sim::Layer::Ground if pose.surface_id != 0 => {
+                    if self.sim.current_surface_contains_cell(id, target) {
+                        current.push(id);
+                    } else if ground_walkable
+                        && self.sim.ground_surface_accepts_move_target(id, target)
+                    {
+                        ground.push(id);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut commands = Vec::new();
+        if !current.is_empty() {
+            commands.push(engine_sim::Command::Move {
+                house: observer,
+                entities: current,
+                target,
+                append: false,
+            });
+        }
+        if !ground.is_empty() {
+            commands.push(engine_sim::Command::MoveOnSurface {
+                house: observer,
+                entities: ground,
+                target: engine_map::SurfaceNode {
+                    cell: target,
+                    surface: engine_map::SurfaceId(0),
+                },
+                append: false,
+            });
+        }
+        Some(commands)
+    }
+
     /// Returns None for an invalid observer or a stale frame. `frame` must come
     /// from this host's active observation stream, not a different session.
     pub fn input_frame<'a>(
@@ -137,7 +196,7 @@ impl InputFrame<'_> {
             return (false, false);
         }
         (
-            template.ground_movable && entity.layer == Layer::Ground && entity.surface_id == 0,
+            template.ground_movable && entity.layer == Layer::Ground,
             template.air_movable && entity.layer == Layer::Air,
         )
     }
@@ -174,6 +233,7 @@ impl InputFrame<'_> {
                 result.selected = true;
                 let (ground, air) = Self::movement(template, entity);
                 result.ground_movable |= ground;
+                result.surface_movable |= ground && entity.surface_id != 0;
                 result.air_movable |= air;
                 result.movable |= ground || air;
                 result.armed |= template.armed;
@@ -283,6 +343,8 @@ mod tests {
             turret_facing: None,
             teleport_seq: None,
         };
+        let mut deck = entity(7, "Ground", Layer::Ground, 0, false);
+        deck.surface_id = 7;
         let frame = RenderFramePacket {
             entities: vec![
                 entity(0, "Ground", Layer::Ground, 0, false),
@@ -292,6 +354,7 @@ mod tests {
                 entity(4, "Air", Layer::Ground, 0, false),
                 entity(5, "Air", Layer::Air, 1, false),
                 entity(6, "Ground", Layer::Ground, 0, true),
+                deck,
             ],
             ..RenderFramePacket::default()
         };
@@ -302,7 +365,7 @@ mod tests {
             house_count: 2,
             templates: &templates,
         };
-        let selection = (0..=6).map(Handle).collect::<BTreeSet<_>>();
+        let selection = (0..=7).map(Handle).collect::<BTreeSet<_>>();
         let handles = |capability| {
             input
                 .selected(&selection, capability)
@@ -310,8 +373,8 @@ mod tests {
                 .map(EntityId::to_wire)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(handles(InputCapability::Movable), vec![0, 2, 3]);
-        assert_eq!(handles(InputCapability::GroundMovable), vec![0, 2]);
+        assert_eq!(handles(InputCapability::Movable), vec![0, 2, 3, 7]);
+        assert_eq!(handles(InputCapability::GroundMovable), vec![0, 2, 7]);
         assert_eq!(handles(InputCapability::AirMovable), vec![3]);
         let summary = input.selection_summary(&selection, None);
         assert!(summary.movable && summary.ground_movable && summary.air_movable);
@@ -328,6 +391,187 @@ mod tests {
         let inactive =
             input.selection_summary(&BTreeSet::from([Handle(1), Handle(4), Handle(6)]), None);
         assert!(!inactive.movable && !inactive.ground_movable && !inactive.air_movable);
+    }
+
+    #[test]
+    fn movement_targets_preserve_surface_policy_and_fall_back_to_ground() {
+        let compiled = engine_schema::compile_ini(
+            "input-surface.ini",
+            "\
+[SurfaceSpan:Start]\nSurfaceId=7\nFrom=0,0\nTo=0,0\nHeight=1\nLandType=Clear\n\
+[SurfaceSpan:Target]\nSurfaceId=7\nFrom=1,0\nTo=1,0\nHeight=1\nLandType=Clear\n\
+[Locomotor:Drive]\nMode=GroundTrack\nSpeed=1\n\
+[Entity:Unit]\nLocomotor=Drive\n\
+[Entity:Clock]\nOccupiesCell=no\nEvents=Arm,Close\n\
+[Event:Arm]\nEvent=OnSpawn\nEffect=Eff_SignalAfter(Self,Close,2)\n\
+[Event:Close]\nEvent=OnCustomSignal(Close)\nEffect=Eff_SetSurfaceSpan(Target,false,Reject)\n",
+        )
+        .unwrap();
+        let unit = compiled.symbols.template("Unit").unwrap();
+        let clock = compiled.symbols.template("Clock").unwrap();
+        let map = StaticMap::from_cells(
+            (0..4)
+                .map(|x| {
+                    (
+                        CellCoord { x, y: 0 },
+                        TerrainCell {
+                            land_type: if x == 3 {
+                                engine_schema::LandType::Water as u8
+                            } else {
+                                0
+                            },
+                            height: 0,
+                            blocked: x == 1,
+                            edges: 15,
+                        },
+                    )
+                })
+                .collect(),
+        )
+        .unwrap();
+        let position = |x: i64| Position {
+            x: SimFixed::from_bits((x << 32) + (1 << 31)),
+            y: SimFixed::from_bits(1 << 31),
+        };
+        let mut host = SessionHost::new(
+            map,
+            compiled,
+            vec![
+                HouseSetup {
+                    side: 0,
+                    alliance: 0,
+                },
+                HouseSetup {
+                    side: 1,
+                    alliance: 1,
+                },
+            ],
+            vec![
+                Command::Spawn {
+                    template: unit,
+                    house: HouseId(0),
+                    position: position(0),
+                },
+                Command::SpawnOnSurface {
+                    template: unit,
+                    house: HouseId(0),
+                    position: position(0),
+                    surface_id: 7,
+                },
+                Command::Spawn {
+                    template: unit,
+                    house: HouseId(1),
+                    position: position(2),
+                },
+                Command::Spawn {
+                    template: clock,
+                    house: HouseId(0),
+                    position: position(2),
+                },
+            ],
+        )
+        .unwrap();
+        let ids: Vec<_> = host.sim().entities().collect();
+        let selected = ids.iter().map(|id| Handle(id.to_wire())).collect();
+        let frame = host.snapshot();
+        let before = host.sim().state_hash();
+        let to_deck = host
+            .move_commands_for_selection(
+                &frame,
+                HouseId(0),
+                &selected,
+                CellCoord { x: 1, y: 0 },
+                false,
+            )
+            .unwrap();
+        assert_eq!(
+            to_deck,
+            vec![Command::Move {
+                house: HouseId(0),
+                entities: vec![ids[1]],
+                target: CellCoord { x: 1, y: 0 },
+                append: false
+            }]
+        );
+        let off_deck = host
+            .move_commands_for_selection(
+                &frame,
+                HouseId(0),
+                &selected,
+                CellCoord { x: 2, y: 0 },
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            off_deck,
+            vec![
+                Command::Move {
+                    house: HouseId(0),
+                    entities: vec![ids[0]],
+                    target: CellCoord { x: 2, y: 0 },
+                    append: false
+                },
+                Command::MoveOnSurface {
+                    house: HouseId(0),
+                    entities: vec![ids[1]],
+                    target: engine_map::SurfaceNode {
+                        cell: CellCoord { x: 2, y: 0 },
+                        surface: engine_map::SurfaceId(0)
+                    },
+                    append: false
+                },
+            ]
+        );
+        let upper_only = BTreeSet::from([Handle(ids[1].to_wire())]);
+        assert!(
+            host.move_commands_for_selection(
+                &frame,
+                HouseId(0),
+                &upper_only,
+                CellCoord { x: 3, y: 0 },
+                true
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert_eq!(host.sim().state_hash(), before);
+        for _ in 0..3 {
+            host.step(&[]).unwrap();
+        }
+        assert!(
+            host.move_commands_for_selection(
+                &frame,
+                HouseId(0),
+                &selected,
+                CellCoord { x: 1, y: 0 },
+                false
+            )
+            .is_none()
+        );
+        let current = host.snapshot();
+        // A disabled but present surface keeps ordinary target-policy handling.
+        assert_eq!(
+            host.move_commands_for_selection(
+                &current,
+                HouseId(0),
+                &selected,
+                CellCoord { x: 1, y: 0 },
+                false
+            )
+            .unwrap(),
+            to_deck
+        );
+        assert!(
+            host.move_commands_for_selection(
+                &current,
+                HouseId(0),
+                &selected,
+                CellCoord { x: 2, y: 0 },
+                false
+            )
+            .unwrap()
+            .is_empty()
+        );
     }
 
     #[test]

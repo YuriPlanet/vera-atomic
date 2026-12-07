@@ -1,6 +1,6 @@
 # VERA Atomic 文档总索引
 
-> 当前格式为 **Rules V33 / State Hash V45 / Replay V44**。[路线图](roadmap.md)记录历史基线、回放及各项验收边界。
+> 当前格式为 **Rules V34 / State Hash V46 / Replay V45**。[路线图](roadmap.md)记录历史基线、回放及各项验收边界。
 
 > [项目概览](../README.md) · [工程约束](../AGENTS.md) · [手测与四档测试](manual-testing.md)
 
@@ -24,7 +24,7 @@
 | 文档 | 内容说明 |
 | :--- | :--- |
 | [原语接口契约](primitive-contracts.md) | 十类核心原语的所有权、阶段顺序、坐标交接、生命周期与跨线程表现边界 |
-| [规则编译器说明](rule-compiler.md) | 分层 INI 与 `[#include]`、`@Preset` 宏与旧键展开、静态环检查、数值编码、`[Pathfinding]`、地形材料与方向查询 |
+| [规则编译器说明](rule-compiler.md) | 分层 INI 与 `[#include]`、`@Preset` 宏与旧键展开、静态环检查、数值编码、`[Pathfinding]`、桥梁与隧道表面、净空、地形材料与方向查询 |
 | [主动技能](abilities.md) | 有地图的多段选点、费用模式、捕获组、取消退款与因果追踪 |
 | [生产与经济](production.md) | 双模生产队列（`Scope=Entity` / `Scope=House`）、分期扣费与停表、`BuildSpeed` 与工厂数据链 |
 | [容器、挂点与拓扑](topology.md) | 离散 `Container`、在图旋转 `Attachment`、蓝图占地、变形继承与归属控制 |

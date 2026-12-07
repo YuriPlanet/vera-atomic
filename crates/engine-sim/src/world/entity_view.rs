@@ -207,17 +207,33 @@ impl Sim {
             && self.contact_spatial(entity)
             && self.nonexclusive_entity(entity)
         {
-            let old_ground = old.layer == Layer::Ground && old.surface_id == 0;
-            let new_ground = pose.layer == Layer::Ground && pose.surface_id == 0;
+            let old_ground = old.layer == Layer::Ground;
+            let new_ground = pose.layer == Layer::Ground;
             if old_ground
-                && (!new_ground || old.position.cell_floor() != pose.position.cell_floor())
+                && (!new_ground
+                    || reclassified
+                    || old.position.cell_floor() != pose.position.cell_floor())
             {
-                self.remove_nonexclusive_at(entity, old.position.cell_floor());
+                self.remove_nonexclusive_node(
+                    entity,
+                    engine_map::SurfaceNode {
+                        surface: engine_map::SurfaceId(old.surface_id),
+                        cell: old.position.cell_floor(),
+                    },
+                );
             }
             if new_ground
-                && (!old_ground || old.position.cell_floor() != pose.position.cell_floor())
+                && (!old_ground
+                    || reclassified
+                    || old.position.cell_floor() != pose.position.cell_floor())
             {
-                self.add_nonexclusive_at(entity, pose.position.cell_floor());
+                self.add_nonexclusive_node(
+                    entity,
+                    engine_map::SurfaceNode {
+                        surface: engine_map::SurfaceId(pose.surface_id),
+                        cell: pose.position.cell_floor(),
+                    },
+                );
             }
         }
         if moved || reclassified {

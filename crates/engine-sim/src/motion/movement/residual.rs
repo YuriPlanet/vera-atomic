@@ -35,6 +35,7 @@ impl Sim {
                 facing,
                 arrived,
                 CellLease {
+                    surface: engine_map::SurfaceId(0),
                     cell: to,
                     slot: self.movement.anchors[entity.slot as usize]
                         .as_ref()
@@ -123,6 +124,7 @@ impl Sim {
             lease
         } else {
             CellLease {
+                surface: engine_map::SurfaceId(0),
                 cell: to,
                 slot: SubSlot::Whole,
             }
@@ -156,10 +158,11 @@ impl Sim {
         };
         let map = self.map.as_ref().expect("moving entity has map");
         let allows = |cell| {
-            map.cell(cell).is_some_and(|terrain| {
-                terrain.allows_surface(locomotor.surfaces.0)
-                    && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
-            })
+            crate::search::clearance_ok(map, cell, locomotor.nav_clearance)
+                && map.cell(cell).is_some_and(|terrain| {
+                    terrain.allows_surface(locomotor.surfaces.0)
+                        && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
+                })
         };
         if !allows(from) {
             return;
@@ -202,7 +205,7 @@ impl Sim {
                         b,
                         locomotor.surfaces.0,
                         &locomotor.speed_by_land,
-                        self.rules.pathfinding.corner_mode,
+                        (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
                         |cell| {
                             self.movement
                                 .reservations
@@ -244,7 +247,7 @@ impl Sim {
                 to,
                 locomotor.surfaces.0,
                 &locomotor.speed_by_land,
-                self.rules.pathfinding.corner_mode,
+                (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
                 |_| false,
             ) {
                 return;

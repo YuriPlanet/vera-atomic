@@ -65,6 +65,7 @@ fn seeded_weighted_cell_contact_round_trips() {
     let scene = InitialScene {
         spawns: vec![
             InitialEntitySpawn {
+                surface_id: 0,
                 cell: CellCoord { x: 0, y: 0 },
                 template: unit,
                 house: HouseId(0),
@@ -72,6 +73,7 @@ fn seeded_weighted_cell_contact_round_trips() {
                 health_override: None,
             },
             InitialEntitySpawn {
+                surface_id: 0,
                 cell: CellCoord { x: 2, y: 0 },
                 template: box_type,
                 house: HouseId(1),
@@ -137,7 +139,7 @@ fn seeded_weighted_cell_contact_round_trips() {
         NEXT_PATH.fetch_add(1, Ordering::Relaxed)
     ));
     recorder.finish().unwrap().write_file(&path).unwrap();
-    assert_eq!(fs::read(&path).unwrap()[7], 44);
+    assert_eq!(fs::read(&path).unwrap()[7], 45);
     let replay = Replay::read_file(&path).unwrap();
     fs::remove_file(path).unwrap();
     assert_eq!(

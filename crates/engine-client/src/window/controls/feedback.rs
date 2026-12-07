@@ -196,7 +196,7 @@ impl super::super::App {
             };
         }
         if self.patrol.is_some() {
-            return if self.pick_movement_target(camera, summary).is_some() {
+            return if self.pick_flat_movement_target(camera, summary).is_some() {
                 CursorKind::Move
             } else {
                 CursorKind::Blocked

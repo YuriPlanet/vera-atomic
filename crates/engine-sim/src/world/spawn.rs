@@ -15,6 +15,7 @@ impl Sim {
         house: HouseId,
         position: Position,
         initial: Option<(u16, Option<i64>)>,
+        surface_id: u16,
     ) -> Result<Event, StepError> {
         if house.0 as usize >= self.houses.len() {
             return Err(StepError::InvalidHouse(house));
@@ -33,11 +34,11 @@ impl Sim {
         }
         let mut leases = crate::topology::lease::LeaseTransaction::new(self, &[]);
         let lease = self
-            .plan_spawn_lease(
+            .plan_spawn_lease_on_surface(
                 &mut leases,
                 template,
                 house,
-                position,
+                (position, engine_map::SurfaceId(surface_id)),
                 initial.is_some(),
                 None,
             )
@@ -52,9 +53,23 @@ impl Sim {
             .unwrap_or(position);
         let pose = SpatialPose {
             position,
-            z: self.terrain_z(position).unwrap_or(SimFixed::from_bits(0)),
+            z: if surface_id == 0 {
+                self.terrain_z(position).unwrap_or(SimFixed::from_bits(0))
+            } else {
+                let node = engine_map::SurfaceNode {
+                    surface: engine_map::SurfaceId(surface_id),
+                    cell: position.cell_floor(),
+                };
+                engine_math::terrain_level_z(
+                    self.map
+                        .as_deref()
+                        .and_then(|map| map.surface_cell(node))
+                        .ok_or(StepError::InvalidPosition)?
+                        .height,
+                )
+            },
             layer: Layer::Ground,
-            surface_id: 0,
+            surface_id,
         };
         let entity = self.register_spawn(template, house, pose)?;
         self.spawn_topology_as_with_lease(entity, template, position, initial.is_some(), lease);

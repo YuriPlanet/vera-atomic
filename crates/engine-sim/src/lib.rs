@@ -100,6 +100,13 @@ pub enum Command {
         house: HouseId,
         position: Position,
     },
+    /// Trusted scene spawn on a specific static ground surface.
+    SpawnOnSurface {
+        template: TemplateId,
+        house: HouseId,
+        position: Position,
+        surface_id: u16,
+    },
     Despawn {
         entity: EntityId,
     },
@@ -116,6 +123,13 @@ pub enum Command {
         house: HouseId,
         entities: Vec<EntityId>,
         target: CellCoord,
+        append: bool,
+    },
+    /// Move to a specific surface using the ordinary ground movement executor.
+    MoveOnSurface {
+        house: HouseId,
+        entities: Vec<EntityId>,
+        target: engine_map::SurfaceNode,
         append: bool,
     },
     Patrol {
@@ -220,6 +234,7 @@ pub enum StepError {
     InvalidProjectileTemplate(TemplateId),
 }
 
+pub use core::navigation_map::{NavigationInitError, NavigationProblem};
 pub use runtime_support::{
     AbilityEffectSite, InitError, RuntimeUnsupported, RuntimeUnsupportedDetail,
     RuntimeUnsupportedEffect, RuntimeUnsupportedReason,
@@ -354,6 +369,7 @@ pub struct Sim {
     global: Group,
     map: Option<Arc<StaticMap>>,
     map_fingerprint: Option<u64>,
+    surface_passability: core::passability::SurfacePassability,
     movement: movement::Movement,
     house_counter_index: Vec<Option<usize>>,
     roots: Vec<Event>,

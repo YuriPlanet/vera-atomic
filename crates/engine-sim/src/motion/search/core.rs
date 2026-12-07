@@ -1,0 +1,112 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Shared deterministic, budgeted A* executor for navigation graphs.
+use super::SearchFailure;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+#[derive(Clone, Copy)]
+pub(super) struct Visit<S> {
+    pub stamp: u32,
+    pub cost: u64,
+    pub parent: Option<S>,
+    pub via_link: bool,
+}
+
+impl<S> Default for Visit<S> {
+    fn default() -> Self {
+        Self {
+            stamp: 0,
+            cost: 0,
+            parent: None,
+            via_link: false,
+        }
+    }
+}
+
+pub(super) type Open<S> = BinaryHeap<Reverse<(u64, u64, u64, S, u64)>>;
+
+pub(super) struct Edge<S> {
+    pub state: S,
+    pub cost: u64,
+    pub via_link: bool,
+}
+
+pub(super) trait Graph {
+    type State: Copy + Ord;
+    fn stamp(&self) -> u32;
+    fn popped(&mut self) {}
+    fn visit(&mut self, state: Self::State) -> &mut Visit<Self::State>;
+    fn goal(&self, state: Self::State) -> bool;
+    fn heuristic(&self, state: Self::State) -> u64;
+    fn expand(
+        &mut self,
+        state: Self::State,
+        visit: Visit<Self::State>,
+        remaining: &mut usize,
+        edges: &mut Vec<Edge<Self::State>>,
+    ) -> Result<(), SearchFailure>;
+}
+
+pub(super) fn run<G: Graph>(
+    graph: &mut G,
+    open: &mut Open<G::State>,
+    edges: &mut Vec<Edge<G::State>>,
+    start: G::State,
+    remaining: &mut usize,
+    mut emit: impl FnMut(G::State, bool),
+) -> Result<(), SearchFailure> {
+    let stamp = graph.stamp();
+    *graph.visit(start) = Visit {
+        stamp,
+        cost: 0,
+        parent: None,
+        via_link: false,
+    };
+    let h = graph.heuristic(start);
+    open.push(Reverse((h, h, 0, start, 0)));
+    let mut sequence = 0_u64;
+    while !open.is_empty() {
+        *remaining = remaining.checked_sub(1).ok_or(SearchFailure::Budget)?;
+        let Reverse((_, _, _, state, cost)) = open.pop().expect("nonempty heap");
+        graph.popped();
+        let visit = *graph.visit(state);
+        if visit.stamp != stamp || visit.cost != cost {
+            continue;
+        }
+        if graph.goal(state) {
+            let mut cursor = state;
+            while let Some(parent) = graph.visit(cursor).parent {
+                emit(cursor, graph.visit(cursor).via_link);
+                cursor = parent;
+            }
+            return Ok(());
+        }
+        edges.clear();
+        graph.expand(state, visit, remaining, edges)?;
+        for edge in edges.drain(..) {
+            let next_cost = cost.saturating_add(edge.cost);
+            let next_visit = graph.visit(edge.state);
+            if next_visit.stamp == stamp && next_cost >= next_visit.cost {
+                continue;
+            }
+            *next_visit = Visit {
+                stamp,
+                cost: next_cost,
+                parent: Some(state),
+                via_link: edge.via_link,
+            };
+            let h = graph.heuristic(edge.state);
+            sequence += 1;
+            open.push(Reverse((
+                next_cost.saturating_add(h),
+                h,
+                sequence,
+                edge.state,
+                next_cost,
+            )));
+        }
+    }
+    Err(SearchFailure::NoPath)
+}

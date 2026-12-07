@@ -6,6 +6,15 @@ use super::*;
 impl Sim {
     pub(super) fn commit_motion(&mut self, delta: MotionDelta) {
         let MotionDelta { entity, action } = delta;
+        if let MotionAction::SurfaceLink { from, to } = action {
+            if !self.commit_surface_link(entity, from, to) {
+                self.commit_motion(MotionDelta {
+                    entity,
+                    action: MotionAction::Blocked(None),
+                });
+            }
+            return;
+        }
         if let MotionAction::Teleport { lease } = action {
             if !self.commit_teleport_order(entity, lease) {
                 self.commit_motion(MotionDelta {
@@ -15,10 +24,10 @@ impl Sim {
             }
             return;
         }
-        if let MotionAction::Contact { targets, cell } = action {
+        if let MotionAction::Contact { targets, node, .. } = action {
             if targets
                 .iter()
-                .all(|&target| self.has_attempted_contact(entity, cell, target))
+                .all(|&target| self.has_attempted_contact_node(entity, node, target))
             {
                 self.commit_motion(MotionDelta {
                     entity,
@@ -94,7 +103,32 @@ impl Sim {
             });
             return;
         }
+        // A topology link consumes the last actual cell edge, not the net
+        // displacement across an entire direct or residual movement segment.
+        let crossed_heading = if self.map.as_ref().is_some_and(|map| map.has_topology()) {
+            match action {
+                MotionAction::Straight { from, crossed, .. } => {
+                    let mut previous = from;
+                    let mut heading = None;
+                    for cell in crossed.into_iter().flatten() {
+                        heading = crate::search::heading_index(previous, cell).or(heading);
+                        previous = cell;
+                    }
+                    heading
+                }
+                MotionAction::Travel { position, .. } | MotionAction::Retreat { position, .. } => {
+                    crate::search::heading_index(
+                        self.entities.positions[i].cell_floor(),
+                        position.cell_floor(),
+                    )
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         if let MotionAction::Travel { position, .. }
+        | MotionAction::Recenter { position, .. }
         | MotionAction::Retreat { position, .. }
         | MotionAction::Straight { position, .. } = &action
         {
@@ -102,12 +136,19 @@ impl Sim {
             self.movement.moved_this_frame.set(i, true);
             let mut pose = self.spatial_pose_slot(entity).expect("active unit");
             let destination_cell = position.cell_floor();
-            let entered_cell = pose.position.cell_floor() != destination_cell
-                && pose.layer == Layer::Ground
-                && pose.surface_id == 0;
+            let entered_cell =
+                pose.position.cell_floor() != destination_cell && pose.layer == Layer::Ground;
             if pose.position.cell_floor() != destination_cell {
                 pose.z = self
-                    .terrain_z(*position)
+                    .map
+                    .as_ref()
+                    .and_then(|map| {
+                        map.surface_cell(engine_map::SurfaceNode {
+                            surface: engine_map::SurfaceId(pose.surface_id),
+                            cell: destination_cell,
+                        })
+                    })
+                    .map(|cell| engine_math::terrain_level_z(cell.height))
                     .expect("ground movement stays on terrain");
             }
             pose.position = *position;
@@ -124,16 +165,13 @@ impl Sim {
         }
         let resume_compatible = if matches!(action, MotionAction::ReleaseInvalidReservation { .. })
         {
-            self.effective_ground_locomotor(entity)
-                .ok()
-                .flatten()
-                .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-                .zip(
-                    self.map
-                        .as_ref()
-                        .and_then(|map| map.cell(self.entities.positions[i].cell_floor())),
-                )
-                .is_some_and(|(locomotor, terrain)| terrain_allows(Some(locomotor), terrain))
+            self.ground_node_compatible(
+                entity,
+                engine_map::SurfaceNode {
+                    surface: engine_map::SurfaceId(self.entities.surfaces[i]),
+                    cell: self.entities.positions[i].cell_floor(),
+                },
+            )
         } else {
             false
         };
@@ -146,12 +184,16 @@ impl Sim {
         }
         let movement = &mut self.movement;
         let unit = movement.units.get_mut(i as u32).expect("active unit");
+        if let Some(heading) = crossed_heading {
+            unit.entry_heading = Some(heading);
+        }
         let anchor = movement.anchors[i].as_mut().expect("active anchor");
         let exclusive = !anchor.nonexclusive;
         match action {
             MotionAction::Contact { .. }
             | MotionAction::ContactDeferred
-            | MotionAction::Teleport { .. } => unreachable!(),
+            | MotionAction::Teleport { .. }
+            | MotionAction::SurfaceLink { .. } => unreachable!(),
             MotionAction::CancelPendingYield => unreachable!(),
             MotionAction::ReleaseInvalidReservation { from, actual } => {
                 let current = anchor.placement.expect("active ground lease");
@@ -181,18 +223,24 @@ impl Sim {
                 movement.active.set(i, resume_compatible);
                 return;
             }
+            MotionAction::Recenter { arrived, .. } => {
+                if !arrived {
+                    return;
+                }
+                unit.path.pop_front();
+                unit.straight = false;
+            }
             MotionAction::ResumeSurface => {
                 unit.surface_paused = false;
                 if unit.orders.is_empty() && unit.chase_destination.is_none() {
                     movement.active.set(i, false);
                     return;
                 }
-                let cell = anchor.cell().expect("active ground anchor");
                 if self.entities.positions[i]
                     != slot_center(anchor.placement.unwrap(), access.slots).unwrap()
                 {
-                    unit.path.clear();
-                    unit.path.push_back(cell);
+                    unit.path
+                        .set_single_node(anchor.placement.expect("ground lease").node());
                     unit.straight = true;
                 } else if unit.request.is_none() {
                     let request = (self.frame, entity);
@@ -215,11 +263,11 @@ impl Sim {
                 );
                 unit.request = Some(request);
                 movement.requests.insert(request);
-                let cell = anchor.cell().expect("active ground anchor");
                 if self.entities.positions[i]
                     != slot_center(anchor.placement.unwrap(), access.slots).unwrap()
                 {
-                    unit.path.push_back(cell);
+                    unit.path
+                        .set_single_node(anchor.placement.expect("ground lease").node());
                     unit.straight = true;
                     return;
                 }
@@ -235,6 +283,7 @@ impl Sim {
                 if from != to {
                     let old = anchor.placement.expect("ground lease");
                     let next = CellLease {
+                        surface: engine_map::SurfaceId(0),
                         cell: to,
                         slot: old.slot,
                     };
@@ -249,10 +298,11 @@ impl Sim {
                 anchor.facing = facing;
                 if arrived {
                     unit.path.pop_front();
-                    unit.straight = unit
-                        .path
-                        .front()
-                        .is_some_and(|next| kinematics::is_straight(to, *next));
+                    unit.straight = matches!(unit.path, route::Route::Flat(_))
+                        && unit
+                            .path
+                            .front()
+                            .is_some_and(|next| kinematics::is_straight(to, *next));
                 }
             }
             MotionAction::Turn(facing) => {
@@ -381,6 +431,11 @@ impl Sim {
                             .release_lease(entity, anchor.placement.expect("ground lease"));
                     }
                     unit.reserved = None;
+                    unit.entry_heading = crate::search::heading_index(
+                        anchor.placement.expect("ground lease").cell,
+                        lease.cell,
+                    )
+                    .or(unit.entry_heading);
                     anchor.placement = Some(lease);
                     unit.path.pop_front();
                     unit.straight = unit
@@ -403,7 +458,14 @@ impl Sim {
             movement.active.set(i, false);
             return;
         }
-        if current_target != anchor.cell() {
+        let expected_surface = unit.orders.front().and_then(|order| order.surface);
+        if current_target != anchor.cell()
+            || expected_surface.is_some_and(|surface| {
+                anchor
+                    .placement
+                    .is_none_or(|lease| lease.surface != surface)
+            })
+        {
             if unit.request.is_none() {
                 let request = (self.frame, entity);
                 unit.request = Some(request);
@@ -445,6 +507,7 @@ impl Sim {
         }
         if unit.orders.is_empty() && unit.force_movement {
             unit.orders.push_back(Order {
+                surface: None,
                 points: vec![anchor.cell().expect("active anchor")],
                 kind: OrderKind::ForceHold,
                 index: 0,

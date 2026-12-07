@@ -18,6 +18,8 @@ pub struct InitialEntitySpawn {
     pub cell: CellCoord,
     pub template: TemplateId,
     pub house: HouseId,
+    /// Zero identifies base terrain.
+    pub surface_id: u16,
     /// Unsigned turn: +X is zero and +Y is one quarter turn.
     pub facing: u16,
     pub health_override: Option<i64>,
@@ -47,6 +49,7 @@ pub enum SceneProblem {
     InvalidResourceAmount(TileResourceId, i64),
     ResourceCapacity,
     InvalidCell(CellCoord),
+    InvalidSurface(engine_map::SurfaceNode),
     DuplicateReplacement(TileResourceId),
     InvalidTemplate(TemplateId),
     InvalidHouse(HouseId),
@@ -151,12 +154,25 @@ impl Sim {
                 return Err(reject(SceneProblem::InvalidHealth(spawn.template, hp)));
             }
             let position = Position::at_cell_center(spawn.cell);
+            let node = engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(spawn.surface_id),
+                cell: spawn.cell,
+            };
+            if spawn.surface_id != 0
+                && self
+                    .map
+                    .as_deref()
+                    .and_then(|map| map.surface_cell(node))
+                    .is_none()
+            {
+                return Err(reject(SceneProblem::InvalidSurface(node)));
+            }
             if self
-                .plan_spawn_lease(
+                .plan_spawn_lease_on_surface(
                     &mut leases,
                     spawn.template,
                     spawn.house,
-                    position,
+                    (position, node.surface),
                     true,
                     None,
                 )

@@ -25,6 +25,51 @@ impl Sim {
         external_leases: &[(crate::movement::CellLease, crate::movement::GroundAccess)],
         external_births: usize,
     ) -> BucketResult<PreparedWrites> {
+        // Resolve every surface write against the same pre-state. Disable wins,
+        // and Reject wins over Destroy when policies disagree in the same bucket.
+        let mut changes: Vec<_> = writes
+            .iter()
+            .filter(|write| matches!(write.op, Write::SurfaceSpan(..)))
+            .copied()
+            .collect();
+        changes.sort_unstable_by_key(|write| (write.op.field(), write.rule));
+        let mut start = 0;
+        while start < changes.len() {
+            let mut origin = changes[start];
+            let mut end = start + 1;
+            while end < changes.len() && changes[end].op.field() == origin.op.field() {
+                origin.op.merge(changes[end].op);
+                end += 1;
+            }
+            let Write::SurfaceSpan(id, enabled, policy) = origin.op else {
+                unreachable!("surface-only writes");
+            };
+            if enabled != self.surface_passability.span_enabled(id) {
+                let span = &self.rules.surface_spans[id.0 as usize];
+                let width = (i64::from(span.to.0) - i64::from(span.from.0) + 1) as usize;
+                let height = (i64::from(span.to.1) - i64::from(span.from.1) + 1) as usize;
+                // Charge node updates and the link scan before allocating or committing.
+                budget.spend_topology(
+                    width * height + self.rules.surface_links.len() * 2,
+                    origin.rule,
+                )?;
+            }
+            if !enabled && self.surface_passability.span_enabled(id) {
+                let occupants = self.surface_span_occupants(id);
+                budget.spend_topology(occupants.len(), origin.rule)?;
+                if !occupants.is_empty() && policy == engine_schema::OccupiedSurfacePolicy::Reject {
+                    return Err((origin.rule, DiagnosticKind::InvalidTopology));
+                }
+                for entity in occupants {
+                    writes.push(PendingWrite {
+                        target: SlotTarget::Entity(entity),
+                        op: Write::Destroy,
+                        ..origin
+                    });
+                }
+            }
+            start = end;
+        }
         // A weapon stage that commits this bucket owns its fee until this
         // preflight succeeds. Other operations affected by the same writes
         // still receive their normal refund authorization.
@@ -160,6 +205,7 @@ impl Sim {
                     lease
                 } else {
                     crate::movement::CellLease {
+                        surface: engine_map::SurfaceId(0),
                         cell,
                         slot: crate::movement::SubSlot::Whole,
                     }
@@ -235,7 +281,7 @@ impl Sim {
             let mut lease_claims = crate::topology::lease::LeaseTransaction::new(self, &excluded);
             for &(lease, access) in &all_claims {
                 if !lease_claims.claim_exact(lease, access) {
-                    lease_claims.block_whole(lease.cell);
+                    lease_claims.block_whole(lease.node());
                 }
             }
             let mut destinations = Vec::with_capacity(moves.len());
@@ -475,6 +521,12 @@ impl Sim {
                 read += 1;
             }
             match &mut merged.op {
+                // Preview and commit share this final, same-bucket no-op check.
+                Write::SurfaceSpan(id, enabled, _)
+                    if self.surface_passability.span_enabled(*id) == *enabled =>
+                {
+                    continue;
+                }
                 Write::HouseOutcome(outcome) => {
                     let SlotTarget::House(house) = merged.target else {
                         unreachable!("house outcome requires a house target");

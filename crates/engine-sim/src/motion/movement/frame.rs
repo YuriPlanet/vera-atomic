@@ -4,6 +4,8 @@
 //! Per-frame ground movement planning and commit.
 
 use super::*;
+
+mod goal_surface;
 use crate::search::{
     ComponentResult, SEARCH_LIMIT, SearchFailure, SearchProfile, ZoneQueryError, ZoneRequest,
     ZoneWork,
@@ -69,7 +71,7 @@ fn projection_blocked(
     snapshot.select(sim.ground_access(entity), None).is_none()
 }
 
-fn initial_claims(sim: &Sim) -> Vec<(HouseId, CellCoord, u32)> {
+pub(super) fn initial_claims(sim: &Sim) -> Vec<(HouseId, CellCoord, u32)> {
     let mut current: Vec<_> = sim
         .movement
         .units
@@ -115,6 +117,7 @@ impl Movement {
                 surfaces: locomotor.surfaces.0,
                 corner_mode: rules.pathfinding.corner_mode,
                 speed_by_land: &locomotor.speed_by_land,
+                nav_clearance: locomotor.nav_clearance,
             };
             if !self.zones.prewarm(map, &profile) {
                 break;
@@ -171,6 +174,11 @@ impl Sim {
                 continue;
             };
             let access = self.ground_access(entity);
+            let placement = self.movement.anchors[entity.slot as usize]
+                .as_ref()
+                .and_then(|anchor| anchor.placement)
+                .expect("validated ground anchor");
+            let valid_start = self.ground_node_compatible(entity, placement.node());
             let unit = self.movement.units.get_mut(entity.slot).unwrap();
             let requested = unit.chase_destination.unwrap_or_else(|| {
                 unit.orders.front().unwrap().points[unit.orders.front().unwrap().index]
@@ -190,10 +198,28 @@ impl Sim {
                 .is_some_and(|anchor| anchor.nonexclusive);
             let locomotor_index = locomotor.0 as usize;
             let locomotor = &self.rules.locomotors[locomotor_index];
-            if !map.cell(start).is_some_and(|cell| {
-                cell.allows_surface(locomotor.surfaces.0)
-                    && locomotor.speed_by_land[usize::from(cell.land_type)] > 0
-            }) {
+            let surface_target = unit.orders.front().and_then(|order| order.surface);
+            // Preserve teleport operations that stay on the current surface.
+            if locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
+                && surface_target.is_none_or(|surface| surface == placement.surface)
+                && unit.reserved.is_none()
+            {
+                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                let unit = self.movement.units.get_mut(entity.slot).unwrap();
+                unit.request = None;
+                if valid_start {
+                    unit.path.set_single_node(engine_map::SurfaceNode {
+                        surface: placement.surface,
+                        cell: requested,
+                    });
+                    unit.straight = false;
+                } else {
+                    unit.surface_paused = true;
+                    self.movement.active.set(entity.slot as usize, false);
+                }
+                continue;
+            }
+            if !valid_start {
                 self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
                 let unit = self.movement.units.get_mut(entity.slot).unwrap();
                 unit.request = None;
@@ -201,15 +227,114 @@ impl Sim {
                 self.movement.active.set(entity.slot as usize, false);
                 continue;
             }
-            if locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
-                && unit.reserved.is_none()
-            {
-                self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
-                let unit = self.movement.units.get_mut(entity.slot).unwrap();
-                unit.request = None;
-                unit.path.clear();
-                unit.path.push_back(requested);
-                unit.straight = false;
+            if map.has_topology() || placement.surface.0 != 0 || surface_target.is_some() {
+                let start_node = placement.node();
+                let target_node = engine_map::SurfaceNode {
+                    surface: surface_target.unwrap_or(start_node.surface),
+                    cell: requested,
+                };
+                if unit.reserved.is_none()
+                    && self.entities.positions[entity.slot as usize] != home_position
+                {
+                    self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                    let unit = self.movement.units.get_mut(entity.slot).unwrap();
+                    unit.request = None;
+                    unit.path.set_single_node(start_node);
+                    unit.straight = true;
+                    continue;
+                }
+                let urgency = self
+                    .rules
+                    .pathfinding
+                    .replan_urgency_steps
+                    .partition_point(|step| *step <= unit.replans)
+                    .saturating_sub(1)
+                    .min(2);
+                let entry_heading = unit.entry_heading;
+                let speed_by_land = locomotor.speed_by_land;
+                let profile = SearchProfile {
+                    surfaces: locomotor.surfaces.0,
+                    corner_mode: self.rules.pathfinding.corner_mode,
+                    speed_by_land: &speed_by_land,
+                    nav_clearance: locomotor.nav_clearance,
+                };
+                let mut remaining = SEARCH_LIMIT;
+                if let Some((job, probe)) = self.surface_direct_probe(
+                    entity,
+                    (start_node, target_node),
+                    locomotor_index,
+                    remaining,
+                ) {
+                    remaining = probe.remaining;
+                    if probe.clear {
+                        jobs.push(path_search::PathTask {
+                            job: path_search::PathJob {
+                                probe: Some(probe),
+                                ..job
+                            },
+                            corridor: None,
+                        });
+                        continue;
+                    }
+                    self.movement.work.straight_checks += probe.trace_work;
+                    self.movement.work.path_cost_checks += probe.cost_checks;
+                }
+                let (mut projected, mut remaining) = self.surface_target_with_policy(
+                    &map,
+                    entity,
+                    (start_node, target_node),
+                    &profile,
+                    nonexclusive,
+                    urgency,
+                    remaining,
+                    &[],
+                    false,
+                    None,
+                );
+                if projected != Ok(requested) && !jobs.is_empty() {
+                    self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
+                    (projected, remaining) = self.surface_target_with_policy(
+                        &map,
+                        entity,
+                        (start_node, target_node),
+                        &profile,
+                        nonexclusive,
+                        urgency,
+                        remaining,
+                        &[],
+                        false,
+                        None,
+                    );
+                }
+                let target_node = engine_map::SurfaceNode {
+                    cell: projected.unwrap_or(requested),
+                    ..target_node
+                };
+                jobs.push(path_search::PathTask {
+                    job: path_search::PathJob {
+                        entity,
+                        house,
+                        start,
+                        requested,
+                        target: target_node.cell,
+                        old_claim: None,
+                        locomotor: locomotor_index,
+                        nonexclusive,
+                        urgency,
+                        direct: false,
+                        dynamic_unreachable: false,
+                        projected,
+                        remaining,
+                        probe: None,
+                        diagnose_static: projected.is_ok()
+                            && (self.rules.pathfinding.blocked_goal
+                                == engine_schema::BlockedGoal::Adjacent
+                                || self.rules.pathfinding.unreachable_goal
+                                    == engine_schema::UnreachableGoal::Project),
+                        surface: Some((start_node, target_node, entry_heading)),
+                    },
+                    corridor: None,
+                });
                 continue;
             }
             if unit.reserved.is_none()
@@ -218,8 +343,10 @@ impl Sim {
                 self.flush_path_jobs(&mut jobs, &mut claims, &mut deferred);
                 let unit = self.movement.units.get_mut(entity.slot).unwrap();
                 unit.request = None;
-                unit.path.clear();
-                unit.path.push_back(start);
+                unit.path.set_single_node(engine_map::SurfaceNode {
+                    surface: placement.surface,
+                    cell: start,
+                });
                 unit.straight = true;
                 continue;
             }
@@ -227,6 +354,7 @@ impl Sim {
                 surfaces: locomotor.surfaces.0,
                 corner_mode: self.rules.pathfinding.corner_mode,
                 speed_by_land: &locomotor.speed_by_land,
+                nav_clearance: locomotor.nav_clearance,
             };
             let mut zone_work = ZoneWork::default();
             let old_claim =
@@ -307,6 +435,7 @@ impl Sim {
                 surfaces: locomotor.surfaces.0,
                 corner_mode: self.rules.pathfinding.corner_mode,
                 speed_by_land: &locomotor.speed_by_land,
+                nav_clearance: locomotor.nav_clearance,
             };
             // Choose a static candidate before querying structural reachability.
             let mut projected = if needs_projection {
@@ -362,6 +491,8 @@ impl Sim {
                         projected: Ok(requested),
                         remaining: goal_budget,
                         probe: None,
+                        diagnose_static: false,
+                        surface: None,
                     },
                 )
             });
@@ -510,6 +641,8 @@ impl Sim {
                     projected,
                     remaining,
                     probe,
+                    diagnose_static: false,
+                    surface: None,
                 },
                 corridor,
             });
@@ -529,11 +662,16 @@ impl Sim {
             self.commit_motion(delta);
         }
         for MotionDelta { entity, action } in deltas.drain(..) {
-            if let MotionAction::Contact { targets, cell } = action {
-                self.dispatch_contact::<TRACE>(
+            if let MotionAction::Contact {
+                targets,
+                node,
+                via_link,
+            } = action
+            {
+                self.dispatch_contact_node::<TRACE>(
                     entity,
                     targets,
-                    cell,
+                    (node, via_link),
                     &mut contact_budget,
                     frame_derived,
                     frame_fused,
@@ -547,27 +685,48 @@ impl Sim {
             })) = action
                 && self.movement.active.contains(entity.slot as usize)
                 && self.movement.units.get(entity.slot).is_some_and(|unit| {
-                    let Some(&waypoint) = unit.path.front() else {
+                    let Some(waypoint) = unit.path.front_step() else {
                         return false;
                     };
+                    if waypoint.via_link
+                        || waypoint.node.surface != from.surface
+                        || self.movement.anchors[entity.slot as usize]
+                            .as_ref()
+                            .and_then(|anchor| anchor.placement)
+                            .map(|lease| lease.node())
+                            != Some(from)
+                    {
+                        return false;
+                    }
                     let mut next = None;
                     let position = self.entities.positions[entity.slot as usize];
-                    straight::trace(position, straight::center(waypoint), &mut 1, |a, b| {
-                        if a == from {
-                            next = Some(b);
-                        }
-                        false
-                    });
-                    next == Some(to)
+                    straight::trace(
+                        position,
+                        straight::center(waypoint.node.cell),
+                        &mut 1,
+                        |a, b| {
+                            if a == from.cell {
+                                next = Some(b);
+                            }
+                            false
+                        },
+                    );
+                    next == Some(to.cell)
                 })
             {
                 // Protect the actual crossed cells and both sides of each diagonal.
-                let mut forbidden = [from; 13];
-                forbidden[1] = to;
+                let mut forbidden = [from.cell; 13];
+                forbidden[1] = to.cell;
                 let mut count = 2;
-                if from.x != to.x && from.y != to.y {
-                    forbidden[count] = CellCoord { x: from.x, y: to.y };
-                    forbidden[count + 1] = CellCoord { x: to.x, y: from.y };
+                if from.cell.x != to.cell.x && from.cell.y != to.cell.y {
+                    forbidden[count] = CellCoord {
+                        x: from.cell.x,
+                        y: to.cell.y,
+                    };
+                    forbidden[count + 1] = CellCoord {
+                        x: to.cell.x,
+                        y: from.cell.y,
+                    };
                     count += 2;
                 }
                 for cell in lookahead.into_iter().flatten() {

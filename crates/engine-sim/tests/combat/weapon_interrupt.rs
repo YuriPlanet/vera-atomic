@@ -21,7 +21,7 @@ const RULES: &str = "\
 
 #[test]
 fn rejected_orders_keep_charging_and_accepted_orders_cancel_and_refund() {
-    for kind in ["stop", "move", "append"] {
+    for kind in ["stop", "move", "append", "surface", "surface-append"] {
         let moving = kind != "stop";
         let (mut sim, symbols) = setup(RULES);
         let shooter = symbols.template("Shooter").unwrap();
@@ -39,7 +39,17 @@ fn rejected_orders_keep_charging_and_accepted_orders_cancel_and_refund() {
             .expect("weapon charging");
         assert_eq!(sim.counter(ScopeTarget::Entity(ids[0]), wallet), Some(70));
         let order = |house| {
-            if moving {
+            if kind.starts_with("surface") {
+                Command::MoveOnSurface {
+                    house,
+                    entities: vec![ids[0]],
+                    target: engine_map::SurfaceNode {
+                        surface: engine_map::SurfaceId(0),
+                        cell: CellCoord { x: 1, y: 5 },
+                    },
+                    append: kind == "surface-append",
+                }
+            } else if moving {
                 Command::Move {
                     house,
                     entities: vec![ids[0]],

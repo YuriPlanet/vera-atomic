@@ -8,6 +8,7 @@ mod compile;
 mod cycles;
 mod elevation;
 mod encode;
+mod navigation;
 mod ops;
 mod parse;
 mod pathfinding;
@@ -24,6 +25,7 @@ pub use cell_query::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
     CellSelector,
 };
+pub use navigation::{OccupiedSurfacePolicy, SurfaceLinkDef, SurfacePoint, SurfaceSpanDef};
 pub use pathfinding::{BlockedGoal, CornerMode, PathfindingDef, UnreachableGoal};
 pub use structured::RuleField;
 pub use terrain::{LandType, LandTypeMask, SurfaceMask};
@@ -86,6 +88,8 @@ pub enum Kind {
     CellPlacement,
     CellQuery,
     Pathfinding,
+    SurfaceSpan,
+    SurfaceLink,
 }
 pub(crate) fn encode_tables(t: &TypedTables) -> Vec<u8> {
     encode::encode(t)

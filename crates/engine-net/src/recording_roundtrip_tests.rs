@@ -48,6 +48,68 @@ fn recording_path() -> PathBuf {
 }
 
 #[test]
+fn surface_spawn_and_initial_scene_round_trip_from_disk() {
+    let compiled = compile_ini("layers.ini", "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=1,0\nHeight=2\nLandType=Clear\n[Entity:Unit]\n").unwrap();
+    let map = Arc::new(synthetic_map(false));
+    let houses = vec![HouseSetup {
+        side: 0,
+        alliance: 0,
+    }];
+    let template = compiled.symbols.template("Unit").unwrap();
+    let scene = InitialScene {
+        spawns: vec![InitialEntitySpawn {
+            cell: CellCoord { x: 1, y: 0 },
+            template,
+            house: HouseId(0),
+            surface_id: 7,
+            facing: 0,
+            health_override: None,
+        }],
+        ..InitialScene::default()
+    };
+    let setup = vec![Command::SpawnOnSurface {
+        template,
+        house: HouseId(0),
+        position: Position {
+            x: SimFixed::from_bits(1_i64 << 31),
+            y: SimFixed::from_bits(1_i64 << 31),
+        },
+        surface_id: 7,
+    }];
+    let mut sim = Sim::try_start_on_map(
+        compiled.rules.clone(),
+        houses.clone(),
+        Arc::clone(&map),
+        &scene,
+        &setup,
+    )
+    .unwrap();
+    let mut recorder = super::Recorder::new_with_scene(
+        &compiled.rules,
+        Arc::clone(&map),
+        houses,
+        scene.clone(),
+        setup.clone(),
+    )
+    .unwrap();
+    recorder.step(&mut sim, &[]).unwrap();
+    let path = recording_path();
+    recorder.finish().unwrap().write_file(&path).unwrap();
+    let saved = Replay::read_file(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    assert_eq!(saved.world.as_ref().unwrap().scene, scene);
+    assert_eq!(saved.input.setup, setup);
+    assert_eq!(
+        saved
+            .verify_on_map(compiled.rules, map)
+            .unwrap()
+            .last()
+            .copied(),
+        Some(sim.state_hash())
+    );
+}
+
+#[test]
 fn v38_scene_round_trip_and_changed_initial_health_diverges() {
     let compiled = compile_ini("scene.ini", "[Entity:Wall]\nVitality.MaxHP=10\nBlueprint=yes\nFootprint=Rect(1,1)\n[TileResource:Ore]\nCapacity=10\nInterval=100\nCells=Cell(0,0,1)\n").unwrap();
     let map = Arc::new(synthetic_map(false));
@@ -63,6 +125,7 @@ fn v38_scene_round_trip_and_changed_initial_health_diverges() {
             amount: 3,
         }],
         spawns: vec![InitialEntitySpawn {
+            surface_id: 0,
             cell: CellCoord { x: 3, y: 3 },
             template: compiled.symbols.template("Wall").unwrap(),
             house: HouseId(0),
@@ -92,7 +155,7 @@ fn v38_scene_round_trip_and_changed_initial_health_diverges() {
     let path = recording_path();
     replay.write_file(&path).unwrap();
     let bytes = fs::read(&path).unwrap();
-    assert_eq!(bytes[7], 44);
+    assert_eq!(bytes[7], 45);
     let mut saved = Replay::read_file(&path).unwrap();
     fs::remove_file(path).unwrap();
     assert_eq!(saved.world.as_ref().unwrap().scene, scene);
@@ -265,4 +328,89 @@ fn historical_input_reports_divergence_if_it_depends_on_unbounded_formation_fall
         replay.verify_on_map(compiled.rules, map),
         Err(ReplayError::Diverged { frame: 1, .. })
     ));
+}
+
+#[test]
+fn layered_move_and_surface_events_round_trip_with_each_frame_hash() {
+    let ini = "\
+[SurfaceSpan:Gate]\nSurfaceId=7\nFrom=1,0\nTo=1,0\nHeight=0\nLandType=Clear\n\
+[SurfaceSpan:Arrival]\nSurfaceId=7\nFrom=2,0\nTo=2,0\nHeight=0\nLandType=Clear\n\
+[SurfaceLink:Tunnel]\nFrom=0,0,0\nTo=2,0,7\n\
+[Locomotor:Drive]\nMode=GroundTrack\nSpeed=1\n\
+[Entity:Mover]\nLocomotor=Drive\n\
+[Entity:Clock]\nOccupiesCell=no\nEvents=Arm,Close,Open\n\
+[Counter:Changes]\nScope=House\nMin=0\nMax=2\nInitial=0\n\
+[Event:Arm]\nEvent=OnSpawn\nEffect=Eff_SignalAfter(Self,Close,2),Eff_SignalAfter(Self,Open,7)\n\
+[Event:Close]\nEvent=OnCustomSignal(Close)\nEffect=Eff_SetSurfaceSpan(Gate,false,Reject),Eff_AddCounter(OwnerHouse,Changes,1)\n\
+[Event:Open]\nEvent=OnCustomSignal(Open)\nEffect=Eff_SetSurfaceSpan(Gate,true,Reject),Eff_AddCounter(OwnerHouse,Changes,1)\n";
+    let compiled = compile_ini("layered-replay.ini", ini).unwrap();
+    let mover = compiled.symbols.template("Mover").unwrap();
+    let clock = compiled.symbols.template("Clock").unwrap();
+    let changes = compiled.symbols.counter("Changes").unwrap();
+    let spawn = |template, x| InitialEntitySpawn {
+        cell: CellCoord { x, y: 0 },
+        template,
+        house: HouseId(0),
+        surface_id: 0,
+        facing: 0,
+        health_override: None,
+    };
+    let scene = InitialScene {
+        spawns: vec![spawn(mover, 0), spawn(clock, 4)],
+        ..InitialScene::default()
+    };
+    let map = Arc::new(synthetic_map(false));
+    let houses = vec![HouseSetup {
+        side: 0,
+        alliance: 0,
+    }];
+    let mut sim = Sim::try_start_on_map(
+        compiled.rules.clone(),
+        houses.clone(),
+        Arc::clone(&map),
+        &scene,
+        &[],
+    )
+    .unwrap();
+    let entity = sim
+        .entities()
+        .find(|&id| sim.template(id) == Some(mover))
+        .unwrap();
+    let command = Command::MoveOnSurface {
+        house: HouseId(0),
+        entities: vec![entity],
+        target: engine_map::SurfaceNode {
+            surface: engine_map::SurfaceId(7),
+            cell: CellCoord { x: 2, y: 0 },
+        },
+        append: false,
+    };
+    let mut recorder =
+        super::Recorder::new_with_scene(&compiled.rules, Arc::clone(&map), houses, scene, vec![])
+            .unwrap();
+    let mut expected = Vec::new();
+    for frame in 0..15 {
+        let commands = if frame == 0 {
+            std::slice::from_ref(&command)
+        } else {
+            &[]
+        };
+        recorder.step(&mut sim, commands).unwrap();
+        expected.push(sim.state_hash());
+    }
+    assert_eq!(sim.spatial_pose(entity).unwrap().surface_id, 7);
+    assert_eq!(
+        sim.position(entity).unwrap().cell_floor(),
+        CellCoord { x: 2, y: 0 }
+    );
+    assert_eq!(
+        sim.counter(ScopeTarget::House(HouseId(0)), changes),
+        Some(2)
+    );
+    let path = recording_path();
+    recorder.finish().unwrap().write_file(&path).unwrap();
+    let saved = Replay::read_file(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    assert_eq!(saved.input.frames[0], [command]);
+    assert_eq!(saved.verify_on_map(compiled.rules, map).unwrap(), expected);
 }

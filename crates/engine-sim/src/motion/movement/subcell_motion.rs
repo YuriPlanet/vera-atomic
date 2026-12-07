@@ -89,6 +89,7 @@ mod tests {
                             };
                             let start = slot_center(
                                 CellLease {
+                                    surface: engine_map::SurfaceId(0),
                                     cell: from,
                                     slot: SubSlot::Shared(source),
                                 },
@@ -97,6 +98,7 @@ mod tests {
                             .unwrap();
                             let target = slot_center(
                                 CellLease {
+                                    surface: engine_map::SurfaceId(0),
                                     cell: to,
                                     slot: SubSlot::Shared(destination),
                                 },

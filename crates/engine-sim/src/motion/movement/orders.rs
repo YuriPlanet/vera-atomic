@@ -6,6 +6,79 @@
 use super::*;
 
 impl Sim {
+    pub(crate) fn issue_surface_movement(
+        &mut self,
+        house: HouseId,
+        entities: &[SlotHandle],
+        target: engine_map::SurfaceNode,
+        append: bool,
+    ) -> bool {
+        let Some(map) = self.map.clone() else {
+            self.reject_move();
+            return false;
+        };
+        if house.0 as usize >= self.houses.len()
+            || entities.is_empty()
+            || map
+                .bounds()
+                .and_then(|bounds| bounds.index(target.cell))
+                .is_none()
+        {
+            self.reject_move();
+            return false;
+        }
+        let mut actors = entities.to_vec();
+        actors.sort_unstable();
+        if actors.windows(2).any(|pair| pair[0] == pair[1])
+            || actors.iter().any(|&entity| {
+                !self.movement_actor_valid_on_surface(house, entity)
+                    || (append
+                        && self.movement.units.get(entity.slot).is_some_and(|unit| {
+                            unit.orders
+                                .iter()
+                                .map(|order| order.points.len())
+                                .sum::<usize>()
+                                >= MAX_WAYPOINTS
+                        }))
+            })
+        {
+            self.reject_move();
+            return false;
+        }
+        if actors.len() > 1 {
+            if target.surface.0 == 0
+                && actors
+                    .iter()
+                    .all(|entity| self.entities.surfaces[entity.slot as usize] == 0)
+            {
+                return self.issue_movement_kind(
+                    house,
+                    &actors,
+                    &[target.cell],
+                    append,
+                    OrderKind::Move,
+                );
+            }
+            return self.issue_layered_formation(
+                &map,
+                &actors,
+                &[target.cell],
+                append,
+                OrderKind::Move,
+                Some(target.surface),
+            );
+        }
+        let entity = actors[0];
+        self.install_movement_order_on_surface(
+            entity,
+            vec![target.cell],
+            append,
+            OrderKind::Move,
+            Some(target.surface),
+        );
+        self.movement.work.orders_accepted += 1;
+        true
+    }
     /// Scatter checks four adjacent cells per actor in stable handle order.
     pub(crate) fn issue_scatter(&mut self, house: HouseId, entities: &[SlotHandle]) {
         if self.map.is_none() || house.0 as usize >= self.houses.len() || entities.is_empty() {
@@ -60,7 +133,8 @@ impl Sim {
                 let Some(grid_index) = bounds.index(cell) else {
                     continue;
                 };
-                if map.can_cross_surfaces(origin, cell, locomotor.surfaces.0)
+                if crate::search::clearance_ok(map, cell, locomotor.nav_clearance)
+                    && map.can_cross_surfaces(origin, cell, locomotor.surfaces.0)
                     && map.cell(cell).is_some_and(|terrain| {
                         locomotor
                             .speed_by_land
@@ -109,6 +183,15 @@ impl Sim {
     }
 
     pub(super) fn movement_actor_valid(&self, house: HouseId, entity: SlotHandle) -> bool {
+        self.movement_actor_valid_on_surface(house, entity)
+            && self.entities.surfaces[entity.slot as usize] == 0
+    }
+
+    pub(super) fn movement_actor_valid_on_surface(
+        &self,
+        house: HouseId,
+        entity: SlotHandle,
+    ) -> bool {
         if !self.is_alive_slot(entity)
             || self
                 .entities
@@ -134,7 +217,14 @@ impl Sim {
     }
 
     pub(crate) fn commit_prepared_movement(&mut self, entity: SlotHandle, destination: CellCoord) {
-        self.install_movement_order(entity, vec![destination], false, OrderKind::Move);
+        let surface = engine_map::SurfaceId(self.entities.surfaces[entity.slot as usize]);
+        self.install_movement_order_on_surface(
+            entity,
+            vec![destination],
+            false,
+            OrderKind::Move,
+            (surface.0 != 0).then_some(surface),
+        );
         self.movement.work.orders_accepted += 1;
     }
 
@@ -144,6 +234,17 @@ impl Sim {
         points: Vec<CellCoord>,
         append: bool,
         kind: OrderKind,
+    ) {
+        self.install_movement_order_on_surface(entity, points, append, kind, None);
+    }
+
+    pub(super) fn install_movement_order_on_surface(
+        &mut self,
+        entity: SlotHandle,
+        points: Vec<CellCoord>,
+        append: bool,
+        kind: OrderKind,
+        surface: Option<engine_map::SurfaceId>,
     ) {
         if !append {
             self.clear_force_attack(entity);
@@ -187,6 +288,7 @@ impl Sim {
             unit.projected_goal = None;
         }
         unit.orders.push_back(Order {
+            surface,
             points,
             kind,
             index: 0,

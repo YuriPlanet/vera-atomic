@@ -125,6 +125,7 @@ impl Sim {
                                         |cell| {
                                             (
                                                 crate::movement::CellLease {
+                                                    surface: engine_map::SurfaceId(0),
                                                     cell,
                                                     slot: crate::movement::SubSlot::Whole,
                                                 },

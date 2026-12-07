@@ -6,6 +6,9 @@
 
 use std::fmt;
 
+mod topology;
+pub use topology::{NodeIndex, SurfaceCell, SurfaceId, SurfaceLink, SurfaceNode};
+
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CellCoord {
     pub x: i32,
@@ -138,6 +141,7 @@ pub struct StaticMap {
     min_chunk: (i32, i32),
     chunk_height: usize,
     chunks: Vec<Option<Box<[Slot; 64]>>>,
+    topology: topology::Topology,
 }
 fn locate(c: CellCoord) -> ((i32, i32), usize) {
     (
@@ -207,6 +211,7 @@ impl StaticMap {
             }
             chunk[index] = Slot::from_cell(cell);
         }
+        map.rebuild_clearance();
         Ok(map)
     }
     pub fn bounds(&self) -> Option<CellBounds> {
@@ -322,7 +327,7 @@ impl StaticMap {
                 hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
             }
         }
-        hash
+        self.hash_topology(hash)
     }
 }
 

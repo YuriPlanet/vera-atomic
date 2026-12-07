@@ -45,6 +45,7 @@ impl Sim {
         let target = if shared {
             slot_center(
                 CellLease {
+                    surface: engine_map::SurfaceId(0),
                     cell: to,
                     slot: placement.slot,
                 },
@@ -97,7 +98,7 @@ impl Sim {
                     b,
                     locomotor.surfaces.0,
                     &locomotor.speed_by_land,
-                    self.rules.pathfinding.corner_mode,
+                    (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
                     |cell| {
                         if shared && cell == b {
                             !same_slot_available
@@ -118,7 +119,7 @@ impl Sim {
                         b,
                         locomotor.surfaces.0,
                         &locomotor.speed_by_land,
-                        self.rules.pathfinding.corner_mode,
+                        (locomotor.nav_clearance, self.rules.pathfinding.corner_mode),
                         |_| false,
                     )
                 {
@@ -155,10 +156,26 @@ impl Sim {
                         }
                         if contact_target.is_none() && !contact_deferred && !contact_unserviceable {
                             yield_request = Some(YieldRequest {
-                                from: a,
-                                to: b,
-                                blocked,
-                                lookahead: kinematics::lookahead(unit, current, b),
+                                from: engine_map::SurfaceNode {
+                                    surface: engine_map::SurfaceId(0),
+                                    cell: a,
+                                },
+                                to: engine_map::SurfaceNode {
+                                    surface: engine_map::SurfaceId(0),
+                                    cell: b,
+                                },
+                                blocked: engine_map::SurfaceNode {
+                                    surface: engine_map::SurfaceId(0),
+                                    cell: blocked,
+                                },
+                                lookahead: kinematics::lookahead(
+                                    unit,
+                                    current,
+                                    engine_map::SurfaceNode {
+                                        surface: engine_map::SurfaceId(0),
+                                        cell: b,
+                                    },
+                                ),
                             });
                         }
                     }
@@ -197,7 +214,14 @@ impl Sim {
         } else if contact_deferred {
             MotionAction::ContactDeferred
         } else if let Some((targets, cell)) = contact_target {
-            MotionAction::Contact { targets, cell }
+            MotionAction::Contact {
+                targets,
+                node: engine_map::SurfaceNode {
+                    surface: engine_map::SurfaceId(0),
+                    cell,
+                },
+                via_link: false,
+            }
         } else if let Some(request) = yield_request {
             MotionAction::Blocked(Some(request))
         } else if !clear || !attachments_fit {
@@ -208,6 +232,7 @@ impl Sim {
                     let mut previous = placement;
                     for cell in crossed.into_iter().flatten() {
                         let lease = CellLease {
+                            surface: engine_map::SurfaceId(0),
                             cell,
                             slot: placement.slot,
                         };

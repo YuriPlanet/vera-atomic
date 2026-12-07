@@ -96,6 +96,19 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
                 out.extend_from_slice(&position.x.to_bits().to_le_bytes());
                 out.extend_from_slice(&position.y.to_bits().to_le_bytes());
             }
+            Command::SpawnOnSurface {
+                template,
+                house,
+                position,
+                surface_id,
+            } => {
+                out.push(18);
+                u32_to(out, template.0);
+                u32_to(out, house.0);
+                out.extend_from_slice(&position.x.to_bits().to_le_bytes());
+                out.extend_from_slice(&position.y.to_bits().to_le_bytes());
+                out.extend_from_slice(&surface_id.to_le_bytes());
+            }
             Command::Despawn { entity } => {
                 out.push(1);
                 u64_to(out, entity.to_wire());
@@ -126,6 +139,19 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
                 out.push(u8::from(*append));
                 handles_to(out, entities)?;
                 cell_to(out, *target);
+            }
+            Command::MoveOnSurface {
+                house,
+                entities,
+                target,
+                append,
+            } => {
+                out.push(19);
+                u32_to(out, house.0);
+                out.push(u8::from(*append));
+                handles_to(out, entities)?;
+                cell_to(out, target.cell);
+                out.extend_from_slice(&target.surface.0.to_le_bytes());
             }
             Command::Patrol {
                 house,
@@ -265,7 +291,9 @@ fn validate_references(command: &Command) -> io::Result<()> {
     let bad_house = |house: &HouseId| house.0 >= MAX_PLAYERS;
     let bad_handle = |entity: &EntityId| EntityId::from_wire(entity.to_wire()).is_none();
     let bad = match command {
-        Command::Spawn { house, .. } | Command::SetAlliance { house, .. } => bad_house(house),
+        Command::Spawn { house, .. }
+        | Command::SpawnOnSurface { house, .. }
+        | Command::SetAlliance { house, .. } => bad_house(house),
         Command::Despawn { entity } => bad_handle(entity),
         Command::AddCounter { target, .. } => match target {
             ScopeTarget::House(house) => bad_house(house),
@@ -273,6 +301,9 @@ fn validate_references(command: &Command) -> io::Result<()> {
             _ => false,
         },
         Command::Move {
+            house, entities, ..
+        }
+        | Command::MoveOnSurface {
             house, entities, ..
         }
         | Command::Patrol {
@@ -386,6 +417,15 @@ impl Input<'_> {
     }
     pub(super) fn command(&mut self) -> io::Result<Command> {
         match self.u8()? {
+            18 => Ok(Command::SpawnOnSurface {
+                template: TemplateId(self.u32()?),
+                house: self.house()?,
+                position: Position {
+                    x: SimFixed::from_bits(self.i64()?),
+                    y: SimFixed::from_bits(self.i64()?),
+                },
+                surface_id: u16::from_le_bytes(self.take()?),
+            }),
             0 => Ok(Command::Spawn {
                 template: TemplateId(self.u32()?),
                 house: self.house()?,
@@ -406,6 +446,19 @@ impl Input<'_> {
                 house: self.house()?,
                 alliance: self.u32()?,
             }),
+            19 => {
+                let house = self.house()?;
+                let append = self.bool()?;
+                let entities = self.list(MAX_ENTITIES, Self::handle)?;
+                let cell = self.cell()?;
+                let surface = engine_map::SurfaceId(u16::from_le_bytes(self.take()?));
+                Ok(Command::MoveOnSurface {
+                    house,
+                    append,
+                    entities,
+                    target: engine_map::SurfaceNode { surface, cell },
+                })
+            }
             4 => {
                 let house = self.house()?;
                 let append = self.bool()?;

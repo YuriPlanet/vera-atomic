@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VERA Atomic Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Trusted scene layout introduced in V38 and retained in V41.
+//! Trusted scene layout with surface IDs in the current V45 format.
 
 use super::*;
 use engine_sim::{
@@ -33,6 +33,7 @@ pub(super) fn write(out: &mut Vec<u8>, scene: &InitialScene) -> io::Result<()> {
         out.extend_from_slice(&item.cell.y.to_le_bytes());
         u32_to(out, item.template.0);
         u32_to(out, item.house.0);
+        out.extend_from_slice(&item.surface_id.to_le_bytes());
         out.extend_from_slice(&item.facing.to_le_bytes());
         out.push(u8::from(item.health_override.is_some()));
         if let Some(hp) = item.health_override {
@@ -57,6 +58,7 @@ pub(super) fn read(input: &mut Input<'_>) -> io::Result<InitialScene> {
             cell: r.cell()?,
             template: TemplateId(r.u32()?),
             house: r.house()?,
+            surface_id: u16::from_le_bytes(r.take()?),
             facing: u16::from_le_bytes(r.take()?),
             health_override: if r.bool()? { Some(r.i64()?) } else { None },
         })

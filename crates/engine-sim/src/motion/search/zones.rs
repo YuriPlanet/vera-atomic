@@ -6,6 +6,8 @@
 use super::{NEIGHBORS, SearchFailure, SearchProfile};
 use engine_map::{CellBounds, CellCoord, StaticMap};
 mod chunks;
+mod labels;
+mod surface_chunks;
 pub(crate) use chunks::{ChunkCorridor, ComponentResult, ZoneQueryError, ZoneRequest};
 
 const CACHE_CAPACITY: usize = 8;
@@ -21,6 +23,7 @@ pub(crate) struct ZoneWork {
 struct Zones {
     surfaces: u8,
     mask: u16,
+    nav_clearance: u8,
     loose: bool,
     labels: Vec<u32>,
 }
@@ -31,6 +34,7 @@ pub(crate) struct ZoneCache {
     next: usize,
     queue: Vec<u32>,
     chunks: chunks::ChunkCache,
+    surface_chunks: surface_chunks::SurfaceChunkCache,
 }
 
 fn coord(bounds: CellBounds, index: usize) -> CellCoord {
@@ -50,10 +54,11 @@ fn mask(profile: &SearchProfile<'_>) -> u16 {
     result
 }
 
-fn available(map: &StaticMap, cell: CellCoord, surfaces: u8, mask: u16) -> bool {
-    map.cell(cell).is_some_and(|terrain| {
-        terrain.allows_surface(surfaces) && mask & (1 << terrain.land_type) != 0
-    })
+fn available(map: &StaticMap, cell: CellCoord, surfaces: u8, mask: u16, nav_clearance: u8) -> bool {
+    super::clearance_ok(map, cell, nav_clearance)
+        && map.cell(cell).is_some_and(|terrain| {
+            terrain.allows_surface(surfaces) && mask & (1 << terrain.land_type) != 0
+        })
 }
 
 fn can_cross_mask(
@@ -63,13 +68,25 @@ fn can_cross_mask(
     surfaces: u8,
     mask: u16,
     mode: engine_schema::CornerMode,
+    nav_clearance: u8,
 ) -> bool {
     map.can_cross_surfaces_with_corner(from, to, surfaces, mode == engine_schema::CornerMode::Loose)
         && (from.x == to.x
             || from.y == to.y
             || mode == engine_schema::CornerMode::Loose
-            || (available(map, CellCoord { x: from.x, y: to.y }, surfaces, mask)
-                && available(map, CellCoord { x: to.x, y: from.y }, surfaces, mask)))
+            || (available(
+                map,
+                CellCoord { x: from.x, y: to.y },
+                surfaces,
+                mask,
+                nav_clearance,
+            ) && available(
+                map,
+                CellCoord { x: to.x, y: from.y },
+                surfaces,
+                mask,
+                nav_clearance,
+            )))
 }
 
 fn build(
@@ -83,7 +100,9 @@ fn build(
     let mut label = 0_u32;
     for index in 0..bounds.len() {
         let cell = coord(bounds, index);
-        if labels[index] != 0 || !available(map, cell, profile.surfaces, mask) {
+        if labels[index] != 0
+            || !available(map, cell, profile.surfaces, mask, profile.nav_clearance)
+        {
             continue;
         }
         label += 1;
@@ -112,8 +131,16 @@ fn build(
                 };
                 let next_index = next_index.as_usize();
                 if labels[next_index] != 0
-                    || !available(map, next, profile.surfaces, mask)
-                    || !can_cross_mask(map, cell, next, profile.surfaces, mask, profile.corner_mode)
+                    || !available(map, next, profile.surfaces, mask, profile.nav_clearance)
+                    || !can_cross_mask(
+                        map,
+                        cell,
+                        next,
+                        profile.surfaces,
+                        mask,
+                        profile.corner_mode,
+                        profile.nav_clearance,
+                    )
                 {
                     continue;
                 }
@@ -125,12 +152,30 @@ fn build(
     Zones {
         surfaces: profile.surfaces & 3,
         mask,
+        nav_clearance: profile.nav_clearance,
         loose: profile.corner_mode == engine_schema::CornerMode::Loose,
         labels,
     }
 }
 
 impl ZoneCache {
+    pub(crate) fn mark_surface_change(&mut self, node: engine_map::SurfaceNode) {
+        self.surface_chunks.mark_dirty(node);
+    }
+
+    pub(crate) fn surface_reachable(
+        &mut self,
+        map: &StaticMap,
+        (start, target): (engine_map::SurfaceNode, engine_map::SurfaceNode),
+        profile: &SearchProfile<'_>,
+        enabled: impl Fn(engine_map::SurfaceNode) -> bool,
+        budget: &mut usize,
+        built_chunks: &mut usize,
+    ) -> Result<bool, SearchFailure> {
+        self.surface_chunks
+            .reachable(map, (start, target), profile, enabled, budget, built_chunks)
+    }
+
     pub(crate) fn mark_structural_change(&mut self, cell: CellCoord) {
         self.chunks.mark_dirty(cell);
     }
@@ -158,6 +203,7 @@ impl ZoneCache {
         if self.entries.iter().any(|entry| {
             entry.mask == key
                 && entry.surfaces == profile.surfaces & 3
+                && entry.nav_clearance == profile.nav_clearance
                 && entry.loose == (profile.corner_mode == engine_schema::CornerMode::Loose)
         }) {
             0
@@ -171,10 +217,12 @@ impl ZoneCache {
         for entry in &self.entries {
             h.u8(entry.surfaces);
             h.u32(u32::from(entry.mask));
+            h.u8(entry.nav_clearance);
             h.u8(u8::from(entry.loose));
         }
         h.u64(self.next as u64);
         self.chunks.hash(h);
+        self.surface_chunks.hash(h);
     }
 
     fn ensure(
@@ -188,6 +236,7 @@ impl ZoneCache {
         if let Some(index) = self.entries.iter().position(|entry| {
             entry.mask == key
                 && entry.surfaces == profile.surfaces & 3
+                && entry.nav_clearance == profile.nav_clearance
                 && entry.loose == (profile.corner_mode == engine_schema::CornerMode::Loose)
         }) {
             return index;
@@ -424,7 +473,8 @@ mod tests {
                 &SearchProfile {
                     surfaces: 1,
                     corner_mode: engine_schema::CornerMode::Strict,
-                    speed_by_land: &speeds
+                    speed_by_land: &speeds,
+                    nav_clearance: 1,
                 },
                 |point| point == cell(-1, 0),
                 &mut work
@@ -443,7 +493,8 @@ mod tests {
                 &SearchProfile {
                     surfaces: 1,
                     corner_mode: engine_schema::CornerMode::Strict,
-                    speed_by_land: &speeds
+                    speed_by_land: &speeds,
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut work
@@ -461,7 +512,8 @@ mod tests {
                 &SearchProfile {
                     surfaces: 1,
                     corner_mode: engine_schema::CornerMode::Strict,
-                    speed_by_land: &speeds
+                    speed_by_land: &speeds,
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut work
@@ -489,7 +541,8 @@ mod tests {
                 &SearchProfile {
                     surfaces: 1,
                     corner_mode: engine_schema::CornerMode::Strict,
-                    speed_by_land: &[1; 9]
+                    speed_by_land: &[1; 9],
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut work
@@ -519,7 +572,8 @@ mod tests {
                     &SearchProfile {
                         surfaces: 1,
                         corner_mode: engine_schema::CornerMode::Strict,
-                        speed_by_land: &speeds
+                        speed_by_land: &speeds,
+                        nav_clearance: 1,
                     },
                     |_| false,
                     &mut work
@@ -539,7 +593,8 @@ mod tests {
                 &SearchProfile {
                     surfaces: 1,
                     corner_mode: engine_schema::CornerMode::Strict,
-                    speed_by_land: &speeds
+                    speed_by_land: &speeds,
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut work
@@ -572,7 +627,8 @@ mod tests {
                 &SearchProfile {
                     surfaces: 1,
                     corner_mode: engine_schema::CornerMode::Strict,
-                    speed_by_land: &speeds
+                    speed_by_land: &speeds,
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut work
@@ -598,7 +654,8 @@ mod tests {
                 &SearchProfile {
                     surfaces: 1,
                     corner_mode: engine_schema::CornerMode::Strict,
-                    speed_by_land: &speeds
+                    speed_by_land: &speeds,
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut work
@@ -632,7 +689,8 @@ mod tests {
                 &SearchProfile {
                     surfaces: 1,
                     corner_mode: engine_schema::CornerMode::Strict,
-                    speed_by_land: &[1; 9]
+                    speed_by_land: &[1; 9],
+                    nav_clearance: 1,
                 },
                 |_| false,
                 &mut work

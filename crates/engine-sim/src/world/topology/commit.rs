@@ -91,7 +91,11 @@ impl Sim {
             );
         } else if self.map.is_some() {
             if self.nonexclusive_template(template) {
-                self.movement.spawn_with_occupancy(entity, position, false);
+                self.movement.spawn_nonexclusive_surface(
+                    entity,
+                    position,
+                    engine_map::SurfaceId(self.entities.surfaces[entity.slot as usize]),
+                );
                 self.add_nonexclusive_at(entity, position.cell_floor());
                 return;
             }
@@ -150,7 +154,6 @@ impl Sim {
             && !state.blueprint
             && let Some(pose) = self.spatial_pose_slot(entity)
             && pose.layer == Layer::Ground
-            && pose.surface_id == 0
         {
             self.remove_nonexclusive_at(entity, pose.position.cell_floor());
         }

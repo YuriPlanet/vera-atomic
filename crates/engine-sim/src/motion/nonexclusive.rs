@@ -10,39 +10,58 @@ pub(crate) const CONTACT_WORK_PER_FRAME: usize = 65_536;
 
 pub(crate) struct Nonexclusive {
     cells: SparseCellGrid<SlotHandle>,
+    map: Option<std::sync::Arc<StaticMap>>,
 }
 
 impl Nonexclusive {
-    pub(crate) fn new(map: Option<&StaticMap>) -> Self {
+    pub(crate) fn new(map: Option<std::sync::Arc<StaticMap>>) -> Self {
+        let bounds = map.as_deref().and_then(StaticMap::bounds);
+        let capacity = map.as_deref().map_or(0, StaticMap::node_slots);
         Self {
-            cells: SparseCellGrid::new(map.and_then(StaticMap::bounds)),
+            cells: SparseCellGrid::with_capacity(bounds, capacity),
+            map,
         }
     }
 
-    fn insert(&mut self, cell: CellCoord, entity: SlotHandle) {
-        let Some(index) = self.cells.index(cell) else {
+    fn index(&self, node: engine_map::SurfaceNode) -> Option<usize> {
+        if node.surface.0 == 0 {
+            self.cells.index(node.cell)
+        } else {
+            self.map
+                .as_deref()?
+                .node_index(node)
+                .map(|index| index.as_usize())
+        }
+    }
+
+    fn insert(&mut self, node: engine_map::SurfaceNode, entity: SlotHandle) {
+        let Some(index) = self.index(node) else {
             return;
         };
         self.cells
             .get_or_insert_with(index, entity, |handle| *handle, || entity);
     }
 
-    fn remove(&mut self, cell: CellCoord, entity: SlotHandle) {
-        if let Some(index) = self.cells.index(cell) {
+    fn remove(&mut self, node: engine_map::SurfaceNode, entity: SlotHandle) {
+        if let Some(index) = self.index(node) {
             self.cells.remove(index, entity, |handle| *handle);
         }
     }
 
-    fn entries(&self, cell: CellCoord) -> &[SlotHandle] {
-        self.cells
-            .index(cell)
+    pub(crate) fn entries(&self, node: engine_map::SurfaceNode) -> &[SlotHandle] {
+        self.index(node)
             .map_or(&[], |index| self.cells.entries(index))
     }
 }
 
 impl Sim {
     pub(crate) fn nonexclusive_cell_empty(&self, cell: CellCoord) -> bool {
-        self.nonexclusive.entries(cell).is_empty()
+        self.nonexclusive
+            .entries(engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(0),
+                cell,
+            })
+            .is_empty()
     }
     pub(crate) fn nonexclusive_template(&self, template: TemplateId) -> bool {
         self.rules.templates()[template.0 as usize].occupancy == CellOccupancy::NonExclusive
@@ -54,25 +73,45 @@ impl Sim {
     }
 
     pub(crate) fn add_nonexclusive_at(&mut self, entity: SlotHandle, cell: CellCoord) {
+        let surface = engine_map::SurfaceId(self.entities.surfaces[entity.slot as usize]);
+        self.add_nonexclusive_node(entity, engine_map::SurfaceNode { surface, cell });
+    }
+    pub(crate) fn add_nonexclusive_node(
+        &mut self,
+        entity: SlotHandle,
+        node: engine_map::SurfaceNode,
+    ) {
+        let cell = node.cell;
         if !self.nonexclusive_entity(entity) {
             return;
         }
         let template = self.entities.templates[entity.slot as usize];
         if let Some(cells) = self.template_cells(template, cell) {
             for cell in cells {
-                self.nonexclusive.insert(cell, entity);
+                self.nonexclusive
+                    .insert(engine_map::SurfaceNode { cell, ..node }, entity);
             }
         }
     }
 
     pub(crate) fn remove_nonexclusive_at(&mut self, entity: SlotHandle, cell: CellCoord) {
+        let surface = engine_map::SurfaceId(self.entities.surfaces[entity.slot as usize]);
+        self.remove_nonexclusive_node(entity, engine_map::SurfaceNode { surface, cell });
+    }
+    pub(crate) fn remove_nonexclusive_node(
+        &mut self,
+        entity: SlotHandle,
+        node: engine_map::SurfaceNode,
+    ) {
+        let cell = node.cell;
         if !self.nonexclusive_entity(entity) {
             return;
         }
         let template = self.entities.templates[entity.slot as usize];
         if let Some(cells) = self.template_cells(template, cell) {
             for cell in cells {
-                self.nonexclusive.remove(cell, entity);
+                self.nonexclusive
+                    .remove(engine_map::SurfaceNode { cell, ..node }, entity);
             }
         }
     }
@@ -88,17 +127,25 @@ impl Sim {
         if !self.event_rules.tracks_cell_contacts || !self.is_alive_slot(actor) {
             return Ok(Vec::new());
         }
+        let node = engine_map::SurfaceNode {
+            surface: engine_map::SurfaceId(self.entities.surfaces[actor.slot as usize]),
+            cell,
+        };
         let mut pairs = Vec::new();
         let mut actor_pairs = Vec::new();
         let actor_nonexclusive = self.nonexclusive_entity(actor);
-        for &receiver in self.nonexclusive.entries(cell) {
+        for &receiver in self.nonexclusive.entries(node) {
             self.consider_contact(receiver, actor, cell, &mut pairs, work)?;
             if actor_nonexclusive {
                 self.consider_contact(actor, receiver, cell, &mut actor_pairs, work)?;
             }
         }
         if actor_nonexclusive {
-            for other in self.actual_ground_occupants(cell).into_iter().flatten() {
+            for other in self
+                .actual_ground_occupants_node(node)
+                .into_iter()
+                .flatten()
+            {
                 let old_len = actor_pairs.len();
                 self.consider_contact(actor, other, cell, &mut actor_pairs, work)?;
                 if actor_pairs.len() != old_len {
@@ -135,16 +182,31 @@ impl Sim {
         departing.dedup();
         let mut placed: Vec<_> = arrivals
             .iter()
-            .map(|&(entity, cell)| (cell, entity))
+            .map(|&(entity, cell)| {
+                (
+                    engine_map::SurfaceNode {
+                        surface: engine_map::SurfaceId(
+                            self.entities
+                                .surfaces
+                                .get(entity.slot as usize)
+                                .copied()
+                                .unwrap_or(0),
+                        ),
+                        cell,
+                    },
+                    entity,
+                )
+            })
             .collect();
         placed.sort_unstable();
         placed.dedup();
         let mut pairs = Vec::new();
-        for &(cell, actor) in &placed {
+        for &(node, actor) in &placed {
+            let cell = node.cell;
             if !self.is_alive_slot(actor) {
                 continue;
             }
-            for &receiver in self.nonexclusive.entries(cell) {
+            for &receiver in self.nonexclusive.entries(node) {
                 *work = work.checked_sub(1).ok_or(())?;
                 if departing.binary_search(&receiver).is_ok() {
                     continue;
@@ -155,15 +217,19 @@ impl Sim {
                 }
             }
             if self.nonexclusive_entity(actor) {
-                for other in self.actual_ground_occupants(cell).into_iter().flatten() {
+                for other in self
+                    .actual_ground_occupants_node(node)
+                    .into_iter()
+                    .flatten()
+                {
                     *work = work.checked_sub(1).ok_or(())?;
                     if departing.binary_search(&other).is_err() {
                         self.consider_contact(actor, other, cell, &mut pairs, work)?;
                     }
                 }
             }
-            let first = placed.partition_point(|entry| entry.0 < cell);
-            let last = placed.partition_point(|entry| entry.0 <= cell);
+            let first = placed.partition_point(|entry| entry.0 < node);
+            let last = placed.partition_point(|entry| entry.0 <= node);
             for &(_, other) in &placed[first..last] {
                 *work = work.checked_sub(1).ok_or(())?;
                 if self.nonexclusive_entity(other) {

@@ -24,6 +24,8 @@ pub(super) struct PathJob {
     pub projected: Result<CellCoord, SearchFailure>,
     pub remaining: usize,
     pub probe: Option<DirectProbe>,
+    pub diagnose_static: bool,
+    pub surface: Option<(engine_map::SurfaceNode, engine_map::SurfaceNode, Option<u8>)>,
 }
 
 #[derive(Clone, Copy)]
@@ -41,10 +43,12 @@ pub(super) struct PathTask {
 
 pub(super) struct PathResult {
     pub job: PathJob,
-    pub route: VecDeque<CellCoord>,
+    pub route: super::route::Route,
     pub result: Result<(), SearchFailure>,
     pub direct: bool,
     pub dynamic_blocked: bool,
+    pub static_unreachable: Option<bool>,
+    pub remaining: usize,
     pub ran_astar: bool,
     pub corridor_search: bool,
     pub corridor_fallback: bool,
@@ -53,6 +57,7 @@ pub(super) struct PathResult {
     pub trace_work: usize,
     pub smooth_checks: usize,
     pub astar_pops: usize,
+    pub link_checks: usize,
 }
 
 /// A shared straight segment preserves its current slot offset at every cell.
@@ -77,6 +82,7 @@ fn direct_geometry(
     }
     let destination = subcell::slot_center(
         CellLease {
+            surface: engine_map::SurfaceId(0),
             cell: job.target,
             slot: placement.slot,
         },
@@ -170,6 +176,7 @@ pub(super) fn probe_direct(sim: &Sim, job: PathJob) -> DirectProbe {
         surfaces: locomotor.surfaces.0,
         corner_mode: sim.rules.pathfinding.corner_mode,
         speed_by_land: &locomotor.speed_by_land,
+        nav_clearance: locomotor.nav_clearance,
     };
     let context = path_cost::PathCostContext {
         mover: job.entity,
@@ -206,7 +213,7 @@ pub(super) fn probe_direct(sim: &Sim, job: PathJob) -> DirectProbe {
                 to,
                 locomotor.surfaces.0,
                 &locomotor.speed_by_land,
-                profile.corner_mode,
+                (locomotor.nav_clearance, profile.corner_mode),
                 |cell| {
                     direct_blocked(
                         sim,
@@ -237,15 +244,149 @@ pub(super) fn probe_direct(sim: &Sim, job: PathJob) -> DirectProbe {
     }
 }
 
+/// Bounded, read-only exact reachability for projection and formation matching.
+pub(super) fn static_surface_reachable(
+    sim: &Sim,
+    search: &mut SearchWorkspace,
+    mover: SlotHandle,
+    nodes: (engine_map::SurfaceNode, engine_map::SurfaceNode, Option<u8>),
+    profile: &SearchProfile<'_>,
+    (remaining, checks, path): (
+        &mut usize,
+        &mut usize,
+        &mut VecDeque<crate::search::SurfacePathStep>,
+    ),
+) -> Result<bool, SearchFailure> {
+    let Some(map) = sim.map.as_ref() else {
+        return Ok(false);
+    };
+    let Some(locomotor) = sim
+        .effective_ground_locomotor(mover)
+        .ok()
+        .flatten()
+        .and_then(|id| sim.rules.locomotors.get(id.0 as usize))
+    else {
+        return Ok(false);
+    };
+    let nonexclusive = sim.nonexclusive_entity(mover);
+    let result = search.surface.find_surface_path(
+        map,
+        (
+            nodes,
+            locomotor.mode == Some(engine_schema::LocomotorMode::Teleport),
+        ),
+        (profile, &sim.rules.pathfinding),
+        (
+            |node| sim.surface_enabled(node),
+            |node, side, budget: &mut usize| {
+                *budget = budget.checked_sub(1).ok_or(SearchFailure::Budget)?;
+                *checks += 1;
+                if nonexclusive {
+                    return Ok(Some((0, 0)));
+                }
+                let structural = if node.surface.0 == 0 {
+                    sim.movement.occupancy.is_structural(node.cell)
+                } else {
+                    let mut structural = false;
+                    for (index, occupant) in sim
+                        .movement
+                        .occupants_node(node)
+                        .into_iter()
+                        .flatten()
+                        .enumerate()
+                    {
+                        if index > 0 {
+                            *budget = budget.checked_sub(1).ok_or(SearchFailure::Budget)?;
+                            *checks += 1;
+                        }
+                        let template = sim.entities.templates[occupant.slot as usize];
+                        let footprint = sim.rules.templates()[template.0 as usize].footprint.len();
+                        structural |= footprint > 1
+                            || (sim.ground_access(occupant).slots
+                                == engine_schema::SubCellSlots::One
+                                && matches!(sim.effective_ground_locomotor(occupant), Ok(None)));
+                    }
+                    structural
+                };
+                if !structural {
+                    return Ok(Some((0, 0)));
+                }
+                if side || locomotor.crush_tags.is_empty() {
+                    return Ok(None);
+                }
+                let before = *budget;
+                let candidates = sim.contact_candidates_fresh_node(mover, node, budget);
+                *checks += before - *budget;
+                let candidates = candidates.map_err(|_| SearchFailure::Budget)?;
+                let blocked = candidates.is_none_or(|targets| {
+                    targets
+                        .iter()
+                        .any(|target| sim.has_attempted_contact_node(mover, node, *target))
+                });
+                Ok((!blocked).then_some((0, 0)))
+            },
+        ),
+        remaining,
+        path,
+    );
+    match result {
+        Ok(()) => Ok(true),
+        Err(SearchFailure::NoPath) => Ok(false),
+        Err(SearchFailure::Budget) => Err(SearchFailure::Budget),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn smooth_flat_route(
+    sim: &Sim,
+    job: PathJob,
+    context: &path_cost::PathCostContext<'_>,
+    remaining: usize,
+    cost_checks: &mut usize,
+    hits: &std::cell::Cell<usize>,
+    cache: &mut PathCostCache,
+    route: &mut VecDeque<CellCoord>,
+) -> usize {
+    if !job.nonexclusive && context.access.slots != engine_schema::SubCellSlots::One {
+        return 0;
+    }
+    let map = sim.map.as_ref().expect("ground search has a map");
+    let locomotor = &sim.rules.locomotors[job.locomotor];
+    let budget = std::cell::Cell::new(remaining);
+    let checks = std::cell::Cell::new(*cost_checks);
+    let work = smooth_path(
+        map,
+        job.start,
+        context.profile,
+        |cell| {
+            if !job.nonexclusive && sim.movement.cell_occupied(cell) {
+                return true;
+            }
+            let mut left = budget.get();
+            let mut count = checks.get();
+            let cost = cached_cost(sim, context, cell, &mut left, &mut count, hits, cache);
+            budget.set(left);
+            checks.set(count);
+            !matches!(cost, Ok(Some((0, 0))))
+        },
+        |from, to| kinematics::slope_factor(map, locomotor, from, to) == 1_i64 << 32,
+        route,
+    );
+    *cost_checks = checks.get();
+    work
+}
+
 pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) -> PathResult {
     let job = task.job;
     if let Some(probe) = job.probe.filter(|probe| probe.clear) {
         return PathResult {
             job,
-            route: VecDeque::from([job.target]),
+            route: super::route::Route::Flat(VecDeque::from([job.target])),
             result: Ok(()),
             direct: true,
             dynamic_blocked: false,
+            static_unreachable: None,
+            remaining: probe.remaining,
             ran_astar: false,
             corridor_search: false,
             corridor_fallback: false,
@@ -254,6 +395,7 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
             trace_work: probe.trace_work,
             smooth_checks: 0,
             astar_pops: 0,
+            link_checks: 0,
         };
     }
     let map = sim.map.as_ref().expect("ground search has a map");
@@ -262,7 +404,141 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
         surfaces: locomotor.surfaces.0,
         corner_mode: sim.rules.pathfinding.corner_mode,
         speed_by_land: &locomotor.speed_by_land,
+        nav_clearance: locomotor.nav_clearance,
     };
+    if let Some(nodes) = job.surface {
+        let mut route = VecDeque::new();
+        let mut remaining = job.remaining;
+        let mut checks = 0usize;
+        let mut hits = 0usize;
+        let mut dynamic_blocked = false;
+        let mut cache = std::mem::take(&mut search.cost_cache);
+        cache.begin(map.node_slots());
+        let context = path_cost::PathCostContext {
+            mover: job.entity,
+            excluded: &[],
+            profile: &profile,
+            nonexclusive: job.nonexclusive,
+            urgency: job.urgency,
+            access: sim.ground_access(job.entity),
+        };
+        let result = if let Err(error) = job.projected {
+            Err(error)
+        } else {
+            search.surface.find_surface_path(
+                map,
+                (
+                    nodes,
+                    locomotor.mode == Some(engine_schema::LocomotorMode::Teleport),
+                ),
+                (&profile, &sim.rules.pathfinding),
+                (
+                    |node| sim.surface_enabled(node),
+                    |node, side, budget: &mut usize| {
+                        if side {
+                            *budget = budget.checked_sub(1).ok_or(SearchFailure::Budget)?;
+                            checks += 1;
+                            let open = job.nonexclusive
+                                || !sim.movement.cell_snapshot_node(node).is_occupied();
+                            return Ok(open.then_some((0, 0)));
+                        }
+                        let index = map
+                            .node_index(node)
+                            .expect("search nodes are map indexed")
+                            .as_usize();
+                        let value = if let Some(value) = cache.get(index) {
+                            *budget = budget.checked_sub(1).ok_or(SearchFailure::Budget)?;
+                            checks += 1;
+                            hits += 1;
+                            value
+                        } else {
+                            let value =
+                                sim.path_cell_cost_node(&context, node, budget, &mut checks)?;
+                            cache.insert(index, value);
+                            value
+                        };
+                        dynamic_blocked |= value.is_none();
+                        Ok(value)
+                    },
+                ),
+                &mut remaining,
+                &mut route,
+            )
+        };
+        let mut astar_pops = if job.projected.is_ok() {
+            search.surface.pops()
+        } else {
+            0
+        };
+        let mut link_checks = if job.projected.is_ok() {
+            search.surface.link_checks()
+        } else {
+            0
+        };
+        let mut static_unreachable = None;
+        if job.diagnose_static && result == Err(SearchFailure::NoPath) {
+            let static_result = static_surface_reachable(
+                sim,
+                search,
+                job.entity,
+                nodes,
+                &profile,
+                (&mut remaining, &mut checks, &mut route),
+            );
+            astar_pops += search.surface.pops();
+            link_checks += search.surface.link_checks();
+            static_unreachable = match static_result {
+                Ok(reachable) => Some(!reachable),
+                Err(SearchFailure::Budget | SearchFailure::NoPath) => None,
+            };
+        }
+        if result.is_err() {
+            route.clear();
+        }
+        let flat = result.is_ok()
+            && nodes.0.surface.0 == 0
+            && route
+                .iter()
+                .all(|step| step.node.surface.0 == 0 && !step.via_link);
+        let mut smooth_checks = 0;
+        let route = if flat {
+            let mut cells = route.into_iter().map(|step| step.node.cell).collect();
+            let cache_hits = std::cell::Cell::new(hits);
+            smooth_checks = smooth_flat_route(
+                sim,
+                job,
+                &context,
+                remaining,
+                &mut checks,
+                &cache_hits,
+                &mut cache,
+                &mut cells,
+            );
+            hits = cache_hits.get();
+            super::route::Route::Flat(cells)
+        } else {
+            super::route::Route::Surface(route)
+        };
+        search.cost_cache = cache;
+        return PathResult {
+            job,
+            route,
+            result,
+            direct: false,
+            dynamic_blocked,
+            static_unreachable,
+            remaining,
+            ran_astar: true,
+            corridor_search: false,
+            corridor_fallback: false,
+            cost_checks: checks,
+            cache_hits: hits,
+            trace_work: 0,
+            smooth_checks,
+            astar_pops,
+            link_checks,
+        };
+    }
     let context = path_cost::PathCostContext {
         mover: job.entity,
         excluded: &[],
@@ -300,7 +576,7 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
                         to,
                         profile.surfaces,
                         profile.speed_by_land,
-                        profile.corner_mode,
+                        (profile.nav_clearance, profile.corner_mode),
                         |cell| {
                             direct_blocked(
                                 sim,
@@ -404,42 +680,29 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
         route.clear();
     }
     let astar_pops = (astar_budget - remaining).saturating_sub(cost_checks - astar_cost_checks);
-    let mut smooth_checks = 0;
-    if result.is_ok()
-        && !direct
-        && (job.nonexclusive || context.access.slots == engine_schema::SubCellSlots::One)
-    {
-        let budget = std::cell::Cell::new(remaining);
-        let checks = std::cell::Cell::new(cost_checks);
-        smooth_checks = smooth_path(
-            map,
-            job.start,
-            &profile,
-            |cell| {
-                if !job.nonexclusive && sim.movement.cell_occupied(cell) {
-                    return true;
-                }
-                let mut left = budget.get();
-                let mut count = checks.get();
-                let cost = cached_cost(
-                    sim, &context, cell, &mut left, &mut count, &hits, &mut cache,
-                );
-                budget.set(left);
-                checks.set(count);
-                !matches!(cost, Ok(Some((0, 0))))
-            },
-            |from, to| kinematics::slope_factor(map, locomotor, from, to) == 1_i64 << 32,
+    let smooth_checks = if result.is_ok() && !direct {
+        smooth_flat_route(
+            sim,
+            job,
+            &context,
+            remaining,
+            &mut cost_checks,
+            &hits,
+            &mut cache,
             &mut route,
-        );
-        cost_checks = checks.get();
-    }
+        )
+    } else {
+        0
+    };
     search.cost_cache = cache;
     PathResult {
         job,
-        route,
+        route: super::route::Route::Flat(route),
         result,
         direct,
         dynamic_blocked: dynamic_blocked.get(),
+        static_unreachable: None,
+        remaining,
         ran_astar,
         corridor_search,
         corridor_fallback,
@@ -448,6 +711,7 @@ pub(super) fn solve(sim: &Sim, task: &PathTask, search: &mut SearchWorkspace) ->
         trace_work,
         smooth_checks,
         astar_pops,
+        link_checks: 0,
     }
 }
 

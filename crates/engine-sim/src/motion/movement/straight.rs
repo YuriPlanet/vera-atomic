@@ -10,20 +10,25 @@ pub(crate) fn open_cross_configured(
     to: CellCoord,
     surfaces: u8,
     speed_by_land: &[i64; 9],
-    corner_mode: engine_schema::CornerMode,
+    navigation: (u8, engine_schema::CornerMode),
     mut occupied: impl FnMut(CellCoord) -> bool,
 ) -> bool {
+    let (nav_clearance, corner_mode) = navigation;
     let terrain_available = |cell| {
+        if !crate::search::clearance_ok(map, cell, nav_clearance) {
+            return false;
+        }
         map.cell(cell).is_some_and(|terrain| {
             terrain.allows_surface(surfaces) && speed_by_land[usize::from(terrain.land_type)] > 0
         })
     };
     let mut available = |cell| {
-        map.cell(cell).is_some_and(|terrain| {
-            terrain.allows_surface(surfaces)
-                && speed_by_land[usize::from(terrain.land_type)] > 0
-                && !occupied(cell)
-        })
+        crate::search::clearance_ok(map, cell, nav_clearance)
+            && map.cell(cell).is_some_and(|terrain| {
+                terrain.allows_surface(surfaces)
+                    && speed_by_land[usize::from(terrain.land_type)] > 0
+                    && !occupied(cell)
+            })
     };
     map.can_cross_surfaces_with_corner(
         from,

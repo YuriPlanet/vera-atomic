@@ -10,11 +10,7 @@ use super::{CACHE_CAPACITY, SearchFailure, SearchProfile, ZoneWork, mask};
 use crate::SlotHandle;
 use engine_map::{CellBounds, CellCoord, StaticMap};
 
-const SIDE: usize = 8;
-const CELLS: usize = SIDE * SIDE;
-// Structural scan, terrain scan, and the applicable flood edges.
-const BUILD_CARDINAL_WORK: usize = CELLS * 6;
-const BUILD_DIAGONAL_WORK: usize = CELLS * 10;
+use super::labels::{self, BUILD_CARDINAL_WORK, BUILD_DIAGONAL_WORK, CELLS, SIDE};
 // Reserve the complete 3x3 halo for every predecessor before enqueueing it.
 const HALO_WORK: usize = 9;
 
@@ -39,6 +35,7 @@ struct Entry {
     columns: usize,
     surfaces: u8,
     mask: u16,
+    nav_clearance: u8,
     corner_mode: engine_schema::CornerMode,
     chunks: Vec<Chunk>,
     clean_fingerprint: u64,
@@ -187,6 +184,7 @@ struct ActiveQuery {
     requested: CellCoord,
     surfaces: u8,
     mask: u16,
+    nav_clearance: u8,
     corner_mode: engine_schema::CornerMode,
     head: usize,
     queue_hash: u64,
@@ -222,59 +220,25 @@ fn clean_key(index: usize) -> u64 {
 }
 
 fn build(map: &StaticMap, entry: &Entry, chunk: usize, blocked: u64) -> [u8; CELLS] {
-    let mut labels = [0_u8; CELLS];
-    let mut queue = [0_u8; CELLS];
-    let mut next_label = 0_u8;
-    for first in 0..CELLS {
-        let cell = point(entry.bounds, entry.columns, chunk, first);
-        if labels[first] != 0
-            || blocked & (1_u64 << first) != 0
-            || !super::available(map, cell, entry.surfaces, entry.mask)
-        {
-            continue;
-        }
-        next_label += 1;
-        labels[first] = next_label;
-        queue[0] = first as u8;
-        let (mut head, mut end) = (0, 1);
-        while head < end {
-            let offset = queue[head] as usize;
-            head += 1;
+    labels::build(
+        entry.corner_mode != engine_schema::CornerMode::Strict,
+        |offset| {
             let cell = point(entry.bounds, entry.columns, chunk, offset);
-            let (x, y) = (offset % SIDE, offset / SIDE);
-            let neighbors = if entry.corner_mode == engine_schema::CornerMode::Strict {
-                &super::NEIGHBORS[..4]
-            } else {
-                &super::NEIGHBORS[..]
-            };
-            for &(dx, dy) in neighbors {
-                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                if !(0..SIDE as i32).contains(&nx) || !(0..SIDE as i32).contains(&ny) {
-                    continue;
-                }
-                let to = ny as usize * SIDE + nx as usize;
-                let target = point(entry.bounds, entry.columns, chunk, to);
-                if labels[to] != 0
-                    || blocked & (1_u64 << to) != 0
-                    || !super::available(map, target, entry.surfaces, entry.mask)
-                    || !super::can_cross_mask(
-                        map,
-                        cell,
-                        target,
-                        entry.surfaces,
-                        entry.mask,
-                        entry.corner_mode,
-                    )
-                {
-                    continue;
-                }
-                labels[to] = next_label;
-                queue[end] = to as u8;
-                end += 1;
-            }
-        }
-    }
-    labels
+            blocked & (1_u64 << offset) == 0
+                && super::available(map, cell, entry.surfaces, entry.mask, entry.nav_clearance)
+        },
+        |from, to| {
+            super::can_cross_mask(
+                map,
+                point(entry.bounds, entry.columns, chunk, from),
+                point(entry.bounds, entry.columns, chunk, to),
+                entry.surfaces,
+                entry.mask,
+                entry.corner_mode,
+                entry.nav_clearance,
+            )
+        },
+    )
 }
 
 impl ChunkCache {
@@ -333,6 +297,7 @@ impl ChunkCache {
         for entry in &self.entries {
             h.u8(entry.surfaces);
             h.u32(u32::from(entry.mask));
+            h.u8(entry.nav_clearance);
             h.u8(entry.corner_mode as u8);
             h.u64(entry.clean_fingerprint);
         }
@@ -351,6 +316,7 @@ impl ChunkCache {
             h.u32(active.requested.y as u32);
             h.u8(active.surfaces);
             h.u32(u32::from(active.mask));
+            h.u8(active.nav_clearance);
             h.u8(active.corner_mode as u8);
             h.u64(active.head as u64);
             h.u64(active.queue_hash);
@@ -366,6 +332,7 @@ impl ChunkCache {
             entry.bounds == bounds
                 && entry.surfaces == surfaces
                 && entry.mask == key
+                && entry.nav_clearance == profile.nav_clearance
                 && entry.corner_mode == profile.corner_mode
         }) {
             return index;
@@ -377,6 +344,7 @@ impl ChunkCache {
             columns,
             surfaces,
             mask: key,
+            nav_clearance: profile.nav_clearance,
             corner_mode: profile.corner_mode,
             chunks: vec![Chunk::default(); columns * rows],
             clean_fingerprint: 0,
@@ -477,6 +445,7 @@ impl ChunkCache {
                 && active.requested == requested
                 && active.surfaces == profile.surfaces & 3
                 && active.mask == mask(profile)
+                && active.nav_clearance == profile.nav_clearance
                 && active.corner_mode == profile.corner_mode
         });
         if self.active.is_some() && !can_resume {
@@ -550,6 +519,7 @@ impl ChunkCache {
                     requested,
                     surfaces: profile.surfaces & 3,
                     mask: mask(profile),
+                    nav_clearance: profile.nav_clearance,
                     corner_mode: profile.corner_mode,
                     head: 0,
                     queue_hash: queue_hash(0xcbf29ce484222325, first_chunk, first, usize::MAX),
@@ -589,6 +559,7 @@ impl ChunkCache {
                             profile.surfaces,
                             mask(profile),
                             profile.corner_mode,
+                            profile.nav_clearance,
                         )
                     {
                         continue;

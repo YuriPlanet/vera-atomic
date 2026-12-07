@@ -95,6 +95,7 @@ impl Sim {
                 if cell != lease.cell {
                     claims.push((
                         movement::CellLease {
+                            surface: engine_map::SurfaceId(0),
                             cell,
                             slot: movement::SubSlot::Whole,
                         },
@@ -293,24 +294,53 @@ impl Sim {
             })
             .collect()
     }
-    fn template_terrain_allows(&self, template: TemplateId, center: CellCoord) -> bool {
-        let Some(map) = self.map.as_ref() else {
-            return true;
+    fn template_terrain_cell_allows(
+        &self,
+        template: TemplateId,
+        cell: CellCoord,
+        blueprint: bool,
+    ) -> bool {
+        self.template_terrain_node_allows(
+            template,
+            engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(0),
+                cell,
+            },
+            blueprint,
+        )
+    }
+
+    fn template_terrain_node_allows(
+        &self,
+        template: TemplateId,
+        node: engine_map::SurfaceNode,
+        blueprint: bool,
+    ) -> bool {
+        let Some(terrain) = self.map.as_ref().and_then(|map| map.surface_cell(node)) else {
+            return false;
         };
         let def = &self.rules.templates()[template.0 as usize];
-        let locomotor = def
-            .locomotor
+        let locomotor = (!blueprint)
+            .then_some(def.locomotor)
+            .flatten()
             .and_then(|id| self.rules.locomotors.get(id.0 as usize));
-        let surface_neutral = self.nonexclusive_template(template) && locomotor.is_none();
-        let center_allowed = map.cell(center).is_some_and(|cell| {
-            if surface_neutral {
-                !cell.blocked
-            } else {
-                movement::terrain_allows(locomotor, cell)
-            }
-        });
-        center_allowed
-            && def
+        if let Some(profile) = locomotor {
+            movement::terrain_allows(Some(profile), terrain)
+        } else if let Some(surfaces) = def.footprint_surfaces {
+            terrain.allows_surface(surfaces.0)
+        } else if self.nonexclusive_template(template) && !blueprint {
+            !terrain.blocked
+        } else {
+            terrain.allows_surface(engine_schema::SurfaceMask::GROUND.0)
+        }
+    }
+
+    fn template_terrain_allows(&self, template: TemplateId, center: CellCoord) -> bool {
+        if self.map.is_none() {
+            return true;
+        }
+        self.template_terrain_cell_allows(template, center, false)
+            && self.rules.templates()[template.0 as usize]
                 .footprint
                 .iter()
                 .filter(|&&offset| offset != (0, 0))
@@ -320,13 +350,7 @@ impl Sim {
                         .checked_add(x)
                         .zip(center.y.checked_add(y))
                         .is_some_and(|(x, y)| {
-                            map.cell(CellCoord { x, y }).is_some_and(|c| {
-                                if surface_neutral {
-                                    !c.blocked
-                                } else {
-                                    c.allows_surface(1)
-                                }
-                            })
+                            self.template_terrain_cell_allows(template, CellCoord { x, y }, false)
                         })
                 })
     }

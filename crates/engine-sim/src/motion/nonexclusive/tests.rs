@@ -33,6 +33,7 @@ fn batch_contacts_use_all_new_cells_and_charge_before_publishing() {
         .unwrap(),
     );
     let spawn = |x, template| InitialEntitySpawn {
+        surface_id: 0,
         cell: CellCoord { x, y: 0 },
         template,
         house: HouseId(0),
@@ -169,4 +170,79 @@ fn nonexclusive_arrival_contacts_every_actual_subcell_in_slot_order() {
         handles[..5]
     );
     assert!(sim.cell_contact_events(actor, cell, None, &mut 4).is_err());
+}
+
+#[test]
+fn contact_queries_and_batch_use_surface_node_identity() {
+    let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=1,0\nHeight=2\nLandType=Clear\n\
+[Counter:Score]\nScope=House\nMin=0\nMax=10\nInitial=0\n\
+[Entity:Receiver]\nOccupiesCell=no\nEvents=Touch\n[Entity:Unit]\n\
+[Event:Touch]\nEvent=OnCellContact\nEffect=Eff_AddCounter(CasterHouse,Score,1)\n";
+    let compiled = compile_ini("contact-layers.ini", ini).unwrap();
+    let terrain = TerrainCell {
+        height: 0,
+        blocked: false,
+        edges: 15,
+        land_type: 0,
+    };
+    let map = Arc::new(
+        StaticMap::from_cells((0..2).map(|x| (CellCoord { x, y: 0 }, terrain)).collect()).unwrap(),
+    );
+    let cell = CellCoord { x: 0, y: 0 };
+    let unit = compiled.symbols.template("Unit").unwrap();
+    let receiver = compiled.symbols.template("Receiver").unwrap();
+    let spawn = |surface_id, template| InitialEntitySpawn {
+        cell,
+        surface_id,
+        template,
+        house: HouseId(0),
+        facing: 0,
+        health_override: None,
+    };
+    let scene = InitialScene {
+        spawns: vec![spawn(0, unit), spawn(7, unit), spawn(7, receiver)],
+        ..InitialScene::default()
+    };
+    let sim = Sim::try_start_on_map(
+        compiled.rules,
+        vec![HouseSetup {
+            side: 0,
+            alliance: 0,
+        }],
+        map,
+        &scene,
+        &[],
+    )
+    .unwrap();
+    let entities: Vec<_> = sim
+        .entities()
+        .map(|id| sim.registry.get(id).unwrap())
+        .collect();
+    let ground = entities[0];
+    let deck = entities[1];
+    let receiver = entities[2];
+    assert!(
+        sim.cell_contact_events(ground, cell, None, &mut 100)
+            .unwrap()
+            .is_empty()
+    );
+    let events = sim.cell_contact_events(deck, cell, None, &mut 100).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        (events[0].subject, events[0].source),
+        (SlotTarget::Entity(receiver), Some(deck))
+    );
+    let events = sim
+        .cell_contact_batch(
+            &entities,
+            &[(ground, cell), (deck, cell), (receiver, cell)],
+            None,
+            &mut 1000,
+        )
+        .unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        (events[0].subject, events[0].source),
+        (SlotTarget::Entity(receiver), Some(deck))
+    );
 }

@@ -21,6 +21,7 @@ impl Movement {
             };
             h.u8(1);
             hash_lease_option(h, unit.reserved);
+            h.u8(unit.entry_heading.unwrap_or(8));
             h.u8(unit.straight as u8);
             if let Some(goal) = unit.projected_goal {
                 h.u8(1);
@@ -74,12 +75,32 @@ impl Movement {
                 None => h.u8(0),
             }
             h.u64(unit.path.len() as u64);
-            for &cell in &unit.path {
-                hash_cell(h, cell);
+            match &unit.path {
+                super::route::Route::Flat(path) => {
+                    h.u8(0);
+                    for &cell in path {
+                        hash_cell(h, cell);
+                    }
+                }
+                super::route::Route::Surface(path) => {
+                    h.u8(1);
+                    for step in path {
+                        hash_cell(h, step.node.cell);
+                        h.u32(u32::from(step.node.surface.0));
+                        h.u8(u8::from(step.via_link));
+                    }
+                }
             }
             h.u64(unit.orders.len() as u64);
             for order in &unit.orders {
                 h.u8(order.kind as u8);
+                match order.surface {
+                    Some(surface) => {
+                        h.u8(1);
+                        h.u32(u32::from(surface.0));
+                    }
+                    None => h.u8(0),
+                }
                 h.u8(order.forward_yield_used as u8);
                 h.u64(order.index as u64);
                 h.u64(order.points.len() as u64);
@@ -103,6 +124,7 @@ fn hash_lease_option(h: &mut crate::hash::Fnv, lease: Option<CellLease>) {
         Some(lease) => {
             h.u8(1);
             hash_cell(h, lease.cell);
+            h.u32(u32::from(lease.surface.0));
             match lease.slot {
                 SubSlot::Whole => h.u8(0),
                 SubSlot::Shared(index) => {

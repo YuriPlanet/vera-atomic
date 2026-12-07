@@ -60,6 +60,7 @@ impl Sim {
                 surfaces: locomotor.surfaces.0,
                 corner_mode: self.rules.pathfinding.corner_mode,
                 speed_by_land: &locomotor.speed_by_land,
+                nav_clearance: locomotor.nav_clearance,
             };
             let mut order: Vec<_> = (0..candidates.len()).collect();
             order.sort_unstable_by_key(|&index| {
@@ -78,13 +79,15 @@ impl Sim {
                     budget_failure = true;
                     break;
                 }
-                if !map.cell(candidate).is_some_and(|terrain| {
-                    terrain.allows_surface(profile.surfaces)
-                        && profile
-                            .speed_by_land
-                            .get(usize::from(terrain.land_type))
-                            .is_some_and(|&speed| speed > 0)
-                }) {
+                if !crate::search::clearance_ok(map, candidate, profile.nav_clearance)
+                    || !map.cell(candidate).is_some_and(|terrain| {
+                        terrain.allows_surface(profile.surfaces)
+                            && profile
+                                .speed_by_land
+                                .get(usize::from(terrain.land_type))
+                                .is_some_and(|&speed| speed > 0)
+                    })
+                {
                     continue;
                 }
                 if bounds.index(candidate).is_none() {
@@ -129,7 +132,7 @@ impl Sim {
                                 to,
                                 profile.surfaces,
                                 profile.speed_by_land,
-                                profile.corner_mode,
+                                (profile.nav_clearance, profile.corner_mode),
                                 |cell| self.movement.occupancy.is_structural(cell),
                             )
                         },
@@ -257,6 +260,17 @@ impl Sim {
             })
             .collect();
         let exclusive_layouts: Vec<_> = exclusive.iter().map(|&actor| layouts[actor]).collect();
+        let exclusive_clearances: Vec<_> = exclusive
+            .iter()
+            .map(|&actor| {
+                let id = self
+                    .effective_ground_locomotor(source[actor])
+                    .ok()
+                    .flatten()
+                    .expect("validated actor");
+                self.rules.locomotors[id.0 as usize].nav_clearance
+            })
+            .collect();
         let exclusive_masks: Vec<_> = exclusive
             .iter()
             .map(|&actor| {
@@ -277,6 +291,7 @@ impl Sim {
         let mut matcher = FormationMatcher::new(
             &exclusive_masks,
             &exclusive_layouts,
+            &exclusive_clearances,
             vec![None; exclusive.len()],
             map,
         );
@@ -295,7 +310,7 @@ impl Sim {
             if claim_formation_slot(snapshot, accesses[actor]) {
                 matcher.preassign(
                     matched_actor,
-                    class,
+                    matcher.class(map, target, class),
                     target,
                     exclusive_masks[matched_actor],
                     layouts[actor],
@@ -332,7 +347,7 @@ impl Sim {
                 if claim_formation_slot(snapshot, accesses[actor]) {
                     matcher.preassign(
                         matched_actor,
-                        class,
+                        matcher.class(map, candidate, class),
                         candidate,
                         exclusive_masks[matched_actor],
                         layouts[actor],
@@ -354,6 +369,10 @@ impl Sim {
                     continue;
                 };
                 let snapshot = formation_snapshot(self, &mut snapshots, members, candidate);
+                let class = matcher.class(map, candidate, class);
+                if !matcher.accepts(class) {
+                    continue;
+                }
                 while claim_formation_slot(snapshot, access) {
                     if formation_spend(&mut checked).is_err()
                         || matcher.offer(candidate, class, &mut checked).is_err()

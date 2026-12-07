@@ -45,7 +45,7 @@ pub(crate) fn smooth_path(
                     next,
                     profile.surfaces,
                     profile.speed_by_land,
-                    profile.corner_mode,
+                    (profile.nav_clearance, profile.corner_mode),
                     &mut occupied,
                 )
             {
@@ -101,7 +101,7 @@ pub(crate) fn smooth_path(
                             to,
                             profile.surfaces,
                             profile.speed_by_land,
-                            profile.corner_mode,
+                            (profile.nav_clearance, profile.corner_mode),
                             &mut occupied,
                         )
                 },
@@ -167,6 +167,7 @@ mod tests {
             surfaces: 1,
             corner_mode: engine_schema::CornerMode::Strict,
             speed_by_land: &[1; 9],
+            nav_clearance: 1,
         };
         let occupied = |point| point == cell(2, 1);
         let work = smooth_path(&map, cell(0, 0), &profile, occupied, |_, _| true, &mut path);
@@ -185,7 +186,7 @@ mod tests {
                     b,
                     1,
                     &[1; 9],
-                    engine_schema::CornerMode::Strict,
+                    (1, engine_schema::CornerMode::Strict),
                     occupied
                 )
             ));
@@ -200,6 +201,7 @@ mod tests {
         let mut path: VecDeque<_> = (1..512).map(|x| cell(x, 0)).collect();
         let profile = SearchProfile {
             surfaces: 1,
+            nav_clearance: 1,
             corner_mode: engine_schema::CornerMode::Strict,
             speed_by_land: &[1; 9],
         };
@@ -229,6 +231,7 @@ mod tests {
             surfaces: 1,
             corner_mode: engine_schema::CornerMode::Strict,
             speed_by_land: &[1; 9],
+            nav_clearance: 1,
         };
         assert_eq!(
             smooth_path(
@@ -254,6 +257,7 @@ mod tests {
         .unwrap();
         let profile = SearchProfile {
             surfaces: 1,
+            nav_clearance: 1,
             corner_mode: engine_schema::CornerMode::Strict,
             speed_by_land: &[1; 9],
         };
