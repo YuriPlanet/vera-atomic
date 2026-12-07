@@ -1,6 +1,6 @@
 # VERA Atomic 架构图
 
-> M4c-1 本机验收格式为 Rules V26 / State Hash V35 / Replay V33；双平台 CI 尚待验收，窗口操作和图形设备表现尚待实测。
+> 当前格式基线为 Rules V32 / State Hash V44 / Replay V43。历史双平台规模回放见[路线图](roadmap.md#当前基线与阶段总览)。本次源码整理的完整门禁、逐帧回放和 CI 以本批 PR 的门禁记录为准。
 
 箭头表示已接通的数据流。后续接入点见[路线图](roadmap.md)。
 
@@ -10,15 +10,15 @@ flowchart TB
         Layered["分层 INI · compile_layers"] --> Compiler["共享的 INI 编译器<br/>合并、展开预设、校验引用"]
         Prototype["单份 INI · compile_ini"] --> Compiler
         Compiler --> Rules["Rules<br/>强类型规则表"]
-        Rules --> Binary["版本化数值编码 V26"]
+        Rules --> Binary["版本化数值编码 V32"]
         Compiler --> Symbols["源位置与符号表"]
     end
 
     Math["engine-math<br/>Q32.32 定点数"] --> Sim
     Rules --> Gate["仿真能力检查<br/>实体、事件、计数器、状态与瓦片资源 ID"] --> Sim["engine-sim<br/>共享效果事务 · 技能与生产调度<br/>空间查询 · 容器、挂点和占位"]
-    Log["录像 V33 · 初始场景<br/>规则和地图摘要 · 逐帧指令与哈希"] --> Net["engine-net<br/>离线录制与校验"]
+    Log["录像 V43 · 初始场景<br/>规则和地图摘要 · 逐帧指令与哈希"] --> Net["engine-net<br/>离线录制与校验"]
     Net --> Sim
-    Sim --> Hash["逐帧 state_hash V35<br/>跨平台回放验收待完成"]
+    Sim --> Hash["逐帧 state_hash V44<br/>验收见本批 PR 门禁记录"]
 
     AssetInputs["本地目录 / MIX"] --> Archive["engine-assets · ArchiveSource<br/>按逻辑名称限量读取"]
     Archive --> Assets["只读资产解码<br/>SHP / VXL / HVA / TMP / PAL / CSF"]
@@ -39,6 +39,24 @@ flowchart TB
     class Compiler,Rules,Binary,Symbols,Math,Gate,Sim,Net,Archive,Assets,Map,Hash,Protocol,Client,Session ready;
 ```
 
+## 仿真源码组织
+
+`engine-sim/src/` 按七个领域组织，状态仍由仿真单写者持有。这些目录整理代码职责，不表示引入新的 crate 或新的运行阶段。
+
+| 目录 | 主要职责 |
+| --- | --- |
+| `core` | 帧推进、权威存储、状态哈希、身份与基础操作 |
+| `rules_eval` | 条件、筛选、修饰器和规则效果求值 |
+| `events` | 事件收集、分发、仲裁和提交 |
+| `abilities` | 技能、操作账本、充能和生产队列 |
+| `motion` | 地面移动、寻路、飞行和向量运动 |
+| `combat` | 伤害、武器、状态、弹体和溅射 |
+| `world` | 占位拓扑、空间索引、资源与只读观察 |
+
+根模块通过重新导出保留内部访问路径。`events` 和 `abilities` 使用编译期模块挂载别名，以避免目录与既有模块重名。这些别名不增加运行时状态或行为。[仿真入口](../crates/engine-sim/src/lib.rs) · [验证范围](roadmap.md#当前基线与阶段总览)
+
+本次整理后的 236 个 Rust 源文件最大为 599 行。`world/topology.rs` 为 433 行，`motion/movement/motion.rs` 为 487 行。Windows 定向编译、仿真库测试和源码门禁的结果见路线图。完整工作区门禁与逐帧录像以本批 PR 的门禁记录为准。
+
 ## 当前 Cargo 依赖
 
 | 使用方 | 工作区内直接依赖 |
@@ -55,7 +73,7 @@ flowchart TB
 
 `SessionHost` 经仿真的单遍只读访问组装实体快照与本 House 的界面绑定。世界点击使用当前快照、观察阵营关系和预编译的模板操控能力。窗口和无界面入口共享宿主，场景 INI 提供初始 House 和出生命令。瞬态事件保留实际提交顺序，实体快照采用最新状态。客户端使用独立的视觉 INI 绑定 SHP、VXL/HVA、调色板与开火偏移。开启或关闭观察使用同一录像和状态哈希。[会话宿主](../crates/engine-client/src/session.rs) · [输入观察](../crates/engine-client/src/session/input.rs) · [表现协议](../crates/engine-render-proto/src/lib.rs)
 
-侧栏按可信观察 House 和当前面板读取资源、队列和技能。绘制和命中使用同一组物理像素矩形，玩家操作由会话入口转换成既有技能与选点命令。蓝图红绿预览读取与实际落位共享的格子判定，保留仿真的占用仲裁与预算。[侧栏布局](../crates/engine-client/src/sidebar/layout.rs) · [蓝图预览](../crates/engine-sim/src/topology/preview.rs)
+侧栏按可信观察 House 和当前面板读取资源、队列和技能。绘制和命中使用同一组物理像素矩形，玩家操作由会话入口转换成既有技能与选点命令。蓝图红绿预览读取与实际落位共享的格子判定，保留仿真的占用仲裁与预算。[侧栏布局](../crates/engine-client/src/sidebar/layout.rs) · [蓝图预览](../crates/engine-sim/src/world/topology/preview.rs)
 
 工作区统一采用 `GPL-3.0-only`。门禁允许 `engine-map` 和 `engine-client` 的 `app` 特性单向依赖 `engine-assets`。资产解码库保留上游版权和来源声明。[依赖门禁](../.github/scripts/check-workspace.ps1) · [许可证](../LICENSE) · [资产说明](../crates/engine-assets/NOTICE.md)
 

@@ -48,7 +48,7 @@ VERA Atomic 是一个用 Rust 从零构建、**服务于喜欢红色警戒的 Mo
 | `engine-schema` | 分层 INI 解析、数据驱动 `@Preset` 展开、静态环检测、强类型 `Rules` 编译与数值编码 |
 | `engine-assets` | `ArchiveSource` 抽象（目录 / `.mix`）及剥离自 VERA20K 的只读资产解码（MIX / SHP / VXL / HVA / TMP / PAL / CSF） |
 | `engine-map` | 静态分块地形网格（`StaticMap`）、有界格坐标与原版 `.map` 导入 |
-| `engine-sim` | 唯一权威仿真内核（`#![forbid(unsafe_code)]`，禁用 `String`、`BTreeMap`/`BTreeSet`、`HashMap`/`HashSet`、浮点与墙钟） |
+| `engine-sim` | 唯一权威仿真内核，源码按七个领域组织（`#![forbid(unsafe_code)]`，禁用 `String`、`BTreeMap`/`BTreeSet`、`HashMap`/`HashSet`、浮点与墙钟）。[领域与验证范围](docs/architecture.md#仿真源码组织) |
 | `engine-net` | 版本化输入录像、逐帧 `state_hash` 离线校验（及后续锁步联机与 CnCNet L2 传输） |
 | `engine-render-proto` | 跨线程只读表现协议（`RenderFramePacket` / `TerrainPacket` / `UiBindingPacket`） |
 | `engine-client` | 纯表现库与渲染入口（默认 `app` + `window` 启动 `vera-client`；`--no-default-features --features app` 启动无窗口 `vera-headless`） |

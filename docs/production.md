@@ -10,7 +10,7 @@
 
 `SetProductionHold` 对指定 Entity 或 House 订单显式暂停或恢复。暂停保留已完成工时、付款和队列位置，阻止扣款和出厂；工厂、速度或资金变化不解除手动暂停。资金不足的自动停表仍可在到账后自动恢复。侧栏同一生产按钮首次右键暂停、再次右键取消退款，左键恢复手动暂停。此处为 VERA Atomic 交互规格，不声明已对原版游戏实测。[纯 INI 运行回归](../crates/engine-sim/tests/production/production_during_charge.rs)
 
-生产是技能的真子集，只特化队列分配以及产物放置、出厂，技能可用性、费用、充能、暂停、取消、退款和提交遵循共享语义，不另设生产业务账本。生产订单与选点会话共享一份权威操作记录，记录费用、实付、时钟和暂停状态。订单 `OperationId` 管理队列生命周期，临时 `CastId` 用于当前施法实体的选点会话。不同能力可同时在同一实体上运行，队列操作还受其自身容量与分配规则约束。队列亦可用于仅执行 `Effects` 的研发，无须 `ProduceEntity`。各入口按各自调度顺序和阶段预算执行。[操作记录](../crates/engine-sim/src/operation_store.rs) · [选点研发原稿](../crates/engine-sim/tests/fixtures/unified_research_target.ini) · [无头混战测量](roadmap.md#技能生命周期混战测量)
+生产是技能的真子集，只特化队列分配以及产物放置、出厂，技能可用性、费用、充能、暂停、取消、退款和提交遵循共享语义，不另设生产业务账本。生产订单与选点会话共享一份权威操作记录，记录费用、实付、时钟和暂停状态。订单 `OperationId` 管理队列生命周期，临时 `CastId` 用于当前施法实体的选点会话。不同能力可同时在同一实体上运行，队列操作还受其自身容量与分配规则约束。队列亦可用于仅执行 `Effects` 的研发，无须 `ProduceEntity`。各入口按各自调度顺序和阶段预算执行。[操作记录](../crates/engine-sim/src/abilities/operation_store.rs) · [选点研发原稿](../crates/engine-sim/tests/fixtures/unified_research_target.ini) · [无头混战测量](roadmap.md#技能生命周期混战测量)
 
 实体退休时清理其队列和付款账户索引；最终提交中的操作保留原账本直到提交返回。新实体复用槽位后使用新的代际句柄，旧操作的释放不会摘除新实体账户。[付款与代际回归源码](../crates/engine-sim/tests/abilities/operation_ledger.rs)
 

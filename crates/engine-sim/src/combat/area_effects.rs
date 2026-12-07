@@ -1,0 +1,329 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Shared bounded area filtering and deterministic candidate ranking.
+
+use std::collections::BinaryHeap;
+
+use engine_schema::{AreaLayer, AreaSort, Relation, SearchAreaDef};
+
+use super::{
+    Layer, Position, Rules, Sim, SlotHandle, SlotTarget, SpatialPose, events::Event, spatial,
+    target_filter,
+};
+
+pub(crate) const MAX_RADIUS: i64 = 64 << 32;
+const MAX_TARGETS: u16 = 256;
+
+pub(crate) fn supported(rules: &Rules, area: SearchAreaDef) -> bool {
+    (0..=MAX_RADIUS).contains(&area.radius)
+        && match area.shape {
+            engine_schema::AreaShape::Cone { cos_half_angle } => {
+                (0..=1_i64 << 32).contains(&cos_half_angle)
+            }
+            engine_schema::AreaShape::Line { half_width } => (0..=MAX_RADIUS).contains(&half_width),
+            _ => true,
+        }
+        && (1..=MAX_TARGETS).contains(&area.max_targets)
+        && area
+            .index_tag
+            .is_none_or(|tag| (tag.0 as usize) < rules.tag_count())
+        && area
+            .target_filter
+            .is_none_or(|filter| target_filter::supported(rules, filter))
+        && match (area.sort_mode, area.priority_profile) {
+            (AreaSort::HighestPriority, Some(id)) => rules
+                .area_priorities
+                .get(id as usize)
+                .is_some_and(|profile| {
+                    profile
+                        .templates
+                        .iter()
+                        .all(|(id, _)| (id.0 as usize) < rules.templates().len())
+                        && profile
+                            .tags
+                            .iter()
+                            .all(|(id, _)| (id.0 as usize) < rules.tag_count())
+                }),
+            (AreaSort::HighestPriority, None) => false,
+            (_, None) => true,
+            (_, Some(_)) => false,
+        }
+}
+
+pub(crate) fn layer(value: AreaLayer) -> Layer {
+    match value {
+        AreaLayer::Ground => Layer::Ground,
+        AreaLayer::Air => Layer::Air,
+        AreaLayer::Subterranean => Layer::Subterranean,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct AreaMatch {
+    rank: i128,
+    tie_distance: i128,
+    pub(crate) entity: SlotHandle,
+}
+
+impl Sim {
+    pub(crate) fn area_geometry(
+        &self,
+        origin: SlotHandle,
+        pose: SpatialPose,
+        event: Event,
+        area: SearchAreaDef,
+    ) -> Result<spatial::SearchArea, ()> {
+        let direction = if matches!(
+            area.shape,
+            engine_schema::AreaShape::Cone { .. } | engine_schema::AreaShape::Line { .. }
+        ) {
+            let target = event
+                .target_cell
+                .map(Position::at_cell_center)
+                .or_else(|| event.target.and_then(|target| self.position_slot(target)));
+            let caster = match event.subject {
+                SlotTarget::Entity(entity) if self.is_alive_slot(entity) => entity,
+                _ => origin,
+            };
+            Some(
+                target
+                    .and_then(|target| spatial::Direction::between(pose.position, target))
+                    .unwrap_or_else(|| {
+                        spatial::Direction::facing(
+                            self.facing_slot(caster).expect("live area caster"),
+                        )
+                    }),
+            )
+        } else {
+            None
+        };
+        spatial::SearchArea::directed(pose, area.radius, area.shape, direction)
+    }
+    pub(crate) fn visit_area_matches(
+        &self,
+        origin: SlotHandle,
+        event: Event,
+        area: SearchAreaDef,
+        default_relation: Option<Relation>,
+        budget: &mut usize,
+        visit: impl FnMut(AreaMatch, Event, SpatialPose, &mut usize) -> Result<(), ()>,
+    ) -> Result<(), ()> {
+        let Some(pose) = self.spatial_pose_slot(origin) else {
+            return Ok(());
+        };
+        self.visit_area_matches_at(
+            (origin, pose),
+            event,
+            area,
+            (default_relation, true),
+            budget,
+            visit,
+        )
+    }
+
+    pub(crate) fn visit_area_matches_at(
+        &self,
+        origin_pose: (SlotHandle, SpatialPose),
+        event: Event,
+        area: SearchAreaDef,
+        mode: (Option<Relation>, bool),
+        budget: &mut usize,
+        mut visit: impl FnMut(AreaMatch, Event, SpatialPose, &mut usize) -> Result<(), ()>,
+    ) -> Result<(), ()> {
+        let (default_relation, weapon_footprints) = mode;
+        let (origin, pose) = origin_pose;
+        let geometry = self.area_geometry(origin, pose, event, area)?;
+        let relation_source = match event.subject {
+            SlotTarget::Entity(entity) if self.is_alive_slot(entity) => entity,
+            _ => origin,
+        };
+        let filter = area
+            .target_filter
+            .map(|id| &self.rules.filters[id.0 as usize]);
+        let sort_seed = if area.sort_mode == AreaSort::DeterministicRandom {
+            engine_math::mix_u64(
+                self.frame ^ (u64::from(origin.slot) << 32) ^ u64::from(origin.generation),
+            )
+        } else {
+            0
+        };
+        let footprints = weapon_footprints
+            && area.layer.is_none_or(|value| layer(value) == Layer::Ground)
+            && area.surface_id.is_none_or(|value| value == 0)
+            && self.movement.has_footprints();
+        let mut process =
+            |target: SlotHandle, pose: SpatialPose, distance: i128, budget: &mut usize| {
+                if area.layer.is_some_and(|value| layer(value) != pose.layer)
+                    || area
+                        .surface_id
+                        .is_some_and(|expected| expected != pose.surface_id)
+                {
+                    return Ok(());
+                }
+                let bound = Event {
+                    target: Some(target),
+                    ..event
+                };
+                if filter.is_some()
+                    && !self.target_filter(
+                        filter,
+                        bound,
+                        relation_source,
+                        target,
+                        default_relation,
+                        budget,
+                    )?
+                {
+                    return Ok(());
+                }
+                let rank = match area.sort_mode {
+                    AreaSort::Nearest => distance,
+                    AreaSort::Farthest => -distance,
+                    AreaSort::LowestHp => self
+                        .entities
+                        .health
+                        .get(target.slot)
+                        .map_or(i128::MAX, |&hp| i128::from(hp)),
+                    AreaSort::DeterministicRandom => i128::from(engine_math::mix_u64(
+                        sort_seed ^ (u64::from(target.slot) << 32) ^ u64::from(target.generation),
+                    )),
+                    AreaSort::HighestPriority => {
+                        let profile =
+                            &self.rules.area_priorities[area.priority_profile.ok_or(())? as usize];
+                        let mut score = 0_i128;
+                        let template = self.template_slot(target);
+                        for &(id, weight) in &profile.templates {
+                            spatial::spend(budget)?;
+                            if template == Some(id) {
+                                score += i128::from(weight);
+                            }
+                        }
+                        for &(id, weight) in &profile.tags {
+                            spatial::spend(budget)?;
+                            if self.has_tag_slot(SlotTarget::Entity(target), id) {
+                                score += i128::from(weight);
+                            }
+                        }
+                        -score
+                    }
+                };
+                visit(
+                    AreaMatch {
+                        entity: target,
+                        rank,
+                        tie_distance: if area.sort_mode == AreaSort::HighestPriority {
+                            distance
+                        } else {
+                            0
+                        },
+                    },
+                    bound,
+                    pose,
+                    budget,
+                )
+            };
+        self.spatial.visit_area(
+            geometry,
+            area.index_tag,
+            |index| self.indexed_pose(index),
+            budget,
+            |target, pose, distance, budget| {
+                if footprints && self.has_occupied_multi_cell_footprint(target, pose) {
+                    return Ok(());
+                }
+                process(target, pose, distance, budget)
+            },
+        )?;
+        if footprints
+            && let Some((first, last)) = self
+                .map
+                .as_ref()
+                .and_then(|map| map.bounds())
+                .and_then(|bounds| geometry.clipped_cells(bounds))
+        {
+            let mut candidates = Vec::new();
+            self.movement
+                .visit_footprints(first, last, budget, |cell, target| {
+                    let Some((indexed, pose)) = self.indexed_pose(target.slot) else {
+                        return Ok(());
+                    };
+                    if indexed != target
+                        || !self.has_occupied_multi_cell_footprint(target, pose)
+                        || area.index_tag.map_or_else(
+                            || self.entities.health.get(target.slot).is_none(),
+                            |tag| !self.has_tag_slot(SlotTarget::Entity(target), tag),
+                        )
+                    {
+                        return Ok(());
+                    }
+                    let position = Position::at_cell_center(cell);
+                    let contact = SpatialPose { position, ..pose };
+                    if let Some(distance) = geometry.distance_squared(contact) {
+                        candidates.push((target, distance, cell.y, cell.x, contact));
+                    }
+                    Ok(())
+                })?;
+            candidates
+                .sort_unstable_by_key(|&(target, distance, y, x, _)| (target, distance, y, x));
+            candidates.dedup_by_key(|entry| entry.0);
+            for (target, distance, _, _, contact) in candidates {
+                process(target, contact, distance, budget)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Keep only the best bounded set and expose it after a complete query.
+    pub(crate) fn search_area_targets(
+        &self,
+        origin: SlotHandle,
+        event: Event,
+        area: SearchAreaDef,
+        budget: &mut usize,
+    ) -> Result<Vec<SlotHandle>, ()> {
+        let Some(pose) = self.spatial_pose_slot(origin) else {
+            return Ok(Vec::new());
+        };
+        self.search_area_targets_at(origin, pose, event, area, budget)
+    }
+    pub(crate) fn search_area_targets_at(
+        &self,
+        origin: SlotHandle,
+        pose: SpatialPose,
+        event: Event,
+        area: SearchAreaDef,
+        budget: &mut usize,
+    ) -> Result<Vec<SlotHandle>, ()> {
+        let mut matches = BinaryHeap::new();
+        let limit = usize::from(area.max_targets);
+        self.visit_area_matches_at(
+            (origin, pose),
+            event,
+            area,
+            (
+                None,
+                matches!(
+                    area.shape,
+                    engine_schema::AreaShape::Cone { .. } | engine_schema::AreaShape::Line { .. }
+                ),
+            ),
+            budget,
+            |candidate, _, _, _| {
+                if matches.len() < limit {
+                    matches.push(candidate);
+                } else if let Some(mut worst) = matches.peek_mut()
+                    && candidate < *worst
+                {
+                    *worst = candidate;
+                }
+                Ok(())
+            },
+        )?;
+        Ok(matches
+            .into_sorted_vec()
+            .into_iter()
+            .map(|candidate| candidate.entity)
+            .collect())
+    }
+}

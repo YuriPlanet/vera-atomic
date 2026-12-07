@@ -6,9 +6,9 @@
 
 客户端可通过 `step_with_ability_receipt` 取得该帧第一条命令实际准入的 `OperationId`；无准入时返回空值，不能从其他命令的诊断推断结果。队列订单的 `OperationId` 标识订单，选点时的 `CastId` 标识当前施法实体上的会话；两者不互换，House 队列更换工厂后会话凭证可能改变。
 
-生产是技能的真子集：生产特化队列分配及产物放置、出厂，复用技能可用性、费用、充能、暂停、取消、退款与提交，不建立独立业务规则或账本。跨帧操作的费用、已付金额、工作时钟和手动暂停等状态收敛到一份操作记录，选点会话和队列引用同一记录。实体队列按实体代际及 `QueueManager` 键控，House 队列按 House 及 `QueueManager` 键控；同一实体的不同管理器分别拥有队列和容量。队列归属与费用账户各按自己的作用域确定。[操作记录](../crates/engine-sim/src/operation_store.rs) · [队列选点](../crates/engine-sim/src/abilities/queued.rs) · [生产](production.md)
+生产是技能的真子集：生产特化队列分配及产物放置、出厂，复用技能可用性、费用、充能、暂停、取消、退款与提交，不建立独立业务规则或账本。跨帧操作的费用、已付金额、工作时钟和手动暂停等状态收敛到一份操作记录，选点会话和队列引用同一记录。实体队列按实体代际及 `QueueManager` 键控，House 队列按 House 及 `QueueManager` 键控；同一实体的不同管理器分别拥有队列和容量。队列归属与费用账户各按自己的作用域确定。[操作记录](../crates/engine-sim/src/abilities/operation_store.rs) · [队列选点](../crates/engine-sim/src/abilities/abilities/queued.rs) · [生产](production.md)
 
-主动与手动队列请求共享按 House 计量的准入工作预算；各自保留条件和付款检查顺序。即时付款由操作层产生计数变化事件，调用入口按原有阶段派发；事件入队与 `PayOnCast` 的付款仍随效果桶一起仲裁。武器即时与跨帧触发共用单发完成处理。[准入与付款](../crates/engine-sim/src/operations.rs) · [混战测量口径](roadmap.md#技能生命周期混战测量)
+主动与手动队列请求共享按 House 计量的准入工作预算；各自保留条件和付款检查顺序。即时付款由操作层产生计数变化事件，调用入口按原有阶段派发；事件入队与 `PayOnCast` 的付款仍随效果桶一起仲裁。武器即时与跨帧触发共用单发完成处理。[准入与付款](../crates/engine-sim/src/core/operations.rs) · [混战测量口径](roadmap.md#技能生命周期混战测量)
 
 省略 `ChargeTime` 时按零帧充能。主动与普通队列技能在最终阶段成功后开始 `Cooldown`，按施法实体的代际句柄和能力 ID 键控；武器按同一实体的武器槽另行键控。`RechargeSpeed` 调整直接施法和直接武器的充能，`BuildSpeed` 调整队列工时，包括绑定射手的队列武器。武器最后一发成功后开始槽位冷却，`AttackSpeed` 调整该恢复速度；连射间隔使用显式配置的 `BurstDelay`。
 
@@ -26,7 +26,7 @@
 
 格强攻可以使用仅有 `ProduceEntity` 的能力，也可以执行施法阶段效果。每个阶段的输入都必须能由触发上下文或自动搜索解析。未配置 `AutoSearchArea` 的 `Input=Entity` 需要实体触发目标，格目标不能直接满足该输入。普通实体 `TargetFilter` 不会自动阻挡格目标。本机定向回归覆盖纯产物、阶段效果、实体搜索、地格弹体与溅射倍率。[格强攻用例](../crates/engine-sim/tests/combat/weapon_ground.rs) · [弹体与溅射用例](../crates/engine-sim/tests/combat/weapon_ground_effects.rs) · [地格筛选用例](../crates/engine-sim/tests/combat/force_attack.rs)
 
-跨帧武器保留触发时的目标。目标死亡、失效或超出有效范围会导致操作取消；被接受的 `Move` 或 `Stop` 也会中断该实体尚未完成的武器操作。取消通过同一退款入口返还未完成部分已支付且符合退款条件的费用，不撤回已提交的射击。自动选点可为阶段选择其他目标，但不会改变武器操作本身锁定的触发目标。上述跨帧武器、连射及中断行为以本批运行验收结果为准。[目标校验与中断](../crates/engine-sim/src/weapons/operations.rs)
+跨帧武器保留触发时的目标。目标死亡、失效或超出有效范围会导致操作取消；被接受的 `Move` 或 `Stop` 也会中断该实体尚未完成的武器操作。取消通过同一退款入口返还未完成部分已支付且符合退款条件的费用，不撤回已提交的射击。自动选点可为阶段选择其他目标，但不会改变武器操作本身锁定的触发目标。上述跨帧武器、连射及中断行为以本批运行验收结果为准。[目标校验与中断](../crates/engine-sim/src/combat/weapons/operations.rs)
 
 ## 自动触发与阶段选点
 

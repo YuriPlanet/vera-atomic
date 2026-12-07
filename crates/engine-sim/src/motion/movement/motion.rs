@@ -1,0 +1,487 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+
+impl Sim {
+    pub(super) fn plan_motion(&mut self) -> usize {
+        self.plan_motion_with_contact_limit(contact::CONTACT_WORK_PER_FRAME)
+    }
+
+    pub(super) fn plan_motion_with_contact_limit(&mut self, contact_limit: usize) -> usize {
+        self.movement.reservations.start(&self.movement.occupancy);
+        let mut contact_budget = contact_limit;
+        let mut contact_exhausted = false;
+        // Reservations are resolved sequentially in ascending slot order. Parallel intent
+        // calculation requires a separate deterministic arbitration before commit.
+        for word in 0..self.movement.active.0.len() {
+            let mut active = self.movement.active.0[word];
+            while active != 0 {
+                let i = word * 64 + active.trailing_zeros() as usize;
+                active &= active - 1;
+                let entity = SlotHandle {
+                    slot: i as u32,
+                    generation: self.entities.generations[i],
+                };
+                let nonexclusive = self.movement.anchors[i]
+                    .as_ref()
+                    .is_some_and(|anchor| anchor.nonexclusive);
+                let placement = self.movement.anchors[i]
+                    .as_ref()
+                    .and_then(|anchor| anchor.placement)
+                    .expect("active ground anchor");
+                let shared = !nonexclusive && matches!(placement.slot, SubSlot::Shared(_));
+                let access = if shared {
+                    self.ground_access(entity)
+                } else {
+                    GroundAccess {
+                        house: self.entities.owners[i],
+                        slots: engine_schema::SubCellSlots::One,
+                    }
+                };
+                self.movement.reservations.set_nonexclusive(nonexclusive);
+                let unit = self.movement.units.get(i as u32).expect("active unit");
+                // Finish an already reserved cell before pausing between cells.
+                if unit.combat_paused && unit.reserved.is_none() {
+                    continue;
+                }
+                if unit.surface_paused {
+                    let Some(id) = self.effective_ground_locomotor(entity).ok().flatten() else {
+                        continue;
+                    };
+                    let locomotor = &self.rules.locomotors[id.0 as usize];
+                    let actual = self.entities.positions[i].cell_floor();
+                    if self
+                        .map
+                        .as_ref()
+                        .and_then(|map| map.cell(actual))
+                        .is_some_and(|cell| {
+                            cell.allows_surface(locomotor.surfaces.0)
+                                && locomotor.speed_by_land[usize::from(cell.land_type)] > 0
+                        })
+                    {
+                        self.movement.deltas.push(MotionDelta {
+                            entity,
+                            action: MotionAction::ResumeSurface,
+                        });
+                    }
+                    continue;
+                }
+                if unit.request.is_some() {
+                    continue;
+                }
+                let mut residual_speed = 0;
+                let mut residual_spent = None;
+                let mut residual_prop_speed = 0_i128;
+                let action = if let Some(to) = unit.path.front().copied() {
+                    let Some(locomotor) = self.effective_ground_locomotor(entity).ok().flatten()
+                    else {
+                        self.release_invalid_ground_reservation(entity, placement, shared);
+                        continue;
+                    };
+                    let locomotor_id = locomotor;
+                    let locomotor = &self.rules.locomotors[locomotor.0 as usize];
+                    if locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
+                        && unit.reserved.is_none()
+                    {
+                        self.plan_teleport_motion(motion_teleport::TeleportMotion {
+                            entity,
+                            locomotor_id,
+                            to,
+                            placement,
+                            access,
+                            nonexclusive,
+                            shared,
+                        });
+                        continue;
+                    }
+                    let base_speed = locomotor.speed.unwrap_or(0);
+                    let factor =
+                        self.combined_modifier(entity, engine_schema::ModifierKind::MoveSpeed);
+                    let from = self.movement.anchors[i]
+                        .as_ref()
+                        .unwrap()
+                        .cell()
+                        .expect("unit has a ground anchor");
+                    let terrain_speed = self
+                        .map
+                        .as_ref()
+                        .and_then(|map| map.cell(self.entities.positions[i].cell_floor()))
+                        .and_then(|cell| locomotor.speed_by_land.get(cell.land_type as usize))
+                        .copied()
+                        .unwrap_or(0);
+                    let prop_speed = (i128::from(base_speed) * i128::from(factor)) >> 32;
+                    let map = self.map.as_ref().expect("moving entity has map");
+                    let slope = if locomotor.uphill_speed_factor == 1_i64 << 32
+                        && locomotor.downhill_speed_factor == 1_i64 << 32
+                    {
+                        1_i64 << 32
+                    } else if unit.straight {
+                        let mut factor = 1_i64 << 32;
+                        straight::trace(
+                            self.entities.positions[i],
+                            straight::center(to),
+                            &mut 1,
+                            |a, b| {
+                                factor = kinematics::slope_factor(map, locomotor, a, b);
+                                false
+                            },
+                        );
+                        factor
+                    } else {
+                        kinematics::slope_factor(map, locomotor, from, to)
+                    };
+                    let speed = kinematics::terrain_speed(prop_speed, terrain_speed, slope);
+                    let allows = |cell| {
+                        map.cell(cell).is_some_and(|terrain| {
+                            terrain.allows_surface(locomotor.surfaces.0)
+                                && locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
+                        })
+                    };
+                    let invalid_transition = !unit.straight
+                        && (!map.can_cross_surfaces(from, to, locomotor.surfaces.0)
+                            || (from.x != to.x
+                                && from.y != to.y
+                                && (!allows(CellCoord { x: from.x, y: to.y })
+                                    || !allows(CellCoord { x: to.x, y: from.y })))
+                            || !allows(to));
+                    if !allows(from) || invalid_transition {
+                        if let Some(reserved) = unit.reserved_cell() {
+                            let actual = self.entities.positions[i].cell_floor();
+                            if actual != from && actual != reserved {
+                                continue;
+                            }
+                            let released = if actual == from { reserved } else { from };
+                            if shared {
+                                let lease = if actual == from {
+                                    unit.reserved.unwrap()
+                                } else {
+                                    placement
+                                };
+                                self.movement.reservations.release_lease(
+                                    &self.movement.occupancy,
+                                    lease,
+                                    entity,
+                                );
+                            } else {
+                                self.movement.reservations.set(
+                                    &self.movement.occupancy,
+                                    released,
+                                    false,
+                                );
+                            }
+                            self.movement.deltas.push(MotionDelta {
+                                entity,
+                                action: MotionAction::ReleaseInvalidReservation { from, actual },
+                            });
+                            continue;
+                        }
+                        if !allows(from) {
+                            continue;
+                        }
+                        self.movement.deltas.push(MotionDelta {
+                            entity,
+                            action: MotionAction::StraightBlocked,
+                        });
+                        continue;
+                    }
+                    if unit.straight {
+                        self.plan_straight_motion(
+                            motion_straight::StraightMotion {
+                                entity,
+                                locomotor_id,
+                                speed,
+                                prop_speed,
+                                placement,
+                                access,
+                                from,
+                                to,
+                                shared,
+                                contact_limit,
+                            },
+                            &mut contact_budget,
+                            &mut contact_exhausted,
+                        );
+                        continue;
+                    }
+                    if unit.retreat {
+                        if speed == 0 {
+                            continue;
+                        }
+                        let target =
+                            slot_center(placement, access.slots).expect("valid current slot");
+                        let (position, arrived) = if shared && from.x != to.x && from.y != to.y {
+                            let (position, arrived, _) = subcell_motion::step(
+                                self.entities.positions[i],
+                                to,
+                                from,
+                                target,
+                                speed,
+                            );
+                            (position, arrived)
+                        } else {
+                            straight::step(self.entities.positions[i], target, speed)
+                        };
+                        if position.cell_floor() != from && position.cell_floor() != to {
+                            continue;
+                        }
+                        if arrived {
+                            if shared {
+                                self.movement.reservations.release_lease(
+                                    &self.movement.occupancy,
+                                    unit.reserved.unwrap(),
+                                    entity,
+                                );
+                            } else {
+                                self.movement
+                                    .reservations
+                                    .set(&self.movement.occupancy, to, false);
+                            }
+                        }
+                        self.movement.deltas.push(MotionDelta {
+                            entity,
+                            action: MotionAction::Retreat { position, arrived },
+                        });
+                        continue;
+                    }
+                    let pending_yield = unit
+                        .orders
+                        .front()
+                        .is_some_and(|order| order.kind == OrderKind::YieldPending);
+                    // A pending yield must not keep its early reservation if immobilized.
+                    if pending_yield && (speed == 0 || !self.can_relocate_topology(entity)) {
+                        if shared {
+                            self.movement.reservations.release_lease(
+                                &self.movement.occupancy,
+                                unit.reserved.expect("yield reservation"),
+                                entity,
+                            );
+                        } else {
+                            self.movement
+                                .reservations
+                                .set(&self.movement.occupancy, to, false);
+                        }
+                        self.movement.deltas.push(MotionDelta {
+                            entity,
+                            action: MotionAction::CancelPendingYield,
+                        });
+                        continue;
+                    }
+                    if speed == 0 {
+                        continue;
+                    }
+                    let desired_facing: u16 = match (to.x - from.x, to.y - from.y) {
+                        (1, 0) => 0,
+                        (1, 1) => 8192,
+                        (0, 1) => 16384,
+                        (-1, 1) => 24576,
+                        (-1, 0) => 32768,
+                        (-1, -1) => 40960,
+                        (0, -1) => 49152,
+                        (1, -1) => 57344,
+                        _ => unreachable!("path moves to a neighboring cell"),
+                    };
+                    let facing = self.movement.anchors[i].as_ref().unwrap().facing;
+                    let (facing, moving, _) = kinematics::turn_and_speed(
+                        facing,
+                        desired_facing,
+                        locomotor.turn_rate,
+                        locomotor.move_while_turning_angle,
+                        speed,
+                        locomotor.corner_speed_factor,
+                    );
+                    let Some(speed) = moving.filter(|speed| *speed > 0) else {
+                        self.movement.deltas.push(MotionDelta {
+                            entity,
+                            action: MotionAction::Turn(facing),
+                        });
+                        continue;
+                    };
+                    residual_speed = speed;
+                    residual_prop_speed = prop_speed;
+                    let reserve = unit.reserved.is_none();
+                    let side_blocked = (to.x != from.x && to.y != from.y)
+                        .then_some([
+                            CellCoord { x: to.x, y: from.y },
+                            CellCoord { x: from.x, y: to.y },
+                        ])
+                        .into_iter()
+                        .flatten()
+                        .find(|&side| {
+                            self.movement
+                                .reservations
+                                .occupied(&self.movement.occupancy, side)
+                        });
+                    let lease = if !reserve {
+                        unit.reserved
+                    } else if shared {
+                        self.movement.reservations.select_lease(
+                            &self.movement.occupancy,
+                            to,
+                            access,
+                            entity,
+                            Some(placement.slot),
+                        )
+                    } else if !self
+                        .movement
+                        .reservations
+                        .occupied(&self.movement.occupancy, to)
+                    {
+                        Some(CellLease {
+                            cell: to,
+                            slot: SubSlot::Whole,
+                        })
+                    } else {
+                        None
+                    };
+                    if reserve && side_blocked.is_none() && lease.is_none() {
+                        let before = contact_budget;
+                        match self.contact_candidates(entity, to, &mut contact_budget) {
+                            Ok(Some(targets)) => MotionAction::Contact { targets, cell: to },
+                            Err(()) => {
+                                contact_exhausted = true;
+                                if before == contact_limit {
+                                    MotionAction::Blocked(None)
+                                } else {
+                                    MotionAction::ContactDeferred
+                                }
+                            }
+                            Ok(None) => MotionAction::Blocked(Some(YieldRequest {
+                                from,
+                                to,
+                                blocked: to,
+                                lookahead: kinematics::lookahead(
+                                    unit,
+                                    self.entities.positions[i],
+                                    to,
+                                ),
+                            })),
+                        }
+                    } else if reserve && side_blocked.is_some() {
+                        MotionAction::Blocked(Some(YieldRequest {
+                            from,
+                            to,
+                            blocked: side_blocked.expect("blocked side"),
+                            lookahead: kinematics::lookahead(unit, self.entities.positions[i], to),
+                        }))
+                    } else {
+                        let lease = lease.expect("available destination lease");
+                        let movement = &mut self.movement;
+                        let target =
+                            slot_center(lease, access.slots).expect("valid destination slot");
+                        let (position, arrived) = if shared && from.x != to.x && from.y != to.y {
+                            let (position, arrived, spent) = subcell_motion::step(
+                                self.entities.positions[i],
+                                from,
+                                to,
+                                target,
+                                speed,
+                            );
+                            residual_spent = Some(spent);
+                            (position, arrived)
+                        } else {
+                            straight::step(self.entities.positions[i], target, speed)
+                        };
+                        if position.cell_floor() != from && position.cell_floor() != to {
+                            continue;
+                        }
+                        if !reserve
+                            && side_blocked.is_some()
+                            && self.entities.positions[i].cell_floor() == from
+                            && position.cell_floor() != from
+                        {
+                            movement.deltas.push(MotionDelta {
+                                entity,
+                                action: MotionAction::BeginRetreat,
+                            });
+                            continue;
+                        }
+                        let attachments_fit =
+                            if self.entities.attachment_children.get(entity.slot).is_none() {
+                                true
+                            } else {
+                                let z = if self.entities.positions[i].cell_floor()
+                                    != position.cell_floor()
+                                {
+                                    self.map
+                                        .as_ref()
+                                        .and_then(|map| map.cell(position.cell_floor()))
+                                        .map(|cell| engine_math::terrain_level_z(cell.height))
+                                        .expect("ground movement stays on terrain")
+                                } else {
+                                    self.entities.heights[i]
+                                };
+                                let pose = SpatialPose {
+                                    position,
+                                    z,
+                                    layer: self.entities.layers[i],
+                                    surface_id: self.entities.surfaces[i],
+                                };
+                                topology::attachment_positions_representable(
+                                    &self.rules,
+                                    &self.entities,
+                                    entity,
+                                    pose,
+                                    facing,
+                                )
+                            };
+                        if !attachments_fit {
+                            MotionAction::Blocked(None)
+                        } else {
+                            if reserve {
+                                if shared {
+                                    movement.reservations.reserve_lease(
+                                        &movement.occupancy,
+                                        lease,
+                                        access,
+                                        entity,
+                                    );
+                                } else {
+                                    movement.reservations.set(&movement.occupancy, to, true);
+                                }
+                            }
+                            if arrived {
+                                if shared {
+                                    movement.reservations.release_lease(
+                                        &movement.occupancy,
+                                        placement,
+                                        entity,
+                                    );
+                                } else {
+                                    movement.reservations.set(&movement.occupancy, from, false);
+                                }
+                            }
+                            MotionAction::Travel {
+                                to,
+                                lease,
+                                position,
+                                facing,
+                                reserve,
+                                arrived,
+                            }
+                        }
+                    }
+                } else {
+                    MotionAction::Ready
+                };
+                self.movement.deltas.push(MotionDelta { entity, action });
+                self.plan_residual(
+                    entity,
+                    action,
+                    self.entities.positions[i],
+                    residual_speed,
+                    residual_prop_speed,
+                    residual_spent,
+                );
+            }
+        }
+        if contact_exhausted {
+            self.movement.diagnostics.push(MovementDiagnostic {
+                frame: self.frame,
+                entity: None,
+                kind: MovementDiagnosticKind::ContactBudget,
+            });
+        }
+        contact_limit - contact_budget
+    }
+}
