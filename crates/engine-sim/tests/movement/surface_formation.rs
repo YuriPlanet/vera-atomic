@@ -263,6 +263,73 @@ fn remote_surface_keeps_large_ground_formation_within_budget_and_deterministic()
 }
 
 #[test]
+fn nonexclusive_same_cell_formation_scales_to_twenty_thousand() {
+    let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=1,0\nHeight=2\nLandType=Clear\n[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n[Entity:Ghost]\nOccupiesCell=no\nLocomotor=Ground\n";
+    let compiled = compile_ini("nonexclusive-layered-formation.ini", ini).unwrap();
+    let template = compiled.symbols.template("Ghost").unwrap();
+    let terrain = TerrainCell {
+        height: 0,
+        edges: 15,
+        land_type: 0,
+        blocked: false,
+    };
+    let map = Arc::new(
+        StaticMap::from_cells((0..2).map(|x| (CellCoord { x, y: 0 }, terrain)).collect()).unwrap(),
+    );
+    let mut work = Vec::new();
+    for count in [1_000, 5_000, 20_000] {
+        let spawns = (0..count)
+            .map(|_| InitialEntitySpawn {
+                cell: CellCoord { x: 0, y: 0 },
+                template,
+                house: HouseId(0),
+                surface_id: 7,
+                facing: 0,
+                health_override: None,
+            })
+            .collect();
+        let mut sim = Sim::try_start_on_map(
+            compiled.rules.clone(),
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map.clone(),
+            &InitialScene {
+                spawns,
+                ..InitialScene::default()
+            },
+            &[],
+        )
+        .unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        sim.step(&[Command::Move {
+            house: HouseId(0),
+            entities: ids,
+            target: CellCoord { x: 0, y: 0 },
+            append: false,
+        }])
+        .unwrap();
+        assert_eq!(
+            sim.movement_work().orders_accepted,
+            1,
+            "{:?}",
+            sim.movement_diagnostics()
+        );
+        assert_eq!(sim.entities().count(), count);
+        assert!(
+            sim.entities()
+                .all(|id| sim.spatial_pose(id).unwrap().surface_id == 7)
+        );
+        work.push(sim.movement_work().candidate_checks);
+    }
+    eprintln!("nonexclusive formation candidate checks (1000/5000/20000): {work:?}");
+    assert!(work[1] <= work[0] * 6, "{work:?}");
+    assert!(work[2] <= work[1] * 5, "{work:?}");
+    assert!(work[2] < 65_536, "{work:?}");
+}
+
+#[test]
 fn large_deck_and_explicit_mixed_formation_stay_bounded_and_move() {
     let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=0,0\nTo=39,39\nHeight=2\nLandType=Clear\n[SurfaceLink:Exit]\nFrom=20,20,7\nTo=20,20,0\n[Locomotor:Ground]\nMode=GroundTrack\nSpeed=1\n[Entity:Unit]\nLocomotor=Ground\n";
     let compiled = compile_ini("large-layered-formation.ini", ini).unwrap();
