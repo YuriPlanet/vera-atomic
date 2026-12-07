@@ -55,34 +55,36 @@ impl Sim {
                             return None;
                         }
                         if unit.retreat {
-                            return Some(placement.node());
+                            return Some((placement.node(), false));
                         }
                         let step = unit.path.front_step()?;
-                        if unit.straight
-                            && !step.via_link
-                            && (unit.reserved.is_some()
-                                || self
-                                    .effective_ground_locomotor(entity)
-                                    .ok()
-                                    .flatten()
-                                    .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-                                    .is_none_or(|locomotor| {
-                                        locomotor.mode
-                                            != Some(engine_schema::LocomotorMode::Teleport)
-                                    }))
-                        {
+                        let teleport = !step.via_link
+                            && unit.reserved.is_none()
+                            && self
+                                .effective_ground_locomotor(entity)
+                                .ok()
+                                .flatten()
+                                .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+                                .is_some_and(|locomotor| {
+                                    locomotor.mode == Some(engine_schema::LocomotorMode::Teleport)
+                                });
+                        if unit.straight && !step.via_link && !teleport {
                             return None;
                         }
-                        Some(step.node)
+                        Some((step.node, step.via_link || teleport))
                     })
                 };
-                if let Some(next) = next {
+                if let Some((next, destination_only)) = next {
                     let actual = engine_map::SurfaceNode {
                         surface: placement.surface,
                         cell: self.entities.positions[i].cell_floor(),
                     };
                     if next != actual {
-                        match self.passage_plan_blocked(entity, next) {
+                        match self.passage_plan_blocked(
+                            entity,
+                            next,
+                            (!destination_only).then_some(actual),
+                        ) {
                             Ok(false) => {}
                             blocked => {
                                 contact_exhausted |= blocked.is_err();

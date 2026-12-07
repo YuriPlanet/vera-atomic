@@ -63,85 +63,6 @@ pub(super) struct PathResult {
     pub link_checks: usize,
 }
 
-/// A shared straight segment preserves its current slot offset at every cell.
-/// Whole-cell and nonexclusive movement retain their existing center geometry.
-fn direct_geometry(
-    sim: &Sim,
-    job: PathJob,
-    access: GroundAccess,
-) -> Option<(Position, Position, Option<SubSlot>)> {
-    if job.nonexclusive || access.slots == engine_schema::SubCellSlots::One {
-        return Some((
-            straight::center(job.start),
-            straight::center(job.target),
-            None,
-        ));
-    }
-    let placement = sim.movement.anchors[job.entity.slot as usize]
-        .as_ref()?
-        .placement?;
-    if placement.cell != job.start {
-        return None;
-    }
-    let destination = subcell::slot_center(
-        CellLease {
-            surface: engine_map::SurfaceId(0),
-            cell: job.target,
-            slot: placement.slot,
-        },
-        access.slots,
-    )?;
-    Some((
-        sim.entities.positions[job.entity.slot as usize],
-        destination,
-        Some(placement.slot),
-    ))
-}
-
-struct DirectBudget<'a> {
-    remaining: &'a std::cell::Cell<usize>,
-    checks: &'a std::cell::Cell<usize>,
-}
-
-fn direct_blocked(
-    sim: &Sim,
-    job: PathJob,
-    access: GroundAccess,
-    preferred: Option<SubSlot>,
-    to: CellCoord,
-    cell: CellCoord,
-    budget: &DirectBudget<'_>,
-) -> bool {
-    if job.nonexclusive {
-        return false;
-    }
-    if cell != to {
-        return sim.movement.cell_occupied(cell);
-    }
-    // Another occupant in a transit cell can lie on the continuous ray even
-    // when the mover's own sub-slot is free. Let ordinary step arbitration
-    // handle that case. A compatible final target may still be shared.
-    if preferred.is_some() && cell != job.target && sim.movement.cell_occupied(cell) {
-        let Some(left) = budget.remaining.get().checked_sub(1) else {
-            return true;
-        };
-        budget.remaining.set(left);
-        budget.checks.set(budget.checks.get() + 1);
-        if sim
-            .movement
-            .occupants(cell)
-            .into_iter()
-            .flatten()
-            .any(|occupant| occupant != job.entity)
-        {
-            return true;
-        }
-    }
-    sim.movement
-        .select_lease(cell, access, Some(job.entity), preferred)
-        .is_none_or(|lease| preferred.is_some_and(|slot| lease.slot != slot))
-}
-
 fn cached_cost(
     sim: &Sim,
     context: &path_cost::PathCostContext<'_>,
@@ -169,92 +90,6 @@ fn cached_cost(
     let value = sim.path_cell_cost(context, cell, remaining, checks)?;
     cache.insert(index, value);
     Ok(value)
-}
-
-/// Prove a zero-cost straight segment without requiring a structural graph.
-pub(super) fn probe_direct(sim: &Sim, job: PathJob) -> DirectProbe {
-    let map = sim.map.as_ref().expect("ground search has a map");
-    let locomotor = &sim.rules.locomotors[job.locomotor];
-    let profile = SearchProfile {
-        surfaces: locomotor.surfaces.0,
-        corner_mode: sim.rules.pathfinding.corner_mode,
-        speed_by_land: &locomotor.speed_by_land,
-        nav_clearance: locomotor.nav_clearance,
-    };
-    let context = path_cost::PathCostContext {
-        mover: job.entity,
-        excluded: &[],
-        profile: &profile,
-        nonexclusive: job.nonexclusive,
-        urgency: job.urgency,
-        access: sim.ground_access(job.entity),
-    };
-    let Some((start, target, preferred)) = direct_geometry(sim, job, context.access) else {
-        return DirectProbe {
-            clear: false,
-            remaining: job.remaining,
-            trace_work: 0,
-            cost_checks: 0,
-        };
-    };
-    let budget = std::cell::Cell::new(job.remaining);
-    let checks = std::cell::Cell::new(0);
-    let direct_budget = DirectBudget {
-        remaining: &budget,
-        checks: &checks,
-    };
-    let mut trace_remaining = job.remaining;
-    let clear = straight::trace(start, target, &mut trace_remaining, |from, to| {
-        let Some(left) = budget.get().checked_sub(1) else {
-            return false;
-        };
-        budget.set(left);
-        if !sim.path_cross_playable(
-            job.entity,
-            engine_map::SurfaceNode {
-                surface: engine_map::SurfaceId(0),
-                cell: from,
-            },
-            engine_map::SurfaceNode {
-                surface: engine_map::SurfaceId(0),
-                cell: to,
-            },
-        ) || kinematics::slope_factor(map, locomotor, from, to) != 1_i64 << 32
-            || !straight::open_cross_configured(
-                map,
-                from,
-                to,
-                locomotor.surfaces.0,
-                &locomotor.speed_by_land,
-                (locomotor.nav_clearance, profile.corner_mode),
-                |cell| {
-                    direct_blocked(
-                        sim,
-                        job,
-                        context.access,
-                        preferred,
-                        to,
-                        cell,
-                        &direct_budget,
-                    )
-                },
-            )
-        {
-            return false;
-        }
-        let mut left = budget.get();
-        let mut count = checks.get();
-        let cost = sim.path_cell_cost(&context, to, &mut left, &mut count);
-        budget.set(left);
-        checks.set(count);
-        matches!(cost, Ok(Some((0, 0))))
-    });
-    DirectProbe {
-        clear,
-        remaining: budget.get(),
-        trace_work: job.remaining - trace_remaining,
-        cost_checks: checks.get(),
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -423,11 +258,13 @@ pub(super) fn solve(
         } else {
             let mut weight = |node: engine_map::SurfaceNode, side, budget: &mut usize| {
                 if side {
-                    *budget = budget.checked_sub(1).ok_or(SearchFailure::Budget)?;
-                    checks += 1;
-                    let open =
-                        job.nonexclusive || !sim.movement.cell_snapshot_node(node).is_occupied();
-                    return Ok(open.then_some((0, 0)));
+                    return static_surface::side_weight(
+                        sim,
+                        job,
+                        (node.cell, node.surface),
+                        budget,
+                        &mut checks,
+                    );
                 }
                 let index = map
                     .node_index(node)
@@ -657,13 +494,19 @@ pub(super) fn solve(
         let checks = std::cell::Cell::new(cost_checks);
         let mut weight = |cell, side, budget: &mut usize| {
             if side {
-                *budget = budget.checked_sub(1).ok_or(SearchFailure::Budget)?;
-                checks.set(checks.get() + 1);
-                let blocked = !job.nonexclusive && sim.movement.cell_occupied(cell);
-                if blocked {
+                let mut count = checks.get();
+                let result = static_surface::side_weight(
+                    sim,
+                    job,
+                    (cell, engine_map::SurfaceId(0)),
+                    budget,
+                    &mut count,
+                );
+                checks.set(count);
+                if matches!(result, Ok(None)) {
                     dynamic_blocked.set(true);
                 }
-                return Ok((!blocked).then_some((0, 0)));
+                return result;
             }
             let mut count = checks.get();
             let cost = cached_cost(sim, &context, cell, budget, &mut count, &hits, &mut cache)
@@ -764,6 +607,9 @@ pub(super) fn solve(
 }
 
 mod commit;
+mod direct;
+pub(super) use direct::probe_direct;
+use direct::{DirectBudget, direct_blocked, direct_geometry};
 mod corridor;
 mod static_surface;
 pub(super) use static_surface::static_surface_reachable;

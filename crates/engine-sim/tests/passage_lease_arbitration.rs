@@ -118,17 +118,17 @@ fn blocked_leader_keeps_lease_before_follower_arbitrates_and_both_recover() {
     assert_eq!(sim.entities().count(), 3);
 }
 
-#[test]
-fn blocked_residual_keeps_the_successful_first_segment() {
+fn residual_gate_scenario(speed: &str, crosses: bool) {
     let ini = "[Tag:Blocked]\n[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
 [Pathfinding]\nCornerMode=Strict\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n\
-[Locomotor:Track]\nMode=GroundTrack\nSpeed=0.75\nTurnRate=32768\nMoveWhileTurningAngle=180\nCornerSpeedFactor=1\nCarryOverResidual=true\n\
+[Locomotor:Track]\nMode=GroundTrack\nSpeed=0.750000001\nTurnRate=32768\nMoveWhileTurningAngle=180\nCornerSpeedFactor=1\nCarryOverResidual=true\n\
 [Entity:Unit]\nLocomotor=Track\n[Entity:Gate]\nOccupiesCell=no\nCounters=Switch\nEvents=Close,Open\n\
 [Event:Close]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterGT(Self,Switch,0)\nEffect=Eff_SetTag(Self,Blocked,true)\n\
 [Event:Open]\nEvent=OnCounterChanged(Switch)\nCondition=Cond_CounterLT(Self,Switch,1)\nEffect=Eff_SetTag(Self,Blocked,false)\n";
-    let compiled = compile_ini("passage-residual.ini", ini).unwrap();
+    let ini = ini.replace("Speed=0.750000001", &format!("Speed={speed}"));
+    let compiled = compile_ini("passage-residual.ini", &ini).unwrap();
     let switch = compiled.symbols.counter("Switch").unwrap();
-    let passable = [(1, 1), (2, 1), (2, 2), (2, 3), (3, 3)];
+    let passable = [(1, 1), (2, 1), (2, 2), (2, 3), (2, 4)];
     let map = Arc::new(
         StaticMap::from_cells(
             (0..5)
@@ -179,7 +179,7 @@ fn blocked_residual_keeps_the_successful_first_segment() {
     sim.step(&[Command::Move {
         house: HouseId(0),
         entities: vec![unit],
-        target: CellCoord { x: 3, y: 3 },
+        target: CellCoord { x: 2, y: 4 },
         append: false,
     }])
     .unwrap();
@@ -193,7 +193,12 @@ fn blocked_residual_keeps_the_successful_first_segment() {
     .unwrap();
     let after = sim.position(unit).unwrap();
     assert_eq!(after.x.to_bits(), (2_i64 << 32) + (1_i64 << 31));
-    assert_eq!(after.y.to_bits(), (1_i64 << 32) + (1_i64 << 31));
+    if crosses {
+        assert_eq!(after.y.to_bits(), (1_i64 << 32) + (1_i64 << 31));
+    } else {
+        assert!(after.y.to_bits() > (1_i64 << 32) + (1_i64 << 31));
+        assert!(after.y.to_bits() < (2_i64 << 32));
+    }
     sim.step(&[Command::AddCounter {
         target: ScopeTarget::Entity(gate),
         counter: switch,
@@ -205,8 +210,18 @@ fn blocked_residual_keeps_the_successful_first_segment() {
     }
     assert_eq!(
         sim.position(unit).unwrap().cell_floor(),
-        CellCoord { x: 3, y: 3 }
+        CellCoord { x: 2, y: 4 }
     );
+}
+
+#[test]
+fn blocked_residual_keeps_the_successful_first_segment() {
+    residual_gate_scenario("0.750000001", true);
+}
+
+#[test]
+fn residual_allows_a_safe_half_step_before_the_blocked_cell() {
+    residual_gate_scenario("0.75", false);
 }
 
 #[test]
@@ -494,4 +509,201 @@ fn switching_a_live_straight_route_to_teleport_respects_new_block() {
         }
     }
     assert_eq!(sim.position(unit).unwrap().cell_floor(), cell(4));
+}
+
+#[test]
+fn strict_diagonal_replans_when_a_side_gate_becomes_blocked() {
+    for blocked_before_order in [false, true] {
+        let ini = "[Tag:Blocked]\n[Counter:Switch]\nScope=Entity\nMin=0\nMax=1\nInitial=0\n\
+[Pathfinding]\nCornerMode=Strict\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n\
+[Locomotor:Track]\nMode=GroundTrack\nSpeed=0.25\nTurnRate=32768\nMoveWhileTurningAngle=180\nCornerSpeedFactor=1\n\
+[Entity:Unit]\nLocomotor=Track\n[Entity:Gate]\nOccupiesCell=no\nCounters=Switch\nEvents=Close\n\
+[Event:Close]\nEvent=OnCounterChanged(Switch)\nEffect=Eff_SetTag(Self,Blocked,true)\n";
+        let compiled = compile_ini("passage-diagonal.ini", ini).unwrap();
+        let switch = compiled.symbols.counter("Switch").unwrap();
+        let terrain = TerrainCell {
+            height: 0,
+            blocked: false,
+            edges: 15,
+            land_type: 0,
+        };
+        let map = Arc::new(
+            StaticMap::from_cells(
+                (0..2)
+                    .flat_map(|y| (0..2).map(move |x| (CellCoord { x, y }, terrain)))
+                    .collect(),
+            )
+            .unwrap(),
+        );
+        let spawns = [("Unit", 0, 0), ("Gate", 1, 0)]
+            .into_iter()
+            .map(|(name, x, y)| InitialEntitySpawn {
+                cell: CellCoord { x, y },
+                template: compiled.symbols.template(name).unwrap(),
+                house: HouseId(0),
+                surface_id: 0,
+                facing: 0,
+                health_override: None,
+            })
+            .collect();
+        let mut sim = Sim::try_start_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map,
+            &InitialScene {
+                spawns,
+                ..Default::default()
+            },
+            &[],
+        )
+        .unwrap();
+        let ids: Vec<_> = sim.entities().collect();
+        let (unit, gate) = (ids[0], ids[1]);
+        if blocked_before_order {
+            sim.step(&[Command::AddCounter {
+                target: ScopeTarget::Entity(gate),
+                counter: switch,
+                delta: 1,
+            }])
+            .unwrap();
+        }
+        sim.step(&[Command::Move {
+            house: HouseId(0),
+            entities: vec![unit],
+            target: CellCoord { x: 1, y: 1 },
+            append: false,
+        }])
+        .unwrap();
+        if blocked_before_order {
+            assert!(
+                sim.movement_work().search_pops > 0,
+                "blocked direct probe must fall back to fine search"
+            );
+            assert!(
+                sim.movement_work().straight_checks > 0,
+                "the direct probe must actually run"
+            );
+        }
+        assert_eq!(
+            sim.position(unit).unwrap().cell_floor(),
+            CellCoord { x: 0, y: 0 }
+        );
+        if !blocked_before_order {
+            sim.step(&[Command::AddCounter {
+                target: ScopeTarget::Entity(gate),
+                counter: switch,
+                delta: 1,
+            }])
+            .unwrap();
+        }
+        let mut prior = sim.position(unit).unwrap().cell_floor();
+        let mut reached_from = None;
+        for _ in 0..100 {
+            sim.step(&[]).unwrap();
+            let cell = sim.position(unit).unwrap().cell_floor();
+            assert_ne!(cell, CellCoord { x: 1, y: 0 });
+            if cell == (CellCoord { x: 1, y: 1 }) {
+                reached_from = Some(prior);
+                break;
+            }
+            prior = cell;
+        }
+        assert_eq!(
+            reached_from,
+            Some(CellCoord { x: 0, y: 1 }),
+            "strict corner must route through the legal side; initially_blocked={blocked_before_order}; diagnostics={:?}",
+            sim.movement_diagnostics()
+        );
+    }
+}
+
+#[test]
+fn strict_corner_side_does_not_block_teleport_or_explicit_link() {
+    for link in [false, true] {
+        let (mode, topology, surface) = if link {
+            (
+                "GroundTrack",
+                "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=1,1\nTo=1,1\nHeight=1\nLandType=Clear\n[SurfaceLink:Jump]\nFrom=0,0,0\nTo=1,1,7\n",
+                7,
+            )
+        } else {
+            ("Teleport", "", 0)
+        };
+        let ini = format!(
+            "[Tag:Blocked]\n[Pathfinding]\nCornerMode=Strict\nPassageRules=Rule(Any,Blocked,Self,Any,Block)\n{topology}\
+[Locomotor:Move]\nMode={mode}\nSpeed=1\n[Entity:Unit]\nLocomotor=Move\n[Entity:Gate]\nOccupiesCell=no\nTags=Blocked\n"
+        );
+        let compiled = compile_ini("passage-discrete.ini", &ini).unwrap();
+        let terrain = TerrainCell {
+            height: 0,
+            blocked: false,
+            edges: 15,
+            land_type: 0,
+        };
+        let map = Arc::new(
+            StaticMap::from_cells(
+                (0..2)
+                    .flat_map(|y| (0..2).map(move |x| (CellCoord { x, y }, terrain)))
+                    .collect(),
+            )
+            .unwrap(),
+        );
+        let spawns = [("Unit", 0, 0), ("Gate", 1, 0)]
+            .into_iter()
+            .map(|(name, x, y)| InitialEntitySpawn {
+                cell: CellCoord { x, y },
+                template: compiled.symbols.template(name).unwrap(),
+                house: HouseId(0),
+                surface_id: 0,
+                facing: 0,
+                health_override: None,
+            })
+            .collect();
+        let mut sim = Sim::try_start_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            map,
+            &InitialScene {
+                spawns,
+                ..Default::default()
+            },
+            &[],
+        )
+        .unwrap();
+        let unit = sim.entities().next().unwrap();
+        sim.step(&[Command::MoveOnSurface {
+            house: HouseId(0),
+            entities: vec![unit],
+            target: engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(surface),
+                cell: CellCoord { x: 1, y: 1 },
+            },
+            append: false,
+        }])
+        .unwrap();
+        for _ in 0..40 {
+            sim.step(&[]).unwrap();
+            if sim.spatial_pose(unit).unwrap().surface_id == surface
+                && sim.position(unit).unwrap().cell_floor() == (CellCoord { x: 1, y: 1 })
+            {
+                break;
+            }
+        }
+        assert_eq!(
+            sim.position(unit).unwrap().cell_floor(),
+            CellCoord { x: 1, y: 1 },
+            "link={link}"
+        );
+        assert_eq!(
+            sim.spatial_pose(unit).unwrap().surface_id,
+            surface,
+            "link={link}"
+        );
+    }
 }

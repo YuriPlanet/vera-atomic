@@ -103,7 +103,7 @@ impl Sim {
                 cell: b,
             };
             if !self.rules.pathfinding.passage_rules.is_empty() {
-                match self.passage_entry_blocked(entity, to_node, &mut passage_budget) {
+                match self.passage_cross_blocked(entity, from_node, to_node, &mut passage_budget) {
                     Ok(false) => {}
                     Ok(true) => return false,
                     Err(()) => {

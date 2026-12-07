@@ -149,3 +149,42 @@ fn prospective_structures_open(
     }
     Ok(saw)
 }
+
+/// Strict side cells use occupancy and authored Block, never contact.
+pub(super) fn side_weight(
+    sim: &Sim,
+    job: PathJob,
+    (cell, surface): (CellCoord, engine_map::SurfaceId),
+    budget: &mut usize,
+    checks: &mut usize,
+) -> Result<Option<(u64, u64)>, SearchFailure> {
+    *budget = budget.checked_sub(1).ok_or(SearchFailure::Budget)?;
+    *checks += 1;
+    let node = engine_map::SurfaceNode { cell, surface };
+    if !job.nonexclusive && sim.movement.cell_snapshot_node(node).is_occupied() {
+        return Ok(None);
+    }
+    if side_passage_blocked(sim, job.entity, cell, surface, budget, checks)? {
+        return Ok(None);
+    }
+    Ok(Some((0, 0)))
+}
+
+/// Passage lookups consume the same request budget as the surrounding search.
+pub(super) fn side_passage_blocked(
+    sim: &Sim,
+    mover: SlotHandle,
+    cell: CellCoord,
+    surface: engine_map::SurfaceId,
+    budget: &mut usize,
+    checks: &mut usize,
+) -> Result<bool, SearchFailure> {
+    if sim.rules.pathfinding.passage_rules.is_empty() {
+        return Ok(false);
+    }
+    let before = *budget;
+    let blocked =
+        sim.passage_entry_blocked(mover, engine_map::SurfaceNode { cell, surface }, budget);
+    *checks += before - *budget;
+    blocked.map_err(|_| SearchFailure::Budget)
+}
