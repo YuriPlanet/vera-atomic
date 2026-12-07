@@ -51,9 +51,114 @@ impl Sim {
         self.movement.search_workers = scratch;
         results.sort_unstable_by_key(|result| result.as_ref().expect("job completed").job.entity);
         for result in results {
-            self.commit_path_result(result.take().expect("job completed"), claims, deferred);
+            let outcome = self.retry_surface_projection(result.take().expect("job completed"));
+            self.commit_path_result(outcome, claims, deferred);
         }
         jobs.clear();
+    }
+
+    /// Projection is resolved after prior slots commit so that lease claims are current.
+    /// Each fallback is solved on an immutable worker with the same remaining budget.
+    fn retry_surface_projection(&mut self, mut outcome: PathResult) -> PathResult {
+        let Some((start, requested_node, heading)) = outcome.job.surface else {
+            return outcome;
+        };
+        if !outcome.job.diagnose_static || outcome.result != Err(SearchFailure::NoPath) {
+            return outcome;
+        }
+        let mut tried = Vec::new();
+        let mut claims = None;
+        loop {
+            match outcome.static_unreachable {
+                Some(true) => {}
+                Some(false) => return outcome,
+                None => {
+                    outcome.result = Err(SearchFailure::Budget);
+                    return outcome;
+                }
+            }
+            if !outcome.job.nonexclusive && claims.is_none() {
+                let count = self.movement.units.slots.len();
+                let Some(left) = outcome.remaining.checked_sub(count) else {
+                    outcome.result = Err(SearchFailure::Budget);
+                    outcome.remaining = 0;
+                    return outcome;
+                };
+                outcome.remaining = left;
+                claims = Some(super::super::frame::initial_claims(self));
+            }
+            let previous = outcome.job.target;
+            let index = tried.binary_search(&previous).unwrap_or_else(|index| index);
+            tried.insert(index, previous);
+            let map = self.map.as_ref().expect("surface path map").clone();
+            let locomotor = &self.rules.locomotors[outcome.job.locomotor];
+            let speeds = locomotor.speed_by_land;
+            let profile = SearchProfile {
+                surfaces: locomotor.surfaces.0,
+                corner_mode: self.rules.pathfinding.corner_mode,
+                speed_by_land: &speeds,
+                nav_clearance: locomotor.nav_clearance,
+            };
+            let request = engine_map::SurfaceNode {
+                cell: outcome.job.requested,
+                ..requested_node
+            };
+            let (candidate, remaining) = self.surface_target_with_policy(
+                &map,
+                outcome.job.entity,
+                (start, request),
+                &profile,
+                outcome.job.nonexclusive,
+                outcome.job.urgency,
+                outcome.remaining,
+                &tried,
+                true,
+                claims.as_deref(),
+            );
+            let target = match candidate {
+                Ok(cell) => cell,
+                Err(error) => {
+                    outcome.result = Err(error);
+                    outcome.remaining = remaining;
+                    return outcome;
+                }
+            };
+            let mut job = outcome.job;
+            job.target = target;
+            job.projected = Ok(target);
+            job.remaining = remaining;
+            job.surface = Some((
+                start,
+                engine_map::SurfaceNode {
+                    cell: target,
+                    ..requested_node
+                },
+                heading,
+            ));
+            let task = PathTask {
+                job,
+                corridor: None,
+            };
+            let mut scratch = self.movement.search_workers.pop().unwrap_or_default();
+            let mut next = std::thread::scope(|scope| {
+                let view: &Sim = self;
+                scope
+                    .spawn(|| solve(view, &task, &mut scratch))
+                    .join()
+                    .expect("surface fallback worker")
+            });
+            self.movement.search_workers.push(scratch);
+            next.cost_checks += outcome.cost_checks;
+            next.cache_hits += outcome.cache_hits;
+            next.trace_work += outcome.trace_work;
+            next.smooth_checks += outcome.smooth_checks;
+            next.astar_pops += outcome.astar_pops;
+            next.link_checks += outcome.link_checks;
+            outcome = next;
+            if outcome.result != Err(SearchFailure::NoPath) {
+                return outcome;
+            }
+        }
     }
 
     pub(in crate::motion::movement) fn commit_path_result(
@@ -68,6 +173,9 @@ impl Sim {
             result: path,
             direct,
             dynamic_blocked,
+            static_unreachable: _,
+            remaining: _,
+            link_checks,
             ran_astar,
             corridor_search,
             corridor_fallback,
@@ -96,14 +204,16 @@ impl Sim {
         self.movement.work.straight_checks += trace_work;
         self.movement.work.smooth_checks += smooth_checks;
         self.movement.work.search_pops += astar_pops;
+        self.movement.work.surface_link_checks += link_checks;
         let unit = self.movement.units.get_mut(entity.slot).unwrap();
         unit.request = None;
-        unit.path.set_flat(route);
+        unit.path = route;
         unit.straight = direct
-            || unit.path.front().is_some_and(|next| {
-                (i64::from(next.x) - i64::from(start.x)).abs() > 1
-                    || (i64::from(next.y) - i64::from(start.y)).abs() > 1
-            });
+            || (job.surface.is_none()
+                && unit.path.front().is_some_and(|next| {
+                    (i64::from(next.x) - i64::from(start.x)).abs() > 1
+                        || (i64::from(next.y) - i64::from(start.y)).abs() > 1
+                }));
         match path {
             Ok(()) => {
                 unit.projected_goal = (target != requested).then_some(ProjectedGoal {

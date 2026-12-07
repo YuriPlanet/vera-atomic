@@ -15,6 +15,7 @@ mod feedback;
 mod groups;
 mod hotkeys;
 mod keyboard;
+mod movement;
 mod overlay;
 mod selection;
 pub use feedback::{ControlFeedback, CursorKind};
@@ -227,16 +228,6 @@ fn ordinary_click(
     }
 }
 impl super::App {
-    fn pick_movement_target(
-        &self,
-        camera: &Camera,
-        summary: crate::session::input::InputSummary,
-    ) -> Option<((i32, i32), crate::session::input::InputCapability)> {
-        let target = self.terrain_index.pick_cell(camera, self.cursor)?;
-        let walkable = self.terrain_index.pick_walkable(camera, self.cursor) == Some(target);
-        Some((target, summary.movement_capability(walkable)?))
-    }
-
     fn movement_summary(&self) -> Option<crate::session::input::InputSummary> {
         self.session
             .host
@@ -266,39 +257,6 @@ impl super::App {
         .and_then(|handle| EntityId::from_wire(handle.0))
     }
 
-    fn issue_move(&mut self, camera: &Camera) -> bool {
-        let Some((target, capability)) = self
-            .movement_summary()
-            .and_then(|summary| self.pick_movement_target(camera, summary))
-        else {
-            return false;
-        };
-        if let Some(result) = self.issue_locked_formation(
-            CellCoord {
-                x: target.0,
-                y: target.1,
-            },
-            capability,
-        ) {
-            return result;
-        }
-        let entities = self.selected_capability(capability);
-        if entities.is_empty() {
-            return false;
-        }
-        self.orders.push_back(PendingInput::Map(Order::Move {
-            entities: entities
-                .into_iter()
-                .map(|entity| Handle(entity.to_wire()))
-                .collect(),
-            target,
-            append: false,
-        }));
-        self.controls
-            .flash(camera.world(self.cursor), CursorKind::Move);
-        true
-    }
-
     fn issue_gather_order(&mut self, camera: &Camera) -> bool {
         let Some((x, y)) = self.terrain_index.pick_walkable(camera, self.cursor) else {
             return false;
@@ -320,7 +278,7 @@ impl super::App {
         if self.patrol.is_some() {
             let target = self
                 .movement_summary()
-                .and_then(|summary| self.pick_movement_target(camera, summary));
+                .and_then(|summary| self.pick_flat_movement_target(camera, summary));
             if let (Some((target, _)), Some(points)) = (target, self.patrol.as_mut()) {
                 if points.len() < engine_net::MAX_WAYPOINTS {
                     points.push(target);

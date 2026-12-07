@@ -173,7 +173,7 @@ impl ZoneCache {
         built_chunks: &mut usize,
     ) -> Result<bool, SearchFailure> {
         self.surface_chunks
-            .reachable(map, start, target, profile, enabled, budget, built_chunks)
+            .reachable(map, (start, target), profile, enabled, budget, built_chunks)
     }
 
     pub(crate) fn mark_structural_change(&mut self, cell: CellCoord) {

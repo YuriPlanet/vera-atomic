@@ -5,8 +5,7 @@
 use super::core::{self, Edge, Graph, Visit};
 use super::{HEADING_RING, HEADING_TURNS, NEIGHBORS, SearchFailure, SearchProfile, heading};
 use engine_map::{CellCoord, StaticMap, SurfaceId, SurfaceNode};
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::VecDeque;
 
 const UNKNOWN: u8 = 8;
 
@@ -40,12 +39,20 @@ struct LinkVisits {
 
 #[derive(Default)]
 pub(crate) struct SurfaceSearchWorkspace {
-    open: BinaryHeap<Reverse<(u64, u64, u64, State, u64)>>,
+    open: core::Open<State>,
     edges: Vec<Edge<State>>,
     visits: Vec<Visit<State>>,
     links: Vec<LinkVisits>,
     link_indices: Vec<(u32, usize)>,
     stamp: u32,
+    pops: usize,
+    link_checks: usize,
+}
+
+fn cell_distance(from: CellCoord, to: CellCoord) -> u64 {
+    let x = (i64::from(from.x) - i64::from(to.x)).unsigned_abs();
+    let y = (i64::from(from.y) - i64::from(to.y)).unsigned_abs();
+    x.max(y)
 }
 
 pub(crate) fn heading_index(from: CellCoord, to: CellCoord) -> Option<u8> {
@@ -161,6 +168,8 @@ struct SurfaceGraph<'a, W, E> {
     links: &'a mut Vec<LinkVisits>,
     link_indices: &'a mut [(u32, usize)],
     stamp: u32,
+    pops: &'a mut usize,
+    link_checks: &'a mut usize,
 }
 impl<W, E> Graph for SurfaceGraph<'_, W, E>
 where
@@ -168,6 +177,9 @@ where
     E: Fn(SurfaceNode) -> bool,
 {
     type State = State;
+    fn popped(&mut self) {
+        *self.pops += 1;
+    }
     fn stamp(&self) -> u32 {
         self.stamp
     }
@@ -191,9 +203,13 @@ where
     fn goal(&self, state: State) -> bool {
         state.node == self.target
     }
-    // Arbitrary jump links make geometric distance an unsafe lower bound.
-    fn heuristic(&self, _: State) -> u64 {
-        0
+    // Every local step and link costs at least this much per Chebyshev cell.
+    fn heuristic(&self, state: State) -> u64 {
+        cell_distance(state.node.cell, self.target.cell).saturating_mul(u64::from(
+            self.config
+                .orthogonal_step_cost
+                .min(self.config.diagonal_step_cost),
+        ))
     }
     fn expand(
         &mut self,
@@ -269,6 +285,8 @@ where
             });
         }
         for link in self.map.surface_links(current.node) {
+            *remaining = remaining.checked_sub(1).ok_or(SearchFailure::Budget)?;
+            *self.link_checks += 1;
             if (current.heading == UNKNOWN && link.entry_mask != u8::MAX)
                 || (current.heading != UNKNOWN && link.entry_mask & (1 << current.heading) == 0)
                 || !available(self.map, link.to, self.profile, &self.enabled)
@@ -289,7 +307,9 @@ where
                     heading: heading_index(current.node.cell, link.to.cell)
                         .unwrap_or(current.heading),
                 },
-                cost: u64::from(self.config.orthogonal_step_cost).saturating_add(addition),
+                cost: u64::from(self.config.orthogonal_step_cost)
+                    .saturating_mul(cell_distance(current.node.cell, link.to.cell).max(1))
+                    .saturating_add(addition),
                 via_link: true,
             });
         }
@@ -298,21 +318,27 @@ where
 }
 
 impl SurfaceSearchWorkspace {
+    pub(crate) fn pops(&self) -> usize {
+        self.pops
+    }
+    pub(crate) fn link_checks(&self) -> usize {
+        self.link_checks
+    }
     pub(crate) fn find_surface_path(
         &mut self,
         map: &StaticMap,
         (start, target, initial_heading): (SurfaceNode, SurfaceNode, Option<u8>),
         (profile, config): (&SearchProfile<'_>, &engine_schema::PathfindingDef),
-        enabled: impl Fn(SurfaceNode) -> bool,
-        mut weight: impl FnMut(
-            SurfaceNode,
-            bool,
-            &mut usize,
-        ) -> Result<Option<(u64, u64)>, SearchFailure>,
+        (enabled, mut weight): (
+            impl Fn(SurfaceNode) -> bool,
+            impl FnMut(SurfaceNode, bool, &mut usize) -> Result<Option<(u64, u64)>, SearchFailure>,
+        ),
         remaining: &mut usize,
         path: &mut VecDeque<SurfacePathStep>,
     ) -> Result<(), SearchFailure> {
         path.clear();
+        self.pops = 0;
+        self.link_checks = 0;
         if initial_heading.is_some_and(|v| v >= UNKNOWN)
             || !available(map, start, profile, &enabled)
             || !available(map, target, profile, &enabled)
@@ -343,6 +369,8 @@ impl SurfaceSearchWorkspace {
             links: &mut self.links,
             link_indices: &mut self.link_indices,
             stamp: self.stamp,
+            pops: &mut self.pops,
+            link_checks: &mut self.link_checks,
         };
         core::run(
             &mut graph,

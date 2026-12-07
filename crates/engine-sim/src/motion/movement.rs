@@ -25,6 +25,7 @@ mod subcell;
 mod subcell_motion;
 #[cfg(test)]
 mod subcell_tests;
+mod surface_motion;
 mod yielding;
 
 use super::path_queue::PathQueue;
@@ -62,6 +63,7 @@ pub(crate) fn terrain_allows(
 pub struct MovementWork {
     pub requests: usize,
     pub search_pops: usize,
+    pub surface_link_checks: usize,
     pub searches_by_urgency: [usize; 3],
     pub search_batch_peak: usize,
     pub search_parallel_batches: usize,
@@ -127,6 +129,7 @@ pub struct MovementDiagnostic {
 #[derive(Clone)]
 struct Order {
     points: Vec<CellCoord>,
+    surface: Option<engine_map::SurfaceId>,
     kind: OrderKind,
     index: usize,
     forward_yield_used: bool,
@@ -162,6 +165,7 @@ struct ProjectedGoal {
 #[derive(Clone, Default)]
 struct Unit {
     path: route::Route,
+    entry_heading: Option<u8>,
     straight: bool,
     projected_goal: Option<ProjectedGoal>,
     orders: VecDeque<Order>,
@@ -227,6 +231,10 @@ enum MotionAction {
     Ready,
     Turn(u16),
     BeginRetreat,
+    Recenter {
+        position: Position,
+        arrived: bool,
+    },
     Retreat {
         position: Position,
         arrived: bool,
@@ -236,11 +244,16 @@ enum MotionAction {
     StraightBlocked,
     Contact {
         targets: contact::ContactTargets,
-        cell: CellCoord,
+        node: engine_map::SurfaceNode,
+        via_link: bool,
     },
     ContactDeferred,
     Teleport {
         lease: CellLease,
+    },
+    SurfaceLink {
+        from: CellLease,
+        to: CellLease,
     },
     ReleaseInvalidReservation {
         from: CellCoord,
@@ -267,9 +280,9 @@ enum MotionAction {
 
 #[derive(Clone, Copy)]
 struct YieldRequest {
-    from: CellCoord,
-    to: CellCoord,
-    blocked: CellCoord,
+    from: engine_map::SurfaceNode,
+    to: engine_map::SurfaceNode,
+    blocked: engine_map::SurfaceNode,
     lookahead: [Option<CellCoord>; 9],
 }
 
@@ -450,6 +463,29 @@ impl Sim {
         self.movement.search_worker_count = workers;
         true
     }
+    pub(super) fn ground_node_compatible(
+        &self,
+        entity: SlotHandle,
+        node: engine_map::SurfaceNode,
+    ) -> bool {
+        let Some(map) = self.map.as_ref() else {
+            return false;
+        };
+        let Some(locomotor) = self
+            .effective_ground_locomotor(entity)
+            .ok()
+            .flatten()
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+        else {
+            return false;
+        };
+        self.surface_enabled(node)
+            && (locomotor.nav_clearance <= 1 || map.clearance(node) >= locomotor.nav_clearance)
+            && map
+                .surface_cell(node)
+                .is_some_and(|terrain| terrain_allows(Some(locomotor), terrain))
+    }
+
     /// Suspend incompatible queued searches and wake them only on a profile edge.
     pub(crate) fn ground_locomotor_changed(&mut self, entity: SlotHandle) {
         self.refresh_zone_structure(entity);
@@ -460,15 +496,14 @@ impl Sim {
         if unit.orders.is_empty() && unit.chase_destination.is_none() {
             return;
         }
-        let compatible = self
-            .effective_ground_locomotor(entity)
-            .ok()
-            .flatten()
-            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-            .zip(self.map.as_ref().and_then(|map| {
-                map.cell(self.entities.positions[entity.slot as usize].cell_floor())
-            }))
-            .is_some_and(|(locomotor, terrain)| terrain_allows(Some(locomotor), terrain));
+        let i = entity.slot as usize;
+        let compatible = self.ground_node_compatible(
+            entity,
+            engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(self.entities.surfaces[i]),
+                cell: self.entities.positions[i].cell_floor(),
+            },
+        );
         let unit = self
             .movement
             .units

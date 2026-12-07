@@ -36,22 +36,33 @@ impl Sim {
             .and_then(|anchor| anchor.cell())
             .expect("active ground anchor");
         let map = self.map.as_ref().expect("moving entity has map");
+        let to_node = engine_map::SurfaceNode {
+            surface: placement.surface,
+            cell: to,
+        };
         let valid = self.can_relocate_topology(entity)
             && self.spatial_pose_slot(entity).is_some_and(|pose| {
                 pose.layer == Layer::Ground
-                    && pose.surface_id == 0
+                    && pose.surface_id == placement.surface.0
                     && pose.position.cell_floor() == from
             })
-            && (nonexclusive || self.movement.occupancy.lease_for(from, entity) == Some(placement))
+            && (nonexclusive
+                || self
+                    .movement
+                    .occupancy
+                    .lease_for_node(placement.node(), entity)
+                    == Some(placement))
+            && self.surface_enabled(to_node)
+            && (locomotor.nav_clearance <= 1 || map.clearance(to_node) >= locomotor.nav_clearance)
             && map
-                .cell(to)
+                .surface_cell(to_node)
                 .is_some_and(|terrain| terrain_allows(Some(locomotor), terrain));
         let lease = if from == to {
             Some(placement)
         } else if shared {
-            self.movement.reservations.select_lease(
+            self.movement.reservations.select_lease_node(
                 &self.movement.occupancy,
-                to,
+                to_node,
                 access,
                 entity,
                 Some(placement.slot),
@@ -59,10 +70,10 @@ impl Sim {
         } else if !self
             .movement
             .reservations
-            .occupied(&self.movement.occupancy, to)
+            .occupied_node(&self.movement.occupancy, to_node)
         {
             Some(CellLease {
-                surface: engine_map::SurfaceId(0),
+                surface: placement.surface,
                 cell: to,
                 slot: SubSlot::Whole,
             })
@@ -84,12 +95,14 @@ impl Sim {
                         entity,
                     );
                 } else {
+                    self.movement.reservations.set_node(
+                        &self.movement.occupancy,
+                        placement.node(),
+                        false,
+                    );
                     self.movement
                         .reservations
-                        .set(&self.movement.occupancy, from, false);
-                    self.movement
-                        .reservations
-                        .set(&self.movement.occupancy, to, true);
+                        .set_node(&self.movement.occupancy, to_node, true);
                 }
             }
             MotionAction::Teleport { lease }

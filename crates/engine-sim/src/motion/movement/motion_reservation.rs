@@ -33,9 +33,14 @@ impl Sim {
                         entity,
                     );
                 } else {
-                    self.movement
-                        .reservations
-                        .set(&self.movement.occupancy, released, false);
+                    self.movement.reservations.set_node(
+                        &self.movement.occupancy,
+                        engine_map::SurfaceNode {
+                            surface: placement.surface,
+                            cell: released,
+                        },
+                        false,
+                    );
                 }
                 self.movement.deltas.push(MotionDelta {
                     entity,

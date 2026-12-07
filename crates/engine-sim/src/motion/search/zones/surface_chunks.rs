@@ -19,6 +19,9 @@ struct Chunk {
     labels: [u8; labels::CELLS],
     dirty: bool,
 }
+struct Layer {
+    roots: Vec<u32>,
+}
 struct Entry {
     bounds: CellBounds,
     columns: usize,
@@ -26,7 +29,13 @@ struct Entry {
     mask: u16,
     clearance: u8,
     corner_mode: engine_schema::CornerMode,
-    lookup: Vec<(Key, usize)>,
+    // Layer and chunk directories are both sparse 64-entry pages. Only
+    // touched surfaces and chunks allocate pages.
+    layer_roots: Vec<u32>,
+    layer_pages: Vec<[u32; 64]>,
+    layers: Vec<Layer>,
+    chunk_pages: Vec<[u32; 64]>,
+    touched_layers: Vec<(SurfaceId, usize)>,
     chunks: Vec<Chunk>,
 }
 
@@ -64,20 +73,63 @@ impl Entry {
             y % labels::SIDE * labels::SIDE + x % labels::SIDE,
         ))
     }
-    fn chunk(&mut self, key: Key) -> usize {
-        match self.lookup.binary_search_by_key(&key, |(key, _)| *key) {
-            Ok(at) => self.lookup[at].1,
-            Err(at) => {
-                let index = self.chunks.len();
-                self.chunks.push(Chunk {
-                    key,
-                    labels: [0; labels::CELLS],
-                    dirty: true,
-                });
-                self.lookup.insert(at, (key, index));
-                index
-            }
+    fn lookup(&self, layer: usize, chunk: usize) -> Option<usize> {
+        let page = *self.layer_roots.get(layer / 64)?;
+        if page == 0 {
+            return None;
         }
+        let layer_slot = self.layer_pages[page as usize - 1][layer % 64];
+        if layer_slot == 0 {
+            return None;
+        }
+        let chunk_page = *self.layers[layer_slot as usize - 1].roots.get(chunk / 64)?;
+        if chunk_page == 0 {
+            return None;
+        }
+        let slot = self.chunk_pages[chunk_page as usize - 1][chunk % 64];
+        (slot != 0).then(|| slot as usize - 1)
+    }
+    fn chunk(&mut self, map: &StaticMap, key: Key) -> usize {
+        let layer = map
+            .surface_layer_index(key.surface)
+            .expect("existing surface");
+        if let Some(index) = self.lookup(layer, key.chunk) {
+            return index;
+        }
+        let root = layer / 64;
+        if self.layer_roots[root] == 0 {
+            self.layer_pages.push([0; 64]);
+            self.layer_roots[root] = self.layer_pages.len() as u32;
+        }
+        let page = self.layer_roots[root] as usize - 1;
+        let offset = layer % 64;
+        if self.layer_pages[page][offset] == 0 {
+            let count = self.columns * self.bounds.height().div_ceil(labels::SIDE);
+            self.layers.push(Layer {
+                roots: vec![0; count.div_ceil(64)],
+            });
+            self.layer_pages[page][offset] = self.layers.len() as u32;
+            let at = self
+                .touched_layers
+                .binary_search_by_key(&key.surface, |entry| entry.0)
+                .unwrap_or_else(|at| at);
+            self.touched_layers.insert(at, (key.surface, layer));
+        }
+        let layer_slot = self.layer_pages[page][offset] as usize - 1;
+        let root = key.chunk / 64;
+        if self.layers[layer_slot].roots[root] == 0 {
+            self.chunk_pages.push([0; 64]);
+            self.layers[layer_slot].roots[root] = self.chunk_pages.len() as u32;
+        }
+        let page = self.layers[layer_slot].roots[root] as usize - 1;
+        let index = self.chunks.len();
+        self.chunks.push(Chunk {
+            key,
+            labels: [0; labels::CELLS],
+            dirty: true,
+        });
+        self.chunk_pages[page][key.chunk % 64] = index as u32 + 1;
+        index
     }
     fn prepare(
         &mut self,
@@ -88,7 +140,7 @@ impl Entry {
         remaining: &mut usize,
         built_chunks: &mut usize,
     ) -> Result<usize, SearchFailure> {
-        let index = self.chunk(key);
+        let index = self.chunk(map, key);
         if self.chunks[index].dirty {
             let diagonal = profile.corner_mode != engine_schema::CornerMode::Strict;
             let work = if diagonal {
@@ -117,12 +169,16 @@ impl SurfaceChunkCache {
             let Some((key, _)) = entry.locate(node) else {
                 continue;
             };
-            if let Ok(at) = entry.lookup.binary_search_by_key(&key, |(key, _)| *key) {
-                entry.chunks[entry.lookup[at].1].dirty = true;
+            if let Ok(at) = entry
+                .touched_layers
+                .binary_search_by_key(&key.surface, |item| item.0)
+                && let Some(index) = entry.lookup(entry.touched_layers[at].1, key.chunk)
+            {
+                entry.chunks[index].dirty = true;
             }
         }
     }
-    fn entry(&mut self, bounds: CellBounds, profile: &SearchProfile<'_>) -> usize {
+    fn entry(&mut self, map: &StaticMap, bounds: CellBounds, profile: &SearchProfile<'_>) -> usize {
         let key = mask(profile);
         if let Some(index) = self.entries.iter().position(|entry| {
             entry.bounds == bounds
@@ -140,7 +196,11 @@ impl SurfaceChunkCache {
             mask: key,
             clearance: profile.nav_clearance,
             corner_mode: profile.corner_mode,
-            lookup: Vec::new(),
+            layer_roots: vec![0; map.surface_layer_count().div_ceil(64)],
+            layer_pages: Vec::new(),
+            layers: Vec::new(),
+            chunk_pages: Vec::new(),
+            touched_layers: Vec::new(),
             chunks: Vec::new(),
         };
         if self.entries.len() < CACHE_CAPACITY {
@@ -180,15 +240,17 @@ impl SurfaceChunkCache {
     pub(super) fn reachable(
         &mut self,
         map: &StaticMap,
-        start: SurfaceNode,
-        target: SurfaceNode,
+        (start, target): (SurfaceNode, SurfaceNode),
         profile: &SearchProfile<'_>,
         enabled: impl Fn(SurfaceNode) -> bool,
         remaining: &mut usize,
         built_chunks: &mut usize,
     ) -> Result<bool, SearchFailure> {
         let bounds = map.bounds().ok_or(SearchFailure::NoPath)?;
-        let index = self.entry(bounds, profile);
+        if !available(map, start, profile, &enabled) || !available(map, target, profile, &enabled) {
+            return Ok(false);
+        }
+        let index = self.entry(map, bounds, profile);
         let entry = &mut self.entries[index];
         let (key, offset) = entry.locate(start).ok_or(SearchFailure::NoPath)?;
         if entry.locate(target).is_none() {

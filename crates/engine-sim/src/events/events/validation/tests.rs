@@ -48,3 +48,76 @@ fn typed_ground_slope_rejects_unrepresentable_speed_and_keeps_unit_default() {
     assert!(valid_ground_motion(&locomotor));
     assert!(!valid_speed(locomotor.speed));
 }
+
+#[test]
+fn nav_clearance_is_checked_for_ground_and_vector_profiles() {
+    let ground_rules = engine_schema::compile_ini(
+        "ground.ini",
+        "[Locomotor:G]\nMode=Ground\nSpeed=1\nNavClearance=2\n",
+    )
+    .unwrap()
+    .rules;
+    let mut ground = ground_rules.locomotors[0].clone();
+    assert!(valid_ground_motion(&ground));
+    ground.nav_clearance = 0;
+    assert!(!valid_ground_motion(&ground));
+    ground.nav_clearance = u8::MAX;
+    assert!(valid_ground_motion(&ground));
+
+    for mode in ["Flight", "Ballistic"] {
+        let compiled = engine_schema::compile_ini(
+            "vector.ini",
+            &format!("[Locomotor:V]\nMode={mode}\nSpeed=1\n"),
+        )
+        .unwrap();
+        let mut vector = compiled.rules.locomotors[0].clone();
+        assert!(crate::vector_motion::valid_locomotor(&vector));
+        for invalid in [0, 2, u8::MAX] {
+            vector.nav_clearance = invalid;
+            assert!(!crate::vector_motion::valid_locomotor(&vector));
+        }
+    }
+}
+
+#[test]
+fn ini_ground_and_vector_override_profiles_use_runtime_validation() {
+    use std::sync::Arc;
+    let ini = "[Locomotor:G]\nMode=Ground\nSpeed=1\nNavClearance=2\n\
+[Locomotor:F]\nMode=Flight\nSpeed=1\n\
+[Status:Wide]\nOverrideLocomotor=G\n\
+[Status:Air]\nOverrideLocomotor=F\n\
+[Entity:Unit]\nLocomotor=G\nStatuses=Wide,Air\n";
+    let rules = engine_schema::compile_ini("overrides.ini", ini)
+        .unwrap()
+        .rules;
+    let map = Arc::new(engine_map::StaticMap::from_cells(Vec::new()).unwrap());
+    assert!(
+        crate::Sim::try_new_on_map(
+            rules.clone(),
+            vec![crate::HouseSetup {
+                side: 0,
+                alliance: 0
+            }],
+            map
+        )
+        .is_ok()
+    );
+    assert!(crate::Sim::try_new(rules, 1).is_err());
+    assert!(
+        engine_schema::compile_ini(
+            "bad-ground.ini",
+            &ini.replace("NavClearance=2", "NavClearance=0")
+        )
+        .is_err()
+    );
+    assert!(
+        engine_schema::compile_ini(
+            "bad-flight.ini",
+            &ini.replace(
+                "Mode=Flight\nSpeed=1",
+                "Mode=Flight\nSpeed=1\nNavClearance=2"
+            )
+        )
+        .is_err()
+    );
+}

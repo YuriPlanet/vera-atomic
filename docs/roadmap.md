@@ -1,6 +1,6 @@
 # VERA Atomic 路线图
 
-应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译。`vera-headless` 提供 `run`、`record`、`verify`、`bench`、`spawn` 五个动词，可仅启用 `app` 运行。当前格式为 **Rules V33 / State Hash V45 / Replay V44**。
+应用外壳按 `engine-client/src/app/` 与 `src/window/` 分层：`app` 负责共享场景、回放、零售素材和 CnCNet 装配，`window` 只在同时启用 `app` 与 `window` 时编译。`vera-headless` 提供 `run`、`record`、`verify`、`bench`、`spawn` 五个动词，可仅启用 `app` 运行。当前格式为 **Rules V34 / State Hash V46 / Replay V45**。
 
 当前局内测试使用 [yr-sandbox 手测入口](manual-testing.md)；历史场景验收记录只说明对应旧版本，不能证明当前窗口或性能结果。
 
@@ -272,7 +272,7 @@ M0 至 M4b 与 Locomotor V2 的历史基线为 Rules V25 / State Hash V34 / Repl
 
 ### M5-2 寻路原生手感对齐、`SurfaceId` 桥梁表面与 `Clearance` 净空图
 
-> 分三批验收。M5-2A 使用 **Rules V33 / State Hash V45 / Replay V44**。
+> 分三批验收。M5-2A 使用 **Rules V33 / State Hash V45 / Replay V44**，M5-2B 使用 **Rules V34 / State Hash V46 / Replay V45**。
 
 - [x] **A. 核心寻路数值与行为对齐（默认贴近原生 `gamemd` 手感，全部开放 `[Pathfinding]` 纯 INI 配置）**：
   - 统一基底步长与附加代价量纲（避免基底放大后附加代价相对缩水）：按基底步长倍数对齐 `idle_ally`（8×）、新增 `enemy_occupied_cost`（20×）、`crushable_cost`（60×），并保持拥堵分档 `1 / 4 / 1000` 与 10 跳前瞻；

@@ -1,0 +1,103 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Bounded ECA movement destination preflight.
+use super::*;
+
+impl Sim {
+    /// Resolve once against existing occupancy and cells claimed by this bucket.
+    pub(crate) fn preflight_single_movement(
+        &self,
+        entity: SlotHandle,
+        target: CellCoord,
+        claims: &mut crate::topology::lease::LeaseTransaction<'_>,
+        remaining: &mut usize,
+    ) -> Result<Option<(CellCoord, Option<CellLease>)>, ()> {
+        let Some(map) = self.map.as_ref() else {
+            return Ok(None);
+        };
+        if !self.is_alive_slot(entity)
+            || self
+                .entities
+                .vector_bodies
+                .get(entity.slot)
+                .is_some_and(|body| body.phase == crate::vector_body::MotionPhase::Body)
+            || !self.can_move_topology(entity)
+        {
+            return Ok(None);
+        }
+        let surface = engine_map::SurfaceId(self.entities.surfaces[entity.slot as usize]);
+        let target_node = engine_map::SurfaceNode {
+            surface,
+            cell: target,
+        };
+        if !self.surface_enabled(target_node)
+            || !map
+                .surface_cell(target_node)
+                .is_some_and(|cell| !cell.blocked)
+        {
+            return Ok(None);
+        }
+        let locomotor_id = self.effective_ground_locomotor(entity).ok().flatten();
+        if locomotor_id
+            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
+            .is_none_or(|locomotor| !is_ground_mode(locomotor.mode))
+            || self
+                .movement
+                .anchors
+                .get(entity.slot as usize)
+                .and_then(Option::as_ref)
+                .and_then(Anchor::cell)
+                .is_none()
+        {
+            return Ok(None);
+        }
+        let locomotor = &self.rules.locomotors[locomotor_id.unwrap().0 as usize];
+        let nonexclusive = self.nonexclusive_entity(entity);
+        let mut available = |cell| {
+            let node = engine_map::SurfaceNode { surface, cell };
+            if !self.surface_enabled(node)
+                || (locomotor.nav_clearance > 1 && map.clearance(node) < locomotor.nav_clearance)
+                || !map.surface_cell(node).is_some_and(|c| {
+                    c.allows_surface(locomotor.surfaces.0)
+                        && locomotor
+                            .speed_by_land
+                            .get(c.land_type as usize)
+                            .is_some_and(|speed| *speed > 0)
+                })
+            {
+                return None;
+            }
+            if nonexclusive {
+                Some((cell, None))
+            } else {
+                let lease = if surface.0 == 0 {
+                    claims.claim(cell, self.ground_access(entity), None)
+                } else {
+                    claims.claim_node(node, self.ground_access(entity), None)
+                };
+                lease.map(|lease| (cell, Some(lease)))
+            }
+        };
+        let Some(bounds) = map.bounds() else {
+            return Ok(None);
+        };
+        let mut found = None;
+        let mut checked = 0;
+        let mut exhausted = false;
+        let mut visit = |cell| {
+            if *remaining == 0 || checked == FORMATION_LIMIT {
+                exhausted = true;
+                return false;
+            }
+            *remaining -= 1;
+            checked += 1;
+            found = available(cell);
+            found.is_none()
+        };
+        if visit(target) {
+            formation_candidates(bounds, target, visit);
+        }
+        if exhausted { Err(()) } else { Ok(found) }
+    }
+}

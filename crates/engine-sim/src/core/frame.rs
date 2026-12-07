@@ -250,6 +250,16 @@ impl Sim {
                     self.issue_combined_movement(house, &entities, &[target], append, false);
                     None
                 }
+                Command::MoveOnSurface {
+                    house,
+                    ref entities,
+                    target,
+                    append,
+                } => {
+                    let entities = self.movement_entities(entities);
+                    self.issue_surface_movement(house, &entities, target, append);
+                    None
+                }
                 Command::Patrol {
                     house,
                     ref entities,

@@ -25,6 +25,8 @@ impl<S> Default for Visit<S> {
     }
 }
 
+pub(super) type Open<S> = BinaryHeap<Reverse<(u64, u64, u64, S, u64)>>;
+
 pub(super) struct Edge<S> {
     pub state: S,
     pub cost: u64,
@@ -34,6 +36,7 @@ pub(super) struct Edge<S> {
 pub(super) trait Graph {
     type State: Copy + Ord;
     fn stamp(&self) -> u32;
+    fn popped(&mut self) {}
     fn visit(&mut self, state: Self::State) -> &mut Visit<Self::State>;
     fn goal(&self, state: Self::State) -> bool;
     fn heuristic(&self, state: Self::State) -> u64;
@@ -48,7 +51,7 @@ pub(super) trait Graph {
 
 pub(super) fn run<G: Graph>(
     graph: &mut G,
-    open: &mut BinaryHeap<Reverse<(u64, u64, u64, G::State, u64)>>,
+    open: &mut Open<G::State>,
     edges: &mut Vec<Edge<G::State>>,
     start: G::State,
     remaining: &mut usize,
@@ -67,6 +70,7 @@ pub(super) fn run<G: Graph>(
     while !open.is_empty() {
         *remaining = remaining.checked_sub(1).ok_or(SearchFailure::Budget)?;
         let Reverse((_, _, _, state, cost)) = open.pop().expect("nonempty heap");
+        graph.popped();
         let visit = *graph.visit(state);
         if visit.stamp != stamp || visit.cost != cost {
             continue;

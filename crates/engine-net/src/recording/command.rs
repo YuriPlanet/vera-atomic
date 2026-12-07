@@ -140,6 +140,19 @@ pub(super) fn commands_to(out: &mut Vec<u8>, commands: &[Command]) -> io::Result
                 handles_to(out, entities)?;
                 cell_to(out, *target);
             }
+            Command::MoveOnSurface {
+                house,
+                entities,
+                target,
+                append,
+            } => {
+                out.push(19);
+                u32_to(out, house.0);
+                out.push(u8::from(*append));
+                handles_to(out, entities)?;
+                cell_to(out, target.cell);
+                out.extend_from_slice(&target.surface.0.to_le_bytes());
+            }
             Command::Patrol {
                 house,
                 entities,
@@ -290,6 +303,9 @@ fn validate_references(command: &Command) -> io::Result<()> {
         Command::Move {
             house, entities, ..
         }
+        | Command::MoveOnSurface {
+            house, entities, ..
+        }
         | Command::Patrol {
             house, entities, ..
         }
@@ -430,6 +446,19 @@ impl Input<'_> {
                 house: self.house()?,
                 alliance: self.u32()?,
             }),
+            19 => {
+                let house = self.house()?;
+                let append = self.bool()?;
+                let entities = self.list(MAX_ENTITIES, Self::handle)?;
+                let cell = self.cell()?;
+                let surface = engine_map::SurfaceId(u16::from_le_bytes(self.take()?));
+                Ok(Command::MoveOnSurface {
+                    house,
+                    append,
+                    entities,
+                    target: engine_map::SurfaceNode { surface, cell },
+                })
+            }
             4 => {
                 let house = self.house()?;
                 let append = self.bool()?;

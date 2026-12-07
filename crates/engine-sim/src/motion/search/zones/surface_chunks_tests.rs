@@ -49,8 +49,7 @@ fn changes_repair_one_layer_chunk_and_restore_connectivity() {
     let query = |cache: &mut SurfaceChunkCache, built: &mut usize| {
         cache.reachable(
             &map,
-            node(1, 8),
-            node(1, 15),
+            (node(1, 8), node(1, 15)),
             &profile,
             |n| n != node(1, 11) || enabled.get(),
             &mut 10_000,
@@ -88,8 +87,7 @@ fn directed_links_are_conservative_and_budget_exhaustion_is_unknown() {
     assert_eq!(
         cache.reachable(
             &map,
-            node(0, 0),
-            node(1, 31),
+            (node(0, 0), node(1, 31)),
             &profile,
             |_| true,
             &mut 10_000,
@@ -100,8 +98,7 @@ fn directed_links_are_conservative_and_budget_exhaustion_is_unknown() {
     assert_eq!(
         cache.reachable(
             &map,
-            node(1, 31),
-            node(0, 0),
+            (node(1, 31), node(0, 0)),
             &profile,
             |_| true,
             &mut 10_000,
@@ -112,13 +109,96 @@ fn directed_links_are_conservative_and_budget_exhaustion_is_unknown() {
     assert_eq!(
         cache.reachable(
             &map,
-            node(0, 0),
-            node(1, 31),
+            (node(0, 0), node(1, 31)),
             &profile,
             |_| true,
             &mut 0,
             &mut 0
         ),
         Err(SearchFailure::Budget)
+    );
+}
+
+#[test]
+fn boundary_break_and_repair_rebuild_only_the_changed_chunk() {
+    let map = map(Vec::new());
+    let profile = SearchProfile {
+        surfaces: 1,
+        corner_mode: engine_schema::CornerMode::Strict,
+        speed_by_land: &[1; 9],
+        nav_clearance: 1,
+    };
+    let mut cache = SurfaceChunkCache::default();
+    let active = Cell::new(true);
+    let query = |cache: &mut SurfaceChunkCache, built: &mut usize| {
+        cache.reachable(
+            &map,
+            (node(1, 10), node(1, 6)),
+            &profile,
+            |n| (6..=10).contains(&n.cell.x) && (n != node(1, 8) || active.get()),
+            &mut 10_000,
+            built,
+        )
+    };
+    let mut built = 0;
+    assert_eq!(query(&mut cache, &mut built), Ok(true));
+    assert_eq!(built, 2);
+    active.set(false);
+    cache.mark_dirty(node(1, 8));
+    built = 0;
+    assert_eq!(query(&mut cache, &mut built), Ok(false));
+    assert_eq!(built, 1);
+    active.set(true);
+    cache.mark_dirty(node(1, 8));
+    built = 0;
+    assert_eq!(query(&mut cache, &mut built), Ok(true));
+    assert_eq!(built, 1);
+}
+
+#[test]
+fn loose_corner_can_connect_diagonal_surface_cells() {
+    let a = SurfaceNode {
+        surface: SurfaceId(1),
+        cell: CellCoord { x: 0, y: 0 },
+    };
+    let b = SurfaceNode {
+        surface: SurfaceId(1),
+        cell: CellCoord { x: 1, y: 1 },
+    };
+    let map = StaticMap::from_cells(
+        (0..2)
+            .flat_map(|y| (0..2).map(move |x| (CellCoord { x, y }, terrain())))
+            .collect(),
+    )
+    .unwrap()
+    .with_topology(
+        vec![
+            SurfaceCell {
+                node: a,
+                terrain: terrain(),
+            },
+            SurfaceCell {
+                node: b,
+                terrain: terrain(),
+            },
+        ],
+        Vec::new(),
+    )
+    .unwrap();
+    let mut profile = SearchProfile {
+        surfaces: 1,
+        corner_mode: engine_schema::CornerMode::Loose,
+        speed_by_land: &[1; 9],
+        nav_clearance: 1,
+    };
+    let mut cache = SurfaceChunkCache::default();
+    assert_eq!(
+        cache.reachable(&map, (a, b), &profile, |_| true, &mut 10_000, &mut 0),
+        Ok(true)
+    );
+    profile.corner_mode = engine_schema::CornerMode::Strict;
+    assert_eq!(
+        cache.reachable(&map, (a, b), &profile, |_| true, &mut 10_000, &mut 0),
+        Ok(false)
     );
 }

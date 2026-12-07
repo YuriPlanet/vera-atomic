@@ -228,6 +228,24 @@ impl StaticMap {
         Some(self.topology.cells[index].terrain)
     }
 
+    /// Dense, stable layer index for sparse navigation caches. Zero is the
+    /// base surface; unknown IDs never allocate or create a layer.
+    pub fn surface_layer_index(&self, surface: SurfaceId) -> Option<usize> {
+        if surface.0 == 0 {
+            return Some(0);
+        }
+        self.topology
+            .lookup
+            .get(usize::from(surface.0))
+            .copied()
+            .filter(|index| *index != 0)
+            .map(|index| index as usize)
+    }
+
+    pub fn surface_layer_count(&self) -> usize {
+        self.topology.layers.len() + 1
+    }
+
     pub fn surface_ids(&self) -> impl Iterator<Item = SurfaceId> + '_ {
         std::iter::once(SurfaceId(0)).chain(self.topology.layers.iter().map(|layer| layer.id))
     }

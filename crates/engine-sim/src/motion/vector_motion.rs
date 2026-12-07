@@ -137,9 +137,10 @@ pub(crate) fn valid_locomotor(locomotor: &engine_schema::LocomotorDef) -> bool {
     let Some(profile) = &locomotor.vector_motion else {
         return false;
     };
-    locomotor
-        .speed
-        .is_none_or(|speed| (1..=ONE).contains(&speed))
+    locomotor.nav_clearance == 1
+        && locomotor
+            .speed
+            .is_none_or(|speed| (1..=ONE).contains(&speed))
         && profile.blocked_by_tags.len() <= engine_schema::MAX_COLLISION_TAGS
         && (0..=(64_i64 << 32)).contains(&profile.circling_radius)
         && (profile.circling_radius == 0

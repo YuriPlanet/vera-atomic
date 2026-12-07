@@ -125,7 +125,7 @@ impl Sim {
             .into_iter()
             .map(|cell| BlueprintPreviewCell {
                 cell,
-                available: self.preflight_cell_available(cell, 1),
+                available: self.preflight_cell_available(entity, cell),
             })
             .collect();
         let valid = cells.iter().all(|cell| cell.available);
@@ -161,7 +161,7 @@ impl Sim {
         };
         if cells
             .iter()
-            .all(|&cell| self.preflight_cell_available(cell, 1))
+            .all(|&cell| self.preflight_cell_available(entity, cell))
         {
             Ok(Some(cells))
         } else {
@@ -337,40 +337,25 @@ impl Sim {
         let Some(cells) = self.preflight_footprint(entity, center, work)? else {
             return Ok(None);
         };
-        let template =
-            &self.rules.templates()[self.entities.templates[entity.slot as usize].0 as usize];
-        let locomotor = (!self.topology_state(entity).blueprint)
-            .then_some(template.locomotor)
-            .flatten()
-            .and_then(|id| self.rules.locomotors.get(id.0 as usize));
-        let surfaces = locomotor.map_or(1, |locomotor| locomotor.surfaces.0);
+        let template = self.entities.templates[entity.slot as usize];
+        let blueprint = self.topology_state(entity).blueprint;
         let nonexclusive = self.nonexclusive_entity(entity);
-        let surface_neutral = nonexclusive && locomotor.is_none();
         if cells.iter().all(|&cell| {
-            (if nonexclusive {
+            // Legacy nonexclusive blueprint placement is surface-neutral; an
+            // authored policy opts into explicit terrain validation instead.
+            if blueprint
+                && nonexclusive
+                && self.rules.templates()[template.0 as usize]
+                    .footprint_surfaces
+                    .is_none()
+            {
                 self.map
                     .as_ref()
                     .and_then(|map| map.cell(cell))
-                    .is_some_and(|terrain| {
-                        if surface_neutral {
-                            !terrain.blocked
-                        } else {
-                            terrain.allows_surface(surfaces)
-                        }
-                    })
+                    .is_some_and(|terrain| !terrain.blocked)
             } else {
-                self.map
-                    .as_ref()
-                    .and_then(|map| map.cell(cell))
-                    .is_some_and(|terrain| terrain.allows_surface(surfaces))
-            }) && locomotor.is_none_or(|locomotor| {
-                self.map
-                    .as_ref()
-                    .and_then(|map| map.cell(cell))
-                    .is_some_and(|terrain| {
-                        locomotor.speed_by_land[usize::from(terrain.land_type)] > 0
-                    })
-            })
+                self.template_terrain_cell_allows(template, cell, blueprint)
+            }
         }) {
             let lease = if nonexclusive {
                 None
@@ -403,12 +388,13 @@ impl Sim {
         Ok(self.template_cells(template, center))
     }
 
-    fn preflight_cell_available(&self, cell: CellCoord, surfaces: u8) -> bool {
+    fn preflight_cell_available(&self, entity: SlotHandle, cell: CellCoord) -> bool {
         self.movement.cell_available(self.map.as_deref(), cell)
-            && self.map.as_ref().is_some_and(|map| {
-                map.cell(cell)
-                    .is_some_and(|terrain| terrain.allows_surface(surfaces))
-            })
+            && self.template_terrain_cell_allows(
+                self.entities.templates[entity.slot as usize],
+                cell,
+                true,
+            )
     }
 
     fn preflight_exit(

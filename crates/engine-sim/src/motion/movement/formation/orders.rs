@@ -29,7 +29,7 @@ impl Sim {
         source.sort_unstable();
         if source.windows(2).any(|w| w[0] == w[1])
             || source.iter().any(|&e| {
-                if !self.movement_actor_valid(house, e) {
+                if !self.movement_actor_valid_on_surface(house, e) {
                     return true;
                 }
                 let queued = self.movement.units.get(e.slot).map_or(0, |unit| {
@@ -49,6 +49,38 @@ impl Sim {
                 });
                 append && queued + points.len() > MAX_WAYPOINTS
             })
+        {
+            self.reject_move();
+            return false;
+        }
+        if source.len() == 1 && self.entities.surfaces[source[0].slot as usize] != 0 {
+            let entity = source[0];
+            let armed = !self.rules.templates()
+                [self.entities.templates[entity.slot as usize].0 as usize]
+                .weapon_slots
+                .is_empty();
+            let entity_kind = if kind == OrderKind::AttackMove && !armed {
+                OrderKind::Move
+            } else {
+                kind
+            };
+            let surface = engine_map::SurfaceId(self.entities.surfaces[entity.slot as usize]);
+            self.install_movement_order_on_surface(
+                entity,
+                points.to_vec(),
+                append,
+                entity_kind,
+                Some(surface),
+            );
+            self.movement.work.orders_accepted += 1;
+            return true;
+        }
+        if map.has_topology() && source.len() > 1 {
+            return self.issue_layered_formation(&map, &source, points, append, kind);
+        }
+        if source
+            .iter()
+            .any(|entity| self.entities.surfaces[entity.slot as usize] != 0)
         {
             self.reject_move();
             return false;
@@ -151,7 +183,15 @@ impl Sim {
             } else {
                 kind
             };
-            self.install_movement_order(entity, points.to_vec(), append, entity_kind);
+            self.install_movement_order_on_surface(
+                entity,
+                points.to_vec(),
+                append,
+                entity_kind,
+                map.has_topology().then_some(engine_map::SurfaceId(
+                    self.entities.surfaces[entity.slot as usize],
+                )),
+            );
             self.movement.work.orders_accepted += 1;
             return true;
         }
@@ -455,7 +495,15 @@ impl Sim {
             } else {
                 kind
             };
-            self.install_movement_order(entity, destinations, append, entity_kind);
+            self.install_movement_order_on_surface(
+                entity,
+                destinations,
+                append,
+                entity_kind,
+                map.has_topology().then_some(engine_map::SurfaceId(
+                    self.entities.surfaces[entity.slot as usize],
+                )),
+            );
         }
         self.movement.work.orders_accepted += 1;
         true

@@ -196,6 +196,27 @@ impl Movement {
         self.occupancy.snapshot(cell)
     }
 
+    pub(crate) fn select_lease_node(
+        &self,
+        node: engine_map::SurfaceNode,
+        access: GroundAccess,
+        exclude: Option<SlotHandle>,
+        preferred: Option<SubSlot>,
+    ) -> Option<CellLease> {
+        if node.surface.0 == 0 {
+            return self.select_lease(node.cell, access, exclude, preferred);
+        }
+        let mut snapshot = self.cell_snapshot_node(node);
+        if let Some(entity) = exclude {
+            snapshot.exclude(entity);
+        }
+        snapshot.select(access, preferred).map(|slot| CellLease {
+            surface: node.surface,
+            cell: node.cell,
+            slot,
+        })
+    }
+
     pub(crate) fn select_lease(
         &self,
         cell: CellCoord,

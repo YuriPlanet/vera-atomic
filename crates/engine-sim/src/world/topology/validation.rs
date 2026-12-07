@@ -8,6 +8,15 @@ pub(crate) fn template_unsupported_field(
 ) -> Option<&'static str> {
     let footprint = &def.footprint;
     if def
+        .footprint_surfaces
+        .is_some_and(|mask| mask.0 == 0 || mask.0 & !3 != 0)
+    {
+        return Some("Footprint.Surfaces (requires Ground and/or Water)");
+    }
+    if def.footprint_surfaces.is_some() && (!has_map || ballistic || def.locomotor.is_some()) {
+        return Some("Footprint.Surfaces (requires a mapped stationary ground template)");
+    }
+    if def
         .container_capacity
         .is_some_and(|capacity| !has_map || ballistic || !(1..=256).contains(&capacity))
     {

@@ -110,7 +110,8 @@ fn initial_same_cell_leases_are_independent_and_reused_by_generation() {
         for _ in 0..5 {
             world.step(&[]).unwrap();
         }
-        assert_eq!(world.position(ids[1]), Some(position(at)));
+        assert_eq!(world.position(ids[0]), Some(position(at)));
+        assert_eq!(world.position(ids[1]), Some(position(cell(3, 1))));
         assert_eq!(world.spatial_pose(ids[1]).unwrap().surface_id, 7);
     }
     for world in [&mut sim, &mut repeated] {
@@ -637,4 +638,38 @@ fn initial_host_heading_rotates_an_on_spawn_attachment() {
         .unwrap();
     assert_eq!(sim.facing(attached), Some(16384));
     assert_eq!(sim.position(attached), Some(position(cell(2, 3))));
+}
+
+#[test]
+fn explicit_surface_move_reaches_same_layer_destination() {
+    let compiled = compile_ini("layers.ini", LAYER_RULES).unwrap();
+    let unit = compiled.symbols.template("Unit").unwrap();
+    let scene = InitialScene {
+        spawns: vec![InitialEntitySpawn {
+            cell: cell(1, 1),
+            template: unit,
+            house: HouseId(0),
+            surface_id: 7,
+            facing: 0,
+            health_override: None,
+        }],
+        ..InitialScene::default()
+    };
+    let mut sim = Sim::try_start_on_map(compiled.rules, houses(), map(), &scene, &[]).unwrap();
+    let id = sim.entities().next().unwrap();
+    sim.step(&[Command::MoveOnSurface {
+        house: HouseId(0),
+        entities: vec![id],
+        target: engine_map::SurfaceNode {
+            surface: engine_map::SurfaceId(7),
+            cell: cell(3, 1),
+        },
+        append: false,
+    }])
+    .unwrap();
+    for _ in 0..100 {
+        sim.step(&[]).unwrap();
+    }
+    assert_eq!(sim.position(id), Some(position(cell(3, 1))));
+    assert_eq!(sim.spatial_pose(id).unwrap().surface_id, 7);
 }

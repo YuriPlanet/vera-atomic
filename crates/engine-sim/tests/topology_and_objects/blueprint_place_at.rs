@@ -331,3 +331,230 @@ fn target_cell_effect_rejects_missing_or_deferred_target_context() {
         .is_ok()
     );
 }
+
+#[test]
+fn mixed_surface_footprint_commits_only_after_full_validation() {
+    let ini = INI.replace(
+        "Footprint=Offset(0,0),Offset(1,0)",
+        "Footprint=Offset(0,0),Offset(1,0)\nFootprint.Surfaces=Ground|Water",
+    ) + "\n[Entity:Wide]\nFootprint=Offset(0,0),Offset(1,0)\nFootprint.Surfaces=Ground|Water\n[Entity:WaterBlock]\nFootprint.Surfaces=Water\n[Locomotor:Boat]\nMode=GroundTrack\nSpeed=1\nSurfaces=Water\n[Entity:Boat]\nLocomotor=Boat\n";
+    let compiled = compile_ini("mixed-footprint.ini", &ini).unwrap();
+    let plan = compiled.symbols.template("Plan").unwrap();
+    let wide = compiled.symbols.template("Wide").unwrap();
+    let block = compiled.symbols.template("Block").unwrap();
+    let water_block = compiled.symbols.template("WaterBlock").unwrap();
+    let boat = compiled.symbols.template("Boat").unwrap();
+    let place = compiled.symbols.ability("Place").unwrap();
+    let credits = compiled.symbols.counter("Credits").unwrap();
+    let placed = compiled.symbols.counter("Placed").unwrap();
+    let terrain = TerrainCell {
+        land_type: 0,
+        height: 0,
+        blocked: false,
+        edges: 15,
+    };
+    let water = TerrainCell {
+        land_type: 3,
+        ..terrain
+    };
+    let blocked = TerrainCell {
+        blocked: true,
+        ..water
+    };
+    let map = Arc::new(
+        StaticMap::from_cells(vec![
+            (CellCoord { x: 0, y: 0 }, terrain),
+            (CellCoord { x: 1, y: 0 }, terrain),
+            (CellCoord { x: 2, y: 0 }, water),
+            (CellCoord { x: 3, y: 0 }, terrain),
+            (CellCoord { x: 4, y: 0 }, blocked),
+            (CellCoord { x: 5, y: 0 }, water),
+        ])
+        .unwrap(),
+    );
+    let make_sim = || {
+        Sim::try_new_on_map(
+            compiled.rules.clone(),
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            Arc::clone(&map),
+        )
+        .unwrap()
+    };
+
+    // An invalid trusted spawn halts the simulation, so each rejection gets
+    // its own instance. Blueprint rejection below checks the live transaction.
+    assert!(matches!(
+        make_sim().step(&[spawn(wide, 3, 0)]),
+        Err(engine_sim::StepError::InvalidPosition)
+    ));
+    assert!(matches!(
+        make_sim().step(&[spawn(boat, 0, 0)]),
+        Err(engine_sim::StepError::InvalidPosition)
+    ));
+    let mut direct = make_sim();
+    direct.step(&[spawn(boat, 5, 0)]).unwrap();
+    direct.step(&[spawn(wide, 1, 0)]).unwrap();
+    assert!(matches!(
+        direct.step(&[spawn(water_block, 2, 0)]),
+        Err(engine_sim::StepError::InvalidPosition)
+    ));
+    let mut direct_ground = make_sim();
+    direct_ground.step(&[spawn(wide, 1, 0)]).unwrap();
+    assert!(matches!(
+        direct_ground.step(&[spawn(block, 1, 0)]),
+        Err(engine_sim::StepError::InvalidPosition)
+    ));
+
+    let mut sim = make_sim();
+    sim.step(&[spawn(plan, 0, 0)]).unwrap();
+    let blueprint = sim.entities().next().unwrap();
+    let invalid = CellCoord { x: 3, y: 0 };
+    let valid = CellCoord { x: 1, y: 0 };
+    assert!(
+        !sim.preview_blueprint_at(HouseId(0), blueprint, invalid)
+            .unwrap()
+            .valid
+    );
+    assert!(
+        sim.preview_blueprint_at(HouseId(0), blueprint, valid)
+            .unwrap()
+            .valid
+    );
+    sim.step(&[Command::RequestAbility {
+        house: HouseId(0),
+        caster: blueprint,
+        ability: place,
+    }])
+    .unwrap();
+    let cast = sim.cast_sessions(blueprint)[0].id;
+    sim.step(&[Command::SelectAbilityTarget {
+        house: HouseId(0),
+        caster: blueprint,
+        cast,
+        target: AbilityTarget::Cell(invalid),
+    }])
+    .unwrap();
+    assert_eq!(
+        sim.counter(ScopeTarget::House(HouseId(0)), credits),
+        Some(50)
+    );
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), placed), Some(0));
+    assert_eq!(sim.is_blueprint_pending(blueprint), Some(true));
+    sim.step(&[spawn(block, 3, 0)]).unwrap(); // rejection reserved no first cell
+    let blocker = sim
+        .entities()
+        .find(|&id| sim.template(id) == Some(block))
+        .unwrap();
+    sim.step(&[
+        Command::Despawn { entity: blocker },
+        Command::SelectAbilityTarget {
+            house: HouseId(0),
+            caster: blueprint,
+            cast,
+            target: AbilityTarget::Cell(valid),
+        },
+    ])
+    .unwrap();
+    assert_eq!(
+        sim.counter(ScopeTarget::House(HouseId(0)), credits),
+        Some(40)
+    );
+    assert_eq!(sim.counter(ScopeTarget::House(HouseId(0)), placed), Some(1));
+    assert_eq!(sim.is_blueprint_pending(blueprint), Some(false));
+    // Check the water claim on the placed blueprint as the final trusted command.
+    assert!(matches!(
+        sim.step(&[spawn(water_block, 2, 0)]),
+        Err(engine_sim::StepError::InvalidPosition)
+    ));
+}
+
+#[test]
+fn footprint_surface_policy_rejects_unsupported_input() {
+    for surfaces in ["Air", "Ground|Air", "Water|Water", "Bogus"] {
+        assert!(
+            compile_ini(
+                "bad-surfaces.ini",
+                &format!("[Entity:E]\nFootprint.Surfaces={surfaces}\n")
+            )
+            .is_err()
+        );
+    }
+    let no_map = compile_ini("no-map.ini", "[Entity:E]\nFootprint.Surfaces=Water\n").unwrap();
+    assert!(Sim::try_new(no_map.rules, 1).is_err());
+    let ini = "[Locomotor:L]\nMode=GroundTrack\nSpeed=1\n[Entity:E]\nLocomotor=L\nFootprint.Surfaces=Water\n";
+    let compiled = compile_ini("moving-footprint.ini", ini).unwrap();
+    assert!(
+        Sim::try_new_on_map(
+            compiled.rules,
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0
+            }],
+            map()
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn mixed_surface_transform_checks_the_entire_destination() {
+    let ini = "[Counter:Credits]\nScope=House\nMin=0\nMax=100\nInitial=50\n[Entity:Old]\nAbilities=Morph\n[Entity:New]\nFootprint=Offset(0,0),Offset(1,0)\nFootprint.Surfaces=Ground|Water\n[Ability:Morph]\nTriggerMode=Active\nCostMode=PayOnCast\nCost=Credits(10)\nEffects=Eff_TransformEntity(Self,New)\n";
+    let compiled = compile_ini("mixed-transform.ini", ini).unwrap();
+    let old = compiled.symbols.template("Old").unwrap();
+    let new = compiled.symbols.template("New").unwrap();
+    let ability = compiled.symbols.ability("Morph").unwrap();
+    let credits = compiled.symbols.counter("Credits").unwrap();
+    let land = TerrainCell {
+        land_type: 0,
+        height: 0,
+        blocked: false,
+        edges: 15,
+    };
+    let water = TerrainCell {
+        land_type: 3,
+        ..land
+    };
+    let blocked = TerrainCell {
+        blocked: true,
+        ..water
+    };
+    let world = Arc::new(
+        StaticMap::from_cells(vec![
+            (CellCoord { x: 0, y: 0 }, land),
+            (CellCoord { x: 1, y: 0 }, water),
+            (CellCoord { x: 2, y: 0 }, land),
+            (CellCoord { x: 3, y: 0 }, blocked),
+        ])
+        .unwrap(),
+    );
+    for (x, expected, balance) in [(0, new, 40), (2, old, 50)] {
+        let mut sim = Sim::try_new_on_map(
+            compiled.rules.clone(),
+            vec![HouseSetup {
+                side: 0,
+                alliance: 0,
+            }],
+            Arc::clone(&world),
+        )
+        .unwrap();
+        sim.step(&[spawn(old, x, 0)]).unwrap();
+        let entity = sim.entities().next().unwrap();
+        sim.step(&[Command::RequestAbility {
+            house: HouseId(0),
+            caster: entity,
+            ability,
+        }])
+        .unwrap();
+        for _ in 0..3 {
+            sim.step(&[]).unwrap();
+        }
+        assert!(sim.entities().any(|id| sim.template(id) == Some(expected)));
+        assert_eq!(
+            sim.counter(ScopeTarget::House(HouseId(0)), credits),
+            Some(balance)
+        );
+    }
+}

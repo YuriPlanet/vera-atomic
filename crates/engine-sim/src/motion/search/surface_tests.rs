@@ -57,8 +57,7 @@ fn search(
             },
             &engine_schema::PathfindingDef::default(),
         ),
-        |_| true,
-        weight,
+        (|_| true, weight),
         budget,
         &mut result,
     )?;
@@ -140,7 +139,7 @@ fn unspecified_entry_only_matches_unrestricted_link() {
 }
 
 #[test]
-fn jump_shortcuts_and_costs_are_per_surface() {
+fn jump_links_and_costs_are_per_surface() {
     let map = map(
         &[node(1, 1), node(1, 2)],
         vec![
@@ -218,11 +217,297 @@ fn disabled_link_endpoint_rejects_path() {
             },
             &engine_schema::PathfindingDef::default(),
         ),
-        |n| n != node(1, 1),
-        |_, _, _| Ok(Some((0, 0))),
+        (|n| n != node(1, 1), |_, _, _| Ok(Some((0, 0)))),
         &mut 1000,
         &mut path,
     );
     assert_eq!(result, Err(SearchFailure::NoPath));
     assert!(path.is_empty());
+}
+
+#[test]
+fn disabled_surface_routes_over_the_other_bridge() {
+    let mut blocked = terrain();
+    blocked.blocked = true;
+    let base = (0..16)
+        .map(|x| (node(0, x).cell, if x == 8 { blocked } else { terrain() }))
+        .collect();
+    let surfaces = (1..=2)
+        .flat_map(|surface| {
+            (7..=12).map(move |x| SurfaceCell {
+                node: node(surface, x),
+                terrain: terrain(),
+            })
+        })
+        .collect();
+    let links = (1..=2)
+        .flat_map(|surface| {
+            [
+                SurfaceLink {
+                    from: node(0, 7),
+                    to: node(surface, 7),
+                    entry_mask: u8::MAX,
+                },
+                SurfaceLink {
+                    from: node(surface, 12),
+                    to: node(0, 12),
+                    entry_mask: u8::MAX,
+                },
+            ]
+        })
+        .collect();
+    let map = StaticMap::from_cells(base)
+        .unwrap()
+        .with_topology(surfaces, links)
+        .unwrap();
+    let profile = SearchProfile {
+        surfaces: 1,
+        corner_mode: engine_schema::CornerMode::Strict,
+        speed_by_land: &[1; 9],
+        nav_clearance: 1,
+    };
+    let config = engine_schema::PathfindingDef::default();
+    let mut search = SurfaceSearchWorkspace::default();
+    let mut route = VecDeque::new();
+    search
+        .find_surface_path(
+            &map,
+            (node(0, 7), node(0, 12), None),
+            (&profile, &config),
+            (|_| true, |_, _, _| Ok(Some((0, 0)))),
+            &mut 10_000,
+            &mut route,
+        )
+        .unwrap();
+    assert!(route.iter().any(|step| step.node.surface == SurfaceId(1)));
+    search
+        .find_surface_path(
+            &map,
+            (node(0, 7), node(0, 12), None),
+            (&profile, &config),
+            (|node| node != node_at_break(), |_, _, _| Ok(Some((0, 0)))),
+            &mut 10_000,
+            &mut route,
+        )
+        .unwrap();
+    assert!(route.iter().any(|step| step.node.surface == SurfaceId(2)));
+    assert!(!route.iter().any(|step| step.node == node_at_break()));
+}
+
+fn node_at_break() -> SurfaceNode {
+    node(1, 8)
+}
+
+#[test]
+fn link_cost_tracks_distance_and_local_bridge_uses_geometric_lower_bound() {
+    let terrain = terrain();
+    let at = |x, y| SurfaceNode {
+        surface: SurfaceId(0),
+        cell: CellCoord { x, y },
+    };
+    let base = (0..32)
+        .flat_map(|y| (0..32).map(move |x| (CellCoord { x, y }, terrain)))
+        .collect();
+    let map = StaticMap::from_cells(base)
+        .unwrap()
+        .with_topology(
+            Vec::new(),
+            vec![SurfaceLink {
+                from: at(0, 0),
+                to: at(5, 5),
+                entry_mask: u8::MAX,
+            }],
+        )
+        .unwrap();
+    let rules = engine_schema::compile_ini(
+        "link-cost.ini",
+        "[Pathfinding]\nOrthogonalStepCost=10\nDiagonalStepCost=10\n",
+    )
+    .unwrap()
+    .rules;
+    let profile = SearchProfile {
+        surfaces: 1,
+        corner_mode: engine_schema::CornerMode::Loose,
+        speed_by_land: &[1; 9],
+        nav_clearance: 1,
+    };
+    let mut search = SurfaceSearchWorkspace::default();
+    let mut path = VecDeque::new();
+    let mut budget = 10_000;
+    search
+        .find_surface_path(
+            &map,
+            (at(0, 0), at(9, 0), None),
+            (&profile, &rules.pathfinding),
+            (|_| true, |_, _, _| Ok(Some((0, 0)))),
+            &mut budget,
+            &mut path,
+        )
+        .unwrap();
+    assert_eq!(path.len(), 9);
+    assert!(path.iter().all(|step| !step.via_link));
+    budget = 10_000;
+    search
+        .find_surface_path(
+            &map,
+            (at(0, 0), at(31, 31), None),
+            (&profile, &rules.pathfinding),
+            (|_| true, |_, _, _| Ok(Some((0, 0)))),
+            &mut budget,
+            &mut path,
+        )
+        .unwrap();
+    assert!(
+        10_000 - budget < 100,
+        "open-map search unexpectedly expanded too many nodes"
+    );
+}
+
+#[test]
+fn weighted_surfaces_have_independent_costs_and_reused_search_is_fresh() {
+    let mut blocked = terrain();
+    blocked.blocked = true;
+    let base = (0..10)
+        .map(|x| (node(0, x).cell, if x == 2 { blocked } else { terrain() }))
+        .collect();
+    let cells = (1..=2)
+        .flat_map(|surface| {
+            (1..=3).map(move |x| SurfaceCell {
+                node: node(surface, x),
+                terrain: terrain(),
+            })
+        })
+        .collect();
+    let links = (1..=2)
+        .flat_map(|surface| {
+            [
+                SurfaceLink {
+                    from: node(0, 1),
+                    to: node(surface, 1),
+                    entry_mask: u8::MAX,
+                },
+                SurfaceLink {
+                    from: node(surface, 3),
+                    to: node(0, 3),
+                    entry_mask: u8::MAX,
+                },
+            ]
+        })
+        .collect();
+    let map = StaticMap::from_cells(base)
+        .unwrap()
+        .with_topology(cells, links)
+        .unwrap();
+    let rules = engine_schema::compile_ini(
+        "surface-weight.ini",
+        "[Pathfinding]\nOrthogonalStepCost=10\nDiagonalStepCost=10\n",
+    )
+    .unwrap()
+    .rules;
+    let profile = SearchProfile {
+        surfaces: 1,
+        corner_mode: engine_schema::CornerMode::Strict,
+        speed_by_land: &[1; 9],
+        nav_clearance: 1,
+    };
+    let mut search = SurfaceSearchWorkspace::default();
+    let mut path = VecDeque::new();
+    for expensive in [SurfaceId(1), SurfaceId(2), SurfaceId(1)] {
+        search
+            .find_surface_path(
+                &map,
+                (node(0, 0), node(0, 4), None),
+                (&profile, &rules.pathfinding),
+                (
+                    |_| true,
+                    |n: SurfaceNode, _, _| {
+                        Ok(Some((
+                            if n.cell.x == 2 && n.surface == expensive {
+                                1000
+                            } else {
+                                0
+                            },
+                            0,
+                        )))
+                    },
+                ),
+                &mut 10_000,
+                &mut path,
+            )
+            .unwrap();
+        let chosen = if expensive == SurfaceId(1) {
+            SurfaceId(2)
+        } else {
+            SurfaceId(1)
+        };
+        assert!(path.iter().any(|step| step.node
+            == SurfaceNode {
+                cell: CellCoord { x: 2, y: 0 },
+                surface: chosen
+            }));
+        assert!(!path.iter().any(|step| step.node.surface == expensive));
+    }
+}
+
+#[test]
+fn rejected_and_disabled_links_consume_search_budget() {
+    for directions_allowed in [false, true] {
+        let mut source = terrain();
+        source.edges = 0;
+        let base = (0..10)
+            .map(|x| (node(0, x).cell, if x == 0 { source } else { terrain() }))
+            .collect();
+        let links = (1..10)
+            .map(|x| SurfaceLink {
+                from: node(0, 0),
+                to: node(0, x),
+                entry_mask: if directions_allowed { u8::MAX } else { 1 },
+            })
+            .collect();
+        let map = StaticMap::from_cells(base)
+            .unwrap()
+            .with_topology(
+                vec![SurfaceCell {
+                    node: node(1, 0),
+                    terrain: terrain(),
+                }],
+                links,
+            )
+            .unwrap();
+        let profile = SearchProfile {
+            surfaces: 1,
+            corner_mode: engine_schema::CornerMode::Strict,
+            speed_by_land: &[1; 9],
+            nav_clearance: 1,
+        };
+        let mut path = VecDeque::new();
+        let mut search = SurfaceSearchWorkspace::default();
+        let result = search.find_surface_path(
+            &map,
+            (node(0, 0), node(1, 0), None),
+            (&profile, &engine_schema::PathfindingDef::default()),
+            (
+                |n: SurfaceNode| !directions_allowed || n == node(0, 0) || n == node(1, 0),
+                |_, _, _| Ok(Some((0, 0))),
+            ),
+            &mut 3,
+            &mut path,
+        );
+        assert_eq!(result, Err(SearchFailure::Budget));
+        assert_eq!(search.pops(), 1);
+        assert_eq!(search.link_checks(), 2);
+        assert!(path.is_empty());
+        assert_eq!(
+            search.find_surface_path(
+                &map,
+                (node(0, 0), node(1, 0), Some(8)),
+                (&profile, &engine_schema::PathfindingDef::default()),
+                (|_| true, |_, _, _| Ok(Some((0, 0)))),
+                &mut 3,
+                &mut path
+            ),
+            Err(SearchFailure::NoPath)
+        );
+        assert_eq!((search.pops(), search.link_checks()), (0, 0));
+    }
 }

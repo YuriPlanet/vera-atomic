@@ -63,6 +63,26 @@ cargo test --locked -p engine-client --no-default-features --features app --lib 
 
 一次本地无头采样中，开放场景两档均为 37 个移动帧、18.357560 格、朝向变化 0 次；Loose 围墙场景两档均为 17 帧、8.246641 格、朝向变化 1 次；Strict 围墙场景低对角档绕经 `y=56`，19 帧、9.171289 格、朝向变化 2 次，几何档绕经 `y=53`，17 帧、8.235172 格、朝向变化 1 次。这里的朝向变化是仿真方向字段的帧间变化，距离是 XY 位移累加；这些数字只覆盖该场景和当次代码，不是窗口手感或规模性能结论。
 
+## 双层表面与周期通行性（窗口待人工观察）
+
+使用同一张原创地图和纯 INI 对照，地面和表面 7 的坦克从同一格 `(84,54)` 出生，桥面两端由四条有向链接连接。计时器每 150 帧交替禁用和启用表面；禁用使用 `Destroy` 处置其上仍存活的单位，侧栏资金随禁用减 1、启用加 1，以便观察循环。保持两辆坦克不动时，首次禁用后桥面坦克消失、地面坦克保留；修复不会自动重生已销毁的单位。客户端速度按 15 TPS 基准计算，实际墙钟间隔会随速度档位变化。
+
+```powershell
+$scenario = 'crates/engine-client/scenarios/yr-sandbox'
+cargo run --locked -p engine-client --bin vera-client -- --scenario yr-sandbox --assets $env:VERA_ASSET_ROOT --scene "$scenario/surface-demo-scene.ini" --rules "$scenario/surface-demo-rules.ini"
+```
+
+规则与场景分别见 [表面规则](../crates/engine-client/scenarios/yr-sandbox/surface-demo-rules.ini) 和 [出生配置](../crates/engine-client/scenarios/yr-sandbox/surface-demo-scene.ini)。本机无头回归通过，覆盖同一地图的重叠出生、表面内普通移动、输入生成的下桥命令、显式重返、反复启停和资金变化；它不验证窗口拾取或显示。当前对照只定义通行表面，没有桥面绘图资产或显式选择目标表面的交互；普通移动优先使用所选单位当前表面的同格目标；当前表面没有该格且地面可用时，命令明确指向地面。窗口是否能清楚区分和选中两辆坦克、桥上移动的实际手感均待人工实测。
+
+```powershell
+cargo test --locked -p engine-client --no-default-features --features app --lib surface_demo_authored_ini_spawns_two_layers_and_repeats_transactions
+```
+
+实施前只读对照 `vera-mod-base` 的 `src/app/match_runtime/sim_tick.rs`（屏幕坐标到地形格）、`src/app/input/commands.rs`（普通移动目标校验）、`src/app/input/entity_pick.rs`（实体拾取）及 `src/sim/bridge_state/occupants.rs`（结构变化后的占用者处理）；`src/app/input/bridge_click_tests.rs` 对照地面与桥面落点及到达后所在层。本例只验 Atomic 当前表面事务和普通移动入口，不声明原版点击、桥梁绘制或损毁效果兼容。
+
+
+隧道表现的参考核对见 `vera-mod-base` 的 `src/sim/movement/tube_movement.rs::unit_tube_exit`（按出口中心与层高提交）、`src/app/presentation/frame.rs` 与 `src/app/presentation/instances/helpers.rs`（在途状态不参与普通绘制）。Atomic 的显式远距链接使用现有快照跳变序号；相关无头验收范围是出入口位置和避免沿地面插值的快照信号，真人窗口效果仍待观察。
+
 ## 无素材无头投影
 
 无头入口可使用仓库内的合成 `NEWURBAN` 地砖头信息解析当前沙盒地图，不需要商业像素。头信息表只覆盖已纳入的地砖。编辑地图并引入未知地砖后，无素材投影可能拒绝加载，需要补充对应头信息或使用真实素材。地图包含地形对象、建筑记录或非空覆盖物时，需要提供素材目录进行投影。合成投影不验证真实素材的显示效果。

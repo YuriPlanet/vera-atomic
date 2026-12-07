@@ -101,16 +101,20 @@ impl Sim {
                 };
                 cell = next;
             }
+            let node = engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(self.entities.surfaces[current.slot as usize]),
+                cell,
+            };
             if self
                 .movement
-                .select_lease(cell, self.ground_access(current), Some(current), None)
+                .select_lease_node(node, self.ground_access(current), Some(current), None)
                 .is_some()
             {
                 return Ok(false);
             }
             // This is only a soft jam estimate. Pick the smallest handle
             // deterministically; actual admission checks the entire cell.
-            let mut occupants = self.movement.occupants(cell);
+            let mut occupants = self.movement.occupants_node(node);
             occupants.sort_unstable();
             let Some(other) = occupants
                 .into_iter()
@@ -131,10 +135,10 @@ impl Sim {
         Ok(true)
     }
 
-    fn occupancy_cost(
+    fn occupancy_cost_node(
         &self,
         context: &PathCostContext<'_>,
-        cell: CellCoord,
+        node: engine_map::SurfaceNode,
         neighbor_only: bool,
         remaining: &mut usize,
         checks: &mut usize,
@@ -147,12 +151,12 @@ impl Sim {
         // when other actors occupy or reserve the same cell.
         let free = if context.excluded.is_empty() {
             self.movement
-                .select_lease(cell, context.access, Some(context.mover), None)
+                .select_lease_node(node, context.access, Some(context.mover), None)
                 .is_some()
         } else {
-            let mut snapshot = self.movement.cell_snapshot(cell);
+            let mut snapshot = self.movement.cell_snapshot_node(node);
             snapshot.exclude(context.mover);
-            for member in self.movement.occupants(cell).into_iter().flatten() {
+            for member in self.movement.occupants_node(node).into_iter().flatten() {
                 if context.excluded.binary_search(&member).is_ok() {
                     snapshot.exclude(member);
                 }
@@ -162,7 +166,7 @@ impl Sim {
         if free {
             return Ok(Some(0));
         }
-        let occupants = self.movement.occupants(cell);
+        let occupants = self.movement.occupants_node(node);
         let mut cost = 0;
         let mut has_enemy = false;
         let mut visited = false;
@@ -183,7 +187,7 @@ impl Sim {
             }
             let Some(target_cost) = self.allied_occupancy_cost(
                 context,
-                cell,
+                node,
                 target,
                 neighbor_only,
                 remaining,
@@ -196,12 +200,12 @@ impl Sim {
         }
         if has_enemy {
             let before = *remaining;
-            let candidates = self.contact_candidates_fresh(context.mover, cell, remaining);
+            let candidates = self.contact_candidates_fresh_node(context.mover, node, remaining);
             *checks += before - *remaining;
             if let Some(candidates) = candidates.map_err(|_| SearchFailure::Budget)? {
                 if candidates
                     .iter()
-                    .any(|target| self.has_attempted_contact(context.mover, cell, *target))
+                    .any(|target| self.has_attempted_contact_node(context.mover, node, *target))
                 {
                     return Ok(None);
                 }
@@ -249,7 +253,7 @@ impl Sim {
     fn allied_occupancy_cost(
         &self,
         context: &PathCostContext<'_>,
-        cell: CellCoord,
+        node: engine_map::SurfaceNode,
         target: SlotHandle,
         neighbor_only: bool,
         remaining: &mut usize,
@@ -301,8 +305,9 @@ impl Sim {
             config.idle_ally_cost
         };
         Ok(
-            (!self.movement.occupancy.is_footprint(cell) && self.can_relocate_topology(target))
-                .then_some(u64::from(cost)),
+            ((node.surface.0 != 0 || !self.movement.occupancy.is_footprint(node.cell))
+                && self.can_relocate_topology(target))
+            .then_some(u64::from(cost)),
         )
     }
 
@@ -315,9 +320,29 @@ impl Sim {
         remaining: &mut usize,
         checks: &mut usize,
     ) -> Result<bool, SearchFailure> {
+        self.path_goal_blocked_node(
+            context,
+            engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(0),
+                cell,
+            },
+            remaining,
+            checks,
+        )
+    }
+
+    pub(super) fn path_goal_blocked_node(
+        &self,
+        context: &PathCostContext<'_>,
+        node: engine_map::SurfaceNode,
+        remaining: &mut usize,
+        checks: &mut usize,
+    ) -> Result<bool, SearchFailure> {
         let map = self.map.as_ref().expect("ground path has a map");
-        if !crate::search::clearance_ok(map, cell, context.profile.nav_clearance)
-            || !map.cell(cell).is_some_and(|terrain| {
+        if !self.surface_enabled(node)
+            || (context.profile.nav_clearance > 1
+                && map.clearance(node) < context.profile.nav_clearance)
+            || !map.surface_cell(node).is_some_and(|terrain| {
                 terrain.allows_surface(context.profile.surfaces)
                     && context.profile.speed_by_land[usize::from(terrain.land_type)] > 0
             })
@@ -327,13 +352,13 @@ impl Sim {
         if context.nonexclusive
             || self
                 .movement
-                .select_lease(cell, context.access, Some(context.mover), None)
+                .select_lease_node(node, context.access, Some(context.mover), None)
                 .is_some()
         {
             return Ok(false);
         }
         Ok(self
-            .occupancy_cost(context, cell, true, remaining, checks)?
+            .occupancy_cost_node(context, node, true, remaining, checks)?
             .is_none())
     }
 
@@ -344,7 +369,26 @@ impl Sim {
         remaining: &mut usize,
         checks: &mut usize,
     ) -> Result<Option<(u64, u64)>, SearchFailure> {
-        let Some(cost) = self.occupancy_cost(context, cell, false, remaining, checks)? else {
+        self.path_cell_cost_node(
+            context,
+            engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(0),
+                cell,
+            },
+            remaining,
+            checks,
+        )
+    }
+
+    pub(super) fn path_cell_cost_node(
+        &self,
+        context: &PathCostContext<'_>,
+        node: engine_map::SurfaceNode,
+        remaining: &mut usize,
+        checks: &mut usize,
+    ) -> Result<Option<(u64, u64)>, SearchFailure> {
+        let cell = node.cell;
+        let Some(cost) = self.occupancy_cost_node(context, node, false, remaining, checks)? else {
             return Ok(None);
         };
         let mut blocked = 0_u64;
@@ -356,17 +400,30 @@ impl Sim {
                 };
                 let neighbor = CellCoord { x, y };
                 spend(remaining, checks)?;
-                let occupants = self.actual_ground_occupants(neighbor);
+                let neighbor_node = engine_map::SurfaceNode {
+                    surface: node.surface,
+                    cell: neighbor,
+                };
+                let occupants = self.actual_ground_occupants_node(neighbor_node);
                 if occupants.iter().all(Option::is_none) {
                     continue;
                 }
-                let Some(terrain) = map.cell(neighbor) else {
+                let Some(terrain) = map.surface_cell(neighbor_node) else {
                     continue;
                 };
-                let terrain_open =
+                let terrain_open = if node.surface.0 == 0 && !map.has_topology() {
                     crate::search::clearance_ok(map, neighbor, context.profile.nav_clearance)
                         && map.can_cross_surfaces(cell, neighbor, context.profile.surfaces)
-                        && context.profile.speed_by_land[usize::from(terrain.land_type)] > 0;
+                        && context.profile.speed_by_land[usize::from(terrain.land_type)] > 0
+                } else {
+                    crate::search::can_cross_surface(
+                        map,
+                        node,
+                        neighbor_node,
+                        context.profile,
+                        &|node| self.surface_enabled(node),
+                    )
+                };
                 if !terrain_open {
                     continue;
                 }
@@ -383,7 +440,7 @@ impl Sim {
                 }
                 if has_mobile
                     && self
-                        .occupancy_cost(context, neighbor, true, remaining, checks)?
+                        .occupancy_cost_node(context, neighbor_node, true, remaining, checks)?
                         .is_none()
                 {
                     blocked = 1;
@@ -400,6 +457,10 @@ impl Sim {
         )))
     }
 }
+
+#[cfg(test)]
+#[path = "path_cost_surface_tests.rs"]
+mod surface_tests;
 
 #[cfg(test)]
 mod tests {
@@ -604,7 +665,10 @@ mod tests {
                 .get_mut(ally.slot)
                 .unwrap()
                 .path
-                .push_back(CellCoord { x: 2, y: 0 });
+                .set_single_node(engine_map::SurfaceNode {
+                    surface: engine_map::SurfaceId(0),
+                    cell: CellCoord { x: 2, y: 0 },
+                });
             assert_eq!(evaluate(&sim, 0), Some((u64::from(step), 0)));
             assert_eq!(evaluate(&sim, 1), Some((4 * u64::from(step), 0)));
             assert_eq!(evaluate(&sim, 2), Some((1000 * u64::from(step), 0)));

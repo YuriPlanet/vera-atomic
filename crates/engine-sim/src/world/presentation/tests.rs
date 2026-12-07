@@ -153,7 +153,9 @@ fn topology_sequences_are_generation_safe_and_do_not_change_hashes() {
     }
     let destination = CellCoord { x: 3, y: 3 };
     for sim in [&mut observed, &mut plain] {
-        let plan = sim.plan_relocation(&[(child, 0, 0)], destination).unwrap();
+        let plan = sim
+            .plan_relocation_with_birth(&[(child, 0, 0)], destination, &[])
+            .unwrap();
         sim.commit_relocation(&plan);
     }
     assert_eq!(observed.teleport_seq(ids[1]), Some(4));

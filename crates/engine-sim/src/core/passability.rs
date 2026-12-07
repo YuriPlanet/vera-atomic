@@ -27,7 +27,10 @@ impl SurfacePassability {
     pub(crate) fn enabled(&self, map: &StaticMap, node: SurfaceNode) -> bool {
         node.surface.0 == 0
             || map.node_index(node).is_some_and(|index| {
-                self.enabled_nodes.get(index.as_usize()).copied().unwrap_or(true)
+                self.enabled_nodes
+                    .get(index.as_usize())
+                    .copied()
+                    .unwrap_or(true)
             })
     }
 
@@ -51,7 +54,10 @@ impl SurfacePassability {
     }
 }
 
-pub(crate) fn span_nodes(rules: &Rules, id: SurfaceSpanId) -> impl Iterator<Item = SurfaceNode> + '_ {
+pub(crate) fn span_nodes(
+    rules: &Rules,
+    id: SurfaceSpanId,
+) -> impl Iterator<Item = SurfaceNode> + '_ {
     let span = &rules.surface_spans[id.0 as usize];
     (span.from.1..=span.to.1).flat_map(move |y| {
         (span.from.0..=span.to.0).map(move |x| SurfaceNode {
@@ -63,7 +69,70 @@ pub(crate) fn span_nodes(rules: &Rules, id: SurfaceSpanId) -> impl Iterator<Item
 
 impl Sim {
     pub(crate) fn surface_enabled(&self, node: SurfaceNode) -> bool {
-        self.map.as_deref().is_none_or(|map| self.surface_passability.enabled(map, node))
+        self.map
+            .as_deref()
+            .is_none_or(|map| self.surface_passability.enabled(map, node))
+    }
+
+    /// Whether the entity's current ground surface has an authored node at this cell.
+    /// Passability is deliberately left to the simulation's target policy.
+    pub fn current_surface_contains_cell(&self, entity: crate::EntityId, cell: CellCoord) -> bool {
+        let Some(entity) = self.registry.get(entity) else {
+            return false;
+        };
+        let Some(pose) = self.spatial_pose_slot(entity) else {
+            return false;
+        };
+        if pose.layer != crate::Layer::Ground {
+            return false;
+        }
+        self.map
+            .as_deref()
+            .and_then(|map| {
+                map.node_index(SurfaceNode {
+                    surface: SurfaceId(pose.surface_id),
+                    cell,
+                })
+            })
+            .is_some()
+    }
+
+    /// Terrain admission on base ground for a specific mover. Dynamic occupancy
+    /// and reachability remain command-time decisions.
+    pub fn ground_surface_accepts_move_target(
+        &self,
+        entity: crate::EntityId,
+        cell: CellCoord,
+    ) -> bool {
+        let Some(entity) = self.registry.get(entity) else {
+            return false;
+        };
+        let Some(pose) = self.spatial_pose_slot(entity) else {
+            return false;
+        };
+        if pose.layer != crate::Layer::Ground || !self.can_move_topology(entity) {
+            return false;
+        }
+        let Some(id) = self.effective_ground_locomotor(entity).ok().flatten() else {
+            return false;
+        };
+        let Some(profile) = self.rules.locomotors.get(id.0 as usize) else {
+            return false;
+        };
+        if !crate::movement::is_ground_mode(profile.mode) {
+            return false;
+        }
+        let Some(map) = self.map.as_deref() else {
+            return false;
+        };
+        let node = SurfaceNode {
+            surface: SurfaceId(0),
+            cell,
+        };
+        map.surface_cell(node).is_some_and(|terrain| {
+            crate::movement::terrain_allows(Some(profile), terrain)
+                && (profile.nav_clearance <= 1 || map.clearance(node) >= profile.nav_clearance)
+        })
     }
 
     /// Both in-flight leases and nonexclusive or footprint occupants are included.

@@ -195,11 +195,17 @@ impl Sim {
             if unit.reserved.is_some() {
                 unit.path.truncate(1);
             } else {
-                unit.path.clear();
-                unit.path.push_back(cell);
+                unit.path.set_single_node(
+                    self.movement.anchors[entity.slot as usize]
+                        .as_ref()
+                        .and_then(|anchor| anchor.placement)
+                        .expect("ground lease")
+                        .node(),
+                );
                 unit.straight = true;
             }
             unit.orders.push_back(Order {
+                surface: None,
                 points: vec![cell],
                 kind: OrderKind::Stopping,
                 index: 0,
@@ -254,6 +260,7 @@ impl Sim {
             .expect("movement unit");
         if unit.orders.is_empty() {
             unit.orders.push_back(Order {
+                surface: None,
                 points: vec![anchor],
                 kind: OrderKind::ForceHold,
                 index: 0,

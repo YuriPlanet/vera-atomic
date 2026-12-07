@@ -260,10 +260,7 @@ impl Sim {
         let def = &self.rules.templates()[template.0 as usize];
         if def.blueprint.unwrap_or(false) && !placed {
             return movement::ground_spawn_cell_at_center(position).is_some()
-                && self.map.as_ref().is_some_and(|map| {
-                    map.cell(position.cell_floor())
-                        .is_some_and(|cell| cell.allows_surface(1))
-                });
+                && self.template_terrain_cell_allows(template, position.cell_floor(), true);
         }
         movement::ground_spawn_cell_at_center(position).is_some()
             && self.template_terrain_allows(template, position.cell_floor())

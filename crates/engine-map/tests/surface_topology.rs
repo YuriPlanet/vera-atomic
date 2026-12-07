@@ -219,3 +219,21 @@ fn additional_surface_capacity_tracks_base_slots_and_rejects_overflow() {
             .is_err()
     );
 }
+
+#[test]
+fn compact_layer_indices_cover_base_and_sparse_surface_ids() {
+    for base in [map(0, 0), map(1, 1)] {
+        assert_eq!(base.surface_layer_count(), 1);
+        assert_eq!(base.surface_layer_index(SurfaceId(0)), Some(0));
+        assert_eq!(base.surface_layer_index(SurfaceId(u16::MAX)), None);
+        assert!(!base.has_topology());
+    }
+    let layered = map(2, 1)
+        .with_topology(vec![upper(1, 0, u16::MAX), upper(0, 0, 3)], Vec::new())
+        .unwrap();
+    assert_eq!(layered.surface_layer_count(), 3);
+    assert_eq!(layered.surface_layer_index(SurfaceId(0)), Some(0));
+    assert_eq!(layered.surface_layer_index(SurfaceId(3)), Some(1));
+    assert_eq!(layered.surface_layer_index(SurfaceId(u16::MAX)), Some(2));
+    assert_eq!(layered.surface_layer_index(SurfaceId(4)), None);
+}

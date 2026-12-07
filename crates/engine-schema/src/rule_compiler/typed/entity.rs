@@ -36,6 +36,8 @@ pub struct EntityDef {
     /// Offset from attachment host in Q32.32 cells.
     pub attachment_offset: Option<(i64, i64, i64)>,
     pub footprint: Vec<(i32, i32)>,
+    /// Optional terrain policy for stationary footprints; absent preserves legacy behavior.
+    pub footprint_surfaces: Option<SurfaceMask>,
     pub blueprint: Option<bool>,
     pub components: Vec<Component>,
     pub tags: Vec<TagId>,

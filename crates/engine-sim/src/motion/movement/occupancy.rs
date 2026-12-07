@@ -290,15 +290,6 @@ impl Occupancy {
         }
     }
 
-    pub(super) fn lease_for(&self, cell: CellCoord, entity: SlotHandle) -> Option<CellLease> {
-        self.lease_for_node(
-            engine_map::SurfaceNode {
-                surface: engine_map::SurfaceId(0),
-                cell,
-            },
-            entity,
-        )
-    }
     pub(super) fn lease_for_node(
         &self,
         node: engine_map::SurfaceNode,

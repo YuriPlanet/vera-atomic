@@ -14,6 +14,8 @@ mod suite {
     mod pathfinding_feel;
     mod pathfinding_m5a;
     mod pathfinding_parity;
+    mod surface_formation;
+    mod surface_goal_policy;
     mod subcell_occupancy;
     mod zone_budget;
 }

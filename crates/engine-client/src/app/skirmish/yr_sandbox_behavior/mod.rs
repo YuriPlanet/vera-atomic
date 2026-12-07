@@ -25,6 +25,7 @@ mod ai_tests;
 mod pathfinding_tests;
 mod retail_tests;
 mod subcell_tests;
+mod surface_demo_tests;
 
 fn scenario_file(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

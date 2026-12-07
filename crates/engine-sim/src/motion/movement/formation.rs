@@ -5,6 +5,8 @@
 
 mod blocked;
 mod orders;
+mod preflight;
+mod surface;
 
 use super::*;
 use crate::search::{FORMATION_LIMIT, formation_candidates};
@@ -271,9 +273,21 @@ impl FormationMatcher {
                 }
             }
         }
-        let mut queue = vec![0_usize; self.free.len()];
-        let mut parent = vec![None; self.free.len()];
-        let mut seen = vec![false; self.free.len()];
+        let count = self.free.len();
+        let mut stack_queue = [0_usize; FORMATION_CLASSES];
+        let mut stack_parent = [None; FORMATION_CLASSES];
+        let mut stack_seen = [false; FORMATION_CLASSES];
+        let mut heap_queue = Vec::new();
+        let mut heap_parent = Vec::new();
+        let mut heap_seen = Vec::new();
+        let (queue, parent, seen) = if count <= FORMATION_CLASSES {
+            (&mut stack_queue[..count], &mut stack_parent[..count], &mut stack_seen[..count])
+        } else {
+            heap_queue.resize(count, 0);
+            heap_parent.resize(count, None);
+            heap_seen.resize(count, false);
+            (heap_queue.as_mut_slice(), heap_parent.as_mut_slice(), heap_seen.as_mut_slice())
+        };
         queue[0] = root;
         seen[root] = true;
         let (mut head, mut tail) = (0, 1);
@@ -311,7 +325,14 @@ impl FormationMatcher {
         let Some((end, waiting_group)) = found else {
             return Ok(false);
         };
-        let mut path = vec![(0_usize, 0_usize, 0_usize); self.free.len()];
+        let mut stack_path = [(0_usize, 0_usize, 0_usize); FORMATION_CLASSES];
+        let mut heap_path = Vec::new();
+        let path = if count <= FORMATION_CLASSES {
+            &mut stack_path[..count]
+        } else {
+            heap_path.resize(count, (0, 0, 0));
+            heap_path.as_mut_slice()
+        };
         let mut length = 0;
         let mut cursor = end;
         while cursor != root {
@@ -372,87 +393,5 @@ impl FormationMatcher {
     }
 }
 
-impl Sim {
-    /// Resolve once against existing occupancy and cells claimed by this bucket.
-    pub(crate) fn preflight_single_movement(
-        &self,
-        entity: SlotHandle,
-        target: CellCoord,
-        claims: &mut crate::topology::lease::LeaseTransaction<'_>,
-        remaining: &mut usize,
-    ) -> Result<Option<(CellCoord, Option<CellLease>)>, ()> {
-        let Some(map) = self.map.as_ref() else {
-            return Ok(None);
-        };
-        if !self.is_alive_slot(entity)
-            || self.entities.surfaces[entity.slot as usize] != 0
-            || self
-                .entities
-                .vector_bodies
-                .get(entity.slot)
-                .is_some_and(|body| body.phase == crate::vector_body::MotionPhase::Body)
-            || !self.can_move_topology(entity)
-            || !map.cell(target).is_some_and(|cell| !cell.blocked)
-        {
-            return Ok(None);
-        }
-        let locomotor_id = self.effective_ground_locomotor(entity).ok().flatten();
-        if locomotor_id
-            .and_then(|id| self.rules.locomotors.get(id.0 as usize))
-            .is_none_or(|locomotor| !is_ground_mode(locomotor.mode))
-            || self
-                .movement
-                .anchors
-                .get(entity.slot as usize)
-                .and_then(Option::as_ref)
-                .and_then(Anchor::cell)
-                .is_none()
-        {
-            return Ok(None);
-        }
-        let locomotor = &self.rules.locomotors[locomotor_id.unwrap().0 as usize];
-        let nonexclusive = self.nonexclusive_entity(entity);
-        let mut available = |cell| {
-            if !crate::search::clearance_ok(map, cell, locomotor.nav_clearance)
-                || !map.cell(cell).is_some_and(|c| {
-                    c.allows_surface(locomotor.surfaces.0)
-                        && locomotor
-                            .speed_by_land
-                            .get(c.land_type as usize)
-                            .is_some_and(|speed| *speed > 0)
-                })
-            {
-                return None;
-            }
-            if nonexclusive {
-                Some((cell, None))
-            } else {
-                claims
-                    .claim(cell, self.ground_access(entity), None)
-                    .map(|lease| (cell, Some(lease)))
-            }
-        };
-        let Some(bounds) = map.bounds() else {
-            return Ok(None);
-        };
-        let mut found = None;
-        let mut checked = 0;
-        let mut exhausted = false;
-        let mut visit = |cell| {
-            if *remaining == 0 || checked == FORMATION_LIMIT {
-                exhausted = true;
-                return false;
-            }
-            *remaining -= 1;
-            checked += 1;
-            found = available(cell);
-            found.is_none()
-        };
-        if visit(target) {
-            formation_candidates(bounds, target, visit);
-        }
-        if exhausted { Err(()) } else { Ok(found) }
-    }
-}
 #[cfg(test)]
 mod formation_tests;

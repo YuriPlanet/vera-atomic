@@ -125,6 +125,13 @@ pub enum Command {
         target: CellCoord,
         append: bool,
     },
+    /// Move to a specific surface using the ordinary ground movement executor.
+    MoveOnSurface {
+        house: HouseId,
+        entities: Vec<EntityId>,
+        target: engine_map::SurfaceNode,
+        append: bool,
+    },
     Patrol {
         house: HouseId,
         entities: Vec<EntityId>,

@@ -414,6 +414,7 @@ impl Encode for EntityDef {
             x.encode(out);
             y.encode(out);
         }
+        self.footprint_surfaces.encode(out);
         self.blueprint.encode(out);
         self.visibility_hidden_tag.encode(out);
         self.visibility_detector_tag.encode(out);
@@ -643,50 +644,7 @@ record!(ElevationModelDef {
     damage_by_delta,
     range_by_delta
 });
-impl Encode for super::SurfacePoint {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.x.encode(out);
-        self.y.encode(out);
-        self.surface_id.encode(out);
-    }
-}
-impl Encode for super::SurfaceSpanDef {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.surface_id.encode(out);
-        self.from.0.encode(out);
-        self.from.1.encode(out);
-        self.to.0.encode(out);
-        self.to.1.encode(out);
-        out.extend_from_slice(&self.height.to_le_bytes());
-        (self.land_type as u8).encode(out);
-    }
-}
-record!(super::SurfaceLinkDef {
-    from,
-    to,
-    entry_mask
-});
-plain_enum!(super::BlockedGoal { super::BlockedGoal::Adjacent => 0, super::BlockedGoal::Fail => 1 });
-plain_enum!(super::UnreachableGoal { super::UnreachableGoal::Stop => 0, super::UnreachableGoal::Project => 1 });
-plain_enum!(super::CornerMode { super::CornerMode::Loose => 0, super::CornerMode::TerrainOnly => 1, super::CornerMode::Strict => 2 });
-record!(super::PathfindingDef {
-    orthogonal_step_cost,
-    diagonal_step_cost,
-    target_cell_cost,
-    blocked_goal,
-    unreachable_goal,
-    corner_mode,
-    path_delay,
-    enemy_occupied_cost,
-    moving_ally_cost,
-    jammed_ally_cost,
-    route_around_ally_cost,
-    crushable_cost,
-    idle_ally_cost,
-    blocked_neighbor_penalty,
-    jam_lookahead_hops,
-    replan_urgency_steps
-});
+mod navigation_map;
 record!(TileResourceDef {
     capacity,
     interval,

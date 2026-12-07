@@ -45,7 +45,7 @@ pub(crate) fn smooth_path(
                     next,
                     profile.surfaces,
                     profile.speed_by_land,
-                    profile.corner_mode,
+                    (profile.nav_clearance, profile.corner_mode),
                     &mut occupied,
                 )
             {

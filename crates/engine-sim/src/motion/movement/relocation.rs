@@ -9,7 +9,9 @@ impl Sim {
     pub(super) fn commit_teleport_order(&mut self, entity: SlotHandle, lease: CellLease) -> bool {
         let cell = lease.cell;
         let old = self.position_slot(entity).map(Position::cell_floor);
-        let Some(mut plan) = self.plan_relocation(&[(entity, 0, 0)], cell) else {
+        let Some(mut plan) =
+            self.plan_relocation_on_surface(&[(entity, 0, 0)], cell, &[], lease.surface)
+        else {
             return false;
         };
         if !self.nonexclusive_entity(entity) {
@@ -45,19 +47,21 @@ impl Sim {
 
     /// A plan retains captured generations and treats the group's anchors and
     /// reservations as vacated, but blocks every unrelated occupant.
-    pub(crate) fn plan_relocation(
-        &self,
-        captured: &[(SlotHandle, i32, i32)],
-        center: CellCoord,
-    ) -> Option<Vec<(SlotHandle, CellCoord, Option<CellLease>)>> {
-        self.plan_relocation_with_birth(captured, center, &[])
-    }
-
     pub(crate) fn plan_relocation_with_birth(
         &self,
         captured: &[(SlotHandle, i32, i32)],
         center: CellCoord,
         birth: &[(CellLease, GroundAccess)],
+    ) -> Option<Vec<(SlotHandle, CellCoord, Option<CellLease>)>> {
+        self.plan_relocation_on_surface(captured, center, birth, engine_map::SurfaceId(0))
+    }
+
+    fn plan_relocation_on_surface(
+        &self,
+        captured: &[(SlotHandle, i32, i32)],
+        center: CellCoord,
+        birth: &[(CellLease, GroundAccess)],
+        surface: engine_map::SurfaceId,
     ) -> Option<Vec<(SlotHandle, CellCoord, Option<CellLease>)>> {
         let map = self.map.as_ref()?;
         let mut members: Vec<_> = captured.iter().map(|&(entity, _, _)| entity).collect();
@@ -78,7 +82,7 @@ impl Sim {
                 return None;
             }
             let pose = self.spatial_pose_slot(entity)?;
-            if pose.layer != Layer::Ground || pose.surface_id != 0 {
+            if pose.layer != Layer::Ground || pose.surface_id != surface.0 {
                 return None;
             }
             let locomotor = match self.effective_ground_locomotor(entity) {
@@ -91,19 +95,24 @@ impl Sim {
                 y: center.y.checked_add(dy)?,
             };
             let nonexclusive = self.nonexclusive_entity(entity);
-            if map.cell(cell).is_none_or(|terrain| {
-                if nonexclusive && locomotor.is_none() {
-                    terrain.blocked
-                } else {
-                    !super::terrain_allows(locomotor, terrain)
-                }
-            }) {
+            let node = engine_map::SurfaceNode { surface, cell };
+            if !self.surface_enabled(node)
+                || locomotor
+                    .is_some_and(|l| l.nav_clearance > 1 && map.clearance(node) < l.nav_clearance)
+                || map.surface_cell(node).is_none_or(|terrain| {
+                    if nonexclusive && locomotor.is_none() {
+                        terrain.blocked
+                    } else {
+                        !super::terrain_allows(locomotor, terrain)
+                    }
+                })
+            {
                 return None;
             }
             let lease = if nonexclusive {
                 None
             } else {
-                Some(leases.claim(cell, self.ground_access(entity), None)?)
+                Some(leases.claim_node(node, self.ground_access(entity), None)?)
             };
             plan.push((entity, cell, lease));
         }
@@ -135,7 +144,15 @@ impl Sim {
                 .expect("validated relocation member");
             pose.position = position;
             pose.z = self
-                .terrain_z(position)
+                .map
+                .as_ref()
+                .and_then(|map| {
+                    map.surface_cell(engine_map::SurfaceNode {
+                        surface: engine_map::SurfaceId(pose.surface_id),
+                        cell,
+                    })
+                })
+                .map(|terrain| engine_math::terrain_level_z(terrain.height))
                 .expect("validated relocation terrain");
             self.commit_spatial_pose(entity, pose);
             if let Some(lease) = lease {
@@ -145,7 +162,11 @@ impl Sim {
                     "preflighted relocation lease"
                 );
             } else {
-                self.movement.spawn_with_occupancy(entity, position, false);
+                self.movement.spawn_nonexclusive_surface(
+                    entity,
+                    position,
+                    engine_map::SurfaceId(pose.surface_id),
+                );
             }
             self.movement.anchors[entity.slot as usize]
                 .as_mut()

@@ -125,6 +125,13 @@ pub fn compile(
                 let footprint = r
                     .optional::<Footprint>("Footprint")
                     .map_or_else(Vec::new, |p| p.0);
+                let footprint_surfaces: Option<super::terrain::SurfaceMask> =
+                    r.optional("Footprint.Surfaces");
+                if footprint_surfaces.is_some_and(|mask| mask.0 == 0 || mask.0 & !3 != 0)
+                    && let Some(field) = s.fields.get("Footprint.Surfaces")
+                {
+                    r.report(field, "Footprint.Surfaces requires Ground and/or Water");
+                }
                 let blueprint = r.optional("Blueprint");
                 if blueprint == Some(true) && !s.fields.contains_key("Footprint") {
                     r.report(&s.fields["Blueprint"], "Blueprint=yes requires Footprint");
@@ -152,6 +159,7 @@ pub fn compile(
                         .optional::<AttachmentOffset>("Attachment.Offset")
                         .map(|v| v.0),
                     footprint,
+                    footprint_surfaces,
                     blueprint,
                     components: r.optional("Components").unwrap_or_default(),
                     tags: r.optional("Tags").unwrap_or_default(),
