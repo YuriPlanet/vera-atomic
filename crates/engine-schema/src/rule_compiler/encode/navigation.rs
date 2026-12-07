@@ -87,7 +87,8 @@ pub(super) fn encode(tables: &TypedTables, out: &mut Vec<u8>) {
         .filter(|entity| configured(entity))
         .count();
     let passages = &tables.pathfinding.passage_rules;
-    if threat_count == 0 && passages.is_empty() {
+    let trail = tables.pathfinding.following_trail_multiplier;
+    if threat_count == 0 && passages.is_empty() && trail == 0 {
         return;
     }
     out.extend_from_slice(b"NAVIGATION\0");
@@ -109,4 +110,5 @@ pub(super) fn encode(tables: &TypedTables, out: &mut Vec<u8>) {
         .encode(out);
     }
     passages.encode(out);
+    trail.encode(out);
 }

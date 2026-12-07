@@ -10,6 +10,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod following_trail;
 pub mod threat;
 
 use engine_map::{CellCoord, StaticMap};

@@ -54,6 +54,7 @@ fn passage_domain_has_explicit_codes_and_preserves_rule_precedence() {
     suffix.extend_from_slice(&[1, 1, 2]); // same House, visible, prospective
     suffix.extend_from_slice(&7_u32.to_le_bytes());
     suffix.extend_from_slice(&[0, 0, 3, 2, 0]); // any tags, enemy, hidden, block
+    suffix.extend_from_slice(&0_u32.to_le_bytes()); // disabled trail
     assert_eq!(rules.to_bytes(), [baseline.clone(), suffix].concat());
     assert_ne!(rules.fingerprint(), hash(&baseline));
     assert_eq!(rules.simulation_fingerprint(), rules.fingerprint());
@@ -108,6 +109,7 @@ fn threats_are_entity_id_ordered_and_sources_without_consumers_still_count() {
         suffix.extend_from_slice(&coeff.to_le_bytes());
     }
     suffix.extend_from_slice(&0_u32.to_le_bytes());
+    suffix.extend_from_slice(&0_u32.to_le_bytes()); // disabled trail
     assert_eq!(
         configured.to_bytes(),
         [baseline.to_bytes(), suffix].concat()
@@ -157,6 +159,7 @@ fn threat_and_passage_share_one_domain_and_never_disappear_individually() {
     suffix.extend_from_slice(&1_u32.to_le_bytes()); // one passage rule
     suffix.extend_from_slice(&[0, 0, 0, 0, 1]); // any tags, any relation, any visibility, Cost
     suffix.extend_from_slice(&9_u32.to_le_bytes());
+    suffix.extend_from_slice(&0_u32.to_le_bytes()); // disabled trail
     assert_eq!(combined.to_bytes(), [original.to_bytes(), suffix].concat());
     for field in [
         "Threat.Strength=7",
@@ -172,5 +175,42 @@ fn threat_and_passage_share_one_domain_and_never_disappear_individually() {
             original.simulation_fingerprint(),
             "{field}"
         );
+    }
+}
+
+#[test]
+fn following_trail_multiplier_is_checked_and_fingerprinted() {
+    let base = compile_ini("base", "").unwrap().rules;
+    let zero = compile_ini("zero", "[Pathfinding]\nFollowingTrailMultiplier=0\n")
+        .unwrap()
+        .rules;
+    assert_eq!(base.to_bytes(), zero.to_bytes());
+    assert_eq!(base.simulation_fingerprint(), zero.simulation_fingerprint());
+    for value in [1_u32, 4, u32::MAX] {
+        let rules = compile_ini(
+            "value",
+            &format!("[Pathfinding]\nFollowingTrailMultiplier={value}\n"),
+        )
+        .unwrap()
+        .rules;
+        assert_eq!(rules.pathfinding.following_trail_multiplier, value);
+        let mut suffix = b"NAVIGATION\0".to_vec();
+        suffix.extend_from_slice(&0_u32.to_le_bytes()); // threats
+        suffix.extend_from_slice(&0_u32.to_le_bytes()); // passage rules
+        suffix.extend_from_slice(&value.to_le_bytes());
+        assert_eq!(rules.to_bytes(), [base.to_bytes(), suffix].concat());
+        assert_ne!(rules.fingerprint(), base.fingerprint());
+        assert_ne!(
+            rules.simulation_fingerprint(),
+            base.simulation_fingerprint()
+        );
+    }
+    for value in ["-1", "4294967296", "true"] {
+        let errors = compile_ini(
+            "bad",
+            &format!("[Pathfinding]\nFollowingTrailMultiplier={value}\n"),
+        )
+        .unwrap_err();
+        assert!(errors.iter().any(|error| error.line == 2));
     }
 }

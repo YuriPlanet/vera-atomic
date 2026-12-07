@@ -36,6 +36,13 @@ fn validate_pathfinding(profile: &engine_schema::PathfindingDef, unsupported: &m
             RuntimeUnsupportedReason::Field("PassageRules (not yet executable)"),
         );
     }
+    if profile.following_trail_multiplier != 0 {
+        unsupported.reject(
+            RuntimeUnsupported::Pathfinding,
+            None,
+            RuntimeUnsupportedReason::Field("FollowingTrailMultiplier (not yet executable)"),
+        );
+    }
     if let Some(field) = profile.invalid_runtime_field() {
         unsupported.reject(
             RuntimeUnsupported::Pathfinding,

@@ -12,6 +12,7 @@ fn defaults_and_boundaries_are_typed_without_an_extra_cost_ceiling() {
     assert_eq!(default.pathfinding, PathfindingDef::default());
     let expected = PathfindingDef {
         passage_rules: Vec::new(),
+        following_trail_multiplier: 0,
         orthogonal_step_cost: 1000,
         diagonal_step_cost: 1004,
         target_cell_cost: true,

@@ -43,6 +43,8 @@ parse_policy!(CornerMode { "Loose" => CornerMode::Loose, "TerrainOnly" => Corner
 pub struct PathfindingDef {
     /// Ordered per-occupant rules; empty preserves existing behavior.
     pub passage_rules: Vec<super::passage::PassageRule>,
+    /// Multiplier on a sampled edge; zero disables and one preserves its cost.
+    pub following_trail_multiplier: u32,
     pub orthogonal_step_cost: u32,
     pub diagonal_step_cost: u32,
     pub target_cell_cost: bool,
@@ -68,6 +70,7 @@ impl Default for PathfindingDef {
     fn default() -> Self {
         Self {
             passage_rules: Vec::new(),
+            following_trail_multiplier: 0,
             orthogonal_step_cost: 1000,
             diagonal_step_cost: 1004,
             target_cell_cost: true,
@@ -153,6 +156,9 @@ pub(super) fn compile(reader: &mut Reader<'_>) -> PathfindingDef {
     let defaults = PathfindingDef::default();
     let result = PathfindingDef {
         passage_rules: reader.optional("PassageRules").unwrap_or_default(),
+        following_trail_multiplier: reader
+            .optional("FollowingTrailMultiplier")
+            .unwrap_or_default(),
         orthogonal_step_cost: reader
             .optional("OrthogonalStepCost")
             .unwrap_or(defaults.orthogonal_step_cost),
