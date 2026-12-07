@@ -230,7 +230,7 @@ pub(super) fn validate_sync_facing(
     Ok(())
 }
 
-fn comparison(
+pub(super) fn comparison(
     fields: &mut Fields,
     source: &str,
     section: &str,

@@ -261,24 +261,30 @@ impl VisualAssets {
             }
             bytes
         });
-        let voxel_pose = def.voxel_pose.map(|settings| {
-            let (yaw, pitch, roll) =
-                overrides
-                    .orientation
-                    .unwrap_or((facing.wrapping_add(128) & 0xff00, 0, 0));
-            voxel::pose::VoxelPose {
-                yaw,
-                pitch: i32::from(pitch)
-                    .saturating_add(i32::from(settings.pitch))
-                    .clamp(-16384, 16384) as i16,
-                roll,
-                body_yaw: entity.map_or(yaw, |entity| entity.facing.wrapping_add(128) & 0xff00),
-                turret_offset: settings.turret_offset,
-                barrel_pivot: settings.barrel_pivot,
-                scale_pivot: settings.scale_pivot,
-                scale_percent: settings.scale_percent,
-            }
-        });
+        let voxel_pose = def
+            .voxel_pose
+            .or_else(|| {
+                (overrides.orientation.is_some() || overrides.scale_percent.is_some())
+                    .then(Default::default)
+            })
+            .map(|settings| {
+                let (yaw, pitch, roll) =
+                    overrides
+                        .orientation
+                        .unwrap_or((facing.wrapping_add(128) & 0xff00, 0, 0));
+                voxel::pose::VoxelPose {
+                    yaw,
+                    pitch: i32::from(pitch)
+                        .saturating_add(i32::from(settings.pitch))
+                        .clamp(-16384, 16384) as i16,
+                    roll,
+                    body_yaw: entity.map_or(yaw, |entity| entity.facing.wrapping_add(128) & 0xff00),
+                    turret_offset: settings.turret_offset,
+                    barrel_pivot: settings.barrel_pivot,
+                    scale_pivot: settings.scale_pivot,
+                    scale_percent: overrides.scale_percent.unwrap_or(settings.scale_percent),
+                }
+            });
         let key = FrameKey {
             material: material_id,
             frame,
@@ -291,6 +297,7 @@ impl VisualAssets {
             },
             remap,
             voxel_pose,
+            voxel_lighting: def.voxel_lighting,
             palette_id,
         };
         let airborne = entity.is_some_and(|e| e.layer == engine_render_proto::Layer::Air);
@@ -592,13 +599,13 @@ impl VisualAssets {
                             .ok_or_else(|| error(name, "VPL was not loaded"))
                     })
                     .transpose()?;
-                let image = voxel::rasterize_with_pose(
+                let image = voxel::rasterize_with_mode(
                     vxl,
                     hva,
                     palette,
                     key.frame,
                     key.heading,
-                    vpl,
+                    vpl.map(|vpl| (vpl, key.voxel_lighting)),
                     key.voxel_pose,
                 )
                 .map_err(|e| error(&def.image, e.to_string()))?;

@@ -108,6 +108,20 @@ impl Sprites {
         (opaque, self.batches.len() - opaque)
     }
 
+    /// Read the completed preparation result; no counters are added to the hot loop.
+    pub(super) fn admission_counts(&self) -> (usize, usize, usize) {
+        let (mut opaque, mut transparent) = (0, 0);
+        for batch in &self.batches {
+            let count = ((batch.range.end - batch.range.start) / 6) as usize;
+            if batch.transparent {
+                transparent += count;
+            } else {
+                opaque += count;
+            }
+        }
+        (opaque, transparent, self.materials.entries.len())
+    }
+
     pub(super) fn new(
         device: &wgpu::Device,
         camera: &wgpu::BindGroupLayout,

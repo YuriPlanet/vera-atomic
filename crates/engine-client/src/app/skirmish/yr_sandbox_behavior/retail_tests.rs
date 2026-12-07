@@ -178,6 +178,22 @@ fn retail_samples_decode_from_the_retail_asset_stack() {
     };
     let root = PathBuf::from(std::env::var_os("VERA_ASSET_ROOT").expect("retail asset directory"));
     let source = crate::app::retail::open_visual_sources(&root).unwrap();
+    let explosion = source
+        .read("explolrg.shp", 16 * 1024 * 1024)
+        .unwrap()
+        .expect("retail explosion SHP");
+    let explosion =
+        engine_assets::shp_file::ShpFile::from_bytes_bounded(&explosion, 16 * 1024 * 1024).unwrap();
+    assert_eq!((explosion.width, explosion.height), (182, 158));
+    assert_eq!(explosion.frames.len(), 21);
+    assert!(
+        explosion.frames.iter().any(|frame| frame
+            .pixels
+            .iter()
+            .filter(|&&index| index != 0)
+            .count()
+            > 500)
+    );
     let language = source.cameo_source().unwrap();
     let csf = ["ra2md.csf", "ra2.csf"]
         .into_iter()

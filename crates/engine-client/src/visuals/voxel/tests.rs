@@ -61,6 +61,236 @@ fn posed_voxel_raster_changes_geometry_and_validates_scale() {
 }
 
 #[test]
+fn posed_light_modes_reach_the_raster_and_clamp_short_vpl() {
+    let (mut vxl, hva, palette) = sample();
+    let vpl = vpl_fixture(false);
+    let mut pose = pose::VoxelPose::flat(0);
+    pose.pitch = 8192;
+    pose.roll = -4096;
+    let prepared = pose::PreparedPose::new(pose);
+    let diffuse_pages = lighting::pages(LightingMode::Diffuse, 4, 0, Some(&prepared));
+    let highlight_pages = lighting::pages(LightingMode::BlinnPhong, 4, 0, Some(&prepared));
+    let normal = (0..245)
+        .find(|&i| diffuse_pages[i] != highlight_pages[i])
+        .unwrap() as u8;
+    for voxel in &mut vxl.limbs[0].voxels {
+        voxel.normal_index = normal;
+    }
+    let diffuse = rasterize_with_mode(
+        &vxl,
+        &hva,
+        &palette,
+        0,
+        0,
+        Some((&vpl, LightingMode::Diffuse)),
+        Some(pose),
+    )
+    .unwrap();
+    let highlight = rasterize_with_mode(
+        &vxl,
+        &hva,
+        &palette,
+        0,
+        0,
+        Some((&vpl, LightingMode::BlinnPhong)),
+        Some(pose),
+    )
+    .unwrap();
+    assert!(diffuse.rgba != highlight.rgba);
+    let mut short = vec![0_u8; 16 + 768 + 256];
+    short[8..12].copy_from_slice(&1_u32.to_le_bytes());
+    short[(16 + 768)..].fill(42);
+    let short = VplFile::from_bytes(&short).unwrap();
+    let rendered = rasterize_with_mode(
+        &vxl,
+        &hva,
+        &palette,
+        0,
+        0,
+        Some((&short, LightingMode::BlinnPhong)),
+        Some(pose),
+    )
+    .unwrap();
+    assert!(
+        rendered
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[0] == 42 && pixel[3] == 255)
+    );
+}
+
+#[test]
+fn depth_writes_preserve_near_winner_for_mirrored_and_near_tie_order() {
+    let mut canvas = Canvas {
+        width: 1,
+        height: 1,
+        origin: [0, 0],
+        rgba: vec![0; 4],
+        depth: vec![f32::NEG_INFINITY],
+        tie: vec![0],
+        current_rank: 1,
+        work: 10,
+    };
+    let near = [200, 0, 0, 255];
+    let far = [0, 0, 200, 255];
+    for (first, second) in [(0, 1), (1, 0)] {
+        canvas.depth[0] = f32::NEG_INFINITY;
+        let samples = [(-0.00001, far), (0.00001, near)];
+        canvas.write(0, 0, samples[first].0, samples[first].1);
+        canvas.write(0, 0, samples[second].0, samples[second].1);
+        assert_eq!(canvas.rgba, near);
+    }
+    canvas.depth[0] = f32::NEG_INFINITY;
+    canvas.write(0, 0, 1., near);
+    canvas.write(0, 0, 1., far);
+    assert_eq!(
+        canvas.rgba, near,
+        "exact ties retain stable traversal order"
+    );
+}
+
+#[test]
+fn mirrored_voxel_rasters_use_camera_side_for_equal_depth_ties() {
+    let (mut vxl, hva, palette) = sample();
+    let mut overlapping = vxl.limbs[0].voxels[0];
+    overlapping.color_index = 70;
+    vxl.limbs[0].voxels.push(overlapping);
+    let mut views = Vec::new();
+    for yaw in [8192, 40960] {
+        let front = rasterize(&vxl, &hva, &palette, 0, yaw).unwrap();
+        vxl.limbs[0].voxels.reverse();
+        let reverse = rasterize(&vxl, &hva, &palette, 0, yaw).unwrap();
+        assert_eq!(
+            front.rgba, reverse.rgba,
+            "equal-depth tie must not depend on source span order at yaw {yaw}"
+        );
+        vxl.limbs[0].voxels.reverse();
+        views.push(front);
+    }
+    assert_ne!(views[0], views[1]);
+}
+
+#[test]
+fn mirrored_adjacent_voxels_keep_occlusion_when_span_order_changes() {
+    let (mut vxl, hva, palette) = sample();
+    let mut adjacent = vxl.limbs[0].voxels[0];
+    adjacent.x = 1;
+    adjacent.color_index = 70;
+    vxl.limbs[0].voxels = vec![vxl.limbs[0].voxels[0], adjacent];
+    let mut visible = Vec::new();
+    for yaw in [8192, 40960] {
+        let image = rasterize(&vxl, &hva, &palette, 0, yaw).unwrap();
+        vxl.limbs[0].voxels.reverse();
+        let reverse = rasterize(&vxl, &hva, &palette, 0, yaw).unwrap();
+        assert_eq!(image.rgba, reverse.rgba);
+        vxl.limbs[0].voxels.reverse();
+        let counts = [10, 70].map(|red| {
+            image
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|pixel| pixel[0] == red && pixel[3] == 255)
+                .count()
+        });
+        visible.push(counts);
+    }
+    assert_ne!(
+        visible[0], visible[1],
+        "the camera-facing voxel changes across the mirrored view"
+    );
+}
+
+#[cfg(feature = "window")]
+#[test]
+#[ignore = "requires a working hardware or software GPU adapter"]
+fn voxel_diffuse_and_highlight_pixels_render_offscreen() {
+    use crate::{
+        Camera,
+        geometry::{self, CacheStats, StaticGeometry},
+        sprite::{SpriteFrame, SpriteInstance, SpriteScene},
+        terrain::TerrainIndex,
+    };
+    use engine_render_proto::{Handle, RenderFramePacket, TerrainPacket};
+    use std::{collections::BTreeSet, sync::Arc};
+    let (mut vxl, hva, palette) = sample();
+    let vpl = vpl_fixture(false);
+    let mut pose = pose::VoxelPose::flat(8192);
+    pose.pitch = 4096;
+    pose.roll = -4096;
+    let prepared = pose::PreparedPose::new(pose);
+    let diffuse_pages = lighting::pages(LightingMode::Diffuse, 4, pose.yaw, Some(&prepared));
+    let highlight_pages = lighting::pages(LightingMode::BlinnPhong, 4, pose.yaw, Some(&prepared));
+    let normal = (0..245)
+        .find(|&i| diffuse_pages[i] != highlight_pages[i])
+        .unwrap() as u8;
+    for voxel in &mut vxl.limbs[0].voxels {
+        voxel.normal_index = normal;
+    }
+    let camera = Camera {
+        center: [0.; 2],
+        zoom: 3.,
+        size: [64.; 2],
+    };
+    let terrain = TerrainPacket::default();
+    let index = TerrainIndex::new(&terrain);
+    let cached = StaticGeometry::new(&terrain, &CacheStats::default());
+    let packet = RenderFramePacket::default();
+    let mut images = Vec::new();
+    for mode in [LightingMode::Diffuse, LightingMode::BlinnPhong] {
+        let image = rasterize_with_mode(
+            &vxl,
+            &hva,
+            &palette,
+            0,
+            pose.yaw,
+            Some((&vpl, mode)),
+            Some(pose),
+        )
+        .unwrap();
+        let frame = Arc::new(SpriteFrame::new(
+            image.width,
+            image.height,
+            image.offset_x,
+            image.offset_y,
+            image.rgba,
+            image.depth,
+        ));
+        let scene = SpriteScene {
+            instances: vec![SpriteInstance {
+                entity: Handle(1),
+                frame,
+                position: [0.; 3],
+                opacity: 1.,
+                tint: [1.; 3],
+                lighting: [1.; 4],
+                primary: false,
+                pickable: false,
+                pick_through: true,
+            }],
+        };
+        let draw = geometry::build_with_sprites(
+            &camera,
+            &index,
+            &cached,
+            (&packet, &[], &scene),
+            &BTreeSet::new(),
+            None,
+            &[],
+        );
+        images.push(
+            pollster::block_on(crate::gpu::render_offscreen(&camera, &cached, &draw)).unwrap(),
+        );
+    }
+    assert!(
+        images[0] != images[1],
+        "drawn diffuse and highlight pixels differ"
+    );
+}
+
+#[test]
 fn projected_shadow_uses_frame_zero_selected_section_and_ground_pose() {
     let (vxl, mut hva, _) = sample();
     let flat = rasterize_shadow(&vxl, &hva, 0, 0, ShadowSlope::default(), false).unwrap();
@@ -267,6 +497,8 @@ fn zero_vpl_result_erases_a_farther_voxel_before_the_frame_becomes_transparent()
         origin: [0, 0],
         rgba: vec![0; 64],
         depth: vec![f32::NEG_INFINITY; 16],
+        tie: vec![0; 16],
+        current_rank: 0,
         work: 100,
     };
     canvas.triangle(triangle(1.0), [10, 0, 0, 255]).unwrap();
@@ -350,6 +582,8 @@ fn closer_triangle_wins_independently_of_submission_order() {
         origin: [0, 0],
         rgba: vec![0; 64],
         depth: vec![f32::NEG_INFINITY; 16],
+        tie: vec![0; 16],
+        current_rank: 0,
         work: 100,
     };
     let mut b = Canvas {
@@ -358,6 +592,8 @@ fn closer_triangle_wins_independently_of_submission_order() {
         origin: [0, 0],
         rgba: vec![0; 64],
         depth: vec![f32::NEG_INFINITY; 16],
+        tie: vec![0; 16],
+        current_rank: 0,
         work: 100,
     };
     a.triangle(triangle(1.0), [10, 0, 0, 255]).unwrap();

@@ -71,6 +71,7 @@ Remap=House
 
 - `[Animation:名称]` 声明 `Image`、`Palette`、帧布局和 `TicksPerFrame`。`Opacity` 表示源图不透明度，取 `25`、`50`、`75` 或 `100`。`Mode=Flat` 将图像平贴地面，`Mode=Tiled` 用 `Tiles` 决定竖向重复段数。`ZAdjust` 调整深度，`YSortAdjust` 调整绘制顺序。
 - `[AnimationBinding:名称]` 用 `Trigger`、`Subject` 和 `AnimList` 把片段绑定至已提交的表现提示。`WeaponFired` 使用武器槽，可设置 `Follow=yes` 跟随开火者；`ProjectileArrived` 使用弹体模板，`DamageApplied`、`EntityDestroyed`、`Attached` 使用实体模板。`Attached` 始终跟随所属实体。仅 `EntityDestroyed` 提供可选 `Warhead` 过滤。摧毁时可用 `Footprint=yes` 与 `DelayStep` 按建筑占格延时播放。
+- 客户端会合并同帧中完整句柄、位置与顺序均匹配的内置命中闪光。偏离目标锚点的碰撞、没有目标的溅射和关联含糊的多次命中会各自保留表现提示。自定义 SHP 和粒子、音效、光照沿用独立绑定。把沙盒初始重型坦克移到敌军的开火距离内，可以看到原生 `ProjectileArrived` 绑定的 SHP 爆炸。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 - `[Emitter:模板:名称]` 配置持续的 `Mode=Point` 或 `Mode=Aim` 发射。用 `Tag` 或 `HealthBelow` 控制开启，用 `Period`、`Count`、`Lifetime` 定义出生节奏和寿命。`Period` 和 `Lifetime` 的单位是逻辑帧，`Offset` 的单位是 leptons，`Velocity` 的单位是每帧 leptons。`OffsetFacing` 决定起点的参考方向，瞄准模式可用 `Speed` 和 `Along` 控制沿目标线的速度及千分比发射区间。目标离场后停止对应持续发射，已出现的粒子按各自寿命消失。
 - **沙盒手测**。点击 `Sample Yellow HP`，观察示例坦克受伤后持续冒烟。将光束演示单位移动到装甲靶车附近，按住 `Ctrl` 指定强攻靶车，观察沿瞄准线持续出现的浅蓝粒子。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 
@@ -78,6 +79,18 @@ Remap=House
 
 - 主体 VXL 使用 `VoxelVelocity=yes` 按相邻观测位置的速度向量求水平角和俯仰。`VoxelSlerp=yes` 在显示帧之间插值四元数姿态。`TurretOffset3D`、`BarrelPivot` 和 `ScalePivot` 使用模型坐标，`BarrelPitch` 的单位为一周的 1/65536，`VoxelScale` 按百分比填写。沙盒重型坦克的 `[Visual:HTNK]` 启用了 Slerp，可下达移动命令观察转向。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 - `FirersPalette=yes` 为 VXL 弹体读取已观察到的发射者色盘及阵营颜色。发射者资料缺失时使用弹体自己的配置。
+
+### 状态染色、亮度与闪烁
+
+- `[StateTint:模板:名称]` 可匹配 `When.Tag`、`When.Status` 和所属阵营的计数器比较。`When.OwnerCounter` 可搭配 `When.OwnerBelow` 检查小于，或搭配 `When.OwnerAtLeast` 检查大于等于。配置多项条件时需要同时满足。每模板最多 16 组状态。
+- `Color` 接受六位十六进制 RGB，`Brightness` 接受 `0..2`。同时生效的样式分别累乘 RGB 和亮度，再把亮度作用到地图和对象光照上。两项默认值分别为白色和 `1`。
+- 可成对设置 `Pulse.Period` 与 `Pulse.On`，用逻辑帧定义周期及每周期启用帧数。周期最多 600 帧，启用帧数至少为 1 并小于周期。按当前逻辑帧对周期取余决定开关，多个脉冲可以与持续状态同时生效。
+- **沙盒手测**。用 `Sample Shield` 为示例坦克显示持续蓝色高亮，用 `Sample Speed` 叠加短周期暖色脉冲。`Toggle Low Power` 会启停同一坦克的低电降亮与红色脉冲。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
+
+### 体素光照与残骸
+
+- VXL 视觉可设 `VoxelLighting=Flat`、`Diffuse` 或 `BlinnPhong`。`Flat` 是默认的平面朝向光照。`Diffuse` 按当前姿态计算漫反射并取 17 级光照页。`BlinnPhong` 还计算高光。后二者要求设置 `VPL`，结果按素材的实际光照页数夹限。
+- `Debris.Tumble=yes` 让碎片飞行时滚转，`Debris.Scale` 以 `1..400` 的百分比缩放碎片，默认 `100`。`Debris.SettleTicks` 指定落地后继续绘制的逻辑帧数，大于零时可用 `Debris.SettleVisual` 指定落地时的 VXL。炸毁沙盒装甲靶车可观察缩小的体素碎片落地后停留。 [沙盒视觉原稿](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
 
 ---
 

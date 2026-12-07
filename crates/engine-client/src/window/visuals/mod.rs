@@ -42,9 +42,14 @@ mod retail_wall_tests;
 mod runtime_selection_tests;
 #[cfg(test)]
 pub(crate) mod runtime_tests;
+#[cfg(test)]
+mod sandbox_capture;
+#[cfg(test)]
+mod scale_capture;
 mod shadow;
 #[cfg(test)]
 mod skirmish_tests;
+mod state_tints;
 mod subframe;
 mod voxel_pose;
 #[cfg(test)]
@@ -69,7 +74,7 @@ pub struct SceneVisuals {
     animation_pool: animation_pool::Pool,
     building: building::Slots,
     cloak: cloak::CloakFades,
-    state_tints: extended::StateTints,
+    state_tints: state_tints::StateTints,
     debris: extended::Debris,
     body_samples: Vec<subframe::Sample>,
     air_shadow_samples: Vec<(usize, (i32, i32))>,
@@ -176,7 +181,7 @@ impl SceneVisuals {
             building::Slots::compatible(&previous.building, previous.config(), self.config());
         self.cloak.clone_from(&previous.cloak);
         self.state_tints.clone_from(&previous.state_tints);
-        self.debris.clone_from(&previous.debris);
+        self.debris.copy_transients(&previous.debris);
         self.effects.clone_from(&previous.effects);
         self.emitters = emitters::Emitters::compatible(&previous.emitters, self.config());
         self.smudges.copy_from(&previous.smudges);
@@ -717,9 +722,7 @@ impl SceneVisuals {
                 },
             )?;
         }
-        for cue in cues {
-            dropped += self.apply_effects(cue, now);
-        }
+        dropped += self.apply_cue_effects(cues, now);
         dropped += self.emitters.update(
             emitters::Observation {
                 frame,
@@ -733,8 +736,17 @@ impl SceneVisuals {
             MAX_ACTIVE_EFFECTS.saturating_sub(self.debris.count()),
         );
         if let Some((config, assets)) = &mut self.assets {
-            self.debris
-                .append(config, assets, &mut self.sprites, self.bounds, now)?;
+            self.debris.append(
+                config,
+                assets,
+                &mut self.sprites,
+                extended::DrawContext {
+                    bounds: self.bounds,
+                    frame: now,
+                    terrain,
+                    host,
+                },
+            )?;
         }
         Ok(dropped)
     }

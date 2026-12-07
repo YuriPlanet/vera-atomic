@@ -5,54 +5,15 @@
 use crate::{
     session::SessionHost,
     sprite::{SpriteInstance, SpriteScene},
-    visuals::{DebrisStyle, VisualAssets, VisualConfig, VisualError, VisualPose},
+    terrain::TerrainIndex,
+    visuals::{DebrisStyle, VisualAssets, VisualConfig, VisualError, VisualPose, VoxelOverrides},
 };
 use engine_map::{CellBounds, CellCoord};
 use engine_render_proto::{
-    Entity, Handle, Layer, RenderFramePacket,
-    fx::{Cue, Point},
+    Entity, Handle, Layer,
+    fx::{Cue, CueKind, Point},
 };
-use engine_sim::{EntityId, ScopeTarget};
-use std::collections::BTreeMap;
-
-#[derive(Clone, Default)]
-pub(super) struct StateTints(BTreeMap<Handle, [f32; 3]>);
-
-impl StateTints {
-    pub(super) fn observe(
-        &mut self,
-        frame: &RenderFramePacket,
-        config: Option<&VisualConfig>,
-        host: &SessionHost,
-    ) {
-        self.0.clear();
-        let Some(config) = config.filter(|config| config.has_state_tints()) else {
-            return;
-        };
-        for entity in &frame.entities {
-            let Some(style) = config.state_tint(entity.template_id) else {
-                continue;
-            };
-            let Some(id) = EntityId::from_wire(entity.handle.0) else {
-                continue;
-            };
-            if host.sim().has_tag(ScopeTarget::Entity(id), style.tag) {
-                self.0.insert(entity.handle, style.multiplier);
-            }
-        }
-    }
-
-    pub(super) fn apply(&self, scene: &mut SpriteScene) {
-        if self.0.is_empty() {
-            return;
-        }
-        for sprite in &mut scene.instances {
-            if let Some(tint) = self.0.get(&sprite.entity) {
-                sprite.tint = *tint;
-            }
-        }
-    }
-}
+use std::collections::HashMap;
 
 const MAX_DEBRIS: usize = 256;
 
@@ -65,19 +26,73 @@ struct Fragment {
     duration: u16,
     facing: u16,
     spin: u16,
+    tumble: bool,
+    settle_ticks: u16,
+    settle_template: Option<u32>,
+    scale_percent: u16,
+    surface: u16,
+    landing: Option<(u16, [f32; 3])>,
+    checked_tick: u16,
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Debris(Vec<Fragment>);
+pub(super) struct Debris(Vec<Fragment>, Option<SurfaceIndex>);
+
+#[derive(Clone, Default)]
+struct SurfaceIndex(HashMap<(u16, i32, i32), Vec<SurfaceRect>>);
+
+type SurfaceRect = ([i32; 4], i16);
+
+pub(super) struct DrawContext<'a> {
+    pub bounds: Option<CellBounds>,
+    pub frame: u64,
+    pub terrain: Option<&'a TerrainIndex>,
+    pub host: Option<&'a SessionHost>,
+}
+
+impl SurfaceIndex {
+    fn new(host: &SessionHost) -> Self {
+        let mut result = Self::default();
+        for span in &host.rules().surface_spans {
+            for y in span.from.1.div_euclid(64)..=span.to.1.div_euclid(64) {
+                for x in span.from.0.div_euclid(64)..=span.to.0.div_euclid(64) {
+                    result.0.entry((span.surface_id, x, y)).or_default().push((
+                        [span.from.0, span.from.1, span.to.0, span.to.1],
+                        span.height,
+                    ));
+                }
+            }
+        }
+        result
+    }
+    fn height(&self, surface: u16, cell: CellCoord) -> Option<i16> {
+        self.0
+            .get(&(surface, cell.x.div_euclid(64), cell.y.div_euclid(64)))?
+            .iter()
+            .find_map(|(r, height)| {
+                ((r[0]..=r[2]).contains(&cell.x) && (r[1]..=r[3]).contains(&cell.y))
+                    .then_some(*height)
+            })
+    }
+}
 
 impl Debris {
+    pub(super) fn copy_transients(&mut self, previous: &Self) {
+        self.0.clone_from(&previous.0);
+        self.1 = None;
+    }
     pub(super) fn count(&self) -> usize {
         self.0.len()
     }
 
     pub(super) fn retain_at(&mut self, frame: u64) {
-        self.0
-            .retain(|entry| frame.saturating_sub(entry.frame) < u64::from(entry.duration));
+        self.0.retain(|entry| {
+            frame.saturating_sub(entry.frame)
+                < entry.landing.map_or(
+                    u64::from(entry.duration) + u64::from(entry.settle_ticks),
+                    |(tick, _)| u64::from(tick) + u64::from(entry.settle_ticks),
+                )
+        });
     }
 
     pub(super) fn capture(
@@ -108,20 +123,41 @@ impl Debris {
                 duration: style.ticks,
                 facing: seed as u16,
                 spin: ((seed >> 32) as u16 % 2048) + 256,
+                tumble: style.tumble,
+                settle_ticks: style.settle_ticks,
+                settle_template: style.settle_template,
+                scale_percent: style.scale_percent,
+                surface: cue_surface(cue),
+                landing: None,
+                checked_tick: 0,
             });
         }
         usize::from(style.count) - count
     }
 
     pub(super) fn append(
-        &self,
+        &mut self,
         config: &VisualConfig,
         assets: &mut VisualAssets,
         sprites: &mut SpriteScene,
-        bounds: Option<CellBounds>,
-        frame: u64,
+        context: DrawContext<'_>,
     ) -> Result<(), VisualError> {
-        for entry in &self.0 {
+        let DrawContext {
+            bounds,
+            frame,
+            terrain,
+            host,
+        } = context;
+        if self.1.is_none()
+            && self
+                .0
+                .iter()
+                .any(|entry| entry.settle_ticks != 0 && entry.surface != 0)
+            && let Some(host) = host
+        {
+            self.1 = Some(SurfaceIndex::new(host));
+        }
+        for entry in &mut self.0 {
             if !assets.has_template(entry.template) {
                 continue;
             }
@@ -132,12 +168,47 @@ impl Debris {
                 continue;
             }
             let elapsed = frame.saturating_sub(entry.frame);
+            if entry.settle_ticks != 0 && entry.landing.is_none() {
+                let until = elapsed.min(u64::from(entry.duration.saturating_sub(1))) as u16;
+                entry.landing = (entry.checked_tick.saturating_add(1)..=until).find_map(|tick| {
+                    let mut position = flight(entry, f32::from(tick));
+                    let floor = floor_height(
+                        host,
+                        self.1.as_ref(),
+                        terrain,
+                        entry.surface,
+                        entry.origin,
+                        position,
+                    );
+                    (position[2] <= floor).then(|| {
+                        position[2] = floor;
+                        (tick, position)
+                    })
+                });
+                entry.checked_tick = until;
+            }
+            let landed = entry
+                .landing
+                .filter(|(tick, _)| elapsed >= u64::from(*tick));
+            if let Some((tick, _)) = landed
+                && elapsed >= u64::from(tick) + u64::from(entry.settle_ticks)
+            {
+                continue;
+            }
+            if landed.is_none() && elapsed >= u64::from(entry.duration) {
+                continue;
+            }
             let t = elapsed as f32;
-            let position = [
-                entry.origin[0] + entry.velocity[0] * t,
-                entry.origin[1] + entry.velocity[1] * t,
-                (entry.origin[2] + entry.velocity[2] * t - 0.015 * t * t).max(entry.origin[2]),
-            ];
+            let position = landed.map_or_else(
+                || {
+                    let mut position = flight(entry, t);
+                    if entry.settle_ticks == 0 {
+                        position[2] = position[2].max(entry.origin[2]);
+                    }
+                    position
+                },
+                |(_, position)| position,
+            );
             if bounds.is_none_or(|bounds| {
                 bounds
                     .index(CellCoord {
@@ -148,6 +219,7 @@ impl Debris {
             }) {
                 continue;
             }
+            let pose_tick = landed.map_or(elapsed, |(tick, _)| u64::from(tick));
             let entity = Entity {
                 handle: Handle(u64::MAX),
                 x: 0,
@@ -157,26 +229,55 @@ impl Debris {
                 surface_id: 0,
                 facing: entry
                     .facing
-                    .wrapping_add(entry.spin.wrapping_mul(elapsed as u16)),
+                    .wrapping_add(entry.spin.wrapping_mul(pose_tick as u16)),
                 house: 0,
-                template_id: entry.template,
+                template_id: landed
+                    .and(entry.settle_template)
+                    .filter(|&template| {
+                        assets.has_template(template)
+                            && config.definition(template).is_some_and(|def| {
+                                matches!(def.kind, crate::visuals::VisualKind::Vxl { .. })
+                                    && def.remap == crate::visuals::Remap::None
+                            })
+                    })
+                    .unwrap_or(entry.template),
                 blueprint_pending: false,
                 health: None,
                 turret_facing: None,
                 teleport_seq: None,
             };
-            let resolved = assets.resolve_frame(
+            let orientation = entry.tumble.then(|| {
+                let rotation = entry.spin.wrapping_mul(pose_tick as u16);
+                (
+                    entity.facing & 0xff00,
+                    (rotation & 0x3f00) as i16,
+                    rotation as i16 & !255,
+                )
+            });
+            let resolved = assets.resolve_frame_with_voxel(
                 config,
                 &entity,
                 VisualPose::Idle {
                     elapsed_frames: elapsed,
+                },
+                None,
+                false,
+                VoxelOverrides {
+                    orientation,
+                    firer: None,
+                    scale_percent: (entry.scale_percent != 100).then_some(entry.scale_percent),
                 },
             )?;
             sprites.instances.push(SpriteInstance {
                 entity: entity.handle,
                 frame: resolved.frame,
                 position,
-                opacity: resolved.opacity * (1.0 - t / f32::from(entry.duration)),
+                opacity: resolved.opacity
+                    * if entry.settle_ticks == 0 {
+                        1.0 - t / f32::from(entry.duration)
+                    } else {
+                        1.0
+                    },
                 tint: [1.0; 3],
                 lighting: [1.0; 4],
                 primary: false,
@@ -188,44 +289,124 @@ impl Debris {
     }
 }
 
+fn cue_surface(cue: &Cue) -> u16 {
+    match cue.kind {
+        CueKind::WeaponFired {
+            source_pose: pose, ..
+        }
+        | CueKind::ProjectileLaunched { pose, .. }
+        | CueKind::ProjectileArrived { pose, .. }
+        | CueKind::UnitProduced { pose, .. }
+        | CueKind::BlueprintPlaced { pose, .. } => pose.surface_id,
+        CueKind::EntityDestroyed { pose, .. } | CueKind::DamageApplied { pose, .. } => {
+            pose.map_or(0, |pose| pose.surface_id)
+        }
+    }
+}
+
+fn flight(entry: &Fragment, t: f32) -> [f32; 3] {
+    [
+        entry.origin[0] + entry.velocity[0] * t,
+        entry.origin[1] + entry.velocity[1] * t,
+        entry.origin[2] + entry.velocity[2] * t - 0.015 * t * t,
+    ]
+}
+
+fn floor_height(
+    host: Option<&SessionHost>,
+    surfaces: Option<&SurfaceIndex>,
+    terrain: Option<&TerrainIndex>,
+    surface: u16,
+    origin: [f32; 3],
+    position: [f32; 3],
+) -> f32 {
+    let cell = CellCoord {
+        x: position[0].floor() as i32,
+        y: position[1].floor() as i32,
+    };
+    if surface != 0 {
+        if let Some(host) = host {
+            let node = engine_map::SurfaceNode {
+                surface: engine_map::SurfaceId(surface),
+                cell,
+            };
+            if let Some(cell) = host.map().surface_cell(node) {
+                return f32::from(cell.height) * (13.0 / 32.0);
+            }
+        }
+        if let Some(height) = surfaces.and_then(|index| index.height(surface, cell)) {
+            return f32::from(height) * (13.0 / 32.0);
+        }
+        if host.is_none()
+            && cell.x == origin[0].floor() as i32
+            && cell.y == origin[1].floor() as i32
+        {
+            return origin[2];
+        }
+    }
+    terrain
+        .filter(|terrain| terrain.contains_cell(cell.x, cell.y))
+        .map_or(origin[2], |terrain| {
+            f32::from(terrain.height(cell.x, cell.y)) * (13.0 / 32.0)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sprite::SpriteFrame;
     use engine_render_proto::fx::{CueKind, Pose};
-    use std::sync::Arc;
 
     #[test]
-    fn state_tint_preserves_picking_opacity_and_untagged_sprites() {
-        let pixel = Arc::new(SpriteFrame::new(
-            1,
-            1,
-            0,
-            0,
-            vec![255, 255, 255, 255],
-            vec![0.0],
-        ));
-        let sprite = |id| SpriteInstance {
-            entity: Handle(id),
-            frame: Arc::clone(&pixel),
-            position: [0.0; 3],
-            opacity: 0.75,
-            tint: [1.0; 3],
-            lighting: [1.0; 4],
-            primary: true,
-            pickable: true,
-            pick_through: false,
-        };
-        let mut scene = SpriteScene {
-            instances: vec![sprite(1), sprite(2)],
-        };
-        let mut tints = StateTints::default();
-        tints.0.insert(Handle(1), [1.0, 0.5, 0.25]);
-        tints.apply(&mut scene);
-        assert_eq!(scene.instances[0].tint, [1.0, 0.5, 0.25]);
-        assert_eq!(scene.instances[0].opacity, 0.75);
-        assert!(scene.instances[0].pickable);
-        assert_eq!(scene.instances[1].tint, [1.0; 3]);
+    fn debris_ini_rejects_unreachable_wreck_and_invalid_controls() {
+        let rules =
+            engine_schema::compile_ini("r", "[Entity:Tree]\n[Entity:Part]\n[Entity:Wreck]\n")
+                .unwrap();
+        let prefix = "[VisualEffects:Tree]\nDebris.Trigger=EntityDestroyed\nDebris.Visual=Part\n";
+        let visuals = "[Visual:Part]\nKind=VXL\nImage=x.vxl\nHVA=x.hva\nPalette=x.pal\n[Visual:Wreck]\nKind=VXL\nImage=x.vxl\nHVA=x.hva\nPalette=x.pal\n";
+        for fields in [
+            "Debris.SettleVisual=Wreck\n",
+            "Debris.Scale=0\n",
+            "Debris.Scale=401\n",
+            "Debris.Tumble=maybe\n",
+            "Debris.SettleTicks=601\n",
+        ] {
+            assert!(
+                VisualConfig::compile(
+                    "v",
+                    &format!("{prefix}{fields}{visuals}"),
+                    &rules.rules,
+                    &rules.symbols
+                )
+                .is_err(),
+                "{fields}"
+            );
+        }
+        assert!(VisualConfig::compile("v", &format!("{prefix}Debris.SettleVisual=Wreck\nDebris.SettleTicks=1\nDebris.Scale=35\n{visuals}"), &rules.rules, &rules.symbols).is_ok());
+    }
+
+    #[test]
+    fn bridge_floor_uses_surface_index_before_ground_and_no_host_keeps_origin() {
+        use engine_render_proto::{Cell, TerrainPacket};
+        let terrain = TerrainIndex::new(&TerrainPacket {
+            cells: vec![Cell {
+                x: 1,
+                y: 2,
+                height: 1,
+                blocked: false,
+            }],
+        });
+        let mut surfaces = SurfaceIndex::default();
+        surfaces.0.insert((7, 0, 0), vec![([1, 2, 1, 2], 5)]);
+        let pos = [1.5, 2.5, 3.];
+        assert_eq!(
+            floor_height(None, Some(&surfaces), Some(&terrain), 7, pos, pos),
+            5. * 13. / 32.
+        );
+        assert_eq!(floor_height(None, None, Some(&terrain), 7, pos, pos), 3.);
+        assert_eq!(
+            floor_height(None, None, Some(&terrain), 0, pos, pos),
+            13. / 32.
+        );
     }
 
     #[test]

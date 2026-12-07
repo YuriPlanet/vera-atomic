@@ -29,8 +29,21 @@ pub struct OffscreenProfile {
     /// CPU wall time through completion of each GPU submission, not GPU timestamps.
     pub frame_times: Vec<Duration>,
     pub draw_calls: OffscreenDrawCalls,
+    /// Counts from the actual prepared sprite batches after the final sample.
+    pub sprite_counts: OffscreenSpriteCounts,
     /// Tightly packed top-to-bottom RGBA8, read back after the measured frames.
     pub rgba: Vec<u8>,
+}
+
+/// Prepared instances and resident world materials, independent of draw call counts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OffscreenSpriteCounts {
+    pub requested: usize,
+    pub opaque: usize,
+    pub transparent: usize,
+    /// Requested instances omitted for any reason, including zero opacity.
+    pub omitted: usize,
+    pub materials: usize,
 }
 
 /// Render the given scene once and return tightly packed, top-to-bottom RGBA8 pixels.
@@ -258,6 +271,15 @@ async fn render_profile(
         }
     }
     let (opaque_sprites, transparent_sprites) = sprites.draw_counts();
+    let (opaque, transparent, materials) = sprites.admission_counts();
+    let requested = geometry.sprites.instances.len();
+    let sprite_counts = OffscreenSpriteCounts {
+        requested,
+        opaque,
+        transparent,
+        omitted: requested.saturating_sub(opaque + transparent),
+        materials,
+    };
     let mut draw_calls = OffscreenDrawCalls {
         opaque_sprites,
         transparent_sprites,
@@ -315,6 +337,7 @@ async fn render_profile(
         backend: format!("{:?}", adapter_info.backend),
         frame_times,
         draw_calls,
+        sprite_counts,
         rgba: pixels,
     })
 }

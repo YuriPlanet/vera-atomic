@@ -96,6 +96,7 @@ pub(super) fn compile(
         pick_through: true,
         connectivity: None,
         vpl: None,
+        voxel_lighting: Default::default(),
         voxel_pose: None,
         anchor,
         depth_mode,

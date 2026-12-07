@@ -42,6 +42,11 @@ impl VisualConfig {
             .into_iter()
             .partition(|entry| entry.name.starts_with("Emitter:"));
         let emitters = super::emitter::compile(source, emitter_sections, rules, symbols)?;
+        let (mut state_sections, sections): (Vec<_>, Vec<_>) = sections
+            .into_iter()
+            .partition(|entry| entry.name.starts_with("StateTint:"));
+        state_sections.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        let state_styles = super::state_tint::compile(source, state_sections, rules, symbols)?;
         let (discovery_sections, mut sections): (Vec<_>, Vec<_>) =
             sections.into_iter().partition(|entry| {
                 entry.name == "VisualAssets" || entry.name.starts_with("AssetProfile:")
@@ -59,6 +64,7 @@ impl VisualConfig {
         });
         let mut sequences = BTreeMap::new();
         let mut result = Self {
+            state_styles,
             animations,
             emitters,
             asset_profile,
@@ -202,9 +208,13 @@ impl VisualConfig {
         }
         for definition in result.defs.iter().flatten() {
             if let Some(debris) = definition.debris {
-                let valid = result.definition(debris.template).is_some_and(|def| {
-                    matches!(&def.kind, VisualKind::Vxl { .. }) && def.remap == Remap::None
-                });
+                let valid = std::iter::once(debris.template)
+                    .chain(debris.settle_template)
+                    .all(|id| {
+                        result.definition(id).is_some_and(|def| {
+                            matches!(&def.kind, VisualKind::Vxl { .. }) && def.remap == Remap::None
+                        })
+                    });
                 if !valid {
                     return Err(error(
                         source,
@@ -234,9 +244,13 @@ impl VisualConfig {
                 ));
             }
             if let Some(debris) = effect.debris {
-                let valid = result.definition(debris.template).is_some_and(|def| {
-                    matches!(&def.kind, VisualKind::Vxl { .. }) && def.remap == Remap::None
-                });
+                let valid = std::iter::once(debris.template)
+                    .chain(debris.settle_template)
+                    .all(|id| {
+                        result.definition(id).is_some_and(|def| {
+                            matches!(&def.kind, VisualKind::Vxl { .. }) && def.remap == Remap::None
+                        })
+                    });
                 if !valid {
                     return Err(error(
                         source,

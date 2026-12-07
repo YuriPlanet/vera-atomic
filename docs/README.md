@@ -15,7 +15,7 @@
 | [03 · 移动器、寻路、桥梁与飞行](manual/03-movement-and-map.md) | `[Locomotor]` 地面与瞬移、`[Pathfinding]` 全参数表（含默认对齐参数）、`SubCellSlots`、`NavClearance`、`[SurfaceSpan]`/`[SurfaceLink]` 桥梁隧道、威胁图、`PassageRules`、三维 `Flight`/`Ballistic` 与 `Eff_ApplyImpulse` |
 | [04 · 战斗、伤害、状态与 ECA 全表](manual/04-combat-and-status.md) | `[Armor]`/`[Warhead]`/`[ElevationModel]`、`[WeaponSlot]`/`[SearchArea]`/`[Filter]`、8 步同步伤害管线、`[ValueExpr]`、`[Status]`、隐形反隐、`[TileEffect]` 与全部 `EventOp`/`ConditionOp`/`EffectOp` 速查表 |
 | [05 · 泛技能、生产队列、经济与 AI](manual/05-abilities-and-econ.md) | `[Ability]`/`[CastStep]` 选点与研发、`[QueueManager]`（`Entity`/`House`）、`[DataLink]`（`Keep`/`Detach`/`Transfer`）、`RouteCycle` 采矿循环、胜负事件与 `[Commander]`/`[Order]` 遭遇战 AI |
-| [06 · 视觉、音频 EVA、UI 画布与操控](manual/06-visuals-audio-ui.md) | 原生素材发现、步兵动作、建筑状态槽、独立 SHP 动画与持续粒子、体素姿态、`audio.ini` / EVA、INI 画布与侧栏、RTS 默认键位 |
+| [06 · 视觉、音频 EVA、UI 画布与操控](manual/06-visuals-audio-ui.md) | 原生素材发现、步兵动作、建筑状态槽、独立 SHP 动画与持续粒子、状态染色、体素姿态与残骸、`audio.ini` / EVA、INI 画布与侧栏、RTS 默认键位 |
 | [07 · `@Preset` 宏系统与配方手册](manual/07-presets-cookbook.md) | `@Preset`/`PresetSection`/`PresetBinding`/`PresetCompat` 语法、六大内置成品预设，以及雷达奖励/油井/工具箱/研发纯 INI 拼装范例 |
 
 ---
@@ -39,7 +39,7 @@
 | :--- | :--- |
 | [历史版本与规模验收归档](archive/release-history.md) | M0–M5-2 历代格式版本号（V1–V34）、历史黄金录像哈希与 2 万实体规模对比日志 |
 | [Anytown 历史对局档案](archive/anytown-skirmish.md) | 已退役 `anytown` / `classic-ai` 场景的历史验收记录与截图 |
-| [SHP / VXL 渲染源码静态对照](archive/shp-vxl-render-comparison.md) | 对照历史工作树的渲染与素材静态分析归档（供推进 `M5-P` 参考） |
+| [SHP / VXL 渲染对照与离屏验收](archive/shp-vxl-render-comparison.md) | M5-P 参考调用路径、历史静态对照、沙盒固定机位与 20,000 实体离屏实测 |
 
 ---
 

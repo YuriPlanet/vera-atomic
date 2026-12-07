@@ -6,6 +6,47 @@ use crate::visuals::{AssetLimits, VisualAssets, VisualConfig, VisualPose};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[test]
+fn voxel_lighting_ini_requires_vxl_vpl_and_known_mode() {
+    let compiled = rules();
+    let base = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\n";
+    for setting in [
+        "VoxelLighting=Diffuse",
+        "VoxelLighting=BlinnPhong",
+        "VoxelLighting=Unknown",
+    ] {
+        assert!(
+            VisualConfig::compile(
+                "v",
+                &format!("{base}{setting}\n"),
+                &compiled.rules,
+                &compiled.symbols
+            )
+            .is_err()
+        );
+    }
+    for mode in ["Flat", "Diffuse", "BlinnPhong"] {
+        assert!(
+            VisualConfig::compile(
+                "v",
+                &format!("{base}VPL=voxels.vpl\nVoxelLighting={mode}\n"),
+                &compiled.rules,
+                &compiled.symbols
+            )
+            .is_ok()
+        );
+    }
+    assert!(
+        VisualConfig::compile(
+            "v",
+            "[Visual:Tank]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nVoxelLighting=Flat\n",
+            &compiled.rules,
+            &compiled.symbols
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn voxel_pose_ini_checks_kind_ranges_and_layer_scope() {
     let compiled = rules();
     let base = "[Visual:Tank]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\n";
@@ -93,6 +134,7 @@ fn firer_palette_cache_uses_resolved_palette_and_remap_and_falls_back() {
                 VoxelOverrides {
                     orientation: None,
                     firer,
+                    scale_percent: None,
                 },
             )
             .unwrap()

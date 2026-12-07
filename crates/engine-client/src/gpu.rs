@@ -12,7 +12,10 @@ use crate::{
     Camera,
     geometry::{CacheStats, Draw, Geometry, StaticGeometry, Vertex},
 };
-pub use offscreen::{OffscreenDrawCalls, OffscreenProfile, profile_offscreen, render_offscreen};
+pub use offscreen::{
+    OffscreenDrawCalls, OffscreenProfile, OffscreenSpriteCounts, profile_offscreen,
+    render_offscreen,
+};
 use std::{error::Error, sync::Arc};
 use wgpu::util::DeviceExt;
 use winit::{event_loop::OwnedDisplayHandle, window::Window};

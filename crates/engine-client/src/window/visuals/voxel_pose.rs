@@ -205,6 +205,7 @@ impl VoxelTracker {
         };
         VoxelOverrides {
             orientation,
+            scale_percent: None,
             firer: self
                 .firer(entity.handle)
                 .map(|value| (value.template, value.house)),

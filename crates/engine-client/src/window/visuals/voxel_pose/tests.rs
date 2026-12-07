@@ -197,6 +197,7 @@ fn steady_turret_offset_tracks_interpolated_chassis_heading() {
             VoxelOverrides {
                 orientation: Some((8192, 0, 0)),
                 firer: None,
+                scale_percent: None,
             },
         )
         .unwrap();
@@ -266,6 +267,116 @@ fn projectile_velocity_pose_changes_drawn_pixels_offscreen() {
         before, after,
         "observed projectile velocity changes the drawn voxel pose"
     );
+}
+
+#[test]
+fn configured_tumbling_debris_settles_and_expires() {
+    use crate::{terrain::TerrainIndex, window::visuals::SceneVisuals};
+    use engine_map::{CellCoord, StaticMap, TerrainCell};
+    use engine_render_proto::{Cell, TerrainPacket};
+    let c = engine_schema::compile_ini("rules", "[Entity:Tree]\n[Entity:Part]\n[Entity:Wreck]\n")
+        .unwrap();
+    let text = "[VisualEffects:Tree]\nDebris.Trigger=EntityDestroyed\nDebris.Visual=Part\nDebris.Count=1\nDebris.Ticks=45\nDebris.Speed=16\nDebris.Tumble=yes\nDebris.SettleTicks=40\nDebris.SettleVisual=Wreck\n[Visual:Part]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\n[Visual:Wreck]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\n";
+    let config = VisualConfig::compile("v", text, &c.rules, &c.symbols).unwrap();
+    let cells: Vec<_> = (-8..=8)
+        .flat_map(|x| {
+            (-8..=8).map(move |y| Cell {
+                x,
+                y,
+                height: 0,
+                blocked: false,
+            })
+        })
+        .collect();
+    let bounds = StaticMap::from_cells(
+        cells
+            .iter()
+            .map(|c| {
+                (
+                    CellCoord { x: c.x, y: c.y },
+                    TerrainCell {
+                        land_type: 0,
+                        height: 0,
+                        blocked: false,
+                        edges: 15,
+                    },
+                )
+            })
+            .collect(),
+    )
+    .unwrap()
+    .bounds();
+    let terrain = TerrainIndex::new(&TerrainPacket { cells });
+    let mut visuals = SceneVisuals::load(config, &PoseSource, bounds).unwrap();
+    let pose = Pose {
+        position: Point {
+            x: 1 << 31,
+            y: 1 << 31,
+            z: 0,
+        },
+        layer: Layer::Ground,
+        surface_id: 0,
+    };
+    let cue = Cue {
+        frame: 1,
+        sequence: 0,
+        kind: CueKind::EntityDestroyed {
+            entity: Handle(11),
+            template: c.symbols.template("Tree").unwrap().0,
+            pose: Some(pose),
+            warhead: None,
+        },
+    };
+    let packet = |frame| RenderFramePacket {
+        frame,
+        ..Default::default()
+    };
+    visuals
+        .update_with_terrain(&packet(1), &[cue], &[], Some(&terrain), None)
+        .unwrap();
+    assert_eq!(visuals.sprites.instances.len(), 1);
+    let start = visuals.sprites.instances[0].frame.clone();
+    visuals
+        .update_with_terrain(&packet(4), &[], &[], Some(&terrain), None)
+        .unwrap();
+    assert!(!Arc::ptr_eq(&start, &visuals.sprites.instances[0].frame));
+    assert!(visuals.sprites.instances[0].position[2] > 0.);
+    visuals
+        .update_with_terrain(&packet(20), &[], &[], Some(&terrain), None)
+        .unwrap();
+    let landed = visuals.sprites.instances[0].clone();
+    assert_eq!(landed.position[2], 0.);
+    visuals
+        .update_with_terrain(&packet(21), &[], &[], Some(&terrain), None)
+        .unwrap();
+    assert_eq!(visuals.sprites.instances[0].position, landed.position);
+    assert!(Arc::ptr_eq(
+        &visuals.sprites.instances[0].frame,
+        &landed.frame
+    ));
+    // A staged visual reload can remove the old optional/referenced definition.
+    // The retained piece then keeps its settled pose using its flight material.
+    let reloaded = VisualConfig::compile(
+        "reload",
+        "[Visual:Part]\nKind=VXL\nImage=body.vxl\nHVA=body.hva\nPalette=unit.pal\n",
+        &c.rules,
+        &c.symbols,
+    )
+    .unwrap();
+    let mut reload = SceneVisuals::load(reloaded, &PoseSource, bounds).unwrap();
+    reload.copy_transients(&visuals);
+    reload
+        .update_with_terrain(&packet(21), &[], &[], Some(&terrain), None)
+        .unwrap();
+    assert_eq!(reload.sprites.instances[0].position, landed.position);
+    assert_eq!(
+        reload.sprites.instances[0].frame.rgba(),
+        landed.frame.rgba()
+    );
+    visuals
+        .update_with_terrain(&packet(80), &[], &[], Some(&terrain), None)
+        .unwrap();
+    assert!(visuals.sprites.instances.is_empty());
 }
 
 fn voxel_bytes() -> Vec<u8> {
