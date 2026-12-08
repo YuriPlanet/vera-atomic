@@ -290,3 +290,13 @@ Atomic 地形及不透明精灵都有硬件深度测试；精灵使用逐像素�
 | 每帧更改一格并重传纹理 | 5.852 | 7.391 | 8.240 |
 
 更新组的 CPU 纹理入队耗时 P50/P95 为 0.028/0.042 ms。20,000 实例的边缘透明度计算另测得 CPU P50/P95 0.161/0.257 ms。两组使用独立样本，提交耗时包含整个绘制路径。本实测覆盖固定离屏密集场景。
+
+## M5-4B 实施前核对
+
+Atomic 基线为 `008b65e`，参考项目为 `2b49b6823`。以下为实施前的只读源码核对与验收范围。Atomic 沿用现有局内客户端、观察方快照和原生配置，按 C12 在自身 GPU 管线中实现。
+
+| 环节 | `vera-mod-base` 调用路径 | 可观测规格与验收范围 |
+| --- | --- | --- |
+| 精灵实例 | `src/render/batch.rs` 使用实例步进布局，按材质范围绘制六个顶点。`src/render/zsprite_shader.wgsl` 从顶点序号和实例数据生成矩形。 | 验证矩形、UV 和起止位置一致，记录每实例上传字节、实际准入数和各批次 draw call。 |
+| 深度、透明与黑幕 | `src/app/presentation/render/draw_passes.rs` 分派地形、物件与覆盖层，`src/render/tactical_draw_plan.rs` 编排深度读写，`src/render/zsprite_shader.wgsl` 输出逐像素深度。`src/render/shroud_buffer.rs` 提供黑幕采样。 | 对比固定机位像素，覆盖地形遮挡、建筑深度图、目标压暗、半透明与同深度顺序、覆盖层、三态迷雾及其边缘。 |
+| 观察方与视觉准备 | `src/app/presentation/render/build_instances.rs` 构造可见绘制项，`src/app/presentation/instances/fogged.rs` 按观察方选择残影，`src/app/input/entity_pick.rs` 从场景数据解析拾取。 | 比较有序的实体、计量条和提示，覆盖物件失去视野、重见、残影和拾取。用分段计时分别记录 Atomic 的快照打包、客户端准备与 GPU 完成耗时。 |
