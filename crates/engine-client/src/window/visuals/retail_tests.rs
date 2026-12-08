@@ -51,6 +51,8 @@ Image=ggpowr.shp
 Palette=unittem.pal
 Anchor=70,106
 Alpha=35%
+[Meter:ShieldBar]
+Color=Blue
 "#
 );
 
@@ -62,7 +64,6 @@ Min=0
 Max=20
 Initial=12
 [UiSlot:ShieldBar]
-Color=Blue
 [UiBinding:ShieldMeter]
 Source=EntityCounter(Shield)
 VisualSlot=ShieldBar
@@ -321,6 +322,8 @@ fn retail_units_render_in_anytown() {
 
     let config =
         VisualConfig::compile("retail-visuals.ini", VISUALS, host.rules(), host.symbols()).unwrap();
+    let shield_slot = packet.meters[0].slot as usize;
+    assert_eq!(config.meter_colors()[shield_slot], [0.2, 0.55, 1.0]);
     let mut visuals = SceneVisuals::load(config, art.source(), host.map().bounds()).unwrap();
     assert_eq!(
         visuals
