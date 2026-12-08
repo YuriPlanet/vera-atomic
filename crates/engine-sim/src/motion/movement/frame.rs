@@ -208,6 +208,8 @@ impl Sim {
                     .saturating_sub(1)
                     .min(2);
                 let entry_heading = unit.entry_heading;
+                let retry_limit = self.rules.pathfinding.replan_urgency_steps[2].max(RETRY_LIMIT);
+                let wait_on_passage = (1..retry_limit).contains(&unit.replans);
                 let speed_by_land = locomotor.speed_by_land;
                 let profile = SearchProfile {
                     surfaces: locomotor.surfaces.0,
@@ -240,19 +242,29 @@ impl Sim {
                     self.movement.work.straight_checks += probe.trace_work;
                     self.movement.work.path_cost_checks += probe.cost_checks;
                 }
-                let (mut projected, mut remaining) = self.surface_target_with_policy(
-                    &map,
-                    entity,
-                    (start_node, target_node),
-                    &profile,
-                    nonexclusive,
-                    urgency,
-                    remaining,
-                    &[],
-                    false,
-                    None,
-                );
-                if projected != Ok(requested) && !jobs.is_empty() {
+                // An authored gate may close across an installed route. Retry its
+                // original target before projecting the mover to its current cell.
+                let dynamic_goal = wait_on_passage
+                    && passage_applies
+                    && start_node != target_node
+                    && self.passage_entry_blocked(entity, target_node, &mut remaining) == Ok(true);
+                let (mut projected, mut remaining) = if dynamic_goal {
+                    (Err(SearchFailure::NoPath), remaining)
+                } else {
+                    self.surface_target_with_policy(
+                        &map,
+                        entity,
+                        (start_node, target_node),
+                        &profile,
+                        nonexclusive,
+                        urgency,
+                        remaining,
+                        &[],
+                        false,
+                        None,
+                    )
+                };
+                if !dynamic_goal && projected != Ok(requested) && !jobs.is_empty() {
                     self.flush_path_jobs(
                         &mut jobs,
                         &mut claims,
@@ -288,7 +300,7 @@ impl Sim {
                         nonexclusive,
                         urgency,
                         direct: false,
-                        dynamic_unreachable: false,
+                        dynamic_unreachable: dynamic_goal,
                         projected,
                         remaining,
                         probe: None,

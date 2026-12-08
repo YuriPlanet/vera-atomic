@@ -170,7 +170,7 @@ pub(super) fn solve(
         let mut remaining = search_budget;
         let mut checks = 0usize;
         let mut hits = 0usize;
-        let mut dynamic_blocked = false;
+        let mut dynamic_blocked = job.dynamic_unreachable;
         let mut cache = std::mem::take(&mut search.cost_cache);
         cache.begin(map.node_slots());
         let context = path_cost::PathCostContext {

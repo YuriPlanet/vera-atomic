@@ -211,25 +211,6 @@ impl Sim {
             surface: first_lease.surface,
             cell: to,
         };
-        if !straight_segment && !self.rules.pathfinding.passage_rules.is_empty() {
-            let before = self.movement.passage_budget;
-            let mut remaining = before;
-            let from_node = engine_map::SurfaceNode {
-                surface: first_lease.surface,
-                cell: from,
-            };
-            let blocked = self.passage_cross_blocked(entity, from_node, next, &mut remaining);
-            self.movement.passage_budget = remaining;
-            self.movement.work.passage_checks += before - remaining;
-            match blocked {
-                Ok(false) => {}
-                Ok(true) => return,
-                Err(()) => {
-                    *contact_exhausted = true;
-                    return;
-                }
-            }
-        }
         let budget = turn_left;
         let access = self.ground_access(entity);
         let next_lease = if shared {
@@ -328,6 +309,40 @@ impl Sim {
                 next_facing,
             ) {
                 return;
+            }
+        }
+        if !straight_segment && !self.rules.pathfinding.passage_rules.is_empty() {
+            let from_node = engine_map::SurfaceNode {
+                surface: first_lease.surface,
+                cell: from,
+            };
+            let before = self.movement.passage_budget;
+            let mut remaining = before;
+            let blocked = self.passage_cross_blocked(entity, from_node, next, &mut remaining);
+            self.movement.passage_budget = remaining;
+            self.movement.work.passage_checks += before - remaining;
+            match blocked {
+                Ok(false) => {}
+                Ok(true) if destination == from => {
+                    // Spend time inside the retained cell without reserving the blocked one.
+                    self.movement.deltas.push(MotionDelta {
+                        entity,
+                        action: MotionAction::Straight {
+                            from,
+                            to: from,
+                            position,
+                            facing: next_facing,
+                            arrived: false,
+                            crossed: [None; 2],
+                        },
+                    });
+                    return;
+                }
+                Ok(true) => return,
+                Err(()) => {
+                    *contact_exhausted = true;
+                    return;
+                }
             }
         }
         let action = if straight_segment {

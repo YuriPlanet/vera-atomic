@@ -466,7 +466,7 @@ fn direct_arrival_heading_controls_next_surface_link() {
 
 #[test]
 fn direct_diagonal_final_crossing_sets_heading_to_last_actual_edge() {
-    let ini = "[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,1\nTo=2,1\nHeight=1\nLandType=Clear\n[SurfaceLink:Up]\nFrom=2,1,0\nTo=2,1,7\nEntryDirections=E\n[Locomotor:Drive]\nMode=Ground\nSpeed=1\n[Entity:Mover]\nLocomotor=Drive\n";
+    let ini = "[Pathfinding]\nPathSmoothing=DirectRay\n[SurfaceSpan:Deck]\nSurfaceId=7\nFrom=2,1\nTo=2,1\nHeight=1\nLandType=Clear\n[SurfaceLink:Up]\nFrom=2,1,0\nTo=2,1,7\nEntryDirections=E\n[Locomotor:Drive]\nMode=Ground\nSpeed=1\n[Entity:Mover]\nLocomotor=Drive\n";
     let compiled = compile_ini("corner-heading.ini", ini).unwrap();
     let template = compiled.symbols.template("Mover").unwrap();
     let map = Arc::new(
