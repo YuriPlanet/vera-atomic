@@ -274,13 +274,8 @@ fn layered_path_uses_navigation_surface_height_and_reports_nodes() {
         zoom: 1.0,
         size: [1.0, 1.0],
     };
-    let state = bug_report::state(
-        &host,
-        &camera,
-        &BTreeSet::from([Handle(id.to_wire())]),
-        &before,
-        &current,
-    );
+    let selected = BTreeSet::from([Handle(id.to_wire())]);
+    let state = bug_report::state(&host, &camera, &selected, &before, &current);
     let entity = &state["selected"][0];
     assert_eq!(entity["goal_surface"], 7);
     assert_eq!(entity["goal_height"], 1);
@@ -301,9 +296,7 @@ fn layered_path_uses_navigation_surface_height_and_reports_nodes() {
     assert_eq!(host.sim().spatial_pose(id).unwrap().surface_id, 7);
     assert!(host.sim().debug_node_occupied(goal));
     let current = host.snapshot_for(HouseId(0), None);
-    let state = bug_report::state(
-        &host, &camera, &BTreeSet::from([Handle(id.to_wire())]), &current, &current,
-    );
+    let state = bug_report::state(&host, &camera, &selected, &current, &current);
     let entity = &state["selected"][0];
     assert_eq!(entity["surface"], 7);
     assert_eq!(entity["occupied"]["surface"], 7);
