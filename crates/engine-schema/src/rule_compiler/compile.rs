@@ -36,6 +36,8 @@ pub fn compile(
             kind,
             id: *id,
             name: s.name.clone(),
+            externally_bindable: s.externally_bindable,
+            private_to_preset_pack: s.private_to_preset_pack,
             location: s.location.clone(),
         });
         match kind {

@@ -34,16 +34,28 @@ pub(super) fn run(
         None
     };
     let mut options = args.collect::<Vec<_>>();
+    let mut presets = Vec::new();
+    while let Some(index) = options.iter().position(|arg| arg == "--presets") {
+        let path = options
+            .get(index + 1)
+            .ok_or_else(|| io::Error::other("--presets requires a path"))?
+            .clone();
+        presets.push(PathBuf::from(path));
+        options.drain(index..index + 2);
+    }
     let rules = if let Some(index) = options.iter().position(|arg| arg == "--rules") {
         let path = options
             .get(index + 1)
             .ok_or_else(|| io::Error::other("--rules requires a path"))?;
-        let layer = RuleLayerFile::read(std::path::Path::new(path))?;
+        let layer = RuleLayerFile::read_with_presets(std::path::Path::new(path), &presets)?;
         options.drain(index..index + 2);
         Some(layer)
     } else {
         None
     };
+    if !presets.is_empty() && rules.is_none() {
+        return Err("--presets requires a rules INI".into());
+    }
     let scene_path = if let Some(index) = options.iter().position(|arg| arg == "--scene") {
         let path = options
             .get(index + 1)

@@ -4,7 +4,7 @@ if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
 
 $normal = @{
     'engine-math' = @()
-    'engine-schema' = @()
+    'engine-schema' = @('sha2')
     'engine-sim' = @('engine-math', 'engine-schema', 'engine-map')
     'engine-net' = @('engine-sim', 'engine-map', 'engine-math', 'engine-schema')
     'engine-assets' = @('num-bigint', 'thiserror')
@@ -22,6 +22,7 @@ $clientFeatures = @{
 $clientFeatureDependencies = $clientFeatures.app + $clientFeatures.window
 $development = @{}
 $registryVersions = @{
+    'engine-schema' = @{ 'sha2' = '^0.10' }
     'engine-assets' = @{ 'num-bigint' = '^0.4'; 'thiserror' = '^2' }
     'engine-client' = @{ 'ab_glyph' = '^0.2'; 'wgpu' = '^30'; 'winit' = '^0.30'; 'pollster' = '^0.4'; 'bytemuck' = '^1'; 'cpal' = '^0.17' }
 }

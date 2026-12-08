@@ -28,7 +28,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         .is_some_and(|arg| arg == "--help" || arg == "-h")
     {
         println!(
-            "Usage: vera-client [NAME|DIR | --scenario NAME|DIR] [--assets DIR] [--map PATH] [--scene PATH] [--rules PATH] [--sidebar PATH] [--ui-layout PATH] [--visuals PATH] [--audio PATH] [--strings PATH] [--ai PATH] [--hotkeys PATH] [--csf PATH] [--record PATH] [--frames N] [--tps 15|20|30|60] [--mute] [--right-click-orders] [--subframe-interpolation]"
+            "Usage: vera-client [NAME|DIR | --scenario NAME|DIR] [--assets DIR] [--map PATH] [--scene PATH] [--rules PATH] [--presets PATH]... [--sidebar PATH] [--ui-layout PATH] [--visuals PATH] [--audio PATH] [--strings PATH] [--ai PATH] [--hotkeys PATH] [--csf PATH] [--record PATH] [--frames N] [--tps 15|20|30|60] [--mute] [--right-click-orders] [--subframe-interpolation]"
         );
         return Ok(());
     }
@@ -122,6 +122,11 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
             return Err(
                 "-SPAWN accepts --visuals INI, --sidebar INI, --ui-layout INI, --hotkeys INI, --csf PATH, --strings INI, --audio INI, --mute, --tps, --right-click-orders and --subframe-interpolation".into(),
             );
+        } else if args[i] == "--presets" {
+            i += 1;
+            config_paths.presets.push(PathBuf::from(
+                args.get(i).ok_or("--presets requires a path")?,
+            ));
         } else if args[i] == "--rules" {
             i += 1;
             if config_paths.rules.is_some() {
@@ -181,6 +186,9 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     }
     if scene_file.is_some() && count_set {
         return Err("--scene cannot be combined with an entity count".into());
+    }
+    if !config_paths.presets.is_empty() && config_paths.rules.is_none() {
+        return Err("--presets requires a rules INI".into());
     }
     let mut files = config_paths.read()?;
     let hotkeys = files.hotkeys()?;

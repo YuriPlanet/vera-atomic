@@ -20,6 +20,7 @@ pub(super) fn report_time(name: &str, samples: &mut [u128]) {
 pub(in crate::app::suites::scale) fn run(
     output: &Path,
     observed: bool,
+    compilation: Option<engine_schema::Compilation>,
 ) -> Result<(), Box<dyn Error>> {
     let layout = Layout {
         houses: MAX_PLAYERS as usize,
@@ -29,7 +30,15 @@ pub(in crate::app::suites::scale) fn run(
         reserve: 33,
         frames: FRAMES,
     };
-    let mut result = battlefield(layout, observed, Some(output), None, None, false)?;
+    let mut result = battlefield_with_rules(
+        layout,
+        observed,
+        Some(output),
+        None,
+        None,
+        false,
+        compilation,
+    )?;
     write_hashes(output, &result.hashes)?;
     println!(
         "profile=mixed-combat-{} frames={} houses={} per_house={} live={} map={:016x} rules={:016x} final_hash={:016x} snapshot_observer=0",

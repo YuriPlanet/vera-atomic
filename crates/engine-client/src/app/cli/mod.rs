@@ -5,6 +5,7 @@ use crate::app::{cncnet, suites::scale};
 use std::{error::Error, ffi::OsString, io, path::PathBuf};
 
 mod archive;
+mod export;
 mod suite;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,7 +30,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     }
     if operation == "--help" || operation == "-h" {
         println!(
-            "vera-headless run|record|verify --scenario NAME|DIR [RECORDING] [FRAMES] [--assets DIR]"
+            "vera-headless run|record|verify --scenario NAME|DIR [RECORDING] [FRAMES] [--assets DIR] [--rules PATH] [--presets PATH]..."
         );
         println!(
             "vera-headless record|verify --suite movement-lifecycle|combat RECORDING [--workers 1|4|8]"
@@ -37,16 +38,25 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         println!("vera-headless record --suite combat --trace OUTPUT");
         println!("vera-headless bench m2-scale PROFILE HASH_OUTPUT");
         println!("vera-headless spawn inspect|check DIRECTORY");
+        println!("vera-headless export preset INPUT.ini OUTPUT.vrules");
+        println!(
+            "vera-headless export rules --rules INPUT.ini [--presets PATH]... [--strip-all] OUTPUT.vrules"
+        );
+        println!("vera-headless export scale PROFILE OUTPUT.vrules");
+        println!(
+            "RuntimeRules retains external names marked @PublicBinding=yes; --strip-all removes all names"
+        );
         return Ok(());
     }
     let args = args.collect::<Vec<_>>();
     match operation.to_str() {
         Some("spawn") => spawn(args.into_iter()),
         Some("bench") => bench(args.into_iter()),
+        Some("export") => export::run(args),
         Some("run") => run_session(RunMode::Run, args),
         Some("record") => run_session(RunMode::Record, args),
         Some("verify") => run_session(RunMode::Verify, args),
-        _ => Err(io::Error::other("expected run, record, verify, bench or spawn").into()),
+        _ => Err(io::Error::other("expected run, record, verify, export, bench or spawn").into()),
     }
 }
 
@@ -107,8 +117,23 @@ fn bench(mut args: std::vec::IntoIter<OsString>) -> Result<(), Box<dyn Error>> {
         args.next()
             .ok_or_else(|| io::Error::other("missing hash output path"))?,
     );
+    let rules = match args.next() {
+        None => None,
+        Some(flag) if flag == "--rules" => {
+            let path = PathBuf::from(args.next().ok_or("--rules requires a path")?);
+            if path
+                .extension()
+                .is_none_or(|ext| !ext.eq_ignore_ascii_case("vrules"))
+            {
+                return Err("benchmark --rules requires RuntimeRules .vrules".into());
+            }
+            let layer = crate::app::session::RuleLayerFile::read(&path)?;
+            Some(crate::app::session::compile_demo_rules(Some(&layer))?)
+        }
+        Some(_) => return Err(io::Error::other("expected --rules or end of arguments").into()),
+    };
     if args.next().is_some() {
         return Err(io::Error::other("unexpected trailing argument").into());
     }
-    scale::run(&profile.to_string_lossy(), &output)
+    scale::run_with_rules(&profile.to_string_lossy(), &output, rules)
 }

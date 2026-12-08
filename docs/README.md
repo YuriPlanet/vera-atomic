@@ -1,6 +1,6 @@
 # VERA Atomic 文档总索引
 
-> V1 Schema 格式：**Rules V38 / State Hash V49 / Replay V49**（V1-1B） · [项目概览](../README.md) · [工程约束](../AGENTS.md)
+> 规则与回放格式：**Rules V38 / State Hash V49 / Replay V49**（V1 Schema；V1-2 沿用） · [项目概览](../README.md) · [工程约束](../AGENTS.md)
 
 文档按**「Mod 创作者 INI 说明书」**、**「引擎开发与架构参考」**与**「路线图与历史归档」**三层组织；所有配置字段均经源码静态校验，验收记录严格区分**静态编译**、**无头回放 / 规模采样**与**用户窗口手感**三类证据边界。
 

@@ -1,0 +1,340 @@
+// Copyright (c) 2026 VERA Atomic Contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Explicit V38 variant discriminants.
+use super::*;
+
+impl Decode for AreaShape {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::Cylinder),
+            1 => Ok(Self::Sphere),
+            2 => Ok(Self::Cone {
+                cos_half_angle: Decode::decode(r)?,
+            }),
+            3 => Ok(Self::Line {
+                half_width: Decode::decode(r)?,
+            }),
+            4 => Ok(Self::Square),
+            _ => Err("invalid AreaShape discriminant"),
+        }
+    }
+}
+
+impl Decode for RouteCycleSource {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::TileResources(Decode::decode(r)?)),
+            1 => Ok(Self::EntityFilter {
+                filter: Decode::decode(r)?,
+                signal: Decode::decode(r)?,
+            }),
+            _ => Err("invalid RouteCycleSource discriminant"),
+        }
+    }
+}
+
+impl Decode for ActorSelector {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::Self_),
+            1 => Ok(Self::Target),
+            14 => Ok(Self::TargetCell),
+            2 => Ok(Self::Actor),
+            3 => Ok(Self::OwnerHouse),
+            4 => Ok(Self::TargetGroup),
+            5 => Ok(Self::Child),
+            6 => Ok(Self::Source),
+            8 => Ok(Self::OwnerAlliance),
+            9 => Ok(Self::OwnerSide),
+            10 => Ok(Self::Global),
+            11 => Ok(Self::CasterHouse),
+            12 => Ok(Self::PreviousOwner),
+            13 => Ok(Self::NewOwner),
+            _ => Err("invalid ActorSelector discriminant"),
+        }
+    }
+}
+
+impl Decode for EventOp {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let value = match u8::decode(r)? {
+            0 => Ok(Self::Spawn),
+            1 => Ok(Self::ProducedFromFactory),
+            2 => Ok(Self::ReachTarget),
+            44 => Ok(Self::Landed),
+            45 => Ok(Self::LandingBlocked),
+            46 => Ok(Self::MotionTimeout),
+            47 => Ok(Self::Contact),
+            43 => Ok(Self::CellEntered),
+            48 => Ok(Self::CellContact),
+            49 => Ok(Self::OwnerChanged),
+            41 => Ok(Self::Fire),
+            42 => Ok(Self::StatusExpired(Decode::decode(r)?)),
+            37 => Ok(Self::EnterContainer),
+            38 => Ok(Self::ExitContainer),
+            4 => Ok(Self::PreTakeDamage),
+            5 => Ok(Self::PeriodicTick(Decode::decode(r)?)),
+            6 => Ok(Self::CustomSignal(Decode::decode(r)?)),
+            7 => Ok(Self::CounterChanged(Decode::decode(r)?)),
+            39 => Ok(Self::HouseDefeated),
+            40 => Ok(Self::HouseTagLost(Decode::decode(r)?)),
+            32 => Ok(Self::PreFatalDamage),
+            33 => Ok(Self::PostTakeDamage),
+            36 => Ok(Self::PostDealDamage),
+            34 => Ok(Self::Death),
+            35 => Ok(Self::PreArmorDamage),
+            _ => Err("invalid EventOp discriminant"),
+        }?;
+        super::super::ops::validate_event(&value)?;
+        Ok(value)
+    }
+}
+
+impl Decode for ConditionOp {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let value = match u8::decode(r)? {
+            15 => Ok(Self::HasStatus(Decode::decode(r)?, Decode::decode(r)?)),
+            0 => Ok(Self::HasTag {
+                actor: Decode::decode(r)?,
+                tag: Decode::decode(r)?,
+                present: Decode::decode(r)?,
+            }),
+            2 => Ok(Self::Ref(Decode::decode(r)?)),
+            3 => Ok(Self::Always),
+            4 => Ok(Self::EntityAlive(Decode::decode(r)?)),
+            13 => Ok(Self::SameOwner(Decode::decode(r)?, Decode::decode(r)?)),
+            10 => Ok(Self::OwnerHasEntityWithTag(Decode::decode(r)?)),
+            11 => Ok(Self::TriggeredTimesGte(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            12 => Ok(Self::CompareValue {
+                left: Decode::decode(r)?,
+                right: Decode::decode(r)?,
+                comparison: Decode::decode(r)?,
+            }),
+            14 => Ok(Self::Chance {
+                pct: Decode::decode(r)?,
+                salt: Decode::decode(r)?,
+            }),
+            _ => Err("invalid ConditionOp discriminant"),
+        }?;
+        super::super::ops::validate_condition(&value)?;
+        Ok(value)
+    }
+}
+
+impl Decode for EffectOp {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        let value = match u8::decode(r)? {
+            68 => Ok(Self::RevealArea {
+                center: Decode::decode(r)?,
+                radius: Decode::decode(r)?,
+                duration_frames: Decode::decode(r)?,
+            }),
+            69 => Ok(Self::ShroudArea {
+                center: Decode::decode(r)?,
+                radius: Decode::decode(r)?,
+                relation: Decode::decode(r)?,
+            }),
+            62 => Ok(Self::ApplyImpulse {
+                actor: Decode::decode(r)?,
+                origin: Decode::decode(r)?,
+                vector: Decode::decode(r)?,
+                radial: Decode::decode(r)?,
+                locomotor: Decode::decode(r)?,
+            }),
+            0 => Ok(Self::SetTag {
+                actor: Decode::decode(r)?,
+                tag: Decode::decode(r)?,
+                present: Decode::decode(r)?,
+            }),
+            1 => Ok(Self::AddCounter {
+                actor: Decode::decode(r)?,
+                counter: Decode::decode(r)?,
+                delta: Decode::decode(r)?,
+            }),
+            2 => Ok(Self::Ref(Decode::decode(r)?)),
+            30 => Ok(Self::SearchArea(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            65 => Ok(Self::SearchCells(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            4 => Ok(Self::SetCounter(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            5 => Ok(Self::ResetCounter(Decode::decode(r)?, Decode::decode(r)?)),
+            6 => Ok(Self::TransferCounterScaled(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            61 => Ok(Self::TransferTileCounter(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            9 => Ok(Self::EnqueueAbility(Decode::decode(r)?, Decode::decode(r)?)),
+            43 => Ok(Self::DealDamage(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            47 => Ok(Self::Heal(Decode::decode(r)?, Decode::decode(r)?)),
+            31 => Ok(Self::DestroyEntity(Decode::decode(r)?)),
+            18 => Ok(Self::MoveTo(Decode::decode(r)?, Decode::decode(r)?)),
+            48 => Ok(Self::Relocate(Decode::decode(r)?, Decode::decode(r)?)),
+            21 => Ok(Self::SpawnEntity(Decode::decode(r)?)),
+            63 => Ok(Self::PlaceEntity(Decode::decode(r)?)),
+            64 => Ok(Self::ChooseWeighted(Decode::decode(r)?)),
+            22 => Ok(Self::SignalAfter(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            23 => Ok(Self::SignalAfterIf(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            24 => Ok(Self::ResetTimer(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            25 => Ok(Self::CancelTimer(Decode::decode(r)?, Decode::decode(r)?)),
+            26 => Ok(Self::AddTimerDuration(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            27 => Ok(Self::SetModifier(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            28 => Ok(Self::RemoveModifier(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            29 => Ok(Self::ApplyTileEffect(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            66 => Ok(Self::AddTileResource(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            40 => Ok(Self::PreventDeath),
+            41 => Ok(Self::ApplyStatus(Decode::decode(r)?, Decode::decode(r)?)),
+            42 => Ok(Self::RemoveStatus(Decode::decode(r)?, Decode::decode(r)?)),
+            44 => Ok(Self::SetDamage(Decode::decode(r)?)),
+            49 => Ok(Self::EnterContainer(Decode::decode(r)?, Decode::decode(r)?)),
+            50 => Ok(Self::ExitContainer(Decode::decode(r)?)),
+            51 => Ok(Self::AttachEntity(Decode::decode(r)?, Decode::decode(r)?)),
+            52 => Ok(Self::DetachEntity(Decode::decode(r)?)),
+            53 => Ok(Self::PlaceBlueprint(Decode::decode(r)?)),
+            58 => Ok(Self::PlaceBlueprintAt(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            59 => Ok(Self::DefeatHouse(Decode::decode(r)?)),
+            60 => Ok(Self::VictoryHouse(Decode::decode(r)?)),
+            54 => Ok(Self::TransformEntity(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            55 => Ok(Self::RecordOwner(Decode::decode(r)?)),
+            56 => Ok(Self::TransferOwner(Decode::decode(r)?, Decode::decode(r)?)),
+            57 => Ok(Self::RestoreOwner(Decode::decode(r)?)),
+            67 => Ok(Self::SetSurfaceSpan(
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+                Decode::decode(r)?,
+            )),
+            _ => Err("invalid EffectOp discriminant"),
+        }?;
+        super::super::ops::validate_effect(&value)?;
+        Ok(value)
+    }
+}
+
+impl Decode for ValueInput {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::Integer(Decode::decode(r)?)),
+            1 => Ok(Self::Expr(Decode::decode(r)?)),
+            2 => Ok(Self::Counter(Decode::decode(r)?, Decode::decode(r)?)),
+            _ => Err("invalid ValueInput discriminant"),
+        }
+    }
+}
+
+impl Decode for ValueOp {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::Constant(Decode::decode(r)?)),
+            1 => Ok(Self::Hp(Decode::decode(r)?)),
+            2 => Ok(Self::MaxHp(Decode::decode(r)?)),
+            3 => Ok(Self::Counter(Decode::decode(r)?, Decode::decode(r)?)),
+            4 => Ok(Self::Distance(Decode::decode(r)?, Decode::decode(r)?)),
+            5 => Ok(Self::Raw),
+            6 => Ok(Self::Absorbed),
+            7 => Ok(Self::Final),
+            8 => Ok(Self::Add),
+            9 => Ok(Self::Sub),
+            10 => Ok(Self::Mul),
+            11 => Ok(Self::Div),
+            12 => Ok(Self::Min),
+            13 => Ok(Self::Max),
+            14 => Ok(Self::Clamp),
+            15 => Ok(Self::ArmorFactor(Decode::decode(r)?)),
+            16 => Ok(Self::Floor),
+            17 => Ok(Self::IfGte),
+            18 => Ok(Self::Integer(Decode::decode(r)?)),
+            19 => Ok(Self::AreaDistance),
+            _ => Err("invalid ValueOp discriminant"),
+        }
+    }
+}
+
+impl Decode for SourceOp {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::EntityCounter(Decode::decode(r)?)),
+            _ => Err("invalid SourceOp discriminant"),
+        }
+    }
+}
+
+impl Decode for CellResourceFilter {
+    fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> {
+        match u8::decode(r)? {
+            0 => Ok(Self::Any),
+            1 => Ok(Self::Empty),
+            2 => Ok(Self::Absent(Decode::decode(r)?)),
+            3 => Ok(Self::Present(Decode::decode(r)?)),
+            _ => Err("invalid CellResourceFilter discriminant"),
+        }
+    }
+}

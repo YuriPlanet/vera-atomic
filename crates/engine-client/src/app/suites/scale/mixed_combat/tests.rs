@@ -2,6 +2,59 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+
+#[test]
+fn supplied_battlefield_rules_match_the_original_profile() {
+    let layout = Layout {
+        houses: 2,
+        fighters: 3,
+        ground: 4,
+        air: 4,
+        reserve: 2,
+        frames: 120,
+    };
+    for fog in [false, true] {
+        let workers = fog.then_some(1);
+        let baseline = battlefield(layout, false, None, workers, None, false).unwrap();
+        let profile = if fog { "fog-1" } else { "mixed-combat-off" };
+        let packed =
+            super::super::export_profile_rules(profile, engine_schema::vrules::StripMode::Bindings)
+                .unwrap();
+        let restored = engine_schema::vrules::read_runtime_rules(&packed).unwrap();
+        let supplied =
+            battlefield_with_rules(layout, false, None, workers, None, false, Some(restored))
+                .unwrap();
+        assert_eq!(baseline.rules_hash, supplied.rules_hash);
+        assert_eq!(baseline.map_hash, supplied.map_hash);
+        assert_eq!(baseline.hashes, supplied.hashes);
+    }
+}
+
+#[test]
+fn battlefield_reports_missing_external_binding() {
+    let compiled = compiled_rules(false).unwrap();
+    let packed = engine_schema::vrules::export_runtime_rules(
+        &compiled,
+        engine_schema::vrules::StripMode::All,
+    )
+    .unwrap();
+    let stripped = engine_schema::vrules::read_runtime_rules(&packed).unwrap();
+    let layout = Layout {
+        houses: 2,
+        fighters: 3,
+        ground: 4,
+        air: 4,
+        reserve: 2,
+        frames: 120,
+    };
+    let error = battlefield_with_rules(layout, false, None, None, None, false, Some(stripped))
+        .err()
+        .expect("scale profiles require external bindings");
+    assert!(
+        error.to_string().contains("missing template Factory"),
+        "{error}"
+    );
+}
 #[test]
 fn observer_does_not_change_mixed_battle_hashes() {
     let layout = Layout {

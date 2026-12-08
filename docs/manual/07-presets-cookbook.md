@@ -1,5 +1,7 @@
 # 07 · 预设与纯 INI 机制配方
 
+> **适用版本（V1-2）**：Rules V38 / State Hash V49 / Replay V49。
+
 引擎内置少量基础示范预设；Mod 作者也可用纯 INI 定义和调用自己的预设。预设在编译时展开成普通原子规则，不要求玩家编写源码。
 
 ## 1. 自定义预设与跨节挂载
@@ -34,6 +36,8 @@ Map.Speed=OldSpeed
 - `${Section}` 是宿主名，`${SectionKind}` 是宿主节类型；例如 `Ability:Gun` 与 `Effect:Gun` 分别得到 `Ability_Gun` 和 `Effect_Gun` 前缀。实体中 `${Entity}` 继续指实体名，其他宿主使用它会报错。这三个名字不能声明为普通参数。
 - `Arguments`、`Required`、`Positional` 定义参数；`Type.<参数>` 支持 `Name`、`Int`、`Fixed`、`Bool`、`List`。数值可设 `Min.`/`Max.`，默认值可引用已绑定变量和此前声明的参数。位置参数必须位于具名参数之前。
 - `PresetSection` 用 `Kind` 和 `Name` 创建具名节。相同类型和名称的生成节发生冲突时报错；`Ensure=yes` 仅允许与已有节对应字段一致的共享定义。不同宿主类型同名时，建议在生成名称包含 `${SectionKind}`。
+- 向 `PresetPack` 使用者公开共享名称时，必须同时设置 `PublicName=yes`、`Ensure=yes`，且 `Kind` 为 `Tag` 或 `UiSlot`；其余模板与内部节名默认匿名。库中默认参数引用的私有节仍按匿名引用保留语义。
+- 预设库作者可用 `@Private(...)` 显式标注私有引用，例如 `Event=OnCustomSignal(@Private(${Entity}_HiddenSignal))`。该标记用于离线预设库输入，展开后的普通 Mod INI 不使用它；编译器会对无法安全判断的裸名称报告歧义。[测试原稿与匿名化回归](../../crates/engine-schema/tests/preset_pack.rs)覆盖这一信号及默认参数私有引用。
 - `PresetBinding.Select=Self` 指向当前类型的宿主；`Tag:<标签>` 选择带该标签的实体。`Mode=Default` 仅在作者未声明字段时写入，`Mode=Append` 在列表末追加，`Mode=Prepend` 在列表前插入。未写 `Mode` 时，实体保留既有列表追加及 `AutoNameTag`/`Vision.Radius` 默认值行为，非实体字段按默认值写入。生成默认值不覆盖作者显式字段。
 - 同一宿主的同一预设在同一 INI 层同时使用 `@Preset` 和兼容键会报错；跨层时较晚层的写法胜出。兼容键组中若参数分别来自多层，以其中最新层判断该组优先级；普通同键仍按后层覆盖。
 
@@ -201,3 +205,13 @@ Effects=Eff_AddCounter(OwnerHouse,TechUnlocked,1)
 ```
 
 > 更多回归级示例可直接查阅仓库内六套黄金原稿 [crates/engine-schema/tests/fixtures/rule_compiler/](../../crates/engine-schema/tests/fixtures/rule_compiler/) 与沙盒规则目录 [crates/engine-client/scenarios/yr-sandbox/rules/](../../crates/engine-client/scenarios/yr-sandbox/rules/)。
+
+### 原创预设库的编译与运行验收
+
+**静态编译和运行时验收。** 示例的完整原稿为 [预设库 library.ini](../../crates/engine-client/tests/fixtures/vrules-equivalence/library.ini) 和 [Mod 规则 rules.ini](../../crates/engine-client/tests/fixtures/vrules-equivalence/rules.ini)，均为仓库原创示例。库公开 `PulseShot`、`SteadyDrive`、`SpawnMeter` 及其参数签名，以及 `Drive.Speed`、`Meter.Limit` 两个兼容键；Mod 在技能、运动器和实体节使用它们。库内模板、绑定及生成的内部逻辑名称不属于公开签名。
+
+[自动回归](../../crates/engine-client/tests/vrules_equivalence.rs)分别从明文库直接挂载 Mod、从磁盘读取 `PresetPack` 再挂载同一 Mod，以及从磁盘直接加载 `RuntimeRules`。两种地图布置各运行 500 帧，逐帧比较完整 `RenderFramePacket` 和 `state_hash`，并比较 V38 规则字节及指纹；用例还断言实体预设的计数器与出生事件、运动器移动、技能开火和伤害表现实际发生。额外的 `--strip-all` 等价路径使用已知数值 ID 启动，验证无符号运行。
+
+测试同时检查包内不含库源路径、注释或私有模板名，完全剥离的包不含规则节名称；作者缺失、越界和类型错误的参数诊断指向 Mod 中对应行。库模板中表达式引用私有生成名称时，使用示例中的 `@Private(...)`；Mod 中需要供外部配置引用的规则节使用 `@PublicBinding=yes` 发布名称。默认 `RuntimeRules` 保留已发布绑定；完全剥离后不再提供这些名称，依赖名称组装场景的入口需要默认模式。另有回归验证内置护盾 `Ensure=yes` 自动生成的 `StatusBar_Blue` 在三路加载后仍可由 `[Meter:StatusBar_Blue]` 绑定并显示实际计数。
+
+规模工具支持向 `mixed-combat-off/on`、`fog-1/4` 和 `m54-{mixed|fog}-{1|4|8}-{off|on}[-serial]` 注入带公开绑定的运行规则包。缩小规模的混战和雾战已比较原始规则与包加载的每帧哈希；32 玩家、20,000 实体的性能和跨平台结果仍按远端规模验收记录。

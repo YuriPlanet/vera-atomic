@@ -2,31 +2,132 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use engine_schema::{Compilation, Diagnostic, RuleSources};
+use engine_schema::{Compilation, Diagnostic, RuleSources, vrules::PresetPack};
+
+enum RuleInput {
+    Ini(RuleSources),
+    Runtime {
+        bytes: Vec<u8>,
+        compiled: Compilation,
+    },
+}
+
+impl PartialEq for RuleInput {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Ini(a), Self::Ini(b)) => a == b,
+            (Self::Runtime { bytes: a, .. }, Self::Runtime { bytes: b, .. }) => a == b,
+            _ => false,
+        }
+    }
+}
+impl Eq for RuleInput {}
 
 #[derive(PartialEq, Eq)]
-pub struct RuleLayerFile(RuleSources);
+pub struct RuleLayerFile {
+    input: RuleInput,
+    presets: Vec<PresetPack>,
+}
+
+fn read_vrules(path: &Path) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)
+        .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
+    if file.metadata()?.len() > engine_schema::vrules::MAX_VRULES_BYTES as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{}: vrules file exceeds size limit", path.display()),
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take((engine_schema::vrules::MAX_VRULES_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > engine_schema::vrules::MAX_VRULES_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "vrules file exceeds size limit",
+        ));
+    }
+    Ok(bytes)
+}
+
+fn is_vrules(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("vrules"))
+}
 
 impl RuleLayerFile {
     pub fn read(path: &Path) -> io::Result<Self> {
-        RuleSources::read(path).map(Self).map_err(rule_errors)
+        Self::read_with_presets(path, &[])
+    }
+
+    pub fn read_with_presets(path: &Path, presets: &[std::path::PathBuf]) -> io::Result<Self> {
+        use engine_schema::vrules::{compile_preset_library, read_preset_pack};
+        let input = if is_vrules(path) {
+            if !presets.is_empty() {
+                return Err(io::Error::other(
+                    "--presets cannot be combined with RuntimeRules",
+                ));
+            }
+            let bytes = read_vrules(path)?;
+            let compiled = engine_schema::vrules::read_runtime_rules(&bytes)
+                .map_err(|error| io::Error::other(error.to_string()))?;
+            RuleInput::Runtime { bytes, compiled }
+        } else {
+            RuleInput::Ini(RuleSources::read(path).map_err(rule_errors)?)
+        };
+        let mut packed = Vec::with_capacity(presets.len());
+        for preset in presets {
+            let pack = if is_vrules(preset) {
+                let bytes = read_vrules(preset)?;
+                read_preset_pack(&bytes).map_err(|error| io::Error::other(error.to_string()))?
+            } else {
+                let sources = RuleSources::read(preset).map_err(rule_errors)?;
+                let layers = sources.layers().collect::<Vec<_>>();
+                compile_preset_library(&layers).map_err(rule_errors)?
+            };
+            packed.push(pack);
+        }
+        Ok(Self {
+            input,
+            presets: packed,
+        })
     }
 
     #[cfg(test)]
     pub fn new(name: String, text: String) -> Self {
-        Self(RuleSources::inline(name, text))
+        Self {
+            input: RuleInput::Ini(RuleSources::inline(name, text)),
+            presets: Vec::new(),
+        }
     }
 }
 
 pub fn compile_demo_rules(layer: Option<&RuleLayerFile>) -> io::Result<Compilation> {
+    use engine_schema::vrules::compile_with_preset_packs;
+    if let Some(RuleLayerFile {
+        input: RuleInput::Runtime { compiled, .. },
+        ..
+    }) = layer
+    {
+        return Ok(compiled.clone());
+    }
     let base = IniLayer {
         name: "demo.ini",
         text: BASE_RULES,
     };
+    let sources = layer.and_then(|layer| match &layer.input {
+        RuleInput::Ini(sources) => Some(sources),
+        _ => None,
+    });
     let layers = std::iter::once(base)
-        .chain(layer.into_iter().flat_map(|layer| layer.0.layers()))
+        .chain(sources.into_iter().flat_map(RuleSources::layers))
         .collect::<Vec<_>>();
-    compile_layers(&layers).map_err(rule_errors)
+    if let Some(layer) = layer.filter(|layer| !layer.presets.is_empty()) {
+        compile_with_preset_packs(&layer.presets, &layers).map_err(rule_errors)
+    } else {
+        compile_layers(&layers).map_err(rule_errors)
+    }
 }
 
 fn rule_errors(errors: Vec<Diagnostic>) -> io::Error {

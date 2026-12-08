@@ -54,6 +54,27 @@ jobs:
         run: |
           $binary = './target/release/vera-headless' + $(if ($IsWindows) { '.exe' })
           ./.github/scripts/run-m2-scale.ps1 -Binary $binary -OutputDirectory scale-results -Suite $env:SCALE_SUITE
+      - name: Compare RuntimeRules with native rules at scale
+        if: inputs.suite == 'm54'
+        shell: pwsh
+        run: |
+          $binary = './target/release/vera-headless' + $(if ($IsWindows) { '.exe' })
+          $results = 'scale-results/vrules'
+          New-Item -ItemType Directory -Path $results | Out-Null
+          foreach ($scene in @('mixed', 'fog')) {
+            $pack = Join-Path $env:RUNNER_TEMP "m54-$scene.vrules"
+            & $binary export scale "m54-$scene-1-off" $pack *> (Join-Path $results "$scene-export.log")
+            if ($LASTEXITCODE -ne 0) { throw "RuntimeRules export failed: $scene" }
+            foreach ($workers in @(1, 4, 8)) {
+              $profile = "m54-$scene-$workers-off"
+              $hashes = Join-Path $results "$profile.hashes"
+              & $binary bench m2-scale $profile $hashes --rules $pack *> (Join-Path $results "$profile.log")
+              if ($LASTEXITCODE -ne 0) { throw "RuntimeRules benchmark failed: $profile" }
+              $actual = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $hashes))
+              $expected = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath "scale-results/$profile.hashes"))
+              if (![System.Linq.Enumerable]::SequenceEqual[byte]($actual, $expected)) { throw "RuntimeRules replay differs: $profile" }
+            }
+          }
       - name: Compare performance on the same worker
         if: inputs.baseline == '04dd17e355180eb1741e268ea20c5b423d03167f'
         shell: pwsh
@@ -128,6 +149,7 @@ jobs:
                 expected=175e8d27dd6ccd05463b46679d34e8ef2c3b5bcf1b4d0eec46186036702fe0e1
                 if [ "$scene" = fog ]; then expected=3f44b6a9c77f1b3e3058a12facfe8ce237363b10a3a9f168af36c5546135a0db; fi
                 for workers in 1 4 8; do
+                  cmp "$root/m54-$scene-$workers-off.hashes" "$root/vrules/m54-$scene-$workers-off.hashes"
                   for observer in off on; do
                     file="$root/m54-$scene-$workers-$observer.hashes"
                     diff -u "$root/m54-$scene-1-off.hashes" "$file"

@@ -40,6 +40,7 @@ impl Inspector {
         self.symbol_slots = symbols
             .iter()
             .enumerate()
+            .filter(|(_, symbol)| !symbol.private_to_preset_pack)
             .map(|(index, symbol)| ((symbol.kind, symbol.id), index))
             .collect();
     }
@@ -200,6 +201,9 @@ fn label(symbols: IndexedSymbols<'_>, kind: RuleKind, id: u32) -> String {
         || format!("{kind:?}#{id}"),
         |symbol| {
             let location = &symbol.location;
+            if location.source.is_empty() || location.section.is_empty() || location.line == 0 {
+                return format!("{kind:?}:{}#{id}", symbol.name);
+            }
             let file = Path::new(&location.source)
                 .file_name()
                 .and_then(|name| name.to_str())

@@ -9,12 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 type Node = (Kind, u32);
 type Graph = BTreeMap<Node, Vec<Node>>;
 
-pub(super) fn check(
-    t: &TypedTables,
-    symbols: &Symbols,
-    sections: &BTreeMap<(String, String), Section>,
-    errors: &mut Vec<Diagnostic>,
-) {
+fn graph(t: &TypedTables) -> Graph {
     let mut edges = Graph::new();
     for (id, armor) in t.armors.iter().enumerate() {
         edges.insert(
@@ -62,6 +57,45 @@ pub(super) fn check(
             targets.into_iter().map(|x| (Kind::Effect, x.0)).collect(),
         );
     }
+    edges
+}
+
+pub(super) fn acyclic(t: &TypedTables) -> bool {
+    let edges = graph(t);
+    let mut incoming: BTreeMap<Node, usize> = edges.keys().map(|&n| (n, 0)).collect();
+    for targets in edges.values() {
+        for target in targets {
+            let Some(count) = incoming.get_mut(target) else {
+                return false;
+            };
+            *count += 1;
+        }
+    }
+    let mut ready: Vec<Node> = incoming
+        .iter()
+        .filter_map(|(&n, &v)| (v == 0).then_some(n))
+        .collect();
+    let mut visited = 0;
+    while let Some(node) = ready.pop() {
+        visited += 1;
+        for target in &edges[&node] {
+            let count = incoming.get_mut(target).expect("validated graph");
+            *count -= 1;
+            if *count == 0 {
+                ready.push(*target);
+            }
+        }
+    }
+    visited == edges.len()
+}
+
+pub(super) fn check(
+    t: &TypedTables,
+    symbols: &Symbols,
+    sections: &BTreeMap<(String, String), Section>,
+    errors: &mut Vec<Diagnostic>,
+) {
+    let mut edges = graph(t);
     // Iterative Kosaraju keeps long valid chains and cycles off the call stack.
     let mut reverse: Graph = edges.keys().map(|&n| (n, Vec::new())).collect();
     for (&node, targets) in &mut edges {

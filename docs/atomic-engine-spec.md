@@ -1,6 +1,6 @@
 # 原子化 INI 驱动 RTS 引擎：架构规格书、工程约束与执行蓝图
 
-> **V1 Schema 格式**：**Rules V38 / State Hash V49 / Replay V49**（V1-1B） · 本规格书阐述项目初心、架构边界、8-Crate 拓扑、十类核心原语与 12 条工程宪章。各阶段的实测见[路线图](roadmap.md)，配置写法见[INI 说明书](manual/01-quickstart.md)。
+> **规则与回放格式**：**Rules V38 / State Hash V49 / Replay V49**（V1 Schema；V1-2 沿用） · 本规格书阐述项目初心、架构边界、8-Crate 拓扑、十类核心原语与 12 条工程宪章。各阶段的实测见[路线图](roadmap.md)，配置写法见[INI 说明书](manual/01-quickstart.md)。
 
 > **项目初心**为服务喜欢红色警戒的 Mod 创作者。引擎用 Atomic 原生 INI 组合玩法，保留干脆的格网微操、只读二进制素材解码和外部 CnCNet 启动链。局内引擎面向 32 玩家与 2 万实体，Mod 作者通过高级 INI 标签和参数创作。
 
@@ -116,7 +116,7 @@ flowchart TD
 ### 2.4 CnCNet 启动适配与 2.5 Mod 分发安全策略
 
 - **CnCNet 分阶段接入**：L1（本地 `-SPAWN` / `spawn.ini` / `spawnmap.ini` / `RA2MD.INI`）已隔离在 `engine-client/src/app/cncnet/`；L2（同引擎借道房间/Tunnel 联机与 `rules_fingerprint` 握手）延后至单机打磨及 V1 Schema / `.vrules` 完成后接入 `engine-net`；永久保留纯 CLI 与无头测试作为一等入口。[接入契约与四档测试](reference/cncnet-and-testing.md)
-- **去逻辑符号 `.vrules` 与署名 `.vpak` / `.fingerprints`**：紧随 V1 Schema 极简收口实现 `.vrules` 导出与加载，默认剥离源码路径、行号、注释、`@Preset` 宏定义与内部逻辑节名（仅保留最小外部绑定索引供表现/场景/AI 挂接，另提供 `--strip-all` 完全去符号模式），支持源 INI 私下分发、公开发布仅提供 `.vrules`。后续 `.vpak` 支持现代压缩、包头署名元数据（`SHA-256` + 可选 Ed25519）与离线像素/音频纯内容指纹 `.fingerprints` 抓拆包盗用；**永久禁止 `.dll` 原生插件与 Wasm 资产解密扩展**，严禁对 256 色 SHP/VXL 做破坏调色板与 Remap 的隐写水印。
+- **去逻辑符号 `.vrules` 与署名 `.vpak` / `.fingerprints`**：V1-2 提供预设库和运行规则两种 `.vrules` 载荷，默认剥离源码路径、行号、注释、`@Preset` 宏定义与内部逻辑节名；允许的表现、场景和 AI 绑定通过对应规则节的 `@PublicBinding=yes` 显式公开，包括 UI 和 AI 引用的 `Condition`；预设可声明公开共享 Tag/UiSlot。`--strip-all` 完全去符号，适用于无需名称绑定的入口。`SHA-256` 校验容器完整性，不是签名或防逆向保证。后续 `.vpak` 支持现代压缩、包头署名元数据（`SHA-256` + 可选 Ed25519）与离线像素/音频纯内容指纹 `.fingerprints` 抓拆包盗用；**永久禁止 `.dll` 原生插件与 Wasm 资产解密扩展**，严禁对 256 色 SHP/VXL 做破坏调色板与 Remap 的隐写水印。
 
 ---
 

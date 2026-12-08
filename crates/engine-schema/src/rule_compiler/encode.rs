@@ -13,11 +13,12 @@ use super::cell_query::{
     CellBlockFilter, CellOccupancyFilter, CellQueryDef, CellQueryShape, CellResourceFilter,
     CellSelector,
 };
+use super::decode::{Decode, Decoder};
 use super::terrain::{LandTypeMask, SurfaceMask};
 use super::typed::*;
 use crate::{CounterDef, CounterId, Scope, TagId, TemplateId};
 
-trait Encode {
+pub(super) trait Encode {
     fn encode(&self, out: &mut Vec<u8>);
 }
 impl Encode for LandTypeMask {
@@ -129,6 +130,7 @@ ids!(
 );
 macro_rules! plain_enum { ($t:ty { $($variant:path => $n:literal),* $(,)? }) => {
     impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { let n: u8 = match self { $($variant => $n,)* }; n.encode(out); } }
+    impl Decode for $t { fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> { match u8::decode(r)? { $($n => Ok($variant),)* _ => Err("invalid enum value") } } }
 }; }
 plain_enum!(Scope { Scope::Entity => 0, Scope::House => 1, Scope::Ally => 2, Scope::Global => 3 });
 plain_enum!(SubCellSlots { SubCellSlots::One => 1, SubCellSlots::Three => 3, SubCellSlots::Five => 5 });
@@ -382,7 +384,14 @@ impl Encode for SourceOp {
         }
     }
 }
-macro_rules! record { ($t:ty { $($field:ident),* $(,)? }) => { impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { $(self.$field.encode(out);)* } } }; }
+macro_rules! record { ($t:ty { $($field:ident),* $(,)? }) => {
+    impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { $(self.$field.encode(out);)* } }
+    impl Decode for $t { fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> { Ok(Self { $($field: Decode::decode(r)?,)* }) } }
+}; }
+macro_rules! record_partial { ($t:ty { $($field:ident),* $(,)? }) => {
+    impl Encode for $t { fn encode(&self, out: &mut Vec<u8>) { $(self.$field.encode(out);)* } }
+    impl Decode for $t { fn decode(r: &mut Decoder<'_>) -> Result<Self, &'static str> { Ok(Self { $($field: Decode::decode(r)?,)* ..Default::default() }) } }
+}; }
 mod navigation_map;
 mod records;
 record!(TileResourceDef {
