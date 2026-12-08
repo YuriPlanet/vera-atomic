@@ -50,7 +50,7 @@ Remap=House
 
 - Atomic `visuals.ini` 的 `[Lighting]` 用 `Ambient`、`Ground`、`Level` 决定各格亮度，用 `Red`、`Green`、`Blue` 调整颜色。两路值在材质着色时合成。数值范围为 `-2..=2`，`Ambient` 和三个颜色通道默认 `1`，`Ground` 和 `Level` 默认 `0`。省略该节时环境为中性，局部光源和对象附加亮度仍可单独配置。环境光以 `visuals.ini` 为唯一来源，旧 `.map` 中的同名节不参与计算。
 - `visuals.ini` 中的 `[Illumination:模板]` 可用 `ExtraLight` 调整对象自身亮度，范围为 `-2000..2000`，单位为千分之一。`AirborneSteps=yes` 让空中对象按每两级离地高度叠加一次 `Level`。`LightVisibility` 指定 `0..8192` leptons 的光源半径。`LightIntensity`、`LightRedTint`、`LightGreenTint`、`LightBlueTint` 的范围均为 `-2..2`，贡献随距离衰减。沙盒原稿包含可操作的灯光配置。 [yr-sandbox 的 `visuals.ini`](../../crates/engine-client/scenarios/yr-sandbox/visuals.ini)
-- `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 HVA 第 0 帧投影。`ShadowIndex` 选择体素分节，`ShadowOffset=x,y` 以像素平移 VXL 阴影，各轴支持 `-256..=256`，默认 `0,0`。`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
+- `Shadow=yes` 读取 SHP 的后半帧，或从 VXL 的 HVA 第 0 帧投影。`ShadowIndex` 选择体素分节，`ShadowOffset=x,y` 以像素平移 VXL 阴影，各轴支持 `-256..=256`，默认 `0,0`。`NoShadow=yes` 关闭对象阴影。步兵可用 `ShadowImage=INFSHDW.SHP` 和 `ShadowFrame=1` 指定升空时使用的独立遮罩。地面 SHP 设置 `Shadow=yes` 后优先绘制有效配对阴影，并在配对帧为空时使用显式配置的独立遮罩。弹体影以地面为锚点，仅在其余高为正时显示。
 - Atomic `visuals.ini` 使用 `[TerrainShadow:名称]` 声明地形投影。`TileIndex` 匹配当前地图已导入的瓦片索引 `0..=65534`，同一索引只配置一次。`Image` 是 `.shp` 遮罩素材名，`Frame` 是零基帧号，`Offset=x,y` 是从投影格到受影格的格偏移，每轴允许 `-8192..=8192`。四个字段均为必填。配置错误带源文件行号。资源覆层可在 `[ResourceVisual:资源]` 用 `Shadow=yes` 读取与成长阶段对应的 SHP 后半帧。 [地形阴影合成测试原稿](../../crates/engine-client/tests/fixtures/terrain-shadow.ini)
 
 ### 战争迷雾、建筑残影与雷达

@@ -60,8 +60,30 @@ pub(super) fn candidate(
         x: SimFixed::from_bits(point.x.to_bits() + direction.0 * 8),
         y: SimFixed::from_bits(point.y.to_bits() + direction.1 * 8),
     };
-    let start = inset(CornerArc::midpoint(a, b), incoming);
-    let end = inset(CornerArc::midpoint(b, c), (-outgoing.0, -outgoing.1));
+    let (start, end) = if incoming.0 * outgoing.0 + incoming.1 * outgoing.1 != 0 {
+        // Equal world-space tangent lengths for a 45-degree grid turn: a
+        // quarter cell on each diagonal axis, sqrt(2)/4 on a cardinal axis.
+        // Both endpoints remain within the control cell.
+        let diagonal = 1_i64 << 30;
+        const CARDINAL: i64 = (2_u128 * (1_u128 << 60)).isqrt() as i64;
+        let offset = |direction: (i64, i64)| {
+            if direction.0 != 0 && direction.1 != 0 {
+                diagonal
+            } else {
+                CARDINAL
+            }
+        };
+        let point = |direction: (i64, i64), sign: i64| Position {
+            x: SimFixed::from_bits(b.x.to_bits() + sign * direction.0 * offset(direction)),
+            y: SimFixed::from_bits(b.y.to_bits() + sign * direction.1 * offset(direction)),
+        };
+        (point(incoming, -1), point(outgoing, 1))
+    } else {
+        (
+            inset(CornerArc::midpoint(a, b), incoming),
+            inset(CornerArc::midpoint(b, c), (-outgoing.0, -outgoing.1)),
+        )
+    };
     let remaining = (i128::from(start.x.to_bits()) - i128::from(current.x.to_bits()))
         * i128::from(incoming.0)
         + (i128::from(start.y.to_bits()) - i128::from(current.y.to_bits()))

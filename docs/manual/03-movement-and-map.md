@@ -1,6 +1,6 @@
 # 03 · 移动器、寻路参数、子格、桥梁与向量飞行
 
-> 适用于 Rules V39 / State Hash V50 / Replay V50；具体示例的静态编译与运行范围以仓库测试为准。
+> 适用于 Rules V39 / State Hash V51 / Replay V51。具体示例的静态编译与运行范围以仓库测试为准。
 
 VERA Atomic 将地面格网 A* 与三维自由空间运动统一归属 `[Locomotor:*]` 家族，底层使用确定性 Q32.32 定点数与 8 邻域格网/向量质点核心，**禁止引入连续物理软碰撞推挤或浮点积分**。
 
@@ -39,8 +39,8 @@ DownhillSpeedFactor=1.2
 | `MoveWhileTurningAngle` | `0..180`（度） | `0` | 偏角不超过该值时允许边转向边推进 |
 | `CornerSpeedFactor` | `(0, 1]` | `1` | 偏角内边转边走时的速度倍率 |
 | `CornerArc` | `None` / `CellArc` / `TwoCellArc` | `None` | 地面独占格的过弯策略。`CellArc` 在转折格内连起两条格边，`TwoCellArc` 前瞻下一格并在空间受限时回退到格内曲线 |
-| `Acceleration` / `Deceleration` | 非负 Q32.32 | `0` / `0` | 每帧增加或减少的目标速度比例。`0` 表示该方向立即响应。飞行和弹道的 `Acceleration` 继续以向量运动器定义为准 |
-| `SlowdownDistance` | 非负 Q32.32 格 | `0` | 终点减速距离。`0` 关闭距离减速。慢行目标保留至少 25% 的速度比例，最后一步夹紧到终点 |
+| `Acceleration` / `Deceleration` | 非负 Q32.32 | `0` / `0` | 地面移动在减速区外逐帧以 `Acceleration` 提升速度比例，区内逐帧扣除 `Deceleration`。`0` 分别表示立即达到全速和立即取制动下限。飞行和弹道按向量运动器的定义使用 `Acceleration` |
+| `SlowdownDistance` | 非负 Q32.32 格 | `0` | 与终点的直线距离严格小于此值时开始减速。`0` 关闭距离减速。制动下限为 30%，最后一步夹紧到终点 |
 | `CarryOverResidual` | `yes \| no` | `true` | 是否结转跨格剩余步长到下一格 |
 | `SubCellSlots` | `1 \| 3 \| 5` | `1` | 地面共享子槽位数量（`3` 对齐原版步兵 3 个功能子格；仅同 House 同布局且无多格/蓝图占据时共享；实体显式配置优先） |
 | `NavClearance` | `1..255` | `1` | 最小通行净空边长（例如宽体船只设 `2` 或 `3` 只走宽航道） |

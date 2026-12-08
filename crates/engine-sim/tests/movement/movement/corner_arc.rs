@@ -83,7 +83,7 @@ fn cell_arc_moves_through_a_ninety_degree_turn_next_to_a_wall() {
 }
 
 #[test]
-fn first_frame_can_spend_remaining_speed_after_entering_the_curve() {
+fn frame_can_spend_remaining_speed_after_entering_the_curve() {
     let make = |carry| {
         let ini = format!(
             "[Pathfinding]\nPathSmoothing=Octile\n[Locomotor:T]\nMode=Ground\nSpeed=1\nCornerArc=CellArc\nCarryOverResidual={carry}\n[Entity:Tank]\nLocomotor=T\n"
@@ -107,7 +107,13 @@ fn first_frame_can_spend_remaining_speed_after_entering_the_curve() {
             append: false,
         }])
         .unwrap();
-        sim.position(entity).unwrap()
+        for _ in 0..4 {
+            if sim.debug_movement(entity).unwrap().arc.is_some() {
+                return sim.position(entity).unwrap();
+            }
+            sim.step(&[]).unwrap();
+        }
+        panic!("curve was not entered");
     };
     let without = make(false);
     let with = make(true);

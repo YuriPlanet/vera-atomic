@@ -5,15 +5,14 @@ use super::*;
 
 pub(super) const FULL_SPEED: i64 = 1_i64 << 32;
 
-/// Integrate the requested speed once per frame. The crawl floor keeps
-/// fixed-point decay finite as the last remaining distance approaches zero.
+/// Integrate acceleration outside the braking zone and decelerate to a floor
+/// inside it, once per frame.
 pub(super) fn ground_speed_fraction(
     locomotor: &engine_schema::LocomotorDef,
     previous: i64,
     current: Position,
     goal: CellCoord,
 ) -> i64 {
-    let mut target = FULL_SPEED;
     if locomotor.slowdown_distance > 0 {
         let goal = straight::center(goal);
         let dx = u128::from(current.x.to_bits().abs_diff(goal.x.to_bits()));
@@ -21,16 +20,18 @@ pub(super) fn ground_speed_fraction(
         let distance = (dx * dx).saturating_add(dy * dy).isqrt();
         let slowdown = locomotor.slowdown_distance as u128;
         if distance < slowdown {
-            target = ((distance << 32) / slowdown) as i64;
-            target = target.max(FULL_SPEED / 4);
+            let floor = FULL_SPEED * 3 / 10;
+            return if locomotor.deceleration == 0 {
+                floor
+            } else {
+                previous.saturating_sub(locomotor.deceleration).max(floor)
+            };
         }
     }
-    if previous < target && locomotor.acceleration > 0 {
-        target.min(previous.saturating_add(locomotor.acceleration))
-    } else if previous > target && locomotor.deceleration > 0 {
-        target.max(previous.saturating_sub(locomotor.deceleration))
+    if locomotor.acceleration > 0 {
+        FULL_SPEED.min(previous.saturating_add(locomotor.acceleration))
     } else {
-        target
+        FULL_SPEED
     }
 }
 

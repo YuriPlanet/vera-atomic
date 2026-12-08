@@ -7,6 +7,30 @@ use engine_schema::compile_ini;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[test]
+fn shp_frame_direction_remains_floor_quantized() {
+    let compiled = rules();
+    let ini = "[Visual:Tank]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nIdle.Facings=8\n";
+    let config = VisualConfig::compile("v", ini, &compiled.rules, &compiled.symbols).unwrap();
+    let source = Source(BTreeMap::from([
+        ("unit.shp".into(), shp_frames(&[[1, 1]; 8])),
+        ("unit.pal".into(), vec![10; 768]),
+    ]));
+    let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+    let mut tank = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    for (facing, expected) in [(0, 0), (4096, 0), (8191, 0), (8192, 1), (65535, 7)] {
+        tank.facing = facing;
+        assert_eq!(
+            assets
+                .resolve_frame(&config, &tank, pose)
+                .unwrap()
+                .frame_index,
+            expected
+        );
+    }
+}
+
+#[test]
 fn named_warhead_selects_death_layout_with_default_fallback() {
     let compiled = compile_ini(
         "rules.ini",

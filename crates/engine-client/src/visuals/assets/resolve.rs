@@ -190,7 +190,11 @@ impl VisualAssets {
             }
         };
         let raw_facing = facing.wrapping_add(layout.facing_offset);
-        let direction = u32::from(raw_facing) * u32::from(layout.facings) / 65_536;
+        let direction = if matches!(def.kind, VisualKind::Vxl { .. }) && layout.facings == 32 {
+            u32::from(voxel::facing_index(raw_facing))
+        } else {
+            u32::from(raw_facing) * u32::from(layout.facings) / 65_536
+        };
         let heading = ((direction * 65_536 / u32::from(layout.facings)) & 65_535) as u16;
         let mut frame = match def.kind {
             VisualKind::Shp => {
@@ -306,7 +310,19 @@ impl VisualAssets {
         } else if def.shadow {
             Some(match def.kind {
                 VisualKind::Shp => {
-                    self.resolve_shadow(def, material_id, frame, false, entity.is_none())?
+                    let paired =
+                        self.resolve_shadow(def, material_id, frame, false, entity.is_none())?;
+                    if entity.is_some()
+                        && def.shadow_image.is_some()
+                        && self
+                            .blank
+                            .as_ref()
+                            .is_some_and(|blank| Arc::ptr_eq(blank, &paired))
+                    {
+                        self.resolve_shadow(def, material_id, frame, true, false)?
+                    } else {
+                        paired
+                    }
                 }
                 VisualKind::Vxl { .. } => {
                     self.resolve_voxel_shadow(def, material_id, key.heading, airborne, ramp)?
@@ -474,11 +490,13 @@ impl VisualAssets {
                 half + frame as usize
             })
             .ok_or_else(|| error(&def.image, "invalid SHP shadow frame"))?;
-        if empty_shp_frame(part) {
+        if empty_shp_frame(part) || part.pixels.iter().all(|&pixel| pixel == 0) {
             let blank = self.blank.get_or_insert_with(|| {
                 Arc::new(SpriteFrame::new(1, 1, 0, 0, vec![0; 4], vec![0.0]))
             });
-            return Ok(Arc::clone(blank));
+            let blank = Arc::clone(blank);
+            self.cache.insert(key, Arc::clone(&blank));
+            return Ok(blank);
         }
         let rgba: Vec<u8> = part
             .pixels

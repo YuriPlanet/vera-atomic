@@ -166,11 +166,11 @@ jobs:
               done
               for workers in 1 4 8; do
                 for name in movement-lifecycle combat; do
-                  expected=cb4effb63d97075730ee525907775bd82c836748bfce46646f17b1c30cd8b5ec
-                  final=d5f15ae277d67944
+                  expected=dde0b5df7daeddb718d5d16192a92fad6e0e13c7d93c28955702630fe26e3093
+                  final=b617e9a878d2160f
                   if [ "$name" = combat ]; then
-                    expected=4a7e0561147bf437637f74ef05d7cb1f57ebbb09028855794377e82acc9c6a5c
-                    final=5478057131dd7636
+                    expected=203bee78b8d2fe9686a52937120a5cd4b331f0dedd91723f3f1fd65ba0b380a5
+                    final=1d6ec039b3a2cbff
                   fi
                   file="$root/goldens/$workers/$name.vareplay"
                   echo "$expected  $file" | sha256sum -c -

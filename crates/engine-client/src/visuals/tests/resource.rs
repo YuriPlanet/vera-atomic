@@ -134,6 +134,53 @@ fn resource_shadow_uses_paired_half_for_each_amount() {
 }
 
 #[test]
+fn empty_paired_ground_shadow_uses_only_an_authored_fallback() {
+    let compiled = compile_ini("rules.ini", "[Entity:Tank]\n").unwrap();
+    let text = "[Visual:Tank]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nShadow=yes\nShadowImage=infshdw.shp\nShadowFrame=1\n";
+    let unit = entity(compiled.symbols.template("Tank").unwrap().0, false);
+    let pose = VisualPose::Idle { elapsed_frames: 0 };
+    let mut transparent = shp_frames(&[[1, 1]; 2]);
+    *transparent.last_mut().unwrap() = 0;
+    for body in [shp_frames(&[[1, 1], [0, 0]]), transparent] {
+        let source = Source(BTreeMap::from([
+            ("unit.shp".into(), body),
+            ("infshdw.shp".into(), shp_frames(&[[1, 1], [2, 1]])),
+            ("unit.pal".into(), vec![0; 768]),
+        ]));
+        let config = VisualConfig::compile("v", text, &compiled.rules, &compiled.symbols).unwrap();
+        let mut assets = VisualAssets::load(&config, &source, AssetLimits::default()).unwrap();
+        let shadow = assets
+            .resolve_frame(&config, &unit, pose)
+            .unwrap()
+            .shadow
+            .unwrap();
+        assert_eq!(shadow.width, 2);
+        assert!(shadow.rgba().chunks_exact(4).any(|pixel| pixel[3] != 0));
+        assert!(Arc::ptr_eq(
+            &shadow,
+            &assets
+                .resolve_frame(&config, &unit, pose)
+                .unwrap()
+                .shadow
+                .unwrap()
+        ));
+        let no_fallback = VisualConfig::compile(
+            "v",
+            &text.replace("ShadowImage=infshdw.shp\nShadowFrame=1\n", ""),
+            &compiled.rules,
+            &compiled.symbols,
+        )
+        .unwrap();
+        let blank = assets
+            .resolve_frame(&no_fallback, &unit, pose)
+            .unwrap()
+            .shadow
+            .unwrap();
+        assert!(blank.rgba().chunks_exact(4).all(|pixel| pixel[3] == 0));
+    }
+}
+
+#[test]
 fn independent_air_shadow_uses_authored_frame_and_ground_keeps_paired_frame() {
     let compiled = compile_ini("rules.ini", "[Entity:Tank]\n").unwrap();
     let text = "[Visual:Tank]\nKind=SHP\nImage=unit.shp\nPalette=unit.pal\nShadow=yes\nShadowImage=INFSHDW.SHP\nShadowFrame=1\n";

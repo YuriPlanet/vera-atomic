@@ -65,3 +65,4 @@
 - **V37**：V1-1A 收缩 `Warhead` 溅射几何并清理碾压、表现字段、运动别名和旧配置入口；State Hash 与 Replay 同批升至 V48。
 - **V38**：武器索敌、选择条件与连发配置归入 `Ability`，实体只保留有序 `Abilities` 挂载；State Hash 与 Replay 同批升至 V49。跨平台规模与性能结果见[实际验收记录](../roadmap.md)。
 - **V39** 增加地面寻路几何、编队策略与驾驶参数。State Hash V50 加入定点曲线进度、速度比例与近距离让路状态，Replay 升至 V50。 [S3-0 验收范围](../roadmap.md#s3-0-地面寻路与驾驶)
+- **S3-0b** 沿用 Rules V39。距离减速区改为定点逐帧制动，State Hash 与 Replay 同步升至 V51。 [S3-0b 验收范围](../roadmap.md#s3-0b-载具行驶朝向与接地)
